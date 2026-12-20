@@ -14,6 +14,7 @@ export function stripDiacritics(s: string): string {
  *   "Moby Dick; Or, The Whale" -> "moby dick"
  *   "Moby-Dick (Unabridged)"   -> "moby dick"
  *   "The Adventures of Sherlock Holmes" -> "adventures of sherlock holmes"
+ *   "Great Demo! How To Create…" -> "great demo" (a "!" or "?" mid-title starts a subtitle too)
  */
 export function normalizeTitle(title: string): string {
   let s = stripDiacritics(title).toLowerCase().trim();
@@ -23,6 +24,7 @@ export function normalizeTitle(title: string): string {
   s = s.replace(/\b(unabridged|abridged)\b/g, ' ');
   // subtitles
   s = s.split(/\s*[:;]\s*/)[0] ?? s;
+  s = s.replace(/[!?]\s+\S.*$/, '');
   s = s.replace(/,\s*or\s*,?\s+.*$/, '');
   s = s.replace(/\s+-{1,2}\s+.*$/, ''); // "Title -- Subtitle" / "Title - Subtitle"
   s = s.replace(/&/g, ' and ');
@@ -30,6 +32,18 @@ export function normalizeTitle(title: string): string {
   s = s.replace(/[^a-z0-9]+/g, ' ').trim();
   s = s.replace(ARTICLES, '');
   return s.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Clean a title for display: drop the "(Unabridged)" note audiobook stores add.
+ *   "A Wizard of Earthsea (Unabridged)" -> "A Wizard of Earthsea"
+ */
+export function cleanTitle(title: string): string {
+  const s = title
+    .replace(/\s*[([]\s*unabridged\s*[)\]]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s || title.trim();
 }
 
 /** "Herman Melville" -> "melville"; "Melville, Herman" -> "melville"; "Arthur Conan Doyle" -> "doyle" */

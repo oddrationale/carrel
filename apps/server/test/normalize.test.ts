@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   authorSurname,
+  cleanTitle,
   bookKey,
   coverColors,
   decideLink,
@@ -26,8 +27,29 @@ describe('normalizeTitle', () => {
     ['A Tale of Two Cities [Dramatized]', 'tale of two cities'],
     ['Les Misérables', 'les miserables'],
     ['Pride & Prejudice', 'pride and prejudice'],
+    [
+      'Great Demo! How To Create And Execute Stunning Software Demonstrations: Third Edition',
+      'great demo',
+    ],
+    ['Great Demo! (Unabridged)', 'great demo'],
+    ["What's Our Problem? A Self-Help Book for Societies", 'whats our problem'],
+    ["What's Our Problem?", 'whats our problem'],
   ])('%s -> %s', (input, out) => {
     expect(normalizeTitle(input)).toBe(out);
+  });
+});
+
+describe('cleanTitle', () => {
+  it.each([
+    ['A Wizard of Earthsea (Unabridged)', 'A Wizard of Earthsea'],
+    [
+      'Getting Things Done: The Art of Stress-Free Productivity [Unabridged]',
+      'Getting Things Done: The Art of Stress-Free Productivity',
+    ],
+    ['Moby-Dick (Abridged)', 'Moby-Dick (Abridged)'],
+    ['Unabridged', 'Unabridged'],
+  ])('%s -> %s', (input, out) => {
+    expect(cleanTitle(input)).toBe(out);
   });
 });
 

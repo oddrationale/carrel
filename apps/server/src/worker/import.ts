@@ -18,6 +18,7 @@ import {
   bookKey,
   coverColors,
   decideLink,
+  cleanTitle,
   normalizeTitle,
   safeSegment,
   sortTitle,
@@ -215,7 +216,7 @@ async function parseUnit(unit: Unit): Promise<Parsed> {
   }
   if (unit.asin) base.meta.identifiers = { ...base.meta.identifiers, asin: unit.asin };
 
-  base.titles = base.titles.map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  base.titles = base.titles.map((s) => cleanTitle(s.replace(/\s+/g, ' '))).filter(Boolean);
   if (!base.titles.length) {
     base.titleMissing = true;
     base.titles.push(

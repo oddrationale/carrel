@@ -28,7 +28,13 @@ import {
 import { parseEpub, parseOpfMetadata, type BookMeta, type EpubSegment } from './epub.js';
 import { parsePdf } from './pdf.js';
 import { extractCover, ffprobe, resizeImage, type ProbeResult } from './media-tools.js';
-import { chapterTitleFrom, isGenericFolderName, titleFromName, type Unit } from './scan.js';
+import {
+  chapterTitleFrom,
+  isGenericFolderName,
+  narratorFromTags,
+  titleFromName,
+  type Unit,
+} from './scan.js';
 
 export interface SourceInfo {
   id: string;
@@ -149,11 +155,7 @@ async function parseUnit(unit: Unit): Promise<Parsed> {
     if (!multi && t.title && !t.album) base.titles.push(t.title);
     base.authors = splitPeople(t.album_artist ?? t.artist ?? t.author ?? t.composer);
     if (!base.authors.length && t.artist) base.authors = splitPeople(t.artist);
-    const narr =
-      t.narrator ??
-      t.performer ??
-      /read by ([^.;\n]+)/i.exec(t.comment ?? t.description ?? '')?.[1];
-    base.narrators = splitPeople(narr);
+    base.narrators = splitPeople(narratorFromTags(t, base.authors));
     const year = Number(/(\d{4})/.exec(t.date ?? t.year ?? '')?.[1]);
     if (year) base.meta.year = year;
     if (t.description || t.comment) {

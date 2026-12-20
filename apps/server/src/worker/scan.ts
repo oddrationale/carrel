@@ -119,6 +119,22 @@ export async function walkUnits(root: string, opts: { maxDepth?: number } = {}):
 }
 
 /** Turn a file or folder name into a readable title guess. */
+/**
+ * The narrator from audio tags (lowercased keys). Audible downloads (Libation, OpenAudible)
+ * put the narrator in "composer", so use it when it isn't one of the authors.
+ */
+export function narratorFromTags(
+  t: Record<string, string | undefined>,
+  authors: string[],
+): string | undefined {
+  const named =
+    t.narrator ?? t.performer ?? /read by ([^.;\n]+)/i.exec(t.comment ?? t.description ?? '')?.[1];
+  if (named) return named;
+  const composer = t.composer?.trim();
+  const isAuthor = authors.some((a) => a.trim().toLowerCase() === composer?.toLowerCase());
+  return composer && !isAuthor ? composer : undefined;
+}
+
 export function titleFromName(name: string): string {
   let s = path.basename(name).replace(/\.[a-z0-9]{2,5}$/i, '');
   s = s.replace(/\[[A-Z0-9]{10}\]/g, '');

@@ -11,7 +11,12 @@ import {
   trigramSimilarity,
   COVER_PALETTE,
 } from '../src/lib/normalize.js';
-import { chapterTitleFrom, titleFromName, isGenericFolderName } from '../src/worker/scan.js';
+import {
+  chapterTitleFrom,
+  titleFromName,
+  isGenericFolderName,
+  narratorFromTags,
+} from '../src/worker/scan.js';
 
 describe('normalizeTitle', () => {
   it.each([
@@ -133,5 +138,18 @@ describe('file names', () => {
     expect(chapterTitleFrom(undefined, '07.mp3', 6)).toBe('Track 7');
     expect(isGenericFolderName('CD 1')).toBe(true);
     expect(isGenericFolderName('Moby-Dick')).toBe(false);
+  });
+});
+
+describe('narratorFromTags', () => {
+  it('reads Audible-style composer tags', () => {
+    expect(narratorFromTags({ composer: 'Rob Inglis' }, ['Ursula K. Le Guin'])).toBe('Rob Inglis');
+  });
+  it('ignores a composer who is the author', () => {
+    expect(narratorFromTags({ composer: 'David Allen' }, ['David Allen'])).toBeUndefined();
+  });
+  it('prefers an explicit narrator tag or "read by"', () => {
+    expect(narratorFromTags({ narrator: 'A', composer: 'B' }, [])).toBe('A');
+    expect(narratorFromTags({ comment: 'Read by Jim Dale.' }, [])).toBe('Jim Dale');
   });
 });

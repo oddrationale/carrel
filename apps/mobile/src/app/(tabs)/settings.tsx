@@ -57,7 +57,7 @@ export default function SettingsScreen() {
   const needs = home.data?.needsLookCount ?? 0;
   const folderCount = sources.data?.length;
   const s = settings.data;
-  const version = Constants.expoConfig?.version ?? '0.2.0';
+  const version = Constants.expoConfig?.version ?? '0.3.0';
   const keySet = !!s?.openrouterKeySet;
   const aiOn = !!s?.aiEnabled;
   const spending = useSpending(keySet);

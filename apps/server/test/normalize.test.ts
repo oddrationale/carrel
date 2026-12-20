@@ -143,13 +143,20 @@ describe('file names', () => {
 
 describe('narratorFromTags', () => {
   it('reads Audible-style composer tags', () => {
-    expect(narratorFromTags({ composer: 'Rob Inglis' }, ['Ursula K. Le Guin'])).toBe('Rob Inglis');
+    expect(narratorFromTags({ artist: 'Ursula K. Le Guin', composer: 'Rob Inglis' })).toBe(
+      'Rob Inglis',
+    );
   });
-  it('ignores a composer who is the author', () => {
-    expect(narratorFromTags({ composer: 'David Allen' }, ['David Allen'])).toBeUndefined();
+  it('keeps an author who narrates their own book', () => {
+    expect(narratorFromTags({ album_artist: 'David Allen', composer: 'David Allen' })).toBe(
+      'David Allen',
+    );
+  });
+  it('ignores composer when it is the only name (it is used as the author)', () => {
+    expect(narratorFromTags({ composer: 'Herman Melville' })).toBeUndefined();
   });
   it('prefers an explicit narrator tag or "read by"', () => {
-    expect(narratorFromTags({ narrator: 'A', composer: 'B' }, [])).toBe('A');
-    expect(narratorFromTags({ comment: 'Read by Jim Dale.' }, [])).toBe('Jim Dale');
+    expect(narratorFromTags({ artist: 'X', narrator: 'A', composer: 'B' })).toBe('A');
+    expect(narratorFromTags({ comment: 'Read by Jim Dale.' })).toBe('Jim Dale');
   });
 });

@@ -155,7 +155,7 @@ async function parseUnit(unit: Unit): Promise<Parsed> {
     if (!multi && t.title && !t.album) base.titles.push(t.title);
     base.authors = splitPeople(t.album_artist ?? t.artist ?? t.author ?? t.composer);
     if (!base.authors.length && t.artist) base.authors = splitPeople(t.artist);
-    base.narrators = splitPeople(narratorFromTags(t, base.authors));
+    base.narrators = splitPeople(narratorFromTags(t));
     const year = Number(/(\d{4})/.exec(t.date ?? t.year ?? '')?.[1]);
     if (year) base.meta.year = year;
     if (t.description || t.comment) {

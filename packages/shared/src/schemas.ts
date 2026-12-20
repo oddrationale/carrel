@@ -63,6 +63,17 @@ export const EditionFile = z.object({
   url: z.string(),
 });
 
+/** Set on audiobooks Carrel narrated (Addition). */
+export const EditionNarration = z.object({
+  provider: z.enum(['elevenlabs', 'microsoft']),
+  /** OpenRouter model id, e.g. "elevenlabs/eleven-v4-turbo" */
+  model: z.string(),
+  /** Provider voice id, e.g. "sarah" or "en-US-Harper:MAI-Voice-2.1-Flash" */
+  voice: z.string(),
+  /** Display name, e.g. "Sarah" */
+  voiceName: z.string(),
+});
+
 export const Edition = z.object({
   id,
   kind: EditionKind,
@@ -77,6 +88,8 @@ export const Edition = z.object({
   bookId: z.string().optional(),
   /** Addition: page count for PDFs. */
   pageCount: z.number().optional(),
+  /** Addition: present on AI-narrated audiobooks ("AI narration · <voiceName>"). */
+  narration: EditionNarration.optional(),
 });
 
 export const BookProgressSummary = z.object({
@@ -122,6 +135,43 @@ export const DeckRef = z.object({
   new: z.number(),
 });
 
+export const JobKind = z.enum(['scan', 'import', 'narration']);
+export const JobStatus = z.enum(['queued', 'running', 'paused', 'done', 'failed', 'cancelled']);
+
+export const Job = z.object({
+  id,
+  kind: JobKind,
+  status: JobStatus,
+  /** 0..1 */
+  progress: z.number().optional(),
+  label: z.string(),
+  createdAt: isoTime,
+  finishedAt: isoTime.optional(),
+  error: z.string().optional(),
+  /** Narration: the book being narrated. */
+  bookId: z.string().optional(),
+  /** Paid jobs: what this job has been charged so far (already counted in the month's spending). */
+  spentUsd: z.number().optional(),
+  /** Paid jobs: the approved ceiling. */
+  ceilingUsd: z.number().optional(),
+  /** Paid jobs: about how long until it finishes. */
+  minutesLeft: z.number().optional(),
+  /** Why a paused job stopped: 'ceiling' = the next chunk would pass the ceiling. */
+  pauseReason: z.enum(['ceiling']).optional(),
+  /** Addition: when paused at the ceiling, the ceiling that would let it finish (whole dollars). */
+  suggestedCeilingUsd: z.number().optional(),
+});
+
+/** Read-along for a book: an aligned (narrated) audiobook and the ebook it follows. */
+export const ReadAlong = z.object({
+  audioEditionId: z.string(),
+  ebookEditionId: z.string(),
+  /** ElevenLabs narrations follow phrases; Microsoft narrations follow paragraphs. */
+  granularity: z.enum(['phrase', 'paragraph']),
+  /** Share of the ebook's narratable text that is synced, 0..1. */
+  coverage: z.number(),
+});
+
 export const BookDetail = BookSummary.extend({
   description: z.string().optional(),
   series: z.object({ name: z.string(), index: z.number().optional() }).optional(),
@@ -133,6 +183,10 @@ export const BookDetail = BookSummary.extend({
   jump: Jump.optional(),
   /** Every book has a deck (it may be empty); GET /decks lists only decks with cards. */
   deck: DeckRef,
+  /** Active jobs for this book (queued, running or paused), e.g. a narration. */
+  jobs: z.array(Job),
+  /** The aligned audiobook for read-along (the most recent narration), or null. */
+  readAlong: ReadAlong.nullable(),
 });
 
 export const AudioTrack = z.object({
@@ -294,23 +348,18 @@ export const NewCardsPerDay = z.union([z.literal(10), z.literal(20), z.literal(3
 
 export const Settings = z.object({
   librarianName: z.string(),
-  aiEnabled: z.literal(false),
+  /** Can be true only while an OpenRouter key is set. */
+  aiEnabled: z.boolean(),
   newCardsPerDay: NewCardsPerDay,
   theme: Theme,
-});
-
-export const JobKind = z.enum(['scan', 'import']);
-export const JobStatus = z.enum(['queued', 'running', 'done', 'failed']);
-
-export const Job = z.object({
-  id,
-  kind: JobKind,
-  status: JobStatus,
-  progress: z.number().optional(),
-  label: z.string(),
-  createdAt: isoTime,
-  finishedAt: isoTime.optional(),
-  error: z.string().optional(),
+  /** Monthly AI spending limit in dollars (default 10). */
+  monthlyLimitUsd: z.number(),
+  /** Whether an OpenRouter key is available (never the key itself). */
+  openrouterKeySet: z.boolean(),
+  /** Addition: masked key for display, e.g. "sk-or-…a1b2". */
+  openrouterKeyHint: z.string().optional(),
+  /** Addition: the key comes from the server's OPENROUTER_API_KEY (it can't be replaced or removed in the app). */
+  openrouterKeyFromEnv: z.boolean().optional(),
 });
 
 export const User = z.object({ id, name: z.string(), email: z.string() });
@@ -438,7 +487,9 @@ export const JobsResponse = z.object({ items: z.array(Job) });
 
 export const PatchSettingsRequest = z.object({
   librarianName: z.string().trim().min(1).max(60).optional(),
-  aiEnabled: z.literal(false).optional(),
+  /** true needs an OpenRouter key (400 `no_key` otherwise). */
+  aiEnabled: z.boolean().optional(),
+  monthlyLimitUsd: z.number().min(0).max(100_000).optional(),
   newCardsPerDay: NewCardsPerDay.optional(),
   theme: Theme.optional(),
 });
@@ -489,6 +540,121 @@ export const ReviewResponse = z.object({
 
 export const UndoResponse = z.object({ card: Card });
 
+// ---------------------------------------------------------------------------
+// AI: key, spending, voices, narration, alignment
+// ---------------------------------------------------------------------------
+
+export const AiSpending = z.object({
+  /** This calendar month's charges (sum of every AI request, running jobs included). */
+  monthUsd: z.number(),
+  limitUsd: z.number(),
+  /** max(0, limit − month) */
+  leftUsd: z.number(),
+  running: z.array(z.object({ jobId: z.string(), spentUsd: z.number(), ceilingUsd: z.number() })),
+});
+
+export const PutAiKeyRequest = z.object({ key: z.string().trim().min(20).max(500) });
+
+export const AiKeyTestResponse = z.object({
+  ok: z.boolean(),
+  /** OpenRouter's label for the key (when ok). */
+  label: z.string().optional(),
+  /** Why it failed (when not ok). */
+  message: z.string().optional(),
+});
+
+export const VoiceProvider = z.enum(['elevenlabs', 'microsoft']);
+export const SyncGranularity = z.enum(['phrase', 'paragraph']);
+
+export const Voice = z.object({
+  /** "<model>:<voice>", e.g. "elevenlabs/eleven-v4-turbo:sarah" */
+  id: z.string(),
+  model: z.string(),
+  voice: z.string(),
+  /** "Sarah" */
+  name: z.string(),
+  /** "American", "British", … */
+  accent: z.string(),
+});
+
+export const VoiceGroup = z.object({
+  provider: VoiceProvider,
+  /** "ElevenLabs · follows each phrase" */
+  label: z.string(),
+  sync: SyncGranularity,
+  /** Price of the group's default model, per 1,000 characters. */
+  pricePer1kUsd: z.number(),
+  voices: z.array(Voice),
+  /** Addition: the provider's models (voices are listed for the default one; the same voice names work with the others). */
+  models: z.array(z.object({ model: z.string(), name: z.string(), pricePer1kUsd: z.number(), default: z.boolean() })),
+  /** Addition: true when the price comes from Carrel's built-in table because OpenRouter's wasn't available. */
+  priceIsEstimate: z.boolean().optional(),
+});
+
+export const VoicesResponse = z.object({ groups: z.array(VoiceGroup) });
+
+export const VoicePreviewRequest = z.object({
+  model: z.string().min(1).max(200),
+  voice: z.string().min(1).max(200),
+  /** One sentence (default: a line from Alice). */
+  text: z.string().trim().min(1).max(300).optional(),
+});
+
+export const NarrationEstimateRequest = z.object({
+  ebookEditionId: z.string(),
+  model: z.string().min(1).max(200),
+  voice: z.string().min(1).max(200),
+  /** Addition, for testing: narrate only chapters from..to (0-based, inclusive, in narration order). */
+  chapterRange: z.object({ from: z.number().int().min(0), to: z.number().int().min(0) }).optional(),
+});
+
+export const NarrationEstimate = z.object({
+  estimateId: z.string(),
+  characters: z.number(),
+  chapters: z.number(),
+  /** "About $5.80" */
+  costUsd: z.number(),
+  /** "Approve up to $7": estimate × 1.1 rounded up to whole dollars */
+  ceilingUsd: z.number(),
+  /** "about 25 minutes to make" */
+  minutes: z.number(),
+  monthLeftUsd: z.number(),
+  /** ceiling > what's left this month: "Approving lets this one job spend up to $7" */
+  overLimit: z.boolean(),
+  /** Addition: listening length of the result, about. */
+  audioMinutes: z.number().optional(),
+});
+
+export const StartNarrationRequest = z.object({ estimateId: z.string() });
+export const ApproveCeilingRequest = z.object({ ceilingUsd: z.number().positive().max(100_000) });
+
+export const AlignmentQuery = z.object({ ebook: z.string().optional() });
+
+export const AlignmentSpan = z.object({
+  /** Spine document inside the EPUB (same as text_segments / locator href, no fragment) */
+  href: z.string(),
+  /** Paragraph index within href (same numbering as Locator.para and search passages) */
+  para: z.number(),
+  /** Character offsets in the paragraph text (phrase spans only); absent = the whole paragraph */
+  start: z.number().optional(),
+  end: z.number().optional(),
+  /** Global audio time in the audiobook edition */
+  startMs: z.number(),
+  endMs: z.number(),
+});
+
+export const AlignmentResponse = z.object({
+  granularity: SyncGranularity,
+  /** Addition */
+  audioEditionId: z.string(),
+  /** Addition */
+  ebookEditionId: z.string(),
+  /** Addition */
+  coverage: z.number(),
+  /** Sorted by time */
+  spans: z.array(AlignmentSpan),
+});
+
 // SSE events on GET /events
 export const LibraryEvent = z.object({
   reason: z.string(),
@@ -506,6 +672,23 @@ export type EditionFormat = z.infer<typeof EditionFormat>;
 export type Locator = z.infer<typeof Locator>;
 export type Progress = z.infer<typeof Progress>;
 export type EditionFile = z.infer<typeof EditionFile>;
+export type EditionNarration = z.infer<typeof EditionNarration>;
+export type ReadAlong = z.infer<typeof ReadAlong>;
+export type AiSpending = z.infer<typeof AiSpending>;
+export type PutAiKeyRequest = z.infer<typeof PutAiKeyRequest>;
+export type AiKeyTestResponse = z.infer<typeof AiKeyTestResponse>;
+export type VoiceProvider = z.infer<typeof VoiceProvider>;
+export type SyncGranularity = z.infer<typeof SyncGranularity>;
+export type Voice = z.infer<typeof Voice>;
+export type VoiceGroup = z.infer<typeof VoiceGroup>;
+export type VoicesResponse = z.infer<typeof VoicesResponse>;
+export type VoicePreviewRequest = z.infer<typeof VoicePreviewRequest>;
+export type NarrationEstimateRequest = z.infer<typeof NarrationEstimateRequest>;
+export type NarrationEstimate = z.infer<typeof NarrationEstimate>;
+export type StartNarrationRequest = z.infer<typeof StartNarrationRequest>;
+export type ApproveCeilingRequest = z.infer<typeof ApproveCeilingRequest>;
+export type AlignmentSpan = z.infer<typeof AlignmentSpan>;
+export type AlignmentResponse = z.infer<typeof AlignmentResponse>;
 export type Edition = z.infer<typeof Edition>;
 export type BookProgressSummary = z.infer<typeof BookProgressSummary>;
 export type BookSummary = z.infer<typeof BookSummary>;

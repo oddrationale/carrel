@@ -2,6 +2,14 @@
  * Typed fetch client for the Carrel API. Works in browsers and React Native (uses global fetch only).
  */
 import type {
+  AiKeyTestResponse,
+  AiSpending,
+  AlignmentResponse,
+  Job,
+  NarrationEstimate,
+  NarrationEstimateRequest,
+  VoicePreviewRequest,
+  VoicesResponse,
   AudioResponse,
   AuthResponse,
   AuthorsResponse,
@@ -152,6 +160,37 @@ export function createClient(opts: ClientOptions) {
   const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, body);
   const del = <T>(path: string) => request<T>('DELETE', path);
 
+  /** POST that returns audio bytes (voice preview). */
+  async function postAudio(path: string, body: unknown): Promise<Blob> {
+    const headers: Record<string, string> = { Accept: 'audio/mpeg', 'Content-Type': 'application/json' };
+    const token = opts.getToken?.();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let res: Response;
+    try {
+      res = await doFetch(`${base}${API_PREFIX}${path}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        credentials: opts.credentials ?? 'include',
+      });
+    } catch (e) {
+      throw new ApiError(0, 'network_error', e instanceof Error ? e.message : 'Network error', e);
+    }
+    if (!res.ok) {
+      let data: unknown;
+      try {
+        data = await res.json();
+      } catch {
+        data = undefined;
+      }
+      const err = (data as { error?: { code?: string; message?: string } } | undefined)?.error;
+      const apiErr = new ApiError(res.status, err?.code ?? `http_${res.status}`, err?.message ?? `Request failed (${res.status})`, data);
+      if (res.status === 401) opts.onUnauthorized?.(apiErr);
+      throw apiErr;
+    }
+    return res.blob();
+  }
+
   /**
    * Absolute URL for media (files, covers, reader). Appends ?t=<token> when a token is set, so it
    * works from <audio>, <img>, WebView and expo-audio without headers.
@@ -231,6 +270,25 @@ export function createClient(opts: ClientOptions) {
     // Settings
     settings: () => get<Settings>('/settings'),
     updateSettings: (body: PatchSettingsRequest) => patch<Settings>('/settings', body),
+
+    // AI: key, spending, voices
+    spending: () => get<AiSpending>('/ai/spending'),
+    setAiKey: (key: string) => put<OkResponse>('/ai/key', { key }),
+    deleteAiKey: () => del<OkResponse>('/ai/key'),
+    testAiKey: () => post<AiKeyTestResponse>('/ai/key/test'),
+    voices: () => get<VoicesResponse>('/ai/voices'),
+    /** Short spoken sample (audio/mpeg). Counts toward the month's spending. */
+    previewVoice: (body: VoicePreviewRequest) => postAudio('/ai/voices/preview', body),
+
+    // Narration (heavy job: estimate first, then start with the approved estimate)
+    estimateNarration: (bookId: string, body: NarrationEstimateRequest) =>
+      post<NarrationEstimate>(`/books/${enc(bookId)}/narration/estimate`, body),
+    startNarration: (estimateId: string) => post<Job>('/jobs/narration', { estimateId }),
+    cancelJob: (jobId: string) => post<Job>(`/jobs/${enc(jobId)}/cancel`),
+    approveCeiling: (jobId: string, ceilingUsd: number) =>
+      post<Job>(`/jobs/${enc(jobId)}/approve-ceiling`, { ceilingUsd }),
+    alignment: (audioEditionId: string, ebookEditionId?: string) =>
+      get<AlignmentResponse>(`/editions/${enc(audioEditionId)}/alignment`, { ebook: ebookEditionId }),
 
     // Study
     studySummary: () => get<StudySummary>('/study/summary'),

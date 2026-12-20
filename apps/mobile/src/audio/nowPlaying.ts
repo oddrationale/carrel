@@ -170,7 +170,8 @@ export async function playBook(
   if (!edition) throw new Error('This book has no audiobook.');
   client = c;
   const autoplay = opts.autoplay ?? true;
-  if (store.book?.editionId === edition.id && !player.getState().idle) {
+  // Already loaded: only seek/play. After a playback error, load it again (a new player).
+  if (store.book?.editionId === edition.id && !player.getState().idle && !player.getState().error) {
     if (opts.startAtMs !== undefined) await player.seekTo(opts.startAtMs);
     if (autoplay) player.play();
     return;

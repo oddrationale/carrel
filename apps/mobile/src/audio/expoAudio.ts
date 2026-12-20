@@ -12,6 +12,11 @@ const SKIP_SECONDS = 30;
  * CarrelPlayer on expo-audio's AudioPlaylist (Media3/ExoPlayer on Android). Background playback
  * and the lock-screen / notification controls come from expo-audio's media foreground service
  * (config plugin `enableBackgroundPlayback`), activated with setActiveForLockScreen.
+ *
+ * Each load gets a NEW playlist and the old one is released. expo-audio prepares a playlist's
+ * ExoPlayer only once, when it is created, and has no way to prepare it again: replacing the
+ * tracks of a playlist that had finished (or failed) left the new audiobook unloaded, and Play did
+ * nothing until the app restarted.
  */
 export class ExpoAudioPlayer implements CarrelPlayer {
   private playlist: AudioPlaylist | null = null;
@@ -54,11 +59,11 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     return [i, Math.max(0, (ms - this.tracks[i]!.startMs) / 1000)];
   }
 
-  private onStatus = (s: AudioPlaylistStatus) => {
+  private onStatus = (s: AudioPlaylistStatus & { error?: { message?: string } }) => {
     const t = this.tracks[s.currentIndex];
     const durationMs = this.totalMs() || (this.tracks.length === 1 ? Math.round(s.duration * 1000) : 0);
     const ended = s.didJustFinish && s.currentIndex >= this.tracks.length - 1;
-    this.setState({
+    const patch: Partial<PlayerState> = {
       idle: false,
       playing: s.playing,
       buffering: s.isBuffering,
@@ -70,25 +75,52 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       // Media3 reports the rate as a float32 (0.8 comes back as 0.800000011920929).
       rate: Math.round(s.playbackRate * 100) / 100,
       ended,
-    });
+    };
+    if (s.error) patch.error = s.error.message || 'The audiobook couldn’t be played.';
+    else if (s.isLoaded) patch.error = null;
+    this.setState(patch);
+    if (s.error) this.emit({ type: 'error', message: patch.error! });
     if (ended) this.emit({ type: 'ended' });
   };
 
-  private ensurePlaylist(): AudioPlaylist {
-    if (!this.playlist) {
-      this.playlist = createAudioPlaylist({ sources: [], updateInterval: 500, loop: 'none' });
-      this.subs.push(this.playlist.addListener('playlistStatusUpdate', this.onStatus));
-      this.subs.push(
-        this.playlist.addListener('trackChanged', ({ currentIndex }) => {
-          this.emit({ type: 'trackChanged', index: currentIndex });
-        }),
-      );
+  /** Stop and free the current playlist (its ExoPlayer, media session and lock-screen controls). */
+  private releasePlaylist() {
+    const pl = this.playlist;
+    this.playlist = null;
+    for (const sub of this.subs) sub.remove();
+    this.subs = [];
+    if (!pl) return;
+    try {
+      pl.pause();
+      // Hand the lock screen back first, so releasing doesn't leave the service pointing at it.
+      pl.clearLockScreenControls();
+      pl.destroy();
+      pl.release();
+    } catch {
+      // already released
     }
-    return this.playlist;
+  }
+
+  private createPlaylist(tracks: PlayerTrack[]): AudioPlaylist {
+    const pl = createAudioPlaylist({
+      sources: tracks.map((t) => (t.headers ? { uri: t.url, headers: t.headers } : { uri: t.url })),
+      updateInterval: 500,
+      loop: 'none',
+    });
+    // Ignore a released playlist's last events.
+    this.subs.push(pl.addListener('playlistStatusUpdate', (s) => this.playlist === pl && this.onStatus(s)));
+    this.subs.push(
+      pl.addListener('trackChanged', ({ currentIndex }) => {
+        if (this.playlist === pl) this.emit({ type: 'trackChanged', index: currentIndex });
+      }),
+    );
+    this.playlist = pl;
+    return pl;
   }
 
   async load(tracks: PlayerTrack[], meta: NowPlaying, opts: LoadOptions = {}) {
     if (tracks.length === 0) throw new Error('No tracks to play');
+    this.releasePlaylist();
     let at = 0;
     this.tracks = tracks.map((t) => {
       const startMs = t.startMs ?? at;
@@ -96,13 +128,16 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       return { ...t, startMs };
     });
     this.meta = meta;
-    const pl = this.ensurePlaylist();
-    pl.pause();
-    pl.clear();
-    for (const t of this.tracks) pl.add(t.headers ? { uri: t.url, headers: t.headers } : { uri: t.url });
+    const pl = this.createPlaylist(this.tracks);
     this.setState({ ...IDLE_STATE, idle: false, trackCount: this.tracks.length, durationMs: this.totalMs(), rate: opts.rate ?? 1 });
     if (opts.rate && opts.rate !== 1) pl.playbackRate = opts.rate;
-    if (opts.startAtMs) await this.seekTo(opts.startAtMs);
+    try {
+      if (opts.startAtMs) await this.seekTo(opts.startAtMs);
+    } catch (e) {
+      if (this.playlist === pl) throw e;
+    }
+    // A newer load replaced this one while it was seeking.
+    if (this.playlist !== pl) return;
     pl.setActiveForLockScreen(true, this.lockMeta(meta), {
       showSeekBackward: true,
       showSeekForward: true,
@@ -158,12 +193,8 @@ export class ExpoAudioPlayer implements CarrelPlayer {
   }
 
   unload() {
-    const pl = this.playlist;
-    if (!pl) return;
-    pl.pause();
-    pl.clearLockScreenControls();
-    pl.setActiveForLockScreen(false);
-    pl.clear();
+    if (!this.playlist) return;
+    this.releasePlaylist();
     this.tracks = [];
     this.meta = null;
     this.setState({ ...IDLE_STATE });

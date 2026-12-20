@@ -76,7 +76,8 @@ export default function PlayerScreen() {
   const into = scrub !== null ? scrub * chLen : Math.max(0, st.positionMs - chStart);
   const coverSize = Math.min(256, height * 0.3);
   const total = st.durationMs || book.durationMs;
-  const jump = detail.data?.jump?.from === 'ebook' ? detail.data.jump : null;
+  // Only for the edition loaded here: after switching editions the hint may still be about another one.
+  const jump = detail.data?.jump?.from === 'ebook' && detail.data.jump.locator.editionId === book.editionId ? detail.data.jump : null;
   const jumpKey = jump ? `${book.bookId}:${jump.label}` : null;
   const edition = detail.data?.editions.find((e) => e.id === book.editionId);
   const hasEpub = !!detail.data?.editions.some((e) => e.kind === 'ebook' && e.format === 'epub');

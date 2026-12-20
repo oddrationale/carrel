@@ -22,4 +22,7 @@ export const KEYS = {
   token: 'carrel.token',
   user: 'carrel.user',
   theme: 'carrel.theme',
+  readerTheme: 'carrel.readerTheme',
+  readerFontSize: 'carrel.readerFontSize',
+  playbackRate: 'carrel.playbackRate',
 } as const;

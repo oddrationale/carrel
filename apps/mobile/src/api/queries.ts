@@ -83,3 +83,94 @@ export function useCoverSource() {
     return { uri, headers: { Authorization: `Bearer ${session.token}` } };
   };
 }
+
+// ---------------------------------------------------------------------------
+// Phase B: books, editions, search, study, sources
+// ---------------------------------------------------------------------------
+
+/** Query key helper for screens that invalidate by prefix. */
+export function useQueryKey() {
+  return useKey();
+}
+
+export function useBook(id: string | undefined) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'book', id], queryFn: () => client.book(id!), enabled: !!id });
+}
+
+export function useAudio(editionId: string | undefined) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'audio', editionId], queryFn: () => client.audio(editionId!), enabled: !!editionId, staleTime: 10 * 60_000 });
+}
+
+export function useProgress(editionId: string | undefined) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'progress', editionId], queryFn: () => client.progress(editionId!), enabled: !!editionId, staleTime: 0 });
+}
+
+export function useSearch(q: string, bookId?: string, limit = 20) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'search', q, bookId ?? null, limit],
+    queryFn: () => client.search({ q, bookId, limit }),
+    enabled: q.trim().length > 0,
+    placeholderData: (prev) => prev,
+    staleTime: 60_000,
+  });
+}
+
+export function useAuthors() {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'authors'], queryFn: () => client.authors() });
+}
+
+export function useShelves() {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'shelves'], queryFn: () => client.shelves() });
+}
+
+export function useDeck(id: string | undefined) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'deck', id], queryFn: () => client.deck(id!), enabled: !!id });
+}
+
+export function useStudyStats() {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'study-stats'], queryFn: () => client.studyStats() });
+}
+
+export function useNeedsALook() {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'needs-a-look'], queryFn: () => client.needsALook() });
+}
+
+/** Invalidate everything that depends on cards and reviews. */
+export function useInvalidateStudy() {
+  const qc = useQueryClient();
+  const key = useKey();
+  return () =>
+    Promise.all(
+      ['study-summary', 'study-stats', 'decks', 'deck', 'book'].map((k) => qc.invalidateQueries({ queryKey: [key, k] })),
+    );
+}
+
+/** Invalidate the library lists (home, books, search, book pages). */
+export function useInvalidateLibrary() {
+  const qc = useQueryClient();
+  const key = useKey();
+  return () =>
+    Promise.all(
+      ['library-home', 'books', 'search', 'book', 'authors', 'shelves', 'sources', 'needs-a-look'].map((k) =>
+        qc.invalidateQueries({ queryKey: [key, k] }),
+      ),
+    );
+}

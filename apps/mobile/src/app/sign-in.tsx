@@ -44,6 +44,8 @@ export default function SignInScreen() {
     setBusy(true);
     try {
       await signIn(url, email, password);
+      // Drop connect + sign-in from the stack so Back on Library leaves the app.
+      if (router.canDismiss()) router.dismissAll();
       router.replace('/library');
     } catch (e) {
       setError(signInError(e, host));

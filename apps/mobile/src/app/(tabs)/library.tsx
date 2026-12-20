@@ -1,21 +1,22 @@
-import type { BookSummary } from '@carrel/client';
+import type { BookSummary, Passage } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { router } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, TextInput, View, useWindowDimensions } from 'react-native';
 
-import { useBooks, useCoverSource, useLibraryHome } from '@/api/queries';
+import { useCoverSource, useLibraryHome, useQueryKey, useSearch } from '@/api/queries';
+import { BookRow } from '@/components/BookRow';
+import { Button } from '@/components/Button';
+import { Chip } from '@/components/Chip';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { GroupLabel } from '@/components/ListRow';
 import { ProgressBar } from '@/components/ProgressBar';
 import { LargeTitleScreen } from '@/components/Screen';
+import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
-import { useSession } from '@/session/SessionProvider';
+import { authorLine } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
-
-function authorsOf(b: BookSummary) {
-  return b.authors.map((a) => a.name).join(', ');
-}
 
 function useDebounced<T>(value: T, ms: number) {
   const [v, setV] = useState(value);
@@ -35,13 +36,13 @@ function SearchField({ value, onChange }: { value: string; onChange: (s: string)
       <TextInput
         value={value}
         onChangeText={onChange}
-        placeholder="Search books and authors"
+        placeholder="Search books, authors and text"
         placeholderTextColor={colors['text-muted']}
         selectionColor={colors.primary}
         cursorColor={colors.primary}
         returnKeyType="search"
         autoCorrect={false}
-        accessibilityLabel="Search books and authors"
+        accessibilityLabel="Search books, authors and text"
         style={{ flex: 1, height: 48, fontFamily: FONT_FAMILY, fontSize: 16, color: colors.text, paddingVertical: 0, paddingHorizontal: 0 }}
       />
       {value ? (
@@ -56,123 +57,252 @@ function SearchField({ value, onChange }: { value: string; onChange: (s: string)
 function ShelfItem({ book, width, showProgress }: { book: BookSummary; width: number; showProgress?: boolean }) {
   const cover = useCoverSource();
   return (
-    <View style={{ width }} className="gap-2">
-      <Cover title={book.title} color={book.coverColor} ink={book.coverInk} source={cover(book.coverUrl)} width={width} variant="shelf" />
-      {showProgress && book.progress ? <ProgressBar value={book.progress.fraction} className="mt-1" /> : null}
-      <View style={{ minHeight: 60 }}>
-        <Text numberOfLines={2}>{book.title}</Text>
-        <Text variant="caption" muted numberOfLines={1}>
-          {authorsOf(book)}
-        </Text>
-      </View>
-    </View>
-  );
-}
-
-function Shelf({ title, books, action, showProgress }: { title: string; books: BookSummary[]; action?: string; showProgress?: boolean }) {
-  const { width: W } = useWindowDimensions();
-  const { colors } = useTheme();
-  const itemW = Math.floor((W - 32 - 28) / 3);
-  return (
-    <View className="mt-6 gap-3">
-      <View className="flex-row items-center justify-between px-4">
-        <Text variant="title" accessibilityRole="header">
-          {title}
-        </Text>
-        {action ? (
-          <View className="flex-row items-center gap-1">
-            <Text tone="primary" variant="body">
-              {action}
-            </Text>
-            <Icon name="chevronRight" size={18} color={colors.primary} />
-          </View>
-        ) : null}
-      </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 14 }}>
-        {books.map((b) => (
-          <ShelfItem key={b.id} book={b} width={itemW} showProgress={showProgress} />
-        ))}
-      </ScrollView>
-    </View>
-  );
-}
-
-function BookRow({ book }: { book: BookSummary }) {
-  const { colors } = useTheme();
-  const cover = useCoverSource();
-  return (
-    <View className="min-h-18 flex-row items-center gap-4 px-4 py-2">
-      <Cover title={book.title} color={book.coverColor} ink={book.coverInk} source={cover(book.coverUrl)} width={40} variant="thumb" />
-      <View className="min-w-0 flex-1">
-        <Text variant="body-strong" numberOfLines={2}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${book.title}, ${authorLine(book.authors)}`}
+      onPress={() => router.push({ pathname: '/book/[id]', params: { id: book.id } })}
+      style={{ width }}
+      className="gap-2"
+    >
+      <Cover title={book.title} color={book.coverColor} ink={book.coverInk} source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)} width={width} variant="shelf" />
+      {showProgress ? <ProgressBar value={book.progress?.fraction ?? 0} className="mt-1" /> : null}
+      <View>
+        <Text variant="caption" style={{ fontSize: 15, lineHeight: 20 }} numberOfLines={2}>
           {book.title}
         </Text>
-        <Text variant="caption" muted numberOfLines={1}>
-          {[authorsOf(book), book.year].filter(Boolean).join(' · ')}
+        <Text variant="caption" muted numberOfLines={1} style={{ fontSize: 13, lineHeight: 18 }}>
+          {authorLine(book.authors)}
         </Text>
       </View>
-      <View className="flex-row gap-2">
-        {book.hasEbook ? <Icon name="book" size={18} color={colors['text-muted']} /> : null}
-        {book.hasAudiobook ? <Icon name="headphones" size={18} color={colors['text-muted']} /> : null}
+    </Pressable>
+  );
+}
+
+function Shelf({ books, width, showProgress }: { books: BookSummary[]; width: number; showProgress?: boolean }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-3 px-4">
+      {books.map((b) => (
+        <ShelfItem key={b.id} book={b} width={width} showProgress={showProgress} />
+      ))}
+    </ScrollView>
+  );
+}
+
+function SectionHeader({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <View className="min-h-12 flex-row items-center justify-between pl-4 pr-2 pt-5">
+      <Text variant="heading" accessibilityRole="header">
+        {title}
+      </Text>
+      {action ? (
+        <Pressable accessibilityRole="button" onPress={onAction} className="min-h-12 flex-row items-center gap-1 px-2">
+          <Text variant="body" tone="primary">
+            {action}
+          </Text>
+          <Icon name="chevronRight" size={18} color={colors.primary} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function PassageRow({ p, q }: { p: Passage; q: string }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() =>
+        router.push({ pathname: '/reader/[editionId]', params: { editionId: p.editionId, bookId: p.bookId, href: p.href, q: p.snippet, query: q } })
+      }
+      android_ripple={{ color: colors['surface-2'] }}
+      className="flex-row gap-4 px-4 py-3"
+    >
+      <View className="w-6 items-center pt-0.5">
+        <Icon name="quote" size={18} color={colors['text-muted']} />
       </View>
+      <View className="min-w-0 flex-1">
+        <Snippet html={p.snippet} numberOfLines={3} />
+        <Text variant="caption" muted numberOfLines={1}>
+          {p.chapterLabel}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function BookPassages({ bookId, title, coverColor, coverInk, coverUrl, passages, total, q }: {
+  bookId: string;
+  title: string;
+  coverColor?: string;
+  coverInk?: string;
+  coverUrl?: string;
+  passages: Passage[];
+  total: number;
+  q: string;
+}) {
+  const cover = useCoverSource();
+  const [all, setAll] = useState(false);
+  const more = useSearch(all ? q : '', bookId, 100);
+  const list = all && more.data ? more.data.passages : passages;
+  return (
+    <View className="pb-2">
+      <View className="flex-row items-center gap-3 px-4 pb-1 pt-3">
+        <Cover title={title} color={coverColor} ink={coverInk} source={cover(coverUrl ? `${coverUrl}&size=sm` : null)} width={24} variant="thumb" />
+        <Text variant="body-strong" numberOfLines={1} className="flex-1">
+          {title}
+        </Text>
+      </View>
+      {list.map((p) => (
+        <PassageRow key={`${p.href}#${p.para}`} p={p} q={q} />
+      ))}
+      {all && more.isFetching ? <ActivityIndicator className="py-2" /> : null}
+      {!all && total > passages.length ? (
+        <View className="pl-14">
+          <Button variant="text" size="sm" label={`Show all ${total} passages`} onPress={() => setAll(true)} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function SearchResults({ q }: { q: string }) {
+  const { data, isFetching, isError, refetch } = useSearch(q);
+  const groups = useMemo(() => {
+    if (!data) return [];
+    const order: string[] = [];
+    const by = new Map<string, Passage[]>();
+    for (const p of data.passages) {
+      if (!by.has(p.bookId)) {
+        by.set(p.bookId, []);
+        order.push(p.bookId);
+      }
+      by.get(p.bookId)!.push(p);
+    }
+    return order.map((id) => ({ id, passages: by.get(id)!, total: data.passageTotalsByBook.find((t) => t.bookId === id)?.total ?? by.get(id)!.length }));
+  }, [data]);
+  if (isError && !data) {
+    return (
+      <View className="gap-3 px-4 pt-8">
+        <Text variant="heading">Search didn’t work</Text>
+        <Text muted>Check that your server is reachable, then try again.</Text>
+        <Button label="Try again" onPress={() => refetch()} />
+      </View>
+    );
+  }
+  if (!data) return <ActivityIndicator className="pt-10" />;
+  const textTotal = data.passageTotalsByBook.reduce((n, t) => n + t.total, 0);
+  if (!data.books.length && !data.passages.length) {
+    return (
+      <View className="gap-1 px-4 pt-8">
+        <Text variant="heading">Nothing matches “{q}”</Text>
+        <Text variant="caption" muted>
+          Check the spelling, or try fewer words.
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <View style={{ opacity: isFetching ? 0.7 : 1 }}>
+      {data.books.length ? (
+        <>
+          <GroupLabel>{`Books · ${data.books.length}`}</GroupLabel>
+          {data.books.map((b) => (
+            <BookRow key={b.id} book={b} />
+          ))}
+        </>
+      ) : null}
+      {groups.length ? (
+        <>
+          <GroupLabel>{`In the text · ${textTotal}`}</GroupLabel>
+          {groups.map((g) => {
+            const first = g.passages[0]!;
+            const book = data.books.find((b) => b.id === g.id);
+            return (
+              <BookPassages
+                key={g.id}
+                bookId={g.id}
+                title={first.bookTitle}
+                coverColor={book?.coverColor}
+                coverInk={book?.coverInk}
+                coverUrl={book?.coverUrl}
+                passages={g.passages}
+                total={g.total}
+                q={q}
+              />
+            );
+          })}
+        </>
+      ) : null}
     </View>
   );
 }
 
 export default function LibraryScreen() {
-  const { session } = useSession();
-  const qc = useQueryClient();
-  const [q, setQ] = useState('');
-  const query = useDebounced(q.trim(), 250);
+  const { width } = useWindowDimensions();
   const home = useLibraryHome();
-  const all = useBooks({ q: query || undefined, sort: 'title', limit: 50, offset: 0 });
-  const searching = query.length > 0;
+  const qc = useQueryClient();
+  const key = useQueryKey();
+  const [query, setQuery] = useState('');
+  const q = useDebounced(query.trim(), 250);
+  const shelfWidth = Math.floor((width - 32 - 24) / 3);
+  const data = home.data;
+  const [refreshing, setRefreshing] = useState(false);
 
-  const empty = home.isSuccess && home.data.total === 0;
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: [key, 'library-home'] }),
+      qc.invalidateQueries({ queryKey: [key, 'search'] }),
+    ]).finally(() => setRefreshing(false));
+  };
 
   return (
     <LargeTitleScreen
       title="Library"
-      refreshing={home.isRefetching}
-      onRefresh={() => qc.invalidateQueries({ queryKey: [session?.serverUrl] })}
+      refreshing={refreshing}
+      onRefresh={refresh}
+      sticky={
+        <View className="pb-3">
+          <SearchField value={query} onChange={setQuery} />
+        </View>
+      }
     >
-      <SearchField value={q} onChange={setQ} />
-
-      {home.isLoading ? (
-        <ActivityIndicator className="mt-12" />
-      ) : home.isError ? (
-        <View className="mx-4 mt-8 gap-1">
-          <Text variant="heading">Can’t load your library</Text>
-          <Text muted>Check that the server is running, then pull down to try again.</Text>
+      <View className="flex-row flex-wrap gap-2 px-4 pb-2">
+        <Chip label="Shelves" onPress={() => router.push('/shelves')} />
+        <Chip label="Authors" onPress={() => router.push('/authors')} />
+      </View>
+      {q ? (
+        <SearchResults q={q} />
+      ) : home.isLoading ? (
+        <ActivityIndicator className="pt-10" />
+      ) : home.isError && !data ? (
+        <View className="gap-3 px-4 pt-8">
+          <Text variant="heading">Couldn’t load your library</Text>
+          <Text muted>Check that your server is reachable, then pull to refresh.</Text>
+          <Button label="Try again" onPress={() => home.refetch()} />
         </View>
-      ) : empty ? (
-        <View className="mx-4 mt-10 gap-1">
+      ) : data && data.total === 0 ? (
+        <View className="gap-1 px-4 pt-8">
           <Text variant="heading">Your library is empty</Text>
-          <Text muted>Add a source folder in Carrel on the web, and the books in it show up here.</Text>
+          <Text muted>Put ebooks or audiobooks in a watched folder on your server. They show up here on their own.</Text>
         </View>
-      ) : searching ? (
-        <View className="mt-2">
-          <GroupLabel>{`Books · ${all.data?.total ?? 0}`}</GroupLabel>
-          {all.data?.items.map((b) => <BookRow key={b.id} book={b} />)}
-          {all.isSuccess && all.data.total === 0 ? (
-            <View className="mx-4 mt-4 gap-1">
-              <Text variant="heading">Nothing matches “{query}”</Text>
-              <Text muted>Try a title or an author’s name.</Text>
-            </View>
-          ) : null}
-        </View>
-      ) : (
+      ) : data ? (
         <>
-          {home.data && home.data.continue.length > 0 ? <Shelf title="Continue" books={home.data.continue} showProgress /> : null}
-          {home.data && home.data.recentlyAdded.length > 0 ? (
-            <Shelf title="Recently added" books={home.data.recentlyAdded} action={`All ${home.data.total}`} />
+          {data.continue.length ? (
+            <>
+              <SectionHeader title="Continue" />
+              <Shelf books={data.continue} width={shelfWidth} showProgress />
+            </>
           ) : null}
-          <View className="mt-4">
-            <GroupLabel>{`All books · ${all.data?.total ?? home.data?.total ?? 0}`}</GroupLabel>
-            {all.data?.items.map((b) => <BookRow key={b.id} book={b} />)}
-          </View>
+          {data.recentlyAdded.length ? (
+            <>
+              <SectionHeader title="Recently added" action={`All ${data.total}`} onAction={() => router.push({ pathname: '/books', params: { title: 'All books' } })} />
+              <Shelf books={data.recentlyAdded} width={shelfWidth} />
+            </>
+          ) : null}
         </>
-      )}
+      ) : null}
     </LargeTitleScreen>
   );
 }

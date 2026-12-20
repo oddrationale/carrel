@@ -8,12 +8,18 @@ import { useEffect, useMemo } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { configureAudio } from '@/audio';
+import { setOnProgressSaved, stopPlayback } from '@/audio/nowPlaying';
+import { SnackbarProvider } from '@/ui/Snackbar';
 import { SessionProvider, useSession } from '@/session/SessionProvider';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30_000 } } });
 configureAudio();
+// After a listening save on pause, refresh what shows listening progress.
+setOnProgressSaved(() => {
+  for (const k of ['library-home', 'book', 'progress']) void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[1] === k });
+});
 
 function RootStack() {
   const { scheme, colors, ready } = useTheme();
@@ -42,6 +48,15 @@ function RootStack() {
         <Stack.Screen name="sign-in" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="audio-test" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="book/[id]" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="books" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="shelves" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="authors" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="reader/[editionId]" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="player" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="deck/[id]" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="review" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="sources" options={{ animation: 'slide_from_right' }} />
       </Stack>
     </NavThemeProvider>
   );
@@ -52,8 +67,15 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
         <ThemeProvider>
-          <SessionProvider onSignedOut={() => queryClient.clear()}>
-            <RootStack />
+          <SessionProvider
+            onSignedOut={() => {
+              void stopPlayback(false);
+              queryClient.clear();
+            }}
+          >
+            <SnackbarProvider>
+              <RootStack />
+            </SnackbarProvider>
           </SessionProvider>
         </ThemeProvider>
       </QueryClientProvider>

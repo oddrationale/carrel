@@ -43,7 +43,7 @@ services:
     environment: *carrel-env
     volumes:
       - carrel-library:/data/library
-      - carrel-sources:/data/sources
+      - ${SOURCES_PATH:-carrel-sources}:/data/sources
     depends_on:
       postgres:
         condition: service_healthy
@@ -59,6 +59,7 @@ services:
       start_period: 30s
 
   worker:
+    build: .
     image: carrel:latest
     command: ["node", "apps/server/dist/index.js", "worker"]
     restart: unless-stopped
@@ -66,7 +67,7 @@ services:
     environment: *carrel-env
     volumes:
       - carrel-library:/data/library
-      - carrel-sources:/data/sources
+      - ${SOURCES_PATH:-carrel-sources}:/data/sources
     depends_on:
       postgres:
         condition: service_healthy

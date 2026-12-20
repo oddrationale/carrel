@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, View } from 'react-native';
 
@@ -107,7 +108,7 @@ export default function SettingsScreen() {
           caption={folderCount === undefined ? ' ' : folderCount === 0 ? 'No folders yet' : `${plural(folderCount, 'watched folder')}`}
           trailing={needs > 0 ? <Tag kind="warn" label={`${needs} need${needs === 1 ? 's' : ''} a look`} /> : undefined}
           chevron
-          onPress={() => Alert.alert('Sources', 'Managing sources on the phone is coming in the next update. Use the web app for now.')}
+          onPress={() => router.push('/sources')}
         />
 
         <GroupLabel>Study</GroupLabel>
@@ -156,8 +157,8 @@ export default function SettingsScreen() {
         visible={sheet === 'newCards'}
         onClose={() => setSheet(null)}
         title="New cards a day"
-        note="How many new cards Study adds each day. Cards that are due are always shown."
-        options={NEW_CARDS.map((n) => ({ value: n, label: String(n) }))}
+        note="Reviews of cards you’ve already seen are never limited."
+        options={NEW_CARDS.map((n) => ({ value: n, label: String(n), detail: `About ${n / 2} minutes a day` }))}
         value={s?.newCardsPerDay ?? 20}
         onChange={(n) => update.mutate({ newCardsPerDay: n })}
       />

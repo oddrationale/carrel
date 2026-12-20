@@ -79,6 +79,15 @@ const config: ExpoConfig = {
       { abis: ['arm64-v8a', 'x86_64'], cleartextHosts: ['10.0.2.2', 'localhost', '127.0.0.1'] },
     ],
   ],
+  // Over-the-air JS/asset updates. Builds only take updates whose runtime version (a fingerprint of
+  // the native project) matches theirs, so a native change always needs a new APK.
+  runtimeVersion: { policy: 'fingerprint' },
+  updates: {
+    url: `https://u.expo.dev/${EAS_PROJECT_ID}`,
+    checkAutomatically: 'ON_LOAD',
+    // EAS builds take their channel from eas.json; this default is for local builds (`mise run apk`).
+    requestHeaders: { 'expo-channel-name': 'production' },
+  },
   extra: {
     eas: { projectId: EAS_PROJECT_ID },
   },

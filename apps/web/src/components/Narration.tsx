@@ -52,15 +52,18 @@ export function NarrationJobCard({ book, job }: { book: BookDetail; job: Job }) 
   const suggested = job.suggestedCeilingUsd ?? Math.floor(ceiling) + 1;
   // What a new ceiling would let this job spend on top of what it has spent, against what's left this month.
   const left = spending.data?.leftUsd;
-  const pausedOverLimit = paused && left != null && suggested - spent > left + 1e-9;
+  const pausedOverLimit =
+    paused && job.pauseReason === 'ceiling' && left != null && suggested - spent > left + 1e-9;
   const hasOtherAudiobook = book.editions.some((e) => e.kind === 'audiobook');
 
+  // Paused because OpenRouter ran out of credit or failed: resume with the same ceiling.
+  const stalled = paused && (job.pauseReason === 'credits' || job.pauseReason === 'error');
   const approve = useMutation({
-    mutationFn: () => api.approveCeiling(job.id, suggested),
+    mutationFn: () => api.approveCeiling(job.id, stalled ? ceiling : suggested),
     onSuccess: (j) => {
       setBookJob(qc, book.id, j);
       void qc.invalidateQueries({ queryKey: qk.spending });
-      say(`Carrying on, up to ${usd(suggested, { whole: true })}.`);
+      say(stalled ? 'Carrying on.' : `Carrying on, up to ${usd(suggested, { whole: true })}.`);
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -80,7 +83,12 @@ export function NarrationJobCard({ book, job }: { book: BookDetail; job: Job }) 
   let title = 'Making a new audiobook';
   if (stopping) parts.push('Stopping…');
   else if (paused) {
-    title = 'Paused: it reached its limit';
+    title =
+      job.pauseReason === 'credits'
+        ? 'Paused: OpenRouter is out of credit'
+        : job.pauseReason === 'error'
+          ? 'Paused: the voice service had a problem'
+          : 'Paused: it reached its limit';
     parts.push(
       `${pct(progress)}% done`,
       `${usdCents(spent)} of the ${usd(ceiling, { whole: true })} you approved`,
@@ -127,7 +135,36 @@ export function NarrationJobCard({ book, job }: { book: BookDetail; job: Job }) 
           </button>
         )}
       </div>
-      {paused && (
+      {stalled && (
+        <div className="flex flex-col gap-3 pr-2 pt-1 sm:pl-[34px]">
+          <p className="text-caption" data-testid="stalled-text">
+            {job.pauseReason === 'credits'
+              ? 'Add credit to your OpenRouter account, then resume.'
+              : `It said: “${job.error ?? 'Something went wrong'}”. Try again in a while.`}{' '}
+            The audio made so far is kept, so nothing is paid for twice.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => approve.mutate()}
+              disabled={approve.isPending}
+              data-testid="job-resume"
+            >
+              {job.pauseReason === 'credits' ? 'Resume' : 'Try again'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setAsking(true)}
+              data-testid="job-stop"
+            >
+              Stop
+            </button>
+          </div>
+        </div>
+      )}
+      {paused && !stalled && (
         <div className="flex flex-col gap-3 pr-2 pt-1 sm:pl-[34px]">
           <p className="text-caption">
             The next part would cost more than you approved, so Carrel stopped and is asking again.{' '}

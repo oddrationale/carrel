@@ -74,24 +74,37 @@ export function JobCard({
   stopping,
   onStop,
   onApproveMore,
+  onResume,
 }: {
   job: Job;
   stopping?: boolean;
   onStop: () => void;
   onApproveMore: () => void;
+  /** Paused because OpenRouter ran out of credit or failed: carry on with the same ceiling. */
+  onResume?: () => void;
 }) {
   const { colors } = useTheme();
   const paused = job.status === 'paused';
+  const stalled = paused && (job.pauseReason === 'credits' || job.pauseReason === 'error');
   const title = stopping
     ? 'Stopping…'
     : paused
-      ? job.pauseReason === 'ceiling' && job.ceilingUsd !== undefined
-        ? `Paused at your ${usdLimit(job.ceilingUsd)} ceiling`
-        : 'Paused'
+      ? job.pauseReason === 'credits'
+        ? 'Paused: OpenRouter is out of credit'
+        : job.pauseReason === 'error'
+          ? 'Paused: the voice service had a problem'
+          : job.pauseReason === 'ceiling' && job.ceilingUsd !== undefined
+            ? `Paused at your ${usdLimit(job.ceilingUsd)} ceiling`
+            : 'Paused'
       : 'Making a new audiobook';
-  const caption = paused
-    ? `${Math.round((job.progress ?? 0) * 100)}% · ${usd(job.spentUsd ?? 0)} spent. Finishing needs up to ${usdLimit(nextCeiling(job))} in all.`
-    : jobCaption(job);
+  const done = `${Math.round((job.progress ?? 0) * 100)}% · ${usd(job.spentUsd ?? 0)} spent.`;
+  const caption = !paused
+    ? jobCaption(job)
+    : job.pauseReason === 'credits'
+      ? `${done} Add credit to your OpenRouter account, then resume. The audio made so far is kept.`
+      : job.pauseReason === 'error'
+        ? `${done} It said: “${job.error ?? 'Something went wrong'}”. The audio made so far is kept.`
+        : `${done} Finishing needs up to ${usdLimit(nextCeiling(job))} in all.`;
   return (
     <View
       className="gap-2 rounded-lg bg-tonal px-4 py-3"
@@ -114,12 +127,22 @@ export function JobCard({
       {paused && !stopping ? (
         <View className="flex-row flex-wrap justify-end gap-2 pt-1">
           <Button label="Stop" variant="text" size="sm" onPress={onStop} />
-          <Button
-            label={`Approve up to ${usdLimit(nextCeiling(job))}`}
-            variant="primary"
-            size="sm"
-            onPress={onApproveMore}
-          />
+          {stalled ? (
+            <Button
+              label={job.pauseReason === 'credits' ? 'Resume' : 'Try again'}
+              variant="primary"
+              size="sm"
+              disabled={!onResume}
+              onPress={onResume}
+            />
+          ) : (
+            <Button
+              label={`Approve up to ${usdLimit(nextCeiling(job))}`}
+              variant="primary"
+              size="sm"
+              onPress={onApproveMore}
+            />
+          )}
         </View>
       ) : null}
     </View>

@@ -265,7 +265,7 @@ export async function cancelJob(ctx: Ctx, jobId: string): Promise<Job> {
   return job;
 }
 
-/** Resume a job paused at its ceiling with a new, higher ceiling. */
+/** Resume a paused job: at its ceiling with a new, higher ceiling; after running out of credit or an error, with the same one. */
 export async function approveCeiling(ctx: Ctx, jobId: string, ceilingUsd: number): Promise<Job> {
   const [row] = await ctx.sql<
     { kind: string; status: string; spent_usd: number; pause_reason: string | null }[]
@@ -280,7 +280,7 @@ export async function approveCeiling(ctx: Ctx, jobId: string, ceilingUsd: number
       'ceiling_too_low',
     );
   await ctx.sql`
-    update jobs set ceiling_usd = ${ceilingUsd}, status = 'queued', pause_reason = null, suggested_ceiling_usd = null
+    update jobs set ceiling_usd = ${ceilingUsd}, status = 'queued', pause_reason = null, suggested_ceiling_usd = null, error = null
     where id = ${jobId}::uuid`;
   if (ctx.enqueue) await ctx.enqueue(NARRATION_QUEUE, { jobId, resume: { ceilingUsd } });
   const job = (await getJob(ctx, jobId))!;

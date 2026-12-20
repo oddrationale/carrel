@@ -49,6 +49,10 @@ function useNarrationNotices() {
         'Open',
         open,
       );
+    else if (job.status === 'paused' && job.pauseReason === 'credits' && !onThatBook)
+      say('Making the audiobook paused: OpenRouter is out of credit.', 'Open', open);
+    else if (job.status === 'paused' && job.pauseReason === 'error' && !onThatBook)
+      say('Making the audiobook paused after a voice service error.', 'Open', open);
     else if (job.status === 'failed')
       say(
         `The audiobook couldn’t be made. ${job.error ?? ''}`.trim(),

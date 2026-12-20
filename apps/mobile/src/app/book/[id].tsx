@@ -302,10 +302,13 @@ export default function BookScreen() {
     setJobBusy(true);
     setJobErr(null);
     try {
+      const stalled = job.pauseReason === 'credits' || job.pauseReason === 'error';
       await client.approveCeiling(job.id, ceilingUsd);
       setSheet(null);
       snack.show(
-        `Carrying on, up to ${usdLimit(ceilingUsd)}. Carrel will tell you when it’s ready.`,
+        stalled
+          ? 'Carrying on. Carrel will tell you when it’s ready.'
+          : `Carrying on, up to ${usdLimit(ceilingUsd)}. Carrel will tell you when it’s ready.`,
       );
       await refreshJob();
     } catch (e) {
@@ -320,6 +323,7 @@ export default function BookScreen() {
       stopping={stopping === job.id}
       onStop={() => openJobSheet('stopJob')}
       onApproveMore={() => openJobSheet('ceiling')}
+      onResume={() => job && void approveCeiling(job.ceilingUsd ?? 0)}
     />
   ) : null;
 
@@ -510,6 +514,7 @@ export default function BookScreen() {
               stopping={stopping === job!.id}
               onStop={() => openJobSheet('stopJob')}
               onApproveMore={() => openJobSheet('ceiling')}
+              onResume={() => job && void approveCeiling(job.ceilingUsd ?? 0)}
             />
           </View>
         ) : canNarrate ? (

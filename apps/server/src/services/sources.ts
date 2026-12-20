@@ -151,6 +151,11 @@ export function jobFromRow(r: JobRow): Job {
     if (r.status === 'paused' && r.pause_reason === 'ceiling') {
       j.pauseReason = 'ceiling';
       if (r.suggested_ceiling_usd != null) j.suggestedCeilingUsd = Number(r.suggested_ceiling_usd);
+    } else if (
+      r.status === 'paused' &&
+      (r.pause_reason === 'credits' || r.pause_reason === 'error')
+    ) {
+      j.pauseReason = r.pause_reason;
     }
   }
   return j;

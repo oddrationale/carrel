@@ -66,6 +66,22 @@ export function ServerEvents() {
       } else if (job.status === 'failed') {
         if (job.bookId) invalidate('book', job.bookId);
         snack.show(`Couldn’t finish the audiobook. ${job.error ?? ''}`.trim());
+      } else if (
+        job.status === 'paused' &&
+        (job.pauseReason === 'credits' || job.pauseReason === 'error')
+      ) {
+        if (job.bookId) invalidate('book', job.bookId);
+        snack.show(
+          job.pauseReason === 'credits'
+            ? 'Making the audiobook paused: OpenRouter is out of credit. Nothing made so far is lost.'
+            : 'Making the audiobook paused after a voice service error. Nothing made so far is lost.',
+          {
+            action: job.bookId ? 'Open' : undefined,
+            onAction: job.bookId
+              ? () => router.push({ pathname: '/book/[id]', params: { id: job.bookId! } })
+              : undefined,
+          },
+        );
       } else if (job.status === 'paused' && job.pauseReason === 'ceiling') {
         if (job.bookId) invalidate('book', job.bookId);
         snack.show(

@@ -156,8 +156,12 @@ export const Job = z.object({
   ceilingUsd: z.number().optional(),
   /** Paid jobs: about how long until it finishes. */
   minutesLeft: z.number().optional(),
-  /** Why a paused job stopped: 'ceiling' = the next chunk would pass the ceiling. */
-  pauseReason: z.enum(['ceiling']).optional(),
+  /**
+   * Why a paused job stopped: 'ceiling' = the next chunk would pass the ceiling; 'credits' = the
+   * OpenRouter account ran out of credit; 'error' = the provider failed after work was paid for
+   * (`error` says why). The audio made so far is kept; approve-ceiling with the same ceiling resumes.
+   */
+  pauseReason: z.enum(['ceiling', 'credits', 'error']).optional(),
   /** Addition: when paused at the ceiling, the ceiling that would let it finish (whole dollars). */
   suggestedCeilingUsd: z.number().optional(),
 });

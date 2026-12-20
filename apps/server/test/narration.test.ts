@@ -49,6 +49,8 @@ const calls: SpeechCall[] = [];
 const generations = new Map<string, number>();
 let mock: Server;
 let mockUrl = '';
+/** When set, the next speech requests answer 402 (out of credit) while this returns true. */
+let outOfCredit: (() => boolean) | null = null;
 
 function mp3Of(seconds: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -149,6 +151,11 @@ function startMock(): Promise<void> {
         input: string;
         timestamp_granularities?: string[];
       };
+      if (outOfCredit?.()) {
+        res.writeHead(402, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 402, message: 'Insufficient credits' } }));
+        return;
+      }
       const timestamps = !!body.timestamp_granularities?.includes('word');
       calls.push({ model: body.model, voice: body.voice, input: body.input, timestamps });
       const id = `gen-tts-test-${calls.length}`;
@@ -662,6 +669,35 @@ describe('narration', () => {
       data: { jobId, resume: { ceilingUsd: 1 } },
     });
     expect(await runNarrationJob(ctx, jobId, { resume: { ceilingUsd: 1 } })).toBe('done');
+    expect(calls.length - first).toBe(15); // no paragraph paid twice
+  });
+
+  it('pauses and keeps the audio when OpenRouter runs out of credit, then resumes', async () => {
+    const { jobId } = await startJob('microsoft/mai-voice-2.1-flash', 'en-US-Harper');
+    const first = calls.length;
+    outOfCredit = () => calls.length - first >= 5;
+    try {
+      expect(await runNarrationJob(ctx, jobId)).toBe('paused');
+    } finally {
+      outOfCredit = null;
+    }
+    const paused = (await call('GET', `/api/v1/books/${bookId}`)).json.jobs[0];
+    expect(paused).toMatchObject({ id: jobId, status: 'paused', pauseReason: 'credits' });
+    expect(paused.error).toMatch(/credit/i);
+    expect(paused.spentUsd).toBeGreaterThan(0);
+    const [rows] = await ctx.sql<
+      { n: number }[]
+    >`select count(*)::int as n from narration_chunks where job_id = ${jobId}::uuid`;
+    expect(rows!.n).toBe(5); // the audio made so far is kept
+    // resume with the same ceiling once there's credit again
+    const ok = await call('POST', `/api/v1/jobs/${jobId}/approve-ceiling`, {
+      ceilingUsd: paused.ceilingUsd,
+    });
+    expect(ok.json.status).toBe('queued');
+    expect(ok.json.error).toBeUndefined();
+    expect(await runNarrationJob(ctx, jobId, { resume: { ceilingUsd: paused.ceilingUsd } })).toBe(
+      'done',
+    );
     expect(calls.length - first).toBe(15); // no paragraph paid twice
   });
 

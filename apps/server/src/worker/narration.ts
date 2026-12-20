@@ -34,7 +34,12 @@ import { absInLibrary, writeBookJson } from '../services/library.js';
 import { client } from '../services/ai/key.js';
 import { reconcileLater, recordUsage } from '../services/ai/spending.js';
 import { resolveVoice } from '../services/ai/voices.js';
-import type { OpenRouterClient, SpeechRequest, SpeechResult } from '../services/ai/openrouter.js';
+import {
+  OpenRouterError,
+  type OpenRouterClient,
+  type SpeechRequest,
+  type SpeechResult,
+} from '../services/ai/openrouter.js';
 import {
   ceilingFor,
   chapterSpans,
@@ -633,6 +638,19 @@ export async function runNarrationJob(
       return 'cancelled';
     }
     const msg = e instanceof Error ? e.message : String(e);
+    // Out of OpenRouter credit, or an error after audio was already paid for: pause and keep the
+    // work (finished requests are in narration_chunks), so resuming never pays twice.
+    const outOfCredit = e instanceof OpenRouterError && e.status === 402;
+    const [spent] = await sql<{ spent_usd: number | null }[]>`
+      select spent_usd from jobs where id = ${jobId}::uuid`;
+    if (outOfCredit || Number(spent?.spent_usd ?? 0) > 0) {
+      const reason = outOfCredit ? 'credits' : 'error';
+      log.warn('narration paused after an error', { jobId, reason, error: msg });
+      await sql`update jobs set status = 'paused', pause_reason = ${reason}, error = ${msg.slice(0, 500)}, minutes_left = null
+        where id = ${jobId}::uuid`;
+      await publishJob(ctx, jobId);
+      return 'paused';
+    }
     log.error('narration failed', { jobId, error: e instanceof Error ? (e.stack ?? msg) : msg });
     await discardNarrationWork(ctx, jobId);
     await sql`update jobs set status = 'failed', error = ${msg.slice(0, 500)}, finished_at = now(), minutes_left = null where id = ${jobId}::uuid`;

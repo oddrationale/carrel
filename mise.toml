@@ -25,7 +25,7 @@ depends = ["setup:js", "setup:browser", "setup:android"]
 description = "Install JS dependencies and build the shared workspace packages"
 run = [
   "pnpm install",
-  "pnpm --filter @carrel/shared --filter @carrel/client --filter @carrel/ui-tokens --filter @carrel/reader run build",
+  "vp run build:packages",
 ]
 
 [tasks."setup:browser"]
@@ -72,16 +72,31 @@ run = "pnpm dev"
 
 # ---- Checks and builds -------------------------------------------------------------------------
 
+# These call the root package.json scripts, which use Vite+ (`vp`); see vite.config.ts for fmt/lint.
+
 [tasks.build]
-description = "Build every package and app (except the APK)"
-run = "pnpm -r --filter '!@carrel/mobile' run build"
+description = "Build every package and app (except the APK), dependencies first; cached by vp"
+run = "vp run build"
 
 [tasks.typecheck]
-run = "pnpm -r run typecheck"
+description = "Build the shared packages, then run tsc in every package and app"
+run = "vp run typecheck"
 
 [tasks.test]
 description = "Run the tests (the server's API test starts a throwaway Postgres container)"
-run = "pnpm -r --if-present run test"
+run = "vp run test"
+
+[tasks.check]
+description = "Format check, lint and type-check the whole repo in one pass (vp check); --fix to fix"
+run = "vp check"
+
+[tasks.lint]
+description = "Lint the whole repo (vp lint); --fix to apply fixes"
+run = "vp lint"
+
+[tasks.fmt]
+description = "Format the whole repo in place (vp fmt); --check to only report"
+run = "vp fmt"
 
 [tasks.image]
 description = "Build the server Docker image"

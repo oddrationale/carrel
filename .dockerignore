@@ -1,6 +1,5 @@
 **/node_modules
 **/dist
-**/.turbo
 **/.expo
 **/coverage
 **/*.log

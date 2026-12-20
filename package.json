@@ -8,15 +8,17 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "turbo run build",
-    "dev": "turbo run dev",
-    "test": "turbo run test",
-    "typecheck": "turbo run typecheck",
-    "lint": "turbo run lint"
+    "build": "vp run -r --cache build",
+    "build:packages": "vp run --cache --filter './packages/*' build",
+    "dev": "vp run -r --parallel dev",
+    "test": "vp run build:packages && vp run -r test",
+    "typecheck": "vp run build:packages && vp run -r --cache typecheck",
+    "check": "vp check",
+    "lint": "vp lint",
+    "fmt": "vp fmt"
   },
   "devDependencies": {
     "playwright-core": "1.60.0",
-    "turbo": "^2",
     "typescript": "^5.9",
     "vite-plus": "catalog:"
   }

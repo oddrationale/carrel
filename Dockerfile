@@ -11,7 +11,7 @@ FROM ${NODE_IMAGE} AS build
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=1
 WORKDIR /src
 
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json turbo.json ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json vite.config.ts ./
 # pnpm version from "packageManager" in package.json
 RUN npm install -g --no-fund --no-audit "$(node -p "require('./package.json').packageManager")" \
  && pnpm config set store-dir /pnpm/store
@@ -23,10 +23,12 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     [ -f packages/reader/package.json ] && filters="$filters --filter @carrel/reader..."; \
     pnpm install --frozen-lockfile $filters
 
-# shared -> client -> server, then the web app and the reader bundle when they exist.
-RUN pnpm --filter @carrel/shared --filter @carrel/client --filter @carrel/server run build \
- && if [ -f packages/reader/package.json ]; then pnpm --filter "@carrel/reader..." --if-present run build; fi \
- && if [ -f apps/web/package.json ]; then pnpm --filter "@carrel/web..." --if-present run build; fi
+# Vite+ (`vp run`, from the vite-plus devDependency) builds the server, the web app and the reader
+# bundle with their workspace dependencies first (shared -> client -> server/web, reader -> web).
+RUN filters='--filter @carrel/server...'; \
+    [ -f packages/reader/package.json ] && filters="$filters --filter @carrel/reader..."; \
+    [ -f apps/web/package.json ] && filters="$filters --filter @carrel/web..."; \
+    pnpm exec vp run --fail-if-no-match $filters build
 
 # Self-contained server with production dependencies only; static files staged (empty when not built).
 RUN pnpm --filter @carrel/server deploy --prod /out/server \

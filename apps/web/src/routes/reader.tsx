@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronLeft, List, Minus, Plus, Search, X, CornerDownLeft, Undo2 } from 'lucide-react'
+import { ChevronDown, ChevronLeft, Headphones, List, Minus, Plus, Search, X, CornerDownLeft, Undo2 } from 'lucide-react'
 import { createReader, type ReaderHandle, type ReaderTheme, type ReaderTocItem, type RelocateEvent, type SearchHit } from '@carrel/reader'
-import type { Progress } from '@carrel/shared'
+import type { BookDetail, Progress } from '@carrel/shared'
 import { api, errorMessage, qk } from '../lib/api'
 import { readerRoute } from '../router'
 import { usePref } from '../lib/prefs'
 import { useIsDark } from '../lib/theme'
 import { pct, plural } from '../lib/format'
 import { Spinner } from '../components/ui'
+import { ReadAlongBar, useReadAlong } from '../audio/ReadAlong'
+import { useSnack } from '../components/Snackbar'
 
 const PALETTE: Record<ReaderTheme, { bg: string; ink: string; muted: string; border: string; tonal: string; surface: string }> = {
   light: { bg: '#fafaf9', ink: '#1c1c1a', muted: '#62625d', border: '#e4e4e0', tonal: '#e3f1ec', surface: '#ffffff' },
@@ -48,6 +50,7 @@ export function ReaderPage() {
       editionId={editionId}
       bookId={bookId}
       bookTitle={book.data?.title ?? edition.data.title}
+      book={book.data}
       fileUrl={file.url}
       saved={saved.data ?? null}
       search={search}
@@ -65,6 +68,7 @@ function ReaderView({
   editionId,
   bookId,
   bookTitle,
+  book,
   fileUrl,
   saved,
   search,
@@ -72,9 +76,10 @@ function ReaderView({
   editionId: string
   bookId?: string
   bookTitle: string
+  book?: BookDetail
   fileUrl: string
   saved: Progress | null
-  search: { href?: string; q?: string; cfi?: string; fraction?: number }
+  search: { href?: string; q?: string; cfi?: string; fraction?: number; along?: 1 }
 }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -92,6 +97,23 @@ function ReaderView({
   const [toc, setToc] = useState<ReaderTocItem[]>([])
   const [panel, setPanel] = useState<Panel>(null)
   const [fromHit, setFromHit] = useState(false)
+  const say = useSnack()
+
+  // ---- read-along ---------------------------------------------------------------------------
+  const readAlong = book?.readAlong && book.readAlong.ebookEditionId === editionId ? book.readAlong : null
+  const along = useReadAlong({ reader: readerRef, ready, readAlong, book, currentHref: loc?.locator.href })
+  const seekRef = useRef(along.seekToSpan)
+  seekRef.current = along.seekToSpan
+  const autoAlong = useRef(search.along === 1)
+  useEffect(() => {
+    if (ready && readAlong && autoAlong.current) {
+      autoAlong.current = false
+      void along.start({ fromAudio: true })
+    }
+  }, [ready, readAlong]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (along.state.error) say(along.state.error)
+  }, [along.state.error, say])
 
   // ---- progress saving ----------------------------------------------------------------------
   const latest = useRef<RelocateEvent | null>(null)
@@ -180,6 +202,7 @@ function ReaderView({
         saveTimer.current = window.setTimeout(() => void saveNow(false), 1500)
       },
       onToc: (items) => setToc(items),
+      onReadAlongSeek: ({ spanIndex }) => seekRef.current(spanIndex),
       onReady: () => setReady(true),
       onError: (err) => setError(err.message || 'The book couldn’t be opened.'),
     })
@@ -278,9 +301,23 @@ function ReaderView({
           </span>
         </button>
         <span className="hidden flex-1 sm:block" />
+        {readAlong && (
+          <button
+            type="button"
+            className="iconbtn"
+            style={along.state.on ? { color: 'var(--color-primary)', background: pal.tonal } : { color: pal.ink }}
+            aria-label="Read along with the audiobook"
+            aria-pressed={along.state.on}
+            onClick={() => (along.state.on ? along.stop() : void along.start())}
+            disabled={!ready}
+            data-testid="along-button"
+          >
+            <Headphones size={22} />
+          </button>
+        )}
         <button
           type="button"
-          className="iconbtn"
+          className={`iconbtn ${readAlong ? 'max-sm:!hidden' : ''}`}
           style={{ color: pal.ink }}
           aria-label="Chapters"
           aria-pressed={panel === 'toc'}
@@ -368,26 +405,31 @@ function ReaderView({
         )}
       </div>
 
-      <footer className="flex h-10 flex-none items-center justify-between gap-4 px-4 text-[13px] leading-[18px] tabular sm:px-6" style={{ color: pal.muted }}>
-        <span data-testid="reader-footer" aria-live="off">
-          {footer}
-        </span>
-        {fromHit && saved?.locator?.cfi && (
-          <button
-            type="button"
-            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium hover:bg-[color-mix(in_srgb,currentColor_8%,transparent)]"
-            style={{ color: pal.ink }}
-            onClick={() => {
-              setFromHit(false)
-              saveAfter.current = 0
-              readerRef.current?.clearHighlights()
-              void readerRef.current?.goTo({ cfi: saved.locator.cfi })
-            }}
-          >
-            <Undo2 size={16} /> Back to your place{saved.label ? ` · ${saved.label}` : ''}
-          </button>
-        )}
-      </footer>
+      {along.state.on && <style>{`:root{--snack-bottom:88px}`}</style>}
+      {along.state.on ? (
+        <ReadAlongBar pal={pal} state={along.state} onToggle={along.toggle} onClose={along.stop} />
+      ) : (
+        <footer className="flex h-10 flex-none items-center justify-between gap-4 px-4 text-[13px] leading-[18px] tabular sm:px-6" style={{ color: pal.muted }}>
+          <span data-testid="reader-footer" aria-live="off">
+            {footer}
+          </span>
+          {fromHit && saved?.locator?.cfi && (
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium hover:bg-[color-mix(in_srgb,currentColor_8%,transparent)]"
+              style={{ color: pal.ink }}
+              onClick={() => {
+                setFromHit(false)
+                saveAfter.current = 0
+                readerRef.current?.clearHighlights()
+                void readerRef.current?.goTo({ cfi: saved.locator.cfi })
+              }}
+            >
+              <Undo2 size={16} /> Back to your place{saved.label ? ` · ${saved.label}` : ''}
+            </button>
+          )}
+        </footer>
+      )}
     </div>
   )
 }

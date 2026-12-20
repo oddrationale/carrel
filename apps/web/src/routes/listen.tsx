@@ -12,7 +12,7 @@ import { Spinner } from '../components/ui'
 import { useSnack } from '../components/Snackbar'
 import { clock, left } from '../lib/format'
 
-const SPEEDS = [0.8, 1, 1.2, 1.5, 1.75, 2]
+export const SPEEDS = [0.8, 1, 1.2, 1.5, 1.75, 2]
 const SLEEPS: { label: string; value: 'off' | 'chapter' | number }[] = [
   { label: 'Off', value: 'off' },
   { label: '15 min', value: 15 },
@@ -21,7 +21,7 @@ const SLEEPS: { label: string; value: 'off' | 'chapter' | number }[] = [
   { label: '60 min', value: 60 },
   { label: 'End of chapter', value: 'chapter' },
 ]
-const speedLabel = (r: number) => `${r === 1 ? '1' : String(r)}×`
+export const speedLabel = (r: number) => `${r === 1 ? '1' : String(r)}×`
 
 export function ListenPage() {
   const { editionId } = useParams({ from: '/authed/listen/$editionId' })
@@ -92,6 +92,7 @@ export function ListenPage() {
   const chLen = ch ? ch.endMs - ch.startMs : a.durationMs
   const ebook = book.data?.editions.find((e) => e.kind === 'ebook' && e.format === 'epub')
   const jump = book.data?.jump && book.data.jump.to === 'audiobook' ? book.data.jump : undefined
+  const readAlongEbook = book.data?.readAlong?.ebookEditionId
   const sleepLabel =
     a.sleep.kind === 'time' ? `${Math.max(1, Math.round((a.sleep.endsAt - Date.now()) / 60000))} min` : a.sleep.kind === 'chapter' ? 'End of chapter' : 'Sleep'
 
@@ -188,7 +189,7 @@ export function ListenPage() {
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className={`grid gap-2 ${readAlongEbook ? 'grid-cols-4' : 'grid-cols-3'}`}>
             <Tool label="Speed" onClick={() => setSheet('speed')} aria={`Playback speed, ${speedLabel(a.rate)}`}>
               <span className="text-[17px] leading-6 font-semibold tabular">{speedLabel(a.rate)}</span>
             </Tool>
@@ -198,6 +199,15 @@ export function ListenPage() {
             <Tool label="Chapters" onClick={() => setSheet('chapters')} aria="Chapters">
               <List size={22} strokeWidth={1.75} />
             </Tool>
+            {readAlongEbook && (
+              <Tool
+                label="Read along"
+                aria="Read along in the ebook"
+                onClick={() => void navigate({ to: '/read/$editionId', params: { editionId: readAlongEbook }, search: { along: 1 } })}
+              >
+                <BookOpen size={22} strokeWidth={1.75} />
+              </Tool>
+            )}
           </div>
           {a.error && <p className="text-caption text-danger">{a.error}</p>}
           <p className="text-caption text-text-muted">
@@ -333,7 +343,7 @@ function Seek({ posMs, lenMs, rate, onSeek }: { posMs: number; lenMs: number; ra
   )
 }
 
-function ChoiceDialog<T extends string | number>({
+export function ChoiceDialog<T extends string | number>({
   open,
   title,
   options,

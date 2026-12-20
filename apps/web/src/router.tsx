@@ -89,7 +89,7 @@ export const settingsRoute = createRoute({ getParentRoute: () => shellRoute, pat
 export const sourcesRoute = createRoute({ getParentRoute: () => shellRoute, path: 'settings/sources', component: SourcesPage })
 export const providersRoute = createRoute({ getParentRoute: () => shellRoute, path: 'settings/providers', component: ProvidersPage })
 
-export type ReaderSearch = { href?: string; q?: string; cfi?: string; fraction?: number }
+export type ReaderSearch = { href?: string; q?: string; cfi?: string; fraction?: number; along?: 1 }
 export const readerRoute = createRoute({
   getParentRoute: () => authedRoute,
   path: 'read/$editionId',
@@ -98,6 +98,7 @@ export const readerRoute = createRoute({
     q: str(s.q),
     cfi: str(s.cfi),
     fraction: num(s.fraction),
+    along: s.along === 1 || s.along === '1' ? 1 : undefined,
   }),
   component: ReaderPage,
 })

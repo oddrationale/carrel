@@ -91,6 +91,10 @@ export default function RootLayout() {
               void stopPlayback(false);
               queryClient.clear();
             }}
+            onServerChanged={() => {
+              void stopPlayback(false);
+              queryClient.clear();
+            }}
           >
             <SnackbarProvider>
               <RootStack />

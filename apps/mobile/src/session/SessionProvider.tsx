@@ -1,4 +1,4 @@
-import { createClient, type User } from '@carrel/client';
+import { ApiError, createClient, type User } from '@carrel/client';
 import * as Device from 'expo-device';
 import {
   createContext,
@@ -35,6 +35,12 @@ interface SessionContextValue {
   clientFor: (baseUrl: string) => CarrelClient;
   signIn: (baseUrl: string, email: string, password: string) => Promise<User>;
   signOut: () => Promise<void>;
+  /**
+   * Point this phone at a new address for the same server (a new domain, say).
+   * Keeps the sign-in when the server accepts the current token there; otherwise
+   * returns 'signInNeeded' and changes nothing.
+   */
+  moveServer: (url: string) => Promise<'moved' | 'signInNeeded'>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -63,9 +69,12 @@ export function clientFor(
 export function SessionProvider({
   children,
   onSignedOut,
+  onServerChanged,
 }: {
   children: ReactNode;
   onSignedOut?: () => void;
+  /** The signed-in server moved to a new address: drop anything tied to the old one. */
+  onServerChanged?: () => void;
 }) {
   const [status, setStatus] = useState<SessionContextValue['status']>('loading');
   const [session, setSession] = useState<Session | null>(null);
@@ -151,6 +160,28 @@ export function SessionProvider({
     await clearLocal();
   }, [session, clearLocal]);
 
+  const moveServer = useCallback(
+    async (url: string) => {
+      if (!session) return 'signInNeeded' as const;
+      const token = session.token;
+      try {
+        const me = await clientFor(url, () => token).me();
+        if (me.user.id !== session.user.id) return 'signInNeeded' as const;
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          return 'signInNeeded' as const;
+        }
+        throw e;
+      }
+      await storage.set(KEYS.serverUrl, url);
+      onServerChanged?.();
+      setServerUrlState(url);
+      setSession({ ...session, serverUrl: url });
+      return 'moved' as const;
+    },
+    [session, onServerChanged],
+  );
+
   const value = useMemo<SessionContextValue>(
     () => ({
       status,
@@ -161,8 +192,9 @@ export function SessionProvider({
       clientFor: (u) => clientFor(u),
       signIn,
       signOut,
+      moveServer,
     }),
-    [status, session, serverUrl, setServerUrl, client, signIn, signOut],
+    [status, session, serverUrl, setServerUrl, client, signIn, signOut, moveServer],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

@@ -22,7 +22,8 @@ import { TextField } from '@/components/TextField';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme, type ThemePreference } from '@/theme/ThemeProvider';
 import { usd, usdLimit } from '@/lib/format';
-import { displayHost } from '@/lib/url';
+import { displayHost, normalizeServerUrl } from '@/lib/url';
+import { connectError } from '@/lib/connectError';
 import { AI_ON_CAPTION } from '@/narration/copy';
 import { useSnackbar } from '@/ui/Snackbar';
 
@@ -39,7 +40,7 @@ function plural(n: number, one: string, many = `${one}s`) {
 }
 
 export default function SettingsScreen() {
-  const { session, signOut } = useSession();
+  const { session, signOut, moveServer, setServerUrl } = useSession();
   const { preference, setPreference } = useTheme();
   const qc = useQueryClient();
   const status = useServerStatus();
@@ -48,7 +49,12 @@ export default function SettingsScreen() {
   const sources = useSources();
   const home = useLibraryHome();
   const snack = useSnackbar();
-  const [sheet, setSheet] = useState<null | 'appearance' | 'newCards' | 'librarian'>(null);
+  const [sheet, setSheet] = useState<null | 'appearance' | 'newCards' | 'librarian' | 'server'>(
+    null,
+  );
+  const [address, setAddress] = useState('');
+  const [addressErr, setAddressErr] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
   const [name, setName] = useState('');
   const [nameErr, setNameErr] = useState<string | null>(null);
 
@@ -116,6 +122,52 @@ export default function SettingsScreen() {
     setSheet(null);
   }
 
+  function openServer() {
+    setAddress(host);
+    setAddressErr(null);
+    setSheet('server');
+  }
+
+  async function saveServer() {
+    const url = normalizeServerUrl(address);
+    if (!url) {
+      setAddressErr('Enter an address like carrel.example.com.');
+      return;
+    }
+    if (url === session?.serverUrl) {
+      setSheet(null);
+      void status.refetch();
+      return;
+    }
+    setMoving(true);
+    setAddressErr(null);
+    try {
+      const result = await moveServer(url);
+      if (result === 'moved') {
+        setSheet(null);
+        snack.show(`Now using ${displayHost(url)}`);
+        return;
+      }
+      setSheet(null);
+      Alert.alert(
+        'Sign in again?',
+        `${displayHost(url)} didn’t recognise this phone’s sign-in. Sign out here and sign in there?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Sign in',
+            // Remember the new address first, so the connect screen offers it.
+            onPress: () => void setServerUrl(url).then(signOut),
+          },
+        ],
+      );
+    } catch (e) {
+      setAddressErr(connectError(e, url));
+    } finally {
+      setMoving(false);
+    }
+  }
+
   function confirmSignOut() {
     Alert.alert('Sign out?', `This phone will forget ${host}. Your library stays on the server.`, [
       { text: 'Cancel', style: 'cancel' },
@@ -143,7 +195,8 @@ export default function SettingsScreen() {
               </Text>
             </View>
           }
-          onPress={() => status.refetch()}
+          chevron
+          onPress={openServer}
         />
 
         <GroupLabel>Library</GroupLabel>
@@ -240,6 +293,43 @@ export default function SettingsScreen() {
         value={s?.newCardsPerDay ?? 20}
         onChange={(n) => update.mutate({ newCardsPerDay: n })}
       />
+      <Sheet
+        visible={sheet === 'server'}
+        onClose={() => setSheet(null)}
+        title="Home server"
+        closeButton={false}
+        footer={
+          <>
+            <View className="flex-1" />
+            <Button label="Cancel" onPress={() => setSheet(null)} />
+            <Button
+              label="Save"
+              variant="primary"
+              loading={moving}
+              onPress={() => void saveServer()}
+            />
+          </>
+        }
+      >
+        <View className="gap-3 px-6">
+          <TextField
+            label="Address"
+            value={address}
+            onChangeText={(t) => {
+              setAddress(t);
+              setAddressErr(null);
+            }}
+            autoFocus
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            returnKeyType="done"
+            onSubmitEditing={() => void saveServer()}
+            hint="If it’s the same server at a new address, you stay signed in."
+            error={addressErr}
+          />
+        </View>
+      </Sheet>
       <Sheet
         visible={sheet === 'librarian'}
         onClose={() => setSheet(null)}

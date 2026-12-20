@@ -8,10 +8,7 @@
     "build:packages": "vp run --cache --filter './packages/*' build",
     "dev": "vp run -r --parallel dev",
     "test": "vp run build:packages && vp run -r test",
-    "typecheck": "vp run build:packages && vp run -r --cache typecheck",
-    "check": "vp check",
-    "lint": "vp lint",
-    "fmt": "vp fmt"
+    "typecheck": "vp run build:packages && vp run -r --cache typecheck"
   },
   "devDependencies": {
     "playwright-core": "1.60.0",

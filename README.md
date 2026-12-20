@@ -13,7 +13,7 @@ Status: first build (Phase 1 + Study). See `docs/BUILD-PLAN.md`, `docs/tech-desi
 Prerequisites: **[mise](https://mise.jdx.dev)** and a container runtime, **Docker or Podman**
 (for the dev database and the tests). On Omarchy both are already installed; rootless Podman works
 without sudo, and Docker works once you've opted in to sudoless Docker. mise installs everything else:
-Node, pnpm, JDK 21, the Android SDK, ffmpeg and Python.
+Node, pnpm, [Vite+](https://viteplus.dev) (`vp`), JDK 21, the Android SDK, ffmpeg and Python.
 
 ```sh
 mise trust && mise install   # tools from mise.toml
@@ -23,9 +23,25 @@ mise run dev                 # Postgres container + server and worker on http://
 mise run dev:web             # optional: Vite dev server for the web app with hot reload
 ```
 
-`mise tasks` lists the rest: `build`, `typecheck`, `test`, `image`, `apk` (signed APK in `dist-apk/`),
-`emulator`, `db:reset`, `db:psql`. The scripts use Docker when it works without sudo and Podman
-otherwise; set `CONTAINER_RUNTIME` to choose.
+`mise tasks` lists the rest: `check`, `build`, `typecheck`, `test`, `image`, `apk` (signed APK in
+`dist-apk/`), `emulator`, `db:reset`, `db:psql`. The scripts use Docker when it works without sudo and
+Podman otherwise; set `CONTAINER_RUNTIME` to choose.
+
+The JS toolchain is Vite+ (`vp`, pinned in `mise.toml` and as the root `vite-plus` devDependency);
+mise keeps managing Node and pnpm. Workspace format and lint settings live in the root
+`vite.config.ts`.
+
+```sh
+mise run check               # format check, lint and type-check everything in one pass (vp check)
+mise run check --fix         # ...and fix what can be fixed; or `mise run fmt` / `mise run lint`
+mise run build               # build all packages and apps, dependencies first (vp run, cached)
+mise run typecheck           # tsc in every package
+mise run test                # server tests (start a throwaway Postgres container) and reader tests
+```
+
+`vp run <script>` runs a package.json script with Vite+'s task runner: from the root, `vp run -r build`
+runs it in every package in dependency order, `vp run --filter @carrel/web build` in one. The Android
+app builds with Expo/Metro (`mise run apk`), not Vite+, but `vp check` covers it.
 
 The APK is signed with a key kept outside the repo in `~/.config/carrel/` (created on the first
 `mise run apk`). Copy that folder to any machine you build releases on: Android only installs an update

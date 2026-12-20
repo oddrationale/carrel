@@ -20,7 +20,7 @@ TypeScript everywhere |
 Types shared by server, web and mobile
 |  | 
 Monorepo | 
-pnpm workspaces + Turborepo | 
+pnpm workspaces + Vite+ (vp run, vp check) | 
 Fast, simple, widely used
 |  | 
 Server runtime | 

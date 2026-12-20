@@ -1,10 +1,10 @@
 // Quick look: node e2e/look.mjs <path> [width] [height] [out] [dark]
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
-const { chromium } = require(process.env.PLAYWRIGHT_CORE ?? '/home/dariel/.t3/runtime/versions/0.1.0/node_modules/playwright-core')
+const { chromium } = require(process.env.PLAYWRIGHT_CORE ?? 'playwright-core')
 const [path = '/', w = '1440', h = '900', out = '/tmp/look.png', dark] = process.argv.slice(2)
 const BASE = process.env.BASE ?? 'http://localhost:5173'
-const browser = await chromium.launch({ executablePath: `${process.env.HOME}/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`, args: ['--autoplay-policy=no-user-gesture-required'] })
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ['--autoplay-policy=no-user-gesture-required'] })
 const ctx = await browser.newContext({ viewport: { width: +w, height: +h }, colorScheme: dark ? 'dark' : 'light' })
 const page = await ctx.newPage()
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log('console:', m.type(), m.text().slice(0, 300)) })

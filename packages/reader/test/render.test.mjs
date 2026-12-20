@@ -31,7 +31,6 @@ const loadPlaywright = () => {
   const candidates = [
     process.env.PLAYWRIGHT_CORE,
     'playwright-core',
-    join(homedir(), '.t3/runtime/versions/0.1.0/node_modules/playwright-core'),
   ].filter(Boolean)
   for (const c of candidates) {
     try {

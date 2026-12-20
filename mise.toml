@@ -1,0 +1,97 @@
+# Carrel development environment.
+# Prerequisites: mise and a container runtime (Docker or Podman). Everything else comes from here:
+#   mise trust && mise install && mise run setup
+# Then `mise tasks` lists what you can run.
+
+[tools]
+node = "24"                 # matches the server image (Node 24 LTS)
+pnpm = "12.30.1"            # matches package.json "packageManager"
+java = "temurin-21"         # Android/Gradle build
+android-sdk = "24.0"        # command-line tools; sets ANDROID_HOME. Packages come from `mise run setup:android`
+ffmpeg = "9.1.0"            # ffprobe/ffmpeg for importing audiobooks
+python = "3.13"             # used by scripts/fetch-samples.sh
+
+[env]
+CARREL_ROOT = "{{config_root}}"
+
+# ---- Setup -------------------------------------------------------------------------------------
+
+[tasks.setup]
+description = "One-time setup: JS dependencies, test browser and Android SDK packages"
+depends = ["setup:js", "setup:browser", "setup:android"]
+
+[tasks."setup:js"]
+description = "Install JS dependencies and build the shared workspace packages"
+run = [
+  "pnpm install",
+  "pnpm --filter @carrel/shared --filter @carrel/client --filter @carrel/ui-tokens --filter @carrel/reader run build",
+]
+
+[tasks."setup:browser"]
+description = "Download the headless Chromium used by the reader test and web screenshots"
+depends = ["setup:js"]
+run = "pnpm exec playwright-core install chromium"
+
+[tasks."setup:android"]
+description = "Install the Android SDK packages the app build needs (into mise's ANDROID_HOME)"
+run = "scripts/dev/android-sdk.sh"
+
+# ---- Local server ------------------------------------------------------------------------------
+
+[tasks.db]
+description = "Start the dev Postgres container (localhost:55432). Also: db:down, db:reset, db:psql"
+run = "scripts/dev/db.sh up"
+
+[tasks."db:down"]
+run = "scripts/dev/db.sh down"
+
+[tasks."db:reset"]
+description = "Delete and recreate the dev database"
+run = "scripts/dev/db.sh reset"
+
+[tasks."db:psql"]
+run = "scripts/dev/db.sh psql"
+
+[tasks.samples]
+description = "Download a small public-domain sample library into data/sources (SAMPLES_SMALL=0 for all of it)"
+env = { SAMPLES_SMALL = "1" }
+run = "scripts/fetch-samples.sh data/sources"
+
+[tasks.dev]
+description = "Run the server and worker on http://localhost:3000 against the dev database"
+depends = ["db"]
+dir = "{{config_root}}/apps/server"
+env = { DATABASE_URL = "postgres://carrel:carrel@localhost:55432/carrel", PUBLIC_URL = "http://localhost:3000", SESSION_SECRET = "dev-only-not-secret", LIBRARY_DIR = "{{config_root}}/data/library", SOURCES_DIR = "{{config_root}}/data/sources", PORT = "3000" }
+run = "mkdir -p {{config_root}}/data/library {{config_root}}/data/sources && pnpm dev"
+
+[tasks."dev:web"]
+description = "Run the web app's Vite dev server (proxies the API to :3000; start `mise run dev` too)"
+dir = "{{config_root}}/apps/web"
+run = "pnpm dev"
+
+# ---- Checks and builds -------------------------------------------------------------------------
+
+[tasks.build]
+description = "Build every package and app (except the APK)"
+run = "pnpm -r --filter '!@carrel/mobile' run build"
+
+[tasks.typecheck]
+run = "pnpm -r run typecheck"
+
+[tasks.test]
+description = "Run the tests (the server's API test starts a throwaway Postgres container)"
+run = "pnpm -r --if-present run test"
+
+[tasks.image]
+description = "Build the server Docker image"
+run = '$("scripts/dev/container.sh") build -t carrel .'
+
+# ---- Android -----------------------------------------------------------------------------------
+
+[tasks.apk]
+description = "Build the release-signed APK into dist-apk/ (key in ~/.config/carrel, created on first run)"
+run = "bash apps/mobile/scripts/build-apk.sh"
+
+[tasks.emulator]
+description = "Start a headless Android test emulator (carrel-test); add -- --window for a window"
+run = "scripts/dev/emulator.sh"

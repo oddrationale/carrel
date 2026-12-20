@@ -10,20 +10,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
-const { chromium } = require(process.env.PLAYWRIGHT_CORE ?? '/home/dariel/.t3/runtime/versions/0.1.0/node_modules/playwright-core')
+const { chromium } = require(process.env.PLAYWRIGHT_CORE ?? 'playwright-core')
 const here = path.dirname(fileURLToPath(import.meta.url))
 const BASE = process.env.BASE ?? 'http://localhost:5173'
 const EMAIL = process.env.EMAIL ?? 'owner@carrel.local'
 const PASSWORD = process.env.PASSWORD ?? 'carrel-dev-password'
 const OUT = process.env.OUT ?? path.resolve(here, '../../../data/web-shots')
 const ONLY = process.env.ONLY
-const CHROME =
-  process.env.CHROMIUM ??
-  (() => {
-    const root = `${process.env.HOME}/.cache/ms-playwright`
-    const dir = readdirSync(root).filter((d) => d.startsWith('chromium-')).sort().pop()
-    return `${root}/${dir}/chrome-linux64/chrome`
-  })()
+// Uses the Chromium from `mise run setup:browser` unless CHROMIUM points at another one.
+const CHROME = process.env.CHROMIUM
 
 mkdirSync(OUT, { recursive: true })
 const results = []

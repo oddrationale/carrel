@@ -11,6 +11,8 @@ export interface ReaderLocator {
   href?: string
   /** 0..1 through the whole book (by text size). */
   fraction?: number
+  /** Paragraph index in `href`, numbered as the server's `text_segments.para`. Only `readAlong.spanAt` reads it. */
+  para?: number
 }
 
 export interface RelocateEvent {
@@ -51,6 +53,63 @@ export interface TapEvent {
   y: number
 }
 
+/** What one read-along span covers: a phrase (part of a paragraph) or a whole paragraph. */
+export type ReadAlongGranularity = 'phrase' | 'paragraph'
+
+/**
+ * One timed piece of narration, as the server's alignment gives it. The text it covers is
+ * addressed the way the server stores the book's text (`text_segments`): a spine item and the
+ * index of a paragraph in it, counted exactly as `extractParagraphs` in
+ * apps/server/src/worker/epub.ts counts them (see src/paragraphs.ts).
+ */
+export interface ReadAlongSpan {
+  /** Spine item href as the server stores it, a path in the EPUB zip, e.g. `epub/text/chapter-1.xhtml`. */
+  href: string
+  /** 0-based paragraph index within that spine item (`text_segments.para`). */
+  para: number
+  /**
+   * Character offsets into that paragraph's text, as the server extracted it (whitespace runs
+   * collapsed to one space, trimmed). UTF-16 code units, `end` exclusive. Absent = the whole paragraph.
+   */
+  start?: number
+  end?: number
+  /** Where the span is in the audio, in ms. */
+  startMs: number
+  endMs: number
+}
+
+export interface ReadAlongSeekEvent {
+  /** Index into the spans given to `readAlong.setSpans`. */
+  spanIndex: number
+}
+
+export interface ReadAlongHandle {
+  /**
+   * Turn read-along on with these spans (in audio order); replaces any earlier ones. While spans are
+   * set, a tap on a paragraph that has a span emits `onReadAlongSeek` instead of `onTap`.
+   */
+  setSpans(spans: ReadAlongSpan[], granularity: ReadAlongGranularity): void
+  /**
+   * Show span `index` as the spoken text (tint + margin rule), or nothing (`null`). Goes to the
+   * span's section and keeps the span in view, unless the reader scrolled or turned a page in the
+   * last 4 seconds (then it only draws, if the span is on screen; the page follows again on a later call).
+   */
+  highlight(index: number | null): Promise<void>
+  /**
+   * The first span at or after a place (default: the current reading place), i.e. the span to
+   * start the audio from. `null` if no span is at or after it.
+   */
+  spanAt(locator?: ReaderLocator | string | null): Promise<number | null>
+  /** The text span `index` covers, as the reader finds it in the book (normalised whitespace). */
+  textOf(index: number): Promise<string | null>
+  /** Remove the spans and the highlight; taps are taps again. */
+  clear(): void
+  /** Whether spans are set. */
+  readonly active: boolean
+  /** The highlighted span, if any. */
+  readonly current: number | null
+}
+
 export interface ReaderOptions {
   /** URL of the EPUB file. It is fetched with `fetch(bookUrl)`, so it may carry `?t=<token>`. */
   bookUrl: string
@@ -65,6 +124,8 @@ export interface ReaderOptions {
   onError?(error: Error): void
   /** A tap on the text that wasn't a link or a selection (apps use it to toggle their chrome). */
   onTap?(e: TapEvent): void
+  /** While read-along is on: a tap on a paragraph asks for the audio to jump to this span. */
+  onReadAlongSeek?(e: ReadAlongSeekEvent): void
   /** Override the `fetch` used to download the book (e.g. to add headers). */
   fetch?: typeof fetch
 }
@@ -98,5 +159,7 @@ export interface ReaderHandle {
   /** The last reported place, if any. */
   readonly location: RelocateEvent | null
   readonly toc: ReaderTocItem[]
+  /** Read-along with an aligned audiobook: spans, the spoken highlight, tap to seek. */
+  readonly readAlong: ReadAlongHandle
   destroy(): void
 }

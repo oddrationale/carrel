@@ -11,6 +11,7 @@ import { searchMatcher } from '../vendor/foliate-js/search.js'
 import { textWalker } from '../vendor/foliate-js/text-walker.js'
 import { prettyLabel } from './labels.js'
 import { drawHit, drawPlace, sentenceRangeAt, textLeftOf } from './marks.js'
+import { createReadAlong } from './read-along.js'
 import {
   DEFAULT_FONT_SIZE,
   bookCss,
@@ -21,6 +22,7 @@ import {
 } from './theme.js'
 import type {
   GoToOptions,
+  ReadAlongHandle,
   ReaderHandle,
   ReaderLocator,
   ReaderOptions,
@@ -102,6 +104,13 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   /** Scroll offset of the last relocate, to tell a reader's scroll from re-anchoring. */
   let lastStart = 0
   let hit: Mark | null = null
+  /** When the reader last scrolled or turned a page themselves (read-along holds off after it). */
+  let lastUserMove = -Infinity
+  /** Read-along is moving the page until this time; scrolls before it aren't the reader's. */
+  let autoMoveUntil = -Infinity
+  const userMoved = () => {
+    lastUserMove = performance.now()
+  }
   /** TOC fragments per section index, in book order (for "minutes left in chapter"). */
   const tocFragments = new Map<number, string[]>()
   const tocLabelBySection = new Map<number, string>()
@@ -217,6 +226,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   const redrawMarks = () => {
     if (place) addMark(PLACE_KEY, place)
     if (hit) addMark(HIT_KEY, hit)
+    readAlong.redraw()
   }
   const anchorRange = (resolved: FoliateResolved | undefined): Range | null => {
     const c = current()
@@ -321,6 +331,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       sectionCount: book.sections.length,
     }
     opts.onRelocate?.(location)
+    readAlong.onRelocate()
   }
 
   // ---- per-section wiring --------------------------------------------------------------
@@ -330,6 +341,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   let wheelStartedAtEdge: 1 | -1 | 0 = 0
   const onWheel = (e: WheelEvent) => {
     clearPlace()
+    userMoved()
     const now = e.timeStamp || performance.now()
     if (now - wheelLast > 350) {
       // a new gesture: only an edge it *starts* at may turn the section
@@ -352,7 +364,10 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     const t = e.changedTouches[0]
     if (t) touch = { y: t.screenY, end: atEnd(), start: atStart() }
   }
-  const onTouchMove = () => clearPlace()
+  const onTouchMove = () => {
+    clearPlace()
+    userMoved()
+  }
   const onTouchEnd = (e: TouchEvent) => {
     const t = e.changedTouches[0]
     const s = touch
@@ -368,6 +383,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     const r = renderer()
     if (!r) return Promise.resolve()
     clearPlace()
+    userMoved()
     const lh = lineHeight()
     const distance = unit === 'page' ? Math.max(lh, Math.floor((r.size - lh * 2) / lh) * lh) : lh * 3
     return dir > 0 ? r.next(distance) : r.prev(distance)
@@ -412,6 +428,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       if (isInteractive(ev.target)) return
       const sel = doc.getSelection()
       if (sel && !sel.isCollapsed && sel.toString().trim()) return
+      if (readAlong.active && readAlong.onClick(doc, index, ev.clientX, ev.clientY, ev.target)) return
       const frame = win?.frameElement?.getBoundingClientRect()
       emitTap((frame?.left ?? 0) + ev.clientX, (frame?.top ?? 0) + ev.clientY)
     })
@@ -526,7 +543,10 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     listen(r, 'scroll', () => {
       setFade(r.start > 1)
       // Any scroll that isn't the paginator re-anchoring (which relocates first) is the reader's.
-      if ((place || pinnedCfi) && Math.abs(r.start - lastStart) > 2) clearPlace()
+      if (Math.abs(r.start - lastStart) > 2 && performance.now() > autoMoveUntil) {
+        userMoved()
+        if (place || pinnedCfi) clearPlace()
+      }
     })
     listen(host, 'wheel', onWheel, { passive: true })
     let lastHeight = host.clientHeight
@@ -551,6 +571,32 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     const error = err instanceof Error ? err : new Error(String(err))
     if (opts.onError) opts.onError(error)
     else console.error('[reader]', error)
+  })
+
+  // ---- read-along ----------------------------------------------------------------------
+
+  const readAlong = createReadAlong({
+    ready,
+    host,
+    book: () => book,
+    renderer,
+    current,
+    palette,
+    lineHeight,
+    sectionIndexOf,
+    location: () => location,
+    lastUserMove: () => lastUserMove,
+    async autoMove(move) {
+      clearPlace()
+      autoMoveUntil = Infinity
+      try {
+        await move()
+      } finally {
+        // The scroll events of the move arrive after it; give them a moment.
+        autoMoveUntil = performance.now() + 400
+      }
+    },
+    onSeek: (e) => opts.onReadAlongSeek?.(e),
   })
 
   // ---- search --------------------------------------------------------------------------
@@ -603,6 +649,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     await ready
     if (!book) return
     clearPlace()
+    userMoved()
     let nav: string | number | { fraction: number } | null = null
     if (typeof target === 'string') nav = CFI_RE.test(target) ? target : normalizeHref(target)
     else if (target.cfi) nav = target.cfi
@@ -649,6 +696,24 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       }
     }
     if (caret) await r.scrollToAnchor(caret)
+  }
+
+  const readAlongHandle: ReadAlongHandle = {
+    setSpans: (spans, granularity) => readAlong.setSpans(spans, granularity),
+    highlight: (index) => {
+      // The read-along rule replaces the saved-place mark.
+      if (index != null) clearPlace()
+      return readAlong.highlight(index)
+    },
+    spanAt: (locator) => readAlong.spanAt(locator),
+    textOf: (index) => readAlong.textOf(index),
+    clear: () => readAlong.clear(),
+    get active() {
+      return readAlong.active
+    },
+    get current() {
+      return readAlong.current
+    },
   }
 
   const handle: ReaderHandle = {
@@ -698,11 +763,13 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     async nextSection() {
       await ready
       clearPlace()
+      userMoved()
       await renderer()?.nextSection()
     },
     async prevSection() {
       await ready
       clearPlace()
+      userMoved()
       await renderer()?.prevSection()
     },
     scroll(dir, unit = 'page') {
@@ -714,9 +781,11 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     get toc() {
       return toc
     },
+    readAlong: readAlongHandle,
     destroy() {
       if (destroyed) return
       destroyed = true
+      readAlong.clear()
       for (const fn of cleanups.splice(0)) fn()
       try {
         host.close()

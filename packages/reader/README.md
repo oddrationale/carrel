@@ -14,19 +14,26 @@ alignment but get calmer sizes. There is a 28px fade at the bottom and a 12px fa
 you have scrolled. When the reader opens at a saved place, a 3px accent mark sits in the margin
 beside the last-read sentence until the reader scrolls. Search hits get a tonal fill and a 2px
 accent underline. Themes are light, sepia and dark, with colours from `docs/design/ds/tokens.css`.
+Read-along (with an aligned audiobook) gives the spoken phrase or paragraph the calm `spoken` tint
+and a 3px accent rule in the left margin beside its lines, and the page follows the voice.
 
 ## Build, dev, test
 
 ```sh
 pnpm --filter @carrel/reader build      # vite → dist/reader.html + assets, tsc → dist/lib (+ dist/vendor, dist/fonts)
 pnpm --filter @carrel/reader typecheck
-pnpm --filter @carrel/reader test       # headless Chromium e2e (downloads Moby-Dick to data/test-books/)
+pnpm --filter @carrel/reader test       # headless Chromium e2e: render.test.mjs, then read-along.test.mjs
 pnpm --filter @carrel/reader dev        # vite dev server; open /reader.html?src=/@fs/<abs path to an .epub>
 ```
 
-The test writes screenshots (390×844 @2x) to `data/reader-shots/`. It needs `playwright-core`
-(`PLAYWRIGHT_CORE=/path/to/playwright-core`) and Chromium (`CHROMIUM=/path/to/chrome`, or the default
-`~/.cache/ms-playwright/chromium-*`).
+The tests write screenshots (390×844 @2x) to `data/reader-shots/` (`ra-*.png` for read-along). They
+need `playwright-core` (`PLAYWRIGHT_CORE=/path/to/playwright-core`) and Chromium
+(`CHROMIUM=/path/to/chrome`, or the default `~/.cache/ms-playwright/chromium-*`; `mise run setup:browser`).
+`render.test.mjs` downloads Moby-Dick (Gutenberg) to `data/test-books/`. `read-along.test.mjs` uses
+Standard Ebooks' *Alice's Adventures in Wonderland*: it copies it from `data/sources/ebooks/` (after
+`mise run samples`, i.e. `SAMPLES_SMALL=1 scripts/fetch-samples.sh data/sources`) or downloads it. It
+imports the server's `apps/server/src/worker/epub.ts` directly (Node 24 strips the types) to check
+that every paragraph the server extracts is found with the same text at the same index here.
 
 ## Library API (web)
 
@@ -65,6 +72,47 @@ await reader.scroll(1, 'page')                        // or 'line'; keyboard: wi
 reader.location; reader.toc
 reader.destroy()
 ```
+
+### Read-along
+
+```ts
+const reader = createReader(el, { /* … */, onReadAlongSeek({ spanIndex }) { audio.currentTime = spans[spanIndex].startMs / 1000 } })
+
+reader.readAlong.setSpans(spans, 'phrase')      // or 'paragraph'; spans in audio order (see below)
+const from = await reader.readAlong.spanAt()    // first span at/after the reading place (or a locator: CFI, href, href + para, fraction)
+await reader.readAlong.highlight(i)             // as the audio plays; null = no highlight (e.g. "This part isn't synced")
+await reader.readAlong.textOf(i)                // the text span i covers, as the reader finds it (for checks)
+reader.readAlong.active; reader.readAlong.current
+reader.readAlong.clear()                        // read-along off
+```
+
+A span is `{ href, para, start?, end?, startMs, endMs }`:
+
+- `href`: the spine item's href as the server stores it (a path in the zip, e.g. `epub/text/chapter-1.xhtml`;
+  TOC-style relative hrefs work too).
+- `para`: the paragraph index in that spine item, counted exactly as the server counts `text_segments.para`
+  (`extractParagraphs` in `apps/server/src/worker/epub.ts`): a paragraph is a run of text between the start
+  or end of any block element (`p`, `div`, `section`, `li`, `h1`–`h6`, `blockquote`, `td`, `figcaption`, `br`,
+  `hr`, … the server's `BLOCK` list), at any depth; text inside `script`, `style`, `head`, `title`, `svg` and
+  `math` doesn't count; empty runs are not paragraphs. `src/paragraphs.ts` mirrors it on the section's DOM.
+- `start` / `end` (optional, phrase spans): character offsets into that paragraph's text **as the server
+  extracted it**: every run of JS `\s` (spaces, line breaks, NBSP, hair spaces, …) collapsed to one space,
+  then trimmed. UTF-16 code units (JS string indices), `end` exclusive. Absent: the whole paragraph.
+
+`highlight(i)` draws the tint (one rounded box per line: the text box plus 2px, like `.spoken.now` in the
+prototype) and the rule (3px, 14px left of the text column, from the first line to the last; one per
+column in paginated layout), cross-fading over 200ms (none with `prefers-reduced-motion`). If the span is
+in another section the reader goes there. In scrolled layout, a span that is above 30% or below 70% of the
+screen is brought to about a third of the way down, on the line grid; in paginated layout the reader turns
+to its page. Within 4 seconds of the reader scrolling, swiping, using the keyboard, or calling
+`scroll`/`goTo`/`nextSection`/`prevSection`, `highlight` only draws (if the span is on screen) and doesn't
+move the page; the next call after that follows again. The saved-place mark goes away once a span is
+highlighted.
+
+While spans are set, a tap on a paragraph (not a link or a selection) calls `onReadAlongSeek` with the span
+under the finger (phrase spans: the one containing the tapped character, else the nearest in that
+paragraph; paragraph spans: that paragraph's) instead of `onTap`. A tap on a paragraph with no span is a
+normal tap.
 
 The container needs a height (the reader fills it). The package is ESM with types. It imports
 `dist/vendor/foliate-js/*.js` and loads `dist/fonts/*.woff2` via `new URL(…, import.meta.url)`, so
@@ -111,6 +159,8 @@ also go out as `window.parent.postMessage(msg, '*')`.
 | `searchResults` | `query`, `hits: { cfi, excerpt, pre, match, post, chapterLabel, href }[]` (first 300), `total`, `done: true` |
 | `matchResult` | `href`, `found` (after `goToFirstMatch` or `q`/`href`) |
 | `tap` | `x`, `y` (0..1). A tap on the text. Use it to toggle the app's chrome |
+| `readAlongSeek` | `spanIndex`. While read-along is on: a tap on a paragraph; jump the audio to that span (instead of `tap`) |
+| `spanAt` | `spanIndex` (`null` if no span at or after the place), `id` (echoed). Reply to the `spanAt` command |
 | `error` | `message` |
 
 ### Commands to the reader
@@ -130,6 +180,10 @@ or an iframe.
 | `setTheme` | `theme` |
 | `setFontSize` | `size` |
 | `nextSection` / `prevSection` | |
+| `setSpans` | `spans: { href, para, start?, end?, startMs, endMs }[]`, `granularity: 'phrase' \| 'paragraph'` (read-along on; see Read-along above) |
+| `highlight` | `spanIndex` (number, or `null` for no highlight) |
+| `clearReadAlong` | (read-along off) |
+| `spanAt` | optional `locator` (`{ cfi?, href?, fraction? }` or a CFI string; default: the current place), optional `id`; replies with a `spanAt` message |
 
 Save progress on `relocate`, debounced: `PUT /api/v1/progress/:editionId` with
 `{ locator, fraction, label: chapterLabel, clientUpdatedAt }`. Reopening with that `locator` as

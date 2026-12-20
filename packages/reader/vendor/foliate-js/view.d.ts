@@ -59,6 +59,11 @@ export interface FoliatePaginator extends HTMLElement {
   nextSection(): Promise<void>
   prevSection(): Promise<void>
   scrollToAnchor(anchor: Range | Element | number, select?: boolean): Promise<void>
+  /** Show a section; `anchor` (or what it returns for the loaded document) is put at the top. */
+  goTo(target: {
+    index: number
+    anchor?: Range | Element | number | ((doc: Document) => Range | Element | number)
+  }): Promise<void>
   /** NB: in scrolled, horizontal-writing mode the scroll delta is taken from `dx`. */
   scrollBy(dx: number, dy: number): void
   readonly start: number

@@ -152,3 +152,82 @@ export function textLeftOf(doc: Document): number {
   const r = body.getBoundingClientRect()
   return r.left + parseFloat(cs?.paddingLeft ?? '0')
 }
+
+interface LineBox {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
+/**
+ * Text rects (in document order) merged into one box per line. A Range's rects come one per text
+ * node per line, so neighbours on the same line are joined to avoid seams.
+ */
+export function lineBoxes(rects: DOMRectList | DOMRect[]): LineBox[] {
+  const out: LineBox[] = []
+  for (const r of usable(rects)) {
+    const last = out[out.length - 1]
+    const mid = (r.top + r.bottom) / 2
+    if (last && mid > last.top && mid < last.bottom && r.left < last.right + r.height * 2 && r.right > last.left - r.height * 2) {
+      last.left = Math.min(last.left, r.left)
+      last.right = Math.max(last.right, r.right)
+      last.top = Math.min(last.top, r.top)
+      last.bottom = Math.max(last.bottom, r.bottom)
+    } else out.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
+  }
+  return out
+}
+
+/**
+ * Read-along: the calm `spoken` tint over the spoken text (prototype `.spoken.now`: background plus
+ * a 2px spread, 3px corners, per line) and a 3px accent rule in the left margin beside its lines
+ * (prototype `.ra-rule`). In paginated layout a span that runs into the next column gets a rule
+ * per column. Options: `palette`, `ruleX(line) → x` (left edge of the rule for a column).
+ */
+export function drawSpoken(rects: DOMRectList | DOMRect[], options?: Record<string, unknown>): SVGElement {
+  const p = options?.palette as Palette
+  const ruleX = options?.ruleX as ((line: LineBox) => number) | undefined
+  const lines = lineBoxes(rects)
+  const g = svg('g')
+  g.setAttribute('data-carrel-mark', 'spoken')
+  if (!lines.length) return g
+  const tint = svg('g')
+  tint.setAttribute('data-part', 'tint')
+  tint.setAttribute('fill', p.spoken)
+  tint.style.mixBlendMode = p.blend
+  for (const l of lines) {
+    const bg = svg('rect')
+    bg.setAttribute('x', String(l.left - 2))
+    bg.setAttribute('y', String(l.top - 2))
+    bg.setAttribute('width', String(l.right - l.left + 4))
+    bg.setAttribute('height', String(l.bottom - l.top + 4))
+    bg.setAttribute('rx', '3')
+    tint.append(bg)
+  }
+  // Columns: a new column starts when the next line is not below the previous one.
+  const columns: LineBox[][] = []
+  for (const l of lines) {
+    const col = columns[columns.length - 1]
+    const prev = col?.[col.length - 1]
+    if (col && prev && l.top >= prev.top + 1) col.push(l)
+    else columns.push([l])
+  }
+  const rule = svg('g')
+  rule.setAttribute('data-part', 'rule')
+  rule.setAttribute('fill', p.accent)
+  for (const col of columns) {
+    const first = col[0]!
+    const top = Math.min(...col.map((l) => l.top))
+    const bottom = Math.max(...col.map((l) => l.bottom))
+    const r = svg('rect')
+    r.setAttribute('x', String(ruleX ? ruleX(first) : first.left - 14))
+    r.setAttribute('y', String(top + 2))
+    r.setAttribute('width', '3')
+    r.setAttribute('height', String(Math.max(8, bottom - top - 4)))
+    r.setAttribute('rx', '1.5')
+    rule.append(r)
+  }
+  g.append(tint, rule)
+  return g
+}

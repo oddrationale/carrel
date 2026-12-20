@@ -4,7 +4,7 @@
  */
 import { createReader } from './index.js'
 import { palettes } from './theme.js'
-import type { ReaderLocator, ReaderTheme, SearchHit } from './types.js'
+import type { ReadAlongGranularity, ReadAlongSpan, ReaderLocator, ReaderTheme, SearchHit } from './types.js'
 
 type OutMessage =
   | { type: 'ready'; title: string; sectionCount: number }
@@ -14,6 +14,8 @@ type OutMessage =
   | { type: 'matchResult'; href: string; found: boolean }
   | { type: 'error'; message: string }
   | { type: 'tap'; x: number; y: number }
+  | { type: 'readAlongSeek'; spanIndex: number }
+  | { type: 'spanAt'; spanIndex: number | null; id?: string | number }
 
 type Command =
   | { type: 'goTo'; target?: ReaderLocator | string; locator?: ReaderLocator; cfi?: string; href?: string; fraction?: number; highlight?: boolean }
@@ -25,6 +27,10 @@ type Command =
   | { type: 'highlightPhrase'; text: string }
   | { type: 'nextSection' }
   | { type: 'prevSection' }
+  | { type: 'setSpans'; spans: ReadAlongSpan[]; granularity?: ReadAlongGranularity }
+  | { type: 'highlight'; spanIndex?: number | null; index?: number | null }
+  | { type: 'clearReadAlong' }
+  | { type: 'spanAt'; locator?: ReaderLocator | string | null; id?: string | number }
 
 declare global {
   interface Window {
@@ -35,7 +41,7 @@ declare global {
 
 const COMMANDS = new Set([
   'goTo', 'search', 'clearSearch', 'setTheme', 'setFontSize', 'goToFirstMatch', 'highlightPhrase',
-  'nextSection', 'prevSection',
+  'nextSection', 'prevSection', 'setSpans', 'highlight', 'clearReadAlong', 'spanAt',
 ])
 const MAX_HITS = 300
 
@@ -116,6 +122,7 @@ if (!src) {
       })
     },
     onTap: (e) => post({ type: 'tap', ...e }),
+    onReadAlongSeek: (e) => post({ type: 'readAlongSeek', spanIndex: e.spanIndex }),
     onError: (err) => {
       showStatus("Couldn't open this book.")
       post({ type: 'error', message: err.message })
@@ -188,6 +195,24 @@ if (!src) {
       case 'prevSection':
         reader.prevSection().catch(fail)
         break
+      case 'setSpans':
+        reader.readAlong.setSpans(Array.isArray(cmd.spans) ? cmd.spans : [], cmd.granularity ?? 'phrase')
+        break
+      case 'highlight': {
+        const i = cmd.spanIndex !== undefined ? cmd.spanIndex : cmd.index
+        reader.readAlong.highlight(typeof i === 'number' ? i : null).catch(fail)
+        break
+      }
+      case 'clearReadAlong':
+        reader.readAlong.clear()
+        break
+      case 'spanAt': {
+        const id = cmd.id
+        reader.readAlong.spanAt(cmd.locator ?? null)
+          .then((spanIndex) => post({ type: 'spanAt', spanIndex, ...(id !== undefined ? { id } : {}) }))
+          .catch(fail)
+        break
+      }
     }
   }
 

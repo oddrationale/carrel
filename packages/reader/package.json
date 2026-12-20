@@ -26,7 +26,7 @@
     "build": "vite build && tsc -p tsconfig.lib.json && node scripts/copy-lib-assets.mjs",
     "dev": "vite",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node test/render.test.mjs"
+    "test": "node test/render.test.mjs && node test/read-along.test.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9",

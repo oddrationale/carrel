@@ -10,21 +10,27 @@ export interface Palette {
   scheme: 'light' | 'dark'
   /** How the tonal search-hit fill blends with the text under it. */
   blend: 'multiply' | 'screen'
+  /**
+   * Read-along tint, as drawn: the overlay sits on top of the text and blends (`blend`), so this is
+   * the fill that comes out as the `--spoken` token on the page (#cdebe0 on light paper, #1f4a3e on
+   * dark). Sepia uses the light fill, which gives a soft green (#c8dec2) on the sepia paper.
+   */
+  spoken: string
 }
 
 // Values from docs/design/ds/tokens.css (sepia paper/ink are `--reader-sepia-*`).
 export const palettes: Record<ReaderTheme, Palette> = {
   light: {
     bg: '#fafaf9', ink: '#1c1c1a', muted: '#62625d', accent: '#1d6b57', tonal: '#e3f1ec',
-    border: '#e4e4e0', scheme: 'light', blend: 'multiply',
+    border: '#e4e4e0', scheme: 'light', blend: 'multiply', spoken: '#d1f0e5',
   },
   sepia: {
     bg: '#f4ecd8', ink: '#4a3b2a', muted: '#7a6a55', accent: '#1d6b57', tonal: '#dde5cf',
-    border: '#e2d6bb', scheme: 'light', blend: 'multiply',
+    border: '#e2d6bb', scheme: 'light', blend: 'multiply', spoken: '#d1f0e5',
   },
   dark: {
     bg: '#111113', ink: '#ededec', muted: '#a1a1a6', accent: '#5fc7a8', tonal: '#16302a',
-    border: '#2c2c31', scheme: 'dark', blend: 'screen',
+    border: '#2c2c31', scheme: 'dark', blend: 'screen', spoken: '#0f3d2e',
   },
 }
 

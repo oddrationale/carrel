@@ -1,0 +1,79 @@
+import { useEffect } from 'react'
+import { Outlet } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import type { Job } from '@carrel/shared'
+import { api, qk, queryClient } from '../lib/api'
+import { useSyncTheme } from '../lib/theme'
+import { audio } from '../audio/engine'
+
+/** Live updates over SSE: job status and library nudges. */
+function useServerEvents() {
+  useEffect(() => {
+    let es: EventSource | null = null
+    let retry: number | undefined
+    let closed = false
+    const connect = () => {
+      es = new EventSource(api.eventsUrl(), { withCredentials: true })
+      es.addEventListener('job', (e) => {
+        try {
+          const job = JSON.parse((e as MessageEvent).data) as Job
+          queryClient.setQueryData<{ items: Job[] }>(qk.jobs, (old) => {
+            const items = old?.items ? [...old.items] : []
+            const i = items.findIndex((j) => j.id === job.id)
+            if (i >= 0) items[i] = job
+            else items.unshift(job)
+            return { items }
+          })
+          if (job.status === 'done' || job.status === 'failed') {
+            void queryClient.invalidateQueries({ queryKey: qk.sources })
+            void queryClient.invalidateQueries({ queryKey: qk.needs })
+            void queryClient.invalidateQueries({ queryKey: ['library'] })
+          } else {
+            void queryClient.invalidateQueries({ queryKey: qk.sources })
+          }
+        } catch {
+          /* ignore malformed */
+        }
+      })
+      es.addEventListener('library', (e) => {
+        try {
+          const ev = JSON.parse((e as MessageEvent).data) as { reason: string; bookId?: string }
+          if (ev.reason === 'progress') {
+            // Our own saves also come back here; refresh the light-weight lists only.
+            void queryClient.invalidateQueries({ queryKey: qk.home })
+            if (ev.bookId) void queryClient.invalidateQueries({ queryKey: qk.book(ev.bookId) })
+            return
+          }
+          void queryClient.invalidateQueries({ queryKey: ['library'] })
+          if (ev.reason === 'needs_look' || ev.reason === 'sources' || ev.reason === 'imported') {
+            void queryClient.invalidateQueries({ queryKey: qk.needs })
+            void queryClient.invalidateQueries({ queryKey: qk.sources })
+          }
+          if (ev.reason === 'book_deleted' || ev.reason === 'imported') void queryClient.invalidateQueries({ queryKey: ['study'] })
+        } catch {
+          /* ignore */
+        }
+      })
+      es.onerror = () => {
+        es?.close()
+        if (!closed) retry = window.setTimeout(connect, 5000)
+      }
+    }
+    connect()
+    return () => {
+      closed = true
+      window.clearTimeout(retry)
+      es?.close()
+    }
+  }, [])
+}
+
+export function AuthedLayout() {
+  useServerEvents()
+  const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings })
+  useSyncTheme(settings.data?.theme)
+  useEffect(() => {
+    void audio.restore()
+  }, [])
+  return <Outlet />
+}

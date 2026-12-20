@@ -1,0 +1,28 @@
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+
+const target = process.env.CARREL_SERVER ?? 'http://localhost:3000'
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': { target, changeOrigin: false },
+      '/reader': { target, changeOrigin: false },
+      '/healthz': { target, changeOrigin: false },
+    },
+  },
+  preview: {
+    proxy: {
+      '/api': { target },
+      '/reader': { target },
+      '/healthz': { target },
+    },
+  },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 900,
+  },
+})

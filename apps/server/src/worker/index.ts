@@ -7,6 +7,9 @@ import { EventHub, publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { walkUnits } from './scan.js';
 import { importUnit, type ImportOutcome } from './import.js';
+import { NARRATION_QUEUE } from '../services/narration.js';
+import { closeNarrationCheckpointer, runNarrationJob } from './narration.js';
+import { flushCostLookups } from '../services/ai/spending.js';
 
 export const QUEUES = { scan: 'scan', scanAll: 'scan-all' } as const;
 
@@ -166,9 +169,29 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     await requestScan(ctx);
   });
 
-  // Jobs left "running" by a crashed worker.
+  // Narration: one at a time. The workflow checkpoints itself (LangGraph + Postgres), so pg-boss only
+  // delivers "run/resume job X"; it never retries on its own.
+  await boss.createQueue(NARRATION_QUEUE, { retryLimit: 0, expireInSeconds: 23 * 3600 });
+  await boss.work<{ jobId: string; resume?: { ceilingUsd: number } }>(
+    NARRATION_QUEUE,
+    { localConcurrency: 1, pollingIntervalSeconds: 2 },
+    async ([job]) => {
+      if (!job) return;
+      const opts = job.data.resume ? { resume: job.data.resume } : {};
+      await runNarrationJob(ctx, job.data.jobId, opts);
+    },
+  );
+
+  // Scan jobs left "running" by a crashed worker. (Narrations resume instead, below.)
   await ctx.sql`update jobs set status = 'failed', error = 'Interrupted', finished_at = now()
-    where status = 'running' and started_at < now() - interval '6 hours'`;
+    where status = 'running' and kind <> 'narration' and started_at < now() - interval '6 hours'`;
+  // Resume narrations that were running (or queued) when the worker stopped.
+  const unfinished = await ctx.sql<{ id: string }[]>`
+    select id from jobs where kind = 'narration' and status in ('queued', 'running') order by created_at`;
+  for (const j of unfinished) {
+    log.info('resuming narration', { jobId: j.id });
+    await boss.send(NARRATION_QUEUE, { jobId: j.id }, {});
+  }
 
   const watcher = new SourceWatcher(ctx);
   await watcher.sync();
@@ -184,5 +207,7 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     clearInterval(syncTimer);
     unsubscribe();
     await watcher.close();
+    await flushCostLookups().catch(() => {});
+    await closeNarrationCheckpointer();
   };
 }

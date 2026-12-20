@@ -59,6 +59,7 @@ async function main() {
   boss.on('error', (e: unknown) => log.error('pg-boss error', { error: String(e) }));
   await boss.start();
   await boss.createQueue('scan', { retryLimit: 1, expireInSeconds: 6 * 3600 });
+  await boss.createQueue('narration', { retryLimit: 0, expireInSeconds: 23 * 3600 });
 
   const ctx: Ctx = {
     sql: database.sql,

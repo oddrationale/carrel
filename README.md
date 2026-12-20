@@ -1,65 +1,120 @@
-# Carrel
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.webp">
+    <img alt="Carrel: a self-hosted library for your ebooks and audiobooks" src=".github/assets/banner-light.webp" width="100%">
+  </picture>
+</p>
 
-A self-hosted library for your ebooks and audiobooks.
+<p align="center">
+  <a href="https://github.com/oddrationale/carrel/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/oddrationale/carrel?color=1d6b57"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/github/license/oddrationale/carrel?color=1d6b57"></a>
+  <a href="https://github.com/oddrationale/carrel/wiki"><img alt="Wiki" src="https://img.shields.io/badge/docs-wiki-1d6b57"></a>
+</p>
 
-Carrel is free and open source (MIT). It imports your ebooks and audiobooks from folders you choose,
-links the ebook and audiobook of the same book, and gives you a reader, a player and spaced-repetition
-flashcards on the web and on Android.
+**Carrel** keeps your ebooks and audiobooks on your own server and lets you read, listen and study
+from the web or your Android phone. Point it at the folders where your books already live, and it
+builds a clean library, pairs each ebook with its audiobook, and remembers your place in both.
 
-Status: first build (Phase 1 + Study). See `docs/BUILD-PLAN.md`, `docs/tech-design.md` and `docs/design/`.
+It's free and open source, runs on a small home server or VPS, and never sends your books anywhere
+unless you turn on the optional AI features.
 
-## Development
+> **Early days.** Carrel is young (v0.3) and built for one reader per server for now. It works well
+> for everyday reading and listening, but expect rough edges. Ideas and bug reports are welcome in
+> [Issues](https://github.com/oddrationale/carrel/issues).
 
-Prerequisites: **[mise](https://mise.jdx.dev)** and a container runtime, **Docker or Podman**
-(for the dev database and the tests). On Omarchy both are already installed; rootless Podman works
-without sudo, and Docker works once you've opted in to sudoless Docker. mise installs everything else:
-Node, pnpm, [Vite+](https://viteplus.dev) (`vp`), JDK 21, the Android SDK, ffmpeg and Python.
+## What you can do
+
+- **Bring your books as they are.** Carrel watches folders you choose (a Calibre library, audiobook
+  downloads, a network share) and imports new books by itself. Anything it can't make sense of lands in a
+  short *Needs a look* list instead of cluttering your library.
+- **Read in a calm, focused reader.** EPUB with light, sepia and dark themes, adjustable type, search
+  inside the book, and saved places that follow you between devices.
+- **Listen anywhere.** A proper audiobook player for M4B, M4A and MP3 (single files or folders), with
+  chapters, speed, a sleep timer, and lock-screen controls on Android.
+- **Switch between reading and listening.** When a book has both, Carrel knows how far you got in
+  each and offers to jump you to the right spot. It never jumps without asking.
+- **Read along.** Follow the highlighted text as the narration plays. Tap a sentence to jump the audio
+  there.
+- **Make an audiobook from any ebook (optional).** Use your own [OpenRouter](https://openrouter.ai) key
+  to narrate a book with voices from ElevenLabs, Fish Audio or Microsoft. Read-along comes built in.
+  Carrel shows the price first, waits for your approval, and stops at the limit you set.
+- **Remember what you read.** Spaced-repetition flashcards (FSRS) for each book, with calm stats:
+  no streaks, no nagging.
+- **Find anything.** Search titles, authors and the full text of your books. Organise with shelves.
+
+<p align="center">
+  <img alt="Carrel on Android: library, book page, player and read-along" src=".github/assets/android.webp" width="100%">
+</p>
+
+<p align="center">
+  <img alt="Carrel on the web: the library" src=".github/assets/web-library.webp" width="100%">
+</p>
+
+## Get started
+
+You need a machine that can run Docker (a home server, a NAS or a small VPS) and a folder of
+books. Carrel runs as three containers: the server, a background worker and Postgres.
 
 ```sh
-mise trust && mise install   # tools from mise.toml
-mise run setup               # JS deps, test browser, Android SDK packages (one time, ~3 GB)
-mise run samples             # optional: a small public-domain library in data/sources
-mise run dev                 # Postgres container + server and worker on http://localhost:3000
-mise run dev:web             # optional: Vite dev server for the web app with hot reload
+git clone https://github.com/oddrationale/carrel.git
+cd carrel
+cp .env.example .env
 ```
 
-`mise tasks` lists the rest: `check`, `build`, `typecheck`, `test`, `image`, `apk` (signed APK in
-`dist-apk/`), `apk:eas`, `update`, `emulator`, `db:reset`, `db:psql`. The scripts use Docker when it works without sudo and
-Podman otherwise; set `CONTAINER_RUNTIME` to choose.
+Edit `.env`:
 
-The JS toolchain is Vite+ (`vp`, pinned in `mise.toml` and as the root `vite-plus` devDependency);
-mise keeps managing Node and pnpm. Workspace format and lint settings live in the root
-`vite.config.ts`.
+- `SESSION_SECRET`: a long random string (`openssl rand -hex 32`).
+- `POSTGRES_PASSWORD`: any strong password.
+- `SOURCES_PATH`: the folder on this machine that holds your books, e.g. `/srv/books`. Carrel only
+  reads from it; it keeps its own copy of every book it imports.
+- `PUBLIC_URL`: the address you'll open Carrel at, e.g. `https://books.example.com`. For a quick
+  try on your own network, use `http://<your-server>:3000`. An `https://` address turns on secure
+  cookies, and those won't work over plain HTTP.
+
+To reach Carrel on port 3000 without a reverse proxy, also copy the example override:
 
 ```sh
-mise run check               # format check, lint and type-check everything in one pass (vp check)
-mise run check --fix         # ...and fix what can be fixed; or `mise run fmt` / `mise run lint`
-mise run build               # build all packages and apps, dependencies first (vp run, cached)
-mise run typecheck           # tsc in every package
-mise run test                # server tests (start a throwaway Postgres container) and reader tests
+cp docker-compose.override.example.yml docker-compose.override.yml
+docker compose up -d --build
 ```
 
-`vp run <script>` runs a package.json script with Vite+'s task runner: from the root, `vp run -r build`
-runs it in every package in dependency order, `vp run --filter @carrel/web build` in one. The Android
-app builds with Expo/Metro (`mise run apk`), not Vite+, but `vp check` covers it.
+Open `http://<your-server>:3000`, create your account, and your books start appearing. The first
+scan of a big library can take a while.
 
-The APK is signed with a key kept outside the repo in `~/.config/carrel/` (created on the first
-`mise run apk`). Copy that folder to any machine you build releases on: Android only installs an update
-signed with the same key.
+**Going online?** Put Carrel behind HTTPS (Caddy, Traefik, Nginx, or a platform like
+[Dokploy](https://dokploy.com)) before exposing it to the internet. The wiki's
+[Deploying](https://github.com/oddrationale/carrel/wiki/Deploying) page walks through it, including
+updates and backups.
 
-Releases of the Android app go through Expo's services (EAS project `@oddrationale/carrel`, eas-cli
-pinned in `mise.toml`). They need an Expo access token in `~/.config/carrel/expo.token` (chmod 600) or
-`EXPO_TOKEN`:
+## The Android app
 
-```sh
-mise run apk:eas                          # build the signed APK on Expo Build -> dist-apk/carrel-<version>-eas.apk
-mise run update -- "Fix the reader font"  # ship JS/asset changes over the air to installed production builds
-mise run apk                              # fallback: the same signed APK, built locally (no Expo account needed)
-```
+Download the APK from the [latest release](https://github.com/oddrationale/carrel/releases/latest),
+install it, and enter your server's address. The app updates itself over the air for small changes.
+New native features come as a new APK in Releases.
 
-EAS signs with the same release key (uploaded as the project's Android credential), so EAS and local
-APKs install over each other. Updates only reach builds with the same native fingerprint: anything that
-changes native code or `app.config.ts` needs a new APK (bump `version` and `versionCode`). See
-`docs/DEPLOY.md`.
+## Your data and AI
 
-Deployment: see `docs/DEPLOY.md`.
+- Your books, reading positions and flashcards stay on your server.
+- AI features are **off** until you add an OpenRouter key and turn them on in Settings.
+- With AI on, nothing runs by itself: every narration shows its cost and waits for you to approve it,
+  and a monthly spending limit applies.
+- Carrel has no telemetry, accounts or cloud service of its own.
+
+## Learn more
+
+- [Wiki](https://github.com/oddrationale/carrel/wiki): product overview, design, technical design,
+  deployment and development guides.
+- [Issues](https://github.com/oddrationale/carrel/issues) and
+  [milestones](https://github.com/oddrationale/carrel/milestones): the roadmap, feature requests and
+  bugs.
+
+## Contributing
+
+Contributions are welcome. The [Development](https://github.com/oddrationale/carrel/wiki/Development)
+page covers setup (all you need is [mise](https://mise.jdx.dev) and Docker or Podman), tests and
+releases. Pick an [issue](https://github.com/oddrationale/carrel/issues) or open one to discuss an idea
+first. Working with an AI coding agent? It will find its instructions in [AGENTS.md](AGENTS.md).
+
+## Licence
+
+[MIT](LICENSE). The bundled fonts, Instrument Sans and Literata, are under the SIL Open Font Licence.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Renders the app icon, adaptive icon layers and splash image from the Carrel mark
-# (docs/design/ds/components/bundle.js `Logo`: a rounded C "nook" holding a 2:3 cover slab, 48-unit grid).
+# (wiki: design/ds/components/bundle.js `Logo`: a rounded C "nook" holding a 2:3 cover slab, 48-unit grid).
 # Requires rsvg-convert (librsvg). Output PNGs are committed; re-run only if the mark changes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -20,7 +20,7 @@ echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='-11 -11 70 70'>$(mark '#0
 echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' fill='$GREEN'/></svg>" > "$TMP/bg.svg"
 # Splash: the rounded green tile (Logo variant="icon").
 echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' rx='11' fill='$GREEN'/>$(mark '#ffffff' '#ffffff')</svg>" > "$TMP/splash.svg"
-# In-app logo (mark only, theme-coloured at runtime via react-native-svg; this PNG is for docs/web).
+# In-app logo (mark only, theme-coloured at runtime via react-native-svg; this PNG is for the wiki and web).
 echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' rx='11' fill='$GREEN'/>$(mark '#ffffff' '#ffffff')</svg>" > "$TMP/favicon.svg"
 
 rsvg-convert -w 1024 -h 1024 "$TMP/icon.svg" -o $OUT/icon.png

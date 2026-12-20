@@ -1,6 +1,6 @@
 /**
  * Carrel API contract (first build), as zod schemas.
- * Mirrors docs/BUILD-PLAN.md "API contract". Additions are listed in docs/CONTRACT-CHANGES.md.
+ * Mirrors the wiki's First-build-plan "API contract". Additions are listed on its API-changes page.
  * IDs are UUID strings, times are ISO strings, durations are milliseconds.
  *
  * Framework-free: only depends on zod, so it works in Node, Vite and React Native.

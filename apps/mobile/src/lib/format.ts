@@ -1,4 +1,4 @@
-/** Small formatting helpers shared by screens (copy follows docs/design/decisions.md). */
+/** Small formatting helpers shared by screens (copy follows the wiki's Design-decisions page). */
 
 /** 1:52, 10:23, 1:02:10 */
 export function clock(ms: number): string {

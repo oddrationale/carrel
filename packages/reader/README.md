@@ -13,7 +13,7 @@ limited (`hyphenate-limit-chars: 12 6 6`). The book's images are kept, and headi
 alignment but get calmer sizes. There is a 28px fade at the bottom and a 12px fade at the top once
 you have scrolled. When the reader opens at a saved place, a 3px accent mark sits in the margin
 beside the last-read sentence until the reader scrolls. Search hits get a tonal fill and a 2px
-accent underline. Themes are light, sepia and dark, with colours from `docs/design/ds/tokens.css`.
+accent underline. Themes are light, sepia and dark, with colours from `packages/ui-tokens` (design source: `design/ds/tokens.css` in the [wiki](https://github.com/oddrationale/carrel/wiki/Design-assets)).
 Read-along (with an aligned audiobook) gives the spoken phrase or paragraph the calm `spoken` tint
 and a 3px accent rule in the left margin beside its lines, and the page follows the voice.
 

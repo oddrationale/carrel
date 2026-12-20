@@ -2,7 +2,7 @@ import type { Job } from '@carrel/client';
 
 import { aboutDuration, usd, usdLimit } from '@/lib/format';
 
-/** Settings → Librarian caption when AI is on (decisions.md). */
+/** Settings → Librarian caption when AI is on (wiki: Design-decisions). */
 export const AI_ON_CAPTION =
   'You approve audiobook costs first. Chats and AI-made cards use your monthly budget.';
 

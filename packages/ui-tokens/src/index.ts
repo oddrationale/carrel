@@ -1,8 +1,8 @@
 /**
  * Carrel design tokens.
  *
- * Source: docs/design/ds/tokens.css + the values the reviewed prototype settled on
- * (docs/design/decisions.md, "Visual tokens"). This file is the source of truth;
+ * Source: design/ds/tokens.css in the wiki + the values the reviewed prototype settled on
+ * (wiki page Design-decisions, "Visual tokens"). This file is the source of truth;
  * `theme.css` (Tailwind v4 `@theme`) is generated from it by `scripts/gen-theme.mjs`.
  *
  * Names are semantic so web and mobile share them:
@@ -85,7 +85,7 @@ export const light: Palette = {
   'sepia-ink': '#4a3b2a',
 };
 
-/** Dark theme. Primary buttons use #2a7a65 with white text (decisions.md). */
+/** Dark theme. Primary buttons use #2a7a65 with white text (wiki: Design-decisions). */
 export const dark: Palette = {
   bg: '#111113',
   surface: '#18181b',

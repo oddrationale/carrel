@@ -1,0 +1,86 @@
+# AGENTS.md
+
+Notes for AI coding agents (and humans) working in this repository.
+
+Carrel is a self-hosted ebook and audiobook library: a Hono API server and pg-boss worker on Postgres,
+a React web app, an Expo Android app, and a foliate-js reader shared by both. See [README.md](README.md)
+for what it does for users.
+
+## Look things up in the wiki
+
+Design docs, decisions and how-tos live in the **GitHub wiki**, not in this repo:
+https://github.com/oddrationale/carrel/wiki
+
+Read the relevant page before you change behaviour, copy or the API. To read it locally, clone it next
+to this repo (`git clone https://github.com/oddrationale/carrel.wiki.git`). To read a single page, use
+`https://raw.githubusercontent.com/wiki/oddrationale/carrel/<Page-name>.md`.
+
+| Page | Read it when you… |
+| --- | --- |
+| [Home](https://github.com/oddrationale/carrel/wiki) | want the index of every page |
+| [Product-overview](https://github.com/oddrationale/carrel/wiki/Product-overview) | need what a feature is meant to do, and for whom |
+| [Technical-design](https://github.com/oddrationale/carrel/wiki/Technical-design) | touch architecture, data model, jobs, auth or storage |
+| [First-build-plan](https://github.com/oddrationale/carrel/wiki/First-build-plan) | need the original API contract and module boundaries |
+| [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) | change the API: every addition since the first build is listed there |
+| [Narration-and-read-along](https://github.com/oddrationale/carrel/wiki/Narration-and-read-along) | work on AI narration, OpenRouter, spending or read-along |
+| [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions) | write UI or copy: screens, wording, tokens, behaviour |
+| [Design-assets](https://github.com/oddrationale/carrel/wiki/Design-assets) | need the clickable prototype, the screenshots or the design-system files |
+| [Deploying](https://github.com/oddrationale/carrel/wiki/Deploying) | change the Docker image, compose file or environment variables |
+| [Development](https://github.com/oddrationale/carrel/wiki/Development) | set up, run, test or release |
+
+When your change makes a wiki page wrong, update the page in the same piece of work (clone the wiki
+repo, edit, commit and push). Keep the wiki free of private data: no server addresses, hostnames,
+account IDs, emails or secrets.
+
+## Feature requests, bugs and the roadmap
+
+These live in **GitHub Issues**, not in files: https://github.com/oddrationale/carrel/issues.
+Milestones group them by phase, and big features are parent issues with sub-issues. Check for an
+existing issue before starting work, reference it in commits (`Closes #12`), and open a new issue for
+follow-up work you find instead of leaving TODO lists in the repo.
+
+## Tooling
+
+The only prerequisites are [mise](https://mise.jdx.dev) and Docker or Podman. mise installs Node, pnpm,
+Vite+ (`vp`), Java, the Android SDK, ffmpeg and Python from `mise.toml`. Don't install tools globally
+or add new system prerequisites. Add them to `mise.toml` instead.
+
+```sh
+mise trust && mise install && mise run setup   # once
+mise tasks                                     # everything you can run
+mise run dev                                   # server + worker on :3000 against a dev Postgres
+mise run dev:web                               # web app dev server (with `mise run dev`)
+mise run check                                 # format, lint and type-check (vp check); --fix to fix
+mise run typecheck
+mise run test                                  # needs Docker/Podman for a throwaway Postgres
+```
+
+Before you finish, run `mise run check`, `mise run typecheck` and `mise run test`, and make sure they pass.
+
+## Layout
+
+```
+apps/server       Hono + zod-openapi API, Drizzle (Postgres), pg-boss worker, LangGraph.js narration jobs
+apps/web          React 19 web app (Vite, Tailwind v4)
+apps/mobile       Expo Android app (expo-router, NativeWind), OTA updates via EAS Update
+packages/shared   zod schemas: the API contract shared by server and clients
+packages/client   typed API client
+packages/reader   foliate-js reader bundle used by web and mobile
+packages/ui-tokens  colours, type, spacing (source of truth for both apps)
+scripts/          dev helpers and the sample-library fetcher
+```
+
+## Conventions
+
+- **API changes are additive.** Add fields and endpoints in `packages/shared`. Don't rename or remove
+  them, because installed Android apps may be older than the server. List each addition on the
+  [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) page.
+- **The Android app updates over the air** only while its native fingerprint is unchanged. Adding a
+  native module or changing `app.config.ts` needs a new APK (`mise run apk:eas`). JS-only changes can
+  ship with `mise run update -- "message"`.
+- **Copy and UI** follow [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions):
+  plain, calm wording; no streaks or nagging; heavy or paid work always asks first and shows the cost.
+- **AI is opt-in.** Nothing may call an outside service unless the owner turned AI on and approved
+  the job. Paid work must respect the job ceiling and the monthly limit.
+- **Never commit secrets** (`.env`, keystores, tokens, `deploy.env`). Tests use fake keys.
+- Tests live in each package's `test/` folder (Vitest via `vp test`). Add or update tests with your change.

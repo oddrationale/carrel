@@ -16,7 +16,7 @@ import { Text } from '@/components/Text';
 import { useTheme } from '@/theme/ThemeProvider';
 
 /**
- * M3 snackbar on the inverse surface (decisions.md): 4 s without an action, 10 s with one.
+ * M3 snackbar on the inverse surface (wiki: Design-decisions): 4 s without an action, 10 s with one.
  * Screens tell it how much bottom chrome they have (nav bar, mini player) with useSnackbarInset.
  * Sheets are native modals, so a snackbar is never drawn over one.
  */

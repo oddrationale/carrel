@@ -18,7 +18,7 @@ export interface Palette {
   spoken: string;
 }
 
-// Values from docs/design/ds/tokens.css (sepia paper/ink are `--reader-sepia-*`).
+// Values from design/ds/tokens.css in the wiki (sepia paper/ink are `--reader-sepia-*`).
 export const palettes: Record<ReaderTheme, Palette> = {
   light: {
     bg: '#fafaf9',

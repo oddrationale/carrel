@@ -3,7 +3,7 @@ import Svg, { Circle, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { FONT_FAMILY } from './Text';
 
 /**
- * Icons from the prototype (docs/design/prototype/icons_and_build.py and the DS bundle's Icon set).
+ * Icons from the prototype (wiki: design/prototype/icons_and_build.py and the DS bundle's Icon set).
  * 24×24 grid, 1.5 stroke, round caps — drawn with react-native-svg.
  */
 type Shape =

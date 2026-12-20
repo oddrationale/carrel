@@ -1,5 +1,5 @@
 /**
- * Title/author normalization and linking rules (BUILD-PLAN "Import and linking details").
+ * Title/author normalization and linking rules (wiki: First-build-plan, "Import and linking details").
  */
 
 const ARTICLES = /^(the|a|an)\s+/;

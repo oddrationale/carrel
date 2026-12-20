@@ -26,7 +26,7 @@ export const useSnack = () => useContext(Ctx).say;
 export const useSnackDialogGate = () => useContext(Ctx).dialogOpen;
 
 /**
- * Snackbars per decisions.md: M3 inverse surface; 4 s, or 10 s with an action, paused while hovered or
+ * Snackbars per the wiki's Design-decisions page: M3 inverse surface; 4 s, or 10 s with an action, paused while hovered or
  * focused; never drawn over a dialog (held back until it closes).
  */
 export function SnackbarProvider({ children }: { children: ReactNode }) {

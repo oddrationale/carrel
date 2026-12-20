@@ -184,7 +184,7 @@ Job = { id, kind: 'scan'|'import', status: 'queued'|'running'|'done'|'failed', p
 ## Definition of done for the first build
 
 1. `docker compose up` locally gives a working server with a sample library.
-2. Deployed on Dokploy at the sslip.io URL with HTTPS; owner account created; sample public-domain library imported (Moby-Dick EPUB from Gutenberg + Moby-Dick LibriVox audiobook, linked; plus a handful of other Gutenberg EPUBs and one more LibriVox audiobook).
+2. Deployed on Dokploy with HTTPS (first at an sslip.io address, now https://carrel.apps.oddrationale.com); owner account created; sample public-domain library imported (Moby-Dick EPUB from Gutenberg + Moby-Dick LibriVox audiobook, linked; plus a handful of other Gutenberg EPUBs and one more LibriVox audiobook).
 3. Web: sign in, browse, search in text, read with saved place, listen with saved place, make cards, review with FSRS, settings and sources work.
 4. APK (release-signed with a generated keystore kept out of git) installs on Android 10+, connects to the server, and does the same on the phone, including background audio with lock-screen controls.
 5. Tests: unit tests for linking/normalization, FSRS wrapper, progress merge; an API smoke test against real Postgres.

@@ -18,6 +18,33 @@ Push to `main`, then Dokploy → carrel → Deploy (or `POST /api/compose.deploy
 
 Add a DNS A record (e.g. `carrel.oddrationale.com → 187.77.30.6`), add the domain in Dokploy (service `server`, port 3000, HTTPS, Let's Encrypt), change `PUBLIC_URL`, redeploy. The Android app asks for the server URL on first launch; sign out and reconnect to change it.
 
+## Android app releases (Expo Build and Expo Update)
+
+The app is sideloaded (no Play Store). Expo project: https://expo.dev/accounts/oddrationale/projects/carrel
+(`576c1541-8592-4f1a-9e03-ff12270efeb2`, Free plan: 15 Android builds a month, low-priority queue).
+Auth for both tasks: `EXPO_TOKEN`, else `~/.config/carrel/expo.token` (chmod 600, never committed).
+
+- **New APK** (native changes, new dependencies with native code, `app.config.ts` changes, or a new
+  version): bump `version` in `apps/mobile/package.json` and `android.versionCode` in
+  `apps/mobile/app.config.ts` (the source of truth; `eas.json` uses `appVersionSource: local`), then
+  `mise run apk:eas`. It builds the `production` profile (signed APK on channel `production`), waits,
+  downloads it to `dist-apk/carrel-<version>-eas.apk` and checks it is signed with the release key.
+  `mise run apk:eas -- preview` builds the `preview` profile (channel `preview`) instead.
+- **Over-the-air update** (JS, styles, images only): `mise run update -- "what changed"` publishes to the
+  `production` channel (`CHANNEL=preview` for preview builds). Installed apps check on launch, download
+  in the background and switch on the next cold start, so it can take two launches to show up. Updates
+  go only to builds whose runtime version matches: the runtime version is a fingerprint of the native
+  project, so after a native change `eas update` publishes under a new fingerprint and older APKs keep
+  their current code until they are updated.
+- **Roll back** a bad update: `eas update:republish` an earlier update or `eas update:roll-back-to-embedded`
+  (run from `apps/mobile`), or publish a fix.
+- **Signing:** EAS uses the remote Android keystore "Carrel release key" for `org.carrel.app`, an upload
+  of `~/.config/carrel/carrel-release.keystore` (cert SHA-256 `de6b8b8c…a67f159c`). To replace it, write
+  a `credentials.json` in `apps/mobile` (git-ignored) and use `eas credentials -p android` →
+  credentials.json → Upload; delete the file afterwards.
+- **Fallback without Expo:** `mise run apk` builds the same signed APK locally into
+  `dist-apk/carrel-<version>.apk`. It also follows the `production` update channel.
+
 ## Anywhere else
 
 ```sh

@@ -24,7 +24,7 @@ mise run dev:web             # optional: Vite dev server for the web app with ho
 ```
 
 `mise tasks` lists the rest: `check`, `build`, `typecheck`, `test`, `image`, `apk` (signed APK in
-`dist-apk/`), `emulator`, `db:reset`, `db:psql`. The scripts use Docker when it works without sudo and
+`dist-apk/`), `apk:eas`, `update`, `emulator`, `db:reset`, `db:psql`. The scripts use Docker when it works without sudo and
 Podman otherwise; set `CONTAINER_RUNTIME` to choose.
 
 The JS toolchain is Vite+ (`vp`, pinned in `mise.toml` and as the root `vite-plus` devDependency);
@@ -46,5 +46,20 @@ app builds with Expo/Metro (`mise run apk`), not Vite+, but `vp check` covers it
 The APK is signed with a key kept outside the repo in `~/.config/carrel/` (created on the first
 `mise run apk`). Copy that folder to any machine you build releases on: Android only installs an update
 signed with the same key.
+
+Releases of the Android app go through Expo's services (EAS project `@oddrationale/carrel`, eas-cli
+pinned in `mise.toml`). They need an Expo access token in `~/.config/carrel/expo.token` (chmod 600) or
+`EXPO_TOKEN`:
+
+```sh
+mise run apk:eas                          # build the signed APK on Expo Build -> dist-apk/carrel-<version>-eas.apk
+mise run update -- "Fix the reader font"  # ship JS/asset changes over the air to installed production builds
+mise run apk                              # fallback: the same signed APK, built locally (no Expo account needed)
+```
+
+EAS signs with the same release key (uploaded as the project's Android credential), so EAS and local
+APKs install over each other. Updates only reach builds with the same native fingerprint: anything that
+changes native code or `app.config.ts` needs a new APK (bump `version` and `versionCode`). See
+`docs/DEPLOY.md`.
 
 Deployment: see `docs/DEPLOY.md`.

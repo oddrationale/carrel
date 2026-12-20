@@ -7,7 +7,7 @@ import { EventHub, publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { walkUnits } from './scan.js';
 import { importUnit, type ImportOutcome } from './import.js';
-import { NARRATION_QUEUE } from '../services/narration.js';
+import { MAX_NARRATIONS, NARRATION_QUEUE } from '../services/narration.js';
 import { closeNarrationCheckpointer, runNarrationJob } from './narration.js';
 import { flushCostLookups } from '../services/ai/spending.js';
 
@@ -213,7 +213,7 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
   await boss.createQueue(NARRATION_QUEUE, { retryLimit: 0, expireInSeconds: 23 * 3600 });
   await boss.work<{ jobId: string; resume?: { ceilingUsd: number } }>(
     NARRATION_QUEUE,
-    { localConcurrency: 2, pollingIntervalSeconds: 2 },
+    { localConcurrency: MAX_NARRATIONS, pollingIntervalSeconds: 2 },
     async ([job]) => {
       if (!job) return;
       const opts = job.data.resume ? { resume: job.data.resume } : {};

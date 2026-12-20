@@ -85,7 +85,7 @@ The endpoints and fields in `docs/NARRATION-PLAN.md` ("Server") are built as wri
   `audioMinutes?` (about how long the audiobook will be). `characters` are the billed characters (request texts,
   paragraphs joined by blank lines), so `costUsd = characters × price`. `ceilingUsd = ceil(cost × 1.1)`, at least $1.
   `overLimit` = the ceiling is more than what's left this month.
-- **`POST /jobs/narration`** → `Job`. 409 `narration_running` (one at a time, a paused one counts), 409
+- **`POST /jobs/narration`** → `Job`. 409 `narration_running` (two at a time, paused ones count), 409
   `estimate_used`, 400 `estimate_expired` (older than 7 days), 404 for an unknown estimate.
 - **`POST /jobs/:id/cancel`** → the `Job`. A queued or paused job is `cancelled` at once; a running one stays
   `running` until the current request finishes (then `cancelled`, partial audio deleted, money spent stays counted).

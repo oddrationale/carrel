@@ -32,6 +32,8 @@ import { resolveVoice, type ResolvedVoice } from './ai/voices.js';
 import { aiEnabled } from './settings.js';
 
 export const NARRATION_QUEUE = 'narration';
+/** Narrations at once (queued, running or paused); the worker runs this many in parallel. */
+export const MAX_NARRATIONS = 2;
 export const CHECKPOINT_SCHEMA = 'langgraph';
 
 export interface NarrationOptions {
@@ -192,11 +194,11 @@ export async function startNarration(ctx: Ctx, estimateId: string): Promise<Job>
     if (est.job_id) throw conflict('This estimate was already used.', 'estimate_used');
     if (Date.now() - est.created_at.getTime() > 7 * 24 * 3600_000)
       throw badRequest('This estimate is out of date. Make a new one.', 'estimate_expired');
-    const [running] =
-      await q`select 1 from jobs where kind = 'narration' and status in ('queued', 'running', 'paused')`;
-    if (running)
+    const [active] = await q<{ n: number }[]>`
+      select count(*)::int as n from jobs where kind = 'narration' and status in ('queued', 'running', 'paused')`;
+    if ((active?.n ?? 0) >= MAX_NARRATIONS)
       throw conflict(
-        'An audiobook is already being made. Wait for it to finish or stop it first.',
+        'Two audiobooks are already being made. Wait for one to finish or stop it first.',
         'narration_running',
       );
     const [job] = await q<{ id: string }[]>`

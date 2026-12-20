@@ -494,16 +494,22 @@ describe('narration', () => {
   it('narrates with ElevenLabs into an M4B with chapters, cover and phrase spans', async () => {
     const { jobId } = await startJob('elevenlabs/eleven-v4-turbo', 'sarah');
     expect(enqueued.at(-1)).toEqual({ name: 'narration', data: { jobId } });
-    // one at a time
-    const est2 = await call('POST', `/api/v1/books/${bookId}/narration/estimate`, {
-      ebookEditionId: ebookId,
-      model: 'elevenlabs/eleven-v4-turbo',
-      voice: 'george',
-    });
+    // two at a time: a second starts, a third is refused
+    const estimate = async () =>
+      (
+        await call('POST', `/api/v1/books/${bookId}/narration/estimate`, {
+          ebookEditionId: ebookId,
+          model: 'elevenlabs/eleven-v4-turbo',
+          voice: 'george',
+        })
+      ).json.estimateId;
+    const second = await call('POST', '/api/v1/jobs/narration', { estimateId: await estimate() });
+    expect(second.status).toBe(200);
     expect(
-      (await call('POST', '/api/v1/jobs/narration', { estimateId: est2.json.estimateId })).json
-        .error.code,
+      (await call('POST', '/api/v1/jobs/narration', { estimateId: await estimate() })).json.error
+        .code,
     ).toBe('narration_running');
+    await call('POST', `/api/v1/jobs/${second.json.id}/cancel`);
     const running = await call('GET', `/api/v1/books/${bookId}`);
     expect(running.json.jobs).toMatchObject([
       { id: jobId, kind: 'narration', status: 'queued', ceilingUsd: 1, spentUsd: 0 },

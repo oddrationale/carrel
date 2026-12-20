@@ -50,7 +50,7 @@ screenshots `docs/design/screens/05-approve.png`, `05b-stop-job.png`, `03c-book-
 - `POST /ai/voices/preview { model, voice, text? }` → audio/mpeg (short; counts toward spending).
 - `POST /books/:id/narration/estimate { ebookEditionId, model, voice }` → `{ estimateId, characters, chapters, costUsd, ceilingUsd, minutes, monthLeftUsd, overLimit }`
   (stored in `cost_estimates`; spends nothing).
-- `POST /jobs/narration { estimateId }` → `Job` (refuses without an estimate; one narration at a time).
+- `POST /jobs/narration { estimateId }` → `Job` (refuses without an estimate; two narrations at a time).
 - `POST /jobs/:id/cancel`, `POST /jobs/:id/approve-ceiling { ceilingUsd }` (resume a job paused at its ceiling).
 - `Job` gains: `kind: 'narration'`, `bookId`, `spentUsd`, `ceilingUsd`, `minutesLeft`, `status` incl. `'paused'` and `'cancelled'`, `pauseReason`.
   `BookDetail` gains `jobs: Job[]` (active ones) and `readAlong: { audioEditionId, ebookEditionId, granularity: 'phrase'|'paragraph', coverage } | null`.

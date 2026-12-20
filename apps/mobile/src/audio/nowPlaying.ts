@@ -137,16 +137,36 @@ function artwork(b: NowPlayingBook) {
   return b.coverUrl && client ? client.mediaUrl(b.coverUrl) : undefined;
 }
 
+type PlayableBook = Pick<BookDetail, 'id' | 'title' | 'authors' | 'coverUrl' | 'coverColor' | 'coverInk' | 'editions' | 'listening'> &
+  Partial<Pick<BookDetail, 'readAlong'>>;
+
 /**
- * Load a book's audiobook into the player. Resumes from `startAtMs`, else the saved listening place.
- * If the same edition is already loaded, it only seeks/plays.
+ * Which audiobook Listen plays when a book has several (e.g. a bought one and AI narrations): the one
+ * loaded now, else the one last listened to, else one Carrel didn't narrate, else the read-along one.
+ * (Read-along always uses the aligned narration; see readalong/useReadAlong.ts.)
+ */
+export function listenEdition(book: PlayableBook) {
+  const audio = book.editions.filter((e) => e.kind === 'audiobook');
+  const loaded = store.book && audio.find((e) => e.id === store.book!.editionId);
+  if (loaded && !player.getState().idle) return loaded;
+  return (
+    audio.find((e) => e.id === book.listening?.editionId) ??
+    audio.find((e) => !e.narration) ??
+    audio.find((e) => e.id === book.readAlong?.audioEditionId) ??
+    audio[0]
+  );
+}
+
+/**
+ * Load a book's audiobook into the player (`editionId`, else `listenEdition`). Resumes from
+ * `startAtMs`, else that edition's saved listening place. If it is already loaded, it only seeks/plays.
  */
 export async function playBook(
   c: CarrelClient,
-  book: Pick<BookDetail, 'id' | 'title' | 'authors' | 'coverUrl' | 'coverColor' | 'coverInk' | 'editions' | 'listening'>,
-  opts: { autoplay?: boolean; startAtMs?: number } = {},
+  book: PlayableBook,
+  opts: { autoplay?: boolean; startAtMs?: number; editionId?: string } = {},
 ) {
-  const edition = book.editions.find((e) => e.kind === 'audiobook');
+  const edition = opts.editionId ? book.editions.find((e) => e.id === opts.editionId && e.kind === 'audiobook') : listenEdition(book);
   if (!edition) throw new Error('This book has no audiobook.');
   client = c;
   const autoplay = opts.autoplay ?? true;
@@ -160,7 +180,8 @@ export async function playBook(
     c.audio(edition.id),
     opts.startAtMs === undefined ? c.progress(edition.id).catch(() => null) : Promise.resolve(null),
   ]);
-  const startAtMs = opts.startAtMs ?? progress?.locator.audioMs ?? book.listening?.locator.audioMs ?? 0;
+  const startAtMs =
+    opts.startAtMs ?? progress?.locator.audioMs ?? (book.listening?.editionId === edition.id ? book.listening.locator.audioMs : undefined) ?? 0;
   const next: NowPlayingBook = {
     bookId: book.id,
     editionId: edition.id,

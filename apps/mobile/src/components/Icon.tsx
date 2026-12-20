@@ -54,6 +54,11 @@ const ICONS = {
   file: [{ d: 'M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z' }, { d: 'M14 3v5h5' }],
   openBook: [{ d: 'M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z' }, { d: 'M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z' }],
   scan: [{ d: 'M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3' }, { d: 'M18 3v4h-4M6 21v-4h4' }],
+  /** Audio waveform (prototype WAVE): making an audiobook. */
+  wave: [{ d: 'M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2' }],
+  /** Two arrows round a circle (prototype SYNC): read-along ready. */
+  sync: [{ d: 'M4 12a8 8 0 0 1 13.7-5.6L20 8.5' }, { d: 'M20 4v4.5h-4.5' }, { d: 'M20 12a8 8 0 0 1-13.7 5.6L4 15.5' }, { d: 'M4 20v-4.5h4.5' }],
+  stop: [{ rect: [6, 6, 12, 12, 2] }],
   sparkle: [
     { d: 'M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z' },
     { d: 'M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z' },

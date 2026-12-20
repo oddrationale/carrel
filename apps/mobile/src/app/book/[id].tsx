@@ -1,12 +1,13 @@
-import type { BookDetail, Edition } from '@carrel/client';
+import type { BookDetail, Edition, Job } from '@carrel/client';
+import { useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { player, usePlayerState } from '@/audio';
-import { chapterAt, playBook, stopPlayback, useNowPlaying } from '@/audio/nowPlaying';
-import { useAudio, useBook, useCoverSource, useInvalidateLibrary } from '@/api/queries';
+import { chapterAt, listenEdition, playBook, stopPlayback, useNowPlaying } from '@/audio/nowPlaying';
+import { isActiveJob, useAudio, useBook, useCoverSource, useInvalidateLibrary, useQueryKey, useSettings } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
@@ -16,7 +17,10 @@ import { TopBar } from '@/components/Screen';
 import { Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
-import { authorLine, bytes, clock, minutesLeft, percent } from '@/lib/format';
+import { authorLine, bytes, clock, minutesLeft, percent, usd, usdLimit } from '@/lib/format';
+import { CeilingSheet, StopJobSheet } from '@/narration/JobSheets';
+import { MakeAudiobookSheet } from '@/narration/MakeAudiobookSheet';
+import { JobCard } from '@/narration/parts';
 import { openReader } from '@/lib/navigation';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -42,15 +46,16 @@ function formatLabel(e: Edition) {
 }
 
 function formatDetail(e: Edition) {
-  const kind = e.kind === 'ebook' ? 'Ebook' : 'Audiobook';
+  const kind = e.kind === 'ebook' ? 'Ebook' : e.narration ? e.title : 'Audiobook';
   const files = e.files.length > 1 ? ` · ${e.files.length} files` : '';
   const use =
     e.kind === 'audiobook'
-      ? 'plays when you listen'
+      ? 'tap to listen'
       : e.format === 'epub'
         ? 'opens when you read'
         : 'stored, can’t be opened here yet';
-  return `${kind} · ${bytes(e.sizeBytes)}${files} · ${use}`;
+  const length = e.kind === 'audiobook' && e.durationMs ? ` · ${clock(e.durationMs)}` : '';
+  return `${kind}${length} · ${bytes(e.sizeBytes)}${files} · ${use}`;
 }
 
 function EditDetailsSheet({ book, visible, onClose }: { book: BookDetail; visible: boolean; onClose: () => void }) {
@@ -121,12 +126,18 @@ export default function BookScreen() {
   const invalidate = useInvalidateLibrary();
   const q = useBook(id);
   const book = q.data;
-  const audioEd = book?.editions.find((e) => e.kind === 'audiobook');
+  const audioEd = book ? listenEdition(book) : undefined;
   const ebook = book?.editions.find((e) => e.kind === 'ebook' && e.format === 'epub');
   const audio = useAudio(audioEd?.id);
   const np = useNowPlaying();
   const st = usePlayerState();
-  const [sheet, setSheet] = useState<null | 'menu' | 'formats' | 'edit'>(null);
+  const [sheet, setSheet] = useState<null | 'menu' | 'formats' | 'edit' | 'narrate' | 'stopJob' | 'ceiling'>(null);
+  const settings = useSettings();
+  const qc = useQueryClient();
+  const key = useQueryKey();
+  const [stopping, setStopping] = useState<string | null>(null);
+  const [jobBusy, setJobBusy] = useState(false);
+  const [jobErr, setJobErr] = useState<string | null>(null);
   const [, force] = useState(0);
   const [starting, setStarting] = useState(false);
 
@@ -215,6 +226,53 @@ export default function BookScreen() {
     );
   };
 
+  const job: Job | null = book.jobs.find((j) => j.kind === 'narration' && isActiveJob(j)) ?? null;
+  const aiOn = !!settings.data?.aiEnabled;
+  const canNarrate = aiOn && !!ebook && !job;
+  const otherAudiobook = book.editions.some((e) => e.kind === 'audiobook');
+
+  const refreshJob = async () => {
+    await Promise.all([q.refetch(), qc.invalidateQueries({ queryKey: [key, 'spending'] })]);
+  };
+  const openJobSheet = (s: 'stopJob' | 'ceiling') => {
+    setJobErr(null);
+    setSheet(s);
+  };
+  const stopJob = async () => {
+    if (!job) return;
+    setJobBusy(true);
+    setJobErr(null);
+    try {
+      const j = await client.cancelJob(job.id);
+      setSheet(null);
+      if (j.status === 'running') setStopping(j.id);
+      snack.show(`Stopped. The ${usd(j.spentUsd ?? job.spentUsd ?? 0)} already spent isn’t refunded.`);
+      await refreshJob();
+    } catch (e) {
+      setJobErr(e instanceof Error ? e.message : 'Couldn’t stop it. Try again.');
+    } finally {
+      setJobBusy(false);
+    }
+  };
+  const approveCeiling = async (ceilingUsd: number) => {
+    if (!job) return;
+    setJobBusy(true);
+    setJobErr(null);
+    try {
+      await client.approveCeiling(job.id, ceilingUsd);
+      setSheet(null);
+      snack.show(`Carrying on, up to ${usdLimit(ceilingUsd)}. Carrel will tell you when it’s ready.`);
+      await refreshJob();
+    } catch (e) {
+      setJobErr(e instanceof Error ? e.message : 'Couldn’t approve that. Try again.');
+    } finally {
+      setJobBusy(false);
+    }
+  };
+  const jobCard = job ? (
+    <JobCard job={job} stopping={stopping === job.id} onStop={() => openJobSheet('stopJob')} onApproveMore={() => openJobSheet('ceiling')} />
+  ) : null;
+
   const deckCaption = book.deck.total === 0 ? 'None yet' : book.deck.due > 0 ? `${book.deck.due} due` : `${book.deck.total} cards`;
   const formats = [...new Set(book.editions.map(formatLabel))].join(', ');
 
@@ -241,6 +299,7 @@ export default function BookScreen() {
               {book.hasEbook ? <Meta icon="openBook" label="Ebook" /> : null}
               {book.hasAudiobook ? <Meta icon="headphones" label="Audiobook" /> : null}
             </View>
+            {book.readAlong ? <Meta icon="sync" label="Read-along ready" /> : null}
             <Meta icon="cloud" label="Streams from your server" />
           </View>
         </View>
@@ -316,6 +375,8 @@ export default function BookScreen() {
           </View>
         ) : null}
 
+        {jobCard ? <View className="px-4 pt-3">{jobCard}</View> : null}
+
         {book.description ? (
           <View className="gap-2 px-4 pt-4">
             <Text variant="heading">About</Text>
@@ -361,6 +422,32 @@ export default function BookScreen() {
           <Text variant="body-strong">Edit details</Text>
         </Pressable>
         <View className="mx-6 border-t border-border" />
+        {jobCard ? (
+          <View className="px-4 py-2">
+            <JobCard
+              job={job!}
+              stopping={stopping === job!.id}
+              onStop={() => openJobSheet('stopJob')}
+              onApproveMore={() => openJobSheet('ceiling')}
+            />
+          </View>
+        ) : canNarrate ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setSheet('narrate')}
+            android_ripple={{ color: colors['surface-2'] }}
+            className="min-h-[72px] flex-row items-center gap-4 px-6 py-2"
+          >
+            <Icon name="wave" size={22} color={colors.text} />
+            <View className="flex-1">
+              <Text variant="body-strong">Make a new audiobook</Text>
+              <Text variant="caption" muted>
+                From the ebook, in another voice. You approve the cost first.
+              </Text>
+            </View>
+          </Pressable>
+        ) : null}
+        {jobCard || canNarrate ? <View className="mx-6 border-t border-border" /> : null}
         <Pressable
           accessibilityRole="button"
           onPress={confirmDelete}
@@ -375,15 +462,63 @@ export default function BookScreen() {
       </Sheet>
 
       <Sheet visible={sheet === 'formats'} onClose={() => setSheet(null)} title="Formats" note="Carrel keeps every file you add.">
-        {book.editions.map((e) => (
-          <View key={e.id} className="min-h-14 justify-center px-6 py-2">
-            <Text variant="body-strong">{formatLabel(e)}</Text>
-            <Text variant="caption" muted>
-              {formatDetail(e)}
-            </Text>
-          </View>
-        ))}
+        {book.editions.map((e) =>
+          e.kind === 'audiobook' ? (
+            <Pressable
+              key={e.id}
+              accessibilityRole="button"
+              accessibilityLabel={`${formatLabel(e)}, ${formatDetail(e)}`}
+              android_ripple={{ color: colors['surface-2'] }}
+              onPress={async () => {
+                setSheet(null);
+                try {
+                  await playBook(client, book, { editionId: e.id, autoplay: true });
+                  router.push('/player');
+                } catch (err) {
+                  snack.show(err instanceof Error ? err.message : 'Couldn’t start the audiobook.');
+                }
+              }}
+              className="min-h-14 flex-row items-center gap-3 px-6 py-2"
+            >
+              <View className="flex-1">
+                <Text variant="body-strong">{formatLabel(e)}</Text>
+                <Text variant="caption" muted>
+                  {formatDetail(e)}
+                </Text>
+              </View>
+              {np.book?.editionId === e.id && !st.idle ? <Icon name="bars" size={20} color={colors.primary} /> : null}
+            </Pressable>
+          ) : (
+            <View key={e.id} className="min-h-14 justify-center px-6 py-2">
+              <Text variant="body-strong">{formatLabel(e)}</Text>
+              <Text variant="caption" muted>
+                {formatDetail(e)}
+              </Text>
+            </View>
+          ),
+        )}
       </Sheet>
+
+      <MakeAudiobookSheet
+        book={book}
+        visible={sheet === 'narrate'}
+        onClose={() => setSheet(null)}
+        onStarted={(_job, ceilingUsd) => {
+          setSheet(null);
+          snack.show(`Making the audiobook, up to ${usdLimit(ceilingUsd)}. Carrel will tell you when it’s ready.`);
+          void refreshJob();
+        }}
+      />
+      <StopJobSheet
+        job={job}
+        hasOtherAudiobook={otherAudiobook}
+        visible={sheet === 'stopJob'}
+        busy={jobBusy}
+        error={jobErr}
+        onKeepGoing={() => setSheet(null)}
+        onStop={stopJob}
+      />
+      <CeilingSheet job={job} visible={sheet === 'ceiling'} busy={jobBusy} error={jobErr} onCancel={() => setSheet(null)} onApprove={approveCeiling} />
 
       {sheet === 'edit' ? <EditDetailsSheet book={book} visible onClose={() => setSheet(null)} /> : null}
     </View>

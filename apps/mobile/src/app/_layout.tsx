@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { ServerEvents } from '@/api/ServerEvents';
 import { configureAudio } from '@/audio';
 import { setOnProgressSaved, stopPlayback } from '@/audio/nowPlaying';
 import { SnackbarProvider } from '@/ui/Snackbar';
@@ -42,6 +43,7 @@ function RootStack() {
   return (
     <NavThemeProvider value={navTheme}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      {status === 'signedIn' ? <ServerEvents /> : null}
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade_from_bottom' }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="connect" />
@@ -57,6 +59,7 @@ function RootStack() {
         <Stack.Screen name="deck/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="review" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="sources" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="ai" options={{ animation: 'slide_from_right' }} />
       </Stack>
     </NavThemeProvider>
   );

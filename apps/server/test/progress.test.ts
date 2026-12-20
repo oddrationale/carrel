@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeJump, shouldAcceptProgress, spineAtFraction, chapterAt, formatClock } from '../src/lib/progress.js';
+import { computeJump, isMatter, shouldAcceptProgress, spineAtFraction, chapterAt, formatClock } from '../src/lib/progress.js';
 
 const t = (s: string) => new Date(s);
 
@@ -59,5 +59,113 @@ describe('jump hint (fraction conversion, no alignment)', () => {
     const base = { ebook: { id: 'e', spine }, audiobook: { id: 'a', durationMs: 1_200_000, chapters } };
     expect(computeJump({ ...base, reading: prog('e', 0.5), listening: prog('a', 0.505) })).toBeUndefined();
     expect(computeJump({ ...base, reading: prog('e', 0.5) })).toBeUndefined();
+  });
+});
+
+describe('jump hint and front/back matter', () => {
+  // Standard Ebooks layout: imprint up front, list of illustrations, colophon and uncopyright at the back.
+  const se = [
+    { href: 'epub/text/titlepage.xhtml', chars: 0, label: 'Titlepage' },
+    { href: 'epub/text/imprint.xhtml', chars: 1000, label: 'Imprint' },
+    { href: 'epub/text/chapter-1.xhtml', chars: 10_000, label: 'I: Down the Rabbit-Hole' },
+    { href: 'epub/text/chapter-2.xhtml', chars: 10_000, label: 'II: The Pool of Tears' },
+    { href: 'epub/text/chapter-3.xhtml', chars: 10_000, label: 'III: A Caucus-Race and a Long Tale' },
+    { href: 'epub/text/loi.xhtml', chars: 3000, label: 'List of Illustrations' },
+    { href: 'epub/text/colophon.xhtml', chars: 1000, label: 'Colophon' },
+    { href: 'epub/text/uncopyright.xhtml', chars: 2000, label: 'Uncopyright' },
+  ];
+  const total = se.reduce((n, s) => n + s.chars, 0);
+  const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
+  const at = (editionId: string, fraction: number, locator: Record<string, unknown> = {}) => ({
+    ...prog(editionId, fraction), locator: { editionId, ...locator },
+  });
+
+  it('knows front and back matter', () => {
+    expect(se.filter(isMatter).map((s) => s.label)).toEqual(['Titlepage', 'Imprint', 'List of Illustrations', 'Colophon', 'Uncopyright']);
+    expect(isMatter({ href: 'pg-license.xhtml', chars: 1, label: 'The Full Project Gutenberg License' })).toBe(true);
+    expect(isMatter({ href: 'epigraph.xhtml', chars: 1, label: 'All in the Golden Afternoon' })).toBe(false);
+  });
+
+  it('a finished audiobook lands at the end of the last chapter, not in the back matter', () => {
+    // Chapters not named like the ebook's documents (e.g. "Track 3"): conversion by fraction of the body.
+    const tracks = [
+      { index: 0, title: 'Track 1', startMs: 0, endMs: 600_000 },
+      { index: 1, title: 'Track 2', startMs: 600_000, endMs: 1_200_000 },
+    ];
+    const j = computeJump({
+      reading: at('e', 0.2, { href: 'epub/text/chapter-1.xhtml' }),
+      listening: at('a', 1, { audioMs: 1_200_000 }),
+      ebook: { id: 'e', spine: se },
+      audiobook: { id: 'a', durationMs: 1_200_000, chapters: tracks },
+    });
+    expect(j).toEqual({
+      from: 'audiobook', to: 'ebook', label: 'III: A Caucus-Race and a Long Tale',
+      locator: { editionId: 'e', fraction: r6(31_000 / total), href: 'epub/text/chapter-3.xhtml' },
+    });
+  });
+
+  it('maps a narration of some chapters by chapter name', () => {
+    // A narration of chapter 3 only, finished; reading early in chapter 2.
+    const ch3 = [{ index: 0, title: 'III: A Caucus-Race and a Long Tale', startMs: 0, endMs: 600_000 }];
+    const audiobook = { id: 'a', durationMs: 600_000, chapters: ch3 };
+    const j = computeJump({
+      reading: at('e', 12_000 / total, { href: 'epub/text/chapter-2.xhtml' }),
+      listening: at('a', 1, { audioMs: 600_000 }),
+      ebook: { id: 'e', spine: se },
+      audiobook,
+    });
+    expect(j?.label).toBe('III: A Caucus-Race and a Long Tale');
+    expect(j?.locator).toEqual({ editionId: 'e', fraction: r6(31_000 / total), href: 'epub/text/chapter-3.xhtml' });
+
+    // Read further into chapter 3 than you listened: offer the audiobook at that place.
+    expect(computeJump({
+      reading: at('e', 30_500 / total, { href: 'epub/text/chapter-3.xhtml' }),
+      listening: at('a', 0.5, { audioMs: 300_000 }),
+      ebook: { id: 'e', spine: se },
+      audiobook,
+    })?.locator).toEqual({ editionId: 'a', fraction: 30_500 / total, audioMs: 570_000 });
+    // Reading at the end of chapter 3 and the narration finished: the same place, no jump.
+    expect(computeJump({
+      reading: at('e', 30_900 / total, { href: 'epub/text/chapter-3.xhtml' }),
+      listening: at('a', 1, { audioMs: 600_000 }),
+      ebook: { id: 'e', spine: se },
+      audiobook,
+    })).toBeUndefined();
+  });
+
+  it('jumps within the chapter by fraction, not back to its start', () => {
+    const ch3 = [{ index: 0, title: 'III: A Caucus-Race and a Long Tale', startMs: 0, endMs: 600_000 }];
+    const j = computeJump({
+      reading: at('e', 21_500 / total, { href: 'epub/text/chapter-3.xhtml' }),
+      listening: at('a', 0.8, { audioMs: 480_000 }),
+      ebook: { id: 'e', spine: se },
+      audiobook: { id: 'a', durationMs: 600_000, chapters: ch3 },
+    });
+    expect(j).toEqual({ from: 'audiobook', to: 'ebook', label: 'III: A Caucus-Race and a Long Tale', locator: { editionId: 'e', fraction: r6(29_000 / total) } });
+  });
+
+  it('names the chapter you read in, even at its very end', () => {
+    const two = [
+      { index: 0, title: 'II: The Pool of Tears', startMs: 0, endMs: 600_000 },
+      { index: 1, title: 'III: A Caucus-Race and a Long Tale', startMs: 600_000, endMs: 1_200_000 },
+    ];
+    // The reader's fraction can run past the end of the chapter it names (it measures differently).
+    const j = computeJump({
+      reading: at('e', 0.99, { href: 'epub/text/chapter-2.xhtml' }),
+      listening: at('a', 0.05, { audioMs: 60_000 }),
+      ebook: { id: 'e', spine: se },
+      audiobook: { id: 'a', durationMs: 1_200_000, chapters: two },
+    });
+    expect(j).toEqual({ from: 'ebook', to: 'audiobook', label: 'II: The Pool of Tears', locator: { editionId: 'a', fraction: 0.99, audioMs: 599_999 } });
+  });
+
+  it('offers no audiobook jump for reading the audiobook doesn’t cover', () => {
+    const ch3 = [{ index: 0, title: 'III: A Caucus-Race and a Long Tale', startMs: 0, endMs: 600_000 }];
+    expect(computeJump({
+      reading: at('e', 34_500 / total, { href: 'epub/text/colophon.xhtml' }),
+      listening: at('a', 0.1, { audioMs: 60_000 }),
+      ebook: { id: 'e', spine: se },
+      audiobook: { id: 'a', durationMs: 600_000, chapters: ch3 },
+    })).toBeUndefined();
   });
 });

@@ -159,6 +159,20 @@ export default function ReaderScreen() {
     autoStarted.current = true;
     void ra.start(params.readAlong);
   }, [params.readAlong, ready, ra.available, ra]);
+  // The headphones tapped while the book is still opening: start once it's ready (the button used to
+  // be disabled until then, which looked like an ignored tap).
+  const [readAlongAsked, setReadAlongAsked] = useState(false);
+  useEffect(() => {
+    if (!readAlongAsked || !ready || !ra.available || ra.starting) return;
+    setReadAlongAsked(false);
+    if (!ra.on) void ra.start('reading');
+  }, [readAlongAsked, ready, ra.available, ra.starting, ra.on, ra]);
+  const readAlongBusy = ra.starting || readAlongAsked;
+  const onHeadphones = () => {
+    if (ra.on) ra.stop();
+    else if (ready && !ra.starting) void ra.start('reading');
+    else setReadAlongAsked(true);
+  };
   useEffect(() => {
     if (ra.error) snack.show(ra.error);
   }, [ra.error, snack]);
@@ -275,13 +289,16 @@ export default function ReaderScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Read along with the audiobook"
-                accessibilityState={{ selected: ra.on, busy: ra.starting }}
-                disabled={!ready || ra.starting}
-                onPress={() => (ra.on ? ra.stop() : void ra.start('reading'))}
+                accessibilityState={{ selected: ra.on, busy: readAlongBusy }}
+                onPress={onHeadphones}
                 className="h-12 w-12 items-center justify-center rounded-full"
-                style={{ backgroundColor: ra.on ? pal.tonal : 'transparent' }}
+                style={{ backgroundColor: ra.on || readAlongBusy ? pal.tonal : 'transparent' }}
               >
-                <Icon name="headphones" size={24} color={ra.on ? pal.primary : pal.text} />
+                {readAlongBusy && !ra.on ? (
+                  <ActivityIndicator size="small" color={pal.primary} />
+                ) : (
+                  <Icon name="headphones" size={24} color={ra.on ? pal.primary : pal.text} />
+                )}
               </Pressable>
             ) : null}
             <Pressable accessibilityRole="button" accessibilityLabel="Text and theme" onPress={() => setSheet('text')} className="h-12 w-12 items-center justify-center">

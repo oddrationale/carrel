@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, FolderOpen, LogOut, Server, Share2, Sparkles, Palette, Layers } from 'lucide-react'
+import { ChevronRight, FolderOpen, LogOut, Server, Share2, Sparkles, Palette, Layers, KeyRound } from 'lucide-react'
 import type { NewCardsPerDay, Settings, Theme } from '@carrel/shared'
 import { api, errorMessage, qk } from '../lib/api'
 import { applyTheme } from '../lib/theme'
@@ -9,6 +9,7 @@ import { Segmented, Switch, PageLoading } from '../components/ui'
 import { useSnack } from '../components/Snackbar'
 import { audio } from '../audio/engine'
 import { plural } from '../lib/format'
+import { spendingLine } from '../lib/money'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -40,12 +41,13 @@ export function SettingsPage() {
   const me = useQuery({ queryKey: qk.me, queryFn: api.me })
   const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources })
   const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook })
+  const spending = useQuery({ queryKey: qk.spending, queryFn: api.spending })
   const qc = useQueryClient()
   const say = useSnack()
   const navigate = useNavigate()
 
   const patch = useMutation({
-    mutationFn: (p: Partial<Pick<Settings, 'librarianName' | 'newCardsPerDay' | 'theme'>>) => api.updateSettings(p),
+    mutationFn: (p: Partial<Pick<Settings, 'librarianName' | 'newCardsPerDay' | 'theme' | 'aiEnabled'>>) => api.updateSettings(p),
     onMutate: async (p) => {
       await qc.cancelQueries({ queryKey: qk.settings })
       const prev = qc.getQueryData<Settings>(qk.settings)
@@ -135,8 +137,28 @@ export function SettingsPage() {
       </Section>
 
       <Section title="Librarian">
-        <Row icon={<Sparkles size={22} strokeWidth={1.75} />} title="AI features" sub={<span id="ai-cap">Add an AI provider key to turn this on.</span>}>
-          <Switch checked={false} disabled label="AI features" describedBy="ai-cap" />
+        <Row
+          icon={<Sparkles size={22} strokeWidth={1.75} />}
+          title="AI features"
+          sub={
+            <span id="ai-cap">
+              {!s.openrouterKeySet
+                ? 'Add an OpenRouter key in Providers and spending to turn this on.'
+                : s.aiEnabled
+                  ? 'You approve audiobook costs first. Chats and AI-made cards use your monthly budget.'
+                  : (spending.data?.running.length ?? 0) > 0
+                    ? 'Nothing new is sent to an AI service. The audiobook already being made carries on; you can stop it from the book.'
+                    : 'Nothing is sent to an AI service.'}
+            </span>
+          }
+        >
+          <Switch
+            checked={s.aiEnabled}
+            disabled={!s.openrouterKeySet}
+            label="AI features"
+            describedBy="ai-cap"
+            onChange={(v) => patch.mutate({ aiEnabled: v }, { onSuccess: () => say(v ? 'AI features are on.' : 'AI features are off.') })}
+          />
         </Row>
         <LibrarianName
           name={s.librarianName}
@@ -149,6 +171,18 @@ export function SettingsPage() {
             )
           }
         />
+        <Link to="/settings/providers" className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2" data-testid="providers-row">
+          <span className="flex w-6 flex-none justify-center text-text-muted">
+            <KeyRound size={22} strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-body">Providers and spending</span>
+            <span className="block text-caption text-text-muted" data-testid="spending-line">
+              {!s.openrouterKeySet ? 'Add an OpenRouter key to use AI features' : spending.data ? spendingLine(spending.data.monthUsd, spending.data.limitUsd) : '\u00a0'}
+            </span>
+          </span>
+          <ChevronRight size={20} className="text-text-muted" />
+        </Link>
       </Section>
 
       <Section title="App">

@@ -12,6 +12,7 @@ import { DeckPage } from './routes/deck'
 import { ReviewPage } from './routes/review'
 import { SettingsPage } from './routes/settings'
 import { SourcesPage } from './routes/sources'
+import { ProvidersPage } from './routes/providers'
 import { NotFound, RouteError } from './components/RouteError'
 
 const str = (v: unknown) => (typeof v === 'string' && v.length ? v : undefined)
@@ -86,6 +87,7 @@ export const studyRoute = createRoute({ getParentRoute: () => shellRoute, path: 
 export const deckRoute = createRoute({ getParentRoute: () => shellRoute, path: 'study/decks/$deckId', component: DeckPage })
 export const settingsRoute = createRoute({ getParentRoute: () => shellRoute, path: 'settings', component: SettingsPage })
 export const sourcesRoute = createRoute({ getParentRoute: () => shellRoute, path: 'settings/sources', component: SourcesPage })
+export const providersRoute = createRoute({ getParentRoute: () => shellRoute, path: 'settings/providers', component: ProvidersPage })
 
 export type ReaderSearch = { href?: string; q?: string; cfi?: string; fraction?: number }
 export const readerRoute = createRoute({
@@ -111,7 +113,7 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   setupRoute,
   authedRoute.addChildren([
-    shellRoute.addChildren([libraryRoute, bookRoute, studyRoute, deckRoute, settingsRoute, sourcesRoute]),
+    shellRoute.addChildren([libraryRoute, bookRoute, studyRoute, deckRoute, settingsRoute, sourcesRoute, providersRoute]),
     readerRoute,
     listenRoute,
     reviewRoute,

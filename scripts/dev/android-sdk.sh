@@ -10,9 +10,15 @@ PACKAGES=(
   "ndk;27.1.12297006"
   "cmake;3.22.1"
 )
-if [ "${WITH_EMULATOR:-}" = 1 ]; then
-  PACKAGES+=("emulator" "system-images;android-35;google_apis;x86_64")
+# The test emulator is part of the setup (kept between runs); WITH_EMULATOR=0 skips it.
+IMG="system-images;android-35;google_apis;x86_64"
+if [ "${WITH_EMULATOR:-1}" != 0 ]; then
+  PACKAGES+=("emulator" "$IMG")
 fi
 yes | sdkmanager --licenses >/dev/null 2>&1 || true
 sdkmanager --install "${PACKAGES[@]}"
+if [ "${WITH_EMULATOR:-1}" != 0 ] && ! avdmanager list avd -c 2>/dev/null | grep -qx carrel-test; then
+  echo no | avdmanager create avd -n carrel-test -k "$IMG" -d pixel_7 >/dev/null
+  echo "Created emulator carrel-test (start it with: mise run emulator)"
+fi
 echo "Android SDK ready at $ANDROID_HOME"

@@ -35,7 +35,7 @@ depends = ["setup:js"]
 run = "pnpm exec playwright-core install chromium"
 
 [tasks."setup:android"]
-description = "Install the Android SDK packages the app build needs (into mise's ANDROID_HOME)"
+description = "Install the Android SDK packages and the carrel-test emulator (into mise's ANDROID_HOME); WITH_EMULATOR=0 skips the emulator"
 run = "scripts/dev/android-sdk.sh"
 
 # ---- Local server ------------------------------------------------------------------------------

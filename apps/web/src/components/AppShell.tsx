@@ -120,15 +120,9 @@ export function AppShell() {
   const showMini = !!a.editionId && !onBook
   const bottomPad = showMini ? 'pb-[180px] lg:pb-[112px]' : 'pb-[104px] lg:pb-10'
   return (
-    <div
-      className="flex min-h-dvh"
-      style={
-        {
-          '--snack-bottom': showMini ? 'calc(var(--mini-h) + var(--nav-h) + 16px)' : 'calc(var(--nav-h) + 16px)',
-        } as React.CSSProperties
-      }
-    >
-      <style>{`:root{--nav-h:80px;--mini-h:76px}@media (min-width:1024px){:root{--nav-h:0px;--mini-h:84px}}`}</style>
+    <div className="flex min-h-dvh">
+      {/* On :root, so the snackbar (rendered outside the shell) sits above the nav bar and the mini player. */}
+      <style>{`:root{--nav-h:80px;--mini-h:76px;--snack-bottom:${showMini ? 'calc(var(--mini-h) + var(--nav-h) + 16px)' : 'calc(var(--nav-h) + 16px)'}}@media (min-width:1024px){:root{--nav-h:0px;--mini-h:84px}}`}</style>
       <a href="#main" className="sr-only-focusable fixed top-2 left-2 z-[70] rounded-md bg-surface px-3 py-2 shadow">
         Skip to content
       </a>

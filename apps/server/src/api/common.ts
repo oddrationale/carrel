@@ -45,7 +45,10 @@ export function newRouter() {
           .slice(0, 5)
           .map((i) => `${i.path.join('.') || 'body'}: ${i.message}`)
           .join('; ');
-        return c.json({ error: { code: 'invalid_request', message: issues || 'Invalid request.' } }, 400);
+        return c.json(
+          { error: { code: 'invalid_request', message: issues || 'Invalid request.' } },
+          400,
+        );
       }
     },
   });

@@ -61,7 +61,14 @@ import {
 } from '../services/catalog.js';
 import { getProgress, putProgress } from '../services/progress.js';
 import { search } from '../services/search.js';
-import { addSource, browse, deleteSource, listJobs, listSources, requestScan } from '../services/sources.js';
+import {
+  addSource,
+  browse,
+  deleteSource,
+  listJobs,
+  listSources,
+  requestScan,
+} from '../services/sources.js';
 import { getSettings, patchSettings } from '../services/settings.js';
 import {
   createCard,
@@ -87,30 +94,56 @@ export function apiRoutes(ctx: Ctx) {
 
   // ---------------------------------------------------------------- Library
   r.openapi(
-    createRoute({ method: 'get', path: '/library/home', tags: ['library'], responses: { 200: json(LibraryHome), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/library/home',
+      tags: ['library'],
+      responses: { 200: json(LibraryHome), ...errors },
+    }),
     async (c) => c.json(await libraryHome(ctx), 200),
   );
 
   r.openapi(
-    createRoute({ method: 'get', path: '/books', tags: ['library'], request: { query: BooksQuery }, responses: { 200: json(BooksResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/books',
+      tags: ['library'],
+      request: { query: BooksQuery },
+      responses: { 200: json(BooksResponse), ...errors },
+    }),
     async (c) => c.json(await listBooks(ctx, c.req.valid('query')), 200),
   );
 
   r.openapi(
-    createRoute({ method: 'get', path: '/books/{id}', tags: ['library'], request: { params: IdParam }, responses: { 200: json(BookDetail), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/books/{id}',
+      tags: ['library'],
+      request: { params: IdParam },
+      responses: { 200: json(BookDetail), ...errors },
+    }),
     async (c) => c.json(await bookDetail(ctx, c.req.valid('param').id), 200),
   );
 
   r.openapi(
     createRoute({
-      method: 'patch', path: '/books/{id}', tags: ['library'], request: { params: IdParam, ...bodyOf(PatchBookRequest) },
+      method: 'patch',
+      path: '/books/{id}',
+      tags: ['library'],
+      request: { params: IdParam, ...bodyOf(PatchBookRequest) },
       responses: { 200: json(BookDetail), ...errors },
     }),
     async (c) => c.json(await patchBook(ctx, c.req.valid('param').id, c.req.valid('json')), 200),
   );
 
   r.openapi(
-    createRoute({ method: 'delete', path: '/books/{id}', tags: ['library'], request: { params: IdParam }, responses: { 200: json(OkResponse), ...errors } }),
+    createRoute({
+      method: 'delete',
+      path: '/books/{id}',
+      tags: ['library'],
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...errors },
+    }),
     async (c) => {
       await deleteBook(ctx, c.req.valid('param').id);
       return c.json(ok, 200);
@@ -118,21 +151,43 @@ export function apiRoutes(ctx: Ctx) {
   );
 
   r.openapi(
-    createRoute({ method: 'get', path: '/authors', tags: ['library'], responses: { 200: json(AuthorsResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/authors',
+      tags: ['library'],
+      responses: { 200: json(AuthorsResponse), ...errors },
+    }),
     async (c) => c.json({ items: await listAuthors(ctx) }, 200),
   );
 
   // ---------------------------------------------------------------- Shelves
   r.openapi(
-    createRoute({ method: 'get', path: '/shelves', tags: ['shelves'], responses: { 200: json(ShelvesResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/shelves',
+      tags: ['shelves'],
+      responses: { 200: json(ShelvesResponse), ...errors },
+    }),
     async (c) => c.json({ items: await listShelves(ctx) }, 200),
   );
   r.openapi(
-    createRoute({ method: 'post', path: '/shelves', tags: ['shelves'], request: bodyOf(CreateShelfRequest), responses: { 200: json(Shelf), ...errors } }),
+    createRoute({
+      method: 'post',
+      path: '/shelves',
+      tags: ['shelves'],
+      request: bodyOf(CreateShelfRequest),
+      responses: { 200: json(Shelf), ...errors },
+    }),
     async (c) => c.json(await createShelf(ctx, c.req.valid('json').name), 200),
   );
   r.openapi(
-    createRoute({ method: 'delete', path: '/shelves/{id}', tags: ['shelves'], request: { params: IdParam }, responses: { 200: json(OkResponse), ...errors } }),
+    createRoute({
+      method: 'delete',
+      path: '/shelves/{id}',
+      tags: ['shelves'],
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...errors },
+    }),
     async (c) => {
       await deleteShelf(ctx, c.req.valid('param').id);
       return c.json(ok, 200);
@@ -140,7 +195,10 @@ export function apiRoutes(ctx: Ctx) {
   );
   r.openapi(
     createRoute({
-      method: 'post', path: '/shelves/{id}/books', tags: ['shelves'], request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
+      method: 'post',
+      path: '/shelves/{id}/books',
+      tags: ['shelves'],
+      request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
       responses: { 200: json(OkResponse), ...errors },
     }),
     async (c) => {
@@ -150,7 +208,10 @@ export function apiRoutes(ctx: Ctx) {
   );
   r.openapi(
     createRoute({
-      method: 'delete', path: '/shelves/{id}/books', tags: ['shelves'], request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
+      method: 'delete',
+      path: '/shelves/{id}/books',
+      tags: ['shelves'],
+      request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
       responses: { 200: json(OkResponse), ...errors },
     }),
     async (c) => {
@@ -160,7 +221,10 @@ export function apiRoutes(ctx: Ctx) {
   );
   r.openapi(
     createRoute({
-      method: 'delete', path: '/shelves/{id}/books/{bookId}', tags: ['shelves'], request: { params: ShelfBookParam },
+      method: 'delete',
+      path: '/shelves/{id}/books/{bookId}',
+      tags: ['shelves'],
+      request: { params: ShelfBookParam },
       responses: { 200: json(OkResponse), ...errors },
     }),
     async (c) => {
@@ -172,12 +236,24 @@ export function apiRoutes(ctx: Ctx) {
 
   // ---------------------------------------------------------------- Editions
   r.openapi(
-    createRoute({ method: 'get', path: '/editions/{id}', tags: ['editions'], request: { params: IdParam }, responses: { 200: json(Edition), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/editions/{id}',
+      tags: ['editions'],
+      request: { params: IdParam },
+      responses: { 200: json(Edition), ...errors },
+    }),
     async (c) => c.json(await getEdition(ctx, c.req.valid('param').id), 200),
   );
 
   r.openapi(
-    createRoute({ method: 'get', path: '/editions/{id}/toc', tags: ['editions'], request: { params: IdParam }, responses: { 200: json(TocResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/editions/{id}/toc',
+      tags: ['editions'],
+      request: { params: IdParam },
+      responses: { 200: json(TocResponse), ...errors },
+    }),
     async (c) => {
       const [e] = await ctx.sql<{ toc: { label: string; href: string; level: number }[] }[]>`
         select toc from editions where id = ${c.req.valid('param').id}::uuid`;
@@ -187,16 +263,43 @@ export function apiRoutes(ctx: Ctx) {
   );
 
   r.openapi(
-    createRoute({ method: 'get', path: '/editions/{id}/audio', tags: ['editions'], request: { params: IdParam }, responses: { 200: json(AudioResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/editions/{id}/audio',
+      tags: ['editions'],
+      request: { params: IdParam },
+      responses: { 200: json(AudioResponse), ...errors },
+    }),
     async (c) => {
       const id = c.req.valid('param').id;
-      const [e] = await ctx.sql<{ kind: string; duration_ms: number | null; chapters: { index: number; title: string; startMs: number; endMs: number }[] }[]>`
+      const [e] = await ctx.sql<
+        {
+          kind: string;
+          duration_ms: number | null;
+          chapters: { index: number; title: string; startMs: number; endMs: number }[];
+        }[]
+      >`
         select kind, duration_ms, chapters from editions where id = ${id}::uuid`;
       if (!e) throw notFound('Edition not found.');
-      const files = await ctx.sql<{ id: string; track_index: number; duration_ms: number | null; start_ms: number | null; title: string | null }[]>`
+      const files = await ctx.sql<
+        {
+          id: string;
+          track_index: number;
+          duration_ms: number | null;
+          start_ms: number | null;
+          title: string | null;
+        }[]
+      >`
         select id, track_index, duration_ms, start_ms, title from files where edition_id = ${id}::uuid order by track_index, name`;
       const tracks = files.map((f, i) => {
-        const t: { index: number; fileId: string; url: string; durationMs: number; startMs: number; title?: string } = {
+        const t: {
+          index: number;
+          fileId: string;
+          url: string;
+          durationMs: number;
+          startMs: number;
+          title?: string;
+        } = {
           index: i,
           fileId: f.id,
           url: `/api/v1/files/${f.id}`,
@@ -206,18 +309,30 @@ export function apiRoutes(ctx: Ctx) {
         if (f.title) t.title = f.title;
         return t;
       });
-      return c.json({ tracks, chapters: e.chapters ?? [], durationMs: Number(e.duration_ms ?? 0) }, 200);
+      return c.json(
+        { tracks, chapters: e.chapters ?? [], durationMs: Number(e.duration_ms ?? 0) },
+        200,
+      );
     },
   );
 
   // ---------------------------------------------------------------- Progress
   r.openapi(
-    createRoute({ method: 'get', path: '/progress/{editionId}', tags: ['progress'], request: { params: EditionParam }, responses: { 200: json(Progress.nullable()), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/progress/{editionId}',
+      tags: ['progress'],
+      request: { params: EditionParam },
+      responses: { 200: json(Progress.nullable()), ...errors },
+    }),
     async (c) => c.json(await getProgress(ctx, c.req.valid('param').editionId), 200),
   );
   r.openapi(
     createRoute({
-      method: 'put', path: '/progress/{editionId}', tags: ['progress'], request: { params: EditionParam, ...bodyOf(PutProgressRequest) },
+      method: 'put',
+      path: '/progress/{editionId}',
+      tags: ['progress'],
+      request: { params: EditionParam, ...bodyOf(PutProgressRequest) },
       responses: { 200: json(Progress), ...errors },
     }),
     async (c) => {
@@ -228,7 +343,13 @@ export function apiRoutes(ctx: Ctx) {
 
   // ---------------------------------------------------------------- Search
   r.openapi(
-    createRoute({ method: 'get', path: '/search', tags: ['library'], request: { query: SearchQuery }, responses: { 200: json(SearchResult), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/search',
+      tags: ['library'],
+      request: { query: SearchQuery },
+      responses: { 200: json(SearchResult), ...errors },
+    }),
     async (c) => {
       const q = c.req.valid('query');
       const opts: { bookId?: string; limit?: number; offset?: number } = {};
@@ -241,11 +362,22 @@ export function apiRoutes(ctx: Ctx) {
 
   // ---------------------------------------------------------------- Sources
   r.openapi(
-    createRoute({ method: 'get', path: '/sources', tags: ['sources'], responses: { 200: json(SourcesResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/sources',
+      tags: ['sources'],
+      responses: { 200: json(SourcesResponse), ...errors },
+    }),
     async (c) => c.json(await listSources(ctx), 200),
   );
   r.openapi(
-    createRoute({ method: 'post', path: '/sources', tags: ['sources'], request: bodyOf(CreateSourceRequest), responses: { 200: json(Source), 409: errors[400], ...errors } }),
+    createRoute({
+      method: 'post',
+      path: '/sources',
+      tags: ['sources'],
+      request: bodyOf(CreateSourceRequest),
+      responses: { 200: json(Source), 409: errors[400], ...errors },
+    }),
     async (c) => {
       const src = await addSource(ctx, c.req.valid('json'));
       await requestScan(ctx, src.id).catch(() => undefined);
@@ -253,15 +385,33 @@ export function apiRoutes(ctx: Ctx) {
     },
   );
   r.openapi(
-    createRoute({ method: 'get', path: '/sources/browse', tags: ['sources'], request: { query: BrowseQuery }, responses: { 200: json(BrowseResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/sources/browse',
+      tags: ['sources'],
+      request: { query: BrowseQuery },
+      responses: { 200: json(BrowseResponse), ...errors },
+    }),
     async (c) => c.json(await browse(ctx, c.req.valid('query').path), 200),
   );
   r.openapi(
-    createRoute({ method: 'post', path: '/sources/scan', tags: ['sources'], request: optionalBodyOf(ScanRequest), responses: { 200: json(ScanResponse), ...errors } }),
+    createRoute({
+      method: 'post',
+      path: '/sources/scan',
+      tags: ['sources'],
+      request: optionalBodyOf(ScanRequest),
+      responses: { 200: json(ScanResponse), ...errors },
+    }),
     async (c) => c.json({ job: await requestScan(ctx, (c.req.valid('json') ?? {}).sourceId) }, 200),
   );
   r.openapi(
-    createRoute({ method: 'delete', path: '/sources/{id}', tags: ['sources'], request: { params: IdParam }, responses: { 200: json(OkResponse), ...errors } }),
+    createRoute({
+      method: 'delete',
+      path: '/sources/{id}',
+      tags: ['sources'],
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...errors },
+    }),
     async (c) => {
       await deleteSource(ctx, c.req.valid('param').id);
       return c.json(ok, 200);
@@ -269,12 +419,20 @@ export function apiRoutes(ctx: Ctx) {
   );
 
   r.openapi(
-    createRoute({ method: 'get', path: '/needs-a-look', tags: ['sources'], responses: { 200: json(NeedsLookResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/needs-a-look',
+      tags: ['sources'],
+      responses: { 200: json(NeedsLookResponse), ...errors },
+    }),
     async (c) => c.json({ items: await listNeedsLook(ctx) }, 200),
   );
   r.openapi(
     createRoute({
-      method: 'post', path: '/needs-a-look/{id}', tags: ['sources'], request: { params: IdParam, ...bodyOf(NeedsLookActionRequest) },
+      method: 'post',
+      path: '/needs-a-look/{id}',
+      tags: ['sources'],
+      request: { params: IdParam, ...bodyOf(NeedsLookActionRequest) },
       responses: { 200: json(OkResponse), ...errors },
     }),
     async (c) => {
@@ -284,7 +442,13 @@ export function apiRoutes(ctx: Ctx) {
   );
 
   r.openapi(
-    createRoute({ method: 'get', path: '/jobs', tags: ['sources'], request: { query: JobsQuery }, responses: { 200: json(JobsResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/jobs',
+      tags: ['sources'],
+      request: { query: JobsQuery },
+      responses: { 200: json(JobsResponse), ...errors },
+    }),
     async (c) => {
       const a = c.req.valid('query').active;
       return c.json({ items: await listJobs(ctx, a === '1' || a === 'true') }, 200);
@@ -293,66 +457,136 @@ export function apiRoutes(ctx: Ctx) {
 
   // ---------------------------------------------------------------- Settings
   r.openapi(
-    createRoute({ method: 'get', path: '/settings', tags: ['settings'], responses: { 200: json(Settings), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/settings',
+      tags: ['settings'],
+      responses: { 200: json(Settings), ...errors },
+    }),
     async (c) => c.json(await getSettings(ctx), 200),
   );
   r.openapi(
-    createRoute({ method: 'patch', path: '/settings', tags: ['settings'], request: bodyOf(PatchSettingsRequest), responses: { 200: json(Settings), ...errors } }),
+    createRoute({
+      method: 'patch',
+      path: '/settings',
+      tags: ['settings'],
+      request: bodyOf(PatchSettingsRequest),
+      responses: { 200: json(Settings), ...errors },
+    }),
     async (c) => c.json(await patchSettings(ctx, c.req.valid('json')), 200),
   );
 
   // ---------------------------------------------------------------- Study
   r.openapi(
-    createRoute({ method: 'get', path: '/study/summary', tags: ['study'], responses: { 200: json(StudySummary), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/study/summary',
+      tags: ['study'],
+      responses: { 200: json(StudySummary), ...errors },
+    }),
     async (c) => c.json(await studySummary(ctx), 200),
   );
   r.openapi(
-    createRoute({ method: 'get', path: '/study/stats', tags: ['study'], responses: { 200: json(StudyStats), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/study/stats',
+      tags: ['study'],
+      responses: { 200: json(StudyStats), ...errors },
+    }),
     async (c) => c.json(await studyStats(ctx), 200),
   );
   r.openapi(
-    createRoute({ method: 'get', path: '/decks', tags: ['study'], responses: { 200: json(DecksResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/decks',
+      tags: ['study'],
+      responses: { 200: json(DecksResponse), ...errors },
+    }),
     async (c) => c.json({ items: await listDecks(ctx) }, 200),
   );
   r.openapi(
-    createRoute({ method: 'get', path: '/decks/{id}', tags: ['study'], request: { params: IdParam }, responses: { 200: json(DeckResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/decks/{id}',
+      tags: ['study'],
+      request: { params: IdParam },
+      responses: { 200: json(DeckResponse), ...errors },
+    }),
     async (c) => c.json(await getDeck(ctx, c.req.valid('param').id), 200),
   );
   r.openapi(
-    createRoute({ method: 'post', path: '/cards', tags: ['study'], request: bodyOf(CreateCardRequest), responses: { 200: json(Card), ...errors } }),
+    createRoute({
+      method: 'post',
+      path: '/cards',
+      tags: ['study'],
+      request: bodyOf(CreateCardRequest),
+      responses: { 200: json(Card), ...errors },
+    }),
     async (c) => c.json(await createCard(ctx, c.req.valid('json')), 200),
   );
   r.openapi(
     createRoute({
-      method: 'patch', path: '/cards/{id}', tags: ['study'], request: { params: IdParam, ...bodyOf(PatchCardRequest) },
+      method: 'patch',
+      path: '/cards/{id}',
+      tags: ['study'],
+      request: { params: IdParam, ...bodyOf(PatchCardRequest) },
       responses: { 200: json(Card), ...errors },
     }),
     async (c) => c.json(await patchCard(ctx, c.req.valid('param').id, c.req.valid('json')), 200),
   );
   r.openapi(
-    createRoute({ method: 'delete', path: '/cards/{id}', tags: ['study'], request: { params: IdParam }, responses: { 200: json(OkResponse), ...errors } }),
+    createRoute({
+      method: 'delete',
+      path: '/cards/{id}',
+      tags: ['study'],
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...errors },
+    }),
     async (c) => {
       await deleteCard(ctx, c.req.valid('param').id);
       return c.json(ok, 200);
     },
   );
   r.openapi(
-    createRoute({ method: 'get', path: '/review/next', tags: ['study'], request: { query: ReviewNextQuery }, responses: { 200: json(ReviewNextResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/review/next',
+      tags: ['study'],
+      request: { query: ReviewNextQuery },
+      responses: { 200: json(ReviewNextResponse), ...errors },
+    }),
     async (c) => c.json(await reviewNext(ctx, c.req.valid('query').deckId || undefined), 200),
   );
   // Registered before /review/{cardId} so "undo" isn't parsed as a card id.
   r.openapi(
-    createRoute({ method: 'post', path: '/review/undo', tags: ['study'], responses: { 200: json(UndoResponse), ...errors } }),
+    createRoute({
+      method: 'post',
+      path: '/review/undo',
+      tags: ['study'],
+      responses: { 200: json(UndoResponse), ...errors },
+    }),
     async (c) => c.json({ card: await undoLastReview(ctx) }, 200),
   );
   r.openapi(
     createRoute({
-      method: 'post', path: '/review/{cardId}', tags: ['study'], request: { params: CardParam, ...bodyOf(ReviewRequest) },
+      method: 'post',
+      path: '/review/{cardId}',
+      tags: ['study'],
+      request: { params: CardParam, ...bodyOf(ReviewRequest) },
       responses: { 200: json(ReviewResponse), ...errors },
     }),
     async (c) => {
       const body = c.req.valid('json');
-      return c.json(await reviewCard(ctx, c.req.valid('param').cardId, body.rating, body.durationMs, body.deckId), 200);
+      return c.json(
+        await reviewCard(
+          ctx,
+          c.req.valid('param').cardId,
+          body.rating,
+          body.durationMs,
+          body.deckId,
+        ),
+        200,
+      );
     },
   );
 

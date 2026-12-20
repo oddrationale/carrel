@@ -108,7 +108,12 @@ export function createClient(opts: ClientOptions) {
   const base = opts.baseUrl.replace(/\/+$/, '');
   const doFetch: typeof fetch = opts.fetch ?? ((...args) => globalThis.fetch(...args));
 
-  async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
+  async function request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    query?: Query,
+  ): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     const token = opts.getToken?.();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -140,7 +145,7 @@ export function createClient(opts: ClientOptions) {
     if (!res.ok) {
       const err =
         data && typeof data === 'object' && 'error' in data && (data as { error?: unknown }).error
-          ? ((data as { error: { code?: string; message?: string } }).error)
+          ? (data as { error: { code?: string; message?: string } }).error
           : undefined;
       const apiErr = new ApiError(
         res.status,
@@ -162,7 +167,10 @@ export function createClient(opts: ClientOptions) {
 
   /** POST that returns audio bytes (voice preview). */
   async function postAudio(path: string, body: unknown): Promise<Blob> {
-    const headers: Record<string, string> = { Accept: 'audio/mpeg', 'Content-Type': 'application/json' };
+    const headers: Record<string, string> = {
+      Accept: 'audio/mpeg',
+      'Content-Type': 'application/json',
+    };
     const token = opts.getToken?.();
     if (token) headers.Authorization = `Bearer ${token}`;
     let res: Response;
@@ -184,7 +192,12 @@ export function createClient(opts: ClientOptions) {
         data = undefined;
       }
       const err = (data as { error?: { code?: string; message?: string } } | undefined)?.error;
-      const apiErr = new ApiError(res.status, err?.code ?? `http_${res.status}`, err?.message ?? `Request failed (${res.status})`, data);
+      const apiErr = new ApiError(
+        res.status,
+        err?.code ?? `http_${res.status}`,
+        err?.message ?? `Request failed (${res.status})`,
+        data,
+      );
       if (res.status === 401) opts.onUnauthorized?.(apiErr);
       throw apiErr;
     }
@@ -196,7 +209,9 @@ export function createClient(opts: ClientOptions) {
    * works from <audio>, <img>, WebView and expo-audio without headers.
    */
   function mediaUrl(path: string): string {
-    const abs = /^https?:\/\//.test(path) ? path : `${base}${path.startsWith('/') ? '' : '/'}${path}`;
+    const abs = /^https?:\/\//.test(path)
+      ? path
+      : `${base}${path.startsWith('/') ? '' : '/'}${path}`;
     const token = opts.getToken?.();
     if (!token) return abs;
     return `${abs}${abs.includes('?') ? '&' : '?'}t=${enc(token)}`;
@@ -232,7 +247,8 @@ export function createClient(opts: ClientOptions) {
     libraryHome: () => get<LibraryHome>('/library/home'),
     books: (query?: BooksQuery) => get<BooksResponse>('/books', query as Query),
     book: (id: string) => get<BookDetail>(`/books/${enc(id)}`),
-    updateBook: (id: string, body: PatchBookRequest) => patch<BookDetail>(`/books/${enc(id)}`, body),
+    updateBook: (id: string, body: PatchBookRequest) =>
+      patch<BookDetail>(`/books/${enc(id)}`, body),
     deleteBook: (id: string) => del<OkResponse>(`/books/${enc(id)}`),
     authors: () => get<AuthorsResponse>('/authors'),
     shelves: () => get<ShelvesResponse>('/shelves'),
@@ -288,7 +304,9 @@ export function createClient(opts: ClientOptions) {
     approveCeiling: (jobId: string, ceilingUsd: number) =>
       post<Job>(`/jobs/${enc(jobId)}/approve-ceiling`, { ceilingUsd }),
     alignment: (audioEditionId: string, ebookEditionId?: string) =>
-      get<AlignmentResponse>(`/editions/${enc(audioEditionId)}/alignment`, { ebook: ebookEditionId }),
+      get<AlignmentResponse>(`/editions/${enc(audioEditionId)}/alignment`, {
+        ebook: ebookEditionId,
+      }),
 
     // Study
     studySummary: () => get<StudySummary>('/study/summary'),
@@ -300,7 +318,11 @@ export function createClient(opts: ClientOptions) {
     deleteCard: (id: string) => del<OkResponse>(`/cards/${enc(id)}`),
     reviewNext: (deckId?: string) => get<ReviewNextResponse>('/review/next', { deckId }),
     review: (cardId: string, rating: Rating, durationMs: number, deckId?: string) =>
-      post<ReviewResponse>(`/review/${enc(cardId)}`, { rating, durationMs, ...(deckId ? { deckId } : {}) }),
+      post<ReviewResponse>(`/review/${enc(cardId)}`, {
+        rating,
+        durationMs,
+        ...(deckId ? { deckId } : {}),
+      }),
     undoReview: () => post<UndoResponse>('/review/undo'),
   };
 }

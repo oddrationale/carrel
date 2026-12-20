@@ -31,7 +31,11 @@ function ago(iso?: string) {
 }
 
 function kindLabel(b: { hasEbook: boolean; hasAudiobook: boolean }) {
-  return b.hasEbook && b.hasAudiobook ? 'Ebook and audiobook' : b.hasAudiobook ? 'Audiobook' : 'Ebook';
+  return b.hasEbook && b.hasAudiobook
+    ? 'Ebook and audiobook'
+    : b.hasAudiobook
+      ? 'Audiobook'
+      : 'Ebook';
 }
 
 export default function SourcesScreen() {
@@ -55,7 +59,11 @@ export default function SourcesScreen() {
   const items = needs.data?.items ?? [];
   const weekAgo = Date.now() - 7 * 86400000;
   const added = (recent.data?.items ?? []).filter((b) => new Date(b.addedAt).getTime() >= weekAgo);
-  const lastScan = (sources.data ?? []).map((s) => s.lastScanAt).filter(Boolean).sort().pop();
+  const lastScan = (sources.data ?? [])
+    .map((s) => s.lastScanAt)
+    .filter(Boolean)
+    .sort()
+    .pop();
 
   const resolve = async (item: NeedsLook, action: 'merge' | 'dismiss' | 'keep_separate') => {
     setPicked(null);
@@ -63,7 +71,13 @@ export default function SourcesScreen() {
     try {
       await client.resolveNeedsALook(item.id, action);
       await invalidate();
-      snack.show(action === 'merge' ? `Merged into ${item.title}.` : action === 'keep_separate' ? 'Kept as separate books.' : 'Dismissed.');
+      snack.show(
+        action === 'merge'
+          ? `Merged into ${item.title}.`
+          : action === 'keep_separate'
+            ? 'Kept as separate books.'
+            : 'Dismissed.',
+      );
     } catch (e) {
       snack.show(e instanceof Error ? e.message : 'That didn’t work. Try again.');
     } finally {
@@ -89,7 +103,9 @@ export default function SourcesScreen() {
     <View className="flex-1 bg-bg">
       <TopBar title="Sources" onBack={() => router.back()} />
       <ScrollView
-        contentContainerStyle={{ paddingBottom: insets.bottom + 24 + (hasMini ? MINI_PLAYER_SPACE : 0) }}
+        contentContainerStyle={{
+          paddingBottom: insets.bottom + 24 + (hasMini ? MINI_PLAYER_SPACE : 0),
+        }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -123,7 +139,12 @@ export default function SourcesScreen() {
                   </Text>
                   <View className="flex-row items-center gap-1">
                     <Icon name="alert" size={14} color={colors.warning} />
-                    <Text variant="caption" tone="warning" numberOfLines={1} className="flex-shrink">
+                    <Text
+                      variant="caption"
+                      tone="warning"
+                      numberOfLines={1}
+                      className="flex-shrink"
+                    >
                       {it.reason}
                     </Text>
                   </View>
@@ -138,7 +159,12 @@ export default function SourcesScreen() {
                     variant="text"
                     size="sm"
                     label={it.action === 'merge' && it.candidateBookId ? 'Merge' : 'Dismiss'}
-                    onPress={() => void resolve(it, it.action === 'merge' && it.candidateBookId ? 'merge' : 'dismiss')}
+                    onPress={() =>
+                      void resolve(
+                        it,
+                        it.action === 'merge' && it.candidateBookId ? 'merge' : 'dismiss',
+                      )
+                    }
                   />
                 )}
               </Pressable>
@@ -174,12 +200,25 @@ export default function SourcesScreen() {
           </View>
         ))}
         <View className="flex-row gap-2 px-4 pt-2">
-          <Button variant="outlined" size="sm" icon="scan" label="Scan now" loading={scanning} onPress={scan} />
+          <Button
+            variant="outlined"
+            size="sm"
+            icon="scan"
+            label="Scan now"
+            loading={scanning}
+            onPress={scan}
+          />
         </View>
 
         <GroupLabel>Added this week</GroupLabel>
         {added.length ? (
-          added.map((b) => <BookRow key={b.id} book={b} caption={`${kindLabel(b)} · added ${relativeAgo(b.addedAt)}`} />)
+          added.map((b) => (
+            <BookRow
+              key={b.id}
+              book={b}
+              caption={`${kindLabel(b)} · added ${relativeAgo(b.addedAt)}`}
+            />
+          ))
         ) : (
           <Text variant="caption" muted className="px-4">
             Nothing new this week.
@@ -190,16 +229,33 @@ export default function SourcesScreen() {
         <MiniPlayer />
       </View>
 
-      <Sheet visible={!!picked} onClose={() => setPicked(null)} title={picked?.title ?? ''} note={picked?.reason}>
+      <Sheet
+        visible={!!picked}
+        onClose={() => setPicked(null)}
+        title={picked?.title ?? ''}
+        note={picked?.reason}
+      >
         {picked ? (
           <View>
             {picked.action === 'merge' && picked.candidateBookId ? (
-              <SheetAction label="Merge" detail="Join this file to the book you already have." onPress={() => void resolve(picked, 'merge')} />
+              <SheetAction
+                label="Merge"
+                detail="Join this file to the book you already have."
+                onPress={() => void resolve(picked, 'merge')}
+              />
             ) : null}
             {picked.kind === 'uncertain_match' || picked.kind === 'duplicate' ? (
-              <SheetAction label="Keep separate" detail="Leave them as two books." onPress={() => void resolve(picked, 'keep_separate')} />
+              <SheetAction
+                label="Keep separate"
+                detail="Leave them as two books."
+                onPress={() => void resolve(picked, 'keep_separate')}
+              />
             ) : null}
-            <SheetAction label="Dismiss" detail="Hide this from the list." onPress={() => void resolve(picked, 'dismiss')} />
+            <SheetAction
+              label="Dismiss"
+              detail="Hide this from the list."
+              onPress={() => void resolve(picked, 'dismiss')}
+            />
           </View>
         ) : null}
       </Sheet>
@@ -214,10 +270,23 @@ function relativeAgo(iso: string) {
   return new Date(iso).toLocaleDateString('en-US', { weekday: 'long' });
 }
 
-function SheetAction({ label, detail, onPress }: { label: string; detail: string; onPress: () => void }) {
+function SheetAction({
+  label,
+  detail,
+  onPress,
+}: {
+  label: string;
+  detail: string;
+  onPress: () => void;
+}) {
   const { colors } = useTheme();
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} android_ripple={{ color: colors['surface-2'] }} className="min-h-14 justify-center px-6 py-2">
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      android_ripple={{ color: colors['surface-2'] }}
+      className="min-h-14 justify-center px-6 py-2"
+    >
       <Text variant="body-strong">{label}</Text>
       <Text variant="caption" muted>
         {detail}

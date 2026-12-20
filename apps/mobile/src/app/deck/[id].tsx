@@ -22,7 +22,15 @@ import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
 
 type Filter = 'all' | 'due' | 'suspended';
 
-function Segmented({ value, onChange, items }: { value: Filter; onChange: (f: Filter) => void; items: { value: Filter; label: string; count: number }[] }) {
+function Segmented({
+  value,
+  onChange,
+  items,
+}: {
+  value: Filter;
+  onChange: (f: Filter) => void;
+  items: { value: Filter; label: string; count: number }[];
+}) {
   const { colors } = useTheme();
   return (
     <View className="mx-4 flex-row rounded-full bg-surface-2 p-1" accessibilityRole="tablist">
@@ -35,9 +43,17 @@ function Segmented({ value, onChange, items }: { value: Filter; onChange: (f: Fi
             accessibilityState={{ selected: on }}
             onPress={() => onChange(it.value)}
             className="h-10 flex-1 flex-row items-center justify-center gap-1.5 rounded-full"
-            style={on ? { backgroundColor: colors.surface, boxShadow: '0 1px 3px rgba(0,0,0,0.14)' } : undefined}
+            style={
+              on
+                ? { backgroundColor: colors.surface, boxShadow: '0 1px 3px rgba(0,0,0,0.14)' }
+                : undefined
+            }
           >
-            <Text variant="caption" style={{ fontWeight: on ? '600' : '500' }} tone={on ? 'default' : 'muted'}>
+            <Text
+              variant="caption"
+              style={{ fontWeight: on ? '600' : '500' }}
+              tone={on ? 'default' : 'muted'}
+            >
               {it.label}
             </Text>
             {it.count > 0 ? (
@@ -52,7 +68,15 @@ function Segmented({ value, onChange, items }: { value: Filter; onChange: (f: Fi
   );
 }
 
-function CardRow({ card, caption, onPress }: { card: Card; caption?: string; onPress: () => void }) {
+function CardRow({
+  card,
+  caption,
+  onPress,
+}: {
+  card: Card;
+  caption?: string;
+  onPress: () => void;
+}) {
   const { colors } = useTheme();
   return (
     <Pressable
@@ -96,7 +120,9 @@ export default function DeckScreen() {
     const now = Date.now();
     const cards = (deck.data?.cards ?? []).filter((c) => !hidden.has(c.id));
     const fresh = cards.filter((c) => !c.suspended && c.state === 'new');
-    const dueNow = cards.filter((c) => !c.suspended && c.state !== 'new' && new Date(c.due).getTime() <= now);
+    const dueNow = cards.filter(
+      (c) => !c.suspended && c.state !== 'new' && new Date(c.due).getTime() <= now,
+    );
     const later = cards
       .filter((c) => !c.suspended && c.state !== 'new' && new Date(c.due).getTime() > now)
       .sort((a, b) => new Date(a.due).getTime() - new Date(b.due).getTime());
@@ -122,7 +148,9 @@ export default function DeckScreen() {
   const d = deck.data.deck;
   const due = Math.max(0, d.due);
   const setData = (fn: (cards: Card[]) => Card[]) =>
-    qc.setQueryData([key, 'deck', id], (old: typeof deck.data) => (old ? { ...old, cards: fn(old.cards) } : old));
+    qc.setQueryData([key, 'deck', id], (old: typeof deck.data) =>
+      old ? { ...old, cards: fn(old.cards) } : old,
+    );
 
   const deleteCard = (card: Card) => {
     setEditing(undefined);
@@ -168,13 +196,23 @@ export default function DeckScreen() {
 
   const show = (f: Filter) => filter === 'all' || filter === f;
   const empty =
-    filter === 'suspended' ? groups.suspended.length === 0 : filter === 'due' ? groups.fresh.length + groups.dueNow.length === 0 : groups.total === 0;
+    filter === 'suspended'
+      ? groups.suspended.length === 0
+      : filter === 'due'
+        ? groups.fresh.length + groups.dueNow.length === 0
+        : groups.total === 0;
 
   return (
     <View className="flex-1 bg-bg">
-      <TopBar title={d.title} onBack={() => router.back()} actions={<IconButton icon="plus" label="New card" onPress={() => setEditing(null)} />} />
+      <TopBar
+        title={d.title}
+        onBack={() => router.back()}
+        actions={<IconButton icon="plus" label="New card" onPress={() => setEditing(null)} />}
+      />
       <ScrollView
-        contentContainerStyle={{ paddingBottom: insets.bottom + 24 + (hasMini ? MINI_PLAYER_SPACE : 0) }}
+        contentContainerStyle={{
+          paddingBottom: insets.bottom + 24 + (hasMini ? MINI_PLAYER_SPACE : 0),
+        }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -202,13 +240,23 @@ export default function DeckScreen() {
                 {`About ${plural(Math.max(1, Math.round(due * 0.5)), 'minute')}`}
               </Text>
             </View>
-            <Button label="Review" variant="primary" onPress={() => router.push({ pathname: '/review', params: { deckId: d.id } })} />
+            <Button
+              label="Review"
+              variant="primary"
+              onPress={() => router.push({ pathname: '/review', params: { deckId: d.id } })}
+            />
           </View>
         ) : null}
 
         {empty ? (
           <View className="gap-1 px-4 pt-8">
-            <Text variant="heading">{filter === 'suspended' ? 'No suspended cards' : filter === 'due' ? 'Nothing due' : 'No cards yet'}</Text>
+            <Text variant="heading">
+              {filter === 'suspended'
+                ? 'No suspended cards'
+                : filter === 'due'
+                  ? 'Nothing due'
+                  : 'No cards yet'}
+            </Text>
             <Text muted>
               {filter === 'suspended'
                 ? 'Suspend a card to keep it out of reviews without deleting it.'
@@ -239,7 +287,12 @@ export default function DeckScreen() {
           <>
             <GroupLabel>{`Later · ${groups.later.length}`}</GroupLabel>
             {groups.later.map((c) => (
-              <CardRow key={c.id} card={c} caption={relativeDue(c.due)} onPress={() => setEditing(c)} />
+              <CardRow
+                key={c.id}
+                card={c}
+                caption={relativeDue(c.due)}
+                onPress={() => setEditing(c)}
+              />
             ))}
           </>
         ) : null}

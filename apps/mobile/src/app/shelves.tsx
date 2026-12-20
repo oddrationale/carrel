@@ -26,7 +26,9 @@ export default function ShelvesScreen() {
               title={item.name}
               caption={plural(item.bookCount, 'book')}
               chevron
-              onPress={() => router.push({ pathname: '/books', params: { title: item.name, shelf: item.id } })}
+              onPress={() =>
+                router.push({ pathname: '/books', params: { title: item.name, shelf: item.id } })
+              }
             />
           )}
           ListEmptyComponent={

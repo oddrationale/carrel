@@ -6,7 +6,11 @@ const START = '\u0001';
 const STOP = '\u0002';
 
 export function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 /** ts_headline output uses control-char markers; escape the text, then turn markers into <mark>. */
@@ -46,13 +50,24 @@ export async function search(
                     where ba.book_id = b.id and (a.name ilike ${like} or a.name % ${query} or ${query} <% a.name))
       order by score desc, b.sort_title
       limit 20`;
-    books = await summariesByIds(ctx, ids.map((r) => r.id));
+    books = await summariesByIds(
+      ctx,
+      ids.map((r) => r.id),
+    );
   }
 
   const bookFilter = opts.bookId ? sql`and e.book_id = ${opts.bookId}::uuid` : sql``;
-  const passages = await sql<{
-    book_id: string; book_title: string; edition_id: string; chapter_label: string; spine_href: string; para: number; snippet: string;
-  }[]>`
+  const passages = await sql<
+    {
+      book_id: string;
+      book_title: string;
+      edition_id: string;
+      chapter_label: string;
+      spine_href: string;
+      para: number;
+      snippet: string;
+    }[]
+  >`
     with q as (select websearch_to_tsquery('english', ${query}) as tsq),
     hits as (
       select s.id, s.edition_id, s.spine_index, s.spine_href, s.para, s.chapter_label, s.text, e.book_id,

@@ -4,7 +4,14 @@ import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
-import { useBooks, useCoverSource, useDecks, useQueryKey, useStudyStats, useStudySummary } from '@/api/queries';
+import {
+  useBooks,
+  useCoverSource,
+  useDecks,
+  useQueryKey,
+  useStudyStats,
+  useStudySummary,
+} from '@/api/queries';
 import { Button } from '@/components/Button';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
@@ -21,7 +28,13 @@ function deckCaption(d: DeckSummary) {
   return parts.join(' · ');
 }
 
-function DeckRow({ deck, cover }: { deck: DeckSummary; cover?: { color: string; ink?: string; url?: string } }) {
+function DeckRow({
+  deck,
+  cover,
+}: {
+  deck: DeckSummary;
+  cover?: { color: string; ink?: string; url?: string };
+}) {
   const { colors } = useTheme();
   const src = useCoverSource();
   const title = deck.bookTitle ?? deck.title.replace(/ flashcards$/, '');
@@ -32,7 +45,14 @@ function DeckRow({ deck, cover }: { deck: DeckSummary; cover?: { color: string; 
       android_ripple={{ color: colors['surface-2'] }}
       className="min-h-18 flex-row items-center gap-4 px-4 py-2"
     >
-      <Cover title={title} color={cover?.color} ink={cover?.ink} source={src(cover?.url ? `${cover.url}&size=sm` : null)} width={40} variant="thumb" />
+      <Cover
+        title={title}
+        color={cover?.color}
+        ink={cover?.ink}
+        source={src(cover?.url ? `${cover.url}&size=sm` : null)}
+        width={40}
+        variant="thumb"
+      />
       <View className="min-w-0 flex-1">
         <Text variant="body-strong" numberOfLines={2}>
           {title}
@@ -69,11 +89,18 @@ function isoDay(d: Date) {
 function StatsBlock({ stats }: { stats: StudyStats }) {
   const { colors } = useTheme();
   const weeks = 12;
-  const days = useMemo(() => new Set(stats.studyDays.map((d) => d.slice(0, 10))), [stats.studyDays]);
+  const days = useMemo(
+    () => new Set(stats.studyDays.map((d) => d.slice(0, 10))),
+    [stats.studyDays],
+  );
   // Columns are weeks (oldest first), rows Monday..Sunday.
   const today = new Date();
   const dow = (today.getDay() + 6) % 7;
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - dow - (weeks - 1) * 7);
+  const start = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() - dow - (weeks - 1) * 7,
+  );
   const cols = Array.from({ length: weeks }, (_, w) =>
     Array.from({ length: 7 }, (_, r) => {
       const d = new Date(start.getTime() + (w * 7 + r) * DAY);
@@ -88,7 +115,10 @@ function StatsBlock({ stats }: { stats: StudyStats }) {
       <View className="flex-row gap-4">
         <Stat value={String(stats.reviewsToday)} label="Reviews today" />
         <Stat value={String(stats.reviews30d)} label="Last 30 days" />
-        <Stat value={stats.retention30d > 0 ? `${Math.round(stats.retention30d * 100)}%` : '–'} label="Remembered" />
+        <Stat
+          value={stats.retention30d > 0 ? `${Math.round(stats.retention30d * 100)}%` : '–'}
+          label="Remembered"
+        />
       </View>
 
       <View className="gap-2">
@@ -106,7 +136,11 @@ function StatsBlock({ stats }: { stats: StudyStats }) {
                   style={{
                     aspectRatio: 1,
                     borderRadius: 3,
-                    backgroundColor: c.on ? colors.progress : c.future ? 'transparent' : colors['surface-2'],
+                    backgroundColor: c.on
+                      ? colors.progress
+                      : c.future
+                        ? 'transparent'
+                        : colors['surface-2'],
                   }}
                 />
               ))}
@@ -146,7 +180,9 @@ function StatsBlock({ stats }: { stats: StudyStats }) {
           </Text>
           <Text variant="caption" muted>
             {stats.forecast.length
-              ? new Date(`${stats.forecast[stats.forecast.length - 1]!.date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+              ? new Date(
+                  `${stats.forecast[stats.forecast.length - 1]!.date}T12:00:00`,
+                ).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
               : ''}
           </Text>
         </View>
@@ -177,9 +213,11 @@ export default function StudyScreen() {
       refreshing={refreshing}
       onRefresh={async () => {
         setRefreshing(true);
-        await Promise.all(['study-summary', 'decks', 'study-stats'].map((k) => qc.invalidateQueries({ queryKey: [key, k] }))).finally(() =>
-          setRefreshing(false),
-        );
+        await Promise.all(
+          ['study-summary', 'decks', 'study-stats'].map((k) =>
+            qc.invalidateQueries({ queryKey: [key, k] }),
+          ),
+        ).finally(() => setRefreshing(false));
       }}
     >
       <View className="px-4">
@@ -197,11 +235,20 @@ export default function StudyScreen() {
             <Text variant="title">{`${plural(s.due, 'card')} due`}</Text>
             <Text variant="caption" muted>
               {`About ${plural(Math.max(1, s.minutes), 'minute')}${
-                s.fromBooks.length === 1 ? ` · all from ${s.fromBooks[0]}` : s.fromBooks.length > 1 ? ` · from ${plural(s.fromBooks.length, 'book')}` : ''
+                s.fromBooks.length === 1
+                  ? ` · all from ${s.fromBooks[0]}`
+                  : s.fromBooks.length > 1
+                    ? ` · from ${plural(s.fromBooks.length, 'book')}`
+                    : ''
               }`}
             </Text>
             <View className="pt-3">
-              <Button label="Start review" variant="primary" block onPress={() => router.push('/review')} />
+              <Button
+                label="Start review"
+                variant="primary"
+                block
+                onPress={() => router.push('/review')}
+              />
             </View>
           </View>
         ) : (
@@ -228,7 +275,10 @@ export default function StudyScreen() {
       ) : decks.isSuccess ? (
         <View className="gap-1 px-4 pt-6">
           <Text variant="heading">No decks yet</Text>
-          <Text muted>Each book gets its own deck when you make its first card. Open a book and tap Flashcards.</Text>
+          <Text muted>
+            Each book gets its own deck when you make its first card. Open a book and tap
+            Flashcards.
+          </Text>
         </View>
       ) : null}
 

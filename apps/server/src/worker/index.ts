@@ -13,7 +13,11 @@ import { flushCostLookups } from '../services/ai/spending.js';
 
 export const QUEUES = { scan: 'scan', scanAll: 'scan-all' } as const;
 
-async function setJob(ctx: Ctx, id: string, patch: { status?: string; progress?: number | null; label?: string; error?: string | null }) {
+async function setJob(
+  ctx: Ctx,
+  id: string,
+  patch: { status?: string; progress?: number | null; label?: string; error?: string | null },
+) {
   const { sql } = ctx;
   await sql`
     update jobs set
@@ -29,12 +33,25 @@ async function setJob(ctx: Ctx, id: string, patch: { status?: string; progress?:
 }
 
 /** Scan one source (or all) and import what's new. Updates the jobs row as it goes. */
-export async function runScan(ctx: Ctx, jobId: string | null, sourceId: string | null): Promise<Record<ImportOutcome, number>> {
+export async function runScan(
+  ctx: Ctx,
+  jobId: string | null,
+  sourceId: string | null,
+): Promise<Record<ImportOutcome, number>> {
   const { sql, config } = ctx;
-  const counts: Record<ImportOutcome, number> = { imported: 0, skipped: 0, duplicate: 0, unreadable: 0 };
+  const counts: Record<ImportOutcome, number> = {
+    imported: 0,
+    skipped: 0,
+    duplicate: 0,
+    unreadable: 0,
+  };
   const sources = sourceId
-    ? await sql<{ id: string; path: string; label: string }[]>`select id, path, label from sources where id = ${sourceId}::uuid`
-    : await sql<{ id: string; path: string; label: string }[]>`select id, path, label from sources order by created_at`;
+    ? await sql<
+        { id: string; path: string; label: string }[]
+      >`select id, path, label from sources where id = ${sourceId}::uuid`
+    : await sql<
+        { id: string; path: string; label: string }[]
+      >`select id, path, label from sources order by created_at`;
   if (jobId) await setJob(ctx, jobId, { status: 'running', progress: 0 });
   let failed: string | null = null;
   try {
@@ -52,7 +69,10 @@ export async function runScan(ctx: Ctx, jobId: string | null, sourceId: string |
             counts[await importUnit(ctx, u, { id: src.id, label: src.label })]++;
           } catch (e) {
             counts.unreadable++;
-            log.error('import failed', { path: u.path, error: e instanceof Error ? e.stack ?? e.message : String(e) });
+            log.error('import failed', {
+              path: u.path,
+              error: e instanceof Error ? (e.stack ?? e.message) : String(e),
+            });
           }
           if (jobId && Date.now() - last > 1000) {
             last = Date.now();
@@ -73,10 +93,16 @@ export async function runScan(ctx: Ctx, jobId: string | null, sourceId: string |
   } finally {
     if (jobId) {
       const summary =
-        counts.imported > 0 ? `Added ${counts.imported} ${counts.imported === 1 ? 'item' : 'items'}` : 'Nothing new found';
-      await setJob(ctx, jobId, failed && sources.length === 1
-        ? { status: 'failed', error: failed, progress: 1 }
-        : { status: 'done', progress: 1, label: summary });
+        counts.imported > 0
+          ? `Added ${counts.imported} ${counts.imported === 1 ? 'item' : 'items'}`
+          : 'Nothing new found';
+      await setJob(
+        ctx,
+        jobId,
+        failed && sources.length === 1
+          ? { status: 'failed', error: failed, progress: 1 }
+          : { status: 'done', progress: 1, label: summary },
+      );
     }
   }
   log.info('scan finished', { ...counts, sourceId });
@@ -92,7 +118,9 @@ class SourceWatcher {
 
   /** Serialized so overlapping calls never create two watchers for one source. */
   sync(): Promise<void> {
-    this.chain = this.chain.then(() => this.doSync()).catch((e) => log.warn('watcher sync failed', { error: String(e) }));
+    this.chain = this.chain
+      .then(() => this.doSync())
+      .catch((e) => log.warn('watcher sync failed', { error: String(e) }));
     return this.chain;
   }
 
@@ -125,7 +153,11 @@ class SourceWatcher {
       w.on('all', () => this.nudge(id));
       w.on('error', (e) => log.warn('watcher error', { sourceId: id, error: String(e) }));
       this.watchers.set(id, w);
-      log.info('watching source', { sourceId: id, path: abs, polling: this.ctx.config.watchPolling });
+      log.info('watching source', {
+        sourceId: id,
+        path: abs,
+        polling: this.ctx.config.watchPolling,
+      });
     }
   }
 
@@ -135,7 +167,9 @@ class SourceWatcher {
       sourceId,
       setTimeout(() => {
         this.timers.delete(sourceId);
-        requestScan(this.ctx, sourceId).catch((e) => log.warn('scan request failed', { error: String(e) }));
+        requestScan(this.ctx, sourceId).catch((e) =>
+          log.warn('scan request failed', { error: String(e) }),
+        );
       }, 8000),
     );
   }
@@ -160,7 +194,11 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
       try {
         await runScan(ctx, jobId, sourceId);
       } catch (e) {
-        if (jobId) await setJob(ctx, jobId, { status: 'failed', error: e instanceof Error ? e.message : String(e) });
+        if (jobId)
+          await setJob(ctx, jobId, {
+            status: 'failed',
+            error: e instanceof Error ? e.message : String(e),
+          });
         throw e;
       }
     },
@@ -200,7 +238,8 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
   const hub = ctx.hub ?? new EventHub(ctx.sql);
   if (!ctx.hub) await hub.start();
   const unsubscribe = hub.subscribe((msg) => {
-    if (msg.type === 'library' && msg.data.reason === 'sources') void watcher.sync().catch(() => {});
+    if (msg.type === 'library' && msg.data.reason === 'sources')
+      void watcher.sync().catch(() => {});
   });
   log.info('worker ready', { scanCron: ctx.config.scanCron });
   return async () => {

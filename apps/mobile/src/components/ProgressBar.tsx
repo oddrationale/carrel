@@ -1,7 +1,15 @@
 import { View } from 'react-native';
 
 /** 4dp passive progress bar (track + progress tokens, no minimum fill). */
-export function ProgressBar({ value, strong, className }: { value: number; strong?: boolean; className?: string }) {
+export function ProgressBar({
+  value,
+  strong,
+  className,
+}: {
+  value: number;
+  strong?: boolean;
+  className?: string;
+}) {
   const pct = Math.max(0, Math.min(1, value)) * 100;
   return (
     <View

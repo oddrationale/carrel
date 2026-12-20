@@ -54,13 +54,18 @@ function isFile(p: string): boolean {
 
 function cacheFor(rel: string): string {
   if (/\.html?$/.test(rel)) return 'no-cache';
-  if (/(^|\/)assets\//.test(rel) || /[.-][0-9a-zA-Z_-]{8,}\.(js|css|woff2?|png|svg|jpg|webp)$/.test(rel)) {
+  if (
+    /(^|\/)assets\//.test(rel) ||
+    /[.-][0-9a-zA-Z_-]{8,}\.(js|css|woff2?|png|svg|jpg|webp)$/.test(rel)
+  ) {
     return 'public, max-age=31536000, immutable';
   }
   return 'public, max-age=3600';
 }
 
-const NOT_BUILT = (what: string) => `<!doctype html><html><head><meta charset="utf-8"><title>Carrel</title></head>
+const NOT_BUILT = (
+  what: string,
+) => `<!doctype html><html><head><meta charset="utf-8"><title>Carrel</title></head>
 <body style="font-family:system-ui;margin:3rem;max-width:40rem;color:#1d1d1b">
 <h1>Carrel</h1><p>The server is running, but the ${what} has not been built yet.</p>
 <p>API: <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>`;

@@ -53,7 +53,9 @@ describe('authors', () => {
 describe('decideLink', () => {
   const key = bookKey('Moby Dick; Or, The Whale', 'Herman Melville');
   it('links an exact normalized title + surname match', () => {
-    const d = decideLink(key, [{ bookId: 'b1', normTitle: 'moby dick', normAuthor: 'melville', similarity: 1 }]);
+    const d = decideLink(key, [
+      { bookId: 'b1', normTitle: 'moby dick', normAuthor: 'melville', similarity: 1 },
+    ]);
     expect(d).toEqual({ type: 'same', bookId: 'b1' });
   });
   it('links the LibriVox and Gutenberg spellings of the same book', () => {
@@ -62,7 +64,9 @@ describe('decideLink', () => {
     expect(a).toEqual(b);
   });
   it('flags a title-only fuzzy match as uncertain (different author)', () => {
-    const d = decideLink(key, [{ bookId: 'b2', normTitle: 'moby dick', normAuthor: 'someone', similarity: 1 }]);
+    const d = decideLink(key, [
+      { bookId: 'b2', normTitle: 'moby dick', normAuthor: 'someone', similarity: 1 },
+    ]);
     expect(d.type).toBe('uncertain');
   });
   it('flags a close title with similarity > 0.6 as uncertain', () => {
@@ -72,7 +76,11 @@ describe('decideLink', () => {
     expect(d).toEqual({ type: 'uncertain', candidateBookId: 'b3', similarity: 0.65 });
   });
   it('imports separately when nothing is close', () => {
-    expect(decideLink(key, [{ bookId: 'b4', normTitle: 'odyssey', normAuthor: 'homer', similarity: 0.1 }])).toEqual({ type: 'new' });
+    expect(
+      decideLink(key, [
+        { bookId: 'b4', normTitle: 'odyssey', normAuthor: 'homer', similarity: 0.1 },
+      ]),
+    ).toEqual({ type: 'new' });
     expect(decideLink(key, [])).toEqual({ type: 'new' });
   });
   it('JS trigram similarity behaves like pg_trgm', () => {
@@ -92,10 +100,14 @@ describe('cover colours', () => {
 
 describe('file names', () => {
   it('guesses titles and chapter names', () => {
-    expect(titleFromName('/x/pg11-alices-adventures-in-wonderland.epub')).toBe('Alices adventures in wonderland');
+    expect(titleFromName('/x/pg11-alices-adventures-in-wonderland.epub')).toBe(
+      'Alices adventures in wonderland',
+    );
     expect(titleFromName('/x/The_Odyssey.m4b')).toBe('The Odyssey');
     expect(chapterTitleFrom('wonderland_ch_01', 'wonderland_ch_01_64kb.mp3', 0)).toBe('Chapter 1');
-    expect(chapterTitleFrom('Chapter 000: Etymology and Extracts', 'mobydick_000_melville_64kb.mp3', 0)).toBe('Chapter 000: Etymology and Extracts');
+    expect(
+      chapterTitleFrom('Chapter 000: Etymology and Extracts', 'mobydick_000_melville_64kb.mp3', 0),
+    ).toBe('Chapter 000: Etymology and Extracts');
     expect(chapterTitleFrom(undefined, '07.mp3', 6)).toBe('Track 7');
     expect(isGenericFolderName('CD 1')).toBe(true);
     expect(isGenericFolderName('Moby-Dick')).toBe(false);

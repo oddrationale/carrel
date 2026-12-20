@@ -8,7 +8,11 @@ import { log } from '../../lib/log.js';
 import type { WordTiming } from '../../lib/narration-text.js';
 
 export class OpenRouterError extends Error {
-  constructor(public status: number, message: string, public retryable: boolean) {
+  constructor(
+    public status: number,
+    message: string,
+    public retryable: boolean,
+  ) {
     super(message);
   }
 }
@@ -54,12 +58,21 @@ async function errorMessage(res: Response): Promise<string> {
   return text.slice(0, 300) || res.statusText || `HTTP ${res.status}`;
 }
 
-export function openRouter(opts: { baseUrl: string; apiKey: string; fetch?: typeof fetch }): OpenRouterClient {
+export function openRouter(opts: {
+  baseUrl: string;
+  apiKey: string;
+  fetch?: typeof fetch;
+}): OpenRouterClient {
   const doFetch = opts.fetch ?? globalThis.fetch;
   const headers = { Authorization: `Bearer ${opts.apiKey}` };
 
   async function speechOnce(req: SpeechRequest, signal?: AbortSignal): Promise<SpeechResult> {
-    const body: Record<string, unknown> = { model: req.model, voice: req.voice, input: req.input, response_format: 'mp3' };
+    const body: Record<string, unknown> = {
+      model: req.model,
+      voice: req.voice,
+      input: req.input,
+      response_format: 'mp3',
+    };
     if (req.words) body.timestamp_granularities = ['word'];
     const res = await doFetch(`${opts.baseUrl}/audio/speech`, {
       method: 'POST',
@@ -74,9 +87,18 @@ export function openRouter(opts: { baseUrl: string; apiKey: string; fetch?: type
     const generationId = res.headers.get('x-generation-id') ?? undefined;
     const type = res.headers.get('content-type') ?? '';
     if (type.includes('application/json')) {
-      const j = (await res.json()) as { audio?: string; media_type?: string; words?: WordTiming[]; error?: { message?: string } };
-      if (!j.audio) throw new OpenRouterError(502, j.error?.message ?? 'No audio in the response', true);
-      const out: SpeechResult = { audio: Buffer.from(j.audio, 'base64'), mediaType: j.media_type ?? 'audio/mpeg' };
+      const j = (await res.json()) as {
+        audio?: string;
+        media_type?: string;
+        words?: WordTiming[];
+        error?: { message?: string };
+      };
+      if (!j.audio)
+        throw new OpenRouterError(502, j.error?.message ?? 'No audio in the response', true);
+      const out: SpeechResult = {
+        audio: Buffer.from(j.audio, 'base64'),
+        mediaType: j.media_type ?? 'audio/mpeg',
+      };
       if (j.words) out.words = j.words;
       if (generationId) out.generationId = generationId;
       return out;
@@ -90,9 +112,15 @@ export function openRouter(opts: { baseUrl: string; apiKey: string; fetch?: type
 
   return {
     async keyInfo() {
-      const res = await doFetch(`${opts.baseUrl}/key`, { headers, signal: AbortSignal.timeout(20_000) });
-      if (!res.ok) throw new OpenRouterError(res.status, await errorMessage(res), res.status >= 500);
-      const j = (await res.json()) as { data?: { label?: string; usage?: number; limit?: number | null } };
+      const res = await doFetch(`${opts.baseUrl}/key`, {
+        headers,
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!res.ok)
+        throw new OpenRouterError(res.status, await errorMessage(res), res.status >= 500);
+      const j = (await res.json()) as {
+        data?: { label?: string; usage?: number; limit?: number | null };
+      };
       const info: KeyInfo = {};
       if (j.data?.label) info.label = j.data.label;
       if (typeof j.data?.usage === 'number') info.usageUsd = j.data.usage;
@@ -107,9 +135,14 @@ export function openRouter(opts: { baseUrl: string; apiKey: string; fetch?: type
           return await speechOnce(req, signal);
         } catch (e) {
           lastErr = e;
-          const retryable = e instanceof OpenRouterError ? e.retryable : !(signal?.aborted ?? false);
+          const retryable =
+            e instanceof OpenRouterError ? e.retryable : !(signal?.aborted ?? false);
           if (!retryable || attempt === 2) throw e;
-          log.warn('speech request failed, retrying', { model: req.model, attempt: attempt + 1, error: String(e) });
+          log.warn('speech request failed, retrying', {
+            model: req.model,
+            attempt: attempt + 1,
+            error: String(e),
+          });
           await sleep(2000 * 2 ** attempt);
         }
       }
@@ -140,11 +173,22 @@ export interface SpeechModelInfo {
 }
 
 /** GET /audio/speech/models → model id → advertised voices. */
-export async function fetchSpeechModels(baseUrl: string, doFetch: typeof fetch = globalThis.fetch): Promise<Map<string, SpeechModelInfo>> {
-  const res = await doFetch(`${baseUrl}/audio/speech/models`, { signal: AbortSignal.timeout(20_000) });
+export async function fetchSpeechModels(
+  baseUrl: string,
+  doFetch: typeof fetch = globalThis.fetch,
+): Promise<Map<string, SpeechModelInfo>> {
+  const res = await doFetch(`${baseUrl}/audio/speech/models`, {
+    signal: AbortSignal.timeout(20_000),
+  });
   if (!res.ok) throw new Error(`speech models: HTTP ${res.status}`);
   const j = (await res.json()) as {
-    data?: { id: string; output_modalities?: { type?: string; supported_parameters?: Record<string, { values?: string[] }> }[] }[];
+    data?: {
+      id: string;
+      output_modalities?: {
+        type?: string;
+        supported_parameters?: Record<string, { values?: string[] }>;
+      }[];
+    }[];
   };
   const out = new Map<string, SpeechModelInfo>();
   for (const m of j.data ?? []) {
@@ -160,8 +204,13 @@ export async function fetchSpeechModels(baseUrl: string, doFetch: typeof fetch =
 }
 
 /** GET /models?output_modalities=speech → model id → USD per input character. */
-export async function fetchSpeechPrices(baseUrl: string, doFetch: typeof fetch = globalThis.fetch): Promise<Map<string, number>> {
-  const res = await doFetch(`${baseUrl}/models?output_modalities=speech`, { signal: AbortSignal.timeout(20_000) });
+export async function fetchSpeechPrices(
+  baseUrl: string,
+  doFetch: typeof fetch = globalThis.fetch,
+): Promise<Map<string, number>> {
+  const res = await doFetch(`${baseUrl}/models?output_modalities=speech`, {
+    signal: AbortSignal.timeout(20_000),
+  });
   if (!res.ok) throw new Error(`models: HTTP ${res.status}`);
   const j = (await res.json()) as { data?: { id: string; pricing?: { prompt?: string } }[] };
   const out = new Map<string, number>();

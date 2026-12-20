@@ -88,7 +88,10 @@ function scheduleFromRow(r: CardRow): Schedule {
 }
 
 function reviewItem(r: CardRow, now: Date): ReviewItem {
-  const item: ReviewItem = { card: cardFromRow(r), intervals: previewIntervals(scheduleFromRow(r), now).labels };
+  const item: ReviewItem = {
+    card: cardFromRow(r),
+    intervals: previewIntervals(scheduleFromRow(r), now).labels,
+  };
   if (r.book_title) item.bookTitle = r.book_title;
   return item;
 }
@@ -126,12 +129,25 @@ interface Counts {
   nextDue?: Date;
 }
 
-export async function deckCountsForBooks(ctx: Ctx, bookIds: string[], now = new Date()): Promise<Map<string, Counts>> {
+export async function deckCountsForBooks(
+  ctx: Ctx,
+  bookIds: string[],
+  now = new Date(),
+): Promise<Map<string, Counts>> {
   const { sql } = ctx;
   const out = new Map<string, Counts>();
   if (!bookIds.length) return out;
   const allowance = await newAllowance(ctx, now);
-  const rows = await sql<{ book_id: string; total: number; due: number; new: number; suspended: number; next_due: Date | null }[]>`
+  const rows = await sql<
+    {
+      book_id: string;
+      total: number;
+      due: number;
+      new: number;
+      suspended: number;
+      next_due: Date | null;
+    }[]
+  >`
     select book_id, count(*)::int as total,
       count(*) filter (where not suspended and state > 0 and due <= ${now})::int as due,
       count(*) filter (where not suspended and state = 0)::int as new,
@@ -139,18 +155,29 @@ export async function deckCountsForBooks(ctx: Ctx, bookIds: string[], now = new 
       min(due) filter (where not suspended and state > 0) as next_due
     from cards where book_id = any(${bookIds}::uuid[]) group by book_id`;
   for (const r of rows) {
-    const c: Counts = { total: r.total, due: r.due + Math.min(r.new, allowance), new: r.new, suspended: r.suspended };
+    const c: Counts = {
+      total: r.total,
+      due: r.due + Math.min(r.new, allowance),
+      new: r.new,
+      suspended: r.suspended,
+    };
     if (r.next_due) c.nextDue = r.next_due;
     out.set(r.book_id, c);
   }
   return out;
 }
 
-async function deckSummaries(ctx: Ctx, where: postgres.PendingQuery<postgres.Row[]>): Promise<DeckSummary[]> {
+async function deckSummaries(
+  ctx: Ctx,
+  where: postgres.PendingQuery<postgres.Row[]>,
+): Promise<DeckSummary[]> {
   const { sql } = ctx;
   const decks = await sql<{ id: string; book_id: string; title: string }[]>`
     select d.id, d.book_id, b.title from decks d join books b on b.id = d.book_id where ${where} order by b.sort_title`;
-  const counts = await deckCountsForBooks(ctx, decks.map((d) => d.book_id));
+  const counts = await deckCountsForBooks(
+    ctx,
+    decks.map((d) => d.book_id),
+  );
   return decks.map((d) => {
     const c = counts.get(d.book_id) ?? { total: 0, due: 0, new: 0, suspended: 0 };
     const s: DeckSummary = {
@@ -172,7 +199,10 @@ export async function listDecks(ctx: Ctx): Promise<DeckSummary[]> {
   return deckSummaries(ctx, ctx.sql`exists (select 1 from cards c where c.deck_id = d.id)`);
 }
 
-export async function getDeck(ctx: Ctx, deckId: string): Promise<{ deck: DeckSummary; cards: Card[] }> {
+export async function getDeck(
+  ctx: Ctx,
+  deckId: string,
+): Promise<{ deck: DeckSummary; cards: Card[] }> {
   const { sql } = ctx;
   const [deck] = await deckSummaries(ctx, sql`d.id = ${deckId}::uuid`);
   if (!deck) throw notFound('Deck not found.');
@@ -224,12 +254,13 @@ async function queue(ctx: Ctx, deckId: string | undefined, now: Date) {
     select c.*, b.title as book_title from cards c join books b on b.id = c.book_id
     where not c.suspended and c.state > 0 and c.due <= ${now} ${deckFilter}
     order by c.due, c.id`;
-  const fresh = allowance > 0
-    ? await sql<CardRow[]>`
+  const fresh =
+    allowance > 0
+      ? await sql<CardRow[]>`
         select c.*, b.title as book_title from cards c join books b on b.id = c.book_id
         where not c.suspended and c.state = 0 ${deckFilter}
         order by c.created_at, c.id limit ${allowance}`
-    : [];
+      : [];
   return { due, fresh };
 }
 
@@ -251,7 +282,11 @@ async function doneToday(ctx: Ctx, deckId: string | undefined, now: Date) {
   return { total: row?.total ?? 0, firstTry: row?.first_try ?? 0, again: row?.again ?? 0 };
 }
 
-export async function reviewNext(ctx: Ctx, deckId?: string, now = new Date()): Promise<ReviewNextResponse> {
+export async function reviewNext(
+  ctx: Ctx,
+  deckId?: string,
+  now = new Date(),
+): Promise<ReviewNextResponse> {
   const { due, fresh } = await queue(ctx, deckId, now);
   const nextRow = due[0] ?? fresh[0];
   return {
@@ -297,7 +332,15 @@ export async function reviewCard(
 export async function undoLastReview(ctx: Ctx): Promise<Card> {
   let restored: CardRow | undefined;
   await ctx.sql.begin(async (tx) => {
-    const [last] = await tx<{ id: number; card_id: string; prev: (Omit<Schedule, 'due' | 'lastReview'> & { due: string; lastReview: string | null }) | null }[]>`
+    const [last] = await tx<
+      {
+        id: number;
+        card_id: string;
+        prev:
+          | (Omit<Schedule, 'due' | 'lastReview'> & { due: string; lastReview: string | null })
+          | null;
+      }[]
+    >`
       select lr.id, lr.card_id, lr.prev from ${live(tx as unknown as postgres.Sql)} lr order by lr.id desc limit 1`;
     if (!last || !last.prev) throw notFound('Nothing to undo.');
     await tx`insert into card_reviews (card_id, kind, voids_id) values (${last.card_id}::uuid, 'void', ${last.id})`;
@@ -318,7 +361,8 @@ export async function studySummary(ctx: Ctx, now = new Date()): Promise<StudySum
   const { due, fresh } = await queue(ctx, undefined, now);
   const all = [...due, ...fresh];
   const titles: string[] = [];
-  for (const r of all) if (r.book_title && !titles.includes(r.book_title)) titles.push(r.book_title);
+  for (const r of all)
+    if (r.book_title && !titles.includes(r.book_title)) titles.push(r.book_title);
   const out: StudySummary = {
     due: all.length,
     minutes: all.length ? Math.max(1, Math.round(all.length / 2)) : 0,
@@ -354,7 +398,9 @@ export async function studyStats(ctx: Ctx, now = new Date()): Promise<StudyStats
   const today = startOfDay(now);
   const d30 = new Date(today.getTime() - 29 * 86400_000);
   const d120 = new Date(today.getTime() - 119 * 86400_000);
-  const [agg] = await sql<{ today: number; d30: number; ms_today: number; ret_n: number; ret_ok: number }[]>`
+  const [agg] = await sql<
+    { today: number; d30: number; ms_today: number; ret_n: number; ret_ok: number }[]
+  >`
     select
       count(*) filter (where reviewed_at >= ${today})::int as today,
       count(*) filter (where reviewed_at >= ${d30})::int as d30,

@@ -25,8 +25,20 @@ export const roundUsd = (n: number) => Math.round(n * 1e6) / 1e6;
 
 /** epub:type values (on <body> or a top-level <section>) whose documents are not read aloud. */
 export const SKIP_TYPES = new Set([
-  'titlepage', 'imprint', 'colophon', 'copyright-page', 'endnotes', 'footnotes', 'rearnotes', 'loi', 'lot',
-  'toc', 'index', 'landmarks', 'page-list', 'bibliography',
+  'titlepage',
+  'imprint',
+  'colophon',
+  'copyright-page',
+  'endnotes',
+  'footnotes',
+  'rearnotes',
+  'loi',
+  'lot',
+  'toc',
+  'index',
+  'landmarks',
+  'page-list',
+  'bibliography',
 ]);
 
 export interface DocStructure {
@@ -95,7 +107,10 @@ export function rewriteHeading(s: string): string | null {
 }
 
 /** Remove ranges from text; returns what to speak and the speak→text offset map. */
-export function speakable(text: string, remove: [number, number][] = []): { speak: string; map?: number[] } {
+export function speakable(
+  text: string,
+  remove: [number, number][] = [],
+): { speak: string; map?: number[] } {
   if (!remove.length) return { speak: text };
   const sorted = [...remove].sort((a, b) => a[0] - b[0]);
   let speak = '';
@@ -160,16 +175,24 @@ export function buildScript(
       cur = { title: seg.chapterLabel, spineIndex: seg.spineIndex, paras: [] };
       chapters.push(cur);
     }
-    const firstBareNumeral = cur.paras.length === 0 && romanToInt(speak.replace(/[.\s]+$/, '')) !== null;
+    const firstBareNumeral =
+      cur.paras.length === 0 && romanToInt(speak.replace(/[.\s]+$/, '')) !== null;
     const rewritten = isHeading || firstBareNumeral ? rewriteHeading(speak) : null;
     if (rewritten !== null) {
       speak = rewritten;
       // every spoken character points into the whole heading
-      map = Array.from({ length: speak.length + 1 }, (_, i) => (i === speak.length ? seg.text.length : 0));
+      map = Array.from({ length: speak.length + 1 }, (_, i) =>
+        i === speak.length ? seg.text.length : 0,
+      );
     } else if (!/[.!?…:;,”’"')\]]$/.test(speak) && isHeading) {
       speak = `${speak}.`; // a pause after headings
       if (map) map.splice(map.length - 1, 0, seg.text.length);
-      else map = [...Array.from({ length: seg.text.length }, (_, i) => i), seg.text.length, seg.text.length];
+      else
+        map = [
+          ...Array.from({ length: seg.text.length }, (_, i) => i),
+          seg.text.length,
+          seg.text.length,
+        ];
     }
     const p: ScriptPara = { href: seg.spineHref, para: seg.para, text: seg.text, speak };
     if (map) p.map = map;
@@ -178,12 +201,17 @@ export function buildScript(
   }
   let picked = chapters;
   if (opts.chapterRange) picked = chapters.slice(opts.chapterRange.from, opts.chapterRange.to + 1);
-  const characters = picked.reduce((n, c) => n + c.paras.reduce((m, p) => m + p.speak.length, 0), 0);
+  const characters = picked.reduce(
+    (n, c) => n + c.paras.reduce((m, p) => m + p.speak.length, 0),
+    0,
+  );
   return { chapters: picked, characters, bookCharacters };
 }
 
 export const toText = (p: ScriptPara, speakOffset: number): number =>
-  p.map ? p.map[Math.max(0, Math.min(speakOffset, p.map.length - 1))]! : Math.max(0, Math.min(speakOffset, p.text.length));
+  p.map
+    ? p.map[Math.max(0, Math.min(speakOffset, p.map.length - 1))]!
+    : Math.max(0, Math.min(speakOffset, p.text.length));
 
 // ---------------------------------------------------------------------------------------------
 // Chunking
@@ -235,12 +263,14 @@ export function splitLong(s: string, max: number): [number, number][] {
     start = cut;
   }
   out.push([start, s.length]);
-  return out.map(([a, b]) => {
-    // trim spaces at piece edges
-    while (a < b && s[a] === ' ') a++;
-    while (b > a && s[b - 1] === ' ') b--;
-    return [a, b] as [number, number];
-  }).filter(([a, b]) => b > a);
+  return out
+    .map(([a, b]) => {
+      // trim spaces at piece edges
+      while (a < b && s[a] === ' ') a++;
+      while (b > a && s[b - 1] === ' ') b--;
+      return [a, b] as [number, number];
+    })
+    .filter(([a, b]) => b > a);
 }
 
 /**
@@ -249,10 +279,15 @@ export function splitLong(s: string, max: number): [number, number][] {
  * - `paragraph` (Microsoft): one paragraph per request (long ones split at sentences).
  * Paragraphs longer than maxChars are split at sentence ends.
  */
-export function chunkChapter(ch: ScriptChapter, maxChars: number, mode: 'phrase' | 'paragraph'): Chunk[] {
+export function chunkChapter(
+  ch: ScriptChapter,
+  maxChars: number,
+  mode: 'phrase' | 'paragraph',
+): Chunk[] {
   const pieces: (ChunkPiece & { len: number })[] = [];
   ch.paras.forEach((p, pi) => {
-    for (const [from, to] of splitLong(p.speak, maxChars)) pieces.push({ pi, from, to, len: to - from });
+    for (const [from, to] of splitLong(p.speak, maxChars))
+      pieces.push({ pi, from, to, len: to - from });
   });
   const chunks: Chunk[] = [];
   let cur: Chunk | null = null;
@@ -362,7 +397,8 @@ export function phraseRanges(text: string, maxWords = 12): [number, number][] {
     const merged: [number, number][] = [];
     for (const p of pieces) {
       const last = merged[merged.length - 1];
-      if (last && (wordCount(s.slice(p[0], p[1])) < 3 || wordCount(s.slice(last[0], last[1])) < 3)) last[1] = p[1];
+      if (last && (wordCount(s.slice(p[0], p[1])) < 3 || wordCount(s.slice(last[0], last[1])) < 3))
+        last[1] = p[1];
       else merged.push([p[0], p[1]]);
     }
     for (const [x, y] of merged) out.push([a + x, a + y]);
@@ -441,8 +477,12 @@ export function phraseSpansForChunk(
     // a heading read as "Chapter 4." maps every word to offset 0: one span for the whole paragraph
     if (!spans.some((s) => s.para === p.para && s.href === p.href)) {
       spans.push({
-        href: p.href, para: p.para, start: 0, end: p.text.length,
-        startMs: Math.min(...ws.map((w) => w.startMs)), endMs: Math.max(...ws.map((w) => w.endMs)),
+        href: p.href,
+        para: p.para,
+        start: 0,
+        end: p.text.length,
+        startMs: Math.min(...ws.map((w) => w.startMs)),
+        endMs: Math.max(...ws.map((w) => w.endMs)),
       });
     }
   }
@@ -465,7 +505,11 @@ export interface ClipSpans {
  * chapter-relative spans: sorted, monotonic, parts of one paragraph merged (paragraph mode), and
  * each span stretched to the next one's start so the highlight doesn't flicker in pauses.
  */
-export function chapterSpans(clips: ClipSpans[], gapMs: number, granularity: 'phrase' | 'paragraph'): { spans: Span[]; durationMs: number } {
+export function chapterSpans(
+  clips: ClipSpans[],
+  gapMs: number,
+  granularity: 'phrase' | 'paragraph',
+): { spans: Span[]; durationMs: number } {
   const spans: Span[] = [];
   let t = 0;
   for (const c of clips) {

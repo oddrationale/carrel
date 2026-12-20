@@ -4,7 +4,14 @@ import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { player, usePlayerState } from '@/audio';
-import { chapterAt, setRate, setSleep, stopPlayback, useNowPlaying, type SleepTimer } from '@/audio/nowPlaying';
+import {
+  chapterAt,
+  setRate,
+  setSleep,
+  stopPlayback,
+  useNowPlaying,
+  type SleepTimer,
+} from '@/audio/nowPlaying';
 import { useBook, useCoverSource } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Cover } from '@/components/Cover';
@@ -22,10 +29,27 @@ type SleepChoice = (typeof SLEEP_OPTIONS)[number];
 
 let dismissedJump: string | null = null;
 
-function Tool({ icon, top, label, onPress, a11y }: { icon?: IconName; top?: string; label: string; onPress: () => void; a11y: string }) {
+function Tool({
+  icon,
+  top,
+  label,
+  onPress,
+  a11y,
+}: {
+  icon?: IconName;
+  top?: string;
+  label: string;
+  onPress: () => void;
+  a11y: string;
+}) {
   const { colors } = useTheme();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={a11y} onPress={onPress} className="min-h-16 flex-1 items-center justify-center gap-1">
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={a11y}
+      onPress={onPress}
+      className="min-h-16 flex-1 items-center justify-center gap-1"
+    >
       <View className="h-6 items-center justify-center">
         {icon ? (
           <Icon name={icon} size={22} color={colors.text} />
@@ -77,7 +101,10 @@ export default function PlayerScreen() {
   const coverSize = Math.min(256, height * 0.3);
   const total = st.durationMs || book.durationMs;
   // Only for the edition loaded here: after switching editions the hint may still be about another one.
-  const jump = detail.data?.jump?.from === 'ebook' && detail.data.jump.locator.editionId === book.editionId ? detail.data.jump : null;
+  const jump =
+    detail.data?.jump?.from === 'ebook' && detail.data.jump.locator.editionId === book.editionId
+      ? detail.data.jump
+      : null;
   const jumpKey = jump ? `${book.bookId}:${jump.label}` : null;
   const edition = detail.data?.editions.find((e) => e.id === book.editionId);
   const hasEpub = !!detail.data?.editions.some((e) => e.kind === 'ebook' && e.format === 'epub');
@@ -88,7 +115,10 @@ export default function PlayerScreen() {
     // the narrated edition, starting from the reading place.
     openReader(detail.data, { readAlong: edition?.narration ? 'audio' : 'reading' });
   };
-  const subtitle = [chapters.length > 1 ? `Chapter ${index + 1} of ${chapters.length}` : book.author, edition?.narration ? edition.title : null]
+  const subtitle = [
+    chapters.length > 1 ? `Chapter ${index + 1} of ${chapters.length}` : book.author,
+    edition?.narration ? edition.title : null,
+  ]
     .filter(Boolean)
     .join(' · ');
 
@@ -106,7 +136,12 @@ export default function PlayerScreen() {
       : sleep.mode === 'chapter'
         ? 'End of chapter'
         : 'Sleep';
-  const sleepValue: SleepChoice = sleep.mode === 'off' ? 'off' : sleep.mode === 'chapter' ? 'chapter' : (String(sleep.minutes) as SleepChoice);
+  const sleepValue: SleepChoice =
+    sleep.mode === 'off'
+      ? 'off'
+      : sleep.mode === 'chapter'
+        ? 'chapter'
+        : (String(sleep.minutes) as SleepChoice);
 
   return (
     <View className="flex-1 bg-bg" style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}>
@@ -118,7 +153,10 @@ export default function PlayerScreen() {
         <IconButton icon="more" label="More options" onPress={() => setSheet('menu')} />
       </View>
 
-      <ScrollView contentContainerClassName="px-6 pb-4" contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+      <ScrollView
+        contentContainerClassName="px-6 pb-4"
+        contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
+      >
         <View className="items-center pb-6 pt-2">
           <Cover
             title={book.title}
@@ -140,7 +178,12 @@ export default function PlayerScreen() {
             <Text variant="caption" className="flex-1 py-2 pl-4">
               You read further in the ebook
             </Text>
-            <Button variant="text" size="sm" label="Jump there" onPress={() => void player.seekTo(jump.locator.audioMs ?? 0)} />
+            <Button
+              variant="text"
+              size="sm"
+              label="Jump there"
+              onPress={() => void player.seekTo(jump.locator.audioMs ?? 0)}
+            />
             <IconButton
               icon="close"
               size={20}
@@ -172,24 +215,55 @@ export default function PlayerScreen() {
 
         <View className="flex-row items-center justify-between pt-4">
           <IconButton icon="skipPrev" label="Previous chapter" onPress={prevChapter} />
-          <IconButton icon="replay30" size={28} label="Back 30 seconds" onPress={() => void player.seekBy(-30_000)} />
+          <IconButton
+            icon="replay30"
+            size={28}
+            label="Back 30 seconds"
+            onPress={() => void player.seekBy(-30_000)}
+          />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={st.playing ? 'Pause' : 'Play'}
             onPress={() => player.toggle()}
             className="h-[76px] w-[76px] items-center justify-center overflow-hidden rounded-full bg-primary-fill"
           >
-            <Icon name={st.playing ? 'pause' : 'play'} size={32} color={colors['on-primary-fill']} />
+            <Icon
+              name={st.playing ? 'pause' : 'play'}
+              size={32}
+              color={colors['on-primary-fill']}
+            />
           </Pressable>
-          <IconButton icon="forward30" size={28} label="Forward 30 seconds" onPress={() => void player.seekBy(30_000)} />
+          <IconButton
+            icon="forward30"
+            size={28}
+            label="Forward 30 seconds"
+            onPress={() => void player.seekBy(30_000)}
+          />
           <IconButton icon="skipNext" label="Next chapter" onPress={nextChapter} />
         </View>
 
         <View className="flex-row pt-4">
-          <Tool top={`${st.rate}×`} label="Speed" a11y={`Speed, ${st.rate} times`} onPress={() => setSheet('speed')} />
-          <Tool icon="moon" label={sleepLabel} a11y={`Sleep timer, ${sleepLabel}`} onPress={() => setSheet('sleep')} />
+          <Tool
+            top={`${st.rate}×`}
+            label="Speed"
+            a11y={`Speed, ${st.rate} times`}
+            onPress={() => setSheet('speed')}
+          />
+          <Tool
+            icon="moon"
+            label={sleepLabel}
+            a11y={`Sleep timer, ${sleepLabel}`}
+            onPress={() => setSheet('sleep')}
+          />
           <Tool icon="list" label="Chapters" a11y="Chapters" onPress={() => setSheet('chapters')} />
-          {canReadAlong ? <Tool icon="openBook" label="Read along" a11y="Read along in the ebook" onPress={readAlong} /> : null}
+          {canReadAlong ? (
+            <Tool
+              icon="openBook"
+              label="Read along"
+              a11y="Read along in the ebook"
+              onPress={readAlong}
+            />
+          ) : null}
         </View>
         {st.error ? (
           <Text tone="danger" className="pt-2 text-center">
@@ -256,16 +330,28 @@ export default function PlayerScreen() {
         visible={sheet === 'sleep'}
         onClose={() => setSheet(null)}
         title="Sleep timer"
-        options={SLEEP_OPTIONS.map((o) => ({ value: o, label: o === 'off' ? 'Off' : o === 'chapter' ? 'End of chapter' : `${o} min` }))}
+        options={SLEEP_OPTIONS.map((o) => ({
+          value: o,
+          label: o === 'off' ? 'Off' : o === 'chapter' ? 'End of chapter' : `${o} min`,
+        }))}
         value={sleepValue}
         onChange={(v) => {
           const t: SleepTimer =
-            v === 'off' ? { mode: 'off' } : v === 'chapter' ? { mode: 'chapter' } : { mode: 'minutes', minutes: Number(v), endsAt: Date.now() + Number(v) * 60_000 };
+            v === 'off'
+              ? { mode: 'off' }
+              : v === 'chapter'
+                ? { mode: 'chapter' }
+                : { mode: 'minutes', minutes: Number(v), endsAt: Date.now() + Number(v) * 60_000 };
           setSleep(t);
         }}
       />
 
-      <Sheet visible={sheet === 'menu'} onClose={() => setSheet(null)} title={book.title} note={book.author}>
+      <Sheet
+        visible={sheet === 'menu'}
+        onClose={() => setSheet(null)}
+        title={book.title}
+        note={book.author}
+      >
         <Pressable
           accessibilityRole="button"
           onPress={() => {

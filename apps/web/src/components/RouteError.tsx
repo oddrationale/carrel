@@ -1,8 +1,8 @@
-import { Link, useRouter, type ErrorComponentProps } from '@tanstack/react-router'
-import { errorMessage } from '../lib/api'
+import { Link, useRouter, type ErrorComponentProps } from '@tanstack/react-router';
+import { errorMessage } from '../lib/api';
 
 export function RouteError({ error }: ErrorComponentProps) {
-  const router = useRouter()
+  const router = useRouter();
   return (
     <div className="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
       <p className="text-title">Something went wrong</p>
@@ -16,7 +16,7 @@ export function RouteError({ error }: ErrorComponentProps) {
         </Link>
       </div>
     </div>
-  )
+  );
 }
 
 export function NotFound() {
@@ -28,5 +28,5 @@ export function NotFound() {
         Go to Library
       </Link>
     </div>
-  )
+  );
 }

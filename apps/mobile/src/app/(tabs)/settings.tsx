@@ -4,7 +4,14 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, View } from 'react-native';
 
-import { useLibraryHome, useServerStatus, useSettings, useSources, useSpending, useUpdateSettings } from '@/api/queries';
+import {
+  useLibraryHome,
+  useServerStatus,
+  useSettings,
+  useSources,
+  useSpending,
+  useUpdateSettings,
+} from '@/api/queries';
 import { Button } from '@/components/Button';
 import { LargeTitleScreen } from '@/components/Screen';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
@@ -76,7 +83,10 @@ export default function SettingsScreen() {
     if (!s || !keySet) return;
     update.mutate(
       { aiEnabled: !aiOn },
-      { onError: (e) => snack.show(e instanceof Error ? e.message : 'Couldn’t change AI features. Try again.') },
+      {
+        onError: (e) =>
+          snack.show(e instanceof Error ? e.message : 'Couldn’t change AI features. Try again.'),
+      },
     );
   }
 
@@ -125,7 +135,9 @@ export default function SettingsScreen() {
           title="Home server"
           caption={
             <View className="flex-row items-center gap-1.5">
-              <View className={`h-2 w-2 rounded-full ${connected ? 'bg-primary' : status.isError ? 'bg-warning' : 'bg-track'}`} />
+              <View
+                className={`h-2 w-2 rounded-full ${connected ? 'bg-primary' : status.isError ? 'bg-warning' : 'bg-track'}`}
+              />
               <Text variant="caption" muted numberOfLines={1} className="flex-shrink">
                 {connected ? 'Connected' : status.isError ? 'Can’t reach' : 'Checking'} · {host}
               </Text>
@@ -137,14 +149,30 @@ export default function SettingsScreen() {
         <GroupLabel>Library</GroupLabel>
         <ListRow
           title="Sources"
-          caption={folderCount === undefined ? ' ' : folderCount === 0 ? 'No folders yet' : `${plural(folderCount, 'watched folder')}`}
-          trailing={needs > 0 ? <Tag kind="warn" label={`${needs} need${needs === 1 ? 's' : ''} a look`} /> : undefined}
+          caption={
+            folderCount === undefined
+              ? ' '
+              : folderCount === 0
+                ? 'No folders yet'
+                : `${plural(folderCount, 'watched folder')}`
+          }
+          trailing={
+            needs > 0 ? (
+              <Tag kind="warn" label={`${needs} need${needs === 1 ? 's' : ''} a look`} />
+            ) : undefined
+          }
           chevron
           onPress={() => router.push('/sources')}
         />
 
         <GroupLabel>Study</GroupLabel>
-        <ListRow title="New cards a day" value={s ? String(s.newCardsPerDay) : ''} chevron disabled={!s} onPress={() => setSheet('newCards')} />
+        <ListRow
+          title="New cards a day"
+          value={s ? String(s.newCardsPerDay) : ''}
+          chevron
+          disabled={!s}
+          onPress={() => setSheet('newCards')}
+        />
         <ListRow title="Export to Anki" caption="Coming soon" disabled />
 
         <GroupLabel>Librarian</GroupLabel>
@@ -157,8 +185,20 @@ export default function SettingsScreen() {
           disabled={!keySet}
           onPress={toggleAi}
         />
-        <ListRow title="Librarian’s name" value={s?.librarianName ?? ''} chevron disabled={!s} onPress={openLibrarian} />
-        <ListRow title="Providers and spending" caption={spendCaption} chevron disabled={!s} onPress={() => router.push('/ai')} />
+        <ListRow
+          title="Librarian’s name"
+          value={s?.librarianName ?? ''}
+          chevron
+          disabled={!s}
+          onPress={openLibrarian}
+        />
+        <ListRow
+          title="Providers and spending"
+          caption={spendCaption}
+          chevron
+          disabled={!s}
+          onPress={() => router.push('/ai')}
+        />
 
         <GroupLabel>App</GroupLabel>
         <ListRow
@@ -192,7 +232,11 @@ export default function SettingsScreen() {
         onClose={() => setSheet(null)}
         title="New cards a day"
         note="Reviews of cards you’ve already seen are never limited."
-        options={NEW_CARDS.map((n) => ({ value: n, label: String(n), detail: `About ${n / 2} minutes a day` }))}
+        options={NEW_CARDS.map((n) => ({
+          value: n,
+          label: String(n),
+          detail: `About ${n / 2} minutes a day`,
+        }))}
         value={s?.newCardsPerDay ?? 20}
         onChange={(n) => update.mutate({ newCardsPerDay: n })}
       />
@@ -224,7 +268,13 @@ export default function SettingsScreen() {
             error={nameErr}
           />
           {name.trim() !== DEFAULT_LIBRARIAN ? (
-            <Button label={`Use “${DEFAULT_LIBRARIAN}”`} variant="text" size="sm" className="-ml-3" onPress={() => setName(DEFAULT_LIBRARIAN)} />
+            <Button
+              label={`Use “${DEFAULT_LIBRARIAN}”`}
+              variant="text"
+              size="sm"
+              className="-ml-3"
+              onPress={() => setName(DEFAULT_LIBRARIAN)}
+            />
           ) : null}
         </View>
       </Sheet>

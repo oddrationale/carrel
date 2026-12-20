@@ -2,7 +2,14 @@ import type { BookSummary, Passage } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, TextInput, View, useWindowDimensions } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 
 import { useCoverSource, useLibraryHome, useQueryKey, useSearch } from '@/api/queries';
 import { BookRow } from '@/components/BookRow';
@@ -43,10 +50,23 @@ function SearchField({ value, onChange }: { value: string; onChange: (s: string)
         returnKeyType="search"
         autoCorrect={false}
         accessibilityLabel="Search books, authors and text"
-        style={{ flex: 1, height: 48, fontFamily: FONT_FAMILY, fontSize: 16, color: colors.text, paddingVertical: 0, paddingHorizontal: 0 }}
+        style={{
+          flex: 1,
+          height: 48,
+          fontFamily: FONT_FAMILY,
+          fontSize: 16,
+          color: colors.text,
+          paddingVertical: 0,
+          paddingHorizontal: 0,
+        }}
       />
       {value ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onChange('')} className="h-12 w-12 items-center justify-center">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Clear search"
+          onPress={() => onChange('')}
+          className="h-12 w-12 items-center justify-center"
+        >
           <Icon name="close" size={20} color={colors['text-muted']} />
         </Pressable>
       ) : null}
@@ -54,7 +74,15 @@ function SearchField({ value, onChange }: { value: string; onChange: (s: string)
   );
 }
 
-function ShelfItem({ book, width, showProgress }: { book: BookSummary; width: number; showProgress?: boolean }) {
+function ShelfItem({
+  book,
+  width,
+  showProgress,
+}: {
+  book: BookSummary;
+  width: number;
+  showProgress?: boolean;
+}) {
   const cover = useCoverSource();
   return (
     <Pressable
@@ -64,7 +92,14 @@ function ShelfItem({ book, width, showProgress }: { book: BookSummary; width: nu
       style={{ width }}
       className="gap-2"
     >
-      <Cover title={book.title} color={book.coverColor} ink={book.coverInk} source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)} width={width} variant="shelf" />
+      <Cover
+        title={book.title}
+        color={book.coverColor}
+        ink={book.coverInk}
+        source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)}
+        width={width}
+        variant="shelf"
+      />
       {showProgress ? <ProgressBar value={book.progress?.fraction ?? 0} className="mt-1" /> : null}
       <View>
         <Text variant="caption" style={{ fontSize: 15, lineHeight: 20 }} numberOfLines={2}>
@@ -78,9 +113,21 @@ function ShelfItem({ book, width, showProgress }: { book: BookSummary; width: nu
   );
 }
 
-function Shelf({ books, width, showProgress }: { books: BookSummary[]; width: number; showProgress?: boolean }) {
+function Shelf({
+  books,
+  width,
+  showProgress,
+}: {
+  books: BookSummary[];
+  width: number;
+  showProgress?: boolean;
+}) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-3 px-4">
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerClassName="gap-3 px-4"
+    >
       {books.map((b) => (
         <ShelfItem key={b.id} book={b} width={width} showProgress={showProgress} />
       ))}
@@ -88,7 +135,15 @@ function Shelf({ books, width, showProgress }: { books: BookSummary[]; width: nu
   );
 }
 
-function SectionHeader({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
+function SectionHeader({
+  title,
+  action,
+  onAction,
+}: {
+  title: string;
+  action?: string;
+  onAction?: () => void;
+}) {
   const { colors } = useTheme();
   return (
     <View className="min-h-12 flex-row items-center justify-between pl-4 pr-2 pt-5">
@@ -96,7 +151,11 @@ function SectionHeader({ title, action, onAction }: { title: string; action?: st
         {title}
       </Text>
       {action ? (
-        <Pressable accessibilityRole="button" onPress={onAction} className="min-h-12 flex-row items-center gap-1 px-2">
+        <Pressable
+          accessibilityRole="button"
+          onPress={onAction}
+          className="min-h-12 flex-row items-center gap-1 px-2"
+        >
           <Text variant="body" tone="primary">
             {action}
           </Text>
@@ -113,7 +172,16 @@ function PassageRow({ p, q }: { p: Passage; q: string }) {
     <Pressable
       accessibilityRole="button"
       onPress={() =>
-        router.push({ pathname: '/reader/[editionId]', params: { editionId: p.editionId, bookId: p.bookId, href: p.href, q: p.snippet, query: q } })
+        router.push({
+          pathname: '/reader/[editionId]',
+          params: {
+            editionId: p.editionId,
+            bookId: p.bookId,
+            href: p.href,
+            q: p.snippet,
+            query: q,
+          },
+        })
       }
       android_ripple={{ color: colors['surface-2'] }}
       className="flex-row gap-4 px-4 py-3"
@@ -131,7 +199,16 @@ function PassageRow({ p, q }: { p: Passage; q: string }) {
   );
 }
 
-function BookPassages({ bookId, title, coverColor, coverInk, coverUrl, passages, total, q }: {
+function BookPassages({
+  bookId,
+  title,
+  coverColor,
+  coverInk,
+  coverUrl,
+  passages,
+  total,
+  q,
+}: {
   bookId: string;
   title: string;
   coverColor?: string;
@@ -148,7 +225,14 @@ function BookPassages({ bookId, title, coverColor, coverInk, coverUrl, passages,
   return (
     <View className="pb-2">
       <View className="flex-row items-center gap-3 px-4 pb-1 pt-3">
-        <Cover title={title} color={coverColor} ink={coverInk} source={cover(coverUrl ? `${coverUrl}&size=sm` : null)} width={24} variant="thumb" />
+        <Cover
+          title={title}
+          color={coverColor}
+          ink={coverInk}
+          source={cover(coverUrl ? `${coverUrl}&size=sm` : null)}
+          width={24}
+          variant="thumb"
+        />
         <Text variant="body-strong" numberOfLines={1} className="flex-1">
           {title}
         </Text>
@@ -159,7 +243,12 @@ function BookPassages({ bookId, title, coverColor, coverInk, coverUrl, passages,
       {all && more.isFetching ? <ActivityIndicator className="py-2" /> : null}
       {!all && total > passages.length ? (
         <View className="pl-14">
-          <Button variant="text" size="sm" label={`Show all ${total} passages`} onPress={() => setAll(true)} />
+          <Button
+            variant="text"
+            size="sm"
+            label={`Show all ${total} passages`}
+            onPress={() => setAll(true)}
+          />
         </View>
       ) : null}
     </View>
@@ -179,7 +268,11 @@ function SearchResults({ q }: { q: string }) {
       }
       by.get(p.bookId)!.push(p);
     }
-    return order.map((id) => ({ id, passages: by.get(id)!, total: data.passageTotalsByBook.find((t) => t.bookId === id)?.total ?? by.get(id)!.length }));
+    return order.map((id) => ({
+      id,
+      passages: by.get(id)!,
+      total: data.passageTotalsByBook.find((t) => t.bookId === id)?.total ?? by.get(id)!.length,
+    }));
   }, [data]);
   if (isError && !data) {
     return (
@@ -285,7 +378,10 @@ export default function LibraryScreen() {
       ) : data && data.total === 0 ? (
         <View className="gap-1 px-4 pt-8">
           <Text variant="heading">Your library is empty</Text>
-          <Text muted>Put ebooks or audiobooks in a watched folder on your server. They show up here on their own.</Text>
+          <Text muted>
+            Put ebooks or audiobooks in a watched folder on your server. They show up here on their
+            own.
+          </Text>
         </View>
       ) : data ? (
         <>
@@ -297,7 +393,11 @@ export default function LibraryScreen() {
           ) : null}
           {data.recentlyAdded.length ? (
             <>
-              <SectionHeader title="Recently added" action={`All ${data.total}`} onAction={() => router.push({ pathname: '/books', params: { title: 'All books' } })} />
+              <SectionHeader
+                title="Recently added"
+                action={`All ${data.total}`}
+                onAction={() => router.push({ pathname: '/books', params: { title: 'All books' } })}
+              />
               <Shelf books={data.recentlyAdded} width={shelfWidth} />
             </>
           ) : null}

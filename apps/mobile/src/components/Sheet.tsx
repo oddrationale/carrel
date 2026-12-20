@@ -19,19 +19,41 @@ export interface SheetProps {
 }
 
 /** Bottom sheet (prototype `.sheet`): 28dp top radius, drag handle, scrim. */
-export function Sheet({ visible, onClose, title, note, closeButton = true, children, footer }: SheetProps) {
+export function Sheet({
+  visible,
+  onClose,
+  title,
+  note,
+  closeButton = true,
+  children,
+  footer,
+}: SheetProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={onClose}
+    >
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <Pressable accessibilityLabel="Close" onPress={onClose} style={{ flex: 1, backgroundColor: colors.scrim }} />
+        <Pressable
+          accessibilityLabel="Close"
+          onPress={onClose}
+          style={{ flex: 1, backgroundColor: colors.scrim }}
+        />
         <View
           accessibilityViewIsModal
           className="rounded-t-xl bg-surface pt-2"
           style={{ paddingBottom: 24 + insets.bottom, boxShadow: '0 -4px 24px rgba(0,0,0,0.12)' }}
         >
-          <View className="mb-3 mt-1 h-1 w-8 self-center rounded-full" style={{ backgroundColor: colors.outline }} />
+          <View
+            className="mb-3 mt-1 h-1 w-8 self-center rounded-full"
+            style={{ backgroundColor: colors.outline }}
+          />
           <View className="gap-1 px-6 pb-3 pt-2">
             <View className="min-h-12 flex-row items-center justify-between gap-2">
               <Text variant="title" accessibilityRole="header" className="flex-1">

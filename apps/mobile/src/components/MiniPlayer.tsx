@@ -42,9 +42,20 @@ export function MiniPlayer() {
         accessibilityLabel={`${book.title}, ${caption}. Open player`}
         onPress={() => router.push('/player')}
         className="h-16 flex-row items-center gap-3 overflow-hidden rounded-md bg-surface pl-3"
-        style={{ boxShadow: '0 1px 3px rgba(0,0,0,0.12), 0 4px 12px rgba(0,0,0,0.08)', borderWidth: 1, borderColor: colors.border }}
+        style={{
+          boxShadow: '0 1px 3px rgba(0,0,0,0.12), 0 4px 12px rgba(0,0,0,0.08)',
+          borderWidth: 1,
+          borderColor: colors.border,
+        }}
       >
-        <Cover title={book.title} color={book.coverColor} ink={book.coverInk} source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)} width={32} variant="thumb" />
+        <Cover
+          title={book.title}
+          color={book.coverColor}
+          ink={book.coverInk}
+          source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)}
+          width={32}
+          variant="thumb"
+        />
         <View className="min-w-0 flex-1">
           <Text variant="body-strong" numberOfLines={1}>
             {book.title}
@@ -53,7 +64,11 @@ export function MiniPlayer() {
             {caption}
           </Text>
         </View>
-        <IconButton icon="replay30" label="Back 30 seconds" onPress={() => void player.seekBy(-30_000)} />
+        <IconButton
+          icon="replay30"
+          label="Back 30 seconds"
+          onPress={() => void player.seekBy(-30_000)}
+        />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={st.playing ? 'Pause' : 'Play'}
@@ -62,8 +77,20 @@ export function MiniPlayer() {
         >
           <Icon name={st.playing ? 'pause' : 'play'} size={26} color={colors.text} />
         </Pressable>
-        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2, backgroundColor: 'transparent' }}>
-          <View style={{ width: `${(into / len) * 100}%`, height: 2, backgroundColor: colors.progress }} />
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 2,
+            backgroundColor: 'transparent',
+          }}
+        >
+          <View
+            style={{ width: `${(into / len) * 100}%`, height: 2, backgroundColor: colors.progress }}
+          />
         </View>
       </Pressable>
     </View>

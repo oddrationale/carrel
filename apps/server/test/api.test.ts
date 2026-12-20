@@ -53,8 +53,24 @@ ${opts.paragraphs.map((p) => `<p>${p}</p>`).join('\n')}
 
 function makeMp3(file: string, title: string) {
   execFileSync('ffmpeg', [
-    '-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-ac', '1', '-b:a', '32k',
-    '-metadata', 'album=Moby Dick, or The Whale', '-metadata', 'artist=Herman Melville', '-metadata', `title=${title}`, file,
+    '-y',
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:duration=2',
+    '-ac',
+    '1',
+    '-b:a',
+    '32k',
+    '-metadata',
+    'album=Moby Dick, or The Whale',
+    '-metadata',
+    'artist=Herman Melville',
+    '-metadata',
+    `title=${title}`,
+    file,
   ]);
 }
 
@@ -64,7 +80,12 @@ let ctx: Ctx;
 let root: string;
 let token = '';
 
-async function call(method: string, url: string, body?: unknown, headers: Record<string, string> = {}) {
+async function call(
+  method: string,
+  url: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+) {
   const res = await app.request(url, {
     method,
     headers: {
@@ -104,7 +125,10 @@ beforeAll(async () => {
   makeMp3(path.join(sources, 'audiobooks', 'Moby-Dick', '01.mp3'), 'Chapter 1: Loomings');
   makeMp3(path.join(sources, 'audiobooks', 'Moby-Dick', '02.mp3'), 'Chapter 2: The Carpet-Bag');
   // identical copy -> "Needs a look" duplicate
-  copyFileSync(path.join(sources, 'ebooks', 'moby.epub'), path.join(sources, 'more', 'moby-copy.epub'));
+  copyFileSync(
+    path.join(sources, 'ebooks', 'moby.epub'),
+    path.join(sources, 'more', 'moby-copy.epub'),
+  );
   // unreadable
   writeFileSync(path.join(sources, 'more', 'broken.epub'), 'not a zip');
 
@@ -142,16 +166,40 @@ describe('API smoke test', () => {
   });
 
   it('creates the owner, refuses a second setup, and signs in', async () => {
-    const short = await call('POST', '/api/v1/setup', { name: 'Owner', email: 'o@example.com', password: 'short' });
+    const short = await call('POST', '/api/v1/setup', {
+      name: 'Owner',
+      email: 'o@example.com',
+      password: 'short',
+    });
     expect(short.status).toBe(400);
     expect(short.json.error.code).toBe('invalid_request');
-    const r = await call('POST', '/api/v1/setup', { name: 'Owner', email: 'o@example.com', password: 'a-long-password' });
+    const r = await call('POST', '/api/v1/setup', {
+      name: 'Owner',
+      email: 'o@example.com',
+      password: 'a-long-password',
+    });
     expect(r.status).toBe(200);
     expect(r.headers.get('set-cookie')).toContain('carrel_session=');
-    expect((await call('POST', '/api/v1/setup', { name: 'X', email: 'x@example.com', password: 'a-long-password' })).status).toBe(409);
-    const bad = await call('POST', '/api/v1/auth/login', { email: 'o@example.com', password: 'wrong-password' });
+    expect(
+      (
+        await call('POST', '/api/v1/setup', {
+          name: 'X',
+          email: 'x@example.com',
+          password: 'a-long-password',
+        })
+      ).status,
+    ).toBe(409);
+    const bad = await call('POST', '/api/v1/auth/login', {
+      email: 'o@example.com',
+      password: 'wrong-password',
+    });
     expect(bad.status).toBe(401);
-    const login = await call('POST', '/api/v1/auth/login', { email: 'O@example.com', password: 'a-long-password', kind: 'device', deviceName: 'test' });
+    const login = await call('POST', '/api/v1/auth/login', {
+      email: 'O@example.com',
+      password: 'a-long-password',
+      kind: 'device',
+      deviceName: 'test',
+    });
     expect(login.status).toBe(200);
     token = login.json.token;
     expect((await call('GET', '/api/v1/me')).json.user.email).toBe('o@example.com');
@@ -164,7 +212,11 @@ describe('API smoke test', () => {
     const home = await call('GET', '/api/v1/library/home');
     expect(home.json.total).toBe(1);
     const b = home.json.recentlyAdded[0];
-    expect(b).toMatchObject({ hasEbook: true, hasAudiobook: true, authors: [{ name: 'Herman Melville' }] });
+    expect(b).toMatchObject({
+      hasEbook: true,
+      hasAudiobook: true,
+      authors: [{ name: 'Herman Melville' }],
+    });
     bookId = b.id;
     const d = await call('GET', `/api/v1/books/${bookId}`);
     expect(d.json.editions).toHaveLength(2);
@@ -184,7 +236,12 @@ describe('API smoke test', () => {
     const s = await call('GET', `/api/v1/search?q=${encodeURIComponent('rabbit-hole')}`);
     expect(s.json.passages.length).toBeGreaterThan(0);
     expect(s.json.passages[0].snippet).toContain('<mark>');
-    expect(s.json.passages[0]).toMatchObject({ bookId, editionId: ebookId, chapterLabel: 'Chapter 1. Loomings', para: 4 });
+    expect(s.json.passages[0]).toMatchObject({
+      bookId,
+      editionId: ebookId,
+      chapterLabel: 'Chapter 1. Loomings',
+      para: 4,
+    });
     const t = await call('GET', '/api/v1/search?q=moby');
     expect(t.json.books[0].id).toBe(bookId);
   });
@@ -205,12 +262,19 @@ describe('API smoke test', () => {
     expect(audio.json.tracks).toHaveLength(2);
     expect(audio.json.chapters[1]).toMatchObject({ title: 'Chapter 2: The Carpet-Bag' });
     expect(audio.json.tracks[1].startMs).toBeGreaterThan(1500);
-    expect((await call('GET', `/api/v1/editions/${ebookId}/toc`)).json.items[0].label).toBe('Chapter 1. Loomings');
+    expect((await call('GET', `/api/v1/editions/${ebookId}/toc`)).json.items[0].label).toBe(
+      'Chapter 1. Loomings',
+    );
   });
 
   it('keeps reading and listening places with last-writer-wins and a jump hint', async () => {
     const put = (id: string, fraction: number, at: string, extra = {}) =>
-      call('PUT', `/api/v1/progress/${id}`, { locator: { editionId: id, fraction, ...extra }, fraction, label: 'Chapter 1', clientUpdatedAt: at });
+      call('PUT', `/api/v1/progress/${id}`, {
+        locator: { editionId: id, fraction, ...extra },
+        fraction,
+        label: 'Chapter 1',
+        clientUpdatedAt: at,
+      });
     expect((await put(ebookId, 0.2, '2026-01-01T10:00:00Z')).json.fraction).toBe(0.2);
     expect((await put(ebookId, 0.1, '2026-01-01T09:00:00Z')).json.fraction).toBe(0.2); // stale write ignored
     expect((await call('GET', `/api/v1/progress/${ebookId}`)).json.fraction).toBe(0.2);
@@ -219,12 +283,20 @@ describe('API smoke test', () => {
     const d = await call('GET', `/api/v1/books/${bookId}`);
     expect(d.json.reading.fraction).toBe(0.2);
     expect(d.json.listening.fraction).toBe(0.8);
-    expect(d.json.jump).toMatchObject({ from: 'audiobook', to: 'ebook', locator: { editionId: ebookId, fraction: 0.8 } });
+    expect(d.json.jump).toMatchObject({
+      from: 'audiobook',
+      to: 'ebook',
+      locator: { editionId: ebookId, fraction: 0.8 },
+    });
     expect(d.json.progress.kind).toBe('audiobook');
   });
 
   it('makes cards, reviews with FSRS (Again = 10 min) and undoes', async () => {
-    const c = await call('POST', '/api/v1/cards', { bookId, question: 'Who narrates?', answer: 'Ishmael' });
+    const c = await call('POST', '/api/v1/cards', {
+      bookId,
+      question: 'Who narrates?',
+      answer: 'Ishmael',
+    });
     expect(c.status).toBe(200);
     cardId = c.json.id;
     const next = await call('GET', '/api/v1/review/next');
@@ -243,7 +315,11 @@ describe('API smoke test', () => {
     // edit survives undo
     await call('PATCH', `/api/v1/cards/${cardId}`, { answer: 'Ishmael (the narrator)' });
     const undo = await call('POST', '/api/v1/review/undo');
-    expect(undo.json.card).toMatchObject({ id: cardId, state: 'new', answer: 'Ishmael (the narrator)' });
+    expect(undo.json.card).toMatchObject({
+      id: cardId,
+      state: 'new',
+      answer: 'Ishmael (the narrator)',
+    });
     expect((await call('POST', '/api/v1/review/undo')).status).toBe(404);
     expect((await call('GET', '/api/v1/review/next')).json.remaining).toBe(1);
     const stats = await call('GET', '/api/v1/study/stats');
@@ -252,10 +328,21 @@ describe('API smoke test', () => {
   });
 
   it('respects the new-cards-a-day limit and settings rules', async () => {
-    const s = await call('PATCH', '/api/v1/settings', { newCardsPerDay: 10, librarianName: 'Marian' });
-    expect(s.json).toEqual({ librarianName: 'Marian', aiEnabled: false, newCardsPerDay: 10, theme: 'system', monthlyLimitUsd: 10, openrouterKeySet: false });
+    const s = await call('PATCH', '/api/v1/settings', {
+      newCardsPerDay: 10,
+      librarianName: 'Marian',
+    });
+    expect(s.json).toEqual({
+      librarianName: 'Marian',
+      aiEnabled: false,
+      newCardsPerDay: 10,
+      theme: 'system',
+      monthlyLimitUsd: 10,
+      openrouterKeySet: false,
+    });
     expect((await call('PATCH', '/api/v1/settings', { aiEnabled: true })).status).toBe(400);
-    for (let i = 0; i < 12; i++) await call('POST', '/api/v1/cards', { bookId, question: `Q${i}`, answer: `A${i}` });
+    for (let i = 0; i < 12; i++)
+      await call('POST', '/api/v1/cards', { bookId, question: `Q${i}`, answer: `A${i}` });
     expect((await call('GET', '/api/v1/review/next')).json.remaining).toBe(10);
   });
 

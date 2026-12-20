@@ -1,19 +1,19 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import { QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider } from '@tanstack/react-router'
-import './styles.css'
-import { queryClient, setUnauthorizedHandler, qk } from './lib/api'
-import { router } from './router'
-import { SnackbarProvider } from './components/Snackbar'
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { RouterProvider } from '@tanstack/react-router';
+import './styles.css';
+import { queryClient, setUnauthorizedHandler, qk } from './lib/api';
+import { router } from './router';
+import { SnackbarProvider } from './components/Snackbar';
 
 setUnauthorizedHandler(() => {
-  const path = router.state.location.pathname
-  if (path === '/login' || path === '/setup') return
-  queryClient.setQueryData(qk.me, null)
-  queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'status' })
-  void router.navigate({ to: '/login', search: { redirect: router.state.location.href } })
-})
+  const path = router.state.location.pathname;
+  if (path === '/login' || path === '/setup') return;
+  queryClient.setQueryData(qk.me, null);
+  queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'status' });
+  void router.navigate({ to: '/login', search: { redirect: router.state.location.href } });
+});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -23,4 +23,4 @@ createRoot(document.getElementById('root')!).render(
       </SnackbarProvider>
     </QueryClientProvider>
   </StrictMode>,
-)
+);

@@ -9,7 +9,14 @@ import { SKIP_TYPES } from './narration-text.js';
 
 export interface StoredProgress {
   editionId: string;
-  locator: { editionId: string; href?: string; cfi?: string; fraction?: number; audioMs?: number; para?: number };
+  locator: {
+    editionId: string;
+    href?: string;
+    cfi?: string;
+    fraction?: number;
+    audioMs?: number;
+    para?: number;
+  };
   fraction: number;
   label: string;
   updatedAt: Date;
@@ -17,7 +24,10 @@ export interface StoredProgress {
 }
 
 /** True when the incoming write should replace the stored one. Ties go to the incoming write. */
-export function shouldAcceptProgress(existing: { updatedAt: Date } | null | undefined, incomingAt: Date): boolean {
+export function shouldAcceptProgress(
+  existing: { updatedAt: Date } | null | undefined,
+  incomingAt: Date,
+): boolean {
   if (!existing) return true;
   return incomingAt.getTime() >= existing.updatedAt.getTime();
 }
@@ -35,7 +45,10 @@ export interface AudioChapter {
   endMs: number;
 }
 
-export function spineAtFraction(spine: SpineEntry[], fraction: number): { href: string; label: string } | undefined {
+export function spineAtFraction(
+  spine: SpineEntry[],
+  fraction: number,
+): { href: string; label: string } | undefined {
   const total = spine.reduce((n, s) => n + s.chars, 0);
   if (!spine.length || total <= 0) return undefined;
   const target = Math.min(Math.max(fraction, 0), 1) * total;
@@ -89,16 +102,36 @@ export interface JumpHint {
  * only have a telling label.
  */
 const MATTER_FILES = new Set([
-  ...SKIP_TYPES, 'uncopyright', 'copyright', 'cover', 'titlepage', 'halftitle', 'dedication-page', 'license',
+  ...SKIP_TYPES,
+  'uncopyright',
+  'copyright',
+  'cover',
+  'titlepage',
+  'halftitle',
+  'dedication-page',
+  'license',
 ]);
-const MATTER_LABEL = /^(colophon|uncopyright|copyright|imprint|title ?page|(table of )?contents|list of (illustrations|tables)|endnotes|footnotes|notes|index|bibliography|about the (author|ebook)|license)$|project gutenberg licen[cs]e/i;
+const MATTER_LABEL =
+  /^(colophon|uncopyright|copyright|imprint|title ?page|(table of )?contents|list of (illustrations|tables)|endnotes|footnotes|notes|index|bibliography|about the (author|ebook)|license)$|project gutenberg licen[cs]e/i;
 
 export function isMatter(s: SpineEntry): boolean {
-  const base = s.href.split('#')[0]!.split('/').pop()!.replace(/\.[a-z0-9]+$/i, '').toLowerCase();
+  const base = s.href
+    .split('#')[0]!
+    .split('/')
+    .pop()!
+    .replace(/\.[a-z0-9]+$/i, '')
+    .toLowerCase();
   return MATTER_FILES.has(base) || MATTER_LABEL.test(s.label.trim());
 }
 
-const norm = (s: string) => s.normalize('NFKC').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
+const norm = (s: string) =>
+  s
+    .normalize('NFKC')
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 
 /** A place in the ebook: spine index, and how far into that document (0..1). */
 interface EbookPlace {
@@ -129,7 +162,8 @@ function placeAtChars(spine: SpineEntry[], chars: number, from: number, to: numb
   let acc = charsBefore(spine, from);
   for (let i = from; i <= to; i++) {
     const c = spine[i]!.chars;
-    if (c > 0 && acc + c >= chars) return { index: i, within: Math.min(1, Math.max(0, (chars - acc) / c)) };
+    if (c > 0 && acc + c >= chars)
+      return { index: i, within: Math.min(1, Math.max(0, (chars - acc) / c)) };
     acc += c;
   }
   return { index: to, within: 1 };
@@ -141,7 +175,11 @@ function placeAtChars(spine: SpineEntry[], chars: number, from: number, to: numb
  * narration of only some chapters. Otherwise by fraction of the body, so finishing the audiobook
  * lands at the end of the last chapter, never in the colophon or the license.
  */
-function listeningPlace(spine: SpineEntry[], audio: NonNullable<JumpInput['audiobook']>, audioMs: number): EbookPlace | undefined {
+function listeningPlace(
+  spine: SpineEntry[],
+  audio: NonNullable<JumpInput['audiobook']>,
+  audioMs: number,
+): EbookPlace | undefined {
   const [first, last] = bodyRange(spine);
   const ch = chapterAt(audio.chapters, audioMs);
   if (ch) {
@@ -166,7 +204,10 @@ function readingPlace(spine: SpineEntry[], reading: StoredProgress, total: numbe
   const index = href ? spine.findIndex((s) => s.href.split('#')[0] === href) : -1;
   if (index < 0) return placeAtChars(spine, at, 0, spine.length - 1);
   const c = spine[index]!.chars;
-  return { index, within: c > 0 ? Math.min(1, Math.max(0, (at - charsBefore(spine, index)) / c)) : 0 };
+  return {
+    index,
+    within: c > 0 ? Math.min(1, Math.max(0, (at - charsBefore(spine, index)) / c)) : 0,
+  };
 }
 
 /** Audio position (and its chapter) for a reading place: by chapter name when they match, else by fraction of the body. */
@@ -203,7 +244,8 @@ export function computeJump(input: JumpInput): JumpHint | undefined {
   if (!spine.length || total <= 0) return undefined;
 
   // Compare both places in ebook terms (fraction of the ebook's text).
-  const audioMs = listening.locator.audioMs ?? Math.round(listening.fraction * audiobook.durationMs);
+  const audioMs =
+    listening.locator.audioMs ?? Math.round(listening.fraction * audiobook.durationMs);
   const heard = listeningPlace(spine, audiobook, audioMs);
   if (!heard) return undefined;
   const read = readingPlace(spine, reading, total);

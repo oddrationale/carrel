@@ -149,7 +149,9 @@ class Run {
 
   async loadScript(): Promise<StoredScript> {
     if (this.script) return this.script;
-    const [row] = await this.sql<{ script: StoredScript }[]>`select script from narration_scripts where job_id = ${this.jobId}::uuid`;
+    const [row] = await this.sql<
+      { script: StoredScript }[]
+    >`select script from narration_scripts where job_id = ${this.jobId}::uuid`;
     if (!row) throw new Error('Narration script missing');
     this.script = row.script;
     const [d] = await this.sql<{ n: number }[]>`
@@ -166,7 +168,9 @@ class Run {
   }
 
   async throwIfCancelled(): Promise<void> {
-    const [j] = await this.sql<{ cancel_requested: boolean }[]>`select cancel_requested from jobs where id = ${this.jobId}::uuid`;
+    const [j] = await this.sql<
+      { cancel_requested: boolean }[]
+    >`select cancel_requested from jobs where id = ${this.jobId}::uuid`;
     if (!j || j.cancel_requested) throw new NarrationCancelled();
   }
 
@@ -180,10 +184,14 @@ class Run {
     const left = Math.max(0, script.characters - this.doneChars);
     const doneThisRun = this.doneChars - this.runStartChars;
     const elapsed = (Date.now() - this.runStart) / 1000;
-    const [p] = await this.sql<{ payload: { estimateMinutes?: number } }[]>`select payload from jobs where id = ${this.jobId}::uuid`;
+    const [p] = await this.sql<
+      { payload: { estimateMinutes?: number } }[]
+    >`select payload from jobs where id = ${this.jobId}::uuid`;
     const estimate = Number(p?.payload.estimateMinutes ?? 1);
     const minutesLeft =
-      doneThisRun > 2000 && elapsed > 20 ? left / (doneThisRun / elapsed) / 60 + 0.5 : Math.max(0.5, estimate * (1 - fraction));
+      doneThisRun > 2000 && elapsed > 20
+        ? left / (doneThisRun / elapsed) / 60 + 0.5
+        : Math.max(0.5, estimate * (1 - fraction));
     await this.sql`update jobs set progress = ${fraction}, minutes_left = ${minutesLeft} where id = ${this.jobId}::uuid and status = 'running'`;
     const job = await getJob(this.ctx, this.jobId);
     if (job) await publish(this.sql, { type: 'job', data: job });
@@ -204,7 +212,9 @@ class Run {
     await mkdir(this.dir, { recursive: true });
     const doneRows = await this.sql<{ chunk: number; file: string }[]>`
       select chunk, file from narration_chunks where job_id = ${this.jobId}::uuid and chapter = ${chIdx}`;
-    const done = new Set(doneRows.filter((r) => existsSync(path.join(this.dir, r.file))).map((r) => r.chunk));
+    const done = new Set(
+      doneRows.filter((r) => existsSync(path.join(this.dir, r.file))).map((r) => r.chunk),
+    );
     for (let k = 0; k < chunks.length; k++) {
       if (done.has(k)) continue;
       await this.throwIfCancelled();
@@ -216,14 +226,31 @@ class Run {
       const ceiling = Number(money?.ceiling_usd ?? 0);
       if (spent + cost > ceiling + 1e-9) {
         const remainingChars = this.remainingChars(script, chIdx, chunks, k, done);
-        const suggested = Math.max(ceilingFor(spent + remainingChars * voice.pricePerChar), Math.floor(ceiling) + 1);
+        const suggested = Math.max(
+          ceilingFor(spent + remainingChars * voice.pricePerChar),
+          Math.floor(ceiling) + 1,
+        );
         await this.sql`update jobs set suggested_ceiling_usd = ${suggested} where id = ${this.jobId}::uuid`;
-        log.info('narration paused at its ceiling', { jobId: this.jobId, spent, ceiling, suggested });
+        log.info('narration paused at its ceiling', {
+          jobId: this.jobId,
+          spent,
+          ceiling,
+          suggested,
+        });
         return { needsApproval: true };
       }
-      const { res, api } = await this.speech({ model: voice.model, voice: voice.voice, input: chunk.text, words: voice.sync === 'phrase' });
+      const { res, api } = await this.speech({
+        model: voice.model,
+        voice: voice.voice,
+        input: chunk.text,
+        words: voice.sync === 'phrase',
+      });
       const usageId = await recordUsage(this.sql, {
-        kind: 'narration', jobId: this.jobId, model: voice.model, characters: chunk.text.length, costUsd: cost,
+        kind: 'narration',
+        jobId: this.jobId,
+        model: voice.model,
+        characters: chunk.text.length,
+        costUsd: cost,
         generationId: res.generationId ?? null,
       });
       reconcileLater(this.sql, api, usageId, res.generationId);
@@ -248,25 +275,45 @@ class Run {
       CHAPTER_TAIL_MS,
       path.join(this.dir, chapterName(chIdx)),
     );
-    log.info('narrated chapter', { jobId: this.jobId, chapter: chIdx + 1, of: script.chapters.length, title: ch.title });
+    log.info('narrated chapter', {
+      jobId: this.jobId,
+      chapter: chIdx + 1,
+      of: script.chapters.length,
+      title: ch.title,
+    });
     return { nextChapter: chIdx + 1, needsApproval: false };
   }
 
-  private remainingChars(script: StoredScript, chIdx: number, chunks: Chunk[], from: number, done: Set<number>): number {
+  private remainingChars(
+    script: StoredScript,
+    chIdx: number,
+    chunks: Chunk[],
+    from: number,
+    done: Set<number>,
+  ): number {
     let n = 0;
     for (let k = from; k < chunks.length; k++) if (!done.has(k)) n += chunks[k]!.text.length;
-    for (let c = chIdx + 1; c < script.chapters.length; c++) n += script.chapters[c]!.paras.reduce((m, p) => m + p.speak.length, 0);
+    for (let c = chIdx + 1; c < script.chapters.length; c++)
+      n += script.chapters[c]!.paras.reduce((m, p) => m + p.speak.length, 0);
     return n;
   }
 
-  private clipSpans(ch: ScriptChapter, chunk: Chunk, res: SpeechResult, durationMs: number): Span[] {
-    if (this.script!.voice.sync === 'paragraph') return paragraphSpanForChunk(ch, chunk, durationMs);
+  private clipSpans(
+    ch: ScriptChapter,
+    chunk: Chunk,
+    res: SpeechResult,
+    durationMs: number,
+  ): Span[] {
+    if (this.script!.voice.sync === 'paragraph')
+      return paragraphSpanForChunk(ch, chunk, durationMs);
     if (res.words?.length) {
       const spans = phraseSpansForChunk(ch, chunk, res.words, durationMs);
       if (spans.length) return spans;
     }
     // no timings came back: share the clip between its paragraphs by length
-    log.warn('no word timings in a phrase-mode response; using paragraph spans for it', { jobId: this.jobId });
+    log.warn('no word timings in a phrase-mode response; using paragraph spans for it', {
+      jobId: this.jobId,
+    });
     const total = chunk.pieces.reduce((n, p) => n + (p.to - p.from), 0) || 1;
     let t = 0;
     return chunk.pieces.map((p) => {
@@ -284,7 +331,9 @@ class Run {
     const script = await this.loadScript();
     const voice = script.voice;
     const { sql } = this;
-    const [book] = await sql<{ id: string; title: string; folder: string; cover_path: string | null; authors: string[] }[]>`
+    const [book] = await sql<
+      { id: string; title: string; folder: string; cover_path: string | null; authors: string[] }[]
+    >`
       select b.id, b.title, b.folder, b.cover_path,
         coalesce((select array_agg(a.name order by ba.position) from book_authors ba join authors a on a.id = ba.author_id
           where ba.book_id = b.id), '{}') as authors
@@ -301,16 +350,28 @@ class Run {
         select chunk, file, duration_ms, characters, spans from narration_chunks
         where job_id = ${this.jobId}::uuid and chapter = ${c} order by chunk`;
       if (!existsSync(file)) {
-        await writeChapterAudio(rows.map((r) => path.join(this.dir, r.file)), GAP_MS[voice.sync], CHAPTER_TAIL_MS, file);
+        await writeChapterAudio(
+          rows.map((r) => path.join(this.dir, r.file)),
+          GAP_MS[voice.sync],
+          CHAPTER_TAIL_MS,
+          file,
+        );
       }
       const probed = (await ffprobe(file)).durationMs;
-      const cs = chapterSpans(rows.map((r) => ({ durationMs: r.duration_ms, spans: r.spans })), GAP_MS[voice.sync], voice.sync);
-      for (const s of cs.spans) spans.push({ ...s, startMs: s.startMs + t, endMs: Math.min(s.endMs, cs.durationMs) + t });
+      const cs = chapterSpans(
+        rows.map((r) => ({ durationMs: r.duration_ms, spans: r.spans })),
+        GAP_MS[voice.sync],
+        voice.sync,
+      );
+      for (const s of cs.spans)
+        spans.push({ ...s, startMs: s.startMs + t, endMs: Math.min(s.endMs, cs.durationMs) + t });
       chapters.push({ file, title: script.chapters[c]!.title, startMs: t, endMs: t + probed });
       t += probed;
     }
 
-    const coverAbs = book.cover_path ? absInLibrary(this.ctx.config.libraryDir, path.join(book.folder, book.cover_path)) : null;
+    const coverAbs = book.cover_path
+      ? absInLibrary(this.ctx.config.libraryDir, path.join(book.folder, book.cover_path))
+      : null;
     const out = path.join(this.dir, 'book.m4b');
     const author = book.authors.join(', ');
     await writeM4b({
@@ -333,8 +394,15 @@ class Run {
     // Move it into the book's folder.
     const folderAbs = absInLibrary(this.ctx.config.libraryDir, book.folder);
     await mkdir(folderAbs, { recursive: true });
-    let dest = path.join(folderAbs, `${safeSegment(book.title, 80)} - AI narration (${safeSegment(voice.voiceName, 40)}).m4b`);
-    for (let i = 2; existsSync(dest); i++) dest = path.join(folderAbs, `${safeSegment(book.title, 80)} - AI narration (${safeSegment(voice.voiceName, 40)}) ${i}.m4b`);
+    let dest = path.join(
+      folderAbs,
+      `${safeSegment(book.title, 80)} - AI narration (${safeSegment(voice.voiceName, 40)}).m4b`,
+    );
+    for (let i = 2; existsSync(dest); i++)
+      dest = path.join(
+        folderAbs,
+        `${safeSegment(book.title, 80)} - AI narration (${safeSegment(voice.voiceName, 40)}) ${i}.m4b`,
+      );
     try {
       await rename(out, dest);
     } catch {
@@ -344,8 +412,15 @@ class Run {
     const size = (await stat(dest)).size;
     const sha = await sha256(dest);
     const editionId = randomUUID();
-    const storedChapters = chapters.map((c, i) => ({ index: i, title: c.title, startMs: c.startMs, endMs: c.endMs }));
-    const coverage = script.bookCharacters ? Math.min(1, script.narratedTextChars / script.bookCharacters) : 0;
+    const storedChapters = chapters.map((c, i) => ({
+      index: i,
+      title: c.title,
+      startMs: c.startMs,
+      endMs: c.endMs,
+    }));
+    const coverage = script.bookCharacters
+      ? Math.min(1, script.narratedTextChars / script.bookCharacters)
+      : 0;
     try {
       await sql.begin(async (tx) => {
         const q = tx as unknown as postgres.Sql;
@@ -362,8 +437,14 @@ class Run {
           insert into alignments (audio_edition_id, ebook_edition_id, granularity, coverage)
           values (${editionId}::uuid, ${script.ebookEditionId}::uuid, ${voice.sync}, ${coverage}) returning id`;
         const rows = spans.map((s, i) => ({
-          alignment_id: al!.id, seq: i, href: s.href, para: s.para, start_char: s.start ?? null, end_char: s.end ?? null,
-          start_ms: Math.round(s.startMs), end_ms: Math.round(Math.max(s.startMs, Math.min(s.endMs, durationMs))),
+          alignment_id: al!.id,
+          seq: i,
+          href: s.href,
+          para: s.para,
+          start_char: s.start ?? null,
+          end_char: s.end ?? null,
+          start_ms: Math.round(s.startMs),
+          end_ms: Math.round(Math.max(s.startMs, Math.min(s.endMs, durationMs))),
         }));
         for (let i = 0; i < rows.length; i += 2000) {
           await q`insert into alignment_spans ${q(rows.slice(i, i + 2000), 'alignment_id', 'seq', 'href', 'para', 'start_char', 'end_char', 'start_ms', 'end_ms')}`;
@@ -377,8 +458,16 @@ class Run {
       await rm(dest, { force: true });
       throw e;
     }
-    await writeBookJson(this.ctx, book.id).catch((e) => log.warn('book.json write failed', { error: String(e) }));
-    log.info('narration finished', { jobId: this.jobId, editionId, durationMs, chapters: chapters.length, spans: spans.length });
+    await writeBookJson(this.ctx, book.id).catch((e) =>
+      log.warn('book.json write failed', { error: String(e) }),
+    );
+    log.info('narration finished', {
+      jobId: this.jobId,
+      editionId,
+      durationMs,
+      chapters: chapters.length,
+      spans: spans.length,
+    });
     return { done: true };
   }
 }
@@ -386,7 +475,10 @@ class Run {
 function sha256(file: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const h = createHash('sha256');
-    createReadStream(file).on('data', (d) => h.update(d)).on('error', reject).on('end', () => resolve(h.digest('hex')));
+    createReadStream(file)
+      .on('data', (d) => h.update(d))
+      .on('error', reject)
+      .on('end', () => resolve(h.digest('hex')));
   });
 }
 
@@ -399,12 +491,15 @@ function buildGraph(run: Run, checkpointer: PostgresSaver) {
       return { needsApproval: false };
     })
     .addNode('assemble', () => run.assemble())
-    .addConditionalEdges(START, (s) => (s.nextChapter < s.chapters ? 'chapter' : 'assemble'), ['chapter', 'assemble'])
-    .addConditionalEdges('chapter', (s) => (s.needsApproval ? 'approve' : s.nextChapter < s.chapters ? 'chapter' : 'assemble'), [
-      'approve',
+    .addConditionalEdges(START, (s) => (s.nextChapter < s.chapters ? 'chapter' : 'assemble'), [
       'chapter',
       'assemble',
     ])
+    .addConditionalEdges(
+      'chapter',
+      (s) => (s.needsApproval ? 'approve' : s.nextChapter < s.chapters ? 'chapter' : 'assemble'),
+      ['approve', 'chapter', 'assemble'],
+    )
     .addEdge('approve', 'chapter')
     .addEdge('assemble', END)
     .compile({ checkpointer });
@@ -424,7 +519,9 @@ interface JobRow {
 }
 
 async function ensureScript(ctx: Ctx, job: JobRow): Promise<StoredScript> {
-  const [row] = await ctx.sql<{ script: StoredScript }[]>`select script from narration_scripts where job_id = ${job.id}::uuid`;
+  const [row] = await ctx.sql<
+    { script: StoredScript }[]
+  >`select script from narration_scripts where job_id = ${job.id}::uuid`;
   if (row) return row.script;
   const voice = await resolveVoice(ctx, job.payload.model, job.payload.voice);
   const script = await scriptForEdition(ctx, job.payload.ebookEditionId, job.payload.options ?? {});
@@ -432,7 +529,10 @@ async function ensureScript(ctx: Ctx, job: JobRow): Promise<StoredScript> {
     ...script,
     ebookEditionId: job.payload.ebookEditionId,
     voice,
-    narratedTextChars: script.chapters.reduce((n, c) => n + c.paras.reduce((m, p) => m + p.text.length, 0), 0),
+    narratedTextChars: script.chapters.reduce(
+      (n, c) => n + c.paras.reduce((m, p) => m + p.text.length, 0),
+      0,
+    ),
   };
   await ctx.sql`insert into narration_scripts (job_id, script) values (${job.id}::uuid, ${ctx.sql.json(stored as never)})
     on conflict (job_id) do nothing`;
@@ -473,20 +573,35 @@ export async function runNarrationJob(
   await publishJob(ctx, jobId);
 
   const run = new Run(ctx, jobId, deps);
-  const heartbeat = setInterval(() => void run.report(true).catch(() => {}), deps.heartbeatMs ?? 3000);
+  const heartbeat = setInterval(
+    () => void run.report(true).catch(() => {}),
+    deps.heartbeatMs ?? 3000,
+  );
   heartbeat.unref();
   try {
     const checkpointer = await narrationCheckpointer(ctx);
     const graph = buildGraph(run, checkpointer);
-    const config = { configurable: { thread_id: jobId }, recursionLimit: 1_000_000, durability: 'sync' as const };
+    const config = {
+      configurable: { thread_id: jobId },
+      recursionLimit: 1_000_000,
+      durability: 'sync' as const,
+    };
     const snap = await graph.getState(config);
     const started = !!(snap.values as Partial<NarrationState> | undefined)?.jobId;
     let input: Partial<NarrationState> | Command | null;
     if (!started) {
       const script = await ensureScript(ctx, job);
-      input = { jobId, nextChapter: 0, chapters: script.chapters.length, needsApproval: false, done: false };
+      input = {
+        jobId,
+        nextChapter: 0,
+        chapters: script.chapters.length,
+        needsApproval: false,
+        done: false,
+      };
     } else if (snap.tasks.some((t) => (t.interrupts?.length ?? 0) > 0)) {
-      input = new Command({ resume: { ceilingUsd: opts.resume?.ceilingUsd ?? Number(job.ceiling_usd ?? 0) } });
+      input = new Command({
+        resume: { ceilingUsd: opts.resume?.ceilingUsd ?? Number(job.ceiling_usd ?? 0) },
+      });
     } else if (snap.next.length) {
       input = null; // resume after a restart or crash
     } else {
@@ -495,7 +610,10 @@ export async function runNarrationJob(
     }
     await run.loadScript();
     await run.report(true);
-    const out = (await graph.invoke(input as Parameters<typeof graph.invoke>[0], config)) as NarrationState & { __interrupt__?: unknown[] };
+    const out = (await graph.invoke(
+      input as Parameters<typeof graph.invoke>[0],
+      config,
+    )) as NarrationState & { __interrupt__?: unknown[] };
     if (out.__interrupt__?.length) {
       await sql`update jobs set status = 'paused', pause_reason = 'ceiling', minutes_left = null where id = ${jobId}::uuid`;
       await publishJob(ctx, jobId);
@@ -503,7 +621,10 @@ export async function runNarrationJob(
     }
     await discardNarrationWork(ctx, jobId);
     await publishJob(ctx, jobId);
-    void publish(sql, { type: 'library', data: { reason: 'imported', bookId: (await getJob(ctx, jobId))?.bookId } });
+    void publish(sql, {
+      type: 'library',
+      data: { reason: 'imported', bookId: (await getJob(ctx, jobId))?.bookId },
+    });
     return 'done';
   } catch (e) {
     if (e instanceof NarrationCancelled) {
@@ -512,7 +633,7 @@ export async function runNarrationJob(
       return 'cancelled';
     }
     const msg = e instanceof Error ? e.message : String(e);
-    log.error('narration failed', { jobId, error: e instanceof Error ? e.stack ?? msg : msg });
+    log.error('narration failed', { jobId, error: e instanceof Error ? (e.stack ?? msg) : msg });
     await discardNarrationWork(ctx, jobId);
     await sql`update jobs set status = 'failed', error = ${msg.slice(0, 500)}, finished_at = now(), minutes_left = null where id = ${jobId}::uuid`;
     await publishJob(ctx, jobId);

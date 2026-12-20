@@ -69,9 +69,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     scanCron: env.SCAN_CRON ?? '*/30 * * * *',
     autoSource: bool(env.AUTO_SOURCE, true),
     serverName: env.SERVER_NAME ?? 'Carrel',
-    openrouterBaseUrl: (env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1').replace(/\/+$/, ''),
+    openrouterBaseUrl: (env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1').replace(
+      /\/+$/,
+      '',
+    ),
     ...(env.OPENROUTER_API_KEY?.trim() ? { openrouterApiKey: env.OPENROUTER_API_KEY.trim() } : {}),
-    workDir: path.resolve(env.WORK_DIR ?? path.join(env.LIBRARY_DIR ?? '/data/library', '.carrel-work')),
+    workDir: path.resolve(
+      env.WORK_DIR ?? path.join(env.LIBRARY_DIR ?? '/data/library', '.carrel-work'),
+    ),
   };
 }
 

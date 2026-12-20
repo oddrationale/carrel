@@ -1,4 +1,4 @@
-export type ReaderTheme = 'light' | 'sepia' | 'dark'
+export type ReaderTheme = 'light' | 'sepia' | 'dark';
 
 /**
  * A place in the book. Mirrors `Locator` in packages/shared (minus `editionId`, which the
@@ -6,55 +6,55 @@ export type ReaderTheme = 'light' | 'sepia' | 'dark'
  */
 export interface ReaderLocator {
   /** EPUB CFI of the first visible character (collapsed, so it is stable). */
-  cfi?: string
+  cfi?: string;
   /** Spine href of the section, e.g. `OEBPS/chapter-1.xhtml` (optionally with `#fragment`). */
-  href?: string
+  href?: string;
   /** 0..1 through the whole book (by text size). */
-  fraction?: number
+  fraction?: number;
   /** Paragraph index in `href`, numbered as the server's `text_segments.para`. Only `readAlong.spanAt` reads it. */
-  para?: number
+  para?: number;
 }
 
 export interface RelocateEvent {
-  locator: { cfi: string; href: string; fraction: number }
+  locator: { cfi: string; href: string; fraction: number };
   /** 0..1 through the whole book. */
-  fraction: number
+  fraction: number;
   /** Calm, display-ready label, e.g. "Chapter 1 · Loomings". */
-  chapterLabel: string
+  chapterLabel: string;
   /** The TOC label exactly as the book has it, e.g. "CHAPTER 1. Loomings." */
-  chapterTitle: string
+  chapterTitle: string;
   /** About this many minutes left in the current chapter at ~250 wpm (undefined if unknown). */
-  minutesLeftInChapter?: number
-  sectionIndex: number
-  sectionCount: number
+  minutesLeftInChapter?: number;
+  sectionIndex: number;
+  sectionCount: number;
 }
 
 export interface ReaderTocItem {
-  label: string
-  href: string
-  level: number
+  label: string;
+  href: string;
+  level: number;
 }
 
 export interface SearchHit {
-  cfi: string
+  cfi: string;
   /** Plain-text excerpt: `pre + match + post`. */
-  excerpt: string
-  pre: string
-  match: string
-  post: string
+  excerpt: string;
+  pre: string;
+  match: string;
+  post: string;
   /** Display-ready chapter label for the hit. */
-  chapterLabel: string
-  href: string
+  chapterLabel: string;
+  href: string;
 }
 
 export interface TapEvent {
   /** 0..1 across the reader's width / height. */
-  x: number
-  y: number
+  x: number;
+  y: number;
 }
 
 /** What one read-along span covers: a phrase (part of a paragraph) or a whole paragraph. */
-export type ReadAlongGranularity = 'phrase' | 'paragraph'
+export type ReadAlongGranularity = 'phrase' | 'paragraph';
 
 /**
  * One timed piece of narration, as the server's alignment gives it. The text it covers is
@@ -64,23 +64,23 @@ export type ReadAlongGranularity = 'phrase' | 'paragraph'
  */
 export interface ReadAlongSpan {
   /** Spine item href as the server stores it, a path in the EPUB zip, e.g. `epub/text/chapter-1.xhtml`. */
-  href: string
+  href: string;
   /** 0-based paragraph index within that spine item (`text_segments.para`). */
-  para: number
+  para: number;
   /**
    * Character offsets into that paragraph's text, as the server extracted it (whitespace runs
    * collapsed to one space, trimmed). UTF-16 code units, `end` exclusive. Absent = the whole paragraph.
    */
-  start?: number
-  end?: number
+  start?: number;
+  end?: number;
   /** Where the span is in the audio, in ms. */
-  startMs: number
-  endMs: number
+  startMs: number;
+  endMs: number;
 }
 
 export interface ReadAlongSeekEvent {
   /** Index into the spans given to `readAlong.setSpans`. */
-  spanIndex: number
+  spanIndex: number;
 }
 
 export interface ReadAlongHandle {
@@ -88,78 +88,78 @@ export interface ReadAlongHandle {
    * Turn read-along on with these spans (in audio order); replaces any earlier ones. While spans are
    * set, a tap on a paragraph that has a span emits `onReadAlongSeek` instead of `onTap`.
    */
-  setSpans(spans: ReadAlongSpan[], granularity: ReadAlongGranularity): void
+  setSpans(spans: ReadAlongSpan[], granularity: ReadAlongGranularity): void;
   /**
    * Show span `index` as the spoken text (tint + margin rule), or nothing (`null`). Goes to the
    * span's section and keeps the span in view, unless the reader scrolled or turned a page in the
    * last 4 seconds (then it only draws, if the span is on screen; the page follows again on a later call).
    */
-  highlight(index: number | null): Promise<void>
+  highlight(index: number | null): Promise<void>;
   /**
    * The first span at or after a place (default: the current reading place), i.e. the span to
    * start the audio from. `null` if no span is at or after it.
    */
-  spanAt(locator?: ReaderLocator | string | null): Promise<number | null>
+  spanAt(locator?: ReaderLocator | string | null): Promise<number | null>;
   /** The text span `index` covers, as the reader finds it in the book (normalised whitespace). */
-  textOf(index: number): Promise<string | null>
+  textOf(index: number): Promise<string | null>;
   /** Remove the spans and the highlight; taps are taps again. */
-  clear(): void
+  clear(): void;
   /** Whether spans are set. */
-  readonly active: boolean
+  readonly active: boolean;
   /** The highlighted span, if any. */
-  readonly current: number | null
+  readonly current: number | null;
 }
 
 export interface ReaderOptions {
   /** URL of the EPUB file. It is fetched with `fetch(bookUrl)`, so it may carry `?t=<token>`. */
-  bookUrl: string
+  bookUrl: string;
   /** Where to open. Omit to open at the start of the text. A saved place shows a margin mark. */
-  start?: ReaderLocator | null
-  theme?: ReaderTheme
+  start?: ReaderLocator | null;
+  theme?: ReaderTheme;
   /** Body text size in px (default 18; line height is 28/18 of it). */
-  fontSize?: number
-  onRelocate?(e: RelocateEvent): void
-  onToc?(items: ReaderTocItem[]): void
-  onReady?(info: { title: string; sectionCount: number }): void
-  onError?(error: Error): void
+  fontSize?: number;
+  onRelocate?(e: RelocateEvent): void;
+  onToc?(items: ReaderTocItem[]): void;
+  onReady?(info: { title: string; sectionCount: number }): void;
+  onError?(error: Error): void;
   /** A tap on the text that wasn't a link or a selection (apps use it to toggle their chrome). */
-  onTap?(e: TapEvent): void
+  onTap?(e: TapEvent): void;
   /** While read-along is on: a tap on a paragraph asks for the audio to jump to this span. */
-  onReadAlongSeek?(e: ReadAlongSeekEvent): void
+  onReadAlongSeek?(e: ReadAlongSeekEvent): void;
   /** Override the `fetch` used to download the book (e.g. to add headers). */
-  fetch?: typeof fetch
+  fetch?: typeof fetch;
 }
 
 export interface GoToOptions {
   /** Draw the search-hit mark (tonal fill + accent underline) on the target. */
-  highlight?: boolean
+  highlight?: boolean;
 }
 
 export interface ReaderHandle {
   /** Resolves once the book is open and the first place is shown. */
-  readonly ready: Promise<void>
-  goTo(target: ReaderLocator | string, opts?: GoToOptions): Promise<void>
+  readonly ready: Promise<void>;
+  goTo(target: ReaderLocator | string, opts?: GoToOptions): Promise<void>;
   /** Search the whole book. Hits arrive section by section. */
-  search(query: string): AsyncIterable<SearchHit>
+  search(query: string): AsyncIterable<SearchHit>;
   /**
    * Open a search hit given by the server (a section href + a phrase from the passage):
    * finds the phrase in that section, scrolls to it and marks it. Falls back to the section
    * start if the phrase can't be found. Resolves to whether the phrase was found.
    */
-  goToFirstMatch(href: string, phrase: string): Promise<boolean>
+  goToFirstMatch(href: string, phrase: string): Promise<boolean>;
   /** Mark a phrase in the current section without moving (first match). */
-  highlightPhrase(text: string): Promise<boolean>
-  clearHighlights(): void
-  setTheme(theme: ReaderTheme): void
-  setFontSize(px: number): void
-  nextSection(): Promise<void>
-  prevSection(): Promise<void>
+  highlightPhrase(text: string): Promise<boolean>;
+  clearHighlights(): void;
+  setTheme(theme: ReaderTheme): void;
+  setFontSize(px: number): void;
+  nextSection(): Promise<void>;
+  prevSection(): Promise<void>;
   /** Scroll by a page or three lines; continues into the next/previous section at the edges. */
-  scroll(direction: 1 | -1, unit?: 'page' | 'line'): Promise<void>
+  scroll(direction: 1 | -1, unit?: 'page' | 'line'): Promise<void>;
   /** The last reported place, if any. */
-  readonly location: RelocateEvent | null
-  readonly toc: ReaderTocItem[]
+  readonly location: RelocateEvent | null;
+  readonly toc: ReaderTocItem[];
   /** Read-along with an aligned audiobook: spans, the spoken highlight, tap to seek. */
-  readonly readAlong: ReadAlongHandle
-  destroy(): void
+  readonly readAlong: ReadAlongHandle;
+  destroy(): void;
 }

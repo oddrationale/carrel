@@ -13,7 +13,9 @@ import type { OpenRouterClient } from './openrouter.js';
 export const DEFAULT_MONTHLY_LIMIT_USD = 10;
 
 export async function monthlyLimitUsd(sql: postgres.Sql): Promise<number> {
-  const [row] = await sql<{ value: unknown }[]>`select value from settings where key = 'monthlyLimitUsd'`;
+  const [row] = await sql<
+    { value: unknown }[]
+  >`select value from settings where key = 'monthlyLimitUsd'`;
   const v = Number(row?.value);
   return row && Number.isFinite(v) && v >= 0 ? v : DEFAULT_MONTHLY_LIMIT_USD;
 }
@@ -33,7 +35,11 @@ export async function getSpending(ctx: Ctx): Promise<AiSpending> {
     monthUsd: month,
     limitUsd: limit,
     leftUsd: roundUsd(Math.max(0, limit - month)),
-    running: running.map((r) => ({ jobId: r.id, spentUsd: roundUsd(r.spent_usd), ceilingUsd: r.ceiling_usd ?? 0 })),
+    running: running.map((r) => ({
+      jobId: r.id,
+      spentUsd: roundUsd(r.spent_usd),
+      ceilingUsd: r.ceiling_usd ?? 0,
+    })),
   };
 }
 
@@ -41,7 +47,11 @@ export async function getSpending(ctx: Ctx): Promise<AiSpending> {
 export async function assertWithinMonthlyLimit(ctx: Ctx): Promise<void> {
   const [month, limit] = await Promise.all([monthUsd(ctx.sql), monthlyLimitUsd(ctx.sql)]);
   if (month >= limit) {
-    throw new HttpError(402, 'monthly_limit', `You’ve reached your $${limit} monthly limit. Raise it in Settings to keep going.`);
+    throw new HttpError(
+      402,
+      'monthly_limit',
+      `You’ve reached your $${limit} monthly limit. Raise it in Settings to keep going.`,
+    );
   }
 }
 
@@ -61,12 +71,17 @@ export async function recordUsage(sql: postgres.Sql, u: UsageInput): Promise<num
     insert into ai_usage (kind, job_id, model, characters, cost_usd, cost_source, generation_id)
     values (${u.kind}, ${u.jobId ?? null}, ${u.model}, ${u.characters}, ${cost}, 'computed', ${u.generationId ?? null})
     returning id`;
-  if (u.jobId) await sql`update jobs set spent_usd = spent_usd + ${cost} where id = ${u.jobId}::uuid`;
+  if (u.jobId)
+    await sql`update jobs set spent_usd = spent_usd + ${cost} where id = ${u.jobId}::uuid`;
   return row!.id;
 }
 
 /** Replace a computed charge with the cost OpenRouter reports (and fix the job's total by the difference). */
-export async function applyReportedCost(sql: postgres.Sql, usageId: number, reported: number): Promise<void> {
+export async function applyReportedCost(
+  sql: postgres.Sql,
+  usageId: number,
+  reported: number,
+): Promise<void> {
   const cost = roundUsd(reported);
   await sql.begin(async (tx) => {
     const q = tx as unknown as postgres.Sql;
@@ -75,14 +90,20 @@ export async function applyReportedCost(sql: postgres.Sql, usageId: number, repo
     if (!old) return;
     await q`update ai_usage set cost_usd = ${cost}, cost_source = 'reported' where id = ${usageId}`;
     const delta = roundUsd(cost - old.cost_usd);
-    if (old.job_id && delta !== 0) await q`update jobs set spent_usd = spent_usd + ${delta} where id = ${old.job_id}::uuid`;
+    if (old.job_id && delta !== 0)
+      await q`update jobs set spent_usd = spent_usd + ${delta} where id = ${old.job_id}::uuid`;
   });
 }
 
 const pending = new Set<Promise<void>>();
 
 /** Look the reported cost up in the background (stats appear a moment after the request). */
-export function reconcileLater(sql: postgres.Sql, api: OpenRouterClient, usageId: number, generationId: string | undefined): void {
+export function reconcileLater(
+  sql: postgres.Sql,
+  api: OpenRouterClient,
+  usageId: number,
+  generationId: string | undefined,
+): void {
   if (!generationId) return;
   const p = (async () => {
     for (const wait of [700, 1500, 3000, 6000, 12000]) {

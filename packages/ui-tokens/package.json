@@ -2,8 +2,13 @@
   "name": "@carrel/ui-tokens",
   "version": "0.1.0",
   "private": true,
-  "license": "MIT",
   "description": "Carrel design tokens: colors (light/dark), type scale, spacing, radii. Tailwind v4 theme CSS + JS objects.",
+  "license": "MIT",
+  "files": [
+    "dist",
+    "src",
+    "theme.css"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -18,11 +23,6 @@
     "./theme.css": "./theme.css",
     "./package.json": "./package.json"
   },
-  "files": [
-    "dist",
-    "src",
-    "theme.css"
-  ],
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/gen-theme.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"

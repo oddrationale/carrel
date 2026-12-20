@@ -14,7 +14,9 @@ declare module 'vitest' {
 }
 
 function runtime(): string {
-  for (const bin of [process.env.CONTAINER_RUNTIME, 'docker', 'podman'].filter(Boolean) as string[]) {
+  for (const bin of [process.env.CONTAINER_RUNTIME, 'docker', 'podman'].filter(
+    Boolean,
+  ) as string[]) {
     try {
       execFileSync(bin, ['info'], { stdio: 'ignore', timeout: 20_000 });
       return bin;
@@ -62,12 +64,26 @@ export default async function setup(project: TestProject) {
   let port = 55433;
   while (!(await portFree(port)) && port < 55499) port++;
   const name = `carrel-dev-test-pg-${process.pid}`;
-  execFileSync(bin, [
-    'run', '-d', '--rm', '--name', name,
-    '-e', 'POSTGRES_USER=carrel', '-e', 'POSTGRES_PASSWORD=carrel', '-e', 'POSTGRES_DB=carrel_test',
-    '-p', `127.0.0.1:${port}:5432`,
-    'docker.io/pgvector/pgvector:pg17',
-  ], { stdio: 'ignore', timeout: 300_000 });
+  execFileSync(
+    bin,
+    [
+      'run',
+      '-d',
+      '--rm',
+      '--name',
+      name,
+      '-e',
+      'POSTGRES_USER=carrel',
+      '-e',
+      'POSTGRES_PASSWORD=carrel',
+      '-e',
+      'POSTGRES_DB=carrel_test',
+      '-p',
+      `127.0.0.1:${port}:5432`,
+      'docker.io/pgvector/pgvector:pg17',
+    ],
+    { stdio: 'ignore', timeout: 300_000 },
+  );
   const url = `postgres://carrel:carrel@127.0.0.1:${port}/carrel_test`;
   try {
     await waitReady(url);

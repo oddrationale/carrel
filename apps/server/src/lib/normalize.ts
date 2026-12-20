@@ -56,7 +56,10 @@ export function normalizeAuthorName(name: string): string {
     const [last, first] = s.split(',', 2);
     s = `${first ?? ''} ${last ?? ''}`;
   }
-  return s.replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+  return s
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
 }
 
 /** "Melville, Herman" -> "Herman Melville" (display form). */
@@ -131,7 +134,10 @@ export function decideLink(key: BookKey, candidates: LinkCandidate[]): LinkDecis
 export function trigramSimilarity(a: string, b: string): number {
   const grams = (s: string) => {
     const set = new Set<string>();
-    for (const word of s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)) {
+    for (const word of s
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)) {
       const w = `  ${word} `;
       for (let i = 0; i < w.length - 2; i++) set.add(w.slice(i, i + 3));
     }
@@ -181,4 +187,5 @@ export function safeSegment(s: string, max = 80): string {
 }
 
 /** Natural sort compare: "2.mp3" < "10.mp3". */
-export const naturalCompare = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare;
+export const naturalCompare = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+  .compare;

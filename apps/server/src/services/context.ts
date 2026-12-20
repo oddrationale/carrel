@@ -7,5 +7,9 @@ export interface Ctx {
   config: Config;
   hub?: EventHub;
   /** pg-boss sender (server enqueues scans); set when available */
-  enqueue?: (name: string, data: object, opts?: { singletonKey?: string }) => Promise<string | null>;
+  enqueue?: (
+    name: string,
+    data: object,
+    opts?: { singletonKey?: string },
+  ) => Promise<string | null>;
 }

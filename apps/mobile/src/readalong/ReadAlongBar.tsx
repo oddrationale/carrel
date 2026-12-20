@@ -34,16 +34,35 @@ export function ReadAlongBar({
   const chEnd = chapter?.endMs ?? (st.durationMs || book?.durationMs || 0);
   const len = Math.max(1, chEnd - chStart);
   const into = Math.max(0, st.positionMs - chStart);
-  const title = starting || (st.buffering && !st.playing) ? 'Starting…' : st.playing ? 'Reading along' : 'Paused';
-  const caption = !synced && !starting ? 'This part isn’t synced' : `${minutesLeft((chEnd - st.positionMs) / (st.rate || 1))} in chapter`;
+  const title =
+    starting || (st.buffering && !st.playing)
+      ? 'Starting…'
+      : st.playing
+        ? 'Reading along'
+        : 'Paused';
+  const caption =
+    !synced && !starting
+      ? 'This part isn’t synced'
+      : `${minutesLeft((chEnd - st.positionMs) / (st.rate || 1))} in chapter`;
   const rate = `${st.rate}×`;
   return (
     <View
       accessibilityLabel="Read-along"
       className="mx-2 mb-2 h-16 flex-row items-center gap-1 overflow-hidden rounded-lg pl-2 pr-1"
-      style={{ backgroundColor: pal.surface, borderWidth: 1, borderColor: pal.border, boxShadow: '0 4px 24px rgba(0,0,0,0.12)' }}
+      style={{
+        backgroundColor: pal.surface,
+        borderWidth: 1,
+        borderColor: pal.border,
+        boxShadow: '0 4px 24px rgba(0,0,0,0.12)',
+      }}
     >
-      <IconButton icon="replay30" size={26} color={pal.text} label="Back 30 seconds" onPress={() => void player.seekBy(-30_000)} />
+      <IconButton
+        icon="replay30"
+        size={26}
+        color={pal.text}
+        label="Back 30 seconds"
+        onPress={() => void player.seekBy(-30_000)}
+      />
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={st.playing ? 'Pause' : 'Play'}
@@ -54,7 +73,12 @@ export function ReadAlongBar({
         {starting ? (
           <ActivityIndicator size="small" color={pal['on-primary-fill']} />
         ) : (
-          <Icon name={st.playing ? 'pause' : 'play'} size={24} color={pal['on-primary-fill']} strokeWidth={st.playing ? 2 : 1.5} />
+          <Icon
+            name={st.playing ? 'pause' : 'play'}
+            size={24}
+            color={pal['on-primary-fill']}
+            strokeWidth={st.playing ? 2 : 1.5}
+          />
         )}
       </Pressable>
       <View className="min-w-0 flex-1 pl-3" accessibilityLiveRegion="polite">
@@ -73,13 +97,39 @@ export function ReadAlongBar({
         className="h-9 min-w-[52px] items-center justify-center rounded-full px-3"
         style={{ borderWidth: 1, borderColor: pal.outline }}
       >
-        <Text variant="caption" tone="none" style={{ color: pal.text, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+        <Text
+          variant="caption"
+          tone="none"
+          style={{ color: pal.text, fontWeight: '600', fontVariant: ['tabular-nums'] }}
+        >
           {rate}
         </Text>
       </Pressable>
-      <IconButton icon="close" size={22} color={pal.text} label="Stop reading along" onPress={onClose} />
-      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, backgroundColor: pal.track }}>
-        <View style={{ width: `${Math.min(100, (into / len) * 100)}%`, height: 3, backgroundColor: pal.progress }} />
+      <IconButton
+        icon="close"
+        size={22}
+        color={pal.text}
+        label="Stop reading along"
+        onPress={onClose}
+      />
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 3,
+          backgroundColor: pal.track,
+        }}
+      >
+        <View
+          style={{
+            width: `${Math.min(100, (into / len) * 100)}%`,
+            height: 3,
+            backgroundColor: pal.progress,
+          }}
+        />
       </View>
     </View>
   );

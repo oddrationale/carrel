@@ -18,8 +18,10 @@ type Phase = { kind: 'idle' } | { kind: 'checking' } | { kind: 'setupNeeded'; ur
 export function connectError(e: unknown, url: string): string {
   const host = displayHost(url);
   if (e instanceof ApiError) {
-    if (e.status === 0) return `Can’t reach ${host}. Check the address and that the server is running.`;
-    if (e.status === 404 || typeof e.body === 'string') return `${host} doesn’t look like a Carrel server.`;
+    if (e.status === 0)
+      return `Can’t reach ${host}. Check the address and that the server is running.`;
+    if (e.status === 404 || typeof e.body === 'string')
+      return `${host} doesn’t look like a Carrel server.`;
     return `${host} answered with an error (${e.status}). Try again in a moment.`;
   }
   return `Can’t reach ${host}. Check the address and that the server is running.`;
@@ -59,7 +61,12 @@ export default function ConnectScreen() {
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }} className="bg-bg">
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingTop: insets.top + 48, paddingBottom: insets.bottom + 24, paddingHorizontal: 24, flexGrow: 1 }}
+        contentContainerStyle={{
+          paddingTop: insets.top + 48,
+          paddingBottom: insets.bottom + 24,
+          paddingHorizontal: 24,
+          flexGrow: 1,
+        }}
       >
         <Logo size={56} />
         <Text variant="display" accessibilityRole="header" className="mt-8">
@@ -93,16 +100,26 @@ export default function ConnectScreen() {
             <View className="gap-1 rounded-lg bg-tonal p-4" accessibilityLiveRegion="polite">
               <Text variant="heading">Finish setup on the web</Text>
               <Text muted>
-                This server doesn’t have an owner account yet. Open {displayHost(phase.url)} in a browser to create one, then come back
-                here.
+                This server doesn’t have an owner account yet. Open {displayHost(phase.url)} in a
+                browser to create one, then come back here.
               </Text>
               <View className="mt-3 flex-row flex-wrap gap-3">
-                <Button label="Open in browser" variant="primary" onPress={() => Linking.openURL(phase.url)} />
+                <Button
+                  label="Open in browser"
+                  variant="primary"
+                  onPress={() => Linking.openURL(phase.url)}
+                />
                 <Button label="Check again" variant="text" onPress={check} />
               </View>
             </View>
           ) : (
-            <Button label="Continue" variant="primary" block loading={phase.kind === 'checking'} onPress={check} />
+            <Button
+              label="Continue"
+              variant="primary"
+              block
+              loading={phase.kind === 'checking'}
+              onPress={check}
+            />
           )}
         </View>
 

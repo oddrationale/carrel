@@ -27,7 +27,21 @@ export interface ListRowProps {
 }
 
 /** List row (prototype `.row`): 56dp (tall 72), 16dp inset, body-strong title + caption. */
-export function ListRow({ title, caption, value, trailing, leading, chevron, tall, tone, disabled, onPress, accessibilityRole, accessibilityState, inset = 16 }: ListRowProps) {
+export function ListRow({
+  title,
+  caption,
+  value,
+  trailing,
+  leading,
+  chevron,
+  tall,
+  tone,
+  disabled,
+  onPress,
+  accessibilityRole,
+  accessibilityState,
+  inset = 16,
+}: ListRowProps) {
   const { colors } = useTheme();
   const content = (
     <>
@@ -57,7 +71,12 @@ export function ListRow({ title, caption, value, trailing, leading, chevron, tal
   const pad = { paddingHorizontal: inset };
   if (!onPress) {
     return (
-      <View className={cls} style={pad} accessibilityRole={accessibilityRole} accessibilityState={{ disabled, ...accessibilityState }}>
+      <View
+        className={cls}
+        style={pad}
+        accessibilityRole={accessibilityRole}
+        accessibilityState={{ disabled, ...accessibilityState }}
+      >
         {content}
       </View>
     );
@@ -87,11 +106,21 @@ export function GroupLabel({ children }: { children: string }) {
 }
 
 /** Small tag (prototype `.tag`), e.g. "2 need a look" (warn) or "8 due" (accent). */
-export function Tag({ label, kind = 'default' }: { label: string; kind?: 'default' | 'accent' | 'warn' }) {
-  const box = kind === 'warn' ? 'border border-warning' : kind === 'accent' ? 'bg-tonal' : 'bg-surface-2';
+export function Tag({
+  label,
+  kind = 'default',
+}: {
+  label: string;
+  kind?: 'default' | 'accent' | 'warn';
+}) {
+  const box =
+    kind === 'warn' ? 'border border-warning' : kind === 'accent' ? 'bg-tonal' : 'bg-surface-2';
   return (
     <View className={`h-6 justify-center rounded-sm px-2 ${box}`}>
-      <Text variant="label" tone={kind === 'warn' ? 'warning' : kind === 'accent' ? 'default' : 'muted'}>
+      <Text
+        variant="label"
+        tone={kind === 'warn' ? 'warning' : kind === 'accent' ? 'default' : 'muted'}
+      >
         {label}
       </Text>
     </View>

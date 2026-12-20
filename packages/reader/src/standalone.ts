@@ -2,9 +2,15 @@
  * reader.html: the standalone reader the server serves at /reader/ (Android WebView, iframes,
  * or a plain browser for testing). See README.md for the URL shape and the bridge messages.
  */
-import { createReader } from './index.js'
-import { palettes } from './theme.js'
-import type { ReadAlongGranularity, ReadAlongSpan, ReaderLocator, ReaderTheme, SearchHit } from './types.js'
+import { createReader } from './index.js';
+import { palettes } from './theme.js';
+import type {
+  ReadAlongGranularity,
+  ReadAlongSpan,
+  ReaderLocator,
+  ReaderTheme,
+  SearchHit,
+} from './types.js';
 
 type OutMessage =
   | { type: 'ready'; title: string; sectionCount: number }
@@ -15,10 +21,18 @@ type OutMessage =
   | { type: 'error'; message: string }
   | { type: 'tap'; x: number; y: number }
   | { type: 'readAlongSeek'; spanIndex: number }
-  | { type: 'spanAt'; spanIndex: number | null; id?: string | number }
+  | { type: 'spanAt'; spanIndex: number | null; id?: string | number };
 
 type Command =
-  | { type: 'goTo'; target?: ReaderLocator | string; locator?: ReaderLocator; cfi?: string; href?: string; fraction?: number; highlight?: boolean }
+  | {
+      type: 'goTo';
+      target?: ReaderLocator | string;
+      locator?: ReaderLocator;
+      cfi?: string;
+      href?: string;
+      fraction?: number;
+      highlight?: boolean;
+    }
   | { type: 'search'; query?: string; q?: string }
   | { type: 'clearSearch' }
   | { type: 'setTheme'; theme: ReaderTheme }
@@ -30,79 +44,94 @@ type Command =
   | { type: 'setSpans'; spans: ReadAlongSpan[]; granularity?: ReadAlongGranularity }
   | { type: 'highlight'; spanIndex?: number | null; index?: number | null }
   | { type: 'clearReadAlong' }
-  | { type: 'spanAt'; locator?: ReaderLocator | string | null; id?: string | number }
+  | { type: 'spanAt'; locator?: ReaderLocator | string | null; id?: string | number };
 
 declare global {
   interface Window {
-    ReactNativeWebView?: { postMessage(data: string): void }
-    carrel?: { handle(cmd: Command | string): void; reader?: unknown }
+    ReactNativeWebView?: { postMessage(data: string): void };
+    carrel?: { handle(cmd: Command | string): void; reader?: unknown };
   }
 }
 
 const COMMANDS = new Set([
-  'goTo', 'search', 'clearSearch', 'setTheme', 'setFontSize', 'goToFirstMatch', 'highlightPhrase',
-  'nextSection', 'prevSection', 'setSpans', 'highlight', 'clearReadAlong', 'spanAt',
-])
-const MAX_HITS = 300
+  'goTo',
+  'search',
+  'clearSearch',
+  'setTheme',
+  'setFontSize',
+  'goToFirstMatch',
+  'highlightPhrase',
+  'nextSection',
+  'prevSection',
+  'setSpans',
+  'highlight',
+  'clearReadAlong',
+  'spanAt',
+]);
+const MAX_HITS = 300;
 
-const params = new URLSearchParams(location.search)
-const edition = params.get('edition') ?? undefined
-const token = params.get('t')
-let src = params.get('src')
-if (src && token && !/[?&]t=/.test(src)) src += (src.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(token)
+const params = new URLSearchParams(location.search);
+const edition = params.get('edition') ?? undefined;
+const token = params.get('t');
+let src = params.get('src');
+if (src && token && !/[?&]t=/.test(src))
+  src += (src.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(token);
 
 const parseStart = (raw: string | null): ReaderLocator | null => {
-  if (!raw) return null
-  if (raw.startsWith('epubcfi(')) return { cfi: raw }
+  if (!raw) return null;
+  if (raw.startsWith('epubcfi(')) return { cfi: raw };
   try {
-    const v = JSON.parse(raw) as ReaderLocator
-    return v && typeof v === 'object' ? v : null
+    const v = JSON.parse(raw) as ReaderLocator;
+    return v && typeof v === 'object' ? v : null;
   } catch {
-    return null
+    return null;
   }
-}
+};
 
-const themeParam = params.get('theme')
-const theme: ReaderTheme = themeParam === 'dark' || themeParam === 'sepia' || themeParam === 'light'
-  ? themeParam
-  : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-const fontSize = Number(params.get('fontSize') ?? params.get('size')) || 18
-const searchQ = params.get('q')
-const searchHref = params.get('href')
+const themeParam = params.get('theme');
+const theme: ReaderTheme =
+  themeParam === 'dark' || themeParam === 'sepia' || themeParam === 'light'
+    ? themeParam
+    : matchMedia('(prefers-color-scheme: dark)').matches
+      ? 'dark'
+      : 'light';
+const fontSize = Number(params.get('fontSize') ?? params.get('size')) || 18;
+const searchQ = params.get('q');
+const searchHref = params.get('href');
 
 const post = (msg: OutMessage) => {
   try {
-    window.ReactNativeWebView?.postMessage(JSON.stringify(msg))
+    window.ReactNativeWebView?.postMessage(JSON.stringify(msg));
   } catch {
     /* ignore */
   }
   if (window.parent && window.parent !== window) {
     try {
-      window.parent.postMessage(msg, '*')
+      window.parent.postMessage(msg, '*');
     } catch {
       /* ignore */
     }
   }
-}
+};
 
 const setPageTheme = (t: ReaderTheme) => {
-  document.documentElement.style.background = palettes[t].bg
-  document.documentElement.style.colorScheme = palettes[t].scheme
-  document.documentElement.dataset.theme = t
-}
-setPageTheme(theme)
+  document.documentElement.style.background = palettes[t].bg;
+  document.documentElement.style.colorScheme = palettes[t].scheme;
+  document.documentElement.dataset.theme = t;
+};
+setPageTheme(theme);
 
-const root = document.getElementById('reader')!
-const status = document.getElementById('status')!
+const root = document.getElementById('reader')!;
+const status = document.getElementById('status')!;
 
 const showStatus = (text: string) => {
-  status.textContent = text
-  status.hidden = !text
-}
+  status.textContent = text;
+  status.hidden = !text;
+};
 
 if (!src) {
-  showStatus('No book to open. Add ?src=<file URL> to the address.')
-  post({ type: 'error', message: 'Missing src parameter' })
+  showStatus('No book to open. Add ?src=<file URL> to the address.');
+  post({ type: 'error', message: 'Missing src parameter' });
 } else {
   const reader = createReader(root, {
     bookUrl: src,
@@ -110,8 +139,8 @@ if (!src) {
     theme,
     fontSize,
     onReady: (info) => {
-      showStatus('')
-      post({ type: 'ready', ...info })
+      showStatus('');
+      post({ type: 'ready', ...info });
     },
     onToc: (items) => post({ type: 'toc', items }),
     onRelocate: (e) => {
@@ -119,128 +148,144 @@ if (!src) {
         type: 'relocate',
         ...e,
         locator: edition ? { editionId: edition, ...e.locator } : e.locator,
-      })
+      });
     },
     onTap: (e) => post({ type: 'tap', ...e }),
     onReadAlongSeek: (e) => post({ type: 'readAlongSeek', spanIndex: e.spanIndex }),
     onError: (err) => {
-      showStatus("Couldn't open this book.")
-      post({ type: 'error', message: err.message })
+      showStatus("Couldn't open this book.");
+      post({ type: 'error', message: err.message });
     },
-  })
-  window.carrel = { handle, reader }
+  });
+  window.carrel = { handle, reader };
 
-  let searchRun = 0
+  let searchRun = 0;
   const runSearch = async (query: string) => {
-    const run = ++searchRun
-    const hits: SearchHit[] = []
-    let total = 0
+    const run = ++searchRun;
+    const hits: SearchHit[] = [];
+    let total = 0;
     try {
       for await (const hit of reader.search(query)) {
-        if (run !== searchRun) return
-        total++
-        if (hits.length < MAX_HITS) hits.push(hit)
+        if (run !== searchRun) return;
+        total++;
+        if (hits.length < MAX_HITS) hits.push(hit);
       }
     } catch (err) {
-      post({ type: 'error', message: err instanceof Error ? err.message : String(err) })
+      post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
     }
-    if (run === searchRun) post({ type: 'searchResults', query, hits, total, done: true })
-  }
+    if (run === searchRun) post({ type: 'searchResults', query, hits, total, done: true });
+  };
 
   function handle(input: Command | string) {
-    let cmd: Command
+    let cmd: Command;
     try {
-      cmd = typeof input === 'string' ? (JSON.parse(input) as Command) : input
+      cmd = typeof input === 'string' ? (JSON.parse(input) as Command) : input;
     } catch {
-      return
+      return;
     }
-    if (!cmd || !COMMANDS.has(cmd.type)) return
-    const fail = (err: unknown) => post({ type: 'error', message: err instanceof Error ? err.message : String(err) })
+    if (!cmd || !COMMANDS.has(cmd.type)) return;
+    const fail = (err: unknown) =>
+      post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
     switch (cmd.type) {
       case 'goTo': {
-        const target = cmd.target ?? cmd.locator ?? cmd.cfi ?? cmd.href
-          ?? (typeof cmd.fraction === 'number' ? { fraction: cmd.fraction } : undefined)
-        if (target) reader.goTo(target, { highlight: !!cmd.highlight }).catch(fail)
-        break
+        const target =
+          cmd.target ??
+          cmd.locator ??
+          cmd.cfi ??
+          cmd.href ??
+          (typeof cmd.fraction === 'number' ? { fraction: cmd.fraction } : undefined);
+        if (target) reader.goTo(target, { highlight: !!cmd.highlight }).catch(fail);
+        break;
       }
       case 'search': {
-        const q = (cmd.query ?? cmd.q ?? '').trim()
-        if (q) void runSearch(q)
-        break
+        const q = (cmd.query ?? cmd.q ?? '').trim();
+        if (q) void runSearch(q);
+        break;
       }
       case 'clearSearch':
-        searchRun++
-        reader.clearHighlights()
-        break
+        searchRun++;
+        reader.clearHighlights();
+        break;
       case 'setTheme':
-        setPageTheme(cmd.theme)
-        reader.setTheme(cmd.theme)
-        break
+        setPageTheme(cmd.theme);
+        reader.setTheme(cmd.theme);
+        break;
       case 'setFontSize':
-        reader.setFontSize(Number(cmd.size ?? cmd.fontSize) || 18)
-        break
+        reader.setFontSize(Number(cmd.size ?? cmd.fontSize) || 18);
+        break;
       case 'goToFirstMatch': {
-        const href = cmd.href
-        reader.goToFirstMatch(href, cmd.phrase ?? cmd.q ?? '')
+        const href = cmd.href;
+        reader
+          .goToFirstMatch(href, cmd.phrase ?? cmd.q ?? '')
           .then((found) => post({ type: 'matchResult', href, found }))
-          .catch(fail)
-        break
+          .catch(fail);
+        break;
       }
       case 'highlightPhrase':
-        reader.highlightPhrase(cmd.text).catch(fail)
-        break
+        reader.highlightPhrase(cmd.text).catch(fail);
+        break;
       case 'nextSection':
-        reader.nextSection().catch(fail)
-        break
+        reader.nextSection().catch(fail);
+        break;
       case 'prevSection':
-        reader.prevSection().catch(fail)
-        break
+        reader.prevSection().catch(fail);
+        break;
       case 'setSpans':
-        reader.readAlong.setSpans(Array.isArray(cmd.spans) ? cmd.spans : [], cmd.granularity ?? 'phrase')
-        break
+        reader.readAlong.setSpans(
+          Array.isArray(cmd.spans) ? cmd.spans : [],
+          cmd.granularity ?? 'phrase',
+        );
+        break;
       case 'highlight': {
-        const i = cmd.spanIndex !== undefined ? cmd.spanIndex : cmd.index
-        reader.readAlong.highlight(typeof i === 'number' ? i : null).catch(fail)
-        break
+        const i = cmd.spanIndex !== undefined ? cmd.spanIndex : cmd.index;
+        reader.readAlong.highlight(typeof i === 'number' ? i : null).catch(fail);
+        break;
       }
       case 'clearReadAlong':
-        reader.readAlong.clear()
-        break
+        reader.readAlong.clear();
+        break;
       case 'spanAt': {
-        const id = cmd.id
-        reader.readAlong.spanAt(cmd.locator ?? null)
-          .then((spanIndex) => post({ type: 'spanAt', spanIndex, ...(id !== undefined ? { id } : {}) }))
-          .catch(fail)
-        break
+        const id = cmd.id;
+        reader.readAlong
+          .spanAt(cmd.locator ?? null)
+          .then((spanIndex) =>
+            post({ type: 'spanAt', spanIndex, ...(id !== undefined ? { id } : {}) }),
+          )
+          .catch(fail);
+        break;
       }
     }
   }
 
   const onMessage = (e: MessageEvent) => {
-    const data: unknown = e.data
+    const data: unknown = e.data;
     if (typeof data === 'string') {
-      if (data.startsWith('{')) handle(data)
-    } else if (data && typeof data === 'object' && 'type' in data) handle(data as Command)
-  }
-  window.addEventListener('message', onMessage)
+      if (data.startsWith('{')) handle(data);
+    } else if (data && typeof data === 'object' && 'type' in data) handle(data as Command);
+  };
+  window.addEventListener('message', onMessage);
   // react-native-webview on Android delivers injected messages on `document`.
-  document.addEventListener('message', onMessage as EventListener)
+  document.addEventListener('message', onMessage as EventListener);
 
   document.addEventListener('keydown', (e) => {
-    if (e.target !== document.body && e.target !== document.documentElement) return
+    if (e.target !== document.body && e.target !== document.documentElement) return;
     const keys: Record<string, [1 | -1, 'page' | 'line']> = {
-      ArrowDown: [1, 'line'], ArrowUp: [-1, 'line'], PageDown: [1, 'page'], PageUp: [-1, 'page'],
+      ArrowDown: [1, 'line'],
+      ArrowUp: [-1, 'line'],
+      PageDown: [1, 'page'],
+      PageUp: [-1, 'page'],
       ' ': [e.shiftKey ? -1 : 1, 'page'],
-    }
-    const k = keys[e.key]
-    if (!k) return
-    e.preventDefault()
-    void reader.scroll(k[0], k[1])
-  })
+    };
+    const k = keys[e.key];
+    if (!k) return;
+    e.preventDefault();
+    void reader.scroll(k[0], k[1]);
+  });
 
   if (searchQ && searchHref) {
-    reader.goToFirstMatch(searchHref, searchQ)
+    reader
+      .goToFirstMatch(searchHref, searchQ)
       .then((found) => post({ type: 'matchResult', href: searchHref, found }))
-      .catch(() => {})
+      .catch(() => {});
   }
 }

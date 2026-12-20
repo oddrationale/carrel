@@ -1,5 +1,14 @@
 import { useFocusEffect } from 'expo-router';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { AccessibilityInfo, Animated, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -68,14 +77,20 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
       anim.setValue(0);
       Animated.timing(anim, { toValue: 1, duration: 180, useNativeDriver: true }).start();
       AccessibilityInfo.announceForAccessibility(message);
-      timer.current = setTimeout(() => close(false), opts.duration ?? (opts.action ? 10_000 : 4_000));
+      timer.current = setTimeout(
+        () => close(false),
+        opts.duration ?? (opts.action ? 10_000 : 4_000),
+      );
     },
     [anim, close],
   );
 
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
 
   const value = useMemo(() => ({ show, setInset }), [show]);
 
@@ -91,7 +106,9 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
             right: 12,
             bottom: insets.bottom + 12 + inset,
             opacity: anim,
-            transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
+            transform: [
+              { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
+            ],
           }}
         >
           <View
@@ -99,7 +116,12 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
             className="min-h-12 flex-row items-center gap-2 rounded-sm pl-4 pr-2"
             style={{ backgroundColor: colors.inverse, boxShadow: '0 3px 10px rgba(0,0,0,0.25)' }}
           >
-            <Text variant="caption" tone="on-inverse" className="flex-1 py-3" style={{ color: colors['on-inverse'] }}>
+            <Text
+              variant="caption"
+              tone="on-inverse"
+              className="flex-1 py-3"
+              style={{ color: colors['on-inverse'] }}
+            >
               {snack.message}
             </Text>
             {snack.action ? (
@@ -115,7 +137,11 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
                   if (timer.current) clearTimeout(timer.current);
                 }}
               >
-                <Text variant="body-strong" tone="none" style={{ color: colors['inverse-action'], fontSize: 14 }}>
+                <Text
+                  variant="body-strong"
+                  tone="none"
+                  style={{ color: colors['inverse-action'], fontSize: 14 }}
+                >
                   {snack.action}
                 </Text>
               </Pressable>

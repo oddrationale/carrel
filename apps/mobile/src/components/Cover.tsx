@@ -24,7 +24,15 @@ export interface CoverProps {
 }
 
 /** Book cover, 2:3, with the prototype's typographic placeholder when there's no image. */
-export function Cover({ title, author, color = '#1f3a4d', ink: inkProp, source, width, variant = 'shelf' }: CoverProps) {
+export function Cover({
+  title,
+  author,
+  color = '#1f3a4d',
+  ink: inkProp,
+  source,
+  width,
+  variant = 'shelf',
+}: CoverProps) {
   const { scheme } = useTheme();
   const [failed, setFailed] = useState(false);
   const height = Math.round((width * 3) / 2);
@@ -41,49 +49,115 @@ export function Cover({ title, author, color = '#1f3a4d', ink: inkProp, source, 
         borderRadius: 4,
         overflow: 'hidden',
         backgroundColor: color,
-        boxShadow: scheme === 'dark' ? '0 1px 2px rgba(0,0,0,0.5)' : '0 1px 2px rgba(0,0,0,0.10), 0 4px 12px rgba(0,0,0,0.08)',
+        boxShadow:
+          scheme === 'dark'
+            ? '0 1px 2px rgba(0,0,0,0.5)'
+            : '0 1px 2px rgba(0,0,0,0.10), 0 4px 12px rgba(0,0,0,0.08)',
       }}
       accessibilityRole="image"
       accessibilityLabel={`Cover of ${title}`}
     >
       {showImage ? (
-        <Image source={source} style={{ width, height }} contentFit="cover" onError={() => setFailed(true)} transition={120} />
+        <Image
+          source={source}
+          style={{ width, height }}
+          contentFit="cover"
+          onError={() => setFailed(true)}
+          transition={120}
+        />
       ) : variant === 'thumb' ? (
         <View style={{ flex: 1, alignItems: 'center' }}>
           <RNText
-            style={{ position: 'absolute', top: 64 * k, fontFamily: SERIF, fontWeight: '700', fontSize: 150 * k, lineHeight: 160 * k, color: ink, includeFontPadding: false }}
+            style={{
+              position: 'absolute',
+              top: 64 * k,
+              fontFamily: SERIF,
+              fontWeight: '700',
+              fontSize: 150 * k,
+              lineHeight: 160 * k,
+              color: ink,
+              includeFontPadding: false,
+            }}
           >
             {title.replace(/^The /, '').charAt(0).toUpperCase()}
           </RNText>
-          <View style={{ position: 'absolute', top: 248 * k, width: 48 * k, height: Math.max(1, 5 * k), backgroundColor: ink, opacity: 0.8 }} />
+          <View
+            style={{
+              position: 'absolute',
+              top: 248 * k,
+              width: 48 * k,
+              height: Math.max(1, 5 * k),
+              backgroundColor: ink,
+              opacity: 0.8,
+            }}
+          />
         </View>
       ) : (
         <View style={{ flex: 1, paddingHorizontal: 18 * k, paddingTop: 28 * k }}>
           <RNText
             numberOfLines={5}
-            style={{ fontFamily: SERIF, fontWeight: '700', fontSize: 21 * k, lineHeight: 25 * k, color: ink, includeFontPadding: false }}
+            style={{
+              fontFamily: SERIF,
+              fontWeight: '700',
+              fontSize: 21 * k,
+              lineHeight: 25 * k,
+              color: ink,
+              includeFontPadding: false,
+            }}
           >
             {title}
           </RNText>
           {variant === 'full' && author ? (
             <View style={{ position: 'absolute', left: 18 * k, right: 18 * k, top: 248 * k }}>
               <View style={{ width: 32 * k, height: Math.max(1, 2 * k), backgroundColor: ink }} />
-              <RNText numberOfLines={1} style={{ marginTop: 12 * k, fontFamily: FONT_FAMILY, fontSize: 13 * k, color: ink, opacity: 0.85 }}>
+              <RNText
+                numberOfLines={1}
+                style={{
+                  marginTop: 12 * k,
+                  fontFamily: FONT_FAMILY,
+                  fontSize: 13 * k,
+                  color: ink,
+                  opacity: 0.85,
+                }}
+              >
                 {author}
               </RNText>
             </View>
           ) : (
-            <View style={{ position: 'absolute', left: 18 * k, top: 262 * k, width: 36 * k, height: Math.max(1, 3 * k), backgroundColor: ink }} />
+            <View
+              style={{
+                position: 'absolute',
+                left: 18 * k,
+                top: 262 * k,
+                width: 36 * k,
+                height: Math.max(1, 3 * k),
+                backgroundColor: ink,
+              }}
+            />
           )}
         </View>
       )}
       {/* Dark mode dims covers (80%, light ones 88%) and the 1px inner edge. */}
       {scheme === 'dark' ? (
-        <View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: '#000', opacity: light ? 0.12 : 0.2 }} />
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundColor: '#000',
+            opacity: light ? 0.12 : 0.2,
+          }}
+        />
       ) : null}
       <View
         pointerEvents="none"
-        style={{ position: 'absolute', inset: 0, borderRadius: 4, borderWidth: 1, borderColor: scheme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)' }}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          borderRadius: 4,
+          borderWidth: 1,
+          borderColor: scheme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)',
+        }}
       />
     </View>
   );

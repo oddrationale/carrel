@@ -9,7 +9,11 @@ import { Text } from '@/components/Text';
 
 /** Full book list sorted by title ("All N ›"), or filtered by author / shelf. */
 export default function BooksScreen() {
-  const { title, author, shelf } = useLocalSearchParams<{ title?: string; author?: string; shelf?: string }>();
+  const { title, author, shelf } = useLocalSearchParams<{
+    title?: string;
+    author?: string;
+    shelf?: string;
+  }>();
   const insets = useSafeAreaInsets();
   const books = useBooks({ sort: 'title', limit: 200, author, shelf });
   return (

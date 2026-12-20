@@ -47,7 +47,9 @@ export async function setBookAuthors(sql: Sql, bookId: string, names: string[]):
 
 export async function patchBook(ctx: Ctx, id: string, req: PatchBookRequest): Promise<BookDetail> {
   const { sql } = ctx;
-  const [b] = await sql<{ id: string; title: string }[]>`select id, title from books where id = ${id}::uuid`;
+  const [b] = await sql<
+    { id: string; title: string }[]
+  >`select id, title from books where id = ${id}::uuid`;
   if (!b) throw notFound('Book not found.');
   await sql.begin(async (tx) => {
     if (req.title !== undefined) {
@@ -58,8 +60,10 @@ export async function patchBook(ctx: Ctx, id: string, req: PatchBookRequest): Pr
       await setBookAuthors(tx, id, req.authors);
       await tx`update books set norm_author = ${authorSurname(req.authors[0] ?? '')} where id = ${id}::uuid`;
     }
-    if (req.year !== undefined) await tx`update books set year = ${req.year} where id = ${id}::uuid`;
-    if (req.description !== undefined) await tx`update books set description = ${req.description} where id = ${id}::uuid`;
+    if (req.year !== undefined)
+      await tx`update books set year = ${req.year} where id = ${id}::uuid`;
+    if (req.description !== undefined)
+      await tx`update books set description = ${req.description} where id = ${id}::uuid`;
     await tx`update books set updated_at = now() where id = ${id}::uuid`;
   });
   if (req.title !== undefined || req.authors !== undefined) await moveBookFolder(ctx, id);
@@ -90,8 +94,14 @@ export async function listAuthors(ctx: Ctx) {
     group by a.id order by a.sort_name`;
 }
 
-export async function coverFile(ctx: Ctx, bookId: string, size: 'sm' | 'lg'): Promise<string | null> {
-  const [b] = await ctx.sql<{ folder: string; cover_path: string | null; cover_sm_path: string | null }[]>`
+export async function coverFile(
+  ctx: Ctx,
+  bookId: string,
+  size: 'sm' | 'lg',
+): Promise<string | null> {
+  const [b] = await ctx.sql<
+    { folder: string; cover_path: string | null; cover_sm_path: string | null }[]
+  >`
     select folder, cover_path, cover_sm_path from books where id = ${bookId}::uuid`;
   if (!b) return null;
   const rel = size === 'sm' ? (b.cover_sm_path ?? b.cover_path) : b.cover_path;
@@ -110,7 +120,9 @@ export async function listShelves(ctx: Ctx): Promise<Shelf[]> {
 }
 
 export async function createShelf(ctx: Ctx, name: string): Promise<Shelf> {
-  const [row] = await ctx.sql<{ id: string; name: string }[]>`insert into shelves (name) values (${name.trim()}) returning id, name`;
+  const [row] = await ctx.sql<
+    { id: string; name: string }[]
+  >`insert into shelves (name) values (${name.trim()}) returning id, name`;
   return { id: row!.id, name: row!.name, bookCount: 0 };
 }
 
@@ -136,14 +148,32 @@ export async function removeFromShelf(ctx: Ctx, shelfId: string, bookId: string)
 // ---------------------------------------------------------------------------
 
 interface NeedsRow {
-  id: string; book_id: string | null; candidate_book_id: string | null; edition_id: string | null; kind: NeedsLook['kind'];
-  title: string; reason: string; caption: string | null; source_label: string; action: NeedsLook['action'] | null; created_at: Date;
+  id: string;
+  book_id: string | null;
+  candidate_book_id: string | null;
+  edition_id: string | null;
+  kind: NeedsLook['kind'];
+  title: string;
+  reason: string;
+  caption: string | null;
+  source_label: string;
+  action: NeedsLook['action'] | null;
+  created_at: Date;
 }
 
 export async function listNeedsLook(ctx: Ctx): Promise<NeedsLook[]> {
-  const rows = await ctx.sql<NeedsRow[]>`select * from needs_look where status = 'open' order by created_at desc`;
+  const rows = await ctx.sql<
+    NeedsRow[]
+  >`select * from needs_look where status = 'open' order by created_at desc`;
   return rows.map((r) => {
-    const n: NeedsLook = { id: r.id, title: r.title, reason: r.reason, kind: r.kind, sourceLabel: r.source_label, createdAt: r.created_at.toISOString() };
+    const n: NeedsLook = {
+      id: r.id,
+      title: r.title,
+      reason: r.reason,
+      kind: r.kind,
+      sourceLabel: r.source_label,
+      createdAt: r.created_at.toISOString(),
+    };
     if (r.book_id) n.bookId = r.book_id;
     if (r.candidate_book_id) n.candidateBookId = r.candidate_book_id;
     if (r.action) n.action = r.action;
@@ -166,9 +196,13 @@ async function moveFile(from: string, to: string) {
 export async function mergeBooks(ctx: Ctx, fromBookId: string, intoBookId: string): Promise<void> {
   const { sql, config } = ctx;
   if (fromBookId === intoBookId) return;
-  const [from] = await sql<{ folder: string; cover_path: string | null; cover_sm_path: string | null }[]>`
+  const [from] = await sql<
+    { folder: string; cover_path: string | null; cover_sm_path: string | null }[]
+  >`
     select folder, cover_path, cover_sm_path from books where id = ${fromBookId}::uuid`;
-  const [into] = await sql<{ folder: string; cover_path: string | null }[]>`select folder, cover_path from books where id = ${intoBookId}::uuid`;
+  const [into] = await sql<
+    { folder: string; cover_path: string | null }[]
+  >`select folder, cover_path from books where id = ${intoBookId}::uuid`;
   if (!from || !into) throw notFound('Book not found.');
   const files = await sql<{ id: string; rel_path: string; edition_id: string }[]>`
     select f.id, f.rel_path, f.edition_id from files f join editions e on e.id = f.edition_id where e.book_id = ${fromBookId}::uuid`;
@@ -176,7 +210,12 @@ export async function mergeBooks(ctx: Ctx, fromBookId: string, intoBookId: strin
     const src = absInLibrary(config.libraryDir, path.join(from.folder, f.rel_path));
     let rel = f.rel_path;
     let dst = absInLibrary(config.libraryDir, path.join(into.folder, rel));
-    if (await stat(dst).then(() => true, () => false)) {
+    if (
+      await stat(dst).then(
+        () => true,
+        () => false,
+      )
+    ) {
       rel = path.join(f.edition_id.slice(0, 8), f.rel_path);
       dst = absInLibrary(config.libraryDir, path.join(into.folder, rel));
     }
@@ -186,7 +225,10 @@ export async function mergeBooks(ctx: Ctx, fromBookId: string, intoBookId: strin
   // Bring the cover along when the target has none.
   if (!into.cover_path && from.cover_path) {
     for (const rel of [from.cover_path, from.cover_sm_path].filter((x): x is string => !!x)) {
-      await moveFile(absInLibrary(config.libraryDir, path.join(from.folder, rel)), absInLibrary(config.libraryDir, path.join(into.folder, rel))).catch(() => {});
+      await moveFile(
+        absInLibrary(config.libraryDir, path.join(from.folder, rel)),
+        absInLibrary(config.libraryDir, path.join(into.folder, rel)),
+      ).catch(() => {});
     }
     await sql`update books set cover_path = ${from.cover_path}, cover_sm_path = ${from.cover_sm_path}, cover_from = 'merged', updated_at = now()
       where id = ${intoBookId}::uuid`;
@@ -211,14 +253,23 @@ export async function deleteEdition(ctx: Ctx, editionId: string): Promise<void> 
   const [e] = await sql<{ book_id: string; folder: string }[]>`
     select e.book_id, b.folder from editions e join books b on b.id = e.book_id where e.id = ${editionId}::uuid`;
   if (!e) return;
-  const files = await sql<{ rel_path: string }[]>`select rel_path from files where edition_id = ${editionId}::uuid`;
+  const files = await sql<
+    { rel_path: string }[]
+  >`select rel_path from files where edition_id = ${editionId}::uuid`;
   await sql`update source_files set status = 'removed', edition_id = null where edition_id = ${editionId}::uuid`;
   await sql`delete from editions where id = ${editionId}::uuid`;
-  for (const f of files) await rm(absInLibrary(config.libraryDir, path.join(e.folder, f.rel_path)), { force: true }).catch(() => {});
+  for (const f of files)
+    await rm(absInLibrary(config.libraryDir, path.join(e.folder, f.rel_path)), {
+      force: true,
+    }).catch(() => {});
   await writeBookJson(ctx, e.book_id).catch(() => {});
 }
 
-export async function resolveNeedsLook(ctx: Ctx, id: string, action: 'merge' | 'dismiss' | 'keep_separate'): Promise<void> {
+export async function resolveNeedsLook(
+  ctx: Ctx,
+  id: string,
+  action: 'merge' | 'dismiss' | 'keep_separate',
+): Promise<void> {
   const { sql } = ctx;
   const [n] = await sql<NeedsRow[]>`select * from needs_look where id = ${id}::uuid`;
   if (!n) throw notFound('Item not found.');

@@ -25,7 +25,11 @@ const GRADES: { rating: Rating; label: string }[] = [
 
 function Overline({ children, primary }: { children: string; primary?: boolean }) {
   return (
-    <Text variant="label" tone={primary ? 'primary' : 'muted'} style={{ letterSpacing: 1, fontWeight: '500' }}>
+    <Text
+      variant="label"
+      tone={primary ? 'primary' : 'muted'}
+      style={{ letterSpacing: 1, fontWeight: '500' }}
+    >
       {children}
     </Text>
   );
@@ -81,7 +85,12 @@ export default function ReviewScreen() {
     if (!item || busy) return;
     setBusy(true);
     try {
-      const r = await client.review(item.card.id, rating, Math.min(Date.now() - shownAt.current, 3_600_000), deckId);
+      const r = await client.review(
+        item.card.id,
+        rating,
+        Math.min(Date.now() - shownAt.current, 3_600_000),
+        deckId,
+      );
       setReviewed((n) => n + 1);
       setRevealed(false);
       setRemaining(r.remaining);
@@ -121,13 +130,22 @@ export default function ReviewScreen() {
     <View className="flex-1 bg-bg" style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}>
       <View className="h-16 flex-row items-center gap-1 px-1">
         <IconButton icon="close" label="Close review" onPress={() => router.back()} />
-        <Text variant="bar-title" className="ml-3 flex-1" numberOfLines={1} accessibilityRole="header">
+        <Text
+          variant="bar-title"
+          className="ml-3 flex-1"
+          numberOfLines={1}
+          accessibilityRole="header"
+        >
           {title}
         </Text>
         {reviewed > 0 ? <IconButton icon="undo" label="Undo last grade" onPress={undo} /> : null}
-        {phase === 'card' && item ? <IconButton icon="pencil" label="Edit card" onPress={() => setEditing(true)} /> : null}
+        {phase === 'card' && item ? (
+          <IconButton icon="pencil" label="Edit card" onPress={() => setEditing(true)} />
+        ) : null}
       </View>
-      {phase === 'card' ? <ProgressBar value={total ? reviewed / total : 0} className="mx-4" /> : null}
+      {phase === 'card' ? (
+        <ProgressBar value={total ? reviewed / total : 0} className="mx-4" />
+      ) : null}
 
       {phase === 'loading' ? <ActivityIndicator className="pt-16" /> : null}
       {phase === 'error' ? (
@@ -145,7 +163,11 @@ export default function ReviewScreen() {
             accessibilityLabel={revealed ? 'Card, answer shown' : 'Card. Tap to show the answer'}
             onPress={() => setRevealed(true)}
             className="mx-4 mb-3 mt-4 flex-1 rounded-lg bg-surface"
-            style={{ borderWidth: 1, borderColor: colors.border, boxShadow: '0 1px 2px rgba(0,0,0,0.06)' }}
+            style={{
+              borderWidth: 1,
+              borderColor: colors.border,
+              boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
+            }}
           >
             <ScrollView contentContainerClassName="gap-2 p-6">
               <Overline>QUESTION</Overline>
@@ -213,7 +235,10 @@ export default function ReviewScreen() {
             {reviewed > 0 || (done?.total ?? 0) > 0 ? 'Review complete' : 'All done for today'}
           </Text>
           {done && done.total > 0 ? (
-            <Text muted className="text-center">{`You remembered ${done.firstTry} of ${done.total} on the first try.`}</Text>
+            <Text
+              muted
+              className="text-center"
+            >{`You remembered ${done.firstTry} of ${done.total} on the first try.`}</Text>
           ) : (
             <Text muted className="text-center">
               No cards are due right now.
@@ -236,7 +261,8 @@ export default function ReviewScreen() {
                     try {
                       const b = await client.book(lastBook.id);
                       router.back();
-                      if (!openReader(b)) router.push({ pathname: '/book/[id]', params: { id: b.id } });
+                      if (!openReader(b))
+                        router.push({ pathname: '/book/[id]', params: { id: b.id } });
                     } catch {
                       router.back();
                     }
@@ -273,7 +299,12 @@ export default function ReviewScreen() {
                 action: 'Undo',
                 onAction: async () => {
                   // The server has no undelete: put the same card back (it starts as new).
-                  const c = await client.createCard({ bookId: card.bookId, question: card.question, answer: card.answer, source: card.source } as never);
+                  const c = await client.createCard({
+                    bookId: card.bookId,
+                    question: card.question,
+                    answer: card.answer,
+                    source: card.source,
+                  } as never);
                   if (card.suspended) await client.updateCard(c.id, { suspended: true });
                   await load();
                 },

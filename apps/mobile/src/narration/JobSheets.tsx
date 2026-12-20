@@ -94,13 +94,23 @@ export function CeilingSheet({
             <Button label="Cancel" block onPress={onCancel} />
           </View>
           <View style={{ flex: 1.4 }}>
-            <Button label={`Approve up to ${usdLimit(next)}`} variant="primary" block loading={busy} onPress={() => onApprove(next)} />
+            <Button
+              label={`Approve up to ${usdLimit(next)}`}
+              variant="primary"
+              block
+              loading={busy}
+              onPress={() => onApprove(next)}
+            />
           </View>
         </>
       }
     >
       <View className="gap-4 px-6 pt-2">
-        <CostHero overline="NEW CEILING" amount={`Up to ${usdLimit(next)}`} caption={`In all, including the ${usd(spent)} already spent. About ${usd(Math.max(0, next - spent))} more at most.`} />
+        <CostHero
+          overline="NEW CEILING"
+          amount={`Up to ${usdLimit(next)}`}
+          caption={`In all, including the ${usd(spent)} already spent. About ${usd(Math.max(0, next - spent))} more at most.`}
+        />
         {over ? (
           <Callout kind="warn">
             {`That’s over your ${limit !== undefined ? `${usdLimit(limit)} ` : ''}monthly limit (${usd(left ?? 0)} left). Approving lets this one job spend up to ${usdLimit(next)}. If it would cost more, Carrel stops and asks again.`}

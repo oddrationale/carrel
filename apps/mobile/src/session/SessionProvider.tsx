@@ -1,6 +1,15 @@
 import { createClient, type User } from '@carrel/client';
 import * as Device from 'expo-device';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 
 import { KEYS, storage } from '@/lib/storage';
 import { fetchWithTimeout } from '@/lib/url';
@@ -37,7 +46,11 @@ export function deviceName(): string {
 
 const timeoutFetch = fetchWithTimeout(15000);
 
-export function clientFor(baseUrl: string, getToken?: () => string | null, onUnauthorized?: () => void) {
+export function clientFor(
+  baseUrl: string,
+  getToken?: () => string | null,
+  onUnauthorized?: () => void,
+) {
   return createClient({
     baseUrl,
     getToken,
@@ -47,7 +60,13 @@ export function clientFor(baseUrl: string, getToken?: () => string | null, onUna
   });
 }
 
-export function SessionProvider({ children, onSignedOut }: { children: ReactNode; onSignedOut?: () => void }) {
+export function SessionProvider({
+  children,
+  onSignedOut,
+}: {
+  children: ReactNode;
+  onSignedOut?: () => void;
+}) {
   const [status, setStatus] = useState<SessionContextValue['status']>('loading');
   const [session, setSession] = useState<Session | null>(null);
   const [serverUrl, setServerUrlState] = useState<string | null>(null);
@@ -91,7 +110,11 @@ export function SessionProvider({ children, onSignedOut }: { children: ReactNode
         },
       });
     }
-    return clientFor(session.serverUrl, () => tokenRef.current, () => void clearLocal());
+    return clientFor(
+      session.serverUrl,
+      () => tokenRef.current,
+      () => void clearLocal(),
+    );
   }, [session, clearLocal]);
 
   const setServerUrl = useCallback(async (url: string) => {
@@ -100,7 +123,12 @@ export function SessionProvider({ children, onSignedOut }: { children: ReactNode
   }, []);
 
   const signIn = useCallback(async (baseUrl: string, email: string, password: string) => {
-    const res = await clientFor(baseUrl).login({ email: email.trim(), password, kind: 'device', deviceName: deviceName() });
+    const res = await clientFor(baseUrl).login({
+      email: email.trim(),
+      password,
+      kind: 'device',
+      deviceName: deviceName(),
+    });
     await Promise.all([
       storage.set(KEYS.serverUrl, baseUrl),
       storage.set(KEYS.token, res.token),
@@ -124,7 +152,16 @@ export function SessionProvider({ children, onSignedOut }: { children: ReactNode
   }, [session, clearLocal]);
 
   const value = useMemo<SessionContextValue>(
-    () => ({ status, session, serverUrl, setServerUrl, client, clientFor: (u) => clientFor(u), signIn, signOut }),
+    () => ({
+      status,
+      session,
+      serverUrl,
+      setServerUrl,
+      client,
+      clientFor: (u) => clientFor(u),
+      signIn,
+      signOut,
+    }),
     [status, session, serverUrl, setServerUrl, client, signIn, signOut],
   );
 

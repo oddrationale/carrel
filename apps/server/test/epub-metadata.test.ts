@@ -8,7 +8,8 @@ const opf = (metadata: string) => `<?xml version="1.0" encoding="utf-8"?>
 
 describe('parseOpfMetadata creators', () => {
   it('counts a creator with several refined roles as an author when one of them is aut (Standard Ebooks)', () => {
-    const { meta } = parseOpfMetadata(opf(`
+    const { meta } = parseOpfMetadata(
+      opf(`
       <dc:title id="title">Moby Dick</dc:title>
       <dc:creator id="author">Herman Melville</dc:creator>
       <meta property="file-as" refines="#author">Melville, Herman</meta>
@@ -16,26 +17,31 @@ describe('parseOpfMetadata creators', () => {
       <meta property="role" refines="#author" scheme="marc:relators">aut</meta>
       <meta property="role" refines="#author" scheme="marc:relators">dto</meta>
       <dc:contributor id="artist">Albert Pinkham Ryder</dc:contributor>
-      <meta property="role" refines="#artist" scheme="marc:relators">art</meta>`));
+      <meta property="role" refines="#artist" scheme="marc:relators">art</meta>`),
+    );
     expect(meta.authors).toEqual(['Herman Melville']);
   });
 
   it('treats a creator with no role as an author and skips non-author roles', () => {
-    const { meta } = parseOpfMetadata(opf(`
+    const { meta } = parseOpfMetadata(
+      opf(`
       <dc:title>Frankenstein</dc:title>
       <dc:creator>Mary Shelley</dc:creator>
       <dc:creator id="ill">Someone Else</dc:creator>
-      <meta property="role" refines="#ill" scheme="marc:relators">ill</meta>`));
+      <meta property="role" refines="#ill" scheme="marc:relators">ill</meta>`),
+    );
     expect(meta.authors).toEqual(['Mary Shelley']);
   });
 
   it('reads narrators', () => {
-    const { meta } = parseOpfMetadata(opf(`
+    const { meta } = parseOpfMetadata(
+      opf(`
       <dc:title>Alice</dc:title>
       <dc:creator id="a">Lewis Carroll</dc:creator>
       <meta property="role" refines="#a">aut</meta>
       <dc:contributor id="n">A Reader</dc:contributor>
-      <meta property="role" refines="#n">nrt</meta>`));
+      <meta property="role" refines="#n">nrt</meta>`),
+    );
     expect(meta.authors).toEqual(['Lewis Carroll']);
     expect(meta.narrators).toEqual(['A Reader']);
   });

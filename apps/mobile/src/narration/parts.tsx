@@ -22,7 +22,11 @@ export function Callout({ kind, children }: { kind: 'warn' | 'info'; children: R
       accessibilityRole={warn ? 'alert' : undefined}
     >
       <View style={{ marginTop: 1 }}>
-        <Icon name={warn ? 'alert' : 'info'} size={18} color={warn ? colors.warning : colors['text-muted']} />
+        <Icon
+          name={warn ? 'alert' : 'info'}
+          size={18}
+          color={warn ? colors.warning : colors['text-muted']}
+        />
       </View>
       <Text variant="caption" muted={!warn} className="flex-1">
         {children}
@@ -32,13 +36,24 @@ export function Callout({ kind, children }: { kind: 'warn' | 'info'; children: R
 }
 
 /** Prototype `.cost-hero`: overline, the big amount, a caption. */
-export function CostHero({ overline, amount, caption }: { overline: string; amount: string; caption?: string }) {
+export function CostHero({
+  overline,
+  amount,
+  caption,
+}: {
+  overline: string;
+  amount: string;
+  caption?: string;
+}) {
   return (
     <View className="gap-1 rounded-lg bg-surface-2 p-4">
       <Text variant="label" muted style={{ letterSpacing: 0.6 }}>
         {overline}
       </Text>
-      <Text variant="display" style={{ fontSize: 34, lineHeight: 40, fontWeight: '600', letterSpacing: -0.7 }}>
+      <Text
+        variant="display"
+        style={{ fontSize: 34, lineHeight: 40, fontWeight: '600', letterSpacing: -0.7 }}
+      >
         {amount}
       </Text>
       {caption ? (
@@ -78,7 +93,11 @@ export function JobCard({
     ? `${Math.round((job.progress ?? 0) * 100)}% · ${usd(job.spentUsd ?? 0)} spent. Finishing needs up to ${usdLimit(nextCeiling(job))} in all.`
     : jobCaption(job);
   return (
-    <View className="gap-2 rounded-lg bg-tonal px-4 py-3" accessibilityRole="summary" accessibilityLiveRegion="polite">
+    <View
+      className="gap-2 rounded-lg bg-tonal px-4 py-3"
+      accessibilityRole="summary"
+      accessibilityLiveRegion="polite"
+    >
       <View className="flex-row items-center gap-3">
         <Icon name="wave" size={22} color={colors.primary} />
         <View className="min-w-0 flex-1">
@@ -87,13 +106,20 @@ export function JobCard({
             {caption}
           </Text>
         </View>
-        {!stopping && !paused ? <Button label="Stop" variant="text" size="sm" className="-mr-2" onPress={onStop} /> : null}
+        {!stopping && !paused ? (
+          <Button label="Stop" variant="text" size="sm" className="-mr-2" onPress={onStop} />
+        ) : null}
       </View>
       <ProgressBar value={job.progress ?? 0} />
       {paused && !stopping ? (
         <View className="flex-row flex-wrap justify-end gap-2 pt-1">
           <Button label="Stop" variant="text" size="sm" onPress={onStop} />
-          <Button label={`Approve up to ${usdLimit(nextCeiling(job))}`} variant="primary" size="sm" onPress={onApproveMore} />
+          <Button
+            label={`Approve up to ${usdLimit(nextCeiling(job))}`}
+            variant="primary"
+            size="sm"
+            onPress={onApproveMore}
+          />
         </View>
       ) : null}
     </View>

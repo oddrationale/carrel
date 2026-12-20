@@ -5,13 +5,23 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Pressable, ScrollView, TextInput, View, useWindowDimensions } from 'react-native';
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  ScrollView,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { AndroidWebViewProps } from 'react-native-webview/lib/WebViewTypes';
 
 // The package's merged iOS/Android/Windows prop types collapse to `never` under TS 6; Android is all we ship.
-const AndroidWebView = WebView as unknown as React.ComponentType<AndroidWebViewProps & { ref?: React.Ref<WebView> }>;
+const AndroidWebView = WebView as unknown as React.ComponentType<
+  AndroidWebViewProps & { ref?: React.Ref<WebView> }
+>;
 
 import { usePlayerState } from '@/audio';
 import { setRate } from '@/audio/nowPlaying';
@@ -48,7 +58,13 @@ interface Relocate {
 
 function paletteFor(t: ReaderTheme): Palette {
   if (t === 'dark') return dark;
-  if (t === 'sepia') return { ...light, bg: light['sepia-paper'], surface: light['sepia-paper'], text: light['sepia-ink'] };
+  if (t === 'sepia')
+    return {
+      ...light,
+      bg: light['sepia-paper'],
+      surface: light['sepia-paper'],
+      text: light['sepia-ink'],
+    };
   return light;
 }
 
@@ -124,11 +140,20 @@ export default function ReaderScreen() {
 
   // Build the URL once (theme and size changes go over the bridge so the page doesn't reload).
   // Wait for a fresh fetch: cached progress from an earlier visit may be behind what was saved since.
-  const progressReady = params.start || hasHit || (progress.isFetchedAfterMount && !progress.isFetching) || progress.isError;
+  const progressReady =
+    params.start ||
+    hasHit ||
+    (progress.isFetchedAfterMount && !progress.isFetching) ||
+    progress.isError;
   const candidate = useMemo(() => {
     if (!session || !edition?.files[0] || !progressReady || !prefs.loaded) return null;
     const src = client.fileUrl(edition.files[0].id);
-    const p = new URLSearchParams({ src, edition: editionId, theme: prefs.theme, fontSize: String(prefs.size) });
+    const p = new URLSearchParams({
+      src,
+      edition: editionId,
+      theme: prefs.theme,
+      fontSize: String(prefs.size),
+    });
     if (hasHit) {
       p.set('href', params.href!);
       p.set('q', params.q!);
@@ -148,7 +173,9 @@ export default function ReaderScreen() {
   }, [uri, candidate]);
 
   const send = useCallback((cmd: Record<string, unknown>) => {
-    web.current?.injectJavaScript(`window.carrel && window.carrel.handle(${JSON.stringify(cmd)}); true;`);
+    web.current?.injectJavaScript(
+      `window.carrel && window.carrel.handle(${JSON.stringify(cmd)}); true;`,
+    );
   }, []);
 
   const ra = useReadAlong({ book: book.data, ebookEditionId: editionId, send, ready });
@@ -205,7 +232,8 @@ export default function ReaderScreen() {
       () => () => {
         void flush().then(() => {
           if (savedOnce.current) {
-            for (const k of ['book', 'library-home', 'progress']) void qc.invalidateQueries({ queryKey: [key, k] });
+            for (const k of ['book', 'library-home', 'progress'])
+              void qc.invalidateQueries({ queryKey: [key, k] });
           }
         });
       },
@@ -279,7 +307,12 @@ export default function ReaderScreen() {
                 {title}
               </Text>
               <View className="flex-row items-center gap-1">
-                <Text variant="caption" numberOfLines={1} tone="none" style={{ color: pal['text-muted'], flexShrink: 1 }}>
+                <Text
+                  variant="caption"
+                  numberOfLines={1}
+                  tone="none"
+                  style={{ color: pal['text-muted'], flexShrink: 1 }}
+                >
                   {chapterLabel || ' '}
                 </Text>
                 <Icon name="chevronDown" size={16} color={pal['text-muted']} />
@@ -301,12 +334,25 @@ export default function ReaderScreen() {
                 )}
               </Pressable>
             ) : null}
-            <Pressable accessibilityRole="button" accessibilityLabel="Text and theme" onPress={() => setSheet('text')} className="h-12 w-12 items-center justify-center">
-              <Text tone="none" style={{ color: pal.text, fontSize: 20, lineHeight: 24, fontWeight: '600' }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Text and theme"
+              onPress={() => setSheet('text')}
+              className="h-12 w-12 items-center justify-center"
+            >
+              <Text
+                tone="none"
+                style={{ color: pal.text, fontSize: 20, lineHeight: 24, fontWeight: '600' }}
+              >
                 Aa
               </Text>
             </Pressable>
-            <IconButton icon="search" label="Search in book" color={pal.text} onPress={() => setSheet('search')} />
+            <IconButton
+              icon="search"
+              label="Search in book"
+              color={pal.text}
+              onPress={() => setSheet('search')}
+            />
           </View>
         </View>
       ) : (
@@ -328,11 +374,21 @@ export default function ReaderScreen() {
             style={{ flex: 1, backgroundColor: pal.bg }}
             containerStyle={{ backgroundColor: pal.bg }}
             onError={(ev) => setError(ev.nativeEvent.description || 'The reader couldn’t load.')}
-            onHttpError={(ev) => setError(`The reader couldn’t load (HTTP ${ev.nativeEvent.statusCode}).`)}
+            onHttpError={(ev) =>
+              setError(`The reader couldn’t load (HTTP ${ev.nativeEvent.statusCode}).`)
+            }
           />
         ) : null}
         {!ready && !error ? (
-          <View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}>
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
             <ActivityIndicator color={pal.primary} />
           </View>
         ) : null}
@@ -362,11 +418,23 @@ export default function ReaderScreen() {
       ) : chrome ? (
         <View style={{ paddingBottom: insets.bottom, backgroundColor: pal.bg }}>
           <View className="h-9 flex-row items-center justify-between px-4">
-            <Text variant="label" tone="none" style={{ color: pal['text-muted'], fontWeight: '400' }}>
+            <Text
+              variant="label"
+              tone="none"
+              style={{ color: pal['text-muted'], fontWeight: '400' }}
+            >
               {loc ? `${percent(loc.fraction)} of book` : ' '}
             </Text>
-            <Text variant="label" tone="none" style={{ color: pal['text-muted'], fontWeight: '400' }}>
-              {loc ? (loc.minutesLeftInChapter < 1 ? 'Less than a minute left in chapter' : `About ${Math.round(loc.minutesLeftInChapter)} min left in chapter`) : ' '}
+            <Text
+              variant="label"
+              tone="none"
+              style={{ color: pal['text-muted'], fontWeight: '400' }}
+            >
+              {loc
+                ? loc.minutesLeftInChapter < 1
+                  ? 'Less than a minute left in chapter'
+                  : `About ${Math.round(loc.minutesLeftInChapter)} min left in chapter`
+                : ' '}
             </Text>
           </View>
         </View>
@@ -374,11 +442,19 @@ export default function ReaderScreen() {
         <View style={{ height: insets.bottom }} />
       )}
 
-      <Sheet visible={sheet === 'chapters'} onClose={() => setSheet(null)} title="Chapters" note={toc.length ? `${toc.length} in the table of contents` : undefined}>
+      <Sheet
+        visible={sheet === 'chapters'}
+        onClose={() => setSheet(null)}
+        title="Chapters"
+        note={toc.length ? `${toc.length} in the table of contents` : undefined}
+      >
         <ScrollView style={{ maxHeight: height * 0.6 }}>
           {toc.length ? (
             toc.map((t, i) => {
-              const on = !!currentHref && t.href.split('#')[0] === currentHref && (t.label === loc?.chapterTitle || !toc.some((o) => o.label === loc?.chapterTitle));
+              const on =
+                !!currentHref &&
+                t.href.split('#')[0] === currentHref &&
+                (t.label === loc?.chapterTitle || !toc.some((o) => o.label === loc?.chapterTitle));
               return (
                 <Pressable
                   key={`${t.href}-${i}`}
@@ -391,7 +467,11 @@ export default function ReaderScreen() {
                   className="min-h-12 justify-center py-2 pr-6"
                   style={{ paddingLeft: 24 + Math.min(t.level, 3) * 16 }}
                 >
-                  <Text variant={on ? 'body-strong' : 'body'} tone={on ? 'primary' : 'default'} numberOfLines={2}>
+                  <Text
+                    variant={on ? 'body-strong' : 'body'}
+                    tone={on ? 'primary' : 'default'}
+                    numberOfLines={2}
+                  >
                     {t.label}
                   </Text>
                 </Pressable>
@@ -455,7 +535,11 @@ export default function ReaderScreen() {
                       send({ type: 'setTheme', theme: t });
                     }}
                     className="h-16 flex-1 items-center justify-center rounded-md"
-                    style={{ backgroundColor: p.bg, borderWidth: on ? 2 : 1, borderColor: on ? p.primary : p.border }}
+                    style={{
+                      backgroundColor: p.bg,
+                      borderWidth: on ? 2 : 1,
+                      borderColor: on ? p.primary : p.border,
+                    }}
                   >
                     <Text tone="none" style={{ color: p.text, fontFamily: 'serif', fontSize: 17 }}>
                       {t === 'light' ? 'Light' : t === 'sepia' ? 'Sepia' : 'Dark'}
@@ -477,7 +561,11 @@ export default function ReaderScreen() {
         onChange={(v) => setRate(Number(v))}
       />
 
-      <Sheet visible={sheet === 'search'} onClose={() => setSheet(null)} title="Search in this book">
+      <Sheet
+        visible={sheet === 'search'}
+        onClose={() => setSheet(null)}
+        title="Search in this book"
+      >
         <View className="px-6 pb-2">
           <SearchBox
             value={searchText}
@@ -486,7 +574,9 @@ export default function ReaderScreen() {
           />
         </View>
         <ScrollView style={{ maxHeight: height * 0.5 }} keyboardShouldPersistTaps="handled">
-          {searchQ && search.isFetching && !search.data ? <ActivityIndicator className="py-4" /> : null}
+          {searchQ && search.isFetching && !search.data ? (
+            <ActivityIndicator className="py-4" />
+          ) : null}
           {searchQ && search.data ? (
             search.data.passages.length ? (
               <>
@@ -526,7 +616,15 @@ export default function ReaderScreen() {
   );
 }
 
-function SearchBox({ value, onChange, onSubmit }: { value: string; onChange: (s: string) => void; onSubmit: () => void }) {
+function SearchBox({
+  value,
+  onChange,
+  onSubmit,
+}: {
+  value: string;
+  onChange: (s: string) => void;
+  onSubmit: () => void;
+}) {
   const { colors } = useTheme();
   return (
     <View className="h-[52px] flex-row items-center gap-2 rounded-full bg-surface-2 pl-4 pr-1">
@@ -543,10 +641,23 @@ function SearchBox({ value, onChange, onSubmit }: { value: string; onChange: (s:
         returnKeyType="search"
         autoCorrect={false}
         accessibilityLabel="Search in this book"
-        style={{ flex: 1, height: 48, fontFamily: FONT_FAMILY, fontSize: 16, color: colors.text, paddingVertical: 0, paddingHorizontal: 0 }}
+        style={{
+          flex: 1,
+          height: 48,
+          fontFamily: FONT_FAMILY,
+          fontSize: 16,
+          color: colors.text,
+          paddingVertical: 0,
+          paddingHorizontal: 0,
+        }}
       />
       {value ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Search" onPress={onSubmit} className="h-12 w-12 items-center justify-center">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Search"
+          onPress={onSubmit}
+          className="h-12 w-12 items-center justify-center"
+        >
           <Icon name="chevronRight" size={22} color={colors.primary} />
         </Pressable>
       ) : null}

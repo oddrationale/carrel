@@ -20,7 +20,13 @@ import { bodyOf, errors, IdParam, json, newRouter, optionalBodyOf } from './comm
 import { deleteKey, saveKey, testKey } from '../services/ai/key.js';
 import { getSpending } from '../services/ai/spending.js';
 import { listVoices, previewVoice } from '../services/ai/voices.js';
-import { approveCeiling, cancelJob, estimateNarration, getAlignment, startNarration } from '../services/narration.js';
+import {
+  approveCeiling,
+  cancelJob,
+  estimateNarration,
+  getAlignment,
+  startNarration,
+} from '../services/narration.js';
 
 const ok = { ok: true as const };
 const conflictErr = json(ApiErrorBody, 'Conflict');
@@ -30,8 +36,11 @@ export function aiRoutes(ctx: Ctx) {
 
   r.openapi(
     createRoute({
-      method: 'get', path: '/ai/spending', tags: ['ai'],
-      description: 'The month’s AI spending (the one figure Settings, approval and Stop show), the limit, what’s left and running paid jobs.',
+      method: 'get',
+      path: '/ai/spending',
+      tags: ['ai'],
+      description:
+        'The month’s AI spending (the one figure Settings, approval and Stop show), the limit, what’s left and running paid jobs.',
       responses: { 200: json(AiSpending), ...errors },
     }),
     async (c) => c.json(await getSpending(ctx), 200),
@@ -39,8 +48,12 @@ export function aiRoutes(ctx: Ctx) {
 
   r.openapi(
     createRoute({
-      method: 'put', path: '/ai/key', tags: ['ai'], description: 'Save the OpenRouter key (stored encrypted; never returned).',
-      request: bodyOf(PutAiKeyRequest), responses: { 200: json(OkResponse), ...errors },
+      method: 'put',
+      path: '/ai/key',
+      tags: ['ai'],
+      description: 'Save the OpenRouter key (stored encrypted; never returned).',
+      request: bodyOf(PutAiKeyRequest),
+      responses: { 200: json(OkResponse), ...errors },
     }),
     async (c) => {
       await saveKey(ctx, c.req.valid('json').key);
@@ -49,7 +62,10 @@ export function aiRoutes(ctx: Ctx) {
   );
   r.openapi(
     createRoute({
-      method: 'delete', path: '/ai/key', tags: ['ai'], description: 'Remove the saved key (AI features turn off).',
+      method: 'delete',
+      path: '/ai/key',
+      tags: ['ai'],
+      description: 'Remove the saved key (AI features turn off).',
       responses: { 200: json(OkResponse), ...errors },
     }),
     async (c) => {
@@ -59,20 +75,32 @@ export function aiRoutes(ctx: Ctx) {
   );
   r.openapi(
     createRoute({
-      method: 'post', path: '/ai/key/test', tags: ['ai'], description: 'Check the key with OpenRouter (free).',
-      request: optionalBodyOf(z.object({})), responses: { 200: json(AiKeyTestResponse), ...errors },
+      method: 'post',
+      path: '/ai/key/test',
+      tags: ['ai'],
+      description: 'Check the key with OpenRouter (free).',
+      request: optionalBodyOf(z.object({})),
+      responses: { 200: json(AiKeyTestResponse), ...errors },
     }),
     async (c) => c.json(await testKey(ctx), 200),
   );
 
   r.openapi(
-    createRoute({ method: 'get', path: '/ai/voices', tags: ['ai'], responses: { 200: json(VoicesResponse), ...errors } }),
+    createRoute({
+      method: 'get',
+      path: '/ai/voices',
+      tags: ['ai'],
+      responses: { 200: json(VoicesResponse), ...errors },
+    }),
     async (c) => c.json(await listVoices(ctx), 200),
   );
   r.openapi(
     createRoute({
-      method: 'post', path: '/ai/voices/preview', tags: ['ai'],
-      description: 'A one-sentence sample (audio/mpeg). Costs a fraction of a cent and counts toward the month’s spending.',
+      method: 'post',
+      path: '/ai/voices/preview',
+      tags: ['ai'],
+      description:
+        'A one-sentence sample (audio/mpeg). Costs a fraction of a cent and counts toward the month’s spending.',
       request: bodyOf(VoicePreviewRequest),
       responses: {
         200: { description: 'MP3', content: { 'audio/mpeg': { schema: z.string() } } },
@@ -82,23 +110,33 @@ export function aiRoutes(ctx: Ctx) {
     }),
     async (c) => {
       const audio = await previewVoice(ctx, c.req.valid('json'));
-      return c.body(new Uint8Array(audio), 200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'private, max-age=3600' });
+      return c.body(new Uint8Array(audio), 200, {
+        'Content-Type': 'audio/mpeg',
+        'Cache-Control': 'private, max-age=3600',
+      });
     },
   );
 
   r.openapi(
     createRoute({
-      method: 'post', path: '/books/{id}/narration/estimate', tags: ['narration'],
-      description: 'Estimate a new audiobook (spends nothing). Start it with POST /jobs/narration { estimateId }.',
+      method: 'post',
+      path: '/books/{id}/narration/estimate',
+      tags: ['narration'],
+      description:
+        'Estimate a new audiobook (spends nothing). Start it with POST /jobs/narration { estimateId }.',
       request: { params: IdParam, ...bodyOf(NarrationEstimateRequest) },
       responses: { 200: json(NarrationEstimate), ...errors },
     }),
-    async (c) => c.json(await estimateNarration(ctx, c.req.valid('param').id, c.req.valid('json')), 200),
+    async (c) =>
+      c.json(await estimateNarration(ctx, c.req.valid('param').id, c.req.valid('json')), 200),
   );
   r.openapi(
     createRoute({
-      method: 'post', path: '/jobs/narration', tags: ['narration'],
-      description: 'Start an approved narration (one at a time). Spends up to the estimate’s ceiling.',
+      method: 'post',
+      path: '/jobs/narration',
+      tags: ['narration'],
+      description:
+        'Start an approved narration (one at a time). Spends up to the estimate’s ceiling.',
       request: bodyOf(StartNarrationRequest),
       responses: { 200: json(Job), 409: conflictErr, ...errors },
     }),
@@ -106,8 +144,11 @@ export function aiRoutes(ctx: Ctx) {
   );
   r.openapi(
     createRoute({
-      method: 'post', path: '/jobs/{id}/cancel', tags: ['narration'],
-      description: 'Stop a paid job at the next chunk. The partial audio is deleted; what was spent stays spent.',
+      method: 'post',
+      path: '/jobs/{id}/cancel',
+      tags: ['narration'],
+      description:
+        'Stop a paid job at the next chunk. The partial audio is deleted; what was spent stays spent.',
       request: { params: IdParam, ...optionalBodyOf(z.object({})) },
       responses: { 200: json(Job), ...errors },
     }),
@@ -115,18 +156,27 @@ export function aiRoutes(ctx: Ctx) {
   );
   r.openapi(
     createRoute({
-      method: 'post', path: '/jobs/{id}/approve-ceiling', tags: ['narration'],
+      method: 'post',
+      path: '/jobs/{id}/approve-ceiling',
+      tags: ['narration'],
       description: 'Resume a job paused at its ceiling with a higher ceiling.',
       request: { params: IdParam, ...bodyOf(ApproveCeilingRequest) },
       responses: { 200: json(Job), 409: conflictErr, ...errors },
     }),
-    async (c) => c.json(await approveCeiling(ctx, c.req.valid('param').id, c.req.valid('json').ceilingUsd), 200),
+    async (c) =>
+      c.json(
+        await approveCeiling(ctx, c.req.valid('param').id, c.req.valid('json').ceilingUsd),
+        200,
+      ),
   );
 
   r.openapi(
     createRoute({
-      method: 'get', path: '/editions/{id}/alignment', tags: ['editions'],
-      description: 'Read-along spans of an audiobook edition against an ebook edition, sorted by time. Accepts ?t=<token>.',
+      method: 'get',
+      path: '/editions/{id}/alignment',
+      tags: ['editions'],
+      description:
+        'Read-along spans of an audiobook edition against an ebook edition, sorted by time. Accepts ?t=<token>.',
       request: { params: IdParam, query: AlignmentQuery },
       responses: { 200: json(AlignmentResponse), ...errors },
     }),

@@ -6,29 +6,57 @@ import { log } from '../lib/log.js';
 
 /** "<Author>/<Title> [<bookId>]" relative to LIBRARY_DIR */
 export function bookFolderFor(author: string | undefined, title: string, bookId: string): string {
-  return path.join(safeSegment(author || 'Unknown Author', 60), `${safeSegment(title, 80)} [${bookId}]`);
+  return path.join(
+    safeSegment(author || 'Unknown Author', 60),
+    `${safeSegment(title, 80)} [${bookId}]`,
+  );
 }
 
 export function absInLibrary(libraryDir: string, rel: string): string {
   const abs = path.resolve(libraryDir, rel);
   const root = path.resolve(libraryDir);
-  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('Path escapes the library folder');
+  if (abs !== root && !abs.startsWith(root + path.sep))
+    throw new Error('Path escapes the library folder');
   return abs;
 }
 
 /** Rewrite book.json (metadata, editions, links) so the library could be rebuilt from files. */
 export async function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
   const { sql, config } = ctx;
-  const [b] = await sql<{
-    id: string; title: string; year: number | null; description: string | null; folder: string; identifiers: Record<string, string>;
-    series_name: string | null; series_index: number | null; language: string | null; tags: string[]; cover_path: string | null; created_at: Date;
-  }[]>`select * from books where id = ${bookId}::uuid`;
+  const [b] = await sql<
+    {
+      id: string;
+      title: string;
+      year: number | null;
+      description: string | null;
+      folder: string;
+      identifiers: Record<string, string>;
+      series_name: string | null;
+      series_index: number | null;
+      language: string | null;
+      tags: string[];
+      cover_path: string | null;
+      created_at: Date;
+    }[]
+  >`select * from books where id = ${bookId}::uuid`;
   if (!b) return;
   const authors = await sql<{ name: string }[]>`
     select a.name from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = ${bookId}::uuid order by ba.position`;
-  const eds = await sql<{ id: string; kind: string; format: string; title: string; narrators: string[]; duration_ms: number | null; content_hash: string }[]>`
+  const eds = await sql<
+    {
+      id: string;
+      kind: string;
+      format: string;
+      title: string;
+      narrators: string[];
+      duration_ms: number | null;
+      content_hash: string;
+    }[]
+  >`
     select id, kind, format, title, narrators, duration_ms, content_hash from editions where book_id = ${bookId}::uuid order by created_at`;
-  const fileRows = await sql<{ edition_id: string; rel_path: string; sha256: string; size_bytes: number }[]>`
+  const fileRows = await sql<
+    { edition_id: string; rel_path: string; sha256: string; size_bytes: number }[]
+  >`
     select f.edition_id, f.rel_path, f.sha256, f.size_bytes from files f join editions e on e.id = f.edition_id
     where e.book_id = ${bookId}::uuid order by f.track_index, f.name`;
   const doc = {
@@ -52,7 +80,9 @@ export async function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
       narrators: e.narrators,
       durationMs: e.duration_ms,
       contentHash: e.content_hash,
-      files: fileRows.filter((f) => f.edition_id === e.id).map((f) => ({ path: f.rel_path, sha256: f.sha256, sizeBytes: f.size_bytes })),
+      files: fileRows
+        .filter((f) => f.edition_id === e.id)
+        .map((f) => ({ path: f.rel_path, sha256: f.sha256, sizeBytes: f.size_bytes })),
     })),
   };
   const dir = absInLibrary(config.libraryDir, b.folder);
@@ -63,7 +93,9 @@ export async function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
 /** Move a book's folder after a title/author change. */
 export async function moveBookFolder(ctx: Ctx, bookId: string): Promise<void> {
   const { sql, config } = ctx;
-  const [b] = await sql<{ folder: string; title: string }[]>`select folder, title from books where id = ${bookId}::uuid`;
+  const [b] = await sql<
+    { folder: string; title: string }[]
+  >`select folder, title from books where id = ${bookId}::uuid`;
   if (!b) return;
   const [a] = await sql<{ name: string }[]>`
     select a.name from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = ${bookId}::uuid order by ba.position limit 1`;

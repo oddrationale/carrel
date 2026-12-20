@@ -1,4 +1,11 @@
-import { ApiError, type BookDetail, type Job, type NarrationEstimate, type Voice, type VoiceGroup } from '@carrel/client';
+import {
+  ApiError,
+  type BookDetail,
+  type Job,
+  type NarrationEstimate,
+  type Voice,
+  type VoiceGroup,
+} from '@carrel/client';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 
@@ -18,9 +25,12 @@ const providerName = (g: VoiceGroup) => g.label.split(' · ')[0] ?? g.provider;
 
 function message(e: unknown, fallback: string) {
   if (e instanceof ApiError) {
-    if (e.code === 'monthly_limit') return 'That would pass your monthly limit. Raise it in Settings → Providers and spending.';
-    if (e.code === 'narration_running') return 'Carrel is already making an audiobook. It makes one at a time.';
-    if (e.code === 'network_error') return 'Couldn’t reach your server. Check the connection and try again.';
+    if (e.code === 'monthly_limit')
+      return 'That would pass your monthly limit. Raise it in Settings → Providers and spending.';
+    if (e.code === 'narration_running')
+      return 'Carrel is already making an audiobook. It makes one at a time.';
+    if (e.code === 'network_error')
+      return 'Couldn’t reach your server. Check the connection and try again.';
     return e.message || fallback;
   }
   return e instanceof Error ? e.message : fallback;
@@ -52,7 +62,10 @@ function VoiceRow({
         android_ripple={{ color: colors['surface-2'] }}
         className="min-h-14 flex-1 flex-row items-center gap-4 py-2 pl-6"
       >
-        <View className="h-5 w-5 items-center justify-center rounded-full" style={{ borderWidth: 2, borderColor: selected ? colors.primary : colors.outline }}>
+        <View
+          className="h-5 w-5 items-center justify-center rounded-full"
+          style={{ borderWidth: 2, borderColor: selected ? colors.primary : colors.outline }}
+        >
           {selected ? <View className="h-2.5 w-2.5 rounded-full bg-primary" /> : null}
         </View>
         <View className="flex-1">
@@ -157,7 +170,11 @@ export function MakeAudiobookSheet({
     setBusy(true);
     setError(null);
     try {
-      const est = await client.estimateNarration(book.id, { ebookEditionId: ebook.id, model: voice.model, voice: voice.voice });
+      const est = await client.estimateNarration(book.id, {
+        ebookEditionId: ebook.id,
+        model: voice.model,
+        voice: voice.voice,
+      });
       setEstimate(est);
       setStep('approve');
     } catch (e) {
@@ -198,7 +215,13 @@ export function MakeAudiobookSheet({
               <Button label="Cancel" block onPress={onClose} />
             </View>
             <View style={{ flex: 1.4 }}>
-              <Button label={`Approve up to ${ceiling}`} variant="primary" block loading={busy} onPress={approve} />
+              <Button
+                label={`Approve up to ${ceiling}`}
+                variant="primary"
+                block
+                loading={busy}
+                onPress={approve}
+              />
             </View>
           </>
         }
@@ -220,7 +243,9 @@ export function MakeAudiobookSheet({
               </Text>
             )}
             {group.priceIsEstimate ? (
-              <Callout kind="info">OpenRouter’s price list couldn’t be read, so this uses Carrel’s own price table.</Callout>
+              <Callout kind="info">
+                OpenRouter’s price list couldn’t be read, so this uses Carrel’s own price table.
+              </Callout>
             ) : null}
             <Callout kind="info">
               {`Only the book’s text goes to ${provider}. Carrel builds the audiobook on your server, in the background, and tells you when it’s ready.`}
@@ -247,7 +272,13 @@ export function MakeAudiobookSheet({
         <>
           <View className="flex-1" />
           <Button label="Cancel" onPress={onClose} />
-          <Button label="Continue" variant="primary" disabled={!voice} loading={busy} onPress={continueToApproval} />
+          <Button
+            label="Continue"
+            variant="primary"
+            disabled={!voice}
+            loading={busy}
+            onPress={continueToApproval}
+          />
         </>
       }
     >
@@ -292,7 +323,8 @@ export function MakeAudiobookSheet({
           </Text>
         ) : (
           <Text variant="caption" muted>
-            A preview is one sentence and costs a fraction of a cent. You see the full cost before anything else is spent.
+            A preview is one sentence and costs a fraction of a cent. You see the full cost before
+            anything else is spent.
           </Text>
         )}
       </View>

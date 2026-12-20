@@ -19,7 +19,12 @@ export function connect(url: string, opts: { max?: number } = {}): Database {
     onnotice: () => {},
     // int8 (counts, sizes, durations) as JS numbers
     types: {
-      bigint: { to: 20, from: [20], parse: (x: string) => Number(x), serialize: (x: number) => String(x) },
+      bigint: {
+        to: 20,
+        from: [20],
+        parse: (x: string) => Number(x),
+        serialize: (x: number) => String(x),
+      },
     },
     connection: { application_name: 'carrel' },
   });
@@ -51,14 +56,20 @@ export async function runMigrations(url: string, migrationsDir: string): Promise
 }
 
 function expectedMigrationCount(migrationsDir: string): number {
-  const journal = JSON.parse(readFileSync(path.join(migrationsDir, 'meta', '_journal.json'), 'utf8')) as {
+  const journal = JSON.parse(
+    readFileSync(path.join(migrationsDir, 'meta', '_journal.json'), 'utf8'),
+  ) as {
     entries: unknown[];
   };
   return journal.entries.length;
 }
 
 /** Wait until the server has applied every migration (worker role). */
-export async function waitForMigrations(database: Database, migrationsDir: string, timeoutMs = 300_000) {
+export async function waitForMigrations(
+  database: Database,
+  migrationsDir: string,
+  timeoutMs = 300_000,
+) {
   const expected = expectedMigrationCount(migrationsDir);
   const start = Date.now();
   let warned = false;
@@ -70,7 +81,8 @@ export async function waitForMigrations(database: Database, migrationsDir: strin
     } catch {
       // table not there yet
     }
-    if (Date.now() - start > timeoutMs) throw new Error('Timed out waiting for database migrations');
+    if (Date.now() - start > timeoutMs)
+      throw new Error('Timed out waiting for database migrations');
     if (!warned) {
       log.info('waiting for the server to run database migrations');
       warned = true;

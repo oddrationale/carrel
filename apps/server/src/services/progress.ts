@@ -31,16 +31,25 @@ export async function getProgress(ctx: Ctx, editionId: string): Promise<Progress
 }
 
 /** Last writer by clientUpdatedAt wins; an older write returns the stored progress unchanged. */
-export async function putProgress(ctx: Ctx, editionId: string, req: PutProgressRequest, device?: string): Promise<Progress> {
+export async function putProgress(
+  ctx: Ctx,
+  editionId: string,
+  req: PutProgressRequest,
+  device?: string,
+): Promise<Progress> {
   const { sql } = ctx;
   const at = new Date(req.clientUpdatedAt);
   if (Number.isNaN(at.getTime())) throw badRequest('clientUpdatedAt must be an ISO time.');
-  const [ed] = await sql<{ id: string; book_id: string }[]>`select id, book_id from editions where id = ${editionId}::uuid`;
+  const [ed] = await sql<
+    { id: string; book_id: string }[]
+  >`select id, book_id from editions where id = ${editionId}::uuid`;
   if (!ed) throw notFound('Edition not found.');
   const locator = { ...req.locator, editionId };
   let result: Row | undefined;
   await sql.begin(async (tx) => {
-    const [existing] = await tx<Row[]>`select * from progress where edition_id = ${editionId}::uuid for update`;
+    const [existing] = await tx<
+      Row[]
+    >`select * from progress where edition_id = ${editionId}::uuid for update`;
     if (existing && !shouldAcceptProgress({ updatedAt: existing.updated_at }, at)) {
       result = existing;
       return;

@@ -1,66 +1,85 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, LayoutGrid, Plus, Quote, Rows3, Search, Trash2, User, X, Library as LibraryIcon, FolderOpen } from 'lucide-react'
-import type { BookSort, BookSummary, Passage } from '@carrel/shared'
-import { api, errorMessage, qk } from '../lib/api'
-import { libraryRoute } from '../router'
-import { BookListRow, BookTile } from '../components/BookTile'
-import { Cover } from '../components/Cover'
-import { EmptyState, PageLoading } from '../components/ui'
-import { Dialog } from '../components/Dialog'
-import { useSnack } from '../components/Snackbar'
-import { usePref } from '../lib/prefs'
-import { authorLine, plural } from '../lib/format'
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ChevronDown,
+  ChevronRight,
+  LayoutGrid,
+  Plus,
+  Quote,
+  Rows3,
+  Search,
+  Trash2,
+  User,
+  X,
+  Library as LibraryIcon,
+  FolderOpen,
+} from 'lucide-react';
+import type { BookSort, BookSummary, Passage } from '@carrel/shared';
+import { api, errorMessage, qk } from '../lib/api';
+import { libraryRoute } from '../router';
+import { BookListRow, BookTile } from '../components/BookTile';
+import { Cover } from '../components/Cover';
+import { EmptyState, PageLoading } from '../components/ui';
+import { Dialog } from '../components/Dialog';
+import { useSnack } from '../components/Snackbar';
+import { usePref } from '../lib/prefs';
+import { authorLine, plural } from '../lib/format';
 
 /** Server snippets are HTML-escaped text with <mark>; keep only the marks. */
 export function safeSnippet(snippet: string): string {
-  const esc = snippet.replace(/&(?!(amp|lt|gt|quot|#39|#x27);)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  return esc.replace(/&lt;mark&gt;/g, '<mark>').replace(/&lt;\/mark&gt;/g, '</mark>')
+  const esc = snippet
+    .replace(/&(?!(amp|lt|gt|quot|#39|#x27);)/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return esc.replace(/&lt;mark&gt;/g, '<mark>').replace(/&lt;\/mark&gt;/g, '</mark>');
 }
 
 function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value)
+  const [v, setV] = useState(value);
   useEffect(() => {
-    const t = window.setTimeout(() => setV(value), ms)
-    return () => window.clearTimeout(t)
-  }, [value, ms])
-  return v
+    const t = window.setTimeout(() => setV(value), ms);
+    return () => window.clearTimeout(t);
+  }, [value, ms]);
+  return v;
 }
 
 // ---------------------------------------------------------------------------------------------
 export function LibraryPage() {
-  const search = libraryRoute.useSearch()
-  const navigate = useNavigate({ from: '/' })
-  const [text, setText] = useState(search.q ?? '')
-  const debounced = useDebounced(text.trim(), 250)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const search = libraryRoute.useSearch();
+  const navigate = useNavigate({ from: '/' });
+  const [text, setText] = useState(search.q ?? '');
+  const debounced = useDebounced(text.trim(), 250);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   // URL → field (back/forward)
   useEffect(() => {
-    setText((t) => (t.trim() === (search.q ?? '') ? t : search.q ?? ''))
-  }, [search.q])
+    setText((t) => (t.trim() === (search.q ?? '') ? t : (search.q ?? '')));
+  }, [search.q]);
 
   // field → URL
   useEffect(() => {
-    if ((search.q ?? '') === debounced) return
-    void navigate({ search: (s) => ({ ...s, q: debounced || undefined }), replace: true })
-  }, [debounced]) // eslint-disable-line react-hooks/exhaustive-deps
+    if ((search.q ?? '') === debounced) return;
+    void navigate({ search: (s) => ({ ...s, q: debounced || undefined }), replace: true });
+  }, [debounced]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // "/" focuses search
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === '/' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
-        e.preventDefault()
-        inputRef.current?.focus()
+      if (
+        e.key === '/' &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+      ) {
+        e.preventDefault();
+        inputRef.current?.focus();
       }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
-  const q = search.q ?? ''
-  const view = search.view
+  const q = search.q ?? '';
+  const view = search.view;
 
   return (
     <div className="flex flex-col gap-6">
@@ -71,8 +90,11 @@ export function LibraryPage() {
             role="search"
             className="searchfield w-full max-w-[640px] flex-1 basis-[320px]"
             onSubmit={(e) => {
-              e.preventDefault()
-              void navigate({ search: (s) => ({ ...s, q: text.trim() || undefined }), replace: true })
+              e.preventDefault();
+              void navigate({
+                search: (s) => ({ ...s, q: text.trim() || undefined }),
+                replace: true,
+              });
             }}
           >
             <Search size={20} aria-hidden />
@@ -85,24 +107,39 @@ export function LibraryPage() {
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape' && text) {
-                  e.preventDefault()
-                  setText('')
+                  e.preventDefault();
+                  setText('');
                 }
               }}
               data-testid="library-search"
             />
             {text && (
-              <button type="button" className="iconbtn" aria-label="Clear search" onClick={() => (setText(''), inputRef.current?.focus())}>
+              <button
+                type="button"
+                className="iconbtn"
+                aria-label="Clear search"
+                onClick={() => (setText(''), inputRef.current?.focus())}
+              >
                 <X size={20} />
               </button>
             )}
           </form>
           {!q && (
             <div className="flex gap-2">
-              <Link to="/" search={view === 'shelves' ? {} : { view: 'shelves' }} className="chip" aria-pressed={view === 'shelves' || !!search.shelf}>
+              <Link
+                to="/"
+                search={view === 'shelves' ? {} : { view: 'shelves' }}
+                className="chip"
+                aria-pressed={view === 'shelves' || !!search.shelf}
+              >
                 Shelves
               </Link>
-              <Link to="/" search={view === 'authors' ? {} : { view: 'authors' }} className="chip" aria-pressed={view === 'authors' || !!search.author}>
+              <Link
+                to="/"
+                search={view === 'authors' ? {} : { view: 'authors' }}
+                className="chip"
+                aria-pressed={view === 'authors' || !!search.author}
+              >
                 Authors
               </Link>
             </div>
@@ -124,15 +161,18 @@ export function LibraryPage() {
         <Home />
       )}
     </div>
-  )
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
 function Home() {
-  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome })
-  if (home.isPending) return <PageLoading />
-  if (home.isError) return <EmptyState title="Your library couldn’t be loaded">{errorMessage(home.error)}</EmptyState>
-  const h = home.data
+  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
+  if (home.isPending) return <PageLoading />;
+  if (home.isError)
+    return (
+      <EmptyState title="Your library couldn’t be loaded">{errorMessage(home.error)}</EmptyState>
+    );
+  const h = home.data;
   if (h.total === 0) {
     return (
       <EmptyState
@@ -144,9 +184,10 @@ function Home() {
           </Link>
         }
       >
-        Put EPUBs, audiobooks or PDFs in a watched folder on your server. New books show up on their own.
+        Put EPUBs, audiobooks or PDFs in a watched folder on your server. New books show up on their
+        own.
       </EmptyState>
-    )
+    );
   }
   return (
     <>
@@ -182,31 +223,45 @@ function Home() {
       )}
       <AllBooks total={h.total} />
     </>
-  )
+  );
 }
 
 const SORTS: { value: BookSort; label: string }[] = [
   { value: 'title', label: 'Title' },
   { value: 'author', label: 'Author' },
   { value: 'added', label: 'Recently added' },
-]
+];
 
 function LayoutToggle() {
-  const [layout, setLayout] = usePref<'grid' | 'list'>('library.layout', 'grid')
+  const [layout, setLayout] = usePref<'grid' | 'list'>('library.layout', 'grid');
   return (
     <div className="seg !p-1" role="radiogroup" aria-label="Layout">
-      <button type="button" role="radio" aria-checked={layout === 'grid'} className="!h-9 !px-3" onClick={() => setLayout('grid')} aria-label="Grid">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={layout === 'grid'}
+        className="!h-9 !px-3"
+        onClick={() => setLayout('grid')}
+        aria-label="Grid"
+      >
         <LayoutGrid size={18} />
       </button>
-      <button type="button" role="radio" aria-checked={layout === 'list'} className="!h-9 !px-3" onClick={() => setLayout('list')} aria-label="List">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={layout === 'list'}
+        className="!h-9 !px-3"
+        onClick={() => setLayout('list')}
+        aria-label="List"
+      >
         <Rows3 size={18} />
       </button>
     </div>
-  )
+  );
 }
 
 function BooksView({ items }: { items: BookSummary[] }) {
-  const [layout] = usePref<'grid' | 'list'>('library.layout', 'grid')
+  const [layout] = usePref<'grid' | 'list'>('library.layout', 'grid');
   if (layout === 'list')
     return (
       <div className="-mx-4 flex flex-col">
@@ -214,55 +269,67 @@ function BooksView({ items }: { items: BookSummary[] }) {
           <BookListRow key={b.id} book={b} />
         ))}
       </div>
-    )
+    );
   return (
     <div className="book-grid">
       {items.map((b) => (
         <BookTile key={b.id} book={b} showProgress />
       ))}
     </div>
-  )
+  );
 }
 
-const PAGE = 60
+const PAGE = 60;
 
 function AllBooks({ total }: { total: number }) {
-  const [sort, setSort] = usePref<BookSort>('library.sort', 'title')
-  const [limit, setLimit] = useState(PAGE)
+  const [sort, setSort] = usePref<BookSort>('library.sort', 'title');
+  const [limit, setLimit] = useState(PAGE);
   const books = useQuery({
     queryKey: qk.books({ sort, limit }),
     queryFn: () => api.books({ sort, limit }),
     placeholderData: keepPreviousData,
-  })
+  });
   return (
     <section aria-labelledby="all-h" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="all-h" className="text-title">
-          All books <span className="font-normal text-text-muted">· {books.data?.total ?? total}</span>
+          All books{' '}
+          <span className="font-normal text-text-muted">· {books.data?.total ?? total}</span>
         </h2>
         <div className="flex items-center gap-2">
           <label className="sr-only" htmlFor="sort">
             Sort by
           </label>
           <span className="relative">
-          <select
-            id="sort"
-            className="h-10 appearance-none rounded-full border border-outline bg-transparent pr-10 pl-4 text-[14px] hover:bg-surface-2 dark:bg-surface"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as BookSort)}
-          >
-            {SORTS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.value === 'title' ? 'Sorted by title' : s.value === 'author' ? 'Sorted by author' : 'Recently added first'}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={18} className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-text-muted" />
+            <select
+              id="sort"
+              className="h-10 appearance-none rounded-full border border-outline bg-transparent pr-10 pl-4 text-[14px] hover:bg-surface-2 dark:bg-surface"
+              value={sort}
+              onChange={(e) => setSort(e.target.value as BookSort)}
+            >
+              {SORTS.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.value === 'title'
+                    ? 'Sorted by title'
+                    : s.value === 'author'
+                      ? 'Sorted by author'
+                      : 'Recently added first'}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              size={18}
+              className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-text-muted"
+            />
           </span>
           <LayoutToggle />
         </div>
       </div>
-      {books.isPending ? <PageLoading /> : books.data ? <BooksView items={books.data.items} /> : null}
+      {books.isPending ? (
+        <PageLoading />
+      ) : books.data ? (
+        <BooksView items={books.data.items} />
+      ) : null}
       {books.data && books.data.total > books.data.items.length && (
         <div className="flex justify-center pt-2">
           <button type="button" className="btn" onClick={() => setLimit((l) => l + PAGE)}>
@@ -271,43 +338,66 @@ function AllBooks({ total }: { total: number }) {
         </div>
       )}
     </section>
-  )
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
 function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
-  const navigate = useNavigate()
-  const say = useSnack()
-  const qc = useQueryClient()
-  const authors = useQuery({ queryKey: qk.authors, queryFn: api.authors, enabled: kind === 'author' })
-  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves, enabled: kind === 'shelf' })
-  const query = kind === 'author' ? { author: id, sort: 'title' as const, limit: 500 } : { shelf: id, sort: 'title' as const, limit: 500 }
-  const books = useQuery({ queryKey: qk.books(query), queryFn: () => api.books(query) })
-  const name = kind === 'author' ? authors.data?.items.find((a) => a.id === id)?.name : shelves.data?.items.find((s) => s.id === id)?.name
-  const [confirm, setConfirm] = useState(false)
+  const navigate = useNavigate();
+  const say = useSnack();
+  const qc = useQueryClient();
+  const authors = useQuery({
+    queryKey: qk.authors,
+    queryFn: api.authors,
+    enabled: kind === 'author',
+  });
+  const shelves = useQuery({
+    queryKey: qk.shelves,
+    queryFn: api.shelves,
+    enabled: kind === 'shelf',
+  });
+  const query =
+    kind === 'author'
+      ? { author: id, sort: 'title' as const, limit: 500 }
+      : { shelf: id, sort: 'title' as const, limit: 500 };
+  const books = useQuery({ queryKey: qk.books(query), queryFn: () => api.books(query) });
+  const name =
+    kind === 'author'
+      ? authors.data?.items.find((a) => a.id === id)?.name
+      : shelves.data?.items.find((s) => s.id === id)?.name;
+  const [confirm, setConfirm] = useState(false);
   const del = useMutation({
     mutationFn: () => api.deleteShelf(id),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['library'] })
-      say(`Deleted the shelf “${name}”. The books stay in your library.`)
-      void navigate({ to: '/', search: { view: 'shelves' } })
+      void qc.invalidateQueries({ queryKey: ['library'] });
+      say(`Deleted the shelf “${name}”. The books stay in your library.`);
+      void navigate({ to: '/', search: { view: 'shelves' } });
     },
     onError: (e) => say(errorMessage(e)),
-  })
+  });
   return (
     <section className="flex flex-col gap-4">
       <nav className="text-caption text-text-muted" aria-label="Breadcrumb">
-        <Link to="/" search={{ view: kind === 'author' ? 'authors' : 'shelves' }} className="hover:text-text hover:underline">
+        <Link
+          to="/"
+          search={{ view: kind === 'author' ? 'authors' : 'shelves' }}
+          className="hover:text-text hover:underline"
+        >
           {kind === 'author' ? 'Authors' : 'Shelves'}
         </Link>
       </nav>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-title">
-          {name ?? '…'} {books.data && <span className="font-normal text-text-muted">· {books.data.total}</span>}
+          {name ?? '…'}{' '}
+          {books.data && <span className="font-normal text-text-muted">· {books.data.total}</span>}
         </h2>
         <div className="flex items-center gap-2">
           {kind === 'shelf' && (
-            <button type="button" className="btn btn-sm btn-text btn-danger" onClick={() => setConfirm(true)}>
+            <button
+              type="button"
+              className="btn btn-sm btn-text btn-danger"
+              onClick={() => setConfirm(true)}
+            >
               <Trash2 size={18} /> Delete shelf
             </button>
           )}
@@ -331,7 +421,12 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
             <button type="button" className="btn" onClick={() => setConfirm(false)}>
               Keep it
             </button>
-            <button type="button" className="btn btn-danger-outline" onClick={() => del.mutate()} disabled={del.isPending}>
+            <button
+              type="button"
+              className="btn btn-danger-outline"
+              onClick={() => del.mutate()}
+              disabled={del.isPending}
+            >
               Delete
             </button>
           </>
@@ -340,19 +435,19 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
         <p className="muted">The books on it stay in your library.</p>
       </Dialog>
     </section>
-  )
+  );
 }
 
 function AuthorsView() {
-  const authors = useQuery({ queryKey: qk.authors, queryFn: api.authors })
-  if (authors.isPending) return <PageLoading />
-  const items = authors.data?.items ?? []
-  if (!items.length) return <EmptyState title="No authors yet" />
+  const authors = useQuery({ queryKey: qk.authors, queryFn: api.authors });
+  if (authors.isPending) return <PageLoading />;
+  const items = authors.data?.items ?? [];
+  if (!items.length) return <EmptyState title="No authors yet" />;
   // Group by first letter of the surname-ish sort key (last word).
-  const groups = new Map<string, typeof items>()
+  const groups = new Map<string, typeof items>();
   for (const a of [...items].sort((x, y) => sortName(x.name).localeCompare(sortName(y.name)))) {
-    const k = sortName(a.name).charAt(0).toUpperCase() || '#'
-    groups.set(k, [...(groups.get(k) ?? []), a])
+    const k = sortName(a.name).charAt(0).toUpperCase() || '#';
+    groups.set(k, [...(groups.get(k) ?? []), a]);
   }
   return (
     <section className="flex flex-col gap-2" aria-labelledby="authors-h">
@@ -378,19 +473,19 @@ function AuthorsView() {
         ))}
       </div>
     </section>
-  )
+  );
 }
 
 function sortName(name: string) {
-  const parts = name.trim().split(/\s+/)
-  return parts.length > 1 ? parts[parts.length - 1] + ' ' + parts.slice(0, -1).join(' ') : name
+  const parts = name.trim().split(/\s+/);
+  return parts.length > 1 ? parts[parts.length - 1] + ' ' + parts.slice(0, -1).join(' ') : name;
 }
 
 function ShelvesView() {
-  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves })
-  const [creating, setCreating] = useState(false)
-  if (shelves.isPending) return <PageLoading />
-  const items = shelves.data?.items ?? []
+  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
+  const [creating, setCreating] = useState(false);
+  if (shelves.isPending) return <PageLoading />;
+  const items = shelves.data?.items ?? [];
   return (
     <section className="flex flex-col gap-4" aria-labelledby="shelves-h">
       <div className="flex items-center justify-between">
@@ -402,7 +497,9 @@ function ShelvesView() {
         </button>
       </div>
       {items.length === 0 ? (
-        <EmptyState title="No shelves yet">Make a shelf, then add books to it from a book’s ⋯ menu.</EmptyState>
+        <EmptyState title="No shelves yet">
+          Make a shelf, then add books to it from a book’s ⋯ menu.
+        </EmptyState>
       ) : (
         <div className="-mx-4 grid sm:grid-cols-2">
           {items.map((s) => (
@@ -420,25 +517,33 @@ function ShelvesView() {
       )}
       <NewShelfDialog open={creating} onClose={() => setCreating(false)} />
     </section>
-  )
+  );
 }
 
-export function NewShelfDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated?: (id: string) => void }) {
-  const [name, setName] = useState('')
-  const [err, setErr] = useState<string | null>(null)
-  const qc = useQueryClient()
-  const say = useSnack()
+export function NewShelfDialog({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated?: (id: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const say = useSnack();
   const create = useMutation({
     mutationFn: () => api.createShelf(name.trim()),
     onSuccess: (s) => {
-      void qc.invalidateQueries({ queryKey: qk.shelves })
-      setName('')
-      onClose()
-      say(`Made the shelf “${s.name}”.`)
-      onCreated?.(s.id)
+      void qc.invalidateQueries({ queryKey: qk.shelves });
+      setName('');
+      onClose();
+      say(`Made the shelf “${s.name}”.`);
+      onCreated?.(s.id);
     },
     onError: (e) => setErr(errorMessage(e)),
-  })
+  });
   return (
     <Dialog
       open={open}
@@ -450,7 +555,12 @@ export function NewShelfDialog({ open, onClose, onCreated }: { open: boolean; on
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" form="new-shelf" className="btn btn-primary" disabled={create.isPending}>
+          <button
+            type="submit"
+            form="new-shelf"
+            className="btn btn-primary"
+            disabled={create.isPending}
+          >
             Make shelf
           </button>
         </>
@@ -460,59 +570,79 @@ export function NewShelfDialog({ open, onClose, onCreated }: { open: boolean; on
         id="new-shelf"
         className="field"
         onSubmit={(e) => {
-          e.preventDefault()
-          if (!name.trim()) return setErr('Give the shelf a name.')
-          create.mutate()
+          e.preventDefault();
+          if (!name.trim()) return setErr('Give the shelf a name.');
+          create.mutate();
         }}
       >
         <label htmlFor="shelf-name">Name</label>
-        <input id="shelf-name" className="input" value={name} onChange={(e) => (setName(e.target.value), setErr(null))} aria-invalid={!!err} placeholder="Books about the sea" />
+        <input
+          id="shelf-name"
+          className="input"
+          value={name}
+          onChange={(e) => (setName(e.target.value), setErr(null))}
+          aria-invalid={!!err}
+          placeholder="Books about the sea"
+        />
         {err && <p className="err">{err}</p>}
       </form>
     </Dialog>
-  )
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
 function SearchResults({ q }: { q: string }) {
-  const res = useQuery({ queryKey: qk.search(q), queryFn: () => api.search({ q, limit: 30 }), placeholderData: keepPreviousData })
-  const [expanded, setExpanded] = useState<Record<string, Passage[]>>({})
-  useEffect(() => setExpanded({}), [q])
+  const res = useQuery({
+    queryKey: qk.search(q),
+    queryFn: () => api.search({ q, limit: 30 }),
+    placeholderData: keepPreviousData,
+  });
+  const [expanded, setExpanded] = useState<Record<string, Passage[]>>({});
+  useEffect(() => setExpanded({}), [q]);
 
   const groups = useMemo(() => {
-    const data = res.data
-    if (!data) return []
-    const order: string[] = []
-    const byBook = new Map<string, Passage[]>()
+    const data = res.data;
+    if (!data) return [];
+    const order: string[] = [];
+    const byBook = new Map<string, Passage[]>();
     for (const p of data.passages) {
       if (!byBook.has(p.bookId)) {
-        byBook.set(p.bookId, [])
-        order.push(p.bookId)
+        byBook.set(p.bookId, []);
+        order.push(p.bookId);
       }
-      byBook.get(p.bookId)!.push(p)
+      byBook.get(p.bookId)!.push(p);
     }
-    for (const t of data.passageTotalsByBook) if (!byBook.has(t.bookId) && t.total > 0) order.push(t.bookId)
+    for (const t of data.passageTotalsByBook)
+      if (!byBook.has(t.bookId) && t.total > 0) order.push(t.bookId);
     return order.map((bookId) => ({
       bookId,
       title: byBook.get(bookId)?.[0]?.bookTitle ?? '',
       passages: expanded[bookId] ?? byBook.get(bookId) ?? [],
-      total: data.passageTotalsByBook.find((t) => t.bookId === bookId)?.total ?? byBook.get(bookId)?.length ?? 0,
-    }))
-  }, [res.data, expanded])
+      total:
+        data.passageTotalsByBook.find((t) => t.bookId === bookId)?.total ??
+        byBook.get(bookId)?.length ??
+        0,
+    }));
+  }, [res.data, expanded]);
 
-  if (res.isPending) return <PageLoading />
-  if (res.isError) return <EmptyState title="Search didn’t work">{errorMessage(res.error)}</EmptyState>
-  const data = res.data
-  const textTotal = data.passageTotalsByBook.reduce((s, t) => s + t.total, 0)
+  if (res.isPending) return <PageLoading />;
+  if (res.isError)
+    return <EmptyState title="Search didn’t work">{errorMessage(res.error)}</EmptyState>;
+  const data = res.data;
+  const textTotal = data.passageTotalsByBook.reduce((s, t) => s + t.total, 0);
   if (!data.books.length && !textTotal) {
     return (
       <EmptyState icon={<Search size={26} />} title={`Nothing matches “${q}”`}>
-        Try another word, or check the spelling. Search looks in titles, authors and the text of your ebooks.
+        Try another word, or check the spelling. Search looks in titles, authors and the text of
+        your ebooks.
       </EmptyState>
-    )
+    );
   }
   return (
-    <div className={`flex max-w-[920px] flex-col gap-2 ${res.isPlaceholderData ? 'opacity-60' : ''}`} data-testid="search-results">
+    <div
+      className={`flex max-w-[920px] flex-col gap-2 ${res.isPlaceholderData ? 'opacity-60' : ''}`}
+      data-testid="search-results"
+    >
       {data.books.length > 0 && (
         <section aria-labelledby="books-h">
           <h2 id="books-h" className="group-label">
@@ -544,7 +674,7 @@ function SearchResults({ q }: { q: string }) {
         </section>
       )}
     </div>
-  )
+  );
 }
 
 function PassageGroup({
@@ -553,22 +683,39 @@ function PassageGroup({
   onExpand,
   book,
 }: {
-  q: string
-  group: { bookId: string; title: string; passages: Passage[]; total: number }
-  onExpand: (p: Passage[]) => void
-  book?: BookSummary
+  q: string;
+  group: { bookId: string; title: string; passages: Passage[]; total: number };
+  onExpand: (p: Passage[]) => void;
+  book?: BookSummary;
 }) {
-  const [loading, setLoading] = useState(false)
-  const detail = useQuery({ queryKey: qk.book(group.bookId), queryFn: () => api.book(group.bookId), enabled: !book, staleTime: 60_000 })
-  const b = book ?? detail.data
-  const more = group.total - group.passages.length
+  const [loading, setLoading] = useState(false);
+  const detail = useQuery({
+    queryKey: qk.book(group.bookId),
+    queryFn: () => api.book(group.bookId),
+    enabled: !book,
+    staleTime: 60_000,
+  });
+  const b = book ?? detail.data;
+  const more = group.total - group.passages.length;
   return (
     <div className="card overflow-hidden">
-      <Link to="/books/$bookId" params={{ bookId: group.bookId }} className="flex items-center gap-3 border-b border-border px-4 py-3 hover:bg-surface-2">
-        {b ? <Cover book={b} variant="thumb" size="sm" className="w-7" /> : <span className="skeleton h-[42px] w-7" />}
+      <Link
+        to="/books/$bookId"
+        params={{ bookId: group.bookId }}
+        className="flex items-center gap-3 border-b border-border px-4 py-3 hover:bg-surface-2"
+      >
+        {b ? (
+          <Cover book={b} variant="thumb" size="sm" className="w-7" />
+        ) : (
+          <span className="skeleton h-[42px] w-7" />
+        )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-body-strong">{group.title || b?.title}</span>
-          {b && <span className="block truncate text-caption text-text-muted">{authorLine(b.authors)}</span>}
+          {b && (
+            <span className="block truncate text-caption text-text-muted">
+              {authorLine(b.authors)}
+            </span>
+          )}
         </span>
         <span className="text-caption text-text-muted">{plural(group.total, 'passage')}</span>
       </Link>
@@ -582,9 +729,17 @@ function PassageGroup({
               className="flex gap-3 px-4 py-3 hover:bg-surface-2"
               data-testid="passage"
             >
-              <Quote size={18} className="mt-0.5 flex-none text-text-muted" strokeWidth={1.75} aria-hidden />
+              <Quote
+                size={18}
+                className="mt-0.5 flex-none text-text-muted"
+                strokeWidth={1.75}
+                aria-hidden
+              />
               <span className="min-w-0 flex-1">
-                <span className="block text-body [&_mark]:font-semibold" dangerouslySetInnerHTML={{ __html: '…' + safeSnippet(p.snippet) + '…' }} />
+                <span
+                  className="block text-body [&_mark]:font-semibold"
+                  dangerouslySetInnerHTML={{ __html: '…' + safeSnippet(p.snippet) + '…' }}
+                />
                 <span className="mt-0.5 block text-caption text-text-muted">{p.chapterLabel}</span>
               </span>
             </Link>
@@ -597,19 +752,19 @@ function PassageGroup({
           className="flex w-full items-center gap-2 border-t border-border px-4 py-3 text-left text-[15px] font-medium text-primary hover:bg-surface-2"
           disabled={loading}
           onClick={async () => {
-            setLoading(true)
+            setLoading(true);
             try {
-              const all: Passage[] = []
-              let offset = 0
+              const all: Passage[] = [];
+              let offset = 0;
               while (all.length < group.total && offset < 1000) {
-                const r = await api.search({ q, bookId: group.bookId, limit: 100, offset })
-                if (!r.passages.length) break
-                all.push(...r.passages)
-                offset += r.passages.length
+                const r = await api.search({ q, bookId: group.bookId, limit: 100, offset });
+                if (!r.passages.length) break;
+                all.push(...r.passages);
+                offset += r.passages.length;
               }
-              onExpand(all)
+              onExpand(all);
             } finally {
-              setLoading(false)
+              setLoading(false);
             }
           }}
         >
@@ -617,5 +772,5 @@ function PassageGroup({
         </button>
       )}
     </div>
-  )
+  );
 }

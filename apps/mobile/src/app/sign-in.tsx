@@ -57,7 +57,14 @@ export default function SignInScreen() {
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }} className="bg-bg">
       <TopBar onBack={() => (router.canGoBack() ? router.back() : router.replace('/connect'))} />
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: insets.bottom + 24 }}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          paddingHorizontal: 24,
+          paddingTop: 8,
+          paddingBottom: insets.bottom + 24,
+        }}
+      >
         <Text variant="display" accessibilityRole="header">
           Sign in
         </Text>

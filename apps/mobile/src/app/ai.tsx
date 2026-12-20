@@ -21,7 +21,10 @@ import { useSnackbar } from '@/ui/Snackbar';
 
 function nextMonthName() {
   const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth() + 1, 1).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+  return new Date(d.getFullYear(), d.getMonth() + 1, 1).toLocaleDateString('en-US', {
+    month: 'long',
+    day: 'numeric',
+  });
 }
 
 function TestResult({ result }: { result: AiKeyTestResponse | { ok: false; message: string } }) {
@@ -29,10 +32,16 @@ function TestResult({ result }: { result: AiKeyTestResponse | { ok: false; messa
   return (
     <View className="flex-row items-start gap-2" accessibilityLiveRegion="polite">
       <View style={{ marginTop: 1 }}>
-        <Icon name={result.ok ? 'check' : 'alert'} size={18} color={result.ok ? colors.primary : colors.danger} />
+        <Icon
+          name={result.ok ? 'check' : 'alert'}
+          size={18}
+          color={result.ok ? colors.primary : colors.danger}
+        />
       </View>
       <Text variant="caption" tone={result.ok ? 'primary' : 'danger'} className="flex-1">
-        {result.ok ? `OpenRouter accepted the key${'label' in result && result.label ? ` (${result.label})` : ''}.` : result.message || 'OpenRouter didn’t accept the key.'}
+        {result.ok
+          ? `OpenRouter accepted the key${'label' in result && result.label ? ` (${result.label})` : ''}.`
+          : result.message || 'OpenRouter didn’t accept the key.'}
       </Text>
     </View>
   );
@@ -67,7 +76,10 @@ export default function AiProvidersScreen() {
     try {
       setTest(await client.testAiKey());
     } catch (e) {
-      setTest({ ok: false, message: e instanceof Error ? e.message : 'Couldn’t reach OpenRouter.' });
+      setTest({
+        ok: false,
+        message: e instanceof Error ? e.message : 'Couldn’t reach OpenRouter.',
+      });
     } finally {
       setBusy(null);
     }
@@ -76,17 +88,27 @@ export default function AiProvidersScreen() {
   const saveKey = async () => {
     const k = keyText.trim();
     if (!k) return setKeyErr('Paste your OpenRouter API key.');
-    if (!/^sk-or-/.test(k) || k.length < 20) return setKeyErr('That doesn’t look like an OpenRouter key. They start with “sk-or-”.');
+    if (!/^sk-or-/.test(k) || k.length < 20)
+      return setKeyErr('That doesn’t look like an OpenRouter key. They start with “sk-or-”.');
     setBusy('save');
     setKeyErr(null);
     try {
       await client.setAiKey(k);
-      const t = await client.testAiKey().catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : 'Couldn’t reach OpenRouter.' }));
+      const t = await client
+        .testAiKey()
+        .catch((e: unknown) => ({
+          ok: false as const,
+          message: e instanceof Error ? e.message : 'Couldn’t reach OpenRouter.',
+        }));
       setTest(t);
       setKeyText('');
       setReplacing(false);
       await invalidate();
-      snack.show(t.ok ? 'Key saved. You can turn on AI features now.' : 'Key saved, but OpenRouter didn’t accept it.');
+      snack.show(
+        t.ok
+          ? 'Key saved. You can turn on AI features now.'
+          : 'Key saved, but OpenRouter didn’t accept it.',
+      );
     } catch (e) {
       setKeyErr(e instanceof Error ? e.message : 'Couldn’t save the key. Try again.');
     } finally {
@@ -95,26 +117,30 @@ export default function AiProvidersScreen() {
   };
 
   const removeKey = () => {
-    Alert.alert('Remove the OpenRouter key?', 'AI features turn off. Audiobooks Carrel already made stay in your library.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: async () => {
-          setBusy('remove');
-          try {
-            await client.deleteAiKey();
-            setTest(null);
-            await invalidate();
-            snack.show('Key removed. AI features are off.');
-          } catch (e) {
-            snack.show(e instanceof Error ? e.message : 'Couldn’t remove the key.');
-          } finally {
-            setBusy(null);
-          }
+    Alert.alert(
+      'Remove the OpenRouter key?',
+      'AI features turn off. Audiobooks Carrel already made stay in your library.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            setBusy('remove');
+            try {
+              await client.deleteAiKey();
+              setTest(null);
+              await invalidate();
+              snack.show('Key removed. AI features are off.');
+            } catch (e) {
+              snack.show(e instanceof Error ? e.message : 'Couldn’t remove the key.');
+            } finally {
+              setBusy(null);
+            }
+          },
         },
-      },
-    ]);
+      ],
+    );
   };
 
   const openLimit = () => {
@@ -125,7 +151,8 @@ export default function AiProvidersScreen() {
 
   const saveLimit = async () => {
     const n = Number(limitText.replace(/[$,\s]/g, ''));
-    if (!limitText.trim() || !Number.isFinite(n) || n < 0) return setLimitErr('Use an amount in dollars, like 10.');
+    if (!limitText.trim() || !Number.isFinite(n) || n < 0)
+      return setLimitErr('Use an amount in dollars, like 10.');
     if (n > 100_000) return setLimitErr('Keep it under $100,000.');
     setLimitBusy(true);
     try {
@@ -143,22 +170,45 @@ export default function AiProvidersScreen() {
     <View className="flex-1 bg-bg">
       <TopBar title="Providers and spending" onBack={() => router.back()} />
       <KeyboardAvoidingView behavior="height" style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+          keyboardShouldPersistTaps="handled"
+        >
           <GroupLabel>OpenRouter</GroupLabel>
           <Text variant="caption" muted className="px-4 pb-2">
-            Carrel reaches ElevenLabs and Microsoft voices through OpenRouter. Your key is kept encrypted on your server and never shown again.
+            Carrel reaches ElevenLabs and Microsoft voices through OpenRouter. Your key is kept
+            encrypted on your server and never shown again.
           </Text>
           {keySet ? (
             <ListRow
               title="API key"
-              caption={fromEnv ? 'Set on the server (OPENROUTER_API_KEY)' : (s?.openrouterKeyHint ?? 'Saved on your server')}
+              caption={
+                fromEnv
+                  ? 'Set on the server (OPENROUTER_API_KEY)'
+                  : (s?.openrouterKeyHint ?? 'Saved on your server')
+              }
             />
           ) : null}
           {keySet ? (
             <View className="flex-row flex-wrap gap-3 px-4 pb-2">
               <Button label="Test" size="sm" loading={busy === 'test'} onPress={runTest} />
-              {!fromEnv ? <Button label="Replace" size="sm" disabled={replacing} onPress={() => setReplacing(true)} /> : null}
-              {!fromEnv ? <Button label="Remove" size="sm" variant="danger" loading={busy === 'remove'} onPress={removeKey} /> : null}
+              {!fromEnv ? (
+                <Button
+                  label="Replace"
+                  size="sm"
+                  disabled={replacing}
+                  onPress={() => setReplacing(true)}
+                />
+              ) : null}
+              {!fromEnv ? (
+                <Button
+                  label="Remove"
+                  size="sm"
+                  variant="danger"
+                  loading={busy === 'remove'}
+                  onPress={removeKey}
+                />
+              ) : null}
             </View>
           ) : null}
           {showField ? (
@@ -183,7 +233,12 @@ export default function AiProvidersScreen() {
                 hint="Make one at openrouter.ai/keys. Checking it is free."
               />
               <View className="flex-row gap-3">
-                <Button label="Save key" variant="primary" loading={busy === 'save'} onPress={saveKey} />
+                <Button
+                  label="Save key"
+                  variant="primary"
+                  loading={busy === 'save'}
+                  onPress={saveKey}
+                />
                 {replacing ? (
                   <Button
                     label="Cancel"
@@ -222,7 +277,13 @@ export default function AiProvidersScreen() {
               Loading…
             </Text>
           ) : null}
-          <ListRow title="Monthly limit" value={s ? usdLimit(s.monthlyLimitUsd) : ''} chevron disabled={!s} onPress={openLimit} />
+          <ListRow
+            title="Monthly limit"
+            value={s ? usdLimit(s.monthlyLimitUsd) : ''}
+            chevron
+            disabled={!s}
+            onPress={openLimit}
+          />
           <Text variant="caption" muted className="px-4 pt-2">
             {AI_ON_CAPTION}
           </Text>

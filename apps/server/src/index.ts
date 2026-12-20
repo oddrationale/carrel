@@ -26,7 +26,9 @@ async function main() {
     role,
     libraryDir: config.libraryDir,
     sourcesDir: config.sourcesDir,
-    ...(role !== 'worker' ? { webDir: config.webDir, readerDir: config.readerDir, port: config.port } : {}),
+    ...(role !== 'worker'
+      ? { webDir: config.webDir, readerDir: config.readerDir, port: config.port }
+      : {}),
   });
 
   const database = connect(config.databaseUrl, { max: role === 'worker' ? 5 : 10 });
@@ -45,7 +47,9 @@ async function main() {
   if (role === 'worker') await waitForMigrations(database, config.migrationsDir);
   else await runMigrations(config.databaseUrl, config.migrationsDir);
 
-  await mkdir(config.libraryDir, { recursive: true }).catch((e) => log.warn('cannot create LIBRARY_DIR', { error: String(e) }));
+  await mkdir(config.libraryDir, { recursive: true }).catch((e) =>
+    log.warn('cannot create LIBRARY_DIR', { error: String(e) }),
+  );
 
   const boss = new PgBoss({
     connectionString: config.databaseUrl,
@@ -74,9 +78,12 @@ async function main() {
     await hub.start();
     ctx.hub = hub;
     const app = createApp(ctx);
-    const server = serve({ fetch: app.fetch, port: config.port, hostname: process.env.HOST ?? '0.0.0.0' }, (info) => {
-      log.info(`listening on http://localhost:${info.port}`);
-    });
+    const server = serve(
+      { fetch: app.fetch, port: config.port, hostname: process.env.HOST ?? '0.0.0.0' },
+      (info) => {
+        log.info(`listening on http://localhost:${info.port}`);
+      },
+    );
     stops.push(
       () =>
         new Promise<void>((resolve) => {
@@ -107,6 +114,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  log.error('fatal', { error: e instanceof Error ? e.stack ?? e.message : String(e) });
+  log.error('fatal', { error: e instanceof Error ? (e.stack ?? e.message) : String(e) });
   process.exit(1);
 });

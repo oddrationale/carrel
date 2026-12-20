@@ -247,7 +247,12 @@ export const Source = z.object({
   error: z.string().optional(),
 });
 
-export const NeedsLookKind = z.enum(['duplicate', 'uncertain_match', 'unreadable', 'missing_details']);
+export const NeedsLookKind = z.enum([
+  'duplicate',
+  'uncertain_match',
+  'unreadable',
+  'missing_details',
+]);
 export const NeedsLookAction = z.enum(['merge', 'find_details', 'dismiss']);
 
 export const NeedsLook = z.object({
@@ -528,7 +533,11 @@ export const ReviewNextResponse = z.object({
 
 export const ReviewRequest = z.object({
   rating: Rating,
-  durationMs: z.number().int().min(0).max(24 * 3600 * 1000),
+  durationMs: z
+    .number()
+    .int()
+    .min(0)
+    .max(24 * 3600 * 1000),
   /** Addition: limit `next` to this deck (same as ?deckId on /review/next) */
   deckId: z.string().optional(),
 });
@@ -586,7 +595,14 @@ export const VoiceGroup = z.object({
   pricePer1kUsd: z.number(),
   voices: z.array(Voice),
   /** Addition: the provider's models (voices are listed for the default one; the same voice names work with the others). */
-  models: z.array(z.object({ model: z.string(), name: z.string(), pricePer1kUsd: z.number(), default: z.boolean() })),
+  models: z.array(
+    z.object({
+      model: z.string(),
+      name: z.string(),
+      pricePer1kUsd: z.number(),
+      default: z.boolean(),
+    }),
+  ),
   /** Addition: true when the price comes from Carrel's built-in table because OpenRouter's wasn't available. */
   priceIsEstimate: z.boolean().optional(),
 });
@@ -765,6 +781,4 @@ export type UndoResponse = z.infer<typeof UndoResponse>;
 export type LibraryEvent = z.infer<typeof LibraryEvent>;
 
 /** Server-sent events on GET /api/v1/events */
-export type ServerEvent =
-  | { type: 'job'; data: Job }
-  | { type: 'library'; data: LibraryEvent };
+export type ServerEvent = { type: 'job'; data: Job } | { type: 'library'; data: LibraryEvent };

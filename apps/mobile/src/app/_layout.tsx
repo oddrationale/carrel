@@ -15,11 +15,14 @@ import { SessionProvider, useSession } from '@/session/SessionProvider';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30_000 } } });
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
+});
 configureAudio();
 // After a listening save on pause, refresh what shows listening progress.
 setOnProgressSaved(() => {
-  for (const k of ['library-home', 'book', 'progress']) void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[1] === k });
+  for (const k of ['library-home', 'book', 'progress'])
+    void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[1] === k });
 });
 
 function RootStack() {
@@ -34,7 +37,14 @@ function RootStack() {
     const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
     return {
       ...base,
-      colors: { ...base.colors, background: colors.bg, card: colors.surface, text: colors.text, border: colors.border, primary: colors.primary },
+      colors: {
+        ...base.colors,
+        background: colors.bg,
+        card: colors.surface,
+        text: colors.text,
+        border: colors.border,
+        primary: colors.primary,
+      },
     };
   }, [scheme, colors]);
 
@@ -44,7 +54,13 @@ function RootStack() {
     <NavThemeProvider value={navTheme}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       {status === 'signedIn' ? <ServerEvents /> : null}
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade_from_bottom' }}>
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.bg },
+          animation: 'fade_from_bottom',
+        }}
+      >
         <Stack.Screen name="index" />
         <Stack.Screen name="connect" />
         <Stack.Screen name="sign-in" options={{ animation: 'slide_from_right' }} />

@@ -4,7 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { light, dark, type, radii, spacingUnit, fonts, shadows } from '../dist/index.js';
 
 const out = [];
-const vars = (p, indent = '  ') => Object.entries(p).map(([k, v]) => `${indent}--color-${k}: ${v};`).join('\n');
+const vars = (p, indent = '  ') =>
+  Object.entries(p)
+    .map(([k, v]) => `${indent}--color-${k}: ${v};`)
+    .join('\n');
 
 out.push(`/*
  * @carrel/ui-tokens/theme.css: GENERATED from src/index.ts by scripts/gen-theme.mjs. Do not edit by hand.
@@ -41,13 +44,15 @@ out.push('');
 out.push('  --radius-*: initial;');
 for (const [k, v] of Object.entries(radii)) out.push(`  --radius-${k}: ${v}px;`);
 out.push('');
-for (const [k, v] of Object.entries(shadows.light)) out.push(`  --shadow-${k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())}: ${v};`);
+for (const [k, v] of Object.entries(shadows.light))
+  out.push(`  --shadow-${k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())}: ${v};`);
 out.push('}');
 out.push('');
 out.push('/* Dark theme: add class="dark" to <html> (or any ancestor). */');
 out.push('.dark {');
 out.push(vars(dark));
-for (const [k, v] of Object.entries(shadows.dark)) out.push(`  --shadow-${k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())}: ${v};`);
+for (const [k, v] of Object.entries(shadows.dark))
+  out.push(`  --shadow-${k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())}: ${v};`);
 out.push('}');
 out.push('');
 out.push('/* Tabular numbers for time labels (text-time / text-time-lg). */');

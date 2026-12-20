@@ -16,7 +16,18 @@ export interface TextFieldProps extends TextInputProps {
 }
 
 /** Labelled outlined field (prototype `.field`): 14/20 500 label, 56dp box, radius-md, inline error. */
-export function TextField({ label, error, hint, revealable, secureTextEntry, onFocus, onBlur, ref, style, ...rest }: TextFieldProps) {
+export function TextField({
+  label,
+  error,
+  hint,
+  revealable,
+  secureTextEntry,
+  onFocus,
+  onBlur,
+  ref,
+  style,
+  ...rest
+}: TextFieldProps) {
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
   const [revealed, setRevealed] = useState(false);
@@ -28,7 +39,11 @@ export function TextField({ label, error, hint, revealable, secureTextEntry, onF
       </Text>
       <View
         className="min-h-14 flex-row items-center rounded-md bg-surface"
-        style={{ borderWidth: error || focused ? 2 : 1, borderColor: border, paddingHorizontal: error || focused ? 15 : 16 }}
+        style={{
+          borderWidth: error || focused ? 2 : 1,
+          borderColor: border,
+          paddingHorizontal: error || focused ? 15 : 16,
+        }}
       >
         <TextInput
           ref={ref}
@@ -46,7 +61,18 @@ export function TextField({ label, error, hint, revealable, secureTextEntry, onF
             onBlur?.(e);
           }}
           {...rest}
-          style={[{ flex: 1, minHeight: 52, fontFamily: FONT_FAMILY, fontSize: 16, color: colors.text, paddingVertical: 0, paddingHorizontal: 0 }, style]}
+          style={[
+            {
+              flex: 1,
+              minHeight: 52,
+              fontFamily: FONT_FAMILY,
+              fontSize: 16,
+              color: colors.text,
+              paddingVertical: 0,
+              paddingHorizontal: 0,
+            },
+            style,
+          ]}
         />
         {revealable ? (
           <Pressable

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 /** A button that opens a small popover menu (keyboard: arrows, Escape). */
 export function MenuButton({
@@ -9,51 +9,52 @@ export function MenuButton({
   className = 'iconbtn',
   placement = 'below',
 }: {
-  label: string
-  icon: ReactNode
-  children: (close: () => void) => ReactNode
-  align?: 'left' | 'right'
-  className?: string
-  placement?: 'below' | 'above'
+  label: string;
+  icon: ReactNode;
+  children: (close: () => void) => ReactNode;
+  align?: 'left' | 'right';
+  className?: string;
+  placement?: 'below' | 'above';
 }) {
-  const [open, setOpen] = useState(false)
-  const wrap = useRef<HTMLDivElement>(null)
-  const btn = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!open) return
-    const items = () => Array.from(wrap.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])
-    items()[0]?.focus()
+    if (!open) return;
+    const items = () =>
+      Array.from(wrap.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+    items()[0]?.focus();
     const onDoc = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false)
-    }
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
     const onKey = (e: KeyboardEvent) => {
-      const list = items()
-      const i = list.indexOf(document.activeElement as HTMLElement)
+      const list = items();
+      const i = list.indexOf(document.activeElement as HTMLElement);
       if (e.key === 'Escape') {
-        e.stopPropagation()
-        setOpen(false)
-        btn.current?.focus()
+        e.stopPropagation();
+        setOpen(false);
+        btn.current?.focus();
       } else if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        list[(i + 1) % list.length]?.focus()
+        e.preventDefault();
+        list[(i + 1) % list.length]?.focus();
       } else if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        list[(i - 1 + list.length) % list.length]?.focus()
-      } else if (e.key === 'Tab') setOpen(false)
-    }
-    document.addEventListener('mousedown', onDoc)
-    document.addEventListener('keydown', onKey, true)
+        e.preventDefault();
+        list[(i - 1 + list.length) % list.length]?.focus();
+      } else if (e.key === 'Tab') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey, true);
     return () => {
-      document.removeEventListener('mousedown', onDoc)
-      document.removeEventListener('keydown', onKey, true)
-    }
-  }, [open])
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
 
   const close = () => {
-    setOpen(false)
-    btn.current?.focus()
-  }
+    setOpen(false);
+    btn.current?.focus();
+  };
 
   return (
     <div className="relative" ref={wrap}>
@@ -74,12 +75,14 @@ export function MenuButton({
           className="menu"
           style={{
             [align === 'right' ? 'right' : 'left']: 0,
-            ...(placement === 'below' ? { top: 'calc(100% + 4px)' } : { bottom: 'calc(100% + 4px)' }),
+            ...(placement === 'below'
+              ? { top: 'calc(100% + 4px)' }
+              : { bottom: 'calc(100% + 4px)' }),
           }}
         >
           {children(close)}
         </div>
       )}
     </div>
-  )
+  );
 }

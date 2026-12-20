@@ -28,23 +28,55 @@ const ICONS = {
   check: [{ d: 'M5 12.5l4.5 4.5L19 7' }],
   alert: [{ d: 'M12 4l9 16H3z' }, { d: 'M12 10v4' }, { d: 'M12 17h.01' }],
   info: [{ circle: [12, 12, 9] }, { d: 'M12 11v5' }, { d: 'M12 8h.01' }],
-  server: [{ rect: [4, 4, 16, 7, 2] }, { rect: [4, 13, 16, 7, 2] }, { d: 'M8 7.5h.01' }, { d: 'M8 16.5h.01' }],
-  headphones: [{ d: 'M4 17v-4a8 8 0 0 1 16 0v4' }, { d: 'M4 15h3v5H5a1 1 0 0 1-1-1z' }, { d: 'M20 15h-3v5h2a1 1 0 0 0 1-1z' }],
-  book: [{ d: 'M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z' }, { d: 'M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z' }],
+  server: [
+    { rect: [4, 4, 16, 7, 2] },
+    { rect: [4, 13, 16, 7, 2] },
+    { d: 'M8 7.5h.01' },
+    { d: 'M8 16.5h.01' },
+  ],
+  headphones: [
+    { d: 'M4 17v-4a8 8 0 0 1 16 0v4' },
+    { d: 'M4 15h3v5H5a1 1 0 0 1-1-1z' },
+    { d: 'M20 15h-3v5h2a1 1 0 0 0 1-1z' },
+  ],
+  book: [
+    { d: 'M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z' },
+    { d: 'M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z' },
+  ],
   play: [{ d: 'M7 4.5v15l12.5-7.5z', fill: true }],
   pause: [{ d: 'M8 5v14' }, { d: 'M16 5v14' }],
   skipPrev: [{ d: 'M18 19L8 12l10-7z', fill: true }, { d: 'M6 5v14' }],
   skipNext: [{ d: 'M6 5l10 7-10 7z', fill: true }, { d: 'M18 5v14' }],
   replay30: [{ d: 'M4.5 12a7.5 7.5 0 1 0 2.4-5.5' }, { d: 'M4.5 3.5V8H9' }],
   forward30: [{ d: 'M19.5 12a7.5 7.5 0 1 1-2.4-5.5' }, { d: 'M19.5 3.5V8H15' }],
-  eye: [{ d: 'M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z' }, { circle: [12, 12, 3] }],
-  eyeOff: [{ d: 'M4 4l16 16' }, { d: 'M9.9 5.7A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 7.1C4 8.9 2.5 12 2.5 12s3.5 6.5 9.5 6.5a9.4 9.4 0 0 0 4.3-1' }],
-  logout: [{ d: 'M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4' }, { d: 'M10 16l-4-4 4-4' }, { d: 'M6 12h10' }],
-  more: [{ circle: [5.5, 12, 1.4], fill: true }, { circle: [12, 12, 1.4], fill: true }, { circle: [18.5, 12, 1.4], fill: true }],
+  eye: [
+    { d: 'M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z' },
+    { circle: [12, 12, 3] },
+  ],
+  eyeOff: [
+    { d: 'M4 4l16 16' },
+    {
+      d: 'M9.9 5.7A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 7.1C4 8.9 2.5 12 2.5 12s3.5 6.5 9.5 6.5a9.4 9.4 0 0 0 4.3-1',
+    },
+  ],
+  logout: [
+    { d: 'M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4' },
+    { d: 'M10 16l-4-4 4-4' },
+    { d: 'M6 12h10' },
+  ],
+  more: [
+    { circle: [5.5, 12, 1.4], fill: true },
+    { circle: [12, 12, 1.4], fill: true },
+    { circle: [18.5, 12, 1.4], fill: true },
+  ],
   plus: [{ d: 'M12 5v14M5 12h14' }],
   pencil: [{ d: 'M4 20h4L18.6 9.4a2.1 2.1 0 0 0-3-3L5 17v3z' }, { d: 'M14 8l3 3' }],
   trash: [{ d: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3' }],
-  folder: [{ d: 'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z' }],
+  folder: [
+    {
+      d: 'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z',
+    },
+  ],
   quote: [{ d: 'M4 18v-5h5v5H4zM4 13c0-4 1.6-6.4 5-7.5M14 18v-5h5v5h-5zM14 13c0-4 1.6-6.4 5-7.5' }],
   cloud: [{ d: 'M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 17.8 8.5 4.5 4.5 0 0 1 17 18z' }],
   bars: [{ d: 'M6 18V11M10 18V6M14 18v-9M18 18v-5' }],
@@ -52,12 +84,20 @@ const ICONS = {
   list: [{ d: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01' }],
   undo: [{ d: 'M9 14L4 9l5-5' }, { d: 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11' }],
   file: [{ d: 'M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z' }, { d: 'M14 3v5h5' }],
-  openBook: [{ d: 'M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z' }, { d: 'M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z' }],
+  openBook: [
+    { d: 'M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z' },
+    { d: 'M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z' },
+  ],
   scan: [{ d: 'M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3' }, { d: 'M18 3v4h-4M6 21v-4h4' }],
   /** Audio waveform (prototype WAVE): making an audiobook. */
   wave: [{ d: 'M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2' }],
   /** Two arrows round a circle (prototype SYNC): read-along ready. */
-  sync: [{ d: 'M4 12a8 8 0 0 1 13.7-5.6L20 8.5' }, { d: 'M20 4v4.5h-4.5' }, { d: 'M20 12a8 8 0 0 1-13.7 5.6L4 15.5' }, { d: 'M4 20v-4.5h4.5' }],
+  sync: [
+    { d: 'M4 12a8 8 0 0 1 13.7-5.6L20 8.5' },
+    { d: 'M20 4v4.5h-4.5' },
+    { d: 'M20 12a8 8 0 0 1-13.7 5.6L4 15.5' },
+    { d: 'M4 20v-4.5h4.5' },
+  ],
   stop: [{ rect: [6, 6, 12, 12, 2] }],
   sparkle: [
     { d: 'M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z' },
@@ -67,18 +107,57 @@ const ICONS = {
 
 export type IconName = keyof typeof ICONS;
 
-export function Icon({ name, size = 24, color, strokeWidth = 1.5 }: { name: IconName; size?: number; color: string; strokeWidth?: number }) {
+export function Icon({
+  name,
+  size = 24,
+  color,
+  strokeWidth = 1.5,
+}: {
+  name: IconName;
+  size?: number;
+  color: string;
+  strokeWidth?: number;
+}) {
   const shapes: Shape[] = ICONS[name];
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+    <Svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       {shapes.map((s, i) => {
         const fill = s.fill ? color : 'none';
         if ('d' in s) return <Path key={i} d={s.d} fill={fill} />;
-        if ('circle' in s) return <Circle key={i} cx={s.circle[0]} cy={s.circle[1]} r={s.circle[2]} fill={fill} />;
-        return <Rect key={i} x={s.rect[0]} y={s.rect[1]} width={s.rect[2]} height={s.rect[3]} rx={s.rect[4]} fill={fill} />;
+        if ('circle' in s)
+          return <Circle key={i} cx={s.circle[0]} cy={s.circle[1]} r={s.circle[2]} fill={fill} />;
+        return (
+          <Rect
+            key={i}
+            x={s.rect[0]}
+            y={s.rect[1]}
+            width={s.rect[2]}
+            height={s.rect[3]}
+            rx={s.rect[4]}
+            fill={fill}
+          />
+        );
       })}
       {name === 'replay30' || name === 'forward30' ? (
-        <SvgText x={12} y={15.2} textAnchor="middle" fontSize={7.5} fontWeight="700" fontFamily={FONT_FAMILY} stroke="none" fill={color}>
+        <SvgText
+          x={12}
+          y={15.2}
+          textAnchor="middle"
+          fontSize={7.5}
+          fontWeight="700"
+          fontFamily={FONT_FAMILY}
+          stroke="none"
+          fill={color}
+        >
           30
         </SvgText>
       ) : null}

@@ -39,16 +39,26 @@ export function LargeTitleScreen({
   const y = useRef(new Animated.Value(0)).current;
   const lift = y.interpolate({ inputRange: [24, 40], outputRange: [0, 1], extrapolate: 'clamp' });
   // The title block is 52dp and starts 28dp under the bar, so the sticky block reaches the bar after 24dp.
-  const stick = y.interpolate({ inputRange: [24, 25], outputRange: [0, 1], extrapolateLeft: 'clamp', extrapolateRight: 'extend' });
+  const stick = y.interpolate({
+    inputRange: [24, 25],
+    outputRange: [0, 1],
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'extend',
+  });
 
   return (
     <View className="flex-1 bg-bg">
       <Animated.ScrollView
         ref={scrollRef as never}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingTop: insets.top + BAR - 28, paddingBottom: 32 + bottomInset }}
+        contentContainerStyle={{
+          paddingTop: insets.top + BAR - 28,
+          paddingBottom: 32 + bottomInset,
+        }}
         scrollEventThrottle={16}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y } } }], { useNativeDriver: true })}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y } } }], {
+          useNativeDriver: true,
+        })}
         refreshControl={
           onRefresh ? (
             <RefreshControl
@@ -61,22 +71,48 @@ export function LargeTitleScreen({
           ) : undefined
         }
       >
-        <Text variant="display" accessibilityRole="header" className="px-4 pb-3" style={{ marginRight: actions ? 64 : 0 }}>
+        <Text
+          variant="display"
+          accessibilityRole="header"
+          className="px-4 pb-3"
+          style={{ marginRight: actions ? 64 : 0 }}
+        >
           {title}
         </Text>
         {sticky ? (
-          <Animated.View style={{ zIndex: 10, backgroundColor: colors.bg, transform: [{ translateY: stick }] }}>{sticky}</Animated.View>
+          <Animated.View
+            style={{ zIndex: 10, backgroundColor: colors.bg, transform: [{ translateY: stick }] }}
+          >
+            {sticky}
+          </Animated.View>
         ) : null}
         <View style={{ zIndex: 0 }}>{children}</View>
       </Animated.ScrollView>
 
       {/* Top bar: clear until the content scrolls under it. */}
-      <View pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0, paddingTop: insets.top }}>
+      <View
+        pointerEvents="box-none"
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, paddingTop: insets.top }}
+      >
         <Animated.View
           pointerEvents="none"
-          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: lift, backgroundColor: colors.bg, borderBottomWidth: 1, borderBottomColor: colors.border }}
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            opacity: lift,
+            backgroundColor: colors.bg,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+          }}
         />
-        <View pointerEvents="box-none" className="flex-row items-center gap-1 px-1" style={{ height: BAR }}>
+        <View
+          pointerEvents="box-none"
+          className="flex-row items-center gap-1 px-1"
+          style={{ height: BAR }}
+        >
           <Animated.View style={{ flex: 1, marginLeft: 12, opacity: lift }} pointerEvents="none">
             <Text variant="bar-title" numberOfLines={1} importantForAccessibility="no">
               {title}
@@ -90,7 +126,15 @@ export function LargeTitleScreen({
 }
 
 /** Small top bar (64dp) for stack screens: back button + optional title. */
-export function TopBar({ title, onBack, actions }: { title?: string; onBack?: () => void; actions?: ReactNode }) {
+export function TopBar({
+  title,
+  onBack,
+  actions,
+}: {
+  title?: string;
+  onBack?: () => void;
+  actions?: ReactNode;
+}) {
   const insets = useSafeAreaInsets();
   return (
     <View className="bg-bg" style={{ paddingTop: insets.top }}>

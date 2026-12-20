@@ -54,15 +54,25 @@ export function CardEditor({
     setBusy(true);
     try {
       if (card) {
-        const next = await client.updateCard(card.id, { question: question.trim(), answer: answer.trim(), suspended });
+        const next = await client.updateCard(card.id, {
+          question: question.trim(),
+          answer: answer.trim(),
+          suspended,
+        });
         onSaved(next, false, next.suspended !== card.suspended);
       } else {
-        let next = await client.createCard({ bookId, question: question.trim(), answer: answer.trim() });
+        let next = await client.createCard({
+          bookId,
+          question: question.trim(),
+          answer: answer.trim(),
+        });
         if (suspended) next = await client.updateCard(next.id, { suspended: true });
         onSaved(next, true, false);
       }
     } catch (err) {
-      setErrors({ form: err instanceof Error ? err.message : 'Couldn’t save the card. Try again.' });
+      setErrors({
+        form: err instanceof Error ? err.message : 'Couldn’t save the card. Try again.',
+      });
     } finally {
       setBusy(false);
     }
@@ -76,7 +86,9 @@ export function CardEditor({
       closeButton={false}
       footer={
         <View className="flex-1 flex-row items-center gap-3">
-          {card && onDelete ? <Button variant="danger" label="Delete" onPress={() => onDelete(card)} /> : null}
+          {card && onDelete ? (
+            <Button variant="danger" label="Delete" onPress={() => onDelete(card)} />
+          ) : null}
           <View className="flex-1" />
           <Button label="Cancel" onPress={onClose} />
           <Button label="Save" variant="primary" loading={busy} onPress={save} />

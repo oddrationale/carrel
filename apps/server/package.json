@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
+  "files": [
+    "dist",
+    "drizzle"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "scripts": {
@@ -40,9 +44,5 @@
     "typescript": "^5.9.3",
     "vite-plus": "catalog:",
     "vitest": "catalog:"
-  },
-  "files": [
-    "dist",
-    "drizzle"
-  ]
+  }
 }

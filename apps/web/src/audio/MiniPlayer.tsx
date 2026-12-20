@@ -1,19 +1,19 @@
-import { Link } from '@tanstack/react-router'
-import { X } from 'lucide-react'
-import { audio, chapterInfo, useAudio } from './engine'
-import { Cover } from '../components/Cover'
-import { PauseGlyph, PlayGlyph, Replay30 } from '../components/icons'
-import { left } from '../lib/format'
+import { Link } from '@tanstack/react-router';
+import { X } from 'lucide-react';
+import { audio, chapterInfo, useAudio } from './engine';
+import { Cover } from '../components/Cover';
+import { PauseGlyph, PlayGlyph, Replay30 } from '../components/icons';
+import { left } from '../lib/format';
 
 /** Persistent bar for the audiobook that's playing (or paused). Opens the full player. */
 export function MiniPlayer() {
-  const s = useAudio()
-  if (!s.editionId || !s.book) return null
-  const info = chapterInfo(s)
-  const frac = s.durationMs ? s.positionMs / s.durationMs : 0
+  const s = useAudio();
+  if (!s.editionId || !s.book) return null;
+  const info = chapterInfo(s);
+  const frac = s.durationMs ? s.positionMs / s.durationMs : 0;
   const sub = info.chapter
     ? `${info.chapter.title} · ${left(info.leftInChapterMs)} left`
-    : `${left(info.leftInBookMs)} left`
+    : `${left(info.leftInBookMs)} left`;
   return (
     <div className="fixed inset-x-0 bottom-20 z-20 px-2 pb-2 lg:bottom-0 lg:left-[248px] lg:px-10 lg:pb-4">
       <div
@@ -27,12 +27,22 @@ export function MiniPlayer() {
           className="absolute inset-0 rounded-[18px] focus-visible:outline-offset-[-3px]"
           aria-label={`Open player: ${s.book.title}`}
         />
-        <Cover book={s.book} variant="thumb" size="sm" className="pointer-events-none relative w-9 lg:w-10" />
+        <Cover
+          book={s.book}
+          variant="thumb"
+          size="sm"
+          className="pointer-events-none relative w-9 lg:w-10"
+        />
         <div className="pointer-events-none relative min-w-0 flex-1">
           <p className="truncate text-body-strong">{s.book.title}</p>
           <p className="truncate text-caption text-text-muted">{sub}</p>
         </div>
-        <button type="button" className="iconbtn relative" aria-label="Back 30 seconds" onClick={() => audio.skip(-30_000)}>
+        <button
+          type="button"
+          className="iconbtn relative"
+          aria-label="Back 30 seconds"
+          onClick={() => audio.skip(-30_000)}
+        >
           <Replay30 size={24} />
         </button>
         <button
@@ -45,7 +55,12 @@ export function MiniPlayer() {
           {s.playing ? <PauseGlyph size={26} /> : <PlayGlyph size={26} />}
         </button>
         {!s.playing && (
-          <button type="button" className="iconbtn iconbtn-sm relative hidden text-text-muted sm:inline-flex" aria-label="Close player" onClick={() => audio.close()}>
+          <button
+            type="button"
+            className="iconbtn iconbtn-sm relative hidden text-text-muted sm:inline-flex"
+            aria-label="Close player"
+            onClick={() => audio.close()}
+          >
             <X size={20} />
           </button>
         )}
@@ -54,5 +69,5 @@ export function MiniPlayer() {
         </span>
       </div>
     </div>
-  )
+  );
 }

@@ -1,57 +1,78 @@
-import type { ReaderTheme } from './types.js'
+import type { ReaderTheme } from './types.js';
 
 export interface Palette {
-  bg: string
-  ink: string
-  muted: string
-  accent: string
-  tonal: string
-  border: string
-  scheme: 'light' | 'dark'
+  bg: string;
+  ink: string;
+  muted: string;
+  accent: string;
+  tonal: string;
+  border: string;
+  scheme: 'light' | 'dark';
   /** How the tonal search-hit fill blends with the text under it. */
-  blend: 'multiply' | 'screen'
+  blend: 'multiply' | 'screen';
   /**
    * Read-along tint, as drawn: the overlay sits on top of the text and blends (`blend`), so this is
    * the fill that comes out as the `--spoken` token on the page (#cdebe0 on light paper, #1f4a3e on
    * dark). Sepia uses the light fill, which gives a soft green (#c8dec2) on the sepia paper.
    */
-  spoken: string
+  spoken: string;
 }
 
 // Values from docs/design/ds/tokens.css (sepia paper/ink are `--reader-sepia-*`).
 export const palettes: Record<ReaderTheme, Palette> = {
   light: {
-    bg: '#fafaf9', ink: '#1c1c1a', muted: '#62625d', accent: '#1d6b57', tonal: '#e3f1ec',
-    border: '#e4e4e0', scheme: 'light', blend: 'multiply', spoken: '#d1f0e5',
+    bg: '#fafaf9',
+    ink: '#1c1c1a',
+    muted: '#62625d',
+    accent: '#1d6b57',
+    tonal: '#e3f1ec',
+    border: '#e4e4e0',
+    scheme: 'light',
+    blend: 'multiply',
+    spoken: '#d1f0e5',
   },
   sepia: {
-    bg: '#f4ecd8', ink: '#4a3b2a', muted: '#7a6a55', accent: '#1d6b57', tonal: '#dde5cf',
-    border: '#e2d6bb', scheme: 'light', blend: 'multiply', spoken: '#d1f0e5',
+    bg: '#f4ecd8',
+    ink: '#4a3b2a',
+    muted: '#7a6a55',
+    accent: '#1d6b57',
+    tonal: '#dde5cf',
+    border: '#e2d6bb',
+    scheme: 'light',
+    blend: 'multiply',
+    spoken: '#d1f0e5',
   },
   dark: {
-    bg: '#111113', ink: '#ededec', muted: '#a1a1a6', accent: '#5fc7a8', tonal: '#16302a',
-    border: '#2c2c31', scheme: 'dark', blend: 'screen', spoken: '#0f3d2e',
+    bg: '#111113',
+    ink: '#ededec',
+    muted: '#a1a1a6',
+    accent: '#5fc7a8',
+    tonal: '#16302a',
+    border: '#2c2c31',
+    scheme: 'dark',
+    blend: 'screen',
+    spoken: '#0f3d2e',
   },
-}
+};
 
-export const DEFAULT_FONT_SIZE = 18
+export const DEFAULT_FONT_SIZE = 18;
 /** 18/28: the reader's line grid. */
-export const lineHeightFor = (fontSize: number) => Math.round((fontSize * 28) / 18)
+export const lineHeightFor = (fontSize: number) => Math.round((fontSize * 28) / 18);
 /** Measure: ~36em of text plus 24px side padding each side. */
-export const SIDE_PADDING = 24
-export const maxInlineSizeFor = (fontSize: number) => Math.round(fontSize * 36 + SIDE_PADDING * 2)
+export const SIDE_PADDING = 24;
+export const maxInlineSizeFor = (fontSize: number) => Math.round(fontSize * 36 + SIDE_PADDING * 2);
 
 export const fontUrls = {
   roman: new URL('../fonts/Literata.woff2', import.meta.url).href,
   italic: new URL('../fonts/Literata-Italic.woff2', import.meta.url).href,
-}
+};
 
-const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 /** CSS injected after the book's own styles (so it wins where it must). */
 export function bookCss(theme: ReaderTheme, fontSize: number, viewportHeight = 0): string {
-  const p = palettes[theme]
-  const lh = lineHeightFor(fontSize)
+  const p = palettes[theme];
+  const lh = lineHeightFor(fontSize);
   return `
 @namespace epub "http://www.idpf.org/2007/ops";
 @font-face {
@@ -164,12 +185,12 @@ aside[epub|type~="note"], aside[epub|type~="rearnote"] { display: none; }
 }
 [data-carrel-ui] button span { color: ${p.muted} !important; font: 400 13px/18px ${SANS}; }
 [data-carrel-ui] button:focus-visible { outline: 2px solid ${p.accent}; outline-offset: 2px; }
-`
+`;
 }
 
 /** Fades over the scrolled text: 28px at the bottom, 12px at the top once scrolled. */
 export function fadeMask(scrolled: boolean): string {
   return scrolled
     ? 'linear-gradient(to bottom, transparent, #000 12px, #000 calc(100% - 28px), transparent)'
-    : 'linear-gradient(to bottom, #000 calc(100% - 28px), transparent)'
+    : 'linear-gradient(to bottom, #000 calc(100% - 28px), transparent)';
 }

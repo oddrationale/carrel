@@ -1,7 +1,15 @@
 import { cssVars, dark, light, type Palette } from '@carrel/ui-tokens';
 import * as SystemUI from 'expo-system-ui';
 import { VariableContextProvider } from 'nativewind';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Appearance, useColorScheme } from 'react-native';
 
 import { KEYS, storage } from '@/lib/storage';

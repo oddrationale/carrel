@@ -1,150 +1,151 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
-import { BookOpen, Check, Pencil, Undo2, X } from 'lucide-react'
-import type { Rating, ReviewDone, ReviewItem } from '@carrel/shared'
-import { api, errorMessage, invalidateStudy, queryClient, qk } from '../lib/api'
-import { reviewRoute } from '../router'
-import { CardEditor } from '../components/CardEditor'
-import { Spinner } from '../components/ui'
-import { useSnack } from '../components/Snackbar'
-import { plural } from '../lib/format'
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { BookOpen, Check, Pencil, Undo2, X } from 'lucide-react';
+import type { Rating, ReviewDone, ReviewItem } from '@carrel/shared';
+import { api, errorMessage, invalidateStudy, queryClient, qk } from '../lib/api';
+import { reviewRoute } from '../router';
+import { CardEditor } from '../components/CardEditor';
+import { Spinner } from '../components/ui';
+import { useSnack } from '../components/Snackbar';
+import { plural } from '../lib/format';
 
 const GRADES: { rating: Rating; label: string; key: string }[] = [
   { rating: 'again', label: 'Again', key: '1' },
   { rating: 'hard', label: 'Hard', key: '2' },
   { rating: 'good', label: 'Good', key: '3' },
   { rating: 'easy', label: 'Easy', key: '4' },
-]
+];
 
 export function ReviewPage() {
-  const { deckId } = reviewRoute.useSearch()
-  const navigate = useNavigate()
-  const say = useSnack()
-  const [item, setItem] = useState<ReviewItem | null>(null)
-  const [remaining, setRemaining] = useState(0)
-  const [done, setDone] = useState<ReviewDone | null>(null)
-  const [phase, setPhase] = useState<'loading' | 'card' | 'done' | 'error'>('loading')
-  const [revealed, setRevealed] = useState(false)
-  const [reviewed, setReviewed] = useState(0)
-  const [canUndo, setCanUndo] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [editing, setEditing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const lastBook = useRef<{ id: string; title: string } | null>(null)
-  const shownAt = useRef(Date.now())
-  const answerRef = useRef<HTMLDivElement>(null)
-  const questionRef = useRef<HTMLHeadingElement>(null)
+  const { deckId } = reviewRoute.useSearch();
+  const navigate = useNavigate();
+  const say = useSnack();
+  const [item, setItem] = useState<ReviewItem | null>(null);
+  const [remaining, setRemaining] = useState(0);
+  const [done, setDone] = useState<ReviewDone | null>(null);
+  const [phase, setPhase] = useState<'loading' | 'card' | 'done' | 'error'>('loading');
+  const [revealed, setRevealed] = useState(false);
+  const [reviewed, setReviewed] = useState(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const lastBook = useRef<{ id: string; title: string } | null>(null);
+  const shownAt = useRef(Date.now());
+  const answerRef = useRef<HTMLDivElement>(null);
+  const questionRef = useRef<HTMLHeadingElement>(null);
 
   const show = useCallback((next: ReviewItem | null, rem: number) => {
-    setItem(next)
-    setRemaining(rem)
-    setRevealed(false)
-    shownAt.current = Date.now()
+    setItem(next);
+    setRemaining(rem);
+    setRevealed(false);
+    shownAt.current = Date.now();
     if (next) {
-      lastBook.current = { id: next.card.bookId, title: next.bookTitle ?? '' }
-      setPhase('card')
+      lastBook.current = { id: next.card.bookId, title: next.bookTitle ?? '' };
+      setPhase('card');
     }
-  }, [])
+  }, []);
 
   const loadNext = useCallback(async () => {
-    const r = await api.reviewNext(deckId)
-    setDone(r.done)
-    show(r.item, r.remaining)
-    if (!r.item) setPhase('done')
-  }, [deckId, show])
+    const r = await api.reviewNext(deckId);
+    setDone(r.done);
+    show(r.item, r.remaining);
+    if (!r.item) setPhase('done');
+  }, [deckId, show]);
 
   useEffect(() => {
     loadNext().catch((e) => {
-      setError(errorMessage(e))
-      setPhase('error')
-    })
-  }, [loadNext])
+      setError(errorMessage(e));
+      setPhase('error');
+    });
+  }, [loadNext]);
 
   useEffect(() => {
-    if (phase === 'card') (revealed ? answerRef.current : questionRef.current)?.focus({ preventScroll: true })
-  }, [phase, revealed, item?.card.id])
+    if (phase === 'card')
+      (revealed ? answerRef.current : questionRef.current)?.focus({ preventScroll: true });
+  }, [phase, revealed, item?.card.id]);
 
   const grade = useCallback(
     async (rating: Rating) => {
-      if (!item || busy) return
-      setBusy(true)
+      if (!item || busy) return;
+      setBusy(true);
       try {
-        const r = await api.review(item.card.id, rating, Date.now() - shownAt.current, deckId)
-        setReviewed((n) => n + 1)
-        setCanUndo(true)
-        if (r.next) show(r.next, r.remaining)
+        const r = await api.review(item.card.id, rating, Date.now() - shownAt.current, deckId);
+        setReviewed((n) => n + 1);
+        setCanUndo(true);
+        if (r.next) show(r.next, r.remaining);
         else {
-          const n = await api.reviewNext(deckId)
-          setDone(n.done)
-          setItem(null)
-          setPhase('done')
+          const n = await api.reviewNext(deckId);
+          setDone(n.done);
+          setItem(null);
+          setPhase('done');
         }
-        void invalidateStudy()
-        void queryClient.invalidateQueries({ queryKey: qk.book(item.card.bookId) })
+        void invalidateStudy();
+        void queryClient.invalidateQueries({ queryKey: qk.book(item.card.bookId) });
       } catch (e) {
-        say(errorMessage(e))
+        say(errorMessage(e));
       } finally {
-        setBusy(false)
+        setBusy(false);
       }
     },
     [item, busy, deckId, show, say],
-  )
+  );
 
   const undo = useCallback(async () => {
-    if (!canUndo || busy) return
-    setBusy(true)
+    if (!canUndo || busy) return;
+    setBusy(true);
     try {
-      await api.undoReview()
-      setReviewed((n) => Math.max(0, n - 1))
-      setCanUndo(false)
-      await loadNext()
-      void invalidateStudy()
+      await api.undoReview();
+      setReviewed((n) => Math.max(0, n - 1));
+      setCanUndo(false);
+      await loadNext();
+      void invalidateStudy();
     } catch (e) {
-      say(errorMessage(e, 'Nothing to undo.'))
+      say(errorMessage(e, 'Nothing to undo.'));
     } finally {
-      setBusy(false)
+      setBusy(false);
     }
-  }, [canUndo, busy, loadNext, say])
+  }, [canUndo, busy, loadNext, say]);
 
   const exit = useCallback(() => {
-    if (deckId) void navigate({ to: '/study/decks/$deckId', params: { deckId } })
-    else void navigate({ to: '/study' })
-  }, [deckId, navigate])
+    if (deckId) void navigate({ to: '/study/decks/$deckId', params: { deckId } });
+    else void navigate({ to: '/study' });
+  }, [deckId, navigate]);
 
   // Keyboard: Space / Enter show the answer, 1–4 grade, U undo, E edit, Esc leave.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (editing || e.ctrlKey || e.metaKey || e.altKey) return
-      const t = e.target as HTMLElement
-      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return
-      const k = e.key.toLowerCase()
-      if (k === 'escape') return exit()
-      if (k === 'u') return void undo()
-      if (phase !== 'card') return
+      if (editing || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement;
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return;
+      const k = e.key.toLowerCase();
+      if (k === 'escape') return exit();
+      if (k === 'u') return void undo();
+      if (phase !== 'card') return;
       if ((k === ' ' || k === 'enter') && !revealed) {
-        if (t.closest('button') && t.getAttribute('data-show') == null && k === 'enter') return
-        e.preventDefault()
-        setRevealed(true)
-        return
+        if (t.closest('button') && t.getAttribute('data-show') == null && k === 'enter') return;
+        e.preventDefault();
+        setRevealed(true);
+        return;
       }
-      if (k === 'e') return setEditing(true)
+      if (k === 'e') return setEditing(true);
       if (revealed) {
-        const g = GRADES.find((x) => x.key === k)
+        const g = GRADES.find((x) => x.key === k);
         if (g) {
-          e.preventDefault()
-          void grade(g.rating)
+          e.preventDefault();
+          void grade(g.rating);
         } else if (k === ' ') {
-          e.preventDefault()
-          void grade('good')
+          e.preventDefault();
+          void grade('good');
         }
       }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [phase, revealed, grade, undo, exit, editing])
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [phase, revealed, grade, undo, exit, editing]);
 
-  const total = reviewed + remaining
-  const position = Math.min(total, reviewed + 1)
+  const total = reviewed + remaining;
+  const position = Math.min(total, reviewed + 1);
 
   return (
     <div className="flex min-h-dvh flex-col bg-bg">
@@ -152,16 +153,33 @@ export function ReviewPage() {
         <button type="button" className="iconbtn" onClick={exit} aria-label="Close review">
           <X size={24} />
         </button>
-        <h1 className="ml-2 min-w-0 flex-1 truncate text-bar-title" aria-live="polite" data-testid="review-title">
+        <h1
+          className="ml-2 min-w-0 flex-1 truncate text-bar-title"
+          aria-live="polite"
+          data-testid="review-title"
+        >
           {phase === 'card' ? `Review · ${position} of ${total}` : 'Review'}
         </h1>
         {canUndo && (
-          <button type="button" className="btn btn-sm btn-text" onClick={() => void undo()} disabled={busy} aria-keyshortcuts="U" data-testid="undo">
+          <button
+            type="button"
+            className="btn btn-sm btn-text"
+            onClick={() => void undo()}
+            disabled={busy}
+            aria-keyshortcuts="U"
+            data-testid="undo"
+          >
             <Undo2 size={18} /> Undo
           </button>
         )}
         {phase === 'card' && (
-          <button type="button" className="iconbtn" onClick={() => setEditing(true)} aria-label="Edit card" aria-keyshortcuts="E">
+          <button
+            type="button"
+            className="iconbtn"
+            onClick={() => setEditing(true)}
+            aria-label="Edit card"
+            aria-keyshortcuts="E"
+          >
             <Pencil size={20} />
           </button>
         )}
@@ -169,7 +187,10 @@ export function ReviewPage() {
       {phase === 'card' && (
         <div className="mx-auto h-1 w-full max-w-[720px] px-4">
           <div className="h-1 overflow-hidden rounded-full bg-track">
-            <div className="h-full rounded-full bg-progress transition-[width] duration-300" style={{ width: `${total ? (reviewed / total) * 100 : 0}%` }} />
+            <div
+              className="h-full rounded-full bg-progress transition-[width] duration-300"
+              style={{ width: `${total ? (reviewed / total) * 100 : 0}%` }}
+            />
           </div>
         </div>
       )}
@@ -197,13 +218,26 @@ export function ReviewPage() {
               aria-label="Flashcard"
             >
               <p className="overline">Question</p>
-              <h2 ref={questionRef} tabIndex={-1} className="text-[20px] leading-7 font-semibold outline-none sm:text-[24px] sm:leading-8" data-testid="review-question">
+              <h2
+                ref={questionRef}
+                tabIndex={-1}
+                className="text-[20px] leading-7 font-semibold outline-none sm:text-[24px] sm:leading-8"
+                data-testid="review-question"
+              >
                 {item.card.question}
               </h2>
               {revealed && (
-                <div ref={answerRef} tabIndex={-1} className="mt-2 border-t border-border pt-5 outline-none" aria-live="polite">
+                <div
+                  ref={answerRef}
+                  tabIndex={-1}
+                  className="mt-2 border-t border-border pt-5 outline-none"
+                  aria-live="polite"
+                >
                   <p className="overline !text-primary">Answer</p>
-                  <p className="mt-2 text-[17px] leading-[26px] whitespace-pre-line sm:text-[19px] sm:leading-[30px]" data-testid="review-answer">
+                  <p
+                    className="mt-2 text-[17px] leading-[26px] whitespace-pre-line sm:text-[19px] sm:leading-[30px]"
+                    data-testid="review-answer"
+                  >
                     {item.card.answer}
                   </p>
                 </div>
@@ -228,7 +262,11 @@ export function ReviewPage() {
                   Show answer
                 </button>
               ) : (
-                <div className="grid grid-cols-4 gap-2" role="group" aria-label="How well did you remember?">
+                <div
+                  className="grid grid-cols-4 gap-2"
+                  role="group"
+                  aria-label="How well did you remember?"
+                >
                   {GRADES.map((g) => (
                     <button
                       key={g.rating}
@@ -240,18 +278,24 @@ export function ReviewPage() {
                       data-testid={`grade-${g.rating}`}
                     >
                       {g.label}
-                      <small className="text-[14px] leading-5 font-normal text-text-muted">{item.intervals[g.rating]}</small>
+                      <small className="text-[14px] leading-5 font-normal text-text-muted">
+                        {item.intervals[g.rating]}
+                      </small>
                     </button>
                   ))}
                 </div>
               )}
               <p className="mt-3 hidden text-center text-[12px] leading-4 text-text-muted sm:block">
-                {revealed ? 'Keys: 1 Again · 2 Hard · 3 Good · 4 Easy · U Undo' : 'Space shows the answer · E edits the card'}
+                {revealed
+                  ? 'Keys: 1 Again · 2 Hard · 3 Good · 4 Easy · U Undo'
+                  : 'Space shows the answer · E edits the card'}
               </p>
             </div>
           </>
         )}
-        {phase === 'done' && <Done done={done} reviewed={reviewed} book={lastBook.current} onDone={exit} />}
+        {phase === 'done' && (
+          <Done done={done} reviewed={reviewed} book={lastBook.current} onDone={exit} />
+        )}
       </main>
 
       {item && (
@@ -262,27 +306,48 @@ export function ReviewPage() {
           bookId={item.card.bookId}
           onSaved={(c) => {
             if (c.suspended) {
-              void loadNext()
-            } else setItem((it) => (it ? { ...it, card: c } : it))
+              void loadNext();
+            } else setItem((it) => (it ? { ...it, card: c } : it));
           }}
           onDeleted={() => void loadNext()}
         />
       )}
     </div>
-  )
+  );
 }
 
-function Done({ done, reviewed, book, onDone }: { done: ReviewDone | null; reviewed: number; book: { id: string; title: string } | null; onDone: () => void }) {
-  const total = done?.total ?? 0
-  const sessionHad = reviewed > 0 || total > 0
+function Done({
+  done,
+  reviewed,
+  book,
+  onDone,
+}: {
+  done: ReviewDone | null;
+  reviewed: number;
+  book: { id: string; title: string } | null;
+  onDone: () => void;
+}) {
+  const total = done?.total ?? 0;
+  const sessionHad = reviewed > 0 || total > 0;
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 pb-16 text-center" data-testid="review-done">
+    <div
+      className="flex flex-1 flex-col items-center justify-center gap-3 pb-16 text-center"
+      data-testid="review-done"
+    >
       <div className="mb-3 flex h-20 w-20 items-center justify-center rounded-full bg-tonal text-primary">
         <Check size={36} strokeWidth={2} />
       </div>
       <h2 className="text-title">{reviewed > 0 ? 'Review complete' : 'All done for today'}</h2>
-      {sessionHad && total > 0 && <p className="text-body text-text-muted">You remembered {done!.firstTry} of {total} on the first try.</p>}
-      {!sessionHad && <p className="text-body text-text-muted">Nothing is due right now. Cards come back here when it’s time.</p>}
+      {sessionHad && total > 0 && (
+        <p className="text-body text-text-muted">
+          You remembered {done!.firstTry} of {total} on the first try.
+        </p>
+      )}
+      {!sessionHad && (
+        <p className="text-body text-text-muted">
+          Nothing is due right now. Cards come back here when it’s time.
+        </p>
+      )}
       {done && done.again > 0 && (
         <p className="text-caption text-text-muted" data-testid="again-line">
           {plural(done.again, 'card')} to try again in 10 minutes.
@@ -299,5 +364,5 @@ function Done({ done, reviewed, book, onDone }: { done: ReviewDone | null; revie
         )}
       </div>
     </div>
-  )
+  );
 }

@@ -19,7 +19,11 @@ import { extractParagraphs, extractParagraphsDetail } from '../src/worker/epub.j
 
 /** Word timings as a provider would return them: whitespace tokens, evenly spaced. */
 function fakeWords(text: string, msPerWord = 300): WordTiming[] {
-  return (text.match(/\S+/g) ?? []).map((w, i) => ({ text: w, start: (i * msPerWord) / 1000, end: ((i + 1) * msPerWord - 50) / 1000 }));
+  return (text.match(/\S+/g) ?? []).map((w, i) => ({
+    text: w,
+    start: (i * msPerWord) / 1000,
+    end: ((i + 1) * msPerWord - 50) / 1000,
+  }));
 }
 
 const chapter = (paras: string[]): ScriptChapter => ({
@@ -42,7 +46,10 @@ describe('ceiling', () => {
 });
 
 describe('chunking', () => {
-  const paras = Array.from({ length: 10 }, (_, i) => `Paragraph ${i} ${'word '.repeat(40).trim()}.`);
+  const paras = Array.from(
+    { length: 10 },
+    (_, i) => `Paragraph ${i} ${'word '.repeat(40).trim()}.`,
+  );
 
   it('packs whole paragraphs up to the limit (ElevenLabs)', () => {
     const ch = chapter(paras);
@@ -52,7 +59,12 @@ describe('chunking', () => {
     // every paragraph appears once, in order, separated by blank lines
     expect(chunks.flatMap((c) => c.pieces.map((p) => p.pi))).toEqual(paras.map((_, i) => i));
     expect(chunks.map((c) => c.text).join('\n\n')).toBe(paras.join('\n\n'));
-    for (const c of chunks) c.pieces.forEach((p, k) => expect(c.text.slice(c.offsets[k]!, c.offsets[k]! + (p.to - p.from))).toBe(ch.paras[p.pi]!.speak.slice(p.from, p.to)));
+    for (const c of chunks)
+      c.pieces.forEach((p, k) =>
+        expect(c.text.slice(c.offsets[k]!, c.offsets[k]! + (p.to - p.from))).toBe(
+          ch.paras[p.pi]!.speak.slice(p.from, p.to),
+        ),
+      );
   });
 
   it('sends one paragraph per request (Microsoft)', () => {
@@ -66,7 +78,9 @@ describe('chunking', () => {
     expect(pieces.length).toBeGreaterThan(1);
     for (const [a, b] of pieces) {
       expect(b - a).toBeLessThanOrEqual(200);
-      expect(long.slice(a, b)).toMatch(/^Sentence number \d+ is here\.( Sentence number \d+ is here\.)*$/);
+      expect(long.slice(a, b)).toMatch(
+        /^Sentence number \d+ is here\.( Sentence number \d+ is here\.)*$/,
+      );
     }
     const chunks = chunkChapter(chapter([long]), 200, 'phrase');
     expect(chunks.every((c) => c.text.length <= 200)).toBe(true);
@@ -75,7 +89,8 @@ describe('chunking', () => {
 
 describe('phrases from word timings', () => {
   it('splits sentences, and long sentences at commas and semicolons', () => {
-    const t = 'Alice was beginning to get very tired. So she was considering in her own mind, as well as she could, for the hot day made her feel very sleepy and stupid; whether the pleasure of making a daisy-chain would be worth the trouble.';
+    const t =
+      'Alice was beginning to get very tired. So she was considering in her own mind, as well as she could, for the hot day made her feel very sleepy and stupid; whether the pleasure of making a daisy-chain would be worth the trouble.';
     const r = phraseRanges(t).map(([a, b]) => t.slice(a, b));
     expect(r[0]).toBe('Alice was beginning to get very tired.');
     expect(r.length).toBeGreaterThan(3);
@@ -86,10 +101,24 @@ describe('phrases from word timings', () => {
   it('locates provider words in the request text', () => {
     const text = 'Hi there.\n\n“Oh,” said Alice.';
     const words = fakeWords(text);
-    expect(locateWords(text, words).map(([a, b]) => text.slice(a, b))).toEqual(['Hi', 'there.', '“Oh,”', 'said', 'Alice.']);
+    expect(locateWords(text, words).map(([a, b]) => text.slice(a, b))).toEqual([
+      'Hi',
+      'there.',
+      '“Oh,”',
+      'said',
+      'Alice.',
+    ]);
     // a token the provider normalized still advances in order
-    const odd = [{ text: 'Hi', start: 0, end: 0.1 }, { text: 'THERE', start: 0.2, end: 0.3 }, { text: '“Oh,”', start: 0.4, end: 0.5 }];
-    expect(locateWords(text, odd).map(([a, b]) => text.slice(a, b))).toEqual(['Hi', 'there.', '“Oh,”']);
+    const odd = [
+      { text: 'Hi', start: 0, end: 0.1 },
+      { text: 'THERE', start: 0.2, end: 0.3 },
+      { text: '“Oh,”', start: 0.4, end: 0.5 },
+    ];
+    expect(locateWords(text, odd).map(([a, b]) => text.slice(a, b))).toEqual([
+      'Hi',
+      'there.',
+      '“Oh,”',
+    ]);
   });
 
   it('builds monotonic phrase spans with char offsets into each paragraph', () => {
@@ -110,8 +139,11 @@ describe('phrases from word timings', () => {
       expect(s.end!).toBeGreaterThan(s.start!);
       expect(s.endMs).toBeGreaterThanOrEqual(s.startMs);
     }
-    for (let i = 1; i < spans.length; i++) expect(spans[i]!.startMs).toBeGreaterThanOrEqual(spans[i - 1]!.endMs);
-    expect(ch.paras[1]!.text.slice(spans[1]!.start, spans[1]!.end)).toBe('Alice was beginning to get very tired of sitting by her sister on the bank,');
+    for (let i = 1; i < spans.length; i++)
+      expect(spans[i]!.startMs).toBeGreaterThanOrEqual(spans[i - 1]!.endMs);
+    expect(ch.paras[1]!.text.slice(spans[1]!.start, spans[1]!.end)).toBe(
+      'Alice was beginning to get very tired of sitting by her sister on the bank,',
+    );
     // first word of paragraph 1 starts after the 3 words of the heading
     expect(spans[1]!.startMs).toBe(3 * 300);
   });
@@ -120,10 +152,17 @@ describe('phrases from word timings', () => {
     const text = 'She ran down the bank.1 Then she stopped.';
     const { speak, map } = speakable(text, [[22, 23]]);
     expect(speak).toBe('She ran down the bank. Then she stopped.');
-    const ch: ScriptChapter = { title: 'c', spineIndex: 0, paras: [{ href: 'a.xhtml', para: 0, text, speak, map: map! }] };
+    const ch: ScriptChapter = {
+      title: 'c',
+      spineIndex: 0,
+      paras: [{ href: 'a.xhtml', para: 0, text, speak, map: map! }],
+    };
     const [chunk] = chunkChapter(ch, 4000, 'phrase');
     const spans = phraseSpansForChunk(ch, chunk!, fakeWords(speak), 3000);
-    expect(spans.map((s) => text.slice(s.start, s.end))).toEqual(['She ran down the bank.1', 'Then she stopped.']);
+    expect(spans.map((s) => text.slice(s.start, s.end))).toEqual([
+      'She ran down the bank.1',
+      'Then she stopped.',
+    ]);
   });
 });
 
@@ -132,7 +171,10 @@ describe('paragraph spans from clip durations', () => {
     const ch = chapter(['One.', 'Two two.', 'Three three three.']);
     const chunks = chunkChapter(ch, 3000, 'paragraph');
     const durations = [1200, 2000, 3100];
-    const clips = chunks.map((c, i) => ({ durationMs: durations[i]!, spans: paragraphSpanForChunk(ch, c, durations[i]!) }));
+    const clips = chunks.map((c, i) => ({
+      durationMs: durations[i]!,
+      spans: paragraphSpanForChunk(ch, c, durations[i]!),
+    }));
     const { spans, durationMs } = chapterSpans(clips, 300, 'paragraph');
     expect(spans.map((s) => [s.para, s.startMs, s.endMs])).toEqual([
       [0, 0, 1500], // stretched over the pause to the next start
@@ -147,7 +189,10 @@ describe('paragraph spans from clip durations', () => {
     const ch = chapter(['A. '.repeat(50).trim(), 'B.']);
     const chunks = chunkChapter(ch, 40, 'paragraph');
     expect(chunks.length).toBeGreaterThan(2);
-    const clips = chunks.map((c) => ({ durationMs: 500, spans: paragraphSpanForChunk(ch, c, 500) }));
+    const clips = chunks.map((c) => ({
+      durationMs: 500,
+      spans: paragraphSpanForChunk(ch, c, 500),
+    }));
     const { spans } = chapterSpans(clips, 100, 'paragraph');
     expect(spans.map((s) => s.para)).toEqual([0, 1]);
     expect(spans[1]!.startMs).toBe((chunks.length - 1) * 600);
@@ -174,15 +219,39 @@ describe('script', () => {
 
   it('skips front/back matter, footnotes and markers, and reads roman headings as numbers', () => {
     const d = extractParagraphsDetail(html);
-    const front = extractParagraphsDetail('<body epub:type="frontmatter"><section epub:type="titlepage"><h1>Alice</h1></section></body>');
-    const notes = extractParagraphsDetail('<body epub:type="backmatter"><section epub:type="endnotes"><ol><li><p>Note one.</p></li></ol></section></body>');
+    const front = extractParagraphsDetail(
+      '<body epub:type="frontmatter"><section epub:type="titlepage"><h1>Alice</h1></section></body>',
+    );
+    const notes = extractParagraphsDetail(
+      '<body epub:type="backmatter"><section epub:type="endnotes"><ol><li><p>Note one.</p></li></ol></section></body>',
+    );
     const structure = new Map<string, DocStructure>([
-      ['title.xhtml', front], ['c4.xhtml', d], ['endnotes.xhtml', notes],
+      ['title.xhtml', front],
+      ['c4.xhtml', d],
+      ['endnotes.xhtml', notes],
     ]);
     const segs = [
-      ...front.paras.map((t, i) => ({ spineIndex: 0, spineHref: 'title.xhtml', para: i, chapterLabel: 'Title', text: t })),
-      ...d.paras.map((t, i) => ({ spineIndex: 1, spineHref: 'c4.xhtml', para: i, chapterLabel: 'IV', text: t })),
-      ...notes.paras.map((t, i) => ({ spineIndex: 2, spineHref: 'endnotes.xhtml', para: i, chapterLabel: 'Endnotes', text: t })),
+      ...front.paras.map((t, i) => ({
+        spineIndex: 0,
+        spineHref: 'title.xhtml',
+        para: i,
+        chapterLabel: 'Title',
+        text: t,
+      })),
+      ...d.paras.map((t, i) => ({
+        spineIndex: 1,
+        spineHref: 'c4.xhtml',
+        para: i,
+        chapterLabel: 'IV',
+        text: t,
+      })),
+      ...notes.paras.map((t, i) => ({
+        spineIndex: 2,
+        spineHref: 'endnotes.xhtml',
+        para: i,
+        chapterLabel: 'Endnotes',
+        text: t,
+      })),
     ];
     const script = buildScript(segs, structure);
     expect(script.chapters).toHaveLength(1);

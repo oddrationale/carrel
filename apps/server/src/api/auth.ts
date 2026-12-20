@@ -64,7 +64,9 @@ export function authMiddleware(ctx: Ctx): MiddlewareHandler<AppEnv> {
     const now = Date.now();
     if ((touched.get(row.session_id) ?? 0) < now - 60_000) {
       touched.set(row.session_id, now);
-      void ctx.sql`update sessions set last_seen_at = now() where id = ${row.session_id}::uuid`.catch(() => {});
+      void ctx.sql`update sessions set last_seen_at = now() where id = ${row.session_id}::uuid`.catch(
+        () => {},
+      );
     }
     c.set('user', { id: row.id, name: row.name, email: row.email });
     c.set('sessionId', row.session_id);
@@ -73,7 +75,12 @@ export function authMiddleware(ctx: Ctx): MiddlewareHandler<AppEnv> {
   };
 }
 
-async function createSession(ctx: Ctx, userId: string, kind: 'web' | 'device', deviceName?: string) {
+async function createSession(
+  ctx: Ctx,
+  userId: string,
+  kind: 'web' | 'device',
+  deviceName?: string,
+) {
   const token = newToken();
   await ctx.sql`insert into sessions (user_id, token_hash, kind, device_name)
     values (${userId}::uuid, ${hashToken(token)}, ${kind}, ${deviceName ?? null})`;
@@ -98,13 +105,25 @@ export function authRoutes(ctx: Ctx) {
   };
 
   r.openapi(
-    createRoute({ method: 'get', path: '/status', tags: ['system'], responses: { 200: json(StatusResponse) } }),
-    async (c) => c.json({ setupNeeded: await setupNeeded(), version: VERSION, serverName: ctx.config.serverName }, 200),
+    createRoute({
+      method: 'get',
+      path: '/status',
+      tags: ['system'],
+      responses: { 200: json(StatusResponse) },
+    }),
+    async (c) =>
+      c.json(
+        { setupNeeded: await setupNeeded(), version: VERSION, serverName: ctx.config.serverName },
+        200,
+      ),
   );
 
   r.openapi(
     createRoute({
-      method: 'post', path: '/setup', tags: ['auth'], request: bodyOf(SetupRequest),
+      method: 'post',
+      path: '/setup',
+      tags: ['auth'],
+      request: bodyOf(SetupRequest),
       responses: { 200: json(AuthResponse), 400: errors[400], 409: errors[400] },
     }),
     async (c) => {
@@ -114,7 +133,8 @@ export function authRoutes(ctx: Ctx) {
       await ctx.sql.begin(async (tx) => {
         await tx`select pg_advisory_xact_lock(727002)`;
         const [n] = await tx<{ n: number }[]>`select count(*)::int as n from users`;
-        if ((n?.n ?? 0) > 0) throw new HttpError(409, 'already_set_up', 'This server already has an owner.');
+        if ((n?.n ?? 0) > 0)
+          throw new HttpError(409, 'already_set_up', 'This server already has an owner.');
         const [u] = await tx<AuthUser[]>`insert into users (name, email, password_hash)
           values (${body.name}, ${body.email.toLowerCase()}, ${hash}) returning id, name, email`;
         user = u;
@@ -139,28 +159,48 @@ export function authRoutes(ctx: Ctx) {
 
   r.openapi(
     createRoute({
-      method: 'post', path: '/auth/login', tags: ['auth'], request: bodyOf(LoginRequest),
+      method: 'post',
+      path: '/auth/login',
+      tags: ['auth'],
+      request: bodyOf(LoginRequest),
       responses: { 200: json(AuthResponse), 400: errors[400], 401: errors[401], 429: errors[400] },
     }),
     async (c) => {
       const ip = clientIp(c);
       if (!loginLimiter.hit(ip)) {
-        throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Wait a minute and try again.');
+        throw new HttpError(
+          429,
+          'rate_limited',
+          'Too many sign-in attempts. Wait a minute and try again.',
+        );
       }
       const body = c.req.valid('json');
       const [u] = await ctx.sql<(AuthUser & { password_hash: string })[]>`
         select id, name, email, password_hash from users where lower(email) = ${body.email.toLowerCase()}`;
-      const ok = u ? await verifyPassword(body.password, u.password_hash) : await verifyPassword(body.password, 'scrypt$16384$8$1$AAAA$AAAA').then(() => false);
-      if (!u || !ok) throw new HttpError(401, 'invalid_credentials', 'That email and password don’t match.');
+      const ok = u
+        ? await verifyPassword(body.password, u.password_hash)
+        : await verifyPassword(body.password, 'scrypt$16384$8$1$AAAA$AAAA').then(() => false);
+      if (!u || !ok)
+        throw new HttpError(401, 'invalid_credentials', 'That email and password don’t match.');
       const kind = body.kind ?? 'web';
-      const token = await createSession(ctx, u.id, kind, body.deviceName ?? c.req.header('user-agent')?.slice(0, 200));
+      const token = await createSession(
+        ctx,
+        u.id,
+        kind,
+        body.deviceName ?? c.req.header('user-agent')?.slice(0, 200),
+      );
       if (kind === 'web') setCookieFor(c, token);
       return c.json({ token, user: { id: u.id, name: u.name, email: u.email } }, 200);
     },
   );
 
   r.openapi(
-    createRoute({ method: 'post', path: '/auth/logout', tags: ['auth'], responses: { 200: json(OkResponse), 401: errors[401] } }),
+    createRoute({
+      method: 'post',
+      path: '/auth/logout',
+      tags: ['auth'],
+      responses: { 200: json(OkResponse), 401: errors[401] },
+    }),
     async (c) => {
       await ctx.sql`delete from sessions where id = ${c.get('sessionId')}::uuid`;
       deleteCookie(c, COOKIE_NAME, { path: '/' });
@@ -169,7 +209,12 @@ export function authRoutes(ctx: Ctx) {
   );
 
   r.openapi(
-    createRoute({ method: 'get', path: '/me', tags: ['auth'], responses: { 200: json(MeResponse), 401: errors[401] } }),
+    createRoute({
+      method: 'get',
+      path: '/me',
+      tags: ['auth'],
+      responses: { 200: json(MeResponse), 401: errors[401] },
+    }),
     async (c) => c.json({ user: c.get('user') }, 200),
   );
 

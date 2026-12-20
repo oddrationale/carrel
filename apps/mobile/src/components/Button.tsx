@@ -37,11 +37,28 @@ export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> 
 }
 
 /** M3-style pill button: min height 48 (small: 40 inside a 48 touch target). */
-export function Button({ label, variant = 'outlined', size = 'md', icon, block, loading, disabled, className, lines = 1, ...rest }: ButtonProps) {
+export function Button({
+  label,
+  variant = 'outlined',
+  size = 'md',
+  icon,
+  block,
+  loading,
+  disabled,
+  className,
+  lines = 1,
+  ...rest
+}: ButtonProps) {
   const { colors } = useTheme();
   const tone = TONE[variant];
   const fg =
-    tone === 'on-primary-fill' ? colors['on-primary-fill'] : tone === 'primary' ? colors.primary : tone === 'danger' ? colors.danger : colors.text;
+    tone === 'on-primary-fill'
+      ? colors['on-primary-fill']
+      : tone === 'primary'
+        ? colors.primary
+        : tone === 'danger'
+          ? colors.danger
+          : colors.text;
   const sm = size === 'sm';
   return (
     <Pressable
@@ -49,7 +66,10 @@ export function Button({ label, variant = 'outlined', size = 'md', icon, block, 
       accessibilityState={{ disabled: !!disabled, busy: !!loading }}
       disabled={disabled || loading}
       hitSlop={sm ? { top: 4, bottom: 4 } : undefined}
-      android_ripple={{ color: variant === 'primary' ? 'rgba(255,255,255,0.18)' : colors['surface-2'], borderless: false }}
+      android_ripple={{
+        color: variant === 'primary' ? 'rgba(255,255,255,0.18)' : colors['surface-2'],
+        borderless: false,
+      }}
       className={`flex-row items-center justify-center gap-2 overflow-hidden rounded-full ${sm ? 'min-h-10' : 'min-h-12'} ${variant === 'text' || variant === 'danger' ? 'px-3' : sm ? 'px-4' : 'px-6'} ${BOX[variant]} ${block ? 'self-stretch' : 'self-start'} ${disabled ? 'opacity-45' : ''} ${className ?? ''}`}
       {...rest}
     >
@@ -60,7 +80,15 @@ export function Button({ label, variant = 'outlined', size = 'md', icon, block, 
           <Icon name={icon} size={sm ? 18 : 20} color={fg} />
         </View>
       ) : null}
-      <Text variant={sm ? 'caption' : 'body-strong'} tone={tone} style={[sm ? { fontWeight: '500' } : undefined, lines > 1 ? { textAlign: 'center', flexShrink: 1 } : undefined]} numberOfLines={lines}>
+      <Text
+        variant={sm ? 'caption' : 'body-strong'}
+        tone={tone}
+        style={[
+          sm ? { fontWeight: '500' } : undefined,
+          lines > 1 ? { textAlign: 'center', flexShrink: 1 } : undefined,
+        ]}
+        numberOfLines={lines}
+      >
         {label}
       </Text>
     </Pressable>
@@ -68,7 +96,21 @@ export function Button({ label, variant = 'outlined', size = 'md', icon, block, 
 }
 
 /** 48dp round icon button. */
-export function IconButton({ icon, label, onPress, color, size = 24, active }: { icon: IconName; label: string; onPress?: () => void; color?: string; size?: number; active?: boolean }) {
+export function IconButton({
+  icon,
+  label,
+  onPress,
+  color,
+  size = 24,
+  active,
+}: {
+  icon: IconName;
+  label: string;
+  onPress?: () => void;
+  color?: string;
+  size?: number;
+  active?: boolean;
+}) {
   const { colors } = useTheme();
   return (
     <Pressable
@@ -79,7 +121,11 @@ export function IconButton({ icon, label, onPress, color, size = 24, active }: {
       className="h-12 w-12 items-center justify-center rounded-full"
     >
       {/* See NavItem: keep the rounded tonal layer mounted and toggle opacity. */}
-      <View pointerEvents="none" className="absolute inset-0 rounded-full bg-tonal" style={{ opacity: active ? 1 : 0 }} />
+      <View
+        pointerEvents="none"
+        className="absolute inset-0 rounded-full bg-tonal"
+        style={{ opacity: active ? 1 : 0 }}
+      />
       <Icon name={icon} size={size} color={color ?? (active ? colors.primary : colors.text)} />
     </Pressable>
   );

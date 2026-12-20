@@ -44,11 +44,21 @@ export function NavItem({ icon, label, isFocused, ref, style: _ignored, ...props
             background from transparent to a colour drops the corner radius. */}
         <View
           pointerEvents="none"
-          style={{ position: 'absolute', inset: 0, borderRadius: 16, backgroundColor: colors.tonal, opacity: isFocused ? 1 : 0 }}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            borderRadius: 16,
+            backgroundColor: colors.tonal,
+            opacity: isFocused ? 1 : 0,
+          }}
         />
         <Icon name={icon} size={24} color={isFocused ? colors.primary : colors['text-muted']} />
       </View>
-      <Text variant="label" tone={isFocused ? 'default' : 'muted'} style={isFocused ? { fontWeight: '600' } : undefined}>
+      <Text
+        variant="label"
+        tone={isFocused ? 'default' : 'muted'}
+        style={isFocused ? { fontWeight: '600' } : undefined}
+      >
         {label}
       </Text>
     </Pressable>

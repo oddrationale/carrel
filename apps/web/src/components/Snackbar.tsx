@@ -1,57 +1,74 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 
 interface Snack {
-  id: number
-  text: string
-  action?: string
-  onAction?: () => void
+  id: number;
+  text: string;
+  action?: string;
+  onAction?: () => void;
 }
 
-type Say = (text: string, action?: string, onAction?: () => void) => void
+type Say = (text: string, action?: string, onAction?: () => void) => void;
 
-const Ctx = createContext<{ say: Say; dialogOpen: (open: boolean) => void }>({ say: () => {}, dialogOpen: () => {} })
+const Ctx = createContext<{ say: Say; dialogOpen: (open: boolean) => void }>({
+  say: () => {},
+  dialogOpen: () => {},
+});
 
-export const useSnack = () => useContext(Ctx).say
-export const useSnackDialogGate = () => useContext(Ctx).dialogOpen
+export const useSnack = () => useContext(Ctx).say;
+export const useSnackDialogGate = () => useContext(Ctx).dialogOpen;
 
 /**
  * Snackbars per decisions.md: M3 inverse surface; 4 s, or 10 s with an action, paused while hovered or
  * focused; never drawn over a dialog (held back until it closes).
  */
 export function SnackbarProvider({ children }: { children: ReactNode }) {
-  const [snack, setSnack] = useState<Snack | null>(null)
-  const [dialogs, setDialogs] = useState(0)
-  const timer = useRef<number | undefined>(undefined)
-  const held = useRef(false)
-  const idRef = useRef(0)
+  const [snack, setSnack] = useState<Snack | null>(null);
+  const [dialogs, setDialogs] = useState(0);
+  const timer = useRef<number | undefined>(undefined);
+  const held = useRef(false);
+  const idRef = useRef(0);
 
   const arm = useCallback((s: Snack | null) => {
-    window.clearTimeout(timer.current)
-    if (!s || held.current) return
-    timer.current = window.setTimeout(() => setSnack((cur) => (cur?.id === s.id ? null : cur)), s.action ? 10_000 : 4_000)
-  }, [])
+    window.clearTimeout(timer.current);
+    if (!s || held.current) return;
+    timer.current = window.setTimeout(
+      () => setSnack((cur) => (cur?.id === s.id ? null : cur)),
+      s.action ? 10_000 : 4_000,
+    );
+  }, []);
 
   const say = useCallback<Say>(
     (text, action, onAction) => {
-      const s = { id: ++idRef.current, text, action, onAction }
-      setSnack(s)
-      arm(s)
+      const s = { id: ++idRef.current, text, action, onAction };
+      setSnack(s);
+      arm(s);
     },
     [arm],
-  )
+  );
 
-  const dialogOpen = useCallback((open: boolean) => setDialogs((n) => Math.max(0, n + (open ? 1 : -1))), [])
+  const dialogOpen = useCallback(
+    (open: boolean) => setDialogs((n) => Math.max(0, n + (open ? 1 : -1))),
+    [],
+  );
 
-  useEffect(() => () => window.clearTimeout(timer.current), [])
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const hold = () => {
-    held.current = true
-    window.clearTimeout(timer.current)
-  }
+    held.current = true;
+    window.clearTimeout(timer.current);
+  };
   const release = () => {
-    held.current = false
-    arm(snack)
-  }
+    held.current = false;
+    arm(snack);
+  };
 
   return (
     <Ctx.Provider value={{ say, dialogOpen }}>
@@ -63,16 +80,23 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
         aria-live="polite"
       >
         {snack && dialogs === 0 && (
-          <div className="snack" key={snack.id} onMouseEnter={hold} onMouseLeave={release} onFocus={hold} onBlur={release}>
+          <div
+            className="snack"
+            key={snack.id}
+            onMouseEnter={hold}
+            onMouseLeave={release}
+            onFocus={hold}
+            onBlur={release}
+          >
             <span>{snack.text}</span>
             {snack.action && (
               <button
                 type="button"
                 onClick={() => {
-                  const fn = snack.onAction
-                  setSnack(null)
-                  held.current = false
-                  fn?.()
+                  const fn = snack.onAction;
+                  setSnack(null);
+                  held.current = false;
+                  fn?.();
                 }}
               >
                 {snack.action}
@@ -82,5 +106,5 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
         )}
       </div>
     </Ctx.Provider>
-  )
+  );
 }

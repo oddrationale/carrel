@@ -12,9 +12,18 @@ const BYTES_PER_MS = (SAMPLE_RATE * 2) / 1000; // s16le mono
 
 const ffmpegBin = () => process.env.FFMPEG_PATH ?? 'ffmpeg';
 
-function run(args: string[], opts: { input?: (stdin: NodeJS.WritableStream) => Promise<void>; capture?: boolean; timeoutMs?: number } = {}): Promise<Buffer> {
+function run(
+  args: string[],
+  opts: {
+    input?: (stdin: NodeJS.WritableStream) => Promise<void>;
+    capture?: boolean;
+    timeoutMs?: number;
+  } = {},
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const p = spawn(ffmpegBin(), args, { stdio: [opts.input ? 'pipe' : 'ignore', opts.capture ? 'pipe' : 'ignore', 'pipe'] });
+    const p = spawn(ffmpegBin(), args, {
+      stdio: [opts.input ? 'pipe' : 'ignore', opts.capture ? 'pipe' : 'ignore', 'pipe'],
+    });
     const out: Buffer[] = [];
     let err = '';
     const timer = setTimeout(() => p.kill('SIGKILL'), opts.timeoutMs ?? 30 * 60_000);
@@ -29,7 +38,10 @@ function run(args: string[], opts: { input?: (stdin: NodeJS.WritableStream) => P
     p.on('close', (code) => {
       clearTimeout(timer);
       if (code === 0) resolve(Buffer.concat(out));
-      else reject(new Error(`ffmpeg exited with ${code}: ${err.trim().split('\n').slice(-3).join(' ')}`));
+      else
+        reject(
+          new Error(`ffmpeg exited with ${code}: ${err.trim().split('\n').slice(-3).join(' ')}`),
+        );
     });
     if (opts.input && p.stdin) {
       p.stdin.on('error', () => {}); // EPIPE if ffmpeg dies; reported by 'close'
@@ -46,10 +58,27 @@ function run(args: string[], opts: { input?: (stdin: NodeJS.WritableStream) => P
 
 /** Decode an audio file to 44.1 kHz mono s16le PCM. */
 export async function decodeToPcm(file: string): Promise<Buffer> {
-  return run(['-v', 'error', '-i', file, '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', '-acodec', 'pcm_s16le', 'pipe:1'], {
-    capture: true,
-    timeoutMs: 10 * 60_000,
-  });
+  return run(
+    [
+      '-v',
+      'error',
+      '-i',
+      file,
+      '-ac',
+      '1',
+      '-ar',
+      String(SAMPLE_RATE),
+      '-f',
+      's16le',
+      '-acodec',
+      'pcm_s16le',
+      'pipe:1',
+    ],
+    {
+      capture: true,
+      timeoutMs: 10 * 60_000,
+    },
+  );
 }
 
 export const pcmDurationMs = (pcm: Buffer) => Math.round(pcm.length / BYTES_PER_MS);
@@ -82,10 +111,34 @@ function writeChunk(stdin: NodeJS.WritableStream, buf: Buffer): Promise<void> {
  * One chapter file: the clips in order, `gapMs` of silence after each (the timeline chapterSpans()
  * assumes), and `tailMs` more at the end. Returns the chapter's length in ms.
  */
-export async function writeChapterAudio(clips: string[], gapMs: number, tailMs: number, outFile: string): Promise<number> {
+export async function writeChapterAudio(
+  clips: string[],
+  gapMs: number,
+  tailMs: number,
+  outFile: string,
+): Promise<number> {
   let totalBytes = 0;
   await run(
-    ['-v', 'error', '-y', '-f', 's16le', '-ar', String(SAMPLE_RATE), '-ac', '1', '-i', 'pipe:0', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', outFile],
+    [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      's16le',
+      '-ar',
+      String(SAMPLE_RATE),
+      '-ac',
+      '1',
+      '-i',
+      'pipe:0',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '64k',
+      '-movflags',
+      '+faststart',
+      outFile,
+    ],
     {
       input: async (stdin) => {
         for (const clip of clips) {
@@ -123,11 +176,15 @@ export async function writeM4b(opts: {
   coverJpg?: string | null;
 }): Promise<void> {
   const list = path.join(opts.workDir, 'concat.txt');
-  await writeFile(list, opts.chapters.map((c) => `file '${c.file.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
+  await writeFile(
+    list,
+    opts.chapters.map((c) => `file '${c.file.replace(/'/g, "'\\''")}'`).join('\n') + '\n',
+  );
   const meta = path.join(opts.workDir, 'chapters.txt');
   let m = ';FFMETADATA1\n';
   for (const [k, v] of Object.entries(opts.tags)) m += `${k}=${metaEscape(v)}\n`;
-  for (const c of opts.chapters) m += `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${c.startMs}\nEND=${c.endMs}\ntitle=${metaEscape(c.title)}\n`;
+  for (const c of opts.chapters)
+    m += `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${c.startMs}\nEND=${c.endMs}\ntitle=${metaEscape(c.title)}\n`;
   await writeFile(meta, m);
   const args = ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-i', meta];
   if (opts.coverJpg) args.push('-i', opts.coverJpg);

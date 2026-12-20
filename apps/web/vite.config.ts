@@ -1,8 +1,8 @@
-import { defineConfig, lazyPlugins } from 'vite-plus'
-import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite'
+import { defineConfig, lazyPlugins } from 'vite-plus';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
-const target = process.env.CARREL_SERVER ?? 'http://localhost:3000'
+const target = process.env.CARREL_SERVER ?? 'http://localhost:3000';
 
 export default defineConfig({
   plugins: lazyPlugins(() => [react(), tailwindcss()]),
@@ -25,4 +25,4 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 900,
   },
-})
+});

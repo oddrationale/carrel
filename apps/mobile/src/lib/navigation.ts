@@ -11,6 +11,9 @@ export function openReader(
 ) {
   const ed = book.editions.find((e) => e.kind === 'ebook' && e.format === 'epub');
   if (!ed) return false;
-  router.push({ pathname: '/reader/[editionId]', params: { editionId: ed.id, bookId: book.id, ...extra } });
+  router.push({
+    pathname: '/reader/[editionId]',
+    params: { editionId: ed.id, bookId: book.id, ...extra },
+  });
   return true;
 }

@@ -66,7 +66,9 @@ export function SeekSlider({
       accessibilityLabel={label}
       accessibilityValue={{ min: 0, max: 100, now: Math.round(v * 100) }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={(e) => onSeek(clamp(v + (e.nativeEvent.actionName === 'increment' ? step : -step)))}
+      onAccessibilityAction={(e) =>
+        onSeek(clamp(v + (e.nativeEvent.actionName === 'increment' ? step : -step)))
+      }
       onLayout={(e: LayoutChangeEvent) => {
         w.current = Math.max(1, e.nativeEvent.layout.width);
         setWidth(w.current);
@@ -74,7 +76,15 @@ export function SeekSlider({
       className="h-12 justify-center"
       {...pan.panHandlers}
     >
-      <View pointerEvents="none" style={{ height: 4, borderRadius: 2, backgroundColor: colors['track-strong'], overflow: 'hidden' }}>
+      <View
+        pointerEvents="none"
+        style={{
+          height: 4,
+          borderRadius: 2,
+          backgroundColor: colors['track-strong'],
+          overflow: 'hidden',
+        }}
+      >
         <View style={{ width: `${v * 100}%`, height: 4, backgroundColor: colors.primary }} />
       </View>
       <View

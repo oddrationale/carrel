@@ -44,12 +44,29 @@ type Send = (cmd: Record<string, unknown>) => void;
  * on a paragraph seeks the audio. The audiobook is the narration loaded now (if it belongs to this
  * book), else the book's read-along one.
  */
-export function useReadAlong({ book, ebookEditionId, send, ready }: { book: BookDetail | undefined; ebookEditionId: string; send: Send; ready: boolean }) {
+export function useReadAlong({
+  book,
+  ebookEditionId,
+  send,
+  ready,
+}: {
+  book: BookDetail | undefined;
+  ebookEditionId: string;
+  send: Send;
+  ready: boolean;
+}) {
   const { client } = useSession();
   const np = useNowPlaying();
   const loadedNarration =
-    book && np.book?.bookId === book.id && book.editions.find((e) => e.id === np.book!.editionId)?.narration ? np.book.editionId : undefined;
-  const fallback = book?.readAlong && book.readAlong.ebookEditionId === ebookEditionId ? book.readAlong.audioEditionId : undefined;
+    book &&
+    np.book?.bookId === book.id &&
+    book.editions.find((e) => e.id === np.book!.editionId)?.narration
+      ? np.book.editionId
+      : undefined;
+  const fallback =
+    book?.readAlong && book.readAlong.ebookEditionId === ebookEditionId
+      ? book.readAlong.audioEditionId
+      : undefined;
   const audioEditionId = loadedNarration ?? fallback;
 
   const [on, setOn] = useState(false);
@@ -107,9 +124,13 @@ export function useReadAlong({ book, ebookEditionId, send, ready }: { book: Book
         setOn(true);
         const loaded = np.book?.editionId === audioEditionId && !player.getState().idle;
         if (from === 'reading') {
-        const i = await askSpanAt();
+          const i = await askSpanAt();
           const at = i !== null ? al.spans[i]!.startMs : undefined;
-          await playBook(client, book, { editionId: audioEditionId, startAtMs: at, autoplay: true });
+          await playBook(client, book, {
+            editionId: audioEditionId,
+            startAtMs: at,
+            autoplay: true,
+          });
           if (i !== null) highlight(i);
         } else if (!loaded) {
           await playBook(client, book, { editionId: audioEditionId, autoplay: true });
@@ -122,7 +143,17 @@ export function useReadAlong({ book, ebookEditionId, send, ready }: { book: Book
         setStarting(false);
       }
     },
-    [book, audioEditionId, ready, client, ebookEditionId, send, np.book?.editionId, askSpanAt, highlight],
+    [
+      book,
+      audioEditionId,
+      ready,
+      client,
+      ebookEditionId,
+      send,
+      np.book?.editionId,
+      askSpanAt,
+      highlight,
+    ],
   );
 
   const stop = useCallback(() => {

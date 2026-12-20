@@ -25,7 +25,9 @@ export function createApp(ctx: Ctx) {
       crossOriginOpenerPolicy: 'same-origin',
       xFrameOptions: 'SAMEORIGIN',
       referrerPolicy: 'strict-origin-when-cross-origin',
-      strictTransportSecurity: ctx.config.publicUrl.startsWith('https://') ? 'max-age=15552000; includeSubDomains' : false,
+      strictTransportSecurity: ctx.config.publicUrl.startsWith('https://')
+        ? 'max-age=15552000; includeSubDomains'
+        : false,
     }),
   );
 
@@ -39,7 +41,10 @@ export function createApp(ctx: Ctx) {
       await ctx.sql`select 1`;
       return c.json({ ok: true as const });
     } catch {
-      return c.json({ ok: false, error: { code: 'db_unavailable', message: 'Database unavailable' } }, 503);
+      return c.json(
+        { ok: false, error: { code: 'db_unavailable', message: 'Database unavailable' } },
+        503,
+      );
     }
   });
 
@@ -61,7 +66,9 @@ export function createApp(ctx: Ctx) {
     servers: [{ url: '/' }],
   });
 
-  app.all('/api/*', (c) => c.json({ error: { code: 'not_found', message: 'No such endpoint.' } }, 404));
+  app.all('/api/*', (c) =>
+    c.json({ error: { code: 'not_found', message: 'No such endpoint.' } }, 404),
+  );
 
   // Reader bundle for the Android WebView.
   app.get('/reader', (c) => c.redirect(`/reader/${new URL(c.req.url).search}`, 301));
@@ -75,7 +82,11 @@ export function createApp(ctx: Ctx) {
 
   // Web app (SPA fallback for non-API GETs).
   app.get('*', (c) =>
-    serveStaticDir(c, ctx.config.webDir, c.req.path, { spa: true, indexNames: ['index.html'], label: 'web app' }),
+    serveStaticDir(c, ctx.config.webDir, c.req.path, {
+      spa: true,
+      indexNames: ['index.html'],
+      label: 'web app',
+    }),
   );
 
   app.onError((err, c) => {
@@ -89,8 +100,14 @@ export function createApp(ctx: Ctx) {
     if (err instanceof SyntaxError) {
       return c.json({ error: { code: 'invalid_json', message: 'Malformed JSON body.' } }, 400);
     }
-    log.error('unhandled error', { path: c.req.path, error: err instanceof Error ? err.stack ?? err.message : String(err) });
-    return c.json({ error: { code: 'internal', message: 'Something went wrong on the server.' } }, 500);
+    log.error('unhandled error', {
+      path: c.req.path,
+      error: err instanceof Error ? (err.stack ?? err.message) : String(err),
+    });
+    return c.json(
+      { error: { code: 'internal', message: 'Something went wrong on the server.' } },
+      500,
+    );
   });
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404));

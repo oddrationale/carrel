@@ -4,7 +4,13 @@
  * Again keeps FSRS's memory update (stability/difficulty/lapses) but makes the card due in 10 minutes
  * in the learning (or relearning) state, so it comes back later in the same session.
  */
-import { createEmptyCard, fsrs, generatorParameters, type Card as FsrsCard, type Grade } from 'ts-fsrs';
+import {
+  createEmptyCard,
+  fsrs,
+  generatorParameters,
+  type Card as FsrsCard,
+  type Grade,
+} from 'ts-fsrs';
 import { formatInterval } from '@carrel/shared';
 
 export const AGAIN_STEP_MS = 10 * 60 * 1000;

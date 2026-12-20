@@ -15,7 +15,12 @@ function useKey() {
 export function useServerStatus() {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'status'], queryFn: () => client.status(), staleTime: 60_000, retry: 0 });
+  return useQuery({
+    queryKey: [key, 'status'],
+    queryFn: () => client.status(),
+    staleTime: 60_000,
+    retry: 0,
+  });
 }
 
 export function useSettings() {
@@ -53,7 +58,11 @@ export function useLibraryHome() {
 export function useBooks(query: BooksQuery) {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'books', query], queryFn: () => client.books(query), placeholderData: (prev) => prev });
+  return useQuery({
+    queryKey: [key, 'books', query],
+    queryFn: () => client.books(query),
+    placeholderData: (prev) => prev,
+  });
 }
 
 export function useSources() {
@@ -106,7 +115,10 @@ export function useBook(id: string | undefined) {
     queryFn: () => client.book(id!),
     enabled: !!id,
     // Live job progress comes over SSE (useServerEvents); poll as a fallback while one is running.
-    refetchInterval: (q) => (q.state.data?.jobs.some((j) => j.status === 'running' || j.status === 'queued') ? 5000 : false),
+    refetchInterval: (q) =>
+      q.state.data?.jobs.some((j) => j.status === 'running' || j.status === 'queued')
+        ? 5000
+        : false,
   });
 }
 
@@ -118,16 +130,29 @@ export function useBook(id: string | undefined) {
 export function useSpending(enabled = true) {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'spending'], queryFn: () => client.spending(), enabled, staleTime: 10_000 });
+  return useQuery({
+    queryKey: [key, 'spending'],
+    queryFn: () => client.spending(),
+    enabled,
+    staleTime: 10_000,
+  });
 }
 
 export function useVoices(enabled: boolean) {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'voices'], queryFn: () => client.voices(), enabled, staleTime: 10 * 60_000 });
+  return useQuery({
+    queryKey: [key, 'voices'],
+    queryFn: () => client.voices(),
+    enabled,
+    staleTime: 10 * 60_000,
+  });
 }
 
-export function useAlignment(audioEditionId: string | undefined, ebookEditionId: string | undefined) {
+export function useAlignment(
+  audioEditionId: string | undefined,
+  ebookEditionId: string | undefined,
+) {
   const { client } = useSession();
   const key = useKey();
   return useQuery({
@@ -142,19 +167,32 @@ export function useAlignment(audioEditionId: string | undefined, ebookEditionId:
 export function useInvalidateAi() {
   const qc = useQueryClient();
   const key = useKey();
-  return () => Promise.all(['settings', 'spending', 'voices'].map((k) => qc.invalidateQueries({ queryKey: [key, k] })));
+  return () =>
+    Promise.all(
+      ['settings', 'spending', 'voices'].map((k) => qc.invalidateQueries({ queryKey: [key, k] })),
+    );
 }
 
 export function useAudio(editionId: string | undefined) {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'audio', editionId], queryFn: () => client.audio(editionId!), enabled: !!editionId, staleTime: 10 * 60_000 });
+  return useQuery({
+    queryKey: [key, 'audio', editionId],
+    queryFn: () => client.audio(editionId!),
+    enabled: !!editionId,
+    staleTime: 10 * 60_000,
+  });
 }
 
 export function useProgress(editionId: string | undefined) {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'progress', editionId], queryFn: () => client.progress(editionId!), enabled: !!editionId, staleTime: 0 });
+  return useQuery({
+    queryKey: [key, 'progress', editionId],
+    queryFn: () => client.progress(editionId!),
+    enabled: !!editionId,
+    staleTime: 0,
+  });
 }
 
 export function useSearch(q: string, bookId?: string, limit = 20) {
@@ -205,7 +243,9 @@ export function useInvalidateStudy() {
   const key = useKey();
   return () =>
     Promise.all(
-      ['study-summary', 'study-stats', 'decks', 'deck', 'book'].map((k) => qc.invalidateQueries({ queryKey: [key, k] })),
+      ['study-summary', 'study-stats', 'decks', 'deck', 'book'].map((k) =>
+        qc.invalidateQueries({ queryKey: [key, k] }),
+      ),
     );
 }
 
@@ -215,8 +255,15 @@ export function useInvalidateLibrary() {
   const key = useKey();
   return () =>
     Promise.all(
-      ['library-home', 'books', 'search', 'book', 'authors', 'shelves', 'sources', 'needs-a-look'].map((k) =>
-        qc.invalidateQueries({ queryKey: [key, k] }),
-      ),
+      [
+        'library-home',
+        'books',
+        'search',
+        'book',
+        'authors',
+        'shelves',
+        'sources',
+        'needs-a-look',
+      ].map((k) => qc.invalidateQueries({ queryKey: [key, k] })),
     );
 }

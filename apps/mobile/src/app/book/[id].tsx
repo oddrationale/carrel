@@ -6,8 +6,22 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, View } from 'react-nat
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { player, usePlayerState } from '@/audio';
-import { chapterAt, listenEdition, playBook, stopPlayback, useNowPlaying } from '@/audio/nowPlaying';
-import { isActiveJob, useAudio, useBook, useCoverSource, useInvalidateLibrary, useQueryKey, useSettings } from '@/api/queries';
+import {
+  chapterAt,
+  listenEdition,
+  playBook,
+  stopPlayback,
+  useNowPlaying,
+} from '@/audio/nowPlaying';
+import {
+  isActiveJob,
+  useAudio,
+  useBook,
+  useCoverSource,
+  useInvalidateLibrary,
+  useQueryKey,
+  useSettings,
+} from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
@@ -42,7 +56,9 @@ function Meta({ icon, label }: { icon: IconName; label: string }) {
 }
 
 function formatLabel(e: Edition) {
-  return e.format === 'other' ? (e.files[0]?.name.split('.').pop()?.toUpperCase() ?? 'File') : e.format.toUpperCase();
+  return e.format === 'other'
+    ? (e.files[0]?.name.split('.').pop()?.toUpperCase() ?? 'File')
+    : e.format.toUpperCase();
 }
 
 function formatDetail(e: Edition) {
@@ -58,7 +74,15 @@ function formatDetail(e: Edition) {
   return `${kind}${length} · ${bytes(e.sizeBytes)}${files} · ${use}`;
 }
 
-function EditDetailsSheet({ book, visible, onClose }: { book: BookDetail; visible: boolean; onClose: () => void }) {
+function EditDetailsSheet({
+  book,
+  visible,
+  onClose,
+}: {
+  book: BookDetail;
+  visible: boolean;
+  onClose: () => void;
+}) {
   const { client } = useSession();
   const invalidate = useInvalidateLibrary();
   const snack = useSnackbar();
@@ -71,7 +95,8 @@ function EditDetailsSheet({ book, visible, onClose }: { book: BookDetail; visibl
     const e: typeof errors = {};
     if (!title.trim()) e.title = 'Add a title.';
     const y = year.trim() ? Number(year.trim()) : undefined;
-    if (year.trim() && (!Number.isInteger(y) || y! < 0 || y! > 3000)) e.year = 'Use a year like 1851.';
+    if (year.trim() && (!Number.isInteger(y) || y! < 0 || y! > 3000))
+      e.year = 'Use a year like 1851.';
     setErrors(e);
     if (Object.keys(e).length) return;
     setBusy(true);
@@ -108,8 +133,19 @@ function EditDetailsSheet({ book, visible, onClose }: { book: BookDetail; visibl
     >
       <View className="gap-4 px-6">
         <TextField label="Title" value={title} onChangeText={setTitle} error={errors.title} />
-        <TextField label="Authors" hint="Separate names with commas." value={authors} onChangeText={setAuthors} />
-        <TextField label="Year" value={year} onChangeText={setYear} keyboardType="number-pad" error={errors.year} />
+        <TextField
+          label="Authors"
+          hint="Separate names with commas."
+          value={authors}
+          onChangeText={setAuthors}
+        />
+        <TextField
+          label="Year"
+          value={year}
+          onChangeText={setYear}
+          keyboardType="number-pad"
+          error={errors.year}
+        />
         {errors.form ? <Text tone="danger">{errors.form}</Text> : null}
       </View>
     </Sheet>
@@ -131,7 +167,9 @@ export default function BookScreen() {
   const audio = useAudio(audioEd?.id);
   const np = useNowPlaying();
   const st = usePlayerState();
-  const [sheet, setSheet] = useState<null | 'menu' | 'formats' | 'edit' | 'narrate' | 'stopJob' | 'ceiling'>(null);
+  const [sheet, setSheet] = useState<
+    null | 'menu' | 'formats' | 'edit' | 'narrate' | 'stopJob' | 'ceiling'
+  >(null);
   const settings = useSettings();
   const qc = useQueryClient();
   const key = useQueryKey();
@@ -164,7 +202,10 @@ export default function BookScreen() {
   const { chapter } = chapterAt(chapters, listenMs);
   const chLen = chapter ? chapter.endMs - chapter.startMs : (audio.data?.durationMs ?? 0);
   const chInto = chapter ? listenMs - chapter.startMs : listenMs;
-  const jump = book.jump && !dismissedJumps.has(`${book.id}:${book.jump.from}:${book.jump.label}`) ? book.jump : null;
+  const jump =
+    book.jump && !dismissedJumps.has(`${book.id}:${book.jump.from}:${book.jump.label}`)
+      ? book.jump
+      : null;
 
   const listen = async () => {
     if (isThis) return player.toggle();
@@ -246,7 +287,9 @@ export default function BookScreen() {
       const j = await client.cancelJob(job.id);
       setSheet(null);
       if (j.status === 'running') setStopping(j.id);
-      snack.show(`Stopped. The ${usd(j.spentUsd ?? job.spentUsd ?? 0)} already spent isn’t refunded.`);
+      snack.show(
+        `Stopped. The ${usd(j.spentUsd ?? job.spentUsd ?? 0)} already spent isn’t refunded.`,
+      );
       await refreshJob();
     } catch (e) {
       setJobErr(e instanceof Error ? e.message : 'Couldn’t stop it. Try again.');
@@ -261,7 +304,9 @@ export default function BookScreen() {
     try {
       await client.approveCeiling(job.id, ceilingUsd);
       setSheet(null);
-      snack.show(`Carrying on, up to ${usdLimit(ceilingUsd)}. Carrel will tell you when it’s ready.`);
+      snack.show(
+        `Carrying on, up to ${usdLimit(ceilingUsd)}. Carrel will tell you when it’s ready.`,
+      );
       await refreshJob();
     } catch (e) {
       setJobErr(e instanceof Error ? e.message : 'Couldn’t approve that. Try again.');
@@ -270,15 +315,28 @@ export default function BookScreen() {
     }
   };
   const jobCard = job ? (
-    <JobCard job={job} stopping={stopping === job.id} onStop={() => openJobSheet('stopJob')} onApproveMore={() => openJobSheet('ceiling')} />
+    <JobCard
+      job={job}
+      stopping={stopping === job.id}
+      onStop={() => openJobSheet('stopJob')}
+      onApproveMore={() => openJobSheet('ceiling')}
+    />
   ) : null;
 
-  const deckCaption = book.deck.total === 0 ? 'None yet' : book.deck.due > 0 ? `${book.deck.due} due` : `${book.deck.total} cards`;
+  const deckCaption =
+    book.deck.total === 0
+      ? 'None yet'
+      : book.deck.due > 0
+        ? `${book.deck.due} due`
+        : `${book.deck.total} cards`;
   const formats = [...new Set(book.editions.map(formatLabel))].join(', ');
 
   return (
     <View className="flex-1 bg-bg">
-      <TopBar onBack={() => router.back()} actions={<IconButton icon="more" label="More options" onPress={() => setSheet('menu')} />} />
+      <TopBar
+        onBack={() => router.back()}
+        actions={<IconButton icon="more" label="More options" onPress={() => setSheet('menu')} />}
+      />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
         <View className="flex-row gap-4 px-4 pt-1">
           <Cover
@@ -307,7 +365,13 @@ export default function BookScreen() {
         <View className="flex-row gap-3 px-4 pt-6">
           {ebook ? (
             <View className="flex-1">
-              <Button label="Read" icon="openBook" variant="primary" block onPress={() => openReader(book)} />
+              <Button
+                label="Read"
+                icon="openBook"
+                variant="primary"
+                block
+                onPress={() => openReader(book)}
+              />
             </View>
           ) : null}
           {audioEd ? (
@@ -328,14 +392,20 @@ export default function BookScreen() {
           <View className="gap-2 px-4 pt-4">
             <ProgressBar value={book.reading?.fraction ?? 0} />
             <Text variant="caption" muted>
-              {book.reading ? `Read ${percent(book.reading.fraction)} · ${book.reading.label}` : 'Not started'}
+              {book.reading
+                ? `Read ${percent(book.reading.fraction)} · ${book.reading.label}`
+                : 'Not started'}
             </Text>
           </View>
         ) : null}
 
         {jump ? (
           <View className="mx-4 mt-3 flex-row items-center rounded-md bg-tonal">
-            <Pressable accessibilityRole="button" onPress={doJump} className="min-h-12 flex-1 justify-center py-2 pl-4">
+            <Pressable
+              accessibilityRole="button"
+              onPress={doJump}
+              className="min-h-12 flex-1 justify-center py-2 pl-4"
+            >
               <Text variant="caption">
                 {`You ${jump.from === 'audiobook' ? 'listened' : 'read'} further · `}
                 <Text variant="caption" tone="primary" style={{ fontWeight: '600' }}>
@@ -358,7 +428,13 @@ export default function BookScreen() {
         {audioEd ? (
           <View className="pt-2">
             <ListRow
-              leading={<Icon name={playing ? 'bars' : 'headphones'} size={22} color={playing ? colors.primary : colors.text} />}
+              leading={
+                <Icon
+                  name={playing ? 'bars' : 'headphones'}
+                  size={22}
+                  color={playing ? colors.primary : colors.text}
+                />
+              }
               title={`Audiobook · ${chapter ? chapter.title : 'Not started'}`}
               caption={
                 playing
@@ -410,7 +486,12 @@ export default function BookScreen() {
         </View>
       </ScrollView>
 
-      <Sheet visible={sheet === 'menu'} onClose={() => setSheet(null)} title={book.title} note={authorLine(book.authors)}>
+      <Sheet
+        visible={sheet === 'menu'}
+        onClose={() => setSheet(null)}
+        title={book.title}
+        note={authorLine(book.authors)}
+      >
         <View className="mx-6 border-t border-border" />
         <Pressable
           accessibilityRole="button"
@@ -461,7 +542,12 @@ export default function BookScreen() {
         </Pressable>
       </Sheet>
 
-      <Sheet visible={sheet === 'formats'} onClose={() => setSheet(null)} title="Formats" note="Carrel keeps every file you add.">
+      <Sheet
+        visible={sheet === 'formats'}
+        onClose={() => setSheet(null)}
+        title="Formats"
+        note="Carrel keeps every file you add."
+      >
         {book.editions.map((e) =>
           e.kind === 'audiobook' ? (
             <Pressable
@@ -486,7 +572,9 @@ export default function BookScreen() {
                   {formatDetail(e)}
                 </Text>
               </View>
-              {np.book?.editionId === e.id && !st.idle ? <Icon name="bars" size={20} color={colors.primary} /> : null}
+              {np.book?.editionId === e.id && !st.idle ? (
+                <Icon name="bars" size={20} color={colors.primary} />
+              ) : null}
             </Pressable>
           ) : (
             <View key={e.id} className="min-h-14 justify-center px-6 py-2">
@@ -505,7 +593,9 @@ export default function BookScreen() {
         onClose={() => setSheet(null)}
         onStarted={(_job, ceilingUsd) => {
           setSheet(null);
-          snack.show(`Making the audiobook, up to ${usdLimit(ceilingUsd)}. Carrel will tell you when it’s ready.`);
+          snack.show(
+            `Making the audiobook, up to ${usdLimit(ceilingUsd)}. Carrel will tell you when it’s ready.`,
+          );
           void refreshJob();
         }}
       />
@@ -518,9 +608,18 @@ export default function BookScreen() {
         onKeepGoing={() => setSheet(null)}
         onStop={stopJob}
       />
-      <CeilingSheet job={job} visible={sheet === 'ceiling'} busy={jobBusy} error={jobErr} onCancel={() => setSheet(null)} onApprove={approveCeiling} />
+      <CeilingSheet
+        job={job}
+        visible={sheet === 'ceiling'}
+        busy={jobBusy}
+        error={jobErr}
+        onCancel={() => setSheet(null)}
+        onApprove={approveCeiling}
+      />
 
-      {sheet === 'edit' ? <EditDetailsSheet book={book} visible onClose={() => setSheet(null)} /> : null}
+      {sheet === 'edit' ? (
+        <EditDetailsSheet book={book} visible onClose={() => setSheet(null)} />
+      ) : null}
     </View>
   );
 }

@@ -53,7 +53,13 @@ const MIME: Record<string, string> = {
 };
 
 const FORMAT_LABEL: Record<string, string> = {
-  epub: 'EPUB', pdf: 'PDF', m4b: 'M4B', mp3: 'MP3', m4a: 'M4A', kfx: 'KFX', other: 'File',
+  epub: 'EPUB',
+  pdf: 'PDF',
+  m4b: 'M4B',
+  mp3: 'MP3',
+  m4a: 'M4A',
+  kfx: 'KFX',
+  other: 'File',
 };
 
 export function sha256File(file: string): Promise<string> {
@@ -114,7 +120,8 @@ async function parseUnit(unit: Unit): Promise<Parsed> {
       const r = parseEpub(new Uint8Array(await readFile(firstFile)));
       base.meta = r.meta;
       // Project Gutenberg's dc:date is the ebook's release date, not when the book was written.
-      if (r.meta.identifiers.gutenberg || /gutenberg/i.test(JSON.stringify(r.meta.identifiers))) delete base.meta.year;
+      if (r.meta.identifiers.gutenberg || /gutenberg/i.test(JSON.stringify(r.meta.identifiers)))
+        delete base.meta.year;
       if (r.meta.title) base.titles.push(r.meta.title);
       base.authors = r.meta.authors;
       base.narrators = r.meta.narrators;
@@ -135,12 +142,16 @@ async function parseUnit(unit: Unit): Promise<Parsed> {
     const t = probes[0]?.tags ?? {};
     const folderName = path.basename(unit.dir);
     const multi = unit.files.length > 1;
-    if (multi && !isGenericFolderName(folderName)) base.titles.push(titleFromName(folderName.replace(/\s*\[[A-Z0-9]{10}\]\s*/, ' ')));
+    if (multi && !isGenericFolderName(folderName))
+      base.titles.push(titleFromName(folderName.replace(/\s*\[[A-Z0-9]{10}\]\s*/, ' ')));
     if (t.album) base.titles.push(t.album);
     if (!multi && t.title && !t.album) base.titles.push(t.title);
     base.authors = splitPeople(t.album_artist ?? t.artist ?? t.author ?? t.composer);
     if (!base.authors.length && t.artist) base.authors = splitPeople(t.artist);
-    const narr = t.narrator ?? t.performer ?? (/read by ([^.;\n]+)/i.exec(t.comment ?? t.description ?? '')?.[1]);
+    const narr =
+      t.narrator ??
+      t.performer ??
+      /read by ([^.;\n]+)/i.exec(t.comment ?? t.description ?? '')?.[1];
     base.narrators = splitPeople(narr);
     const year = Number(/(\d{4})/.exec(t.date ?? t.year ?? '')?.[1]);
     if (year) base.meta.year = year;
@@ -165,10 +176,23 @@ async function parseUnit(unit: Unit): Promise<Parsed> {
         endMs: c.endMs,
       }));
     } else {
-      base.chapters = base.tracks.map((tr, i) => ({ index: i, title: tr.title, startMs: tr.startMs, endMs: tr.startMs + tr.durationMs }));
+      base.chapters = base.tracks.map((tr, i) => ({
+        index: i,
+        title: tr.title,
+        startMs: tr.startMs,
+        endMs: tr.startMs + tr.durationMs,
+      }));
     }
-    if (unit.folderCover) base.cover = { file: unit.folderCover, ext: path.extname(unit.folderCover).slice(1).toLowerCase() };
-    else if (probes.some((p) => p.hasCover)) base.cover = { embeddedFrom: unit.files[probes.findIndex((p) => p.hasCover)]!.path, ext: 'jpg' };
+    if (unit.folderCover)
+      base.cover = {
+        file: unit.folderCover,
+        ext: path.extname(unit.folderCover).slice(1).toLowerCase(),
+      };
+    else if (probes.some((p) => p.hasCover))
+      base.cover = {
+        embeddedFrom: unit.files[probes.findIndex((p) => p.hasCover)]!.path,
+        ext: 'jpg',
+      };
   }
 
   // Calibre metadata.opf beside the file wins over embedded metadata.
@@ -177,7 +201,14 @@ async function parseUnit(unit: Unit): Promise<Parsed> {
       const { meta } = parseOpfMetadata(await readFile(unit.calibreOpf, 'utf8'));
       if (meta.title) base.titles.unshift(meta.title);
       if (meta.authors.length) base.authors = meta.authors;
-      base.meta = { ...base.meta, ...Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length))) };
+      base.meta = {
+        ...base.meta,
+        ...Object.fromEntries(
+          Object.entries(meta).filter(
+            ([, v]) => v !== undefined && !(Array.isArray(v) && !v.length),
+          ),
+        ),
+      };
     } catch (e) {
       log.warn('could not read metadata.opf', { file: unit.calibreOpf, error: String(e) });
     }
@@ -187,7 +218,9 @@ async function parseUnit(unit: Unit): Promise<Parsed> {
   base.titles = base.titles.map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
   if (!base.titles.length) {
     base.titleMissing = true;
-    base.titles.push(titleFromName(unit.kind === 'audiobook' && unit.files.length > 1 ? unit.dir : firstFile));
+    base.titles.push(
+      titleFromName(unit.kind === 'audiobook' && unit.files.length > 1 ? unit.dir : firstFile),
+    );
   }
   base.editionTitle = base.titles[0]!;
   return base;
@@ -199,11 +232,20 @@ async function linkCandidates(sql: postgres.Sql, normTitle: string): Promise<Lin
     select id, norm_title, norm_author, similarity(norm_title, ${normTitle})::float8 as sim from books
     where norm_title = ${normTitle} or norm_title % ${normTitle}
     order by sim desc limit 10`;
-  return rows.map((r) => ({ bookId: r.id, normTitle: r.norm_title, normAuthor: r.norm_author, similarity: r.sim }));
+  return rows.map((r) => ({
+    bookId: r.id,
+    normTitle: r.norm_title,
+    normAuthor: r.norm_author,
+    similarity: r.sim,
+  }));
 }
 
 async function uniquePath(abs: string): Promise<string> {
-  const exists = (p: string) => stat(p).then(() => true, () => false);
+  const exists = (p: string) =>
+    stat(p).then(
+      () => true,
+      () => false,
+    );
   if (!(await exists(abs))) return abs;
   const ext = path.extname(abs);
   const stem = abs.slice(0, abs.length - ext.length);
@@ -214,9 +256,17 @@ async function uniquePath(abs: string): Promise<string> {
   return `${stem}-${randomUUID().slice(0, 8)}${ext}`;
 }
 
-async function writeCovers(ctx: Ctx, bookFolderAbs: string, cover: NonNullable<Parsed['cover']>): Promise<{ lg: string; sm: string } | null> {
+async function writeCovers(
+  ctx: Ctx,
+  bookFolderAbs: string,
+  cover: NonNullable<Parsed['cover']>,
+): Promise<{ lg: string; sm: string } | null> {
   await mkdir(bookFolderAbs, { recursive: true });
-  const ext = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(cover.ext) ? (cover.ext === 'jpeg' ? 'jpg' : cover.ext) : 'jpg';
+  const ext = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(cover.ext)
+    ? cover.ext === 'jpeg'
+      ? 'jpg'
+      : cover.ext
+    : 'jpg';
   const orig = path.join(bookFolderAbs, `cover-original.${ext}`);
   if (cover.data) await writeFile(orig, cover.data);
   else if (cover.file) await copyFile(cover.file, orig);
@@ -264,7 +314,8 @@ async function addNeedsLook(
 ) {
   // Don't repeat an open item for the same file and kind.
   if (n.sourcePath) {
-    const [dup] = await sql`select 1 from needs_look where source_path = ${n.sourcePath} and kind = ${n.kind} and status = 'open'`;
+    const [dup] =
+      await sql`select 1 from needs_look where source_path = ${n.sourcePath} and kind = ${n.kind} and status = 'open'`;
     if (dup) return;
   }
   await sql`
@@ -273,7 +324,14 @@ async function addNeedsLook(
       ${n.caption ?? null}, ${n.sourceLabel}, ${n.sourcePath ?? null}, ${n.action ?? null})`;
 }
 
-async function recordSourceFiles(sql: postgres.Sql, unit: Unit, sourceId: string, status: string, shas: (string | null)[], editionId: string | null) {
+async function recordSourceFiles(
+  sql: postgres.Sql,
+  unit: Unit,
+  sourceId: string,
+  status: string,
+  shas: (string | null)[],
+  editionId: string | null,
+) {
   for (let i = 0; i < unit.files.length; i++) {
     const f = unit.files[i]!;
     await sql`
@@ -290,7 +348,9 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
   const displayName = path.basename(unit.path);
 
   // 1. Quick skip: every file already seen with the same size and mtime.
-  const known = await sql<{ path: string; size_bytes: number; mtime_ms: number; sha256: string | null; status: string }[]>`
+  const known = await sql<
+    { path: string; size_bytes: number; mtime_ms: number; sha256: string | null; status: string }[]
+  >`
     select path, size_bytes, mtime_ms, sha256, status from source_files where path = any(${unit.files.map((f) => f.path)})`;
   const knownMap = new Map(known.map((k) => [k.path, k]));
   const unchanged = unit.files.every((f) => {
@@ -302,7 +362,8 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
   // 2. Hash.
   const shas: string[] = [];
   for (const f of unit.files) shas.push(await sha256File(f.path));
-  const contentHash = shas.length === 1 ? shas[0]! : createHash('sha256').update(shas.join('\n')).digest('hex');
+  const contentHash =
+    shas.length === 1 ? shas[0]! : createHash('sha256').update(shas.join('\n')).digest('hex');
 
   // 3. Same content already imported?
   const [existing] = await sql<{ id: string; book_id: string; title: string }[]>`
@@ -321,7 +382,14 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
         sourcePath: unit.path,
       });
     }
-    await recordSourceFiles(sql, unit, source.id, samePath ? 'imported' : 'duplicate', shas, samePath ? existing.id : null);
+    await recordSourceFiles(
+      sql,
+      unit,
+      source.id,
+      samePath ? 'imported' : 'duplicate',
+      shas,
+      samePath ? existing.id : null,
+    );
     return samePath ? 'skipped' : 'duplicate';
   }
 
@@ -366,7 +434,9 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
   let isNewBook = false;
   if (decision.type === 'same') {
     bookId = decision.bookId;
-    const [b] = await sql<{ folder: string }[]>`select folder from books where id = ${bookId}::uuid`;
+    const [b] = await sql<
+      { folder: string }[]
+    >`select folder from books where id = ${bookId}::uuid`;
     folderRel = b!.folder;
   } else {
     bookId = randomUUID();
@@ -377,7 +447,13 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
 
   // 6. Copy files into the library (originals untouched).
   await mkdir(folderAbs, { recursive: true });
-  const copied: { abs: string; rel: string; src: (typeof unit.files)[number]; sha: string; index: number }[] = [];
+  const copied: {
+    abs: string;
+    rel: string;
+    src: (typeof unit.files)[number];
+    sha: string;
+    index: number;
+  }[] = [];
   try {
     if (unit.files.length === 1) {
       const src = unit.files[0]!;
@@ -387,13 +463,27 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
       copied.push({ abs: dest, rel: path.relative(folderAbs, dest), src, sha: shas[0]!, index: 0 });
     } else {
       let dirAbs = path.join(folderAbs, 'audio');
-      for (let i = 2; await stat(dirAbs).then(() => true, () => false); i++) dirAbs = path.join(folderAbs, `audio-${i}`);
+      for (
+        let i = 2;
+        await stat(dirAbs).then(
+          () => true,
+          () => false,
+        );
+        i++
+      )
+        dirAbs = path.join(folderAbs, `audio-${i}`);
       await mkdir(dirAbs, { recursive: true });
       for (let i = 0; i < unit.files.length; i++) {
         const src = unit.files[i]!;
         const dest = path.join(dirAbs, path.basename(src.path));
         await copyFile(src.path, dest, fsc.COPYFILE_FICLONE);
-        copied.push({ abs: dest, rel: path.relative(folderAbs, dest), src, sha: shas[i]!, index: i });
+        copied.push({
+          abs: dest,
+          rel: path.relative(folderAbs, dest),
+          src,
+          sha: shas[i]!,
+          index: i,
+        });
       }
     }
   } catch (e) {
@@ -465,33 +555,64 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
     }
   }
   await ensureDeck(ctx, bookId);
-  await writeBookJson(ctx, bookId).catch((e) => log.warn('book.json write failed', { error: String(e) }));
+  await writeBookJson(ctx, bookId).catch((e) =>
+    log.warn('book.json write failed', { error: String(e) }),
+  );
   await recordSourceFiles(sql, unit, source.id, 'imported', shas, editionId);
 
   // 9. Needs a look.
   if (decision.type === 'same') {
-    const [twin] = await sql`select 1 from editions where book_id = ${bookId}::uuid and kind = ${unit.kind} and format = ${unit.format} and id <> ${editionId}::uuid`;
+    const [twin] =
+      await sql`select 1 from editions where book_id = ${bookId}::uuid and kind = ${unit.kind} and format = ${unit.format} and id <> ${editionId}::uuid`;
     if (twin) {
       await addNeedsLook(sql, {
-        kind: 'duplicate', title, reason: 'Looks like a second copy', sourceLabel: source.label, caption,
-        bookId, editionId, action: 'merge', sourcePath: unit.path,
+        kind: 'duplicate',
+        title,
+        reason: 'Looks like a second copy',
+        sourceLabel: source.label,
+        caption,
+        bookId,
+        editionId,
+        action: 'merge',
+        sourcePath: unit.path,
       });
     }
   } else if (decision.type === 'uncertain') {
-    const [cand] = await sql<{ title: string }[]>`select title from books where id = ${decision.candidateBookId}::uuid`;
+    const [cand] = await sql<
+      { title: string }[]
+    >`select title from books where id = ${decision.candidateBookId}::uuid`;
     await addNeedsLook(sql, {
-      kind: 'uncertain_match', title, reason: `Might be the same book as “${cand?.title ?? 'another book'}”`, sourceLabel: source.label,
-      caption, bookId, candidateBookId: decision.candidateBookId, action: 'merge', sourcePath: unit.path,
+      kind: 'uncertain_match',
+      title,
+      reason: `Might be the same book as “${cand?.title ?? 'another book'}”`,
+      sourceLabel: source.label,
+      caption,
+      bookId,
+      candidateBookId: decision.candidateBookId,
+      action: 'merge',
+      sourcePath: unit.path,
     });
   }
   if (parsed.titleMissing) {
     await addNeedsLook(sql, {
-      kind: 'missing_details', title: displayName, reason: 'No details found', sourceLabel: source.label, caption,
-      bookId, action: 'find_details', sourcePath: unit.path,
+      kind: 'missing_details',
+      title: displayName,
+      reason: 'No details found',
+      sourceLabel: source.label,
+      caption,
+      bookId,
+      action: 'find_details',
+      sourcePath: unit.path,
     });
   }
 
-  log.info('imported', { title, kind: unit.kind, format: unit.format, link: decision.type, bookId });
+  log.info('imported', {
+    title,
+    kind: unit.kind,
+    format: unit.format,
+    link: decision.type,
+    bookId,
+  });
   void publish(sql, { type: 'library', data: { reason: 'imported', bookId } });
   return 'imported';
 }

@@ -1,35 +1,90 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronLeft, Headphones, List, Minus, Plus, Search, X, CornerDownLeft, Undo2 } from 'lucide-react'
-import { createReader, type ReaderHandle, type ReaderTheme, type ReaderTocItem, type RelocateEvent, type SearchHit } from '@carrel/reader'
-import type { BookDetail, Progress } from '@carrel/shared'
-import { api, errorMessage, qk } from '../lib/api'
-import { readerRoute } from '../router'
-import { usePref } from '../lib/prefs'
-import { useIsDark } from '../lib/theme'
-import { pct, plural } from '../lib/format'
-import { Spinner } from '../components/ui'
-import { ReadAlongBar, useReadAlong } from '../audio/ReadAlong'
-import { useSnack } from '../components/Snackbar'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ChevronDown,
+  ChevronLeft,
+  Headphones,
+  List,
+  Minus,
+  Plus,
+  Search,
+  X,
+  CornerDownLeft,
+  Undo2,
+} from 'lucide-react';
+import {
+  createReader,
+  type ReaderHandle,
+  type ReaderTheme,
+  type ReaderTocItem,
+  type RelocateEvent,
+  type SearchHit,
+} from '@carrel/reader';
+import type { BookDetail, Progress } from '@carrel/shared';
+import { api, errorMessage, qk } from '../lib/api';
+import { readerRoute } from '../router';
+import { usePref } from '../lib/prefs';
+import { useIsDark } from '../lib/theme';
+import { pct, plural } from '../lib/format';
+import { Spinner } from '../components/ui';
+import { ReadAlongBar, useReadAlong } from '../audio/ReadAlong';
+import { useSnack } from '../components/Snackbar';
 
-const PALETTE: Record<ReaderTheme, { bg: string; ink: string; muted: string; border: string; tonal: string; surface: string }> = {
-  light: { bg: '#fafaf9', ink: '#1c1c1a', muted: '#62625d', border: '#e4e4e0', tonal: '#e3f1ec', surface: '#ffffff' },
-  sepia: { bg: '#f4ecd8', ink: '#4a3b2a', muted: '#7a6a55', border: '#e2d6bb', tonal: '#e8dfc6', surface: '#faf4e6' },
-  dark: { bg: '#111113', ink: '#ededec', muted: '#a1a1a6', border: '#2c2c31', tonal: '#16302a', surface: '#1b1b1f' },
-}
-const SIZES = [14, 16, 18, 20, 22, 24, 26, 28]
+const PALETTE: Record<
+  ReaderTheme,
+  { bg: string; ink: string; muted: string; border: string; tonal: string; surface: string }
+> = {
+  light: {
+    bg: '#fafaf9',
+    ink: '#1c1c1a',
+    muted: '#62625d',
+    border: '#e4e4e0',
+    tonal: '#e3f1ec',
+    surface: '#ffffff',
+  },
+  sepia: {
+    bg: '#f4ecd8',
+    ink: '#4a3b2a',
+    muted: '#7a6a55',
+    border: '#e2d6bb',
+    tonal: '#e8dfc6',
+    surface: '#faf4e6',
+  },
+  dark: {
+    bg: '#111113',
+    ink: '#ededec',
+    muted: '#a1a1a6',
+    border: '#2c2c31',
+    tonal: '#16302a',
+    surface: '#1b1b1f',
+  },
+};
+const SIZES = [14, 16, 18, 20, 22, 24, 26, 28];
 
-type Panel = null | 'toc' | 'search' | 'text'
+type Panel = null | 'toc' | 'search' | 'text';
 
 export function ReaderPage() {
-  const { editionId } = useParams({ from: '/authed/read/$editionId' })
-  const search = readerRoute.useSearch()
-  const edition = useQuery({ queryKey: qk.edition(editionId), queryFn: () => api.edition(editionId) })
-  const bookId = edition.data?.bookId
-  const book = useQuery({ queryKey: qk.book(bookId ?? ''), queryFn: () => api.book(bookId!), enabled: !!bookId })
+  const { editionId } = useParams({ from: '/authed/read/$editionId' });
+  const search = readerRoute.useSearch();
+  const edition = useQuery({
+    queryKey: qk.edition(editionId),
+    queryFn: () => api.edition(editionId),
+  });
+  const bookId = edition.data?.bookId;
+  const book = useQuery({
+    queryKey: qk.book(bookId ?? ''),
+    queryFn: () => api.book(bookId!),
+    enabled: !!bookId,
+  });
   // The saved place is read once per open (fresh), so a reload restores exactly where we left off.
-  const saved = useQuery({ queryKey: qk.progress(editionId), queryFn: () => api.progress(editionId), staleTime: 0, gcTime: 0, refetchOnWindowFocus: false })
+  const saved = useQuery({
+    queryKey: qk.progress(editionId),
+    queryFn: () => api.progress(editionId),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
 
   if (edition.isError) {
     return (
@@ -40,10 +95,12 @@ export function ReaderPage() {
           Go to Library
         </Link>
       </div>
-    )
+    );
   }
-  if (!edition.data || saved.isPending) return <ReaderFrame loading />
-  const file = edition.data.files.find((f) => /epub/.test(f.mime) || f.name.toLowerCase().endsWith('.epub')) ?? edition.data.files[0]
+  if (!edition.data || saved.isPending) return <ReaderFrame loading />;
+  const file =
+    edition.data.files.find((f) => /epub/.test(f.mime) || f.name.toLowerCase().endsWith('.epub')) ??
+    edition.data.files[0];
   return (
     <ReaderView
       key={editionId}
@@ -55,13 +112,15 @@ export function ReaderPage() {
       saved={saved.data ?? null}
       search={search}
     />
-  )
+  );
 }
 
 function ReaderFrame({ loading }: { loading?: boolean }) {
   return (
-    <div className="flex h-dvh items-center justify-center bg-bg text-text-muted">{loading && <Spinner label="Opening the book" />}</div>
-  )
+    <div className="flex h-dvh items-center justify-center bg-bg text-text-muted">
+      {loading && <Spinner label="Opening the book" />}
+    </div>
+  );
 }
 
 function ReaderView({
@@ -73,72 +132,84 @@ function ReaderView({
   saved,
   search,
 }: {
-  editionId: string
-  bookId?: string
-  bookTitle: string
-  book?: BookDetail
-  fileUrl: string
-  saved: Progress | null
-  search: { href?: string; q?: string; cfi?: string; fraction?: number; along?: 1 }
+  editionId: string;
+  bookId?: string;
+  bookTitle: string;
+  book?: BookDetail;
+  fileUrl: string;
+  saved: Progress | null;
+  search: { href?: string; q?: string; cfi?: string; fraction?: number; along?: 1 };
 }) {
-  const navigate = useNavigate()
-  const qc = useQueryClient()
-  const isDark = useIsDark()
-  const [themePref, setThemePref] = usePref<ReaderTheme | null>('reader.theme', null)
-  const theme: ReaderTheme = themePref ?? (isDark ? 'dark' : 'light')
-  const [fontSize, setFontSize] = usePref<number>('reader.fontSize', 18)
-  const pal = PALETTE[theme]
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const isDark = useIsDark();
+  const [themePref, setThemePref] = usePref<ReaderTheme | null>('reader.theme', null);
+  const theme: ReaderTheme = themePref ?? (isDark ? 'dark' : 'light');
+  const [fontSize, setFontSize] = usePref<number>('reader.fontSize', 18);
+  const pal = PALETTE[theme];
 
-  const host = useRef<HTMLDivElement>(null)
-  const readerRef = useRef<ReaderHandle | null>(null)
-  const [ready, setReady] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [loc, setLoc] = useState<RelocateEvent | null>(null)
-  const [toc, setToc] = useState<ReaderTocItem[]>([])
-  const [panel, setPanel] = useState<Panel>(null)
-  const [fromHit, setFromHit] = useState(false)
-  const say = useSnack()
+  const host = useRef<HTMLDivElement>(null);
+  const readerRef = useRef<ReaderHandle | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loc, setLoc] = useState<RelocateEvent | null>(null);
+  const [toc, setToc] = useState<ReaderTocItem[]>([]);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [fromHit, setFromHit] = useState(false);
+  const say = useSnack();
 
   // ---- read-along ---------------------------------------------------------------------------
-  const readAlong = book?.readAlong && book.readAlong.ebookEditionId === editionId ? book.readAlong : null
-  const along = useReadAlong({ reader: readerRef, ready, readAlong, book, currentHref: loc?.locator.href })
-  const seekRef = useRef(along.seekToSpan)
-  seekRef.current = along.seekToSpan
-  const autoAlong = useRef(search.along === 1)
+  const readAlong =
+    book?.readAlong && book.readAlong.ebookEditionId === editionId ? book.readAlong : null;
+  const along = useReadAlong({
+    reader: readerRef,
+    ready,
+    readAlong,
+    book,
+    currentHref: loc?.locator.href,
+  });
+  const seekRef = useRef(along.seekToSpan);
+  seekRef.current = along.seekToSpan;
+  const autoAlong = useRef(search.along === 1);
   useEffect(() => {
     if (ready && readAlong && autoAlong.current) {
-      autoAlong.current = false
-      void along.start({ fromAudio: true })
+      autoAlong.current = false;
+      void along.start({ fromAudio: true });
     }
-  }, [ready, readAlong]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, readAlong]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (along.state.error) say(along.state.error)
-  }, [along.state.error, say])
+    if (along.state.error) say(along.state.error);
+  }, [along.state.error, say]);
 
   // ---- progress saving ----------------------------------------------------------------------
-  const latest = useRef<RelocateEvent | null>(null)
-  const saveAfter = useRef(0)
-  const dirty = useRef(false)
-  const saveTimer = useRef<number | undefined>(undefined)
+  const latest = useRef<RelocateEvent | null>(null);
+  const saveAfter = useRef(0);
+  const dirty = useRef(false);
+  const saveTimer = useRef<number | undefined>(undefined);
 
   const bodyFor = useCallback(
     (e: RelocateEvent) => ({
-      locator: { editionId, cfi: e.locator.cfi, href: e.locator.href, fraction: e.locator.fraction },
+      locator: {
+        editionId,
+        cfi: e.locator.cfi,
+        href: e.locator.href,
+        fraction: e.locator.fraction,
+      },
       fraction: Math.max(0, Math.min(1, e.fraction)),
       label: e.chapterLabel || '',
       clientUpdatedAt: new Date().toISOString(),
       device: 'Web',
     }),
     [editionId],
-  )
+  );
 
   const saveNow = useCallback(
     async (keepalive = false) => {
-      const e = latest.current
-      if (!e || !dirty.current) return
-      dirty.current = false
-      window.clearTimeout(saveTimer.current)
-      const body = bodyFor(e)
+      const e = latest.current;
+      if (!e || !dirty.current) return;
+      dirty.current = false;
+      window.clearTimeout(saveTimer.current);
+      const body = bodyFor(e);
       try {
         if (keepalive) {
           await fetch(`/api/v1/progress/${encodeURIComponent(editionId)}`, {
@@ -147,143 +218,160 @@ function ReaderView({
             keepalive: true,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
-          })
+          });
         } else {
-          await api.putProgress(editionId, body)
-          if (bookId) void qc.invalidateQueries({ queryKey: qk.book(bookId) })
-          void qc.invalidateQueries({ queryKey: qk.home })
+          await api.putProgress(editionId, body);
+          if (bookId) void qc.invalidateQueries({ queryKey: qk.book(bookId) });
+          void qc.invalidateQueries({ queryKey: qk.home });
         }
       } catch {
-        dirty.current = true
+        dirty.current = true;
       }
     },
     [bodyFor, bookId, editionId, qc],
-  )
+  );
 
   useEffect(() => {
-    const onHide = () => void saveNow(true)
-    const onVis = () => document.visibilityState === 'hidden' && void saveNow(true)
-    window.addEventListener('pagehide', onHide)
-    document.addEventListener('visibilitychange', onVis)
+    const onHide = () => void saveNow(true);
+    const onVis = () => document.visibilityState === 'hidden' && void saveNow(true);
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVis);
     return () => {
-      window.removeEventListener('pagehide', onHide)
-      document.removeEventListener('visibilitychange', onVis)
-      void saveNow(false)
-    }
-  }, [saveNow])
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVis);
+      void saveNow(false);
+    };
+  }, [saveNow]);
 
   // ---- open the book ------------------------------------------------------------------------
   useEffect(() => {
-    const el = host.current
-    if (!el) return
-    const hit = search.href && search.q ? { href: search.href, q: search.q } : null
-    const explicit = search.cfi || search.href || search.fraction != null
+    const el = host.current;
+    if (!el) return;
+    const hit = search.href && search.q ? { href: search.href, q: search.q } : null;
+    const explicit = search.cfi || search.href || search.fraction != null;
     const start = hit
       ? { href: hit.href }
       : explicit
         ? { cfi: search.cfi, href: search.href, fraction: search.fraction }
         : saved?.locator
           ? { cfi: saved.locator.cfi, href: saved.locator.href, fraction: saved.locator.fraction }
-          : null
+          : null;
     // A search hit is a peek: don't move the saved place until the reader scrolls on from it.
-    saveAfter.current = hit ? Number.POSITIVE_INFINITY : 0
-    setFromHit(!!hit)
+    saveAfter.current = hit ? Number.POSITIVE_INFINITY : 0;
+    setFromHit(!!hit);
     const r = createReader(el, {
       bookUrl: fileUrl,
       start,
       theme,
       fontSize,
       onRelocate(e) {
-        latest.current = e
-        setLoc(e)
-        if (Date.now() < saveAfter.current) return
-        dirty.current = true
-        window.clearTimeout(saveTimer.current)
-        saveTimer.current = window.setTimeout(() => void saveNow(false), 1500)
+        latest.current = e;
+        setLoc(e);
+        if (Date.now() < saveAfter.current) return;
+        dirty.current = true;
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = window.setTimeout(() => void saveNow(false), 1500);
       },
       onToc: (items) => setToc(items),
       onReadAlongSeek: ({ spanIndex }) => seekRef.current(spanIndex),
       onReady: () => setReady(true),
       onError: (err) => setError(err.message || 'The book couldn’t be opened.'),
-    })
-    readerRef.current = r
-    ;(window as unknown as { __carrelReader: ReaderHandle }).__carrelReader = r
+    });
+    readerRef.current = r;
+    (window as unknown as { __carrelReader: ReaderHandle }).__carrelReader = r;
     r.ready
       .then(async () => {
         if (hit) {
-          const found = await r.goToFirstMatch(hit.href, hit.q)
-          ;(window as unknown as { __carrelLastMatch: boolean }).__carrelLastMatch = found
+          const found = await r.goToFirstMatch(hit.href, hit.q);
+          (window as unknown as { __carrelLastMatch: boolean }).__carrelLastMatch = found;
           window.setTimeout(() => {
-            saveAfter.current = Date.now()
-          }, 1200)
+            saveAfter.current = Date.now();
+          }, 1200);
         }
       })
-      .catch((err: Error) => setError(err?.message || 'The book couldn’t be opened.'))
+      .catch((err: Error) => setError(err?.message || 'The book couldn’t be opened.'));
     return () => {
-      r.destroy()
-      readerRef.current = null
-    }
+      r.destroy();
+      readerRef.current = null;
+    };
     // Only re-open for a different book/target; theme and size are applied live below.
-  }, [fileUrl, search.href, search.q, search.cfi, search.fraction]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fileUrl, search.href, search.q, search.cfi, search.fraction]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => readerRef.current?.setTheme(theme), [theme])
-  useEffect(() => readerRef.current?.setFontSize(fontSize), [fontSize])
+  useEffect(() => readerRef.current?.setTheme(theme), [theme]);
+  useEffect(() => readerRef.current?.setFontSize(fontSize), [fontSize]);
 
   // ---- keyboard -----------------------------------------------------------------------------
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const r = readerRef.current
-      if (!r) return
-      const t = e.target as HTMLElement
-      const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable
+      const r = readerRef.current;
+      if (!r) return;
+      const t = e.target as HTMLElement;
+      const typing =
+        t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-        e.preventDefault()
-        setPanel('search')
-        return
+        e.preventDefault();
+        setPanel('search');
+        return;
       }
       if (e.key === 'Escape' && panel) {
-        setPanel(null)
-        return
+        setPanel(null);
+        return;
       }
-      if (typing || e.ctrlKey || e.metaKey || e.altKey) return
-      if (t.closest('button, a, [role="dialog"], select') && (e.key === ' ' || e.key === 'Enter')) return
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (t.closest('button, a, [role="dialog"], select') && (e.key === ' ' || e.key === 'Enter'))
+        return;
       if (e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey)) {
-        e.preventDefault()
-        void r.scroll(1, 'page')
+        e.preventDefault();
+        void r.scroll(1, 'page');
       } else if (e.key === 'PageUp' || (e.key === ' ' && e.shiftKey)) {
-        e.preventDefault()
-        void r.scroll(-1, 'page')
+        e.preventDefault();
+        void r.scroll(-1, 'page');
       } else if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        void r.scroll(1, 'line')
+        e.preventDefault();
+        void r.scroll(1, 'line');
       } else if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        void r.scroll(-1, 'line')
-      } else if (e.key === 'ArrowRight') void r.nextSection()
-      else if (e.key === 'ArrowLeft') void r.prevSection()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [panel])
+        e.preventDefault();
+        void r.scroll(-1, 'line');
+      } else if (e.key === 'ArrowRight') void r.nextSection();
+      else if (e.key === 'ArrowLeft') void r.prevSection();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [panel]);
 
   const back = () => {
-    void saveNow(false)
-    if (bookId) void navigate({ to: '/books/$bookId', params: { bookId } })
-    else void navigate({ to: '/', search: {} })
-  }
+    void saveNow(false);
+    if (bookId) void navigate({ to: '/books/$bookId', params: { bookId } });
+    else void navigate({ to: '/', search: {} });
+  };
 
   const footer = loc
     ? `${pct(loc.fraction)}% of book${loc.minutesLeftInChapter != null ? ` · ${loc.minutesLeftInChapter <= 1 ? 'Less than a minute' : `About ${loc.minutesLeftInChapter} min`} left in chapter` : ''}`
-    : ''
+    : '';
 
   return (
     <div
       className="flex h-dvh flex-col"
-      style={{ background: pal.bg, color: pal.ink, colorScheme: theme === 'dark' ? 'dark' : 'light' } as React.CSSProperties}
+      style={
+        {
+          background: pal.bg,
+          color: pal.ink,
+          colorScheme: theme === 'dark' ? 'dark' : 'light',
+        } as React.CSSProperties
+      }
       data-reader-theme={theme}
     >
-      <header className="relative z-10 flex h-16 flex-none items-center gap-1 px-1 sm:px-2" style={{ borderBottom: `1px solid ${pal.border}` }}>
-        <button type="button" className="iconbtn" style={{ color: pal.ink }} onClick={back} aria-label="Back to the book">
+      <header
+        className="relative z-10 flex h-16 flex-none items-center gap-1 px-1 sm:px-2"
+        style={{ borderBottom: `1px solid ${pal.border}` }}
+      >
+        <button
+          type="button"
+          className="iconbtn"
+          style={{ color: pal.ink }}
+          onClick={back}
+          aria-label="Back to the book"
+        >
           <ChevronLeft size={24} />
         </button>
         <button
@@ -295,8 +383,13 @@ function ReaderView({
           data-testid="chapter-button"
         >
           <span className="w-full truncate text-body-strong">{bookTitle}</span>
-          <span className="flex w-full items-center gap-1 text-caption" style={{ color: pal.muted }}>
-            <span className="truncate">{loc?.chapterLabel || (ready ? 'Chapters' : 'Opening…')}</span>
+          <span
+            className="flex w-full items-center gap-1 text-caption"
+            style={{ color: pal.muted }}
+          >
+            <span className="truncate">
+              {loc?.chapterLabel || (ready ? 'Chapters' : 'Opening…')}
+            </span>
             <ChevronDown size={16} className="flex-none" />
           </span>
         </button>
@@ -305,7 +398,11 @@ function ReaderView({
           <button
             type="button"
             className="iconbtn"
-            style={along.state.on ? { color: 'var(--color-primary)', background: pal.tonal } : { color: pal.ink }}
+            style={
+              along.state.on
+                ? { color: 'var(--color-primary)', background: pal.tonal }
+                : { color: pal.ink }
+            }
             aria-label="Read along with the audiobook"
             aria-pressed={along.state.on}
             onClick={() => (along.state.on ? along.stop() : void along.start())}
@@ -351,7 +448,10 @@ function ReaderView({
       <div className="relative min-h-0 flex-1">
         <div ref={host} className="absolute inset-0" data-testid="reader-host" />
         {!ready && !error && (
-          <div className="absolute inset-0 flex items-center justify-center" style={{ color: pal.muted }}>
+          <div
+            className="absolute inset-0 flex items-center justify-center"
+            style={{ color: pal.muted }}
+          >
             <Spinner label="Opening the book" />
           </div>
         )}
@@ -380,25 +480,29 @@ function ReaderView({
               pal={pal}
               current={loc}
               onPick={(href) => {
-                setPanel(null)
-                saveAfter.current = 0
-                void readerRef.current?.goTo(href)
+                setPanel(null);
+                saveAfter.current = 0;
+                void readerRef.current?.goTo(href);
               }}
             />
           </Drawer>
         )}
         {panel === 'search' && (
-          <Drawer pal={pal} title="Search in book" onClose={() => (setPanel(null), readerRef.current?.clearHighlights())}>
+          <Drawer
+            pal={pal}
+            title="Search in book"
+            onClose={() => (setPanel(null), readerRef.current?.clearHighlights())}
+          >
             <BookSearch
               pal={pal}
               reader={readerRef.current}
               onPick={(hit) => {
-                saveAfter.current = Number.POSITIVE_INFINITY
-                setFromHit(true)
+                saveAfter.current = Number.POSITIVE_INFINITY;
+                setFromHit(true);
                 void readerRef.current?.goTo(hit.cfi, { highlight: true }).then(() => {
-                  window.setTimeout(() => (saveAfter.current = Date.now()), 1200)
-                })
-                if (window.innerWidth < 900) setPanel(null)
+                  window.setTimeout(() => (saveAfter.current = Date.now()), 1200);
+                });
+                if (window.innerWidth < 900) setPanel(null);
               }}
             />
           </Drawer>
@@ -409,7 +513,10 @@ function ReaderView({
       {along.state.on ? (
         <ReadAlongBar pal={pal} state={along.state} onToggle={along.toggle} onClose={along.stop} />
       ) : (
-        <footer className="flex h-10 flex-none items-center justify-between gap-4 px-4 text-[13px] leading-[18px] tabular sm:px-6" style={{ color: pal.muted }}>
+        <footer
+          className="flex h-10 flex-none items-center justify-between gap-4 px-4 text-[13px] leading-[18px] tabular sm:px-6"
+          style={{ color: pal.muted }}
+        >
           <span data-testid="reader-footer" aria-live="off">
             {footer}
           </span>
@@ -419,10 +526,10 @@ function ReaderView({
               className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium hover:bg-[color-mix(in_srgb,currentColor_8%,transparent)]"
               style={{ color: pal.ink }}
               onClick={() => {
-                setFromHit(false)
-                saveAfter.current = 0
-                readerRef.current?.clearHighlights()
-                void readerRef.current?.goTo({ cfi: saved.locator.cfi })
+                setFromHit(false);
+                saveAfter.current = 0;
+                readerRef.current?.clearHighlights();
+                void readerRef.current?.goTo({ cfi: saved.locator.cfi });
               }}
             >
               <Undo2 size={16} /> Back to your place{saved.label ? ` · ${saved.label}` : ''}
@@ -431,17 +538,27 @@ function ReaderView({
         </footer>
       )}
     </div>
-  )
+  );
 }
 
-type Pal = (typeof PALETTE)['light']
+type Pal = (typeof PALETTE)['light'];
 
-function Drawer({ pal, title, onClose, children }: { pal: Pal; title: string; onClose: () => void; children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null)
+function Drawer({
+  pal,
+  title,
+  onClose,
+  children,
+}: {
+  pal: Pal;
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const first = ref.current?.querySelector<HTMLElement>('input, [aria-current="true"], button')
-    first?.focus()
-  }, [])
+    const first = ref.current?.querySelector<HTMLElement>('input, [aria-current="true"], button');
+    first?.focus();
+  }, []);
   return (
     <>
       <div className="absolute inset-0 z-20 bg-black/20 md:hidden" onClick={onClose} aria-hidden />
@@ -455,98 +572,143 @@ function Drawer({ pal, title, onClose, children }: { pal: Pal; title: string; on
       >
         <div className="flex h-14 flex-none items-center justify-between pr-2 pl-5">
           <h2 className="text-heading">{title}</h2>
-          <button type="button" className="iconbtn" style={{ color: pal.ink }} onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className="iconbtn"
+            style={{ color: pal.ink }}
+            onClick={onClose}
+            aria-label="Close"
+          >
             <X size={22} />
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto pb-4">{children}</div>
       </aside>
     </>
-  )
+  );
 }
 
 function normHref(h: string | undefined) {
-  return (h ?? '').split('#')[0]
+  return (h ?? '').split('#')[0];
 }
 
-function TocList({ toc, pal, current, onPick }: { toc: ReaderTocItem[]; pal: Pal; current: RelocateEvent | null; onPick: (href: string) => void }) {
-  const curHref = normHref(current?.locator.href)
+function TocList({
+  toc,
+  pal,
+  current,
+  onPick,
+}: {
+  toc: ReaderTocItem[];
+  pal: Pal;
+  current: RelocateEvent | null;
+  onPick: (href: string) => void;
+}) {
+  const curHref = normHref(current?.locator.href);
   // Current = last TOC item whose href matches the section (several items may share a file).
   const curIndex = useMemo(() => {
-    let idx = -1
+    let idx = -1;
     toc.forEach((t, i) => {
-      if (normHref(t.href) === curHref || normHref(t.href).endsWith('/' + curHref) || curHref.endsWith(normHref(t.href))) {
-        if (idx === -1 || t.label === current?.chapterTitle) idx = i
+      if (
+        normHref(t.href) === curHref ||
+        normHref(t.href).endsWith('/' + curHref) ||
+        curHref.endsWith(normHref(t.href))
+      ) {
+        if (idx === -1 || t.label === current?.chapterTitle) idx = i;
       }
-    })
-    return idx
-  }, [toc, curHref, current?.chapterTitle])
-  if (!toc.length) return <p className="px-5 text-caption" style={{ color: pal.muted }}>This book has no table of contents.</p>
+    });
+    return idx;
+  }, [toc, curHref, current?.chapterTitle]);
+  if (!toc.length)
+    return (
+      <p className="px-5 text-caption" style={{ color: pal.muted }}>
+        This book has no table of contents.
+      </p>
+    );
   return (
     <ol className="flex flex-col">
       {toc.map((t, i) => {
-        const on = i === curIndex
+        const on = i === curIndex;
         return (
           <li key={`${t.href}-${i}`}>
             <button
               type="button"
               className="flex min-h-12 w-full items-center gap-3 py-2 pr-5 text-left hover:bg-[color-mix(in_srgb,currentColor_6%,transparent)]"
-              style={{ paddingLeft: 20 + (t.level ?? 0) * 16, color: on ? 'var(--color-primary)' : pal.ink, fontWeight: on ? 600 : 400 }}
+              style={{
+                paddingLeft: 20 + (t.level ?? 0) * 16,
+                color: on ? 'var(--color-primary)' : pal.ink,
+                fontWeight: on ? 600 : 400,
+              }}
               aria-current={on ? 'true' : undefined}
               onClick={() => onPick(t.href)}
             >
-              {on && <span className="-ml-3 h-6 w-[3px] flex-none rounded-[4px] bg-[var(--color-primary)]" aria-hidden />}
+              {on && (
+                <span
+                  className="-ml-3 h-6 w-[3px] flex-none rounded-[4px] bg-[var(--color-primary)]"
+                  aria-hidden
+                />
+              )}
               <span className="min-w-0 flex-1">{t.label}</span>
             </button>
           </li>
-        )
+        );
       })}
     </ol>
-  )
+  );
 }
 
-function BookSearch({ pal, reader, onPick }: { pal: Pal; reader: ReaderHandle | null; onPick: (h: SearchHit) => void }) {
-  const [q, setQ] = useState('')
-  const [hits, setHits] = useState<SearchHit[]>([])
-  const [state, setState] = useState<'idle' | 'running' | 'done'>('idle')
-  const token = useRef(0)
+function BookSearch({
+  pal,
+  reader,
+  onPick,
+}: {
+  pal: Pal;
+  reader: ReaderHandle | null;
+  onPick: (h: SearchHit) => void;
+}) {
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [state, setState] = useState<'idle' | 'running' | 'done'>('idle');
+  const token = useRef(0);
   const run = async (query: string) => {
-    const my = ++token.current
-    setHits([])
+    const my = ++token.current;
+    setHits([]);
     if (!reader || query.trim().length < 2) {
-      setState('idle')
-      return
+      setState('idle');
+      return;
     }
-    setState('running')
-    const acc: SearchHit[] = []
+    setState('running');
+    const acc: SearchHit[] = [];
     try {
       for await (const h of reader.search(query.trim())) {
-        if (my !== token.current) return
-        acc.push(h)
-        if (acc.length % 20 === 0 || acc.length < 20) setHits([...acc])
-        if (acc.length >= 500) break
+        if (my !== token.current) return;
+        acc.push(h);
+        if (acc.length % 20 === 0 || acc.length < 20) setHits([...acc]);
+        if (acc.length >= 500) break;
       }
     } catch {
       /* cancelled */
     }
-    if (my !== token.current) return
-    setHits([...acc])
-    setState('done')
-  }
+    if (my !== token.current) return;
+    setHits([...acc]);
+    setState('done');
+  };
   useEffect(() => {
-    const t = window.setTimeout(() => void run(q), 300)
-    return () => window.clearTimeout(t)
-  }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
+    const t = window.setTimeout(() => void run(q), 300);
+    return () => window.clearTimeout(t);
+  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="flex flex-col gap-2">
       <form
         className="px-4"
         onSubmit={(e) => {
-          e.preventDefault()
-          void run(q)
+          e.preventDefault();
+          void run(q);
         }}
       >
-        <div className="flex h-12 items-center gap-2 rounded-full px-4" style={{ background: `color-mix(in srgb, ${pal.ink} 7%, transparent)` }}>
+        <div
+          className="flex h-12 items-center gap-2 rounded-full px-4"
+          style={{ background: `color-mix(in srgb, ${pal.ink} 7%, transparent)` }}
+        >
           <Search size={18} style={{ color: pal.muted }} />
           <input
             className="min-w-0 flex-1 bg-transparent text-body outline-none"
@@ -555,11 +717,21 @@ function BookSearch({ pal, reader, onPick }: { pal: Pal; reader: ReaderHandle | 
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
-          {state === 'running' ? <Spinner className="!h-4 !w-4" label="Searching" /> : q ? <CornerDownLeft size={16} style={{ color: pal.muted }} /> : null}
+          {state === 'running' ? (
+            <Spinner className="!h-4 !w-4" label="Searching" />
+          ) : q ? (
+            <CornerDownLeft size={16} style={{ color: pal.muted }} />
+          ) : null}
         </div>
       </form>
       <p className="px-5 text-caption" style={{ color: pal.muted }} aria-live="polite">
-        {state === 'idle' ? 'Type at least two letters.' : state === 'running' ? `Searching… ${hits.length ? plural(hits.length, 'result') : ''}` : hits.length ? plural(hits.length, 'result') : `Nothing matches “${q.trim()}”.`}
+        {state === 'idle'
+          ? 'Type at least two letters.'
+          : state === 'running'
+            ? `Searching… ${hits.length ? plural(hits.length, 'result') : ''}`
+            : hits.length
+              ? plural(hits.length, 'result')
+              : `Nothing matches “${q.trim()}”.`}
       </p>
       <ol>
         {hits.map((h, i) => (
@@ -569,7 +741,11 @@ function BookSearch({ pal, reader, onPick }: { pal: Pal; reader: ReaderHandle | 
                 {h.chapterLabel}
               </p>
             )}
-            <button type="button" className="block w-full px-5 py-2 text-left text-[15px] leading-[22px] hover:bg-[color-mix(in_srgb,currentColor_6%,transparent)]" onClick={() => onPick(h)}>
+            <button
+              type="button"
+              className="block w-full px-5 py-2 text-left text-[15px] leading-[22px] hover:bg-[color-mix(in_srgb,currentColor_6%,transparent)]"
+              onClick={() => onPick(h)}
+            >
               {h.pre.trimStart()}
               <mark>{h.match}</mark>
               {h.post.trimEnd()}
@@ -578,7 +754,7 @@ function BookSearch({ pal, reader, onPick }: { pal: Pal; reader: ReaderHandle | 
         ))}
       </ol>
     </div>
-  )
+  );
 }
 
 function TextPanel({
@@ -589,23 +765,27 @@ function TextPanel({
   onSize,
   onClose,
 }: {
-  pal: Pal
-  theme: ReaderTheme
-  fontSize: number
-  onTheme: (t: ReaderTheme) => void
-  onSize: (n: number) => void
-  onClose: () => void
+  pal: Pal;
+  theme: ReaderTheme;
+  fontSize: number;
+  onTheme: (t: ReaderTheme) => void;
+  onSize: (n: number) => void;
+  onClose: () => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null)
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>('button')?.focus()
+    ref.current?.querySelector<HTMLElement>('button')?.focus();
     const onDoc = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest('[data-testid="aa-button"]')) onClose()
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [onClose])
-  const i = Math.max(0, SIZES.indexOf(fontSize))
+      if (
+        !ref.current?.contains(e.target as Node) &&
+        !(e.target as HTMLElement).closest('[data-testid="aa-button"]')
+      )
+        onClose();
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [onClose]);
+  const i = Math.max(0, SIZES.indexOf(fontSize));
   return (
     <div
       ref={ref}
@@ -618,7 +798,14 @@ function TextPanel({
         Text size
       </p>
       <div className="mt-2 flex items-center gap-2">
-        <button type="button" className="iconbtn" style={{ color: pal.ink, border: `1px solid ${pal.border}` }} aria-label="Smaller text" disabled={i <= 0} onClick={() => onSize(SIZES[i - 1])}>
+        <button
+          type="button"
+          className="iconbtn"
+          style={{ color: pal.ink, border: `1px solid ${pal.border}` }}
+          aria-label="Smaller text"
+          disabled={i <= 0}
+          onClick={() => onSize(SIZES[i - 1])}
+        >
           <Minus size={20} />
         </button>
         <div className="flex-1 text-center font-reader" aria-live="polite">
@@ -627,7 +814,14 @@ function TextPanel({
             {fontSize}px
           </span>
         </div>
-        <button type="button" className="iconbtn" style={{ color: pal.ink, border: `1px solid ${pal.border}` }} aria-label="Larger text" disabled={i >= SIZES.length - 1} onClick={() => onSize(SIZES[i + 1])}>
+        <button
+          type="button"
+          className="iconbtn"
+          style={{ color: pal.ink, border: `1px solid ${pal.border}` }}
+          aria-label="Larger text"
+          disabled={i >= SIZES.length - 1}
+          onClick={() => onSize(SIZES[i + 1])}
+        >
           <Plus size={20} />
         </button>
       </div>
@@ -646,7 +840,10 @@ function TextPanel({
             style={{
               background: PALETTE[t].bg,
               color: PALETTE[t].ink,
-              boxShadow: theme === t ? '0 0 0 2px var(--color-primary)' : `inset 0 0 0 1px ${PALETTE[t].border === pal.bg ? '#888' : PALETTE[t].border}`,
+              boxShadow:
+                theme === t
+                  ? '0 0 0 2px var(--color-primary)'
+                  : `inset 0 0 0 1px ${PALETTE[t].border === pal.bg ? '#888' : PALETTE[t].border}`,
             }}
           >
             <span className="font-reader text-[18px] leading-6">Aa</span>
@@ -655,5 +852,5 @@ function TextPanel({
         ))}
       </div>
     </div>
-  )
+  );
 }

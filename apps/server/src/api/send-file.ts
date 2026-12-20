@@ -11,7 +11,10 @@ export interface SendFileOptions {
 }
 
 /** Parse a single "bytes=" range. Returns null when absent/unsupported, 'invalid' when unsatisfiable. */
-export function parseRange(header: string | undefined, size: number): { start: number; end: number } | null | 'invalid' {
+export function parseRange(
+  header: string | undefined,
+  size: number,
+): { start: number; end: number } | null | 'invalid' {
   if (!header) return null;
   const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
   if (!m) return null; // multi-range or junk: serve the whole file
@@ -37,14 +40,19 @@ function toWeb(stream: NodeJS.ReadableStream): ReadableStream {
 }
 
 /** Stream a file with Range (206), ETag/If-None-Match (304) and HEAD support. */
-export async function sendFile(c: Context, absPath: string, opts: SendFileOptions): Promise<Response> {
+export async function sendFile(
+  c: Context,
+  absPath: string,
+  opts: SendFileOptions,
+): Promise<Response> {
   let st;
   try {
     st = await stat(absPath);
   } catch {
     return c.json({ error: { code: 'not_found', message: 'File not found.' } }, 404);
   }
-  if (!st.isFile()) return c.json({ error: { code: 'not_found', message: 'File not found.' } }, 404);
+  if (!st.isFile())
+    return c.json({ error: { code: 'not_found', message: 'File not found.' } }, 404);
   const size = st.size;
   const etag = opts.etag ?? `W/"${size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
   const headers: Record<string, string> = {
@@ -55,27 +63,45 @@ export async function sendFile(c: Context, absPath: string, opts: SendFileOption
     'Cache-Control': opts.cacheControl ?? 'private, max-age=0, must-revalidate',
   };
   if (opts.downloadName) {
-    headers['Content-Disposition'] = `inline; filename*=UTF-8''${encodeURIComponent(opts.downloadName)}`;
+    headers['Content-Disposition'] =
+      `inline; filename*=UTF-8''${encodeURIComponent(opts.downloadName)}`;
   }
 
   const inm = c.req.header('if-none-match');
-  if (inm && inm.split(',').map((s) => s.trim()).some((t) => t === etag || t === '*' || t.replace(/^W\//, '') === etag.replace(/^W\//, ''))) {
+  if (
+    inm &&
+    inm
+      .split(',')
+      .map((s) => s.trim())
+      .some((t) => t === etag || t === '*' || t.replace(/^W\//, '') === etag.replace(/^W\//, ''))
+  ) {
     return new Response(null, { status: 304, headers });
   }
 
   const isHead = c.req.method === 'HEAD';
   let rangeHeader = c.req.header('range');
   const ifRange = c.req.header('if-range');
-  if (rangeHeader && ifRange && ifRange !== etag && ifRange !== headers['Last-Modified']) rangeHeader = undefined;
+  if (rangeHeader && ifRange && ifRange !== etag && ifRange !== headers['Last-Modified'])
+    rangeHeader = undefined;
   const range = parseRange(rangeHeader, size);
   if (range === 'invalid') {
-    return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+    return new Response(null, {
+      status: 416,
+      headers: { ...headers, 'Content-Range': `bytes */${size}` },
+    });
   }
   if (range) {
     const len = range.end - range.start + 1;
-    const h = { ...headers, 'Content-Length': String(len), 'Content-Range': `bytes ${range.start}-${range.end}/${size}` };
+    const h = {
+      ...headers,
+      'Content-Length': String(len),
+      'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+    };
     if (isHead) return new Response(null, { status: 206, headers: h });
-    return new Response(toWeb(createReadStream(absPath, { start: range.start, end: range.end })), { status: 206, headers: h });
+    return new Response(toWeb(createReadStream(absPath, { start: range.start, end: range.end })), {
+      status: 206,
+      headers: h,
+    });
   }
   const h = { ...headers, 'Content-Length': String(size) };
   if (isHead) return new Response(null, { status: 200, headers: h });

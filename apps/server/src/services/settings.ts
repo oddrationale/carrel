@@ -18,11 +18,15 @@ export async function getSettings(ctx: Ctx): Promise<Settings> {
   const s: Settings = { ...DEFAULT_SETTINGS };
   let aiWanted = false;
   for (const r of rows) {
-    if (r.key === 'librarianName' && typeof r.value === 'string' && r.value.trim()) s.librarianName = r.value;
-    if (r.key === 'newCardsPerDay' && (r.value === 10 || r.value === 20 || r.value === 30)) s.newCardsPerDay = r.value;
-    if (r.key === 'theme' && (r.value === 'system' || r.value === 'light' || r.value === 'dark')) s.theme = r.value;
+    if (r.key === 'librarianName' && typeof r.value === 'string' && r.value.trim())
+      s.librarianName = r.value;
+    if (r.key === 'newCardsPerDay' && (r.value === 10 || r.value === 20 || r.value === 30))
+      s.newCardsPerDay = r.value;
+    if (r.key === 'theme' && (r.value === 'system' || r.value === 'light' || r.value === 'dark'))
+      s.theme = r.value;
     if (r.key === 'aiEnabled') aiWanted = r.value === true;
-    if (r.key === 'monthlyLimitUsd' && typeof r.value === 'number' && r.value >= 0) s.monthlyLimitUsd = r.value;
+    if (r.key === 'monthlyLimitUsd' && typeof r.value === 'number' && r.value >= 0)
+      s.monthlyLimitUsd = r.value;
   }
   const key = await keyStatus(ctx);
   s.openrouterKeySet = key.set;
@@ -39,10 +43,12 @@ export async function aiEnabled(ctx: Ctx): Promise<boolean> {
 
 export async function patchSettings(ctx: Ctx, patch: PatchSettingsRequest): Promise<Settings> {
   const entries: [string, unknown][] = [];
-  if (patch.librarianName !== undefined) entries.push(['librarianName', patch.librarianName.trim()]);
+  if (patch.librarianName !== undefined)
+    entries.push(['librarianName', patch.librarianName.trim()]);
   if (patch.newCardsPerDay !== undefined) entries.push(['newCardsPerDay', patch.newCardsPerDay]);
   if (patch.theme !== undefined) entries.push(['theme', patch.theme]);
-  if (patch.monthlyLimitUsd !== undefined) entries.push(['monthlyLimitUsd', Math.round(patch.monthlyLimitUsd * 100) / 100]);
+  if (patch.monthlyLimitUsd !== undefined)
+    entries.push(['monthlyLimitUsd', Math.round(patch.monthlyLimitUsd * 100) / 100]);
   if (patch.aiEnabled !== undefined) {
     if (patch.aiEnabled && !(await keyStatus(ctx)).set) {
       throw badRequest('Add an OpenRouter key first.', 'no_key');

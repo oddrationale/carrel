@@ -22,7 +22,10 @@ export interface NowPlayingBook {
   durationMs: number;
 }
 
-export type SleepTimer = { mode: 'off' } | { mode: 'minutes'; endsAt: number; minutes: number } | { mode: 'chapter' };
+export type SleepTimer =
+  | { mode: 'off' }
+  | { mode: 'minutes'; endsAt: number; minutes: number }
+  | { mode: 'chapter' };
 
 interface Store {
   book: NowPlayingBook | null;
@@ -72,7 +75,10 @@ export function setOnProgressSaved(fn: (() => void) | null) {
   onSaved = fn;
 }
 
-export function chapterAt(chapters: Chapter[], ms: number): { chapter: Chapter | null; index: number } {
+export function chapterAt(
+  chapters: Chapter[],
+  ms: number,
+): { chapter: Chapter | null; index: number } {
   if (!chapters.length) return { chapter: null, index: -1 };
   let lo = 0;
   for (let i = 0; i < chapters.length; i++) {
@@ -117,7 +123,12 @@ player.subscribe((e) => {
   const { chapter, index } = chapterAt(b.chapters, s.positionMs);
   if (index !== lastChapter && chapter) {
     lastChapter = index;
-    player.setNowPlaying({ title: b.title, artist: chapter.title, album: b.author, artworkUrl: artwork(b) });
+    player.setNowPlaying({
+      title: b.title,
+      artist: chapter.title,
+      album: b.author,
+      artworkUrl: artwork(b),
+    });
   }
   if (s.playing && Date.now() - lastSavedAt > 10_000) void save(s, false);
   if (wasPlaying && !s.playing) void save(s, true);
@@ -137,7 +148,10 @@ function artwork(b: NowPlayingBook) {
   return b.coverUrl && client ? client.mediaUrl(b.coverUrl) : undefined;
 }
 
-type PlayableBook = Pick<BookDetail, 'id' | 'title' | 'authors' | 'coverUrl' | 'coverColor' | 'coverInk' | 'editions' | 'listening'> &
+type PlayableBook = Pick<
+  BookDetail,
+  'id' | 'title' | 'authors' | 'coverUrl' | 'coverColor' | 'coverInk' | 'editions' | 'listening'
+> &
   Partial<Pick<BookDetail, 'readAlong'>>;
 
 /**
@@ -166,7 +180,9 @@ export async function playBook(
   book: PlayableBook,
   opts: { autoplay?: boolean; startAtMs?: number; editionId?: string } = {},
 ) {
-  const edition = opts.editionId ? book.editions.find((e) => e.id === opts.editionId && e.kind === 'audiobook') : listenEdition(book);
+  const edition = opts.editionId
+    ? book.editions.find((e) => e.id === opts.editionId && e.kind === 'audiobook')
+    : listenEdition(book);
   if (!edition) throw new Error('This book has no audiobook.');
   client = c;
   const autoplay = opts.autoplay ?? true;
@@ -182,7 +198,10 @@ export async function playBook(
     opts.startAtMs === undefined ? c.progress(edition.id).catch(() => null) : Promise.resolve(null),
   ]);
   const startAtMs =
-    opts.startAtMs ?? progress?.locator.audioMs ?? (book.listening?.editionId === edition.id ? book.listening.locator.audioMs : undefined) ?? 0;
+    opts.startAtMs ??
+    progress?.locator.audioMs ??
+    (book.listening?.editionId === edition.id ? book.listening.locator.audioMs : undefined) ??
+    0;
   const next: NowPlayingBook = {
     bookId: book.id,
     editionId: edition.id,
@@ -193,7 +212,12 @@ export async function playBook(
     coverInk: book.coverInk,
     chapters: audio.chapters.length
       ? audio.chapters
-      : audio.tracks.map((t, i) => ({ index: i, title: t.title ?? `Part ${i + 1}`, startMs: t.startMs, endMs: t.startMs + t.durationMs })),
+      : audio.tracks.map((t, i) => ({
+          index: i,
+          title: t.title ?? `Part ${i + 1}`,
+          startMs: t.startMs,
+          endMs: t.startMs + t.durationMs,
+        })),
     durationMs: audio.durationMs,
   };
   lastChapter = -1;
@@ -202,8 +226,18 @@ export async function playBook(
   set({ book: next, sleep: { mode: 'off' } });
   const { chapter } = chapterAt(next.chapters, startAtMs);
   await player.load(
-    audio.tracks.map((t) => ({ url: c.mediaUrl(t.url), startMs: t.startMs, durationMs: t.durationMs, title: t.title })),
-    { title: next.title, artist: chapter?.title ?? next.author, album: next.author, artworkUrl: artwork(next) },
+    audio.tracks.map((t) => ({
+      url: c.mediaUrl(t.url),
+      startMs: t.startMs,
+      durationMs: t.durationMs,
+      title: t.title,
+    })),
+    {
+      title: next.title,
+      artist: chapter?.title ?? next.author,
+      album: next.author,
+      artworkUrl: artwork(next),
+    },
     { startAtMs, autoplay, rate: savedRate },
   );
 }

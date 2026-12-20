@@ -4,7 +4,11 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { Text, type TextProps } from './Text';
 
 /** A server search snippet with its <mark> hits emphasised (600 weight, 2dp accent underline). */
-export function Snippet({ html, ellipsis = true, ...rest }: { html: string; ellipsis?: boolean } & TextProps) {
+export function Snippet({
+  html,
+  ellipsis = true,
+  ...rest
+}: { html: string; ellipsis?: boolean } & TextProps) {
   const { colors } = useTheme();
   const parts = splitMarks(html);
   return (
@@ -14,7 +18,12 @@ export function Snippet({ html, ellipsis = true, ...rest }: { html: string; elli
         p.mark ? (
           <Text
             key={i}
-            style={{ fontWeight: '600', textDecorationLine: 'underline', textDecorationColor: colors.primary, color: colors.text }}
+            style={{
+              fontWeight: '600',
+              textDecorationLine: 'underline',
+              textDecorationColor: colors.primary,
+              color: colors.text,
+            }}
           >
             {p.text}
           </Text>

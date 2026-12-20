@@ -95,7 +95,8 @@ export function splitMarks(snippet: string): { text: string; mark: boolean }[] {
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(snippet))) {
-    if (m.index > last) out.push({ text: decodeEntities(snippet.slice(last, m.index)), mark: false });
+    if (m.index > last)
+      out.push({ text: decodeEntities(snippet.slice(last, m.index)), mark: false });
     out.push({ text: decodeEntities(m[1] ?? ''), mark: true });
     last = m.index + m[0].length;
   }

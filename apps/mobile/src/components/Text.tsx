@@ -1,5 +1,10 @@
 import { type, type TypeName } from '@carrel/ui-tokens';
-import { Platform, Text as RNText, type TextProps as RNTextProps, type TextStyle } from 'react-native';
+import {
+  Platform,
+  Text as RNText,
+  type TextProps as RNTextProps,
+  type TextStyle,
+} from 'react-native';
 
 /** Android registers the embedded family as "InstrumentSans" (app.config.ts); iOS uses the PostScript family. */
 export const FONT_FAMILY = Platform.select({ ios: 'Instrument Sans', default: 'InstrumentSans' });
@@ -45,5 +50,11 @@ export interface TextProps extends RNTextProps {
 /** Text in Instrument Sans on the Carrel type scale, coloured from the theme. */
 export function Text({ variant = 'body', tone, muted, className, style, ...rest }: TextProps) {
   const t = TONES[tone ?? (muted ? 'muted' : 'default')];
-  return <RNText {...rest} className={`${t} ${className ?? ''}`.trim()} style={[STYLES[variant], style]} />;
+  return (
+    <RNText
+      {...rest}
+      className={`${t} ${className ?? ''}`.trim()}
+      style={[STYLES[variant], style]}
+    />
+  );
 }

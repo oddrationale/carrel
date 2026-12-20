@@ -27,10 +27,16 @@ export default function AuthorsScreen() {
               title={item.name}
               caption={plural(item.bookCount, 'book')}
               chevron
-              onPress={() => router.push({ pathname: '/books', params: { title: item.name, author: item.id } })}
+              onPress={() =>
+                router.push({ pathname: '/books', params: { title: item.name, author: item.id } })
+              }
             />
           )}
-          ListEmptyComponent={<Text muted className="px-4 pt-6">No authors yet.</Text>}
+          ListEmptyComponent={
+            <Text muted className="px-4 pt-6">
+              No authors yet.
+            </Text>
+          }
         />
       )}
     </View>

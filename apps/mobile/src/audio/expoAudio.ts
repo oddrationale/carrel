@@ -4,7 +4,15 @@ import {
   type AudioPlaylist,
   type AudioPlaylistStatus,
 } from 'expo-audio';
-import { IDLE_STATE, type CarrelPlayer, type LoadOptions, type NowPlaying, type PlayerEvent, type PlayerState, type PlayerTrack } from './types';
+import {
+  IDLE_STATE,
+  type CarrelPlayer,
+  type LoadOptions,
+  type NowPlaying,
+  type PlayerEvent,
+  type PlayerState,
+  type PlayerTrack,
+} from './types';
 
 const SKIP_SECONDS = 30;
 
@@ -61,7 +69,8 @@ export class ExpoAudioPlayer implements CarrelPlayer {
 
   private onStatus = (s: AudioPlaylistStatus & { error?: { message?: string } }) => {
     const t = this.tracks[s.currentIndex];
-    const durationMs = this.totalMs() || (this.tracks.length === 1 ? Math.round(s.duration * 1000) : 0);
+    const durationMs =
+      this.totalMs() || (this.tracks.length === 1 ? Math.round(s.duration * 1000) : 0);
     const ended = s.didJustFinish && s.currentIndex >= this.tracks.length - 1;
     const patch: Partial<PlayerState> = {
       idle: false,
@@ -108,7 +117,9 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       loop: 'none',
     });
     // Ignore a released playlist's last events.
-    this.subs.push(pl.addListener('playlistStatusUpdate', (s) => this.playlist === pl && this.onStatus(s)));
+    this.subs.push(
+      pl.addListener('playlistStatusUpdate', (s) => this.playlist === pl && this.onStatus(s)),
+    );
     this.subs.push(
       pl.addListener('trackChanged', ({ currentIndex }) => {
         if (this.playlist === pl) this.emit({ type: 'trackChanged', index: currentIndex });
@@ -129,7 +140,13 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     });
     this.meta = meta;
     const pl = this.createPlaylist(this.tracks);
-    this.setState({ ...IDLE_STATE, idle: false, trackCount: this.tracks.length, durationMs: this.totalMs(), rate: opts.rate ?? 1 });
+    this.setState({
+      ...IDLE_STATE,
+      idle: false,
+      trackCount: this.tracks.length,
+      durationMs: this.totalMs(),
+      rate: opts.rate ?? 1,
+    });
     if (opts.rate && opts.rate !== 1) pl.playbackRate = opts.rate;
     try {
       if (opts.startAtMs) await this.seekTo(opts.startAtMs);

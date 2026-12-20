@@ -10,7 +10,11 @@ export interface PdfMeta {
 
 export async function parsePdf(file: string): Promise<PdfMeta> {
   const buf = await readFile(file);
-  const doc = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false, throwOnInvalidObject: false });
+  const doc = await PDFDocument.load(buf, {
+    ignoreEncryption: true,
+    updateMetadata: false,
+    throwOnInvalidObject: false,
+  });
   const out: PdfMeta = { pageCount: doc.getPageCount() };
   const title = doc.getTitle()?.trim();
   const author = doc.getAuthor()?.trim();

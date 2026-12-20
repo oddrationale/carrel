@@ -152,17 +152,55 @@ export interface TypeStyle {
 
 /** Type scale (px). UI is Instrument Sans; the reader is Literata. */
 export const type: Record<TypeName, TypeStyle> = {
-  display: { fontSize: 32, lineHeight: 40, fontWeight: 600, letterSpacingEm: -0.02, family: 'sans' },
+  display: {
+    fontSize: 32,
+    lineHeight: 40,
+    fontWeight: 600,
+    letterSpacingEm: -0.02,
+    family: 'sans',
+  },
   title: { fontSize: 22, lineHeight: 28, fontWeight: 600, letterSpacingEm: -0.01, family: 'sans' },
   heading: { fontSize: 18, lineHeight: 24, fontWeight: 600, letterSpacingEm: 0, family: 'sans' },
   body: { fontSize: 16, lineHeight: 24, fontWeight: 400, letterSpacingEm: 0, family: 'sans' },
-  'body-strong': { fontSize: 16, lineHeight: 24, fontWeight: 500, letterSpacingEm: 0, family: 'sans' },
+  'body-strong': {
+    fontSize: 16,
+    lineHeight: 24,
+    fontWeight: 500,
+    letterSpacingEm: 0,
+    family: 'sans',
+  },
   caption: { fontSize: 14, lineHeight: 20, fontWeight: 400, letterSpacingEm: 0, family: 'sans' },
-  'group-label': { fontSize: 14, lineHeight: 20, fontWeight: 600, letterSpacingEm: 0, family: 'sans' },
+  'group-label': {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: 600,
+    letterSpacingEm: 0,
+    family: 'sans',
+  },
   label: { fontSize: 12, lineHeight: 16, fontWeight: 500, letterSpacingEm: 0.02, family: 'sans' },
-  time: { fontSize: 13, lineHeight: 18, fontWeight: 400, letterSpacingEm: 0, tabularNums: true, family: 'sans' },
-  'time-lg': { fontSize: 14, lineHeight: 20, fontWeight: 400, letterSpacingEm: 0, tabularNums: true, family: 'sans' },
-  'bar-title': { fontSize: 22, lineHeight: 28, fontWeight: 500, letterSpacingEm: -0.01, family: 'sans' },
+  time: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: 400,
+    letterSpacingEm: 0,
+    tabularNums: true,
+    family: 'sans',
+  },
+  'time-lg': {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: 400,
+    letterSpacingEm: 0,
+    tabularNums: true,
+    family: 'sans',
+  },
+  'bar-title': {
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: 500,
+    letterSpacingEm: -0.01,
+    family: 'sans',
+  },
   reader: { fontSize: 18, lineHeight: 28, fontWeight: 400, letterSpacingEm: 0, family: 'reader' },
 };
 
@@ -272,5 +310,17 @@ export function cssVars(scheme: ColorSchemeName): Record<`--color-${ColorName}`,
   return out;
 }
 
-const tokens = { light, dark, colors, type, fonts, radii, spacing, spacingUnit, sizes, shadows, coverPalette };
+const tokens = {
+  light,
+  dark,
+  colors,
+  type,
+  fonts,
+  radii,
+  spacing,
+  spacingUnit,
+  sizes,
+  shadows,
+  coverPalette,
+};
 export default tokens;

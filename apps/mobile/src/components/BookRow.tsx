@@ -10,7 +10,15 @@ import { Cover } from './Cover';
 import { Text } from './Text';
 
 /** Book list row: 40dp typographic thumb, title, author (prototype search "Books" rows). */
-export function BookRow({ book, caption, onPress }: { book: BookSummary; caption?: string; onPress?: () => void }) {
+export function BookRow({
+  book,
+  caption,
+  onPress,
+}: {
+  book: BookSummary;
+  caption?: string;
+  onPress?: () => void;
+}) {
   const cover = useCoverSource();
   const { colors } = useTheme();
   return (
@@ -20,7 +28,14 @@ export function BookRow({ book, caption, onPress }: { book: BookSummary; caption
       android_ripple={{ color: colors['surface-2'] }}
       className="min-h-18 flex-row items-center gap-4 px-4 py-2"
     >
-      <Cover title={book.title} color={book.coverColor} ink={book.coverInk} source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)} width={40} variant="thumb" />
+      <Cover
+        title={book.title}
+        color={book.coverColor}
+        ink={book.coverInk}
+        source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)}
+        width={40}
+        variant="thumb"
+      />
       <View className="min-w-0 flex-1">
         <Text variant="body-strong" numberOfLines={2}>
           {book.title}

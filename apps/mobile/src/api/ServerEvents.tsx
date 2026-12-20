@@ -49,20 +49,34 @@ export function ServerEvents() {
       if (job.status === 'done') {
         if (job.bookId) invalidate('book', job.bookId);
         for (const k of ['library-home', 'books', 'audio']) invalidate(k);
-        const title = job.bookId ? qc.getQueryData<BookDetail>([key, 'book', job.bookId])?.title : undefined;
-        snack.show(title ? `The new audiobook of “${title}” is ready. Read-along ready.` : 'The new audiobook is ready. Read-along ready.', {
-          action: job.bookId ? 'View' : undefined,
-          onAction: job.bookId ? () => router.push({ pathname: '/book/[id]', params: { id: job.bookId! } }) : undefined,
-        });
+        const title = job.bookId
+          ? qc.getQueryData<BookDetail>([key, 'book', job.bookId])?.title
+          : undefined;
+        snack.show(
+          title
+            ? `The new audiobook of “${title}” is ready. Read-along ready.`
+            : 'The new audiobook is ready. Read-along ready.',
+          {
+            action: job.bookId ? 'View' : undefined,
+            onAction: job.bookId
+              ? () => router.push({ pathname: '/book/[id]', params: { id: job.bookId! } })
+              : undefined,
+          },
+        );
       } else if (job.status === 'failed') {
         if (job.bookId) invalidate('book', job.bookId);
         snack.show(`Couldn’t finish the audiobook. ${job.error ?? ''}`.trim());
       } else if (job.status === 'paused' && job.pauseReason === 'ceiling') {
         if (job.bookId) invalidate('book', job.bookId);
-        snack.show('Making the audiobook paused at the ceiling you approved. Open the book to approve more or stop.', {
-          action: job.bookId ? 'Open' : undefined,
-          onAction: job.bookId ? () => router.push({ pathname: '/book/[id]', params: { id: job.bookId! } }) : undefined,
-        });
+        snack.show(
+          'Making the audiobook paused at the ceiling you approved. Open the book to approve more or stop.',
+          {
+            action: job.bookId ? 'Open' : undefined,
+            onAction: job.bookId
+              ? () => router.push({ pathname: '/book/[id]', params: { id: job.bookId! } })
+              : undefined,
+          },
+        );
       }
     };
 

@@ -43,8 +43,20 @@ export const PROVIDERS: ProviderDef[] = [
     models: [
       // Eleven v4 takes up to 10,000 characters, but a timed (JSON) response is capped at 10 MiB of
       // audio (~11 minutes of 128 kbps MP3), so requests stay well under that.
-      { model: 'elevenlabs/eleven-v4-turbo', name: 'Eleven v4 Turbo', default: true, fallbackPricePerChar: 0.00004, maxChars: 4000 },
-      { model: 'elevenlabs/eleven-v4', name: 'Eleven v4', default: false, fallbackPricePerChar: 0.00008, maxChars: 4000 },
+      {
+        model: 'elevenlabs/eleven-v4-turbo',
+        name: 'Eleven v4 Turbo',
+        default: true,
+        fallbackPricePerChar: 0.00004,
+        maxChars: 4000,
+      },
+      {
+        model: 'elevenlabs/eleven-v4',
+        name: 'Eleven v4',
+        default: false,
+        fallbackPricePerChar: 0.00008,
+        maxChars: 4000,
+      },
     ],
   },
   {
@@ -52,24 +64,73 @@ export const PROVIDERS: ProviderDef[] = [
     label: 'Microsoft · follows each paragraph',
     sync: 'paragraph',
     models: [
-      { model: 'microsoft/mai-voice-2.1-flash', name: 'MAI-Voice 2.1 Flash', default: true, fallbackPricePerChar: 0.000015, maxChars: 3000 },
-      { model: 'microsoft/mai-voice-2.1', name: 'MAI-Voice 2.1', default: false, fallbackPricePerChar: 0.000022, maxChars: 3000 },
+      {
+        model: 'microsoft/mai-voice-2.1-flash',
+        name: 'MAI-Voice 2.1 Flash',
+        default: true,
+        fallbackPricePerChar: 0.000015,
+        maxChars: 3000,
+      },
+      {
+        model: 'microsoft/mai-voice-2.1',
+        name: 'MAI-Voice 2.1',
+        default: false,
+        fallbackPricePerChar: 0.000022,
+        maxChars: 3000,
+      },
     ],
   },
 ];
 
 /** ElevenLabs' premade voices offered on OpenRouter, with their accents (ElevenLabs voice library). */
 const ELEVEN_VOICES: Record<string, string> = {
-  george: 'British', sarah: 'American', adam: 'American', alice: 'British', bella: 'American', bill: 'American',
-  brian: 'American', callum: 'Transatlantic', charlie: 'Australian', chris: 'American', daniel: 'British',
-  eric: 'American', harry: 'American', jessica: 'American', laura: 'American', liam: 'American', lily: 'British',
-  matilda: 'American', river: 'American', roger: 'American', will: 'American',
+  george: 'British',
+  sarah: 'American',
+  adam: 'American',
+  alice: 'British',
+  bella: 'American',
+  bill: 'American',
+  brian: 'American',
+  callum: 'Transatlantic',
+  charlie: 'Australian',
+  chris: 'American',
+  daniel: 'British',
+  eric: 'American',
+  harry: 'American',
+  jessica: 'American',
+  laura: 'American',
+  liam: 'American',
+  lily: 'British',
+  matilda: 'American',
+  river: 'American',
+  roger: 'American',
+  will: 'American',
 };
 
-const MS_ENGLISH = ['en-US-Ethan', 'en-US-Grant', 'en-US-Harper', 'en-US-Iris', 'en-US-Jasper', 'en-US-Olivia', 'en-US-Sage',
-  'en-GB-Emily', 'en-GB-Harry', 'en-AU-Isla', 'en-IN-Dhruv', 'en-IN-Priya'];
+const MS_ENGLISH = [
+  'en-US-Ethan',
+  'en-US-Grant',
+  'en-US-Harper',
+  'en-US-Iris',
+  'en-US-Jasper',
+  'en-US-Olivia',
+  'en-US-Sage',
+  'en-GB-Emily',
+  'en-GB-Harry',
+  'en-AU-Isla',
+  'en-IN-Dhruv',
+  'en-IN-Priya',
+];
 
-const LOCALE_ACCENT: Record<string, string> = { US: 'American', GB: 'British', AU: 'Australian', IN: 'Indian', CA: 'Canadian', IE: 'Irish', NZ: 'New Zealand' };
+const LOCALE_ACCENT: Record<string, string> = {
+  US: 'American',
+  GB: 'British',
+  AU: 'Australian',
+  IN: 'Indian',
+  CA: 'Canadian',
+  IE: 'Irish',
+  NZ: 'New Zealand',
+};
 
 /** "MAI-Voice-2.1-Flash" for microsoft/mai-voice-2.1-flash */
 function msSuffix(model: string): string {
@@ -96,23 +157,44 @@ export interface ResolvedVoice {
 // ---------------------------------------------------------------------------------------------
 
 const TTL_MS = 6 * 3600_000;
-let cache: { at: number; base: string; models: Map<string, SpeechModelInfo> | null; prices: Map<string, number> | null } | null = null;
+let cache: {
+  at: number;
+  base: string;
+  models: Map<string, SpeechModelInfo> | null;
+  prices: Map<string, number> | null;
+} | null = null;
 
 async function catalog(ctx: Ctx) {
   const base = ctx.config.openrouterBaseUrl;
-  if (cache && cache.base === base && Date.now() - cache.at < TTL_MS && cache.models && cache.prices) return cache;
+  if (
+    cache &&
+    cache.base === base &&
+    Date.now() - cache.at < TTL_MS &&
+    cache.models &&
+    cache.prices
+  )
+    return cache;
   const [models, prices] = await Promise.all([
     fetchSpeechModels(base).catch((e) => {
-      log.warn('could not read OpenRouter speech models; using the built-in voice list', { error: String(e) });
+      log.warn('could not read OpenRouter speech models; using the built-in voice list', {
+        error: String(e),
+      });
       return null;
     }),
     fetchSpeechPrices(base).catch((e) => {
-      log.warn('could not read OpenRouter prices; using the built-in price table', { error: String(e) });
+      log.warn('could not read OpenRouter prices; using the built-in price table', {
+        error: String(e),
+      });
       return null;
     }),
   ]);
   // keep a partial result for a minute so a flaky network doesn't hammer OpenRouter
-  cache = { at: models && prices ? Date.now() : Date.now() - TTL_MS + 60_000, base, models, prices };
+  cache = {
+    at: models && prices ? Date.now() : Date.now() - TTL_MS + 60_000,
+    base,
+    models,
+    prices,
+  };
   return cache;
 }
 
@@ -121,11 +203,17 @@ export function clearVoiceCache(): void {
   cache = null;
 }
 
-function voicesFor(def: ProviderDef, m: ModelDef, info: SpeechModelInfo | undefined): { voice: string; name: string; accent: string }[] {
+function voicesFor(
+  def: ProviderDef,
+  m: ModelDef,
+  info: SpeechModelInfo | undefined,
+): { voice: string; name: string; accent: string }[] {
   if (def.provider === 'elevenlabs') {
     const ids = info?.voices.length ? info.voices : Object.keys(ELEVEN_VOICES);
     // only voices we know are English premades
-    return ids.filter((v) => v in ELEVEN_VOICES).map((v) => ({ voice: v, name: capitalize(v), accent: ELEVEN_VOICES[v]! }));
+    return ids
+      .filter((v) => v in ELEVEN_VOICES)
+      .map((v) => ({ voice: v, name: capitalize(v), accent: ELEVEN_VOICES[v]! }));
   }
   const suffix = msSuffix(m.model);
   const ids = info?.voices.length ? info.voices : MS_ENGLISH.map((v) => `${v}:${suffix}`);
@@ -142,7 +230,13 @@ export async function listVoices(ctx: Ctx): Promise<VoicesResponse> {
   const groups: VoiceGroup[] = PROVIDERS.map((def) => {
     const models = def.models.map((m) => {
       const live = c.prices?.get(m.model);
-      return { model: m.model, name: m.name, pricePer1kUsd: (live ?? m.fallbackPricePerChar) * 1000, default: m.default, estimate: live === undefined };
+      return {
+        model: m.model,
+        name: m.name,
+        pricePer1kUsd: (live ?? m.fallbackPricePerChar) * 1000,
+        default: m.default,
+        estimate: live === undefined,
+      };
     });
     const dflt = def.models.find((m) => m.default)!;
     const dm = models.find((m) => m.model === dflt.model)!;
@@ -152,9 +246,16 @@ export async function listVoices(ctx: Ctx): Promise<VoicesResponse> {
       sync: def.sync,
       pricePer1kUsd: Math.round(dm.pricePer1kUsd * 1e6) / 1e6,
       voices: voicesFor(def, dflt, c.models?.get(dflt.model)).map((v) => ({
-        id: `${dflt.model}:${v.voice}`, model: dflt.model, voice: v.voice, name: v.name, accent: v.accent,
+        id: `${dflt.model}:${v.voice}`,
+        model: dflt.model,
+        voice: v.voice,
+        name: v.name,
+        accent: v.accent,
       })),
-      models: models.map(({ estimate: _e, ...m }) => ({ ...m, pricePer1kUsd: Math.round(m.pricePer1kUsd * 1e6) / 1e6 })),
+      models: models.map(({ estimate: _e, ...m }) => ({
+        ...m,
+        pricePer1kUsd: Math.round(m.pricePer1kUsd * 1e6) / 1e6,
+      })),
     };
     if (models.some((m) => m.estimate)) g.priceIsEstimate = true;
     return g;
@@ -194,14 +295,19 @@ export async function resolveVoice(ctx: Ctx, model: string, voice: string): Prom
   };
 }
 
-export const PREVIEW_TEXT = 'Alice was beginning to get very tired of sitting by her sister on the bank.';
+export const PREVIEW_TEXT =
+  'Alice was beginning to get very tired of sitting by her sister on the bank.';
 
 /** A short spoken sample (MP3). Counts toward the month's spending; repeats are served from a cache. */
 export async function previewVoice(ctx: Ctx, req: VoicePreviewRequest): Promise<Buffer> {
-  if (!(await aiEnabled(ctx))) throw badRequest('Turn on AI features in Settings first.', 'ai_disabled');
+  if (!(await aiEnabled(ctx)))
+    throw badRequest('Turn on AI features in Settings first.', 'ai_disabled');
   const v = await resolveVoice(ctx, req.model, req.voice);
   const text = (req.text ?? PREVIEW_TEXT).replace(/\s+/g, ' ').trim();
-  const key = createHash('sha256').update(`${v.model}\n${v.voice}\n${text}`).digest('hex').slice(0, 32);
+  const key = createHash('sha256')
+    .update(`${v.model}\n${v.voice}\n${text}`)
+    .digest('hex')
+    .slice(0, 32);
   const dir = path.join(ctx.config.workDir, 'previews');
   const file = path.join(dir, `${key}.mp3`);
   const cached = await readFile(file).catch(() => null);
@@ -210,7 +316,11 @@ export async function previewVoice(ctx: Ctx, req: VoicePreviewRequest): Promise<
   const api = await client(ctx);
   const res = await api.speech({ model: v.model, voice: v.voice, input: text });
   const usageId = await recordUsage(ctx.sql, {
-    kind: 'preview', model: v.model, characters: text.length, costUsd: text.length * v.pricePerChar, generationId: res.generationId ?? null,
+    kind: 'preview',
+    model: v.model,
+    characters: text.length,
+    costUsd: text.length * v.pricePerChar,
+    generationId: res.generationId ?? null,
   });
   reconcileLater(ctx.sql, api, usageId, res.generationId);
   await mkdir(dir, { recursive: true });

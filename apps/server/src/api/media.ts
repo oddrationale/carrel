@@ -18,12 +18,21 @@ export function mediaRoutes(ctx: Ctx) {
   const err = { description: 'Error', content: { 'application/json': { schema: ApiErrorBody } } };
 
   reg.registerPath({
-    method: 'get', path: '/files/{id}', tags: ['media'],
-    description: 'File bytes. Supports Range (206), ETag/If-None-Match (304) and HEAD. Accepts cookie, bearer or ?t=<token>.',
+    method: 'get',
+    path: '/files/{id}',
+    tags: ['media'],
+    description:
+      'File bytes. Supports Range (206), ETag/If-None-Match (304) and HEAD. Accepts cookie, bearer or ?t=<token>.',
     request: { params: z.object({ id: uuid }), query: z.object({ t: z.string().optional() }) },
     responses: {
-      200: { description: 'Whole file', content: { 'application/octet-stream': { schema: z.string() } } },
-      206: { description: 'Partial content', content: { 'application/octet-stream': { schema: z.string() } } },
+      200: {
+        description: 'Whole file',
+        content: { 'application/octet-stream': { schema: z.string() } },
+      },
+      206: {
+        description: 'Partial content',
+        content: { 'application/octet-stream': { schema: z.string() } },
+      },
       304: { description: 'Not modified' },
       404: err,
       416: { description: 'Range not satisfiable' },
@@ -31,8 +40,18 @@ export function mediaRoutes(ctx: Ctx) {
   });
   r.get('/files/:id', async (c) => {
     const id = c.req.param('id') ?? '';
-    if (!uuid.safeParse(id).success) return c.json({ error: { code: 'not_found', message: 'File not found.' } }, 404);
-    const [f] = await ctx.sql<{ rel_path: string; mime: string; sha256: string; size_bytes: number; name: string; folder: string }[]>`
+    if (!uuid.safeParse(id).success)
+      return c.json({ error: { code: 'not_found', message: 'File not found.' } }, 404);
+    const [f] = await ctx.sql<
+      {
+        rel_path: string;
+        mime: string;
+        sha256: string;
+        size_bytes: number;
+        name: string;
+        folder: string;
+      }[]
+    >`
       select f.rel_path, f.mime, f.sha256, f.size_bytes, f.name, b.folder
       from files f join editions e on e.id = f.edition_id join books b on b.id = e.book_id where f.id = ${id}::uuid`;
     if (!f) return c.json({ error: { code: 'not_found', message: 'File not found.' } }, 404);
@@ -46,14 +65,23 @@ export function mediaRoutes(ctx: Ctx) {
   });
 
   reg.registerPath({
-    method: 'get', path: '/books/{id}/cover', tags: ['media'],
+    method: 'get',
+    path: '/books/{id}/cover',
+    tags: ['media'],
     description: 'Cover image. 404 means: draw the typographic placeholder.',
-    request: { params: z.object({ id: uuid }), query: z.object({ size: CoverSize.optional(), t: z.string().optional() }) },
-    responses: { 200: { description: 'Image', content: { 'image/jpeg': { schema: z.string() } } }, 404: err },
+    request: {
+      params: z.object({ id: uuid }),
+      query: z.object({ size: CoverSize.optional(), t: z.string().optional() }),
+    },
+    responses: {
+      200: { description: 'Image', content: { 'image/jpeg': { schema: z.string() } } },
+      404: err,
+    },
   });
   r.get('/books/:id/cover', async (c) => {
     const id = c.req.param('id');
-    if (!uuid.safeParse(id).success) return c.json({ error: { code: 'not_found', message: 'No cover.' } }, 404);
+    if (!uuid.safeParse(id).success)
+      return c.json({ error: { code: 'not_found', message: 'No cover.' } }, 404);
     const size = c.req.query('size') === 'sm' ? 'sm' : 'lg';
     const file = await coverFile(ctx, id, size);
     if (!file) return c.json({ error: { code: 'not_found', message: 'No cover.' } }, 404);
@@ -61,8 +89,11 @@ export function mediaRoutes(ctx: Ctx) {
   });
 
   reg.registerPath({
-    method: 'get', path: '/events', tags: ['events'],
-    description: 'Server-sent events: `job` (Job) and `library` ({ reason, bookId? }) nudges. Accepts cookie, bearer or ?t=<token>.',
+    method: 'get',
+    path: '/events',
+    tags: ['events'],
+    description:
+      'Server-sent events: `job` (Job) and `library` ({ reason, bookId? }) nudges. Accepts cookie, bearer or ?t=<token>.',
     request: { query: z.object({ t: z.string().optional() }) },
     responses: {
       200: {

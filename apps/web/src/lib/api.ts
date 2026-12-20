@@ -1,9 +1,9 @@
-import { ApiError, createClient } from '@carrel/client'
-import { QueryClient } from '@tanstack/react-query'
+import { ApiError, createClient } from '@carrel/client';
+import { QueryClient } from '@tanstack/react-query';
 
-let onUnauthorized: (() => void) | null = null
+let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: () => void) {
-  onUnauthorized = fn
+  onUnauthorized = fn;
 }
 
 /** Same-origin client; the httpOnly `carrel_session` cookie carries auth. */
@@ -11,9 +11,9 @@ export const api = createClient({
   baseUrl: '',
   credentials: 'include',
   onUnauthorized: () => onUnauthorized?.(),
-})
+});
 
-export { ApiError }
+export { ApiError };
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -21,12 +21,16 @@ export const queryClient = new QueryClient({
       staleTime: 15_000,
       refetchOnWindowFocus: true,
       retry: (count, err) => {
-        if (err instanceof ApiError && (err.status === 401 || err.status === 404 || err.status === 400)) return false
-        return count < 2
+        if (
+          err instanceof ApiError &&
+          (err.status === 401 || err.status === 404 || err.status === 400)
+        )
+          return false;
+        return count < 2;
       },
     },
   },
-})
+});
 
 /** Query keys in one place so invalidation stays honest. */
 export const qk = {
@@ -50,25 +54,26 @@ export const qk = {
   jobs: ['jobs'] as const,
   spending: ['ai', 'spending'] as const,
   voices: ['ai', 'voices'] as const,
-  alignment: (audioEditionId: string, ebookEditionId?: string) => ['edition', audioEditionId, 'alignment', ebookEditionId ?? ''] as const,
+  alignment: (audioEditionId: string, ebookEditionId?: string) =>
+    ['edition', audioEditionId, 'alignment', ebookEditionId ?? ''] as const,
   studySummary: ['study', 'summary'] as const,
   studyStats: ['study', 'stats'] as const,
   decks: ['study', 'decks'] as const,
   deck: (id: string) => ['study', 'deck', id] as const,
-}
+};
 
 export function invalidateStudy() {
-  return queryClient.invalidateQueries({ queryKey: ['study'] })
+  return queryClient.invalidateQueries({ queryKey: ['study'] });
 }
 export function invalidateLibrary() {
-  return queryClient.invalidateQueries({ queryKey: ['library'] })
+  return queryClient.invalidateQueries({ queryKey: ['library'] });
 }
 
 export function errorMessage(err: unknown, fallback = 'Something went wrong. Try again.'): string {
   if (err instanceof ApiError) {
-    if (err.status === 0) return 'Can’t reach your server. Check the connection and try again.'
-    if (err.code === 'rate_limited') return 'Too many tries. Wait a minute and try again.'
-    return err.message || fallback
+    if (err.status === 0) return 'Can’t reach your server. Check the connection and try again.';
+    if (err.code === 'rate_limited') return 'Too many tries. Wait a minute and try again.';
+    return err.message || fallback;
   }
-  return fallback
+  return fallback;
 }

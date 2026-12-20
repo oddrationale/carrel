@@ -31,7 +31,12 @@ export interface Unit {
 }
 
 const EBOOK_EXT: Record<string, UnitFormat> = {
-  '.epub': 'epub', '.pdf': 'pdf', '.kfx': 'kfx', '.azw': 'kfx', '.azw3': 'kfx', '.mobi': 'other',
+  '.epub': 'epub',
+  '.pdf': 'pdf',
+  '.kfx': 'kfx',
+  '.azw': 'kfx',
+  '.azw3': 'kfx',
+  '.mobi': 'other',
 };
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.m4b', '.aac', '.ogg', '.opus', '.flac']);
 const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp']);
@@ -80,14 +85,30 @@ export async function walkUnits(root: string, opts: { maxDepth?: number } = {}):
     const m4b = audio.filter((f) => ext(f) === '.m4b');
     const rest = audio.filter((f) => ext(f) !== '.m4b');
     const withCover = cover ? { folderCover: cover.path } : {};
-    for (const f of m4b) units.push({ ...base, ...withCover, kind: 'audiobook', format: 'm4b', path: f.path, files: [f] });
+    for (const f of m4b)
+      units.push({
+        ...base,
+        ...withCover,
+        kind: 'audiobook',
+        format: 'm4b',
+        path: f.path,
+        files: [f],
+      });
     if (rest.length === 1) {
       const f = rest[0]!;
       const fmt: UnitFormat = ext(f) === '.mp3' ? 'mp3' : ext(f) === '.m4a' ? 'm4a' : 'other';
-      units.push({ ...base, ...withCover, kind: 'audiobook', format: fmt, path: f.path, files: [f] });
+      units.push({
+        ...base,
+        ...withCover,
+        kind: 'audiobook',
+        format: fmt,
+        path: f.path,
+        files: [f],
+      });
     } else if (rest.length > 1) {
       const mp3s = rest.filter((f) => ext(f) === '.mp3').length;
-      const fmt: UnitFormat = mp3s === rest.length ? 'mp3' : rest.every((f) => ext(f) === '.m4a') ? 'm4a' : 'other';
+      const fmt: UnitFormat =
+        mp3s === rest.length ? 'mp3' : rest.every((f) => ext(f) === '.m4a') ? 'm4a' : 'other';
       units.push({ ...base, ...withCover, kind: 'audiobook', format: fmt, path: dir, files: rest });
     }
     if (depth < maxDepth) for (const s of subdirs.sort(naturalCompare)) await visit(s, depth + 1);
@@ -111,15 +132,25 @@ export function titleFromName(name: string): string {
 
 /** Folder names that say nothing about the book. */
 export function isGenericFolderName(name: string): boolean {
-  return /^(cd|disc|disk|part|vol|volume)\s*\d+$/i.test(name.trim()) || /^(mp3|audio|audiobook|audiobooks|files|tracks|unknown)$/i.test(name.trim());
+  return (
+    /^(cd|disc|disk|part|vol|volume)\s*\d+$/i.test(name.trim()) ||
+    /^(mp3|audio|audiobook|audiobooks|files|tracks|unknown)$/i.test(name.trim())
+  );
 }
 
 /** Readable chapter title from a track tag or file name ("wonderland_ch_01_64kb" -> "Chapter 1"). */
-export function chapterTitleFrom(tagTitle: string | undefined, fileName: string, index: number): string {
+export function chapterTitleFrom(
+  tagTitle: string | undefined,
+  fileName: string,
+  index: number,
+): string {
   const stem = path.basename(fileName).replace(/\.[a-z0-9]{2,5}$/i, '');
   const t = tagTitle?.trim();
   if (t && /\s/.test(t) && t !== stem) return t;
-  const clean = (t || stem).replace(/_?64kb$/i, '').replace(/[_]+/g, ' ').trim();
+  const clean = (t || stem)
+    .replace(/_?64kb$/i, '')
+    .replace(/[_]+/g, ' ')
+    .trim();
   const ch = /\b(?:ch|chap|chapter)\s*0*(\d+)\b/i.exec(clean);
   if (ch) return `Chapter ${Number(ch[1])}`;
   if (/\s/.test(clean) && /[a-z]{3,}/i.test(clean)) return clean;

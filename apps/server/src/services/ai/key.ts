@@ -20,7 +20,9 @@ interface StoredKey {
 export const maskKey = (k: string) => (k.length > 12 ? `${k.slice(0, 6)}…${k.slice(-4)}` : '…');
 
 async function readStored(ctx: Ctx): Promise<StoredKey | null> {
-  const [row] = await ctx.sql<{ value: StoredKey }[]>`select value from settings where key = ${SETTING}`;
+  const [row] = await ctx.sql<
+    { value: StoredKey }[]
+  >`select value from settings where key = ${SETTING}`;
   const v = row?.value;
   return v && isSealed(v.box) ? v : null;
 }
@@ -30,14 +32,21 @@ export async function getApiKey(ctx: Ctx): Promise<string | null> {
   const stored = await readStored(ctx);
   if (!stored) return null;
   const key = open(ctx.config.sessionSecret, PURPOSE, stored.box);
-  if (!key) log.warn('the saved OpenRouter key can’t be decrypted (SESSION_SECRET changed?); save it again');
+  if (!key)
+    log.warn(
+      'the saved OpenRouter key can’t be decrypted (SESSION_SECRET changed?); save it again',
+    );
   return key;
 }
 
-export async function keyStatus(ctx: Ctx): Promise<{ set: boolean; hint?: string; fromEnv: boolean }> {
-  if (ctx.config.openrouterApiKey) return { set: true, hint: maskKey(ctx.config.openrouterApiKey), fromEnv: true };
+export async function keyStatus(
+  ctx: Ctx,
+): Promise<{ set: boolean; hint?: string; fromEnv: boolean }> {
+  if (ctx.config.openrouterApiKey)
+    return { set: true, hint: maskKey(ctx.config.openrouterApiKey), fromEnv: true };
   const stored = await readStored(ctx);
-  if (!stored || !open(ctx.config.sessionSecret, PURPOSE, stored.box)) return { set: false, fromEnv: false };
+  if (!stored || !open(ctx.config.sessionSecret, PURPOSE, stored.box))
+    return { set: false, fromEnv: false };
   return { set: true, hint: stored.hint, fromEnv: false };
 }
 
@@ -77,7 +86,8 @@ export async function testKey(ctx: Ctx): Promise<AiKeyTestResponse> {
     if (info.label) out.label = info.label;
     return out;
   } catch (e) {
-    if (e instanceof OpenRouterError && (e.status === 401 || e.status === 403)) return { ok: false, message: 'OpenRouter didn’t accept this key.' };
+    if (e instanceof OpenRouterError && (e.status === 401 || e.status === 403))
+      return { ok: false, message: 'OpenRouter didn’t accept this key.' };
     return { ok: false, message: 'Couldn’t reach OpenRouter. Try again in a moment.' };
   }
 }

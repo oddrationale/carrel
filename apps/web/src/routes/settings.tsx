@@ -1,15 +1,25 @@
-import { useEffect, useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, FolderOpen, LogOut, Server, Share2, Sparkles, Palette, Layers, KeyRound } from 'lucide-react'
-import type { NewCardsPerDay, Settings, Theme } from '@carrel/shared'
-import { api, errorMessage, qk } from '../lib/api'
-import { applyTheme } from '../lib/theme'
-import { Segmented, Switch, PageLoading } from '../components/ui'
-import { useSnack } from '../components/Snackbar'
-import { audio } from '../audio/engine'
-import { plural } from '../lib/format'
-import { spendingLine } from '../lib/money'
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ChevronRight,
+  FolderOpen,
+  LogOut,
+  Server,
+  Share2,
+  Sparkles,
+  Palette,
+  Layers,
+  KeyRound,
+} from 'lucide-react';
+import type { NewCardsPerDay, Settings, Theme } from '@carrel/shared';
+import { api, errorMessage, qk } from '../lib/api';
+import { applyTheme } from '../lib/theme';
+import { Segmented, Switch, PageLoading } from '../components/ui';
+import { useSnack } from '../components/Snackbar';
+import { audio } from '../audio/engine';
+import { plural } from '../lib/format';
+import { spendingLine } from '../lib/money';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -17,10 +27,22 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <h2 className="group-label">{title}</h2>
       <div className="card divide-y divide-border overflow-hidden">{children}</div>
     </section>
-  )
+  );
 }
 
-function Row({ icon, title, sub, children, id }: { icon?: React.ReactNode; title: React.ReactNode; sub?: React.ReactNode; children?: React.ReactNode; id?: string }) {
+function Row({
+  icon,
+  title,
+  sub,
+  children,
+  id,
+}: {
+  icon?: React.ReactNode;
+  title: React.ReactNode;
+  sub?: React.ReactNode;
+  children?: React.ReactNode;
+  id?: string;
+}) {
   return (
     <div className="flex min-h-[72px] flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:flex-nowrap">
       {icon && <span className="flex w-6 flex-none justify-center text-text-muted">{icon}</span>}
@@ -32,52 +54,54 @@ function Row({ icon, title, sub, children, id }: { icon?: React.ReactNode; title
       </div>
       {children}
     </div>
-  )
+  );
 }
 
 export function SettingsPage() {
-  const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings })
-  const status = useQuery({ queryKey: qk.status, queryFn: api.status })
-  const me = useQuery({ queryKey: qk.me, queryFn: api.me })
-  const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources })
-  const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook })
-  const spending = useQuery({ queryKey: qk.spending, queryFn: api.spending })
-  const qc = useQueryClient()
-  const say = useSnack()
-  const navigate = useNavigate()
+  const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings });
+  const status = useQuery({ queryKey: qk.status, queryFn: api.status });
+  const me = useQuery({ queryKey: qk.me, queryFn: api.me });
+  const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources });
+  const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook });
+  const spending = useQuery({ queryKey: qk.spending, queryFn: api.spending });
+  const qc = useQueryClient();
+  const say = useSnack();
+  const navigate = useNavigate();
 
   const patch = useMutation({
-    mutationFn: (p: Partial<Pick<Settings, 'librarianName' | 'newCardsPerDay' | 'theme' | 'aiEnabled'>>) => api.updateSettings(p),
+    mutationFn: (
+      p: Partial<Pick<Settings, 'librarianName' | 'newCardsPerDay' | 'theme' | 'aiEnabled'>>,
+    ) => api.updateSettings(p),
     onMutate: async (p) => {
-      await qc.cancelQueries({ queryKey: qk.settings })
-      const prev = qc.getQueryData<Settings>(qk.settings)
-      if (prev) qc.setQueryData(qk.settings, { ...prev, ...p })
-      return { prev }
+      await qc.cancelQueries({ queryKey: qk.settings });
+      const prev = qc.getQueryData<Settings>(qk.settings);
+      if (prev) qc.setQueryData(qk.settings, { ...prev, ...p });
+      return { prev };
     },
     onError: (e, _p, ctx) => {
-      if (ctx?.prev) qc.setQueryData(qk.settings, ctx.prev)
-      say(errorMessage(e))
+      if (ctx?.prev) qc.setQueryData(qk.settings, ctx.prev);
+      say(errorMessage(e));
     },
     onSuccess: (s, p) => {
-      qc.setQueryData(qk.settings, s)
-      if (p.newCardsPerDay) void qc.invalidateQueries({ queryKey: ['study'] })
+      qc.setQueryData(qk.settings, s);
+      if (p.newCardsPerDay) void qc.invalidateQueries({ queryKey: ['study'] });
     },
-  })
+  });
 
   const logout = useMutation({
     mutationFn: () => api.logout(),
     onSettled: async () => {
-      audio.close()
-      qc.clear()
-      await navigate({ to: '/login', search: { redirect: undefined } })
+      audio.close();
+      qc.clear();
+      await navigate({ to: '/login', search: { redirect: undefined } });
     },
-  })
+  });
 
-  if (settings.isPending) return <PageLoading />
-  const s = settings.data
-  if (!s) return null
-  const needCount = needs.data?.items.length ?? 0
-  const folderCount = sources.data?.length ?? 0
+  if (settings.isPending) return <PageLoading />;
+  const s = settings.data;
+  if (!s) return null;
+  const needCount = needs.data?.items.length ?? 0;
+  const folderCount = sources.data?.length ?? 0;
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-2">
@@ -89,7 +113,8 @@ export function SettingsPage() {
           title={status.data?.serverName || 'Your Carrel server'}
           sub={
             <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-2 w-2 rounded-full bg-[#2f9e6f]" aria-hidden /> Connected · {location.host}
+              <span className="inline-block h-2 w-2 rounded-full bg-[#2f9e6f]" aria-hidden />{' '}
+              Connected · {location.host}
               {status.data?.version ? ` · version ${status.data.version}` : ''}
             </span>
           }
@@ -97,21 +122,36 @@ export function SettingsPage() {
       </Section>
 
       <Section title="Library">
-        <Link to="/settings/sources" className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2" data-testid="sources-row">
+        <Link
+          to="/settings/sources"
+          className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
+          data-testid="sources-row"
+        >
           <span className="flex w-6 flex-none justify-center text-text-muted">
             <FolderOpen size={22} strokeWidth={1.75} />
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-body">Sources</span>
-            <span className="block text-caption text-text-muted">{plural(folderCount, 'watched folder')}</span>
+            <span className="block text-caption text-text-muted">
+              {plural(folderCount, 'watched folder')}
+            </span>
           </span>
-          {needCount > 0 && <span className="tag tag-warn">{needCount} need{needCount === 1 ? 's' : ''} a look</span>}
+          {needCount > 0 && (
+            <span className="tag tag-warn">
+              {needCount} need{needCount === 1 ? 's' : ''} a look
+            </span>
+          )}
           <ChevronRight size={20} className="text-text-muted" />
         </Link>
       </Section>
 
       <Section title="Study">
-        <Row icon={<Layers size={22} strokeWidth={1.75} />} title="New cards a day" sub="Reviews of cards you’ve seen are never capped." id="ncpd">
+        <Row
+          icon={<Layers size={22} strokeWidth={1.75} />}
+          title="New cards a day"
+          sub="Reviews of cards you’ve seen are never capped."
+          id="ncpd"
+        >
           <Segmented<NewCardsPerDay>
             label="New cards a day"
             className="w-full sm:w-[220px]"
@@ -157,7 +197,12 @@ export function SettingsPage() {
             disabled={!s.openrouterKeySet}
             label="AI features"
             describedBy="ai-cap"
-            onChange={(v) => patch.mutate({ aiEnabled: v }, { onSuccess: () => say(v ? 'AI features are on.' : 'AI features are off.') })}
+            onChange={(v) =>
+              patch.mutate(
+                { aiEnabled: v },
+                { onSuccess: () => say(v ? 'AI features are on.' : 'AI features are off.') },
+              )
+            }
           />
         </Row>
         <LibrarianName
@@ -171,14 +216,22 @@ export function SettingsPage() {
             )
           }
         />
-        <Link to="/settings/providers" className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2" data-testid="providers-row">
+        <Link
+          to="/settings/providers"
+          className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
+          data-testid="providers-row"
+        >
           <span className="flex w-6 flex-none justify-center text-text-muted">
             <KeyRound size={22} strokeWidth={1.75} />
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-body">Providers and spending</span>
             <span className="block text-caption text-text-muted" data-testid="spending-line">
-              {!s.openrouterKeySet ? 'Add an OpenRouter key to use AI features' : spending.data ? spendingLine(spending.data.monthUsd, spending.data.limitUsd) : '\u00a0'}
+              {!s.openrouterKeySet
+                ? 'Add an OpenRouter key to use AI features'
+                : spending.data
+                  ? spendingLine(spending.data.monthUsd, spending.data.limitUsd)
+                  : '\u00a0'}
             </span>
           </span>
           <ChevronRight size={20} className="text-text-muted" />
@@ -186,14 +239,18 @@ export function SettingsPage() {
       </Section>
 
       <Section title="App">
-        <Row icon={<Palette size={22} strokeWidth={1.75} />} title="Appearance" sub={s.theme === 'system' ? 'Follows your device' : undefined}>
+        <Row
+          icon={<Palette size={22} strokeWidth={1.75} />}
+          title="Appearance"
+          sub={s.theme === 'system' ? 'Follows your device' : undefined}
+        >
           <Segmented<Theme>
             label="Appearance"
             className="w-full sm:w-[280px]"
             value={s.theme}
             onChange={(v) => {
-              applyTheme(v)
-              patch.mutate({ theme: v })
+              applyTheme(v);
+              patch.mutate({ theme: v });
             }}
             options={[
               { value: 'system', label: 'System' },
@@ -206,33 +263,45 @@ export function SettingsPage() {
 
       <Section title="Account">
         <Row title={me.data?.user.name ?? 'Owner'} sub={me.data?.user.email}>
-          <button type="button" className="btn btn-sm" onClick={() => logout.mutate()} disabled={logout.isPending}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => logout.mutate()}
+            disabled={logout.isPending}
+          >
             <LogOut size={18} /> Sign out
           </button>
         </Row>
       </Section>
 
-      <p className="pt-8 pb-4 text-center text-caption text-text-muted">Carrel 0.1 · open source, MIT licence</p>
+      <p className="pt-8 pb-4 text-center text-caption text-text-muted">
+        Carrel 0.1 · open source, MIT licence
+      </p>
     </div>
-  )
+  );
 }
 
 function LibrarianName({ name, onSave }: { name: string; onSave: (n: string) => void }) {
-  const [editing, setEditing] = useState(false)
-  const [value, setValue] = useState(name)
-  const [err, setErr] = useState<string | null>(null)
-  useEffect(() => setValue(name), [name])
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(name);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => setValue(name), [name]);
   const save = (n: string) => {
-    const v = n.trim()
-    if (!v) return setErr('Give your librarian a name.')
-    if (v.length > 60) return setErr('Keep it under 60 characters.')
-    setErr(null)
-    setEditing(false)
-    if (v !== name) onSave(v)
-  }
+    const v = n.trim();
+    if (!v) return setErr('Give your librarian a name.');
+    if (v.length > 60) return setErr('Keep it under 60 characters.');
+    setErr(null);
+    setEditing(false);
+    if (v !== name) onSave(v);
+  };
   if (!editing) {
     return (
-      <button type="button" className="flex min-h-[72px] w-full items-center gap-4 px-4 py-3 text-left hover:bg-surface-2" onClick={() => setEditing(true)} data-testid="librarian-row">
+      <button
+        type="button"
+        className="flex min-h-[72px] w-full items-center gap-4 px-4 py-3 text-left hover:bg-surface-2"
+        onClick={() => setEditing(true)}
+        data-testid="librarian-row"
+      >
         <span className="w-6 flex-none" />
         <span className="min-w-0 flex-1 text-body">Librarian’s name</span>
         <span className="text-caption text-text-muted" data-testid="librarian-name">
@@ -240,14 +309,14 @@ function LibrarianName({ name, onSave }: { name: string; onSave: (n: string) => 
         </span>
         <ChevronRight size={20} className="text-text-muted" />
       </button>
-    )
+    );
   }
   return (
     <form
       className="flex flex-col gap-3 px-4 py-4 sm:pl-14"
       onSubmit={(e) => {
-        e.preventDefault()
-        save(value)
+        e.preventDefault();
+        save(value);
       }}
     >
       <div className="field">
@@ -261,9 +330,9 @@ function LibrarianName({ name, onSave }: { name: string; onSave: (n: string) => 
           onChange={(e) => (setValue(e.target.value), setErr(null))}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
-              e.preventDefault()
-              setValue(name)
-              setEditing(false)
+              e.preventDefault();
+              setValue(name);
+              setEditing(false);
             }
           }}
           aria-invalid={!!err}
@@ -282,7 +351,11 @@ function LibrarianName({ name, onSave }: { name: string; onSave: (n: string) => 
         <button type="submit" className="btn btn-sm btn-primary" data-testid="librarian-save">
           Save
         </button>
-        <button type="button" className="btn btn-sm" onClick={() => (setValue(name), setEditing(false), setErr(null))}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => (setValue(name), setEditing(false), setErr(null))}
+        >
           Cancel
         </button>
         {name !== 'Carrel' && (
@@ -292,5 +365,5 @@ function LibrarianName({ name, onSave }: { name: string; onSave: (n: string) => 
         )}
       </div>
     </form>
-  )
+  );
 }

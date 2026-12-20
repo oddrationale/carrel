@@ -1,0 +1,1737 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Carrel Android prototype</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/carrel/tokens.css">
+<link rel="stylesheet" href="ds/carrel/components/bundle.css">
+<script src="ds/carrel/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&amp;family=Geist+Mono:wght@400..500&amp;family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&amp;display=swap">
+<style>
+body{margin:0}
+/* Prototype type scale (proposed for the design system): 16/24 body, 14/20 supporting, 12/16 labels only */
+.ui{font-family:var(--font-sans);--snack-bg:#2b2b29;--snack-ink:#f4f4f2;--snack-action:#8fdcc2;--fab-bg:#cdebe0;--fab-ink:#0f4536;--tonal:#e3f1ec}
+.ui[data-theme="dark"]{--snack-bg:#e9e9e7;--snack-ink:#1c1c1a;--snack-action:#1d6b57;--fab-bg:#1f4a3e;--fab-ink:#c9f0e2;--tonal:#16302a}
+.ui .display{font-size:32px;line-height:40px}
+.ui .title{font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em}
+.ui .heading{font-size:18px;line-height:24px;font-weight:600}
+.ui .body{font-size:16px;line-height:24px}
+.ui .body-strong{font-size:16px;line-height:24px;font-weight:500}
+.ui .caption{font-size:14px;line-height:20px}
+.ui .label{font-size:12px;line-height:16px;font-weight:500;letter-spacing:0.02em}
+.ui .time{font-family:var(--font-sans);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.muted{color:var(--text-muted)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.scroll{overflow-y:auto;scrollbar-width:none}
+.scroll>*{flex-shrink:0}
+.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.accent{color:var(--accent)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+/* Top bars: large (tab roots) and small (everything else), both 64dp */
+.topbar{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:var(--space-1);height:64px;padding:0 var(--space-1);flex:none;box-sizing:border-box;background:var(--bg)}
+.topbar .bar-title{flex:1;min-width:0;margin:0 0 0 var(--space-3);font-size:22px;line-height:28px;font-weight:500;letter-spacing:-0.01em}
+.topbar.clear{background:transparent}.topbar.clear.lift{background:var(--bg)}
+.bigtitle.tuck{margin-top:-28px}
+.topbar.clear:not(.lift)+.bigtitle.tuck{position:relative;z-index:3;pointer-events:none;margin-right:64px}
+.topbar.lift{box-shadow:0 1px 0 var(--border)}
+.topbar .fadein{opacity:0;transition:opacity 150ms ease-out}
+.topbar.lift .fadein{opacity:1}
+.bigtitle{margin:0;padding:0 var(--space-4) var(--space-3)}
+.iconbtn{position:relative;display:flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none;padding:0;border:0;border-radius:var(--radius-full);background:none;color:var(--text);cursor:pointer}
+.iconbtn:hover{background:var(--surface-muted)}
+
+/* Buttons */
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);min-height:48px;padding:0 var(--space-6);border:1px solid var(--border-strong);border-radius:var(--radius-full);background:transparent;color:var(--text);font-size:16px;line-height:24px;font-weight:500;white-space:nowrap;cursor:pointer;box-sizing:border-box}
+.btn:hover{background:var(--surface-muted)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.tonal{background:var(--tonal);border-color:transparent;color:var(--text)}
+.btn.text{border-color:transparent;padding:0 var(--space-3);color:var(--accent)}
+.btn.text.danger{color:var(--danger)}
+.btn.sm{height:40px;min-height:40px;padding:0 var(--space-4);font-size:14px}
+.btn.sm::after{content:"";position:absolute;inset:-4px 0}
+.btn.block{width:100%}
+.btn:disabled{opacity:.45;cursor:default;filter:none}
+
+/* Lists */
+.row{position:relative;display:flex;align-items:center;gap:var(--space-4);width:100%;min-height:56px;padding:var(--space-2) var(--space-4);border:0;background:none;color:var(--text);text-align:left;cursor:pointer;box-sizing:border-box}
+.row:hover{background:var(--surface-muted)}
+.row.tall{min-height:72px}
+.row .grow{flex:1;min-width:0;display:flex;flex-direction:column}
+.row .lead{flex:none;display:flex;color:var(--text-muted)}
+.row .trail{flex:none;color:var(--text-muted)}
+.row.danger,.row.danger .lead{color:var(--danger)}
+.row.static{cursor:default}.row.static:hover{background:none}
+.divider{height:1px;margin:var(--space-2) var(--space-4);background:var(--border);flex:none}
+.group-label{display:block;padding:var(--space-6) var(--space-4) var(--space-2);color:var(--accent)}
+.ui .group-label{font-size:14px;line-height:20px;letter-spacing:0;font-weight:600;color:var(--text-muted)}
+.section-head{display:flex;align-items:center;justify-content:space-between;padding:0 var(--space-4)}
+
+/* Covers (typographic placeholders) */
+.cv{position:relative;display:block;flex:none;aspect-ratio:2/3;border-radius:var(--radius-cover);overflow:hidden;box-shadow:var(--shadow-cover);background:var(--surface-muted)}
+.cv img{display:block;width:100%;height:100%;object-fit:cover}
+.cv::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);pointer-events:none}
+[data-theme="dark"] .cv img{filter:brightness(.8)}
+.ui[data-theme="dark"] .btn.primary,.ui[data-theme="dark"] .playbtn{background:#2a7a65;border-color:#2a7a65;color:#fff}
+[data-theme="dark"] .cv::after{box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+.cv.audio{display:flex;align-items:center;justify-content:center;background:var(--tonal);color:var(--accent)}
+
+/* Shelves */
+.shelf{display:flex;flex-direction:column;gap:var(--space-3)}
+.shelf-items{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-4) 14px;padding:0 var(--space-4)}
+.shelf-item{display:flex;flex-direction:column;gap:var(--space-2);min-width:0;padding:0;border:0;background:none;text-align:left;cursor:pointer}
+.shelf-item .t{font-size:14px;line-height:20px;font-weight:500}
+.shelf-item .meta{display:flex;flex-direction:column;gap:2px;min-height:60px}
+.shelf-item .meta .a{margin-top:0}
+.ui[data-theme="dark"] .cv.light img{filter:brightness(.88)}
+.seg .n{font-weight:400;color:var(--text-muted)}
+.duecard{display:flex;align-items:center;gap:var(--space-3);margin:var(--space-2) var(--space-4) var(--space-2);padding:var(--space-3) var(--space-3) var(--space-3) var(--space-4);border-radius:var(--radius-lg);background:var(--tonal)}
+.shelf-item .a{display:flex;align-items:center;gap:var(--space-1);margin-top:-6px;font-size:13px;line-height:18px;color:var(--text-muted)}
+.shelf-item .a svg{flex:none;color:var(--accent)}
+
+/* Progress */
+.ui{--track:#bdbdb6;--track-strong:#8e8e87;--progress:#164838}.ui[data-theme="dark"]{--track:#4a4a51;--track-strong:#6a6a72;--progress:#81e0c5}
+.bar.strong{background:var(--track-strong)}.bar>span{background:var(--progress)!important}
+.bar{display:block;height:4px;border-radius:var(--radius-full);background:var(--track);overflow:hidden}
+.bar>span{display:block;height:100%;min-width:0;border-radius:var(--radius-full);background:var(--accent)}
+.bar.thin{height:4px}
+
+/* Search */
+.search{display:flex;align-items:center;gap:var(--space-2);height:52px;margin:0 var(--space-4);padding:0 var(--space-1) 0 var(--space-4);border-radius:var(--radius-full);background:var(--surface-muted);color:var(--text-muted);box-sizing:border-box}
+.search input{flex:1;min-width:0;height:48px;border:0;background:none;color:var(--text);font:inherit;font-size:16px;outline:none}
+.search input::placeholder{color:var(--text-muted)}
+.search:focus-within{outline:2px solid var(--focus);outline-offset:0}
+mark{background:var(--tonal);color:inherit;border-radius:2px;font-weight:600;text-decoration:underline 2px var(--accent);text-underline-offset:3px}
+
+/* Inline status */
+.avail{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-3);color:var(--text-muted)}
+.avail span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:14px;line-height:20px}
+.tag{display:inline-flex;align-items:center;gap:var(--space-1);height:24px;padding:0 var(--space-2);border-radius:var(--radius-sm);background:var(--surface-muted);color:var(--text-muted);font-size:12px;line-height:16px;font-weight:500;white-space:nowrap}
+.tag.accent{background:var(--tonal);color:var(--text)}
+.tag.warn{background:transparent;color:var(--warning);box-shadow:inset 0 0 0 1px var(--warning)}
+
+/* FAB, nav bar, mini player */
+.fab{display:flex;align-items:center;justify-content:center;width:56px;height:56px;border:0;border-radius:16px;background:var(--fab-bg);color:var(--fab-ink);box-shadow:0 3px 8px rgba(0,0,0,.16),0 1px 3px rgba(0,0,0,.12);cursor:pointer;transition:transform 200ms ease-out}
+.fab:hover{filter:brightness(1.04)}
+.fab.ext{width:auto;gap:var(--space-2);padding:0 var(--space-5,20px) 0 var(--space-4);font-size:14px;line-height:20px;font-weight:600}
+.fabwrap{position:absolute;right:var(--space-4);z-index:3;transition:bottom 200ms ease-out}
+.navbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));height:80px;padding:var(--space-3) 0 var(--space-4);box-sizing:border-box;background:var(--surface);border-top:1px solid var(--border)}
+.tab{display:flex;flex-direction:column;align-items:center;gap:var(--space-1);border:0;background:none;color:var(--text-muted);cursor:pointer}
+.tab .pill{display:flex;align-items:center;justify-content:center;width:64px;height:32px;border-radius:var(--radius-full)}
+.tab[aria-current="page"]{color:var(--text)}
+.tab[aria-current="page"] .pill{background:var(--tonal);color:var(--accent)}
+.tab[aria-current="page"] .label{font-weight:600}
+.mini{position:relative;display:flex;align-items:center;gap:var(--space-3);height:68px;margin:0 var(--space-2) var(--space-2);padding:0 var(--space-1) 0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface);box-shadow:var(--shadow-sheet);overflow:hidden;box-sizing:border-box}
+.mini-open{position:absolute;inset:0;border:0;background:none;cursor:pointer}
+.mini .ctl{position:relative;z-index:1}
+.mini-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--track)}
+.mini-prog span{display:block;height:100%;background:var(--progress)}
+.mini-open:focus-visible{outline-offset:-3px;border-radius:var(--radius-lg)}
+
+/* Snackbar */
+.snack{display:flex;align-items:center;gap:var(--space-2);min-height:48px;padding:var(--space-1) var(--space-2) var(--space-1) var(--space-4);border-radius:var(--radius-sm);background:var(--snack-bg);color:var(--snack-ink);box-shadow:0 4px 12px rgba(0,0,0,.18);font-size:14px;line-height:20px;pointer-events:auto;box-sizing:border-box}
+.snack span{flex:1;padding:var(--space-2) 0}
+.snack button:focus-visible{outline-color:var(--snack-action);outline-offset:-3px}
+.snack button{height:48px;padding:0 var(--space-3);border:0;border-radius:var(--radius-sm);background:none;color:var(--snack-action);font-weight:600;cursor:pointer}
+
+/* Segmented filter */
+.seg{display:flex;padding:4px;gap:4px;margin:0 var(--space-4);border-radius:var(--radius-full);background:var(--surface-muted)}
+.seg button{position:relative;flex:1;height:40px;border:0;border-radius:var(--radius-full);background:none;color:var(--text-muted);font-size:14px;font-weight:500;cursor:pointer}
+.seg button::after{content:"";position:absolute;inset:-4px -2px}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.14)}
+
+/* Switch (M3 size) */
+.ui{--switch-off:#898983}.ui[data-theme="dark"]{--switch-off:#6f6f77}
+.switch{position:relative;flex:none;width:52px;height:32px;border-radius:var(--radius-full);background:var(--surface-muted);box-shadow:inset 0 0 0 2px var(--switch-off)}
+.switch i{position:absolute;top:8px;left:8px;width:16px;height:16px;border-radius:var(--radius-full);background:var(--switch-off);transition:all 150ms ease-out}
+.switch.on{background:var(--accent);box-shadow:none}
+.switch.on i{top:4px;left:24px;width:24px;height:24px;background:var(--on-accent)}
+
+/* Reader */
+.page{position:relative;font-family:Literata,Georgia,serif;font-size:18px;line-height:28px;hyphens:auto;hyphenate-limit-chars:12 6 6;-webkit-hyphenate-limit-before:6;-webkit-hyphenate-limit-after:6;text-wrap:pretty;-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent)}
+.page.scrolled{-webkit-mask-image:linear-gradient(to bottom,transparent,#000 12px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to bottom,transparent,#000 12px,#000 calc(100% - 28px),transparent)}
+.page p{margin:0}.page p+p{text-indent:1.5em}
+.page .ra-rule{position:absolute;left:10px;width:3px;border-radius:2px;background:var(--accent);display:none;transition:top 200ms ease-out,height 200ms ease-out}
+.iconbtn.on{background:var(--tonal);color:var(--accent)}
+.spoken{border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;transition:background-color 200ms ease-out}
+.ui{--spoken:#cdebe0}.ui[data-theme="dark"]{--spoken:#1f4a3e}
+.spoken.now{background:var(--spoken);box-shadow:0 0 0 2px var(--spoken)}
+.page mark.hit{background:var(--tonal);font-weight:inherit;text-decoration:underline 2px var(--accent);text-underline-offset:5px;box-shadow:0 0 0 2px var(--tonal)}
+.ra{display:flex;align-items:center;gap:var(--space-1);height:64px;margin:0 var(--space-2) var(--space-2);padding:0 var(--space-1) 0 var(--space-2);border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface);box-shadow:var(--shadow-sheet);position:relative;overflow:hidden;flex:none}
+.playbtn{display:flex;align-items:center;justify-content:center;flex:none;border:0;border-radius:var(--radius-full);background:var(--accent);color:var(--on-accent);cursor:pointer}
+.chipbtn{display:inline-flex;align-items:center;justify-content:center;height:36px;min-width:52px;padding:0 var(--space-3);border:1px solid var(--border-strong);border-radius:var(--radius-full);background:none;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;position:relative}
+.chipbtn::after{content:"";position:absolute;inset:-8px 0}
+
+/* Player seek */
+.seek{-webkit-appearance:none;appearance:none;width:100%;height:48px;margin:0;background:transparent;cursor:pointer}
+.seek::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--progress) var(--p),var(--track-strong) var(--p))}
+.seek::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;background:var(--accent);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.seek::-moz-range-track{height:6px;border-radius:3px;background:var(--track-strong)}
+.seek::-moz-range-progress{height:6px;border-radius:3px;background:var(--accent)}
+.seek::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:50%;background:var(--accent)}
+.tool{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--space-1);min-height:64px;border:0;background:none;color:var(--text);cursor:pointer;border-radius:var(--radius-md)}
+.tool:hover{background:var(--surface-muted)}
+
+/* Review */
+.fc{flex:1;margin:0;display:flex;flex-direction:column;gap:var(--space-3);min-height:0;overflow:auto;padding:var(--space-6);border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface);box-shadow:var(--shadow-sheet);text-align:left;box-sizing:border-box;width:100%}
+.fc .q:focus{outline:none}
+.fc .q{font-size:20px;line-height:28px;font-weight:600}
+.fc .a{padding-top:var(--space-4);border-top:1px solid var(--border);font-size:17px;line-height:26px}
+.fc .src{margin-top:auto;display:flex;align-items:center;gap:6px}
+.grades{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-2)}
+.grade,.showbtn{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:60px;padding:var(--space-1) 0;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface);cursor:pointer;font-size:15px;line-height:20px;font-weight:600}
+.grade small{font-size:14px;line-height:20px;font-weight:400;color:var(--text-muted)}
+.showbtn{width:100%;border-color:var(--accent);background:var(--accent);color:var(--on-accent);font-size:16px}
+.ui[data-theme="dark"] .showbtn{background:#2a7a65;border-color:#2a7a65;color:#fff}
+.done-mark{display:flex;align-items:center;justify-content:center;width:80px;height:80px;border-radius:var(--radius-full);background:var(--tonal);color:var(--accent)}
+
+/* Librarian */
+.msg-you{align-self:flex-end;max-width:80%;padding:var(--space-3) var(--space-4);border-radius:20px 20px 6px 20px;background:var(--surface-muted);font-size:16px;line-height:24px}
+.msg-lib{display:flex;flex-direction:column;gap:var(--space-2);font-size:16px;line-height:25px}
+.msg-name{display:flex;align-items:center;gap:6px;color:var(--accent);font-size:13px;line-height:18px;font-weight:600}
+.cite{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 var(--space-4);border:1px solid var(--border-strong);border-radius:var(--radius-full);background:none;font-size:14px;cursor:pointer;position:relative;align-self:flex-start}
+.cite::after{content:"";position:absolute;inset:-4px 0}
+.chips{position:relative;flex:none}
+.chips .track{display:flex;gap:6px;padding:var(--space-1) var(--space-4) var(--space-2);overflow-x:auto;scrollbar-width:none}
+.chips.more::after{content:"";position:absolute;top:0;right:0;bottom:0;width:32px;background:linear-gradient(to right,transparent,var(--bg));pointer-events:none}
+.chip{position:relative;flex:none;height:40px;padding:0 var(--space-3);border:1px solid var(--border-strong);border-radius:var(--radius-full);background:var(--bg);font-size:14px;white-space:nowrap;cursor:pointer}
+.chip::after{content:"";position:absolute;inset:-4px 0}
+.chip:hover{background:var(--surface-muted)}
+.chip[aria-pressed="true"]{background:var(--tonal);border-color:var(--accent);color:var(--text)}
+.scope{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;min-height:56px;margin:0;padding:0 0 0 var(--space-2);border:0;border-radius:var(--radius-md);background:none;text-align:left;cursor:pointer}
+.scope:hover{background:var(--surface-muted)}
+.scope .sub{display:flex;align-items:center;gap:4px;color:var(--text-muted);font-size:14px;line-height:20px}
+.composer{display:flex;align-items:center;gap:var(--space-2);margin:0 var(--space-4) var(--space-4);padding:var(--space-1) var(--space-1) var(--space-1) var(--space-4);border-radius:var(--radius-full);background:var(--surface-muted);flex:none}
+.composer input{flex:1;min-width:0;height:48px;border:0;background:none;color:var(--text);font:inherit;font-size:16px;outline:none}
+.composer input::placeholder{color:var(--text-muted)}
+.composer:focus-within{outline:2px solid var(--focus);outline-offset:0}
+.send{display:flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none;border:0;border-radius:var(--radius-full);background:var(--accent);color:var(--on-accent);cursor:pointer}
+.send:disabled{background:transparent;color:var(--text-muted);cursor:default}
+.dots{display:inline-flex;gap:5px;padding:var(--space-2) 0}
+.dots i{width:7px;height:7px;border-radius:50%;background:var(--text-muted);animation:dot 1.2s infinite ease-in-out}
+.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes dot{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.chatrow.current::before{content:"";position:absolute;left:4px;top:12px;bottom:12px;width:4px;border-radius:2px;background:var(--accent)}
+
+/* Sheets */
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:90%;display:flex;flex-direction:column;padding:var(--space-2) 0 var(--space-6);background:var(--surface);border-radius:28px 28px 0 0;box-shadow:0 -4px 24px rgba(0,0,0,.12);box-sizing:border-box;z-index:6;outline:none}
+.sheet-head{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-2) var(--space-6) var(--space-3)}
+.sheet-head .hrow{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2)}
+.sheet-head .btn.text{margin-right:calc(-1 * var(--space-3))}
+.sheet-head .hrow .iconbtn{margin-right:calc(-1 * var(--space-3))}
+.sugg-list{display:flex;flex-direction:column;gap:var(--space-2);padding-top:var(--space-4)}
+.sugg-list button{display:flex;align-items:center;gap:var(--space-3);min-height:48px;padding:var(--space-2) var(--space-4);border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--bg);color:var(--text);font:inherit;font-size:15px;text-align:left;cursor:pointer}
+.cardrow{display:flex;align-items:center;gap:var(--space-3);width:calc(100% - 32px);margin:0 var(--space-4);padding:var(--space-3) 0;border:0;border-bottom:1px solid var(--border);background:none;text-align:left;cursor:pointer;box-sizing:border-box}
+.cardrow:hover{background:var(--surface-muted)}
+.cardrow .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fade-up{position:absolute;left:0;right:0;bottom:100%;height:16px;background:linear-gradient(to bottom,transparent,var(--bg));pointer-events:none}
+.ui .row .trail.value{color:var(--text-muted);font-size:14px}
+.sheet-head h2{margin:0;font-size:22px;line-height:28px;font-weight:600}
+.sheet .row{padding-left:var(--space-6);padding-right:var(--space-6)}
+.radio{flex:none;display:flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--border-strong)}
+.radio.on{box-shadow:inset 0 0 0 2px var(--accent)}
+.radio.on::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:14px;line-height:20px;font-weight:500}
+.field textarea{box-sizing:border-box;width:100%;min-height:80px;padding:var(--space-3) var(--space-4);border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface);color:var(--text);font:inherit;font-size:16px;line-height:24px;resize:none}
+.field textarea[aria-invalid="true"]{border-color:var(--danger);box-shadow:inset 0 0 0 1px var(--danger)}
+.field .err{display:flex;align-items:center;gap:6px;margin-top:6px;color:var(--danger);font-size:14px;line-height:20px}
+.field input:focus{outline:2px solid var(--focus);outline-offset:-1px;border-color:transparent}
+.field textarea:focus{outline:2px solid var(--focus);outline-offset:-1px;border-color:transparent}
+.cost-hero{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-4);border-radius:var(--radius-lg);background:var(--surface-muted)}
+.callout{display:flex;gap:var(--space-3);align-items:flex-start;padding:var(--space-3) var(--space-4);border-radius:var(--radius-md);font-size:14px;line-height:20px}
+.callout.warn{background:color-mix(in srgb,var(--warning) 12%,transparent);color:var(--text)}
+.callout.warn svg{color:var(--warning);flex:none;margin-top:2px}
+.callout.info{padding-left:0;padding-right:0;color:var(--text-muted)}
+.callout.info svg{flex:none;margin-top:2px}
+.jobcard{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3) var(--space-4);border-radius:var(--radius-lg);background:var(--tonal)}
+.jobcard .top{display:flex;align-items:center;gap:var(--space-3)}
+.jobcard .bar{background:var(--track)}
+.nowrow{display:flex;align-items:center;gap:var(--space-4);min-height:56px;padding:0 var(--space-4);margin:0 calc(-1 * var(--space-4));border:0;border-radius:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.nowrow:hover{background:var(--surface-muted)}
+.group-label.tight{padding-top:var(--space-4)}
+.searchwrap{position:sticky;top:64px;z-index:2;background:var(--bg);padding-bottom:var(--space-1)}
+.btn.danger-outline{color:var(--danger);border-color:var(--danger)}
+.title-btn{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:48px;padding:0 var(--space-2);margin:0;border:0;border-radius:var(--radius-md);background:none;color:var(--text);text-align:left;cursor:pointer}
+.title-btn:hover{background:var(--surface-muted)}
+</style>
+</helmet>
+<div class="ui" data-theme="{{theme}}" style="width: 390px; height: 844px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--bg); color: var(--text); overflow: hidden; position: relative">
+ <div ref="{{screenRef}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative">
+
+  <!-- ============ LIBRARY ============ -->
+  <sc-if value="{{is.library}}" hint-placeholder-val="{{true}}">
+    <main class="scroll" ref="{{libRef}}" onScroll="{{onScroll}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: {{scrollPad}}">
+      <div class="{{rootBarClass}}"><span class="bar-title fadein" aria-hidden="true">Library</span><sc-if value="{{ai}}" hint-placeholder-val="{{true}}"><button type="button" class="iconbtn accent" aria-label="{{askLabel}}" onClick="{{openLibrarian}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z"></path><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></svg></button></sc-if></div>
+      <h1 class="display bigtitle tuck">Library</h1>
+      <div class="searchwrap"><div class="search">
+        <x-import component-from-global-scope="Carrel.Icon" name="search" size="{{20}}"></x-import>
+        <label for="lib-search" class="sr">Search your library</label>
+        <input id="lib-search" type="search" placeholder="Search books, authors and text" autocomplete="off" value="{{query}}" onChange="{{onQuery}}">
+        <sc-if value="{{searching}}" hint-placeholder-val="{{false}}"><button type="button" class="iconbtn" aria-label="Clear search" onClick="{{clearQuery}}"><x-import component-from-global-scope="Carrel.Icon" name="x" size="{{20}}"></x-import></button></sc-if>
+      </div></div>
+      <div style="display: flex; gap: var(--space-2); padding: var(--space-2) var(--space-4) 0">
+        <button type="button" class="chip" aria-pressed="{{dlOnlyPressed}}" onClick="{{toggleDlOnly}}" style="display: inline-flex; align-items: center; gap: 6px"><sc-if value="{{dlOnly}}" hint-placeholder-val="{{false}}"><x-import component-from-global-scope="Carrel.Icon" name="check" size="{{18}}"></x-import></sc-if><sc-if value="{{notDlOnly}}" hint-placeholder-val="{{true}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v8M8.5 12l3.5 3.5 3.5-3.5"></path></svg></sc-if>On this phone</button>
+        <button type="button" class="chip" onClick="{{toastShelves}}">Shelves</button>
+        <button type="button" class="chip" onClick="{{toastAuthors}}">Authors</button>
+      </div>
+      <sc-if value="{{searching}}" hint-placeholder-val="{{false}}">
+        <section style="display: flex; flex-direction: column; padding-top: var(--space-2)">
+          <sc-if value="{{searchScopeShown}}" hint-placeholder-val="{{false}}"><p class="caption muted" style="margin: 0; padding: var(--space-2) var(--space-4) 0">{{searchScope}}</p></sc-if>
+          <sc-if value="{{hasBookResults}}" hint-placeholder-val="{{true}}">
+            <span class="label group-label">Books · {{results.length}}</span>
+            <sc-for list="{{results}}" as="b" hint-placeholder-count="1">
+              <button type="button" class="row tall" onClick="{{b.open}}">
+                <span class="cv" style="width: 40px"><img src="{{b.thumb}}" alt=""></span>
+                <span class="grow"><span class="body-strong ellipsis">{{b.title}}</span><span class="caption muted">{{b.author}}</span></span>
+              </button>
+            </sc-for>
+          </sc-if>
+          <sc-if value="{{hasTextResults}}" hint-placeholder-val="{{false}}">
+            <span class="label group-label">{{textGroupLabel}}</span>
+            <div style="display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4) var(--space-1)"><span class="cv" style="width: 24px"><img src="{{mobyThumbSmall}}" alt=""></span><span class="caption" style="font-weight: 600">Moby-Dick</span></div>
+            <sc-for list="{{textResults}}" as="r" hint-placeholder-count="1">
+              <button type="button" class="row tall" style="align-items: flex-start" onClick="{{r.open}}">
+                <span class="lead" style="padding-top: 2px"><x-import component-from-global-scope="Carrel.Icon" name="quote" size="{{20}}"></x-import></span>
+                <span class="grow"><span class="body clamp2">{{r.pre}}<mark>{{r.hit}}</mark>{{r.post}}</span><span class="caption muted">Chapter 1</span></span>
+              </button>
+            </sc-for>
+            <sc-if value="{{textMore}}" hint-placeholder-val="{{false}}">
+              <button type="button" class="btn text" style="align-self: flex-start; margin: var(--space-1) var(--space-1) 0" onClick="{{showAllText}}">{{textMoreLabel}}</button>
+            </sc-if>
+          </sc-if>
+          <sc-if value="{{noResults}}" hint-placeholder-val="{{false}}">
+            <div style="display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-8) var(--space-4) 0">
+              <span class="heading">{{noResultsTitle}}</span>
+              <span class="caption muted">{{noResultsBody}}</span>
+            </div>
+          </sc-if>
+        </section>
+      </sc-if>
+      <sc-if value="{{showDlOnly}}" hint-placeholder-val="{{false}}">
+        <section class="shelf" style="padding-top: var(--space-6)">
+          <div class="section-head"><h2 class="heading" style="margin: 0">On this phone · {{dlBooks.length}}</h2></div>
+          <div class="shelf-items">
+            <sc-for list="{{dlBooks}}" as="b" hint-placeholder-count="2">
+              <button type="button" class="shelf-item" onClick="{{b.open}}">
+                <span class="{{b.cvCls}}"><img src="{{b.cover}}" alt=""></span>
+                <span class="meta"><span class="t clamp2">{{b.title}}</span><span class="a"><span class="ellipsis">{{b.author}}</span></span></span>
+              </button>
+            </sc-for>
+          </div>
+        </section>
+      </sc-if>
+      <sc-if value="{{showShelves}}" hint-placeholder-val="{{true}}">
+        <section class="shelf" style="padding-top: var(--space-6)">
+          <div class="section-head"><h2 class="heading" style="margin: 0">Continue</h2></div>
+          <div class="shelf-items">
+            <sc-for list="{{continueBooks}}" as="b" hint-placeholder-count="3">
+              <button type="button" class="shelf-item" onClick="{{b.open}}">
+                <span class="{{b.cvCls}}"><img src="{{b.cover}}" alt=""></span>
+                <span style="display: flex; align-items: center; gap: 6px; height: 16px"><span class="bar thin" style="flex: 1" role="progressbar" aria-label="{{b.progressLabel}}" aria-valuenow="{{b.pctNum}}" aria-valuemin="0" aria-valuemax="100"><span style="width: {{b.pct}}"></span></span><span style="display: flex; width: 16px; flex: none"><sc-if value="{{b.downloaded}}" hint-placeholder-val="{{false}}"><span class="accent" role="img" aria-label="On this phone" style="display: flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"></circle><path d="M12 7v8.5M8.5 12l3.5 3.5 3.5-3.5" stroke="var(--bg)"></path></svg></span></sc-if></span></span>
+                <span class="meta"><span class="t clamp2">{{b.title}}</span><span class="a"><span class="ellipsis">{{b.author}}</span></span></span>
+              </button>
+            </sc-for>
+          </div>
+        </section>
+        <section class="shelf" style="padding-top: var(--space-6)">
+          <div class="section-head"><h2 class="heading" style="margin: 0">Recently added</h2><button type="button" class="btn text" style="margin: -8px calc(-1 * var(--space-3)) -8px 0" onClick="{{toastAllBooks}}">All 412<x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{18}}"></x-import></button></div>
+          <div class="shelf-items">
+            <sc-for list="{{recentBooks}}" as="b" hint-placeholder-count="3">
+              <button type="button" class="shelf-item" onClick="{{b.open}}">
+                <span class="{{b.cvCls}}"><img src="{{b.cover}}" alt=""></span>
+                <span class="meta"><span class="t clamp2">{{b.title}}</span><span class="a"><span class="ellipsis">{{b.author}}</span></span></span>
+              </button>
+            </sc-for>
+          </div>
+        </section>
+      </sc-if>
+    </main>
+  </sc-if>
+
+  <!-- ============ BOOK ============ -->
+  <sc-if value="{{is.book}}" hint-placeholder-val="{{false}}">
+    <main class="scroll" onScroll="{{onScroll}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: {{bookPad}}">
+      <div class="{{barClass}}">
+        <button type="button" class="iconbtn" aria-label="Back" onClick="{{back}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"></path></svg></button>
+        <span class="bar-title fadein" aria-hidden="true" style="font-size: 18px; line-height: 24px">Moby-Dick</span>
+        <button type="button" class="iconbtn" aria-label="Book actions" onClick="{{openBookActions}}"><x-import component-from-global-scope="Carrel.Icon" name="more" size="{{24}}"></x-import></button>
+      </div>
+      <section style="display: flex; gap: var(--space-4); padding: var(--space-2) var(--space-4) 0">
+        <span class="cv" style="width: 116px"><img src="{{mobyNoAuthor}}" alt="Moby-Dick cover"></span>
+        <div style="display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1; padding-top: var(--space-1)">
+          <h1 class="title" style="margin: 0">Moby-Dick</h1>
+          <span class="body muted">Herman Melville · 1851</span>
+          <div class="avail" style="margin-top: var(--space-3); flex-direction: column; gap: var(--space-2)">
+            <span style="gap: var(--space-3)"><span style="display: inline-flex; align-items: center; gap: 6px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"></path></svg>Ebook</span><span style="display: inline-flex; align-items: center; gap: 6px"><x-import component-from-global-scope="Carrel.Icon" name="headphones" size="{{18}}"></x-import>Audiobook</span></span>
+            <span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"></path><path d="M20 4v4.5h-4.5"></path><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"></path><path d="M4 20v-4.5h4.5"></path></svg>Read-along ready</span>
+          </div>
+          <span class="caption muted" style="display: inline-flex; align-items: center; gap: 6px; margin-top: var(--space-2)">
+            <sc-if value="{{downloaded}}" hint-placeholder-val="{{true}}"><span class="accent" style="display: flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v8M8.5 12l3.5 3.5 3.5-3.5"></path></svg></span>On this phone · 412 MB</sc-if>
+            <sc-if value="{{notDownloaded}}" hint-placeholder-val="{{false}}"><span style="display: flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 17.8 8.5 4.5 4.5 0 0 1 17 18z"></path></svg></span>Streams from your server</sc-if>
+          </span>
+        </div>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-6) var(--space-4) 0">
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3)">
+          <button type="button" class="btn primary" onClick="{{openReader}}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"></path></svg>{{readLabel}}</button>
+          <button type="button" class="btn" aria-label="{{listenAria}}" onClick="{{listen}}"><sc-if value="{{playing}}" hint-placeholder-val="{{false}}"><x-import component-from-global-scope="Carrel.Icon" name="pause" size="{{20}}"></x-import>Pause</sc-if><sc-if value="{{notPlaying}}" hint-placeholder-val="{{true}}"><x-import component-from-global-scope="Carrel.Icon" name="headphones" size="{{20}}"></x-import>{{listenLabel}}</sc-if></button>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-1)">
+          <span class="bar" role="progressbar" aria-label="Ebook read" aria-valuenow="3" aria-valuemin="0" aria-valuemax="100"><span style="width: 3%"></span></span>
+          <div class="caption muted" style="display: flex; justify-content: space-between"><span>Read 3% · Chapter 1</span></div>
+        </div>
+        <sc-if value="{{hasAudioPos}}" hint-placeholder-val="{{true}}">
+          <button type="button" class="nowrow" aria-label="Open audiobook player. {{audioRowLabel}}" onClick="{{openPlayer}}">
+            <span class="accent" style="display: flex; width: 24px; justify-content: center"><sc-if value="{{playing}}" hint-placeholder-val="{{false}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18V11M10 18V6M14 18v-9M18 18v-5"></path></svg></sc-if><sc-if value="{{notPlaying}}" hint-placeholder-val="{{true}}"><x-import component-from-global-scope="Carrel.Icon" name="headphones" size="{{22}}"></x-import></sc-if></span>
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span class="body-strong">Audiobook · Chapter 1</span><span class="caption muted">{{audioRowLabel}}</span></span>
+            <span class="muted" style="display: flex"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span>
+          </button>
+        </sc-if>
+        <sc-if value="{{jobRunning}}" hint-placeholder-val="{{false}}">
+          <div class="jobcard" role="status" style="margin-top: var(--space-2)">
+            <div class="top">
+              <span class="accent" style="display: flex"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"></path></svg></span>
+              <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span class="body-strong">Making a new audiobook</span><span class="caption muted">{{jobCaption}}</span></span>
+              <button type="button" class="btn sm text" style="margin-right: calc(-1 * var(--space-2))" onClick="{{askStopJob}}">Stop</button>
+            </div>
+            <span class="bar" role="progressbar" aria-label="Audiobook progress" aria-valuenow="12" aria-valuemin="0" aria-valuemax="100"><span style="width: 12%"></span></span>
+          </div>
+        </sc-if>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-6) var(--space-4) var(--space-2)">
+        <h2 class="heading" style="margin: 0">About</h2>
+        <p class="body muted" style="margin: 0">Ishmael signs on to the whaler Pequod, whose captain, Ahab, has one aim for the voyage: to hunt down the white whale that took his leg.</p>
+      </section>
+      <div class="divider"></div>
+      <nav aria-label="This book" style="display: flex; flex-direction: column">
+        <button type="button" class="row" onClick="{{toastNotes}}"><span class="lead"><x-import component-from-global-scope="Carrel.Icon" name="quote" size="{{24}}"></x-import></span><span class="grow body-strong">Notes and highlights</span><span class="trail caption">14</span><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+        <button type="button" class="row" onClick="{{openDeck}}"><span class="lead"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="14" height="12" rx="2"></rect><path d="M7 4h11a3 3 0 0 1 3 3v9"></path></svg></span><span class="grow body-strong">Flashcards</span><span class="trail caption">{{deckDueLabel}}</span><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+        <button type="button" class="row" onClick="{{openFormats}}"><span class="lead"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"></path><path d="M14 3v5h5"></path></svg></span><span class="grow body-strong">Formats</span><span class="trail caption">EPUB, KFX, M4B</span><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+      </nav>
+    </main>
+  </sc-if>
+
+  <!-- ============ READER ============ -->
+  <sc-if value="{{is.reader}}" hint-placeholder-val="{{false}}">
+    <div class="topbar" style="position: relative">
+      <button type="button" class="iconbtn" aria-label="Back" onClick="{{back}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"></path></svg></button>
+      <button type="button" class="title-btn" aria-label="Moby-Dick, chapter 1, Loomings. Chapters" onClick="{{openReaderChapters}}">
+        <span class="body-strong ellipsis">Moby-Dick</span>
+        <span class="caption muted" style="display: inline-flex; align-items: center; gap: 2px">Chapter 1 · Loomings<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5l6 6 6-6"></path></svg></span>
+      </button>
+      <button type="button" class="{{readAlongBtnClass}}" aria-label="Read along with the audiobook" aria-pressed="{{readAlongPressed}}" onClick="{{toggleReadAlong}}"><x-import component-from-global-scope="Carrel.Icon" name="headphones" size="{{24}}"></x-import></button>
+      <button type="button" class="iconbtn" aria-label="Text settings" style="font-size: 18px; font-weight: 600" onClick="{{toastText}}">Aa</button>
+      <button type="button" class="iconbtn" aria-label="Search in book" onClick="{{toastSearch}}"><x-import component-from-global-scope="Carrel.Icon" name="search" size="{{24}}"></x-import></button>
+    </div>
+    <article class="{{pageClass}}" ref="{{pageRef}}" onScroll="{{onReaderScroll}}" style="flex: 1; min-height: 0; padding: var(--space-4) var(--space-6) var(--space-12)">
+      <span class="ra-rule" ref="{{ruleRef}}" aria-hidden="true"></span>
+      <p class="label muted" style="margin: 0 0 var(--space-2); font-family: var(--font-sans); letter-spacing: 0.08em">CHAPTER 1</p>
+      <h2 style="margin: 0 0 var(--space-8); font-family: Literata, Georgia, serif; font-size: 30px; line-height: 38px; font-weight: 600">Loomings</h2>
+      <p data-anchor="p1"><sc-for list="{{sentences}}" as="s" hint-placeholder-count="4"><span class="{{s.cls}}" data-now="{{s.now}}" data-found="{{s.found}}" data-place="{{s.place}}">{{s.pre}}<sc-if value="{{s.isFound}}" hint-placeholder-val="{{false}}"><mark class="hit">{{s.hit}}</mark></sc-if>{{s.post}}</span></sc-for></p>
+      <p data-anchor="p2"><sc-for list="{{para2}}" as="s" hint-placeholder-count="4"><span class="{{s.cls}}" data-now="{{s.now}}" data-found="{{s.found}}" data-place="{{s.place}}">{{s.pre}}<sc-if value="{{s.isFound}}" hint-placeholder-val="{{false}}"><mark class="hit">{{s.hit}}</mark></sc-if>{{s.post}}</span></sc-for></p>
+      <p>{{para3}}</p>
+    </article>
+    <sc-if value="{{notReadAlong}}" hint-placeholder-val="{{true}}">
+      <footer class="label muted" style="display: flex; justify-content: space-between; align-items: center; height: 40px; padding: 0 var(--space-6) var(--space-2); flex: none; font-weight: 400">
+        <span>3% of book</span><span>{{readLeftLabel}}</span>
+      </footer>
+    </sc-if>
+    <sc-if value="{{readAlong}}" hint-placeholder-val="{{false}}">
+      <section class="ra" aria-label="Read-along">
+        <button type="button" class="iconbtn" aria-label="Back 30 seconds" onClick="{{back30}}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"></path><path d="M4.5 3.5V8H9"></path><text x="12" y="15.2" text-anchor="middle" font-size="7.5" font-weight="700" stroke="none" fill="currentColor" font-family="Instrument Sans, Roboto, sans-serif">30</text></svg></button>
+        <button type="button" class="playbtn" style="width: 48px; height: 48px" aria-label="{{playLabel}}" onClick="{{togglePlay}}"><x-import component-from-global-scope="Carrel.Icon" name="{{playIcon}}" size="{{24}}"></x-import></button>
+        <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: var(--space-3)">
+          <span class="body-strong ellipsis">{{raTitle}}</span>
+          <span class="caption muted">{{raCaption}}</span>
+        </div>
+        <button type="button" class="chipbtn" aria-label="Playback speed {{speedLabel}}" onClick="{{openSpeed}}">{{speedLabel}}</button>
+        <button type="button" class="iconbtn" aria-label="Stop reading along" onClick="{{stopReadAlong}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+        <span class="mini-prog" aria-hidden="true"><span style="width: {{chapterPct}}"></span></span>
+      </section>
+    </sc-if>
+  </sc-if>
+
+  <!-- ============ PLAYER ============ -->
+  <sc-if value="{{is.player}}" hint-placeholder-val="{{false}}">
+    <div class="topbar">
+      <button type="button" class="iconbtn" aria-label="Close player" onClick="{{back}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5l6 6 6-6"></path></svg></button>
+      <span class="caption muted" style="flex: 1; text-align: center">Moby-Dick</span>
+      <button type="button" class="iconbtn" aria-label="Book actions" onClick="{{openBookActions}}"><x-import component-from-global-scope="Carrel.Icon" name="more" size="{{24}}"></x-import></button>
+    </div>
+    <main style="flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; padding: var(--space-4) var(--space-6) var(--space-6)">
+      <span class="cv" style="width: 256px; box-shadow: 0 8px 28px rgba(0,0,0,.22)"><img src="{{moby}}" alt="Moby-Dick cover"></span>
+      <div style="align-self: stretch; display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-6)">
+        <h1 class="title" style="margin: 0">Loomings</h1>
+        <span class="body muted">Chapter 1 of 135</span>
+        <sc-if value="{{showJump}}" hint-placeholder-val="{{true}}">
+          <div style="display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); padding: 0 var(--space-1) 0 var(--space-3); min-height: 48px; border-radius: var(--radius-md); background: var(--tonal)">
+            <span class="caption" style="flex: 1">You read further in the ebook</span>
+            <button type="button" class="btn sm text" onClick="{{jumpToRead}}">Jump there</button>
+            <button type="button" class="iconbtn" style="width: 40px; height: 40px" aria-label="Dismiss" onClick="{{hideJump}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+          </div>
+        </sc-if>
+      </div>
+      <div style="align-self: stretch; display: flex; flex-direction: column; padding-top: var(--space-4)">
+        <label for="seek" class="sr">Position in chapter</label>
+        <input id="seek" class="seek" type="range" min="0" max="623" step="1" value="{{elapsedInt}}" style="--p: {{chapterPct}}" aria-valuetext="{{elapsedLabel}} of 10:23" onChange="{{onSeek}}">
+        <div class="time muted" style="display: flex; justify-content: space-between; margin-top: -8px; font-size: 14px; line-height: 20px"><span>{{elapsedLabel}}</span><span>{{chapterRemaining}}</span></div>
+      </div>
+      <div style="display: flex; align-items: center; justify-content: center; gap: var(--space-3); margin: auto 0">
+        <button type="button" class="iconbtn" aria-label="Previous chapter" onClick="{{prevChapter}}"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 19L8 12l10-7z"></path><path d="M6 5v14"></path></svg></button>
+        <button type="button" class="iconbtn" style="width: 56px; height: 56px" aria-label="Back 30 seconds" onClick="{{back30}}"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"></path><path d="M4.5 3.5V8H9"></path><text x="12" y="15.2" text-anchor="middle" font-size="7.5" font-weight="700" stroke="none" fill="currentColor" font-family="Instrument Sans, Roboto, sans-serif">30</text></svg></button>
+        <button type="button" class="playbtn" style="width: 76px; height: 76px" aria-label="{{playLabel}}" onClick="{{togglePlay}}"><x-import component-from-global-scope="Carrel.Icon" name="{{playIcon}}" size="{{32}}"></x-import></button>
+        <button type="button" class="iconbtn" style="width: 56px; height: 56px" aria-label="Forward 30 seconds" onClick="{{fwd30}}"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5"></path><path d="M19.5 3.5V8H15"></path><text x="12" y="15.2" text-anchor="middle" font-size="7.5" font-weight="700" stroke="none" fill="currentColor" font-family="Instrument Sans, Roboto, sans-serif">30</text></svg></button>
+        <button type="button" class="iconbtn" aria-label="Next chapter" onClick="{{nextChapter}}"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5l10 7-10 7z"></path><path d="M18 5v14"></path></svg></button>
+      </div>
+      <div style="align-self: stretch; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-1)">
+        <button type="button" class="tool" aria-label="Playback speed {{speedLabel}}" onClick="{{openSpeed}}"><span class="time" style="font-size: 18px; line-height: 24px; font-weight: 600">{{speedLabel}}</span><span class="label">Speed</span></button>
+        <button type="button" class="tool" aria-label="Sleep timer: {{sleepAria}}" onClick="{{openSleep}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"></path></svg><span class="label">{{sleepLabel}}</span></button>
+        <button type="button" class="tool" onClick="{{openChapters}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path></svg><span class="label">Chapters</span></button>
+        <button type="button" class="tool" onClick="{{readAlongFromPlayer}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"></path></svg><span class="label">Read along</span></button>
+      </div>
+    </main>
+  </sc-if>
+
+  <!-- ============ STUDY ============ -->
+  <sc-if value="{{is.study}}" hint-placeholder-val="{{false}}">
+    <main class="scroll" onScroll="{{onScroll}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: {{scrollPad}}">
+      <div class="{{rootBarClass}}"><span class="bar-title fadein" aria-hidden="true">Study</span><sc-if value="{{ai}}" hint-placeholder-val="{{true}}"><button type="button" class="iconbtn accent" aria-label="{{askLabel}}" onClick="{{openLibrarian}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z"></path><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></svg></button></sc-if></div>
+      <h1 class="display bigtitle tuck">Study</h1>
+      <section style="display: flex; flex-direction: column; gap: var(--space-4); margin: 0 var(--space-4); padding: var(--space-5, 20px); border-radius: var(--radius-lg); background: var(--tonal)">
+        <div style="display: flex; flex-direction: column; gap: var(--space-1)">
+          <span class="title">{{dueTitle}}</span>
+          <span class="caption" style="color: var(--text-muted)">{{dueCaption}}</span>
+        </div>
+        <sc-if value="{{hasDue}}" hint-placeholder-val="{{true}}">
+          <button type="button" class="btn primary block" onClick="{{startReview}}">Start review</button>
+        </sc-if>
+      </section>
+      <span class="label group-label" style="padding-top: var(--space-8)">Your decks · {{totalCardsLabel}}</span>
+      <button type="button" class="row tall" onClick="{{openDeck}}">
+        <span class="cv" style="width: 40px"><img src="{{mobyThumb}}" alt=""></span>
+        <span class="grow"><span class="body-strong">Moby-Dick</span><span class="caption muted">{{mobyDeckLabel}}</span></span>
+        <sc-if value="{{hasDue}}" hint-placeholder-val="{{true}}"><span class="tag accent">{{dueShort}}</span></sc-if>
+        <span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span>
+      </button>
+      <button type="button" class="row tall" onClick="{{toastOtherDeck}}">
+        <span class="cv" style="width: 40px"><img src="{{thumbs.ody}}" alt=""></span>
+        <span class="grow"><span class="body-strong">The Odyssey</span><span class="caption muted">46 cards · next due tomorrow</span></span>
+        <span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span>
+      </button>
+      <button type="button" class="row tall" onClick="{{toastOtherDeck}}">
+        <span class="cv" style="width: 40px"><img src="{{thumbs.tfs}}" alt=""></span>
+        <span class="grow"><span class="body-strong">Thinking, Fast and Slow</span><span class="caption muted">31 cards · next due Monday</span></span>
+        <span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span>
+      </button>
+      <button type="button" class="row tall" onClick="{{toastOtherDeck}}">
+        <span class="cv audio" style="width: 40px"><x-import component-from-global-scope="Carrel.Icon" name="headphones" size="{{20}}"></x-import></span>
+        <span class="grow"><span class="body-strong ellipsis">Lecture 3: Plato’s Republic</span><span class="caption muted">9 cards · next due Dec 28</span></span>
+        <span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span>
+      </button>
+    </main>
+  </sc-if>
+
+  <!-- ============ DECK (one book's cards) ============ -->
+  <sc-if value="{{is.deck}}" hint-placeholder-val="{{false}}">
+    <div class="topbar">
+      <button type="button" class="iconbtn" aria-label="Back" onClick="{{back}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"></path></svg></button>
+      <h1 class="bar-title">Moby-Dick flashcards</h1>
+      <button type="button" class="iconbtn" aria-label="Add a card" onClick="{{newCard}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+    </div>
+    <div style="flex: none; padding-bottom: var(--space-2); position: relative; z-index: 1; box-shadow: {{deckShadow}}">
+      <div role="group" aria-label="Show" class="seg">
+        <sc-for list="{{filterOpts}}" as="o" hint-placeholder-count="3">
+          <button type="button" aria-pressed="{{o.pressed}}" onClick="{{o.pick}}">{{o.word}} <span class="n">{{o.count}}</span></button>
+        </sc-for>
+      </div>
+    </div>
+    <main class="scroll" onScroll="{{onScroll}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--space-4)">
+      <sc-if value="{{showDueCard}}" hint-placeholder-val="{{true}}">
+        <div class="duecard">
+          <span style="flex: 1; display: flex; flex-direction: column"><span class="body-strong">{{dueTitle}}</span><span class="caption muted">{{dueMinutes}}</span></span>
+          <button type="button" class="btn primary" onClick="{{startReview}}">Review</button>
+        </div>
+      </sc-if>
+      <sc-for list="{{deckGroups}}" as="dg" hint-placeholder-count="2">
+        <h2 class="label group-label tight" style="margin: 0">{{dg.label}}</h2>
+        <sc-for list="{{dg.items}}" as="c" hint-placeholder-count="3">
+          <button type="button" class="cardrow" onClick="{{c.edit}}">
+            <span class="grow">
+              <span class="body">{{c.front}}</span>
+              <sc-if value="{{c.hasMeta}}" hint-placeholder-val="{{false}}"><span class="caption muted">{{c.when}}</span></sc-if>
+            </span>
+            <span class="muted" style="display: flex"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span>
+          </button>
+        </sc-for>
+      </sc-for>
+      <sc-if value="{{deckEmpty}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-12) var(--space-6); text-align: center">
+          <span class="heading">{{deckEmptyTitle}}</span>
+          <span class="body muted">{{deckEmptyBody}}</span>
+        </div>
+      </sc-if>
+    </main>
+
+  </sc-if>
+
+  <!-- ============ REVIEW ============ -->
+  <sc-if value="{{is.review}}" hint-placeholder-val="{{false}}">
+    <div class="topbar">
+      <button type="button" class="iconbtn" aria-label="Close review" onClick="{{back}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+      <span class="bar-title" style="padding-left: 0">{{reviewTitle}}</span>
+      <sc-if value="{{canUndoGrade}}" hint-placeholder-val="{{false}}">
+        <button type="button" class="iconbtn" aria-label="{{undoAria}}" onClick="{{undoGrade}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg></button>
+      </sc-if>
+      <sc-if value="{{reviewActive}}" hint-placeholder-val="{{true}}">
+        <button type="button" class="iconbtn" aria-label="Edit this card" onClick="{{editCurrent}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1 1-4z"></path></svg></button>
+      </sc-if>
+    </div>
+    <sc-if value="{{showReviewBar}}" hint-placeholder-val="{{true}}">
+      <div style="flex: none; padding: 0 var(--space-4)"><span class="bar" role="progressbar" aria-label="Review progress" aria-valuenow="{{reviewDoneCount}}" aria-valuemin="0" aria-valuemax="{{reviewTotal}}" aria-valuetext="{{reviewDoneText}}"><span style="width: {{reviewPct}}"></span></span></div>
+    </sc-if>
+    <sc-if value="{{reviewActive}}" hint-placeholder-val="{{true}}">
+      <main style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding: var(--space-4) var(--space-4) var(--space-1)">
+        <div class="fc" role="group" aria-label="Flashcard">
+          <span class="label muted" style="letter-spacing: 0.08em">QUESTION</span>
+          <span class="q" role="heading" aria-level="2" tabindex="-1" ref="{{qRef}}" aria-label="{{qAria}}">{{card.front}}</span>
+          <div style="display: flex; flex-direction: column; gap: var(--space-2)">
+            <sc-if value="{{revealed}}" hint-placeholder-val="{{false}}"><span class="label accent" style="letter-spacing: 0.08em; padding-top: var(--space-4); border-top: 1px solid var(--border)">ANSWER</span><span class="a" tabindex="-1" ref="{{ansRef}}" style="border: 0; padding: 0; outline: none">{{card.back}}</span></sc-if>
+          </div>
+          <span class="src caption muted"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"></path></svg>Moby-Dick · Chapter 1</span>
+        </div>
+      </main>
+      <div style="flex: none; padding: var(--space-3) var(--space-4) var(--space-6)">
+        <sc-if value="{{notRevealed}}" hint-placeholder-val="{{true}}">
+          <button type="button" class="showbtn" onClick="{{reveal}}">Show answer</button>
+        </sc-if>
+        <sc-if value="{{revealed}}" hint-placeholder-val="{{false}}">
+          <div class="grades" role="group" aria-label="How well did you know it?">
+            <sc-for list="{{grades}}" as="g" hint-placeholder-count="4">
+              <button type="button" class="{{g.cls}}" aria-label="{{g.aria}}" onClick="{{g.pick}}">{{g.label}}<small>{{g.next}}</small></button>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+    <sc-if value="{{reviewDone}}" hint-placeholder-val="{{false}}">
+      <main style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-6) var(--space-12); text-align: center">
+        <span class="done-mark"><x-import component-from-global-scope="Carrel.Icon" name="check" size="{{40}}"></x-import></span>
+        <h1 class="title" tabindex="-1" ref="{{doneRef}}" style="margin: var(--space-3) 0 0; outline: none">{{doneTitle}}</h1>
+        <sc-if value="{{hasDoneSummary}}" hint-placeholder-val="{{true}}"><p class="body muted" style="margin: 0">{{doneSummary}}</p></sc-if>
+        <p class="muted" style="margin: 0; font-size: 15px; line-height: 22px">{{doneStat}}</p>
+        <div style="display: flex; flex-direction: column; gap: var(--space-2); align-self: stretch; margin-top: var(--space-6)">
+          <button type="button" class="btn primary block" onClick="{{back}}">Done</button>
+          <button type="button" class="btn text block" onClick="{{keepReading}}">Keep reading Moby-Dick</button>
+        </div>
+      </main>
+    </sc-if>
+  </sc-if>
+
+  <!-- ============ LIBRARIAN ============ -->
+  <sc-if value="{{is.librarian}}" hint-placeholder-val="{{false}}">
+    <div class="topbar" style="height: 72px">
+      <button type="button" class="iconbtn" aria-label="Close" onClick="{{back}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+      <button type="button" class="scope" aria-label="{{scopeAria}}" onClick="{{explainScope}}">
+        <span class="heading">{{librarianName}}</span>
+        <span class="sub"><span class="ellipsis">{{chatContext}}</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg></span>
+      </button>
+      <button type="button" class="iconbtn" aria-label="Previous chats" onClick="{{openChats}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"></path><path d="M3.5 4v4.5H8"></path><path d="M12 8v4l3 2"></path></svg></button>
+      <button type="button" class="iconbtn" aria-label="New chat" onClick="{{newChat}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6"></path><path d="M17.5 3.5a2.1 2.1 0 0 1 3 3L13 14l-4 1 1-4z"></path></svg></button>
+    </div>
+    <main class="scroll" ref="{{msgRef}}" role="log" aria-label="Conversation" style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-6); padding: var(--space-6) var(--space-4) var(--space-4)">
+      <sc-if value="{{chatEmpty}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-8)">
+          <span class="done-mark" style="width: 56px; height: 56px"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z"></path><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></svg></span>
+          <span class="title">Ask {{librarianName}} about {{chatAbout}}</span>
+          <span class="body muted">Answers cite the book and stay within what you’ve read.</span>
+          <div class="sugg-list">
+            <sc-for list="{{suggestions}}" as="sg" hint-placeholder-count="3">
+              <button type="button" onClick="{{sg.ask}}"><span class="accent" style="display: flex"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z"></path><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></svg></span>{{sg.long}}</button>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+      <sc-for list="{{messages}}" as="m" hint-placeholder-count="2">
+        <sc-if value="{{m.you}}" hint-placeholder-val="{{true}}"><div class="msg-you">{{m.text}}</div></sc-if>
+        <sc-if value="{{m.lib}}" hint-placeholder-val="{{true}}">
+          <div class="msg-lib">
+            <span class="msg-name"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z"></path><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></svg>{{m.name}}</span>
+            <span>{{m.text}}</span>
+            <sc-for list="{{m.cites}}" as="ci" hint-placeholder-count="1">
+              <button type="button" class="cite" onClick="{{ci.open}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"></path></svg>{{ci.label}}</button>
+            </sc-for>
+            <sc-if value="{{m.hasActions}}" hint-placeholder-val="{{false}}">
+              <div style="display: flex; flex-wrap: wrap; gap: var(--space-2); padding-top: var(--space-1)">
+                <button type="button" class="btn sm tonal" disabled="{{noDueNow}}" onClick="{{m.review}}">{{reviewNowLabel}}</button>
+                <button type="button" class="btn sm" onClick="{{m.deck}}">View deck</button>
+              </div>
+            </sc-if>
+          </div>
+        </sc-if>
+      </sc-for>
+      <sc-if value="{{typing}}" hint-placeholder-val="{{false}}">
+        <div class="msg-lib" aria-label="{{librarianName}} is writing"><span class="msg-name"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z"></path><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></svg>{{librarianName}}</span><span class="dots"><i></i><i></i><i></i></span></div>
+      </sc-if>
+    </main>
+    <sc-if value="{{showSuggChips}}" hint-placeholder-val="{{true}}">
+      <div class="chips"><div class="track" ref="{{chipsRef}}" onScroll="{{onChipsScroll}}">
+        <sc-for list="{{suggestions}}" as="sg" hint-placeholder-count="3">
+          <button type="button" class="chip" onClick="{{sg.ask}}">{{sg.text}}</button>
+        </sc-for>
+      </div></div>
+    </sc-if>
+    <form class="composer" onSubmit="{{onSend}}">
+      <label for="ask" class="sr">{{askLabel}}</label>
+      <input id="ask" type="text" placeholder="{{composerPlaceholder}}" autocomplete="off" value="{{draft}}" onChange="{{onDraft}}">
+      <button type="submit" class="send" aria-label="Send" disabled="{{sendDisabled}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button>
+    </form>
+  </sc-if>
+
+  <!-- ============ CHATS ============ -->
+  <sc-if value="{{is.chats}}" hint-placeholder-val="{{false}}">
+    <div class="topbar">
+      <button type="button" class="iconbtn" aria-label="Back" onClick="{{back}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"></path></svg></button>
+      <h1 class="bar-title">Chats</h1>
+      <button type="button" class="iconbtn" aria-label="New chat" onClick="{{newChat}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6"></path><path d="M17.5 3.5a2.1 2.1 0 0 1 3 3L13 14l-4 1 1-4z"></path></svg></button>
+    </div>
+    <div class="search" style="flex: none; margin-bottom: var(--space-2)">
+      <x-import component-from-global-scope="Carrel.Icon" name="search" size="{{20}}"></x-import>
+      <label for="chat-search" class="sr">Search your chats</label>
+      <input id="chat-search" type="search" placeholder="Search your chats" autocomplete="off" value="{{chatQuery}}" onChange="{{onChatQuery}}">
+      <sc-if value="{{chatSearching}}" hint-placeholder-val="{{false}}"><button type="button" class="iconbtn" aria-label="Clear search" onClick="{{clearChatQuery}}"><x-import component-from-global-scope="Carrel.Icon" name="x" size="{{20}}"></x-import></button></sc-if>
+    </div>
+    <main class="scroll" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--space-4)">
+      <sc-for list="{{chatGroups}}" as="grp" hint-placeholder-count="2">
+        <span class="label group-label" style="padding-top: var(--space-4)">{{grp.label}}</span>
+        <sc-for list="{{grp.items}}" as="ch" hint-placeholder-count="2">
+          <button type="button" class="{{ch.cls}}" aria-current="{{ch.current}}" onClick="{{ch.open}}">
+            <span class="grow"><span class="body-strong ellipsis">{{ch.title}}</span><span class="caption muted ellipsis">{{ch.sub}}</span></span>
+            <span class="trail caption" style="align-self: flex-start; padding-top: 2px">{{ch.when}}</span>
+          </button>
+        </sc-for>
+      </sc-for>
+      <sc-if value="{{noChats}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-12) var(--space-6); text-align: center">
+          <span class="heading">No chats match “{{chatQueryShown}}”</span>
+          <button type="button" class="btn sm" onClick="{{clearChatQuery}}">Clear search</button>
+        </div>
+      </sc-if>
+      <p class="caption muted" style="margin: 0; padding: var(--space-6) var(--space-4) 0; text-align: center">Chats are kept on your server.</p>
+    </main>
+  </sc-if>
+
+  <!-- ============ SETTINGS ============ -->
+  <sc-if value="{{is.settings}}" hint-placeholder-val="{{false}}">
+    <main class="scroll" onScroll="{{onScroll}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--space-8)">
+      <div class="{{rootBarClass}}"><span class="bar-title fadein" aria-hidden="true">Settings</span></div>
+      <h1 class="display bigtitle tuck">Settings</h1>
+      <button type="button" class="row tall" onClick="{{toastServer}}" style="margin-top: var(--space-1)">
+        <span class="grow"><span class="body-strong">Home server</span><span class="caption muted" style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: var(--accent)"></span>Connected · carrel.home.arpa</span></span>
+        <span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span>
+      </button>
+      <span class="label group-label">Library</span>
+      <button type="button" class="row" onClick="{{openSources}}"><span class="grow"><span class="body-strong">Sources</span><span class="caption muted">{{sourcesCaption}}</span></span><sc-if value="{{hasNeeds}}" hint-placeholder-val="{{true}}"><span class="tag warn">{{needsBadge}}</span></sc-if><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+      <button type="button" class="row" onClick="{{toastDownloads}}"><span class="grow"><span class="body-strong">Downloads</span><span class="caption muted">{{downloadsCaption}}</span></span><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+      <span class="label group-label">Study</span>
+      <button type="button" class="row" onClick="{{openNewCards}}"><span class="grow"><span class="body-strong">New cards a day</span></span><span class="trail value">{{newCardsLabel}}</span><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+      <button type="button" class="row" onClick="{{openAnki}}"><span class="grow"><span class="body-strong">Export to Anki</span><span class="caption muted">Save cards as an .apkg file</span></span><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+      <span class="label group-label">Librarian</span>
+      <button type="button" class="row" role="switch" aria-checked="{{aiChecked}}" onClick="{{toggleAi}}"><span class="grow"><span class="body-strong">AI features</span><span class="caption muted">{{aiCaption}}</span></span><span class="{{switchClass}}" aria-hidden="true"><i></i></span></button>
+      <sc-if value="{{ai}}" hint-placeholder-val="{{true}}">
+        <button type="button" class="row" onClick="{{openProfiles}}"><span class="grow"><span class="body-strong">Librarian’s name</span></span><span class="trail value">{{librarianName}}</span><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+        <button type="button" class="row" onClick="{{toastProviders}}"><span class="grow"><span class="body-strong">Providers and spending</span><span class="caption muted">{{spendLabel}}</span></span><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+      </sc-if>
+      <span class="label group-label">App</span>
+      <button type="button" class="row" onClick="{{openAppearance}}"><span class="grow"><span class="body-strong">Appearance</span></span><span class="trail value">{{appearance}}</span><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+      <p class="caption muted" style="margin: 0; padding: var(--space-6) var(--space-4) 0">Carrel 0.1 · open source, MIT licence</p>
+    </main>
+  </sc-if>
+
+  <!-- ============ SOURCES ============ -->
+  <sc-if value="{{is.sources}}" hint-placeholder-val="{{false}}">
+    <div class="topbar">
+      <button type="button" class="iconbtn" aria-label="Back" onClick="{{back}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"></path></svg></button>
+      <h1 class="bar-title">Sources</h1>
+    </div>
+    <main class="scroll" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--space-8)">
+      <span class="label group-label" style="padding-top: var(--space-2)">{{needsLabel}}</span>
+      <sc-if value="{{hasNeeds}}" hint-placeholder-val="{{true}}">
+        <p class="caption muted" style="margin: 0; padding: 0 var(--space-4) var(--space-2)">These are already in your library. Fix them when you like.</p>
+        <sc-for list="{{needs}}" as="n" hint-placeholder-count="2">
+          <div class="row static tall">
+            <sc-if value="{{n.hasCover}}" hint-placeholder-val="{{true}}"><span class="cv" style="width: 40px"><img src="{{n.cover}}" alt=""></span></sc-if>
+            <sc-if value="{{n.noCover}}" hint-placeholder-val="{{false}}"><span class="cv audio" style="width: 40px; background: var(--surface-muted); color: var(--text-muted)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"></path><path d="M14 3v5h5"></path></svg></span></sc-if>
+            <span class="grow">
+              <span class="body-strong ellipsis" aria-hidden="true">{{n.shown}}</span><span class="sr">{{n.title}}</span>
+              <span class="caption" style="display: flex; align-items: center; gap: 4px; color: var(--warning)"><x-import component-from-global-scope="Carrel.Icon" name="alert" size="{{14}}"></x-import>{{n.reason}}</span>
+              <span class="caption muted ellipsis">{{n.author}}</span>
+            </span>
+            <button type="button" class="btn sm text" style="flex: none; margin-right: calc(-1 * var(--space-2))" aria-label="{{n.fixAria}}" onClick="{{n.fix}}">{{n.action}}</button>
+          </div>
+        </sc-for>
+      </sc-if>
+      <sc-if value="{{noNeeds}}" hint-placeholder-val="{{false}}">
+        <div class="row static"><span class="lead accent"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M8.5 12.5l2.5 2.5 4.5-5"></path></svg></span><span class="grow body">Nothing needs a look.</span></div>
+      </sc-if>
+      <span class="label group-label">Folders</span>
+      <p class="caption muted" style="margin: 0; padding: 0 var(--space-4) var(--space-2)">New books in these folders show up on their own. {{scanLabel}}.</p>
+      <sc-for list="{{sources}}" as="src" hint-placeholder-count="3">
+        <button type="button" class="row" onClick="{{src.open}}"><span class="lead" style="width: 40px; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></span><span class="grow"><span class="body-strong">{{src.name}}</span><span class="caption muted">{{src.path}}</span></span><span class="trail"><x-import component-from-global-scope="Carrel.Icon" name="chevronRight" size="{{20}}"></x-import></span></button>
+      </sc-for>
+      <div style="display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4) 0">
+        <button type="button" class="btn sm" onClick="{{addSource}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Add a source</button>
+        <button type="button" class="btn sm text" onClick="{{scanNow}}">Scan now</button>
+      </div>
+      <span class="label group-label" style="padding-top: var(--space-6)">Added this week</span>
+      <sc-for list="{{recentAdds}}" as="ra" hint-placeholder-count="3">
+        <div class="row static tall"><span class="cv" style="width: 40px"><img src="{{ra.cover}}" alt=""></span><span class="grow"><span class="body-strong">{{ra.title}}</span><span class="caption muted">{{ra.note}}</span></span></div>
+      </sc-for>
+    </main>
+  </sc-if>
+
+  <!-- ============ BOTTOM BAR: mini player, librarian button, tabs ============ -->
+  <sc-if value="{{showBottom}}" hint-placeholder-val="{{true}}">
+    <div style="position: relative; flex: none">
+      <div class="fade-up"></div>
+      <sc-if value="{{hasToastBar}}" hint-placeholder-val="{{false}}">
+        <div style="position: absolute; left: var(--space-2); right: var(--space-2); bottom: calc(100% + var(--space-2)); z-index: 4; pointer-events: none" role="status" aria-live="polite">
+          <div class="snack" onFocus="{{toastHold}}" onBlur="{{toastRelease}}"><span>{{toast.text}}</span><sc-if value="{{toast.hasAction}}" hint-placeholder-val="{{false}}"><button type="button" onClick="{{toast.act}}">{{toast.action}}</button></sc-if></div>
+        </div>
+      </sc-if>
+      <sc-if value="{{fabInBar}}" hint-placeholder-val="{{true}}">
+        <div class="fabwrap" style="bottom: calc(100% + 16px)"><button type="button" class="{{fabClass}}" aria-label="{{askLabel}}" onClick="{{openLibrarian}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z"></path><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></svg><sc-if value="{{fabExtended}}" hint-placeholder-val="{{false}}"><span aria-hidden="true">{{fabText}}</span></sc-if></button></div>
+      </sc-if>
+      <sc-if value="{{showMini}}" hint-placeholder-val="{{true}}">
+        <div class="mini" style="margin-bottom: {{miniGap}}">
+          <button type="button" class="mini-open" aria-label="Open player: Moby-Dick, chapter 1" onClick="{{openPlayer}}"></button>
+          <span class="cv" style="width: 36px; position: relative; pointer-events: none"><img src="{{mobyThumb}}" alt=""></span>
+          <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; pointer-events: none">
+            <span class="body-strong ellipsis">Moby-Dick</span>
+            <span class="caption muted ellipsis">1. Loomings · {{chapterLeftShort}}</span>
+          </span>
+          <button type="button" class="iconbtn ctl" aria-label="Back 30 seconds" onClick="{{back30}}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"></path><path d="M4.5 3.5V8H9"></path><text x="12" y="15.2" text-anchor="middle" font-size="7.5" font-weight="700" stroke="none" fill="currentColor" font-family="Instrument Sans, Roboto, sans-serif">30</text></svg></button>
+          <button type="button" class="iconbtn ctl" aria-label="{{playLabel}}" onClick="{{togglePlay}}"><x-import component-from-global-scope="Carrel.Icon" name="{{playIcon}}" size="{{26}}"></x-import></button>
+          <span class="mini-prog" aria-hidden="true"><span style="width: {{chapterPct}}"></span></span>
+        </div>
+      </sc-if>
+      <sc-if value="{{showBar}}" hint-placeholder-val="{{true}}">
+      <nav aria-label="Main" class="navbar">
+        <button type="button" class="tab" aria-current="{{tabs.library}}" onClick="{{goLibrary}}"><span class="pill"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 6l4 14"></path><path d="M12 6v14"></path><path d="M8 8v12"></path><path d="M4 4v16"></path></svg></span><span class="label">Library</span></button>
+        <button type="button" class="tab" aria-current="{{tabs.study}}" onClick="{{goStudy}}"><span class="pill"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="14" height="12" rx="2"></rect><path d="M7 4h11a3 3 0 0 1 3 3v9"></path></svg></span><span class="label">Study</span></button>
+        <button type="button" class="tab" aria-current="{{tabs.settings}}" onClick="{{goSettings}}"><span class="pill"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg></span><span class="label">Settings</span></button>
+      </nav>
+      </sc-if>
+    </div>
+  </sc-if>
+
+  <!-- Book page: extended librarian FAB -->
+  <sc-if value="{{fabFloat}}" hint-placeholder-val="{{false}}">
+    <div class="fabwrap" style="bottom: {{fabBottom}}"><button type="button" class="{{fabClass}}" aria-label="{{askLabel}}" onClick="{{openLibrarian}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z"></path><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></svg><sc-if value="{{fabExtended}}" hint-placeholder-val="{{false}}"><span aria-hidden="true">{{fabText}}</span></sc-if></button></div>
+  </sc-if>
+  <!-- Snackbar for screens without the bottom bar -->
+  <sc-if value="{{hasToastFloat}}" hint-placeholder-val="{{false}}">
+    <div style="position: absolute; left: var(--space-2); right: var(--space-2); bottom: {{snackBottom}}; z-index: 7; pointer-events: none" role="status" aria-live="polite">
+      <div class="snack" onFocus="{{toastHold}}" onBlur="{{toastRelease}}"><span>{{toast.text}}</span><sc-if value="{{toast.hasAction}}" hint-placeholder-val="{{false}}"><button type="button" onClick="{{toast.act}}">{{toast.action}}</button></sc-if></div>
+    </div>
+  </sc-if>
+
+ </div>
+
+  <!-- ============ SHEETS ============ -->
+  <sc-if value="{{sheetOpen}}" hint-placeholder-val="{{false}}">
+    <button type="button" aria-label="Close" tabindex="-1" onClick="{{closeSheet}}" style="position: absolute; inset: 0; z-index: 5; border: 0; background: rgba(0, 0, 0, 0.4); cursor: pointer"></button>
+    <div role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" ref="{{sheetRef}}" class="sheet scroll" onKeyDown="{{sheetKey}}">
+      <div aria-hidden="true" style="align-self: center; flex: none; width: 32px; height: 4px; margin: var(--space-1) 0 var(--space-3); border-radius: var(--radius-full); background: var(--border-strong)"></div>
+
+      <sc-if value="{{sheet.bookActions}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-6) var(--space-3)">
+          <span class="cv" style="width: 36px"><img src="{{mobyThumb}}" alt=""></span>
+          <div style="display: flex; flex-direction: column"><span class="heading" id="sheet-title">Moby-Dick</span><span class="caption muted">Herman Melville</span></div>
+        </div>
+        <div class="divider" style="margin: 0 var(--space-6) var(--space-2)"></div>
+        <button type="button" class="row" onClick="{{toggleDownload}}"><span class="lead"><sc-if value="{{downloaded}}" hint-placeholder-val="{{true}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v8M8.5 8.5L12 12l3.5-3.5M5 20h14M4 4l16 16"></path></svg></sc-if><sc-if value="{{notDownloaded}}" hint-placeholder-val="{{false}}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"></path></svg></sc-if></span><span class="grow"><span class="body-strong">{{downloadLabel}}</span><span class="caption muted">{{downloadCaption}}</span></span></button>
+        <button type="button" class="row" onClick="{{toastShelf}}"><span class="lead"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16"></path><rect x="5" y="5" width="4" height="15" rx="1"></rect><rect x="10" y="8" width="4" height="12" rx="1"></rect><path d="M15.5 9.2l3.4-.9 3 11.2"></path></svg></span><span class="grow body-strong">Add to a shelf</span></button>
+        <button type="button" class="row" onClick="{{toastEdit}}"><span class="lead"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1 1-4z"></path></svg></span><span class="grow body-strong">Edit details</span></button>
+        <div class="divider" style="margin: var(--space-2) var(--space-6)"></div>
+        <sc-if value="{{jobRunning}}" hint-placeholder-val="{{false}}">
+          <div class="jobcard" role="status" style="margin: 0 var(--space-4) var(--space-2)">
+            <div class="top"><span class="accent" style="display: flex"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span class="body-strong">Making a new audiobook</span><span class="caption muted">{{jobCaption}}</span></span><button type="button" class="btn sm text" style="margin-right: calc(-1 * var(--space-2))" onClick="{{askStopJob}}">Stop</button></div>
+            <span class="bar" aria-hidden="true"><span style="width: 12%"></span></span>
+          </div>
+        </sc-if>
+        <sc-if value="{{canMakeAudiobook}}" hint-placeholder-val="{{true}}">
+          <button type="button" class="row" onClick="{{openApprove}}"><span class="lead"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"></path></svg></span><span class="grow"><span class="body-strong">Make a new audiobook</span><span class="caption muted">From the ebook, in another voice. About $58. You approve the cost first.</span></span></button>
+        </sc-if>
+        <button type="button" class="row" onClick="{{toastConvert}}"><span class="lead"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h7l4 4v12a0 0 0 0 1 0 0H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"></path><path d="M14 4v4h4"></path><path d="M9.5 14.5h5M12.5 12.5l2 2-2 2"></path></svg></span><span class="grow"><span class="body-strong">Convert to another format</span><span class="caption muted">EPUB, PDF and more, made on your server.</span></span></button>
+        <div class="divider" style="margin: var(--space-2) var(--space-6)"></div>
+        <button type="button" class="row danger" onClick="{{toastDelete}}"><span class="lead"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"></path></svg></span><span class="grow body-strong">Delete from library</span></button>
+      </sc-if>
+
+      <sc-if value="{{sheet.stopJob}}" hint-placeholder-val="{{false}}">
+        <div class="sheet-head"><h2 id="sheet-title">Stop making the audiobook?</h2><span class="body muted">12% complete. Stopping discards the new audio, and the $4.20 already spent isn’t refunded. Your existing audiobook stays.</span></div>
+        <div style="display: flex; flex-wrap: wrap; gap: var(--space-3); padding: var(--space-4) var(--space-6) 0">
+          <button type="button" class="btn danger-outline" style="flex: 1 1 120px" onClick="{{stopJob}}">Stop</button>
+          <button type="button" class="btn primary" style="flex: 1 1 120px" onClick="{{closeSheet}}">Keep going</button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{sheet.approve}}" hint-placeholder-val="{{false}}">
+        <div class="sheet-head"><h2 id="sheet-title">Make a new audiobook?</h2><span class="body muted">Moby-Dick, all 135 chapters. Your current audiobook stays.</span></div>
+        <div style="display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-2) var(--space-6) 0">
+          <div class="cost-hero">
+            <span class="label muted">ESTIMATED COST</span>
+            <span style="font-size: 34px; line-height: 40px; font-weight: 600; letter-spacing: -0.02em">About $58</span>
+            <span class="caption muted">ElevenLabs · “Warm, deep” voice · 1.2 million characters</span>
+          </div>
+          <div class="callout warn"><x-import component-from-global-scope="Carrel.Icon" name="alert" size="{{18}}"></x-import><span>That’s over your $10 monthly limit ({{leftLabel}}). Approving lets this one job spend up to $64. If it would cost more, Carrel stops and asks again.</span></div>
+          <div class="callout info"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>Only the book’s text goes to ElevenLabs. Carrel builds the audiobook on your server, in the background, and tells you when it’s ready.</span></div>
+          <div style="display: flex; flex-wrap: wrap; gap: var(--space-3); padding-top: var(--space-2)">
+            <button type="button" class="btn" style="flex: 1 1 100px" onClick="{{closeSheet}}">Cancel</button>
+            <button type="button" class="btn primary" style="flex: 1.4 1 160px" onClick="{{approveJob}}">Approve up to $64</button>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{sheet.formats}}" hint-placeholder-val="{{false}}">
+        <div class="sheet-head"><div class="hrow"><h2 id="sheet-title">Formats</h2><button type="button" class="iconbtn" aria-label="Close" onClick="{{closeSheet}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><span class="body muted">Carrel keeps every file you add.</span></div>
+        <sc-for list="{{formats}}" as="f" hint-placeholder-count="3">
+          <div class="row static">
+            <span class="grow"><span class="body-strong">{{f.name}}</span><span class="caption muted">{{f.detail}}</span></span>
+          </div>
+        </sc-for>
+      </sc-if>
+
+      <sc-if value="{{sheet.chapters}}" hint-placeholder-val="{{false}}">
+        <div class="sheet-head"><div class="hrow"><h2 id="sheet-title">Chapters</h2><button type="button" class="iconbtn" aria-label="Close" onClick="{{closeSheet}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div><span class="body muted">{{chaptersSub}}</span></div>
+        <sc-for list="{{chapters}}" as="ch" hint-placeholder-count="5">
+          <button type="button" class="row" aria-current="{{ch.aria}}" onClick="{{ch.pick}}">
+            <span class="time muted" style="width: 24px; flex: none">{{ch.n}}</span>
+            <span class="grow"><span class="{{ch.titleCls}}">{{ch.title}}</span><sc-if value="{{ch.current}}" hint-placeholder-val="{{false}}"><span class="caption accent" style="display: inline-flex; align-items: center; gap: 4px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18V11M10 18V6M14 18v-9M18 18v-5"></path></svg>{{nowPlayingLabel}}</span></sc-if></span>
+            <span class="time muted" style="width: 52px; flex: none; text-align: right">{{ch.len}}</span>
+          </button>
+        </sc-for>
+      </sc-if>
+
+      <sc-if value="{{sheet.profiles}}" hint-placeholder-val="{{false}}">
+        <form onSubmit="{{saveName}}" style="display: flex; flex-direction: column; gap: var(--space-4); padding: 0 var(--space-6)">
+          <div style="display: flex; flex-direction: column; gap: var(--space-1)"><h2 class="title" id="sheet-title" style="margin: 0">Librarian’s name</h2><span class="body muted">Shown in chats and on the Ask button.</span></div>
+          <div class="field"><label for="lib-name">Name</label><input id="lib-name" type="text" maxlength="24" autocomplete="off" value="{{nameDraft}}" onChange="{{onNameDraft}}" style="box-sizing: border-box; width: 100%; height: 56px; padding: 0 var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface); color: var(--text); font: inherit; font-size: 16px"></div>
+          <div style="display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center">
+            <button type="button" class="btn text" style="margin-left: calc(-1 * var(--space-3))" disabled="{{nameIsDefault}}" onClick="{{resetName}}">Use “Carrel”</button>
+            <span style="flex: 1"></span>
+            <button type="button" class="btn" onClick="{{closeSheet}}">Cancel</button>
+            <button type="submit" class="btn primary">Save</button>
+          </div>
+        </form>
+      </sc-if>
+
+      <sc-if value="{{sheet.choice}}" hint-placeholder-val="{{false}}">
+        <div class="sheet-head"><div class="hrow"><h2 id="sheet-title">{{choice.title}}</h2><sc-if value="{{choice.instant}}" hint-placeholder-val="{{true}}"><button type="button" class="iconbtn" aria-label="Close" onClick="{{closeSheet}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></sc-if></div><sc-if value="{{choice.hasNote}}" hint-placeholder-val="{{false}}"><span class="body muted">{{choice.note}}</span></sc-if></div>
+        <div role="radiogroup" aria-label="{{choice.title}}" style="display: flex; flex-direction: column">
+          <sc-for list="{{choice.options}}" as="op" hint-placeholder-count="3">
+            <button type="button" class="row" role="radio" aria-checked="{{op.aria}}" tabindex="{{op.tab}}" onClick="{{op.pick}}">
+              <span class="{{op.radio}}" aria-hidden="true"></span>
+              <span class="grow"><span class="body-strong">{{op.label}}</span><sc-if value="{{op.hasDetail}}" hint-placeholder-val="{{false}}"><span class="caption muted">{{op.detail}}</span></sc-if></span>
+            </button>
+          </sc-for>
+        </div>
+        <sc-if value="{{choice.hasConfirm}}" hint-placeholder-val="{{false}}">
+          <div style="display: flex; flex-wrap: wrap; gap: var(--space-3); padding: var(--space-4) var(--space-6) 0">
+            <button type="button" class="btn" style="flex: 1" onClick="{{closeSheet}}">Cancel</button>
+            <button type="button" class="btn primary" style="flex: 1" onClick="{{choice.confirm}}">{{choice.confirmLabel}}</button>
+          </div>
+        </sc-if>
+      </sc-if>
+
+      <sc-if value="{{sheet.edit}}" hint-placeholder-val="{{false}}">
+        <form onSubmit="{{saveCard}}" style="display: flex; flex-direction: column; gap: var(--space-4); padding: 0 var(--space-6)">
+          <h2 class="title" id="sheet-title" style="margin: 0">{{editTitle}}</h2>
+          <div class="field"><label for="card-front">Question</label><textarea id="card-front" aria-invalid="{{frontInvalid}}" aria-describedby="card-front-err" value="{{editFront}}" onChange="{{onEditFront}}"></textarea><sc-if value="{{frontErr}}" hint-placeholder-val="{{false}}"><span class="err" id="card-front-err"><x-import component-from-global-scope="Carrel.Icon" name="alert" size="{{16}}"></x-import>Add a question.</span></sc-if></div>
+          <div class="field"><label for="card-back">Answer</label><textarea id="card-back" aria-invalid="{{backInvalid}}" aria-describedby="card-back-err" value="{{editBack}}" onChange="{{onEditBack}}"></textarea><sc-if value="{{backErr}}" hint-placeholder-val="{{false}}"><span class="err" id="card-back-err"><x-import component-from-global-scope="Carrel.Icon" name="alert" size="{{16}}"></x-import>Add an answer.</span></sc-if></div>
+          <sc-if value="{{editExisting}}" hint-placeholder-val="{{true}}">
+            <div style="display: flex; flex-direction: column">
+              <button type="button" class="row" role="switch" aria-checked="{{editSuspendedAria}}" style="padding: var(--space-2) 0" onClick="{{toggleEditSuspended}}"><span class="grow"><span class="body-strong">Suspended</span><span class="caption muted">Skip this card in reviews.</span></span><span class="{{editSwitchClass}}" aria-hidden="true"><i></i></span></button>
+            </div>
+          </sc-if>
+          <div style="display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center">
+            <sc-if value="{{editExisting}}" hint-placeholder-val="{{true}}"><button type="button" class="btn text danger" style="margin-left: calc(-1 * var(--space-3))" onClick="{{deleteCard}}">Delete</button></sc-if>
+            <span style="flex: 1"></span>
+            <button type="button" class="btn" onClick="{{closeSheet}}">Cancel</button>
+            <button type="submit" class="btn primary">Save</button>
+          </div>
+        </form>
+      </sc-if>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+var CH_LEN = 623;          // chapter 1 runs 10:23
+var BOOK_LEFT = 89528;     // 24:54:00 total, minus 1:52 into chapter 1
+var SPEEDS = [1, 1.2, 1.5, 2];
+var SLEEP = ['Off', '15 min', '30 min', 'End of chapter'];
+var NEW_CARDS = [[10, 'About 5 minutes a day'], [20, 'About 10 minutes a day'], [30, 'About 15 minutes a day']];
+var APPEARANCE = [['System', 'Follows your phone'], ['Light', ''], ['Dark', '']];
+
+// Chapter 1, paragraph 1, split into the clauses the narrator speaks (long sentences break at their pauses).
+var SENTENCES = [
+  'Call me Ishmael.',
+  'Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.',
+  'It is a way I have of driving off the spleen and regulating the circulation.',
+  'Whenever I find myself growing grim about the mouth;',
+  'whenever it is a damp, drizzly November in my soul;',
+  'whenever I find myself involuntarily pausing before coffin warehouses, and bringing up the rear of every funeral I meet;',
+  'and especially whenever my hypos get such an upper hand of me,',
+  'that it requires a strong moral principle to prevent me from deliberately stepping into the street, and methodically knocking people’s hats off—',
+  'then, I account it high time to get to sea as soon as I can.',
+  'This is my substitute for pistol and ball.',
+  'With a philosophical flourish Cato throws himself upon his sword; I quietly take to the ship.',
+  'There is nothing surprising in this.',
+  'If they but knew it, almost all men in their degree, some time or other, cherish very nearly the same feelings towards the ocean with me.'
+];
+// Seconds into the chapter where each clause starts (the sample starts at 1:52).
+var SENT_AT = [70, 73, 88, 94, 98, 101, 110, 114, 121, 128, 132, 140, 143, 152, 162, 166, 176];
+var SYNC_END = 181; // the sample's text is aligned up to here
+var PARA2 = ['There now is your insular city of the Manhattoes, belted round by wharves as Indian isles by coral reefs—commerce surrounds it with her surf.', 'Right and left, the streets take you waterward.', 'Its extreme downtown is the battery, where that noble mole is washed by waves, and cooled by breezes, which a few hours previous were out of sight of land.', 'Look at the crowds of water-gazers there.'];
+var ALL_TEXT = SENTENCES.concat(PARA2);
+// Paragraph 3, shown after where the reader has got to (not searched, so search offsets stay put).
+var PARA3 = 'Circumambulate the city of a dreamy Sabbath afternoon. Go from Corlears Hook to Coenties Slip, and from thence, by Whitehall, northward. What do you see?—Posted like silent sentinels all around the town, stand thousands upon thousands of mortal men fixed in ocean reveries. Some leaning against the spiles; some seated upon the pier-heads; some looking over the bulwarks of ships from China; some high aloft in the rigging, as if striving to get a still better seaward peep. But these are all landsmen; of week days pent up in lath and plaster—tied to counters, nailed to benches, clinched to desks. How then is this? Are the green fields gone? What do they here?';
+
+var CARDS = [
+  ['What does Ishmael call his habit of going to sea?', 'His “substitute for pistol and ball”: the sea is how he keeps a dark mood from going further.', true, ''],
+  ['Ishmael compares his low moods to which month?', 'November: “a damp, drizzly November in my soul”.', true, ''],
+  ['What is the downtown tip of Manhattan called?', 'The Battery, “where that noble mole is washed by waves”.', true, ''],
+  ['What does Ishmael call the crowds staring out to sea?', 'Water-gazers.', true, ''],
+  ['Which city does the chapter open in?', 'Manhattan, “your insular city of the Manhattoes”.', true, ''],
+  ['What are the first three words of the book?', '“Call me Ishmael.”', true, ''],
+  ['Which Roman does Ishmael say throws himself on his sword?', 'Cato.', true, ''],
+  ['Instead of Cato’s sword, what does Ishmael choose?', '“I quietly take to the ship.”', true, ''],
+  ['Which way do the streets of Manhattan take you?', 'Waterward: “Right and left, the streets take you waterward.”', false, 'Due in 2 days'],
+  ['What is Manhattan belted round by?', 'Wharves, “as Indian isles by coral reefs”.', false, 'Due in 3 days'],
+  ['What look on his face tells Ishmael it is time to go to sea?', 'Growing “grim about the mouth”.', false, 'Due in 4 days'],
+  ['What does Ishmael say almost all men feel towards the ocean?', 'Very nearly the same feelings he does.', false, 'Due in 5 days']
+];
+var MORE_CARDS = [
+  ['What sight does Ishmael say makes him stop in the street?', 'Coffin warehouses.'],
+  ['What does going to sea help Ishmael regulate?', 'His circulation: “driving off the spleen and regulating the circulation”.'],
+  ['How much money does Ishmael have at the start?', 'Little or none.'],
+  ['What part of the world does Ishmael want to see?', '“The watery part of the world.”']
+];
+// [label, next interval, comes back today?]
+var GRADES = [['Again', '10 min', true], ['Hard', '1 day', false], ['Good', '3 days', false], ['Easy', '6 days', false]];
+
+
+var CHAPTERS = [['1', 'Loomings', '10:23'], ['2', 'The Carpet-Bag', '12:41'], ['3', 'The Spouter-Inn', '47:05'], ['4', 'The Counterpane', '11:12'], ['5', 'Breakfast', '6:58'], ['6', 'The Street', '6:30'], ['7', 'The Chapel', '8:47']];
+
+function msg(role, text, cites, name) { return { role: role, text: text, cites: cites || [], name: name || '' }; }
+
+function seedChats(name) {
+  return [
+    { id: 'c1', at: 100, title: 'Why Ishmael goes to sea', about: 'Moby-Dick', when: '2:14 PM', group: 'Today', moby: true, messages: [
+      msg('you', 'Why does Ishmael talk about going to sea as if it were a cure?'),
+      msg('librarian', 'Because for him it is one. He says he goes to sea whenever he feels “a damp, drizzly November” in his soul, and calls it his “substitute for pistol and ball”. The voyage is how he keeps a dark mood from turning into something worse.', [{ label: 'Chapter 1, paragraph 1', phrases: ['damp, drizzly November', 'substitute for pistol and ball'] }], name)] },
+    { id: 'c2', at: 90, title: 'Who are the suitors?', about: 'The Odyssey', when: 'Yesterday', group: 'This week', messages: [
+      msg('you', 'Who are the suitors?'),
+      msg('librarian', 'Young nobles from Ithaca and the nearby islands. They have moved into Odysseus’s house to court Penelope while he is away, and are eating through his wealth.', [{ label: 'Book 1' }], name)] },
+    { id: 'c3', at: 80, title: 'System 1 and System 2, with examples', about: 'Thinking, Fast and Slow', when: 'Tue', group: 'This week', messages: [
+      msg('you', 'Explain System 1 and System 2 with an everyday example.'),
+      msg('librarian', 'System 1 is fast and automatic: you read anger in a face without trying. System 2 is slow and effortful: working out 17 × 24 in your head. Kahneman’s point is that System 1 runs far more of our thinking than we believe.', [{ label: 'Part 1, chapter 1' }], name)] },
+    { id: 'c4', at: 70, title: 'What to read after Middlemarch', about: 'Whole library', when: 'Dec 12', group: 'Earlier', messages: [
+      msg('you', 'What should I read after Middlemarch?'),
+      msg('librarian', 'From your unread books: Pride and Prejudice, for another sharp look at marriage and money in a small community.', [], name)] },
+    { id: 'c5', at: 60, title: 'The cave, in plain words', about: 'Lecture 3: Plato’s Republic', when: 'Dec 9', group: 'Earlier', messages: [
+      msg('you', 'Explain the cave in plain words.'),
+      msg('librarian', 'Prisoners have only ever seen shadows on a cave wall and take them for the real world. One is freed, sees the fire and then the sun, and understands what the shadows were. The lecture uses it to separate opinion from knowledge.', [{ label: 'Lecture 3, 14:20' }], name)] },
+    { id: 'c6', at: 50, title: 'Odysseus and the Cyclops', about: 'The Odyssey', when: 'Dec 3', group: 'Earlier', messages: [
+      msg('you', 'How does Odysseus escape the Cyclops?'),
+      msg('librarian', 'He gets Polyphemus drunk, tells him his name is “Nobody”, blinds him with a sharpened stake, and slips out tied under the sheep.', [{ label: 'Book 9' }], name)] }
+  ];
+}
+
+function fmt(sec) {
+  sec = Math.max(0, Math.round(sec));
+  var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  var mm = h ? String(m).padStart(2, '0') : String(m);
+  return (h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0');
+}
+function fmtLeft(sec) {
+  sec = Math.max(0, sec);
+  var h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  if (h) return h + ' h ' + m + ' min';
+  return Math.max(1, m) + ' min';
+}
+function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
+function midEllipsis(s, max) { return s.length <= max ? s : s.slice(0, Math.ceil((max - 1) / 2)) + '…' + s.slice(s.length - Math.floor((max - 1) / 2)); }
+function pct(x) { return (Math.round(Math.max(0, Math.min(1, x)) * 1000) / 10) + '%'; }
+
+// Typographic placeholder covers. Small ones drop the author and use a bigger title so they stay legible.
+function cover(title, author, bg, ink, small, noAuthor) {
+  var esc = function (s) { return String(s || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  if (small) {
+    var ini = esc(String(title).replace(/^The /, '').charAt(0));
+    var s2 = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300" viewBox="0 0 200 300"><rect width="200" height="300" fill="' + bg + '"/><text x="100" y="196" text-anchor="middle" font-family="Literata, Georgia, serif" font-weight="600" font-size="150" fill="' + ink + '">' + ini + '</text><rect x="76" y="248" width="48" height="5" fill="' + ink + '" opacity="0.8"/></svg>';
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s2);
+  }
+  var max = small ? 7 : 12, size = small ? 34 : 21, lh = small ? 38 : 25, words = esc(title).split(' '), lines = [], cur = '';
+  words.forEach(function (w) { if ((cur + ' ' + w).trim().length > max && cur) { lines.push(cur.trim()); cur = w; } else cur += ' ' + w; });
+  lines.push(cur.trim());
+  if (small) lines = lines.slice(0, 3);
+  var t = lines.map(function (l, i) { return '<text x="18" y="' + ((small ? 54 : 46) + i * lh) + '" font-family="Literata, Georgia, serif" font-weight="600" font-size="' + size + '" fill="' + ink + '">' + l + '</text>'; }).join('');
+  var foot = small || noAuthor ? '<rect x="18" y="262" width="36" height="3" fill="' + ink + '"/>' :
+    '<rect x="18" y="248" width="32" height="2" fill="' + ink + '"/><text x="18" y="274" font-family="Instrument Sans, Helvetica, Arial, sans-serif" font-size="13" fill="' + ink + '" opacity="0.85">' + esc(author) + '</text>';
+  var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300" viewBox="0 0 200 300"><rect width="200" height="300" fill="' + bg + '"/>' + t + foot + '</svg>';
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+var BOOKS = {
+  moby: ['Moby-Dick', 'Herman Melville', '#1f3a4d', '#f2efe6'],
+  ody: ['The Odyssey', 'Homer', '#b4532a', '#fff6ea'],
+  tfs: ['Thinking, Fast and Slow', 'Daniel Kahneman', '#f1efe9', '#1d1d1b'],
+  mid: ['Middlemarch', 'George Eliot', '#c9d6cf', '#23332c'],
+  rose: ['The Name of the Rose', 'Umberto Eco', '#2d2a26', '#e9dcc4'],
+  pride: ['Pride and Prejudice', 'Jane Austen', '#e8d3c7', '#5a2a1f']
+};
+var COVERS = {}, SHELF = {}, THUMBS = {}, LIGHT = {};
+function lum(hex) { var n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; }
+Object.keys(BOOKS).forEach(function (k) { var b = BOOKS[k]; COVERS[k] = cover(b[0], b[1], b[2], b[3], false); SHELF[k] = cover(b[0], b[1], b[2], b[3], false, true); THUMBS[k] = cover(b[0], b[1], b[2], b[3], true); LIGHT[k] = lum(b[2]) > 0.7; });
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    var id = 0;
+    var cards = CARDS.map(function (c) { id += 1; return { id: id, front: c[0], back: c[1], due: c[2], when: c[3], suspended: false, isNew: false }; });
+    this.state = {
+      stack: ['library'], sheet: null, choice: null, toast: null, scrolled: false,
+      playing: false, elapsed: 112, speed: 1, sleep: 0, readAlong: false,
+      ai: true, appearance: 0, newCards: 1, ankiScope: 'all', downloaded: true, librarian: 'Carrel',
+      query: '', chatQuery: '',
+      cards: cards, nextId: id + 1, moreMade: false, filter: 'all',
+      editId: null, editFront: '', editBack: '',
+      editSuspended: false,
+      queue: [], pos: 0, revealed: false, seen: [], missed: [],
+      chats: seedChats('Carrel'), chatId: 'c1', drafts: {}, typing: false, newChats: 0, usedSugg: [],
+      needs: ['tfs', 'lec'], scanned: false, dlOnly: false, searchHit: null, readerScrolled: false, editErr: {}, job: null, nameDraft: 'Carrel', clock: 200, cite: false, textAll: false, lastGrade: null, spent: 3.1, jumpHidden: false, placeMark: true, rfocus: null
+    };
+    this.timers = [];
+  }
+
+  componentDidMount() {
+    var self = this;
+    this.tick = setInterval(function () {
+      if (!self.state.playing) return;
+      var e = self.state.elapsed + self.state.speed;
+      if (e >= CH_LEN) { self.setState({ elapsed: CH_LEN, playing: false }); return; }
+      self.setState({ elapsed: e });
+    }, 1000);
+  }
+  componentWillUnmount() { clearInterval(this.tick); this.timers.forEach(clearTimeout); }
+  componentDidUpdate() {
+    var st = this.state, screen = st.stack[st.stack.length - 1];
+    if (this.msgEl && screen === 'librarian') {
+      var ch = this.currentChat(), mkey = st.chatId + ':' + (ch ? ch.messages.length : 0) + ':' + st.typing;
+      if (mkey !== this.lastMsgKey) { this.lastMsgKey = mkey; this.msgEl.scrollTop = this.msgEl.scrollHeight; }
+    } else this.lastMsgKey = null;
+    // Opened from a search hit: bring the matching passage into view once.
+    if (screen === 'reader' && st.searchHit != null && this.pageEl && this.lastHit !== st.searchHit) {
+      var hit = this.pageEl.querySelector('[data-found="true"]');
+      if (hit) { this.lastHit = st.searchHit; this.pageEl.scrollTop = this.snap(this.pageEl.scrollTop + hit.getBoundingClientRect().top - this.pageEl.getBoundingClientRect().top - this.pageEl.clientHeight * 0.3); }
+    }
+    if (screen !== 'reader') this.lastHit = null;
+    var curCard = screen === 'review' && st.queue[st.pos] != null ? st.queue[st.pos] + ':' + st.pos : null;
+    var enteringReview = screen === 'review' && this.lastScreen !== 'review';
+    var cardChanged = curCard !== this.lastCard && this.lastCard != null && curCard != null;
+    // Sheets: move focus in, keep the screen behind inert, put focus back on close
+    // (unless the review card changed underneath, then its question takes focus below).
+    if (st.sheet !== this.lastSheet) {
+      if (st.sheet && !this.lastSheet) this.opener = document.activeElement;
+      if (this.screenEl) this.screenEl.inert = !!st.sheet;
+      if (st.sheet && this.sheetEl) this.sheetEl.focus();
+      if (!st.sheet && this.opener && this.opener.focus && !cardChanged) this.opener.focus();
+      if (!st.sheet) this.opener = null;
+      this.lastSheet = st.sheet;
+    }
+    // Review: when the card on screen changes (grade, suspend, delete, undo), move focus to its question.
+    if (curCard !== this.lastCard || enteringReview) { if ((cardChanged || (enteringReview && curCard != null)) && this.qEl) this.qEl.focus(); if (this.lastCard != null && curCard == null && screen === 'review' && this.doneEl) this.doneEl.focus(); this.lastCard = curCard; }
+    var rev = screen === 'review' && st.revealed;
+    if (rev && !this.lastRev && this.ansEl) this.ansEl.focus();
+    this.lastRev = rev;
+    // Library: put the list back where it was when you return (search results included).
+    if (screen === 'library' && this.lastScreen !== 'library' && this.libEl && this.libTop) this.libEl.scrollTop = this.libTop;
+    this.lastScreen = screen;
+    // Reader: entry lands on whole lines. Ordinary entry puts the reading place about a third of the way down;
+    // citations open at their paragraph; search hits have their own target below.
+    if (screen === 'reader' && !this.inReader && this.pageEl) {
+      this.inReader = true;
+      this.quietUntil = Date.now() + 600;
+      if (st.searchHit == null && !st.readAlong) {
+        if (this.readTop != null) this.pageEl.scrollTop = this.snap(this.readTop);
+        else { var a = this.pageEl.querySelector('[data-place="true"]'); if (a) this.pageEl.scrollTop = this.snap(this.pageEl.scrollTop + a.getBoundingClientRect().top - this.pageEl.getBoundingClientRect().top - this.pageEl.clientHeight * 0.33); }
+      }
+    }
+    if (screen !== 'reader') this.inReader = false;
+    // Read-along: a rule in the left margin marks the spoken lines, so the place doesn't rely on colour alone.
+    if (this.ruleEl) {
+      var nowEl = screen === 'reader' && this.pageEl ? (st.readAlong ? this.pageEl.querySelector('[data-now="true"]') : st.placeMark && st.searchHit == null && this.readTop == null ? this.pageEl.querySelector('[data-place="true"]') : null) : null;
+      if (nowEl) {
+        var nr = nowEl.getBoundingClientRect(), pr = this.pageEl.getBoundingClientRect();
+        this.ruleEl.style.top = (nr.top - pr.top + this.pageEl.scrollTop + 2) + 'px';
+        this.ruleEl.style.height = Math.max(20, nr.height - 4) + 'px';
+        this.ruleEl.style.display = 'block';
+      } else this.ruleEl.style.display = 'none';
+    }
+    // Suggestion chips: fade the edge only when more chips are off-screen.
+    if (this.chipsEl) this.chipsMore();
+    // Keep the spoken clause in view while reading along.
+    if (screen === 'reader' && st.readAlong && this.pageEl) {
+      var now = this.pageEl.querySelector('[data-now="true"]');
+      var key = now ? now.textContent : '';
+      if (now && key !== this.lastSpoken) {
+        this.lastSpoken = key;
+        var r = now.getBoundingClientRect(), box = this.pageEl.getBoundingClientRect();
+        if (r.top < box.top + box.height * 0.3 || r.bottom > box.top + box.height * 0.7) this.pageEl.scrollTop = this.snap(this.pageEl.scrollTop + r.top - box.top - box.height * 0.33);
+      }
+    } else this.lastSpoken = null;
+  }
+  // Text after the chapter heading sits on a 28px grid (paragraphs indent rather than add space), so snapping
+  // to it means the top edge never cuts through a line.
+  snap(y) {
+    var first = this.pageEl && this.pageEl.querySelector('[data-anchor="p1"]');
+    if (!first || y <= first.offsetTop) return 0; // never cut through the chapter heading
+    return first.offsetTop + Math.round((y - first.offsetTop) / 28) * 28;
+  }
+  chipsMore() { var t = this.chipsEl; if (t && t.parentNode) t.parentNode.classList.toggle('more', t.scrollWidth - t.scrollLeft - t.clientWidth > 2); }
+
+  later(fn, ms) { var t = setTimeout(fn, ms); this.timers.push(t); }
+  say(text, action, fn) {
+    var self = this;
+    clearTimeout(this.toastTimer);
+    this.setState({ toast: { text: text, action: action || '', fn: fn || null } });
+    this.toastMs = action ? 10000 : 4000;
+    this.toastTimer = setTimeout(function () { self.setState({ toast: null }); }, this.toastMs);
+    this.timers.push(this.toastTimer);
+  }
+  holdToast() { clearTimeout(this.toastTimer); }
+  releaseToast() { var self = this; clearTimeout(this.toastTimer); if (this.state.toast) { this.toastTimer = setTimeout(function () { self.setState({ toast: null }); }, this.toastMs || 4000); this.timers.push(this.toastTimer); } }
+  go(screen, extra) { this.setState(Object.assign({ stack: this.state.stack.concat([screen]), sheet: null, scrolled: false, readerScrolled: false, searchHit: null, cite: false }, extra || {})); }
+  back() { var s = this.state.stack; if (s.length > 1) this.setState({ stack: s.slice(0, -1), sheet: null, scrolled: false }); }
+  tab(screen) { if (screen === this.state.stack[0] && this.state.stack.length === 1) return; this.libTop = 0; this.setState({ stack: [screen], sheet: null, scrolled: false }); }
+
+  currentChat() { var id = this.state.chatId; return this.state.chats.find(function (c) { return c.id === id; }); }
+  updateChat(id, fn) { this.setState({ chats: this.state.chats.map(function (c) { return c.id === id ? fn(c) : c; }) }); }
+
+  answer(text, chat) {
+    var t = text.toLowerCase(), name = this.state.librarian;
+    if (!chat.moby) return { m: msg('librarian', 'In this prototype I can only answer questions about Moby-Dick. Start a new chat to try them.', [], name) };
+    if (t.indexOf('card') >= 0) {
+      if (this.state.moreMade) return { m: msg('librarian', 'You already have cards for everything you’ve read. I can make more once you read further.', [], name) };
+      var dueAfter = this.state.cards.filter(function (c) { return c.due && !c.suspended; }).length + MORE_CARDS.length;
+      return { m: Object.assign(msg('librarian', 'Added 4 cards from what you’ve read. ' + dueAfter + ' are due today.', [], name), { hasActions: true }), addCards: true };
+    }
+    if (t.indexOf('recap') >= 0 || t.indexOf('summar') >= 0 || t.indexOf('happen') >= 0) {
+      return { m: msg('librarian', 'So far: Ishmael introduces himself and says that whenever he feels low (“a damp, drizzly November in my soul”) he goes to sea. He calls it his “substitute for pistol and ball”, and adds that almost everyone feels the same pull towards the ocean.', [{ label: 'Chapter 1, paragraph 1', phrases: ['damp, drizzly November', 'substitute for pistol and ball'] }], name) };
+    }
+    if (t.indexOf('cato') >= 0) {
+      return { m: msg('librarian', 'Cato the Younger, a Roman statesman who killed himself rather than live under Julius Caesar. That part comes from outside the book. Ishmael sets Cato’s sword beside his own quieter choice: “I quietly take to the ship.”', [{ label: 'Chapter 1, paragraph 1', phrases: ['Cato throws himself upon his sword', 'I quietly take to the ship'] }], name) };
+    }
+    return { m: msg('librarian', 'In this prototype I can only answer a few set questions. Try one of the suggestions above the box.', [], name) };
+  }
+
+  send(text, keepDraft) {
+    text = (text || '').trim();
+    if (!text || this.state.typing) return;
+    var self = this, chat = this.currentChat(), id = chat.id;
+    this.state.chats = this.state.chats.map(function (c) {
+      return c.id === id ? Object.assign({}, c, { title: c.messages.length ? c.title : text.slice(0, 40), messages: c.messages.concat([msg('you', text)]) }) : c;
+    });
+    var drafts = Object.assign({}, this.state.drafts); if (!keepDraft) drafts[id] = '';
+    var clock = this.state.clock + 1;
+    this.setState({ drafts: drafts, typing: true, clock: clock, chats: this.state.chats.map(function (c) {
+      return c.id === id ? Object.assign({}, c, { at: clock, when: 'Now', group: 'Today', used: (c.used || []).concat([text]) }) : c;
+    }) });
+    this.later(function () {
+      var a = self.answer(text, chat), extra = {};
+      if (a.addCards) {
+        var nid = self.state.nextId;
+        var add = MORE_CARDS.map(function (c, i) { return { id: nid + i, front: c[0], back: c[1], due: true, when: '', suspended: false, isNew: true }; });
+        extra = { cards: add.concat(self.state.cards), nextId: nid + add.length, moreMade: true };
+      }
+      self.setState(Object.assign({ typing: false, chats: self.state.chats.map(function (c) { return c.id === id ? Object.assign({}, c, { messages: c.messages.concat([a.m]) }) : c; }) }, extra));
+    }, 1100);
+  }
+
+  startReview() {
+    var q = this.state.cards.filter(function (c) { return c.due && !c.suspended; }).map(function (c) { return c.id; });
+    if (!q.length) return;
+    this.setState({ queue: q, pos: 0, revealed: false, seen: [], missed: [], lastGrade: null, stack: this.state.stack.concat(['review']), sheet: null, scrolled: false });
+  }
+  grade(g) {
+    var id = this.state.queue[this.state.pos], again = g[2];
+    var seen = this.state.seen.indexOf(id) >= 0 ? this.state.seen : this.state.seen.concat([id]);
+    var missed = again && this.state.missed.indexOf(id) < 0 ? this.state.missed.concat([id]) : this.state.missed;
+    var when = g[1] === '1 day' ? 'Due tomorrow' : 'Due in ' + g[1];
+    var st = this.state, before = st.cards.find(function (c) { return c.id === id; });
+    var snapshot = { id: id, card: { due: before.due, isNew: before.isNew, soon: before.soon, when: before.when }, pos: st.pos, seen: st.seen, missed: st.missed, label: g[0] };
+    this.setState({
+      cards: st.cards.map(function (c) { return c.id === id ? Object.assign({}, c, { due: false, isNew: false, soon: again, when: when }) : c; }),
+      pos: st.pos + 1, revealed: false, seen: seen, missed: missed, lastGrade: snapshot
+    });
+  }
+  undoGrade() {
+    var lg = this.state.lastGrade;
+    if (!lg) return;
+    if (!this.state.cards.some(function (c) { return c.id === lg.id; })) { this.setState({ lastGrade: null }); return; }
+    this.setState({ cards: this.state.cards.map(function (c) { return c.id === lg.id ? Object.assign({}, c, lg.card) : c; }), pos: lg.pos, seen: lg.seen, missed: lg.missed, revealed: true, lastGrade: null });
+    this.say('Took back “' + lg.label + '”.');
+  }
+  openEdit(card) {
+    if (card) this.setState({ sheet: 'edit', editId: card.id, editFront: card.front, editBack: card.back, editSuspended: card.suspended, editErr: {} });
+    else this.setState({ sheet: 'edit', editId: null, editFront: '', editBack: '', editSuspended: false, editErr: {} });
+  }
+  // Undo puts back just this card (at its old place) and its queue entries; later edits stay.
+  restoreCard(card, idx, queueBefore) {
+    var cards = this.state.cards.filter(function (c) { return c.id !== card.id; });
+    cards.splice(Math.min(idx, cards.length), 0, card);
+    var pos = this.state.pos, q = this.state.queue.slice();
+    queueBefore.forEach(function (x, k) { if (x === card.id && k >= pos && q.indexOf(x, pos) < 0) q.splice(Math.min(k, q.length), 0, x); });
+    this.setState({ cards: cards, queue: q, revealed: q[pos] === this.state.queue[pos] ? this.state.revealed : false });
+  }
+  dropFromQueue(id) {
+    var pos = this.state.pos;
+    return this.state.queue.filter(function (x, k) { return k < pos || x !== id; });
+  }
+
+  renderVals() {
+    var self = this, st = this.state;
+    var screen = st.stack[st.stack.length - 1];
+    var is = {}; ['library', 'book', 'reader', 'player', 'study', 'deck', 'review', 'librarian', 'chats', 'settings', 'sources'].forEach(function (k) { is[k] = screen === k; });
+    var root = st.stack[0];
+    var dark = st.appearance === 2 || (st.appearance === 0 && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+    var openBook = function (title) {
+      return function () { if (title === 'Moby-Dick') self.go('book'); else self.say('Only Moby-Dick is wired up in this prototype.'); };
+    };
+    var allBooks = [
+      { k: 'moby', progress: 0.03, downloaded: st.downloaded },
+      { k: 'ody', progress: 0.38, downloaded: true },
+      { k: 'tfs', progress: 0.15, downloaded: false },
+      { k: 'mid' }, { k: 'rose' }, { k: 'pride' }
+    ].map(function (b) {
+      var d = BOOKS[b.k];
+      return { title: d[0], author: d[1], cover: SHELF[b.k], cvCls: LIGHT[b.k] ? 'cv light' : 'cv', thumb: THUMBS[b.k], pct: pct(b.progress || 0), pctNum: Math.round((b.progress || 0) * 100), progressLabel: Math.round((b.progress || 0) * 100) + '% read', downloaded: !!b.downloaded, open: openBook(d[0]) };
+    });
+    var q = st.query.trim().toLowerCase();
+    var pool = st.dlOnly ? allBooks.filter(function (b) { return b.downloaded; }) : allBooks;
+    var results = q ? pool.filter(function (b) { return (b.title + ' ' + b.author).toLowerCase().indexOf(q) >= 0; }) : [];
+    var textResults = [];
+    var textTotal = 0;
+    if (q.length >= 2 && (!st.dlOnly || st.downloaded)) {
+      ALL_TEXT.forEach(function (s, at) {
+        var i = s.toLowerCase().indexOf(q);
+        if (i >= 0) textTotal += 1;
+        if (i < 0 || (!st.textAll && textResults.length >= 3)) return;
+        var a = Math.max(0, i - 36);
+        if (a > 0) { var sp = s.indexOf(' ', a); a = sp >= 0 && sp < i ? sp + 1 : a; }
+        var end = i + q.length + 60, post = s.slice(i + q.length, end);
+        textResults.push({ pre: (a > 0 ? '…' : '') + s.slice(a, i), hit: s.slice(i, i + q.length), post: post + (end < s.length ? '…' : ''), open: function () { self.go('reader', { readAlong: false, playing: false, searchHit: { at: at, start: i, len: q.length } }); } });
+      });
+    }
+
+    // Reader clauses: read-along tint, or the exact search match.
+    var clause = function (t, k, now) {
+      var txt = /—$/.test(t) ? t : t + ' ', hs = st.searchHit ? [].concat(st.searchHit) : [], h = hs.filter(function (x) { return x.at === k; })[0], found = !st.readAlong && !!h;
+      return { pre: found ? txt.slice(0, h.start) : txt, hit: found ? txt.slice(h.start, h.start + h.len) : '', post: found ? txt.slice(h.start + h.len) : '', isFound: found,
+        cls: 'spoken' + (now ? ' now' : ''), now: now ? 'true' : 'false', found: found && hs.indexOf(h) === 0 ? 'true' : 'false', place: k === ALL_TEXT.length - 1 ? 'true' : 'false' };
+    };
+    // Playback
+    var e = st.elapsed, sIdx = -1;
+    for (var i = 0; i < ALL_TEXT.length; i++) if (e >= SENT_AT[i]) sIdx = i;
+    if (e >= SYNC_END) sIdx = -1;
+    var speedLabel = (st.speed === 1 ? '1' : String(st.speed)) + '×';
+    var leftAt = function (sec) { sec = sec / st.speed; return sec < 60 ? 'under 1 min' : fmtLeft(sec); };
+
+    // Cards
+    var active = st.cards.filter(function (c) { return !c.suspended; });
+    var due = active.filter(function (c) { return c.due; });
+    var suspended = st.cards.filter(function (c) { return c.suspended; });
+    var deckList = st.filter === 'due' ? due : st.filter === 'suspended' ? suspended : st.cards;
+    var reviewCard = st.cards.find(function (c) { return c.id === st.queue[st.pos]; });
+    var reviewActive = is.review && !!reviewCard;
+    var soon = active.filter(function (c) { return c.soon; });
+    var daysOf = function (c) { if (c.due) return 0; if (c.soon) return 0.01; var m = /in (\d+) day/.exec(c.when); return /tomorrow/.test(c.when) ? 1 : m ? Number(m[1]) : 99; };
+    var nextDays = Math.min(1, active.reduce(function (n, c) { return Math.min(n, daysOf(c)); }, 99)); // The Odyssey deck is due tomorrow (see Study)
+    var nextLabel = soon.length ? plural(soon.length, 'card') + ' to try again in 10 minutes.' : nextDays === 0 ? plural(due.length, 'card') + (due.length === 1 ? ' is' : ' are') + ' still due today.' : nextDays === 1 ? 'Next review tomorrow.' : nextDays < 99 ? 'Next review in ' + nextDays + ' days.' : '';
+    var uniq = st.queue.filter(function (x, k) { return st.queue.indexOf(x) === k; });
+    var isRepeat = !!reviewCard && st.queue.indexOf(reviewCard.id) < st.pos;
+    var leftUnique = st.queue.slice(st.pos).filter(function (x, k, arr) { return arr.indexOf(x) === k; }).length;
+    var doneCount = uniq.length - leftUnique;
+    var repeatsLeft = st.queue.slice(st.pos).filter(function (x, k) { return st.queue.indexOf(x) < st.pos + k; }).length;
+    var firstTry = st.seen.filter(function (x) { return st.missed.indexOf(x) < 0; }).length;
+    var editing = st.cards.find(function (c) { return c.id === st.editId; });
+    var totalCards = 86 + st.cards.length;
+
+    // Librarian
+    var chat = this.currentChat() || { messages: [], about: 'Moby-Dick', moby: true };
+    var cq = st.chatQuery.trim().toLowerCase();
+    var matches = function (c) {
+      if (!cq) return true;
+      return (c.title + ' ' + c.about + ' ' + c.messages.map(function (m) { return m.text; }).join(' ')).toLowerCase().indexOf(cq) >= 0;
+    };
+    var groups = ['Today', 'This week', 'Earlier'].map(function (g) {
+      return { label: g, items: st.chats.filter(function (c) { return c.group === g && c.messages.length && matches(c); }).sort(function (x, y) { return (y.at || 0) - (x.at || 0); }).map(function (c) {
+        var cur = c.id === st.chatId;
+        return { title: c.title, sub: c.about, when: c.when, cls: 'row chatrow' + (cur ? ' current' : ''), current: cur ? 'true' : 'false', open: function () { self.setState({ chatId: c.id, stack: st.stack.slice(0, -1) }); } };
+      }) };
+    }).filter(function (g) { return g.items.length; });
+    var SUGG = [['Recap so far', 'Recap so far'], ['Make flashcards', 'Make flashcards'], ['Who is Cato?', 'Who is Cato?']];
+    var sugg = chat.moby ? SUGG.filter(function (s) { return !(s[0] === 'Make flashcards' && st.moreMade) && (chat.used || []).indexOf(s[1]) < 0; }) : [];
+    var draft = st.drafts[st.chatId] || '';
+    var askLabel = is.book ? 'Ask ' + st.librarian + ' about Moby-Dick' : 'Ask ' + st.librarian + ', your librarian';
+    var chatAbout = chat.about === 'Whole library' ? 'your library' : chat.about;
+
+    var needsAll = {
+      tfs: { title: 'Thinking, Fast and Slow', author: 'KFX file, from Calibre library', cover: THUMBS.tfs, reason: 'Looks like a second copy', action: 'Merge', done: 'Merged into Thinking, Fast and Slow.' },
+      lec: { title: 'phil-101-lecture-03.mp3', author: 'MP3, from Books', cover: '', reason: 'No details found', action: 'Find details', done: 'Matched to Lecture 3: Plato’s Republic.' }
+    };
+    var needs = st.needs.map(function (k) {
+      var n = needsAll[k];
+      return Object.assign({}, n, { fixAria: n.action === 'Merge' ? 'Merge ' + n.title : 'Find details for ' + n.title, shown: /\.\w+$/.test(n.title) ? midEllipsis(n.title, 24) : n.title, hasCover: !!n.cover, noCover: !n.cover, fix: function () {
+        var before = self.state.needs;
+        self.setState({ needs: before.filter(function (x) { return x !== k; }) });
+        self.say(n.done, 'Undo', function () { self.setState({ needs: before }); });
+      } });
+    });
+    var dlBooks = allBooks.filter(function (b) { return b.downloaded; });
+    var sheetTitles = { stopJob: 'Stop making the audiobook?', bookActions: 'Book actions', approve: 'Make a new audiobook', formats: 'Formats', chapters: 'Chapters', profiles: 'Librarian’s name', edit: 'Edit card', choice: 'Choose' };
+
+    // Choice sheets (settings)
+    var radio = function (on) { return on ? 'radio on' : 'radio'; };
+    var choice = { title: '', note: '', hasNote: false, options: [], hasConfirm: false, instant: false, confirm: function () {}, confirmLabel: '' };
+    if (st.choice === 'newCards') choice = { title: 'New cards a day', instant: true, hasNote: true, note: 'Reviews of cards you’ve already seen are never limited.', hasConfirm: false, confirm: function () {}, confirmLabel: '',
+      options: NEW_CARDS.map(function (n, k) { return { label: String(n[0]), detail: n[1], hasDetail: true, aria: st.newCards === k ? 'true' : 'false', tab: st.newCards === k ? '0' : '-1', radio: radio(st.newCards === k), pick: function () { self.setState({ newCards: k, sheet: null }); } }; }) };
+    if (st.choice === 'appearance') choice = { title: 'Appearance', instant: true, hasNote: false, note: '', hasConfirm: false, confirm: function () {}, confirmLabel: '',
+      options: APPEARANCE.map(function (a, k) { return { label: a[0], detail: a[1], hasDetail: !!a[1], aria: st.appearance === k ? 'true' : 'false', tab: st.appearance === k ? '0' : '-1', radio: radio(st.appearance === k), pick: function () { self.setState({ appearance: k, sheet: null }); } }; }) };
+    var instantChoice = function (title, list, cur, key) {
+      return { title: title, instant: true, hasNote: false, note: '', hasConfirm: false, confirm: function () {}, confirmLabel: '',
+        options: list.map(function (lab, k) { return { label: lab, detail: '', hasDetail: false, aria: cur === k ? 'true' : 'false', tab: cur === k ? '0' : '-1', radio: radio(cur === k), pick: function () { var o = { sheet: null }; o[key] = key === 'speed' ? SPEEDS[k] : k; self.setState(o); } }; }) };
+    };
+    if (st.choice === 'speed') choice = instantChoice('Playback speed', SPEEDS.map(function (s) { return s + '×'; }), SPEEDS.indexOf(st.speed), 'speed');
+    if (st.choice === 'sleep') choice = instantChoice('Sleep timer', SLEEP, st.sleep, 'sleep');
+    if (st.choice === 'anki') {
+      var mobyCount = st.cards.length;
+      choice = { title: 'Export to Anki', instant: false, hasNote: true, note: 'Cards keep their schedule and a link back to the passage.', hasConfirm: true, confirmLabel: 'Export',
+        options: [['all', 'All decks', totalCards + ' cards from 4 books'], ['moby', 'Moby-Dick only', mobyCount + ' cards']].map(function (o) { return { label: o[1], detail: o[2], hasDetail: true, aria: st.ankiScope === o[0] ? 'true' : 'false', tab: st.ankiScope === o[0] ? '0' : '-1', radio: radio(st.ankiScope === o[0]), pick: function () { self.setState({ ankiScope: o[0] }); } }; }),
+        confirm: function () { var n = self.state.ankiScope === 'all' ? totalCards : mobyCount; self.setState({ sheet: null }); self.say('Saved carrel-cards.apkg with ' + n + ' cards.', 'Share', function () { self.say('This opens Android’s share sheet.'); }); } };
+    }
+
+    var JOB_SO_FAR = 4.2; // what the running sample job has cost so far; it counts as it happens
+    var spentNow = st.spent + (st.job ? JOB_SO_FAR : 0);
+    var showBar = is.library || is.study || is.settings;
+    var showMini = showBar || is.deck || is.sources;
+    var toast = st.toast;
+    var fabOn = st.ai && is.book && !toast;
+    var scrollPad = toast && showBar ? '168px' : '104px';
+    var snackBottom = is.reader ? (st.readAlong ? '80px' : '48px') : is.deck ? (due.length ? '88px' : '16px') : is.review ? '104px' : is.librarian ? '128px' : '16px';
+    var editingSuspended = editing && editing.suspended;
+
+    return {
+      theme: dark ? 'dark' : 'light',
+      is: is, moby: COVERS.moby, mobyThumb: THUMBS.moby, thumbs: THUMBS,
+      screenRef: function (el) { self.screenEl = el; },
+      tabs: { library: root === 'library' ? 'page' : 'false', study: root === 'study' ? 'page' : 'false', settings: root === 'settings' ? 'page' : 'false' },
+      showBar: showBar, showMini: showMini, showBottom: showBar || showMini, scrollPad: scrollPad, miniGap: showBar ? 'var(--space-2)' : 'var(--space-3)',
+      fabInBar: false, fabFloat: fabOn, fabExtended: is.book && !st.scrolled, fabText: 'Ask ' + st.librarian,
+      fabClass: is.book && !st.scrolled ? 'fab ext' : 'fab',
+      hasToastBar: !!toast && !st.sheet && (showBar || showMini), hasToastFloat: !!toast && !st.sheet && !(showBar || showMini), snackBottom: snackBottom,
+      toast: { text: toast ? toast.text : '', hasAction: !!(toast && toast.action), action: toast ? toast.action : '', act: function () { var f = self.state.toast && self.state.toast.fn; self.setState({ toast: null }); if (f) f(); } },
+      ai: st.ai, aiChecked: st.ai ? 'true' : 'false', switchClass: st.ai ? 'switch on' : 'switch', askLabel: askLabel, librarianName: st.librarian,
+      goLibrary: function () { self.tab('library'); }, goStudy: function () { self.tab('study'); }, goSettings: function () { self.tab('settings'); },
+      back: function () { self.back(); },
+      onScroll: function (ev) { if (is.library) self.libTop = ev.target.scrollTop; var s = ev.target.scrollTop > (is.book ? 36 : 44); if (s !== self.state.scrolled) self.setState({ scrolled: s }); },
+      libRef: function (el) { self.libEl = el; },
+      barClass: 'topbar' + (st.scrolled ? ' lift' : ''),
+      rootBarClass: 'topbar clear' + (st.scrolled ? ' lift' : ''),
+
+      // Library
+      query: st.query, onQuery: function (ev) { self.setState({ query: ev.target.value, textAll: false }); }, clearQuery: function () { self.setState({ query: '', textAll: false }); },
+      searching: !!q, notSearching: !q, queryShown: st.query.trim(), dlOnly: st.dlOnly, notDlOnly: !st.dlOnly,
+      searchScope: q.length < 2 ? (st.dlOnly ? 'Searching titles and authors on this phone.' : 'Searching titles and authors.') : st.dlOnly ? 'Searched the ' + plural(dlBooks.length, 'book') + ' on this phone.' : 'Searched titles, authors and the text of 412 books.',
+      results: results, textResults: textResults, hasBookResults: results.length > 0, hasTextResults: textResults.length > 0,
+      noBookLine: !!q && !results.length && textResults.length > 0, noTextLine: !!q && results.length > 0 && !textResults.length,
+      noTextText: q.length < 2 ? 'Type another letter to search inside books.' : 'No passages match.',
+      noResults: !!q && !results.length && !textResults.length, noResultsTitle: 'Nothing matches “' + st.query.trim() + '”',
+      noResultsBody: q.length < 2 ? 'Type another letter to search inside books too.' : st.dlOnly ? 'Only books on this phone were searched.' : 'Check the spelling, or try fewer words.',
+      textGroupLabel: 'In the text · ' + textTotal, mobyThumbSmall: THUMBS.moby,
+      textMore: textTotal > textResults.length, textMoreLabel: 'Show all ' + textTotal + ' passages', showAllText: function () { self.setState({ textAll: true }); },
+      dlOnlyPressed: st.dlOnly ? 'true' : 'false', toggleDlOnly: function () { self.setState({ dlOnly: !self.state.dlOnly }); },
+      showDlOnly: !q && st.dlOnly, deckShadow: st.scrolled ? '0 1px 0 var(--border)' : 'none', showShelves: !q && !st.dlOnly, dlBooks: dlBooks,
+      continueBooks: allBooks.slice(0, 3), recentBooks: allBooks.slice(3),
+      toastShelves: function () { self.say('Shelves aren’t in this prototype.'); }, toastAuthors: function () { self.say('Browsing by author isn’t in this prototype.'); },
+      mobyNoAuthor: SHELF.moby, searchScopeShown: q.length < 2 || st.dlOnly,
+      toastAllBooks: function () { self.say('The full library grid isn’t in this prototype.'); },
+      toastDownloads: function () { self.say(st.downloaded ? 'On this phone: Moby-Dick and The Odyssey, 1.4 GB.' : 'On this phone: The Odyssey, 1.0 GB.'); },
+      downloadsCaption: st.downloaded ? '2 books · 1.4 GB on this phone' : '1 book · 1.0 GB on this phone',
+
+      // Book
+      downloaded: st.downloaded, notDownloaded: !st.downloaded, readLabel: 'Read',
+      openBookActions: function () { self.setState({ sheet: 'bookActions' }); },
+      openFormats: function () { self.setState({ sheet: 'formats' }); },
+      openReader: function () { self.go('reader', { readAlong: false, playing: false, placeMark: true }); },
+      hasAudioPos: st.elapsed > 0, audioRowLabel: st.playing ? 'Now playing · ' + leftAt(CH_LEN - e) + ' left' : 'Listened to ' + fmt(e) + ' of ' + fmt(CH_LEN),
+      bookPad: toast ? '168px' : '96px',
+      openPlayer: function () { self.go('player'); },
+      listen: function () { if (self.state.playing) self.setState({ playing: false }); else self.go('player', { playing: true }); },
+      notPlaying: !st.playing, listenLabel: 'Listen', listenAria: st.playing ? 'Pause audiobook' : 'Listen to audiobook',
+      fabBottom: toast ? '92px' : '24px',
+      openDeck: function () { self.go('deck', { filter: 'all' }); },
+      openLibrarian: function () {
+        // From a book, continue that book's latest chat (or start one); elsewhere, the last chat.
+        if (is.book) { var mc = self.state.chats.filter(function (c) { return c.moby && c.messages.length; }).sort(function (x, y) { return (y.at || 0) - (x.at || 0); })[0]; if (mc) { self.go('librarian', { chatId: mc.id }); return; } }
+        self.go('librarian');
+      },
+      toastNotes: function () { self.say('Notes and highlights aren’t in this prototype.'); },
+      deckDueLabel: due.length ? due.length + ' due' : active.length + ' cards',
+
+      // Playback
+      playing: st.playing, playIcon: st.playing ? 'pause' : 'play', playLabel: st.playing ? 'Pause' : 'Play',
+      togglePlay: function () { self.setState({ playing: !self.state.playing }); },
+      back30: function () { self.setState({ elapsed: Math.max(0, self.state.elapsed - 30) }); },
+      fwd30: function () { self.setState({ elapsed: Math.min(CH_LEN, self.state.elapsed + 30) }); },
+      onSeek: function (ev) { self.setState({ elapsed: Number(ev.target.value) }); },
+      elapsedInt: Math.round(e), chapterPct: pct(e / CH_LEN), chapterPctNum: Math.round(e / CH_LEN * 100), elapsedLabel: fmt(e), chapterRemaining: '-' + fmt(CH_LEN - e), readLeftLabel: 'About 6 min left in chapter',
+      chapterLeftLabel: leftAt(CH_LEN - e) + ' left in chapter', chapterLeftShort: leftAt(CH_LEN - e) + ' left',
+      bookLeftLabel: leftAt(BOOK_LEFT - (e - 112)) + ' left in book',
+      nowPlayingLabel: (st.playing ? 'Now playing · ' : 'Paused · ') + leftAt(CH_LEN - e) + ' left' + (st.speed === 1 ? '' : ' at ' + speedLabel),
+      chaptersSub: '135 chapters · ' + leftAt(BOOK_LEFT - (e - 112)) + ' left' + (st.speed === 1 ? '' : ' at ' + speedLabel),
+      prevChapter: function () { if (self.state.elapsed > 3) self.setState({ elapsed: 0 }); else self.say('This is the first chapter.'); },
+      nextChapter: function () { self.say('Only chapter 1 is in this prototype.'); },
+      speedLabel: speedLabel, sleepLabel: st.sleep ? SLEEP[st.sleep] : 'Sleep',
+      openSpeed: function () { self.setState({ sheet: 'choice', choice: 'speed' }); },
+      openSleep: function () { self.setState({ sheet: 'choice', choice: 'sleep' }); },
+      sleepAria: SLEEP[st.sleep],
+      openChapters: function () { self.setState({ sheet: 'chapters' }); },
+      readAlong: st.readAlong, notReadAlong: !st.readAlong,
+      startReadAlong: function () { self.setState({ readAlong: true, playing: true }); },
+      toggleReadAlong: function () { var on = !self.state.readAlong; self.setState({ readAlong: on, playing: on }); },
+      readAlongPressed: st.readAlong ? 'true' : 'false', readAlongBtnClass: st.readAlong ? 'iconbtn on' : 'iconbtn',
+      ruleRef: function (el) { self.ruleEl = el; },
+      pageClass: 'page scroll' + (st.readerScrolled ? ' scrolled' : ''),
+      para3: PARA3, raTitle: st.playing ? 'Reading along' : 'Paused',
+      stopReadAlong: function () { self.setState({ readAlong: false, playing: false }); },
+      readAlongFromPlayer: function () { self.go('reader', { readAlong: true }); },
+      openReaderChapters: function () { self.setState({ sheet: 'chapters' }); },
+      sentences: SENTENCES.map(function (t, k) { return clause(t, k, st.readAlong && k === sIdx); }),
+      para2: PARA2.map(function (t, k) { return clause(t, SENTENCES.length + k, st.readAlong && SENTENCES.length + k === sIdx); }),
+      raCaption: sIdx < 0 ? (e >= SYNC_END ? 'Text not synced past here in this sample' : 'Synced text starts at 1:10') : leftAt(CH_LEN - e) + ' left in chapter',
+      readerScrolled: st.readerScrolled,
+      onReaderScroll: function (ev) { if (Date.now() > (self.quietUntil || 0) && self.state.placeMark) self.setState({ placeMark: false }); if (!self.state.readAlong && self.state.searchHit == null && !self.state.cite && Date.now() > (self.quietUntil || 0)) self.readTop = ev.target.scrollTop; var s = ev.target.scrollTop > 24; if (s !== self.state.readerScrolled) self.setState({ readerScrolled: s }); },
+      pageRef: function (el) { self.pageEl = el; },
+      toastText: function () { self.say('Font, size, spacing and page colour live here.'); },
+      toastSearch: function () { self.say('Search inside the book isn’t in this prototype.'); },
+      chapters: CHAPTERS.map(function (c) { var cur = c[0] === '1'; return { n: c[0], title: c[1], len: c[2], current: cur, aria: cur ? 'true' : 'false', titleCls: cur ? 'body-strong accent' : 'body', pick: function () { self.setState({ sheet: null }); if (!cur) self.say('Only chapter 1 is in this prototype.'); } }; }),
+
+      // Study
+      hasDue: due.length > 0, dueShort: due.length + ' due',
+      dueTitle: due.length ? (due.length === 1 ? '1 card due' : due.length + ' cards due') : soon.length ? 'Caught up for now' : 'You’re all caught up',
+      dueCaption: due.length ? 'About ' + plural(Math.max(1, Math.round(due.length / 2)), 'minute') + ' · all from Moby-Dick' : soon.length ? plural(soon.length, 'Moby-Dick card') + ' come back in 10 minutes.' : 'Next review tomorrow, from The Odyssey.',
+      startReview: function () { self.startReview(); },
+      totalCardsLabel: totalCards + ' cards',
+      mobyDeckLabel: plural(st.cards.length, 'card') + (suspended.length ? ' · ' + suspended.length + ' suspended' : '') + (!due.length && soon.length ? ' · ' + soon.length + ' due in 10 minutes' : ''),
+      toastOtherDeck: function () { self.say('Only the Moby-Dick deck is wired up in this prototype.'); },
+      dueMinutes: 'About ' + plural(Math.max(1, Math.round(due.length / 2)), 'minute'), showDueCard: due.length > 0 && st.filter !== 'suspended',
+      filterOpts: [['all', 'All', st.cards.length], ['due', 'Due', due.length], ['suspended', 'Suspended', suspended.length]].map(function (o) { return { word: o[1], count: o[2] || '', pressed: st.filter === o[0] ? 'true' : 'false', pick: function () { self.setState({ filter: o[0] }); } }; }),
+      deckGroups: [['New', due.filter(function (c) { return c.isNew; })], ['Due now', due.filter(function (c) { return !c.isNew; })],
+        ['Later', active.filter(function (c) { return !c.due; }).map(function (c, k) { return [c, k]; }).sort(function (x, y) { return (daysOf(x[0]) - daysOf(y[0])) || (x[1] - y[1]); }).map(function (x) { return x[0]; })],
+        ['Suspended', suspended]].filter(function (gp) {
+        return gp[1].length && (st.filter === 'all' || (st.filter === 'due' && (gp[0] === 'Due now' || gp[0] === 'New')) || (st.filter === 'suspended' && gp[0] === 'Suspended'));
+      }).map(function (gp) {
+        var showCount = !((gp[0] === 'Due now') && due.length > 0 && st.filter !== 'suspended' && !due.some(function (c) { return c.isNew; }));
+        return { label: gp[0] + (showCount ? ' · ' + gp[1].length : ''), items: gp[1].map(function (c) {
+          var w = c.suspended ? '' : c.due ? '' : c.soon ? 'In 10 minutes' : c.when.replace('Due in', 'In').replace('Due tomorrow', 'Tomorrow');
+          return { front: c.front, when: w, hasMeta: !!w, edit: function () { self.openEdit(c); } };
+        }) };
+      }),
+      deckEmpty: deckList.length === 0,
+      deckEmptyTitle: st.filter === 'suspended' ? 'No suspended cards' : st.filter === 'due' ? 'Nothing due' : 'No cards yet',
+      deckEmptyBody: st.filter === 'suspended' ? 'Suspend a card to keep it out of reviews without deleting it.' : st.filter === 'due' ? (soon.length ? plural(soon.length, 'card') + ' to try again in 10 minutes.' : 'You’re all caught up on Moby-Dick.') : !st.ai ? 'Tap + to write one.' : 'Tap + to write one, or ask the librarian.',
+      newCard: function () { self.openEdit(null); },
+      reviewDueLabel: 'Review ' + due.length + (due.length === 1 ? ' card' : ' cards'),
+
+      // Review
+      reviewActive: reviewActive, reviewDone: is.review && !reviewCard,
+      card: reviewCard || { front: '', back: '' },
+      cardAria: st.revealed ? 'Card, answer shown' : 'Card. Tap to show the answer',
+      revealed: st.revealed, notRevealed: !st.revealed,
+      reveal: function () { self.setState({ revealed: true }); },
+      grades: GRADES.map(function (g) { return { label: g[0], next: g[1], cls: 'grade', aria: g[0] + (g[2] ? ', try again in 10 minutes' : ', next in ' + g[1]), pick: function () { self.grade(g); } }; }),
+      canUndoGrade: is.review && !!st.lastGrade, ansRef: function (el) { self.ansEl = el; }, doneRef: function (el) { self.doneEl = el; }, undoGrade: function () { self.undoGrade(); }, undoAria: st.lastGrade ? 'Undo “' + st.lastGrade.label + '”' : 'Undo',
+      reviewCounter: isRepeat ? 'Again · ' + repeatsLeft + ' left' : Math.min(st.seen.length + 1, uniq.length) + ' of ' + uniq.length,
+      reviewPct: pct(uniq.length ? doneCount / uniq.length : 0), reviewDoneCount: doneCount, reviewTotal: uniq.length,
+      qRef: function (el) { self.qEl = el; },
+      qAria: reviewCard ? (isRepeat ? 'Again. ' : 'Card ' + Math.min(st.seen.length + 1, uniq.length) + ' of ' + uniq.length + '. ') + reviewCard.front : '',
+      reviewTitlePad: reviewActive ? '0' : 'var(--space-3)',
+      reviewTitle: reviewActive ? 'Review · ' + (isRepeat ? 'again, ' + repeatsLeft + ' left' : Math.min(st.seen.length + 1, uniq.length) + ' of ' + uniq.length) : 'Review',
+      reviewDoneText: doneCount + ' of ' + uniq.length + ' completed',
+      doneTitle: due.length || soon.length ? 'Review complete' : 'All done for today', hasDoneSummary: st.seen.length > 0, showReviewBar: reviewActive,
+      doneStat: nextLabel,
+      editCurrent: function () { if (reviewCard) self.openEdit(reviewCard); },
+      doneSummary: 'You remembered ' + firstTry + ' of ' + st.seen.length + ' on the first try.',
+      keepReading: function () { self.setState({ stack: ['library', 'book', 'reader'], readAlong: false, playing: false, sheet: null, searchHit: null }); },
+
+      // Librarian
+      msgRef: function (el) { self.msgEl = el; },
+      chatAbout: chatAbout,
+      chatContext: chat.moby ? 'Moby-Dick · no spoilers' : chat.about,
+      scopeAria: st.librarian + '. ' + (chat.moby ? 'Moby-Dick, up to where you are. About spoilers' : chat.about),
+      noDueNow: due.length === 0, reviewNowLabel: due.length ? 'Review ' + due.length + (due.length === 1 ? ' card' : ' cards') : 'Nothing due',
+      explainScope: function () { self.say(chat.moby ? self.state.librarian + ' reads only as far as you’ve got, in the book or the audiobook: chapter 1, paragraph 2.' : 'This chat is about ' + chatAbout + '.'); },
+      chatEmpty: chat.messages.length === 0,
+      messages: chat.messages.map(function (m) {
+        return { you: m.role === 'you', lib: m.role !== 'you', text: m.text, name: m.name || st.librarian, hasActions: !!m.hasActions,
+          cites: (m.cites || []).map(function (c) { return { label: c.label, open: function () { if (chat.moby) { var hits = (c.phrases || []).map(function (ph) { for (var k = 0; k < ALL_TEXT.length; k++) { var ix = ALL_TEXT[k].indexOf(ph); if (ix >= 0) return { at: k, start: ix, len: ph.length }; } return null; }).filter(Boolean);
+              self.go('reader', { readAlong: false, playing: false, cite: 'p1', searchHit: hits.length ? hits : null }); self.say('Opened at ' + c.label.toLowerCase() + '. Your place is kept.'); } else self.say('Only Moby-Dick opens in this prototype.'); } }; }),
+          review: function () { self.startReview(); }, deck: function () { self.go('deck', { filter: 'all' }); } };
+      }),
+      typing: st.typing, suggestions: sugg.map(function (s) { return { text: s[0], long: s[1], ask: function () { self.send(s[1], true); } }; }),
+      chipsRef: function (el) { self.chipsEl = el; }, onChipsScroll: function () { self.chipsMore(); },
+      toastHold: function () { self.holdToast(); }, toastRelease: function () { self.releaseToast(); }, hasSuggestions: sugg.length > 0 && !st.typing,
+      showSuggChips: sugg.length > 0 && !st.typing && chat.messages.length > 0,
+      composerPlaceholder: 'Ask about ' + chatAbout,
+      draft: draft, onDraft: function (ev) { var d = Object.assign({}, self.state.drafts); d[self.state.chatId] = ev.target.value; self.setState({ drafts: d }); },
+      sendDisabled: !draft.trim() || st.typing,
+      onSend: function (ev) { ev.preventDefault(); self.send(self.state.drafts[self.state.chatId] || ''); },
+      openChats: function () { self.setState({ chatQuery: '' }); self.go('chats'); },
+      newChat: function () {
+        var n = self.state.newChats + 1, id = 'n' + n;
+        var fresh = { id: id, at: self.state.clock + 1, title: 'New chat', about: 'Moby-Dick', when: 'Now', group: 'Today', moby: true, messages: [], used: [] };
+        var stack = self.state.stack[self.state.stack.length - 1] === 'chats' ? self.state.stack.slice(0, -1) : self.state.stack;
+        self.setState({ chats: [fresh].concat(self.state.chats), chatId: id, newChats: n, stack: stack, clock: self.state.clock + 1 });
+      },
+      chatQuery: st.chatQuery, onChatQuery: function (ev) { self.setState({ chatQuery: ev.target.value }); },
+      clearChatQuery: function () { self.setState({ chatQuery: '' }); },
+      chatSearching: !!cq, chatQueryShown: st.chatQuery.trim(),
+      chatGroups: groups, noChats: groups.length === 0,
+
+      // Settings
+      toastServer: function () { self.say('Server address, account and app updates live here.'); },
+      openSources: function () { self.go('sources'); },
+      sourcesCaption: '3 watched folders',
+      hasNeeds: needs.length > 0, needsCount: needs.length, needsBadge: needs.length + (needs.length === 1 ? ' needs' : ' need') + ' a look',
+      newCardsLabel: String(NEW_CARDS[st.newCards][0]),
+      openNewCards: function () { self.setState({ sheet: 'choice', choice: 'newCards' }); },
+      openAnki: function () { self.setState({ sheet: 'choice', choice: 'anki' }); },
+      openAppearance: function () { self.setState({ sheet: 'choice', choice: 'appearance' }); },
+      choice: choice,
+      aiCaption: st.ai ? 'You approve audiobook costs first. Chats and AI-made cards use your monthly budget.' : st.job ? 'Nothing new is sent to an AI service. The audiobook already being made carries on; you can stop it from the book.' : 'Nothing is sent to an AI service.',
+      spendLabel: '$' + spentNow.toFixed(2) + ' of your $10 monthly limit', leftLabel: '$' + Math.max(0, 10 - spentNow).toFixed(2) + ' left',
+      toggleAi: function () { self.setState({ ai: !self.state.ai }); },
+      openProfiles: function () { self.setState({ sheet: 'profiles', nameDraft: self.state.librarian }); },
+      nameDraft: st.nameDraft, onNameDraft: function (ev) { self.setState({ nameDraft: ev.target.value }); },
+      saveName: function (ev) { ev.preventDefault(); var n = (self.state.nameDraft || '').trim().slice(0, 24) || 'Carrel'; self.setState({ librarian: n, sheet: null }); if (n !== st.librarian) self.say('Your librarian is now called ' + n + '.'); },
+      resetName: function () { self.setState({ nameDraft: 'Carrel' }); }, nameIsDefault: (st.nameDraft || '').trim() === 'Carrel',
+      toastProviders: function () { self.say('AI services, models and the monthly limit are set here.'); },
+      appearance: APPEARANCE[st.appearance][0],
+
+      // Sources
+      sources: [
+        { name: 'Books', path: '/srv/books · 318 books' },
+        { name: 'Calibre library', path: '/srv/calibre · 61 books' },
+        { name: 'Libation', path: '/srv/libation · 33 audiobooks' }
+      ].map(function (s) { return Object.assign({}, s, { open: function () { self.say(s.name + ' isn’t editable in this prototype.'); } }); }),
+      addSource: function () { self.say('This opens a folder picker on your server.'); },
+      scanNow: function () { self.setState({ scanned: true }); self.say('Checked 3 folders. Nothing new.'); },
+      scanLabel: st.scanned ? 'Last checked just now' : 'Last checked 2 minutes ago',
+      needs: needs, noNeeds: needs.length === 0, needsLabel: 'Needs a look' + (needs.length ? ' · ' + needs.length : ''),
+      recentAdds: [
+        { cover: THUMBS.mid, title: 'Middlemarch', note: 'Ebook, from Books' },
+        { cover: THUMBS.ody, title: 'The Odyssey', note: 'Audiobook, joined to your ebook' },
+        { cover: THUMBS.pride, title: 'Pride and Prejudice', note: 'Ebook, from Calibre library' }
+      ],
+
+      // Sheets
+      sheetOpen: !!st.sheet, sheetTitle: sheetTitles[st.sheet] || '',
+      sheetRef: function (el) { self.sheetEl = el; },
+      sheetKey: function (ev) {
+        if (ev.key === 'Escape') { self.setState({ sheet: null }); return; }
+        if (/^Arrow(Up|Down)$/.test(ev.key) && ev.target.getAttribute && ev.target.getAttribute('role') === 'radio') {
+          var all = [].slice.call(ev.target.parentNode.parentNode.querySelectorAll('[role="radio"]')), i = all.indexOf(ev.target);
+          var nx = all[(i + (ev.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length];
+          if (nx) { ev.preventDefault(); all.forEach(function (b) { b.tabIndex = b === nx ? 0 : -1; }); nx.focus(); }
+        }
+      },
+      sheet: { stopJob: st.sheet === 'stopJob', bookActions: st.sheet === 'bookActions', approve: st.sheet === 'approve', formats: st.sheet === 'formats', chapters: st.sheet === 'chapters', profiles: st.sheet === 'profiles', edit: st.sheet === 'edit', choice: st.sheet === 'choice' },
+      closeSheet: function () { self.setState({ sheet: null }); },
+      openApprove: function () { self.setState({ sheet: 'approve' }); },
+      approveJob: function () { self.setState({ sheet: null, job: 'audiobook' }); self.say('Making the audiobook, up to $64. Carrel will tell you when it’s ready.'); },
+      jobRunning: st.job === 'audiobook', canMakeAudiobook: st.ai && !st.job, jobCaption: '$4.20 so far · up to $64 · about 3 hours left',
+      askStopJob: function () { self.setState({ sheet: 'stopJob' }); },
+      stopJob: function () { self.setState({ sheet: null, job: null, spent: Math.round((self.state.spent + JOB_SO_FAR) * 100) / 100 }); self.say('Stopped. The $4.20 already spent isn’t refunded.'); },
+      // You read further in the ebook than you've listened: offer a one-tap jump (never automatic).
+      showJump: !st.jumpHidden && st.elapsed < SENT_AT[ALL_TEXT.length - 1], jumpToRead: function () { self.setState({ elapsed: SENT_AT[ALL_TEXT.length - 1], jumpHidden: true }); }, hideJump: function () { self.setState({ jumpHidden: true }); },
+      toastSync: function () { self.setState({ sheet: null }); self.say('Text and audio are already in sync.'); },
+      toastConvert: function () { self.setState({ sheet: null }); self.say('Converting isn’t in this prototype.'); },
+      downloadLabel: st.downloaded ? 'Remove from this phone' : 'Download to this phone',
+      downloadCaption: st.downloaded ? 'Frees 412 MB. It still streams from your server.' : 'Ebook and audiobook, 412 MB',
+      toggleDownload: function () {
+        var d = !self.state.downloaded; self.setState({ downloaded: d, sheet: null });
+        if (d) self.say('Downloading Moby-Dick.');
+        else self.say('Removed from this phone.', 'Undo', function () { self.setState({ downloaded: true }); });
+      },
+      toastShelf: function () { self.setState({ sheet: null }); self.say('Shelves aren’t in this prototype.'); },
+      toastEdit: function () { self.setState({ sheet: null }); self.say('Editing details isn’t in this prototype.'); },
+      toastDelete: function () { self.setState({ sheet: null }); self.say('Deleting is turned off in this prototype.'); },
+      formats: [
+        { name: 'EPUB', detail: 'Ebook · 1.1 MB · opens when you read' },
+        { name: 'KFX', detail: 'Kindle file · stored, can’t be opened here' },
+        { name: 'M4B', detail: 'Audiobook · 410 MB · plays when you listen' }
+      ].map(function (f) { return Object.assign(f, { pick: function () { self.say(f.name === 'KFX' ? 'KFX can’t be opened here. Convert it from the book’s menu.' : f.name + ' is the file Carrel opens.'); } }); }),
+
+      // Card editor
+      editTitle: editing ? 'Edit card' : 'New card',
+      editExisting: !!editing,
+      editFront: st.editFront, editBack: st.editBack,
+      onEditFront: function (ev) { self.setState({ editFront: ev.target.value, editErr: Object.assign({}, self.state.editErr, { front: false }) }); },
+      onEditBack: function (ev) { self.setState({ editBack: ev.target.value, editErr: Object.assign({}, self.state.editErr, { back: false }) }); },
+      frontErr: !!st.editErr.front, backErr: !!st.editErr.back,
+      frontInvalid: st.editErr.front ? 'true' : 'false', backInvalid: st.editErr.back ? 'true' : 'false',
+      suspendLabel: editingSuspended ? 'Unsuspend' : 'Suspend',
+      suspendCaption: editingSuspended ? 'It will come up in reviews again.' : 'Keep it out of reviews without deleting it.',
+      editSuspendedAria: st.editSuspended ? 'true' : 'false', editSwitchClass: st.editSuspended ? 'switch on' : 'switch',
+      toggleEditSuspended: function () { self.setState({ editSuspended: !self.state.editSuspended }); },
+      saveCard: function (ev) {
+        ev.preventDefault();
+        var f = self.state.editFront.trim(), b = self.state.editBack.trim(), sus = self.state.editSuspended, id = self.state.editId;
+        if (!f || !b) {
+          self.setState({ editErr: { front: !f, back: !b } });
+          self.later(function () { var el = document.getElementById(!f ? 'card-front' : 'card-back'); if (el) el.focus(); }, 0);
+          return;
+        }
+        if (id) {
+          var old = self.state.cards.find(function (c) { return c.id === id; }), idx = self.state.cards.indexOf(old), qBefore = self.state.queue;
+          var changedSus = !!old && old.suspended !== sus;
+          self.setState({ cards: self.state.cards.map(function (c) { return c.id === id ? Object.assign({}, c, { front: f, back: b, suspended: sus }) : c; }), queue: sus ? self.dropFromQueue(id) : self.state.queue, sheet: null, revealed: changedSus ? false : self.state.revealed });
+          if (changedSus) self.say(sus ? 'Card suspended.' : 'Card back in reviews.', 'Undo', function () { self.restoreCard(Object.assign({}, old, { front: f, back: b }), idx, qBefore); });
+          else self.say('Card saved.');
+        } else {
+          self.setState({ cards: [{ id: self.state.nextId, front: f, back: b, due: !sus, when: '', suspended: sus, isNew: true }].concat(self.state.cards), nextId: self.state.nextId + 1, sheet: null });
+          self.say('Card added to the deck.');
+        }
+      },
+      deleteCard: function () {
+        var id = self.state.editId, old = self.state.cards.find(function (c) { return c.id === id; }), idx = self.state.cards.indexOf(old), qBefore = self.state.queue;
+        self.setState({ cards: self.state.cards.filter(function (c) { return c.id !== id; }), queue: self.dropFromQueue(id), sheet: null, revealed: false });
+        self.say('Card deleted.', 'Undo', function () { self.restoreCard(old, idx, qBefore); });
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>

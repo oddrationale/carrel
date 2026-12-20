@@ -1,0 +1,981 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Carrel Android prototype</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/carrel/tokens.css">
+<link rel="stylesheet" href="ds/carrel/components/bundle.css">
+<script src="ds/carrel/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&amp;family=Geist+Mono:wght@400..500&amp;family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&amp;display=swap">
+<style>
+body{margin:0}
+/* Prototype type scale (proposed for the design system): 16/24 body, 14/20 supporting, 12/16 labels only */
+.ui{font-family:var(--font-sans);--snack-bg:#2b2b29;--snack-ink:#f4f4f2;--snack-action:#8fdcc2;--fab-bg:#cdebe0;--fab-ink:#0f4536;--tonal:#e3f1ec}
+.ui[data-theme="dark"]{--snack-bg:#e9e9e7;--snack-ink:#1c1c1a;--snack-action:#1d6b57;--fab-bg:#1f4a3e;--fab-ink:#c9f0e2;--tonal:#16302a}
+.ui .display{font-size:32px;line-height:40px}
+.ui .title{font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em}
+.ui .heading{font-size:18px;line-height:24px;font-weight:600}
+.ui .body{font-size:16px;line-height:24px}
+.ui .body-strong{font-size:16px;line-height:24px;font-weight:500}
+.ui .caption{font-size:14px;line-height:20px}
+.ui .label{font-size:12px;line-height:16px;font-weight:500;letter-spacing:0.02em}
+.ui .time{font-family:var(--font-sans);font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.muted{color:var(--text-muted)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.scroll{overflow-y:auto;scrollbar-width:none}
+.scroll>*{flex-shrink:0}
+.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.accent{color:var(--accent)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+/* Top bars: large (tab roots) and small (everything else), both 64dp */
+.topbar{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:var(--space-1);height:64px;padding:0 var(--space-1);flex:none;box-sizing:border-box;background:var(--bg)}
+.topbar .bar-title{flex:1;min-width:0;margin:0 0 0 var(--space-3);font-size:22px;line-height:28px;font-weight:500;letter-spacing:-0.01em}
+.topbar.clear{background:transparent}.topbar.clear.lift{background:var(--bg)}
+.bigtitle.tuck{margin-top:-28px}
+.topbar.clear:not(.lift)+.bigtitle.tuck{position:relative;z-index:3;pointer-events:none;margin-right:64px}
+.topbar.lift{box-shadow:0 1px 0 var(--border)}
+.topbar .fadein{opacity:0;transition:opacity 150ms ease-out}
+.topbar.lift .fadein{opacity:1}
+.bigtitle{margin:0;padding:0 var(--space-4) var(--space-3)}
+.iconbtn{position:relative;display:flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none;padding:0;border:0;border-radius:var(--radius-full);background:none;color:var(--text);cursor:pointer}
+.iconbtn:hover{background:var(--surface-muted)}
+
+/* Buttons */
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);min-height:48px;padding:0 var(--space-6);border:1px solid var(--border-strong);border-radius:var(--radius-full);background:transparent;color:var(--text);font-size:16px;line-height:24px;font-weight:500;white-space:nowrap;cursor:pointer;box-sizing:border-box}
+.btn:hover{background:var(--surface-muted)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.tonal{background:var(--tonal);border-color:transparent;color:var(--text)}
+.btn.text{border-color:transparent;padding:0 var(--space-3);color:var(--accent)}
+.btn.text.danger{color:var(--danger)}
+.btn.sm{height:40px;min-height:40px;padding:0 var(--space-4);font-size:14px}
+.btn.sm::after{content:"";position:absolute;inset:-4px 0}
+.btn.block{width:100%}
+.btn:disabled{opacity:.45;cursor:default;filter:none}
+
+/* Lists */
+.row{position:relative;display:flex;align-items:center;gap:var(--space-4);width:100%;min-height:56px;padding:var(--space-2) var(--space-4);border:0;background:none;color:var(--text);text-align:left;cursor:pointer;box-sizing:border-box}
+.row:hover{background:var(--surface-muted)}
+.row.tall{min-height:72px}
+.row .grow{flex:1;min-width:0;display:flex;flex-direction:column}
+.row .lead{flex:none;display:flex;color:var(--text-muted)}
+.row .trail{flex:none;color:var(--text-muted)}
+.row.danger,.row.danger .lead{color:var(--danger)}
+.row.static{cursor:default}.row.static:hover{background:none}
+.divider{height:1px;margin:var(--space-2) var(--space-4);background:var(--border);flex:none}
+.group-label{display:block;padding:var(--space-6) var(--space-4) var(--space-2);color:var(--accent)}
+.ui .group-label{font-size:14px;line-height:20px;letter-spacing:0;font-weight:600;color:var(--text-muted)}
+.section-head{display:flex;align-items:center;justify-content:space-between;padding:0 var(--space-4)}
+
+/* Covers (typographic placeholders) */
+.cv{position:relative;display:block;flex:none;aspect-ratio:2/3;border-radius:var(--radius-cover);overflow:hidden;box-shadow:var(--shadow-cover);background:var(--surface-muted)}
+.cv img{display:block;width:100%;height:100%;object-fit:cover}
+.cv::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);pointer-events:none}
+[data-theme="dark"] .cv img{filter:brightness(.8)}
+.ui[data-theme="dark"] .btn.primary,.ui[data-theme="dark"] .playbtn{background:#2a7a65;border-color:#2a7a65;color:#fff}
+[data-theme="dark"] .cv::after{box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+.cv.audio{display:flex;align-items:center;justify-content:center;background:var(--tonal);color:var(--accent)}
+
+/* Shelves */
+.shelf{display:flex;flex-direction:column;gap:var(--space-3)}
+.shelf-items{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-4) 14px;padding:0 var(--space-4)}
+.shelf-item{display:flex;flex-direction:column;gap:var(--space-2);min-width:0;padding:0;border:0;background:none;text-align:left;cursor:pointer}
+.shelf-item .t{font-size:14px;line-height:20px;font-weight:500}
+.shelf-item .meta{display:flex;flex-direction:column;gap:2px;min-height:60px}
+.shelf-item .meta .a{margin-top:0}
+.ui[data-theme="dark"] .cv.light img{filter:brightness(.88)}
+.seg .n{font-weight:400;color:var(--text-muted)}
+.duecard{display:flex;align-items:center;gap:var(--space-3);margin:var(--space-2) var(--space-4) var(--space-2);padding:var(--space-3) var(--space-3) var(--space-3) var(--space-4);border-radius:var(--radius-lg);background:var(--tonal)}
+.shelf-item .a{display:flex;align-items:center;gap:var(--space-1);margin-top:-6px;font-size:13px;line-height:18px;color:var(--text-muted)}
+.shelf-item .a svg{flex:none;color:var(--accent)}
+
+/* Progress */
+.ui{--track:#bdbdb6;--track-strong:#8e8e87;--progress:#164838}.ui[data-theme="dark"]{--track:#4a4a51;--track-strong:#6a6a72;--progress:#81e0c5}
+.bar.strong{background:var(--track-strong)}.bar>span{background:var(--progress)!important}
+.bar{display:block;height:4px;border-radius:var(--radius-full);background:var(--track);overflow:hidden}
+.bar>span{display:block;height:100%;min-width:0;border-radius:var(--radius-full);background:var(--accent)}
+.bar.thin{height:4px}
+
+/* Search */
+.search{display:flex;align-items:center;gap:var(--space-2);height:52px;margin:0 var(--space-4);padding:0 var(--space-1) 0 var(--space-4);border-radius:var(--radius-full);background:var(--surface-muted);color:var(--text-muted);box-sizing:border-box}
+.search input{flex:1;min-width:0;height:48px;border:0;background:none;color:var(--text);font:inherit;font-size:16px;outline:none}
+.search input::placeholder{color:var(--text-muted)}
+.search:focus-within{outline:2px solid var(--focus);outline-offset:0}
+mark{background:var(--tonal);color:inherit;border-radius:2px;font-weight:600;text-decoration:underline 2px var(--accent);text-underline-offset:3px}
+
+/* Inline status */
+.avail{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-3);color:var(--text-muted)}
+.avail span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:14px;line-height:20px}
+.tag{display:inline-flex;align-items:center;gap:var(--space-1);height:24px;padding:0 var(--space-2);border-radius:var(--radius-sm);background:var(--surface-muted);color:var(--text-muted);font-size:12px;line-height:16px;font-weight:500;white-space:nowrap}
+.tag.accent{background:var(--tonal);color:var(--text)}
+.tag.warn{background:transparent;color:var(--warning);box-shadow:inset 0 0 0 1px var(--warning)}
+
+/* FAB, nav bar, mini player */
+.fab{display:flex;align-items:center;justify-content:center;width:56px;height:56px;border:0;border-radius:16px;background:var(--fab-bg);color:var(--fab-ink);box-shadow:0 3px 8px rgba(0,0,0,.16),0 1px 3px rgba(0,0,0,.12);cursor:pointer;transition:transform 200ms ease-out}
+.fab:hover{filter:brightness(1.04)}
+.fab.ext{width:auto;gap:var(--space-2);padding:0 var(--space-5,20px) 0 var(--space-4);font-size:14px;line-height:20px;font-weight:600}
+.fabwrap{position:absolute;right:var(--space-4);z-index:3;transition:bottom 200ms ease-out}
+.navbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));height:80px;padding:var(--space-3) 0 var(--space-4);box-sizing:border-box;background:var(--surface);border-top:1px solid var(--border)}
+.tab{display:flex;flex-direction:column;align-items:center;gap:var(--space-1);border:0;background:none;color:var(--text-muted);cursor:pointer}
+.tab .pill{display:flex;align-items:center;justify-content:center;width:64px;height:32px;border-radius:var(--radius-full)}
+.tab[aria-current="page"]{color:var(--text)}
+.tab[aria-current="page"] .pill{background:var(--tonal);color:var(--accent)}
+.tab[aria-current="page"] .label{font-weight:600}
+.mini{position:relative;display:flex;align-items:center;gap:var(--space-3);height:68px;margin:0 var(--space-2) var(--space-2);padding:0 var(--space-1) 0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface);box-shadow:var(--shadow-sheet);overflow:hidden;box-sizing:border-box}
+.mini-open{position:absolute;inset:0;border:0;background:none;cursor:pointer}
+.mini .ctl{position:relative;z-index:1}
+.mini-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--track)}
+.mini-prog span{display:block;height:100%;background:var(--progress)}
+.mini-open:focus-visible{outline-offset:-3px;border-radius:var(--radius-lg)}
+
+/* Snackbar */
+.snack{display:flex;align-items:center;gap:var(--space-2);min-height:48px;padding:var(--space-1) var(--space-2) var(--space-1) var(--space-4);border-radius:var(--radius-sm);background:var(--snack-bg);color:var(--snack-ink);box-shadow:0 4px 12px rgba(0,0,0,.18);font-size:14px;line-height:20px;pointer-events:auto;box-sizing:border-box}
+.snack span{flex:1;padding:var(--space-2) 0}
+.snack button:focus-visible{outline-color:var(--snack-action);outline-offset:-3px}
+.snack button{height:48px;padding:0 var(--space-3);border:0;border-radius:var(--radius-sm);background:none;color:var(--snack-action);font-weight:600;cursor:pointer}
+
+/* Segmented filter */
+.seg{display:flex;padding:4px;gap:4px;margin:0 var(--space-4);border-radius:var(--radius-full);background:var(--surface-muted)}
+.seg button{position:relative;flex:1;height:40px;border:0;border-radius:var(--radius-full);background:none;color:var(--text-muted);font-size:14px;font-weight:500;cursor:pointer}
+.seg button::after{content:"";position:absolute;inset:-4px -2px}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.14)}
+
+/* Switch (M3 size) */
+.ui{--switch-off:#898983}.ui[data-theme="dark"]{--switch-off:#6f6f77}
+.switch{position:relative;flex:none;width:52px;height:32px;border-radius:var(--radius-full);background:var(--surface-muted);box-shadow:inset 0 0 0 2px var(--switch-off)}
+.switch i{position:absolute;top:8px;left:8px;width:16px;height:16px;border-radius:var(--radius-full);background:var(--switch-off);transition:all 150ms ease-out}
+.switch.on{background:var(--accent);box-shadow:none}
+.switch.on i{top:4px;left:24px;width:24px;height:24px;background:var(--on-accent)}
+
+/* Reader */
+.page{position:relative;font-family:Literata,Georgia,serif;font-size:18px;line-height:28px;hyphens:auto;hyphenate-limit-chars:12 6 6;-webkit-hyphenate-limit-before:6;-webkit-hyphenate-limit-after:6;text-wrap:pretty;-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 28px),transparent)}
+.page.scrolled{-webkit-mask-image:linear-gradient(to bottom,transparent,#000 12px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to bottom,transparent,#000 12px,#000 calc(100% - 28px),transparent)}
+.page p{margin:0}.page p+p{text-indent:1.5em}
+.page .ra-rule{position:absolute;left:10px;width:3px;border-radius:2px;background:var(--accent);display:none;transition:top 200ms ease-out,height 200ms ease-out}
+.iconbtn.on{background:var(--tonal);color:var(--accent)}
+.spoken{border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;transition:background-color 200ms ease-out}
+.ui{--spoken:#cdebe0}.ui[data-theme="dark"]{--spoken:#1f4a3e}
+.spoken.now{background:var(--spoken);box-shadow:0 0 0 2px var(--spoken)}
+.page mark.hit{background:var(--tonal);font-weight:inherit;text-decoration:underline 2px var(--accent);text-underline-offset:5px;box-shadow:0 0 0 2px var(--tonal)}
+.ra{display:flex;align-items:center;gap:var(--space-1);height:64px;margin:0 var(--space-2) var(--space-2);padding:0 var(--space-1) 0 var(--space-2);border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface);box-shadow:var(--shadow-sheet);position:relative;overflow:hidden;flex:none}
+.playbtn{display:flex;align-items:center;justify-content:center;flex:none;border:0;border-radius:var(--radius-full);background:var(--accent);color:var(--on-accent);cursor:pointer}
+.chipbtn{display:inline-flex;align-items:center;justify-content:center;height:36px;min-width:52px;padding:0 var(--space-3);border:1px solid var(--border-strong);border-radius:var(--radius-full);background:none;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;position:relative}
+.chipbtn::after{content:"";position:absolute;inset:-8px 0}
+
+/* Player seek */
+.seek{-webkit-appearance:none;appearance:none;width:100%;height:48px;margin:0;background:transparent;cursor:pointer}
+.seek::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--progress) var(--p),var(--track-strong) var(--p))}
+.seek::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;background:var(--accent);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.seek::-moz-range-track{height:6px;border-radius:3px;background:var(--track-strong)}
+.seek::-moz-range-progress{height:6px;border-radius:3px;background:var(--accent)}
+.seek::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:50%;background:var(--accent)}
+.tool{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--space-1);min-height:64px;border:0;background:none;color:var(--text);cursor:pointer;border-radius:var(--radius-md)}
+.tool:hover{background:var(--surface-muted)}
+
+/* Review */
+.fc{flex:1;margin:0;display:flex;flex-direction:column;gap:var(--space-3);min-height:0;overflow:auto;padding:var(--space-6);border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface);box-shadow:var(--shadow-sheet);text-align:left;box-sizing:border-box;width:100%}
+.fc .q:focus{outline:none}
+.fc .q{font-size:20px;line-height:28px;font-weight:600}
+.fc .a{padding-top:var(--space-4);border-top:1px solid var(--border);font-size:17px;line-height:26px}
+.fc .src{margin-top:auto;display:flex;align-items:center;gap:6px}
+.grades{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-2)}
+.grade,.showbtn{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:60px;padding:var(--space-1) 0;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface);cursor:pointer;font-size:15px;line-height:20px;font-weight:600}
+.grade small{font-size:14px;line-height:20px;font-weight:400;color:var(--text-muted)}
+.showbtn{width:100%;border-color:var(--accent);background:var(--accent);color:var(--on-accent);font-size:16px}
+.ui[data-theme="dark"] .showbtn{background:#2a7a65;border-color:#2a7a65;color:#fff}
+.done-mark{display:flex;align-items:center;justify-content:center;width:80px;height:80px;border-radius:var(--radius-full);background:var(--tonal);color:var(--accent)}
+
+/* Librarian */
+.msg-you{align-self:flex-end;max-width:80%;padding:var(--space-3) var(--space-4);border-radius:20px 20px 6px 20px;background:var(--surface-muted);font-size:16px;line-height:24px}
+.msg-lib{display:flex;flex-direction:column;gap:var(--space-2);font-size:16px;line-height:25px}
+.msg-name{display:flex;align-items:center;gap:6px;color:var(--accent);font-size:13px;line-height:18px;font-weight:600}
+.cite{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 var(--space-4);border:1px solid var(--border-strong);border-radius:var(--radius-full);background:none;font-size:14px;cursor:pointer;position:relative;align-self:flex-start}
+.cite::after{content:"";position:absolute;inset:-4px 0}
+.chips{position:relative;flex:none}
+.chips .track{display:flex;gap:6px;padding:var(--space-1) var(--space-4) var(--space-2);overflow-x:auto;scrollbar-width:none}
+.chips.more::after{content:"";position:absolute;top:0;right:0;bottom:0;width:32px;background:linear-gradient(to right,transparent,var(--bg));pointer-events:none}
+.chip{position:relative;flex:none;height:40px;padding:0 var(--space-3);border:1px solid var(--border-strong);border-radius:var(--radius-full);background:var(--bg);font-size:14px;white-space:nowrap;cursor:pointer}
+.chip::after{content:"";position:absolute;inset:-4px 0}
+.chip:hover{background:var(--surface-muted)}
+.chip[aria-pressed="true"]{background:var(--tonal);border-color:var(--accent);color:var(--text)}
+.scope{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;min-height:56px;margin:0;padding:0 0 0 var(--space-2);border:0;border-radius:var(--radius-md);background:none;text-align:left;cursor:pointer}
+.scope:hover{background:var(--surface-muted)}
+.scope .sub{display:flex;align-items:center;gap:4px;color:var(--text-muted);font-size:14px;line-height:20px}
+.composer{display:flex;align-items:center;gap:var(--space-2);margin:0 var(--space-4) var(--space-4);padding:var(--space-1) var(--space-1) var(--space-1) var(--space-4);border-radius:var(--radius-full);background:var(--surface-muted);flex:none}
+.composer input{flex:1;min-width:0;height:48px;border:0;background:none;color:var(--text);font:inherit;font-size:16px;outline:none}
+.composer input::placeholder{color:var(--text-muted)}
+.composer:focus-within{outline:2px solid var(--focus);outline-offset:0}
+.send{display:flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none;border:0;border-radius:var(--radius-full);background:var(--accent);color:var(--on-accent);cursor:pointer}
+.send:disabled{background:transparent;color:var(--text-muted);cursor:default}
+.dots{display:inline-flex;gap:5px;padding:var(--space-2) 0}
+.dots i{width:7px;height:7px;border-radius:50%;background:var(--text-muted);animation:dot 1.2s infinite ease-in-out}
+.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes dot{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.chatrow.current::before{content:"";position:absolute;left:4px;top:12px;bottom:12px;width:4px;border-radius:2px;background:var(--accent)}
+
+/* Sheets */
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:90%;display:flex;flex-direction:column;padding:var(--space-2) 0 var(--space-6);background:var(--surface);border-radius:28px 28px 0 0;box-shadow:0 -4px 24px rgba(0,0,0,.12);box-sizing:border-box;z-index:6;outline:none}
+.sheet-head{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-2) var(--space-6) var(--space-3)}
+.sheet-head .hrow{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2)}
+.sheet-head .btn.text{margin-right:calc(-1 * var(--space-3))}
+.sheet-head .hrow .iconbtn{margin-right:calc(-1 * var(--space-3))}
+.sugg-list{display:flex;flex-direction:column;gap:var(--space-2);padding-top:var(--space-4)}
+.sugg-list button{display:flex;align-items:center;gap:var(--space-3);min-height:48px;padding:var(--space-2) var(--space-4);border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--bg);color:var(--text);font:inherit;font-size:15px;text-align:left;cursor:pointer}
+.cardrow{display:flex;align-items:center;gap:var(--space-3);width:calc(100% - 32px);margin:0 var(--space-4);padding:var(--space-3) 0;border:0;border-bottom:1px solid var(--border);background:none;text-align:left;cursor:pointer;box-sizing:border-box}
+.cardrow:hover{background:var(--surface-muted)}
+.cardrow .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fade-up{position:absolute;left:0;right:0;bottom:100%;height:16px;background:linear-gradient(to bottom,transparent,var(--bg));pointer-events:none}
+.ui .row .trail.value{color:var(--text-muted);font-size:14px}
+.sheet-head h2{margin:0;font-size:22px;line-height:28px;font-weight:600}
+.sheet .row{padding-left:var(--space-6);padding-right:var(--space-6)}
+.radio{flex:none;display:flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--border-strong)}
+.radio.on{box-shadow:inset 0 0 0 2px var(--accent)}
+.radio.on::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:14px;line-height:20px;font-weight:500}
+.field textarea{box-sizing:border-box;width:100%;min-height:80px;padding:var(--space-3) var(--space-4);border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface);color:var(--text);font:inherit;font-size:16px;line-height:24px;resize:none}
+.field textarea[aria-invalid="true"]{border-color:var(--danger);box-shadow:inset 0 0 0 1px var(--danger)}
+.field .err{display:flex;align-items:center;gap:6px;margin-top:6px;color:var(--danger);font-size:14px;line-height:20px}
+.field input:focus{outline:2px solid var(--focus);outline-offset:-1px;border-color:transparent}
+.field textarea:focus{outline:2px solid var(--focus);outline-offset:-1px;border-color:transparent}
+.cost-hero{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-4);border-radius:var(--radius-lg);background:var(--surface-muted)}
+.callout{display:flex;gap:var(--space-3);align-items:flex-start;padding:var(--space-3) var(--space-4);border-radius:var(--radius-md);font-size:14px;line-height:20px}
+.callout.warn{background:color-mix(in srgb,var(--warning) 12%,transparent);color:var(--text)}
+.callout.warn svg{color:var(--warning);flex:none;margin-top:2px}
+.callout.info{padding-left:0;padding-right:0;color:var(--text-muted)}
+.callout.info svg{flex:none;margin-top:2px}
+.jobcard{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3) var(--space-4);border-radius:var(--radius-lg);background:var(--tonal)}
+.jobcard .top{display:flex;align-items:center;gap:var(--space-3)}
+.jobcard .bar{background:var(--track)}
+.nowrow{display:flex;align-items:center;gap:var(--space-4);min-height:56px;padding:0 var(--space-4);margin:0 calc(-1 * var(--space-4));border:0;border-radius:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.nowrow:hover{background:var(--surface-muted)}
+.group-label.tight{padding-top:var(--space-4)}
+.searchwrap{position:sticky;top:64px;z-index:2;background:var(--bg);padding-bottom:var(--space-1)}
+.btn.danger-outline{color:var(--danger);border-color:var(--danger)}
+.title-btn{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:48px;padding:0 var(--space-2);margin:0;border:0;border-radius:var(--radius-md);background:none;color:var(--text);text-align:left;cursor:pointer}
+.title-btn:hover{background:var(--surface-muted)}
+</style>
+</helmet>
+<div class="ui" data-theme="{{theme}}" style="width: 390px; height: 844px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--bg); color: var(--text); overflow: hidden; position: relative">
+ <div ref="{{screenRef}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative">
+
+  <!-- ============ LIBRARY ============ -->
+  <sc-if value="{{is.library}}" hint-placeholder-val="{{true}}">
+    <main class="scroll" ref="{{libRef}}" onScroll="{{onScroll}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: {{scrollPad}}">
+      <div class="{{rootBarClass}}"><span class="bar-title fadein" aria-hidden="true">Library</span><sc-if value="{{ai}}" hint-placeholder-val="{{true}}"><button type="button" class="iconbtn accent" aria-label="{{askLabel}}" onClick="{{openLibrarian}}">[[svg:SPARK:24]]</button></sc-if></div>
+      <h1 class="display bigtitle tuck">Library</h1>
+      <div class="searchwrap"><div class="search">
+        [[icon:search:20]]
+        <label for="lib-search" class="sr">Search your library</label>
+        <input id="lib-search" type="search" placeholder="Search books, authors and text" autocomplete="off" value="{{query}}" onChange="{{onQuery}}">
+        <sc-if value="{{searching}}" hint-placeholder-val="{{false}}"><button type="button" class="iconbtn" aria-label="Clear search" onClick="{{clearQuery}}">[[icon:x:20]]</button></sc-if>
+      </div></div>
+      <div style="display: flex; gap: var(--space-2); padding: var(--space-2) var(--space-4) 0">
+        <button type="button" class="chip" aria-pressed="{{dlOnlyPressed}}" onClick="{{toggleDlOnly}}" style="display: inline-flex; align-items: center; gap: 6px"><sc-if value="{{dlOnly}}" hint-placeholder-val="{{false}}">[[icon:check:18]]</sc-if><sc-if value="{{notDlOnly}}" hint-placeholder-val="{{true}}">[[svg:DLDONE:18]]</sc-if>On this phone</button>
+        <button type="button" class="chip" onClick="{{toastShelves}}">Shelves</button>
+        <button type="button" class="chip" onClick="{{toastAuthors}}">Authors</button>
+      </div>
+      <sc-if value="{{searching}}" hint-placeholder-val="{{false}}">
+        <section style="display: flex; flex-direction: column; padding-top: var(--space-2)">
+          <sc-if value="{{searchScopeShown}}" hint-placeholder-val="{{false}}"><p class="caption muted" style="margin: 0; padding: var(--space-2) var(--space-4) 0">{{searchScope}}</p></sc-if>
+          <sc-if value="{{hasBookResults}}" hint-placeholder-val="{{true}}">
+            <span class="label group-label">Books · {{results.length}}</span>
+            <sc-for list="{{results}}" as="b" hint-placeholder-count="1">
+              <button type="button" class="row tall" onClick="{{b.open}}">
+                <span class="cv" style="width: 40px"><img src="{{b.thumb}}" alt=""></span>
+                <span class="grow"><span class="body-strong ellipsis">{{b.title}}</span><span class="caption muted">{{b.author}}</span></span>
+              </button>
+            </sc-for>
+          </sc-if>
+          <sc-if value="{{hasTextResults}}" hint-placeholder-val="{{false}}">
+            <span class="label group-label">{{textGroupLabel}}</span>
+            <div style="display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4) var(--space-1)"><span class="cv" style="width: 24px"><img src="{{mobyThumbSmall}}" alt=""></span><span class="caption" style="font-weight: 600">Moby-Dick</span></div>
+            <sc-for list="{{textResults}}" as="r" hint-placeholder-count="1">
+              <button type="button" class="row tall" style="align-items: flex-start" onClick="{{r.open}}">
+                <span class="lead" style="padding-top: 2px">[[icon:quote:20]]</span>
+                <span class="grow"><span class="body clamp2">{{r.pre}}<mark>{{r.hit}}</mark>{{r.post}}</span><span class="caption muted">Chapter 1</span></span>
+              </button>
+            </sc-for>
+            <sc-if value="{{textMore}}" hint-placeholder-val="{{false}}">
+              <button type="button" class="btn text" style="align-self: flex-start; margin: var(--space-1) var(--space-1) 0" onClick="{{showAllText}}">{{textMoreLabel}}</button>
+            </sc-if>
+          </sc-if>
+          <sc-if value="{{noResults}}" hint-placeholder-val="{{false}}">
+            <div style="display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-8) var(--space-4) 0">
+              <span class="heading">{{noResultsTitle}}</span>
+              <span class="caption muted">{{noResultsBody}}</span>
+            </div>
+          </sc-if>
+        </section>
+      </sc-if>
+      <sc-if value="{{showDlOnly}}" hint-placeholder-val="{{false}}">
+        <section class="shelf" style="padding-top: var(--space-6)">
+          <div class="section-head"><h2 class="heading" style="margin: 0">On this phone · {{dlBooks.length}}</h2></div>
+          <div class="shelf-items">
+            <sc-for list="{{dlBooks}}" as="b" hint-placeholder-count="2">
+              <button type="button" class="shelf-item" onClick="{{b.open}}">
+                <span class="{{b.cvCls}}"><img src="{{b.cover}}" alt=""></span>
+                <span class="meta"><span class="t clamp2">{{b.title}}</span><span class="a"><span class="ellipsis">{{b.author}}</span></span></span>
+              </button>
+            </sc-for>
+          </div>
+        </section>
+      </sc-if>
+      <sc-if value="{{showShelves}}" hint-placeholder-val="{{true}}">
+        <section class="shelf" style="padding-top: var(--space-6)">
+          <div class="section-head"><h2 class="heading" style="margin: 0">Continue</h2></div>
+          <div class="shelf-items">
+            <sc-for list="{{continueBooks}}" as="b" hint-placeholder-count="3">
+              <button type="button" class="shelf-item" onClick="{{b.open}}">
+                <span class="{{b.cvCls}}"><img src="{{b.cover}}" alt=""></span>
+                <span style="display: flex; align-items: center; gap: 6px; height: 16px"><span class="bar thin" style="flex: 1" role="progressbar" aria-label="{{b.progressLabel}}" aria-valuenow="{{b.pctNum}}" aria-valuemin="0" aria-valuemax="100"><span style="width: {{b.pct}}"></span></span><span style="display: flex; width: 16px; flex: none"><sc-if value="{{b.downloaded}}" hint-placeholder-val="{{false}}"><span class="accent" role="img" aria-label="On this phone" style="display: flex">[[svg:DLFILL:16]]</span></sc-if></span></span>
+                <span class="meta"><span class="t clamp2">{{b.title}}</span><span class="a"><span class="ellipsis">{{b.author}}</span></span></span>
+              </button>
+            </sc-for>
+          </div>
+        </section>
+        <section class="shelf" style="padding-top: var(--space-6)">
+          <div class="section-head"><h2 class="heading" style="margin: 0">Recently added</h2><button type="button" class="btn text" style="margin: -8px calc(-1 * var(--space-3)) -8px 0" onClick="{{toastAllBooks}}">All 412[[icon:chevronRight:18]]</button></div>
+          <div class="shelf-items">
+            <sc-for list="{{recentBooks}}" as="b" hint-placeholder-count="3">
+              <button type="button" class="shelf-item" onClick="{{b.open}}">
+                <span class="{{b.cvCls}}"><img src="{{b.cover}}" alt=""></span>
+                <span class="meta"><span class="t clamp2">{{b.title}}</span><span class="a"><span class="ellipsis">{{b.author}}</span></span></span>
+              </button>
+            </sc-for>
+          </div>
+        </section>
+      </sc-if>
+    </main>
+  </sc-if>
+
+  <!-- ============ BOOK ============ -->
+  <sc-if value="{{is.book}}" hint-placeholder-val="{{false}}">
+    <main class="scroll" onScroll="{{onScroll}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: {{bookPad}}">
+      <div class="{{barClass}}">
+        <button type="button" class="iconbtn" aria-label="Back" onClick="{{back}}">[[svg:BACK:24]]</button>
+        <span class="bar-title fadein" aria-hidden="true" style="font-size: 18px; line-height: 24px">Moby-Dick</span>
+        <button type="button" class="iconbtn" aria-label="Book actions" onClick="{{openBookActions}}">[[icon:more:24]]</button>
+      </div>
+      <section style="display: flex; gap: var(--space-4); padding: var(--space-2) var(--space-4) 0">
+        <span class="cv" style="width: 116px"><img src="{{mobyNoAuthor}}" alt="Moby-Dick cover"></span>
+        <div style="display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1; padding-top: var(--space-1)">
+          <h1 class="title" style="margin: 0">Moby-Dick</h1>
+          <span class="body muted">Herman Melville · 1851</span>
+          <div class="avail" style="margin-top: var(--space-3); flex-direction: column; gap: var(--space-2)">
+            <span style="gap: var(--space-3)"><span style="display: inline-flex; align-items: center; gap: 6px">[[svg:OPENBOOK:18]]Ebook</span><span style="display: inline-flex; align-items: center; gap: 6px">[[icon:headphones:18]]Audiobook</span></span>
+            <span>[[svg:SYNC:18]]Read-along ready</span>
+          </div>
+          <span class="caption muted" style="display: inline-flex; align-items: center; gap: 6px; margin-top: var(--space-2)">
+            <sc-if value="{{downloaded}}" hint-placeholder-val="{{true}}"><span class="accent" style="display: flex">[[svg:DLDONE:16]]</span>On this phone · 412 MB</sc-if>
+            <sc-if value="{{notDownloaded}}" hint-placeholder-val="{{false}}"><span style="display: flex">[[svg:CLOUD:16]]</span>Streams from your server</sc-if>
+          </span>
+        </div>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-6) var(--space-4) 0">
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3)">
+          <button type="button" class="btn primary" onClick="{{openReader}}">[[svg:OPENBOOK:20]]{{readLabel}}</button>
+          <button type="button" class="btn" aria-label="{{listenAria}}" onClick="{{listen}}"><sc-if value="{{playing}}" hint-placeholder-val="{{false}}"><x-import component-from-global-scope="Carrel.Icon" name="pause" size="{{20}}"></x-import>Pause</sc-if><sc-if value="{{notPlaying}}" hint-placeholder-val="{{true}}">[[icon:headphones:20]]{{listenLabel}}</sc-if></button>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-1)">
+          <span class="bar" role="progressbar" aria-label="Ebook read" aria-valuenow="3" aria-valuemin="0" aria-valuemax="100"><span style="width: 3%"></span></span>
+          <div class="caption muted" style="display: flex; justify-content: space-between"><span>Read 3% · Chapter 1</span></div>
+        </div>
+        <sc-if value="{{hasAudioPos}}" hint-placeholder-val="{{true}}">
+          <button type="button" class="nowrow" aria-label="Open audiobook player. {{audioRowLabel}}" onClick="{{openPlayer}}">
+            <span class="accent" style="display: flex; width: 24px; justify-content: center"><sc-if value="{{playing}}" hint-placeholder-val="{{false}}">[[svg:BARS:22]]</sc-if><sc-if value="{{notPlaying}}" hint-placeholder-val="{{true}}">[[icon:headphones:22]]</sc-if></span>
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span class="body-strong">Audiobook · Chapter 1</span><span class="caption muted">{{audioRowLabel}}</span></span>
+            <span class="muted" style="display: flex">[[icon:chevronRight:20]]</span>
+          </button>
+        </sc-if>
+        <sc-if value="{{jobRunning}}" hint-placeholder-val="{{false}}">
+          <div class="jobcard" role="status" style="margin-top: var(--space-2)">
+            <div class="top">
+              <span class="accent" style="display: flex">[[svg:WAVE:22]]</span>
+              <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span class="body-strong">Making a new audiobook</span><span class="caption muted">{{jobCaption}}</span></span>
+              <button type="button" class="btn sm text" style="margin-right: calc(-1 * var(--space-2))" onClick="{{askStopJob}}">Stop</button>
+            </div>
+            <span class="bar" role="progressbar" aria-label="Audiobook progress" aria-valuenow="12" aria-valuemin="0" aria-valuemax="100"><span style="width: 12%"></span></span>
+          </div>
+        </sc-if>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-6) var(--space-4) var(--space-2)">
+        <h2 class="heading" style="margin: 0">About</h2>
+        <p class="body muted" style="margin: 0">Ishmael signs on to the whaler Pequod, whose captain, Ahab, has one aim for the voyage: to hunt down the white whale that took his leg.</p>
+      </section>
+      <div class="divider"></div>
+      <nav aria-label="This book" style="display: flex; flex-direction: column">
+        <button type="button" class="row" onClick="{{toastNotes}}"><span class="lead">[[icon:quote:24]]</span><span class="grow body-strong">Notes and highlights</span><span class="trail caption">14</span><span class="trail">[[icon:chevronRight:20]]</span></button>
+        <button type="button" class="row" onClick="{{openDeck}}"><span class="lead">[[svg:CARDS:24]]</span><span class="grow body-strong">Flashcards</span><span class="trail caption">{{deckDueLabel}}</span><span class="trail">[[icon:chevronRight:20]]</span></button>
+        <button type="button" class="row" onClick="{{openFormats}}"><span class="lead">[[svg:FILE:24]]</span><span class="grow body-strong">Formats</span><span class="trail caption">EPUB, KFX, M4B</span><span class="trail">[[icon:chevronRight:20]]</span></button>
+      </nav>
+    </main>
+  </sc-if>
+
+  <!-- ============ READER ============ -->
+  <sc-if value="{{is.reader}}" hint-placeholder-val="{{false}}">
+    <div class="topbar" style="position: relative">
+      <button type="button" class="iconbtn" aria-label="Back" onClick="{{back}}">[[svg:BACK:24]]</button>
+      <button type="button" class="title-btn" aria-label="Moby-Dick, chapter 1, Loomings. Chapters" onClick="{{openReaderChapters}}">
+        <span class="body-strong ellipsis">Moby-Dick</span>
+        <span class="caption muted" style="display: inline-flex; align-items: center; gap: 2px">Chapter 1 · Loomings[[svg:DOWN:16]]</span>
+      </button>
+      <button type="button" class="{{readAlongBtnClass}}" aria-label="Read along with the audiobook" aria-pressed="{{readAlongPressed}}" onClick="{{toggleReadAlong}}">[[icon:headphones:24]]</button>
+      <button type="button" class="iconbtn" aria-label="Text settings" style="font-size: 18px; font-weight: 600" onClick="{{toastText}}">Aa</button>
+      <button type="button" class="iconbtn" aria-label="Search in book" onClick="{{toastSearch}}">[[icon:search:24]]</button>
+    </div>
+    <article class="{{pageClass}}" ref="{{pageRef}}" onScroll="{{onReaderScroll}}" style="flex: 1; min-height: 0; padding: var(--space-4) var(--space-6) var(--space-12)">
+      <span class="ra-rule" ref="{{ruleRef}}" aria-hidden="true"></span>
+      <p class="label muted" style="margin: 0 0 var(--space-2); font-family: var(--font-sans); letter-spacing: 0.08em">CHAPTER 1</p>
+      <h2 style="margin: 0 0 var(--space-8); font-family: Literata, Georgia, serif; font-size: 30px; line-height: 38px; font-weight: 600">Loomings</h2>
+      <p data-anchor="p1"><sc-for list="{{sentences}}" as="s" hint-placeholder-count="4"><span class="{{s.cls}}" data-now="{{s.now}}" data-found="{{s.found}}" data-place="{{s.place}}">{{s.pre}}<sc-if value="{{s.isFound}}" hint-placeholder-val="{{false}}"><mark class="hit">{{s.hit}}</mark></sc-if>{{s.post}}</span></sc-for></p>
+      <p data-anchor="p2"><sc-for list="{{para2}}" as="s" hint-placeholder-count="4"><span class="{{s.cls}}" data-now="{{s.now}}" data-found="{{s.found}}" data-place="{{s.place}}">{{s.pre}}<sc-if value="{{s.isFound}}" hint-placeholder-val="{{false}}"><mark class="hit">{{s.hit}}</mark></sc-if>{{s.post}}</span></sc-for></p>
+      <p>{{para3}}</p>
+    </article>
+    <sc-if value="{{notReadAlong}}" hint-placeholder-val="{{true}}">
+      <footer class="label muted" style="display: flex; justify-content: space-between; align-items: center; height: 40px; padding: 0 var(--space-6) var(--space-2); flex: none; font-weight: 400">
+        <span>3% of book</span><span>{{readLeftLabel}}</span>
+      </footer>
+    </sc-if>
+    <sc-if value="{{readAlong}}" hint-placeholder-val="{{false}}">
+      <section class="ra" aria-label="Read-along">
+        <button type="button" class="iconbtn" aria-label="Back 30 seconds" onClick="{{back30}}">[[svg:REPLAY30:26]]</button>
+        <button type="button" class="playbtn" style="width: 48px; height: 48px" aria-label="{{playLabel}}" onClick="{{togglePlay}}"><x-import component-from-global-scope="Carrel.Icon" name="{{playIcon}}" size="{{24}}"></x-import></button>
+        <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: var(--space-3)">
+          <span class="body-strong ellipsis">{{raTitle}}</span>
+          <span class="caption muted">{{raCaption}}</span>
+        </div>
+        <button type="button" class="chipbtn" aria-label="Playback speed {{speedLabel}}" onClick="{{openSpeed}}">{{speedLabel}}</button>
+        <button type="button" class="iconbtn" aria-label="Stop reading along" onClick="{{stopReadAlong}}">[[svg:CLOSE:22]]</button>
+        <span class="mini-prog" aria-hidden="true"><span style="width: {{chapterPct}}"></span></span>
+      </section>
+    </sc-if>
+  </sc-if>
+
+  <!-- ============ PLAYER ============ -->
+  <sc-if value="{{is.player}}" hint-placeholder-val="{{false}}">
+    <div class="topbar">
+      <button type="button" class="iconbtn" aria-label="Close player" onClick="{{back}}">[[svg:DOWN:24]]</button>
+      <span class="caption muted" style="flex: 1; text-align: center">Moby-Dick</span>
+      <button type="button" class="iconbtn" aria-label="Book actions" onClick="{{openBookActions}}">[[icon:more:24]]</button>
+    </div>
+    <main style="flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; padding: var(--space-4) var(--space-6) var(--space-6)">
+      <span class="cv" style="width: 256px; box-shadow: 0 8px 28px rgba(0,0,0,.22)"><img src="{{moby}}" alt="Moby-Dick cover"></span>
+      <div style="align-self: stretch; display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-6)">
+        <h1 class="title" style="margin: 0">Loomings</h1>
+        <span class="body muted">Chapter 1 of 135</span>
+        <sc-if value="{{showJump}}" hint-placeholder-val="{{true}}">
+          <div style="display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); padding: 0 var(--space-1) 0 var(--space-3); min-height: 48px; border-radius: var(--radius-md); background: var(--tonal)">
+            <span class="caption" style="flex: 1">You read further in the ebook</span>
+            <button type="button" class="btn sm text" onClick="{{jumpToRead}}">Jump there</button>
+            <button type="button" class="iconbtn" style="width: 40px; height: 40px" aria-label="Dismiss" onClick="{{hideJump}}">[[svg:CLOSE:18]]</button>
+          </div>
+        </sc-if>
+      </div>
+      <div style="align-self: stretch; display: flex; flex-direction: column; padding-top: var(--space-4)">
+        <label for="seek" class="sr">Position in chapter</label>
+        <input id="seek" class="seek" type="range" min="0" max="623" step="1" value="{{elapsedInt}}" style="--p: {{chapterPct}}" aria-valuetext="{{elapsedLabel}} of 10:23" onChange="{{onSeek}}">
+        <div class="time muted" style="display: flex; justify-content: space-between; margin-top: -8px; font-size: 14px; line-height: 20px"><span>{{elapsedLabel}}</span><span>{{chapterRemaining}}</span></div>
+      </div>
+      <div style="display: flex; align-items: center; justify-content: center; gap: var(--space-3); margin: auto 0">
+        <button type="button" class="iconbtn" aria-label="Previous chapter" onClick="{{prevChapter}}">[[svg:SKIPPREV:28]]</button>
+        <button type="button" class="iconbtn" style="width: 56px; height: 56px" aria-label="Back 30 seconds" onClick="{{back30}}">[[svg:REPLAY30:32]]</button>
+        <button type="button" class="playbtn" style="width: 76px; height: 76px" aria-label="{{playLabel}}" onClick="{{togglePlay}}"><x-import component-from-global-scope="Carrel.Icon" name="{{playIcon}}" size="{{32}}"></x-import></button>
+        <button type="button" class="iconbtn" style="width: 56px; height: 56px" aria-label="Forward 30 seconds" onClick="{{fwd30}}">[[svg:FWD30:32]]</button>
+        <button type="button" class="iconbtn" aria-label="Next chapter" onClick="{{nextChapter}}">[[svg:SKIPNEXT:28]]</button>
+      </div>
+      <div style="align-self: stretch; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-1)">
+        <button type="button" class="tool" aria-label="Playback speed {{speedLabel}}" onClick="{{openSpeed}}"><span class="time" style="font-size: 18px; line-height: 24px; font-weight: 600">{{speedLabel}}</span><span class="label">Speed</span></button>
+        <button type="button" class="tool" aria-label="Sleep timer: {{sleepAria}}" onClick="{{openSleep}}">[[svg:MOON:24]]<span class="label">{{sleepLabel}}</span></button>
+        <button type="button" class="tool" onClick="{{openChapters}}">[[svg:LIST:24]]<span class="label">Chapters</span></button>
+        <button type="button" class="tool" onClick="{{readAlongFromPlayer}}">[[svg:OPENBOOK:24]]<span class="label">Read along</span></button>
+      </div>
+    </main>
+  </sc-if>
+
+  <!-- ============ STUDY ============ -->
+  <sc-if value="{{is.study}}" hint-placeholder-val="{{false}}">
+    <main class="scroll" onScroll="{{onScroll}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: {{scrollPad}}">
+      <div class="{{rootBarClass}}"><span class="bar-title fadein" aria-hidden="true">Study</span><sc-if value="{{ai}}" hint-placeholder-val="{{true}}"><button type="button" class="iconbtn accent" aria-label="{{askLabel}}" onClick="{{openLibrarian}}">[[svg:SPARK:24]]</button></sc-if></div>
+      <h1 class="display bigtitle tuck">Study</h1>
+      <section style="display: flex; flex-direction: column; gap: var(--space-4); margin: 0 var(--space-4); padding: var(--space-5, 20px); border-radius: var(--radius-lg); background: var(--tonal)">
+        <div style="display: flex; flex-direction: column; gap: var(--space-1)">
+          <span class="title">{{dueTitle}}</span>
+          <span class="caption" style="color: var(--text-muted)">{{dueCaption}}</span>
+        </div>
+        <sc-if value="{{hasDue}}" hint-placeholder-val="{{true}}">
+          <button type="button" class="btn primary block" onClick="{{startReview}}">Start review</button>
+        </sc-if>
+      </section>
+      <span class="label group-label" style="padding-top: var(--space-8)">Your decks · {{totalCardsLabel}}</span>
+      <button type="button" class="row tall" onClick="{{openDeck}}">
+        <span class="cv" style="width: 40px"><img src="{{mobyThumb}}" alt=""></span>
+        <span class="grow"><span class="body-strong">Moby-Dick</span><span class="caption muted">{{mobyDeckLabel}}</span></span>
+        <sc-if value="{{hasDue}}" hint-placeholder-val="{{true}}"><span class="tag accent">{{dueShort}}</span></sc-if>
+        <span class="trail">[[icon:chevronRight:20]]</span>
+      </button>
+      <button type="button" class="row tall" onClick="{{toastOtherDeck}}">
+        <span class="cv" style="width: 40px"><img src="{{thumbs.ody}}" alt=""></span>
+        <span class="grow"><span class="body-strong">The Odyssey</span><span class="caption muted">46 cards · next due tomorrow</span></span>
+        <span class="trail">[[icon:chevronRight:20]]</span>
+      </button>
+      <button type="button" class="row tall" onClick="{{toastOtherDeck}}">
+        <span class="cv" style="width: 40px"><img src="{{thumbs.tfs}}" alt=""></span>
+        <span class="grow"><span class="body-strong">Thinking, Fast and Slow</span><span class="caption muted">31 cards · next due Monday</span></span>
+        <span class="trail">[[icon:chevronRight:20]]</span>
+      </button>
+      <button type="button" class="row tall" onClick="{{toastOtherDeck}}">
+        <span class="cv audio" style="width: 40px">[[icon:headphones:20]]</span>
+        <span class="grow"><span class="body-strong ellipsis">Lecture 3: Plato’s Republic</span><span class="caption muted">9 cards · next due Dec 28</span></span>
+        <span class="trail">[[icon:chevronRight:20]]</span>
+      </button>
+    </main>
+  </sc-if>
+
+  <!-- ============ DECK (one book's cards) ============ -->
+  <sc-if value="{{is.deck}}" hint-placeholder-val="{{false}}">
+    <div class="topbar">
+      <button type="button" class="iconbtn" aria-label="Back" onClick="{{back}}">[[svg:BACK:24]]</button>
+      <h1 class="bar-title">Moby-Dick flashcards</h1>
+      <button type="button" class="iconbtn" aria-label="Add a card" onClick="{{newCard}}">[[svg:PLUS:24]]</button>
+    </div>
+    <div style="flex: none; padding-bottom: var(--space-2); position: relative; z-index: 1; box-shadow: {{deckShadow}}">
+      <div role="group" aria-label="Show" class="seg">
+        <sc-for list="{{filterOpts}}" as="o" hint-placeholder-count="3">
+          <button type="button" aria-pressed="{{o.pressed}}" onClick="{{o.pick}}">{{o.word}} <span class="n">{{o.count}}</span></button>
+        </sc-for>
+      </div>
+    </div>
+    <main class="scroll" onScroll="{{onScroll}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--space-4)">
+      <sc-if value="{{showDueCard}}" hint-placeholder-val="{{true}}">
+        <div class="duecard">
+          <span style="flex: 1; display: flex; flex-direction: column"><span class="body-strong">{{dueTitle}}</span><span class="caption muted">{{dueMinutes}}</span></span>
+          <button type="button" class="btn primary" onClick="{{startReview}}">Review</button>
+        </div>
+      </sc-if>
+      <sc-for list="{{deckGroups}}" as="dg" hint-placeholder-count="2">
+        <h2 class="label group-label tight" style="margin: 0">{{dg.label}}</h2>
+        <sc-for list="{{dg.items}}" as="c" hint-placeholder-count="3">
+          <button type="button" class="cardrow" onClick="{{c.edit}}">
+            <span class="grow">
+              <span class="body">{{c.front}}</span>
+              <sc-if value="{{c.hasMeta}}" hint-placeholder-val="{{false}}"><span class="caption muted">{{c.when}}</span></sc-if>
+            </span>
+            <span class="muted" style="display: flex">[[icon:chevronRight:20]]</span>
+          </button>
+        </sc-for>
+      </sc-for>
+      <sc-if value="{{deckEmpty}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-12) var(--space-6); text-align: center">
+          <span class="heading">{{deckEmptyTitle}}</span>
+          <span class="body muted">{{deckEmptyBody}}</span>
+        </div>
+      </sc-if>
+    </main>
+
+  </sc-if>
+
+  <!-- ============ REVIEW ============ -->
+  <sc-if value="{{is.review}}" hint-placeholder-val="{{false}}">
+    <div class="topbar">
+      <button type="button" class="iconbtn" aria-label="Close review" onClick="{{back}}">[[svg:CLOSE:24]]</button>
+      <span class="bar-title" style="padding-left: 0">{{reviewTitle}}</span>
+      <sc-if value="{{canUndoGrade}}" hint-placeholder-val="{{false}}">
+        <button type="button" class="iconbtn" aria-label="{{undoAria}}" onClick="{{undoGrade}}">[[svg:UNDO:22]]</button>
+      </sc-if>
+      <sc-if value="{{reviewActive}}" hint-placeholder-val="{{true}}">
+        <button type="button" class="iconbtn" aria-label="Edit this card" onClick="{{editCurrent}}">[[svg:PENCIL:22]]</button>
+      </sc-if>
+    </div>
+    <sc-if value="{{showReviewBar}}" hint-placeholder-val="{{true}}">
+      <div style="flex: none; padding: 0 var(--space-4)"><span class="bar" role="progressbar" aria-label="Review progress" aria-valuenow="{{reviewDoneCount}}" aria-valuemin="0" aria-valuemax="{{reviewTotal}}" aria-valuetext="{{reviewDoneText}}"><span style="width: {{reviewPct}}"></span></span></div>
+    </sc-if>
+    <sc-if value="{{reviewActive}}" hint-placeholder-val="{{true}}">
+      <main style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding: var(--space-4) var(--space-4) var(--space-1)">
+        <div class="fc" role="group" aria-label="Flashcard">
+          <span class="label muted" style="letter-spacing: 0.08em">QUESTION</span>
+          <span class="q" role="heading" aria-level="2" tabindex="-1" ref="{{qRef}}" aria-label="{{qAria}}">{{card.front}}</span>
+          <div style="display: flex; flex-direction: column; gap: var(--space-2)">
+            <sc-if value="{{revealed}}" hint-placeholder-val="{{false}}"><span class="label accent" style="letter-spacing: 0.08em; padding-top: var(--space-4); border-top: 1px solid var(--border)">ANSWER</span><span class="a" tabindex="-1" ref="{{ansRef}}" style="border: 0; padding: 0; outline: none">{{card.back}}</span></sc-if>
+          </div>
+          <span class="src caption muted">[[svg:OPENBOOK:16]]Moby-Dick · Chapter 1</span>
+        </div>
+      </main>
+      <div style="flex: none; padding: var(--space-3) var(--space-4) var(--space-6)">
+        <sc-if value="{{notRevealed}}" hint-placeholder-val="{{true}}">
+          <button type="button" class="showbtn" onClick="{{reveal}}">Show answer</button>
+        </sc-if>
+        <sc-if value="{{revealed}}" hint-placeholder-val="{{false}}">
+          <div class="grades" role="group" aria-label="How well did you know it?">
+            <sc-for list="{{grades}}" as="g" hint-placeholder-count="4">
+              <button type="button" class="{{g.cls}}" aria-label="{{g.aria}}" onClick="{{g.pick}}">{{g.label}}<small>{{g.next}}</small></button>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+    <sc-if value="{{reviewDone}}" hint-placeholder-val="{{false}}">
+      <main style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-6) var(--space-12); text-align: center">
+        <span class="done-mark">[[icon:check:40]]</span>
+        <h1 class="title" tabindex="-1" ref="{{doneRef}}" style="margin: var(--space-3) 0 0; outline: none">{{doneTitle}}</h1>
+        <sc-if value="{{hasDoneSummary}}" hint-placeholder-val="{{true}}"><p class="body muted" style="margin: 0">{{doneSummary}}</p></sc-if>
+        <p class="muted" style="margin: 0; font-size: 15px; line-height: 22px">{{doneStat}}</p>
+        <div style="display: flex; flex-direction: column; gap: var(--space-2); align-self: stretch; margin-top: var(--space-6)">
+          <button type="button" class="btn primary block" onClick="{{back}}">Done</button>
+          <button type="button" class="btn text block" onClick="{{keepReading}}">Keep reading Moby-Dick</button>
+        </div>
+      </main>
+    </sc-if>
+  </sc-if>
+
+  <!-- ============ LIBRARIAN ============ -->
+  <sc-if value="{{is.librarian}}" hint-placeholder-val="{{false}}">
+    <div class="topbar" style="height: 72px">
+      <button type="button" class="iconbtn" aria-label="Close" onClick="{{back}}">[[svg:CLOSE:24]]</button>
+      <button type="button" class="scope" aria-label="{{scopeAria}}" onClick="{{explainScope}}">
+        <span class="heading">{{librarianName}}</span>
+        <span class="sub"><span class="ellipsis">{{chatContext}}</span>[[svg:INFO:16]]</span>
+      </button>
+      <button type="button" class="iconbtn" aria-label="Previous chats" onClick="{{openChats}}">[[svg:HISTORY:24]]</button>
+      <button type="button" class="iconbtn" aria-label="New chat" onClick="{{newChat}}">[[svg:NEWCHAT:24]]</button>
+    </div>
+    <main class="scroll" ref="{{msgRef}}" role="log" aria-label="Conversation" style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-6); padding: var(--space-6) var(--space-4) var(--space-4)">
+      <sc-if value="{{chatEmpty}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-8)">
+          <span class="done-mark" style="width: 56px; height: 56px">[[svg:SPARK:28]]</span>
+          <span class="title">Ask {{librarianName}} about {{chatAbout}}</span>
+          <span class="body muted">Answers cite the book and stay within what you’ve read.</span>
+          <div class="sugg-list">
+            <sc-for list="{{suggestions}}" as="sg" hint-placeholder-count="3">
+              <button type="button" onClick="{{sg.ask}}"><span class="accent" style="display: flex">[[svg:SPARK:18]]</span>{{sg.long}}</button>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+      <sc-for list="{{messages}}" as="m" hint-placeholder-count="2">
+        <sc-if value="{{m.you}}" hint-placeholder-val="{{true}}"><div class="msg-you">{{m.text}}</div></sc-if>
+        <sc-if value="{{m.lib}}" hint-placeholder-val="{{true}}">
+          <div class="msg-lib">
+            <span class="msg-name">[[svg:SPARK:16]]{{m.name}}</span>
+            <span>{{m.text}}</span>
+            <sc-for list="{{m.cites}}" as="ci" hint-placeholder-count="1">
+              <button type="button" class="cite" onClick="{{ci.open}}">[[svg:OPENBOOK:16]]{{ci.label}}</button>
+            </sc-for>
+            <sc-if value="{{m.hasActions}}" hint-placeholder-val="{{false}}">
+              <div style="display: flex; flex-wrap: wrap; gap: var(--space-2); padding-top: var(--space-1)">
+                <button type="button" class="btn sm tonal" disabled="{{noDueNow}}" onClick="{{m.review}}">{{reviewNowLabel}}</button>
+                <button type="button" class="btn sm" onClick="{{m.deck}}">View deck</button>
+              </div>
+            </sc-if>
+          </div>
+        </sc-if>
+      </sc-for>
+      <sc-if value="{{typing}}" hint-placeholder-val="{{false}}">
+        <div class="msg-lib" aria-label="{{librarianName}} is writing"><span class="msg-name">[[svg:SPARK:16]]{{librarianName}}</span><span class="dots"><i></i><i></i><i></i></span></div>
+      </sc-if>
+    </main>
+    <sc-if value="{{showSuggChips}}" hint-placeholder-val="{{true}}">
+      <div class="chips"><div class="track" ref="{{chipsRef}}" onScroll="{{onChipsScroll}}">
+        <sc-for list="{{suggestions}}" as="sg" hint-placeholder-count="3">
+          <button type="button" class="chip" onClick="{{sg.ask}}">{{sg.text}}</button>
+        </sc-for>
+      </div></div>
+    </sc-if>
+    <form class="composer" onSubmit="{{onSend}}">
+      <label for="ask" class="sr">{{askLabel}}</label>
+      <input id="ask" type="text" placeholder="{{composerPlaceholder}}" autocomplete="off" value="{{draft}}" onChange="{{onDraft}}">
+      <button type="submit" class="send" aria-label="Send" disabled="{{sendDisabled}}">[[svg:SEND:22]]</button>
+    </form>
+  </sc-if>
+
+  <!-- ============ CHATS ============ -->
+  <sc-if value="{{is.chats}}" hint-placeholder-val="{{false}}">
+    <div class="topbar">
+      <button type="button" class="iconbtn" aria-label="Back" onClick="{{back}}">[[svg:BACK:24]]</button>
+      <h1 class="bar-title">Chats</h1>
+      <button type="button" class="iconbtn" aria-label="New chat" onClick="{{newChat}}">[[svg:NEWCHAT:24]]</button>
+    </div>
+    <div class="search" style="flex: none; margin-bottom: var(--space-2)">
+      [[icon:search:20]]
+      <label for="chat-search" class="sr">Search your chats</label>
+      <input id="chat-search" type="search" placeholder="Search your chats" autocomplete="off" value="{{chatQuery}}" onChange="{{onChatQuery}}">
+      <sc-if value="{{chatSearching}}" hint-placeholder-val="{{false}}"><button type="button" class="iconbtn" aria-label="Clear search" onClick="{{clearChatQuery}}">[[icon:x:20]]</button></sc-if>
+    </div>
+    <main class="scroll" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--space-4)">
+      <sc-for list="{{chatGroups}}" as="grp" hint-placeholder-count="2">
+        <span class="label group-label" style="padding-top: var(--space-4)">{{grp.label}}</span>
+        <sc-for list="{{grp.items}}" as="ch" hint-placeholder-count="2">
+          <button type="button" class="{{ch.cls}}" aria-current="{{ch.current}}" onClick="{{ch.open}}">
+            <span class="grow"><span class="body-strong ellipsis">{{ch.title}}</span><span class="caption muted ellipsis">{{ch.sub}}</span></span>
+            <span class="trail caption" style="align-self: flex-start; padding-top: 2px">{{ch.when}}</span>
+          </button>
+        </sc-for>
+      </sc-for>
+      <sc-if value="{{noChats}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-12) var(--space-6); text-align: center">
+          <span class="heading">No chats match “{{chatQueryShown}}”</span>
+          <button type="button" class="btn sm" onClick="{{clearChatQuery}}">Clear search</button>
+        </div>
+      </sc-if>
+      <p class="caption muted" style="margin: 0; padding: var(--space-6) var(--space-4) 0; text-align: center">Chats are kept on your server.</p>
+    </main>
+  </sc-if>
+
+  <!-- ============ SETTINGS ============ -->
+  <sc-if value="{{is.settings}}" hint-placeholder-val="{{false}}">
+    <main class="scroll" onScroll="{{onScroll}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--space-8)">
+      <div class="{{rootBarClass}}"><span class="bar-title fadein" aria-hidden="true">Settings</span></div>
+      <h1 class="display bigtitle tuck">Settings</h1>
+      <button type="button" class="row tall" onClick="{{toastServer}}" style="margin-top: var(--space-1)">
+        <span class="grow"><span class="body-strong">Home server</span><span class="caption muted" style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: var(--accent)"></span>Connected · carrel.home.arpa</span></span>
+        <span class="trail">[[icon:chevronRight:20]]</span>
+      </button>
+      <span class="label group-label">Library</span>
+      <button type="button" class="row" onClick="{{openSources}}"><span class="grow"><span class="body-strong">Sources</span><span class="caption muted">{{sourcesCaption}}</span></span><sc-if value="{{hasNeeds}}" hint-placeholder-val="{{true}}"><span class="tag warn">{{needsBadge}}</span></sc-if><span class="trail">[[icon:chevronRight:20]]</span></button>
+      <button type="button" class="row" onClick="{{toastDownloads}}"><span class="grow"><span class="body-strong">Downloads</span><span class="caption muted">{{downloadsCaption}}</span></span><span class="trail">[[icon:chevronRight:20]]</span></button>
+      <span class="label group-label">Study</span>
+      <button type="button" class="row" onClick="{{openNewCards}}"><span class="grow"><span class="body-strong">New cards a day</span></span><span class="trail value">{{newCardsLabel}}</span><span class="trail">[[icon:chevronRight:20]]</span></button>
+      <button type="button" class="row" onClick="{{openAnki}}"><span class="grow"><span class="body-strong">Export to Anki</span><span class="caption muted">Save cards as an .apkg file</span></span><span class="trail">[[icon:chevronRight:20]]</span></button>
+      <span class="label group-label">Librarian</span>
+      <button type="button" class="row" role="switch" aria-checked="{{aiChecked}}" onClick="{{toggleAi}}"><span class="grow"><span class="body-strong">AI features</span><span class="caption muted">{{aiCaption}}</span></span><span class="{{switchClass}}" aria-hidden="true"><i></i></span></button>
+      <sc-if value="{{ai}}" hint-placeholder-val="{{true}}">
+        <button type="button" class="row" onClick="{{openProfiles}}"><span class="grow"><span class="body-strong">Librarian’s name</span></span><span class="trail value">{{librarianName}}</span><span class="trail">[[icon:chevronRight:20]]</span></button>
+        <button type="button" class="row" onClick="{{toastProviders}}"><span class="grow"><span class="body-strong">Providers and spending</span><span class="caption muted">{{spendLabel}}</span></span><span class="trail">[[icon:chevronRight:20]]</span></button>
+      </sc-if>
+      <span class="label group-label">App</span>
+      <button type="button" class="row" onClick="{{openAppearance}}"><span class="grow"><span class="body-strong">Appearance</span></span><span class="trail value">{{appearance}}</span><span class="trail">[[icon:chevronRight:20]]</span></button>
+      <p class="caption muted" style="margin: 0; padding: var(--space-6) var(--space-4) 0">Carrel 0.1 · open source, MIT licence</p>
+    </main>
+  </sc-if>
+
+  <!-- ============ SOURCES ============ -->
+  <sc-if value="{{is.sources}}" hint-placeholder-val="{{false}}">
+    <div class="topbar">
+      <button type="button" class="iconbtn" aria-label="Back" onClick="{{back}}">[[svg:BACK:24]]</button>
+      <h1 class="bar-title">Sources</h1>
+    </div>
+    <main class="scroll" style="flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--space-8)">
+      <span class="label group-label" style="padding-top: var(--space-2)">{{needsLabel}}</span>
+      <sc-if value="{{hasNeeds}}" hint-placeholder-val="{{true}}">
+        <p class="caption muted" style="margin: 0; padding: 0 var(--space-4) var(--space-2)">These are already in your library. Fix them when you like.</p>
+        <sc-for list="{{needs}}" as="n" hint-placeholder-count="2">
+          <div class="row static tall">
+            <sc-if value="{{n.hasCover}}" hint-placeholder-val="{{true}}"><span class="cv" style="width: 40px"><img src="{{n.cover}}" alt=""></span></sc-if>
+            <sc-if value="{{n.noCover}}" hint-placeholder-val="{{false}}"><span class="cv audio" style="width: 40px; background: var(--surface-muted); color: var(--text-muted)">[[svg:FILE:20]]</span></sc-if>
+            <span class="grow">
+              <span class="body-strong ellipsis" aria-hidden="true">{{n.shown}}</span><span class="sr">{{n.title}}</span>
+              <span class="caption" style="display: flex; align-items: center; gap: 4px; color: var(--warning)">[[icon:alert:14]]{{n.reason}}</span>
+              <span class="caption muted ellipsis">{{n.author}}</span>
+            </span>
+            <button type="button" class="btn sm text" style="flex: none; margin-right: calc(-1 * var(--space-2))" aria-label="{{n.fixAria}}" onClick="{{n.fix}}">{{n.action}}</button>
+          </div>
+        </sc-for>
+      </sc-if>
+      <sc-if value="{{noNeeds}}" hint-placeholder-val="{{false}}">
+        <div class="row static"><span class="lead accent">[[svg:CHECKC:24]]</span><span class="grow body">Nothing needs a look.</span></div>
+      </sc-if>
+      <span class="label group-label">Folders</span>
+      <p class="caption muted" style="margin: 0; padding: 0 var(--space-4) var(--space-2)">New books in these folders show up on their own. {{scanLabel}}.</p>
+      <sc-for list="{{sources}}" as="src" hint-placeholder-count="3">
+        <button type="button" class="row" onClick="{{src.open}}"><span class="lead" style="width: 40px; justify-content: center">[[svg:FOLDER:24]]</span><span class="grow"><span class="body-strong">{{src.name}}</span><span class="caption muted">{{src.path}}</span></span><span class="trail">[[icon:chevronRight:20]]</span></button>
+      </sc-for>
+      <div style="display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4) 0">
+        <button type="button" class="btn sm" onClick="{{addSource}}">[[svg:PLUS:18]]Add a source</button>
+        <button type="button" class="btn sm text" onClick="{{scanNow}}">Scan now</button>
+      </div>
+      <span class="label group-label" style="padding-top: var(--space-6)">Added this week</span>
+      <sc-for list="{{recentAdds}}" as="ra" hint-placeholder-count="3">
+        <div class="row static tall"><span class="cv" style="width: 40px"><img src="{{ra.cover}}" alt=""></span><span class="grow"><span class="body-strong">{{ra.title}}</span><span class="caption muted">{{ra.note}}</span></span></div>
+      </sc-for>
+    </main>
+  </sc-if>
+
+  <!-- ============ BOTTOM BAR: mini player, librarian button, tabs ============ -->
+  <sc-if value="{{showBottom}}" hint-placeholder-val="{{true}}">
+    <div style="position: relative; flex: none">
+      <div class="fade-up"></div>
+      <sc-if value="{{hasToastBar}}" hint-placeholder-val="{{false}}">
+        <div style="position: absolute; left: var(--space-2); right: var(--space-2); bottom: calc(100% + var(--space-2)); z-index: 4; pointer-events: none" role="status" aria-live="polite">
+          <div class="snack" onFocus="{{toastHold}}" onBlur="{{toastRelease}}"><span>{{toast.text}}</span><sc-if value="{{toast.hasAction}}" hint-placeholder-val="{{false}}"><button type="button" onClick="{{toast.act}}">{{toast.action}}</button></sc-if></div>
+        </div>
+      </sc-if>
+      <sc-if value="{{fabInBar}}" hint-placeholder-val="{{true}}">
+        <div class="fabwrap" style="bottom: calc(100% + 16px)"><button type="button" class="{{fabClass}}" aria-label="{{askLabel}}" onClick="{{openLibrarian}}">[[svg:SPARK:24]]<sc-if value="{{fabExtended}}" hint-placeholder-val="{{false}}"><span aria-hidden="true">{{fabText}}</span></sc-if></button></div>
+      </sc-if>
+      <sc-if value="{{showMini}}" hint-placeholder-val="{{true}}">
+        <div class="mini" style="margin-bottom: {{miniGap}}">
+          <button type="button" class="mini-open" aria-label="Open player: Moby-Dick, chapter 1" onClick="{{openPlayer}}"></button>
+          <span class="cv" style="width: 36px; position: relative; pointer-events: none"><img src="{{mobyThumb}}" alt=""></span>
+          <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; pointer-events: none">
+            <span class="body-strong ellipsis">Moby-Dick</span>
+            <span class="caption muted ellipsis">1. Loomings · {{chapterLeftShort}}</span>
+          </span>
+          <button type="button" class="iconbtn ctl" aria-label="Back 30 seconds" onClick="{{back30}}">[[svg:REPLAY30:26]]</button>
+          <button type="button" class="iconbtn ctl" aria-label="{{playLabel}}" onClick="{{togglePlay}}"><x-import component-from-global-scope="Carrel.Icon" name="{{playIcon}}" size="{{26}}"></x-import></button>
+          <span class="mini-prog" aria-hidden="true"><span style="width: {{chapterPct}}"></span></span>
+        </div>
+      </sc-if>
+      <sc-if value="{{showBar}}" hint-placeholder-val="{{true}}">
+      <nav aria-label="Main" class="navbar">
+        <button type="button" class="tab" aria-current="{{tabs.library}}" onClick="{{goLibrary}}"><span class="pill">[[svg:LIB:24]]</span><span class="label">Library</span></button>
+        <button type="button" class="tab" aria-current="{{tabs.study}}" onClick="{{goStudy}}"><span class="pill">[[svg:STUDY:24]]</span><span class="label">Study</span></button>
+        <button type="button" class="tab" aria-current="{{tabs.settings}}" onClick="{{goSettings}}"><span class="pill">[[svg:GEAR2:24]]</span><span class="label">Settings</span></button>
+      </nav>
+      </sc-if>
+    </div>
+  </sc-if>
+
+  <!-- Book page: extended librarian FAB -->
+  <sc-if value="{{fabFloat}}" hint-placeholder-val="{{false}}">
+    <div class="fabwrap" style="bottom: {{fabBottom}}"><button type="button" class="{{fabClass}}" aria-label="{{askLabel}}" onClick="{{openLibrarian}}">[[svg:SPARK:24]]<sc-if value="{{fabExtended}}" hint-placeholder-val="{{false}}"><span aria-hidden="true">{{fabText}}</span></sc-if></button></div>
+  </sc-if>
+  <!-- Snackbar for screens without the bottom bar -->
+  <sc-if value="{{hasToastFloat}}" hint-placeholder-val="{{false}}">
+    <div style="position: absolute; left: var(--space-2); right: var(--space-2); bottom: {{snackBottom}}; z-index: 7; pointer-events: none" role="status" aria-live="polite">
+      <div class="snack" onFocus="{{toastHold}}" onBlur="{{toastRelease}}"><span>{{toast.text}}</span><sc-if value="{{toast.hasAction}}" hint-placeholder-val="{{false}}"><button type="button" onClick="{{toast.act}}">{{toast.action}}</button></sc-if></div>
+    </div>
+  </sc-if>
+
+ </div>
+
+  <!-- ============ SHEETS ============ -->
+  <sc-if value="{{sheetOpen}}" hint-placeholder-val="{{false}}">
+    <button type="button" aria-label="Close" tabindex="-1" onClick="{{closeSheet}}" style="position: absolute; inset: 0; z-index: 5; border: 0; background: rgba(0, 0, 0, 0.4); cursor: pointer"></button>
+    <div role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" ref="{{sheetRef}}" class="sheet scroll" onKeyDown="{{sheetKey}}">
+      <div aria-hidden="true" style="align-self: center; flex: none; width: 32px; height: 4px; margin: var(--space-1) 0 var(--space-3); border-radius: var(--radius-full); background: var(--border-strong)"></div>
+
+      <sc-if value="{{sheet.bookActions}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-6) var(--space-3)">
+          <span class="cv" style="width: 36px"><img src="{{mobyThumb}}" alt=""></span>
+          <div style="display: flex; flex-direction: column"><span class="heading" id="sheet-title">Moby-Dick</span><span class="caption muted">Herman Melville</span></div>
+        </div>
+        <div class="divider" style="margin: 0 var(--space-6) var(--space-2)"></div>
+        <button type="button" class="row" onClick="{{toggleDownload}}"><span class="lead"><sc-if value="{{downloaded}}" hint-placeholder-val="{{true}}">[[svg:DLOFF:24]]</sc-if><sc-if value="{{notDownloaded}}" hint-placeholder-val="{{false}}">[[svg:DL:24]]</sc-if></span><span class="grow"><span class="body-strong">{{downloadLabel}}</span><span class="caption muted">{{downloadCaption}}</span></span></button>
+        <button type="button" class="row" onClick="{{toastShelf}}"><span class="lead">[[svg:SHELF:24]]</span><span class="grow body-strong">Add to a shelf</span></button>
+        <button type="button" class="row" onClick="{{toastEdit}}"><span class="lead">[[svg:PENCIL:24]]</span><span class="grow body-strong">Edit details</span></button>
+        <div class="divider" style="margin: var(--space-2) var(--space-6)"></div>
+        <sc-if value="{{jobRunning}}" hint-placeholder-val="{{false}}">
+          <div class="jobcard" role="status" style="margin: 0 var(--space-4) var(--space-2)">
+            <div class="top"><span class="accent" style="display: flex">[[svg:WAVE:22]]</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span class="body-strong">Making a new audiobook</span><span class="caption muted">{{jobCaption}}</span></span><button type="button" class="btn sm text" style="margin-right: calc(-1 * var(--space-2))" onClick="{{askStopJob}}">Stop</button></div>
+            <span class="bar" aria-hidden="true"><span style="width: 12%"></span></span>
+          </div>
+        </sc-if>
+        <sc-if value="{{canMakeAudiobook}}" hint-placeholder-val="{{true}}">
+          <button type="button" class="row" onClick="{{openApprove}}"><span class="lead">[[svg:WAVE:24]]</span><span class="grow"><span class="body-strong">Make a new audiobook</span><span class="caption muted">From the ebook, in another voice. About $58. You approve the cost first.</span></span></button>
+        </sc-if>
+        <button type="button" class="row" onClick="{{toastConvert}}"><span class="lead">[[svg:CONVERT:24]]</span><span class="grow"><span class="body-strong">Convert to another format</span><span class="caption muted">EPUB, PDF and more, made on your server.</span></span></button>
+        <div class="divider" style="margin: var(--space-2) var(--space-6)"></div>
+        <button type="button" class="row danger" onClick="{{toastDelete}}"><span class="lead">[[svg:TRASH:24]]</span><span class="grow body-strong">Delete from library</span></button>
+      </sc-if>
+
+      <sc-if value="{{sheet.stopJob}}" hint-placeholder-val="{{false}}">
+        <div class="sheet-head"><h2 id="sheet-title">Stop making the audiobook?</h2><span class="body muted">12% complete. Stopping discards the new audio, and the $4.20 already spent isn’t refunded. Your existing audiobook stays.</span></div>
+        <div style="display: flex; flex-wrap: wrap; gap: var(--space-3); padding: var(--space-4) var(--space-6) 0">
+          <button type="button" class="btn danger-outline" style="flex: 1 1 120px" onClick="{{stopJob}}">Stop</button>
+          <button type="button" class="btn primary" style="flex: 1 1 120px" onClick="{{closeSheet}}">Keep going</button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{sheet.approve}}" hint-placeholder-val="{{false}}">
+        <div class="sheet-head"><h2 id="sheet-title">Make a new audiobook?</h2><span class="body muted">Moby-Dick, all 135 chapters. Your current audiobook stays.</span></div>
+        <div style="display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-2) var(--space-6) 0">
+          <div class="cost-hero">
+            <span class="label muted">ESTIMATED COST</span>
+            <span style="font-size: 34px; line-height: 40px; font-weight: 600; letter-spacing: -0.02em">About $58</span>
+            <span class="caption muted">ElevenLabs · “Warm, deep” voice · 1.2 million characters</span>
+          </div>
+          <div class="callout warn">[[icon:alert:18]]<span>That’s over your $10 monthly limit ({{leftLabel}}). Approving lets this one job spend up to $64. If it would cost more, Carrel stops and asks again.</span></div>
+          <div class="callout info">[[svg:INFO:18]]<span>Only the book’s text goes to ElevenLabs. Carrel builds the audiobook on your server, in the background, and tells you when it’s ready.</span></div>
+          <div style="display: flex; flex-wrap: wrap; gap: var(--space-3); padding-top: var(--space-2)">
+            <button type="button" class="btn" style="flex: 1 1 100px" onClick="{{closeSheet}}">Cancel</button>
+            <button type="button" class="btn primary" style="flex: 1.4 1 160px" onClick="{{approveJob}}">Approve up to $64</button>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{sheet.formats}}" hint-placeholder-val="{{false}}">
+        <div class="sheet-head"><div class="hrow"><h2 id="sheet-title">Formats</h2><button type="button" class="iconbtn" aria-label="Close" onClick="{{closeSheet}}">[[svg:CLOSE:22]]</button></div><span class="body muted">Carrel keeps every file you add.</span></div>
+        <sc-for list="{{formats}}" as="f" hint-placeholder-count="3">
+          <div class="row static">
+            <span class="grow"><span class="body-strong">{{f.name}}</span><span class="caption muted">{{f.detail}}</span></span>
+          </div>
+        </sc-for>
+      </sc-if>
+
+      <sc-if value="{{sheet.chapters}}" hint-placeholder-val="{{false}}">
+        <div class="sheet-head"><div class="hrow"><h2 id="sheet-title">Chapters</h2><button type="button" class="iconbtn" aria-label="Close" onClick="{{closeSheet}}">[[svg:CLOSE:22]]</button></div><span class="body muted">{{chaptersSub}}</span></div>
+        <sc-for list="{{chapters}}" as="ch" hint-placeholder-count="5">
+          <button type="button" class="row" aria-current="{{ch.aria}}" onClick="{{ch.pick}}">
+            <span class="time muted" style="width: 24px; flex: none">{{ch.n}}</span>
+            <span class="grow"><span class="{{ch.titleCls}}">{{ch.title}}</span><sc-if value="{{ch.current}}" hint-placeholder-val="{{false}}"><span class="caption accent" style="display: inline-flex; align-items: center; gap: 4px">[[svg:BARS:14]]{{nowPlayingLabel}}</span></sc-if></span>
+            <span class="time muted" style="width: 52px; flex: none; text-align: right">{{ch.len}}</span>
+          </button>
+        </sc-for>
+      </sc-if>
+
+      <sc-if value="{{sheet.profiles}}" hint-placeholder-val="{{false}}">
+        <form onSubmit="{{saveName}}" style="display: flex; flex-direction: column; gap: var(--space-4); padding: 0 var(--space-6)">
+          <div style="display: flex; flex-direction: column; gap: var(--space-1)"><h2 class="title" id="sheet-title" style="margin: 0">Librarian’s name</h2><span class="body muted">Shown in chats and on the Ask button.</span></div>
+          <div class="field"><label for="lib-name">Name</label><input id="lib-name" type="text" maxlength="24" autocomplete="off" value="{{nameDraft}}" onChange="{{onNameDraft}}" style="box-sizing: border-box; width: 100%; height: 56px; padding: 0 var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface); color: var(--text); font: inherit; font-size: 16px"></div>
+          <div style="display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center">
+            <button type="button" class="btn text" style="margin-left: calc(-1 * var(--space-3))" disabled="{{nameIsDefault}}" onClick="{{resetName}}">Use “Carrel”</button>
+            <span style="flex: 1"></span>
+            <button type="button" class="btn" onClick="{{closeSheet}}">Cancel</button>
+            <button type="submit" class="btn primary">Save</button>
+          </div>
+        </form>
+      </sc-if>
+
+      <sc-if value="{{sheet.choice}}" hint-placeholder-val="{{false}}">
+        <div class="sheet-head"><div class="hrow"><h2 id="sheet-title">{{choice.title}}</h2><sc-if value="{{choice.instant}}" hint-placeholder-val="{{true}}"><button type="button" class="iconbtn" aria-label="Close" onClick="{{closeSheet}}">[[svg:CLOSE:22]]</button></sc-if></div><sc-if value="{{choice.hasNote}}" hint-placeholder-val="{{false}}"><span class="body muted">{{choice.note}}</span></sc-if></div>
+        <div role="radiogroup" aria-label="{{choice.title}}" style="display: flex; flex-direction: column">
+          <sc-for list="{{choice.options}}" as="op" hint-placeholder-count="3">
+            <button type="button" class="row" role="radio" aria-checked="{{op.aria}}" tabindex="{{op.tab}}" onClick="{{op.pick}}">
+              <span class="{{op.radio}}" aria-hidden="true"></span>
+              <span class="grow"><span class="body-strong">{{op.label}}</span><sc-if value="{{op.hasDetail}}" hint-placeholder-val="{{false}}"><span class="caption muted">{{op.detail}}</span></sc-if></span>
+            </button>
+          </sc-for>
+        </div>
+        <sc-if value="{{choice.hasConfirm}}" hint-placeholder-val="{{false}}">
+          <div style="display: flex; flex-wrap: wrap; gap: var(--space-3); padding: var(--space-4) var(--space-6) 0">
+            <button type="button" class="btn" style="flex: 1" onClick="{{closeSheet}}">Cancel</button>
+            <button type="button" class="btn primary" style="flex: 1" onClick="{{choice.confirm}}">{{choice.confirmLabel}}</button>
+          </div>
+        </sc-if>
+      </sc-if>
+
+      <sc-if value="{{sheet.edit}}" hint-placeholder-val="{{false}}">
+        <form onSubmit="{{saveCard}}" style="display: flex; flex-direction: column; gap: var(--space-4); padding: 0 var(--space-6)">
+          <h2 class="title" id="sheet-title" style="margin: 0">{{editTitle}}</h2>
+          <div class="field"><label for="card-front">Question</label><textarea id="card-front" aria-invalid="{{frontInvalid}}" aria-describedby="card-front-err" value="{{editFront}}" onChange="{{onEditFront}}"></textarea><sc-if value="{{frontErr}}" hint-placeholder-val="{{false}}"><span class="err" id="card-front-err">[[icon:alert:16]]Add a question.</span></sc-if></div>
+          <div class="field"><label for="card-back">Answer</label><textarea id="card-back" aria-invalid="{{backInvalid}}" aria-describedby="card-back-err" value="{{editBack}}" onChange="{{onEditBack}}"></textarea><sc-if value="{{backErr}}" hint-placeholder-val="{{false}}"><span class="err" id="card-back-err">[[icon:alert:16]]Add an answer.</span></sc-if></div>
+          <sc-if value="{{editExisting}}" hint-placeholder-val="{{true}}">
+            <div style="display: flex; flex-direction: column">
+              <button type="button" class="row" role="switch" aria-checked="{{editSuspendedAria}}" style="padding: var(--space-2) 0" onClick="{{toggleEditSuspended}}"><span class="grow"><span class="body-strong">Suspended</span><span class="caption muted">Skip this card in reviews.</span></span><span class="{{editSwitchClass}}" aria-hidden="true"><i></i></span></button>
+            </div>
+          </sc-if>
+          <div style="display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center">
+            <sc-if value="{{editExisting}}" hint-placeholder-val="{{true}}"><button type="button" class="btn text danger" style="margin-left: calc(-1 * var(--space-3))" onClick="{{deleteCard}}">Delete</button></sc-if>
+            <span style="flex: 1"></span>
+            <button type="button" class="btn" onClick="{{closeSheet}}">Cancel</button>
+            <button type="submit" class="btn primary">Save</button>
+          </div>
+        </form>
+      </sc-if>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+[[LOGIC]]
+</script>
+</body>
+</html>

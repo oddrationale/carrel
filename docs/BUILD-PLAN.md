@@ -8,6 +8,8 @@ and the screenshots in `docs/design/screens/` (390×844 @2x Android). Tokens: `d
 
 ## Scope: Phase 1 + Study, AI present but off
 
+> Update (December 2026): narration and read-along were then built ahead of Phase 3, which turns on the AI switch, the OpenRouter key and spending. See `docs/NARRATION-PLAN.md`; it wins over this file for those features.
+
 In scope:
 - Owner account (single user), sign-in on web and Android.
 - Watched source folders → automatic import (EPUB, PDF metadata-only, M4B, MP3 folders), linking an ebook and an audiobook of the same book into one book with two editions, and a **Needs a look** list for problems (unparseable files, uncertain matches, duplicates).

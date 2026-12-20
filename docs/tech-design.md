@@ -444,6 +444,7 @@ Build the narration script from text_segments, applying the per-book pronunciati
 Send text in chapter-sized pieces to the chosen text-to-speech model, requesting word timestamps.
 Join pieces with ffmpeg into one M4B with chapters and cover.
 Build the alignment directly from the returned timestamps, so read-along is exact without transcription.
+Built early (December 2026, ahead of Phase 3), through OpenRouter only. ElevenLabs voices (Eleven v4 Turbo, v4) return word timestamps, so their read-along follows each phrase. Microsoft MAI-Voice voices return none through OpenRouter, so Carrel narrates them one paragraph per request and times each clip with ffprobe: their read-along follows each paragraph. Prices seen: $0.04 and $0.08 per 1,000 characters for Eleven v4 Turbo and v4, $0.015 and $0.022 for MAI-Voice 2.1 Flash and 2.1. ElevenLabs requests stay under 4,000 characters because OpenRouter caps buffered responses with word timings at 10 MiB. The job is a LangGraph.js graph with the Postgres checkpointer, one chapter per step. Details: docs/NARRATION-PLAN.md and docs/CONTRACT-CHANGES.md.
 Save as a new audiobook edition marked “AI narration”.
 ### PDF to EPUB (paid)
 Extract text and layout per page (pdf.js); OCR scanned pages with a vision model.

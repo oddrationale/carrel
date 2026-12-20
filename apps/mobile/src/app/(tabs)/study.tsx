@@ -88,7 +88,7 @@ function StatsBlock({ stats }: { stats: StudyStats }) {
       <View className="flex-row gap-4">
         <Stat value={String(stats.reviewsToday)} label="Reviews today" />
         <Stat value={String(stats.reviews30d)} label="Last 30 days" />
-        <Stat value={stats.reviews30d > 0 ? `${Math.round(stats.retention30d * 100)}%` : '–'} label="Remembered" />
+        <Stat value={stats.retention30d > 0 ? `${Math.round(stats.retention30d * 100)}%` : '–'} label="Remembered" />
       </View>
 
       <View className="gap-2">

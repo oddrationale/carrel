@@ -1,0 +1,204 @@
+import type { BookDetail, CarrelClient, Chapter } from '@carrel/client';
+import { useSyncExternalStore } from 'react';
+
+import { KEYS, storage } from '@/lib/storage';
+
+import { player } from './index';
+import type { PlayerState } from './types';
+
+/**
+ * What is loaded in the app-wide player, plus the listening-progress saver and the sleep timer.
+ * Progress is saved as an `audioMs` locator every ~10 s while playing, on pause, on seek and at the end.
+ */
+export interface NowPlayingBook {
+  bookId: string;
+  editionId: string;
+  title: string;
+  author: string;
+  coverUrl?: string;
+  coverColor: string;
+  coverInk?: string;
+  chapters: Chapter[];
+  durationMs: number;
+}
+
+export type SleepTimer = { mode: 'off' } | { mode: 'minutes'; endsAt: number; minutes: number } | { mode: 'chapter' };
+
+interface Store {
+  book: NowPlayingBook | null;
+  sleep: SleepTimer;
+}
+
+let store: Store = { book: null, sleep: { mode: 'off' } };
+const listeners = new Set<() => void>();
+let client: CarrelClient | null = null;
+let lastSavedAt = 0;
+let lastSavedMs = -1;
+let wasPlaying = false;
+let lastChapter = -1;
+let onSaved: (() => void) | null = null;
+let savedRate = 1;
+
+storage
+  .get(KEYS.playbackRate)
+  .then((r) => {
+    const n = r ? Number(r) : 1;
+    if (n > 0) savedRate = n;
+  })
+  .catch(() => {});
+
+function set(patch: Partial<Store>) {
+  store = { ...store, ...patch };
+  listeners.forEach((l) => l());
+}
+
+export function useNowPlaying(): Store {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    () => store,
+    () => store,
+  );
+}
+
+export function getNowPlaying() {
+  return store;
+}
+
+/** Root layout hooks this up to invalidate book/library queries after a save on pause. */
+export function setOnProgressSaved(fn: (() => void) | null) {
+  onSaved = fn;
+}
+
+export function chapterAt(chapters: Chapter[], ms: number): { chapter: Chapter | null; index: number } {
+  if (!chapters.length) return { chapter: null, index: -1 };
+  let lo = 0;
+  for (let i = 0; i < chapters.length; i++) {
+    if (chapters[i]!.startMs <= ms) lo = i;
+    else break;
+  }
+  return { chapter: chapters[lo]!, index: lo };
+}
+
+async function save(state: PlayerState, notify: boolean) {
+  const b = store.book;
+  if (!b || !client || state.idle) return;
+  const ms = Math.round(state.positionMs);
+  if (Math.abs(ms - lastSavedMs) < 500 && !notify) return;
+  lastSavedAt = Date.now();
+  lastSavedMs = ms;
+  const duration = state.durationMs || b.durationMs || 1;
+  const { chapter } = chapterAt(b.chapters, ms);
+  try {
+    await client.putProgress(b.editionId, {
+      locator: { editionId: b.editionId, audioMs: ms },
+      fraction: Math.max(0, Math.min(1, ms / duration)),
+      label: chapter?.title ?? 'Audiobook',
+      clientUpdatedAt: new Date().toISOString(),
+    });
+    if (notify) onSaved?.();
+  } catch {
+    // Offline or signed out: the next save will catch up.
+  }
+}
+
+export function saveListeningNow() {
+  return save(player.getState(), true);
+}
+
+player.subscribe((e) => {
+  if (e.type !== 'state') return;
+  const s = e.state;
+  const b = store.book;
+  if (!b) return;
+  // Chapter change → lock-screen subtitle.
+  const { chapter, index } = chapterAt(b.chapters, s.positionMs);
+  if (index !== lastChapter && chapter) {
+    lastChapter = index;
+    player.setNowPlaying({ title: b.title, artist: chapter.title, album: b.author, artworkUrl: artwork(b) });
+  }
+  if (s.playing && Date.now() - lastSavedAt > 10_000) void save(s, false);
+  if (wasPlaying && !s.playing) void save(s, true);
+  wasPlaying = s.playing;
+  // Sleep timer.
+  const sl = store.sleep;
+  if (s.playing && sl.mode === 'minutes' && Date.now() >= sl.endsAt) {
+    player.pause();
+    set({ sleep: { mode: 'off' } });
+  } else if (s.playing && sl.mode === 'chapter' && chapter && s.positionMs >= chapter.endMs - 400) {
+    player.pause();
+    set({ sleep: { mode: 'off' } });
+  }
+});
+
+function artwork(b: NowPlayingBook) {
+  return b.coverUrl && client ? client.mediaUrl(b.coverUrl) : undefined;
+}
+
+/**
+ * Load a book's audiobook into the player. Resumes from `startAtMs`, else the saved listening place.
+ * If the same edition is already loaded, it only seeks/plays.
+ */
+export async function playBook(
+  c: CarrelClient,
+  book: Pick<BookDetail, 'id' | 'title' | 'authors' | 'coverUrl' | 'coverColor' | 'coverInk' | 'editions' | 'listening'>,
+  opts: { autoplay?: boolean; startAtMs?: number } = {},
+) {
+  const edition = book.editions.find((e) => e.kind === 'audiobook');
+  if (!edition) throw new Error('This book has no audiobook.');
+  client = c;
+  const autoplay = opts.autoplay ?? true;
+  if (store.book?.editionId === edition.id && !player.getState().idle) {
+    if (opts.startAtMs !== undefined) await player.seekTo(opts.startAtMs);
+    if (autoplay) player.play();
+    return;
+  }
+  if (store.book && !player.getState().idle) await save(player.getState(), false);
+  const [audio, progress] = await Promise.all([
+    c.audio(edition.id),
+    opts.startAtMs === undefined ? c.progress(edition.id).catch(() => null) : Promise.resolve(null),
+  ]);
+  const startAtMs = opts.startAtMs ?? progress?.locator.audioMs ?? book.listening?.locator.audioMs ?? 0;
+  const next: NowPlayingBook = {
+    bookId: book.id,
+    editionId: edition.id,
+    title: book.title,
+    author: book.authors.map((a) => a.name).join(', '),
+    coverUrl: book.coverUrl,
+    coverColor: book.coverColor,
+    coverInk: book.coverInk,
+    chapters: audio.chapters.length
+      ? audio.chapters
+      : audio.tracks.map((t, i) => ({ index: i, title: t.title ?? `Part ${i + 1}`, startMs: t.startMs, endMs: t.startMs + t.durationMs })),
+    durationMs: audio.durationMs,
+  };
+  lastChapter = -1;
+  lastSavedMs = -1;
+  lastSavedAt = Date.now();
+  set({ book: next, sleep: { mode: 'off' } });
+  const { chapter } = chapterAt(next.chapters, startAtMs);
+  await player.load(
+    audio.tracks.map((t) => ({ url: c.mediaUrl(t.url), startMs: t.startMs, durationMs: t.durationMs, title: t.title })),
+    { title: next.title, artist: chapter?.title ?? next.author, album: next.author, artworkUrl: artwork(next) },
+    { startAtMs, autoplay, rate: savedRate },
+  );
+}
+
+export function setRate(rate: number) {
+  savedRate = rate;
+  player.setRate(rate);
+  storage.set(KEYS.playbackRate, String(rate)).catch(() => {});
+}
+
+export function setSleep(sleep: SleepTimer) {
+  set({ sleep });
+}
+
+/** Stop and forget (sign-out, book deleted). */
+export async function stopPlayback(saveFirst = true) {
+  if (saveFirst) await save(player.getState(), false);
+  player.unload();
+  set({ book: null, sleep: { mode: 'off' } });
+}

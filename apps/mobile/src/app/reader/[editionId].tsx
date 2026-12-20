@@ -1,0 +1,479 @@
+import type { Locator } from '@carrel/client';
+import { dark, light, type Palette } from '@carrel/ui-tokens';
+import { useQueryClient } from '@tanstack/react-query';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import type React from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Pressable, ScrollView, TextInput, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { AndroidWebViewProps } from 'react-native-webview/lib/WebViewTypes';
+
+// The package's merged iOS/Android/Windows prop types collapse to `never` under TS 6; Android is all we ship.
+const AndroidWebView = WebView as unknown as React.ComponentType<AndroidWebViewProps & { ref?: React.Ref<WebView> }>;
+
+import { useBook, useProgress, useQueryKey, useSearch } from '@/api/queries';
+import { Button, IconButton } from '@/components/Button';
+import { Icon } from '@/components/Icon';
+import { Sheet } from '@/components/Sheet';
+import { Snippet } from '@/components/Snippet';
+import { FONT_FAMILY, Text } from '@/components/Text';
+import { percent } from '@/lib/format';
+import { KEYS, storage } from '@/lib/storage';
+import { deviceName, useSession } from '@/session/SessionProvider';
+import { useTheme } from '@/theme/ThemeProvider';
+import { useSnackbar } from '@/ui/Snackbar';
+
+type ReaderTheme = 'light' | 'sepia' | 'dark';
+const SIZES = [14, 16, 18, 20, 22, 24, 28];
+
+interface TocItem {
+  label: string;
+  href: string;
+  level: number;
+}
+interface Relocate {
+  locator: Locator & { cfi?: string; href?: string };
+  fraction: number;
+  chapterLabel: string;
+  chapterTitle: string;
+  minutesLeftInChapter: number;
+}
+
+function paletteFor(t: ReaderTheme): Palette {
+  if (t === 'dark') return dark;
+  if (t === 'sepia') return { ...light, bg: light['sepia-paper'], surface: light['sepia-paper'], text: light['sepia-ink'] };
+  return light;
+}
+
+/** Reader prefs live on the phone (theme follows the app until the user picks one). */
+function useReaderPrefs() {
+  const { scheme } = useTheme();
+  const [theme, setThemeState] = useState<ReaderTheme | null>(null);
+  const [size, setSizeState] = useState<number | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    Promise.all([storage.get(KEYS.readerTheme), storage.get(KEYS.readerFontSize)])
+      .then(([t, s]) => {
+        if (t === 'light' || t === 'sepia' || t === 'dark') setThemeState(t);
+        if (s && SIZES.includes(Number(s))) setSizeState(Number(s));
+      })
+      .finally(() => setLoaded(true));
+  }, []);
+  return {
+    loaded,
+    theme: theme ?? (scheme === 'dark' ? 'dark' : 'light'),
+    size: size ?? 18,
+    setTheme: (t: ReaderTheme) => {
+      setThemeState(t);
+      storage.set(KEYS.readerTheme, t).catch(() => {});
+    },
+    setSize: (n: number) => {
+      setSizeState(n);
+      storage.set(KEYS.readerFontSize, String(n)).catch(() => {});
+    },
+  };
+}
+
+export default function ReaderScreen() {
+  const params = useLocalSearchParams<{ editionId: string; bookId?: string; start?: string; href?: string; q?: string }>();
+  const { editionId } = params;
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const { session, client } = useSession();
+  const snack = useSnackbar();
+  const qc = useQueryClient();
+  const key = useQueryKey();
+  const book = useBook(params.bookId);
+  const edition = book.data?.editions.find((e) => e.id === editionId);
+  const hasHit = !!(params.href && params.q);
+  const progress = useProgress(params.start || hasHit ? undefined : editionId);
+  const prefs = useReaderPrefs();
+  const web = useRef<WebView>(null);
+
+  const [chrome, setChrome] = useState(true);
+  const [toc, setToc] = useState<TocItem[]>([]);
+  const [loc, setLoc] = useState<Relocate | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<null | 'chapters' | 'text' | 'search'>(null);
+  const [searchText, setSearchText] = useState(params.q ? '' : '');
+  const [searchQ, setSearchQ] = useState('');
+  const search = useSearch(searchQ, params.bookId, 50);
+
+  const pending = useRef<Relocate | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const quietUntil = useRef(0);
+  const savedOnce = useRef(false);
+
+  const pal = paletteFor(prefs.theme);
+
+  // Build the URL once (theme and size changes go over the bridge so the page doesn't reload).
+  // Wait for a fresh fetch: cached progress from an earlier visit may be behind what was saved since.
+  const progressReady = params.start || hasHit || (progress.isFetchedAfterMount && !progress.isFetching) || progress.isError;
+  const candidate = useMemo(() => {
+    if (!session || !edition?.files[0] || !progressReady || !prefs.loaded) return null;
+    const src = client.fileUrl(edition.files[0].id);
+    const p = new URLSearchParams({ src, edition: editionId, theme: prefs.theme, fontSize: String(prefs.size) });
+    if (hasHit) {
+      p.set('href', params.href!);
+      p.set('q', params.q!);
+    } else if (params.start) {
+      p.set('start', params.start);
+    } else if (progress.data?.locator) {
+      const { editionId: _e, ...l } = progress.data.locator;
+      p.set('start', JSON.stringify(l));
+    }
+    return `${session.serverUrl}/reader/?${p.toString()}`;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, edition?.id, progressReady, prefs.loaded]);
+  // Latch the first URL: later refetches must not reload the page.
+  const [uri, setUri] = useState<string | null>(null);
+  useEffect(() => {
+    if (!uri && candidate) setUri(candidate);
+  }, [uri, candidate]);
+
+  const send = useCallback((cmd: Record<string, unknown>) => {
+    web.current?.injectJavaScript(`window.carrel && window.carrel.handle(${JSON.stringify(cmd)}); true;`);
+  }, []);
+
+  const flush = useCallback(async () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const r = pending.current;
+    pending.current = null;
+    if (!r) return;
+    try {
+      const saved = await client.putProgress(editionId, {
+        locator: { ...r.locator, editionId },
+        fraction: r.fraction,
+        label: r.chapterLabel || r.chapterTitle || 'Reading',
+        clientUpdatedAt: new Date().toISOString(),
+        device: deviceName(),
+      });
+      qc.setQueryData([key, 'progress', editionId], saved);
+      savedOnce.current = true;
+    } catch {
+      // Keep reading offline; the next relocate tries again.
+    }
+  }, [client, editionId, qc, key]);
+
+  // Save on blur/unmount and when the app goes to the background.
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        void flush().then(() => {
+          if (savedOnce.current) {
+            for (const k of ['book', 'library-home', 'progress']) void qc.invalidateQueries({ queryKey: [key, k] });
+          }
+        });
+      },
+      [flush, qc, key],
+    ),
+  );
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') void flush();
+    });
+    return () => sub.remove();
+  }, [flush]);
+
+  const onMessage = (e: WebViewMessageEvent) => {
+    let msg: { type: string; [k: string]: unknown };
+    try {
+      msg = JSON.parse(e.nativeEvent.data);
+    } catch {
+      return;
+    }
+    switch (msg.type) {
+      case 'ready':
+        setReady(true);
+        // The first relocates only echo where we opened; don't write them back (another device may
+        // have moved on since). Opening at a search hit is a visit, not a new reading place.
+        quietUntil.current = Date.now() + (hasHit ? 2500 : 1500);
+        break;
+      case 'toc':
+        setToc((msg.items as TocItem[]) ?? []);
+        break;
+      case 'relocate': {
+        const r = msg as unknown as Relocate;
+        setLoc(r);
+        if (Date.now() < quietUntil.current) break;
+        pending.current = r;
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => void flush(), 2000);
+        break;
+      }
+      case 'matchResult':
+        if (!msg.found) snack.show('Couldn’t find that passage on this page. It may be nearby.');
+        break;
+      case 'tap':
+        setChrome((c) => !c);
+        break;
+      case 'error':
+        setError(String(msg.message ?? 'The book couldn’t be opened.'));
+        break;
+    }
+  };
+
+  const title = book.data?.title ?? edition?.title ?? '';
+  const chapterLabel = loc?.chapterLabel || loc?.chapterTitle || '';
+  const currentHref = loc?.locator.href?.split('#')[0];
+
+  return (
+    <View style={{ flex: 1, backgroundColor: pal.bg }}>
+      <StatusBar style={prefs.theme === 'dark' ? 'light' : 'dark'} hidden={!chrome} />
+      {chrome ? (
+        <View style={{ paddingTop: insets.top, backgroundColor: pal.bg }}>
+          <View className="h-16 flex-row items-center gap-1 px-1">
+            <IconButton icon="back" label="Back" color={pal.text} onPress={() => router.back()} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${title}, ${chapterLabel}. Chapters`}
+              onPress={() => setSheet('chapters')}
+              className="min-h-12 min-w-0 flex-1 justify-center pl-1"
+            >
+              <Text variant="body-strong" numberOfLines={1} tone="none" style={{ color: pal.text }}>
+                {title}
+              </Text>
+              <View className="flex-row items-center gap-1">
+                <Text variant="caption" numberOfLines={1} tone="none" style={{ color: pal['text-muted'], flexShrink: 1 }}>
+                  {chapterLabel || ' '}
+                </Text>
+                <Icon name="chevronDown" size={16} color={pal['text-muted']} />
+              </View>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Text and theme" onPress={() => setSheet('text')} className="h-12 w-12 items-center justify-center">
+              <Text tone="none" style={{ color: pal.text, fontSize: 20, lineHeight: 24, fontWeight: '600' }}>
+                Aa
+              </Text>
+            </Pressable>
+            <IconButton icon="search" label="Search in book" color={pal.text} onPress={() => setSheet('search')} />
+          </View>
+        </View>
+      ) : (
+        <View style={{ height: insets.top }} />
+      )}
+
+      <View style={{ flex: 1 }}>
+        {uri && !error ? (
+          <AndroidWebView
+            ref={web}
+            source={{ uri }}
+            onMessage={onMessage}
+            originWhitelist={['*']}
+            javaScriptEnabled
+            domStorageEnabled
+            textZoom={100}
+            overScrollMode="never"
+            setSupportMultipleWindows={false}
+            style={{ flex: 1, backgroundColor: pal.bg }}
+            containerStyle={{ backgroundColor: pal.bg }}
+            onError={(ev) => setError(ev.nativeEvent.description || 'The reader couldn’t load.')}
+            onHttpError={(ev) => setError(`The reader couldn’t load (HTTP ${ev.nativeEvent.statusCode}).`)}
+          />
+        ) : null}
+        {!ready && !error ? (
+          <View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}>
+            <ActivityIndicator color={pal.primary} />
+          </View>
+        ) : null}
+        {error ? (
+          <View className="gap-3 px-6 pt-10">
+            <Text variant="heading" tone="none" style={{ color: pal.text }}>
+              This book couldn’t be opened
+            </Text>
+            <Text tone="none" style={{ color: pal['text-muted'] }}>
+              {error}
+            </Text>
+            <Button label="Back to the book" onPress={() => router.back()} />
+          </View>
+        ) : null}
+      </View>
+
+      {chrome ? (
+        <View style={{ paddingBottom: insets.bottom, backgroundColor: pal.bg }}>
+          <View className="h-9 flex-row items-center justify-between px-4">
+            <Text variant="label" tone="none" style={{ color: pal['text-muted'], fontWeight: '400' }}>
+              {loc ? `${percent(loc.fraction)} of book` : ' '}
+            </Text>
+            <Text variant="label" tone="none" style={{ color: pal['text-muted'], fontWeight: '400' }}>
+              {loc ? (loc.minutesLeftInChapter < 1 ? 'Less than a minute left in chapter' : `About ${Math.round(loc.minutesLeftInChapter)} min left in chapter`) : ' '}
+            </Text>
+          </View>
+        </View>
+      ) : (
+        <View style={{ height: insets.bottom }} />
+      )}
+
+      <Sheet visible={sheet === 'chapters'} onClose={() => setSheet(null)} title="Chapters" note={toc.length ? `${toc.length} in the table of contents` : undefined}>
+        <ScrollView style={{ maxHeight: height * 0.6 }}>
+          {toc.length ? (
+            toc.map((t, i) => {
+              const on = !!currentHref && t.href.split('#')[0] === currentHref && (t.label === loc?.chapterTitle || !toc.some((o) => o.label === loc?.chapterTitle));
+              return (
+                <Pressable
+                  key={`${t.href}-${i}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  onPress={() => {
+                    setSheet(null);
+                    send({ type: 'goTo', href: t.href });
+                  }}
+                  className="min-h-12 justify-center py-2 pr-6"
+                  style={{ paddingLeft: 24 + Math.min(t.level, 3) * 16 }}
+                >
+                  <Text variant={on ? 'body-strong' : 'body'} tone={on ? 'primary' : 'default'} numberOfLines={2}>
+                    {t.label}
+                  </Text>
+                </Pressable>
+              );
+            })
+          ) : (
+            <Text muted className="px-6 py-2">
+              This book has no table of contents.
+            </Text>
+          )}
+        </ScrollView>
+      </Sheet>
+
+      <Sheet visible={sheet === 'text'} onClose={() => setSheet(null)} title="Text">
+        <View className="gap-5 px-6">
+          <View className="gap-2">
+            <Text variant="caption" style={{ fontWeight: '500' }}>
+              Size
+            </Text>
+            <View className="flex-row items-center gap-3">
+              <Button
+                label="Smaller"
+                size="sm"
+                disabled={prefs.size <= SIZES[0]!}
+                onPress={() => {
+                  const n = SIZES[Math.max(0, SIZES.indexOf(prefs.size) - 1)]!;
+                  prefs.setSize(n);
+                  send({ type: 'setFontSize', size: n });
+                }}
+              />
+              <Text variant="body-strong" className="w-14 text-center">
+                {`${prefs.size} px`}
+              </Text>
+              <Button
+                label="Larger"
+                size="sm"
+                disabled={prefs.size >= SIZES[SIZES.length - 1]!}
+                onPress={() => {
+                  const n = SIZES[Math.min(SIZES.length - 1, SIZES.indexOf(prefs.size) + 1)]!;
+                  prefs.setSize(n);
+                  send({ type: 'setFontSize', size: n });
+                }}
+              />
+            </View>
+          </View>
+          <View className="gap-2">
+            <Text variant="caption" style={{ fontWeight: '500' }}>
+              Page
+            </Text>
+            <View className="flex-row gap-3" accessibilityRole="radiogroup">
+              {(['light', 'sepia', 'dark'] as const).map((t) => {
+                const p = paletteFor(t);
+                const on = prefs.theme === t;
+                return (
+                  <Pressable
+                    key={t}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: on }}
+                    onPress={() => {
+                      prefs.setTheme(t);
+                      send({ type: 'setTheme', theme: t });
+                    }}
+                    className="h-16 flex-1 items-center justify-center rounded-md"
+                    style={{ backgroundColor: p.bg, borderWidth: on ? 2 : 1, borderColor: on ? p.primary : p.border }}
+                  >
+                    <Text tone="none" style={{ color: p.text, fontFamily: 'serif', fontSize: 17 }}>
+                      {t === 'light' ? 'Light' : t === 'sepia' ? 'Sepia' : 'Dark'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+      </Sheet>
+
+      <Sheet visible={sheet === 'search'} onClose={() => setSheet(null)} title="Search in this book">
+        <View className="px-6 pb-2">
+          <SearchBox
+            value={searchText}
+            onChange={setSearchText}
+            onSubmit={() => setSearchQ(searchText.trim())}
+          />
+        </View>
+        <ScrollView style={{ maxHeight: height * 0.5 }} keyboardShouldPersistTaps="handled">
+          {searchQ && search.isFetching && !search.data ? <ActivityIndicator className="py-4" /> : null}
+          {searchQ && search.data ? (
+            search.data.passages.length ? (
+              <>
+                <Text variant="group-label" muted className="px-6 pb-1 pt-2">
+                  {`${search.data.passageTotalsByBook.reduce((n, t) => n + t.total, 0)} passages`}
+                </Text>
+                {search.data.passages.map((p) => (
+                  <Pressable
+                    key={`${p.href}#${p.para}`}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setSheet(null);
+                      quietUntil.current = Date.now() + 2500;
+                      send({ type: 'goToFirstMatch', href: p.href, phrase: p.snippet });
+                    }}
+                    className="gap-0.5 px-6 py-3"
+                  >
+                    <Snippet html={p.snippet} numberOfLines={3} />
+                    <Text variant="caption" muted>
+                      {p.chapterLabel}
+                    </Text>
+                  </Pressable>
+                ))}
+              </>
+            ) : (
+              <View className="gap-1 px-6 py-2">
+                <Text variant="body-strong">{`Nothing matches “${searchQ}”`}</Text>
+                <Text variant="caption" muted>
+                  Check the spelling, or try fewer words.
+                </Text>
+              </View>
+            )
+          ) : null}
+        </ScrollView>
+      </Sheet>
+    </View>
+  );
+}
+
+function SearchBox({ value, onChange, onSubmit }: { value: string; onChange: (s: string) => void; onSubmit: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <View className="h-[52px] flex-row items-center gap-2 rounded-full bg-surface-2 pl-4 pr-1">
+      <Icon name="search" size={22} color={colors['text-muted']} />
+      <TextInput
+        autoFocus
+        value={value}
+        onChangeText={onChange}
+        onSubmitEditing={onSubmit}
+        placeholder="Words or a phrase"
+        placeholderTextColor={colors['text-muted']}
+        selectionColor={colors.primary}
+        cursorColor={colors.primary}
+        returnKeyType="search"
+        autoCorrect={false}
+        accessibilityLabel="Search in this book"
+        style={{ flex: 1, height: 48, fontFamily: FONT_FAMILY, fontSize: 16, color: colors.text, paddingVertical: 0, paddingHorizontal: 0 }}
+      />
+      {value ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Search" onPress={onSubmit} className="h-12 w-12 items-center justify-center">
+          <Icon name="chevronRight" size={22} color={colors.primary} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}

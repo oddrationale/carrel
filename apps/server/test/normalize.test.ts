@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import {
+  authorSurname,
+  bookKey,
+  coverColors,
+  decideLink,
+  displayAuthorName,
+  normalizeTitle,
+  sortTitle,
+  trigramSimilarity,
+  COVER_PALETTE,
+} from '../src/lib/normalize.js';
+import { chapterTitleFrom, titleFromName, isGenericFolderName } from '../src/worker/scan.js';
+
+describe('normalizeTitle', () => {
+  it.each([
+    ['Moby Dick; Or, The Whale', 'moby dick'],
+    ['Moby-Dick, or the Whale', 'moby dick'],
+    ['Moby-Dick (Unabridged)', 'moby dick'],
+    ['MOBY-DICK', 'moby dick'],
+    ['The Adventures of Sherlock Holmes', 'adventures of sherlock holmes'],
+    ["Alice's Adventures in Wonderland", 'alices adventures in wonderland'],
+    ['Alice’s Adventures in Wonderland', 'alices adventures in wonderland'],
+    ['Frankenstein; or, The Modern Prometheus', 'frankenstein'],
+    ['Thinking, Fast and Slow: A Summary', 'thinking fast and slow'],
+    ['A Tale of Two Cities [Dramatized]', 'tale of two cities'],
+    ['Les Misérables', 'les miserables'],
+    ['Pride & Prejudice', 'pride and prejudice'],
+  ])('%s -> %s', (input, out) => {
+    expect(normalizeTitle(input)).toBe(out);
+  });
+});
+
+describe('authors', () => {
+  it('takes the surname of the first author', () => {
+    expect(authorSurname('Herman Melville')).toBe('melville');
+    expect(authorSurname('Melville, Herman')).toBe('melville');
+    expect(authorSurname('Arthur Conan Doyle')).toBe('doyle');
+    expect(authorSurname('Martin Luther King Jr.')).toBe('king');
+    expect(authorSurname('')).toBe('');
+    expect(authorSurname(undefined)).toBe('');
+  });
+  it('shows "Last, First" as "First Last"', () => {
+    expect(displayAuthorName('Melville, Herman')).toBe('Herman Melville');
+    expect(displayAuthorName('Lewis Carroll')).toBe('Lewis Carroll');
+  });
+  it('sorts titles without leading articles', () => {
+    expect(sortTitle('The Odyssey')).toBe('Odyssey, The');
+    expect(sortTitle('Moby-Dick')).toBe('Moby-Dick');
+  });
+});
+
+describe('decideLink', () => {
+  const key = bookKey('Moby Dick; Or, The Whale', 'Herman Melville');
+  it('links an exact normalized title + surname match', () => {
+    const d = decideLink(key, [{ bookId: 'b1', normTitle: 'moby dick', normAuthor: 'melville', similarity: 1 }]);
+    expect(d).toEqual({ type: 'same', bookId: 'b1' });
+  });
+  it('links the LibriVox and Gutenberg spellings of the same book', () => {
+    const a = bookKey('Moby-Dick', 'Herman Melville');
+    const b = bookKey('Moby Dick; Or, The Whale', 'Melville, Herman');
+    expect(a).toEqual(b);
+  });
+  it('flags a title-only fuzzy match as uncertain (different author)', () => {
+    const d = decideLink(key, [{ bookId: 'b2', normTitle: 'moby dick', normAuthor: 'someone', similarity: 1 }]);
+    expect(d.type).toBe('uncertain');
+  });
+  it('flags a close title with similarity > 0.6 as uncertain', () => {
+    const d = decideLink(bookKey('Moby Dick Illustrated', 'Herman Melville'), [
+      { bookId: 'b3', normTitle: 'moby dick', normAuthor: 'melville', similarity: 0.65 },
+    ]);
+    expect(d).toEqual({ type: 'uncertain', candidateBookId: 'b3', similarity: 0.65 });
+  });
+  it('imports separately when nothing is close', () => {
+    expect(decideLink(key, [{ bookId: 'b4', normTitle: 'odyssey', normAuthor: 'homer', similarity: 0.1 }])).toEqual({ type: 'new' });
+    expect(decideLink(key, [])).toEqual({ type: 'new' });
+  });
+  it('JS trigram similarity behaves like pg_trgm', () => {
+    expect(trigramSimilarity('moby dick', 'moby dick')).toBe(1);
+    expect(trigramSimilarity('moby dick', 'odyssey')).toBeLessThan(0.2);
+    expect(trigramSimilarity('moby dick', 'moby dick illustrated')).toBeGreaterThan(0.4);
+  });
+});
+
+describe('cover colours', () => {
+  it('derive a stable palette colour from the title', () => {
+    const a = coverColors('Moby-Dick');
+    expect(coverColors('Moby Dick; Or, The Whale')).toEqual(a);
+    expect(COVER_PALETTE.map((p) => p[0])).toContain(a.color);
+  });
+});
+
+describe('file names', () => {
+  it('guesses titles and chapter names', () => {
+    expect(titleFromName('/x/pg11-alices-adventures-in-wonderland.epub')).toBe('Alices adventures in wonderland');
+    expect(titleFromName('/x/The_Odyssey.m4b')).toBe('The Odyssey');
+    expect(chapterTitleFrom('wonderland_ch_01', 'wonderland_ch_01_64kb.mp3', 0)).toBe('Chapter 1');
+    expect(chapterTitleFrom('Chapter 000: Etymology and Extracts', 'mobydick_000_melville_64kb.mp3', 0)).toBe('Chapter 000: Etymology and Extracts');
+    expect(chapterTitleFrom(undefined, '07.mp3', 6)).toBe('Track 7');
+    expect(isGenericFolderName('CD 1')).toBe(true);
+    expect(isGenericFolderName('Moby-Dick')).toBe(false);
+  });
+});

@@ -1,0 +1,188 @@
+import { existsSync } from 'node:fs';
+import chokidar, { type FSWatcher } from 'chokidar';
+import { PgBoss } from 'pg-boss';
+import type { Ctx } from '../services/context.js';
+import { absSourcePath, getJob, requestScan } from '../services/sources.js';
+import { EventHub, publish } from '../lib/events.js';
+import { log } from '../lib/log.js';
+import { walkUnits } from './scan.js';
+import { importUnit, type ImportOutcome } from './import.js';
+
+export const QUEUES = { scan: 'scan', scanAll: 'scan-all' } as const;
+
+async function setJob(ctx: Ctx, id: string, patch: { status?: string; progress?: number | null; label?: string; error?: string | null }) {
+  const { sql } = ctx;
+  await sql`
+    update jobs set
+      status = coalesce(${patch.status ?? null}, status),
+      progress = ${patch.progress === undefined ? sql`progress` : patch.progress},
+      label = coalesce(${patch.label ?? null}, label),
+      error = ${patch.error === undefined ? sql`error` : patch.error},
+      started_at = case when ${patch.status ?? null}::text = 'running' and started_at is null then now() else started_at end,
+      finished_at = case when ${patch.status ?? null}::text in ('done', 'failed') then now() else finished_at end
+    where id = ${id}::uuid`;
+  const job = await getJob(ctx, id);
+  if (job) await publish(sql, { type: 'job', data: job });
+}
+
+/** Scan one source (or all) and import what's new. Updates the jobs row as it goes. */
+export async function runScan(ctx: Ctx, jobId: string | null, sourceId: string | null): Promise<Record<ImportOutcome, number>> {
+  const { sql, config } = ctx;
+  const counts: Record<ImportOutcome, number> = { imported: 0, skipped: 0, duplicate: 0, unreadable: 0 };
+  const sources = sourceId
+    ? await sql<{ id: string; path: string; label: string }[]>`select id, path, label from sources where id = ${sourceId}::uuid`
+    : await sql<{ id: string; path: string; label: string }[]>`select id, path, label from sources order by created_at`;
+  if (jobId) await setJob(ctx, jobId, { status: 'running', progress: 0 });
+  let failed: string | null = null;
+  try {
+    for (const src of sources) {
+      await sql`update sources set status = 'scanning', error = null where id = ${src.id}::uuid`;
+      void publish(sql, { type: 'library', data: { reason: 'sources' } });
+      try {
+        const root = await absSourcePath(config.sourcesDir, src.path);
+        if (!existsSync(root)) throw new Error('This folder is missing.');
+        const units = await walkUnits(root);
+        let last = 0;
+        for (let i = 0; i < units.length; i++) {
+          const u = units[i]!;
+          try {
+            counts[await importUnit(ctx, u, { id: src.id, label: src.label })]++;
+          } catch (e) {
+            counts.unreadable++;
+            log.error('import failed', { path: u.path, error: e instanceof Error ? e.stack ?? e.message : String(e) });
+          }
+          if (jobId && Date.now() - last > 1000) {
+            last = Date.now();
+            await setJob(ctx, jobId, {
+              progress: (i + 1) / units.length,
+              label: `Importing from ${src.label} · ${i + 1} of ${units.length}`,
+            });
+          }
+        }
+        await sql`update sources set status = 'idle', last_scan_at = now(), error = null where id = ${src.id}::uuid`;
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        failed = msg;
+        await sql`update sources set status = 'error', error = ${msg}, last_scan_at = now() where id = ${src.id}::uuid`;
+      }
+      void publish(sql, { type: 'library', data: { reason: 'sources' } });
+    }
+  } finally {
+    if (jobId) {
+      const summary =
+        counts.imported > 0 ? `Added ${counts.imported} ${counts.imported === 1 ? 'item' : 'items'}` : 'Nothing new found';
+      await setJob(ctx, jobId, failed && sources.length === 1
+        ? { status: 'failed', error: failed, progress: 1 }
+        : { status: 'done', progress: 1, label: summary });
+    }
+  }
+  log.info('scan finished', { ...counts, sourceId });
+  return counts;
+}
+
+/** Watches source folders and requests a scan when files change. */
+class SourceWatcher {
+  private watchers = new Map<string, FSWatcher>();
+  private timers = new Map<string, NodeJS.Timeout>();
+  private chain: Promise<void> = Promise.resolve();
+  constructor(private ctx: Ctx) {}
+
+  /** Serialized so overlapping calls never create two watchers for one source. */
+  sync(): Promise<void> {
+    this.chain = this.chain.then(() => this.doSync()).catch((e) => log.warn('watcher sync failed', { error: String(e) }));
+    return this.chain;
+  }
+
+  private async doSync(): Promise<void> {
+    const rows = await this.ctx.sql<{ id: string; path: string }[]>`select id, path from sources`;
+    const want = new Map<string, string>();
+    for (const r of rows) {
+      try {
+        want.set(r.id, await absSourcePath(this.ctx.config.sourcesDir, r.path));
+      } catch {
+        /* missing */
+      }
+    }
+    for (const [id, w] of this.watchers) {
+      if (!want.has(id)) {
+        await w.close();
+        this.watchers.delete(id);
+      }
+    }
+    for (const [id, abs] of want) {
+      if (this.watchers.has(id) || !existsSync(abs)) continue;
+      const w = chokidar.watch(abs, {
+        ignoreInitial: true,
+        ignored: (p: string) => /(^|[/\\])\.[^/\\]/.test(p) || p.endsWith('.part'),
+        awaitWriteFinish: { stabilityThreshold: 4000, pollInterval: 500 },
+        usePolling: this.ctx.config.watchPolling,
+        interval: 10_000,
+        binaryInterval: 30_000,
+      });
+      w.on('all', () => this.nudge(id));
+      w.on('error', (e) => log.warn('watcher error', { sourceId: id, error: String(e) }));
+      this.watchers.set(id, w);
+      log.info('watching source', { sourceId: id, path: abs, polling: this.ctx.config.watchPolling });
+    }
+  }
+
+  private nudge(sourceId: string) {
+    clearTimeout(this.timers.get(sourceId));
+    this.timers.set(
+      sourceId,
+      setTimeout(() => {
+        this.timers.delete(sourceId);
+        requestScan(this.ctx, sourceId).catch((e) => log.warn('scan request failed', { error: String(e) }));
+      }, 8000),
+    );
+  }
+
+  async close() {
+    for (const t of this.timers.values()) clearTimeout(t);
+    for (const w of this.watchers.values()) await w.close();
+  }
+}
+
+export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise<void>> {
+  await boss.createQueue(QUEUES.scan, { retryLimit: 1, expireInSeconds: 6 * 3600 });
+  await boss.createQueue(QUEUES.scanAll, { retryLimit: 0 });
+  await boss.schedule(QUEUES.scanAll, ctx.config.scanCron, {});
+
+  await boss.work<{ jobId: string | null; sourceId: string | null }>(
+    QUEUES.scan,
+    { localConcurrency: 1, pollingIntervalSeconds: 2 },
+    async ([job]) => {
+      if (!job) return;
+      const { jobId, sourceId } = job.data;
+      try {
+        await runScan(ctx, jobId, sourceId);
+      } catch (e) {
+        if (jobId) await setJob(ctx, jobId, { status: 'failed', error: e instanceof Error ? e.message : String(e) });
+        throw e;
+      }
+    },
+  );
+  await boss.work(QUEUES.scanAll, { localConcurrency: 1, pollingIntervalSeconds: 30 }, async () => {
+    await requestScan(ctx);
+  });
+
+  // Jobs left "running" by a crashed worker.
+  await ctx.sql`update jobs set status = 'failed', error = 'Interrupted', finished_at = now()
+    where status = 'running' and started_at < now() - interval '6 hours'`;
+
+  const watcher = new SourceWatcher(ctx);
+  await watcher.sync();
+  const syncTimer = setInterval(() => void watcher.sync().catch(() => {}), 60_000);
+  // Start watching a new source right away (the server announces source changes over NOTIFY).
+  const hub = ctx.hub ?? new EventHub(ctx.sql);
+  if (!ctx.hub) await hub.start();
+  const unsubscribe = hub.subscribe((msg) => {
+    if (msg.type === 'library' && msg.data.reason === 'sources') void watcher.sync().catch(() => {});
+  });
+  log.info('worker ready', { scanCron: ctx.config.scanCron });
+  return async () => {
+    clearInterval(syncTimer);
+    unsubscribe();
+    await watcher.close();
+  };
+}

@@ -1,0 +1,184 @@
+/**
+ * Title/author normalization and linking rules (BUILD-PLAN "Import and linking details").
+ */
+
+const ARTICLES = /^(the|a|an)\s+/;
+
+export function stripDiacritics(s: string): string {
+  return s.normalize('NFKD').replace(/[̀-ͯ]/g, '');
+}
+
+/**
+ * Normalize a title for linking: lowercase, strip subtitles (after ":" or ";" or ", or"),
+ * "(Unabridged)" and similar bracketed notes, punctuation, and leading articles.
+ *   "Moby Dick; Or, The Whale" -> "moby dick"
+ *   "Moby-Dick (Unabridged)"   -> "moby dick"
+ *   "The Adventures of Sherlock Holmes" -> "adventures of sherlock holmes"
+ */
+export function normalizeTitle(title: string): string {
+  let s = stripDiacritics(title).toLowerCase().trim();
+  s = s.replace(/[’‘`]/g, "'");
+  // bracketed notes: (Unabridged), [Dramatized], (Version 2), {..}
+  s = s.replace(/[([{][^)\]}]*[)\]}]/g, ' ');
+  s = s.replace(/\b(unabridged|abridged)\b/g, ' ');
+  // subtitles
+  s = s.split(/\s*[:;]\s*/)[0] ?? s;
+  s = s.replace(/,\s*or\s*,?\s+.*$/, '');
+  s = s.replace(/\s+-{1,2}\s+.*$/, ''); // "Title -- Subtitle" / "Title - Subtitle"
+  s = s.replace(/&/g, ' and ');
+  s = s.replace(/'s\b/g, 's');
+  s = s.replace(/[^a-z0-9]+/g, ' ').trim();
+  s = s.replace(ARTICLES, '');
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+/** "Herman Melville" -> "melville"; "Melville, Herman" -> "melville"; "Arthur Conan Doyle" -> "doyle" */
+export function authorSurname(name: string | undefined | null): string {
+  if (!name) return '';
+  let s = stripDiacritics(name).trim();
+  s = s.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  if (s.includes(',')) {
+    const before = s.split(',')[0]!.trim();
+    // "Smith, Jr." edge: if the part before comma has a space and the rest is a suffix, keep last word
+    s = before;
+  } else {
+    s = s.replace(/\b(jr|sr|ii|iii|iv|phd|md)\.?$/i, '').trim();
+    const parts = s.split(/\s+/);
+    s = parts[parts.length - 1] ?? s;
+  }
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+/** Display-name normalization used for de-duplicating authors. */
+export function normalizeAuthorName(name: string): string {
+  let s = stripDiacritics(name).toLowerCase().trim();
+  if (s.includes(',')) {
+    const [last, first] = s.split(',', 2);
+    s = `${first ?? ''} ${last ?? ''}`;
+  }
+  return s.replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+}
+
+/** "Melville, Herman" -> "Herman Melville" (display form). */
+export function displayAuthorName(name: string): string {
+  const s = name.trim().replace(/\s+/g, ' ');
+  const m = /^([^,]+),\s*([^,]+)$/.exec(s);
+  if (m && !/\b(jr|sr|ii|iii|iv)\.?$/i.test(m[2]!)) return `${m[2]} ${m[1]}`;
+  return s;
+}
+
+/** "Herman Melville" -> "Melville, Herman" */
+export function authorSortName(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length < 2) return name.trim();
+  const last = parts.pop()!;
+  return `${last}, ${parts.join(' ')}`;
+}
+
+/** "The Odyssey" -> "Odyssey, The" style sort key (lowercase, article moved). */
+export function sortTitle(title: string): string {
+  const t = title.trim();
+  const m = /^(the|a|an)\s+(.+)$/i.exec(t);
+  return m ? `${m[2]}, ${m[1]}` : t;
+}
+
+export interface BookKey {
+  normTitle: string;
+  normAuthor: string;
+}
+
+export function bookKey(title: string, firstAuthor?: string | null): BookKey {
+  return { normTitle: normalizeTitle(title), normAuthor: authorSurname(firstAuthor) };
+}
+
+/** Linking decision for one imported unit. */
+export type LinkDecision =
+  | { type: 'same'; bookId: string }
+  | { type: 'uncertain'; candidateBookId: string; similarity: number }
+  | { type: 'new' };
+
+export interface LinkCandidate {
+  bookId: string;
+  normTitle: string;
+  normAuthor: string;
+  /** pg_trgm similarity between normalized titles */
+  similarity: number;
+}
+
+export const FUZZY_THRESHOLD = 0.6;
+
+/**
+ * Exact normalized title + first-author surname -> same book.
+ * Title-only fuzzy match (similarity > 0.6) -> separate book, flagged as uncertain.
+ * A missing author on either side still links on an exact title when the other side has no author.
+ */
+export function decideLink(key: BookKey, candidates: LinkCandidate[]): LinkDecision {
+  if (!key.normTitle) return { type: 'new' };
+  const exact = candidates.find(
+    (c) => c.normTitle === key.normTitle && c.normAuthor === key.normAuthor,
+  );
+  if (exact) return { type: 'same', bookId: exact.bookId };
+  let best: LinkCandidate | undefined;
+  for (const c of candidates) {
+    const sim = c.normTitle === key.normTitle ? 1 : c.similarity;
+    if (sim > FUZZY_THRESHOLD && (!best || sim > best.similarity)) best = { ...c, similarity: sim };
+  }
+  if (best) return { type: 'uncertain', candidateBookId: best.bookId, similarity: best.similarity };
+  return { type: 'new' };
+}
+
+/** JS port of pg_trgm similarity (used by tests and as a fallback). */
+export function trigramSimilarity(a: string, b: string): number {
+  const grams = (s: string) => {
+    const set = new Set<string>();
+    for (const word of s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)) {
+      const w = `  ${word} `;
+      for (let i = 0; i < w.length - 2; i++) set.add(w.slice(i, i + 3));
+    }
+    return set;
+  };
+  const ga = grams(a);
+  const gb = grams(b);
+  if (!ga.size || !gb.size) return 0;
+  let shared = 0;
+  for (const g of ga) if (gb.has(g)) shared++;
+  return shared / (ga.size + gb.size - shared);
+}
+
+// Placeholder palette from the prototype (background, ink).
+export const COVER_PALETTE: ReadonlyArray<readonly [string, string]> = [
+  ['#1f3a4d', '#f2efe6'],
+  ['#b4532a', '#fff6ea'],
+  ['#f1efe9', '#1d1d1b'],
+  ['#c9d6cf', '#23332c'],
+  ['#2d2a26', '#e9dcc4'],
+  ['#e8d3c7', '#5a2a1f'],
+];
+
+function fnv1a(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+export function coverColors(title: string): { color: string; ink: string } {
+  const [color, ink] = COVER_PALETTE[fnv1a(normalizeTitle(title) || title) % COVER_PALETTE.length]!;
+  return { color, ink };
+}
+
+/** Safe single path segment for library folders. */
+export function safeSegment(s: string, max = 80): string {
+  const cleaned = stripDiacritics(s)
+    .replace(/[\/\\:*?"<>|\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^\.+/, '')
+    .trim();
+  const cut = cleaned.length > max ? cleaned.slice(0, max).trim() : cleaned;
+  return cut || 'Unknown';
+}
+
+/** Natural sort compare: "2.mp3" < "10.mp3". */
+export const naturalCompare = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare;

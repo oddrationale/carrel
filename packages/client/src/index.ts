@@ -1,0 +1,250 @@
+/**
+ * Typed fetch client for the Carrel API. Works in browsers and React Native (uses global fetch only).
+ */
+import type {
+  AudioResponse,
+  AuthResponse,
+  AuthorsResponse,
+  BookDetail,
+  BooksQuery,
+  BooksResponse,
+  BrowseResponse,
+  Card,
+  CreateCardRequest,
+  CreateSourceRequest,
+  DeckResponse,
+  DecksResponse,
+  Edition,
+  JobsResponse,
+  LibraryHome,
+  LoginRequest,
+  MeResponse,
+  NeedsLookActionRequest,
+  NeedsLookResponse,
+  OkResponse,
+  PatchBookRequest,
+  PatchCardRequest,
+  PatchSettingsRequest,
+  Progress,
+  PutProgressRequest,
+  Rating,
+  ReviewNextResponse,
+  ReviewResponse,
+  ScanResponse,
+  SearchQuery,
+  SearchResult,
+  Settings,
+  SetupRequest,
+  Shelf,
+  ShelvesResponse,
+  Source,
+  StatusResponse,
+  StudyStats,
+  StudySummary,
+  TocResponse,
+  UndoResponse,
+  CoverSize,
+} from '@carrel/shared';
+
+export type * from '@carrel/shared';
+
+export const API_PREFIX = '/api/v1';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly body: unknown;
+  constructor(status: number, code: string, message: string, body?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.body = body;
+  }
+  get isUnauthorized(): boolean {
+    return this.status === 401;
+  }
+  get isNotFound(): boolean {
+    return this.status === 404;
+  }
+}
+
+export interface ClientOptions {
+  /** e.g. "https://carrel.example.com" or "" for same origin */
+  baseUrl: string;
+  /** Returns the bearer token (mobile). Omit on web, where the httpOnly cookie is used. */
+  getToken?: () => string | null | undefined;
+  /** fetch credentials mode; defaults to "include" so the session cookie is sent. */
+  credentials?: RequestCredentials;
+  /** Custom fetch (tests, RN polyfills). Defaults to globalThis.fetch. */
+  fetch?: typeof fetch;
+  /** Called on any 401 response, e.g. to send the user to sign-in. */
+  onUnauthorized?: (err: ApiError) => void;
+}
+
+type Query = Record<string, string | number | boolean | undefined | null>;
+
+function qs(q?: Query): string {
+  if (!q) return '';
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(q)) {
+    if (v === undefined || v === null || v === '') continue;
+    parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+  }
+  return parts.length ? `?${parts.join('&')}` : '';
+}
+
+const enc = encodeURIComponent;
+
+export function createClient(opts: ClientOptions) {
+  const base = opts.baseUrl.replace(/\/+$/, '');
+  const doFetch: typeof fetch = opts.fetch ?? ((...args) => globalThis.fetch(...args));
+
+  async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const token = opts.getToken?.();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let payload: string | undefined;
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      payload = JSON.stringify(body);
+    }
+    let res: Response;
+    try {
+      res = await doFetch(`${base}${API_PREFIX}${path}${qs(query)}`, {
+        method,
+        headers,
+        body: payload,
+        credentials: opts.credentials ?? 'include',
+      });
+    } catch (e) {
+      throw new ApiError(0, 'network_error', e instanceof Error ? e.message : 'Network error', e);
+    }
+    const text = await res.text();
+    let data: unknown = undefined;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    }
+    if (!res.ok) {
+      const err =
+        data && typeof data === 'object' && 'error' in data && (data as { error?: unknown }).error
+          ? ((data as { error: { code?: string; message?: string } }).error)
+          : undefined;
+      const apiErr = new ApiError(
+        res.status,
+        err?.code ?? `http_${res.status}`,
+        err?.message ?? (res.statusText || `Request failed (${res.status})`),
+        data,
+      );
+      if (res.status === 401) opts.onUnauthorized?.(apiErr);
+      throw apiErr;
+    }
+    return data as T;
+  }
+
+  const get = <T>(path: string, query?: Query) => request<T>('GET', path, undefined, query);
+  const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
+  const put = <T>(path: string, body: unknown) => request<T>('PUT', path, body);
+  const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, body);
+  const del = <T>(path: string) => request<T>('DELETE', path);
+
+  /**
+   * Absolute URL for media (files, covers, reader). Appends ?t=<token> when a token is set, so it
+   * works from <audio>, <img>, WebView and expo-audio without headers.
+   */
+  function mediaUrl(path: string): string {
+    const abs = /^https?:\/\//.test(path) ? path : `${base}${path.startsWith('/') ? '' : '/'}${path}`;
+    const token = opts.getToken?.();
+    if (!token) return abs;
+    return `${abs}${abs.includes('?') ? '&' : '?'}t=${enc(token)}`;
+  }
+
+  /** URL for the SSE stream (use with EventSource). */
+  function eventsUrl(): string {
+    return mediaUrl(`${API_PREFIX}/events`);
+  }
+
+  return {
+    baseUrl: base,
+    request,
+    mediaUrl,
+    eventsUrl,
+    coverUrl: (bookId: string, size?: CoverSize) =>
+      mediaUrl(`${API_PREFIX}/books/${enc(bookId)}/cover${size ? `?size=${size}` : ''}`),
+    fileUrl: (fileId: string) => mediaUrl(`${API_PREFIX}/files/${enc(fileId)}`),
+
+    // System and auth
+    healthz: async (): Promise<OkResponse> => {
+      const res = await doFetch(`${base}/healthz`);
+      if (!res.ok) throw new ApiError(res.status, `http_${res.status}`, 'Server is not healthy');
+      return (await res.json()) as OkResponse;
+    },
+    status: () => get<StatusResponse>('/status'),
+    setup: (body: SetupRequest) => post<AuthResponse>('/setup', body),
+    login: (body: LoginRequest) => post<AuthResponse>('/auth/login', body),
+    logout: () => post<OkResponse>('/auth/logout'),
+    me: () => get<MeResponse>('/me'),
+
+    // Library
+    libraryHome: () => get<LibraryHome>('/library/home'),
+    books: (query?: BooksQuery) => get<BooksResponse>('/books', query as Query),
+    book: (id: string) => get<BookDetail>(`/books/${enc(id)}`),
+    updateBook: (id: string, body: PatchBookRequest) => patch<BookDetail>(`/books/${enc(id)}`, body),
+    deleteBook: (id: string) => del<OkResponse>(`/books/${enc(id)}`),
+    authors: () => get<AuthorsResponse>('/authors'),
+    shelves: () => get<ShelvesResponse>('/shelves'),
+    createShelf: (name: string) => post<Shelf>('/shelves', { name }),
+    deleteShelf: (id: string) => del<OkResponse>(`/shelves/${enc(id)}`),
+    addToShelf: (shelfId: string, bookId: string) =>
+      post<OkResponse>(`/shelves/${enc(shelfId)}/books`, { bookId }),
+    removeFromShelf: (shelfId: string, bookId: string) =>
+      del<OkResponse>(`/shelves/${enc(shelfId)}/books/${enc(bookId)}`),
+
+    // Editions
+    edition: (id: string) => get<Edition>(`/editions/${enc(id)}`),
+    toc: (editionId: string) => get<TocResponse>(`/editions/${enc(editionId)}/toc`),
+    audio: (editionId: string) => get<AudioResponse>(`/editions/${enc(editionId)}/audio`),
+
+    // Progress
+    progress: (editionId: string) => get<Progress | null>(`/progress/${enc(editionId)}`),
+    putProgress: (editionId: string, body: PutProgressRequest) =>
+      put<Progress>(`/progress/${enc(editionId)}`, body),
+
+    // Search
+    search: (query: SearchQuery) => get<SearchResult>('/search', query as Query),
+
+    // Sources and import
+    sources: () => get<Source[]>('/sources'),
+    addSource: (body: CreateSourceRequest) => post<Source>('/sources', body),
+    deleteSource: (id: string) => del<OkResponse>(`/sources/${enc(id)}`),
+    browseSources: (path?: string) => get<BrowseResponse>('/sources/browse', { path }),
+    scan: (sourceId?: string) => post<ScanResponse>('/sources/scan', sourceId ? { sourceId } : {}),
+    needsALook: () => get<NeedsLookResponse>('/needs-a-look'),
+    resolveNeedsALook: (id: string, action: NeedsLookActionRequest['action']) =>
+      post<OkResponse>(`/needs-a-look/${enc(id)}`, { action }),
+    jobs: (active?: boolean) => get<JobsResponse>('/jobs', active ? { active: 1 } : undefined),
+
+    // Settings
+    settings: () => get<Settings>('/settings'),
+    updateSettings: (body: PatchSettingsRequest) => patch<Settings>('/settings', body),
+
+    // Study
+    studySummary: () => get<StudySummary>('/study/summary'),
+    studyStats: () => get<StudyStats>('/study/stats'),
+    decks: () => get<DecksResponse>('/decks'),
+    deck: (id: string) => get<DeckResponse>(`/decks/${enc(id)}`),
+    createCard: (body: CreateCardRequest) => post<Card>('/cards', body),
+    updateCard: (id: string, body: PatchCardRequest) => patch<Card>(`/cards/${enc(id)}`, body),
+    deleteCard: (id: string) => del<OkResponse>(`/cards/${enc(id)}`),
+    reviewNext: (deckId?: string) => get<ReviewNextResponse>('/review/next', { deckId }),
+    review: (cardId: string, rating: Rating, durationMs: number, deckId?: string) =>
+      post<ReviewResponse>(`/review/${enc(cardId)}`, { rating, durationMs, ...(deckId ? { deckId } : {}) }),
+    undoReview: () => post<UndoResponse>('/review/undo'),
+  };
+}
+
+export type CarrelClient = ReturnType<typeof createClient>;

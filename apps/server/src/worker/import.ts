@@ -1,0 +1,497 @@
+/**
+ * Import pipeline: hash -> skip/duplicate -> parse -> link -> copy into the library -> DB rows -> text segments.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { constants as fsc } from 'node:fs';
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type postgres from 'postgres';
+import type { Ctx } from '../services/context.js';
+import { absInLibrary, bookFolderFor, writeBookJson } from '../services/library.js';
+import { setBookAuthors } from '../services/catalog.js';
+import { ensureDeck } from '../services/study.js';
+import { publish } from '../lib/events.js';
+import { log } from '../lib/log.js';
+import {
+  authorSurname,
+  bookKey,
+  coverColors,
+  decideLink,
+  normalizeTitle,
+  safeSegment,
+  sortTitle,
+  type LinkCandidate,
+  type LinkDecision,
+} from '../lib/normalize.js';
+import { parseEpub, parseOpfMetadata, type BookMeta, type EpubSegment } from './epub.js';
+import { parsePdf } from './pdf.js';
+import { extractCover, ffprobe, resizeImage, type ProbeResult } from './media-tools.js';
+import { chapterTitleFrom, isGenericFolderName, titleFromName, type Unit } from './scan.js';
+
+export interface SourceInfo {
+  id: string;
+  label: string;
+}
+
+export type ImportOutcome = 'imported' | 'skipped' | 'duplicate' | 'unreadable';
+
+const MIME: Record<string, string> = {
+  '.epub': 'application/epub+zip',
+  '.pdf': 'application/pdf',
+  '.mp3': 'audio/mpeg',
+  '.m4b': 'audio/mp4',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.kfx': 'application/octet-stream',
+  '.azw': 'application/vnd.amazon.ebook',
+  '.azw3': 'application/vnd.amazon.ebook',
+  '.mobi': 'application/x-mobipocket-ebook',
+};
+
+const FORMAT_LABEL: Record<string, string> = {
+  epub: 'EPUB', pdf: 'PDF', m4b: 'M4B', mp3: 'MP3', m4a: 'M4A', kfx: 'KFX', other: 'File',
+};
+
+export function sha256File(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const h = createHash('sha256');
+    createReadStream(file)
+      .on('data', (d) => h.update(d))
+      .on('error', reject)
+      .on('end', () => resolve(h.digest('hex')));
+  });
+}
+
+interface Parsed {
+  titles: string[];
+  titleMissing: boolean;
+  authors: string[];
+  narrators: string[];
+  meta: Partial<BookMeta>;
+  editionTitle: string;
+  durationMs?: number;
+  pageCount?: number;
+  toc: { label: string; href: string; level: number }[];
+  spine: { href: string; chars: number; label: string }[];
+  segments: EpubSegment[];
+  chapters: { index: number; title: string; startMs: number; endMs: number }[];
+  tracks: { durationMs: number; startMs: number; title: string }[];
+  cover?: { data?: Uint8Array; file?: string; embeddedFrom?: string; ext: string };
+}
+
+const BAD_ARTISTS = /^(librivox|unknown|various( artists)?|audiobook)$/i;
+
+function splitPeople(s: string | undefined): string[] {
+  if (!s) return [];
+  return s
+    .split(/\s*(?:;|\/|&| and )\s*/i)
+    .map((x) => x.trim())
+    .filter((x) => x && !BAD_ARTISTS.test(x));
+}
+
+async function parseUnit(unit: Unit): Promise<Parsed> {
+  const firstFile = unit.files[0]!.path;
+  const base: Parsed = {
+    titles: [],
+    titleMissing: false,
+    authors: [],
+    narrators: [],
+    meta: {},
+    editionTitle: '',
+    toc: [],
+    spine: [],
+    segments: [],
+    chapters: [],
+    tracks: [],
+  };
+
+  if (unit.kind === 'ebook') {
+    if (unit.format === 'epub') {
+      const r = parseEpub(new Uint8Array(await readFile(firstFile)));
+      base.meta = r.meta;
+      // Project Gutenberg's dc:date is the ebook's release date, not when the book was written.
+      if (r.meta.identifiers.gutenberg || /gutenberg/i.test(JSON.stringify(r.meta.identifiers))) delete base.meta.year;
+      if (r.meta.title) base.titles.push(r.meta.title);
+      base.authors = r.meta.authors;
+      base.narrators = r.meta.narrators;
+      base.toc = r.toc;
+      base.spine = r.spine;
+      base.segments = r.segments;
+      if (r.cover) base.cover = { data: r.cover.data, ext: r.cover.ext };
+    } else if (unit.format === 'pdf') {
+      const p = await parsePdf(firstFile);
+      if (p.title) base.titles.push(p.title);
+      if (p.author) base.authors = splitPeople(p.author);
+      if (p.pageCount) base.pageCount = p.pageCount;
+      if (p.year) base.meta.year = p.year;
+    }
+  } else {
+    const probes: ProbeResult[] = [];
+    for (const f of unit.files) probes.push(await ffprobe(f.path));
+    const t = probes[0]?.tags ?? {};
+    const folderName = path.basename(unit.dir);
+    const multi = unit.files.length > 1;
+    if (multi && !isGenericFolderName(folderName)) base.titles.push(titleFromName(folderName.replace(/\s*\[[A-Z0-9]{10}\]\s*/, ' ')));
+    if (t.album) base.titles.push(t.album);
+    if (!multi && t.title && !t.album) base.titles.push(t.title);
+    base.authors = splitPeople(t.album_artist ?? t.artist ?? t.author ?? t.composer);
+    if (!base.authors.length && t.artist) base.authors = splitPeople(t.artist);
+    const narr = t.narrator ?? t.performer ?? (/read by ([^.;\n]+)/i.exec(t.comment ?? t.description ?? '')?.[1]);
+    base.narrators = splitPeople(narr);
+    const year = Number(/(\d{4})/.exec(t.date ?? t.year ?? '')?.[1]);
+    if (year) base.meta.year = year;
+    if (t.description || t.comment) {
+      const d = (t.description ?? t.comment)!;
+      if (d.length > 40) base.meta.description = d;
+    }
+    let start = 0;
+    unit.files.forEach((f, i) => {
+      const p = probes[i]!;
+      const title = chapterTitleFrom(p.tags.title, f.path, i);
+      base.tracks.push({ durationMs: p.durationMs, startMs: start, title });
+      start += p.durationMs;
+    });
+    base.durationMs = start;
+    const single = probes[0];
+    if (!multi && single && single.chapters.length > 1) {
+      base.chapters = single.chapters.map((c, i) => ({
+        index: i,
+        title: c.title?.trim() || `Chapter ${i + 1}`,
+        startMs: c.startMs,
+        endMs: c.endMs,
+      }));
+    } else {
+      base.chapters = base.tracks.map((tr, i) => ({ index: i, title: tr.title, startMs: tr.startMs, endMs: tr.startMs + tr.durationMs }));
+    }
+    if (unit.folderCover) base.cover = { file: unit.folderCover, ext: path.extname(unit.folderCover).slice(1).toLowerCase() };
+    else if (probes.some((p) => p.hasCover)) base.cover = { embeddedFrom: unit.files[probes.findIndex((p) => p.hasCover)]!.path, ext: 'jpg' };
+  }
+
+  // Calibre metadata.opf beside the file wins over embedded metadata.
+  if (unit.calibreOpf) {
+    try {
+      const { meta } = parseOpfMetadata(await readFile(unit.calibreOpf, 'utf8'));
+      if (meta.title) base.titles.unshift(meta.title);
+      if (meta.authors.length) base.authors = meta.authors;
+      base.meta = { ...base.meta, ...Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length))) };
+    } catch (e) {
+      log.warn('could not read metadata.opf', { file: unit.calibreOpf, error: String(e) });
+    }
+  }
+  if (unit.asin) base.meta.identifiers = { ...(base.meta.identifiers ?? {}), asin: unit.asin };
+
+  base.titles = base.titles.map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!base.titles.length) {
+    base.titleMissing = true;
+    base.titles.push(titleFromName(unit.kind === 'audiobook' && unit.files.length > 1 ? unit.dir : firstFile));
+  }
+  base.editionTitle = base.titles[0]!;
+  return base;
+}
+
+async function linkCandidates(sql: postgres.Sql, normTitle: string): Promise<LinkCandidate[]> {
+  if (!normTitle) return [];
+  const rows = await sql<{ id: string; norm_title: string; norm_author: string; sim: number }[]>`
+    select id, norm_title, norm_author, similarity(norm_title, ${normTitle})::float8 as sim from books
+    where norm_title = ${normTitle} or norm_title % ${normTitle}
+    order by sim desc limit 10`;
+  return rows.map((r) => ({ bookId: r.id, normTitle: r.norm_title, normAuthor: r.norm_author, similarity: r.sim }));
+}
+
+async function uniquePath(abs: string): Promise<string> {
+  const exists = (p: string) => stat(p).then(() => true, () => false);
+  if (!(await exists(abs))) return abs;
+  const ext = path.extname(abs);
+  const stem = abs.slice(0, abs.length - ext.length);
+  for (let i = 2; i < 1000; i++) {
+    const cand = `${stem} (${i})${ext}`;
+    if (!(await exists(cand))) return cand;
+  }
+  return `${stem}-${randomUUID().slice(0, 8)}${ext}`;
+}
+
+async function writeCovers(ctx: Ctx, bookFolderAbs: string, cover: NonNullable<Parsed['cover']>): Promise<{ lg: string; sm: string } | null> {
+  await mkdir(bookFolderAbs, { recursive: true });
+  const ext = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(cover.ext) ? (cover.ext === 'jpeg' ? 'jpg' : cover.ext) : 'jpg';
+  const orig = path.join(bookFolderAbs, `cover-original.${ext}`);
+  if (cover.data) await writeFile(orig, cover.data);
+  else if (cover.file) await copyFile(cover.file, orig);
+  else if (cover.embeddedFrom) {
+    if (!(await extractCover(cover.embeddedFrom, orig))) return null;
+  } else return null;
+  const lg = path.join(bookFolderAbs, 'cover.jpg');
+  const sm = path.join(bookFolderAbs, 'cover-sm.jpg');
+  const okLg = await resizeImage(orig, lg, 1200);
+  const okSm = await resizeImage(orig, sm, 320);
+  if (okLg) await rm(orig, { force: true });
+  const lgName = okLg ? 'cover.jpg' : path.basename(orig);
+  return { lg: lgName, sm: okSm ? 'cover-sm.jpg' : lgName };
+}
+
+async function insertSegments(sql: postgres.Sql, editionId: string, segs: EpubSegment[]) {
+  const BATCH = 1000;
+  for (let i = 0; i < segs.length; i += BATCH) {
+    const rows = segs.slice(i, i + BATCH).map((s) => ({
+      edition_id: editionId,
+      spine_index: s.spineIndex,
+      spine_href: s.spineHref,
+      para: s.para,
+      chapter_label: s.chapterLabel.slice(0, 500),
+      text: s.text,
+    }));
+    await sql`insert into text_segments ${sql(rows, 'edition_id', 'spine_index', 'spine_href', 'para', 'chapter_label', 'text')}`;
+  }
+}
+
+async function addNeedsLook(
+  sql: postgres.Sql,
+  n: {
+    kind: 'duplicate' | 'uncertain_match' | 'unreadable' | 'missing_details';
+    title: string;
+    reason: string;
+    sourceLabel: string;
+    caption?: string;
+    bookId?: string;
+    candidateBookId?: string;
+    editionId?: string;
+    action?: 'merge' | 'find_details' | 'dismiss';
+    sourcePath?: string;
+  },
+) {
+  // Don't repeat an open item for the same file and kind.
+  if (n.sourcePath) {
+    const [dup] = await sql`select 1 from needs_look where source_path = ${n.sourcePath} and kind = ${n.kind} and status = 'open'`;
+    if (dup) return;
+  }
+  await sql`
+    insert into needs_look (book_id, candidate_book_id, edition_id, kind, title, reason, caption, source_label, source_path, action)
+    values (${n.bookId ?? null}, ${n.candidateBookId ?? null}, ${n.editionId ?? null}, ${n.kind}, ${n.title}, ${n.reason},
+      ${n.caption ?? null}, ${n.sourceLabel}, ${n.sourcePath ?? null}, ${n.action ?? null})`;
+}
+
+async function recordSourceFiles(sql: postgres.Sql, unit: Unit, sourceId: string, status: string, shas: (string | null)[], editionId: string | null) {
+  for (let i = 0; i < unit.files.length; i++) {
+    const f = unit.files[i]!;
+    await sql`
+      insert into source_files (path, source_id, size_bytes, mtime_ms, sha256, status, edition_id, updated_at)
+      values (${f.path}, ${sourceId}::uuid, ${f.size}, ${f.mtimeMs}, ${shas[i] ?? null}, ${status}, ${editionId}, now())
+      on conflict (path) do update set source_id = excluded.source_id, size_bytes = excluded.size_bytes, mtime_ms = excluded.mtime_ms,
+        sha256 = excluded.sha256, status = excluded.status, edition_id = excluded.edition_id, updated_at = now()`;
+  }
+}
+
+export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Promise<ImportOutcome> {
+  const { sql, config } = ctx;
+  const caption = `${FORMAT_LABEL[unit.format] ?? 'File'}, from ${source.label}`;
+  const displayName = path.basename(unit.path);
+
+  // 1. Quick skip: every file already seen with the same size and mtime.
+  const known = await sql<{ path: string; size_bytes: number; mtime_ms: number; sha256: string | null; status: string }[]>`
+    select path, size_bytes, mtime_ms, sha256, status from source_files where path = any(${unit.files.map((f) => f.path)})`;
+  const knownMap = new Map(known.map((k) => [k.path, k]));
+  const unchanged = unit.files.every((f) => {
+    const k = knownMap.get(f.path);
+    return k && Number(k.size_bytes) === f.size && Math.abs(Number(k.mtime_ms) - f.mtimeMs) < 1;
+  });
+  if (unchanged) return 'skipped';
+
+  // 2. Hash.
+  const shas: string[] = [];
+  for (const f of unit.files) shas.push(await sha256File(f.path));
+  const contentHash = shas.length === 1 ? shas[0]! : createHash('sha256').update(shas.join('\n')).digest('hex');
+
+  // 3. Same content already imported?
+  const [existing] = await sql<{ id: string; book_id: string; title: string }[]>`
+    select e.id, e.book_id, b.title from editions e join books b on b.id = e.book_id where e.content_hash = ${contentHash} limit 1`;
+  if (existing) {
+    const samePath = unit.files.every((f, i) => knownMap.get(f.path)?.sha256 === shas[i]);
+    if (!samePath) {
+      await addNeedsLook(sql, {
+        kind: 'duplicate',
+        title: existing.title,
+        reason: `Two copies of this ${unit.kind === 'ebook' ? 'ebook' : 'audiobook'}`,
+        sourceLabel: source.label,
+        caption,
+        bookId: existing.book_id,
+        action: 'dismiss',
+        sourcePath: unit.path,
+      });
+    }
+    await recordSourceFiles(sql, unit, source.id, samePath ? 'imported' : 'duplicate', shas, samePath ? existing.id : null);
+    return samePath ? 'skipped' : 'duplicate';
+  }
+
+  // 4. Parse.
+  let parsed: Parsed;
+  try {
+    parsed = await parseUnit(unit);
+  } catch (e) {
+    log.warn('could not read file', { path: unit.path, error: String(e) });
+    await addNeedsLook(sql, {
+      kind: 'unreadable',
+      title: displayName,
+      reason: 'Couldn’t open this file',
+      sourceLabel: source.label,
+      caption,
+      action: 'dismiss',
+      sourcePath: unit.path,
+    });
+    await recordSourceFiles(sql, unit, source.id, 'unreadable', shas, null);
+    return 'unreadable';
+  }
+
+  // 5. Link.
+  const firstAuthor = parsed.authors[0];
+  let decision: LinkDecision = { type: 'new' };
+  let primary: LinkDecision | undefined;
+  for (const t of parsed.titles) {
+    const key = bookKey(t, firstAuthor);
+    const d = decideLink(key, await linkCandidates(sql, key.normTitle));
+    if (d.type === 'same') {
+      decision = d;
+      break;
+    }
+    primary ??= d;
+  }
+  if (decision.type !== 'same' && primary) decision = primary;
+  if (parsed.titleMissing && decision.type === 'uncertain') decision = { type: 'new' };
+
+  const title = parsed.titles[0]!;
+  let bookId: string;
+  let folderRel: string;
+  let isNewBook = false;
+  if (decision.type === 'same') {
+    bookId = decision.bookId;
+    const [b] = await sql<{ folder: string }[]>`select folder from books where id = ${bookId}::uuid`;
+    folderRel = b!.folder;
+  } else {
+    bookId = randomUUID();
+    folderRel = bookFolderFor(firstAuthor, title, bookId);
+    isNewBook = true;
+  }
+  const folderAbs = absInLibrary(config.libraryDir, folderRel);
+
+  // 6. Copy files into the library (originals untouched).
+  await mkdir(folderAbs, { recursive: true });
+  const copied: { abs: string; rel: string; src: (typeof unit.files)[number]; sha: string; index: number }[] = [];
+  try {
+    if (unit.files.length === 1) {
+      const src = unit.files[0]!;
+      const ext = path.extname(src.path).toLowerCase();
+      const dest = await uniquePath(path.join(folderAbs, `${safeSegment(title, 80)}${ext}`));
+      await copyFile(src.path, dest, fsc.COPYFILE_FICLONE);
+      copied.push({ abs: dest, rel: path.relative(folderAbs, dest), src, sha: shas[0]!, index: 0 });
+    } else {
+      let dirAbs = path.join(folderAbs, 'audio');
+      for (let i = 2; await stat(dirAbs).then(() => true, () => false); i++) dirAbs = path.join(folderAbs, `audio-${i}`);
+      await mkdir(dirAbs, { recursive: true });
+      for (let i = 0; i < unit.files.length; i++) {
+        const src = unit.files[i]!;
+        const dest = path.join(dirAbs, path.basename(src.path));
+        await copyFile(src.path, dest, fsc.COPYFILE_FICLONE);
+        copied.push({ abs: dest, rel: path.relative(folderAbs, dest), src, sha: shas[i]!, index: i });
+      }
+    }
+  } catch (e) {
+    for (const c of copied) await rm(c.abs, { force: true }).catch(() => {});
+    throw e;
+  }
+
+  // 7. Database rows.
+  const editionId = randomUUID();
+  const sizeBytes = unit.files.reduce((n, f) => n + f.size, 0);
+  const meta = parsed.meta;
+  const colors = coverColors(title);
+  try {
+    await sql.begin(async (tx) => {
+      const q = tx as unknown as postgres.Sql;
+      if (isNewBook) {
+        await q`
+          insert into books (id, title, sort_title, norm_title, norm_author, year, description, series_name, series_index, language,
+            identifiers, tags, folder, cover_color, cover_ink)
+          values (${bookId}::uuid, ${title}, ${sortTitle(title)}, ${normalizeTitle(title)}, ${authorSurname(firstAuthor)},
+            ${meta.year ?? null}, ${meta.description ?? null}, ${meta.series?.name ?? null}, ${meta.series?.index ?? null},
+            ${meta.language ?? null}, ${q.json((meta.identifiers ?? {}) as never)}, ${meta.tags ?? []}, ${folderRel},
+            ${colors.color}, ${colors.ink})`;
+        await setBookAuthors(tx, bookId, parsed.authors);
+      } else {
+        // Fill gaps on the existing book from this edition.
+        await q`update books set
+            year = coalesce(year, ${meta.year ?? null}),
+            description = coalesce(description, ${meta.description ?? null}),
+            language = coalesce(language, ${meta.language ?? null}),
+            identifiers = ${q.json((meta.identifiers ?? {}) as never)}::jsonb || identifiers,
+            updated_at = now()
+          where id = ${bookId}::uuid`;
+      }
+      await q`
+        insert into editions (id, book_id, kind, format, title, narrators, duration_ms, size_bytes, page_count, toc, chapters, spine,
+          source_id, content_hash)
+        values (${editionId}::uuid, ${bookId}::uuid, ${unit.kind}, ${unit.format}, ${parsed.editionTitle}, ${parsed.narrators},
+          ${parsed.durationMs ?? null}, ${sizeBytes}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
+          ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${source.id}::uuid, ${contentHash})`;
+      for (const c of copied) {
+        const ext = path.extname(c.src.path).toLowerCase();
+        const track = parsed.tracks[c.index];
+        await q`
+          insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, track_index, duration_ms, start_ms, title)
+          values (${editionId}::uuid, ${path.basename(c.src.path)}, ${c.rel}, ${c.src.size}, ${MIME[ext] ?? 'application/octet-stream'},
+            ${c.sha}, ${c.index}, ${track?.durationMs ?? null}, ${track?.startMs ?? null}, ${track?.title ?? null})`;
+      }
+    });
+  } catch (e) {
+    for (const c of copied) await rm(c.abs, { force: true }).catch(() => {});
+    throw e;
+  }
+
+  // 8. Text for search, cover, book.json, deck.
+  if (parsed.segments.length) await insertSegments(sql, editionId, parsed.segments);
+  const [b] = await sql<{ cover_path: string | null; cover_from: string | null }[]>`
+    select cover_path, cover_from from books where id = ${bookId}::uuid`;
+  const replaceArt = unit.kind === 'ebook' && b?.cover_from === 'audiobook';
+  if ((!b?.cover_path || replaceArt) && parsed.cover) {
+    try {
+      const names = await writeCovers(ctx, folderAbs, parsed.cover);
+      if (names) {
+        await sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_from = ${unit.kind}, updated_at = now()
+          where id = ${bookId}::uuid`;
+      }
+    } catch (e) {
+      log.warn('cover extraction failed', { bookId, error: String(e) });
+    }
+  }
+  await ensureDeck(ctx, bookId);
+  await writeBookJson(ctx, bookId).catch((e) => log.warn('book.json write failed', { error: String(e) }));
+  await recordSourceFiles(sql, unit, source.id, 'imported', shas, editionId);
+
+  // 9. Needs a look.
+  if (decision.type === 'same') {
+    const [twin] = await sql`select 1 from editions where book_id = ${bookId}::uuid and kind = ${unit.kind} and format = ${unit.format} and id <> ${editionId}::uuid`;
+    if (twin) {
+      await addNeedsLook(sql, {
+        kind: 'duplicate', title, reason: 'Looks like a second copy', sourceLabel: source.label, caption,
+        bookId, editionId, action: 'merge', sourcePath: unit.path,
+      });
+    }
+  } else if (decision.type === 'uncertain') {
+    const [cand] = await sql<{ title: string }[]>`select title from books where id = ${decision.candidateBookId}::uuid`;
+    await addNeedsLook(sql, {
+      kind: 'uncertain_match', title, reason: `Might be the same book as “${cand?.title ?? 'another book'}”`, sourceLabel: source.label,
+      caption, bookId, candidateBookId: decision.candidateBookId, action: 'merge', sourcePath: unit.path,
+    });
+  }
+  if (parsed.titleMissing) {
+    await addNeedsLook(sql, {
+      kind: 'missing_details', title: displayName, reason: 'No details found', sourceLabel: source.label, caption,
+      bookId, action: 'find_details', sourcePath: unit.path,
+    });
+  }
+
+  log.info('imported', { title, kind: unit.kind, format: unit.format, link: decision.type, bookId });
+  void publish(sql, { type: 'library', data: { reason: 'imported', bookId } });
+  return 'imported';
+}

@@ -1,0 +1,40 @@
+# Vendored: foliate-js
+
+- Upstream: https://github.com/johnfactotum/foliate-js
+- Pinned commit: `78914aef4466eb960965702401634c2cb348e9b1` (2026-05-01)
+- Licence: MIT, Copyright (c) 2022 John Factotum. See `LICENSE` in this folder.
+
+foliate-js is not published to npm, so the files Carrel needs are copied here verbatim.
+
+## What is included (EPUB only)
+
+| File | Why |
+|---|---|
+| `view.js` | `<foliate-view>`, book opening, CFIs, search plumbing (patched, see below) |
+| `epub.js` | EPUB parser |
+| `epubcfi.js` | EPUB CFI parse/compare/collapse |
+| `paginator.js` | reflowable renderer (`flow="scrolled"` is what Carrel uses) |
+| `fixed-layout.js` | renderer for pre-paginated EPUBs (imported by `view.js`) |
+| `overlayer.js` | SVG overlay for search hits and the saved-place mark |
+| `progress.js` | section/TOC progress (book fraction, current TOC item) |
+| `search.js`, `text-walker.js` | in-book search |
+| `vendor/zip.js` | zip reader foliate uses for EPUBs. This is foliate's own rollup build of [zip.js](https://github.com/gildas-lormeau/zip.js) by Gildas Lormeau, BSD-3-Clause, copied from the same foliate-js commit |
+
+Not included: `comic-book.js`, `fb2.js`, `mobi.js`, `pdf.js`, `tts.js`, `footnotes.js`, `dict.js`,
+`opds.js`, `uri-template.js`, `quote-image.js`, `reader.js`, `ui/`, `vendor/fflate.js`, `vendor/pdfjs/`.
+
+## Local changes
+
+- `view.js`: `makeBook` keeps only the EPUB branches (the CBZ/FB2/MOBI/PDF branches dynamically
+  imported files that are not vendored, which breaks bundling), the unused `isPDF/isCBZ/isFB2/isFBZ`
+  helpers are removed, and `initTTS` throws instead of importing `tts.js`. The exact diff is
+  `carrel-view.patch`.
+- `*.d.ts` files (`view.d.ts`, `epubcfi.d.ts`, `search.d.ts`, `text-walker.d.ts`) are hand-written,
+  partial type declarations added by Carrel. They are not part of upstream.
+
+## Updating
+
+1. `git clone https://github.com/johnfactotum/foliate-js && git -C foliate-js checkout <commit>`
+2. Copy the files listed above over these ones.
+3. Re-apply `carrel-view.patch` (`patch -p1 view.js < carrel-view.patch` style, or by hand).
+4. Update the commit above, then `pnpm --filter @carrel/reader build && pnpm --filter @carrel/reader test`.

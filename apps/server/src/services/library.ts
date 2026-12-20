@@ -1,0 +1,91 @@
+import { mkdir, rename, rm, rmdir, writeFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import type { Ctx } from './context.js';
+import { safeSegment } from '../lib/normalize.js';
+import { log } from '../lib/log.js';
+
+/** "<Author>/<Title> [<bookId>]" relative to LIBRARY_DIR */
+export function bookFolderFor(author: string | undefined, title: string, bookId: string): string {
+  return path.join(safeSegment(author || 'Unknown Author', 60), `${safeSegment(title, 80)} [${bookId}]`);
+}
+
+export function absInLibrary(libraryDir: string, rel: string): string {
+  const abs = path.resolve(libraryDir, rel);
+  const root = path.resolve(libraryDir);
+  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('Path escapes the library folder');
+  return abs;
+}
+
+/** Rewrite book.json (metadata, editions, links) so the library could be rebuilt from files. */
+export async function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
+  const { sql, config } = ctx;
+  const [b] = await sql<{
+    id: string; title: string; year: number | null; description: string | null; folder: string; identifiers: Record<string, string>;
+    series_name: string | null; series_index: number | null; language: string | null; tags: string[]; cover_path: string | null; created_at: Date;
+  }[]>`select * from books where id = ${bookId}::uuid`;
+  if (!b) return;
+  const authors = await sql<{ name: string }[]>`
+    select a.name from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = ${bookId}::uuid order by ba.position`;
+  const eds = await sql<{ id: string; kind: string; format: string; title: string; narrators: string[]; duration_ms: number | null; content_hash: string }[]>`
+    select id, kind, format, title, narrators, duration_ms, content_hash from editions where book_id = ${bookId}::uuid order by created_at`;
+  const fileRows = await sql<{ edition_id: string; rel_path: string; sha256: string; size_bytes: number }[]>`
+    select f.edition_id, f.rel_path, f.sha256, f.size_bytes from files f join editions e on e.id = f.edition_id
+    where e.book_id = ${bookId}::uuid order by f.track_index, f.name`;
+  const doc = {
+    carrel: 1,
+    id: b.id,
+    title: b.title,
+    authors: authors.map((a) => a.name),
+    year: b.year,
+    description: b.description,
+    series: b.series_name ? { name: b.series_name, index: b.series_index } : null,
+    language: b.language,
+    identifiers: b.identifiers,
+    tags: b.tags,
+    cover: b.cover_path,
+    addedAt: b.created_at.toISOString(),
+    editions: eds.map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      format: e.format,
+      title: e.title,
+      narrators: e.narrators,
+      durationMs: e.duration_ms,
+      contentHash: e.content_hash,
+      files: fileRows.filter((f) => f.edition_id === e.id).map((f) => ({ path: f.rel_path, sha256: f.sha256, sizeBytes: f.size_bytes })),
+    })),
+  };
+  const dir = absInLibrary(config.libraryDir, b.folder);
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'book.json'), JSON.stringify(doc, null, 2) + '\n');
+}
+
+/** Move a book's folder after a title/author change. */
+export async function moveBookFolder(ctx: Ctx, bookId: string): Promise<void> {
+  const { sql, config } = ctx;
+  const [b] = await sql<{ folder: string; title: string }[]>`select folder, title from books where id = ${bookId}::uuid`;
+  if (!b) return;
+  const [a] = await sql<{ name: string }[]>`
+    select a.name from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = ${bookId}::uuid order by ba.position limit 1`;
+  const next = bookFolderFor(a?.name, b.title, bookId);
+  if (next === b.folder) return;
+  const from = absInLibrary(config.libraryDir, b.folder);
+  const to = absInLibrary(config.libraryDir, next);
+  try {
+    await stat(from);
+    await mkdir(path.dirname(to), { recursive: true });
+    await rename(from, to);
+    await sql`update books set folder = ${next} where id = ${bookId}::uuid`;
+    // remove the old author folder if it is now empty
+    await rmdir(path.dirname(from)).catch(() => {});
+  } catch (e) {
+    log.warn('could not move book folder', { bookId, error: String(e) });
+  }
+}
+
+export async function removeBookFolder(ctx: Ctx, folder: string): Promise<void> {
+  const dir = absInLibrary(ctx.config.libraryDir, folder);
+  if (dir === path.resolve(ctx.config.libraryDir)) return;
+  await rm(dir, { recursive: true, force: true });
+  await rmdir(path.dirname(dir)).catch(() => {});
+}

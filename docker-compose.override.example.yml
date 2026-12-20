@@ -1,0 +1,11 @@
+# Local testing: copy to docker-compose.override.yml (git-ignored) to reach Carrel on http://localhost:3000
+# and to use a folder on this machine as the sources folder.
+services:
+  server:
+    ports:
+      - "3000:3000"
+  #   volumes:
+  #     - ./data/sources:/data/sources:ro
+  # worker:
+  #   volumes:
+  #     - ./data/sources:/data/sources:ro

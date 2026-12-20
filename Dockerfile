@@ -1,0 +1,59 @@
+# syntax=docker/dockerfile:1
+# Carrel: one image for the server and the worker (role chosen by argv).
+#   docker build -t carrel .
+#   docker run ... carrel                       -> server (port 3000)
+#   docker run ... carrel node apps/server/dist/index.js worker
+
+ARG NODE_IMAGE=node:24-bookworm-slim
+
+# ---------------------------------------------------------------- build
+FROM ${NODE_IMAGE} AS build
+ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=1
+WORKDIR /src
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json turbo.json ./
+# pnpm version from "packageManager" in package.json
+RUN npm install -g --no-fund --no-audit "$(node -p "require('./package.json').packageManager")" \
+ && pnpm config set store-dir /pnpm/store
+COPY apps ./apps
+COPY packages ./packages
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    filters='--filter @carrel/server... --filter @carrel/client...'; \
+    [ -f apps/web/package.json ] && filters="$filters --filter @carrel/web..."; \
+    [ -f packages/reader/package.json ] && filters="$filters --filter @carrel/reader..."; \
+    pnpm install --frozen-lockfile $filters
+
+# shared -> client -> server, then the web app and the reader bundle when they exist.
+RUN pnpm --filter @carrel/shared --filter @carrel/client --filter @carrel/server run build \
+ && if [ -f packages/reader/package.json ]; then pnpm --filter "@carrel/reader..." --if-present run build; fi \
+ && if [ -f apps/web/package.json ]; then pnpm --filter "@carrel/web..." --if-present run build; fi
+
+# Self-contained server with production dependencies only; static files staged (empty when not built).
+RUN pnpm --filter @carrel/server deploy --prod /out/server \
+ && rm -f /out/server/pnpm-lock.yaml /out/server/pnpm-workspace.yaml \
+ && mkdir -p /out/web /out/reader \
+ && if [ -d apps/web/dist ]; then cp -r apps/web/dist/. /out/web/; fi \
+ && if [ -d packages/reader/dist ]; then cp -r packages/reader/dist/. /out/reader/; fi
+
+# ---------------------------------------------------------------- runtime
+FROM ${NODE_IMAGE} AS runtime
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /data/library /data/sources \
+ && chown -R node:node /data
+ENV NODE_ENV=production \
+    PORT=3000 \
+    LIBRARY_DIR=/data/library \
+    SOURCES_DIR=/data/sources \
+    WEB_DIR=/app/web \
+    READER_DIR=/app/reader
+WORKDIR /app
+COPY --from=build /out/server ./apps/server
+COPY --from=build /out/web ./web
+COPY --from=build /out/reader ./reader
+COPY scripts ./scripts
+USER node
+EXPOSE 3000
+VOLUME ["/data/library"]
+CMD ["node","apps/server/dist/index.js","server"]

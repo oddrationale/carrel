@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/.turbo
+**/.expo
+**/coverage
+**/*.log
+.git
+data
+docs
+.env
+.env.*
+!.env.example
+# The mobile app is built separately; keep only its manifest so the lockfile matches.
+apps/mobile/*
+!apps/mobile/package.json
+apps/server/test
+apps/server/.env.local

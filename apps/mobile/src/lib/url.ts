@@ -1,0 +1,47 @@
+/** Default home server offered on first launch. */
+export const DEFAULT_SERVER_URL = 'https://carrel.187-77-30-6.sslip.io';
+
+/**
+ * Normalises what the user typed into a base URL: trims, adds https:// when no scheme is given
+ * (http:// only for the emulator host / localhost), and drops trailing slashes and a pasted /api/v1.
+ */
+export function normalizeServerUrl(input: string): string | null {
+  let s = input.trim();
+  if (!s) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
+    const local = /^(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?(\/|$)/i.test(s);
+    s = `${local ? 'http' : 'https'}://${s}`;
+  }
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  if (!u.hostname) return null;
+  let path = u.pathname.replace(/\/+$/, '');
+  path = path.replace(/\/api(\/v1)?$/, '');
+  return `${u.protocol}//${u.host}${path}`;
+}
+
+/** "https://carrel.example.org" -> "carrel.example.org" */
+export function displayHost(baseUrl: string): string {
+  try {
+    const u = new URL(baseUrl);
+    return u.host + (u.pathname === '/' ? '' : u.pathname);
+  } catch {
+    return baseUrl;
+  }
+}
+
+/** fetch with a timeout, so an unreachable server fails in seconds rather than minutes. */
+export function fetchWithTimeout(ms: number): typeof fetch {
+  return (input, init) => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms);
+    const outer = init?.signal;
+    if (outer) outer.addEventListener('abort', () => ctrl.abort());
+    return globalThis.fetch(input, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(t));
+  };
+}

@@ -1,0 +1,267 @@
+import type postgres from 'postgres';
+import type {
+  BookDetail,
+  BookSummary,
+  Edition,
+  LibraryHome,
+  Progress,
+  BooksQuery,
+} from '@carrel/shared';
+import type { Ctx } from './context.js';
+import { notFound } from '../lib/http.js';
+import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress.js';
+import { deckCountsForBooks, ensureDeck } from './study.js';
+
+const API = '/api/v1';
+
+interface SummaryRow {
+  id: string;
+  title: string;
+  sort_title: string;
+  year: number | null;
+  cover_path: string | null;
+  cover_color: string;
+  cover_ink: string;
+  created_at: Date;
+  updated_at: Date;
+  authors: { id: string; name: string }[];
+  has_ebook: boolean;
+  has_audiobook: boolean;
+  needs_look: boolean;
+  progress: { kind: 'ebook' | 'audiobook'; fraction: number; label: string; updated_at: string } | null;
+}
+
+const iso = (d: Date | string) => (d instanceof Date ? d : new Date(d)).toISOString();
+
+export function summaryFromRow(r: SummaryRow): BookSummary {
+  const s: BookSummary = {
+    id: r.id,
+    title: r.title,
+    sortTitle: r.sort_title,
+    authors: r.authors ?? [],
+    coverColor: r.cover_color,
+    coverInk: r.cover_ink,
+    hasEbook: r.has_ebook,
+    hasAudiobook: r.has_audiobook,
+    addedAt: iso(r.created_at),
+    needsLook: r.needs_look,
+  };
+  if (r.year != null) s.year = r.year;
+  if (r.cover_path) s.coverUrl = `${API}/books/${r.id}/cover?v=${new Date(r.updated_at).getTime()}`;
+  if (r.progress) {
+    s.progress = {
+      kind: r.progress.kind,
+      fraction: Number(r.progress.fraction),
+      label: r.progress.label,
+      updatedAt: iso(r.progress.updated_at),
+    };
+  }
+  return s;
+}
+
+/** Shared SELECT for BookSummary rows. `where`/`order` are sql fragments. */
+export function summaryQuery(
+  sql: postgres.Sql,
+  where: postgres.PendingQuery<postgres.Row[]> | null,
+  order: postgres.PendingQuery<postgres.Row[]>,
+  limit: number,
+  offset = 0,
+) {
+  return sql<SummaryRow[]>`
+    select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_color, b.cover_ink, b.created_at, b.updated_at,
+      coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position)
+                from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), '[]'::json) as authors,
+      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'ebook') as has_ebook,
+      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'audiobook') as has_audiobook,
+      exists(select 1 from needs_look n where (n.book_id = b.id or n.candidate_book_id = b.id) and n.status = 'open') as needs_look,
+      (select row_to_json(x) from (
+         select e.kind, p.fraction, p.label, p.updated_at from progress p join editions e on e.id = p.edition_id
+         where e.book_id = b.id order by p.updated_at desc limit 1) x) as progress
+    from books b
+    ${where ? sql`where ${where}` : sql``}
+    order by ${order}
+    limit ${limit} offset ${offset}`;
+}
+
+export async function summariesByIds(ctx: Ctx, ids: string[]): Promise<BookSummary[]> {
+  if (!ids.length) return [];
+  const rows = await summaryQuery(ctx.sql, ctx.sql`b.id = any(${ids}::uuid[])`, ctx.sql`b.sort_title`, ids.length);
+  const map = new Map(rows.map((r) => [r.id, summaryFromRow(r)]));
+  return ids.map((id) => map.get(id)).filter((x): x is BookSummary => !!x);
+}
+
+export async function listBooks(ctx: Ctx, q: BooksQuery): Promise<{ items: BookSummary[]; total: number }> {
+  const { sql } = ctx;
+  const conds: postgres.PendingQuery<postgres.Row[]>[] = [];
+  if (q.q && q.q.trim()) {
+    const like = `%${q.q.trim().replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+    conds.push(sql`(b.title ilike ${like} or exists(select 1 from book_authors ba join authors a on a.id = ba.author_id
+      where ba.book_id = b.id and a.name ilike ${like}))`);
+  }
+  if (q.author) conds.push(sql`exists(select 1 from book_authors ba where ba.book_id = b.id and ba.author_id = ${q.author}::uuid)`);
+  if (q.shelf) conds.push(sql`exists(select 1 from shelf_books sb where sb.book_id = b.id and sb.shelf_id = ${q.shelf}::uuid)`);
+  let where: postgres.PendingQuery<postgres.Row[]> | null = null;
+  for (const c of conds) where = where ? sql`${where} and ${c}` : c;
+  const order =
+    q.sort === 'added'
+      ? sql`b.created_at desc, b.sort_title`
+      : q.sort === 'author'
+        ? sql`(select a.sort_name from book_authors ba join authors a on a.id = ba.author_id
+               where ba.book_id = b.id order by ba.position limit 1) nulls last, lower(b.sort_title)`
+        : sql`lower(b.sort_title)`;
+  const limit = Number(q.limit ?? 50);
+  const offset = Number(q.offset ?? 0);
+  const rows = await summaryQuery(sql, where, order, limit, offset);
+  const [count] = await sql<{ n: number }[]>`select count(*)::int as n from books b ${where ? sql`where ${where}` : sql``}`;
+  return { items: rows.map(summaryFromRow), total: count?.n ?? 0 };
+}
+
+export async function libraryHome(ctx: Ctx): Promise<LibraryHome> {
+  const { sql } = ctx;
+  const cont = await sql<{ id: string }[]>`
+    select b.id from books b
+    join lateral (select max(p.updated_at) as at, max(p.fraction) as f from progress p join editions e on e.id = p.edition_id
+                  where e.book_id = b.id) lp on lp.at is not null
+    where lp.f < 0.995
+    order by lp.at desc limit 10`;
+  const continueBooks = await summariesByIds(ctx, cont.map((r) => r.id));
+  const recent = await summaryQuery(sql, null, sql`b.created_at desc, b.sort_title`, 20);
+  const [total] = await sql<{ n: number }[]>`select count(*)::int as n from books`;
+  const [needs] = await sql<{ n: number }[]>`select count(*)::int as n from needs_look where status = 'open'`;
+  return {
+    continue: continueBooks,
+    recentlyAdded: recent.map(summaryFromRow),
+    total: total?.n ?? 0,
+    needsLookCount: needs?.n ?? 0,
+  };
+}
+
+interface EditionRow {
+  id: string;
+  book_id: string;
+  kind: 'ebook' | 'audiobook';
+  format: Edition['format'];
+  title: string;
+  narrators: string[];
+  duration_ms: number | null;
+  size_bytes: number;
+  page_count: number | null;
+  spine: SpineEntry[];
+  chapters: AudioChapter[];
+  files: { id: string; name: string; size_bytes: number; mime: string }[];
+  progress: {
+    locator: Progress['locator'];
+    fraction: number;
+    label: string;
+    updated_at: string;
+    device: string | null;
+  } | null;
+}
+
+export function progressFromRow(editionId: string, p: NonNullable<EditionRow['progress']>): Progress {
+  const out: Progress = {
+    editionId,
+    locator: p.locator,
+    fraction: Number(p.fraction),
+    label: p.label,
+    updatedAt: iso(p.updated_at),
+  };
+  if (p.device) out.device = p.device;
+  return out;
+}
+
+export function editionFromRow(r: EditionRow): Edition {
+  const e: Edition = {
+    id: r.id,
+    bookId: r.book_id,
+    kind: r.kind,
+    format: r.format,
+    title: r.title,
+    narrators: r.narrators ?? [],
+    sizeBytes: Number(r.size_bytes),
+    files: (r.files ?? []).map((f) => ({
+      id: f.id,
+      name: f.name,
+      sizeBytes: Number(f.size_bytes),
+      mime: f.mime,
+      url: `${API}/files/${f.id}`,
+    })),
+  };
+  if (r.duration_ms != null) e.durationMs = Number(r.duration_ms);
+  if (r.page_count != null) e.pageCount = r.page_count;
+  if (r.progress) e.progress = progressFromRow(r.id, r.progress);
+  return e;
+}
+
+export async function editionRows(ctx: Ctx, where: postgres.PendingQuery<postgres.Row[]>): Promise<EditionRow[]> {
+  const { sql } = ctx;
+  return sql<EditionRow[]>`
+    select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters,
+      coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime)
+                order by f.track_index, f.name) from files f where f.edition_id = e.id), '[]'::json) as files,
+      (select row_to_json(x) from (select p.locator, p.fraction, p.label, p.updated_at, p.device
+        from progress p where p.edition_id = e.id) x) as progress
+    from editions e where ${where}
+    order by case e.kind when 'ebook' then 0 else 1 end, e.created_at`;
+}
+
+export async function getEdition(ctx: Ctx, id: string): Promise<Edition> {
+  const rows = await editionRows(ctx, ctx.sql`e.id = ${id}::uuid`);
+  if (!rows[0]) throw notFound('Edition not found.');
+  return editionFromRow(rows[0]);
+}
+
+export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
+  const { sql } = ctx;
+  const [summary] = await summariesByIds(ctx, [id]);
+  if (!summary) throw notFound('Book not found.');
+  const [b] = await sql<{ description: string | null; series_name: string | null; series_index: number | null; tags: string[] }[]>`
+    select description, series_name, series_index, tags from books where id = ${id}::uuid`;
+  const eds = await editionRows(ctx, sql`e.book_id = ${id}::uuid`);
+  const editions = eds.map(editionFromRow);
+  const shelves = await sql<{ id: string; name: string }[]>`
+    select s.id, s.name from shelf_books sb join shelves s on s.id = sb.shelf_id where sb.book_id = ${id}::uuid order by s.name`;
+  const deckId = await ensureDeck(ctx, id);
+  const counts = (await deckCountsForBooks(ctx, [id])).get(id) ?? { total: 0, due: 0, new: 0, suspended: 0 };
+
+  const latest = (kind: 'ebook' | 'audiobook') => {
+    let best: Progress | undefined;
+    for (const e of editions) {
+      if (e.kind !== kind || !e.progress) continue;
+      if (!best || e.progress.updatedAt > best.updatedAt) best = e.progress;
+    }
+    return best;
+  };
+  const reading = latest('ebook');
+  const listening = latest('audiobook');
+
+  const detail: BookDetail = {
+    ...summary,
+    editions,
+    tags: b?.tags ?? [],
+    shelves,
+    deck: { id: deckId, total: counts.total, due: counts.due, new: counts.new },
+  };
+  if (b?.description) detail.description = b.description;
+  if (b?.series_name) {
+    detail.series = { name: b.series_name };
+    if (b.series_index != null) detail.series.index = b.series_index;
+  }
+  if (reading) detail.reading = reading;
+  if (listening) detail.listening = listening;
+
+  if (reading && listening) {
+    const ebookRow = eds.find((e) => e.id === reading.editionId);
+    const audioRow = eds.find((e) => e.id === listening.editionId);
+    const jump = computeJump({
+      reading: { ...reading, updatedAt: new Date(reading.updatedAt) },
+      listening: { ...listening, updatedAt: new Date(listening.updatedAt) },
+      ebook: ebookRow ? { id: ebookRow.id, spine: ebookRow.spine ?? [] } : undefined,
+      audiobook: audioRow
+        ? { id: audioRow.id, durationMs: Number(audioRow.duration_ms ?? 0), chapters: audioRow.chapters ?? [] }
+        : undefined,
+    });
+    if (jump) detail.jump = jump;
+  }
+  return detail;
+}

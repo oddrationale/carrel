@@ -1,0 +1,396 @@
+/**
+ * EPUB parsing: OPF metadata, cover, TOC (nav or NCX), and paragraph text for full-text search.
+ * hrefs are paths inside the EPUB zip (e.g. "OEBPS/text/ch01.xhtml#c1"), which is what foliate-js resolves.
+ */
+import { unzipSync, strFromU8 } from 'fflate';
+import { XMLParser } from 'fast-xml-parser';
+import { Parser } from 'htmlparser2';
+import path from 'node:path';
+
+export interface BookMeta {
+  title?: string;
+  authors: string[];
+  narrators: string[];
+  year?: number;
+  description?: string;
+  language?: string;
+  identifiers: Record<string, string>;
+  series?: { name: string; index?: number };
+  tags: string[];
+}
+
+export interface EpubSegment {
+  spineIndex: number;
+  spineHref: string;
+  para: number;
+  chapterLabel: string;
+  text: string;
+}
+
+export interface EpubResult {
+  meta: BookMeta;
+  toc: { label: string; href: string; level: number }[];
+  spine: { href: string; chars: number; label: string }[];
+  segments: EpubSegment[];
+  cover?: { data: Uint8Array; ext: string };
+}
+
+const xml = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
+  removeNSPrefix: true,
+  textNodeName: '#text',
+  parseTagValue: false,
+  parseAttributeValue: false,
+  trimValues: true,
+  isArray: (name) => ['item', 'itemref', 'creator', 'contributor', 'identifier', 'subject', 'meta', 'navPoint', 'title', 'date', 'rootfile', 'description', 'language'].includes(name),
+});
+
+type XNode = Record<string, unknown>;
+
+function text(v: unknown): string | undefined {
+  if (v == null) return undefined;
+  if (typeof v === 'string') return v.trim() || undefined;
+  if (typeof v === 'number') return String(v);
+  if (Array.isArray(v)) return text(v[0]);
+  if (typeof v === 'object') return text((v as XNode)['#text']);
+  return undefined;
+}
+
+function arr<T = XNode>(v: unknown): T[] {
+  if (v == null) return [];
+  return (Array.isArray(v) ? v : [v]) as T[];
+}
+
+function stripHtml(s: string): string {
+  return s.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, ' ').trim();
+}
+
+/** Parse OPF <metadata> (also used for Calibre's metadata.opf). */
+export function parseOpfMetadata(opfXml: string): { meta: BookMeta; doc: XNode } {
+  const doc = xml.parse(opfXml) as XNode;
+  const pkg = (doc.package ?? {}) as XNode;
+  const md = (pkg.metadata ?? {}) as XNode;
+  const metas = arr<XNode>(md.meta);
+  // EPUB3 refines: <meta refines="#id" property="role">aut</meta>
+  const refines = new Map<string, Record<string, string>>();
+  for (const m of metas) {
+    const r = m['@_refines'];
+    const prop = m['@_property'];
+    if (typeof r === 'string' && typeof prop === 'string') {
+      const key = r.replace(/^#/, '');
+      const entry = refines.get(key) ?? {};
+      entry[prop] = text(m) ?? '';
+      refines.set(key, entry);
+    }
+  }
+  const authors: string[] = [];
+  const narrators: string[] = [];
+  for (const c of [...arr<XNode | string>(md.creator), ...arr<XNode | string>(md.contributor)]) {
+    const name = text(c);
+    if (!name) continue;
+    const obj = typeof c === 'object' ? c : {};
+    const id = obj['@_id'] as string | undefined;
+    const role = ((obj['@_role'] as string | undefined) ?? (id ? refines.get(id)?.role : undefined) ?? '').toLowerCase();
+    const isCreator = arr(md.creator).includes(c as never);
+    if (role === 'nrt') narrators.push(name);
+    else if (role === 'aut' || (isCreator && (role === '' || role === 'aut'))) authors.push(name);
+  }
+  const identifiers: Record<string, string> = {};
+  for (const idn of arr<XNode | string>(md.identifier)) {
+    const v = text(idn);
+    if (!v) continue;
+    const scheme = (typeof idn === 'object' ? ((idn['@_scheme'] as string) ?? '') : '').toLowerCase();
+    const digits = v.replace(/^urn:isbn:/i, '').replace(/[-\s]/g, '');
+    if (scheme === 'isbn' || /^urn:isbn:/i.test(v) || /^(97[89])?\d{9}[\dX]$/i.test(digits)) identifiers.isbn = digits;
+    else if (/^urn:uuid:/i.test(v)) identifiers.uuid = v.slice(9);
+    else if (/gutenberg\.org/i.test(v) || /^\d+$/.test(v)) identifiers.gutenberg ??= v;
+    else if (scheme) identifiers[scheme] = v;
+    else identifiers.other ??= v;
+  }
+  const dateStr = text(arr(md.date)[0]);
+  const year = dateStr ? Number(/(\d{4})/.exec(dateStr)?.[1]) : undefined;
+  let series: BookMeta['series'];
+  const calSeries = metas.find((m) => m['@_name'] === 'calibre:series');
+  if (calSeries && typeof calSeries['@_content'] === 'string') {
+    const idxMeta = metas.find((m) => m['@_name'] === 'calibre:series_index');
+    series = { name: calSeries['@_content'] as string };
+    const idx = Number(idxMeta?.['@_content']);
+    if (Number.isFinite(idx)) series.index = idx;
+  } else {
+    const coll = metas.find((m) => m['@_property'] === 'belongs-to-collection');
+    if (coll && text(coll)) {
+      series = { name: text(coll)! };
+      const id = coll['@_id'] as string | undefined;
+      const pos = id ? Number(refines.get(id)?.['group-position']) : NaN;
+      if (Number.isFinite(pos)) series.index = pos;
+    }
+  }
+  const desc = text(arr(md.description)[0]);
+  const meta: BookMeta = {
+    authors,
+    narrators,
+    identifiers,
+    tags: arr<XNode | string>(md.subject).map((s) => text(s)).filter((s): s is string => !!s).slice(0, 20),
+  };
+  const title = text(arr(md.title)[0]);
+  if (title) meta.title = title.replace(/\s+/g, ' ');
+  if (year && Number.isFinite(year)) meta.year = year;
+  if (desc) meta.description = stripHtml(desc);
+  const lang = text(arr(md.language)[0]);
+  if (lang) meta.language = lang;
+  if (series) meta.series = series;
+  return { meta, doc };
+}
+
+function resolveHref(baseFile: string, href: string): string {
+  const [p, frag] = href.split('#');
+  let decoded = p ?? '';
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    /* keep */
+  }
+  const full = decoded ? path.posix.normalize(path.posix.join(path.posix.dirname(baseFile), decoded)) : baseFile;
+  return frag ? `${full}#${frag}` : full;
+}
+
+const BLOCK = new Set([
+  'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote', 'pre', 'dd', 'dt', 'td', 'th', 'figcaption',
+  'div', 'section', 'article', 'header', 'footer', 'aside', 'tr', 'br', 'hr', 'table', 'ul', 'ol', 'dl', 'body', 'caption',
+]);
+const SKIP = new Set(['script', 'style', 'head', 'title', 'svg', 'math']);
+
+/** Split an XHTML document into paragraphs (runs of text between block boundaries). */
+export function extractParagraphs(
+  html: string,
+  onId?: (id: string, paraIndex: number) => void,
+): { paras: string[]; headings: string[] } {
+  const paras: string[] = [];
+  const headings: string[] = [];
+  let buf = '';
+  let skip = 0;
+  let inHeading = 0;
+  let headingBuf = '';
+  const flush = () => {
+    const t = buf.replace(/\s+/g, ' ').trim();
+    if (t) paras.push(t);
+    buf = '';
+  };
+  const parser = new Parser(
+    {
+      onopentag(name, attrs) {
+        const n = name.toLowerCase().replace(/^.*:/, '');
+        if (SKIP.has(n)) skip++;
+        if (BLOCK.has(n)) flush();
+        if (/^h[1-6]$/.test(n)) {
+          inHeading++;
+          headingBuf = '';
+        }
+        if (attrs.id && onId) onId(attrs.id, paras.length);
+      },
+      ontext(t) {
+        if (skip) return;
+        buf += t;
+        if (inHeading) headingBuf += t;
+      },
+      onclosetag(name) {
+        const n = name.toLowerCase().replace(/^.*:/, '');
+        if (SKIP.has(n)) skip = Math.max(0, skip - 1);
+        if (/^h[1-6]$/.test(n) && inHeading) {
+          inHeading--;
+          const h = headingBuf.replace(/\s+/g, ' ').trim();
+          if (h) headings.push(h);
+        }
+        if (BLOCK.has(n)) flush();
+      },
+    },
+    { decodeEntities: true, xmlMode: false, lowerCaseTags: true },
+  );
+  parser.write(html);
+  parser.end();
+  flush();
+  return { paras, headings };
+}
+
+function parseNav(navXml: string, navPath: string): { label: string; href: string; level: number }[] {
+  // Find <nav epub:type="toc"> and walk nested <ol><li><a>.
+  const out: { label: string; href: string; level: number }[] = [];
+  let inToc = false;
+  let navDepth = 0;
+  let olDepth = 0;
+  let aHref: string | null = null;
+  let aText = '';
+  let spanText = '';
+  let inSpan = false;
+  const parser = new Parser(
+    {
+      onopentag(name, attrs) {
+        if (name === 'nav') {
+          if (inToc) navDepth++;
+          else if ((attrs['epub:type'] ?? attrs.type ?? attrs.role ?? '').includes('toc') || (attrs.id ?? '').toLowerCase() === 'toc') {
+            inToc = true;
+            navDepth = 1;
+          }
+        }
+        if (!inToc) return;
+        if (name === 'ol') olDepth++;
+        if (name === 'a') {
+          aHref = attrs.href ?? '';
+          aText = '';
+        }
+        if (name === 'span' && !aHref) {
+          inSpan = true;
+          spanText = '';
+        }
+      },
+      ontext(t) {
+        if (!inToc) return;
+        if (aHref !== null) aText += t;
+        else if (inSpan) spanText += t;
+      },
+      onclosetag(name) {
+        if (!inToc) return;
+        if (name === 'a' && aHref !== null) {
+          const label = aText.replace(/\s+/g, ' ').trim();
+          if (label && aHref) out.push({ label, href: resolveHref(navPath, aHref), level: Math.max(0, olDepth - 1) });
+          aHref = null;
+        }
+        if (name === 'span') inSpan = false;
+        if (name === 'ol') olDepth--;
+        if (name === 'nav') {
+          navDepth--;
+          if (navDepth <= 0) inToc = false;
+        }
+      },
+    },
+    { decodeEntities: true, xmlMode: false },
+  );
+  parser.write(navXml);
+  parser.end();
+  return out;
+}
+
+function parseNcx(ncxXml: string, ncxPath: string): { label: string; href: string; level: number }[] {
+  const doc = xml.parse(ncxXml) as XNode;
+  const out: { label: string; href: string; level: number }[] = [];
+  const walk = (points: XNode[], level: number) => {
+    for (const p of points) {
+      const label = text((p.navLabel as XNode | undefined)?.text);
+      const src = (p.content as XNode | undefined)?.['@_src'];
+      if (label && typeof src === 'string') out.push({ label: label.replace(/\s+/g, ' '), href: resolveHref(ncxPath, src), level });
+      walk(arr<XNode>(p.navPoint), level + 1);
+    }
+  };
+  walk(arr<XNode>(((doc.ncx as XNode | undefined)?.navMap as XNode | undefined)?.navPoint), 0);
+  return out;
+}
+
+export function parseEpub(buf: Uint8Array, opts: { extractText?: boolean } = {}): EpubResult {
+  const files = unzipSync(buf, {
+    filter: (f) => !/\.(jpe?g|png|gif|webp|svg|mp3|mp4|ttf|otf|woff2?)$/i.test(f.name) || /cover/i.test(f.name) || f.size < 3_000_000,
+  });
+  const get = (p: string) => files[p] ?? files[decodeURIComponent(p)];
+  const container = get('META-INF/container.xml');
+  if (!container) throw new Error('Not an EPUB (no META-INF/container.xml)');
+  const cdoc = xml.parse(strFromU8(container)) as XNode;
+  const rootfile = arr<XNode>(((cdoc.container as XNode)?.rootfiles as XNode)?.rootfile)[0];
+  const opfPath = rootfile?.['@_full-path'] as string | undefined;
+  if (!opfPath || !get(opfPath)) throw new Error('EPUB package document not found');
+  const { meta, doc } = parseOpfMetadata(strFromU8(get(opfPath)!));
+  const pkg = doc.package as XNode;
+  const manifest = new Map<string, { href: string; type: string; props: string }>();
+  for (const it of arr<XNode>((pkg.manifest as XNode | undefined)?.item)) {
+    const id = it['@_id'] as string;
+    const href = it['@_href'] as string;
+    if (!id || !href) continue;
+    manifest.set(id, { href: resolveHref(opfPath, href), type: (it['@_media-type'] as string) ?? '', props: (it['@_properties'] as string) ?? '' });
+  }
+  const spineNode = (pkg.spine ?? {}) as XNode;
+  const spineHrefs = arr<XNode>(spineNode.itemref)
+    .map((r) => manifest.get(r['@_idref'] as string))
+    .filter((m): m is { href: string; type: string; props: string } => !!m && /html|xml/.test(m.type));
+
+  // TOC
+  let toc: EpubResult['toc'] = [];
+  const nav = [...manifest.values()].find((m) => m.props.split(/\s+/).includes('nav'));
+  if (nav && get(nav.href)) {
+    try {
+      toc = parseNav(strFromU8(get(nav.href)!), nav.href);
+    } catch {
+      toc = [];
+    }
+  }
+  if (!toc.length) {
+    const ncxId = spineNode['@_toc'] as string | undefined;
+    const ncx = (ncxId && manifest.get(ncxId)) || [...manifest.values()].find((m) => m.type === 'application/x-dtbncx+xml');
+    if (ncx && get(ncx.href)) {
+      try {
+        toc = parseNcx(strFromU8(get(ncx.href)!), ncx.href);
+      } catch {
+        toc = [];
+      }
+    }
+  }
+
+  // Cover
+  let cover: EpubResult['cover'];
+  const metas = arr<XNode>((pkg.metadata as XNode | undefined)?.meta);
+  const coverId = metas.find((m) => m['@_name'] === 'cover')?.['@_content'] as string | undefined;
+  const coverItem =
+    [...manifest.values()].find((m) => m.props.split(/\s+/).includes('cover-image')) ??
+    (coverId ? manifest.get(coverId) : undefined) ??
+    [...manifest.values()].find((m) => /^image\//.test(m.type) && /cover/i.test(m.href));
+  if (coverItem && /^image\//.test(coverItem.type)) {
+    const data = get(coverItem.href);
+    if (data) cover = { data, ext: path.extname(coverItem.href).slice(1).toLowerCase() || 'jpg' };
+  }
+
+  // Text
+  const segments: EpubSegment[] = [];
+  const spine: EpubResult['spine'] = [];
+  const tocByDoc = new Map<string, { frag?: string; label: string }[]>();
+  for (const t of toc) {
+    const [doc, frag] = t.href.split('#');
+    const list = tocByDoc.get(doc!) ?? [];
+    list.push(frag ? { frag, label: t.label } : { label: t.label });
+    tocByDoc.set(doc!, list);
+  }
+  let carried = '';
+  spineHrefs.forEach((item, spineIndex) => {
+    const data = get(item.href);
+    const entries = tocByDoc.get(item.href) ?? [];
+    const whole = entries.find((e) => !e.frag);
+    const fragLabels = new Map(entries.filter((e) => e.frag).map((e) => [e.frag!, e.label]));
+    const switches: { at: number; label: string }[] = [];
+    let paras: string[] = [];
+    let headings: string[] = [];
+    if (data) {
+      const res = extractParagraphs(strFromU8(data), (id, at) => {
+        const l = fragLabels.get(id);
+        if (l) switches.push({ at, label: l });
+      });
+      paras = res.paras;
+      headings = res.headings;
+    }
+    let label = whole?.label ?? (switches[0] && switches[0].at === 0 ? switches[0].label : carried || headings[0] || `Section ${spineIndex + 1}`);
+    const firstLabel = label;
+    let chars = 0;
+    let si = 0;
+    paras.forEach((p, i) => {
+      while (si < switches.length && switches[si]!.at <= i) {
+        label = switches[si]!.label;
+        si++;
+      }
+      chars += p.length;
+      if (opts.extractText !== false) {
+        segments.push({ spineIndex, spineHref: item.href, para: i, chapterLabel: label, text: p.slice(0, 20_000) });
+      }
+    });
+    carried = label;
+    spine.push({ href: item.href, chars, label: firstLabel });
+  });
+
+  return { meta, toc, spine, segments, ...(cover ? { cover } : {}) };
+}

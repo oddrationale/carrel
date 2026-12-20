@@ -1,0 +1,25 @@
+import * as SecureStore from 'expo-secure-store';
+
+/** Small key/value store on top of expo-secure-store (keys: letters, digits, ".", "-", "_"). */
+export const storage = {
+  get: (key: string) => SecureStore.getItemAsync(key),
+  set: (key: string, value: string) => SecureStore.setItemAsync(key, value),
+  remove: (key: string) => SecureStore.deleteItemAsync(key),
+  async getJSON<T>(key: string): Promise<T | null> {
+    const raw = await SecureStore.getItemAsync(key);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  },
+  setJSON: (key: string, value: unknown) => SecureStore.setItemAsync(key, JSON.stringify(value)),
+};
+
+export const KEYS = {
+  serverUrl: 'carrel.serverUrl',
+  token: 'carrel.token',
+  user: 'carrel.user',
+  theme: 'carrel.theme',
+} as const;

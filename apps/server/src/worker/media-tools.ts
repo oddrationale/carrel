@@ -1,0 +1,76 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+
+export interface ProbeResult {
+  durationMs: number;
+  tags: Record<string, string>;
+  chapters: { startMs: number; endMs: number; title?: string }[];
+  hasCover: boolean;
+  codec?: string;
+}
+
+function lowerTags(t: Record<string, unknown> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(t ?? {})) if (typeof v === 'string' && v.trim()) out[k.toLowerCase()] = v.trim();
+  return out;
+}
+
+export async function ffprobe(file: string): Promise<ProbeResult> {
+  const { stdout } = await exec(
+    process.env.FFPROBE_PATH ?? 'ffprobe',
+    ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-show_chapters', file],
+    { maxBuffer: 32 * 1024 * 1024, timeout: 120_000 },
+  );
+  const j = JSON.parse(stdout) as {
+    format?: { duration?: string; tags?: Record<string, unknown> };
+    streams?: { codec_type?: string; codec_name?: string; duration?: string; disposition?: { attached_pic?: number }; tags?: Record<string, unknown> }[];
+    chapters?: { start_time?: string; end_time?: string; tags?: Record<string, unknown> }[];
+  };
+  const audio = j.streams?.find((s) => s.codec_type === 'audio');
+  const dur = Number(j.format?.duration ?? audio?.duration ?? 0);
+  const tags = { ...lowerTags(audio?.tags), ...lowerTags(j.format?.tags) };
+  const res: ProbeResult = {
+    durationMs: Number.isFinite(dur) ? Math.round(dur * 1000) : 0,
+    tags,
+    chapters: (j.chapters ?? []).map((c) => {
+      const t = lowerTags(c.tags);
+      const ch: { startMs: number; endMs: number; title?: string } = {
+        startMs: Math.round(Number(c.start_time ?? 0) * 1000),
+        endMs: Math.round(Number(c.end_time ?? 0) * 1000),
+      };
+      if (t.title) ch.title = t.title;
+      return ch;
+    }),
+    hasCover: !!j.streams?.some((s) => s.codec_type === 'video' && (s.disposition?.attached_pic === 1 || s.codec_name === 'mjpeg' || s.codec_name === 'png')),
+  };
+  if (audio?.codec_name) res.codec = audio.codec_name;
+  return res;
+}
+
+/** Extract an embedded cover (attached picture) as JPEG. */
+export async function extractCover(file: string, outJpg: string): Promise<boolean> {
+  try {
+    await exec(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-y', '-v', 'error', '-i', file, '-map', '0:v:0', '-frames:v', '1', '-q:v', '3', outJpg], {
+      timeout: 60_000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Resize an image to a JPEG of the given width (keeps aspect). */
+export async function resizeImage(input: string, outJpg: string, width: number): Promise<boolean> {
+  try {
+    await exec(
+      process.env.FFMPEG_PATH ?? 'ffmpeg',
+      ['-y', '-v', 'error', '-i', input, '-vf', `scale='min(${width},iw)':-2`, '-frames:v', '1', '-q:v', '3', outJpg],
+      { timeout: 60_000 },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}

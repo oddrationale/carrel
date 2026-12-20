@@ -1,0 +1,587 @@
+/**
+ * Carrel API contract (first build), as zod schemas.
+ * Mirrors docs/BUILD-PLAN.md "API contract". Additions are listed in docs/CONTRACT-CHANGES.md.
+ * IDs are UUID strings, times are ISO strings, durations are milliseconds.
+ *
+ * Framework-free: only depends on zod, so it works in Node, Vite and React Native.
+ */
+import { z } from 'zod';
+
+export const API_PREFIX = '/api/v1';
+
+const id = z.string();
+const isoTime = z.string();
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+export const ApiErrorBody = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+  }),
+});
+
+// ---------------------------------------------------------------------------
+// Core types
+// ---------------------------------------------------------------------------
+
+export const Author = z.object({ id, name: z.string() });
+
+export const EditionKind = z.enum(['ebook', 'audiobook']);
+
+export const EditionFormat = z.enum(['epub', 'pdf', 'm4b', 'mp3', 'm4a', 'kfx', 'other']);
+
+export const Locator = z.object({
+  editionId: z.string(),
+  href: z.string().optional(),
+  cfi: z.string().optional(),
+  /** 0..1 of the edition */
+  fraction: z.number().min(0).max(1).optional(),
+  audioMs: z.number().min(0).optional(),
+  /** Paragraph index within `href` (same numbering as SearchResult passages). Addition. */
+  para: z.number().int().min(0).optional(),
+});
+
+export const Progress = z.object({
+  editionId: z.string(),
+  locator: Locator,
+  fraction: z.number().min(0).max(1),
+  /** e.g. "Chapter 1" */
+  label: z.string(),
+  updatedAt: isoTime,
+  device: z.string().optional(),
+});
+
+export const EditionFile = z.object({
+  id,
+  name: z.string(),
+  sizeBytes: z.number(),
+  mime: z.string(),
+  /** /api/v1/files/:id */
+  url: z.string(),
+});
+
+export const Edition = z.object({
+  id,
+  kind: EditionKind,
+  format: EditionFormat,
+  title: z.string(),
+  narrators: z.array(z.string()),
+  durationMs: z.number().optional(),
+  sizeBytes: z.number(),
+  files: z.array(EditionFile),
+  progress: Progress.optional(),
+  /** Addition: the book this edition belongs to. */
+  bookId: z.string().optional(),
+  /** Addition: page count for PDFs. */
+  pageCount: z.number().optional(),
+});
+
+export const BookProgressSummary = z.object({
+  kind: EditionKind,
+  fraction: z.number(),
+  label: z.string(),
+  updatedAt: isoTime,
+});
+
+export const BookSummary = z.object({
+  id,
+  title: z.string(),
+  sortTitle: z.string(),
+  authors: z.array(Author),
+  year: z.number().optional(),
+  coverUrl: z.string().optional(),
+  /** Placeholder background colour */
+  coverColor: z.string(),
+  hasEbook: z.boolean(),
+  hasAudiobook: z.boolean(),
+  /** Most recent of reading/listening */
+  progress: BookProgressSummary.optional(),
+  addedAt: isoTime,
+  needsLook: z.boolean(),
+  /** Addition: ink colour that reads on coverColor. */
+  coverInk: z.string().optional(),
+});
+
+export const Jump = z.object({
+  /** The kind whose place is further along (where the position comes from). */
+  from: EditionKind,
+  /** The kind that is behind; `locator` points into this kind's edition. */
+  to: EditionKind,
+  /** Place label in the target edition, e.g. "Chapter 5" or "1:02:10". */
+  label: z.string(),
+  locator: Locator,
+});
+
+export const DeckRef = z.object({
+  id: z.string(),
+  total: z.number(),
+  due: z.number(),
+  new: z.number(),
+});
+
+export const BookDetail = BookSummary.extend({
+  description: z.string().optional(),
+  series: z.object({ name: z.string(), index: z.number().optional() }).optional(),
+  editions: z.array(Edition),
+  tags: z.array(z.string()),
+  shelves: z.array(z.object({ id, name: z.string() })),
+  reading: Progress.optional(),
+  listening: Progress.optional(),
+  jump: Jump.optional(),
+  /** Every book has a deck (it may be empty); GET /decks lists only decks with cards. */
+  deck: DeckRef,
+});
+
+export const AudioTrack = z.object({
+  index: z.number(),
+  fileId: z.string(),
+  url: z.string(),
+  durationMs: z.number(),
+  /** offset in whole book */
+  startMs: z.number(),
+  title: z.string().optional(),
+});
+
+/** Audiobook chapters, global time */
+export const Chapter = z.object({
+  index: z.number(),
+  title: z.string(),
+  startMs: z.number(),
+  endMs: z.number(),
+});
+
+/** Ebook TOC */
+export const TocItem = z.object({
+  label: z.string(),
+  href: z.string(),
+  level: z.number(),
+});
+
+export const Passage = z.object({
+  bookId: z.string(),
+  bookTitle: z.string(),
+  editionId: z.string(),
+  chapterLabel: z.string(),
+  href: z.string(),
+  /** HTML-escaped text with <mark>…</mark> around hits */
+  snippet: z.string(),
+  /** Paragraph index within href (0-based, counting non-empty block elements) */
+  para: z.number(),
+});
+
+export const SearchResult = z.object({
+  books: z.array(BookSummary),
+  passages: z.array(Passage),
+  passageTotalsByBook: z.array(z.object({ bookId: z.string(), total: z.number() })),
+});
+
+export const SourceKind = z.enum(['folder', 'calibre', 'libation']);
+export const SourceStatus = z.enum(['idle', 'scanning', 'error']);
+
+export const Source = z.object({
+  id,
+  /** Path relative to SOURCES_DIR ("." is SOURCES_DIR itself) */
+  path: z.string(),
+  kind: SourceKind,
+  label: z.string(),
+  lastScanAt: isoTime.optional(),
+  bookCount: z.number(),
+  status: SourceStatus,
+  error: z.string().optional(),
+});
+
+export const NeedsLookKind = z.enum(['duplicate', 'uncertain_match', 'unreadable', 'missing_details']);
+export const NeedsLookAction = z.enum(['merge', 'find_details', 'dismiss']);
+
+export const NeedsLook = z.object({
+  id,
+  bookId: z.string().optional(),
+  title: z.string(),
+  /** user-facing, e.g. "Two copies of this ebook" */
+  reason: z.string(),
+  kind: NeedsLookKind,
+  sourceLabel: z.string(),
+  action: NeedsLookAction.optional(),
+  candidateBookId: z.string().optional(),
+  /** Addition: caption such as "EPUB, from Books" */
+  caption: z.string().optional(),
+  /** Addition */
+  createdAt: isoTime.optional(),
+});
+
+export const CardState = z.enum(['new', 'learning', 'review', 'relearning']);
+
+export const CardSource = z.object({
+  label: z.string(),
+  locator: Locator.optional(),
+});
+
+export const Card = z.object({
+  id,
+  deckId: z.string(),
+  bookId: z.string(),
+  question: z.string(),
+  answer: z.string(),
+  suspended: z.boolean(),
+  state: CardState,
+  due: isoTime,
+  lastReview: isoTime.optional(),
+  source: CardSource.optional(),
+  createdAt: isoTime,
+  updatedAt: isoTime,
+});
+
+export const DeckSummary = z.object({
+  id,
+  bookId: z.string(),
+  /** "Moby-Dick flashcards" */
+  title: z.string(),
+  total: z.number(),
+  due: z.number(),
+  new: z.number(),
+  suspended: z.number(),
+  nextDue: isoTime.optional(),
+  /** Addition */
+  bookTitle: z.string().optional(),
+});
+
+export const Intervals = z.object({
+  again: z.string(),
+  hard: z.string(),
+  good: z.string(),
+  easy: z.string(),
+});
+
+export const ReviewItem = z.object({
+  card: Card,
+  /** "10 min","1 day","3 days","6 days" */
+  intervals: Intervals,
+  /** Addition: title of the card's book */
+  bookTitle: z.string().optional(),
+});
+
+export const StudySummary = z.object({
+  due: z.number(),
+  minutes: z.number(),
+  fromBooks: z.array(z.string()),
+  soon: z
+    .object({
+      count: z.number(),
+      bookTitle: z.string(),
+      /** "10 minutes" */
+      inLabel: z.string(),
+    })
+    .optional(),
+});
+
+export const StudyStats = z.object({
+  reviewsToday: z.number(),
+  reviews30d: z.number(),
+  /** 0..1 */
+  retention30d: z.number(),
+  minutesToday: z.number(),
+  /** ISO dates, last 120 days */
+  studyDays: z.array(z.string()),
+  /** next 14 days */
+  forecast: z.array(z.object({ date: z.string(), count: z.number() })),
+});
+
+export const Theme = z.enum(['system', 'light', 'dark']);
+export const NewCardsPerDay = z.union([z.literal(10), z.literal(20), z.literal(30)]);
+
+export const Settings = z.object({
+  librarianName: z.string(),
+  aiEnabled: z.literal(false),
+  newCardsPerDay: NewCardsPerDay,
+  theme: Theme,
+});
+
+export const JobKind = z.enum(['scan', 'import']);
+export const JobStatus = z.enum(['queued', 'running', 'done', 'failed']);
+
+export const Job = z.object({
+  id,
+  kind: JobKind,
+  status: JobStatus,
+  progress: z.number().optional(),
+  label: z.string(),
+  createdAt: isoTime,
+  finishedAt: isoTime.optional(),
+  error: z.string().optional(),
+});
+
+export const User = z.object({ id, name: z.string(), email: z.string() });
+
+// ---------------------------------------------------------------------------
+// Requests and responses, per endpoint
+// ---------------------------------------------------------------------------
+
+export const OkResponse = z.object({ ok: z.literal(true) });
+export const HealthResponse = OkResponse;
+
+export const StatusResponse = z.object({
+  setupNeeded: z.boolean(),
+  version: z.string(),
+  serverName: z.string(),
+});
+
+export const SetupRequest = z.object({
+  name: z.string().trim().min(1).max(200),
+  email: z.string().trim().email().max(320),
+  password: z.string().min(10).max(1024),
+});
+
+export const SessionKind = z.enum(['web', 'device']);
+
+export const LoginRequest = z.object({
+  email: z.string().trim().min(1).max(320),
+  password: z.string().min(1).max(1024),
+  deviceName: z.string().max(200).optional(),
+  kind: SessionKind.optional(),
+});
+
+export const AuthResponse = z.object({ token: z.string(), user: User });
+export const MeResponse = z.object({ user: User });
+
+export const LibraryHome = z.object({
+  continue: z.array(BookSummary),
+  recentlyAdded: z.array(BookSummary),
+  total: z.number(),
+  needsLookCount: z.number(),
+});
+
+export const BookSort = z.enum(['title', 'added', 'author']);
+
+export const BooksQuery = z.object({
+  q: z.string().optional(),
+  author: z.string().optional(),
+  shelf: z.string().optional(),
+  sort: BookSort.optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
+
+export const BooksResponse = z.object({ items: z.array(BookSummary), total: z.number() });
+
+export const PatchBookRequest = z.object({
+  title: z.string().trim().min(1).max(1000).optional(),
+  authors: z.array(z.string().trim().min(1).max(500)).optional(),
+  year: z.number().int().min(-5000).max(3000).nullable().optional(),
+  description: z.string().max(100_000).nullable().optional(),
+});
+
+export const CoverSize = z.enum(['sm', 'lg']);
+export const CoverQuery = z.object({ size: CoverSize.optional() });
+
+export const AuthorsResponse = z.object({
+  items: z.array(z.object({ id, name: z.string(), bookCount: z.number() })),
+});
+
+export const Shelf = z.object({ id, name: z.string(), bookCount: z.number() });
+export const ShelvesResponse = z.object({ items: z.array(Shelf) });
+export const CreateShelfRequest = z.object({ name: z.string().trim().min(1).max(200) });
+export const ShelfBookRequest = z.object({ bookId: z.string() });
+
+export const TocResponse = z.object({ items: z.array(TocItem) });
+
+export const AudioResponse = z.object({
+  tracks: z.array(AudioTrack),
+  chapters: z.array(Chapter),
+  durationMs: z.number(),
+});
+
+export const PutProgressRequest = z.object({
+  locator: Locator,
+  fraction: z.number().min(0).max(1),
+  label: z.string().max(500),
+  clientUpdatedAt: isoTime,
+  /** Addition: optional device name for display */
+  device: z.string().max(200).optional(),
+});
+
+export const ProgressOrNull = Progress.nullable();
+
+export const SearchQuery = z.object({
+  q: z.string().min(1).max(500),
+  bookId: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  /** Addition: passage offset for "Show all N passages" paging */
+  offset: z.coerce.number().int().min(0).optional(),
+});
+
+export const SourcesResponse = z.array(Source);
+export const CreateSourceRequest = z.object({
+  path: z.string().min(1).max(4096),
+  label: z.string().trim().max(200).optional(),
+  kind: SourceKind.optional(),
+});
+export const BrowseQuery = z.object({ path: z.string().optional() });
+export const BrowseResponse = z.object({
+  /** Paths relative to SOURCES_DIR, usable as `path` again */
+  dirs: z.array(z.string()),
+  /** Addition: the browsed path, relative to SOURCES_DIR */
+  path: z.string().optional(),
+});
+export const ScanRequest = z.object({ sourceId: z.string().optional() });
+export const ScanResponse = z.object({ job: Job });
+
+export const NeedsLookResponse = z.object({ items: z.array(NeedsLook) });
+export const NeedsLookActionRequest = z.object({
+  action: z.enum(['merge', 'dismiss', 'keep_separate']),
+});
+
+export const JobsQuery = z.object({ active: z.string().optional() });
+export const JobsResponse = z.object({ items: z.array(Job) });
+
+export const PatchSettingsRequest = z.object({
+  librarianName: z.string().trim().min(1).max(60).optional(),
+  aiEnabled: z.literal(false).optional(),
+  newCardsPerDay: NewCardsPerDay.optional(),
+  theme: Theme.optional(),
+});
+
+export const DecksResponse = z.object({ items: z.array(DeckSummary) });
+export const DeckResponse = z.object({ deck: DeckSummary, cards: z.array(Card) });
+
+export const CreateCardRequest = z.object({
+  bookId: z.string(),
+  question: z.string().trim().min(1).max(10_000),
+  answer: z.string().trim().min(1).max(10_000),
+  source: CardSource.optional(),
+});
+
+export const PatchCardRequest = z.object({
+  question: z.string().trim().min(1).max(10_000).optional(),
+  answer: z.string().trim().min(1).max(10_000).optional(),
+  suspended: z.boolean().optional(),
+});
+
+export const Rating = z.enum(['again', 'hard', 'good', 'easy']);
+
+export const ReviewNextQuery = z.object({ deckId: z.string().optional() });
+
+export const ReviewDone = z.object({
+  firstTry: z.number(),
+  total: z.number(),
+  again: z.number(),
+});
+
+export const ReviewNextResponse = z.object({
+  item: ReviewItem.nullable(),
+  remaining: z.number(),
+  done: ReviewDone,
+});
+
+export const ReviewRequest = z.object({
+  rating: Rating,
+  durationMs: z.number().int().min(0).max(24 * 3600 * 1000),
+  /** Addition: limit `next` to this deck (same as ?deckId on /review/next) */
+  deckId: z.string().optional(),
+});
+
+export const ReviewResponse = z.object({
+  next: ReviewItem.nullable(),
+  remaining: z.number(),
+});
+
+export const UndoResponse = z.object({ card: Card });
+
+// SSE events on GET /events
+export const LibraryEvent = z.object({
+  reason: z.string(),
+  bookId: z.string().optional(),
+});
+
+// ---------------------------------------------------------------------------
+// Inferred types (same names as the schemas)
+// ---------------------------------------------------------------------------
+
+export type ApiErrorBody = z.infer<typeof ApiErrorBody>;
+export type Author = z.infer<typeof Author>;
+export type EditionKind = z.infer<typeof EditionKind>;
+export type EditionFormat = z.infer<typeof EditionFormat>;
+export type Locator = z.infer<typeof Locator>;
+export type Progress = z.infer<typeof Progress>;
+export type EditionFile = z.infer<typeof EditionFile>;
+export type Edition = z.infer<typeof Edition>;
+export type BookProgressSummary = z.infer<typeof BookProgressSummary>;
+export type BookSummary = z.infer<typeof BookSummary>;
+export type Jump = z.infer<typeof Jump>;
+export type DeckRef = z.infer<typeof DeckRef>;
+export type BookDetail = z.infer<typeof BookDetail>;
+export type AudioTrack = z.infer<typeof AudioTrack>;
+export type Chapter = z.infer<typeof Chapter>;
+export type TocItem = z.infer<typeof TocItem>;
+export type Passage = z.infer<typeof Passage>;
+export type SearchResult = z.infer<typeof SearchResult>;
+export type SourceKind = z.infer<typeof SourceKind>;
+export type SourceStatus = z.infer<typeof SourceStatus>;
+export type Source = z.infer<typeof Source>;
+export type NeedsLookKind = z.infer<typeof NeedsLookKind>;
+export type NeedsLookAction = z.infer<typeof NeedsLookAction>;
+export type NeedsLook = z.infer<typeof NeedsLook>;
+export type CardState = z.infer<typeof CardState>;
+export type CardSource = z.infer<typeof CardSource>;
+export type Card = z.infer<typeof Card>;
+export type DeckSummary = z.infer<typeof DeckSummary>;
+export type Intervals = z.infer<typeof Intervals>;
+export type ReviewItem = z.infer<typeof ReviewItem>;
+export type StudySummary = z.infer<typeof StudySummary>;
+export type StudyStats = z.infer<typeof StudyStats>;
+export type Theme = z.infer<typeof Theme>;
+export type NewCardsPerDay = z.infer<typeof NewCardsPerDay>;
+export type Settings = z.infer<typeof Settings>;
+export type JobKind = z.infer<typeof JobKind>;
+export type JobStatus = z.infer<typeof JobStatus>;
+export type Job = z.infer<typeof Job>;
+export type User = z.infer<typeof User>;
+export type OkResponse = z.infer<typeof OkResponse>;
+export type StatusResponse = z.infer<typeof StatusResponse>;
+export type SetupRequest = z.infer<typeof SetupRequest>;
+export type SessionKind = z.infer<typeof SessionKind>;
+export type LoginRequest = z.infer<typeof LoginRequest>;
+export type AuthResponse = z.infer<typeof AuthResponse>;
+export type MeResponse = z.infer<typeof MeResponse>;
+export type LibraryHome = z.infer<typeof LibraryHome>;
+export type BookSort = z.infer<typeof BookSort>;
+export type BooksQuery = z.input<typeof BooksQuery>;
+export type BooksResponse = z.infer<typeof BooksResponse>;
+export type PatchBookRequest = z.infer<typeof PatchBookRequest>;
+export type CoverSize = z.infer<typeof CoverSize>;
+export type AuthorsResponse = z.infer<typeof AuthorsResponse>;
+export type Shelf = z.infer<typeof Shelf>;
+export type ShelvesResponse = z.infer<typeof ShelvesResponse>;
+export type CreateShelfRequest = z.infer<typeof CreateShelfRequest>;
+export type ShelfBookRequest = z.infer<typeof ShelfBookRequest>;
+export type TocResponse = z.infer<typeof TocResponse>;
+export type AudioResponse = z.infer<typeof AudioResponse>;
+export type PutProgressRequest = z.infer<typeof PutProgressRequest>;
+export type SearchQuery = z.input<typeof SearchQuery>;
+export type SourcesResponse = z.infer<typeof SourcesResponse>;
+export type CreateSourceRequest = z.infer<typeof CreateSourceRequest>;
+export type BrowseResponse = z.infer<typeof BrowseResponse>;
+export type ScanRequest = z.infer<typeof ScanRequest>;
+export type ScanResponse = z.infer<typeof ScanResponse>;
+export type NeedsLookResponse = z.infer<typeof NeedsLookResponse>;
+export type NeedsLookActionRequest = z.infer<typeof NeedsLookActionRequest>;
+export type JobsResponse = z.infer<typeof JobsResponse>;
+export type PatchSettingsRequest = z.infer<typeof PatchSettingsRequest>;
+export type DecksResponse = z.infer<typeof DecksResponse>;
+export type DeckResponse = z.infer<typeof DeckResponse>;
+export type CreateCardRequest = z.infer<typeof CreateCardRequest>;
+export type PatchCardRequest = z.infer<typeof PatchCardRequest>;
+export type Rating = z.infer<typeof Rating>;
+export type ReviewDone = z.infer<typeof ReviewDone>;
+export type ReviewNextResponse = z.infer<typeof ReviewNextResponse>;
+export type ReviewRequest = z.infer<typeof ReviewRequest>;
+export type ReviewResponse = z.infer<typeof ReviewResponse>;
+export type UndoResponse = z.infer<typeof UndoResponse>;
+export type LibraryEvent = z.infer<typeof LibraryEvent>;
+
+/** Server-sent events on GET /api/v1/events */
+export type ServerEvent =
+  | { type: 'job'; data: Job }
+  | { type: 'library'; data: LibraryEvent };

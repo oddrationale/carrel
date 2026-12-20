@@ -1,0 +1,86 @@
+/**
+ * Playback interface the app talks to. One implementation today (expo-audio, see expoAudio.ts);
+ * screens and the mini player only use this, so the engine can change without touching them.
+ *
+ * Positions are in milliseconds of the WHOLE book ("global" time), matching the API's
+ * AudioTrack.startMs / Chapter.startMs / Locator.audioMs. The wrapper maps them onto tracks.
+ */
+export interface PlayerTrack {
+  /** Absolute URL (add ?t=<token> or pass headers; media URLs accept either). */
+  url: string;
+  /** Offset of this track in the whole book. If omitted, tracks are laid end to end by durationMs. */
+  startMs?: number;
+  durationMs?: number;
+  title?: string;
+  headers?: Record<string, string>;
+}
+
+export interface NowPlaying {
+  title: string;
+  /** Shown under the title on the lock screen (author or chapter). */
+  artist?: string;
+  album?: string;
+  artworkUrl?: string;
+}
+
+export interface PlayerState {
+  /** Nothing loaded yet. */
+  idle: boolean;
+  playing: boolean;
+  buffering: boolean;
+  /** Current track has loaded enough to play. */
+  loaded: boolean;
+  trackIndex: number;
+  trackCount: number;
+  /** Global position / duration in ms. durationMs is 0 until known. */
+  positionMs: number;
+  durationMs: number;
+  rate: number;
+  /** Reached the end of the last track. */
+  ended: boolean;
+  error: string | null;
+}
+
+export interface LoadOptions {
+  startAtMs?: number;
+  autoplay?: boolean;
+  rate?: number;
+}
+
+export type PlayerEvent =
+  | { type: 'state'; state: PlayerState }
+  | { type: 'trackChanged'; index: number }
+  | { type: 'ended' }
+  | { type: 'error'; message: string };
+
+export interface CarrelPlayer {
+  load(tracks: PlayerTrack[], meta: NowPlaying, opts?: LoadOptions): Promise<void>;
+  play(): void;
+  pause(): void;
+  toggle(): void;
+  /** Seek to a global position. */
+  seekTo(ms: number): Promise<void>;
+  /** Relative seek (e.g. ±30 s). */
+  seekBy(deltaMs: number): Promise<void>;
+  setRate(rate: number): void;
+  /** Update lock-screen metadata (e.g. when the chapter changes). */
+  setNowPlaying(meta: NowPlaying): void;
+  unload(): void;
+  getState(): PlayerState;
+  /** Subscribe to state changes and events. Returns an unsubscribe function. */
+  subscribe(listener: (e: PlayerEvent) => void): () => void;
+}
+
+export const IDLE_STATE: PlayerState = {
+  idle: true,
+  playing: false,
+  buffering: false,
+  loaded: false,
+  trackIndex: 0,
+  trackCount: 0,
+  positionMs: 0,
+  durationMs: 0,
+  rate: 1,
+  ended: false,
+  error: null,
+};

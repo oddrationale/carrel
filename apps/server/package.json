@@ -1,0 +1,45 @@
+{
+  "name": "@carrel/server",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "node --env-file-if-exists=.env.local --import tsx --watch src/index.ts all",
+    "start": "node dist/index.js server",
+    "start:worker": "node dist/index.js worker",
+    "start:all": "node --env-file-if-exists=.env.local dist/index.js all",
+    "db:generate": "drizzle-kit generate",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@carrel/shared": "workspace:*",
+    "@hono/node-server": "^2.1.13",
+    "@hono/zod-openapi": "^1.6.4",
+    "chokidar": "^6.0.1",
+    "drizzle-orm": "^0.45.4",
+    "fast-xml-parser": "^5.12.1",
+    "fflate": "^0.8.4",
+    "hono": "^5.0.3",
+    "htmlparser2": "^12.0.0",
+    "pdf-lib": "^1.17.1",
+    "pg-boss": "^12.43.0",
+    "postgres": "^4.3.0",
+    "ts-fsrs": "^6.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "files": [
+    "dist",
+    "drizzle"
+  ]
+}

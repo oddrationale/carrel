@@ -1,0 +1,35 @@
+{
+  "name": "@carrel/reader",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Carrel EPUB reader: framework-free createReader() on top of foliate-js, plus a standalone reader.html bundle for the Android WebView.",
+  "type": "module",
+  "main": "./dist/lib/index.js",
+  "types": "./dist/lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/lib/index.d.ts",
+      "import": "./dist/lib/index.js",
+      "default": "./dist/lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "vendor",
+    "fonts"
+  ],
+  "sideEffects": true,
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.lib.json && node scripts/copy-lib-assets.mjs",
+    "dev": "vite",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node test/render.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.9",
+    "vite": "^8.4.4"
+  }
+}

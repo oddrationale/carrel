@@ -1,0 +1,14 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css";
+@import "nativewind/theme";
+
+/* Carrel tokens: semantic colours, type scale, radii, 4px spacing. */
+@import "@carrel/ui-tokens/theme.css";
+
+@source "./";
+
+/* On Android the embedded font family is registered as "InstrumentSans" (see app.config.ts, expo-font). */
+@theme {
+  --font-sans: InstrumentSans;
+}

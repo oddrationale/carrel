@@ -1,0 +1,50 @@
+{
+  "name": "@carrel/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "prebuild": "expo prebuild --platform android --clean",
+    "build:apk": "bash scripts/build-apk.sh",
+    "typecheck": "tsc --noEmit",
+    "doctor": "expo-doctor"
+  },
+  "dependencies": {
+    "@carrel/client": "workspace:*",
+    "@carrel/ui-tokens": "workspace:*",
+    "@tanstack/react-query": "5.108.9",
+    "expo": "58.1.4",
+    "expo-audio": "58.0.12",
+    "expo-constants": "58.0.16",
+    "expo-device": "58.0.5",
+    "expo-font": "58.0.12",
+    "expo-image": "58.0.19",
+    "expo-linking": "58.0.17",
+    "expo-router": "58.1.1",
+    "expo-secure-store": "58.0.4",
+    "expo-splash-screen": "58.0.15",
+    "expo-status-bar": "58.0.6",
+    "expo-system-ui": "58.0.7",
+    "nativewind": "5.0.0-rc.2",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-css": "0.0.0-nightly.f4c68a5",
+    "react-native-gesture-handler": "3.3.0",
+    "react-native-reanimated": "4.7.1",
+    "react-native-safe-area-context": "5.11.1",
+    "react-native-screens": "4.31.0",
+    "react-native-svg": "15.16.0",
+    "react-native-worklets": "0.13.3"
+  },
+  "devDependencies": {
+    "@react-native/metro-config": "0.88.2",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/react": "19.3.4",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3"
+  }
+}

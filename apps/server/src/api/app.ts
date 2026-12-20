@@ -1,0 +1,97 @@
+import { OpenAPIHono } from '@hono/zod-openapi';
+import { secureHeaders } from 'hono/secure-headers';
+import { cors } from 'hono/cors';
+import type { Ctx } from '../services/context.js';
+import { HttpError } from '../lib/http.js';
+import { log } from '../lib/log.js';
+import { VERSION } from '../config.js';
+import { authMiddleware, authRoutes } from './auth.js';
+import { apiRoutes } from './routes.js';
+import { mediaRoutes } from './media.js';
+import { serveStaticDir } from './static.js';
+import type { AppEnv } from './common.js';
+
+export function createApp(ctx: Ctx) {
+  const app = new OpenAPIHono<AppEnv>();
+
+  app.use(
+    '*',
+    secureHeaders({
+      // The web app and the reader (foliate-js uses blob: iframes) set their own policies; keep CSP off here.
+      contentSecurityPolicy: undefined,
+      crossOriginResourcePolicy: false,
+      crossOriginEmbedderPolicy: false,
+      crossOriginOpenerPolicy: 'same-origin',
+      xFrameOptions: 'SAMEORIGIN',
+      referrerPolicy: 'strict-origin-when-cross-origin',
+      strictTransportSecurity: ctx.config.publicUrl.startsWith('https://') ? 'max-age=15552000; includeSubDomains' : false,
+    }),
+  );
+
+  // Same-origin only by default. CORS_ORIGINS allows e.g. a Vite dev server.
+  if (ctx.config.corsOrigins.length) {
+    app.use('/api/*', cors({ origin: ctx.config.corsOrigins, credentials: true }));
+  }
+
+  app.get('/healthz', async (c) => {
+    try {
+      await ctx.sql`select 1`;
+      return c.json({ ok: true as const });
+    } catch {
+      return c.json({ ok: false, error: { code: 'db_unavailable', message: 'Database unavailable' } }, 503);
+    }
+  });
+
+  app.use('/api/v1/*', authMiddleware(ctx));
+  app.route('/api/v1', authRoutes(ctx));
+  app.route('/api/v1', mediaRoutes(ctx));
+  app.route('/api/v1', apiRoutes(ctx));
+
+  app.doc31('/api/openapi.json', {
+    openapi: '3.1.0',
+    info: {
+      title: 'Carrel API',
+      version: VERSION,
+      description:
+        'Self-hosted ebook and audiobook library. Auth: `Authorization: Bearer <token>`, the `carrel_session` cookie, ' +
+        'or `?t=<token>` on media and SSE URLs. Errors are `{ error: { code, message } }`.',
+    },
+    servers: [{ url: '/' }],
+  });
+
+  app.all('/api/*', (c) => c.json({ error: { code: 'not_found', message: 'No such endpoint.' } }, 404));
+
+  // Reader bundle for the Android WebView.
+  app.get('/reader', (c) => c.redirect(`/reader/${new URL(c.req.url).search}`, 301));
+  app.get('/reader/*', (c) =>
+    serveStaticDir(c, ctx.config.readerDir, c.req.path.slice('/reader'.length) || '/', {
+      spa: false,
+      indexNames: ['reader.html', 'index.html'],
+      label: 'reader',
+    }),
+  );
+
+  // Web app (SPA fallback for non-API GETs).
+  app.get('*', (c) =>
+    serveStaticDir(c, ctx.config.webDir, c.req.path, { spa: true, indexNames: ['index.html'], label: 'web app' }),
+  );
+
+  app.onError((err, c) => {
+    if (err instanceof HttpError) {
+      return c.json({ error: { code: err.code, message: err.message } }, err.status as 400);
+    }
+    const pgCode = (err as { code?: string }).code;
+    if (pgCode === '22P02') {
+      return c.json({ error: { code: 'invalid_request', message: 'Invalid id.' } }, 400);
+    }
+    if (err instanceof SyntaxError) {
+      return c.json({ error: { code: 'invalid_json', message: 'Malformed JSON body.' } }, 400);
+    }
+    log.error('unhandled error', { path: c.req.path, error: err instanceof Error ? err.stack ?? err.message : String(err) });
+    return c.json({ error: { code: 'internal', message: 'Something went wrong on the server.' } }, 500);
+  });
+
+  app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404));
+
+  return app;
+}

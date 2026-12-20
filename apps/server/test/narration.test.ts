@@ -35,6 +35,7 @@ const PRICES: Record<string, number> = {
   'elevenlabs/eleven-v4': 0.00008,
   'microsoft/mai-voice-2.1-flash': 0.000015,
   'microsoft/mai-voice-2.1': 0.000022,
+  'fish-audio/s3-pro': 0.000015,
 };
 
 // ------------------------------------------------------------------------------------ mock OpenRouter
@@ -409,7 +410,7 @@ describe('narration', () => {
   it('lists English voices with prices', async () => {
     const v = await call('GET', '/api/v1/ai/voices');
     expect(v.status).toBe(200);
-    const [el, ms] = v.json.groups;
+    const [el, fish, ms] = v.json.groups;
     expect(el).toMatchObject({
       provider: 'elevenlabs',
       label: 'ElevenLabs · follows each phrase',
@@ -421,6 +422,11 @@ describe('narration', () => {
       'elevenlabs/eleven-v4-turbo:sarah',
     ]);
     expect(el.voices[0]).toMatchObject({ name: 'George', accent: 'British' });
+    expect(fish).toMatchObject({ provider: 'fish', sync: 'phrase', pricePer1kUsd: 0.015 });
+    expect(fish.voices[0]).toMatchObject({
+      id: 'fish-audio/s3-pro:bf322df2096a46f18c579d0baa36f41d',
+      name: 'Adrian',
+    });
     expect(ms).toMatchObject({ provider: 'microsoft', sync: 'paragraph', pricePer1kUsd: 0.015 });
     expect(ms.voices.map((x: any) => x.name)).toEqual(['Harper', 'Harry']);
     expect(ms.models.map((m: any) => m.model)).toEqual([
@@ -639,6 +645,21 @@ describe('narration', () => {
     }
   });
 
+  it('narrates with Fish Audio into phrase spans', async () => {
+    const { jobId } = await startJob('fish-audio/s3-pro', 'bf322df2096a46f18c579d0baa36f41d');
+    const first = calls.length;
+    expect(await runNarrationJob(ctx, jobId)).toBe('done');
+    const sent = calls.slice(first);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((c) => c.model === 'fish-audio/s3-pro' && c.timestamps)).toBe(true);
+    expect(sent[0]!.voice).toBe('bf322df2096a46f18c579d0baa36f41d');
+    const detail = (await call('GET', `/api/v1/books/${bookId}`)).json;
+    const ed = detail.editions.find((e: any) => /Adrian/.test(e.title ?? ''));
+    expect(ed).toBeTruthy();
+    const al = await call('GET', `/api/v1/editions/${ed.id}/alignment`);
+    expect(al.json.spans.length).toBeGreaterThan(15); // phrases, not just paragraphs
+  });
+
   it('pauses at the ceiling and resumes after a new ceiling is approved', async () => {
     const { jobId } = await startJob('microsoft/mai-voice-2.1-flash', 'en-GB-Harry');
     await ctx.sql`update jobs set ceiling_usd = 0.006 where id = ${jobId}::uuid`; // a few paragraphs' worth
@@ -701,6 +722,33 @@ describe('narration', () => {
     expect(calls.length - first).toBe(15); // no paragraph paid twice
   });
 
+  it('never runs the same job twice at once', async () => {
+    const { jobId } = await startJob('microsoft/mai-voice-2.1-flash', 'en-US-Harper');
+    const first = calls.length;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let started = false;
+    const a = runNarrationJob(
+      ctx,
+      jobId,
+      {},
+      {
+        afterChunk: ({ chapter, chunk }) => {
+          if (chapter === 0 && chunk === 0) {
+            started = true;
+            return gate;
+          }
+        },
+      },
+    );
+    for (let i = 0; i < 400 && !started; i++) await new Promise((r) => setTimeout(r, 25));
+    expect(started).toBe(true);
+    expect(await runNarrationJob(ctx, jobId)).toBe('skipped');
+    release();
+    expect(await a).toBe('done');
+    expect(calls.length - first).toBe(15);
+  });
+
   it('Stop discards the partial audio and keeps what was spent', async () => {
     const { jobId } = await startJob('microsoft/mai-voice-2.1-flash', 'en-US-Harper');
     const editionsBefore = (await call('GET', `/api/v1/books/${bookId}`)).json.editions.length;
@@ -753,6 +801,7 @@ describe('narration', () => {
       {},
       {
         heartbeatMs: 3_600_000,
+        noLock: true, // a dead worker's lock goes with its connection
         afterChunk: ({ chapter, chunk }) => {
           if (chapter === 1 && chunk === 1) {
             hung = true;

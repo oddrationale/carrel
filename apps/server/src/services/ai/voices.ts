@@ -1,5 +1,5 @@
 /**
- * Narration voices through OpenRouter. ElevenLabs returns word timings (read-along follows each phrase);
+ * Narration voices through OpenRouter. ElevenLabs and Fish Audio return word timings (read-along follows each phrase);
  * Microsoft MAI-Voice returns none, so it is read one paragraph per request (read-along follows paragraphs).
  * Voice lists come from GET /audio/speech/models and prices from GET /models (both public), cached;
  * the built-in tables below are the fallback.
@@ -16,7 +16,7 @@ import { client } from './key.js';
 import { assertWithinMonthlyLimit, reconcileLater, recordUsage } from './spending.js';
 import { aiEnabled } from '../settings.js';
 
-export type Provider = 'elevenlabs' | 'microsoft';
+export type Provider = 'elevenlabs' | 'fish' | 'microsoft';
 
 interface ModelDef {
   model: string;
@@ -56,6 +56,21 @@ export const PROVIDERS: ProviderDef[] = [
         default: false,
         fallbackPricePerChar: 0.00008,
         maxChars: 4000,
+      },
+    ],
+  },
+  {
+    provider: 'fish',
+    label: 'Fish Audio · follows each phrase',
+    sync: 'phrase',
+    models: [
+      // Timed (JSON) responses carry base64 audio, so requests stay well under OpenRouter's 10 MiB.
+      {
+        model: 'fish-audio/s3-pro',
+        name: 'S3 Pro',
+        default: true,
+        fallbackPricePerChar: 0.000015,
+        maxChars: 3000,
       },
     ],
   },
@@ -106,6 +121,24 @@ const ELEVEN_VOICES: Record<string, string> = {
   roger: 'American',
   will: 'American',
 };
+
+/**
+ * Fish Audio's official English voices (fish.audio, author "Fish Official"). OpenRouter publishes no
+ * voice list for Fish, so this table is the list. The id is Fish's reference id.
+ */
+const FISH_VOICES: { voice: string; name: string; accent: string }[] = [
+  {
+    voice: 'bf322df2096a46f18c579d0baa36f41d',
+    name: 'Adrian',
+    accent: 'Deep, measured storyteller',
+  },
+  { voice: '536d3a5e000945adb7038665781a4aca', name: 'Ethan', accent: 'Clear, calm explainer' },
+  { voice: '79d0bd3e4e5444b18f7b6d89b5927bf1', name: 'Jordan', accent: 'Older, confident' },
+  { voice: 'e3cd384158934cc9a01029cd7d278634', name: 'Laura', accent: 'Warm, confident narrator' },
+  { voice: '933563129e564b19a115bedd57b7406a', name: 'Sarah', accent: 'Soft, gentle' },
+  { voice: 'b347db033a6549378b48d00acb0d06cd', name: 'Selene', accent: 'Calm, meditative' },
+  { voice: '9a9cf47702da476aa4629e2506d4a857', name: 'Hannah', accent: 'Friendly, professional' },
+];
 
 const MS_ENGLISH = [
   'en-US-Ethan',
@@ -208,6 +241,7 @@ function voicesFor(
   m: ModelDef,
   info: SpeechModelInfo | undefined,
 ): { voice: string; name: string; accent: string }[] {
+  if (def.provider === 'fish') return FISH_VOICES;
   if (def.provider === 'elevenlabs') {
     const ids = info?.voices.length ? info.voices : Object.keys(ELEVEN_VOICES);
     // only voices we know are English premades

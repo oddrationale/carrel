@@ -68,6 +68,8 @@ export interface NarrationDeps {
   afterChunk?: (info: { chapter: number; chunk: number }) => Promise<void> | void;
   /** Progress publish interval (ms). */
   heartbeatMs?: number;
+  /** Don't take the per-job lock (tests that simulate a worker dying mid-run). */
+  noLock?: boolean;
 }
 
 export class NarrationCancelled extends Error {
@@ -560,6 +562,35 @@ export async function runNarrationJob(
   jobId: string,
   opts: { resume?: { ceilingUsd: number } } = {},
   deps: NarrationDeps = {},
+): Promise<NarrationOutcome> {
+  if (deps.noLock) return runLocked(ctx, jobId, opts, deps);
+  // One run per job at a time (the worker runs two narrations at once): a session advisory lock on a
+  // reserved connection. If the worker dies, its connection closes and the lock goes with it.
+  const conn = await ctx.sql.reserve();
+  try {
+    const [l] = await conn<{ ok: boolean }[]>`
+      select pg_try_advisory_lock(hashtext('narration'), hashtext(${jobId})) as ok`;
+    if (!l?.ok) {
+      log.warn('narration already running elsewhere; skipping', { jobId });
+      return 'skipped';
+    }
+    try {
+      return await runLocked(ctx, jobId, opts, deps);
+    } finally {
+      await conn`select pg_advisory_unlock(hashtext('narration'), hashtext(${jobId}))`.catch(
+        () => {},
+      );
+    }
+  } finally {
+    conn.release();
+  }
+}
+
+async function runLocked(
+  ctx: Ctx,
+  jobId: string,
+  opts: { resume?: { ceilingUsd: number } },
+  deps: NarrationDeps,
 ): Promise<NarrationOutcome> {
   const { sql } = ctx;
   const [job] = await sql<JobRow[]>`

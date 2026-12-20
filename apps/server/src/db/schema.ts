@@ -125,7 +125,7 @@ export const bookAuthors = pgTable(
 );
 
 export interface StoredNarration {
-  provider: 'elevenlabs' | 'microsoft';
+  provider: 'elevenlabs' | 'fish' | 'microsoft';
   model: string;
   voice: string;
   voiceName: string;

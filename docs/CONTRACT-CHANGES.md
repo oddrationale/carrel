@@ -94,6 +94,10 @@ The endpoints and fields in `docs/NARRATION-PLAN.md` ("Server") are built as wri
   if not more than `spentUsd`; 409 `not_paused` if the job isn’t paused.
 - **`Job`**: as planned, plus `suggestedCeilingUsd?` when paused at the ceiling (whole dollars, enough to finish
   with the usual 10% headroom). `GET /jobs` lists paused jobs among the active ones.
+- **Fish Audio** (`fish-audio/s3-pro`, provider `fish`) is a third voice group: word timings like ElevenLabs
+  (`sync: phrase`), $0.015 per 1K characters. OpenRouter publishes no voice list for Fish, so the server offers
+  Fish's official English voices by reference id (Adrian, Ethan, Jordan, Laura, Sarah, Selene, Hannah).
+- The worker runs **two narrations at once**; a per-job advisory lock keeps one job from running twice.
 - **`Job.pauseReason`** is `ceiling`, `credits` (OpenRouter answered 402: out of credit) or `error` (the provider
   failed after some audio was paid for; `error` says why). Credit and error pauses keep the audio made so far
   instead of failing the job; `approve-ceiling` with the same `ceilingUsd` resumes it without paying twice.

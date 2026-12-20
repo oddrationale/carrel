@@ -65,7 +65,7 @@ export const EditionFile = z.object({
 
 /** Set on audiobooks Carrel narrated (Addition). */
 export const EditionNarration = z.object({
-  provider: z.enum(['elevenlabs', 'microsoft']),
+  provider: z.enum(['elevenlabs', 'fish', 'microsoft']),
   /** OpenRouter model id, e.g. "elevenlabs/eleven-v4-turbo" */
   model: z.string(),
   /** Provider voice id, e.g. "sarah" or "en-US-Harper:MAI-Voice-2.1-Flash" */
@@ -576,7 +576,7 @@ export const AiKeyTestResponse = z.object({
   message: z.string().optional(),
 });
 
-export const VoiceProvider = z.enum(['elevenlabs', 'microsoft']);
+export const VoiceProvider = z.enum(['elevenlabs', 'fish', 'microsoft']);
 export const SyncGranularity = z.enum(['phrase', 'paragraph']);
 
 export const Voice = z.object({

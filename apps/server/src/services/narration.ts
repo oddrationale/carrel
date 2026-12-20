@@ -110,7 +110,7 @@ export function makeMinutes(
   characters: number,
   requests: number,
 ): number {
-  const el = voice.provider === 'elevenlabs';
+  const el = voice.provider !== 'microsoft'; // ElevenLabs and Fish: large timed requests
   const perRequestSec = el ? 1 : 0.35;
   const charsPerSec = el ? (voice.model.endsWith('turbo') ? 130 : 80) : 300;
   const assemblySec = (characters / 15) * 0.01 + 5; // ffmpeg: ~1% of the listening time

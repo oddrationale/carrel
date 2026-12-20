@@ -207,12 +207,13 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     await requestScan(ctx);
   });
 
-  // Narration: one at a time. The workflow checkpoints itself (LangGraph + Postgres), so pg-boss only
-  // delivers "run/resume job X"; it never retries on its own.
+  // Narration: two at a time (each job holds a per-job lock, so one job never runs twice). The workflow
+  // checkpoints itself (LangGraph + Postgres), so pg-boss only delivers "run/resume job X"; it never
+  // retries on its own.
   await boss.createQueue(NARRATION_QUEUE, { retryLimit: 0, expireInSeconds: 23 * 3600 });
   await boss.work<{ jobId: string; resume?: { ceilingUsd: number } }>(
     NARRATION_QUEUE,
-    { localConcurrency: 1, pollingIntervalSeconds: 2 },
+    { localConcurrency: 2, pollingIntervalSeconds: 2 },
     async ([job]) => {
       if (!job) return;
       const opts = job.data.resume ? { resume: job.data.resume } : {};

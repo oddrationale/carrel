@@ -17,7 +17,11 @@ import { audio } from '../audio/engine';
 import { aboutMinutes, aboutUsd, characters, usd, usdCents } from '../lib/money';
 import { pct } from '../lib/format';
 
-const PROVIDER_NAME: Record<string, string> = { elevenlabs: 'ElevenLabs', microsoft: 'Microsoft' };
+const PROVIDER_NAME: Record<string, string> = {
+  elevenlabs: 'ElevenLabs',
+  fish: 'Fish Audio',
+  microsoft: 'Microsoft',
+};
 
 export function activeNarration(book: BookDetail): Job | undefined {
   return book.jobs.find(

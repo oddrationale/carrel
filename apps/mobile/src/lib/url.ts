@@ -1,5 +1,5 @@
 /** Default home server offered on first launch. */
-export const DEFAULT_SERVER_URL = 'https://carrel.187-77-30-6.sslip.io';
+export const DEFAULT_SERVER_URL = 'https://carrel.apps.oddrationale.com';
 
 /**
  * Normalises what the user typed into a base URL: trims, adds https:// when no scheme is given

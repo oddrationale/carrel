@@ -50,7 +50,7 @@ Tooling rules for everyone:
 - Migrations run on server start; the worker waits for them.
 - One Dockerfile at repo root (multi-stage): builds packages, web, reader; final image has node, ffmpeg/ffprobe, the server dist, `web` static files and `reader` static files. `CMD ["node","apps/server/dist/index.js","server"]`.
 - `docker-compose.yml` at repo root: `server`, `worker`, `postgres`; volumes `carrel-library` (→ /data/library), `carrel-db`; bind or volume for `/data/sources`. Healthcheck `GET /healthz`.
-- Deployed to Dokploy at `https://carrel.187-77-30-6.sslip.io` (Traefik handles TLS).
+- Deployed to Dokploy at `https://carrel.apps.oddrationale.com` (Traefik handles TLS).
 
 ## Auth (simplified for the first build)
 
@@ -173,7 +173,7 @@ Job = { id, kind: 'scan'|'import', status: 'queued'|'running'|'done'|'failed', p
 - Mini player on Library, Study, Settings, the deck and Sources; hidden on reader, full player, review and book page.
 - Snackbars per decisions.md.
 - Web app routes: `/` library, `/books/:id`, `/read/:editionId`, `/listen/:editionId` (full player; plus a persistent mini player bar), `/study`, `/study/decks/:id`, `/study/review`, `/settings`, `/settings/sources`, `/setup`, `/login`.
-- Mobile: tabs Library / Study / Settings; stack screens Book, Reader (WebView on `${server}/reader/?edition=…&t=<token>`), Player, Deck, Review, Card editor sheet, Sources. First launch: "Connect to your server" (URL, prefilled `https://carrel.187-77-30-6.sslip.io`) → sign in.
+- Mobile: tabs Library / Study / Settings; stack screens Book, Reader (WebView on `${server}/reader/?edition=…&t=<token>`), Player, Deck, Review, Card editor sheet, Sources. First launch: "Connect to your server" (URL, prefilled `https://carrel.apps.oddrationale.com`) → sign in.
 
 ## packages/reader contract
 

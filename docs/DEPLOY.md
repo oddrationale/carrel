@@ -5,7 +5,7 @@
 - Host: Hostinger VPS `srv1375409` (KVM 2, Ubuntu 24.04 with Dokploy), SSH alias `srv1375409`.
 - Dokploy: https://dokploy.oddrationale.com → project **carrel** → compose app **carrel** (`carrel-zq0v0e`).
 - Source: `git@github.com:oddrationale/carrel.git`, branch `main`, compose file `./docker-compose.yml`, pulled with the read-only deploy key "Dokploy (srv1375409)" (Dokploy SSH key `carrel-github-deploy`).
-- Domain: https://carrel.187-77-30-6.sslip.io → service `server`, port 3000, Let's Encrypt.
+- Domain: https://carrel.apps.oddrationale.com → service `server`, port 3000, Let's Encrypt (`*.apps.oddrationale.com` points at the VPS, so any app can get a name there). The old https://carrel.187-77-30-6.sslip.io still works until it's removed.
 - Env (set in Dokploy, copy kept at `~/.config/carrel/deploy.env` on the dev machine, never committed): `PUBLIC_URL`, `SESSION_SECRET`, `POSTGRES_*`, `SOURCES_PATH=/srv/carrel/sources`, `TZ`.
 - Watched folders live on the VPS under `/srv/carrel/sources` (mounted at `/data/sources`). Copy books there (e.g. `rsync -av ~/Books/ srv1375409:/srv/carrel/sources/my-books/`) and they import automatically; or press Scan now in Settings → Sources.
 - Library copy and database are Docker volumes (`carrel-library`, `carrel-db`).

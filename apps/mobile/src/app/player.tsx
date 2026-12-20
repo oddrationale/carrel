@@ -78,6 +78,18 @@ export default function PlayerScreen() {
   const total = st.durationMs || book.durationMs;
   const jump = detail.data?.jump?.from === 'ebook' ? detail.data.jump : null;
   const jumpKey = jump ? `${book.bookId}:${jump.label}` : null;
+  const edition = detail.data?.editions.find((e) => e.id === book.editionId);
+  const hasEpub = !!detail.data?.editions.some((e) => e.kind === 'ebook' && e.format === 'epub');
+  const canReadAlong = hasEpub && (!!detail.data?.readAlong || !!edition?.narration);
+  const readAlong = () => {
+    if (!detail.data) return;
+    // Following a narration: keep the audio where it is and let the text catch up. Otherwise switch to
+    // the narrated edition, starting from the reading place.
+    openReader(detail.data, { readAlong: edition?.narration ? 'audio' : 'reading' });
+  };
+  const subtitle = [chapters.length > 1 ? `Chapter ${index + 1} of ${chapters.length}` : book.author, edition?.narration ? edition.title : null]
+    .filter(Boolean)
+    .join(' · ');
 
   const prevChapter = () => {
     if (!chapter) return void player.seekTo(0);
@@ -120,7 +132,7 @@ export default function PlayerScreen() {
         <Text variant="title" numberOfLines={2}>
           {chapter?.title ?? book.title}
         </Text>
-        <Text muted>{chapters.length > 1 ? `Chapter ${index + 1} of ${chapters.length}` : book.author}</Text>
+        <Text muted>{subtitle}</Text>
 
         {jump && jumpKey !== dismissedJump ? (
           <View className="mt-3 flex-row items-center rounded-md bg-tonal">
@@ -176,6 +188,7 @@ export default function PlayerScreen() {
           <Tool top={`${st.rate}×`} label="Speed" a11y={`Speed, ${st.rate} times`} onPress={() => setSheet('speed')} />
           <Tool icon="moon" label={sleepLabel} a11y={`Sleep timer, ${sleepLabel}`} onPress={() => setSheet('sleep')} />
           <Tool icon="list" label="Chapters" a11y="Chapters" onPress={() => setSheet('chapters')} />
+          {canReadAlong ? <Tool icon="openBook" label="Read along" a11y="Read along in the ebook" onPress={readAlong} /> : null}
         </View>
         {st.error ? (
           <Text tone="danger" className="pt-2 text-center">

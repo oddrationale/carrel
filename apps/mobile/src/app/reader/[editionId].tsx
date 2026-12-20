@@ -13,20 +13,25 @@ import type { AndroidWebViewProps } from 'react-native-webview/lib/WebViewTypes'
 // The package's merged iOS/Android/Windows prop types collapse to `never` under TS 6; Android is all we ship.
 const AndroidWebView = WebView as unknown as React.ComponentType<AndroidWebViewProps & { ref?: React.Ref<WebView> }>;
 
+import { usePlayerState } from '@/audio';
+import { setRate } from '@/audio/nowPlaying';
 import { useBook, useProgress, useQueryKey, useSearch } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Icon } from '@/components/Icon';
-import { Sheet } from '@/components/Sheet';
+import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
 import { percent } from '@/lib/format';
 import { KEYS, storage } from '@/lib/storage';
+import { ReadAlongBar } from '@/readalong/ReadAlongBar';
+import { useReadAlong } from '@/readalong/useReadAlong';
 import { deviceName, useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
 type ReaderTheme = 'light' | 'sepia' | 'dark';
 const SIZES = [14, 16, 18, 20, 22, 24, 28];
+const SPEEDS = [0.8, 1, 1.2, 1.5, 2];
 
 interface TocItem {
   label: string;
@@ -77,7 +82,15 @@ function useReaderPrefs() {
 }
 
 export default function ReaderScreen() {
-  const params = useLocalSearchParams<{ editionId: string; bookId?: string; start?: string; href?: string; q?: string }>();
+  const params = useLocalSearchParams<{
+    editionId: string;
+    bookId?: string;
+    start?: string;
+    href?: string;
+    q?: string;
+    /** Start reading along on open: from the reading place, or following the audio (player → Read along). */
+    readAlong?: 'reading' | 'audio';
+  }>();
   const { editionId } = params;
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -97,7 +110,7 @@ export default function ReaderScreen() {
   const [loc, setLoc] = useState<Relocate | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<null | 'chapters' | 'text' | 'search'>(null);
+  const [sheet, setSheet] = useState<null | 'chapters' | 'text' | 'search' | 'speed'>(null);
   const [searchText, setSearchText] = useState(params.q ? '' : '');
   const [searchQ, setSearchQ] = useState('');
   const search = useSearch(searchQ, params.bookId, 50);
@@ -137,6 +150,19 @@ export default function ReaderScreen() {
   const send = useCallback((cmd: Record<string, unknown>) => {
     web.current?.injectJavaScript(`window.carrel && window.carrel.handle(${JSON.stringify(cmd)}); true;`);
   }, []);
+
+  const ra = useReadAlong({ book: book.data, ebookEditionId: editionId, send, ready });
+  const playerState = usePlayerState();
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!params.readAlong || autoStarted.current || !ready || !ra.available) return;
+    autoStarted.current = true;
+    void ra.start(params.readAlong);
+  }, [params.readAlong, ready, ra.available, ra]);
+  useEffect(() => {
+    if (ra.error) snack.show(ra.error);
+  }, [ra.error, snack]);
+  const showChrome = chrome || ra.on;
 
   const flush = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current);
@@ -186,6 +212,7 @@ export default function ReaderScreen() {
     } catch {
       return;
     }
+    if (ra.onMessage(msg)) return;
     switch (msg.type) {
       case 'ready':
         setReady(true);
@@ -209,7 +236,7 @@ export default function ReaderScreen() {
         if (!msg.found) snack.show('Couldn’t find that passage on this page. It may be nearby.');
         break;
       case 'tap':
-        setChrome((c) => !c);
+        if (!ra.on) setChrome((c) => !c);
         break;
       case 'error':
         setError(String(msg.message ?? 'The book couldn’t be opened.'));
@@ -223,8 +250,8 @@ export default function ReaderScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: pal.bg }}>
-      <StatusBar style={prefs.theme === 'dark' ? 'light' : 'dark'} hidden={!chrome} />
-      {chrome ? (
+      <StatusBar style={prefs.theme === 'dark' ? 'light' : 'dark'} hidden={!showChrome} />
+      {showChrome ? (
         <View style={{ paddingTop: insets.top, backgroundColor: pal.bg }}>
           <View className="h-16 flex-row items-center gap-1 px-1">
             <IconButton icon="back" label="Back" color={pal.text} onPress={() => router.back()} />
@@ -244,6 +271,19 @@ export default function ReaderScreen() {
                 <Icon name="chevronDown" size={16} color={pal['text-muted']} />
               </View>
             </Pressable>
+            {ra.available ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Read along with the audiobook"
+                accessibilityState={{ selected: ra.on, busy: ra.starting }}
+                disabled={!ready || ra.starting}
+                onPress={() => (ra.on ? ra.stop() : void ra.start('reading'))}
+                className="h-12 w-12 items-center justify-center rounded-full"
+                style={{ backgroundColor: ra.on ? pal.tonal : 'transparent' }}
+              >
+                <Icon name="headphones" size={24} color={ra.on ? pal.primary : pal.text} />
+              </Pressable>
+            ) : null}
             <Pressable accessibilityRole="button" accessibilityLabel="Text and theme" onPress={() => setSheet('text')} className="h-12 w-12 items-center justify-center">
               <Text tone="none" style={{ color: pal.text, fontSize: 20, lineHeight: 24, fontWeight: '600' }}>
                 Aa
@@ -292,7 +332,17 @@ export default function ReaderScreen() {
         ) : null}
       </View>
 
-      {chrome ? (
+      {ra.on ? (
+        <View style={{ paddingBottom: insets.bottom, backgroundColor: pal.bg }}>
+          <ReadAlongBar
+            pal={pal}
+            synced={ra.following && ra.current !== null}
+            starting={ra.starting}
+            onSpeed={() => setSheet('speed')}
+            onClose={ra.stop}
+          />
+        </View>
+      ) : chrome ? (
         <View style={{ paddingBottom: insets.bottom, backgroundColor: pal.bg }}>
           <View className="h-9 flex-row items-center justify-between px-4">
             <Text variant="label" tone="none" style={{ color: pal['text-muted'], fontWeight: '400' }}>
@@ -400,6 +450,15 @@ export default function ReaderScreen() {
           </View>
         </View>
       </Sheet>
+
+      <ChoiceSheet
+        visible={sheet === 'speed'}
+        onClose={() => setSheet(null)}
+        title="Playback speed"
+        options={SPEEDS.map((v) => ({ value: String(v), label: `${v}×` }))}
+        value={String(playerState.rate)}
+        onChange={(v) => setRate(Number(v))}
+      />
 
       <Sheet visible={sheet === 'search'} onClose={() => setSheet(null)} title="Search in this book">
         <View className="px-6 pb-2">

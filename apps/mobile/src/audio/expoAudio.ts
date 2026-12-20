@@ -67,7 +67,8 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       trackCount: s.trackCount,
       positionMs: Math.round((t?.startMs ?? 0) + s.currentTime * 1000),
       durationMs,
-      rate: s.playbackRate,
+      // Media3 reports the rate as a float32 (0.8 comes back as 0.800000011920929).
+      rate: Math.round(s.playbackRate * 100) / 100,
       ended,
     });
     if (ended) this.emit({ type: 'ended' });

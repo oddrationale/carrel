@@ -96,19 +96,33 @@ export async function deleteSource(ctx: Ctx, id: string): Promise<void> {
 interface JobRow {
   id: string; kind: Job['kind']; status: Job['status']; progress: number | null; label: string; error: string | null;
   created_at: Date; finished_at: Date | null;
+  book_id: string | null; spent_usd: number | null; ceiling_usd: number | null; minutes_left: number | null;
+  pause_reason: string | null; suggested_ceiling_usd: number | null;
 }
+
+const usd = (n: number) => Math.round(n * 1e4) / 1e4;
 
 export function jobFromRow(r: JobRow): Job {
   const j: Job = { id: r.id, kind: r.kind, status: r.status, label: r.label, createdAt: r.created_at.toISOString() };
   if (r.progress != null) j.progress = r.progress;
   if (r.finished_at) j.finishedAt = r.finished_at.toISOString();
   if (r.error) j.error = r.error;
+  if (r.book_id) j.bookId = r.book_id;
+  if (r.kind === 'narration') {
+    j.spentUsd = usd(Number(r.spent_usd ?? 0));
+    if (r.ceiling_usd != null) j.ceilingUsd = Number(r.ceiling_usd);
+    if (r.minutes_left != null && ['queued', 'running'].includes(r.status)) j.minutesLeft = Math.max(1, Math.round(Number(r.minutes_left)));
+    if (r.status === 'paused' && r.pause_reason === 'ceiling') {
+      j.pauseReason = 'ceiling';
+      if (r.suggested_ceiling_usd != null) j.suggestedCeilingUsd = Number(r.suggested_ceiling_usd);
+    }
+  }
   return j;
 }
 
 export async function listJobs(ctx: Ctx, active: boolean): Promise<Job[]> {
   const rows = active
-    ? await ctx.sql<JobRow[]>`select * from jobs where status in ('queued','running') order by created_at desc limit 50`
+    ? await ctx.sql<JobRow[]>`select * from jobs where status in ('queued','running','paused') order by created_at desc limit 50`
     : await ctx.sql<JobRow[]>`select * from jobs order by created_at desc limit 50`;
   return rows.map(jobFromRow);
 }

@@ -7,6 +7,7 @@ import { log } from '../lib/log.js';
 import { VERSION } from '../config.js';
 import { authMiddleware, authRoutes } from './auth.js';
 import { apiRoutes } from './routes.js';
+import { aiRoutes } from './ai-routes.js';
 import { mediaRoutes } from './media.js';
 import { serveStaticDir } from './static.js';
 import type { AppEnv } from './common.js';
@@ -46,6 +47,7 @@ export function createApp(ctx: Ctx) {
   app.route('/api/v1', authRoutes(ctx));
   app.route('/api/v1', mediaRoutes(ctx));
   app.route('/api/v1', apiRoutes(ctx));
+  app.route('/api/v1', aiRoutes(ctx));
 
   app.doc31('/api/openapi.json', {
     openapi: '3.1.0',

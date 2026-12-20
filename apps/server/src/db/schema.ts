@@ -96,6 +96,7 @@ export const bookAuthors = pgTable('book_authors', {
   position: smallint('position').notNull().default(0),
 }, (t) => [primaryKey({ columns: [t.bookId, t.authorId] }), index('book_authors_author_idx').on(t.authorId)]);
 
+export interface StoredNarration { provider: 'elevenlabs' | 'microsoft'; model: string; voice: string; voiceName: string }
 export interface StoredChapter { index: number; title: string; startMs: number; endMs: number }
 export interface StoredToc { label: string; href: string; level: number }
 
@@ -114,6 +115,8 @@ export const editions = pgTable('editions', {
   /** spine hrefs with character counts, for fraction <-> href conversion */
   spine: jsonb('spine').$type<{ href: string; chars: number; label: string }[]>().notNull().default([]),
   sourceId: uuid('source_id'),
+  /** Set on audiobooks Carrel narrated: { provider, model, voice, voiceName } */
+  narration: jsonb('narration').$type<StoredNarration>(),
   /** identity of the imported unit (hash of file hashes) */
   contentHash: text('content_hash').notNull(),
   createdAt: ts('created_at').notNull().defaultNow(),
@@ -269,13 +272,107 @@ export const sources = pgTable('sources', {
 
 export const jobs = pgTable('jobs', {
   id: uuid('id').primaryKey().defaultRandom(),
-  kind: text('kind').$type<'scan' | 'import'>().notNull(),
-  status: text('status').$type<'queued' | 'running' | 'done' | 'failed'>().notNull().default('queued'),
+  kind: text('kind').$type<'scan' | 'import' | 'narration'>().notNull(),
+  status: text('status').$type<'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled'>().notNull().default('queued'),
   progress: real('progress'),
   label: text('label').notNull(),
   error: text('error'),
   payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
+  /** Paid jobs: the book, the approved estimate, the ceiling and what was spent so far (sum of this job's ai_usage). */
+  bookId: uuid('book_id').references(() => books.id, { onDelete: 'cascade' }),
+  estimateId: uuid('estimate_id'),
+  spentUsd: doublePrecision('spent_usd').notNull().default(0),
+  ceilingUsd: doublePrecision('ceiling_usd'),
+  minutesLeft: real('minutes_left'),
+  /** 'ceiling' when the next chunk would pass the ceiling */
+  pauseReason: text('pause_reason'),
+  /** Ceiling the owner would need to approve to finish (estimate of the rest + 10%, whole dollars) */
+  suggestedCeilingUsd: doublePrecision('suggested_ceiling_usd'),
+  cancelRequested: boolean('cancel_requested').notNull().default(false),
   createdAt: ts('created_at').notNull().defaultNow(),
   startedAt: ts('started_at'),
   finishedAt: ts('finished_at'),
-}, (t) => [index('jobs_created_idx').on(t.createdAt)]);
+}, (t) => [index('jobs_created_idx').on(t.createdAt), index('jobs_book_idx').on(t.bookId)]);
+
+// ---------------------------------------------------------------------------
+// AI: spending, estimates, narration work, alignments
+// ---------------------------------------------------------------------------
+
+/** One row per paid provider request. The month's total is the only spending figure the apps show. */
+export const aiUsage = pgTable('ai_usage', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  at: ts('at').notNull().defaultNow(),
+  /** narration | preview | chat | … */
+  kind: text('kind').notNull(),
+  jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'set null' }),
+  model: text('model').notNull(),
+  characters: integer('characters').notNull().default(0),
+  costUsd: doublePrecision('cost_usd').notNull(),
+  /** reported (OpenRouter generation stats) | computed (characters × listed price) */
+  costSource: text('cost_source').$type<'reported' | 'computed'>().notNull().default('computed'),
+  generationId: text('generation_id'),
+}, (t) => [index('ai_usage_at_idx').on(t.at), index('ai_usage_job_idx').on(t.jobId)]);
+
+/** Heavy-job estimates; a job can only start from one, and its ceiling is the approved spending cap. */
+export const costEstimates = pgTable('cost_estimates', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  kind: text('kind').$type<'narration'>().notNull(),
+  bookId: uuid('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
+  ebookEditionId: uuid('ebook_edition_id').notNull().references(() => editions.id, { onDelete: 'cascade' }),
+  model: text('model').notNull(),
+  voice: text('voice').notNull(),
+  characters: integer('characters').notNull(),
+  chapters: integer('chapters').notNull(),
+  costUsd: doublePrecision('cost_usd').notNull(),
+  ceilingUsd: doublePrecision('ceiling_usd').notNull(),
+  minutes: integer('minutes').notNull(),
+  /** request options (e.g. a chapter range) */
+  options: jsonb('options').$type<Record<string, unknown>>().notNull().default({}),
+  jobId: uuid('job_id'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+/** The narration script of a running job (chapters of paragraphs), written once when it starts. */
+export const narrationScripts = pgTable('narration_scripts', {
+  jobId: uuid('job_id').primaryKey().references(() => jobs.id, { onDelete: 'cascade' }),
+  script: jsonb('script').$type<unknown>().notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+/** Finished chunks of a running narration (so a resumed chapter never pays twice). Deleted when the job ends. */
+export const narrationChunks = pgTable('narration_chunks', {
+  jobId: uuid('job_id').notNull().references(() => jobs.id, { onDelete: 'cascade' }),
+  chapter: integer('chapter').notNull(),
+  chunk: integer('chunk').notNull(),
+  /** relative to the job's work folder */
+  file: text('file').notNull(),
+  durationMs: integer('duration_ms').notNull(),
+  characters: integer('characters').notNull(),
+  costUsd: doublePrecision('cost_usd').notNull(),
+  /** spans relative to the start of this clip */
+  spans: jsonb('spans').$type<unknown>().notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.jobId, t.chapter, t.chunk] })]);
+
+/** Text ↔ audio alignment between an ebook edition and an audiobook edition. */
+export const alignments = pgTable('alignments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  audioEditionId: uuid('audio_edition_id').notNull().references(() => editions.id, { onDelete: 'cascade' }),
+  ebookEditionId: uuid('ebook_edition_id').notNull().references(() => editions.id, { onDelete: 'cascade' }),
+  granularity: text('granularity').$type<'phrase' | 'paragraph'>().notNull(),
+  /** share of the ebook's narratable text covered, 0..1 */
+  coverage: real('coverage').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [uniqueIndex('alignments_pair_idx').on(t.audioEditionId, t.ebookEditionId)]);
+
+export const alignmentSpans = pgTable('alignment_spans', {
+  alignmentId: uuid('alignment_id').notNull().references(() => alignments.id, { onDelete: 'cascade' }),
+  seq: integer('seq').notNull(),
+  href: text('href').notNull(),
+  para: integer('para').notNull(),
+  /** character offsets in the paragraph text (text_segments.text); null = whole paragraph */
+  startChar: integer('start_char'),
+  endChar: integer('end_char'),
+  startMs: integer('start_ms').notNull(),
+  endMs: integer('end_ms').notNull(),
+}, (t) => [primaryKey({ columns: [t.alignmentId, t.seq] })]);

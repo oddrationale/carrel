@@ -11,6 +11,8 @@ import type { Ctx } from './context.js';
 import { notFound } from '../lib/http.js';
 import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress.js';
 import { deckCountsForBooks, ensureDeck } from './study.js';
+import { activeJobsForBook, readAlongForBook } from './narration.js';
+import type { StoredNarration } from '../db/schema.js';
 
 const API = '/api/v1';
 
@@ -148,6 +150,7 @@ interface EditionRow {
   page_count: number | null;
   spine: SpineEntry[];
   chapters: AudioChapter[];
+  narration: StoredNarration | null;
   files: { id: string; name: string; size_bytes: number; mime: string }[];
   progress: {
     locator: Progress['locator'];
@@ -190,13 +193,14 @@ export function editionFromRow(r: EditionRow): Edition {
   if (r.duration_ms != null) e.durationMs = Number(r.duration_ms);
   if (r.page_count != null) e.pageCount = r.page_count;
   if (r.progress) e.progress = progressFromRow(r.id, r.progress);
+  if (r.narration) e.narration = r.narration;
   return e;
 }
 
 export async function editionRows(ctx: Ctx, where: postgres.PendingQuery<postgres.Row[]>): Promise<EditionRow[]> {
   const { sql } = ctx;
   return sql<EditionRow[]>`
-    select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters,
+    select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters, e.narration,
       coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime)
                 order by f.track_index, f.name) from files f where f.edition_id = e.id), '[]'::json) as files,
       (select row_to_json(x) from (select p.locator, p.fraction, p.label, p.updated_at, p.device
@@ -241,6 +245,8 @@ export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
     tags: b?.tags ?? [],
     shelves,
     deck: { id: deckId, total: counts.total, due: counts.due, new: counts.new },
+    jobs: await activeJobsForBook(ctx, id),
+    readAlong: await readAlongForBook(ctx, id),
   };
   if (b?.description) detail.description = b.description;
   if (b?.series_name) {

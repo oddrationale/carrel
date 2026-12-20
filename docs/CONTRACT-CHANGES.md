@@ -63,3 +63,50 @@ Additive changes to the API contract in `docs/BUILD-PLAN.md`. Everything is in `
 - **Covers**: `coverUrl` includes `?v=<updatedAt>` for cache busting; `?size=sm` is ~320 px wide, default ~1200 px.
   Ebook covers replace audiobook art when both exist.
 - **Progress PUT** with an older `clientUpdatedAt` than the stored one returns the stored progress unchanged (200).
+
+## Narration and read-along
+
+The endpoints and fields in `docs/NARRATION-PLAN.md` ("Server") are built as written. What differs or was added:
+
+- **`Settings`**: `aiEnabled` (true only while a key is set; `PATCH` with `aiEnabled: true` and no key → 400 `no_key`),
+  `monthlyLimitUsd` (default 10, `PATCH` accepts 0–100000), `openrouterKeySet`. Additions: `openrouterKeyHint?`
+  (masked, `sk-or-…` + last 4) and `openrouterKeyFromEnv?` (the key comes from `OPENROUTER_API_KEY`, which wins
+  over a saved key; `DELETE /ai/key` then only removes the saved one).
+- **`PUT /ai/key`** → `{ ok }`; **`DELETE /ai/key`** → `{ ok }` (also turns AI off if no key is left);
+  **`POST /ai/key/test`** → `{ ok, label?, message? }` (a bad key is `ok: false` with a message, not an HTTP error).
+- **`GET /ai/voices`**: each group also has `models: [{ model, name, pricePer1kUsd, default }]` (Eleven v4 Turbo
+  default + v4; MAI-Voice-2.1-Flash default + 2.1) and `priceIsEstimate?` (live prices unavailable). `voices` and
+  `pricePer1kUsd` are for the group's default model; a voice id is `model:voice` and the same voice works with the
+  other model of the group. English voices only. Prices come from OpenRouter's public models API.
+- **`POST /ai/voices/preview`** → `audio/mpeg`. 400 `ai_disabled` / `unknown_model` / `unknown_voice`, 402
+  `monthly_limit`. Repeats of the same model + voice + text come from a cache and cost nothing.
+- **`POST /books/:id/narration/estimate`**: body also takes `chapterRange?: { from, to }` (0-based chapter indexes
+  of the narration script, inclusive; for tests and trial runs — the app doesn't need it). Response adds
+  `audioMinutes?` (about how long the audiobook will be). `characters` are the billed characters (request texts,
+  paragraphs joined by blank lines), so `costUsd = characters × price`. `ceilingUsd = ceil(cost × 1.1)`, at least $1.
+  `overLimit` = the ceiling is more than what's left this month.
+- **`POST /jobs/narration`** → `Job`. 409 `narration_running` (one at a time, a paused one counts), 409
+  `estimate_used`, 400 `estimate_expired` (older than 7 days), 404 for an unknown estimate.
+- **`POST /jobs/:id/cancel`** → the `Job`. A queued or paused job is `cancelled` at once; a running one stays
+  `running` until the current request finishes (then `cancelled`, partial audio deleted, money spent stays counted).
+  Only narration jobs can be stopped (400 `not_cancellable`).
+- **`POST /jobs/:id/approve-ceiling { ceilingUsd }`** → the `Job` (status `queued` again). 400 `ceiling_too_low`
+  if not more than `spentUsd`; 409 `not_paused` if the job isn’t paused.
+- **`Job`**: as planned, plus `suggestedCeilingUsd?` when paused at the ceiling (whole dollars, enough to finish
+  with the usual 10% headroom). `GET /jobs` lists paused jobs among the active ones.
+- **`BookDetail.readAlong`**: the most recently made alignment for the book (so after narrating twice, the newer
+  narration is the read-along one).
+- **`GET /editions/:audioEditionId/alignment?ebook=`** → `{ granularity, audioEditionId, ebookEditionId,
+  coverage, spans }` (`ebook` optional: defaults to the newest alignment of that audiobook). Accepts `?t=`.
+  Span: `{ href, para, start?, end?, startMs, endMs }` — `href` is the spine document path inside the EPUB (same as
+  `text_segments.spine_href` and search passages), `para` the paragraph index in it, `start`/`end` UTF-16 offsets
+  into that paragraph's text as stored in `text_segments` (phrase spans only; paragraph spans have none), and
+  `startMs`/`endMs` positions in the whole M4B. Spans are sorted, don't overlap, and short pauses inside a chapter
+  are given to the span before them (so the highlight doesn't flicker off between phrases). `coverage` = narrated
+  text characters / all text characters of the ebook.
+- **Narrated edition**: `kind: 'audiobook'`, `format: 'm4b'`, `title: 'AI narration · <Voice>'`,
+  `narrators: ['<Voice>']`, `narration: { provider, model, voice, voiceName }`; file
+  `<Title> - AI narration (<Voice>).m4b` in the book's folder, with chapter markers and the cover.
+- **Errors**: 402 `monthly_limit`; 400 `ai_disabled`, `no_key`, `invalid_key`, `not_epub`, `no_text`.
+- Chunking: ElevenLabs requests are at most 4,000 characters (not 10,000): OpenRouter caps buffered responses with
+  word timestamps at 10 MiB of audio. Microsoft: one paragraph per request (long paragraphs split at sentences).

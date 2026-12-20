@@ -16,7 +16,9 @@ import {
   Pencil,
   Plus,
   Quote,
+  RefreshCw,
   Server,
+  AudioLines,
   Trash2,
   X,
 } from 'lucide-react'
@@ -31,6 +33,7 @@ import { PauseGlyph, PlayGlyph } from '../components/icons'
 import { audio, chapterInfo, useAudio } from '../audio/engine'
 import { authorLine, bytes, clock, left, pct, plural } from '../lib/format'
 import { NewShelfDialog } from './library'
+import { activeNarration, MakeAudiobookDialog, NarrationJobCard } from '../components/Narration'
 
 function stripHtml(s: string): string {
   const doc = new DOMParser().parseFromString(s, 'text/html')
@@ -63,11 +66,29 @@ export function BookPage() {
   return <BookView book={book.data} onBack={() => (window.history.length > 1 ? router.history.back() : router.navigate({ to: '/', search: {} }))} />
 }
 
+/**
+ * The audiobook the book page plays: the one already in the player if it is this book's, else a recorded
+ * (not AI-narrated) one, else the read-along narration. Read-along switches the player to the narrated one.
+ */
+export function pickAudiobook(book: BookDetail, loadedId: string | null): Edition | undefined {
+  const all = book.editions.filter((e) => e.kind === 'audiobook')
+  return (
+    all.find((e) => e.id === loadedId) ??
+    all.find((e) => !e.narration) ??
+    all.find((e) => e.id === book.readAlong?.audioEditionId) ??
+    all[0]
+  )
+}
+
 function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
+  const a = useAudio()
+  const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings })
   const ebook = book.editions.find((e) => e.kind === 'ebook' && e.format === 'epub')
-  const audiobook = book.editions.find((e) => e.kind === 'audiobook')
+  const audiobook = pickAudiobook(book, a.editionId)
   const totalSize = book.editions.reduce((s, e) => s + e.sizeBytes, 0)
-  const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf'>(null)
+  const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf' | 'narrate'>(null)
+  const job = activeNarration(book)
+  const canNarrate = !!settings.data?.aiEnabled && !!ebook
   const description = useMemo(() => (book.description ? stripHtml(book.description) : ''), [book.description])
 
   return (
@@ -85,6 +106,32 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
               <button role="menuitem" type="button" onClick={() => (close(), setDialog('edit'))}>
                 <Pencil size={20} strokeWidth={1.75} /> Edit details
               </button>
+              {(canNarrate || job) && <div className="divider !my-1" />}
+              {job ? (
+                <button
+                  role="menuitem"
+                  type="button"
+                  className="!min-h-16 !items-start !py-3"
+                  onClick={() => {
+                    close()
+                    document.querySelector<HTMLElement>('[data-testid="job-card"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                  }}
+                >
+                  <AudioLines size={20} strokeWidth={1.75} className="mt-0.5 flex-none text-primary" />
+                  <span className="flex w-[232px] flex-col">
+                    <span>Making a new audiobook</span>
+                    <span className="text-caption text-text-muted">{job.status === 'paused' ? 'Paused. Waiting for you to approve more.' : `${pct(job.progress ?? 0)}% · see the card on this page`}</span>
+                  </span>
+                </button>
+              ) : canNarrate ? (
+                <button role="menuitem" type="button" className="!min-h-16 !items-start !py-3" onClick={() => (close(), setDialog('narrate'))} data-testid="make-audiobook">
+                  <AudioLines size={20} strokeWidth={1.75} className="mt-0.5 flex-none" />
+                  <span className="flex w-[232px] flex-col">
+                    <span>Make a new audiobook</span>
+                    <span className="text-caption text-text-muted">From the ebook, in a voice you choose. You approve the cost first.</span>
+                  </span>
+                </button>
+              ) : null}
               <div className="divider !my-1" />
               <button role="menuitem" type="button" className="danger" onClick={() => (close(), setDialog('delete'))}>
                 <Trash2 size={20} strokeWidth={1.75} /> Delete
@@ -134,6 +181,11 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
                 <Headphones size={18} strokeWidth={1.75} /> Audiobook
               </span>
             )}
+            {book.readAlong && (
+              <span className="inline-flex items-center gap-1.5" data-testid="read-along-ready">
+                <RefreshCw size={17} strokeWidth={1.75} /> Read-along ready
+              </span>
+            )}
           </div>
           <p className="hidden items-center gap-1.5 text-caption text-text-muted sm:flex">
             <Server size={18} strokeWidth={1.75} className="text-primary" /> Streams from your server · {bytes(totalSize)}
@@ -145,6 +197,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
           {book.jump && <JumpPrompt book={book} ebook={ebook} audiobook={audiobook} />}
           {ebook && <ReadingLine book={book} />}
           {audiobook && <AudiobookRow book={book} edition={audiobook} />}
+          {job && <NarrationJobCard key={job.id} book={book} job={job} />}
         </div>
 
         <div className="col-span-2 flex flex-col gap-8 md:col-span-1 md:col-start-2">
@@ -191,6 +244,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
       <EditDetailsDialog book={book} open={dialog === 'edit'} onClose={() => setDialog(null)} />
       <DeleteDialog book={book} open={dialog === 'delete'} onClose={() => setDialog(null)} />
       <ShelfDialog book={book} open={dialog === 'shelf'} onClose={() => setDialog(null)} />
+      {ebook && <MakeAudiobookDialog book={book} ebook={ebook} open={dialog === 'narrate'} onClose={() => setDialog(null)} />}
     </article>
   )
 }
@@ -366,11 +420,11 @@ function EditionFormat({ edition }: { edition: Edition }) {
   const label = FORMAT_LABEL[edition.format] ?? edition.format.toUpperCase()
   const kind = edition.kind === 'audiobook' ? 'Audiobook' : edition.format === 'pdf' ? 'PDF document' : 'Ebook'
   const parts = [
-    multi ? plural(edition.files.length, 'file') : edition.files[0]?.name,
+    edition.narration ? edition.title : multi ? plural(edition.files.length, 'file') : edition.files[0]?.name,
     bytes(edition.sizeBytes),
     edition.durationMs ? left(edition.durationMs) : undefined,
     edition.pageCount ? plural(edition.pageCount, 'page') : undefined,
-    edition.narrators.length ? `Read by ${edition.narrators.join(', ')}` : undefined,
+    edition.narrators.length && !edition.narration ? `Read by ${edition.narrators.join(', ')}` : undefined,
   ].filter(Boolean)
   const note = edition.format === 'epub' ? 'Carrel opens this one.' : edition.format === 'pdf' ? 'Download to read; there’s no PDF reader yet.' : undefined
   return (

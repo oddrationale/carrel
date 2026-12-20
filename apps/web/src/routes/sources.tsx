@@ -14,7 +14,7 @@ import { ago, authorLine, plural } from '../lib/format'
 export function SourcesPage() {
   const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources })
   const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook })
-  const jobs = useQuery({ queryKey: qk.jobs, queryFn: () => api.jobs(), refetchInterval: (q) => (q.state.data?.items.some((j) => j.status === 'running' || j.status === 'queued') ? 4000 : false) })
+  const jobs = useQuery({ queryKey: qk.jobs, queryFn: () => api.jobs(), refetchInterval: (q) => (q.state.data?.items.some((j) => j.kind !== 'narration' && (j.status === 'running' || j.status === 'queued')) ? 4000 : false) })
   const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome })
   const qc = useQueryClient()
   const say = useSnack()
@@ -22,7 +22,7 @@ export function SourcesPage() {
   const [removing, setRemoving] = useState<Source | null>(null)
   const watching = useRef(new Set<string>())
 
-  const active = (jobs.data?.items ?? []).filter((j) => j.status === 'running' || j.status === 'queued')
+  const active = (jobs.data?.items ?? []).filter((j) => j.kind !== 'narration' && (j.status === 'running' || j.status === 'queued'))
 
   // Tell the user how a scan they started went, once it finishes (status arrives over SSE).
   useEffect(() => {

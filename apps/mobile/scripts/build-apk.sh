@@ -6,7 +6,8 @@
 # password in ~/.config/carrel/keystore.env (chmod 600). Both are created on the first run if missing.
 # Keep them backed up: Android only installs updates signed with the same key.
 #
-# Env overrides: ANDROID_HOME (default ~/Android/Sdk), JAVA_HOME (default: mise java@temurin-21),
+# Run it as `mise run apk`: mise provides ANDROID_HOME (android-sdk tool) and JAVA_HOME (java).
+# Env overrides: ANDROID_HOME, JAVA_HOME,
 # CARREL_CONFIG_DIR (default ~/.config/carrel), SKIP_PREBUILD=1 (reuse android/), SKIP_DEPS=1.
 set -euo pipefail
 
@@ -21,7 +22,8 @@ log() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # --- Toolchain --------------------------------------------------------------------------------
-export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+[ -n "${ANDROID_HOME:-}" ] || die "ANDROID_HOME is not set: run this as \`mise run apk\` (after \`mise run setup\`)"
+export ANDROID_HOME
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 if [ -z "${JAVA_HOME:-}" ]; then
   if command -v mise >/dev/null 2>&1 && JH="$(mise where java@temurin-21 2>/dev/null)"; then
@@ -31,7 +33,7 @@ if [ -z "${JAVA_HOME:-}" ]; then
   fi
 fi
 export PATH="$JAVA_HOME/bin:$PATH"
-[ -d "$ANDROID_HOME/platforms" ] || die "Android SDK not found at $ANDROID_HOME"
+[ -d "$ANDROID_HOME/platforms" ] || die "Android SDK packages missing in $ANDROID_HOME: run \`mise run setup:android\`"
 java -version 2>&1 | head -1 | grep -q '"21' || die "JAVA_HOME must point to JDK 21 (got: $(java -version 2>&1 | head -1))"
 
 # --- Release keystore (created once) ------------------------------------------------------------

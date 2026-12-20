@@ -3,7 +3,7 @@
 #
 #   scripts/fetch-samples.sh <dest>
 #
-#   <dest>/ebooks/        Project Gutenberg EPUBs
+#   <dest>/ebooks/        Standard Ebooks EPUBs (CC0, https://standardebooks.org)
 #   <dest>/audiobooks/<Title>/   LibriVox MP3 folders (64 kbps) from archive.org
 #
 # Idempotent and resumable: finished files are skipped, partial downloads resume.
@@ -53,18 +53,40 @@ json_lines() { # file js-expression-printing-lines (python fallback handled per 
 }
 
 # ---------------------------------------------------------------- EPUBs
-gutenberg() { # id slug
-  fetch "https://www.gutenberg.org/ebooks/$1.epub3.images" "$DEST/ebooks/pg$1-$2.epub"
+# Standard Ebooks serves a "Your download has started" page that redirects (meta refresh) to the
+# file with a one-time download token, as a browser click does; follow that redirect.
+standard_ebooks() { # path under /ebooks/, e.g. herman-melville/moby-dick
+  path="$1"
+  file="$(printf '%s' "$path" | tr '/' '_').epub"
+  out="$DEST/ebooks/$file"
+  if [ -s "$out" ]; then
+    echo "  have  $file"
+    return 0
+  fi
+  page="https://standardebooks.org/ebooks/$path/downloads/$file"
+  token_path=$(curl -fsSL --retry 5 --connect-timeout 30 -A "$UA" "$page" \
+    | sed -n 's/.*http-equiv="refresh" content="[0-9]*; *url=\([^"]*\)".*/\1/p' | head -n 1)
+  if [ -z "$token_path" ]; then
+    echo "  FAILED no download link on $page" >&2
+    return 1
+  fi
+  fetch "https://standardebooks.org$token_path" "$out"
+  # The token URL must give a real EPUB (a zip), not another HTML page.
+  if [ "$(head -c 2 "$out")" != "PK" ]; then
+    rm -f "$out"
+    echo "  FAILED $file is not an EPUB" >&2
+    return 1
+  fi
 }
 
-echo "Gutenberg EPUBs -> $DEST/ebooks"
-gutenberg 11 alices-adventures-in-wonderland
-gutenberg 1342 pride-and-prejudice
-gutenberg 84 frankenstein
+echo "Standard Ebooks EPUBs -> $DEST/ebooks"
+standard_ebooks lewis-carroll/alices-adventures-in-wonderland/john-tenniel
+standard_ebooks jane-austen/pride-and-prejudice
+standard_ebooks mary-shelley/frankenstein
 if [ "$SMALL" != "1" ]; then
-  gutenberg 2701 moby-dick
-  gutenberg 1661 the-adventures-of-sherlock-holmes
-  gutenberg 2680 meditations
+  standard_ebooks herman-melville/moby-dick
+  standard_ebooks arthur-conan-doyle/the-adventures-of-sherlock-holmes
+  standard_ebooks marcus-aurelius/meditations/george-long
 fi
 
 # ---------------------------------------------------------------- LibriVox

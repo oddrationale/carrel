@@ -75,6 +75,8 @@ export function parseOpfMetadata(opfXml: string): { meta: BookMeta; doc: XNode }
   const metas = arr<XNode>(md.meta);
   // EPUB3 refines: <meta refines="#id" property="role">aut</meta>
   const refines = new Map<string, Record<string, string>>();
+  // A creator can have several roles (Standard Ebooks gives Melville ann, aut and dto), so roles are kept as a list.
+  const refinedRoles = new Map<string, string[]>();
   for (const m of metas) {
     const r = m['@_refines'];
     const prop = m['@_property'];
@@ -83,6 +85,7 @@ export function parseOpfMetadata(opfXml: string): { meta: BookMeta; doc: XNode }
       const entry = refines.get(key) ?? {};
       entry[prop] = text(m) ?? '';
       refines.set(key, entry);
+      if (prop === 'role') refinedRoles.set(key, [...(refinedRoles.get(key) ?? []), (text(m) ?? '').toLowerCase()]);
     }
   }
   const authors: string[] = [];
@@ -92,10 +95,11 @@ export function parseOpfMetadata(opfXml: string): { meta: BookMeta; doc: XNode }
     if (!name) continue;
     const obj = typeof c === 'object' ? c : {};
     const id = obj['@_id'] as string | undefined;
-    const role = ((obj['@_role'] as string | undefined) ?? (id ? refines.get(id)?.role : undefined) ?? '').toLowerCase();
+    const attrRole = obj['@_role'] as string | undefined;
+    const roles = attrRole ? [attrRole.toLowerCase()] : id ? (refinedRoles.get(id) ?? []) : [];
     const isCreator = arr(md.creator).includes(c as never);
-    if (role === 'nrt') narrators.push(name);
-    else if (role === 'aut' || (isCreator && (role === '' || role === 'aut'))) authors.push(name);
+    if (roles.includes('nrt')) narrators.push(name);
+    else if (roles.includes('aut') || (isCreator && roles.length === 0)) authors.push(name);
   }
   const identifiers: Record<string, string> = {};
   for (const idn of arr<XNode | string>(md.identifier)) {

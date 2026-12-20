@@ -3,9 +3,14 @@ import pkg from './package.json';
 
 const fonts = (w: string) => `./assets/fonts/InstrumentSans-${w}.ttf`;
 
+// EAS project @oddrationale/carrel (Expo Build + Expo Update). This file is the source of truth:
+// eas.json uses appVersionSource "local", so `version` (package.json) and `versionCode` come from here.
+const EAS_PROJECT_ID = '576c1541-8592-4f1a-9e03-ff12270efeb2';
+
 const config: ExpoConfig = {
   name: 'Carrel',
   slug: 'carrel',
+  owner: 'oddrationale',
   version: pkg.version,
   orientation: 'portrait',
   icon: './assets/images/icon.png',
@@ -74,6 +79,9 @@ const config: ExpoConfig = {
       { abis: ['arm64-v8a', 'x86_64'], cleartextHosts: ['10.0.2.2', 'localhost', '127.0.0.1'] },
     ],
   ],
+  extra: {
+    eas: { projectId: EAS_PROJECT_ID },
+  },
   experiments: {
     typedRoutes: true,
   },

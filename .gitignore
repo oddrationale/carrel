@@ -16,3 +16,6 @@ apps/mobile/ios/
 data/
 .DS_Store
 docker-compose.override.yml
+
+# EAS local credentials (only ever created temporarily to upload the keystore)
+credentials.json

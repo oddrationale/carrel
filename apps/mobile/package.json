@@ -10,7 +10,8 @@
     "prebuild": "expo prebuild --platform android --clean",
     "build:apk": "bash scripts/build-apk.sh",
     "typecheck": "tsc --noEmit",
-    "doctor": "expo-doctor"
+    "doctor": "expo-doctor",
+    "eas-build-post-install": "pnpm --dir ../.. --filter \"@carrel/mobile^...\" run build"
   },
   "dependencies": {
     "@carrel/client": "workspace:*",

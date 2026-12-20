@@ -7,6 +7,7 @@
 node = "24"                 # matches the server image (Node 24 LTS)
 pnpm = "12.30.1"            # matches package.json "packageManager"
 vp = "1.11.1"               # Vite+ CLI (npm:vite-plus); matches the root devDependency
+"npm:eas-cli" = "28.5.0"     # Expo Build/Update CLI for `mise run apk:eas` and `mise run update`
 java = "temurin-21"         # Android/Gradle build
 android-sdk = "24.0"        # command-line tools; sets ANDROID_HOME. Packages come from `mise run setup:android`
 ffmpeg = "9.1.0"            # ffprobe/ffmpeg for importing audiobooks
@@ -105,8 +106,16 @@ run = '$("scripts/dev/container.sh") build -t carrel .'
 # ---- Android -----------------------------------------------------------------------------------
 
 [tasks.apk]
-description = "Build the release-signed APK into dist-apk/ (key in ~/.config/carrel, created on first run)"
+description = "Build the release-signed APK locally into dist-apk/ (key in ~/.config/carrel, created on first run)"
 run = "bash apps/mobile/scripts/build-apk.sh"
+
+[tasks."apk:eas"]
+description = "Build the release APK on Expo Build (EAS) and download it to dist-apk/; `-- preview` for the preview profile"
+run = "bash apps/mobile/scripts/eas.sh build"
+
+[tasks.update]
+description = "Publish an over-the-air update (EAS Update) to the production channel: mise run update -- \"message\""
+run = "bash apps/mobile/scripts/eas.sh update"
 
 [tasks.emulator]
 description = "Start a headless Android test emulator (carrel-test); add -- --window for a window"

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { parseOpfMetadata } from '../src/worker/epub.js';
 
 const opf = (metadata: string) => `<?xml version="1.0" encoding="utf-8"?>

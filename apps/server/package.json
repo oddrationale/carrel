@@ -8,12 +8,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "dev": "node --env-file-if-exists=.env.local --import tsx --watch src/index.ts all",
+    "dev": "node --env-file-if-exists=.env.local --import vite-plus/register --watch src/index.ts all",
     "start": "node dist/index.js server",
     "start:worker": "node dist/index.js worker",
     "start:all": "node --env-file-if-exists=.env.local dist/index.js all",
     "db:generate": "drizzle-kit generate",
-    "test": "vitest run"
+    "test": "vp test run"
   },
   "dependencies": {
     "@carrel/shared": "workspace:*",
@@ -37,9 +37,9 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "drizzle-kit": "^0.31.11",
-    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
-    "vitest": "^5.1.2"
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
   },
   "files": [
     "dist",

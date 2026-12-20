@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { AGAIN_STEP_MS, newSchedule, previewIntervals, schedule, State } from '../src/lib/fsrs.js';
 import { formatInterval } from '@carrel/shared';
 

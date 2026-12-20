@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { computeJump, isMatter, shouldAcceptProgress, spineAtFraction, chapterAt, formatClock } from '../src/lib/progress.js';
 
 const t = (s: string) => new Date(s);

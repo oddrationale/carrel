@@ -5,9 +5,9 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -p tsconfig.json --noEmit && vite build",
-    "preview": "vite preview",
+    "dev": "vp dev",
+    "build": "tsc -p tsconfig.json --noEmit && vp build",
+    "preview": "vp preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "shots": "node e2e/shots.mjs"
   },
@@ -31,6 +31,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
-    "vite": "^8.4.4"
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

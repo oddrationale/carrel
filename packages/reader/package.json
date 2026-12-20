@@ -23,13 +23,14 @@
   ],
   "sideEffects": true,
   "scripts": {
-    "build": "vite build && tsc -p tsconfig.lib.json && node scripts/copy-lib-assets.mjs",
-    "dev": "vite",
+    "build": "vp build && tsc -p tsconfig.lib.json && node scripts/copy-lib-assets.mjs",
+    "dev": "vp dev",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node test/render.test.mjs && node test/read-along.test.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9",
-    "vite": "^8.4.4"
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

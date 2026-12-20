@@ -10,5 +10,5 @@
     "declaration": false,
     "noEmit": true
   },
-  "include": ["src", "test", "drizzle.config.ts", "vitest.config.ts"]
+  "include": ["src", "test", "drizzle.config.ts", "vite.config.ts"]
 }

@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vite-plus'
 
 // Builds the standalone reader (reader.html + assets) into dist/ with relative URLs,
 // so the folder works wherever it is served (the server mounts it at /reader/).

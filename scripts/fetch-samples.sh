@@ -4,12 +4,13 @@
 #   scripts/fetch-samples.sh <dest>
 #
 #   <dest>/ebooks/        Standard Ebooks EPUBs (CC0, https://standardebooks.org)
-#   <dest>/audiobooks/<Title>/   LibriVox MP3 folders (64 kbps) from archive.org
+#   <dest>/audiobooks/<Title>/   AI-narrated audiobooks (Project Gutenberg Open Audiobook Collection) from archive.org
 #
 # Idempotent and resumable: finished files are skipped, partial downloads resume.
 # SAMPLES_SMALL=1 fetches only 3 EPUBs + the Alice audiobook (fast local tests).
+# Moby-Dick is ebook-only: the collection has no Moby-Dick.
 #
-# Needs: curl, and node (or python3) to read archive.org's JSON file lists.
+# Needs: curl, node (or python3) to read archive.org's JSON file lists, and ffmpeg to tag the MP3s.
 # Inside the Carrel image:  docker compose exec server sh scripts/fetch-samples.sh /data/sources
 set -eu
 
@@ -89,46 +90,50 @@ if [ "$SMALL" != "1" ]; then
   standard_ebooks marcus-aurelius/meditations/george-long
 fi
 
-# ---------------------------------------------------------------- LibriVox
-librivox() { # archive-item "Folder Title"
-  item="$1"; title="$2"
+# ---------------------------------------------------------------- Audiobooks
+# The Project Gutenberg Open Audiobook Collection (Microsoft neural voices, 2023), on archive.org as
+# synapseml_gutenberg_* items: one MP3 per book. Licence: the Project Gutenberg licence.
+gutenberg_ai() { # archive-item "Title" "Author"
+  item="$1"; title="$2"; author="$3"
   dir="$DEST/audiobooks/$title"
   mkdir -p "$dir"
-  echo "LibriVox $item -> $dir"
+  echo "AI audiobook $item -> $dir"
   meta="$dir/.archive-metadata.json"
   [ -s "$meta" ] || curl -fsSL --retry 5 -A "$UA" -o "$meta" "https://archive.org/metadata/$item"
-  list="$dir/.files.txt"
-  json_lines "$meta" '
+  mp3=$(json_lines "$meta" '
     const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-    const mp3 = d.files.filter(f => f.format === "64Kbps MP3").map(f => f.name);
-    const imgs = d.files.filter(f => /\.(jpe?g|png)$/i.test(f.name) && !/thumb|spectrogram|^__/i.test(f.name) && f.source === "original");
-    const cover = imgs.find(f => /\.jpe?g$/i.test(f.name)) || imgs[0];
-    for (const n of mp3) console.log(n);
-    if (cover) console.log(cover.name);
+    const f = d.files.find(f => f.format === "VBR MP3");
+    if (f) console.log(f.name);
   ' '
-import json, sys, re
+import json, sys
 d = json.load(open(sys.argv[1]))
-for f in d["files"]:
-    if f.get("format") == "64Kbps MP3": print(f["name"])
-imgs = [f for f in d["files"] if re.search(r"\.(jpe?g|png)$", f["name"], re.I) and not re.search(r"thumb|spectrogram|^__", f["name"], re.I) and f.get("source") == "original"]
-jp = [f for f in imgs if re.search(r"\.jpe?g$", f["name"], re.I)]
-c = (jp or imgs or [None])[0]
-if c: print(c["name"])
-' > "$list"
-  while IFS= read -r name; do
-    [ -n "$name" ] || continue
-    case "$name" in
-      *.jpg|*.jpeg|*.JPG|*.png) out="$dir/cover.${name##*.}" ;;
-      *) out="$dir/$name" ;;
-    esac
-    enc=$(printf '%s' "$name" | sed 's/ /%20/g')
-    fetch "https://archive.org/download/$item/$enc" "$out"
-  done < "$list"
+f = next((f for f in d["files"] if f.get("format") == "VBR MP3"), None)
+if f: print(f["name"])
+')
+  if [ -z "$mp3" ]; then
+    echo "  FAILED no MP3 in $item" >&2
+    return 1
+  fi
+  out="$dir/$title.mp3"
+  fetch "https://archive.org/download/$item/$(printf '%s' "$mp3" | sed 's/ /%20/g')" "$out"
+  # These MP3s have no title/author tags; add them (stream copy, no re-encode) so Carrel can link
+  # the audiobook to its ebook. Needs ffmpeg (mise provides it; the Carrel image has it).
+  if command -v ffmpeg >/dev/null 2>&1 && [ ! -e "$dir/.tagged" ]; then
+    ffmpeg -nostdin -loglevel error -y -i "$out" -map 0:a -c copy -id3v2_version 3 \
+      -metadata title="$title" -metadata album="$title" -metadata artist="$author" -metadata album_artist="$author" \
+      -metadata composer="Microsoft neural text-to-speech" -metadata genre="Audiobook" "$dir/.tagging.mp3" \
+      && mv "$dir/.tagging.mp3" "$out" && touch "$dir/.tagged"
+  elif ! command -v ffmpeg >/dev/null 2>&1; then
+    echo "  note: ffmpeg not found, so $title has no tags and may not link to its ebook" >&2
+  fi
+  # Narrator and source for the importer (ID3 tags in these files are sparse).
+  [ -s "$dir/README.txt" ] || printf 'Narrated with Microsoft neural text-to-speech for the Project Gutenberg Open Audiobook Collection.\nSource: https://archive.org/details/%s\n' "$item" > "$dir/README.txt"
 }
 
-librivox alice_in_wonderland_librivox "Alice's Adventures in Wonderland"
+gutenberg_ai synapseml_gutenberg_alice_s_adventures_in_wonderland_by_lewi "Alice's Adventures in Wonderland" "Lewis Carroll"
 if [ "$SMALL" != "1" ]; then
-  librivox moby_dick_librivox "Moby-Dick"
+  gutenberg_ai synapseml_gutenberg_pride_and_prejudice_by_jane_austen "Pride and Prejudice" "Jane Austen"
+  gutenberg_ai synapseml_gutenberg_frankenstein_or_the_modern_prometheus_by "Frankenstein" "Mary Shelley"
 fi
 
 echo "Done. Samples are in $DEST"

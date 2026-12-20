@@ -106,3 +106,32 @@ export function splitMarks(snippet: string): { text: string; mark: boolean }[] {
 export function authorLine(authors: { name: string }[] | undefined): string {
   return (authors ?? []).map((a) => a.name).join(', ');
 }
+
+/** Money as the design writes it: "$5.80", "$0.70"; whole dollars from $10 up ("$58"), or always with `whole`. */
+export function usd(n: number, opts: { whole?: boolean } = {}): string {
+  const v = Math.max(0, n);
+  if (opts.whole || v >= 10) return `$${Math.round(v).toLocaleString('en-US')}`;
+  return `$${v.toFixed(2)}`;
+}
+
+/** A limit or ceiling: "$10", "$7", "$12.50". */
+export function usdLimit(n: number): string {
+  return Number.isInteger(n) ? `$${n.toLocaleString('en-US')}` : `$${n.toFixed(2)}`;
+}
+
+/** "about 25 minutes", "about 3 hours", "about 1 hour 20 minutes" */
+export function aboutDuration(minutes: number): string {
+  const m = Math.max(1, Math.round(minutes));
+  if (m < 60) return `about ${plural(m, 'minute')}`;
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  if (h >= 3 || r < 5) return `about ${plural(Math.round(m / 60), 'hour')}`;
+  return `about ${plural(h, 'hour')} ${plural(r, 'minute')}`;
+}
+
+/** "144,000 characters", "1.2 million characters" */
+export function characters(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')} million characters`;
+  if (n >= 10_000) return `${(Math.round(n / 1000) * 1000).toLocaleString('en-US')} characters`;
+  return `${n.toLocaleString('en-US')} characters`;
+}

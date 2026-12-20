@@ -1,4 +1,4 @@
-import type { BooksQuery, PatchSettingsRequest, Settings } from '@carrel/client';
+import type { BooksQuery, Job, PatchSettingsRequest, Settings } from '@carrel/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useSession } from '@/session/SessionProvider';
@@ -93,10 +93,56 @@ export function useQueryKey() {
   return useKey();
 }
 
+/** A narration (or other) job that is still going: queued, running or paused. */
+export function isActiveJob(j: Job) {
+  return j.status === 'queued' || j.status === 'running' || j.status === 'paused';
+}
+
 export function useBook(id: string | undefined) {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'book', id], queryFn: () => client.book(id!), enabled: !!id });
+  return useQuery({
+    queryKey: [key, 'book', id],
+    queryFn: () => client.book(id!),
+    enabled: !!id,
+    // Live job progress comes over SSE (useServerEvents); poll as a fallback while one is running.
+    refetchInterval: (q) => (q.state.data?.jobs.some((j) => j.status === 'running' || j.status === 'queued') ? 5000 : false),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// AI: spending, voices, alignment
+// ---------------------------------------------------------------------------
+
+/** GET /ai/spending: the one spending number Settings, approval and Stop share. */
+export function useSpending(enabled = true) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'spending'], queryFn: () => client.spending(), enabled, staleTime: 10_000 });
+}
+
+export function useVoices(enabled: boolean) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'voices'], queryFn: () => client.voices(), enabled, staleTime: 10 * 60_000 });
+}
+
+export function useAlignment(audioEditionId: string | undefined, ebookEditionId: string | undefined) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'alignment', audioEditionId, ebookEditionId],
+    queryFn: () => client.alignment(audioEditionId!, ebookEditionId),
+    enabled: !!audioEditionId,
+    staleTime: Infinity,
+  });
+}
+
+/** Refresh what depends on AI settings and spending. */
+export function useInvalidateAi() {
+  const qc = useQueryClient();
+  const key = useKey();
+  return () => Promise.all(['settings', 'spending', 'voices'].map((k) => qc.invalidateQueries({ queryKey: [key, k] })));
 }
 
 export function useAudio(editionId: string | undefined) {

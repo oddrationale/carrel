@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, View } from 'react-native';
 
-import { useLibraryHome, useServerStatus, useSettings, useSources, useUpdateSettings } from '@/api/queries';
+import { useLibraryHome, useServerStatus, useSettings, useSources, useSpending, useUpdateSettings } from '@/api/queries';
 import { Button } from '@/components/Button';
 import { LargeTitleScreen } from '@/components/Screen';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
@@ -14,7 +14,10 @@ import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme, type ThemePreference } from '@/theme/ThemeProvider';
+import { usd, usdLimit } from '@/lib/format';
 import { displayHost } from '@/lib/url';
+import { AI_ON_CAPTION } from '@/narration/copy';
+import { useSnackbar } from '@/ui/Snackbar';
 
 const APPEARANCE: { value: ThemePreference; label: string; detail?: string }[] = [
   { value: 'system', label: 'System', detail: 'Match your phone' },
@@ -37,6 +40,7 @@ export default function SettingsScreen() {
   const update = useUpdateSettings();
   const sources = useSources();
   const home = useLibraryHome();
+  const snack = useSnackbar();
   const [sheet, setSheet] = useState<null | 'appearance' | 'newCards' | 'librarian'>(null);
   const [name, setName] = useState('');
   const [nameErr, setNameErr] = useState<string | null>(null);
@@ -47,6 +51,34 @@ export default function SettingsScreen() {
   const folderCount = sources.data?.length;
   const s = settings.data;
   const version = Constants.expoConfig?.version ?? '0.1.0';
+  const keySet = !!s?.openrouterKeySet;
+  const aiOn = !!s?.aiEnabled;
+  const spending = useSpending(keySet);
+  const jobRunning = (spending.data?.running.length ?? 0) > 0;
+  const aiCaption = !s
+    ? ' '
+    : aiOn
+      ? AI_ON_CAPTION
+      : !keySet
+        ? 'Add an OpenRouter key in Providers and spending to turn this on.'
+        : jobRunning
+          ? 'Nothing new is sent to an AI service. The audiobook already being made carries on; you can stop it from the book.'
+          : 'Nothing is sent to an AI service.';
+  const spendCaption = !s
+    ? ' '
+    : !keySet
+      ? 'Add an OpenRouter key'
+      : spending.data
+        ? `${usd(spending.data.monthUsd)} of your ${usdLimit(spending.data.limitUsd)} monthly limit`
+        : `Your ${usdLimit(s.monthlyLimitUsd)} monthly limit`;
+
+  function toggleAi() {
+    if (!s || !keySet) return;
+    update.mutate(
+      { aiEnabled: !aiOn },
+      { onError: (e) => snack.show(e instanceof Error ? e.message : 'Couldn’t change AI features. Try again.') },
+    );
+  }
 
   function pickAppearance(p: ThemePreference) {
     setPreference(p);
@@ -118,13 +150,15 @@ export default function SettingsScreen() {
         <GroupLabel>Librarian</GroupLabel>
         <ListRow
           title="AI features"
-          caption="Add an AI provider key to turn this on."
-          trailing={<SwitchVisual on={false} />}
+          caption={aiCaption}
+          trailing={<SwitchVisual on={aiOn} />}
           accessibilityRole="switch"
-          accessibilityState={{ checked: false, disabled: true }}
-          disabled
+          accessibilityState={{ checked: aiOn, disabled: !keySet }}
+          disabled={!keySet}
+          onPress={toggleAi}
         />
         <ListRow title="Librarian’s name" value={s?.librarianName ?? ''} chevron disabled={!s} onPress={openLibrarian} />
+        <ListRow title="Providers and spending" caption={spendCaption} chevron disabled={!s} onPress={() => router.push('/ai')} />
 
         <GroupLabel>App</GroupLabel>
         <ListRow

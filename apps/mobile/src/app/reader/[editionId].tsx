@@ -75,7 +75,7 @@ function useReaderPrefs() {
   const [size, setSizeState] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    Promise.all([storage.get(KEYS.readerTheme), storage.get(KEYS.readerFontSize)])
+    void Promise.all([storage.get(KEYS.readerTheme), storage.get(KEYS.readerFontSize)])
       .then(([t, s]) => {
         if (t === 'light' || t === 'sepia' || t === 'dark') setThemeState(t);
         if (s && SIZES.includes(Number(s))) setSizeState(Number(s));
@@ -281,7 +281,7 @@ export default function ReaderScreen() {
         if (!ra.on) setChrome((c) => !c);
         break;
       case 'error':
-        setError(String(msg.message ?? 'The book couldn’t be opened.'));
+        setError(typeof msg.message === 'string' ? msg.message : 'The book couldn’t be opened.');
         break;
     }
   };

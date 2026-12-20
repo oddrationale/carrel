@@ -14,7 +14,7 @@ let current: { player: AudioPlayer; sub: { remove(): void }; done: () => void } 
 function blobToDataUri(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
-    r.onload = () => resolve(String(r.result).replace(/^data:[^;,]*/, 'data:audio/mpeg'));
+    r.onload = () => resolve((r.result as string).replace(/^data:[^;,]*/, 'data:audio/mpeg'));
     r.onerror = () => reject(new Error('Couldn’t read the preview.'));
     r.readAsDataURL(blob);
   });

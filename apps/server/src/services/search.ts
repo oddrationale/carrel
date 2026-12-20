@@ -15,6 +15,7 @@ export function escapeHtml(s: string): string {
 
 /** ts_headline output uses control-char markers; escape the text, then turn markers into <mark>. */
 export function markSnippet(raw: string): string {
+  // oxlint-disable-next-line no-control-regex -- strips stray control chars; \u0001/\u0002 are the markers
   return escapeHtml(raw.replace(/[\u0003-\u0008]/g, ''))
     .replaceAll(START, '<mark>')
     .replaceAll(STOP, '</mark>')

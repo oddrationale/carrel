@@ -213,7 +213,7 @@ async function parseUnit(unit: Unit): Promise<Parsed> {
       log.warn('could not read metadata.opf', { file: unit.calibreOpf, error: String(e) });
     }
   }
-  if (unit.asin) base.meta.identifiers = { ...(base.meta.identifiers ?? {}), asin: unit.asin };
+  if (unit.asin) base.meta.identifiers = { ...base.meta.identifiers, asin: unit.asin };
 
   base.titles = base.titles.map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
   if (!base.titles.length) {

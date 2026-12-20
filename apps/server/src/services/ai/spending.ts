@@ -125,5 +125,5 @@ export function reconcileLater(
 
 /** Wait for background cost lookups (tests, shutdown). */
 export async function flushCostLookups(): Promise<void> {
-  while (pending.size) await Promise.allSettled([...pending]);
+  while (pending.size) await Promise.allSettled(pending);
 }

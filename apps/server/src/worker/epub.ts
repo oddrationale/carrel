@@ -413,8 +413,6 @@ function parseNav(
   let olDepth = 0;
   let aHref: string | null = null;
   let aText = '';
-  let spanText = '';
-  let inSpan = false;
   const parser = new Parser(
     {
       onopentag(name, attrs) {
@@ -434,15 +432,10 @@ function parseNav(
           aHref = attrs.href ?? '';
           aText = '';
         }
-        if (name === 'span' && !aHref) {
-          inSpan = true;
-          spanText = '';
-        }
       },
       ontext(t) {
         if (!inToc) return;
         if (aHref !== null) aText += t;
-        else if (inSpan) spanText += t;
       },
       onclosetag(name) {
         if (!inToc) return;
@@ -452,7 +445,6 @@ function parseNav(
             out.push({ label, href: resolveHref(navPath, aHref), level: Math.max(0, olDepth - 1) });
           aHref = null;
         }
-        if (name === 'span') inSpan = false;
         if (name === 'ol') olDepth--;
         if (name === 'nav') {
           navDepth--;
@@ -551,8 +543,8 @@ export function parseEpub(buf: Uint8Array, opts: { extractText?: boolean } = {})
   const coverItem =
     [...manifest.values()].find((m) => m.props.split(/\s+/).includes('cover-image')) ??
     (coverId ? manifest.get(coverId) : undefined) ??
-    [...manifest.values()].find((m) => /^image\//.test(m.type) && /cover/i.test(m.href));
-  if (coverItem && /^image\//.test(coverItem.type)) {
+    [...manifest.values()].find((m) => m.type.startsWith('image/') && /cover/i.test(m.href));
+  if (coverItem && coverItem.type.startsWith('image/')) {
     const data = get(coverItem.href);
     if (data) cover = { data, ext: path.extname(coverItem.href).slice(1).toLowerCase() || 'jpg' };
   }

@@ -26,9 +26,9 @@ const PUBLIC_PATHS = new Set(['/api/v1/status', '/api/v1/setup', '/api/v1/auth/l
 function allowsQueryToken(method: string, path: string): boolean {
   if (method !== 'GET' && method !== 'HEAD') return false;
   return (
-    /^\/api\/v1\/files\//.test(path) ||
+    path.startsWith('/api/v1/files/') ||
     /^\/api\/v1\/books\/[^/]+\/cover$/.test(path) ||
-    /^\/api\/v1\/editions\//.test(path) ||
+    path.startsWith('/api/v1/editions/') ||
     path === '/api/v1/events'
   );
 }

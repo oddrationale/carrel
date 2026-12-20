@@ -5,7 +5,7 @@
 //
 // Env: EMAIL, PASSWORD, OUT (default <repo>/data/web-shots), PLAYWRIGHT_CORE, CHROMIUM, ONLY=<substring>.
 import { createRequire } from 'node:module';
-import { mkdirSync, readdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 

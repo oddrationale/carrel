@@ -87,8 +87,8 @@ export function SourcesPage() {
   const items = needs.data?.items ?? [];
   const lastScan = list
     .map((s) => s.lastScanAt)
-    .filter(Boolean)
-    .sort()
+    .filter((t): t is string => !!t)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .pop();
   const weekAgo = Date.now() - 7 * 86400_000;
   const recent = (home.data?.recentlyAdded ?? []).filter(

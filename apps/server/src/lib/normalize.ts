@@ -178,7 +178,8 @@ export function coverColors(title: string): { color: string; ink: string } {
 /** Safe single path segment for library folders. */
 export function safeSegment(s: string, max = 80): string {
   const cleaned = stripDiacritics(s)
-    .replace(/[\/\\:*?"<>|\x00-\x1f]/g, ' ')
+    // oxlint-disable-next-line no-control-regex -- control characters can't go in file names
+    .replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/^\.+/, '')
     .trim();

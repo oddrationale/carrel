@@ -114,7 +114,7 @@ module.exports = function withCarrelAndroid(config, props = {}) {
     'android.enableShrinkResourcesInReleaseBuilds': true,
     'expo.gif.enabled': false,
     'expo.webp.enabled': false,
-    ...(props.gradleProperties ?? {}),
+    ...props.gradleProperties,
   });
   config = withNetworkSecurity(config, hosts);
   return config;

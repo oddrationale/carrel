@@ -29,7 +29,6 @@ const SKIP_SECONDS = 30;
 export class ExpoAudioPlayer implements CarrelPlayer {
   private playlist: AudioPlaylist | null = null;
   private tracks: (PlayerTrack & { startMs: number })[] = [];
-  private meta: NowPlaying | null = null;
   private state: PlayerState = { ...IDLE_STATE };
   private listeners = new Set<(e: PlayerEvent) => void>();
   private subs: { remove(): void }[] = [];
@@ -138,7 +137,6 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       at = startMs + (t.durationMs ?? 0);
       return { ...t, startMs };
     });
-    this.meta = meta;
     const pl = this.createPlaylist(this.tracks);
     this.setState({
       ...IDLE_STATE,
@@ -205,7 +203,6 @@ export class ExpoAudioPlayer implements CarrelPlayer {
   }
 
   setNowPlaying(meta: NowPlaying) {
-    this.meta = meta;
     this.playlist?.updateLockScreenMetadata(this.lockMeta(meta));
   }
 
@@ -213,7 +210,6 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     if (!this.playlist) return;
     this.releasePlaylist();
     this.tracks = [];
-    this.meta = null;
     this.setState({ ...IDLE_STATE });
   }
 }

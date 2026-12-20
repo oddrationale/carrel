@@ -73,7 +73,7 @@ export function SessionProvider({
   const tokenRef = useRef<string | null>(null);
 
   useEffect(() => {
-    (async () => {
+    void (async () => {
       try {
         const [url, token, user] = await Promise.all([
           storage.get(KEYS.serverUrl),

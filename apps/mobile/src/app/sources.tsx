@@ -15,7 +15,7 @@ import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
 import { TopBar } from '@/components/Screen';
 import { Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
-import { plural, relativeDue } from '@/lib/format';
+import { plural } from '@/lib/format';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
@@ -61,8 +61,8 @@ export default function SourcesScreen() {
   const added = (recent.data?.items ?? []).filter((b) => new Date(b.addedAt).getTime() >= weekAgo);
   const lastScan = (sources.data ?? [])
     .map((s) => s.lastScanAt)
-    .filter(Boolean)
-    .sort()
+    .filter((t): t is string => !!t)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .pop();
 
   const resolve = async (item: NeedsLook, action: 'merge' | 'dismiss' | 'keep_separate') => {

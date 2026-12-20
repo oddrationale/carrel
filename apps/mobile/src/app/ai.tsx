@@ -88,18 +88,16 @@ export default function AiProvidersScreen() {
   const saveKey = async () => {
     const k = keyText.trim();
     if (!k) return setKeyErr('Paste your OpenRouter API key.');
-    if (!/^sk-or-/.test(k) || k.length < 20)
+    if (!k.startsWith('sk-or-') || k.length < 20)
       return setKeyErr('That doesn’t look like an OpenRouter key. They start with “sk-or-”.');
     setBusy('save');
     setKeyErr(null);
     try {
       await client.setAiKey(k);
-      const t = await client
-        .testAiKey()
-        .catch((e: unknown) => ({
-          ok: false as const,
-          message: e instanceof Error ? e.message : 'Couldn’t reach OpenRouter.',
-        }));
+      const t = await client.testAiKey().catch((e: unknown) => ({
+        ok: false as const,
+        message: e instanceof Error ? e.message : 'Couldn’t reach OpenRouter.',
+      }));
       setTest(t);
       setKeyText('');
       setReplacing(false);

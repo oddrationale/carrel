@@ -380,7 +380,7 @@ async function follows(page, spans) {
   // Paragraph spans can outlast the 8 s window; then the one span must have covered it.
   assert(
     seen.size >= 2 || (only && only.endMs - only.startMs > 8000),
-    `highlight didn't move (${[...seen]})`,
+    `highlight didn't move (${[...seen].join(',')})`,
   );
   // Across a boundary: 1.2 s before the next span starts, the highlight must move on by itself.
   const cur = await page.evaluate(() => window.__carrelReader.readAlong.current);

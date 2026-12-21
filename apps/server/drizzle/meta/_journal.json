@@ -43,6 +43,13 @@
       "when": 1797890308309,
       "tag": "0005_remove_narration",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797894801396,
+      "tag": "0006_edition_extent",
+      "breakpoints": true
     }
   ]
 }

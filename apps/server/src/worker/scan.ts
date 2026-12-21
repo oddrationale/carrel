@@ -39,6 +39,15 @@ export const EBOOK_EXT: Record<string, UnitFormat> = {
   '.mobi': 'other',
 };
 export const AUDIO_EXT = new Set(['.mp3', '.m4a', '.m4b', '.aac', '.ogg', '.opus', '.flac']);
+/** The format of an audiobook made of files with these extensions. */
+export function audioFormat(exts: string[]): UnitFormat {
+  if (exts.every((e) => e === '.m4b')) return 'm4b';
+  if (exts.every((e) => e === '.mp3')) return 'mp3';
+  if (exts.every((e) => e === '.m4a')) return 'm4a';
+  if (exts.length > 1 && exts.filter((e) => e === '.mp3').length > exts.length / 2) return 'mp3';
+  return 'other';
+}
+
 const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 
 async function listDir(dir: string) {

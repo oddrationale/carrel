@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BookSort } from '@carrel/shared';
-import { bookDetail, getEdition, libraryHome, listBooks } from '../services/books.js';
+import { bookDetail, countsAsBook, getEdition, libraryHome, listBooks } from '../services/books.js';
 import { listAuthors, listShelves } from '../services/catalog.js';
 import { getDerived } from '../services/derived.js';
 import { search } from '../services/search.js';
@@ -36,12 +36,25 @@ export const bookId = uuid.describe(
 );
 const offset = z.number().int().min(0).default(0).describe('Skip this many (for the next page)');
 
-/** The furthest place reached in a book, 0..1, in any of its editions. */
+/** The furthest place reached in a book, 0..1. Excerpts and adaptations don't count. */
 export async function furthestOf(env: ToolEnv, id: string): Promise<number> {
   const [r] = await env.ctx.sql<{ f: number | null }[]>`
-    select max(p.fraction) as f from progress p join editions e on e.id = p.edition_id where e.book_id = ${id}::uuid`;
+    select max(p.fraction) as f from progress p join editions e on e.id = p.edition_id where e.book_id = ${id}::uuid and ${countsAsBook(env.ctx.sql)}`;
   return Number(r?.f ?? 0);
 }
+
+/**
+ * Of these editions, the excerpts and adaptations whose places don't line up with the reader's place
+ * in the book (none when the book has nothing else).
+ */
+async function apartFromBook(env: ToolEnv, ids: string[]): Promise<Map<string, string>> {
+  const rows = await env.ctx.sql<{ id: string; extent: string }[]>`
+    select e.id, e.extent from editions e where e.id = any(${ids}::uuid[]) and not ${countsAsBook(env.ctx.sql)}`;
+  return new Map(rows.map((r) => [r.id, r.extent]));
+}
+
+const apartNote = (extent: string) =>
+  `This edition is an ${extent}, so its chapters don’t line up with the reader’s place in the book.`;
 
 const placeNote = (furthest: number) =>
   furthest <= 0
@@ -206,27 +219,32 @@ export function registerReadTools(env: ToolEnv) {
         const [e] = await ctx.sql<{ chapters: StoredChapter[]; has_text: boolean; dur: number }[]>`
           select chapters, coalesce(duration_ms, 0)::float8 as dur, exists (select 1 from text_segments s where s.edition_id = e.id) as has_text
           from editions e where id = ${a.edition_id}::uuid and book_id = ${a.book_id}::uuid and kind = 'audiobook'`;
-        if (e && !e.has_text)
+        if (e && !e.has_text) {
+          const apart = (await apartFromBook(env, [a.edition_id])).get(a.edition_id);
           return [
             editionLine(await getEdition(ctx, a.edition_id)),
             placeNote(furthest),
+            ...(apart ? [apartNote(apart)] : []),
             'No transcript, so read_text doesn’t work on this edition.\n',
             ...(e.chapters ?? []).map(
               (c, i) =>
-                `${i + 1}. ${c.title} · ${clock(c.startMs)}–${clock(c.endMs)}${past(c.startMs / (e.dur || 1), furthest) ? ' · not reached yet' : ''}`,
+                `${i + 1}. ${c.title} · ${clock(c.startMs)}–${clock(c.endMs)}${!apart && past(c.startMs / (e.dur || 1), furthest) ? ' · not reached yet' : ''}`,
             ),
           ].join('\n');
+        }
       }
       const e = await readableEdition(ctx, a.book_id, a.edition_id);
       const chapters = await textChapters(ctx, e.id);
+      const apart = (await apartFromBook(env, [e.id])).get(e.id);
       return [
         `Chapters of ${editionLine(e)}`,
         placeNote(furthest),
+        ...(apart ? [apartNote(apart)] : []),
         'These numbers count every section, front matter included. Use them in tool calls; call chapters by their names with the user.\n',
         ...chapters.map(
           (c) =>
             `${c.index}. ${c.label || '(untitled section)'} · ${count(c.characters, 'character')}, ${count(c.paragraphs, 'paragraph')}` +
-            `${c.startMs !== undefined ? ` · from ${clock(c.startMs)}` : ''}${past(c.start, furthest) ? ' · not reached yet' : ''}`,
+            `${c.startMs !== undefined ? ` · from ${clock(c.startMs)}` : ''}${!apart && past(c.start, furthest) ? ' · not reached yet' : ''}`,
         ),
       ].join('\n');
     },
@@ -264,15 +282,18 @@ export function registerReadTools(env: ToolEnv) {
       const first = paragraphs[0]!;
       const last = paragraphs[paragraphs.length - 1]!;
       const furthest = await furthestOf(env, a.book_id);
+      const apart = (await apartFromBook(env, [e.id])).get(e.id);
       const [b] = await ctx.sql<
         { title: string }[]
       >`select title from books where id = ${a.book_id}::uuid`;
       return [
         `“${b?.title}”, ${c.label || `section ${c.index}`} (chapter ${c.index} of ${chapters.length}), paragraphs ${first.n}–${last.n} of ${c.paragraphs}`,
         `edition_id: ${e.id} · In the app: ${appLink.passage(ctx, e.id, first)}`,
-        past(c.start, furthest) && furthest > 0
-          ? 'The reader hasn’t reached this chapter yet.'
-          : '',
+        apart
+          ? apartNote(apart)
+          : past(c.start, furthest) && furthest > 0
+            ? 'The reader hasn’t reached this chapter yet.'
+            : '',
         '',
         paragraphs
           .map(
@@ -322,6 +343,7 @@ export function registerReadTools(env: ToolEnv) {
           if (found[i]) where.set(`${ed} ${h.href} ${h.para}`, found[i]);
         });
       }
+      const apart = await apartFromBook(env, [...new Set(r.passages.map((p) => p.editionId))]);
       const furthest = new Map<string, number>();
       for (const id of new Set(r.passages.map((p) => p.bookId)))
         furthest.set(id, await furthestOf(env, id));
@@ -340,7 +362,7 @@ export function registerReadTools(env: ToolEnv) {
           const f = furthest.get(p.bookId) ?? 0;
           out.push(
             `- “${p.bookTitle}”, ${p.chapterLabel || 'untitled section'}${w ? ` (chapter ${w.chapter}, paragraph ${w.n})` : ''}${p.audioMs !== undefined ? ` at ${clock(p.audioMs)}` : ''}` +
-              `${w && f > 0 && past(w.at, f) ? ' · past the reader’s place' : ''}\n  ${plainSnippet(p.snippet)}\n` +
+              `${apart.has(p.editionId) ? ` · from an ${apart.get(p.editionId)}` : w && f > 0 && past(w.at, f) ? ' · past the reader’s place' : ''}\n  ${plainSnippet(p.snippet)}\n` +
               `  ${appLink.passage(ctx, p.editionId, { href: p.href, ...(w ? { text: w.text } : {}), ...(p.audioMs !== undefined ? { startMs: p.audioMs } : {}) })}\n` +
               `  book_id: ${p.bookId} · edition_id: ${p.editionId}`,
           );
@@ -480,7 +502,7 @@ export function registerReadTools(env: ToolEnv) {
     {
       title: 'Check a job',
       description:
-        'How a job started by another tool is going (adding a large audiobook, a library scan, a backup), and its result.',
+        'How a job started by another tool is going (adding a large book or audiobook, a library scan, a backup), and its result. A finished scan names the books it added.',
       input: z.object({ job_id: uuid }),
     },
     async (a) => {

@@ -69,6 +69,19 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
 }
 
 /**
+ * For editions (alias e): whether a place in it is a place in the book. Excerpts and adaptations don't
+ * count, unless the book has nothing else.
+ */
+export const countsAsBook = (sql: postgres.Sql) => sql`(e.extent = 'full'
+  or not exists (select 1 from editions fe where fe.book_id = e.book_id and fe.extent = 'full'))`;
+
+/** The same for a book's loaded editions. */
+export function editionsThatCount(editions: Edition[]): Edition[] {
+  const full = editions.filter((e) => !e.extent);
+  return full.length ? full : editions;
+}
+
+/**
  * Shared SELECT for BookSummary rows. `where`/`order` are sql fragments. Books in the trash are left
  * out unless `trashed` is set, which lists only them.
  */
@@ -90,7 +103,7 @@ export function summaryQuery(
       exists(select 1 from needs_look n where (n.book_id = b.id or n.candidate_book_id = b.id) and n.status = 'open') as needs_look,
       (select row_to_json(x) from (
          select e.kind, p.fraction, p.label, p.updated_at from progress p join editions e on e.id = p.edition_id
-         where e.book_id = b.id order by p.updated_at desc limit 1) x) as progress
+         where e.book_id = b.id and ${countsAsBook(sql)} order by p.updated_at desc limit 1) x) as progress
     from books b
     where ${inTrash} ${where ? sql`and ${where}` : sql``}
     order by ${order}
@@ -156,7 +169,7 @@ export async function libraryHome(ctx: Ctx): Promise<LibraryHome> {
   const cont = await sql<{ id: string }[]>`
     select b.id from books b
     join lateral (select max(p.updated_at) as at, max(p.fraction) as f from progress p join editions e on e.id = p.edition_id
-                  where e.book_id = b.id) lp on lp.at is not null
+                  where e.book_id = b.id and ${countsAsBook(sql)}) lp on lp.at is not null
     where lp.f < 0.995 and b.deleted_at is null
     order by lp.at desc limit 10`;
   const continueBooks = await summariesByIds(
@@ -194,6 +207,7 @@ interface EditionRow {
   provenance: StoredProvenance | null;
   source_edition_id: string | null;
   version: number;
+  extent: 'full' | 'excerpt' | 'adaptation';
   preferred: boolean;
   has_transcript: boolean;
   created_at: Date;
@@ -271,6 +285,7 @@ export function editionFromRow(r: EditionRow): Edition {
     };
   if (p) e.provenance = p;
   if (r.source_edition_id) e.sourceEditionId = r.source_edition_id;
+  if (r.extent !== 'full') e.extent = r.extent;
   if (r.preferred) e.preferred = true;
   if (r.has_transcript) e.hasTranscript = true;
   if (replaced.length) e.replacedFiles = replaced.map(fileOut);
@@ -294,7 +309,7 @@ export async function editionRows(
   const { sql } = ctx;
   return sql<EditionRow[]>`
     select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters, e.narration,
-      e.provenance, e.source_edition_id, e.version, e.created_at,
+      e.provenance, e.source_edition_id, e.version, e.extent, e.created_at,
       (e.id in (b.preferred_ebook_id, b.preferred_audiobook_id)) as preferred,
       exists (select 1 from derived_items d where d.kind = 'transcript' and d.scope->>'editionId' = e.id::text) as has_transcript,
       coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime,
@@ -316,18 +331,22 @@ export async function getEdition(ctx: Ctx, id: string): Promise<Edition> {
 /**
  * The edition of each kind that Read and Listen open: the owner's pick, else the one with the most
  * recent place, else the first. Only editions the apps can open count (EPUB ebooks, audiobooks with audio);
- * recorded audiobooks come before AI narrations.
+ * recorded audiobooks come before AI narrations. Excerpts and adaptations open only when the owner
+ * picked one or there's nothing else of that kind.
  */
 export function choosePreferred(editions: Edition[]): { ebook?: string; audiobook?: string } {
   const pick = (kind: 'ebook' | 'audiobook') => {
-    const open = editions.filter(
+    const all = editions.filter(
       (e) => e.kind === kind && (kind === 'ebook' ? e.format === 'epub' : e.files.length > 0),
     );
+    const picked = all.find((e) => e.preferred);
+    if (picked) return picked.id;
+    const full = all.filter((e) => !e.extent);
+    const open = full.length ? full : all;
     const byPlace = [...open]
       .filter((e) => e.progress)
       .sort((a, b) => (a.progress!.updatedAt < b.progress!.updatedAt ? 1 : -1));
     return (
-      open.find((e) => e.preferred) ??
       byPlace[0] ??
       (kind === 'ebook'
         ? open[0]
@@ -380,7 +399,10 @@ export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
     readAlongs.find((r) => r.audioEditionId === preferred.audiobook) ??
     readAlongs[0] ??
     null;
-  const furthest = Math.max(0, ...editions.map((e) => e.progress?.fraction ?? 0));
+  const furthest = Math.max(
+    0,
+    ...editionsThatCount(editions).map((e) => e.progress?.fraction ?? 0),
+  );
 
   const detail: BookDetail = {
     ...summary,
@@ -403,20 +425,19 @@ export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
   if (reading) detail.reading = reading;
   if (listening) detail.listening = listening;
 
-  if (reading && listening) {
-    const ebookRow = eds.find((e) => e.id === reading.editionId);
-    const audioRow = eds.find((e) => e.id === listening.editionId);
+  const ebookRow = eds.find((e) => e.id === reading?.editionId);
+  const audioRow = eds.find((e) => e.id === listening?.editionId);
+  // Places only line up between two editions of the full book.
+  if (reading && listening && ebookRow?.extent === 'full' && audioRow?.extent === 'full') {
     const jump = computeJump({
       reading: { ...reading, updatedAt: new Date(reading.updatedAt) },
       listening: { ...listening, updatedAt: new Date(listening.updatedAt) },
-      ebook: ebookRow ? { id: ebookRow.id, spine: ebookRow.spine ?? [] } : undefined,
-      audiobook: audioRow
-        ? {
-            id: audioRow.id,
-            durationMs: Number(audioRow.duration_ms ?? 0),
-            chapters: audioRow.chapters ?? [],
-          }
-        : undefined,
+      ebook: { id: ebookRow.id, spine: ebookRow.spine ?? [] },
+      audiobook: {
+        id: audioRow.id,
+        durationMs: Number(audioRow.duration_ms ?? 0),
+        chapters: audioRow.chapters ?? [],
+      },
     });
     if (jump) detail.jump = jump;
   }

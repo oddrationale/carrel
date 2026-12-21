@@ -25,6 +25,7 @@ import {
 import {
   derivedKindLabel,
   editionName,
+  extentLabel,
   isAiMade,
   isReadableDerived,
   provenanceLine,
@@ -560,6 +561,7 @@ function EditionFormat({
   const sameKind = book.editions.filter((e) => e.kind === edition.kind && openable(e));
   const choosable = openable(edition) && sameKind.length > 1;
   const parts = [
+    extentLabel(edition),
     provenanceLine(edition.provenance),
     multi ? plural(edition.files.length, 'file') : edition.files[0]?.name,
     bytes(edition.sizeBytes),
@@ -808,6 +810,7 @@ function EditionChooser({
                 <span className="truncate">{editionName(e)}</span>
                 <span className="truncate text-caption text-text-muted">
                   {[
+                    extentLabel(e),
                     provenanceLine(e.provenance),
                     e.durationMs ? left(e.durationMs) : bytes(e.sizeBytes),
                   ]

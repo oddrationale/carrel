@@ -54,9 +54,10 @@ export async function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
       provenance: unknown;
       source_edition_id: string | null;
       version: number;
+      extent: string;
     }[]
   >`
-    select id, kind, format, title, narrators, duration_ms, content_hash, provenance, source_edition_id, version
+    select id, kind, format, title, narrators, duration_ms, content_hash, provenance, source_edition_id, version, extent
     from editions where book_id = ${bookId}::uuid order by created_at`;
   const fileRows = await sql<
     { edition_id: string; rel_path: string; sha256: string; size_bytes: number }[]
@@ -100,6 +101,7 @@ export async function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
       provenance: e.provenance ?? undefined,
       sourceEditionId: e.source_edition_id ?? undefined,
       version: e.version,
+      ...(e.extent !== 'full' ? { extent: e.extent } : {}),
       files: fileRows
         .filter((f) => f.edition_id === e.id)
         .map((f) => ({ path: f.rel_path, sha256: f.sha256, sizeBytes: f.size_bytes })),

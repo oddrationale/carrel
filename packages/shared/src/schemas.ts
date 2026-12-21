@@ -105,6 +105,13 @@ export const AudioSegment = z.object({
   provenance: Provenance.optional(),
 });
 
+/**
+ * How much of the book an edition is. full = the whole text; excerpt = only a part of it, such as one
+ * chapter's audio; adaptation = rewritten or condensed. Places in an excerpt or adaptation don't say
+ * how far the reader is in the book.
+ */
+export const EditionExtent = z.enum(['full', 'excerpt', 'adaptation']);
+
 export const Edition = z.object({
   id,
   kind: EditionKind,
@@ -135,6 +142,8 @@ export const Edition = z.object({
   replacedFiles: z.array(EditionFile).optional(),
   /** Addition: true when the audiobook has a transcript (GET /editions/:id/transcript). */
   hasTranscript: z.boolean().optional(),
+  /** Addition: set when this isn't the full book. It then never counts as the reader's place in it. */
+  extent: EditionExtent.optional(),
 });
 
 /** Part of a book an item covers. Empty = the whole book. */
@@ -289,6 +298,7 @@ export const BookDetail = BookSummary.extend({
   /**
    * Addition: the edition of each kind that Read and Listen open: the owner's pick, else the one with
    * the most recent place, else the first (EPUB ebooks; recorded audiobooks before AI narrations).
+   * Excerpts and adaptations come last.
    */
   preferred: z
     .object({ ebook: z.string().optional(), audiobook: z.string().optional() })
@@ -297,7 +307,10 @@ export const BookDetail = BookSummary.extend({
   readAlongs: z.array(ReadAlong).optional(),
   /** Addition: summaries, notes and other derived content (no content; GET /derived/:id). */
   derived: z.array(DerivedItem).optional(),
-  /** Addition: the furthest place reached in any edition, 0..1 (for spoiler protection). */
+  /**
+   * Addition: the furthest place reached in the book, 0..1 (for spoiler protection). Excerpts and
+   * adaptations don't count, unless the book has nothing else.
+   */
   furthest: z.number().optional(),
 });
 
@@ -873,6 +886,8 @@ export const CreateEditionRequest = z.object({
   preferred: z.boolean().optional(),
   /** Audiobooks: each file is one chapter's audio (it can later be replaced on its own) */
   chapterAudio: z.boolean().optional(),
+  /** Addition: defaults to that of the edition it was made from, else full */
+  extent: EditionExtent.optional(),
 });
 
 export const AddSegmentsRequest = z.object({
@@ -894,6 +909,8 @@ export const PatchEditionRequest = z.object({
   narrators: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
   /** true = open this one for its kind; false = let Carrel choose again */
   preferred: z.boolean().optional(),
+  /** Addition: whether it's the full book, an excerpt or an adaptation */
+  extent: EditionExtent.optional(),
 });
 
 export const DerivedItemDetail = DerivedItem.extend({
@@ -1143,6 +1160,7 @@ export type Upload = z.infer<typeof Upload>;
 export type CreateEditionRequest = z.infer<typeof CreateEditionRequest>;
 export type AddSegmentsRequest = z.infer<typeof AddSegmentsRequest>;
 export type PatchEditionRequest = z.infer<typeof PatchEditionRequest>;
+export type EditionExtent = z.infer<typeof EditionExtent>;
 export type DerivedScope = z.infer<typeof DerivedScope>;
 export type DerivedVersionInfo = z.infer<typeof DerivedVersionInfo>;
 export type DerivedItem = z.infer<typeof DerivedItem>;

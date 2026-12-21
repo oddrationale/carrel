@@ -7,6 +7,7 @@ export {
   isAiMade,
   provenanceLine,
   editionName,
+  extentLabel,
   derivedKindLabel,
   isReadableDerived,
 } from './format.js';

@@ -3,7 +3,7 @@
  * reading, searching, cards and notes, file links, tasks and skills.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
@@ -23,7 +23,7 @@ import { parseCaptions } from '../src/lib/captions.js';
 
 const ORIGIN = 'http://carrel.test';
 
-function makeEpub(file: string) {
+function makeEpub(file: string, m: { title?: string; author?: string; date?: string } = {}) {
   const ch = (n: number, paras: string[]) =>
     strToU8(
       `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c${n}</title></head><body><h2>Chapter ${n}</h2>${paras.map((p) => `<p>${p}</p>`).join('')}</body></html>`,
@@ -38,7 +38,7 @@ function makeEpub(file: string) {
       ),
       'content.opf':
         strToU8(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
-<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:7b3c8e0a-1111-2222-3333-444455556666</dc:identifier><dc:title>Persuasion</dc:title><dc:creator>Jane Austen</dc:creator><dc:language>en</dc:language></metadata>
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:7b3c8e0a-1111-2222-3333-444455556666</dc:identifier><dc:title>${m.title ?? 'Persuasion'}</dc:title><dc:creator>${m.author ?? 'Jane Austen'}</dc:creator>${m.date ? `<dc:date>${m.date}</dc:date>` : ''}<dc:language>en</dc:language></metadata>
 <manifest><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>${items.map((i) => `<item id="c${i}" href="c${i}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest>
 <spine>${items.map((i) => `<itemref idref="c${i}"/>`).join('')}</spine></package>`),
       'nav.xhtml': strToU8(
@@ -75,6 +75,14 @@ function makeMp3(file: string, title: string, seconds: number, freq = 440) {
     `title=${title}`,
     file,
   ]);
+}
+
+/** An untitled track of an audiobook, with its album (the book) and artist (the author). */
+function makeTagged(file: string, album: string, seconds: number, freq: number) {
+  const tone = `sine=frequency=${freq}:duration=${seconds}`;
+  const args = `-y -v error -f lavfi -i ${tone}`.split(' ');
+  const tags = ['-metadata', `album=${album}`, '-metadata', 'artist=Jane Austen'];
+  execFileSync('ffmpeg', args.concat(tags, file));
 }
 
 let admin: postgres.Sql;
@@ -614,6 +622,217 @@ describe('writing over MCP', () => {
     await ctx.sql`update jobs set user_id = ${other!.id}::uuid where id = ${id}::uuid`;
     await expect(ext.get(id)).rejects.toThrow();
     await ctx.sql`delete from users where id = ${other!.id}::uuid`;
+  });
+
+  it('keeps excerpts and adaptations apart from the reader’s place in the book', async () => {
+    const link = /http\S+/.exec(await ok(client, 'create_upload_link'))![0];
+    const f = (n: string) => path.join(root, 'gen', n);
+    const get = async () => (await call('GET', `/api/v1/books/${bookId}`)).json;
+    makeEpub(f('notes.epub'), { title: 'Cliff Notes' });
+    const notesId = /edition_id: (\S+)/.exec(
+      await ok(client, 'add_edition', {
+        book_id: bookId,
+        files: [{ upload_id: await upload(link, f('notes.epub')) }],
+        title: 'Cliff Notes',
+        made_from_edition_id: ebookId,
+        extent: 'adaptation',
+      }),
+    )![1]!;
+    makeMp3(f('clip.mp3'), 'Clip', 2, 700);
+    const clip = await ok(client, 'add_edition', {
+      book_id: bookId,
+      files: [{ upload_id: await upload(link, f('clip.mp3')) }],
+      title: 'Cliff Notes: Chapter 1',
+      made_from_edition_id: notesId,
+      model: 'tts-test',
+      voice_name: 'Adrian',
+    });
+    // What’s made from an adaptation is one too.
+    expect(clip).toContain('AI narration · Adrian · adaptation, not the full book');
+    const clipId = /edition_id: (\S+)/.exec(clip)![1]!;
+    const before = await get();
+    const finish = (id: string, secondsAgo: number) =>
+      call('PUT', `/api/v1/progress/${id}`, {
+        locator: { editionId: id, fraction: 1 },
+        fraction: 1,
+        label: 'The end',
+        device: 'test',
+        clientUpdatedAt: new Date(Date.now() - secondsAgo * 1000).toISOString(),
+      });
+    expect((await finish(clipId, 0)).status).toBe(200);
+    expect((await finish(notesId, 0)).status).toBe(200);
+    let b = await get();
+    expect(b.editions.find((e: any) => e.id === clipId).extent).toBe('adaptation');
+    expect(b.furthest).toBe(before.furthest);
+    expect(b.furthest).toBeLessThan(0.9);
+    expect(b.preferred).toEqual(before.preferred);
+    expect(b.preferred.ebook).toBe(ebookId);
+    expect(b.progress).toEqual(before.progress);
+    expect(b.jump).toEqual(before.jump);
+    const home = (await call('GET', '/api/v1/library/home')).json;
+    expect(home.continue.map((x: any) => x.id)).toContain(bookId);
+
+    // Reading it: no "not reached yet" marks that would come from the book’s own place.
+    const contents = await ok(client, 'get_contents', { book_id: bookId, edition_id: notesId });
+    expect(contents).toContain('This edition is an adaptation');
+    expect(contents).not.toContain('not reached yet');
+    expect(await ok(client, 'search_library', { query: 'Wentworth' })).toContain(
+      'from an adaptation',
+    );
+    // Notes on one of its chapters can’t say where they are in the book.
+    const n = await ok(client, 'save_notes', {
+      book_id: bookId,
+      edition_id: notesId,
+      kind: 'chapter_notes',
+      title: 'From the notes',
+      markdown: 'x',
+      from_chapter: 1,
+    });
+    const d = (await call('GET', `/api/v1/derived/${/item_id: (\S+)/.exec(n)![1]}`)).json;
+    expect(d.reaches).toBe(1);
+
+    // As the full book, it counts again.
+    await ok(client, 'update_edition', { edition_id: clipId, extent: 'full' });
+    b = await get();
+    expect(b.furthest).toBe(1);
+    await ok(client, 'update_edition', { edition_id: clipId, extent: 'excerpt' });
+    expect((await get()).furthest).toBe(before.furthest);
+  });
+
+  it('adds books from uploads with the checks of an import', async () => {
+    const link = /http\S+/.exec(await ok(client, 'create_upload_link'))![0];
+    const f = (n: string) => path.join(root, 'gen', n);
+    makeEpub(f('emma.epub'), { title: 'Emma', date: '0101-01-01T00:00:00+00:00' });
+    const t = await ok(client, 'add_book', {
+      upload_ids: [await upload(link, f('emma.epub'))],
+    });
+    expect(t).toContain('Added a new book:\n- “Emma” by Jane Austen · ebook');
+    const emma = /book_id: (\S+)/.exec(t)![1]!;
+    const b = (await call('GET', `/api/v1/books/${emma}`)).json;
+    expect(b.year).toBeUndefined(); // Calibre’s "unknown date"
+    expect(b.editions[0].provenance).toEqual({ madeBy: 'owner' });
+    expect(b.editions[0].files[0].name).toBe('emma.epub');
+    expect(await ok(client, 'read_text', { book_id: emma, chapter: 2 })).toContain('Shepherd');
+
+    // The same file again is refused, and says where it is.
+    const again = await tool(client, 'add_book', {
+      upload_ids: [await upload(link, f('emma.epub'))],
+    });
+    expect(again.isError).toBe(true);
+    expect(again.text).toContain(`already in the library as “Emma” (book_id: ${emma})`);
+
+    // Its audiobook joins it.
+    makeTagged(f('emma.mp3'), 'Emma', 2, 300);
+    const joined = await ok(client, 'add_book', {
+      upload_ids: [await upload(link, f('emma.mp3'))],
+    });
+    expect(joined).toContain('already in the library, so the file was added to it');
+    expect(joined).toContain(`book_id: ${emma}`);
+    // Another copy of the ebook joins too, and says so.
+    makeEpub(f('emma2.epub'), { title: 'Emma', date: '1815' });
+    const copy = await ok(client, 'add_book', {
+      upload_ids: [await upload(link, f('emma2.epub'))],
+    });
+    expect(copy).toContain('may be a second copy');
+
+    // A file that says nothing about itself: the agent is told to fix the details.
+    makeMp3(f('blank.mp3'), '', 1, 650);
+    const blank = await ok(client, 'add_book', {
+      upload_ids: [await upload(link, f('blank.mp3'))],
+    });
+    expect(blank).toContain('“Blank” by Unknown author');
+    expect(blank).toContain('update_book');
+
+    writeFileSync(f('notes.txt'), 'hello');
+    writeFileSync(f('broken.epub'), 'not a zip');
+    for (const name of ['notes.txt', 'broken.epub']) {
+      const r = await tool(client, 'add_book', { upload_ids: [await upload(link, f(name))] });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain(name);
+    }
+    expect(readdirSync(path.join(root, 'uploads')).filter((n) => n.startsWith('book-'))).toEqual(
+      [],
+    );
+  });
+
+  it('doesn’t offer a jump from a finished excerpt', async () => {
+    const emma = (await call('GET', '/api/v1/books?q=Emma')).json.items[0].id;
+    const get = async () => (await call('GET', `/api/v1/books/${emma}`)).json;
+    let b = await get();
+    const clip = b.editions.find((e: any) => e.kind === 'audiobook').id;
+    const place = (editionId: string, fraction: number, more = {}) =>
+      call('PUT', `/api/v1/progress/${editionId}`, {
+        locator: { editionId, fraction, ...more },
+        fraction,
+        label: 'Here',
+        device: 'test',
+        clientUpdatedAt: new Date().toISOString(),
+      });
+    expect((await place(b.preferred.ebook, 0.1)).status).toBe(200);
+    expect((await place(clip, 1, { audioMs: 2000 })).status).toBe(200);
+    b = await get();
+    expect(b.jump).toMatchObject({ from: 'audiobook', to: 'ebook' });
+    expect(b.furthest).toBe(1);
+    await ok(client, 'update_edition', { edition_id: clip, extent: 'excerpt' });
+    b = await get();
+    expect(b.jump).toBeUndefined();
+    expect(b.furthest).toBeCloseTo(0.1);
+    // It’s the only audiobook, so Listen can still play it.
+    expect(b.preferred.audiobook).toBe(clip);
+  });
+
+  it('adds a long audiobook as a job that names the book', async () => {
+    const link = /http\S+/.exec(await ok(client, 'create_upload_link'))![0];
+    const ids = [];
+    for (let i = 0; i < 11; i++) {
+      const file = path.join(root, 'gen', `track ${i}.mp3`);
+      makeTagged(file, 'Lady Susan', 1, 900 + i * 20);
+      ids.push(await upload(link, file));
+    }
+    const t = await ok(client, 'add_book', { upload_ids: ids });
+    const jobId = /job_id: (\S+)/.exec(t)![1]!;
+    await runLibraryJob(ctx, jobId);
+    const done = await ok(client, 'job_status', { job_id: jobId });
+    expect(done).toMatch(
+      /Added a new book:\n- “Lady Susan” by Jane Austen · audiobook .*book_id: /,
+    );
+    // Finished but not marked so: running it again doesn’t add it twice.
+    await ctx.sql`update jobs set status = 'queued' where id = ${jobId}::uuid`;
+    await runLibraryJob(ctx, jobId);
+    const books = (await call('GET', '/api/v1/books?q=Lady%20Susan')).json;
+    expect(books.total).toBe(1);
+    const b = (await call('GET', `/api/v1/books/${books.items[0].id}`)).json;
+    expect(b.editions).toHaveLength(1);
+    expect(b.editions[0].files).toHaveLength(11);
+  });
+
+  it('corrects a book’s details, only those given', async () => {
+    const id = (await call('GET', '/api/v1/books?q=Lady%20Susan')).json.items[0].id;
+    const t = await ok(client, 'update_book', { book_id: id, year: 1871, title: 'Lady Susan!' });
+    expect(t).toContain('“Lady Susan!” by Jane Austen (1871)');
+    expect(await ok(client, 'update_book', { book_id: id, year: null })).not.toContain('1871');
+    const b = (await call('GET', `/api/v1/books/${id}`)).json;
+    expect(b.title).toBe('Lady Susan!');
+    expect(b.year).toBeUndefined();
+    expect((await tool(client, 'update_book', { book_id: id })).isError).toBe(true);
+    const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
+    expect(items[1]).toMatchObject({
+      tool: 'update_book',
+      summary: 'Changed the title and year of “Lady Susan!”',
+    });
+  });
+
+  it('names what a scan added', async () => {
+    makeEpub(path.join(root, 'sources', 'sanditon.epub'), { title: 'Sanditon' });
+    writeFileSync(path.join(root, 'sources', 'bad.epub'), 'not a zip');
+    const t = await ok(client, 'scan_library');
+    const jobId = /job_id: (\S+)/.exec(t)![1]!;
+    await runScan(ctx, jobId, null);
+    const done = await ok(client, 'job_status', { job_id: jobId });
+    expect(done).toMatch(
+      /Added 1 item:\n- “Sanditon” by Jane Austen .*book_id: \S+ · new edition_id: /,
+    );
+    expect(done).toContain('1 file couldn’t be read');
   });
 
   it('serves skills over MCP, as resources and as a zip', async () => {

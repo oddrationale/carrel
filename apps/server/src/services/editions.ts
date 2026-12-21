@@ -11,6 +11,7 @@ import type {
   AddSegmentsRequest,
   CreateEditionRequest,
   Edition,
+  EditionExtent,
   PatchEditionRequest,
 } from '@carrel/shared';
 import type { Ctx } from './context.js';
@@ -26,7 +27,7 @@ import type { StoredChapter, StoredLocator, StoredProvenance } from '../db/schem
 import { contentHashOf, moveInto } from '../worker/audiobook-parts.js';
 import { insertSegments, MIME, parseUnit, writeCovers, type Parsed } from '../worker/import.js';
 import { ffprobe, type ProbeResult } from '../worker/media-tools.js';
-import { AUDIO_EXT, EBOOK_EXT, type UnitFormat } from '../worker/scan.js';
+import { AUDIO_EXT, audioFormat, EBOOK_EXT, type UnitFormat } from '../worker/scan.js';
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 const asSql = (q: Sql) => q as unknown as postgres.Sql;
@@ -59,14 +60,6 @@ async function assertNoActiveJob(ctx: Ctx, bookId: string, except?: string) {
 }
 
 const extOf = (name: string) => path.extname(name).toLowerCase();
-
-function audioFormat(exts: string[]): UnitFormat {
-  if (exts.every((e) => e === '.m4b')) return 'm4b';
-  if (exts.every((e) => e === '.mp3')) return 'mp3';
-  if (exts.every((e) => e === '.m4a')) return 'm4a';
-  if (exts.length > 1 && exts.filter((e) => e === '.mp3').length > exts.length / 2) return 'mp3';
-  return 'other';
-}
 
 /** Probe uploaded audio; a file with no length isn't audio Carrel can play. */
 async function probeAudio(file: string, name: string): Promise<ProbeResult> {
@@ -228,10 +221,13 @@ export async function createEdition(
   const [dup] =
     await sql`select 1 from editions where book_id = ${bookId}::uuid and content_hash = ${contentHash}`;
   if (dup) throw conflict('This book already has that file.', 'duplicate');
+  let extent = req.extent ?? 'full';
   if (req.sourceEditionId) {
-    const [src] =
-      await sql`select 1 from editions where id = ${req.sourceEditionId}::uuid and book_id = ${bookId}::uuid`;
+    const [src] = await sql<{ extent: EditionExtent }[]>`
+      select extent from editions where id = ${req.sourceEditionId}::uuid and book_id = ${bookId}::uuid`;
     if (!src) throw badRequest('The source must be an edition of this book.', 'bad_source');
+    // A narration of an adaptation is an adaptation too.
+    extent = req.extent ?? src.extent;
   }
 
   // Move the files into the book's folder under their own names.
@@ -290,11 +286,11 @@ export async function createEdition(
       const q = tx as unknown as postgres.Sql;
       await q`
         insert into editions (id, book_id, kind, format, title, narrators, duration_ms, size_bytes, page_count, toc, chapters, spine,
-          content_hash, provenance, source_edition_id)
+          content_hash, provenance, source_edition_id, extent)
         values (${editionId}::uuid, ${bookId}::uuid, ${kind}, ${format}, ${title}, ${narrators}, ${parsed.durationMs ?? null},
           ${ups.reduce((n, u) => n + u.sizeBytes, 0)}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
           ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${contentHash}, ${q.json(provenance as never)},
-          ${req.sourceEditionId ?? null})`;
+          ${req.sourceEditionId ?? null}, ${extent})`;
       for (const [i, d] of dests.entries()) {
         const spec = req.files[i]!;
         const track = parsed.tracks[i];
@@ -516,12 +512,14 @@ export async function patchEdition(
       await q`update editions set title = ${req.title} where id = ${editionId}::uuid`;
     if (req.narrators !== undefined)
       await q`update editions set narrators = ${req.narrators} where id = ${editionId}::uuid`;
+    if (req.extent !== undefined)
+      await q`update editions set extent = ${req.extent} where id = ${editionId}::uuid`;
     if (req.preferred === true)
       await q`update books set ${q(col)} = ${editionId}::uuid where id = ${e.book_id}::uuid`;
     if (req.preferred === false)
       await q`update books set ${q(col)} = null where id = ${e.book_id}::uuid and ${q(col)} = ${editionId}::uuid`;
   });
-  if (req.title !== undefined || req.narrators !== undefined)
+  if (req.title !== undefined || req.narrators !== undefined || req.extent !== undefined)
     await writeBookJson(ctx, e.book_id).catch(() => {});
   void publish(sql, { type: 'library', data: { reason: 'edition_changed', bookId: e.book_id } });
   return getEdition(ctx, editionId);

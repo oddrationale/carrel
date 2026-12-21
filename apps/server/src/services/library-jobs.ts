@@ -3,14 +3,15 @@
  * survives a restart and shows in the apps. Small additions run right away instead. MCP tasks are
  * these jobs seen over MCP (src/mcp/tasks.ts).
  */
-import type { AddSegmentsRequest, CreateEditionRequest, Edition, Job } from '@carrel/shared';
+import type { AddSegmentsRequest, CreateEditionRequest, Job } from '@carrel/shared';
 import type { Ctx } from './context.js';
-import { getEdition } from './books.js';
+import { addBook, type AddBookRequest } from './add-book.js';
 import { addSegments, createEdition } from './editions.js';
 import { getJob } from './sources.js';
 import { getUpload } from './uploads.js';
 import { conflict, HttpError, notFound } from '../lib/http.js';
 import { publish } from '../lib/events.js';
+import type { AddedUnit } from '../worker/import.js';
 import { log } from '../lib/log.js';
 
 export const IMPORT_QUEUE = 'library-import';
@@ -18,11 +19,23 @@ const BIG_BYTES = 100 * 1024 * 1024;
 const MANY_FILES = 10;
 
 export type LibraryWork =
+  | { op: 'add_book'; req: AddBookRequest }
   | { op: 'add_edition'; bookId: string; req: CreateEditionRequest }
   | { op: 'add_chapter_audio'; editionId: string; req: AddSegmentsRequest };
 
+/** What a library job did, kept in its row (`result`). */
+export interface LibraryResult {
+  editionId: string;
+  /** Set when the files were added as a book: what the import decided */
+  book?: AddedUnit;
+}
+
 export const uploadsOf = (w: LibraryWork): string[] =>
-  w.op === 'add_edition' ? w.req.files.map((f) => f.upload) : w.req.segments.map((s) => s.upload);
+  w.op === 'add_book'
+    ? w.req.files
+    : w.op === 'add_edition'
+      ? w.req.files.map((f) => f.upload)
+      : w.req.segments.map((s) => s.upload);
 
 /** Whether this should run as a job: many files to probe and move, or big ones. */
 export async function isBigWork(ctx: Ctx, w: LibraryWork): Promise<boolean> {
@@ -32,18 +45,31 @@ export async function isBigWork(ctx: Ctx, w: LibraryWork): Promise<boolean> {
   return ids.length > MANY_FILES || bytes > BIG_BYTES;
 }
 
-export async function doLibraryWork(ctx: Ctx, w: LibraryWork, jobId?: string): Promise<Edition> {
-  if (w.op === 'add_chapter_audio') return addSegments(ctx, w.editionId, w.req, jobId);
+export async function doLibraryWork(
+  ctx: Ctx,
+  w: LibraryWork,
+  jobId?: string,
+): Promise<LibraryResult> {
+  if (w.op === 'add_chapter_audio')
+    return { editionId: (await addSegments(ctx, w.editionId, w.req, jobId)).id };
   if (jobId) {
     // Stopped after saving the edition but before saying so.
     const [made] = await ctx.sql`select 1 from editions where id = ${jobId}::uuid`;
-    if (made) return getEdition(ctx, jobId);
+    if (made) return { editionId: jobId };
   }
-  return createEdition(ctx, w.bookId, w.req, jobId);
+  if (w.op === 'add_book') {
+    const book = await addBook(ctx, w.req, jobId);
+    return { editionId: book.editionId, book };
+  }
+  return { editionId: (await createEdition(ctx, w.bookId, w.req, jobId)).id };
 }
 
 export async function startLibraryJob(ctx: Ctx, userId: string, w: LibraryWork): Promise<Job> {
   const { sql } = ctx;
+  if (w.op === 'add_book') {
+    const name = (await getUpload(ctx, w.req.files[0]!)).name;
+    return queueJob(ctx, userId, w, `Adding ${name}`, null);
+  }
   const [book] = await sql<{ id: string; title: string }[]>`
     select b.id, b.title from books b where b.deleted_at is null and b.id = ${
       w.op === 'add_edition'
@@ -52,9 +78,20 @@ export async function startLibraryJob(ctx: Ctx, userId: string, w: LibraryWork):
     }`;
   if (!book) throw notFound(w.op === 'add_edition' ? 'Book not found.' : 'Edition not found.');
   const label = `Adding ${w.op === 'add_edition' ? 'an edition of' : 'chapter audio to'} ${book.title}`;
+  return queueJob(ctx, userId, w, label, book.id);
+}
+
+async function queueJob(
+  ctx: Ctx,
+  userId: string,
+  w: LibraryWork,
+  label: string,
+  bookId: string | null,
+): Promise<Job> {
+  const { sql } = ctx;
   const [row] = await sql<{ id: string }[]>`
     insert into jobs (kind, status, label, payload, book_id, user_id)
-    values ('import', 'queued', ${label}, ${sql.json({ work: w } as never)}, ${book.id}::uuid, ${userId}::uuid)
+    values ('import', 'queued', ${label}, ${sql.json({ work: w } as never)}, ${bookId}::uuid, ${userId}::uuid)
     returning id`;
   if (ctx.enqueue) await ctx.enqueue(IMPORT_QUEUE, { jobId: row!.id });
   const job = (await getJob(ctx, row!.id))!;
@@ -76,9 +113,10 @@ export async function runLibraryJob(ctx: Ctx, jobId: string): Promise<void> {
   if (!job) return;
   await announce(ctx, jobId);
   try {
-    const edition = await doLibraryWork(ctx, job.payload.work, jobId);
+    const result = await doLibraryWork(ctx, job.payload.work, jobId);
     await sql`update jobs set status = 'done', progress = 1, finished_at = now(),
-      result = ${sql.json({ editionId: edition.id } as never)} where id = ${jobId}::uuid`;
+      result = ${sql.json(result as never)}, book_id = coalesce(book_id, ${result.book?.bookId ?? null}::uuid)
+      where id = ${jobId}::uuid`;
   } catch (e) {
     if (!(e instanceof HttpError))
       log.error('library job failed', {

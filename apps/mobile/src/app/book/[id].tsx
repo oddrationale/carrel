@@ -1,6 +1,7 @@
 import {
   derivedKindLabel,
   editionName,
+  extentLabel,
   isAiMade,
   isReadableDerived,
   provenanceLine,
@@ -88,7 +89,9 @@ function formatDetail(e: Edition) {
       ? 'opens by default'
       : ''
     : 'stored, can’t be opened here yet';
-  return [kind, provenanceLine(e.provenance), sizeLine(e), files, use].filter(Boolean).join(' · ');
+  return [kind, extentLabel(e), provenanceLine(e.provenance), sizeLine(e), files, use]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function SheetAction({

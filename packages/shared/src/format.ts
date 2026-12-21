@@ -71,7 +71,12 @@ interface EditionLike {
   narration?: { voiceName: string };
   provenance?: ProvenanceLike;
   segments?: { provenance?: ProvenanceLike }[];
+  extent?: 'full' | 'excerpt' | 'adaptation';
 }
+
+/** "Excerpt" or "Adaptation" for an edition that isn't the full book, else ''. */
+export const extentLabel = (e: Pick<EditionLike, 'extent'>): string =>
+  e.extent === 'excerpt' ? 'Excerpt' : e.extent === 'adaptation' ? 'Adaptation' : '';
 
 const FORMAT_NAMES: Record<string, string> = {
   epub: 'EPUB',
@@ -88,6 +93,8 @@ const FORMAT_NAMES: Record<string, string> = {
  * "EPUB". Audiobooks made from chapter audio in several voices list them: "AI narration · Sarah, George".
  */
 export function editionName(e: EditionLike): string {
+  // An excerpt or adaptation has a title of its own; "EPUB" would look like the book itself.
+  if (extentLabel(e) && e.title) return e.title;
   if (e.kind === 'audiobook') {
     const voices = new Set<string>();
     // An agent can also add a recording it didn't make, so only a model means AI narration.

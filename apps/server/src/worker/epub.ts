@@ -7,6 +7,17 @@ import { XMLParser } from 'fast-xml-parser';
 import { Parser } from 'htmlparser2';
 import path from 'node:path';
 
+/** Years that tools write when they don't know the date: Calibre's 0101-01-01 (0100-12-31 in some time zones), 0001 and 0000. */
+const PLACEHOLDER_YEARS = new Set([0, 1, 100, 101]);
+
+/** The year in a metadata date, or undefined when there's none or it's a stand-in for "unknown". */
+export function publicationYear(date: string | undefined): number | undefined {
+  const m = /\d{4}/.exec(date ?? '');
+  if (!m) return undefined;
+  const year = Number(m[0]);
+  return PLACEHOLDER_YEARS.has(year) || year > new Date().getFullYear() + 5 ? undefined : year;
+}
+
 export interface BookMeta {
   title?: string;
   authors: string[];
@@ -141,7 +152,7 @@ export function parseOpfMetadata(opfXml: string): { meta: BookMeta; doc: XNode }
     else identifiers.other ??= v;
   }
   const dateStr = text(arr(md.date)[0]);
-  const year = dateStr ? Number(/(\d{4})/.exec(dateStr)?.[1]) : undefined;
+  const year = publicationYear(dateStr);
   let series: BookMeta['series'];
   const calSeries = metas.find((m) => m['@_name'] === 'calibre:series');
   if (calSeries && typeof calSeries['@_content'] === 'string') {
@@ -170,7 +181,7 @@ export function parseOpfMetadata(opfXml: string): { meta: BookMeta; doc: XNode }
   };
   const title = text(arr(md.title)[0]);
   if (title) meta.title = title.replace(/\s+/g, ' ');
-  if (year && Number.isFinite(year)) meta.year = year;
+  if (year) meta.year = year;
   if (desc) meta.description = stripHtml(desc);
   const lang = text(arr(md.language)[0]);
   if (lang) meta.language = lang;

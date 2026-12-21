@@ -2,13 +2,20 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import {
   CreateDerivedRequest,
+  PatchBookRequest,
   PutAlignmentRequest,
   PutTranscriptRequest,
   type CreateCardRequest,
   type DerivedScope,
 } from '@carrel/shared';
-import { bookDetail } from '../services/books.js';
-import { addToShelf, createShelf, listShelves, removeFromShelf } from '../services/catalog.js';
+import { bookDetail, getEdition } from '../services/books.js';
+import {
+  addToShelf,
+  createShelf,
+  listShelves,
+  patchBook,
+  removeFromShelf,
+} from '../services/catalog.js';
 import {
   addDerivedVersion,
   createDerived,
@@ -39,7 +46,8 @@ import {
 import { parseCaptions } from '../lib/captions.js';
 import { publish } from '../lib/events.js';
 import { badRequest, notFound } from '../lib/http.js';
-import { count, editionLine, kindLabel } from './format.js';
+import { addedText } from './added.js';
+import { bookLine, count, editionLine, kindLabel } from './format.js';
 import { noteChange, provenanceFrom, startedWork, writeTool, type ToolEnv } from './env.js';
 import { base, bookId, uuid } from './read-tools.js';
 import type { ServerContext } from '@modelcontextprotocol/server';
@@ -73,6 +81,14 @@ const audioProvenance = {
   cost_usd: cost,
   note: z.string().max(2000).optional(),
 };
+const extent = z
+  .enum(['full', 'excerpt', 'adaptation'])
+  .optional()
+  .describe(
+    'How much of the book it is. excerpt: only part of it, such as one chapter read aloud (set it to full once the rest is added); ' +
+      'adaptation: rewritten or condensed, such as a plain-English or Cliff Notes version. ' +
+      'Places in an excerpt or adaptation don’t count as the reader’s place in the book, and it doesn’t open by default',
+  );
 const uploadId = uuid.describe('The id an upload answered with (see create_upload_link)');
 
 export function registerWriteTools(env: ToolEnv) {
@@ -283,6 +299,8 @@ export function registerWriteTools(env: ToolEnv) {
     const chapters = await textChapters(ctx, e.id);
     if (a.from_chapter === undefined && a.to_chapter === undefined)
       return { scope: {}, reaches: a.spoiler_free ? null : 1, editionId: e.id };
+    // A chapter of an excerpt or adaptation says nothing about where it is in the book.
+    const apart = !!e.extent && (await bookDetail(ctx, id)).editions.some((x) => !x.extent);
     const from = findChapter(chapters, a.from_chapter ?? 1);
     const to = findChapter(chapters, a.to_chapter ?? from.index);
     if (to.index < from.index) throw badRequest('to_chapter comes before from_chapter.');
@@ -298,7 +316,7 @@ export function registerWriteTools(env: ToolEnv) {
         start: start(from),
         end: start(to),
       },
-      reaches: a.spoiler_free ? null : Math.min(1, to.end),
+      reaches: a.spoiler_free ? null : apart ? 1 : Math.min(1, to.end),
       editionId: e.id,
     };
   };
@@ -378,7 +396,7 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Change an edition',
       description:
-        'Rename an edition, set its narrators, or choose it as the one that opens when the user reads or listens.',
+        'Rename an edition, set its narrators, say that it’s only an excerpt or an adaptation of the book, or choose it as the one that opens when the user reads or listens.',
       input: z.object({
         edition_id: uuid,
         title: z.string().trim().min(1).max(500).optional(),
@@ -387,6 +405,7 @@ export function registerWriteTools(env: ToolEnv) {
           .boolean()
           .optional()
           .describe('true: open this one; false: let Carrel choose again'),
+        extent,
       }),
       annotations: { idempotentHint: true },
     },
@@ -395,6 +414,7 @@ export function registerWriteTools(env: ToolEnv) {
         ...(a.title !== undefined ? { title: a.title } : {}),
         ...(a.narrators !== undefined ? { narrators: a.narrators } : {}),
         ...(a.preferred !== undefined ? { preferred: a.preferred } : {}),
+        ...(a.extent ? { extent: a.extent } : {}),
       });
       await noteChange(env, 'update_edition', `Changed the edition “${e.title}”`, e.bookId);
       return `Saved. ${editionLine(e)}`;
@@ -408,7 +428,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Get an upload link',
       description:
         'A link to send files to the Carrel server with your own HTTP client, such as curl. It works for an hour, for any number of files, and needs no token; keep it private. ' +
-        'Each upload answers with an id; pass the ids to add_edition, add_chapter_audio, add_read_along or add_transcript within a day.',
+        'Each upload answers with an id; pass the ids to add_book, add_edition, add_chapter_audio, add_read_along or add_transcript within a day.',
       input: z.object({}),
     },
     async () => {
@@ -434,10 +454,100 @@ export function registerWriteTools(env: ToolEnv) {
       await noteChange(env, tool, summary, id);
       return startedWork(env, sctx, job.id, job.label);
     }
-    const e = await doLibraryWork(ctx, w);
+    const r = await doLibraryWork(ctx, w);
     await noteChange(env, tool, summary, id);
-    return `${summary}.\n${editionLine(e)}\nIn the app: ${appLink.book(ctx, id)}`;
+    return `${summary}.\n${editionLine(await getEdition(ctx, r.editionId))}\nIn the app: ${appLink.book(ctx, id)}`;
   };
+
+  writeTool(
+    env,
+    'add_book',
+    {
+      title: 'Add a book',
+      description:
+        'Add an uploaded file to the library as a book: one EPUB or PDF, or the audio files of one audiobook in order. ' +
+        'Its title, author and cover come from the file. A file that’s already in the library is refused; one that belongs to a book already there (same title and author) joins it as an edition. ' +
+        'To add something made from a book in the library, such as a narration or a rewrite, use add_edition. Large files are added in the background.',
+      input: z.object({
+        upload_ids: z.array(uploadId).min(1).max(2000),
+        origin: z
+          .enum(['user_file', 'made'])
+          .default('user_file')
+          .describe('user_file: it’s the user’s own file or a download; made: you wrote it'),
+        model,
+        cost_usd: cost,
+      }),
+    },
+    async (a, sctx) => {
+      const w: LibraryWork = {
+        op: 'add_book',
+        req: {
+          files: a.upload_ids,
+          provenance: a.origin === 'made' ? provenanceFrom(env, a) : { madeBy: 'owner' },
+          label: env.agent,
+        },
+      };
+      if (await isBigWork(ctx, w)) {
+        const job = await startLibraryJob(ctx, who.user.id, w);
+        await noteChange(env, 'add_book', `Started ${job.label.replace(/^A/, 'a')}`);
+        return startedWork(env, sctx, job.id, job.label);
+      }
+      const r = await doLibraryWork(ctx, w);
+      const { bookId: id, newBook } = r.book!;
+      const title = await liveTitle(env, id);
+      await noteChange(
+        env,
+        'add_book',
+        newBook ? `Added ${title}` : `Added an edition to ${title}`,
+        id,
+      );
+      return addedText(ctx, r);
+    },
+  );
+
+  writeTool(
+    env,
+    'update_book',
+    {
+      title: 'Correct a book’s details',
+      description:
+        'Change a book’s title, authors, year or description, for example when the file it came from had them wrong. ' +
+        'Only what you pass changes. Use details you know are right, from the book itself or a source; don’t guess.',
+      input: z.object({
+        book_id: bookId,
+        title: PatchBookRequest.shape.title,
+        authors: z
+          .array(z.string().trim().min(1).max(200))
+          .min(1)
+          .max(20)
+          .optional()
+          .describe('All its authors, in order; replaces the current list'),
+        year: PatchBookRequest.shape.year.describe(
+          'Year the book was first published; null clears it',
+        ),
+        description: PatchBookRequest.shape.description.describe('Plain text; null clears it'),
+      }),
+      annotations: { idempotentHint: true },
+    },
+    async (a) => {
+      const req: PatchBookRequest = {};
+      if (a.title !== undefined) req.title = a.title;
+      if (a.authors !== undefined) req.authors = a.authors;
+      if (a.year !== undefined) req.year = a.year;
+      if (a.description !== undefined) req.description = a.description;
+      const fields = Object.keys(req);
+      if (!fields.length)
+        throw badRequest('Say what to change: title, authors, year or description.');
+      const b = await patchBook(ctx, a.book_id, req);
+      await noteChange(
+        env,
+        'update_book',
+        `Changed the ${fields.join(', ').replace(/, (\w+)$/, ' and $1')} of “${b.title}”`,
+        b.id,
+      );
+      return `Saved.\n${bookLine(b)}${b.description ? `\nDescription: ${b.description.slice(0, 500)}` : ''}`;
+    },
+  );
 
   writeTool(
     env,
@@ -479,6 +589,7 @@ export function registerWriteTools(env: ToolEnv) {
           .enum(['made', 'user_file'])
           .default('made')
           .describe('made: you made it; user_file: it’s the user’s own file, e.g. one they bought'),
+        extent,
         preferred: z.boolean().optional().describe('Open this edition from now on'),
         ...audioProvenance,
       }),
@@ -500,6 +611,7 @@ export function registerWriteTools(env: ToolEnv) {
             ...(a.chapter_audio ? { chapterAudio: true } : {}),
             ...(a.made_from_edition_id ? { sourceEditionId: a.made_from_edition_id } : {}),
             ...(a.preferred !== undefined ? { preferred: a.preferred } : {}),
+            ...(a.extent ? { extent: a.extent } : {}),
           },
         },
         'add_edition',
@@ -643,7 +755,8 @@ export function registerWriteTools(env: ToolEnv) {
     'scan_library',
     {
       title: 'Scan for new books',
-      description: 'Look in the source folders for new books and add them. Runs in the background.',
+      description:
+        'Look in the source folders for new books and add them. Runs in the background; the result names what was added. To add a file you have, use add_book.',
       input: z.object({}),
       annotations: { idempotentHint: true },
     },

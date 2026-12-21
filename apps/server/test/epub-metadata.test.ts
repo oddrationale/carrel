@@ -6,6 +6,19 @@ const opf = (metadata: string) => `<?xml version="1.0" encoding="utf-8"?>
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">${metadata}</metadata>
 </package>`;
 
+describe('parseOpfMetadata dates', () => {
+  const year = (date: string) =>
+    parseOpfMetadata(opf(`<dc:title>T</dc:title><dc:date>${date}</dc:date>`)).meta.year;
+  it('reads the year and ignores dates that stand for "unknown"', () => {
+    expect(year('1817-12-20')).toBe(1817);
+    expect(year('0101-01-01T00:00:00+00:00')).toBeUndefined();
+    expect(year('0100-12-31T19:00:00-05:00')).toBeUndefined();
+    expect(year('0001-01-01')).toBeUndefined();
+    expect(year('9999')).toBeUndefined();
+    expect(year('unknown')).toBeUndefined();
+  });
+});
+
 describe('parseOpfMetadata creators', () => {
   it('counts a creator with several refined roles as an author when one of them is aut (Standard Ebooks)', () => {
     const { meta } = parseOpfMetadata(

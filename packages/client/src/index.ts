@@ -77,6 +77,7 @@ export {
   isAiMade,
   provenanceLine,
   editionName,
+  extentLabel,
   derivedKindLabel,
   isReadableDerived,
   parseMarkdown,

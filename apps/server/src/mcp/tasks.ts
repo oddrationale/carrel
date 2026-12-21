@@ -15,11 +15,13 @@ import {
 import type { Job } from '@carrel/shared';
 import type { Ctx } from '../services/context.js';
 import { backupStatus } from '../services/backups.js';
-import { getEdition } from '../services/books.js';
-import { cancelLibraryJob } from '../services/library-jobs.js';
+import { cancelLibraryJob, type LibraryResult } from '../services/library-jobs.js';
 import { getJob } from '../services/sources.js';
-import { appLink } from '../services/text.js';
-import { editionLine } from './format.js';
+import type { ScanResult } from '../worker/index.js';
+import { addedText, scanText } from './added.js';
+
+/** jobs.result: of an import, or of a scan (older rows have neither). */
+type JobResult = Partial<LibraryResult & ScanResult> | null;
 
 const POLL_MS = 3000;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -38,7 +40,7 @@ export interface WorkStatus {
 /** The state of a job or backup this user may see, or null. */
 export async function workStatus(ctx: Ctx, id: string, userId: string): Promise<WorkStatus | null> {
   if (!UUID.test(id)) return null;
-  const [mine] = await ctx.sql<{ result: { editionId?: string } | null }[]>`
+  const [mine] = await ctx.sql<{ result: JobResult }[]>`
     select result from jobs where id = ${id}::uuid and (user_id = ${userId}::uuid or user_id is null)`;
   if (mine) {
     const job = (await getJob(ctx, id))!;
@@ -71,11 +73,7 @@ export async function workStatus(ctx: Ctx, id: string, userId: string): Promise<
   };
 }
 
-async function fromJob(
-  ctx: Ctx,
-  job: Job,
-  result: { editionId?: string } | null,
-): Promise<WorkStatus> {
+async function fromJob(ctx: Ctx, job: Job, result: JobResult): Promise<WorkStatus> {
   const base = {
     id: job.id,
     createdAt: job.createdAt,
@@ -84,11 +82,9 @@ async function fromJob(
   };
   if (job.status === 'done') {
     let text = `${job.label}: done.`;
-    if (result?.editionId) {
-      const e = await getEdition(ctx, result.editionId).catch(() => null);
-      if (e)
-        text = `Added ${editionLine(e)}\nIn the app: ${appLink.book(ctx, e.bookId ?? job.bookId ?? '')}`;
-    }
+    // (the edition may have been removed since)
+    if (result?.editionId) text = await addedText(ctx, result as LibraryResult).catch(() => text);
+    else if (result?.added) text = await scanText(ctx, result as ScanResult);
     return { ...base, status: 'completed', message: job.label, result: { text, isError: false } };
   }
   if (job.status === 'failed')

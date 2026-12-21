@@ -6,7 +6,7 @@
 import type { CardSource, Edition } from '@carrel/shared';
 import type { Ctx } from './context.js';
 import { badRequest, notFound } from '../lib/http.js';
-import { choosePreferred, editionFromRow, editionRows } from './books.js';
+import { choosePreferred, editionFromRow, editionRows, editionsThatCount } from './books.js';
 
 export interface TextChapter {
   index: number;
@@ -133,11 +133,14 @@ export async function readableEdition(
     return e;
   }
   const preferred = choosePreferred(editions);
-  const pick =
-    editions.find((e) => e.id === preferred.ebook && withText.has(e.id)) ??
-    editions.find((e) => e.kind === 'ebook' && withText.has(e.id)) ??
-    editions.find((e) => e.id === preferred.audiobook && withText.has(e.id)) ??
-    editions.find((e) => withText.has(e.id));
+  const choose = (from: Edition[]) =>
+    from.find((e) => e.id === preferred.ebook && withText.has(e.id)) ??
+    from.find((e) => e.kind === 'ebook' && withText.has(e.id)) ??
+    from.find((e) => e.id === preferred.audiobook && withText.has(e.id)) ??
+    from.find((e) => withText.has(e.id));
+  // The full book's text comes before an excerpt or adaptation, unless the owner picked one to read.
+  const picked = editions.find((e) => e.kind === 'ebook' && e.preferred && withText.has(e.id));
+  const pick = picked ?? choose(editionsThatCount(editions)) ?? choose(editions);
   if (!pick)
     throw badRequest(
       'This book has no text to read here: no EPUB, and no transcript of its audiobook. ' +

@@ -253,6 +253,8 @@ export const editions = pgTable(
     }),
     /** Goes up each time a chapter's audio is added or replaced. */
     version: integer('version').notNull().default(1),
+    /** Places in an excerpt or adaptation don't count as the reader's place in the book. */
+    extent: text('extent').$type<'full' | 'excerpt' | 'adaptation'>().notNull().default('full'),
     /** identity of the imported unit (hash of file hashes) */
     contentHash: text('content_hash').notNull(),
     createdAt: ts('created_at').notNull().defaultNow(),

@@ -1,0 +1,1 @@
+ALTER TABLE "editions" ADD COLUMN "extent" text DEFAULT 'full' NOT NULL;

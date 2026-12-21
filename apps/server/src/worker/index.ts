@@ -8,7 +8,7 @@ import { absSourcePath, getJob, requestScan } from '../services/sources.js';
 import { EventHub, publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { walkUnits } from './scan.js';
-import { importUnit, type ImportOutcome } from './import.js';
+import { importUnit, type AddedUnit, type ImportOutcome } from './import.js';
 import { splitLongNarrations } from './audiobook-parts.js';
 import { BACKUP_QUEUE, runBackup, scheduledBackup } from '../services/backups.js';
 import { emptyOldTrash } from '../services/trash.js';
@@ -42,6 +42,18 @@ async function setJob(
   if (job) await publish(sql, { type: 'job', data: job });
 }
 
+/** A big first scan can add thousands; its result lists the first ones. */
+const MAX_LISTED = 100;
+
+/** What a scan found, kept in its job row (`result`). */
+export interface ScanResult {
+  added: AddedUnit[];
+  addedCount: number;
+  /** Second copies of files already in the library, left out */
+  copies: number;
+  unreadable: number;
+}
+
 /** Scan one source (or all) and import what's new. Updates the jobs row as it goes. */
 export async function runScan(
   ctx: Ctx,
@@ -55,6 +67,7 @@ export async function runScan(
     duplicate: 0,
     unreadable: 0,
   };
+  const added: AddedUnit[] = [];
   const sources = sourceId
     ? await sql<
         { id: string; path: string; label: string }[]
@@ -76,7 +89,9 @@ export async function runScan(
         for (let i = 0; i < units.length; i++) {
           const u = units[i]!;
           try {
-            counts[await importUnit(ctx, u, { id: src.id, label: src.label })]++;
+            const r = await importUnit(ctx, u, { id: src.id, label: src.label });
+            counts[r.outcome]++;
+            if (r.outcome === 'imported') added.push(r.added);
           } catch (e) {
             counts.unreadable++;
             log.error('import failed', {
@@ -106,6 +121,14 @@ export async function runScan(
         counts.imported > 0
           ? `Added ${counts.imported} ${counts.imported === 1 ? 'item' : 'items'}`
           : 'Nothing new found';
+      // What an agent that asked for the scan is told (src/mcp/tasks.ts).
+      const result: ScanResult = {
+        added: added.slice(0, MAX_LISTED),
+        addedCount: added.length,
+        copies: counts.duplicate,
+        unreadable: counts.unreadable,
+      };
+      await sql`update jobs set result = ${sql.json(result as never)} where id = ${jobId}::uuid`;
       await setJob(
         ctx,
         jobId,

@@ -150,7 +150,8 @@ export async function cleanupUploads(ctx: Ctx, now = Date.now()): Promise<number
     const p = path.join(dir, n);
     const s = await stat(p).catch(() => null);
     if (!s || now - s.mtimeMs < DAY_MS) continue;
-    await rm(p, { force: true });
+    // (a folder is a book that was being added when the server stopped)
+    await rm(p, { recursive: true, force: true });
     if (!n.endsWith('.json')) removed++;
   }
   return removed;

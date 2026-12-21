@@ -1,6 +1,6 @@
 /** How the MCP tools write things down: short plain text with ids, sized for a model. */
 import type { BookSummary, Edition, Provenance } from '@carrel/shared';
-import { derivedKindLabel, editionName, provenanceLine } from '@carrel/shared';
+import { derivedKindLabel, editionName, extentLabel, provenanceLine } from '@carrel/shared';
 
 export const percent = (f: number) => `${Math.round(f * 100)}%`;
 
@@ -32,7 +32,8 @@ export const madeLine = (p: Provenance | undefined): string => {
 export function editionLine(e: Edition): string {
   const parts = [
     `“${e.title}”`,
-    editionName(e),
+    editionName({ ...e, extent: 'full' }),
+    extentLabel(e) ? `${extentLabel(e).toLowerCase()}, not the full book` : '',
     e.kind === 'ebook' ? (e.pageCount ? `${e.pageCount} pages` : '') : '',
     e.kind === 'audiobook' ? `${clock(e.durationMs ?? 0)} long, ${e.format.toUpperCase()}` : '',
     e.hasTranscript ? 'has a transcript' : '',

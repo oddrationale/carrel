@@ -25,7 +25,14 @@ import {
   type LinkCandidate,
   type LinkDecision,
 } from '../lib/normalize.js';
-import { parseEpub, parseOpfMetadata, type BookMeta, type EpubSegment } from './epub.js';
+import type { StoredProvenance } from '../db/schema.js';
+import {
+  parseEpub,
+  parseOpfMetadata,
+  publicationYear,
+  type BookMeta,
+  type EpubSegment,
+} from './epub.js';
 import { parsePdf } from './pdf.js';
 import { extractCover, ffprobe, resizeImage, type ProbeResult } from './media-tools.js';
 import {
@@ -42,6 +49,23 @@ export interface SourceInfo {
 }
 
 export type ImportOutcome = 'imported' | 'skipped' | 'duplicate' | 'unreadable';
+
+/** What adding a unit did. */
+export interface AddedUnit {
+  bookId: string;
+  editionId: string;
+  /** false = it joined a book that was already in the library */
+  newBook: boolean;
+  /** The book already had an edition in this format, so this may be a second copy */
+  secondCopy: boolean;
+  /** The file had no title, so its name was used */
+  noTitle?: boolean;
+  /** Another book this might be the same as */
+  maybeSameAs?: string;
+}
+export type ImportResult =
+  | { outcome: 'imported'; added: AddedUnit }
+  | { outcome: Exclude<ImportOutcome, 'imported'> };
 
 export const MIME: Record<string, string> = {
   '.epub': 'application/epub+zip',
@@ -156,7 +180,7 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
     base.authors = splitPeople(t.album_artist ?? t.artist ?? t.author ?? t.composer);
     if (!base.authors.length && t.artist) base.authors = splitPeople(t.artist);
     base.narrators = splitPeople(narratorFromTags(t));
-    const year = Number(/(\d{4})/.exec(t.date ?? t.year ?? '')?.[1]);
+    const year = publicationYear(t.date ?? t.year);
     if (year) base.meta.year = year;
     if (t.description || t.comment) {
       const d = (t.description ?? t.comment)!;
@@ -345,8 +369,8 @@ async function recordSourceFiles(
   }
 }
 
-export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Promise<ImportOutcome> {
-  const { sql, config } = ctx;
+export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Promise<ImportResult> {
+  const { sql } = ctx;
   const caption = `${FORMAT_LABEL[unit.format] ?? 'File'}, from ${source.label}`;
   const displayName = path.basename(unit.path);
 
@@ -360,7 +384,7 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
     const k = knownMap.get(f.path);
     return k && Number(k.size_bytes) === f.size && Math.abs(Number(k.mtime_ms) - f.mtimeMs) < 1;
   });
-  if (unchanged) return 'skipped';
+  if (unchanged) return { outcome: 'skipped' };
 
   // 2. Hash.
   const shas: string[] = [];
@@ -396,7 +420,7 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
       shas,
       samePath ? existing.id : null,
     );
-    return samePath ? 'skipped' : 'duplicate';
+    return { outcome: samePath ? 'skipped' : 'duplicate' };
   }
 
   // 4. Parse.
@@ -415,8 +439,53 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
       sourcePath: unit.path,
     });
     await recordSourceFiles(sql, unit, source.id, 'unreadable', shas, null);
-    return 'unreadable';
+    return { outcome: 'unreadable' };
   }
+
+  const added = await addUnit(ctx, {
+    unit,
+    parsed,
+    shas,
+    contentHash,
+    sourceId: source.id,
+    label: source.label,
+    sourcePath: unit.path,
+    name: displayName,
+    provenance: { madeBy: 'import' },
+  });
+  await recordSourceFiles(sql, unit, source.id, 'imported', shas, added.editionId);
+  return { outcome: 'imported', added };
+}
+
+export interface NewUnit {
+  unit: Unit;
+  parsed: Parsed;
+  shas: string[];
+  contentHash: string;
+  /** The source folder it was found in, if any */
+  sourceId?: string;
+  /** Where it came from, for Needs a look: a source's name, or who added it */
+  label: string;
+  sourcePath?: string;
+  /** The file's own name, shown when it has no title */
+  name: string;
+  provenance: StoredProvenance;
+  editionId?: string;
+}
+
+/**
+ * Put a parsed file (or folder of audio) in the library: join the book it belongs to or make a new
+ * one, copy the files, and list anything doubtful under Needs a look. The originals stay as they are.
+ */
+export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
+  const { sql, config } = ctx;
+  const { unit, parsed, shas, contentHash } = n;
+  const caption = `${FORMAT_LABEL[unit.format] ?? 'File'}, from ${n.label}`;
+  const look = {
+    sourceLabel: n.label,
+    caption,
+    ...(n.sourcePath ? { sourcePath: n.sourcePath } : {}),
+  };
 
   // 5. Link.
   const firstAuthor = parsed.authors[0];
@@ -498,7 +567,7 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
   }
 
   // 7. Database rows.
-  const editionId = randomUUID();
+  const editionId = n.editionId ?? randomUUID();
   const sizeBytes = unit.files.reduce((n, f) => n + f.size, 0);
   const meta = parsed.meta;
   const colors = coverColors(title);
@@ -529,8 +598,8 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
           source_id, content_hash, provenance)
         values (${editionId}::uuid, ${bookId}::uuid, ${unit.kind}, ${unit.format}, ${parsed.editionTitle}, ${parsed.narrators},
           ${parsed.durationMs ?? null}, ${sizeBytes}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
-          ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${source.id}::uuid, ${contentHash},
-          ${q.json({ madeBy: 'import' } as never)})`;
+          ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${n.sourceId ?? null}, ${contentHash},
+          ${q.json(n.provenance as never)})`;
       for (const c of copied) {
         const ext = path.extname(c.src.path).toLowerCase();
         const track = parsed.tracks[c.index];
@@ -565,23 +634,23 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
   await writeBookJson(ctx, bookId).catch((e) =>
     log.warn('book.json write failed', { error: String(e) }),
   );
-  await recordSourceFiles(sql, unit, source.id, 'imported', shas, editionId);
 
   // 9. Needs a look.
+  let secondCopy = false;
   if (decision.type === 'same') {
     const [twin] =
-      await sql`select 1 from editions where book_id = ${bookId}::uuid and kind = ${unit.kind} and format = ${unit.format} and id <> ${editionId}::uuid`;
+      await sql`select 1 from editions where book_id = ${bookId}::uuid and kind = ${unit.kind} and format = ${unit.format}
+        and extent = 'full' and id <> ${editionId}::uuid`;
     if (twin) {
+      secondCopy = true;
       await addNeedsLook(sql, {
+        ...look,
         kind: 'duplicate',
         title,
         reason: 'Looks like a second copy',
-        sourceLabel: source.label,
-        caption,
         bookId,
         editionId,
         action: 'merge',
-        sourcePath: unit.path,
       });
     }
   } else if (decision.type === 'uncertain') {
@@ -589,27 +658,23 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
       { title: string }[]
     >`select title from books where id = ${decision.candidateBookId}::uuid`;
     await addNeedsLook(sql, {
+      ...look,
       kind: 'uncertain_match',
       title,
       reason: `Might be the same book as “${cand?.title ?? 'another book'}”`,
-      sourceLabel: source.label,
-      caption,
       bookId,
       candidateBookId: decision.candidateBookId,
       action: 'merge',
-      sourcePath: unit.path,
     });
   }
   if (parsed.titleMissing) {
     await addNeedsLook(sql, {
+      ...look,
       kind: 'missing_details',
-      title: displayName,
+      title: n.name,
       reason: 'No details found',
-      sourceLabel: source.label,
-      caption,
       bookId,
       action: 'find_details',
-      sourcePath: unit.path,
     });
   }
 
@@ -621,5 +686,12 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
     bookId,
   });
   void publish(sql, { type: 'library', data: { reason: 'imported', bookId } });
-  return 'imported';
+  return {
+    bookId,
+    editionId,
+    newBook: isNewBook,
+    secondCopy,
+    ...(parsed.titleMissing ? { noTitle: true } : {}),
+    ...(decision.type === 'uncertain' ? { maybeSameAs: decision.candidateBookId } : {}),
+  };
 }

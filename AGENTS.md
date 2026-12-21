@@ -22,6 +22,7 @@ to this repo (`git clone https://github.com/oddrationale/carrel.wiki.git`). To r
 | [Technical-design](https://github.com/oddrationale/carrel/wiki/Technical-design) | touch architecture, data model, jobs, auth or storage |
 | [First-build-plan](https://github.com/oddrationale/carrel/wiki/First-build-plan) | need the original API contract and module boundaries |
 | [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) | change the API: every addition since the first build is listed there |
+| [AI-agent](https://github.com/oddrationale/carrel/wiki/AI-agent) | work on the MCP server, skills, agents or the AI plan |
 | [Narration-and-read-along](https://github.com/oddrationale/carrel/wiki/Narration-and-read-along) | work on AI narration, OpenRouter, spending or read-along |
 | [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions) | write UI or copy: screens, wording, tokens, behaviour |
 | [Design-assets](https://github.com/oddrationale/carrel/wiki/Design-assets) | need the clickable prototype, the screenshots or the design-system files |
@@ -89,7 +90,11 @@ scripts/          dev helpers and the sample-library fetcher
   ship with `mise run update -- "message"`.
 - **Copy and UI** follow [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions):
   plain, calm wording; no streaks or nagging; heavy or paid work always asks first and shows the cost.
-- **AI is opt-in.** Nothing may call an outside service unless the owner turned AI on and approved
-  the job. Paid work must respect the job ceiling and the monthly limit.
+- **AI is opt-in.** Carrel itself may call an AI provider only when the owner turned AI on and approved
+  the job, and paid work must respect the job ceiling and the monthly limit (until the narration job is
+  removed, #73). The MCP server at `/mcp` is not behind the AI setting: it never calls an AI provider.
+  Outside agents (Claude Code, Codex) use their own models and keys, and Carrel's skills ask before
+  paid work and record its cost in provenance. The plan is MCP first, then the built-in librarian
+  ([AI-agent](https://github.com/oddrationale/carrel/wiki/AI-agent#plan)).
 - **Never commit secrets** (`.env`, keystores, tokens, `deploy.env`). Tests use fake keys.
 - Tests live in each package's `test/` folder (Vitest via `vp test`). Add or update tests with your change.

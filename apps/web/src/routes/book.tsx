@@ -175,7 +175,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
                 className="danger"
                 onClick={() => (close(), setDialog('delete'))}
               >
-                <Trash2 size={20} strokeWidth={1.75} /> Delete
+                <Trash2 size={20} strokeWidth={1.75} /> Move to trash
               </button>
             </>
           )}
@@ -785,7 +785,16 @@ function DeleteDialog({
       void qc.invalidateQueries({ queryKey: ['library'] });
       void qc.invalidateQueries({ queryKey: ['study'] });
       await navigate({ to: '/', search: {} });
-      say(`Deleted “${book.title}”.`);
+      say(`Moved “${book.title}” to the trash.`, 'Undo', () => {
+        void api
+          .restoreBook(book.id)
+          .then(() => {
+            void qc.invalidateQueries({ queryKey: ['library'] });
+            void qc.invalidateQueries({ queryKey: ['study'] });
+            say(`Put “${book.title}” back.`);
+          })
+          .catch((e: unknown) => say(errorMessage(e)));
+      });
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -793,7 +802,7 @@ function DeleteDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Delete this book?"
+      title="Move to trash?"
       footer={
         <>
           <span className="flex-1" />
@@ -806,18 +815,17 @@ function DeleteDialog({
             onClick={() => del.mutate()}
             disabled={del.isPending}
           >
-            Delete
+            Move to trash
           </button>
         </>
       }
     >
       <p className="text-body">
-        “{book.title}” by {authorLine(book.authors)} leaves your library, with its reading and
-        listening places and its {plural(book.deck.total, 'flashcard')}.
+        “{book.title}” by {authorLine(book.authors)} leaves your library. It waits in the trash with
+        its reading and listening places, flashcards and shelves, so you can put it back.
       </p>
       <p className="mt-3 text-caption text-text-muted">
-        Carrel deletes its copy in the library folder. The original files in your sources aren’t
-        touched, so remove them there too or the book comes back on the next scan.
+        Find it in Settings → Trash. The original files in your sources aren’t touched.
       </p>
     </Dialog>
   );

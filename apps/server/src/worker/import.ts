@@ -233,7 +233,7 @@ async function linkCandidates(sql: postgres.Sql, normTitle: string): Promise<Lin
   if (!normTitle) return [];
   const rows = await sql<{ id: string; norm_title: string; norm_author: string; sim: number }[]>`
     select id, norm_title, norm_author, similarity(norm_title, ${normTitle})::float8 as sim from books
-    where norm_title = ${normTitle} or norm_title % ${normTitle}
+    where deleted_at is null and (norm_title = ${normTitle} or norm_title % ${normTitle})
     order by sim desc limit 10`;
   return rows.map((r) => ({
     bookId: r.id,
@@ -369,11 +369,14 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
     shas.length === 1 ? shas[0]! : createHash('sha256').update(shas.join('\n')).digest('hex');
 
   // 3. Same content already imported?
-  const [existing] = await sql<{ id: string; book_id: string; title: string }[]>`
-    select e.id, e.book_id, b.title from editions e join books b on b.id = e.book_id where e.content_hash = ${contentHash} limit 1`;
+  // A copy of a book in the trash isn't imported again (restore it from the trash instead).
+  const [existing] = await sql<{ id: string; book_id: string; title: string; trashed: boolean }[]>`
+    select e.id, e.book_id, b.title, b.deleted_at is not null as trashed
+    from editions e join books b on b.id = e.book_id where e.content_hash = ${contentHash}
+    order by (b.deleted_at is null) desc limit 1`;
   if (existing) {
     const samePath = unit.files.every((f, i) => knownMap.get(f.path)?.sha256 === shas[i]);
-    if (!samePath) {
+    if (!samePath && !existing.trashed) {
       await addNeedsLook(sql, {
         kind: 'duplicate',
         title: existing.title,

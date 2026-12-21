@@ -378,10 +378,21 @@ export default function LibraryScreen() {
       ) : data && data.total === 0 ? (
         <View className="gap-1 px-4 pt-8">
           <Text variant="heading">Your library is empty</Text>
-          <Text muted>
-            Put ebooks or audiobooks in a watched folder on your server. They show up here on their
-            own.
-          </Text>
+          {data.trashCount ? (
+            <>
+              <Text muted>
+                {data.trashCount === 1 ? '1 book is' : `${data.trashCount} books are`} in the trash.
+              </Text>
+              <View className="pt-3">
+                <Button label="Open the trash" onPress={() => router.push('/trash')} />
+              </View>
+            </>
+          ) : (
+            <Text muted>
+              Put ebooks or audiobooks in a watched folder on your server. They show up here on
+              their own.
+            </Text>
+          )}
         </View>
       ) : data ? (
         <>

@@ -24,7 +24,7 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           # Only what the checks and tests need: no Java or Android SDK.
-          install_args: node pnpm vp ffmpeg
+          install_args: node pnpm vp ffmpeg postgres
       - run: pnpm install --frozen-lockfile
       # Same as `mise run setup:js`: type-aware lint reads the shared packages' built types.
       - run: pnpm run build:packages

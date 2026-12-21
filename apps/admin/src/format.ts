@@ -1,5 +1,8 @@
 /** Plain-text output for the admin CLI. Pure functions, so they can be tested without a server. */
 import type {
+  Backup,
+  BackupsResponse,
+  TrashResponse,
   AiSpending,
   BookDetail,
   BookSummary,
@@ -114,6 +117,56 @@ export function formatBooks(books: BookSummary[], total: number): string {
   });
   if (total > books.length) lines.push(`… and ${total - books.length} more`);
   return lines.join('\n');
+}
+
+export function formatBytes(n: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${i === 0 || v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+const when = (iso: string) => iso.replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, ' UTC');
+
+export function formatBackup(b: Backup, offsite: boolean): string {
+  const bits = [shortId(b.id), when(b.createdAt), b.kind.padEnd(6), b.status];
+  if (b.sizeBytes) bits.push(formatBytes(b.sizeBytes));
+  if (b.status === 'done' && offsite)
+    bits.push(b.uploaded ? 'copied off the server' : 'NOT copied off the server');
+  let line = bits.join('  ');
+  if (b.error) line += `\n          error: ${b.error}`;
+  if (b.uploadError) line += `\n          upload: ${b.uploadError}`;
+  return line;
+}
+
+export function formatBackups(r: BackupsResponse): string {
+  const lines = [
+    `Schedule: ${r.schedule ?? 'off'} · keeps ${r.keepDaily} daily and ${r.keepWeekly} weekly`,
+    `Off-server copies: ${r.offsite ? 'on (S3-compatible bucket)' : 'off (backups are only on the server)'}`,
+    '',
+  ];
+  if (!r.items.length) lines.push('No backups yet.');
+  for (const b of r.items) lines.push(formatBackup(b, r.offsite));
+  return lines.join('\n');
+}
+
+export function formatTrash(t: TrashResponse): string {
+  const head =
+    t.days > 0
+      ? `Books stay in the trash for ${t.days} days.`
+      : 'The trash never empties on its own.';
+  if (!t.items.length) return `${head}\nThe trash is empty.`;
+  return [
+    head,
+    ...t.items.map(
+      (b) =>
+        `${shortId(b.id)}  ${b.title}${b.authors.length ? ` · ${authorNames(b)}` : ''}  (trashed ${when(b.trashedAt)}${b.deleteAfter ? `, deleted for good after ${when(b.deleteAfter)}` : ''})`,
+    ),
+  ].join('\n');
 }
 
 export function formatDuration(ms: number): string {

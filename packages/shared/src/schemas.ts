@@ -416,6 +416,51 @@ export const LibraryHome = z.object({
   recentlyAdded: z.array(BookSummary),
   total: z.number(),
   needsLookCount: z.number(),
+  /** Addition: books in the trash. */
+  trashCount: z.number().optional(),
+});
+
+// ---------------------------------------------------------------- Trash (addition)
+
+export const TrashItem = BookSummary.extend({
+  /** When the book went to the trash. */
+  trashedAt: isoTime,
+  /** When the worker deletes it for good; absent when the trash never empties on its own. */
+  deleteAfter: isoTime.optional(),
+});
+export const TrashResponse = z.object({
+  items: z.array(TrashItem),
+  /** Days a book stays in the trash before it's deleted for good; 0 means never. */
+  days: z.number(),
+});
+export const EmptyTrashResponse = z.object({ ok: z.literal(true), deleted: z.number() });
+
+// ---------------------------------------------------------------- Backups (addition)
+
+export const BackupKind = z.enum(['daily', 'weekly', 'manual']);
+export const BackupStatus = z.enum(['queued', 'running', 'done', 'failed']);
+export const Backup = z.object({
+  id,
+  kind: BackupKind,
+  status: BackupStatus,
+  createdAt: isoTime,
+  finishedAt: isoTime.optional(),
+  sizeBytes: z.number().optional(),
+  error: z.string().optional(),
+  /** The off-server copy is in the bucket. */
+  uploaded: z.boolean(),
+  uploadError: z.string().optional(),
+  /** Download link while the file is on the server. */
+  downloadUrl: z.string().optional(),
+});
+export const BackupsResponse = z.object({
+  items: z.array(Backup),
+  /** Cron schedule of automatic backups, or null when they are off. */
+  schedule: z.string().nullable(),
+  /** Whether an S3-compatible bucket is set up for off-server copies. */
+  offsite: z.boolean(),
+  keepDaily: z.number(),
+  keepWeekly: z.number(),
 });
 
 export const BookSort = z.enum(['title', 'added', 'author']);
@@ -756,6 +801,13 @@ export type LoginRequest = z.infer<typeof LoginRequest>;
 export type AuthResponse = z.infer<typeof AuthResponse>;
 export type MeResponse = z.infer<typeof MeResponse>;
 export type LibraryHome = z.infer<typeof LibraryHome>;
+export type TrashItem = z.infer<typeof TrashItem>;
+export type TrashResponse = z.infer<typeof TrashResponse>;
+export type EmptyTrashResponse = z.infer<typeof EmptyTrashResponse>;
+export type BackupKind = z.infer<typeof BackupKind>;
+export type BackupStatus = z.infer<typeof BackupStatus>;
+export type Backup = z.infer<typeof Backup>;
+export type BackupsResponse = z.infer<typeof BackupsResponse>;
 export type BookSort = z.infer<typeof BookSort>;
 export type BooksQuery = z.input<typeof BooksQuery>;
 export type BooksResponse = z.infer<typeof BooksResponse>;

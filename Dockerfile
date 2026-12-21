@@ -43,8 +43,17 @@ FROM ${NODE_IMAGE} AS runtime
 ARG CARREL_VERSION=0.1.0
 LABEL org.opencontainers.image.source="https://github.com/oddrationale/carrel" \
       org.opencontainers.image.licenses="MIT"
+# Postgres client tools for backups (pg_dump, pg_restore, psql) from the PostgreSQL apt repository:
+# Debian's own are older than the pg17 database and can't dump it. PG_MAJOR must match the database.
+ARG PG_MAJOR=17
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates \
+ && install -d /usr/share/postgresql-common/pgdg \
+ && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+ && . /etc/os-release \
+ && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-client-${PG_MAJOR} \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /data/library /data/sources \
  && chown -R node:node /data

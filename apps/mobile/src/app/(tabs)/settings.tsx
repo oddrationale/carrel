@@ -217,6 +217,14 @@ export default function SettingsScreen() {
           chevron
           onPress={() => router.push('/sources')}
         />
+        {home.data?.trashCount !== undefined ? (
+          <ListRow
+            title="Trash"
+            caption={home.data.trashCount ? plural(home.data.trashCount, 'book') : 'Empty'}
+            chevron
+            onPress={() => router.push('/trash')}
+          />
+        ) : null}
 
         <GroupLabel>Study</GroupLabel>
         <ListRow

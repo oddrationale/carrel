@@ -353,6 +353,9 @@ importers:
       '@langchain/langgraph-checkpoint-postgres':
         specifier: ^1.2.0
         version: 1.2.0(@langchain/core@1.5.6(@opentelemetry/api@1.10.0)(ws@8.23.4))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.10.0)(ws@8.23.4)))
+      aws4fetch:
+        specifier: ^1.0.20
+        version: 1.0.20
       chokidar:
         specifier: ^6.0.1
         version: 6.0.1
@@ -2811,6 +2814,9 @@ packages:
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
     engines: {node: '>=12'}
+
+  aws4fetch@1.0.20:
+    resolution: {integrity: sha512-/djoAN709iY65ETD6LKCtyyEI04XIBP5xVvfmNxsEP0uJB5tyaGBztSryRr4HqMStr9R06PisQE7m9zDTXKu6g==}
 
   babel-plugin-polyfill-corejs2@0.4.17:
     resolution: {integrity: sha512-aTyf30K/rqAsNwN76zYrdtx8obu0E4KoUME29B1xj+B3WxgvWkp943vYQ+z8Mv3lw9xHXMHpvSPOBxzAkIa94w==}
@@ -7163,6 +7169,8 @@ snapshots:
   asap@2.0.6: {}
 
   assertion-error@2.0.1: {}
+
+  aws4fetch@1.0.20: {}
 
   babel-plugin-polyfill-corejs2@0.4.17(@babel/core@7.29.21(supports-color@8.1.1))(supports-color@8.1.1):
     dependencies:

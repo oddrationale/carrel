@@ -213,6 +213,12 @@ export function useAuthors() {
   return useQuery({ queryKey: [key, 'authors'], queryFn: () => client.authors() });
 }
 
+export function useTrash() {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'trash'], queryFn: () => client.trash() });
+}
+
 export function useShelves() {
   const { client } = useSession();
   const key = useKey();
@@ -264,6 +270,9 @@ export function useInvalidateLibrary() {
         'shelves',
         'sources',
         'needs-a-look',
+        'trash',
+        'decks',
+        'study-summary',
       ].map((k) => qc.invalidateQueries({ queryKey: [key, k] })),
     );
 }

@@ -173,7 +173,8 @@ async function deckSummaries(
 ): Promise<DeckSummary[]> {
   const { sql } = ctx;
   const decks = await sql<{ id: string; book_id: string; title: string }[]>`
-    select d.id, d.book_id, b.title from decks d join books b on b.id = d.book_id where ${where} order by b.sort_title`;
+    select d.id, d.book_id, b.title from decks d join books b on b.id = d.book_id
+    where b.deleted_at is null and ${where} order by b.sort_title`;
   const counts = await deckCountsForBooks(
     ctx,
     decks.map((d) => d.book_id),
@@ -214,7 +215,9 @@ export async function getDeck(
 
 export async function createCard(ctx: Ctx, req: CreateCardRequest): Promise<Card> {
   const { sql } = ctx;
-  const [book] = await sql<{ id: string }[]>`select id from books where id = ${req.bookId}::uuid`;
+  const [book] = await sql<
+    { id: string }[]
+  >`select id from books where id = ${req.bookId}::uuid and deleted_at is null`;
   if (!book) throw notFound('Book not found.');
   const deckId = await ensureDeck(ctx, req.bookId);
   const s = newSchedule();
@@ -251,13 +254,13 @@ async function queue(ctx: Ctx, deckId: string | undefined, now: Date) {
   const deckFilter = deckId ? sql`and c.deck_id = ${deckId}::uuid` : sql``;
   const allowance = await newAllowance(ctx, now);
   const due = await sql<CardRow[]>`
-    select c.*, b.title as book_title from cards c join books b on b.id = c.book_id
+    select c.*, b.title as book_title from cards c join books b on b.id = c.book_id and b.deleted_at is null
     where not c.suspended and c.state > 0 and c.due <= ${now} ${deckFilter}
     order by c.due, c.id`;
   const fresh =
     allowance > 0
       ? await sql<CardRow[]>`
-        select c.*, b.title as book_title from cards c join books b on b.id = c.book_id
+        select c.*, b.title as book_title from cards c join books b on b.id = c.book_id and b.deleted_at is null
         where not c.suspended and c.state = 0 ${deckFilter}
         order by c.created_at, c.id limit ${allowance}`
       : [];
@@ -370,12 +373,13 @@ export async function studySummary(ctx: Ctx, now = new Date()): Promise<StudySum
   };
   if (!all.length) {
     const [next] = await sql<{ due: Date; book_title: string }[]>`
-      select c.due, b.title as book_title from cards c join books b on b.id = c.book_id
+      select c.due, b.title as book_title from cards c join books b on b.id = c.book_id and b.deleted_at is null
       where not c.suspended and c.state > 0 and c.due > ${now} order by c.due limit 1`;
     if (next && next.due.getTime() - now.getTime() <= 24 * 3600 * 1000) {
       const windowEnd = new Date(next.due.getTime() + 15 * 60 * 1000);
       const [cnt] = await sql<{ n: number }[]>`
-        select count(*)::int as n from cards where not suspended and state > 0 and due > ${now} and due <= ${windowEnd}`;
+        select count(*)::int as n from cards c join books b on b.id = c.book_id and b.deleted_at is null
+        where not c.suspended and c.state > 0 and c.due > ${now} and c.due <= ${windowEnd}`;
       out.soon = {
         count: cnt?.n ?? 1,
         bookTitle: next.book_title,
@@ -412,7 +416,8 @@ export async function studyStats(ctx: Ctx, now = new Date()): Promise<StudyStats
     select distinct to_char((reviewed_at at time zone ${TZ})::date, 'YYYY-MM-DD') as d
     from ${live(sql)} lr where reviewed_at >= ${d120} order by d`;
   const dueRows = await sql<{ due: Date }[]>`
-    select due from cards where not suspended and state > 0 and due < ${new Date(today.getTime() + 14 * 86400_000)}`;
+    select c.due from cards c join books b on b.id = c.book_id and b.deleted_at is null
+    where not c.suspended and c.state > 0 and c.due < ${new Date(today.getTime() + 14 * 86400_000)}`;
   const forecast: { date: string; count: number }[] = [];
   const index = new Map<string, number>();
   for (let i = 0; i < 14; i++) {

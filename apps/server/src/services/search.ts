@@ -45,10 +45,10 @@ export async function search(
                     from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), 0),
           case when b.title ilike ${like} then 1 else 0 end) as score
       from books b
-      where b.title ilike ${like}
+      where b.deleted_at is null and (b.title ilike ${like}
          or b.title % ${query} or ${query} <% b.title
          or exists (select 1 from book_authors ba join authors a on a.id = ba.author_id
-                    where ba.book_id = b.id and (a.name ilike ${like} or a.name % ${query} or ${query} <% a.name))
+                    where ba.book_id = b.id and (a.name ilike ${like} or a.name % ${query} or ${query} <% a.name)))
       order by score desc, b.sort_title
       limit 20`;
     books = await summariesByIds(
@@ -58,6 +58,8 @@ export async function search(
   }
 
   const bookFilter = opts.bookId ? sql`and e.book_id = ${opts.bookId}::uuid` : sql``;
+  // Leave out passages from books in the trash.
+  const notTrashed = sql`and not exists (select 1 from books tb where tb.id = e.book_id and tb.deleted_at is not null)`;
   const passages = await sql<
     {
       book_id: string;
@@ -74,7 +76,7 @@ export async function search(
       select s.id, s.edition_id, s.spine_index, s.spine_href, s.para, s.chapter_label, s.text, e.book_id,
              ts_rank_cd(s.tsv, q.tsq) as rank
       from text_segments s join editions e on e.id = s.edition_id, q
-      where s.tsv @@ q.tsq ${bookFilter}
+      where s.tsv @@ q.tsq ${bookFilter} ${notTrashed}
       order by ${opts.bookId ? sql`s.spine_index, s.para` : sql`rank desc, s.edition_id, s.spine_index, s.para`}
       limit ${limit} offset ${offset}
     )
@@ -87,7 +89,7 @@ export async function search(
   const totals = await sql<{ book_id: string; total: number }[]>`
     select e.book_id, count(*)::int as total
     from text_segments s join editions e on e.id = s.edition_id
-    where s.tsv @@ websearch_to_tsquery('english', ${query}) ${bookFilter}
+    where s.tsv @@ websearch_to_tsquery('english', ${query}) ${bookFilter} ${notTrashed}
     group by e.book_id order by total desc`;
 
   return {

@@ -11,7 +11,7 @@ import {
   normalizeTitle,
   sortTitle,
 } from '../lib/normalize.js';
-import { bookDetail } from './books.js';
+import { bookDetail, notAboutTrashed } from './books.js';
 import { absInLibrary, moveBookFolder, removeBookFolder, writeBookJson } from './library.js';
 import { publish } from '../lib/events.js';
 import { ensureDeck } from './study.js';
@@ -49,7 +49,7 @@ export async function patchBook(ctx: Ctx, id: string, req: PatchBookRequest): Pr
   const { sql } = ctx;
   const [b] = await sql<
     { id: string; title: string }[]
-  >`select id, title from books where id = ${id}::uuid`;
+  >`select id, title from books where id = ${id}::uuid and deleted_at is null`;
   if (!b) throw notFound('Book not found.');
   await sql.begin(async (tx) => {
     if (req.title !== undefined) {
@@ -72,6 +72,7 @@ export async function patchBook(ctx: Ctx, id: string, req: PatchBookRequest): Pr
   return bookDetail(ctx, id);
 }
 
+/** Delete a book for good: its database rows and its folder in the library. (The API trashes first.) */
 export async function deleteBook(ctx: Ctx, id: string): Promise<void> {
   const { sql } = ctx;
   const [b] = await sql<{ folder: string }[]>`select folder from books where id = ${id}::uuid`;
@@ -91,6 +92,7 @@ export async function listAuthors(ctx: Ctx) {
   return ctx.sql<{ id: string; name: string; bookCount: number }[]>`
     select a.id, a.name, count(ba.book_id)::int as "bookCount"
     from authors a join book_authors ba on ba.author_id = a.id
+      join books b on b.id = ba.book_id and b.deleted_at is null
     group by a.id order by a.sort_name`;
 }
 
@@ -115,7 +117,8 @@ export async function coverFile(
 
 export async function listShelves(ctx: Ctx): Promise<Shelf[]> {
   return ctx.sql<Shelf[]>`
-    select s.id, s.name, (select count(*)::int from shelf_books sb where sb.shelf_id = s.id) as "bookCount"
+    select s.id, s.name, (select count(*)::int from shelf_books sb join books b on b.id = sb.book_id
+      where sb.shelf_id = s.id and b.deleted_at is null) as "bookCount"
     from shelves s order by lower(s.name)`;
 }
 
@@ -134,7 +137,7 @@ export async function deleteShelf(ctx: Ctx, id: string): Promise<void> {
 export async function addToShelf(ctx: Ctx, shelfId: string, bookId: string): Promise<void> {
   const [s] = await ctx.sql`select 1 from shelves where id = ${shelfId}::uuid`;
   if (!s) throw notFound('Shelf not found.');
-  const [b] = await ctx.sql`select 1 from books where id = ${bookId}::uuid`;
+  const [b] = await ctx.sql`select 1 from books where id = ${bookId}::uuid and deleted_at is null`;
   if (!b) throw notFound('Book not found.');
   await ctx.sql`insert into shelf_books (shelf_id, book_id) values (${shelfId}::uuid, ${bookId}::uuid) on conflict do nothing`;
 }
@@ -164,7 +167,7 @@ interface NeedsRow {
 export async function listNeedsLook(ctx: Ctx): Promise<NeedsLook[]> {
   const rows = await ctx.sql<
     NeedsRow[]
-  >`select * from needs_look where status = 'open' order by created_at desc`;
+  >`select * from needs_look n where n.status = 'open' and ${notAboutTrashed(ctx.sql)} order by n.created_at desc`;
   return rows.map((r) => {
     const n: NeedsLook = {
       id: r.id,

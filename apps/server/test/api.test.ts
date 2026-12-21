@@ -3,7 +3,7 @@
  * library, search in text, file ranges, progress, cards, review (Again = 10 min) and undo.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
@@ -13,6 +13,8 @@ import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { Ctx } from '../src/services/context.js';
 import { runScan } from '../src/worker/index.js';
+import { emptyOldTrash } from '../src/services/trash.js';
+import { runBackup } from '../src/services/backups.js';
 
 function makeEpub(file: string, opts: { title: string; author: string; paragraphs: string[] }) {
   const chapter = `<?xml version="1.0" encoding="utf-8"?>
@@ -139,6 +141,7 @@ beforeAll(async () => {
     sourcesDir: sources,
     webDir: path.join(root, 'no-web'),
     readerDir: path.join(root, 'no-reader'),
+    backupDir: path.join(root, 'backups'),
     autoSource: true,
   };
   await runMigrations(dbUrl, config.migrationsDir);
@@ -358,9 +361,116 @@ describe('API smoke test', () => {
     expect((await call('GET', '/')).status).toBe(200); // web not built: placeholder page, no crash
   });
 
-  it('deletes a book from the library without re-importing it', async () => {
+  it('backs up the database on request and serves the file', async () => {
+    const queued = await call('POST', '/api/v1/backups');
+    expect(queued.json).toMatchObject({ kind: 'manual', status: 'queued', uploaded: false });
+    // A second request while one is waiting returns the same backup.
+    expect((await call('POST', '/api/v1/backups')).json.id).toBe(queued.json.id);
+    const done = await runBackup(ctx, queued.json.id);
+    expect(done).toMatchObject({ status: 'done', uploaded: false });
+    expect(done.sizeBytes).toBeGreaterThan(1000);
+    const list = await call('GET', '/api/v1/backups');
+    expect(list.json).toMatchObject({
+      schedule: '0 3 * * *',
+      offsite: false,
+      keepDaily: 7,
+      keepWeekly: 4,
+    });
+    expect(list.json.items[0].downloadUrl).toBe(`/api/v1/backups/${done.id}/download`);
+    const file = await call('GET', list.json.items[0].downloadUrl);
+    expect(file.status).toBe(200);
+    expect(file.headers.get('content-disposition')).toContain('.dump');
+    expect(file.text.startsWith('PGDMP')).toBe(true);
+    expect((await call('GET', `/api/v1/backups/${crypto.randomUUID()}/download`)).status).toBe(404);
+  });
+
+  it('moves a book to the trash and restores it with its places, cards and shelves', async () => {
+    const before = await call('GET', `/api/v1/books/${bookId}`);
+    expect(before.json.shelves).toHaveLength(1);
+    expect(before.json.deck.total).toBeGreaterThan(0);
+    expect(before.json.reading).toBeTruthy();
+    const dueBefore = (await call('GET', '/api/v1/review/next')).json.remaining;
+    expect(dueBefore).toBeGreaterThan(0);
+
     expect((await call('DELETE', `/api/v1/books/${bookId}`)).json).toEqual({ ok: true });
+    const home = await call('GET', '/api/v1/library/home');
+    expect(home.json).toMatchObject({ total: 0, trashCount: 1, needsLookCount: 1 });
+    expect((await call('GET', '/api/v1/books')).json.total).toBe(0);
+    expect((await call('GET', `/api/v1/books/${bookId}`)).status).toBe(404);
+    expect((await call('PATCH', `/api/v1/books/${bookId}`, { title: 'X' })).status).toBe(404);
+    const found = await call('GET', `/api/v1/search?q=${encodeURIComponent('rabbit-hole')}`);
+    expect(found.json).toMatchObject({ books: [], passages: [] });
+    expect((await call('GET', '/api/v1/shelves')).json.items[0].bookCount).toBe(0);
+    expect((await call('GET', '/api/v1/authors')).json.items).toEqual([]);
+    expect((await call('GET', '/api/v1/decks')).json.items).toEqual([]);
+    expect((await call('GET', '/api/v1/review/next')).json.remaining).toBe(0);
+    // The scan neither imports it again nor flags its source files.
+    expect((await runScan(ctx, null, null)).imported).toBe(0);
+
+    const trash = await call('GET', '/api/v1/trash');
+    expect(trash.json.days).toBe(30);
+    expect(trash.json.items).toHaveLength(1);
+    const item = trash.json.items[0];
+    expect(item).toMatchObject({ id: bookId, title: before.json.title });
+    expect(Date.parse(item.deleteAfter) - Date.parse(item.trashedAt)).toBe(30 * 86_400_000);
+
+    expect((await call('POST', `/api/v1/trash/${bookId}/restore`)).json).toEqual({ ok: true });
+    expect((await call('POST', `/api/v1/trash/${bookId}/restore`)).status).toBe(404);
+    const back = await call('GET', `/api/v1/books/${bookId}`);
+    expect(back.json.shelves).toEqual(before.json.shelves);
+    expect(back.json.deck).toEqual(before.json.deck);
+    expect(back.json.reading).toEqual(before.json.reading);
+    expect(back.json.editions).toHaveLength(2);
+    expect((await call('GET', '/api/v1/library/home')).json).toMatchObject({
+      total: 1,
+      trashCount: 0,
+    });
+    expect((await call('GET', '/api/v1/review/next')).json.remaining).toBe(dueBefore);
+  });
+
+  it('refuses to trash a book with a job in progress', async () => {
+    const [job] = await ctx.sql<{ id: string }[]>`
+      insert into jobs (kind, status, label, book_id) values ('narration', 'paused', 'Narrating', ${bookId}::uuid)
+      returning id`;
+    const r = await call('DELETE', `/api/v1/books/${bookId}`);
+    expect(r.status).toBe(409);
+    expect(r.json.error.code).toBe('job_in_progress');
+    await ctx.sql`delete from jobs where id = ${job!.id}::uuid`;
+  });
+
+  it('deletes a book in the trash for good without re-importing it', async () => {
+    const [b] = await ctx.sql<
+      { folder: string }[]
+    >`select folder from books where id = ${bookId}::uuid`;
+    const folder = path.join(ctx.config.libraryDir, b!.folder);
+    expect(existsSync(folder)).toBe(true);
+    expect((await call('DELETE', `/api/v1/trash/${bookId}`)).status).toBe(404); // not in the trash
+    await call('DELETE', `/api/v1/books/${bookId}`);
+    expect((await call('DELETE', `/api/v1/trash/${bookId}`)).json).toEqual({ ok: true });
+    expect(existsSync(folder)).toBe(false);
+    expect((await call('GET', '/api/v1/trash')).json.items).toEqual([]);
     await runScan(ctx, null, null);
-    expect((await call('GET', '/api/v1/library/home')).json.total).toBe(0);
+    expect((await call('GET', '/api/v1/library/home')).json).toMatchObject({
+      total: 0,
+      trashCount: 0,
+    });
+  });
+
+  it('empties books that have been in the trash too long', async () => {
+    // A book of its own, trashed 31 days ago, and one trashed today.
+    const mk = async (title: string, daysAgo: number) => {
+      const [row] = await ctx.sql<{ id: string }[]>`
+        insert into books (title, sort_title, norm_title, folder, cover_color, deleted_at)
+        values (${title}, ${title}, ${title.toLowerCase()}, ${'Test/' + title}, '#333',
+          now() - make_interval(days => ${daysAgo})) returning id`;
+      return row!.id;
+    };
+    const old = await mk('Old', 31);
+    const recent = await mk('Recent', 1);
+    expect(await emptyOldTrash(ctx)).toBe(1);
+    const ids = (await call('GET', '/api/v1/trash')).json.items.map((i: any) => i.id);
+    expect(ids).toEqual([recent]);
+    expect(ids).not.toContain(old);
+    expect((await call('DELETE', '/api/v1/trash')).json).toEqual({ ok: true, deleted: 1 });
   });
 });

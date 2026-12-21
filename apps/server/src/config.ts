@@ -45,10 +45,65 @@ export interface Config {
   workDir: string;
   /** Longest single file of a narrated audiobook (default 8 hours); tests set it lower. */
   audiobookMaxPartMs?: number;
+  /** Days a book stays in the trash before the worker deletes it for good (TRASH_DAYS; 0 = never). */
+  trashDays: number;
+  /** Database backups (pg_dump files); default LIBRARY_DIR/.carrel-backups */
+  backupDir: string;
+  /** Cron for automatic backups (BACKUP_CRON, default 03:00 every day); null when set to "off". */
+  backupCron: string | null;
+  backupKeepDaily: number;
+  backupKeepWeekly: number;
+  /** Folder with pg_dump, pg_restore and psql when they aren't on PATH (PG_BIN_DIR). */
+  pgBinDir?: string;
+  /** Off-server copies of backups in an S3-compatible bucket (BACKUP_S3_*). */
+  backupS3?: S3Config;
+  /** Time zone for cron schedules (TZ). */
+  timezone: string;
+}
+
+export interface S3Config {
+  /** e.g. https://s3.us-west-002.backblazeb2.com or https://<account>.r2.cloudflarestorage.com */
+  endpoint: string;
+  bucket: string;
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  /** Key prefix inside the bucket, e.g. "carrel/" */
+  prefix: string;
+  /** Path-style URLs (endpoint/bucket/key); false uses bucket.endpoint/key. */
+  pathStyle: boolean;
+}
+
+function int(v: string | undefined, dflt: number): number {
+  const n = Number(v);
+  return v !== undefined && v.trim() !== '' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : dflt;
+}
+
+export function s3FromEnv(env: NodeJS.ProcessEnv): S3Config | undefined {
+  const endpoint = env.BACKUP_S3_ENDPOINT?.trim();
+  const bucket = env.BACKUP_S3_BUCKET?.trim();
+  const accessKeyId = env.BACKUP_S3_ACCESS_KEY_ID?.trim();
+  const secretAccessKey = env.BACKUP_S3_SECRET_ACCESS_KEY?.trim();
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return undefined;
+  let prefix = env.BACKUP_S3_PREFIX?.trim() ?? 'carrel/';
+  if (prefix && !prefix.endsWith('/')) prefix += '/';
+  return {
+    endpoint: (/^https?:\/\//.test(endpoint) ? endpoint : `https://${endpoint}`).replace(
+      /\/+$/,
+      '',
+    ),
+    bucket,
+    region: env.BACKUP_S3_REGION?.trim() || 'auto',
+    accessKeyId,
+    secretAccessKey,
+    prefix: prefix.replace(/^\/+/, ''),
+    pathStyle: bool(env.BACKUP_S3_PATH_STYLE, true),
+  };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const publicUrl = env.PUBLIC_URL ?? `http://localhost:${env.PORT ?? 3000}`;
+  const backupS3 = s3FromEnv(env);
   return {
     databaseUrl: env.DATABASE_URL ?? 'postgres://carrel:carrel@localhost:55432/carrel',
     publicUrl,
@@ -81,6 +136,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     workDir: path.resolve(
       env.WORK_DIR ?? path.join(env.LIBRARY_DIR ?? '/data/library', '.carrel-work'),
     ),
+    trashDays: int(env.TRASH_DAYS, 30),
+    backupDir: path.resolve(
+      env.BACKUP_DIR ?? path.join(env.LIBRARY_DIR ?? '/data/library', '.carrel-backups'),
+    ),
+    backupCron: ['off', 'false', 'no', '0', 'none'].includes(
+      (env.BACKUP_CRON ?? '').trim().toLowerCase(),
+    )
+      ? null
+      : env.BACKUP_CRON?.trim() || '0 3 * * *',
+    backupKeepDaily: int(env.BACKUP_KEEP_DAILY, 7),
+    backupKeepWeekly: int(env.BACKUP_KEEP_WEEKLY, 4),
+    ...(env.PG_BIN_DIR?.trim() ? { pgBinDir: path.resolve(env.PG_BIN_DIR.trim()) } : {}),
+    ...(backupS3 ? { backupS3 } : {}),
+    timezone: env.TZ?.trim() || 'UTC',
   };
 }
 

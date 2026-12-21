@@ -1,8 +1,10 @@
 /**
  * Carrel entry point. Role by argv: `server` (HTTP API + static files), `worker` (imports, watcher,
- * scheduled scans) or `all` (both in one process, for local development).
+ * scheduled scans and backups) or `all` (both in one process, for local development).
+ * `restore <file|latest> [--force]` replaces the database with a backup (stop the server and worker first).
  */
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readdir, stat } from 'node:fs/promises';
+import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { PgBoss } from 'pg-boss';
 import { config, VERSION } from './config.js';
@@ -12,13 +14,62 @@ import { log } from './lib/log.js';
 import type { Ctx } from './services/context.js';
 import { createApp } from './api/app.js';
 import { startWorker } from './worker/index.js';
+import { restoreDatabase } from './services/backups.js';
 
 type Role = 'server' | 'worker' | 'all';
 
+/** `restore <file|latest> [--force]`: replace the database with a backup. */
+async function restore(args: string[]) {
+  const force = args.includes('--force');
+  const what = args.find((a) => !a.startsWith('--'));
+  if (!what) {
+    console.error(
+      'Usage: restore <file|latest> [--force]\n' +
+        `  <file>   a backup file, or its name in BACKUP_DIR (${config.backupDir})\n` +
+        '  latest   the newest backup in BACKUP_DIR\n' +
+        '  --force  restore even while the server or worker is connected to the database',
+    );
+    process.exit(2);
+  }
+  let file = what;
+  if (what === 'latest') {
+    const names = (await readdir(config.backupDir).catch(() => [] as string[])).filter((n) =>
+      n.endsWith('.dump'),
+    );
+    const dated = await Promise.all(
+      names.map(async (n) => ({ n, at: (await stat(path.join(config.backupDir, n))).mtimeMs })),
+    );
+    dated.sort((a, b) => b.at - a.at);
+    if (!dated[0]) throw new Error(`No backups in ${config.backupDir}`);
+    file = path.join(config.backupDir, dated[0].n);
+  } else if (!what.includes('/')) {
+    file = path.join(config.backupDir, what);
+  }
+  const database = connect(config.databaseUrl, { max: 1 });
+  try {
+    const [busy] = await database.sql<{ n: number }[]>`
+      select count(*)::int as n from pg_stat_activity
+      where datname = current_database() and pid <> pg_backend_pid() and application_name like 'carrel%'`;
+    if (busy && busy.n > 0 && !force) {
+      console.error(
+        'The server or worker is still connected to the database. Stop them first ' +
+          '(docker compose stop server worker), or add --force.',
+      );
+      process.exit(1);
+    }
+  } finally {
+    await database.close();
+  }
+  log.info('restoring the database', { file });
+  await restoreDatabase(config, file);
+  log.info('database restored; start the server and worker again', { file });
+}
+
 async function main() {
+  if (process.argv[2] === 'restore') return restore(process.argv.slice(3));
   const role = (process.argv[2] ?? 'server') as Role;
   if (!['server', 'worker', 'all'].includes(role)) {
-    console.error(`Unknown role "${role}". Use: server | worker | all`);
+    console.error(`Unknown role "${role}". Use: server | worker | all | restore`);
     process.exit(2);
   }
   log.setRole(role);
@@ -64,6 +115,7 @@ async function main() {
   await boss.start();
   await boss.createQueue('scan', { retryLimit: 1, expireInSeconds: 6 * 3600 });
   await boss.createQueue('narration', { retryLimit: 0, expireInSeconds: 23 * 3600 });
+  await boss.createQueue('backup', { retryLimit: 0, expireInSeconds: 6 * 3600 });
 
   const ctx: Ctx = {
     sql: database.sql,

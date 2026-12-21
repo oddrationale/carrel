@@ -11,6 +11,8 @@ import {
   Palette,
   Layers,
   KeyRound,
+  Trash2,
+  DatabaseBackup,
 } from 'lucide-react';
 import type { NewCardsPerDay, Settings, Theme } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
@@ -20,6 +22,7 @@ import { useSnack } from '../components/Snackbar';
 import { audio } from '../audio/engine';
 import { plural } from '../lib/format';
 import { spendingLine } from '../lib/money';
+import { backupLine } from './backups';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -64,6 +67,8 @@ export function SettingsPage() {
   const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources });
   const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook });
   const spending = useQuery({ queryKey: qk.spending, queryFn: api.spending });
+  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
+  const backups = useQuery({ queryKey: qk.backups, queryFn: api.backups });
   const qc = useQueryClient();
   const say = useSnack();
   const navigate = useNavigate();
@@ -102,6 +107,7 @@ export function SettingsPage() {
   if (!s) return null;
   const needCount = needs.data?.items.length ?? 0;
   const folderCount = sources.data?.length ?? 0;
+  const trashCount = home.data?.trashCount ?? 0;
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-2">
@@ -141,6 +147,38 @@ export function SettingsPage() {
               {needCount} need{needCount === 1 ? 's' : ''} a look
             </span>
           )}
+          <ChevronRight size={20} className="text-text-muted" />
+        </Link>
+        <Link
+          to="/settings/trash"
+          className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
+          data-testid="trash-row"
+        >
+          <span className="flex w-6 flex-none justify-center text-text-muted">
+            <Trash2 size={22} strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-body">Trash</span>
+            <span className="block text-caption text-text-muted">
+              {trashCount ? plural(trashCount, 'book') : 'Empty'}
+            </span>
+          </span>
+          <ChevronRight size={20} className="text-text-muted" />
+        </Link>
+        <Link
+          to="/settings/backups"
+          className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
+          data-testid="backups-row"
+        >
+          <span className="flex w-6 flex-none justify-center text-text-muted">
+            <DatabaseBackup size={22} strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-body">Backups</span>
+            <span className="block text-caption text-text-muted" data-testid="backup-line">
+              {backupLine(backups.data)}
+            </span>
+          </span>
           <ChevronRight size={20} className="text-text-muted" />
         </Link>
       </Section>

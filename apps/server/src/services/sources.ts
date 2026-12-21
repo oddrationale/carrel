@@ -32,14 +32,16 @@ function sourceFromRow(r: SourceRow): Source {
 
 export async function listSources(ctx: Ctx): Promise<Source[]> {
   const rows = await ctx.sql<SourceRow[]>`
-    select s.*, (select count(distinct e.book_id)::int from editions e where e.source_id = s.id) as book_count
+    select s.*, (select count(distinct e.book_id)::int from editions e join books b on b.id = e.book_id
+      where e.source_id = s.id and b.deleted_at is null) as book_count
     from sources s order by s.created_at`;
   return rows.map(sourceFromRow);
 }
 
 export async function getSource(ctx: Ctx, id: string): Promise<Source> {
   const rows = await ctx.sql<SourceRow[]>`
-    select s.*, (select count(distinct e.book_id)::int from editions e where e.source_id = s.id) as book_count
+    select s.*, (select count(distinct e.book_id)::int from editions e join books b on b.id = e.book_id
+      where e.source_id = s.id and b.deleted_at is null) as book_count
     from sources s where s.id = ${id}::uuid`;
   if (!rows[0]) throw notFound('Source not found.');
   return sourceFromRow(rows[0]);

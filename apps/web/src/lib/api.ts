@@ -49,6 +49,8 @@ export const qk = {
   audio: (id: string) => ['edition', id, 'audio'] as const,
   progress: (id: string) => ['progress', id] as const,
   settings: ['settings'] as const,
+  trash: ['library', 'trash'] as const,
+  backups: ['backups'] as const,
   sources: ['sources'] as const,
   needs: ['needs-a-look'] as const,
   jobs: ['jobs'] as const,

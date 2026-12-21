@@ -1,5 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import {
+  ApiErrorBody,
   AudioResponse,
   AuthorsResponse,
   BookDetail,
@@ -50,7 +51,6 @@ import { bookDetail, getEdition, libraryHome, listBooks } from '../services/book
 import {
   addToShelf,
   createShelf,
-  deleteBook,
   deleteShelf,
   listAuthors,
   listNeedsLook,
@@ -60,6 +60,7 @@ import {
   resolveNeedsLook,
 } from '../services/catalog.js';
 import { getProgress, putProgress } from '../services/progress.js';
+import { trashBook } from '../services/trash.js';
 import { search } from '../services/search.js';
 import {
   addSource,
@@ -141,11 +142,17 @@ export function apiRoutes(ctx: Ctx) {
       method: 'delete',
       path: '/books/{id}',
       tags: ['library'],
+      description:
+        'Moves the book to the trash (since data safety; it used to delete at once). Restore it with POST /trash/{id}/restore.',
       request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...errors },
+      responses: {
+        200: json(OkResponse),
+        409: json(ApiErrorBody, 'A job is in progress'),
+        ...errors,
+      },
     }),
     async (c) => {
-      await deleteBook(ctx, c.req.valid('param').id);
+      await trashBook(ctx, c.req.valid('param').id);
       return c.json(ok, 200);
     },
   );

@@ -12,6 +12,7 @@ java = "temurin-21"         # Android/Gradle build
 android-sdk = "24.0"        # command-line tools; sets ANDROID_HOME. Packages come from `mise run setup:android`
 ffmpeg = "9.1.0"            # ffprobe/ffmpeg for importing audiobooks
 python = "3.13"             # used by scripts/fetch-samples.sh
+postgres = "17.12"          # pg_dump, pg_restore and psql for backups and their test (client tools; no server runs)
 
 [env]
 CARREL_ROOT = "{{config_root}}"
@@ -74,7 +75,7 @@ run = "pnpm dev"
 # ---- Owner tools -------------------------------------------------------------------------------
 
 [tasks.admin]
-description = "Check a running server: mise run admin -- check | settings | spending | voices | jobs | job <id> | books | book <id> | save-key (--help)"
+description = "Check a running server: mise run admin -- check | settings | spending | voices | jobs | job <id> | books | book <id> | backups | backup | trash | save-key (--help)"
 dir = "{{config_root}}/apps/admin"
 run = "node --import vite-plus/register src/admin.ts"
 

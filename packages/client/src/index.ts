@@ -12,6 +12,10 @@ import type {
   VoicesResponse,
   AudioResponse,
   AuthResponse,
+  Backup,
+  BackupsResponse,
+  EmptyTrashResponse,
+  TrashResponse,
   AuthorsResponse,
   BookDetail,
   BooksQuery,
@@ -250,7 +254,12 @@ export function createClient(opts: ClientOptions) {
     book: (id: string) => get<BookDetail>(`/books/${enc(id)}`),
     updateBook: (id: string, body: PatchBookRequest) =>
       patch<BookDetail>(`/books/${enc(id)}`, body),
+    /** Moves the book to the trash (servers before data safety deleted it at once). */
     deleteBook: (id: string) => del<OkResponse>(`/books/${enc(id)}`),
+    trash: () => get<TrashResponse>('/trash'),
+    restoreBook: (id: string) => post<OkResponse>(`/trash/${enc(id)}/restore`),
+    deleteFromTrash: (id: string) => del<OkResponse>(`/trash/${enc(id)}`),
+    emptyTrash: () => del<EmptyTrashResponse>('/trash'),
     authors: () => get<AuthorsResponse>('/authors'),
     shelves: () => get<ShelvesResponse>('/shelves'),
     createShelf: (name: string) => post<Shelf>('/shelves', { name }),
@@ -287,6 +296,10 @@ export function createClient(opts: ClientOptions) {
     // Settings
     settings: () => get<Settings>('/settings'),
     updateSettings: (body: PatchSettingsRequest) => patch<Settings>('/settings', body),
+
+    // Backups
+    backups: () => get<BackupsResponse>('/backups'),
+    backUpNow: () => post<Backup>('/backups'),
 
     // AI: key, spending, voices
     spending: () => get<AiSpending>('/ai/spending'),

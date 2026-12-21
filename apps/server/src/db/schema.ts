@@ -98,9 +98,14 @@ export const books = pgTable(
     coverInk: text('cover_ink').notNull().default('#f2efe6'),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
+    /** Set while the book is in the trash; the worker deletes it for good TRASH_DAYS later. */
+    deletedAt: ts('deleted_at'),
   },
   (t) => [
     index('books_norm_idx').on(t.normTitle, t.normAuthor),
+    index('books_deleted_idx')
+      .on(t.deletedAt)
+      .where(sql`${t.deletedAt} is not null`),
     index('books_title_trgm').using('gin', sql`${t.title} gin_trgm_ops`),
     index('books_norm_title_trgm').using('gin', sql`${t.normTitle} gin_trgm_ops`),
     index('books_created_idx').on(t.createdAt),
@@ -417,6 +422,30 @@ export const jobs = pgTable(
     finishedAt: ts('finished_at'),
   },
   (t) => [index('jobs_created_idx').on(t.createdAt), index('jobs_book_idx').on(t.bookId)],
+);
+
+/** Database backups (pg_dump files in BACKUP_DIR, optionally copied to an S3-compatible bucket). */
+export const backups = pgTable(
+  'backups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** daily and weekly come from the schedule; manual from "Back up now" */
+    kind: text('kind').$type<'daily' | 'weekly' | 'manual'>().notNull(),
+    status: text('status')
+      .$type<'queued' | 'running' | 'done' | 'failed'>()
+      .notNull()
+      .default('queued'),
+    /** File name inside BACKUP_DIR */
+    fileName: text('file_name'),
+    sizeBytes: big('size_bytes'),
+    error: text('error'),
+    /** Object key in the bucket once the off-server copy is uploaded */
+    remoteKey: text('remote_key'),
+    remoteError: text('remote_error'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    finishedAt: ts('finished_at'),
+  },
+  (t) => [index('backups_created_idx').on(t.createdAt)],
 );
 
 // ---------------------------------------------------------------------------

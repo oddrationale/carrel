@@ -26,6 +26,7 @@ interface SummaryRow {
   cover_ink: string;
   created_at: Date;
   updated_at: Date;
+  deleted_at: Date | null;
   authors: { id: string; name: string }[];
   has_ebook: boolean;
   has_audiobook: boolean;
@@ -66,16 +67,21 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
   return s;
 }
 
-/** Shared SELECT for BookSummary rows. `where`/`order` are sql fragments. */
+/**
+ * Shared SELECT for BookSummary rows. `where`/`order` are sql fragments. Books in the trash are left
+ * out unless `trashed` is set, which lists only them.
+ */
 export function summaryQuery(
   sql: postgres.Sql,
   where: postgres.PendingQuery<postgres.Row[]> | null,
   order: postgres.PendingQuery<postgres.Row[]>,
   limit: number,
   offset = 0,
+  trashed = false,
 ) {
+  const inTrash = trashed ? sql`b.deleted_at is not null` : sql`b.deleted_at is null`;
   return sql<SummaryRow[]>`
-    select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_color, b.cover_ink, b.created_at, b.updated_at,
+    select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_color, b.cover_ink, b.created_at, b.updated_at, b.deleted_at,
       coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position)
                 from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), '[]'::json) as authors,
       exists(select 1 from editions e where e.book_id = b.id and e.kind = 'ebook') as has_ebook,
@@ -85,7 +91,7 @@ export function summaryQuery(
          select e.kind, p.fraction, p.label, p.updated_at from progress p join editions e on e.id = p.edition_id
          where e.book_id = b.id order by p.updated_at desc limit 1) x) as progress
     from books b
-    ${where ? sql`where ${where}` : sql``}
+    where ${inTrash} ${where ? sql`and ${where}` : sql``}
     order by ${order}
     limit ${limit} offset ${offset}`;
 }
@@ -135,8 +141,13 @@ export async function listBooks(
   const rows = await summaryQuery(sql, where, order, limit, offset);
   const [count] = await sql<
     { n: number }[]
-  >`select count(*)::int as n from books b ${where ? sql`where ${where}` : sql``}`;
+  >`select count(*)::int as n from books b where b.deleted_at is null ${where ? sql`and ${where}` : sql``}`;
   return { items: rows.map(summaryFromRow), total: count?.n ?? 0 };
+}
+
+/** For needs_look rows (alias n): hide items about a book that is in the trash. */
+export function notAboutTrashed(sql: postgres.Sql) {
+  return sql`not exists (select 1 from books tb where tb.id in (n.book_id, n.candidate_book_id) and tb.deleted_at is not null)`;
 }
 
 export async function libraryHome(ctx: Ctx): Promise<LibraryHome> {
@@ -145,22 +156,24 @@ export async function libraryHome(ctx: Ctx): Promise<LibraryHome> {
     select b.id from books b
     join lateral (select max(p.updated_at) as at, max(p.fraction) as f from progress p join editions e on e.id = p.edition_id
                   where e.book_id = b.id) lp on lp.at is not null
-    where lp.f < 0.995
+    where lp.f < 0.995 and b.deleted_at is null
     order by lp.at desc limit 10`;
   const continueBooks = await summariesByIds(
     ctx,
     cont.map((r) => r.id),
   );
   const recent = await summaryQuery(sql, null, sql`b.created_at desc, b.sort_title`, 20);
-  const [total] = await sql<{ n: number }[]>`select count(*)::int as n from books`;
-  const [needs] = await sql<
-    { n: number }[]
-  >`select count(*)::int as n from needs_look where status = 'open'`;
+  const [counts] = await sql<{ total: number; trashed: number }[]>`
+    select count(*) filter (where deleted_at is null)::int as total,
+      count(*) filter (where deleted_at is not null)::int as trashed from books`;
+  const [needs] = await sql<{ n: number }[]>`
+    select count(*)::int as n from needs_look n where n.status = 'open' and ${notAboutTrashed(sql)}`;
   return {
     continue: continueBooks,
     recentlyAdded: recent.map(summaryFromRow),
-    total: total?.n ?? 0,
+    total: counts?.total ?? 0,
     needsLookCount: needs?.n ?? 0,
+    trashCount: counts?.trashed ?? 0,
   };
 }
 

@@ -1,0 +1,119 @@
+import { createRoute } from '@hono/zod-openapi';
+import { z } from '@hono/zod-openapi';
+import {
+  Backup,
+  BackupsResponse,
+  EmptyTrashResponse,
+  OkResponse,
+  TrashResponse,
+} from '@carrel/shared';
+import type { Ctx } from '../services/context.js';
+import { errors, IdParam, json, newRouter } from './common.js';
+import { sendFile } from './send-file.js';
+import { deleteFromTrash, emptyTrash, listTrash, restoreBook } from '../services/trash.js';
+import { backupFile, listBackups, requestBackup } from '../services/backups.js';
+
+const ok = { ok: true as const };
+
+/** Data safety: the trash and database backups. */
+export function dataRoutes(ctx: Ctx) {
+  const r = newRouter();
+
+  // ---------------------------------------------------------------- Trash
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/trash',
+      tags: ['trash'],
+      responses: { 200: json(TrashResponse), ...errors },
+    }),
+    async (c) => c.json(await listTrash(ctx), 200),
+  );
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/trash/{id}/restore',
+      tags: ['trash'],
+      description: 'Puts a book back in the library with its places, cards and shelves.',
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...errors },
+    }),
+    async (c) => {
+      await restoreBook(ctx, c.req.valid('param').id);
+      return c.json(ok, 200);
+    },
+  );
+  r.openapi(
+    createRoute({
+      method: 'delete',
+      path: '/trash/{id}',
+      tags: ['trash'],
+      description: 'Deletes a book in the trash for good, with its copy in the library folder.',
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...errors },
+    }),
+    async (c) => {
+      await deleteFromTrash(ctx, c.req.valid('param').id);
+      return c.json(ok, 200);
+    },
+  );
+  r.openapi(
+    createRoute({
+      method: 'delete',
+      path: '/trash',
+      tags: ['trash'],
+      description: 'Empties the trash: deletes every book in it for good.',
+      responses: { 200: json(EmptyTrashResponse), ...errors },
+    }),
+    async (c) => c.json({ ok: true as const, deleted: await emptyTrash(ctx) }, 200),
+  );
+
+  // ---------------------------------------------------------------- Backups
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/backups',
+      tags: ['backups'],
+      responses: { 200: json(BackupsResponse), ...errors },
+    }),
+    async (c) => c.json(await listBackups(ctx), 200),
+  );
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/backups',
+      tags: ['backups'],
+      description: 'Back up now. Returns the queued backup, or the one already waiting or running.',
+      responses: { 200: json(Backup), ...errors },
+    }),
+    async (c) => c.json(await requestBackup(ctx), 200),
+  );
+
+  r.openAPIRegistry.registerPath({
+    method: 'get',
+    path: '/backups/{id}/download',
+    tags: ['backups'],
+    description: 'The backup file (pg_dump custom format; restore it with the `restore` command).',
+    request: { params: IdParam },
+    responses: {
+      200: {
+        description: 'Backup file',
+        content: { 'application/octet-stream': { schema: z.string() } },
+      },
+      ...errors,
+    },
+  });
+  r.get('/backups/:id/download', async (c) => {
+    const id = c.req.param('id');
+    if (!IdParam.safeParse({ id }).success)
+      return c.json({ error: { code: 'not_found', message: 'Backup not found.' } }, 404);
+    const f = await backupFile(ctx, id);
+    return sendFile(c, f.abs, {
+      mime: 'application/octet-stream',
+      cacheControl: 'private, no-store',
+      downloadName: f.name,
+    });
+  });
+
+  return r;
+}

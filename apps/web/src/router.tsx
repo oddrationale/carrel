@@ -19,6 +19,8 @@ import { ReviewPage } from './routes/review';
 import { SettingsPage } from './routes/settings';
 import { SourcesPage } from './routes/sources';
 import { ProvidersPage } from './routes/providers';
+import { TrashPage } from './routes/trash';
+import { BackupsPage } from './routes/backups';
 import { NotFound, RouteError } from './components/RouteError';
 
 const str = (v: unknown) => (typeof v === 'string' && v.length ? v : undefined);
@@ -138,6 +140,16 @@ export const providersRoute = createRoute({
   path: 'settings/providers',
   component: ProvidersPage,
 });
+export const trashRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'settings/trash',
+  component: TrashPage,
+});
+export const backupsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'settings/backups',
+  component: BackupsPage,
+});
 
 export type ReaderSearch = {
   href?: string;
@@ -182,6 +194,8 @@ const routeTree = rootRoute.addChildren([
       settingsRoute,
       sourcesRoute,
       providersRoute,
+      trashRoute,
+      backupsRoute,
     ]),
     readerRoute,
     listenRoute,

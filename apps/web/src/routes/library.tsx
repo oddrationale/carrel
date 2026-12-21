@@ -173,6 +173,21 @@ function Home() {
       <EmptyState title="Your library couldn’t be loaded">{errorMessage(home.error)}</EmptyState>
     );
   const h = home.data;
+  if (h.total === 0 && (h.trashCount ?? 0) > 0) {
+    return (
+      <EmptyState
+        icon={<LibraryIcon size={28} />}
+        title="Your library is empty"
+        action={
+          <Link to="/settings/trash" className="btn btn-primary">
+            Open the trash
+          </Link>
+        }
+      >
+        {plural(h.trashCount ?? 0, 'book is', 'books are')} in the trash.
+      </EmptyState>
+    );
+  }
   if (h.total === 0) {
     return (
       <EmptyState

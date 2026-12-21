@@ -244,12 +244,12 @@ export default function BookScreen() {
   const confirmDelete = () => {
     setSheet(null);
     Alert.alert(
-      `Delete “${book.title}”?`,
-      'This removes it from your library and from the library folder on your server. Files in your sources stay where they are.',
+      `Move “${book.title}” to the trash?`,
+      'It leaves your library. Its places, flashcards and shelves are kept in the trash, so you can put it back from Settings → Trash.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Delete',
+          text: 'Move to trash',
           style: 'destructive',
           onPress: async () => {
             try {
@@ -257,9 +257,20 @@ export default function BookScreen() {
               await client.deleteBook(book.id);
               await invalidate();
               router.back();
-              snack.show(`Deleted “${book.title}”.`);
+              snack.show(`Moved “${book.title}” to the trash.`, {
+                action: 'Undo',
+                onAction: () => {
+                  void client
+                    .restoreBook(book.id)
+                    .then(() => invalidate())
+                    .then(() => snack.show(`Put “${book.title}” back.`))
+                    .catch((e: unknown) =>
+                      snack.show(e instanceof Error ? e.message : 'Couldn’t put it back.'),
+                    );
+                },
+              });
             } catch (e) {
-              snack.show(e instanceof Error ? e.message : 'Couldn’t delete the book.');
+              snack.show(e instanceof Error ? e.message : 'Couldn’t move the book to the trash.');
             }
           },
         },
@@ -542,7 +553,7 @@ export default function BookScreen() {
         >
           <Icon name="trash" size={22} color={colors.danger} />
           <Text variant="body-strong" tone="danger">
-            Delete from library
+            Move to trash
           </Text>
         </Pressable>
       </Sheet>

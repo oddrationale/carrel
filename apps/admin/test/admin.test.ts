@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { byPrefix, parseArgs, run, type Io } from '../src/admin.js';
 import { memorySessionStore } from '../src/session.js';
@@ -87,6 +90,11 @@ describe('parseArgs', () => {
       force: false,
       wait: true,
       help: false,
+      latest: false,
+    });
+    expect(parseArgs(['backup', '--latest', '--out=/tmp/b'])).toMatchObject({
+      latest: true,
+      out: '/tmp/b',
     });
     expect(parseArgs(['deploy', '--force', '--no-wait'])).toMatchObject({
       force: true,
@@ -102,6 +110,103 @@ describe('byPrefix', () => {
     expect(byPrefix(items, 'ABC', 'job').id).toBe('abc123');
     expect(() => byPrefix(items, 'ab', 'job')).toThrow('matches 2 jobs');
     expect(() => byPrefix(items, 'zz', 'job')).toThrow('No job "zz"');
+  });
+});
+
+describe('backup', () => {
+  const queued = {
+    id: 'b1b1b1b1-0000-4000-8000-000000000000',
+    kind: 'manual',
+    status: 'queued',
+    createdAt: '2026-12-20T10:00:00.000Z',
+    uploaded: false,
+  };
+  const done = {
+    ...queued,
+    status: 'done',
+    sizeBytes: 2048,
+    finishedAt: '2026-12-20T10:00:05.000Z',
+    downloadUrl: `/api/v1/backups/${queued.id}/download`,
+  };
+  const listOf = (b: object) => ({
+    items: [b],
+    schedule: '0 3 * * *',
+    offsite: false,
+    keepDaily: 7,
+    keepWeekly: 4,
+  });
+
+  it('makes a backup, waits for it and saves the file privately', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'carrel-admin-backup-'));
+    let polls = 0;
+    const base = fakeServer({ 'POST /backups': queued });
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname === '/api/v1/backups' && (init?.method ?? 'GET') === 'GET')
+        return Response.json(listOf(++polls < 2 ? queued : done));
+      if (url.pathname.endsWith('/download')) {
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fake-token');
+        return new Response('PGDMP-fake', {
+          headers: {
+            'content-disposition': 'attachment; filename="carrel-2026-12-20-manual.dump"',
+          },
+        });
+      }
+      return base.fetch(input, init);
+    }) as typeof globalThis.fetch;
+    const t = io(fetch, { sleep: async () => {} });
+    try {
+      expect(await run(['backup', `--out=${dir}`], t.io)).toBe(0);
+      const file = join(dir, 'carrel-2026-12-20-manual.dump');
+      expect(readFileSync(file, 'utf8')).toBe('PGDMP-fake');
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(t.out.join('\n')).toContain(`Saved to ${file} (2.0 KB)`);
+      expect(polls).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a failed backup', async () => {
+    const server = fakeServer({
+      'POST /backups': queued,
+      'GET /backups': listOf({ ...queued, status: 'failed', error: 'pg_dump failed' }),
+    });
+    const t = io(server.fetch, { sleep: async () => {} });
+    expect(await run(['backup'], t.io)).toBe(1);
+    expect(t.err[0]).toBe('The backup failed: pg_dump failed');
+  });
+
+  it('lists backups and the trash', async () => {
+    const server = fakeServer({
+      'GET /backups': listOf(done),
+      'GET /trash': {
+        days: 30,
+        items: [
+          {
+            id: 'c2c2c2c2-0000-4000-8000-000000000000',
+            title: 'Moby-Dick',
+            sortTitle: 'Moby-Dick',
+            authors: [{ id: 'a', name: 'Herman Melville' }],
+            coverColor: '#333',
+            hasEbook: true,
+            hasAudiobook: false,
+            addedAt: '2026-12-01T00:00:00.000Z',
+            needsLook: false,
+            trashedAt: '2026-12-19T08:00:00.000Z',
+            deleteAfter: '2027-01-18T08:00:00.000Z',
+          },
+        ],
+      },
+    });
+    const t = io(server.fetch);
+    expect(await run(['backups'], t.io)).toBe(0);
+    expect(t.out[0]).toContain('Off-server copies: off');
+    expect(t.out[0]).toContain('b1b1b1b1  2026-12-20 10:00 UTC  manual  done  2.0 KB');
+    expect(await run(['trash'], t.io)).toBe(0);
+    expect(t.out[1]).toContain(
+      'c2c2c2c2  Moby-Dick · Herman Melville  (trashed 2026-12-19 08:00 UTC',
+    );
   });
 });
 

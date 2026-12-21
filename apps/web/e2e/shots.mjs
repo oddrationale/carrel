@@ -208,7 +208,7 @@ await page.getByRole('menuitem', { name: 'Edit details' }).click();
 await shot(page, '22-edit-details', { wait: 300 });
 await page.keyboard.press('Escape');
 await page.getByRole('button', { name: 'More actions' }).click();
-await page.getByRole('menuitem', { name: 'Delete' }).click();
+await page.getByRole('menuitem', { name: 'Move to trash' }).click();
 await shot(page, '22b-delete-confirm', { wait: 300 });
 await page.getByRole('button', { name: 'Keep it' }).click();
 
@@ -419,6 +419,12 @@ await check('scan now shows live job status and a result', async () => {
 await page.getByTestId('add-source').click();
 await shot(page, '82-add-source', { wait: 800 });
 await page.keyboard.press('Escape');
+await page.goto(`${BASE}/settings/trash`);
+await page.getByRole('heading', { name: 'Trash', level: 1 }).waitFor();
+await shot(page, '83-trash');
+await page.goto(`${BASE}/settings/backups`);
+await page.getByRole('heading', { name: 'Backups', level: 1 }).waitFor();
+await shot(page, '84-backups');
 await page.context().close();
 
 // ------------------------------------------------------------------------------------- phone 390

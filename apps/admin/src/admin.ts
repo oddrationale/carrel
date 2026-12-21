@@ -5,16 +5,23 @@
  *
  * Signs in as the owner once and reuses that device session (see session.ts). The server URL and
  * login come from CARREL_URL / CARREL_EMAIL / CARREL_PASSWORD or ~/.config/carrel/admin.env (see
- * config.ts). Read-only except `save-key` and `logout`.
+ * config.ts). Read-only except `save-key`, `backup` (makes a backup), `deploy` and `logout`.
  */
-import { readFileSync } from 'node:fs';
+import { createWriteStream, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { pathToFileURL } from 'node:url';
-import { ApiError, createClient, type CarrelClient } from '@carrel/client';
+import { ApiError, createClient, type Backup, type CarrelClient } from '@carrel/client';
 import { ConfigError, DEPLOY_FILE, loadConfig, type AdminConfig, type Env } from './config.js';
 import { fileSessionStore, type SessionStore } from './session.js';
 import { DeployError, deploy, formatDuration, gitCommit, type Commit } from './deploy.js';
 import {
+  formatBackup,
+  formatBackups,
+  formatBytes,
+  formatTrash,
   formatBook,
   formatBooks,
   formatJob,
@@ -37,6 +44,10 @@ Commands:
   books [search]    Books with their ids
   book <id>         A book's editions, read-along and active jobs (an id prefix is enough)
   save-key [file]   Upload an OpenRouter key and test it (default: <config dir>/openrouter.key; - for stdin)
+  backups           Database backups on the server, the schedule and off-server copies
+  backup            Make a database backup now, wait for it and download it
+                    (--latest: download the newest finished one; --out=<dir>, default <config dir>/backups)
+  trash             Books in the trash
   deploy            Deploy the server through the hosting platform's deploy webhook and wait for it
                     (refuses while jobs run unless --force; --no-wait returns once it has started)
   logout            End the CLI's saved session
@@ -45,6 +56,8 @@ Options:
   --json            Print the raw API response
   --force           deploy: deploy even while jobs are running
   --no-wait         deploy: don't wait for the server to restart
+  --latest          backup: download the newest backup instead of making one
+  --out=<dir>       backup: folder to save the backup in
   --help            Show this help
 
 Login: CARREL_URL, CARREL_EMAIL and CARREL_PASSWORD from the environment, or KEY=value lines in
@@ -76,6 +89,8 @@ export interface Args {
   force: boolean;
   wait: boolean;
   help: boolean;
+  latest: boolean;
+  out?: string;
 }
 
 export function parseArgs(argv: string[]): Args {
@@ -87,6 +102,7 @@ export function parseArgs(argv: string[]): Args {
     force: false,
     wait: true,
     help: false,
+    latest: false,
   };
   for (const a of argv) {
     if (a === '--json') args.json = true;
@@ -94,6 +110,8 @@ export function parseArgs(argv: string[]): Args {
     else if (a === '--force') args.force = true;
     else if (a === '--no-wait') args.wait = false;
     else if (a === '--help' || a === '-h') args.help = true;
+    else if (a === '--latest') args.latest = true;
+    else if (a.startsWith('--out=') && a.length > 6) args.out = a.slice(6);
     else if (a.startsWith('--')) throw new UsageError(`Unknown option ${a}`);
     else if (args.command === undefined) args.command = a;
     else args.positionals.push(a);
@@ -127,9 +145,83 @@ type Command = (ctx: {
   args: Args;
   config: AdminConfig;
   io: Io;
+  /** The session token, for downloads the typed client doesn't cover. */
+  token: () => string | null;
 }) => Promise<{ data: unknown; text: string }>;
 
+/** Download a finished backup into `dir` (private: the file holds the whole database). */
+async function downloadBackup(
+  b: Backup,
+  dir: string,
+  ctx: { config: AdminConfig; io: Io; token: () => string | null },
+): Promise<string> {
+  if (!b.downloadUrl) throw new UsageError('That backup has no file to download.', 1);
+  const res = await (ctx.io.fetch ?? globalThis.fetch)(new URL(b.downloadUrl, ctx.config.url), {
+    headers: { authorization: `Bearer ${ctx.token() ?? ''}` },
+  });
+  if (!res.ok || !res.body)
+    throw new UsageError(`Download failed: ${res.status} ${res.statusText}`, 1);
+  const name =
+    /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(
+      res.headers.get('content-disposition') ?? '',
+    )?.[1] ?? `carrel-backup-${b.id.slice(0, 8)}.dump`;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, decodeURIComponent(name).replace(/[/\\]/g, '_'));
+  const partial = `${file}.partial`;
+  try {
+    await pipeline(
+      Readable.fromWeb(res.body as unknown as WebReadableStream),
+      createWriteStream(partial, { mode: 0o600 }),
+    );
+    renameSync(partial, file);
+  } catch (e) {
+    rmSync(partial, { force: true });
+    throw e;
+  }
+  return file;
+}
+
 const COMMANDS: Record<string, Command> = {
+  async backups({ client }) {
+    const r = await client.backups();
+    return { data: r, text: formatBackups(r) };
+  },
+  async backup({ client, args, config, io, token }) {
+    const sleep = io.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+    const now = io.now ?? Date.now;
+    let b: Backup | undefined;
+    if (args.latest) {
+      b = (await client.backups()).items.find((x) => x.status === 'done' && x.downloadUrl);
+      if (!b) throw new UsageError('There is no finished backup on the server yet.', 1);
+    } else {
+      const started = await client.backUpNow();
+      if (!args.json) io.out('Backing up…');
+      const deadline = now() + 30 * 60_000;
+      for (;;) {
+        b = (await client.backups()).items.find((x) => x.id === started.id);
+        if (!b) throw new UsageError('The backup disappeared from the server.', 1);
+        if (b.status === 'done') break;
+        if (b.status === 'failed')
+          throw new UsageError(`The backup failed: ${b.error ?? 'unknown error'}`, 1);
+        if (now() > deadline)
+          throw new UsageError('Gave up waiting for the backup after 30 minutes.', 1);
+        await sleep(2000);
+      }
+    }
+    const file = await downloadBackup(b, args.out ?? join(config.configDir, 'backups'), {
+      config,
+      io,
+      token,
+    });
+    return {
+      data: { backup: b, file },
+      text: `${formatBackup(b, b.uploaded)}\nSaved to ${file}${b.sizeBytes ? ` (${formatBytes(b.sizeBytes)})` : ''}.`,
+    };
+  },
+  async trash({ client }) {
+    const t = await client.trash();
+    return { data: t, text: formatTrash(t) };
+  },
   async check({ client, config }) {
     const [status, settings, voices, spending, jobs] = await Promise.all([
       client.status(),
@@ -302,14 +394,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (!token) await signIn();
     let result;
     try {
-      result = await command({ client, args, config, io });
+      result = await command({ client, args, config, io, token: () => token });
     } catch (e) {
       // The saved session ended (signed out elsewhere or the server's database was reset).
       if (!(e instanceof ApiError && e.isUnauthorized)) throw e;
       session.clear();
       token = null;
       await signIn();
-      result = await command({ client, args, config, io });
+      result = await command({ client, args, config, io, token: () => token });
     }
     io.out(args.json ? JSON.stringify(result.data, null, 2) : result.text);
     return 0;

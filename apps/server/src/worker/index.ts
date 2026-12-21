@@ -11,8 +11,15 @@ import { MAX_NARRATIONS, NARRATION_QUEUE } from '../services/narration.js';
 import { closeNarrationCheckpointer, runNarrationJob } from './narration.js';
 import { flushCostLookups } from '../services/ai/spending.js';
 import { splitLongNarrations } from './audiobook-parts.js';
+import { BACKUP_QUEUE, runBackup, scheduledBackup } from '../services/backups.js';
+import { emptyOldTrash } from '../services/trash.js';
 
-export const QUEUES = { scan: 'scan', scanAll: 'scan-all' } as const;
+export const QUEUES = {
+  scan: 'scan',
+  scanAll: 'scan-all',
+  backupScheduled: 'backup-scheduled',
+  trashCleanup: 'trash-cleanup',
+} as const;
 
 async function setJob(
   ctx: Ctx,
@@ -222,6 +229,40 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     },
   );
 
+  // Data safety: scheduled database backups ("Back up now" sends to BACKUP_QUEUE) and the trash's auto-empty.
+  const tz = ctx.config.timezone;
+  await boss.createQueue(BACKUP_QUEUE, { retryLimit: 0, expireInSeconds: 6 * 3600 });
+  await boss.createQueue(QUEUES.backupScheduled, { retryLimit: 0, expireInSeconds: 6 * 3600 });
+  if (ctx.config.backupCron)
+    await boss.schedule(QUEUES.backupScheduled, ctx.config.backupCron, {}, { tz, missed: 'once' });
+  else await boss.unschedule(QUEUES.backupScheduled);
+  await boss.work<{ backupId: string }>(
+    BACKUP_QUEUE,
+    { localConcurrency: 1, pollingIntervalSeconds: 5 },
+    async ([job]) => {
+      if (job) await runBackup(ctx, job.data.backupId);
+    },
+  );
+  await boss.work(
+    QUEUES.backupScheduled,
+    { localConcurrency: 1, pollingIntervalSeconds: 30 },
+    async () => {
+      await scheduledBackup(ctx);
+    },
+  );
+  await boss.createQueue(QUEUES.trashCleanup, { retryLimit: 1 });
+  await boss.schedule(QUEUES.trashCleanup, '17 4 * * *', {}, { tz, missed: 'once' });
+  await boss.work(
+    QUEUES.trashCleanup,
+    { localConcurrency: 1, pollingIntervalSeconds: 60 },
+    async () => {
+      await emptyOldTrash(ctx);
+    },
+  );
+  // Backups left "running" or "queued" by a stopped worker.
+  await ctx.sql`update backups set status = 'failed', error = 'Interrupted', finished_at = now()
+    where status in ('queued', 'running') and created_at < now() - interval '6 hours'`;
+
   // Scan jobs left "running" by a crashed worker. (Narrations resume instead, below.)
   await ctx.sql`update jobs set status = 'failed', error = 'Interrupted', finished_at = now()
     where status = 'running' and kind <> 'narration' and started_at < now() - interval '6 hours'`;
@@ -248,7 +289,12 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     if (msg.type === 'library' && msg.data.reason === 'sources')
       void watcher.sync().catch(() => {});
   });
-  log.info('worker ready', { scanCron: ctx.config.scanCron });
+  log.info('worker ready', {
+    scanCron: ctx.config.scanCron,
+    backupCron: ctx.config.backupCron ?? 'off',
+    backupsOffsite: !!ctx.config.backupS3,
+    trashDays: ctx.config.trashDays,
+  });
   return async () => {
     clearInterval(syncTimer);
     unsubscribe();

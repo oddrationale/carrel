@@ -496,9 +496,8 @@ export const jobs = pgTable(
     label: text('label').notNull(),
     error: text('error'),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
-    /** Paid jobs: the book, the approved estimate, the ceiling and what was spent so far (sum of this job's ai_usage). */
+    /** The book it's about. Old narration jobs also keep their ceiling and what was spent. */
     bookId: uuid('book_id').references(() => books.id, { onDelete: 'cascade' }),
-    estimateId: uuid('estimate_id'),
     spentUsd: doublePrecision('spent_usd').notNull().default(0),
     ceilingUsd: doublePrecision('ceiling_usd'),
     minutesLeft: real('minutes_left'),
@@ -544,10 +543,10 @@ export const backups = pgTable(
 );
 
 // ---------------------------------------------------------------------------
-// AI: spending, estimates, narration work
+// AI spending history
 // ---------------------------------------------------------------------------
 
-/** One row per paid provider request. The month's total is the only spending figure the apps show. */
+/** One row per provider request Carrel's own narration paid for (removed; kept as history). */
 export const aiUsage = pgTable(
   'ai_usage',
   {
@@ -564,59 +563,6 @@ export const aiUsage = pgTable(
     generationId: text('generation_id'),
   },
   (t) => [index('ai_usage_at_idx').on(t.at), index('ai_usage_job_idx').on(t.jobId)],
-);
-
-/** Heavy-job estimates; a job can only start from one, and its ceiling is the approved spending cap. */
-export const costEstimates = pgTable('cost_estimates', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  kind: text('kind').$type<'narration'>().notNull(),
-  bookId: uuid('book_id')
-    .notNull()
-    .references(() => books.id, { onDelete: 'cascade' }),
-  ebookEditionId: uuid('ebook_edition_id')
-    .notNull()
-    .references(() => editions.id, { onDelete: 'cascade' }),
-  model: text('model').notNull(),
-  voice: text('voice').notNull(),
-  characters: integer('characters').notNull(),
-  chapters: integer('chapters').notNull(),
-  costUsd: doublePrecision('cost_usd').notNull(),
-  ceilingUsd: doublePrecision('ceiling_usd').notNull(),
-  minutes: integer('minutes').notNull(),
-  /** request options (e.g. a chapter range) */
-  options: jsonb('options').$type<Record<string, unknown>>().notNull().default({}),
-  jobId: uuid('job_id'),
-  createdAt: ts('created_at').notNull().defaultNow(),
-});
-
-/** The narration script of a running job (chapters of paragraphs), written once when it starts. */
-export const narrationScripts = pgTable('narration_scripts', {
-  jobId: uuid('job_id')
-    .primaryKey()
-    .references(() => jobs.id, { onDelete: 'cascade' }),
-  script: jsonb('script').$type<unknown>().notNull(),
-  createdAt: ts('created_at').notNull().defaultNow(),
-});
-
-/** Finished chunks of a running narration (so a resumed chapter never pays twice). Deleted when the job ends. */
-export const narrationChunks = pgTable(
-  'narration_chunks',
-  {
-    jobId: uuid('job_id')
-      .notNull()
-      .references(() => jobs.id, { onDelete: 'cascade' }),
-    chapter: integer('chapter').notNull(),
-    chunk: integer('chunk').notNull(),
-    /** relative to the job's work folder */
-    file: text('file').notNull(),
-    durationMs: integer('duration_ms').notNull(),
-    characters: integer('characters').notNull(),
-    costUsd: doublePrecision('cost_usd').notNull(),
-    /** spans relative to the start of this clip */
-    spans: jsonb('spans').$type<unknown>().notNull(),
-    createdAt: ts('created_at').notNull().defaultNow(),
-  },
-  (t) => [primaryKey({ columns: [t.jobId, t.chapter, t.chunk] })],
 );
 
 // ---------------------------------------------------------------------------

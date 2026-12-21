@@ -3,19 +3,17 @@ import type {
   Backup,
   BackupsResponse,
   TrashResponse,
+  AccessToken,
   AiSpending,
+  TokenActivityItem,
   BookDetail,
   BookSummary,
   Job,
   Settings,
   StatusResponse,
-  VoicesResponse,
 } from '@carrel/client';
 
 export const money = (usd: number) => `$${usd.toFixed(2)}`;
-
-/** Small unit prices keep their precision: $0.015, $0.04. */
-export const unitPrice = (usd: number) => `$${Number(usd.toFixed(4))}`;
 
 /** First 8 characters of an id, which is enough to pass back to `job` or `book`. */
 export const shortId = (id: string) => id.slice(0, 8);
@@ -70,14 +68,11 @@ export function formatJobs(jobs: Job[], active: boolean): string {
 }
 
 export function formatSettings(s: Settings): string {
-  const key = s.openrouterKeySet
-    ? `set${s.openrouterKeyHint ? ` (${s.openrouterKeyHint})` : ''}${s.openrouterKeyFromEnv ? ', from the server environment' : ''}`
-    : 'not set';
+  const key = `saved earlier${s.openrouterKeyHint ? ` (${s.openrouterKeyHint})` : ''}, not used`;
   return [
-    `AI features:     ${s.aiEnabled ? 'on' : 'off'}`,
-    `OpenRouter key:  ${key}`,
-    `Monthly limit:   ${money(s.monthlyLimitUsd)}`,
-    `Librarian name:  ${s.librarianName}`,
+    `New cards a day:  ${s.newCardsPerDay}`,
+    `Librarian name:   ${s.librarianName}`,
+    ...(s.openrouterKeySet ? [`OpenRouter key:   ${key}`] : []),
   ].join('\n');
 }
 
@@ -91,20 +86,25 @@ export function formatSpending(sp: AiSpending): string {
   return lines.join('\n');
 }
 
-export function formatVoices(v: VoicesResponse): string {
-  if (!v.groups.length) return 'No voices (is AI turned on and the key set?).';
-  return v.groups
-    .map((g) => {
-      const models = g.models
-        .map(
-          (m) => `${m.name} ${unitPrice(m.pricePer1kUsd)}/1k chars${m.default ? ' (default)' : ''}`,
-        )
-        .join('; ');
-      return (
-        `${g.label}: ${g.voices.length} voices${g.priceIsEstimate ? ', estimated prices' : ''}\n` +
-        `  ${models}`
-      );
+export function formatTokens(tokens: AccessToken[]): string {
+  if (!tokens.length) return 'No access tokens.';
+  return tokens
+    .map((t) => {
+      const used = t.lastUsedAt
+        ? `last used ${t.lastUsedAt.slice(0, 16).replace('T', ' ')}${t.lastClient ? ` by ${t.lastClient}` : ''}`
+        : 'not used yet';
+      return `${shortId(t.id)}  ${t.name}  ${t.scope === 'write' ? 'read and write' : 'read only'}, ${used}`;
     })
+    .join('\n');
+}
+
+export function formatActivity(items: TokenActivityItem[]): string {
+  if (!items.length) return 'No changes by agents.';
+  return items
+    .map(
+      (a) =>
+        `${a.createdAt.slice(0, 16).replace('T', ' ')}  ${a.client ?? a.tokenName}: ${a.summary}${a.bookTitle ? ` (${a.bookTitle})` : ''}`,
+    )
     .join('\n');
 }
 

@@ -1,5 +1,5 @@
 /**
- * Migration 0003 (library model) on data from before it: narrated editions get provenance (voice,
+ * Migrations 0003 (library model) and 0005 (no narration job). Migration 0003 on data from before it: narrated editions get provenance (voice,
  * model, cost, the ebook they were read from), imported ones { madeBy: import }, and read-along
  * alignments become read_along derived content with the same spans.
  */
@@ -37,7 +37,7 @@ afterAll(async () => {
   }
 });
 
-describe('migration 0003_library_model', () => {
+describe('migrations 0003 and 0005', () => {
   it('moves alignments into derived content and records provenance', async () => {
     const files = readdirSync(dir)
       .filter((f) => f.endsWith('.sql'))
@@ -119,5 +119,22 @@ describe('migration 0003_library_model', () => {
     });
     const [gone] = await sql`select to_regclass('alignments') as t`;
     expect(gone!.t).toBeNull();
+
+    // 0005 removes the narration job; the edition, its read-along and the spending stay.
+    await apply(files.find((f) => f.startsWith('0004'))!);
+    await sql`insert into ai_usage (kind, job_id, model, cost_usd) values ('narration', ${job!.id}, 'm', 2.5)`;
+    await sql`insert into jobs (kind, status, label, book_id) values ('narration', 'paused', 'x', ${book!.id})`;
+    await sql`create schema langgraph`;
+    await sql`create table langgraph.checkpoints (thread_id text)`;
+    await apply(files.find((f) => f.startsWith('0005'))!);
+    const jobs = await sql`select status, spent_usd from jobs order by spent_usd desc`;
+    expect(jobs.map((j) => [j.status, j.spent_usd])).toEqual([
+      ['done', 2.5],
+      ['cancelled', 0],
+    ]);
+    const [left] = await sql`
+      select to_regclass('cost_estimates') as a, to_regclass('langgraph.checkpoints') as b,
+        (select count(*)::int from ai_usage) as usage, (select count(*)::int from derived_items) as items`;
+    expect(left).toEqual({ a: null, b: null, usage: 1, items: 1 });
   });
 });

@@ -37,14 +37,8 @@ export interface Config {
   scanCron: string;
   autoSource: boolean;
   serverName: string;
-  /** OpenRouter API base (tests point it at a mock). */
-  openrouterBaseUrl: string;
-  /** OPENROUTER_API_KEY: when set it wins over the key saved in Settings. */
-  openrouterApiKey?: string;
-  /** Narration work files (clips, chapter audio) while a job runs; default LIBRARY_DIR/.carrel-work */
+  /** Temporary work files (splitting long audiobooks); default LIBRARY_DIR/.carrel-work */
   workDir: string;
-  /** Longest single file of a narrated audiobook (default 8 hours); tests set it lower. */
-  audiobookMaxPartMs?: number;
   /** Days a book stays in the trash before the worker deletes it for good (TRASH_DAYS; 0 = never). */
   trashDays: number;
   /** Database backups (pg_dump files); default LIBRARY_DIR/.carrel-backups */
@@ -134,11 +128,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     scanCron: env.SCAN_CRON ?? '*/30 * * * *',
     autoSource: bool(env.AUTO_SOURCE, true),
     serverName: env.SERVER_NAME ?? 'Carrel',
-    openrouterBaseUrl: (env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1').replace(
-      /\/+$/,
-      '',
-    ),
-    ...(env.OPENROUTER_API_KEY?.trim() ? { openrouterApiKey: env.OPENROUTER_API_KEY.trim() } : {}),
     workDir: path.resolve(
       env.WORK_DIR ?? path.join(env.LIBRARY_DIR ?? '/data/library', '.carrel-work'),
     ),

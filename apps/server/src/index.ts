@@ -115,7 +115,6 @@ async function main() {
   boss.on('error', (e: unknown) => log.error('pg-boss error', { error: String(e) }));
   await boss.start();
   await boss.createQueue('scan', { retryLimit: 1, expireInSeconds: 6 * 3600 });
-  await boss.createQueue('narration', { retryLimit: 0, expireInSeconds: 23 * 3600 });
   await boss.createQueue(IMPORT_QUEUE, { retryLimit: 0, expireInSeconds: 6 * 3600 });
   await boss.createQueue('backup', { retryLimit: 0, expireInSeconds: 6 * 3600 });
 

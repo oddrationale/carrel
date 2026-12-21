@@ -1,13 +1,13 @@
 /**
- * Carrel admin CLI: check a running server, its jobs and AI spending from the terminal.
+ * Carrel admin CLI: check a running server, its jobs and access tokens from the terminal.
  *
  *   mise run admin -- <command> [--json]
  *
  * Signs in as the owner once and reuses that device session (see session.ts). The server URL and
  * login come from CARREL_URL / CARREL_EMAIL / CARREL_PASSWORD or ~/.config/carrel/admin.env (see
- * config.ts). Read-only except `save-key`, `backup` (makes a backup), `deploy` and `logout`.
+ * config.ts). Read-only except `backup` (makes a backup), `deploy` and `logout`.
  */
-import { createWriteStream, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { createWriteStream, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -29,21 +29,21 @@ import {
   formatSettings,
   formatSpending,
   formatStatus,
-  formatVoices,
+  formatTokens,
+  formatActivity,
 } from './format.js';
 
 export const USAGE = `Usage: mise run admin -- <command> [options]
 
 Commands:
-  check             Server version, settings, voices, spending and active jobs
-  settings          AI on or off, OpenRouter key, monthly limit
-  spending          This month's AI spending and running paid jobs
-  voices            Narration voices and prices
+  check             Server version, settings, access tokens and active jobs
+  settings          Study and librarian settings
+  spending          What Carrel's own narration cost this month (history)
+  tokens            Access tokens for agents, and what they changed lately
   jobs [--all]      Active jobs (--all: the 50 most recent)
   job <id>          One job (an id prefix is enough)
   books [search]    Books with their ids
   book <id>         A book's editions, read-along and active jobs (an id prefix is enough)
-  save-key [file]   Upload an OpenRouter key and test it (default: <config dir>/openrouter.key; - for stdin)
   backups           Database backups on the server, the schedule and off-server copies
   backup            Make a database backup now, wait for it and download it
                     (--latest: download the newest finished one; --out=<dir>, default <config dir>/backups)
@@ -70,7 +70,6 @@ export interface Io {
   out: (text: string) => void;
   err: (text: string) => void;
   fetch?: typeof fetch;
-  readFile?: (path: string) => string;
   /** deploy: reads the commit to deploy (default: git), waits and tells time (tests fake these). */
   git?: (branch: string) => Commit | null;
   sleep?: (ms: number) => Promise<void>;
@@ -223,23 +222,24 @@ const COMMANDS: Record<string, Command> = {
     return { data: t, text: formatTrash(t) };
   },
   async check({ client, config }) {
-    const [status, settings, voices, spending, jobs] = await Promise.all([
+    const [status, settings, tokens, jobs] = await Promise.all([
       client.status(),
       client.settings(),
-      client.voices(),
-      client.spending(),
+      client.accessTokens().catch((e: unknown) => {
+        // A server from before access tokens.
+        if (e instanceof ApiError && e.isNotFound) return { items: [] };
+        throw e;
+      }),
       client.jobs(true),
     ]);
     return {
-      data: { status, settings, voices, spending, jobs: jobs.items },
+      data: { status, settings, tokens: tokens.items, jobs: jobs.items },
       text: [
         formatStatus(status, config.url),
         '',
         formatSettings(settings),
         '',
-        formatVoices(voices),
-        '',
-        formatSpending(spending),
+        formatTokens(tokens.items),
         '',
         formatJobs(jobs.items, true),
       ].join('\n'),
@@ -253,9 +253,12 @@ const COMMANDS: Record<string, Command> = {
     const s = await client.spending();
     return { data: s, text: formatSpending(s) };
   },
-  async voices({ client }) {
-    const v = await client.voices();
-    return { data: v, text: formatVoices(v) };
+  async tokens({ client }) {
+    const [t, a] = await Promise.all([client.accessTokens(), client.tokenActivity()]);
+    return {
+      data: { tokens: t.items, activity: a.items },
+      text: `${formatTokens(t.items)}\n\n${formatActivity(a.items.slice(0, 20))}`,
+    };
   },
   async jobs({ client, args }) {
     const { items } = await client.jobs(!args.all);
@@ -283,19 +286,6 @@ const COMMANDS: Record<string, Command> = {
     }
     const b = await client.book(fullId);
     return { data: b, text: formatBook(b) };
-  },
-  async 'save-key'({ client, args, config, io }) {
-    const src = args.positionals[0] ?? join(config.configDir, 'openrouter.key');
-    const read = io.readFile ?? ((p: string) => readFileSync(p === '-' ? 0 : p, 'utf8'));
-    const key = read(src).trim();
-    if (!key) throw new UsageError(`No key in ${src === '-' ? 'stdin' : src}.`);
-    await client.setAiKey(key);
-    const test = await client.testAiKey();
-    const settings = await client.settings();
-    const text = test.ok
-      ? `Key saved and working${test.label ? ` (${test.label})` : ''}.\n\n${formatSettings(settings)}`
-      : `Key saved, but the test failed: ${test.message ?? 'unknown error'}`;
-    return { data: { test, settings }, text };
   },
   async deploy({ client, args, config, io }) {
     if (!config.deployWebhook) throw new UsageError('deploy needs CARREL_DEPLOY_WEBHOOK.');

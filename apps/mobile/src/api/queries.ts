@@ -102,7 +102,7 @@ export function useQueryKey() {
   return useKey();
 }
 
-/** A narration (or other) job that is still going: queued, running or paused. */
+/** A job that is still going: queued, running or paused. */
 export function isActiveJob(j: Job) {
   return j.status === 'queued' || j.status === 'running' || j.status === 'paused';
 }
@@ -114,7 +114,7 @@ export function useBook(id: string | undefined) {
     queryKey: [key, 'book', id],
     queryFn: () => client.book(id!),
     enabled: !!id,
-    // Live job progress comes over SSE (useServerEvents); poll as a fallback while one is running.
+    // Live job progress comes over SSE (ServerEvents); poll as a fallback while one is running.
     refetchInterval: (q) =>
       q.state.data?.jobs.some((j) => j.status === 'running' || j.status === 'queued')
         ? 5000
@@ -123,29 +123,34 @@ export function useBook(id: string | undefined) {
 }
 
 // ---------------------------------------------------------------------------
-// AI: spending, voices, alignment
+// Connections: access tokens for agents. Older servers answer 404.
 // ---------------------------------------------------------------------------
 
-/** GET /ai/spending: the one spending number Settings, approval and Stop share. */
-export function useSpending(enabled = true) {
+export function useConnections() {
   const { client } = useSession();
   const key = useKey();
   return useQuery({
-    queryKey: [key, 'spending'],
-    queryFn: () => client.spending(),
-    enabled,
-    staleTime: 10_000,
+    queryKey: [key, 'connections', 'info'],
+    queryFn: () => client.connections(),
   });
 }
 
-export function useVoices(enabled: boolean) {
+export function useAccessTokens() {
   const { client } = useSession();
   const key = useKey();
   return useQuery({
-    queryKey: [key, 'voices'],
-    queryFn: () => client.voices(),
-    enabled,
-    staleTime: 10 * 60_000,
+    queryKey: [key, 'connections', 'tokens'],
+    queryFn: () => client.accessTokens(),
+  });
+}
+
+/** What agents changed with a token, newest first. */
+export function useTokenActivity() {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'connections', 'activity'],
+    queryFn: () => client.tokenActivity(),
   });
 }
 
@@ -161,16 +166,6 @@ export function useAlignment(
     enabled: !!audioEditionId,
     staleTime: Infinity,
   });
-}
-
-/** Refresh what depends on AI settings and spending. */
-export function useInvalidateAi() {
-  const qc = useQueryClient();
-  const key = useKey();
-  return () =>
-    Promise.all(
-      ['settings', 'spending', 'voices'].map((k) => qc.invalidateQueries({ queryKey: [key, k] })),
-    );
 }
 
 export function useAudio(editionId: string | undefined) {
@@ -295,7 +290,9 @@ export function useInvalidateLibrary() {
         'needs-a-look',
         'trash',
         'decks',
+        'deck',
         'study-summary',
+        'study-stats',
         'derived',
         'transcript',
         'audio',

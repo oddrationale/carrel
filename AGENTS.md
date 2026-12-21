@@ -2,7 +2,8 @@
 
 Notes for AI coding agents (and humans) working in this repository.
 
-Carrel is a self-hosted ebook and audiobook library: a Hono API server and pg-boss worker on Postgres,
+Carrel is a self-hosted ebook and audiobook library: a Hono API server (with an MCP server for AI agents)
+and pg-boss worker on Postgres,
 a React web app, an Expo Android app, and a foliate-js reader shared by both. See [README.md](README.md)
 for what it does for users.
 
@@ -23,7 +24,7 @@ to this repo (`git clone https://github.com/oddrationale/carrel.wiki.git`). To r
 | [First-build-plan](https://github.com/oddrationale/carrel/wiki/First-build-plan) | need the original API contract and module boundaries |
 | [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) | change the API: every addition since the first build is listed there |
 | [AI-agent](https://github.com/oddrationale/carrel/wiki/AI-agent) | work on the MCP server, skills, agents or the AI plan |
-| [Narration-and-read-along](https://github.com/oddrationale/carrel/wiki/Narration-and-read-along) | work on AI narration, OpenRouter, spending or read-along |
+| [Narration-and-read-along](https://github.com/oddrationale/carrel/wiki/Narration-and-read-along) | work on narration (now a job for agents) or read-along |
 | [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions) | write UI or copy: screens, wording, tokens, behaviour |
 | [Design-assets](https://github.com/oddrationale/carrel/wiki/Design-assets) | need the clickable prototype, the screenshots or the design-system files |
 | [Deploying](https://github.com/oddrationale/carrel/wiki/Deploying) | change the Docker image, compose file or environment variables |
@@ -54,7 +55,7 @@ mise run dev:web                               # web app dev server (with `mise 
 mise run check                                 # format, lint and type-check (vp check); --fix to fix
 mise run typecheck
 mise run test                                  # needs Docker/Podman for a throwaway Postgres
-mise run admin -- check                        # a running server's settings, spending and jobs (--help)
+mise run admin -- check                        # a running server's settings, tokens and jobs (--help)
 mise run deploy                                # deploy the server through its deploy webhook and wait
 mise run emulator:ui -- texts                  # read or tap the Android app on the emulator over adb
 ```
@@ -69,7 +70,7 @@ Before you finish, run `mise run check`, `mise run typecheck` and `mise run test
 ## Layout
 
 ```
-apps/server       Hono + zod-openapi API, Drizzle (Postgres), pg-boss worker, LangGraph.js narration jobs
+apps/server       Hono + zod-openapi API, MCP server (src/mcp), Drizzle (Postgres), pg-boss worker
 apps/web          React 19 web app (Vite, Tailwind v4)
 apps/mobile       Expo Android app (expo-router, NativeWind), OTA updates via EAS Update
 apps/admin        owner CLI (`mise run admin`) and the emulator UI helper (`mise run emulator:ui`)
@@ -77,6 +78,7 @@ packages/shared   zod schemas: the API contract shared by server and clients
 packages/client   typed API client
 packages/reader   foliate-js reader bundle used by web and mobile
 packages/ui-tokens  colours, type, spacing (source of truth for both apps)
+skills/           Agent Skills served over MCP and as a zip (flashcards, notes)
 scripts/          dev helpers and the sample-library fetcher
 ```
 
@@ -90,11 +92,11 @@ scripts/          dev helpers and the sample-library fetcher
   ship with `mise run update -- "message"`.
 - **Copy and UI** follow [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions):
   plain, calm wording; no streaks or nagging; heavy or paid work always asks first and shows the cost.
-- **AI is opt-in.** Carrel itself may call an AI provider only when the owner turned AI on and approved
-  the job, and paid work must respect the job ceiling and the monthly limit (until the narration job is
-  removed, #73). The MCP server at `/mcp` is not behind the AI setting: it never calls an AI provider.
-  Outside agents (Claude Code, Codex) use their own models and keys, and Carrel's skills ask before
-  paid work and record its cost in provenance. The plan is MCP first, then the built-in librarian
+- **Carrel calls no AI provider.** AI work is done by outside agents (Claude Code, Codex) through the MCP
+  server at `/mcp`, with their own models and keys and an access token the owner made. MCP is not behind
+  an AI setting. Tools never delete books, change settings or make tokens; whatever an agent adds
+  records its provenance and shows in the owner's recent changes. Carrel's skills ask before paid work
+  and record its cost. The built-in librarian comes later, and will be opt-in
   ([AI-agent](https://github.com/oddrationale/carrel/wiki/AI-agent#plan)).
 - **Never commit secrets** (`.env`, keystores, tokens, `deploy.env`). Tests use fake keys.
 - Tests live in each package's `test/` folder (Vitest via `vp test`). Add or update tests with your change.

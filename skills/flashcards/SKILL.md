@@ -23,7 +23,8 @@ Write cards the user will still be glad to see in a year: few, small, clear, and
 - One fact, one answer. If the answer has "and" or a list in it, split it.
 - The answer is short: a few words, one sentence at most.
 - Only one answer is right. Someone who read the book last month would know what is being asked.
-- It makes sense on its own, weeks later, among cards from other books. Name the book, person or theory in the question ("In *Persuasion*, who…").
+- It makes sense on its own, weeks later, among cards from other books. Name the book, person or theory in the question ("In Persuasion, who…").
+- It is plain text: Markdown marks such as asterisks would show on the card.
 - The question doesn't give the answer away, and isn't answered yes or no.
 - The answer is in the text you read, at the paragraph you cite.
 - It's worth remembering. Skip trivia such as page details, unless asked.

@@ -75,7 +75,7 @@ run = "pnpm dev"
 # ---- Owner tools -------------------------------------------------------------------------------
 
 [tasks.admin]
-description = "Check a running server: mise run admin -- check | settings | spending | voices | jobs | job <id> | books | book <id> | backups | backup | trash | save-key (--help)"
+description = "Check a running server: mise run admin -- check | settings | spending | tokens | jobs | job <id> | books | book <id> | backups | backup | trash (--help)"
 dir = "{{config_root}}/apps/admin"
 run = "node --import vite-plus/register src/admin.ts"
 

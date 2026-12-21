@@ -17,6 +17,7 @@ import { createApp } from '../src/api/app.js';
 import type { Ctx } from '../src/services/context.js';
 import { runScan } from '../src/worker/index.js';
 import { cleanupUploads } from '../src/services/uploads.js';
+import { splitLongNarrations } from '../src/worker/audiobook-parts.js';
 
 function makeEpub(file: string, title: string, paragraphs: string[]) {
   const chapter = `<?xml version="1.0" encoding="utf-8"?>
@@ -149,6 +150,7 @@ beforeAll(async () => {
     readerDir: path.join(root, 'no-reader'),
     backupDir: path.join(root, 'backups'),
     uploadDir: path.join(root, 'uploads'),
+    workDir: path.join(root, 'work'),
     maxUploadBytes: 5 * 1024 * 1024,
     autoSource: true,
   };
@@ -584,6 +586,63 @@ describe('library model', () => {
     expect(list.map((d: any) => d.id)).toEqual([summaryId]);
     const bj = JSON.parse(readFileSync(path.join(folder, 'book.json'), 'utf8'));
     expect(bj.derived.map((d: any) => d.kind)).toContain('summary');
+  });
+
+  it('splits a narration saved earlier as one long file, and only once', async () => {
+    const meta = path.join(root, 'chapters.txt');
+    writeFileSync(
+      meta,
+      ';FFMETADATA1\n' +
+        [0, 1, 2]
+          .map(
+            (i) =>
+              `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${i * 1000}\nEND=${(i + 1) * 1000}\ntitle=Chapter ${i + 1}\n`,
+          )
+          .join(''),
+    );
+    const m4b = path.join(root, 'long.m4b');
+    const input = ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-i', meta];
+    execFileSync('ffmpeg', [
+      '-y',
+      '-v',
+      'error',
+      ...input,
+      '-map',
+      '0:a',
+      '-map_metadata',
+      '1',
+      '-c:a',
+      'aac',
+      '-f',
+      'mp4',
+      m4b,
+    ]);
+    const up = (await upload('long.m4b', readFileSync(m4b))).json.id;
+    const e = (await call('POST', `/api/v1/books/${bookId}/editions`, { files: [{ upload: up }] }))
+      .json;
+    // Only audiobooks Carrel narrated itself are split.
+    expect(await splitLongNarrations(ctx, 1)).toBe(0);
+    await ctx.sql`update editions set narration = ${ctx.sql.json({
+      provider: 'elevenlabs',
+      model: 'm',
+      voice: 'v',
+      voiceName: 'V',
+    })} where id = ${e.id}::uuid`;
+    const single = path.join(folder, e.files[0].name);
+    expect(existsSync(single)).toBe(true);
+    expect(await splitLongNarrations(ctx, 1)).toBe(1);
+    expect(existsSync(single)).toBe(false);
+    const after = (await call('GET', `/api/v1/editions/${e.id}`)).json;
+    expect(after.files).toHaveLength(3);
+    const parts = await ctx.sql<{ title: string; start_ms: number }[]>`
+      select title, start_ms from files where edition_id = ${e.id}::uuid order by track_index`;
+    expect(parts.map((f) => [f.title, Number(f.start_ms)])).toEqual([
+      ['Part 1 of 3', 0],
+      ['Part 2 of 3', 1000],
+      ['Part 3 of 3', 2000],
+    ]);
+    expect(await splitLongNarrations(ctx, 1)).toBe(0);
+    expect((await call('DELETE', `/api/v1/editions/${e.id}`)).status).toBe(200);
   });
 
   it('removes an edition with its read-along and transcript, never the book’s last one', async () => {

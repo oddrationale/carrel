@@ -10,8 +10,8 @@ import type {
 import type { Ctx } from './context.js';
 import { notFound } from '../lib/http.js';
 import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress.js';
+import { activeJobsForBook } from './sources.js';
 import { deckCountsForBooks, ensureDeck } from './study.js';
-import { activeJobsForBook } from './narration.js';
 import { derivedForBook, readAlongsForBook } from './derived.js';
 import type { StoredChapter, StoredNarration, StoredProvenance } from '../db/schema.js';
 

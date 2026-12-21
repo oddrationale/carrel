@@ -15,7 +15,7 @@ export interface AdminConfig {
   url: string;
   email: string;
   password: string;
-  /** The Carrel config folder, for other files such as openrouter.key. */
+  /** The Carrel config folder. */
   configDir: string;
   /** Deploy webhook of the hosting platform (`deploy`); it only starts a deploy of this app. */
   deployWebhook?: string;

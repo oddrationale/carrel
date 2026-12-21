@@ -19,7 +19,6 @@ import {
   Quote,
   RefreshCw,
   Server,
-  AudioLines,
   Trash2,
   X,
 } from 'lucide-react';
@@ -38,12 +37,11 @@ import { Cover } from '../components/Cover';
 import { MenuButton } from '../components/Menu';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
-import { EmptyState, PageLoading, ProgressBar } from '../components/ui';
+import { EmptyState, PageLoading, ProgressBar, Spinner } from '../components/ui';
 import { PauseGlyph, PlayGlyph } from '../components/icons';
 import { audio, chapterInfo, useAudio } from '../audio/engine';
 import { authorLine, bytes, clock, left, pct, plural } from '../lib/format';
 import { NewShelfDialog } from './library';
-import { activeNarration, MakeAudiobookDialog, NarrationJobCard } from '../components/Narration';
 import { goesPast } from './notes';
 
 function stripHtml(s: string): string {
@@ -118,13 +116,10 @@ const openable = (e: Edition) => (e.kind === 'ebook' ? e.format === 'epub' : e.f
 
 function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
   const a = useAudio();
-  const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings });
   const ebook = pickEbook(book);
   const audiobook = pickAudiobook(book, a.editionId);
   const totalSize = book.editions.reduce((s, e) => s + e.sizeBytes, 0);
-  const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf' | 'narrate'>(null);
-  const job = activeNarration(book);
-  const canNarrate = !!settings.data?.aiEnabled && !!ebook;
+  const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf'>(null);
   const description = useMemo(
     () => (book.description ? stripHtml(book.description) : ''),
     [book.description],
@@ -145,50 +140,6 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
               <button role="menuitem" type="button" onClick={() => (close(), setDialog('edit'))}>
                 <Pencil size={20} strokeWidth={1.75} /> Edit details
               </button>
-              {(canNarrate || job) && <div className="divider !my-1" />}
-              {job ? (
-                <button
-                  role="menuitem"
-                  type="button"
-                  className="!min-h-16 !items-start !py-3"
-                  onClick={() => {
-                    close();
-                    document
-                      .querySelector<HTMLElement>('[data-testid="job-card"]')
-                      ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                  }}
-                >
-                  <AudioLines
-                    size={20}
-                    strokeWidth={1.75}
-                    className="mt-0.5 flex-none text-primary"
-                  />
-                  <span className="flex w-[232px] flex-col">
-                    <span>Making a new audiobook</span>
-                    <span className="text-caption text-text-muted">
-                      {job.status === 'paused'
-                        ? 'Paused. Waiting for you to approve more.'
-                        : `${pct(job.progress ?? 0)}% · see the card on this page`}
-                    </span>
-                  </span>
-                </button>
-              ) : canNarrate ? (
-                <button
-                  role="menuitem"
-                  type="button"
-                  className="!min-h-16 !items-start !py-3"
-                  onClick={() => (close(), setDialog('narrate'))}
-                  data-testid="make-audiobook"
-                >
-                  <AudioLines size={20} strokeWidth={1.75} className="mt-0.5 flex-none" />
-                  <span className="flex w-[232px] flex-col">
-                    <span>Make a new audiobook</span>
-                    <span className="text-caption text-text-muted">
-                      From the ebook, in a voice you choose. You approve the cost first.
-                    </span>
-                  </span>
-                </button>
-              ) : null}
               <div className="divider !my-1" />
               <button
                 role="menuitem"
@@ -268,7 +219,16 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
           {book.jump && <JumpPrompt book={book} ebook={ebook} audiobook={audiobook} />}
           {ebook && <ReadingLine book={book} />}
           {audiobook && <AudiobookRow book={book} edition={audiobook} />}
-          {job && <NarrationJobCard key={job.id} book={book} job={job} />}
+          {book.jobs.map((j) => (
+            <p
+              key={j.id}
+              className="flex items-center gap-2 text-caption text-text-muted"
+              role="status"
+              data-testid="book-job"
+            >
+              <Spinner className="!h-4 !w-4" label="" /> {j.label}
+            </p>
+          ))}
         </div>
 
         <div className="col-span-2 flex flex-col gap-8 md:col-span-1 md:col-start-2">
@@ -327,14 +287,6 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
       <EditDetailsDialog book={book} open={dialog === 'edit'} onClose={() => setDialog(null)} />
       <DeleteDialog book={book} open={dialog === 'delete'} onClose={() => setDialog(null)} />
       <ShelfDialog book={book} open={dialog === 'shelf'} onClose={() => setDialog(null)} />
-      {ebook && (
-        <MakeAudiobookDialog
-          book={book}
-          ebook={ebook}
-          open={dialog === 'narrate'}
-          onClose={() => setDialog(null)}
-        />
-      )}
     </article>
   );
 }

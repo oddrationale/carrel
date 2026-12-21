@@ -1,21 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import type { BookDetail, Job } from '@carrel/client';
-import {
-  formatBook,
-  formatJob,
-  formatJobs,
-  formatMinutes,
-  formatSpending,
-  unitPrice,
-} from '../src/format.js';
-
-describe('unitPrice', () => {
-  it('keeps small prices precise', () => {
-    expect(unitPrice(0.015)).toBe('$0.015');
-    expect(unitPrice(0.04)).toBe('$0.04');
-    expect(unitPrice(0.00012345)).toBe('$0.0001');
-  });
-});
+import { formatBook, formatJob, formatJobs, formatMinutes, formatSpending } from '../src/format.js';
 
 const job = (over: Partial<Job> = {}): Job => ({
   id: 'd827e7ea-0000-4000-8000-000000000001',

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { BookOpen, ChevronDown, Ellipsis, List, Moon, ScrollText, X } from 'lucide-react';
 import { api, errorMessage, qk } from '../lib/api';
@@ -33,6 +33,8 @@ export const speedLabel = (r: number) => `${r === 1 ? '1' : String(r)}×`;
 
 export function ListenPage() {
   const { editionId } = useParams({ from: '/authed/listen/$editionId' });
+  // ?at=<ms>: a link to a passage opens there, paused.
+  const { at } = useSearch({ from: '/authed/listen/$editionId' });
   const a = useAudio();
   const router = useRouter();
   const navigate = useNavigate();
@@ -41,12 +43,12 @@ export function ListenPage() {
   const [sheet, setSheet] = useState<null | 'speed' | 'sleep' | 'chapters' | 'transcript'>(null);
 
   useEffect(() => {
-    if (a.editionId !== editionId) {
+    if (a.editionId !== editionId || at !== undefined) {
       audio
-        .load(editionId, { autoplay: false })
+        .load(editionId, { autoplay: false, ...(at !== undefined ? { startMs: at } : {}) })
         .catch((e) => setError(errorMessage(e, 'This audiobook couldn’t be loaded.')));
     }
-  }, [editionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [editionId, at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const bookId = a.editionId === editionId ? a.book?.id : undefined;
   const book = useQuery({

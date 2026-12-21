@@ -1,4 +1,6 @@
 import { existsSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { PgBoss } from 'pg-boss';
 import type { Ctx } from '../services/context.js';
@@ -7,9 +9,6 @@ import { EventHub, publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { walkUnits } from './scan.js';
 import { importUnit, type ImportOutcome } from './import.js';
-import { MAX_NARRATIONS, NARRATION_QUEUE } from '../services/narration.js';
-import { closeNarrationCheckpointer, runNarrationJob } from './narration.js';
-import { flushCostLookups } from '../services/ai/spending.js';
 import { splitLongNarrations } from './audiobook-parts.js';
 import { BACKUP_QUEUE, runBackup, scheduledBackup } from '../services/backups.js';
 import { emptyOldTrash } from '../services/trash.js';
@@ -218,20 +217,6 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     await requestScan(ctx);
   });
 
-  // Narration: two at a time (each job holds a per-job lock, so one job never runs twice). The workflow
-  // checkpoints itself (LangGraph + Postgres), so pg-boss only delivers "run/resume job X"; it never
-  // retries on its own.
-  await boss.createQueue(NARRATION_QUEUE, { retryLimit: 0, expireInSeconds: 23 * 3600 });
-  await boss.work<{ jobId: string; resume?: { ceilingUsd: number } }>(
-    NARRATION_QUEUE,
-    { localConcurrency: MAX_NARRATIONS, pollingIntervalSeconds: 2 },
-    async ([job]) => {
-      if (!job) return;
-      const opts = job.data.resume ? { resume: job.data.resume } : {};
-      await runNarrationJob(ctx, job.data.jobId, opts);
-    },
-  );
-
   // Adding large editions and chapter audio (small ones run in the server).
   await boss.createQueue(IMPORT_QUEUE, { retryLimit: 0, expireInSeconds: 6 * 3600 });
   await resumeLibraryJobs(ctx);
@@ -280,21 +265,17 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
   await ctx.sql`update backups set status = 'failed', error = 'Interrupted', finished_at = now()
     where status in ('queued', 'running') and created_at < now() - interval '6 hours'`;
 
-  // Scan jobs left "running" by a crashed worker. (Narrations resume instead, below.)
+  // Scan jobs left "running" by a crashed worker.
   await ctx.sql`update jobs set status = 'failed', error = 'Interrupted', finished_at = now()
     where status = 'running' and kind = 'scan' and started_at < now() - interval '6 hours'`;
-  // Resume narrations that were running (or queued) when the worker stopped.
-  const unfinished = await ctx.sql<{ id: string }[]>`
-    select id from jobs where kind = 'narration' and status in ('queued', 'running') order by created_at`;
-  for (const j of unfinished) {
-    log.info('resuming narration', { jobId: j.id });
-    await boss.send(NARRATION_QUEUE, { jobId: j.id }, {});
-  }
-
   // Narrated audiobooks saved as one very long file don't play on Android; store them as parts.
   void splitLongNarrations(ctx).catch((e) =>
     log.warn('splitting long audiobooks failed', { error: String(e) }),
   );
+
+  // Work files of the narration job earlier versions had.
+  for (const dir of ['narration', 'previews'])
+    await rm(path.join(ctx.config.workDir, dir), { recursive: true, force: true }).catch(() => {});
 
   const watcher = new SourceWatcher(ctx);
   await watcher.sync();
@@ -316,7 +297,5 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     clearInterval(syncTimer);
     unsubscribe();
     await watcher.close();
-    await flushCostLookups().catch(() => {});
-    await closeNarrationCheckpointer();
   };
 }

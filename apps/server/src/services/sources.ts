@@ -163,6 +163,13 @@ export function jobFromRow(r: JobRow): Job {
   return j;
 }
 
+/** Active jobs of one book, oldest first. */
+export async function activeJobsForBook(ctx: Ctx, bookId: string): Promise<Job[]> {
+  const rows = await ctx.sql<JobRow[]>`
+    select * from jobs where book_id = ${bookId}::uuid and status in ('queued', 'running', 'paused') order by created_at`;
+  return rows.map(jobFromRow);
+}
+
 export async function listJobs(ctx: Ctx, active: boolean): Promise<Job[]> {
   const rows = active
     ? await ctx.sql<

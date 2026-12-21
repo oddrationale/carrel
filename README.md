@@ -15,8 +15,8 @@
 from the web or your Android phone. Point it at the folders where your books already live, and it
 builds a clean library, pairs each ebook with its audiobook, and remembers your place in both.
 
-It's free and open source, runs on a small home server or VPS, and never sends your books anywhere
-unless you turn on the optional AI features.
+It's free and open source, runs on a small home server or VPS, and never sends your books anywhere by
+itself.
 
 > **Early days.** Carrel is young (v0.3) and built for one reader per server for now. It works well
 > for everyday reading and listening, but expect rough edges. Ideas and bug reports are welcome in
@@ -35,9 +35,9 @@ unless you turn on the optional AI features.
   each and offers to jump you to the right spot. It never jumps without asking.
 - **Read along.** Follow the highlighted text as the narration plays. Tap a sentence to jump the audio
   there.
-- **Make an audiobook from any ebook (optional).** Use your own [OpenRouter](https://openrouter.ai) key
-  to narrate a book with voices from ElevenLabs, Fish Audio or Microsoft. Read-along comes built in.
-  Carrel shows the price first, waits for your approval, and stops at the limit you set.
+- **Use it from your own AI agent (optional).** Carrel is an [MCP](https://modelcontextprotocol.io) server.
+  Connect Claude Code or Codex and ask it to find a passage, make flashcards or write chapter notes that
+  stop where you are in the book. It comes with [skills](skills) for doing these well.
 - **Remember what you read.** Spaced-repetition flashcards (FSRS) for each book, with calm stats:
   no streaks, no nagging.
 - **Find anything.** Search titles, authors and the full text of your books. Organise with shelves.
@@ -95,9 +95,10 @@ New native features come as a new APK in Releases.
 ## Your data and AI
 
 - Your books, reading positions and flashcards stay on your server.
-- AI features are **off** until you add an OpenRouter key and turn them on in Settings.
-- With AI on, nothing runs by itself: every narration shows its cost and waits for you to approve it,
-  and a monthly spending limit applies.
+- Carrel itself never calls an AI service. If you connect an agent, the text it reads goes to that agent's
+  provider, under your own account with them.
+- An agent needs an access token you make in Settings → Connections: read only, or read and write. You can
+  see what it changed and revoke it at any time. It can't delete books or change settings.
 - Carrel has no telemetry, accounts or cloud service of its own.
 
 ## Learn more

@@ -56,8 +56,9 @@ export const qk = {
   sources: ['sources'] as const,
   needs: ['needs-a-look'] as const,
   jobs: ['jobs'] as const,
-  spending: ['ai', 'spending'] as const,
-  voices: ['ai', 'voices'] as const,
+  connections: ['connections'] as const,
+  tokens: ['connections', 'tokens'] as const,
+  tokenActivity: ['connections', 'activity'] as const,
   alignment: (audioEditionId: string, ebookEditionId?: string) =>
     ['edition', audioEditionId, 'alignment', ebookEditionId ?? ''] as const,
   studySummary: ['study', 'summary'] as const,

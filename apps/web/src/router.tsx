@@ -18,7 +18,7 @@ import { DeckPage } from './routes/deck';
 import { ReviewPage } from './routes/review';
 import { SettingsPage } from './routes/settings';
 import { SourcesPage } from './routes/sources';
-import { ProvidersPage } from './routes/providers';
+import { ConnectionsPage } from './routes/connections';
 import { TrashPage } from './routes/trash';
 import { NotesPage } from './routes/notes';
 import { BackupsPage } from './routes/backups';
@@ -142,10 +142,10 @@ export const sourcesRoute = createRoute({
   path: 'settings/sources',
   component: SourcesPage,
 });
-export const providersRoute = createRoute({
+export const connectionsRoute = createRoute({
   getParentRoute: () => shellRoute,
-  path: 'settings/providers',
-  component: ProvidersPage,
+  path: 'settings/connections',
+  component: ConnectionsPage,
 });
 export const trashRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -180,6 +180,7 @@ export const readerRoute = createRoute({
 export const listenRoute = createRoute({
   getParentRoute: () => authedRoute,
   path: 'listen/$editionId',
+  validateSearch: (s: Record<string, unknown>): { at?: number } => ({ at: num(s.at) }),
   component: ListenPage,
 });
 export const reviewRoute = createRoute({
@@ -201,7 +202,7 @@ const routeTree = rootRoute.addChildren([
       deckRoute,
       settingsRoute,
       sourcesRoute,
-      providersRoute,
+      connectionsRoute,
       trashRoute,
       backupsRoute,
     ]),

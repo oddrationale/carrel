@@ -88,7 +88,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Add flashcards',
       description:
         'Add flashcards to a book’s deck. Give each card the chapter and paragraph it comes from, so the user can go back to the passage. ' +
-        'Cards whose question is already in the deck are skipped.',
+        'Cards are plain text, without Markdown. Cards whose question is already in the deck are skipped.',
       input: z.object({
         book_id: bookId,
         edition_id: uuid

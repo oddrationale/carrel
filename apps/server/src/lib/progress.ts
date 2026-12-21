@@ -1,11 +1,27 @@
-import { SKIP_TYPES } from './narration-text.js';
-
 /**
  * Progress rules: last writer (by client time) wins, and the "jump" hint between the reading and
  * listening places of a linked book. Places convert by chapter when the audiobook's chapters are
  * named like the ebook's documents, else by fraction of the body (ebook fraction measured in
  * characters of extracted text, audiobook fraction in time; front and back matter isn't narrated).
  */
+
+/** epub:type values of documents that aren't part of the body. */
+const SKIP_TYPES = new Set([
+  'titlepage',
+  'imprint',
+  'colophon',
+  'copyright-page',
+  'endnotes',
+  'footnotes',
+  'rearnotes',
+  'loi',
+  'lot',
+  'toc',
+  'index',
+  'landmarks',
+  'page-list',
+  'bibliography',
+]);
 
 export interface StoredProgress {
   editionId: string;

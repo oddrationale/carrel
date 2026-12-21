@@ -10,5 +10,7 @@ export {
   derivedKindLabel,
   isReadableDerived,
 } from './format.js';
+export { agentSetups, scopeLabel, TOKEN_PLACEHOLDER } from './connect.js';
+export type { AgentId, AgentSetup, SetupStep } from './connect.js';
 export { parseMarkdown, parseInline, inlineText } from './markdown.js';
 export type { MdBlock, MdInline } from './markdown.js';

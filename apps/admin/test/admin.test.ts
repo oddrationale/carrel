@@ -228,8 +228,8 @@ describe('run', () => {
       kind: 'device',
     });
     expect(server.calls[1]!.auth).toBe('Bearer fake-token');
-    expect(t.out[0]).toContain('AI features:     on');
-    expect(t.out[0]).toContain('sk-or-…a1b2');
+    expect(t.out[0]).toContain('New cards a day:  20');
+    expect(t.out[0]).toContain('saved earlier (sk-or-…a1b2), not used');
   });
 
   it('prints raw JSON with --json', async () => {
@@ -254,23 +254,52 @@ describe('run', () => {
     expect(t.out[0]).toContain('d827e7ea  narration  done');
   });
 
-  it('uploads a key without printing it, then tests it', async () => {
+  it('lists access tokens and what agents changed', async () => {
     const server = fakeServer({
-      'PUT /ai/key': { ok: true },
-      'POST /ai/key/test': { ok: true, label: 'carrel' },
+      'GET /access-tokens': {
+        items: [
+          {
+            id: 'a1a1a1a1-0000-4000-8000-000000000000',
+            name: 'Laptop',
+            scope: 'write',
+            hint: 'wxyz',
+            createdAt: '2026-12-21T10:00:00.000Z',
+            lastUsedAt: '2026-12-21T12:30:00.000Z',
+            lastClient: 'Claude Code',
+          },
+        ],
+      },
+      'GET /access-tokens/activity': {
+        items: [
+          {
+            id: 1,
+            tokenName: 'Laptop',
+            client: 'Claude Code',
+            tool: 'add_cards',
+            summary: 'Added 5 cards',
+            bookTitle: 'Alice',
+            createdAt: '2026-12-21T12:31:00.000Z',
+          },
+        ],
+      },
+    });
+    const t = io(server.fetch);
+    expect(await run(['tokens'], t.io)).toBe(0);
+    expect(t.out[0]).toContain(
+      'a1a1a1a1  Laptop  read and write, last used 2026-12-21 12:30 by Claude Code',
+    );
+    expect(t.out[0]).toContain('2026-12-21 12:31  Claude Code: Added 5 cards (Alice)');
+  });
+
+  it('checks a server from before access tokens', async () => {
+    const server = fakeServer({
+      'GET /status': { serverName: 'Carrel', version: '0.1.0', setupNeeded: false },
       'GET /settings': settings,
+      'GET /jobs?active=1': { items: [] },
     });
-    const read: string[] = [];
-    const t = io(server.fetch, {
-      readFile: (p) => (read.push(p), ' sk-or-fake-key-for-tests-only \n'),
-    });
-    expect(await run(['save-key'], t.io)).toBe(0);
-    expect(read).toEqual(['/cfg/openrouter.key']);
-    expect(server.calls.find((c) => c.path === '/ai/key')!.body).toEqual({
-      key: 'sk-or-fake-key-for-tests-only',
-    });
-    expect(t.out.join('\n')).not.toContain('sk-or-fake');
-    expect(t.out[0]).toContain('Key saved and working (carrel).');
+    const t = io(server.fetch);
+    expect(await run(['check'], t.io)).toBe(0);
+    expect(t.out[0]).toContain('No access tokens.');
   });
 
   it('signs in again when the saved session has ended', async () => {

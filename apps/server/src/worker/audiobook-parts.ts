@@ -166,10 +166,7 @@ export async function moveInto(src: string, folderAbs: string, name: string): Pr
  * `maxMs`. Imported audiobooks are never touched. Safe to run again: a split edition has several
  * files and is skipped.
  */
-export async function splitLongNarrations(
-  ctx: Ctx,
-  maxMs: number = ctx.config.audiobookMaxPartMs ?? MAX_PART_MS,
-): Promise<number> {
+export async function splitLongNarrations(ctx: Ctx, maxMs: number = MAX_PART_MS): Promise<number> {
   const { sql } = ctx;
   const rows = await sql<
     {

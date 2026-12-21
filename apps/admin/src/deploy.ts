@@ -91,9 +91,7 @@ export async function deploy(opts: DeployOptions, deps: DeployDeps): Promise<Dep
     throw new DeployError(
       `${jobs.length} job${jobs.length === 1 ? ' is' : 's are'} running (${jobs
         .map((j) => `${j.id.slice(0, 8)} ${j.kind}`)
-        .join(
-          ', ',
-        )}). A deploy restarts the worker; narrations resume from their last checkpoint, ` +
+        .join(', ')}). A deploy restarts the worker; additions carry on, ` +
         `scans start again. Wait, or run again with --force.`,
     );
   }

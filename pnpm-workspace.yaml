@@ -3,6 +3,9 @@ packages:
   - 'packages/*'
 allowBuilds:
   esbuild: true
+  # Their install scripts aren't needed (pnpm asks about them otherwise).
+  '@tanstack/react-router': false
+  skills: false
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
   vitest: 5.1.2

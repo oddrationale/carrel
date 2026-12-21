@@ -1,0 +1,32 @@
+# Format, lint, type-check and test every pull request and every push to main.
+# Tools come from mise.toml, like on a developer's machine. The API test starts its own Postgres
+# container with the runner's Docker.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          # Only what the checks and tests need: no Java or Android SDK.
+          install_args: node pnpm vp ffmpeg
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps chromium
+      - run: mise run check
+      - run: mise run typecheck
+      - run: mise run test

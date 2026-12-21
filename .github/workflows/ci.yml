@@ -26,6 +26,8 @@ jobs:
           # Only what the checks and tests need: no Java or Android SDK.
           install_args: node pnpm vp ffmpeg
       - run: pnpm install --frozen-lockfile
+      # Same as `mise run setup:js`: type-aware lint reads the shared packages' built types.
+      - run: pnpm run build:packages
       - run: pnpm exec playwright-core install --with-deps chromium
       - run: mise run check
       - run: mise run typecheck

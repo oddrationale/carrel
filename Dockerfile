@@ -39,12 +39,17 @@ RUN pnpm --filter @carrel/server deploy --prod /out/server \
 
 # ---------------------------------------------------------------- runtime
 FROM ${NODE_IMAGE} AS runtime
+# Set by the release workflow from the git tag; shown by GET /api/v1/status.
+ARG CARREL_VERSION=0.1.0
+LABEL org.opencontainers.image.source="https://github.com/oddrationale/carrel" \
+      org.opencontainers.image.licenses="MIT"
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /data/library /data/sources \
  && chown -R node:node /data
 ENV NODE_ENV=production \
+    CARREL_VERSION=${CARREL_VERSION} \
     PORT=3000 \
     LIBRARY_DIR=/data/library \
     SOURCES_DIR=/data/sources \

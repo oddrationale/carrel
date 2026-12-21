@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Layers } from 'lucide-react';
-import type { DeckSummary, StudyStats } from '@carrel/shared';
+import { hasRetention, type DeckSummary, type StudyStats } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { EmptyState, PageLoading } from '../components/ui';
@@ -137,7 +137,8 @@ function DeckRow({ deck }: { deck: DeckSummary }) {
 
 // ------------------------------------------------------------------------------------- stats
 function Stats({ stats }: { stats: StudyStats }) {
-  const retention = stats.reviews30d > 0 ? `${Math.round(stats.retention30d * 100)}%` : '—';
+  const measured = hasRetention(stats);
+  const retention = measured ? `${Math.round(stats.retention30d * 100)}%` : '—';
   return (
     <>
       <section className="card p-5" aria-labelledby="today-h">
@@ -151,7 +152,9 @@ function Stats({ stats }: { stats: StudyStats }) {
           <Tile
             label="Remembered, last 30 days"
             value={retention}
-            hint={stats.reviews30d > 0 ? 'Carrel aims for about 90%.' : undefined}
+            hint={
+              measured ? 'Carrel aims for about 90%.' : 'Shows once cards come back for review.'
+            }
           />
         </dl>
       </section>

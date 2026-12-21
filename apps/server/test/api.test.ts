@@ -325,6 +325,7 @@ describe('API smoke test', () => {
     const stats = await call('GET', '/api/v1/study/stats');
     expect(stats.json.forecast).toHaveLength(14);
     expect(stats.json.reviewsToday).toBe(0);
+    expect(stats.json).toMatchObject({ retention30d: 0, retentionSamples: 0 });
   });
 
   it('respects the new-cards-a-day limit and settings rules', async () => {

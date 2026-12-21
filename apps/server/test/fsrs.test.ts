@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { AGAIN_STEP_MS, newSchedule, previewIntervals, schedule, State } from '../src/lib/fsrs.js';
-import { formatInterval } from '@carrel/shared';
+import { formatInterval, hasRetention } from '@carrel/shared';
 
 const now = new Date('2026-03-01T09:00:00Z');
 
@@ -61,5 +61,18 @@ describe('FSRS wrapper', () => {
     const g1 = schedule(newSchedule(now), 'good', now);
     const g2 = schedule(g1, 'good', g1.due);
     expect(g2.due.getTime() - g1.due.getTime()).toBeGreaterThan(g1.due.getTime() - now.getTime());
+  });
+});
+
+describe('hasRetention', () => {
+  it('shows a real 0% but not a missing figure', () => {
+    expect(hasRetention({ retention30d: 0, retentionSamples: 0 })).toBe(false);
+    expect(hasRetention({ retention30d: 0, retentionSamples: 4 })).toBe(true);
+    expect(hasRetention({ retention30d: 0.9, retentionSamples: 10 })).toBe(true);
+  });
+
+  it('falls back to hiding 0 for older servers', () => {
+    expect(hasRetention({ retention30d: 0 })).toBe(false);
+    expect(hasRetention({ retention30d: 0.5 })).toBe(true);
   });
 });

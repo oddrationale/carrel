@@ -432,6 +432,7 @@ export async function studyStats(ctx: Ctx, now = new Date()): Promise<StudyStats
     reviewsToday: agg?.today ?? 0,
     reviews30d: agg?.d30 ?? 0,
     retention30d: retN ? (agg?.ret_ok ?? 0) / retN : 0,
+    retentionSamples: retN,
     minutesToday: Math.round((agg?.ms_today ?? 0) / 60000),
     studyDays: days.map((r) => r.d),
     forecast,

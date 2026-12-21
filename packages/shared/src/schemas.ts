@@ -343,8 +343,13 @@ export const StudySummary = z.object({
 export const StudyStats = z.object({
   reviewsToday: z.number(),
   reviews30d: z.number(),
-  /** 0..1 */
+  /** 0..1; 0 when there is nothing to measure yet (see retentionSamples) */
   retention30d: z.number(),
+  /**
+   * Reviews of cards already in the review state in the last 30 days, the reviews `retention30d`
+   * is measured over. 0 means there's no figure yet. Missing from older servers.
+   */
+  retentionSamples: z.number().optional(),
   minutesToday: z.number(),
   /** ISO dates, last 120 days */
   studyDays: z.array(z.string()),

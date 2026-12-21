@@ -1,4 +1,4 @@
-import type { DeckSummary, StudyStats } from '@carrel/client';
+import { hasRetention, type DeckSummary, type StudyStats } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -116,7 +116,7 @@ function StatsBlock({ stats }: { stats: StudyStats }) {
         <Stat value={String(stats.reviewsToday)} label="Reviews today" />
         <Stat value={String(stats.reviews30d)} label="Last 30 days" />
         <Stat
-          value={stats.retention30d > 0 ? `${Math.round(stats.retention30d * 100)}%` : '–'}
+          value={hasRetention(stats) ? `${Math.round(stats.retention30d * 100)}%` : '–'}
           label="Remembered"
         />
       </View>

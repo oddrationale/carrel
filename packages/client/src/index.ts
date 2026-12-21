@@ -55,6 +55,7 @@ import type {
 } from '@carrel/shared';
 
 export type * from '@carrel/shared';
+export { hasRetention } from '@carrel/shared';
 
 export const API_PREFIX = '/api/v1';
 

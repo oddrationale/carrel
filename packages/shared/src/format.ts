@@ -26,3 +26,12 @@ export function formatDurationLabel(ms: number): string {
   if (v < DAY) return plural(Math.round(v / HOUR), 'hour');
   return plural(Math.round(v / DAY), 'day');
 }
+
+/**
+ * Whether study stats have a "remembered" figure to show. It needs reviews of cards that were
+ * already in the review state; until then clients show "–". Older servers don't send
+ * `retentionSamples`, so fall back to hiding 0.
+ */
+export function hasRetention(stats: { retention30d: number; retentionSamples?: number }): boolean {
+  return stats.retentionSamples === undefined ? stats.retention30d > 0 : stats.retentionSamples > 0;
+}

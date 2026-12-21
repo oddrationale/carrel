@@ -10,14 +10,14 @@ import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { clientFor, useSession } from '@/session/SessionProvider';
 import { connectError } from '@/lib/connectError';
-import { DEFAULT_SERVER_URL, displayHost, normalizeServerUrl } from '@/lib/url';
+import { displayHost, normalizeServerUrl } from '@/lib/url';
 
 type Phase = { kind: 'idle' } | { kind: 'checking' } | { kind: 'setupNeeded'; url: string };
 
 export default function ConnectScreen() {
   const insets = useSafeAreaInsets();
   const { serverUrl, setServerUrl } = useSession();
-  const [value, setValue] = useState(serverUrl ?? DEFAULT_SERVER_URL);
+  const [value, setValue] = useState(serverUrl ?? '');
   const [error, setError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
 
@@ -72,6 +72,7 @@ export default function ConnectScreen() {
               if (error) setError(null);
               if (phase.kind === 'setupNeeded') setPhase({ kind: 'idle' });
             }}
+            placeholder="carrel.example.com"
             keyboardType="url"
             autoCapitalize="none"
             autoCorrect={false}

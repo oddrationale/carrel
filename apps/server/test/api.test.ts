@@ -162,6 +162,8 @@ describe('API smoke test', () => {
     expect((await call('GET', '/healthz')).json).toEqual({ ok: true });
     const s = await call('GET', '/api/v1/status');
     expect(s.json).toMatchObject({ setupNeeded: true, serverName: 'Carrel' });
+    expect(Date.parse(s.json.startedAt)).toBeLessThanOrEqual(Date.now());
+    expect((await call('GET', '/api/v1/status')).json.startedAt).toBe(s.json.startedAt);
     expect((await call('GET', '/api/v1/library/home')).status).toBe(401);
   });
 

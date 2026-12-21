@@ -84,7 +84,13 @@ describe('parseArgs', () => {
       positionals: ['thousand', 'worlds'],
       json: true,
       all: false,
+      force: false,
+      wait: true,
       help: false,
+    });
+    expect(parseArgs(['deploy', '--force', '--no-wait'])).toMatchObject({
+      force: true,
+      wait: false,
     });
     expect(() => parseArgs(['jobs', '--bogus'])).toThrow('Unknown option --bogus');
   });
@@ -181,6 +187,14 @@ describe('run', () => {
     expect(server.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /auth/logout']);
     expect(t.store.token).toBeNull();
     expect(t.out[0]).toBe('Signed out.');
+  });
+
+  it('deploy says where the webhook goes when it is missing, without calling anything', async () => {
+    const server = fakeServer({});
+    const t = io(server.fetch);
+    expect(await run(['deploy'], t.io)).toBe(2);
+    expect(t.err.join('\n')).toMatch(/CARREL_DEPLOY_WEBHOOK.*\/cfg\/dokploy\.env/);
+    expect(server.calls).toHaveLength(0);
   });
 
   it('reports API errors with the status', async () => {

@@ -27,15 +27,35 @@ describe('loadConfig', () => {
     const seen: string[] = [];
     const cfg = loadConfig({ CARREL_CONFIG_DIR: '/cfg' }, (p) => {
       seen.push(p);
-      return file;
+      return p.endsWith('admin.env') ? file : null;
     });
-    expect(seen).toEqual(['/cfg/admin.env']);
+    expect(seen).toEqual(['/cfg/admin.env', '/cfg/dokploy.env']);
     expect(cfg).toEqual({
       url: 'https://file.example.com',
       email: 'a@example.com',
       password: 'fake-password',
       configDir: '/cfg',
     });
+  });
+
+  it('reads the deploy webhook from dokploy.env, admin.env or the environment', () => {
+    const files: Record<string, string> = {
+      '/cfg/admin.env': file,
+      '/cfg/dokploy.env':
+        '# deploy only\nCARREL_DEPLOY_WEBHOOK=https://host.example/api/deploy/compose/fake-token',
+    };
+    const cfg = loadConfig({ CARREL_CONFIG_DIR: '/cfg' }, (p) => files[p] ?? null);
+    expect(cfg.deployWebhook).toBe('https://host.example/api/deploy/compose/fake-token');
+    expect(cfg.deployBranch).toBeUndefined();
+    const env = loadConfig(
+      {
+        CARREL_CONFIG_DIR: '/cfg',
+        CARREL_DEPLOY_WEBHOOK: 'https://other.example/x',
+        CARREL_DEPLOY_BRANCH: 'prod',
+      },
+      (p) => files[p] ?? null,
+    );
+    expect(env).toMatchObject({ deployWebhook: 'https://other.example/x', deployBranch: 'prod' });
   });
 
   it('lets the environment override the file and strips /api/v1', () => {

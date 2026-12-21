@@ -13,7 +13,7 @@ import {
 import type { Ctx } from '../services/context.js';
 import { hashPassword, hashToken, newToken, RateLimiter, verifyPassword } from '../lib/auth.js';
 import { HttpError, unauthorized } from '../lib/http.js';
-import { VERSION } from '../config.js';
+import { STARTED_AT, VERSION } from '../config.js';
 import { bodyOf, errors, json, newRouter, type AppEnv, type AuthUser } from './common.js';
 import { addSource, requestScan } from '../services/sources.js';
 import { log } from '../lib/log.js';
@@ -113,7 +113,12 @@ export function authRoutes(ctx: Ctx) {
     }),
     async (c) =>
       c.json(
-        { setupNeeded: await setupNeeded(), version: VERSION, serverName: ctx.config.serverName },
+        {
+          setupNeeded: await setupNeeded(),
+          version: VERSION,
+          serverName: ctx.config.serverName,
+          startedAt: STARTED_AT,
+        },
         200,
       ),
   );

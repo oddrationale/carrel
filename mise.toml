@@ -78,6 +78,11 @@ description = "Check a running server: mise run admin -- check | settings | spen
 dir = "{{config_root}}/apps/admin"
 run = "node --import vite-plus/register src/admin.ts"
 
+[tasks.deploy]
+description = "Deploy the server through the hosting platform's deploy webhook (CARREL_DEPLOY_WEBHOOK) and wait for it; -- --force while jobs run"
+dir = "{{config_root}}/apps/admin"
+run = "node --import vite-plus/register src/admin.ts deploy"
+
 [tasks."emulator:ui"]
 description = "Drive the app on the emulator over adb: mise run emulator:ui -- texts | tap <text> | type <text> | clear | shot <file>"
 dir = "{{config_root}}/apps/admin"

@@ -17,9 +17,15 @@ export interface AdminConfig {
   password: string;
   /** The Carrel config folder, for other files such as openrouter.key. */
   configDir: string;
+  /** Deploy webhook of the hosting platform (`deploy`); it only starts a deploy of this app. */
+  deployWebhook?: string;
+  /** Branch the platform deploys (default main). */
+  deployBranch?: string;
 }
 
 export const CONFIG_FILE = 'admin.env';
+/** Optional second file for the deploy webhook, so it can be kept apart from the login. */
+export const DEPLOY_FILE = 'dokploy.env';
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -57,11 +63,18 @@ function readIfExists(path: string): string | null {
   }
 }
 
-export function loadConfig(env: Env, read: (path: string) => string | null = readIfExists) {
+export function loadConfig(
+  env: Env,
+  read: (path: string) => string | null = readIfExists,
+): AdminConfig {
   const dir = configDir(env);
   const file = join(dir, CONFIG_FILE);
   const text = read(file);
-  const fromFile = text === null ? {} : parseEnvFile(text);
+  const deployText = read(join(dir, DEPLOY_FILE));
+  const fromFile = {
+    ...(deployText === null ? {} : parseEnvFile(deployText)),
+    ...(text === null ? {} : parseEnvFile(text)),
+  };
   const pick = (key: string) => env[key] || fromFile[key] || '';
   const url = pick('CARREL_URL')
     .replace(/\/+$/, '')
@@ -84,5 +97,10 @@ export function loadConfig(env: Env, read: (path: string) => string | null = rea
   if (!/^https?:\/\//.test(url)) {
     throw new ConfigError(`CARREL_URL must start with http:// or https:// (got "${url}").`);
   }
-  return { url, email, password, configDir: dir } satisfies AdminConfig;
+  const config: AdminConfig = { url, email, password, configDir: dir };
+  const webhook = pick('CARREL_DEPLOY_WEBHOOK');
+  if (webhook) config.deployWebhook = webhook;
+  const branch = pick('CARREL_DEPLOY_BRANCH');
+  if (branch) config.deployBranch = branch;
+  return config;
 }

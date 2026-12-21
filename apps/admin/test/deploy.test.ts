@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vite-plus/test';
+import type { Job, StatusResponse } from '@carrel/client';
+import { DeployError, deploy, webhookHost, type DeployDeps } from '../src/deploy.js';
+
+const WEBHOOK = 'https://host.example/api/deploy/compose/fake-secret-token';
+
+const status = (startedAt?: string): StatusResponse => ({
+  setupNeeded: false,
+  version: '0.1.0',
+  serverName: 'Carrel',
+  ...(startedAt ? { startedAt } : {}),
+});
+
+/**
+ * Fake platform and server. `timeline` is what GET /status returns on each poll after the webhook
+ * was called ('down' throws, like a proxy answering 502 while the containers restart).
+ */
+function fakes(opts: {
+  before?: StatusResponse;
+  timeline?: (StatusResponse | 'down')[];
+  jobs?: Job[];
+  webhook?: { status: number; body: string };
+}) {
+  const lines: string[] = [];
+  const posts: { url: string; headers: Headers; body: unknown }[] = [];
+  let clock = 0;
+  let called = false;
+  let poll = 0;
+  const deps: DeployDeps = {
+    status: async () => {
+      if (!called) return opts.before ?? status('2026-12-20T10:00:00.000Z');
+      const next = opts.timeline?.[Math.min(poll++, (opts.timeline?.length ?? 1) - 1)];
+      if (!next || next === 'down') throw new Error('502 Bad Gateway');
+      return next;
+    },
+    activeJobs: async () => opts.jobs ?? [],
+    commit: () => ({ sha: 'abc1234def5678', subject: 'Fix the player', unpushed: 2 }),
+    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+      called = true;
+      posts.push({
+        url: input instanceof Request ? input.url : input.toString(),
+        headers: new Headers(init?.headers),
+        body: JSON.parse(typeof init?.body === 'string' ? init.body : '{}'),
+      });
+      const w = opts.webhook ?? { status: 200, body: '{"message":"Deployment queued"}' };
+      return new Response(w.body, { status: w.status });
+    }) as typeof fetch,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    now: () => clock,
+    progress: (l) => lines.push(l),
+  };
+  return { deps, lines, posts };
+}
+
+const options = { webhook: WEBHOOK, branch: 'main', force: false, wait: true, pollMs: 1000 };
+
+describe('deploy', () => {
+  it('posts a push to the branch and waits until the server reports a new start', async () => {
+    const f = fakes({
+      timeline: [
+        status('2026-12-20T10:00:00.000Z'), // still building
+        'down',
+        status('2026-12-20T10:03:00.000Z'),
+      ],
+    });
+    const r = await deploy(options, f.deps);
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0]!.url).toBe(WEBHOOK);
+    expect(f.posts[0]!.headers.get('x-github-event')).toBe('push');
+    expect(f.posts[0]!.body).toEqual({
+      ref: 'refs/heads/main',
+      after: 'abc1234def5678',
+      head_commit: { id: 'abc1234def5678', message: 'Fix the player' },
+    });
+    expect(r.status?.startedAt).toBe('2026-12-20T10:03:00.000Z');
+    expect(r.waitedMs).toBe(3000);
+    expect(f.lines).toEqual([
+      'Deploying main at abc1234 "Fix the player"',
+      "Note: 2 local commits are not on GitHub and won't be deployed.",
+      'Deploy started: Deployment queued.',
+      'Waiting for the server to restart…',
+      'The server is restarting…',
+    ]);
+  });
+
+  it('counts a server without startedAt as restarted once it went away and came back', async () => {
+    const f = fakes({ before: status(), timeline: [status(), 'down', 'down', status()] });
+    const r = await deploy(options, f.deps);
+    expect(r.waitedMs).toBe(4000);
+  });
+
+  it('refuses while jobs are running, before calling the webhook, unless forced', async () => {
+    const job = { id: 'd827e7ea-0000', kind: 'narration', status: 'running' } as Job;
+    const f = fakes({ jobs: [job], timeline: [status('2026-12-20T11:00:00.000Z')] });
+    await expect(deploy(options, f.deps)).rejects.toThrow(
+      /1 job is running \(d827e7ea narration\)/,
+    );
+    expect(f.posts).toHaveLength(0);
+    await deploy({ ...options, force: true }, f.deps);
+    expect(f.posts).toHaveLength(1);
+  });
+
+  it('explains a refusal without printing the webhook token', async () => {
+    const f = fakes({
+      webhook: {
+        status: 400,
+        body: '{"message":"Automatic deployments are disabled for this compose"}',
+      },
+    });
+    const err = await deploy(options, f.deps).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DeployError);
+    const msg = (err as Error).message;
+    expect(msg).toMatch(
+      /host\.example refused the deploy \(400\): Automatic deployments are disabled/,
+    );
+    expect(msg).toMatch(/Turn on automatic deployments/);
+    expect(msg + f.lines.join('\n')).not.toContain('fake-secret-token');
+  });
+
+  it('gives up with a pointer to the platform when the server never restarts', async () => {
+    const f = fakes({ timeline: [status('2026-12-20T10:00:00.000Z')] });
+    await expect(deploy({ ...options, timeoutMs: 10_000 }, f.deps)).rejects.toThrow(
+      /hadn't restarted after 10 s\. Check the deployment log/,
+    );
+  });
+
+  it('returns once the deploy has started with --no-wait', async () => {
+    const f = fakes({});
+    const r = await deploy({ ...options, wait: false }, f.deps);
+    expect(r.status).toBeNull();
+    expect(f.lines.at(-1)).toBe('Deploy started: Deployment queued.');
+  });
+
+  it('shows only the host of the webhook', () => {
+    expect(webhookHost(WEBHOOK)).toBe('host.example');
+    expect(webhookHost('not a url')).toBe('the deploy webhook');
+  });
+});

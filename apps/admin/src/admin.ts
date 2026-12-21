@@ -11,8 +11,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ApiError, createClient, type CarrelClient } from '@carrel/client';
-import { ConfigError, loadConfig, type AdminConfig, type Env } from './config.js';
+import { ConfigError, DEPLOY_FILE, loadConfig, type AdminConfig, type Env } from './config.js';
 import { fileSessionStore, type SessionStore } from './session.js';
+import { DeployError, deploy, formatDuration, gitCommit, type Commit } from './deploy.js';
 import {
   formatBook,
   formatBooks,
@@ -36,15 +37,20 @@ Commands:
   books [search]    Books with their ids
   book <id>         A book's editions, read-along and active jobs (an id prefix is enough)
   save-key [file]   Upload an OpenRouter key and test it (default: <config dir>/openrouter.key; - for stdin)
+  deploy            Deploy the server through the hosting platform's deploy webhook and wait for it
+                    (refuses while jobs run unless --force; --no-wait returns once it has started)
   logout            End the CLI's saved session
 
 Options:
   --json            Print the raw API response
+  --force           deploy: deploy even while jobs are running
+  --no-wait         deploy: don't wait for the server to restart
   --help            Show this help
 
 Login: CARREL_URL, CARREL_EMAIL and CARREL_PASSWORD from the environment, or KEY=value lines in
 admin.env in CARREL_CONFIG_DIR (default ~/.config/carrel). The CLI signs in once and keeps its
-session token in admin-session.json in the same folder.`;
+session token in admin-session.json in the same folder. \`deploy\` also needs CARREL_DEPLOY_WEBHOOK
+(and CARREL_DEPLOY_BRANCH if it isn't main), from the environment, admin.env or dokploy.env.`;
 
 export interface Io {
   env: Env;
@@ -52,6 +58,10 @@ export interface Io {
   err: (text: string) => void;
   fetch?: typeof fetch;
   readFile?: (path: string) => string;
+  /** deploy: reads the commit to deploy (default: git), waits and tells time (tests fake these). */
+  git?: (branch: string) => Commit | null;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
   /** Config loader (tests pass a fixed config). */
   config?: (env: Env) => AdminConfig;
   /** Where the session token is kept (default: admin-session.json in the config folder). */
@@ -63,14 +73,26 @@ export interface Args {
   positionals: string[];
   json: boolean;
   all: boolean;
+  force: boolean;
+  wait: boolean;
   help: boolean;
 }
 
 export function parseArgs(argv: string[]): Args {
-  const args: Args = { command: undefined, positionals: [], json: false, all: false, help: false };
+  const args: Args = {
+    command: undefined,
+    positionals: [],
+    json: false,
+    all: false,
+    force: false,
+    wait: true,
+    help: false,
+  };
   for (const a of argv) {
     if (a === '--json') args.json = true;
     else if (a === '--all') args.all = true;
+    else if (a === '--force') args.force = true;
+    else if (a === '--no-wait') args.wait = false;
     else if (a === '--help' || a === '-h') args.help = true;
     else if (a.startsWith('--')) throw new UsageError(`Unknown option ${a}`);
     else if (args.command === undefined) args.command = a;
@@ -79,7 +101,14 @@ export function parseArgs(argv: string[]): Args {
   return args;
 }
 
-class UsageError extends Error {}
+class UsageError extends Error {
+  constructor(
+    message: string,
+    readonly code = 2,
+  ) {
+    super(message);
+  }
+}
 
 /** Finds the one item whose id starts with `prefix`. */
 export function byPrefix<T extends { id: string }>(items: T[], prefix: string, what: string): T {
@@ -176,6 +205,35 @@ const COMMANDS: Record<string, Command> = {
       : `Key saved, but the test failed: ${test.message ?? 'unknown error'}`;
     return { data: { test, settings }, text };
   },
+  async deploy({ client, args, config, io }) {
+    if (!config.deployWebhook) throw new UsageError('deploy needs CARREL_DEPLOY_WEBHOOK.');
+    try {
+      const r = await deploy(
+        {
+          webhook: config.deployWebhook,
+          branch: config.deployBranch ?? 'main',
+          force: args.force,
+          wait: args.wait,
+        },
+        {
+          status: () => client.status(),
+          activeJobs: async () => (await client.jobs(true)).items,
+          commit: io.git ?? gitCommit,
+          fetch: io.fetch ?? globalThis.fetch,
+          sleep: io.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+          now: io.now ?? Date.now,
+          progress: args.json ? () => {} : io.out,
+        },
+      );
+      const text = r.status
+        ? `${formatStatus(r.status, config.url)} is back after ${formatDuration(r.waitedMs)}.`
+        : 'Not waiting for the restart (--no-wait).';
+      return { data: r, text };
+    } catch (e) {
+      if (e instanceof DeployError) throw new UsageError(e.message, 1);
+      throw e;
+    }
+  },
 };
 
 /** Runs the CLI. Returns the process exit code. */
@@ -205,6 +263,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
       return 2;
     }
     throw e;
+  }
+
+  if (args.command === 'deploy' && !config.deployWebhook) {
+    io.err(
+      `deploy needs CARREL_DEPLOY_WEBHOOK: the hosting platform's deploy webhook URL, in the ` +
+        `environment or in ${join(config.configDir, DEPLOY_FILE)} (keep it private, chmod 600).`,
+    );
+    return 2;
   }
 
   const session = io.session?.(config) ?? fileSessionStore(config);
@@ -250,7 +316,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   } catch (e) {
     if (e instanceof UsageError) {
       io.err(e.message);
-      return 2;
+      return e.code;
     }
     if (e instanceof ApiError) {
       io.err(

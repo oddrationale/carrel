@@ -18,6 +18,8 @@ function bool(v: string | undefined, dflt: boolean): boolean {
 }
 
 export const VERSION = process.env.CARREL_VERSION ?? '0.1.0';
+/** When this server process started (GET /status), so tools can tell that a deploy restarted it. */
+export const STARTED_AT = new Date().toISOString();
 
 export interface Config {
   databaseUrl: string;

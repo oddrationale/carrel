@@ -389,6 +389,8 @@ export const StatusResponse = z.object({
   setupNeeded: z.boolean(),
   version: z.string(),
   serverName: z.string(),
+  /** Addition: when the server process started (ISO time); changes on every restart or deploy. */
+  startedAt: isoTime.optional(),
 });
 
 export const SetupRequest = z.object({

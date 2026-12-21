@@ -54,11 +54,14 @@ mise run check                                 # format, lint and type-check (vp
 mise run typecheck
 mise run test                                  # needs Docker/Podman for a throwaway Postgres
 mise run admin -- check                        # a running server's settings, spending and jobs (--help)
+mise run deploy                                # deploy the server through its deploy webhook and wait
 mise run emulator:ui -- texts                  # read or tap the Android app on the emulator over adb
 ```
 
 `mise run admin` reads the server address and owner login from `CARREL_URL`, `CARREL_EMAIL` and
-`CARREL_PASSWORD`, or from `~/.config/carrel/admin.env`. Never put those values in the repo.
+`CARREL_PASSWORD`, or from `~/.config/carrel/admin.env`; `mise run deploy` also needs
+`CARREL_DEPLOY_WEBHOOK` (there or in `~/.config/carrel/dokploy.env`). Never put those values in the repo.
+Deploying restarts the owner's server: only deploy when the owner asks.
 
 Before you finish, run `mise run check`, `mise run typecheck` and `mise run test`, and make sure they pass.
 

@@ -217,7 +217,7 @@ export function ReviewPage() {
               style={{ boxShadow: 'var(--shadow-sheet)' }}
               aria-label="Flashcard"
             >
-              <p className="overline">Question</p>
+              <p className="eyebrow">Question</p>
               <h2
                 ref={questionRef}
                 tabIndex={-1}
@@ -233,7 +233,7 @@ export function ReviewPage() {
                   className="mt-2 border-t border-border pt-5 outline-none"
                   aria-live="polite"
                 >
-                  <p className="overline !text-primary">Answer</p>
+                  <p className="eyebrow !text-primary">Answer</p>
                   <p
                     className="mt-2 text-[17px] leading-[26px] whitespace-pre-line sm:text-[19px] sm:leading-[30px]"
                     data-testid="review-answer"

@@ -20,6 +20,7 @@ import { SettingsPage } from './routes/settings';
 import { SourcesPage } from './routes/sources';
 import { ProvidersPage } from './routes/providers';
 import { TrashPage } from './routes/trash';
+import { NotesPage } from './routes/notes';
 import { BackupsPage } from './routes/backups';
 import { NotFound, RouteError } from './components/RouteError';
 
@@ -115,6 +116,12 @@ export const bookRoute = createRoute({
   path: 'books/$bookId',
   component: BookPage,
 });
+export const notesRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'books/$bookId/notes/$itemId',
+  validateSearch: (s: Record<string, unknown>): { v?: number } => ({ v: num(s.v) }),
+  component: NotesPage,
+});
 export const studyRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'study',
@@ -189,6 +196,7 @@ const routeTree = rootRoute.addChildren([
     shellRoute.addChildren([
       libraryRoute,
       bookRoute,
+      notesRoute,
       studyRoute,
       deckRoute,
       settingsRoute,

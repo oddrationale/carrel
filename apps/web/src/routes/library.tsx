@@ -14,6 +14,7 @@ import {
   X,
   Library as LibraryIcon,
   FolderOpen,
+  Headphones,
 } from 'lucide-react';
 import type { BookSort, BookSummary, Passage } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
@@ -24,7 +25,8 @@ import { EmptyState, PageLoading } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
 import { usePref } from '../lib/prefs';
-import { authorLine, plural } from '../lib/format';
+import { authorLine, clock, plural } from '../lib/format';
+import { audio } from '../audio/engine';
 
 /** Server snippets are HTML-escaped text with <mark>; keep only the marks. */
 export function safeSnippet(snippet: string): string {
@@ -609,7 +611,7 @@ export function NewShelfDialog({
 function SearchResults({ q }: { q: string }) {
   const res = useQuery({
     queryKey: qk.search(q),
-    queryFn: () => api.search({ q, limit: 30 }),
+    queryFn: () => api.search({ q, limit: 30, transcripts: 'true' }),
     placeholderData: keepPreviousData,
   });
   const [expanded, setExpanded] = useState<Record<string, Passage[]>>({});
@@ -692,6 +694,46 @@ function SearchResults({ q }: { q: string }) {
   );
 }
 
+/** A transcript hit: plays the audiobook from a few seconds before the words. */
+function AudioPassage({ passage: p, book }: { passage: Passage; book?: BookSummary }) {
+  const navigate = useNavigate();
+  const say = useSnack();
+  const startMs = Math.max(0, (p.audioMs ?? 0) - 3000);
+  return (
+    <button
+      type="button"
+      className="flex w-full gap-3 px-4 py-3 text-left hover:bg-surface-2"
+      data-testid="audio-passage"
+      onClick={async () => {
+        try {
+          await audio.load(p.editionId, { startMs, autoplay: true });
+          await navigate({ to: '/listen/$editionId', params: { editionId: p.editionId } });
+        } catch (e) {
+          say(errorMessage(e, 'The audiobook couldn’t be loaded.'));
+        }
+      }}
+      aria-label={`Play ${book?.title ?? 'the audiobook'} from ${clock(startMs)}`}
+    >
+      <Headphones
+        size={18}
+        className="mt-0.5 flex-none text-text-muted"
+        strokeWidth={1.75}
+        aria-hidden
+      />
+      <span className="min-w-0 flex-1">
+        <span
+          className="block text-body [&_mark]:font-semibold"
+          dangerouslySetInnerHTML={{ __html: '…' + safeSnippet(p.snippet) + '…' }}
+        />
+        <span className="mt-0.5 block text-caption text-text-muted">
+          Audiobook · {clock(p.audioMs ?? 0)}
+          {p.chapterLabel ? ` · ${p.chapterLabel}` : ''}
+        </span>
+      </span>
+    </button>
+  );
+}
+
 function PassageGroup({
   q,
   group,
@@ -736,28 +778,34 @@ function PassageGroup({
       </Link>
       <ul className="flex flex-col">
         {group.passages.map((p, i) => (
-          <li key={`${p.href}-${p.para}-${i}`}>
-            <Link
-              to="/read/$editionId"
-              params={{ editionId: p.editionId }}
-              search={{ href: p.href, q: p.snippet }}
-              className="flex gap-3 px-4 py-3 hover:bg-surface-2"
-              data-testid="passage"
-            >
-              <Quote
-                size={18}
-                className="mt-0.5 flex-none text-text-muted"
-                strokeWidth={1.75}
-                aria-hidden
-              />
-              <span className="min-w-0 flex-1">
-                <span
-                  className="block text-body [&_mark]:font-semibold"
-                  dangerouslySetInnerHTML={{ __html: '…' + safeSnippet(p.snippet) + '…' }}
+          <li key={`${p.editionId}-${p.href}-${p.para}-${i}`}>
+            {p.audioMs != null ? (
+              <AudioPassage passage={p} book={b} />
+            ) : (
+              <Link
+                to="/read/$editionId"
+                params={{ editionId: p.editionId }}
+                search={{ href: p.href, q: p.snippet }}
+                className="flex gap-3 px-4 py-3 hover:bg-surface-2"
+                data-testid="passage"
+              >
+                <Quote
+                  size={18}
+                  className="mt-0.5 flex-none text-text-muted"
+                  strokeWidth={1.75}
+                  aria-hidden
                 />
-                <span className="mt-0.5 block text-caption text-text-muted">{p.chapterLabel}</span>
-              </span>
-            </Link>
+                <span className="min-w-0 flex-1">
+                  <span
+                    className="block text-body [&_mark]:font-semibold"
+                    dangerouslySetInnerHTML={{ __html: '…' + safeSnippet(p.snippet) + '…' }}
+                  />
+                  <span className="mt-0.5 block text-caption text-text-muted">
+                    {p.chapterLabel}
+                  </span>
+                </span>
+              </Link>
+            )}
           </li>
         ))}
       </ul>
@@ -772,7 +820,13 @@ function PassageGroup({
               const all: Passage[] = [];
               let offset = 0;
               while (all.length < group.total && offset < 1000) {
-                const r = await api.search({ q, bookId: group.bookId, limit: 100, offset });
+                const r = await api.search({
+                  q,
+                  bookId: group.bookId,
+                  limit: 100,
+                  offset,
+                  transcripts: 'true',
+                });
                 if (!r.passages.length) break;
                 all.push(...r.passages);
                 offset += r.passages.length;

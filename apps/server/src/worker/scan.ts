@@ -30,7 +30,7 @@ export interface Unit {
   asin?: string;
 }
 
-const EBOOK_EXT: Record<string, UnitFormat> = {
+export const EBOOK_EXT: Record<string, UnitFormat> = {
   '.epub': 'epub',
   '.pdf': 'pdf',
   '.kfx': 'kfx',
@@ -38,7 +38,7 @@ const EBOOK_EXT: Record<string, UnitFormat> = {
   '.azw3': 'kfx',
   '.mobi': 'other',
 };
-const AUDIO_EXT = new Set(['.mp3', '.m4a', '.m4b', '.aac', '.ogg', '.opus', '.flac']);
+export const AUDIO_EXT = new Set(['.mp3', '.m4a', '.m4b', '.aac', '.ogg', '.opus', '.flac']);
 const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 
 async function listDir(dir: string) {

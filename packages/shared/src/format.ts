@@ -35,3 +35,91 @@ export function formatDurationLabel(ms: number): string {
 export function hasRetention(stats: { retention30d: number; retentionSamples?: number }): boolean {
   return stats.retentionSamples === undefined ? stats.retention30d > 0 : stats.retentionSamples > 0;
 }
+
+interface ProvenanceLike {
+  madeBy: 'import' | 'owner' | 'librarian';
+  service?: string;
+  model?: string;
+  voiceName?: string;
+}
+
+/** AI-made content (an AI narration, an AI summary): the provenance names a model. */
+export function isAiMade(p: ProvenanceLike | undefined | null): boolean {
+  return !!p?.model;
+}
+
+/** "Imported", "Added by you", "Made by Carrel with elevenlabs/eleven-v3". Empty when unknown. */
+export function provenanceLine(p: ProvenanceLike | undefined | null): string {
+  if (!p) return '';
+  const who =
+    p.madeBy === 'import' ? 'Imported' : p.madeBy === 'owner' ? 'Added by you' : 'Made by Carrel';
+  if (p.model) return `${who} with ${p.model}`;
+  if (p.service) return `${who} from ${p.service}`;
+  return who;
+}
+
+interface EditionLike {
+  kind: 'ebook' | 'audiobook';
+  format: string;
+  title: string;
+  narrators: string[];
+  narration?: { voiceName: string };
+  provenance?: ProvenanceLike;
+  segments?: { provenance?: ProvenanceLike }[];
+}
+
+const FORMAT_NAMES: Record<string, string> = {
+  epub: 'EPUB',
+  pdf: 'PDF',
+  m4b: 'M4B',
+  mp3: 'MP3',
+  m4a: 'M4A',
+  kfx: 'KFX',
+  other: 'File',
+};
+
+/**
+ * A short name that tells editions of one book apart: "AI narration · Sarah", "Read by Jim Dale",
+ * "EPUB". Audiobooks made from chapter audio in several voices list them: "AI narration · Sarah, George".
+ */
+export function editionName(e: EditionLike): string {
+  if (e.kind === 'audiobook') {
+    const voices = new Set<string>();
+    let ai = isAiMade(e.provenance) || !!e.narration;
+    const own = e.narration?.voiceName ?? e.provenance?.voiceName;
+    if (own) voices.add(own);
+    for (const s of e.segments ?? []) {
+      if (s.provenance?.voiceName) voices.add(s.provenance.voiceName);
+      if (isAiMade(s.provenance)) ai = true;
+    }
+    if (ai) return voices.size ? `AI narration · ${[...voices].join(', ')}` : 'AI narration';
+    if (e.narrators.length) return `Read by ${e.narrators.slice(0, 2).join(', ')}`;
+    return 'Audiobook';
+  }
+  return FORMAT_NAMES[e.format] ?? e.format.toUpperCase();
+}
+
+const KIND_LABELS: Record<string, string> = {
+  summary: 'Summary',
+  chapter_notes: 'Chapter notes',
+  study_guide: 'Study guide',
+  transcript: 'Transcript',
+  read_along: 'Read-along',
+};
+
+/** "Summary", "Chapter notes"; unknown kinds become "Character list" from "character_list". */
+export function derivedKindLabel(kind: string): string {
+  const known = KIND_LABELS[kind];
+  if (known) return known;
+  const words = kind.replace(/_/g, ' ').trim();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : 'Notes';
+}
+
+/** Derived content the book page lists as reading (summaries, notes); sync data shows elsewhere. */
+export function isReadableDerived(item: { kind: string; format: string }): boolean {
+  return (
+    item.kind !== 'read_along' &&
+    item.kind !== 'transcript' &&
+    /^(markdown|text|md)$/.test(item.format)
+  );
+}

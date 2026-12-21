@@ -112,6 +112,14 @@ function useServerEvents() {
             void queryClient.invalidateQueries({ queryKey: qk.needs });
             void queryClient.invalidateQueries({ queryKey: qk.sources });
           }
+          // Changed audio or new sync data: refetch the per-edition track lists, alignments
+          // and transcripts too.
+          if (
+            ev.reason === 'derived_changed' ||
+            ev.reason === 'edition_changed' ||
+            ev.reason === 'edition_removed'
+          )
+            void queryClient.invalidateQueries({ queryKey: ['edition'] });
           if (ev.reason === 'book_deleted' || ev.reason === 'imported')
             void queryClient.invalidateQueries({ queryKey: ['study'] });
         } catch {

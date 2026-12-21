@@ -1,0 +1,572 @@
+/**
+ * Editions: add one from uploaded files, add or replace chapter audio, choose which one opens,
+ * rename and remove. Uploaded files go through the same checks as imports (hashing, format
+ * detection, parsing or probing) and are moved into the book's folder; originals are never overwritten.
+ */
+import { randomUUID } from 'node:crypto';
+import { rm, rmdir } from 'node:fs/promises';
+import path from 'node:path';
+import type postgres from 'postgres';
+import type {
+  AddSegmentsRequest,
+  CreateEditionRequest,
+  Edition,
+  PatchEditionRequest,
+} from '@carrel/shared';
+import type { Ctx } from './context.js';
+import { absInLibrary, writeBookJson } from './library.js';
+import { discardUpload, getUpload, type StoredUpload } from './uploads.js';
+import { forgetEdition, remapAudioDerived } from './derived.js';
+import { getEdition } from './books.js';
+import { badRequest, conflict, notFound } from '../lib/http.js';
+import { publish } from '../lib/events.js';
+import { log } from '../lib/log.js';
+import { safeSegment } from '../lib/normalize.js';
+import type { StoredChapter, StoredLocator, StoredProvenance } from '../db/schema.js';
+import { contentHashOf, moveInto } from '../worker/audiobook-parts.js';
+import { insertSegments, MIME, parseUnit, writeCovers, type Parsed } from '../worker/import.js';
+import { ffprobe, type ProbeResult } from '../worker/media-tools.js';
+import { AUDIO_EXT, EBOOK_EXT, type UnitFormat } from '../worker/scan.js';
+
+type Sql = postgres.Sql | postgres.TransactionSql;
+const asSql = (q: Sql) => q as unknown as postgres.Sql;
+
+interface LiveEdition {
+  id: string;
+  book_id: string;
+  kind: 'ebook' | 'audiobook';
+  folder: string;
+  version: number;
+  provenance: StoredProvenance | null;
+  chapters: StoredChapter[];
+  duration_ms: number | null;
+}
+
+async function liveEdition(ctx: Ctx, id: string): Promise<LiveEdition> {
+  const [e] = await ctx.sql<LiveEdition[]>`
+    select e.id, e.book_id, e.kind, b.folder, e.version, e.provenance, e.chapters, e.duration_ms
+    from editions e join books b on b.id = e.book_id
+    where e.id = ${id}::uuid and b.deleted_at is null`;
+  if (!e) throw notFound('Edition not found.');
+  return e;
+}
+
+async function assertNoActiveJob(ctx: Ctx, bookId: string) {
+  const [busy] = await ctx.sql`
+    select 1 from jobs where book_id = ${bookId}::uuid and status in ('queued', 'running', 'paused') limit 1`;
+  if (busy) throw conflict('This book has a job in progress. Stop it first.', 'job_in_progress');
+}
+
+const extOf = (name: string) => path.extname(name).toLowerCase();
+
+function audioFormat(exts: string[]): UnitFormat {
+  if (exts.every((e) => e === '.m4b')) return 'm4b';
+  if (exts.every((e) => e === '.mp3')) return 'mp3';
+  if (exts.every((e) => e === '.m4a')) return 'm4a';
+  if (exts.length > 1 && exts.filter((e) => e === '.mp3').length > exts.length / 2) return 'mp3';
+  return 'other';
+}
+
+/** Probe uploaded audio; a file with no length isn't audio Carrel can play. */
+async function probeAudio(file: string, name: string): Promise<ProbeResult> {
+  let p: ProbeResult;
+  try {
+    p = await ffprobe(file);
+  } catch {
+    throw badRequest(`Carrel couldn’t read “${name}” as audio.`, 'unreadable');
+  }
+  if (!p.durationMs) throw badRequest(`“${name}” has no audio Carrel can play.`, 'unreadable');
+  return p;
+}
+
+const fileChapters = (p: ProbeResult): StoredChapter[] | null =>
+  p.chapters.length > 1
+    ? p.chapters.map((c, i) => ({
+        index: i,
+        title: c.title?.trim() || `Chapter ${i + 1}`,
+        startMs: c.startMs,
+        endMs: c.endMs,
+      }))
+    : null;
+
+const stem = (name: string) =>
+  name.slice(0, name.length - path.extname(name).length).trim() || name;
+
+/** Rebuild an audiobook's timeline from its current files: track order, start times, chapters, length. */
+async function recomputeAudio(q: Sql, editionId: string) {
+  const sql = asSql(q);
+  const files = await sql<
+    {
+      id: string;
+      duration_ms: number | null;
+      title: string | null;
+      chapters: StoredChapter[] | null;
+      sha256: string;
+    }[]
+  >`select id, duration_ms, title, chapters, sha256 from files
+    where edition_id = ${editionId}::uuid and replaced_at is null order by track_index, name`;
+  let start = 0;
+  const chapters: StoredChapter[] = [];
+  for (const [i, f] of files.entries()) {
+    const dur = Number(f.duration_ms ?? 0);
+    await sql`update files set track_index = ${i}, start_ms = ${start} where id = ${f.id}::uuid`;
+    if (f.chapters && f.chapters.length > 1)
+      for (const c of f.chapters)
+        chapters.push({
+          index: 0,
+          title: c.title,
+          startMs: start + c.startMs,
+          endMs: start + Math.min(c.endMs, dur),
+        });
+    else
+      chapters.push({
+        index: 0,
+        title: f.title || `Part ${i + 1}`,
+        startMs: start,
+        endMs: start + dur,
+      });
+    start += dur;
+  }
+  chapters.forEach((c, i) => (c.index = i));
+  const [size] = await sql<{ n: number }[]>`
+    select coalesce(sum(size_bytes), 0)::bigint as n from files where edition_id = ${editionId}::uuid`;
+  await sql`
+    update editions set duration_ms = ${start}, chapters = ${sql.json(chapters as never)}, size_bytes = ${Number(size?.n ?? 0)},
+      content_hash = ${contentHashOf(files.map((f) => f.sha256))}
+    where id = ${editionId}::uuid`;
+}
+
+/**
+ * Before an imported or narrated audiobook takes chapter audio, give each of its files the chapters
+ * it holds (file time) and the edition's provenance, so the timeline can be rebuilt from files.
+ */
+async function prepareForSegments(q: Sql, e: LiveEdition) {
+  const sql = asSql(q);
+  const files = await sql<
+    {
+      id: string;
+      start_ms: number | null;
+      duration_ms: number | null;
+      title: string | null;
+      chapters: StoredChapter[] | null;
+    }[]
+  >`select id, start_ms, duration_ms, title, chapters from files
+    where edition_id = ${e.id}::uuid and replaced_at is null order by track_index, name`;
+  for (const f of files) {
+    if (f.chapters) continue;
+    const s = Number(f.start_ms ?? 0);
+    const d = Number(f.duration_ms ?? 0);
+    const inside = (e.chapters ?? []).filter((c) => c.startMs >= s - 500 && c.startMs < s + d);
+    const local = inside.map((c, i) => ({
+      index: i,
+      title: c.title,
+      startMs: Math.max(0, c.startMs - s),
+      endMs: Math.min(d, c.endMs - s),
+    }));
+    await sql`
+      update files set
+        chapters = ${local.length > 1 ? sql.json(local as never) : null},
+        title = ${local.length === 1 ? local[0]!.title : (f.title ?? null)}
+      where id = ${f.id}::uuid`;
+  }
+  await sql`
+    update files set provenance = ${e.provenance ? sql.json(e.provenance as never) : sql.json({ madeBy: 'import' } as never)}
+    where edition_id = ${e.id}::uuid and provenance is null`;
+}
+
+async function cleanup(paths: string[]) {
+  for (const p of paths) await rm(p, { force: true }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------- create
+
+export async function createEdition(
+  ctx: Ctx,
+  bookId: string,
+  req: CreateEditionRequest,
+): Promise<Edition> {
+  const { sql, config } = ctx;
+  const [book] = await sql<
+    {
+      id: string;
+      folder: string;
+      title: string;
+      cover_path: string | null;
+      cover_from: string | null;
+    }[]
+  >`
+    select id, folder, title, cover_path, cover_from from books where id = ${bookId}::uuid and deleted_at is null`;
+  if (!book) throw notFound('Book not found.');
+  const ups: StoredUpload[] = [];
+  for (const f of req.files) ups.push(await getUpload(ctx, f.upload));
+  if (new Set(ups.map((u) => u.id)).size !== ups.length)
+    throw badRequest('Each upload can be used once.');
+  const exts = ups.map((u) => extOf(u.name));
+  let kind: 'ebook' | 'audiobook';
+  let format: UnitFormat;
+  if (EBOOK_EXT[exts[0]!]) {
+    kind = 'ebook';
+    format = EBOOK_EXT[exts[0]!]!;
+    if (ups.length > 1) throw badRequest('An ebook edition is one file.');
+  } else if (AUDIO_EXT.has(exts[0]!)) {
+    kind = 'audiobook';
+    const bad = ups.find((u) => !AUDIO_EXT.has(extOf(u.name)));
+    if (bad) throw badRequest(`“${bad.name}” isn’t an audio file.`, 'unsupported_format');
+    format = audioFormat(exts);
+  } else {
+    throw badRequest(
+      `Carrel can’t add ${exts[0] || 'files without an extension'} files. Use EPUB, PDF or audio (M4B, MP3, M4A).`,
+      'unsupported_format',
+    );
+  }
+  if (req.chapterAudio && kind !== 'audiobook')
+    throw badRequest('Chapter audio is for audiobooks.');
+  const contentHash = contentHashOf(ups.map((u) => u.sha256));
+  const [dup] =
+    await sql`select 1 from editions where book_id = ${bookId}::uuid and content_hash = ${contentHash}`;
+  if (dup) throw conflict('This book already has that file.', 'duplicate');
+  if (req.sourceEditionId) {
+    const [src] =
+      await sql`select 1 from editions where id = ${req.sourceEditionId}::uuid and book_id = ${bookId}::uuid`;
+    if (!src) throw badRequest('The source must be an edition of this book.', 'bad_source');
+  }
+
+  // Move the files into the book's folder under their own names.
+  const folderAbs = absInLibrary(config.libraryDir, book.folder);
+  const editionId = randomUUID();
+  const dests: string[] = [];
+  try {
+    if (ups.length === 1) {
+      const u = ups[0]!;
+      dests.push(
+        await moveInto(
+          u.path,
+          folderAbs,
+          `${safeSegment(req.title ?? stem(u.name), 80)}${exts[0]}`,
+        ),
+      );
+    } else {
+      const dir = path.join(folderAbs, `audio-${editionId.slice(0, 8)}`);
+      for (const u of ups) dests.push(await moveInto(u.path, dir, u.name));
+    }
+  } catch (e) {
+    await cleanup(dests);
+    throw e;
+  }
+
+  let parsed: Parsed;
+  const probes: ProbeResult[] = [];
+  try {
+    parsed = await parseUnit({
+      kind,
+      format,
+      path: ups.length === 1 ? dests[0]! : path.dirname(dests[0]!),
+      dir: path.dirname(dests[0]!),
+      files: dests.map((p, i) => ({ path: p, size: ups[i]!.sizeBytes, mtimeMs: 0 })),
+    });
+    if (kind === 'audiobook')
+      for (const [i, d] of dests.entries()) probes.push(await probeAudio(d, ups[i]!.name));
+  } catch (e) {
+    await cleanup(dests);
+    if (e instanceof Error && 'status' in e) throw e;
+    log.warn('could not read uploaded file', { name: ups[0]!.name, error: String(e) });
+    throw badRequest(`Carrel couldn’t read “${ups[0]!.name}”.`, 'unreadable');
+  }
+
+  const provenance: StoredProvenance = req.provenance ?? { madeBy: 'owner' };
+  const narrators = req.narrators ?? parsed.narrators;
+  const title =
+    req.title ??
+    (kind === 'ebook' ? parsed.editionTitle : probes[0]?.tags.album?.trim() || book.title);
+  try {
+    await sql.begin(async (tx) => {
+      const q = tx as unknown as postgres.Sql;
+      await q`
+        insert into editions (id, book_id, kind, format, title, narrators, duration_ms, size_bytes, page_count, toc, chapters, spine,
+          content_hash, provenance, source_edition_id)
+        values (${editionId}::uuid, ${bookId}::uuid, ${kind}, ${format}, ${title}, ${narrators}, ${parsed.durationMs ?? null},
+          ${ups.reduce((n, u) => n + u.sizeBytes, 0)}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
+          ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${contentHash}, ${q.json(provenance as never)},
+          ${req.sourceEditionId ?? null})`;
+      for (const [i, d] of dests.entries()) {
+        const spec = req.files[i]!;
+        const track = parsed.tracks[i];
+        const fileTitle =
+          spec.title ??
+          (req.chapterAudio ? probes[i]?.tags.title?.trim() || stem(ups[i]!.name) : track?.title);
+        await q`
+          insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, track_index, duration_ms, start_ms, title,
+            provenance, chapters)
+          values (${editionId}::uuid, ${path.basename(d)}, ${path.relative(folderAbs, d)}, ${ups[i]!.sizeBytes},
+            ${MIME[extOf(d)] ?? 'application/octet-stream'}, ${ups[i]!.sha256}, ${i}, ${track?.durationMs ?? null},
+            ${track?.startMs ?? null}, ${fileTitle ?? null},
+            ${req.chapterAudio ? q.json((spec.provenance ?? provenance) as never) : null},
+            ${req.chapterAudio && probes[i] && fileChapters(probes[i]!) ? q.json(fileChapters(probes[i]!) as never) : null})`;
+      }
+      if (req.chapterAudio) await recomputeAudio(q, editionId);
+      if (req.preferred)
+        await q`update books set ${q(kind === 'ebook' ? 'preferred_ebook_id' : 'preferred_audiobook_id')} = ${editionId}::uuid
+          where id = ${bookId}::uuid`;
+    });
+  } catch (e) {
+    await cleanup(dests);
+    throw e;
+  }
+  for (const u of ups) await discardUpload(ctx, u.id);
+
+  if (parsed.segments.length) await insertSegments(sql, editionId, parsed.segments);
+  const replaceArt = kind === 'ebook' && book.cover_from === 'audiobook';
+  if ((!book.cover_path || replaceArt) && parsed.cover) {
+    try {
+      const names = await writeCovers(ctx, folderAbs, parsed.cover);
+      if (names)
+        await sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_from = ${kind}, updated_at = now()
+          where id = ${bookId}::uuid`;
+    } catch (e) {
+      log.warn('cover extraction failed', { bookId, error: String(e) });
+    }
+  }
+  await writeBookJson(ctx, bookId).catch((e) =>
+    log.warn('book.json write failed', { error: String(e) }),
+  );
+  void publish(sql, { type: 'library', data: { reason: 'edition_added', bookId } });
+  log.info('edition added', {
+    bookId,
+    editionId,
+    kind,
+    format,
+    files: ups.length,
+    madeBy: provenance.madeBy,
+  });
+  return getEdition(ctx, editionId);
+}
+
+// ---------------------------------------------------------------------------- chapter audio
+
+export async function addSegments(
+  ctx: Ctx,
+  editionId: string,
+  req: AddSegmentsRequest,
+): Promise<Edition> {
+  const { sql, config } = ctx;
+  const e = await liveEdition(ctx, editionId);
+  if (e.kind !== 'audiobook') throw badRequest('Chapter audio is for audiobooks.');
+  await assertNoActiveJob(ctx, e.book_id);
+  const ups: StoredUpload[] = [];
+  for (const s of req.segments) ups.push(await getUpload(ctx, s.upload));
+  if (new Set(ups.map((u) => u.id)).size !== ups.length)
+    throw badRequest('Each upload can be used once.');
+  for (const u of ups)
+    if (!AUDIO_EXT.has(extOf(u.name)))
+      throw badRequest(`“${u.name}” isn’t an audio file.`, 'unsupported_format');
+
+  const current = await sql<{ id: string; start_ms: number | null; duration_ms: number | null }[]>`
+    select id, start_ms, duration_ms from files where edition_id = ${editionId}::uuid and replaced_at is null
+    order by track_index, name`;
+  // Plan the new order before touching anything, so a bad index fails cleanly.
+  type Slot = { old: string } | { add: number };
+  const slots: Slot[] = current.map((f) => ({ old: f.id }));
+  const replaced = new Map<string, number>(); // old file id -> index of the new segment
+  req.segments.forEach((s, k) => {
+    if (s.replace !== undefined) {
+      const slot = slots[s.replace];
+      if (!slot) throw badRequest(`There’s no part ${s.replace} to replace.`, 'bad_index');
+      if ('add' in slot) throw badRequest(`Part ${s.replace} is replaced twice.`, 'bad_index');
+      replaced.set(slot.old, k);
+      slots[s.replace] = { add: k };
+    } else if (s.at !== undefined) {
+      if (s.at > slots.length)
+        throw badRequest(`There’s no part ${s.at} to insert before.`, 'bad_index');
+      slots.splice(s.at, 0, { add: k });
+    } else slots.push({ add: k });
+  });
+
+  const folderAbs = absInLibrary(config.libraryDir, e.folder);
+  const dir = path.join(folderAbs, `audio-${editionId.slice(0, 8)}`);
+  const dests: string[] = [];
+  const probes: ProbeResult[] = [];
+  try {
+    for (const u of ups) {
+      const d = await moveInto(u.path, dir, u.name);
+      dests.push(d);
+      probes.push(await probeAudio(d, u.name));
+    }
+  } catch (err) {
+    await cleanup(dests);
+    throw err;
+  }
+
+  const version = e.version + 1;
+  const oldStart = new Map(current.map((f) => [f.id, Number(f.start_ms ?? 0)]));
+  const oldDur = new Map(current.map((f) => [f.id, Number(f.duration_ms ?? 0)]));
+  try {
+    await sql.begin(async (tx) => {
+      const q = tx as unknown as postgres.Sql;
+      await prepareForSegments(q, e);
+      if (replaced.size)
+        await q`update files set replaced_at = now() where id = any(${[...replaced.keys()]}::uuid[])`;
+      const newIds: string[] = [];
+      for (const [k, s] of req.segments.entries()) {
+        const u = ups[k]!;
+        const p = probes[k]!;
+        const [row] = await q<{ id: string }[]>`
+          insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, track_index, duration_ms, start_ms, title,
+            provenance, chapters, version)
+          values (${editionId}::uuid, ${path.basename(dests[k]!)}, ${path.relative(folderAbs, dests[k]!)}, ${u.sizeBytes},
+            ${MIME[extOf(u.name)] ?? 'application/octet-stream'}, ${u.sha256}, ${100000 + k}, ${p.durationMs}, 0,
+            ${s.title ?? (p.tags.title?.trim() || stem(u.name))},
+            ${q.json((s.provenance ?? e.provenance ?? { madeBy: 'owner' }) as never)},
+            ${fileChapters(p) ? q.json(fileChapters(p) as never) : null}, ${version})
+          returning id`;
+        newIds.push(row!.id);
+      }
+      const order = slots.map((s) => ('old' in s ? s.old : newIds[s.add]!));
+      for (const [i, id] of order.entries())
+        await q`update files set track_index = ${i} where id = ${id}::uuid`;
+      await recomputeAudio(q, editionId);
+      await q`update editions set version = ${version} where id = ${editionId}::uuid`;
+
+      // Move read-along, transcripts and the listening place to the new timeline.
+      const now = await q<{ id: string; start_ms: number; duration_ms: number }[]>`
+        select id, start_ms, duration_ms from files where edition_id = ${editionId}::uuid and replaced_at is null`;
+      const newStart = new Map(now.map((f) => [f.id, Number(f.start_ms)]));
+      const owner = (ms: number) =>
+        current.find((f, i) => {
+          const s = oldStart.get(f.id)!;
+          return ms >= s && (ms < s + oldDur.get(f.id)! || i === current.length - 1);
+        });
+      const map = (ms: number) => {
+        const f = owner(ms);
+        if (!f || replaced.has(f.id)) return null;
+        return newStart.get(f.id)! + (ms - oldStart.get(f.id)!);
+      };
+      await remapAudioDerived(ctx, q, editionId, map);
+      const [prog] = await q<
+        { locator: StoredLocator }[]
+      >`select locator from progress where edition_id = ${editionId}::uuid`;
+      if (prog?.locator.audioMs !== undefined) {
+        const f = owner(prog.locator.audioMs);
+        const k = f ? replaced.get(f.id) : undefined;
+        const ms = map(prog.locator.audioMs) ?? (k !== undefined ? newStart.get(newIds[k]!)! : 0);
+        const [d] = await q<
+          { duration_ms: number }[]
+        >`select duration_ms from editions where id = ${editionId}::uuid`;
+        const total = Number(d?.duration_ms ?? 0);
+        await q`update progress set locator = ${q.json({ ...prog.locator, audioMs: ms } as never)},
+            fraction = ${total ? Math.min(1, ms / total) : 0}
+          where edition_id = ${editionId}::uuid`;
+      }
+    });
+  } catch (err) {
+    await cleanup(dests);
+    throw err;
+  }
+  for (const u of ups) await discardUpload(ctx, u.id);
+  await writeBookJson(ctx, e.book_id).catch((err) =>
+    log.warn('book.json write failed', { error: String(err) }),
+  );
+  void publish(sql, { type: 'library', data: { reason: 'edition_changed', bookId: e.book_id } });
+  return getEdition(ctx, editionId);
+}
+
+/** Delete audio that newer chapter audio replaced. */
+export async function removeReplacedAudio(ctx: Ctx, editionId: string): Promise<Edition> {
+  const e = await liveEdition(ctx, editionId);
+  const rows = await ctx.sql<{ rel_path: string }[]>`
+    delete from files where edition_id = ${editionId}::uuid and replaced_at is not null returning rel_path`;
+  await ctx.sql`
+    update editions set size_bytes = (select coalesce(sum(size_bytes), 0) from files where edition_id = ${editionId}::uuid)
+    where id = ${editionId}::uuid`;
+  await removeFiles(
+    ctx,
+    e.folder,
+    rows.map((r) => r.rel_path),
+  );
+  await writeBookJson(ctx, e.book_id).catch(() => {});
+  void publish(ctx.sql, {
+    type: 'library',
+    data: { reason: 'edition_changed', bookId: e.book_id },
+  });
+  return getEdition(ctx, editionId);
+}
+
+// ---------------------------------------------------------------------------- patch, remove
+
+export async function patchEdition(
+  ctx: Ctx,
+  editionId: string,
+  req: PatchEditionRequest,
+): Promise<Edition> {
+  const e = await liveEdition(ctx, editionId);
+  const { sql } = ctx;
+  const col = e.kind === 'ebook' ? 'preferred_ebook_id' : 'preferred_audiobook_id';
+  await sql.begin(async (tx) => {
+    const q = tx as unknown as postgres.Sql;
+    if (req.title !== undefined)
+      await q`update editions set title = ${req.title} where id = ${editionId}::uuid`;
+    if (req.narrators !== undefined)
+      await q`update editions set narrators = ${req.narrators} where id = ${editionId}::uuid`;
+    if (req.preferred === true)
+      await q`update books set ${q(col)} = ${editionId}::uuid where id = ${e.book_id}::uuid`;
+    if (req.preferred === false)
+      await q`update books set ${q(col)} = null where id = ${e.book_id}::uuid and ${q(col)} = ${editionId}::uuid`;
+  });
+  if (req.title !== undefined || req.narrators !== undefined)
+    await writeBookJson(ctx, e.book_id).catch(() => {});
+  void publish(sql, { type: 'library', data: { reason: 'edition_changed', bookId: e.book_id } });
+  return getEdition(ctx, editionId);
+}
+
+/** Delete files of an edition from the book folder, and folders that end up empty. */
+async function removeFiles(ctx: Ctx, folder: string, relPaths: string[]) {
+  const root = absInLibrary(ctx.config.libraryDir, folder);
+  const dirs = new Set<string>();
+  for (const rel of relPaths) {
+    const abs = absInLibrary(ctx.config.libraryDir, path.join(folder, rel));
+    await rm(abs, { force: true }).catch(() => {});
+    if (path.dirname(abs) !== root) dirs.add(path.dirname(abs));
+  }
+  for (const d of dirs) await rmdir(d).catch(() => {});
+}
+
+/**
+ * Remove one edition (#44): its files in the library, places, read-along and transcripts made for
+ * it. The book's only edition can't be removed (move the book to the trash instead). Imported
+ * files in the sources stay untouched and aren't imported again.
+ */
+export async function removeEdition(ctx: Ctx, editionId: string): Promise<void> {
+  const e = await liveEdition(ctx, editionId);
+  const { sql } = ctx;
+  const [count] = await sql<
+    { n: number }[]
+  >`select count(*)::int as n from editions where book_id = ${e.book_id}::uuid`;
+  if ((count?.n ?? 0) <= 1)
+    throw conflict(
+      'This is the book’s only edition. Move the book to the trash instead.',
+      'last_edition',
+    );
+  await assertNoActiveJob(ctx, e.book_id);
+  const files = await sql<
+    { rel_path: string }[]
+  >`select rel_path from files where edition_id = ${editionId}::uuid`;
+  let derivedFiles: string[] = [];
+  await sql.begin(async (tx) => {
+    const q = tx as unknown as postgres.Sql;
+    // Keep the source-file records so the next scan doesn't import this edition again.
+    await q`update source_files set status = 'removed', edition_id = null where edition_id = ${editionId}::uuid`;
+    derivedFiles = await forgetEdition(ctx, q, editionId);
+    await q`delete from editions where id = ${editionId}::uuid`;
+  });
+  await removeFiles(
+    ctx,
+    e.folder,
+    files.map((f) => f.rel_path),
+  );
+  for (const f of derivedFiles) await rm(f, { force: true }).catch(() => {});
+  // The cover stays: it belongs to the book.
+  await writeBookJson(ctx, e.book_id).catch((err) =>
+    log.warn('book.json write failed', { error: String(err) }),
+  );
+  void publish(sql, { type: 'library', data: { reason: 'edition_removed', bookId: e.book_id } });
+  log.info('edition removed', { bookId: e.book_id, editionId, files: files.length });
+}

@@ -1,3 +1,4 @@
+import { editionName } from '@carrel/client';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -19,6 +20,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { SeekSlider } from '@/components/SeekSlider';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
+import { TranscriptSheet } from '@/components/TranscriptSheet';
 import { clock, hoursMinutes, minutesLeft } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -74,7 +76,9 @@ export default function PlayerScreen() {
   const { book, sleep } = useNowPlaying();
   const st = usePlayerState();
   const detail = useBook(book?.bookId);
-  const [sheet, setSheet] = useState<null | 'chapters' | 'speed' | 'sleep' | 'menu'>(null);
+  const [sheet, setSheet] = useState<null | 'chapters' | 'speed' | 'sleep' | 'menu' | 'transcript'>(
+    null,
+  );
   const [scrub, setScrub] = useState<number | null>(null);
   const [, force] = useState(0);
 
@@ -108,16 +112,30 @@ export default function PlayerScreen() {
   const jumpKey = jump ? `${book.bookId}:${jump.label}` : null;
   const edition = detail.data?.editions.find((e) => e.id === book.editionId);
   const hasEpub = !!detail.data?.editions.some((e) => e.kind === 'ebook' && e.format === 'epub');
-  const canReadAlong = hasEpub && (!!detail.data?.readAlong || !!edition?.narration);
+  // The pair synced with the audiobook playing here, else the book's read-along.
+  const pair =
+    detail.data?.readAlongs?.find((r) => r.audioEditionId === book.editionId) ??
+    detail.data?.readAlong;
+  const canReadAlong = hasEpub && (!!pair || !!edition?.narration);
+  const audiobooks = detail.data?.editions.filter((e) => e.kind === 'audiobook') ?? [];
   const readAlong = () => {
     if (!detail.data) return;
     // Following a narration: keep the audio where it is and let the text catch up. Otherwise switch to
     // the narrated edition, starting from the reading place.
-    openReader(detail.data, { readAlong: edition?.narration ? 'audio' : 'reading' });
+    openReader(detail.data, {
+      readAlong: edition?.narration ? 'audio' : 'reading',
+      // The synced ebook, which may not be the one Read opens.
+      ...(pair ? { editionId: pair.ebookEditionId } : {}),
+    });
   };
   const subtitle = [
     chapters.length > 1 ? `Chapter ${index + 1} of ${chapters.length}` : book.author,
-    edition?.narration ? edition.title : null,
+    // Which audiobook, when the book has more than one.
+    edition && audiobooks.length > 1
+      ? editionName(edition)
+      : edition?.narration
+        ? edition.title
+        : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -264,6 +282,14 @@ export default function PlayerScreen() {
               onPress={readAlong}
             />
           ) : null}
+          {edition?.hasTranscript ? (
+            <Tool
+              icon="quote"
+              label="Transcript"
+              a11y="Transcript"
+              onPress={() => setSheet('transcript')}
+            />
+          ) : null}
         </View>
         {st.error ? (
           <Text tone="danger" className="pt-2 text-center">
@@ -316,6 +342,14 @@ export default function PlayerScreen() {
           })}
         </ScrollView>
       </Sheet>
+
+      {edition?.hasTranscript ? (
+        <TranscriptSheet
+          editionId={edition.id}
+          visible={sheet === 'transcript'}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
 
       <ChoiceSheet
         visible={sheet === 'speed'}

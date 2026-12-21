@@ -24,9 +24,9 @@ import {
   approveCeiling,
   cancelJob,
   estimateNarration,
-  getAlignment,
   startNarration,
 } from '../services/narration.js';
+import { getAlignment } from '../services/derived.js';
 
 const ok = { ok: true as const };
 const conflictErr = json(ApiErrorBody, 'Conflict');

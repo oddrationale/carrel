@@ -74,6 +74,35 @@ export const EditionNarration = z.object({
   voiceName: z.string(),
 });
 
+/** Who or what made an edition, a chapter's audio or derived content (Addition). AI-made = `model` is set. */
+export const ProvenanceMadeBy = z.enum(['import', 'owner', 'librarian']);
+export const Provenance = z.object({
+  /** import = found in a source folder; owner = added by the owner; librarian = made by the AI librarian */
+  madeBy: ProvenanceMadeBy,
+  /** e.g. "openrouter", "elevenlabs", "audible" */
+  service: z.string().max(100).optional(),
+  /** e.g. "elevenlabs", "microsoft" */
+  provider: z.string().max(100).optional(),
+  model: z.string().max(200).optional(),
+  /** Provider voice id */
+  voice: z.string().max(200).optional(),
+  /** Display name, e.g. "Sarah" */
+  voiceName: z.string().max(200).optional(),
+  costUsd: z.number().min(0).optional(),
+  note: z.string().max(2000).optional(),
+});
+
+/** One file of an audiobook made from chapter audio (Addition). Times are whole-book. */
+export const AudioSegment = z.object({
+  index: z.number(),
+  fileId: z.string(),
+  title: z.string(),
+  startMs: z.number(),
+  durationMs: z.number(),
+  /** Where this chapter's audio came from; absent = same as the edition. */
+  provenance: Provenance.optional(),
+});
+
 export const Edition = z.object({
   id,
   kind: EditionKind,
@@ -90,6 +119,68 @@ export const Edition = z.object({
   pageCount: z.number().optional(),
   /** Addition: present on AI-narrated audiobooks ("AI narration · <voiceName>"). */
   narration: EditionNarration.optional(),
+  /** Addition: where this edition came from. */
+  provenance: Provenance.optional(),
+  /** Addition: the edition this one was made from (e.g. the ebook a narration was read from). */
+  sourceEditionId: z.string().optional(),
+  /** Addition: goes up each time chapter audio is added or replaced (starts at 1). */
+  version: z.number().optional(),
+  /** Addition: true when the owner chose this edition to open for its kind. */
+  preferred: z.boolean().optional(),
+  /** Addition: audiobooks made from chapter audio list their parts, each with its provenance. */
+  segments: z.array(AudioSegment).optional(),
+  /** Addition: audio that newer chapter audio replaced, kept until removed (not played). */
+  replacedFiles: z.array(EditionFile).optional(),
+  /** Addition: true when the audiobook has a transcript (GET /editions/:id/transcript). */
+  hasTranscript: z.boolean().optional(),
+});
+
+/** Part of a book an item covers. Empty = the whole book. */
+export const DerivedScope = z.object({
+  editionId: z.string().optional(),
+  /** Chapter label, e.g. "Chapter 3" */
+  chapter: z.string().max(500).optional(),
+  start: Locator.optional(),
+  end: Locator.optional(),
+});
+
+const derivedKind = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]{0,39}$/, 'Use lower-case letters, digits and underscores.');
+const derivedFormat = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9.+-]{0,29}$/, 'Use a short format name such as markdown or json.');
+
+export const DerivedVersionInfo = z.object({
+  version: z.number(),
+  createdAt: isoTime,
+  provenance: Provenance,
+  format: z.string(),
+  sizeBytes: z.number(),
+});
+
+/** Something made from a book: a summary, chapter notes, a transcript, read-along data, … */
+export const DerivedItem = z.object({
+  id,
+  bookId: z.string(),
+  /** summary | chapter_notes | study_guide | transcript | read_along | … (show unknown kinds generically) */
+  kind: z.string(),
+  title: z.string(),
+  scope: DerivedScope,
+  /** Editions it was made from */
+  sources: z.array(z.string()),
+  /** How far into the book it reaches, 0..1; hide it past the reader's furthest place */
+  reaches: z.number().optional(),
+  /** The current (newest) version and how many are kept */
+  version: z.number(),
+  versions: z.number(),
+  provenance: Provenance,
+  format: z.string(),
+  sizeBytes: z.number(),
+  /** The raw content of the current version (?version=n for an older one) */
+  contentUrl: z.string(),
+  createdAt: isoTime,
+  updatedAt: isoTime,
 });
 
 export const BookProgressSummary = z.object({
@@ -168,6 +259,8 @@ export const Job = z.object({
 
 /** Read-along for a book: an aligned (narrated) audiobook and the ebook it follows. */
 export const ReadAlong = z.object({
+  /** Addition: the read-along item in the book's derived content. */
+  id: z.string().optional(),
   audioEditionId: z.string(),
   ebookEditionId: z.string(),
   /** ElevenLabs narrations follow phrases; Microsoft narrations follow paragraphs. */
@@ -189,8 +282,21 @@ export const BookDetail = BookSummary.extend({
   deck: DeckRef,
   /** Active jobs for this book (queued, running or paused), e.g. a narration. */
   jobs: z.array(Job),
-  /** The aligned audiobook for read-along (the most recent narration), or null. */
+  /** The read-along pair to use: the chosen audiobook and ebook when synced, else the newest, or null. */
   readAlong: ReadAlong.nullable(),
+  /**
+   * Addition: the edition of each kind that Read and Listen open: the owner's pick, else the one with
+   * the most recent place, else the first (EPUB ebooks; recorded audiobooks before AI narrations).
+   */
+  preferred: z
+    .object({ ebook: z.string().optional(), audiobook: z.string().optional() })
+    .optional(),
+  /** Addition: every synced audiobook–ebook pair. */
+  readAlongs: z.array(ReadAlong).optional(),
+  /** Addition: summaries, notes and other derived content (no content; GET /derived/:id). */
+  derived: z.array(DerivedItem).optional(),
+  /** Addition: the furthest place reached in any edition, 0..1 (for spoiler protection). */
+  furthest: z.number().optional(),
 });
 
 export const AudioTrack = z.object({
@@ -228,6 +334,8 @@ export const Passage = z.object({
   snippet: z.string(),
   /** Paragraph index within href (0-based, counting non-empty block elements) */
   para: z.number(),
+  /** Addition: transcript hits are in an audiobook edition; play from here (ms, whole-book time). */
+  audioMs: z.number().optional(),
 });
 
 export const SearchResult = z.object({
@@ -520,6 +628,8 @@ export const SearchQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   /** Addition: passage offset for "Show all N passages" paging */
   offset: z.coerce.number().int().min(0).optional(),
+  /** Addition: "true" also returns transcript passages (they carry `audioMs`). */
+  transcripts: z.enum(['true', 'false']).optional(),
 });
 
 export const SourcesResponse = z.array(Source);
@@ -727,6 +837,131 @@ export const AlignmentResponse = z.object({
   spans: z.array(AlignmentSpan),
 });
 
+// ---------------------------------------------------------------------------
+// Library model: uploads, editions, chapter audio, derived content (Additions)
+// ---------------------------------------------------------------------------
+
+/** POST /uploads?name=… with the raw file as the body. Use the id within a day. */
+export const UploadQuery = z.object({ name: z.string().trim().min(1).max(255) });
+export const Upload = z.object({
+  id,
+  name: z.string(),
+  sizeBytes: z.number(),
+  sha256: z.string(),
+});
+
+const uploadRef = z.object({
+  /** An upload id from POST /uploads */
+  upload: z.string(),
+  /** Track or chapter title; defaults to the file's own */
+  title: z.string().trim().min(1).max(500).optional(),
+  /** Chapter audio: where this file came from, when it differs from the edition */
+  provenance: Provenance.optional(),
+});
+
+export const CreateEditionRequest = z.object({
+  /** One file, or the tracks of an audiobook in order */
+  files: z.array(uploadRef).min(1).max(2000),
+  title: z.string().trim().min(1).max(500).optional(),
+  narrators: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+  /** Defaults to { madeBy: "owner" } */
+  provenance: Provenance.optional(),
+  sourceEditionId: z.string().optional(),
+  /** Make it the edition that opens for its kind */
+  preferred: z.boolean().optional(),
+  /** Audiobooks: each file is one chapter's audio (it can later be replaced on its own) */
+  chapterAudio: z.boolean().optional(),
+});
+
+export const AddSegmentsRequest = z.object({
+  segments: z
+    .array(
+      uploadRef.extend({
+        /** Replace the segment at this index (the old audio is kept until removed) */
+        replace: z.number().int().min(0).optional(),
+        /** Insert at this index; default is the end */
+        at: z.number().int().min(0).optional(),
+      }),
+    )
+    .min(1)
+    .max(2000),
+});
+
+export const PatchEditionRequest = z.object({
+  title: z.string().trim().min(1).max(500).optional(),
+  narrators: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+  /** true = open this one for its kind; false = let Carrel choose again */
+  preferred: z.boolean().optional(),
+});
+
+export const DerivedItemDetail = DerivedItem.extend({
+  /** Inline content (Markdown, text) of the requested version; absent for file content */
+  body: z.string().optional(),
+  /** The version returned */
+  shown: z.number(),
+  history: z.array(DerivedVersionInfo),
+});
+
+export const DerivedListQuery = z.object({ kind: z.string().optional() });
+export const DerivedListResponse = z.object({ items: z.array(DerivedItem) });
+export const DerivedItemQuery = z.object({ version: z.coerce.number().int().min(1).optional() });
+
+export const NewDerivedVersionRequest = z.object({
+  provenance: Provenance,
+  /** markdown | text | json | vtt | epub | … */
+  format: derivedFormat,
+  /** Inline content (up to 2 MB); or `upload` for a file */
+  body: z.string().max(2_000_000).optional(),
+  upload: z.string().optional(),
+  title: z.string().trim().min(1).max(500).optional(),
+  reaches: z.number().min(0).max(1).nullable().optional(),
+});
+
+export const CreateDerivedRequest = NewDerivedVersionRequest.extend({
+  kind: derivedKind,
+  title: z.string().trim().min(1).max(500),
+  scope: DerivedScope.optional(),
+  sources: z.array(z.string()).max(20).optional(),
+});
+
+export const PatchDerivedRequest = z.object({
+  title: z.string().trim().min(1).max(500).optional(),
+  reaches: z.number().min(0).max(1).nullable().optional(),
+});
+
+/** PUT /editions/:audioId/alignment: read-along sync for an audiobook–ebook pair (a new version if one exists). */
+export const PutAlignmentRequest = z.object({
+  ebookEditionId: z.string(),
+  granularity: SyncGranularity,
+  /** Share of the ebook's text that is synced, 0..1 */
+  coverage: z.number().min(0).max(1),
+  spans: z.array(AlignmentSpan).min(1).max(1_000_000),
+  provenance: Provenance,
+});
+
+export const TranscriptSegment = z.object({
+  startMs: z.number().min(0),
+  endMs: z.number().min(0),
+  text: z.string().max(20_000),
+  speaker: z.string().max(200).optional(),
+});
+
+/** PUT /editions/:audioId/transcript (a new version if one exists). */
+export const PutTranscriptRequest = z.object({
+  segments: z.array(TranscriptSegment).min(1).max(500_000),
+  language: z.string().max(20).optional(),
+  provenance: Provenance,
+});
+
+export const TranscriptResponse = z.object({
+  id: z.string(),
+  editionId: z.string(),
+  version: z.number(),
+  provenance: Provenance,
+  language: z.string().optional(),
+  segments: z.array(TranscriptSegment),
+});
+
 // SSE events on GET /events
 export const LibraryEvent = z.object({
   reason: z.string(),
@@ -842,6 +1077,25 @@ export type ReviewRequest = z.infer<typeof ReviewRequest>;
 export type ReviewResponse = z.infer<typeof ReviewResponse>;
 export type UndoResponse = z.infer<typeof UndoResponse>;
 export type LibraryEvent = z.infer<typeof LibraryEvent>;
+export type ProvenanceMadeBy = z.infer<typeof ProvenanceMadeBy>;
+export type Provenance = z.infer<typeof Provenance>;
+export type AudioSegment = z.infer<typeof AudioSegment>;
+export type Upload = z.infer<typeof Upload>;
+export type CreateEditionRequest = z.infer<typeof CreateEditionRequest>;
+export type AddSegmentsRequest = z.infer<typeof AddSegmentsRequest>;
+export type PatchEditionRequest = z.infer<typeof PatchEditionRequest>;
+export type DerivedScope = z.infer<typeof DerivedScope>;
+export type DerivedVersionInfo = z.infer<typeof DerivedVersionInfo>;
+export type DerivedItem = z.infer<typeof DerivedItem>;
+export type DerivedItemDetail = z.infer<typeof DerivedItemDetail>;
+export type DerivedListResponse = z.infer<typeof DerivedListResponse>;
+export type NewDerivedVersionRequest = z.infer<typeof NewDerivedVersionRequest>;
+export type CreateDerivedRequest = z.infer<typeof CreateDerivedRequest>;
+export type PatchDerivedRequest = z.infer<typeof PatchDerivedRequest>;
+export type PutAlignmentRequest = z.infer<typeof PutAlignmentRequest>;
+export type TranscriptSegment = z.infer<typeof TranscriptSegment>;
+export type PutTranscriptRequest = z.infer<typeof PutTranscriptRequest>;
+export type TranscriptResponse = z.infer<typeof TranscriptResponse>;
 
 /** Server-sent events on GET /api/v1/events */
 export type ServerEvent = { type: 'job'; data: Job } | { type: 'library'; data: LibraryEvent };

@@ -1,4 +1,13 @@
-import type { BookDetail, Edition, Job } from '@carrel/client';
+import {
+  derivedKindLabel,
+  editionName,
+  isAiMade,
+  isReadableDerived,
+  provenanceLine,
+  type BookDetail,
+  type Edition,
+  type Job,
+} from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
@@ -28,14 +37,23 @@ import { Icon, type IconName } from '@/components/Icon';
 import { ListRow } from '@/components/ListRow';
 import { ProgressBar } from '@/components/ProgressBar';
 import { TopBar } from '@/components/Screen';
-import { Sheet } from '@/components/Sheet';
+import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
-import { authorLine, bytes, clock, minutesLeft, percent, usd, usdLimit } from '@/lib/format';
+import {
+  authorLine,
+  bytes,
+  clock,
+  minutesLeft,
+  percent,
+  plural,
+  usd,
+  usdLimit,
+} from '@/lib/format';
 import { CeilingSheet, StopJobSheet } from '@/narration/JobSheets';
 import { MakeAudiobookSheet } from '@/narration/MakeAudiobookSheet';
 import { JobCard } from '@/narration/parts';
-import { openReader } from '@/lib/navigation';
+import { openReader, readEdition } from '@/lib/navigation';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -61,17 +79,80 @@ function formatLabel(e: Edition) {
     : e.format.toUpperCase();
 }
 
+/** Audiobooks and EPUBs can be opened here; other files are only stored. */
+function openable(e: Edition) {
+  return e.kind === 'audiobook' || e.format === 'epub';
+}
+
+/** Length for audiobooks, size for everything else. */
+function sizeLine(e: Edition) {
+  return e.kind === 'audiobook' && e.durationMs ? clock(e.durationMs) : bytes(e.sizeBytes);
+}
+
+/** The edition's name; the file name is added when another edition of the kind has the same name. */
+function editionLabel(e: Edition, all: Edition[]) {
+  const name = editionName(e);
+  const twin = all.some((o) => o.id !== e.id && o.kind === e.kind && editionName(o) === name);
+  return twin && e.files[0] ? `${name} · ${e.files[0].name}` : name;
+}
+
 function formatDetail(e: Edition) {
-  const kind = e.kind === 'ebook' ? 'Ebook' : e.narration ? e.title : 'Audiobook';
-  const files = e.files.length > 1 ? ` · ${e.files.length} files` : '';
-  const use =
-    e.kind === 'audiobook'
-      ? 'tap to listen'
-      : e.format === 'epub'
-        ? 'opens when you read'
-        : 'stored, can’t be opened here yet';
-  const length = e.kind === 'audiobook' && e.durationMs ? ` · ${clock(e.durationMs)}` : '';
-  return `${kind}${length} · ${bytes(e.sizeBytes)}${files} · ${use}`;
+  const kind = e.kind === 'ebook' ? 'Ebook' : 'Audiobook';
+  const files = e.files.length > 1 ? plural(e.files.length, 'file') : '';
+  const use = openable(e)
+    ? e.preferred
+      ? 'opens by default'
+      : ''
+    : 'stored, can’t be opened here yet';
+  return [kind, provenanceLine(e.provenance), sizeLine(e), files, use].filter(Boolean).join(' · ');
+}
+
+function SheetAction({
+  icon,
+  label,
+  caption,
+  danger,
+  onPress,
+}: {
+  icon: IconName;
+  label: string;
+  caption?: string;
+  danger?: boolean;
+  onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      android_ripple={{ color: colors['surface-2'] }}
+      className="min-h-14 flex-row items-center gap-4 px-6 py-2"
+    >
+      <Icon name={icon} size={22} color={danger ? colors.danger : colors.text} />
+      <View className="flex-1">
+        <Text variant="body-strong" tone={danger ? 'danger' : undefined}>
+          {label}
+        </Text>
+        {caption ? (
+          <Text variant="caption" muted>
+            {caption}
+          </Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
+/** "Audiobook · AI narration · Sarah   Change" under Read and Listen, when there's a choice. */
+function ChooserRow({ label, onChange }: { label: string; onChange: () => void }) {
+  return (
+    <View className="flex-row items-center gap-2 pl-4 pr-2">
+      <Text variant="caption" muted numberOfLines={1} className="min-w-0 flex-1">
+        {label}
+      </Text>
+      <Button label="Change" variant="text" size="sm" onPress={onChange} />
+    </View>
+  );
 }
 
 function EditDetailsSheet({
@@ -163,13 +244,23 @@ export default function BookScreen() {
   const q = useBook(id);
   const book = q.data;
   const audioEd = book ? listenEdition(book) : undefined;
-  const ebook = book?.editions.find((e) => e.kind === 'ebook' && e.format === 'epub');
+  const ebook = book ? readEdition(book) : undefined;
   const audio = useAudio(audioEd?.id);
   const np = useNowPlaying();
   const st = usePlayerState();
   const [sheet, setSheet] = useState<
-    null | 'menu' | 'formats' | 'edit' | 'narrate' | 'stopJob' | 'ceiling'
+    | null
+    | 'menu'
+    | 'formats'
+    | 'edition'
+    | 'chooseAudio'
+    | 'chooseEbook'
+    | 'edit'
+    | 'narrate'
+    | 'stopJob'
+    | 'ceiling'
   >(null);
+  const [acting, setActing] = useState<Edition | null>(null);
   const settings = useSettings();
   const qc = useQueryClient();
   const key = useQueryKey();
@@ -234,7 +325,7 @@ export default function BookScreen() {
   const doJump = async () => {
     if (!jump) return;
     if (jump.to === 'ebook') {
-      openReader(book, { start: JSON.stringify(jump.locator) });
+      openReader(book, { start: JSON.stringify(jump.locator), editionId: jump.locator.editionId });
     } else {
       await playBook(client, book, { autoplay: true, startAtMs: jump.locator.audioMs ?? 0 });
       router.push('/player');
@@ -273,6 +364,106 @@ export default function BookScreen() {
               snack.show(e instanceof Error ? e.message : 'Couldn’t move the book to the trash.');
             }
           },
+        },
+      ],
+    );
+  };
+
+  const audiobooks = book.editions.filter((e) => e.kind === 'audiobook');
+  const epubs = book.editions.filter((e) => e.kind === 'ebook' && e.format === 'epub');
+  const loadedHere = np.book?.bookId === book.id && !st.idle;
+  const notes = (book.derived ?? []).filter(isReadableDerived);
+  const furthest = book.furthest ?? 0;
+
+  const run = async (fn: () => Promise<unknown>, done: string) => {
+    try {
+      await fn();
+      await invalidate();
+      snack.show(done);
+    } catch (e) {
+      snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
+    }
+  };
+
+  /** The chooser: make this the edition that opens (and switch the player if this book is loaded). */
+  const choose = (e: Edition) => {
+    if (e.id === (e.kind === 'audiobook' ? audioEd?.id : ebook?.id)) return;
+    void run(
+      async () => {
+        await client.updateEdition(e.id, { preferred: true });
+        if (e.kind === 'audiobook' && loadedHere) {
+          await playBook(client, book, { editionId: e.id, autoplay: st.playing });
+        }
+      },
+      e.kind === 'audiobook' ? 'Listen plays this one now.' : 'Read opens this one now.',
+    );
+  };
+
+  const openEdition = (e: Edition) => {
+    setActing(e);
+    setSheet('edition');
+  };
+
+  const listenTo = async (e: Edition) => {
+    setSheet(null);
+    try {
+      await playBook(client, book, { editionId: e.id, autoplay: true });
+      router.push('/player');
+    } catch (err) {
+      snack.show(err instanceof Error ? err.message : 'Couldn’t start the audiobook.');
+    }
+  };
+
+  const setPreferred = (e: Edition, preferred: boolean) => {
+    setSheet(null);
+    void run(
+      () => client.updateEdition(e.id, { preferred }),
+      !preferred
+        ? 'Carrel will choose which one opens.'
+        : e.kind === 'audiobook'
+          ? 'Listen plays this one now.'
+          : 'Read opens this one now.',
+    );
+  };
+
+  const removeEdition = (e: Edition) => {
+    setSheet(null);
+    const name = editionLabel(e, book.editions);
+    const imported = e.provenance?.madeBy === 'import';
+    Alert.alert(
+      `Remove “${name}”?`,
+      `Its files, your place in it and its read-along are deleted. This can’t be undone.${
+        imported ? ' The original in your sources isn’t touched.' : ''
+      }`,
+      [
+        { text: 'Keep it', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () =>
+            void run(async () => {
+              const wasPlaying = np.book?.editionId === e.id && !st.idle;
+              await client.removeEdition(e.id);
+              if (wasPlaying) await stopPlayback();
+            }, 'Removed.'),
+        },
+      ],
+    );
+  };
+
+  const removeOlderAudio = (e: Edition) => {
+    setSheet(null);
+    const n = e.replacedFiles?.length ?? 0;
+    Alert.alert(
+      'Remove the older audio?',
+      `${plural(n, 'file')} that newer chapter audio replaced ${n === 1 ? 'is' : 'are'} deleted. The audiobook doesn’t change. This can’t be undone.`,
+      [
+        { text: 'Keep it', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () =>
+            void run(() => client.removeReplacedAudio(e.id), 'Removed the older audio.'),
         },
       ],
     );
@@ -403,6 +594,23 @@ export default function BookScreen() {
           ) : null}
         </View>
 
+        {(ebook && epubs.length > 1) || (audioEd && audiobooks.length > 1) ? (
+          <View className="pt-1">
+            {ebook && epubs.length > 1 ? (
+              <ChooserRow
+                label={`Ebook · ${editionLabel(ebook, book.editions)}`}
+                onChange={() => setSheet('chooseEbook')}
+              />
+            ) : null}
+            {audioEd && audiobooks.length > 1 ? (
+              <ChooserRow
+                label={`Audiobook · ${editionLabel(audioEd, book.editions)}`}
+                onChange={() => setSheet('chooseAudio')}
+              />
+            ) : null}
+          </View>
+        ) : null}
+
         {ebook ? (
           <View className="gap-2 px-4 pt-4">
             <ProgressBar value={book.reading?.fraction ?? 0} />
@@ -472,6 +680,31 @@ export default function BookScreen() {
           <View className="gap-2 px-4 pt-4">
             <Text variant="heading">About</Text>
             <Text muted>{book.description}</Text>
+          </View>
+        ) : null}
+
+        {notes.length > 0 ? (
+          <View className="pt-4">
+            <Text variant="heading" className="px-4 pb-1">
+              Summaries and notes
+            </Text>
+            {notes.map((d) => {
+              const ahead = d.reaches != null && d.reaches > furthest + 0.01;
+              return (
+                <ListRow
+                  key={d.id}
+                  leading={<Icon name="list" size={22} color={colors.text} />}
+                  title={d.title}
+                  caption={
+                    ahead
+                      ? 'Goes past where you are'
+                      : `${derivedKindLabel(d.kind)}${isAiMade(d.provenance) ? ' · AI-made' : ''}`
+                  }
+                  chevron
+                  onPress={() => router.push({ pathname: '/notes/[id]', params: { id: d.id } })}
+                />
+              );
+            })}
           </View>
         ) : null}
 
@@ -564,44 +797,135 @@ export default function BookScreen() {
         title="Formats"
         note="Carrel keeps every file you add."
       >
-        {book.editions.map((e) =>
-          e.kind === 'audiobook' ? (
-            <Pressable
-              key={e.id}
-              accessibilityRole="button"
-              accessibilityLabel={`${formatLabel(e)}, ${formatDetail(e)}`}
-              android_ripple={{ color: colors['surface-2'] }}
-              onPress={async () => {
-                setSheet(null);
-                try {
-                  await playBook(client, book, { editionId: e.id, autoplay: true });
-                  router.push('/player');
-                } catch (err) {
-                  snack.show(err instanceof Error ? err.message : 'Couldn’t start the audiobook.');
-                }
-              }}
-              className="min-h-14 flex-row items-center gap-3 px-6 py-2"
-            >
-              <View className="flex-1">
-                <Text variant="body-strong">{formatLabel(e)}</Text>
-                <Text variant="caption" muted>
-                  {formatDetail(e)}
-                </Text>
-              </View>
-              {np.book?.editionId === e.id && !st.idle ? (
-                <Icon name="bars" size={20} color={colors.primary} />
-              ) : null}
-            </Pressable>
-          ) : (
-            <View key={e.id} className="min-h-14 justify-center px-6 py-2">
-              <Text variant="body-strong">{formatLabel(e)}</Text>
+        {book.editions.map((e) => (
+          <Pressable
+            key={e.id}
+            accessibilityRole="button"
+            accessibilityLabel={`${editionLabel(e, book.editions)}, ${formatDetail(e)}`}
+            accessibilityHint="Shows what you can do with it"
+            android_ripple={{ color: colors['surface-2'] }}
+            onPress={() => openEdition(e)}
+            className="min-h-14 flex-row items-center gap-3 px-6 py-2"
+          >
+            <View className="flex-1">
+              <Text variant="body-strong">{editionLabel(e, book.editions)}</Text>
               <Text variant="caption" muted>
                 {formatDetail(e)}
               </Text>
             </View>
-          ),
-        )}
+            {np.book?.editionId === e.id && !st.idle ? (
+              <Icon name="bars" size={20} color={colors.primary} />
+            ) : (
+              <Icon name="more" size={20} color={colors['text-muted']} />
+            )}
+          </Pressable>
+        ))}
       </Sheet>
+
+      <Sheet
+        visible={sheet === 'edition' && !!acting}
+        onClose={() => setSheet(null)}
+        title={acting ? editionLabel(acting, book.editions) : ''}
+        note={acting ? formatDetail(acting) : undefined}
+      >
+        {acting ? (
+          <>
+            <View className="mx-6 border-t border-border" />
+            {acting.kind === 'audiobook' ? (
+              <SheetAction
+                icon="headphones"
+                label="Listen to this one"
+                onPress={() => void listenTo(acting)}
+              />
+            ) : acting.format === 'epub' ? (
+              <SheetAction
+                icon="openBook"
+                label="Read this one"
+                onPress={() => {
+                  setSheet(null);
+                  openReader(book, { editionId: acting.id });
+                }}
+              />
+            ) : null}
+            {acting.preferred ? (
+              <SheetAction
+                icon="sync"
+                label="Let Carrel choose"
+                caption={
+                  acting.kind === 'audiobook'
+                    ? 'Listen plays whichever audiobook Carrel picks.'
+                    : 'Read opens whichever ebook Carrel picks.'
+                }
+                onPress={() => setPreferred(acting, false)}
+              />
+            ) : openable(acting) &&
+              (acting.kind === 'audiobook' ? audiobooks : epubs).length > 1 ? (
+              <SheetAction
+                icon="check"
+                label="Open this one by default"
+                caption={
+                  acting.kind === 'audiobook'
+                    ? 'Listen plays this audiobook.'
+                    : 'Read opens this ebook.'
+                }
+                onPress={() => setPreferred(acting, true)}
+              />
+            ) : null}
+            {acting.replacedFiles?.length ? (
+              <SheetAction
+                icon="trash"
+                label={`Remove older audio (${plural(acting.replacedFiles.length, 'file')})`}
+                caption="Audio that newer chapter audio replaced. It isn’t played."
+                onPress={() => removeOlderAudio(acting)}
+              />
+            ) : null}
+            {book.editions.length > 1 ? (
+              <>
+                <View className="mx-6 border-t border-border" />
+                <SheetAction
+                  icon="trash"
+                  label="Remove…"
+                  danger
+                  onPress={() => removeEdition(acting)}
+                />
+              </>
+            ) : null}
+          </>
+        ) : null}
+      </Sheet>
+
+      <ChoiceSheet
+        visible={sheet === 'chooseAudio'}
+        onClose={() => setSheet(null)}
+        title="Which audiobook plays"
+        note="Listen plays the one you choose."
+        options={audiobooks.map((e) => ({
+          value: e.id,
+          label: editionLabel(e, book.editions),
+          detail: [provenanceLine(e.provenance), sizeLine(e)].filter(Boolean).join(' · '),
+        }))}
+        value={audioEd?.id ?? ''}
+        onChange={(v) => {
+          const e = audiobooks.find((x) => x.id === v);
+          if (e) choose(e);
+        }}
+      />
+      <ChoiceSheet
+        visible={sheet === 'chooseEbook'}
+        onClose={() => setSheet(null)}
+        title="Which ebook opens"
+        note="Read opens the one you choose."
+        options={epubs.map((e) => ({
+          value: e.id,
+          label: editionLabel(e, book.editions),
+          detail: [provenanceLine(e.provenance), sizeLine(e)].filter(Boolean).join(' · '),
+        }))}
+        value={ebook?.id ?? ''}
+        onChange={(v) => {
+          const e = epubs.find((x) => x.id === v);
+          if (e) choose(e);
+        }}
+      />
 
       <MakeAudiobookSheet
         book={book}

@@ -43,7 +43,7 @@ export interface SourceInfo {
 
 export type ImportOutcome = 'imported' | 'skipped' | 'duplicate' | 'unreadable';
 
-const MIME: Record<string, string> = {
+export const MIME: Record<string, string> = {
   '.epub': 'application/epub+zip',
   '.pdf': 'application/pdf',
   '.mp3': 'audio/mpeg',
@@ -79,7 +79,7 @@ export function sha256File(file: string): Promise<string> {
   });
 }
 
-interface Parsed {
+export interface Parsed {
   titles: string[];
   titleMissing: boolean;
   authors: string[];
@@ -106,7 +106,7 @@ function splitPeople(s: string | undefined): string[] {
     .filter((x) => x && !BAD_ARTISTS.test(x));
 }
 
-async function parseUnit(unit: Unit): Promise<Parsed> {
+export async function parseUnit(unit: Unit): Promise<Parsed> {
   const firstFile = unit.files[0]!.path;
   const base: Parsed = {
     titles: [],
@@ -243,7 +243,7 @@ async function linkCandidates(sql: postgres.Sql, normTitle: string): Promise<Lin
   }));
 }
 
-async function uniquePath(abs: string): Promise<string> {
+export async function uniquePath(abs: string): Promise<string> {
   const exists = (p: string) =>
     stat(p).then(
       () => true,
@@ -259,7 +259,7 @@ async function uniquePath(abs: string): Promise<string> {
   return `${stem}-${randomUUID().slice(0, 8)}${ext}`;
 }
 
-async function writeCovers(
+export async function writeCovers(
   ctx: Ctx,
   bookFolderAbs: string,
   cover: NonNullable<Parsed['cover']>,
@@ -285,7 +285,7 @@ async function writeCovers(
   return { lg: lgName, sm: okSm ? 'cover-sm.jpg' : lgName };
 }
 
-async function insertSegments(sql: postgres.Sql, editionId: string, segs: EpubSegment[]) {
+export async function insertSegments(sql: postgres.Sql, editionId: string, segs: EpubSegment[]) {
   const BATCH = 1000;
   for (let i = 0; i < segs.length; i += BATCH) {
     const rows = segs.slice(i, i + BATCH).map((s) => ({
@@ -526,10 +526,11 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
       }
       await q`
         insert into editions (id, book_id, kind, format, title, narrators, duration_ms, size_bytes, page_count, toc, chapters, spine,
-          source_id, content_hash)
+          source_id, content_hash, provenance)
         values (${editionId}::uuid, ${bookId}::uuid, ${unit.kind}, ${unit.format}, ${parsed.editionTitle}, ${parsed.narrators},
           ${parsed.durationMs ?? null}, ${sizeBytes}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
-          ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${source.id}::uuid, ${contentHash})`;
+          ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${source.id}::uuid, ${contentHash},
+          ${q.json({ madeBy: 'import' } as never)})`;
       for (const c of copied) {
         const ext = path.extname(c.src.path).toLowerCase();
         const track = parsed.tracks[c.index];

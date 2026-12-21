@@ -29,6 +29,7 @@ import { useIsDark } from '../lib/theme';
 import { pct, plural } from '../lib/format';
 import { Spinner } from '../components/ui';
 import { ReadAlongBar, useReadAlong } from '../audio/ReadAlong';
+import { useAudio } from '../audio/engine';
 import { useSnack } from '../components/Snackbar';
 
 const PALETTE: Record<
@@ -159,8 +160,15 @@ function ReaderView({
   const say = useSnack();
 
   // ---- read-along ---------------------------------------------------------------------------
-  const readAlong =
-    book?.readAlong && book.readAlong.ebookEditionId === editionId ? book.readAlong : null;
+  // This ebook's read-along pair: the one with the audiobook already playing, else the book's
+  // chosen pair, else any pair for this ebook.
+  const playing = useAudio().editionId;
+  const readAlong = useMemo(() => {
+    const pairs = (book?.readAlongs ?? []).filter((r) => r.ebookEditionId === editionId);
+    const chosen =
+      book?.readAlong && book.readAlong.ebookEditionId === editionId ? book.readAlong : null;
+    return pairs.find((r) => r.audioEditionId === playing) ?? chosen ?? pairs[0] ?? null;
+  }, [book, editionId, playing]);
   const along = useReadAlong({
     reader: readerRef,
     ready,

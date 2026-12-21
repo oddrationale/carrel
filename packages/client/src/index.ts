@@ -56,10 +56,33 @@ import type {
   TocResponse,
   UndoResponse,
   CoverSize,
+  AddSegmentsRequest,
+  CreateDerivedRequest,
+  CreateEditionRequest,
+  DerivedItem,
+  DerivedItemDetail,
+  DerivedListResponse,
+  NewDerivedVersionRequest,
+  PatchDerivedRequest,
+  PatchEditionRequest,
+  PutAlignmentRequest,
+  PutTranscriptRequest,
+  TranscriptResponse,
+  Upload,
 } from '@carrel/shared';
 
 export type * from '@carrel/shared';
-export { hasRetention } from '@carrel/shared';
+export {
+  hasRetention,
+  isAiMade,
+  provenanceLine,
+  editionName,
+  derivedKindLabel,
+  isReadableDerived,
+  parseMarkdown,
+  inlineText,
+} from '@carrel/shared';
+export type { MdBlock, MdInline } from '@carrel/shared';
 
 export const API_PREFIX = '/api/v1';
 
@@ -209,6 +232,41 @@ export function createClient(opts: ClientOptions) {
     return res.blob();
   }
 
+  /** POST /uploads with the file as the raw body. */
+  async function uploadFile(name: string, body: Blob | ArrayBuffer | Uint8Array): Promise<Upload> {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'Content-Type': 'application/octet-stream',
+    };
+    const token = opts.getToken?.();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let res: Response;
+    try {
+      res = await doFetch(`${base}${API_PREFIX}/uploads${qs({ name })}`, {
+        method: 'POST',
+        headers,
+        body: body as BodyInit,
+        credentials: opts.credentials ?? 'include',
+      });
+    } catch (e) {
+      throw new ApiError(0, 'network_error', e instanceof Error ? e.message : 'Network error', e);
+    }
+    const data = (await res.json().catch(() => undefined)) as
+      | (Upload & { error?: { code?: string; message?: string } })
+      | undefined;
+    if (!res.ok) {
+      const apiErr = new ApiError(
+        res.status,
+        data?.error?.code ?? `http_${res.status}`,
+        data?.error?.message ?? `Upload failed (${res.status})`,
+        data,
+      );
+      if (res.status === 401) opts.onUnauthorized?.(apiErr);
+      throw apiErr;
+    }
+    return data as Upload;
+  }
+
   /**
    * Absolute URL for media (files, covers, reader). Appends ?t=<token> when a token is set, so it
    * works from <audio>, <img>, WebView and expo-audio without headers.
@@ -271,6 +329,35 @@ export function createClient(opts: ClientOptions) {
 
     // Editions
     edition: (id: string) => get<Edition>(`/editions/${enc(id)}`),
+    // Library model (Additions): uploads, editions, chapter audio, derived content
+    upload: uploadFile,
+    addEdition: (bookId: string, body: CreateEditionRequest) =>
+      post<Edition>(`/books/${enc(bookId)}/editions`, body),
+    updateEdition: (id: string, body: PatchEditionRequest) =>
+      patch<Edition>(`/editions/${enc(id)}`, body),
+    removeEdition: (id: string) => del<OkResponse>(`/editions/${enc(id)}`),
+    addSegments: (id: string, body: AddSegmentsRequest) =>
+      post<Edition>(`/editions/${enc(id)}/segments`, body),
+    removeReplacedAudio: (id: string) => del<Edition>(`/editions/${enc(id)}/replaced`),
+    putAlignment: (audioEditionId: string, body: PutAlignmentRequest) =>
+      put<DerivedItem>(`/editions/${enc(audioEditionId)}/alignment`, body),
+    putTranscript: (audioEditionId: string, body: PutTranscriptRequest) =>
+      put<DerivedItem>(`/editions/${enc(audioEditionId)}/transcript`, body),
+    transcript: (audioEditionId: string) =>
+      get<TranscriptResponse>(`/editions/${enc(audioEditionId)}/transcript`),
+    derivedList: (bookId: string, kind?: string) =>
+      get<DerivedListResponse>(`/books/${enc(bookId)}/derived`, { kind }),
+    derived: (id: string, version?: number) =>
+      get<DerivedItemDetail>(`/derived/${enc(id)}`, { version }),
+    createDerived: (bookId: string, body: CreateDerivedRequest) =>
+      post<DerivedItemDetail>(`/books/${enc(bookId)}/derived`, body),
+    addDerivedVersion: (id: string, body: NewDerivedVersionRequest) =>
+      post<DerivedItemDetail>(`/derived/${enc(id)}/versions`, body),
+    updateDerived: (id: string, body: PatchDerivedRequest) =>
+      patch<DerivedItemDetail>(`/derived/${enc(id)}`, body),
+    deleteDerived: (id: string) => del<OkResponse>(`/derived/${enc(id)}`),
+    deleteDerivedVersion: (id: string, version: number) =>
+      del<DerivedItemDetail>(`/derived/${enc(id)}/versions/${version}`),
     toc: (editionId: string) => get<TocResponse>(`/editions/${enc(editionId)}/toc`),
     audio: (editionId: string) => get<AudioResponse>(`/editions/${enc(editionId)}/audio`),
 

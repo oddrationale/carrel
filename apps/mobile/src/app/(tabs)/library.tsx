@@ -1,4 +1,4 @@
-import type { BookSummary, Passage } from '@carrel/client';
+import type { BookSummary, CarrelClient, Passage } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
@@ -22,7 +22,10 @@ import { ProgressBar } from '@/components/ProgressBar';
 import { LargeTitleScreen } from '@/components/Screen';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
-import { authorLine } from '@/lib/format';
+import { playBook } from '@/audio/nowPlaying';
+import { authorLine, clock } from '@/lib/format';
+import { useSession } from '@/session/SessionProvider';
+import { useSnackbar } from '@/ui/Snackbar';
 import { useTheme } from '@/theme/ThemeProvider';
 
 function useDebounced<T>(value: T, ms: number) {
@@ -166,33 +169,54 @@ function SectionHeader({
   );
 }
 
+/** A transcript hit: play the audiobook from a few seconds before the words. */
+async function playPassage(client: CarrelClient, p: Passage) {
+  const book = await client.book(p.bookId);
+  await playBook(client, book, {
+    editionId: p.editionId,
+    startAtMs: Math.max(0, (p.audioMs ?? 0) - 3000),
+    autoplay: true,
+  });
+  router.push('/player');
+}
+
 function PassageRow({ p, q }: { p: Passage; q: string }) {
   const { colors } = useTheme();
+  const { client } = useSession();
+  const snack = useSnackbar();
+  const audio = p.audioMs !== undefined;
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityHint={audio ? 'Plays the audiobook from here' : undefined}
       onPress={() =>
-        router.push({
-          pathname: '/reader/[editionId]',
-          params: {
-            editionId: p.editionId,
-            bookId: p.bookId,
-            href: p.href,
-            q: p.snippet,
-            query: q,
-          },
-        })
+        audio
+          ? void playPassage(client, p).catch((e: unknown) =>
+              snack.show(e instanceof Error ? e.message : 'Couldn’t start the audiobook.'),
+            )
+          : router.push({
+              pathname: '/reader/[editionId]',
+              params: {
+                editionId: p.editionId,
+                bookId: p.bookId,
+                href: p.href,
+                q: p.snippet,
+                query: q,
+              },
+            })
       }
       android_ripple={{ color: colors['surface-2'] }}
       className="flex-row gap-4 px-4 py-3"
     >
       <View className="w-6 items-center pt-0.5">
-        <Icon name="quote" size={18} color={colors['text-muted']} />
+        <Icon name={audio ? 'headphones' : 'quote'} size={18} color={colors['text-muted']} />
       </View>
       <View className="min-w-0 flex-1">
         <Snippet html={p.snippet} numberOfLines={3} />
         <Text variant="caption" muted numberOfLines={1}>
-          {p.chapterLabel}
+          {audio
+            ? ['Audiobook', p.chapterLabel, clock(p.audioMs!)].filter(Boolean).join(' · ')
+            : p.chapterLabel}
         </Text>
       </View>
     </Pressable>
@@ -220,7 +244,7 @@ function BookPassages({
 }) {
   const cover = useCoverSource();
   const [all, setAll] = useState(false);
-  const more = useSearch(all ? q : '', bookId, 100);
+  const more = useSearch(all ? q : '', bookId, 100, true);
   const list = all && more.data ? more.data.passages : passages;
   return (
     <View className="pb-2">
@@ -238,7 +262,7 @@ function BookPassages({
         </Text>
       </View>
       {list.map((p) => (
-        <PassageRow key={`${p.href}#${p.para}`} p={p} q={q} />
+        <PassageRow key={`${p.editionId}:${p.href}#${p.para}`} p={p} q={q} />
       ))}
       {all && more.isFetching ? <ActivityIndicator className="py-2" /> : null}
       {!all && total > passages.length ? (
@@ -256,7 +280,7 @@ function BookPassages({
 }
 
 function SearchResults({ q }: { q: string }) {
-  const { data, isFetching, isError, refetch } = useSearch(q);
+  const { data, isFetching, isError, refetch } = useSearch(q, undefined, 20, true);
   const groups = useMemo(() => {
     if (!data) return [];
     const order: string[] = [];
@@ -307,7 +331,9 @@ function SearchResults({ q }: { q: string }) {
       ) : null}
       {groups.length ? (
         <>
-          <GroupLabel>{`In the text · ${textTotal}`}</GroupLabel>
+          <GroupLabel>
+            {`${data.passages.some((p) => p.audioMs !== undefined) ? 'In the text and audio' : 'In the text'} · ${textTotal}`}
+          </GroupLabel>
           {groups.map((g) => {
             const first = g.passages[0]!;
             const book = data.books.find((b) => b.id === g.id);

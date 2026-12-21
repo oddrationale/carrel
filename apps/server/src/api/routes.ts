@@ -297,7 +297,8 @@ export function apiRoutes(ctx: Ctx) {
           title: string | null;
         }[]
       >`
-        select id, track_index, duration_ms, start_ms, title from files where edition_id = ${id}::uuid order by track_index, name`;
+        select id, track_index, duration_ms, start_ms, title from files where edition_id = ${id}::uuid and replaced_at is null
+        order by track_index, name`;
       const tracks = files.map((f, i) => {
         const t: {
           index: number;
@@ -359,8 +360,9 @@ export function apiRoutes(ctx: Ctx) {
     }),
     async (c) => {
       const q = c.req.valid('query');
-      const opts: { bookId?: string; limit?: number; offset?: number } = {};
+      const opts: { bookId?: string; limit?: number; offset?: number; transcripts?: boolean } = {};
       if (q.bookId) opts.bookId = q.bookId;
+      if (q.transcripts === 'true') opts.transcripts = true;
       if (q.limit) opts.limit = q.limit;
       if (q.offset) opts.offset = q.offset;
       return c.json(await search(ctx, q.q, opts), 200);

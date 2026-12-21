@@ -26,7 +26,7 @@ export function markSnippet(raw: string): string {
 export async function search(
   ctx: Ctx,
   q: string,
-  opts: { bookId?: string; limit?: number; offset?: number } = {},
+  opts: { bookId?: string; limit?: number; offset?: number; transcripts?: boolean } = {},
 ): Promise<SearchResult> {
   const { sql } = ctx;
   const query = q.trim();
@@ -59,7 +59,8 @@ export async function search(
 
   const bookFilter = opts.bookId ? sql`and e.book_id = ${opts.bookId}::uuid` : sql``;
   // Leave out passages from books in the trash.
-  const notTrashed = sql`and not exists (select 1 from books tb where tb.id = e.book_id and tb.deleted_at is not null)`;
+  const notTrashed = sql`and not exists (select 1 from books tb where tb.id = e.book_id and tb.deleted_at is not null)
+    ${opts.transcripts ? sql`` : sql`and s.start_ms is null`}`;
   const passages = await sql<
     {
       book_id: string;
@@ -68,19 +69,20 @@ export async function search(
       chapter_label: string;
       spine_href: string;
       para: number;
+      start_ms: number | null;
       snippet: string;
     }[]
   >`
     with q as (select websearch_to_tsquery('english', ${query}) as tsq),
     hits as (
-      select s.id, s.edition_id, s.spine_index, s.spine_href, s.para, s.chapter_label, s.text, e.book_id,
+      select s.id, s.edition_id, s.spine_index, s.spine_href, s.para, s.chapter_label, s.text, s.start_ms, e.book_id,
              ts_rank_cd(s.tsv, q.tsq) as rank
       from text_segments s join editions e on e.id = s.edition_id, q
       where s.tsv @@ q.tsq ${bookFilter} ${notTrashed}
       order by ${opts.bookId ? sql`s.spine_index, s.para` : sql`rank desc, s.edition_id, s.spine_index, s.para`}
       limit ${limit} offset ${offset}
     )
-    select h.book_id, b.title as book_title, h.edition_id, h.chapter_label, h.spine_href, h.para,
+    select h.book_id, b.title as book_title, h.edition_id, h.chapter_label, h.spine_href, h.para, h.start_ms,
       ts_headline('english', h.text, q.tsq,
         ${`StartSel=${START}, StopSel=${STOP}, MaxWords=35, MinWords=15, ShortWord=2, MaxFragments=1, FragmentDelimiter=" … "`}) as snippet
     from hits h join books b on b.id = h.book_id, q
@@ -102,6 +104,7 @@ export async function search(
       href: p.spine_href,
       snippet: markSnippet(p.snippet),
       para: p.para,
+      ...(p.start_ms != null ? { audioMs: Number(p.start_ms) } : {}),
     })),
     passageTotalsByBook: totals.map((t) => ({ bookId: t.book_id, total: t.total })),
   };

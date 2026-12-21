@@ -59,6 +59,10 @@ export interface Config {
   backupS3?: S3Config;
   /** Time zone for cron schedules (TZ). */
   timezone: string;
+  /** Files uploaded through the API wait here until added to a book; default LIBRARY_DIR/.carrel-uploads */
+  uploadDir?: string;
+  /** Largest single upload (UPLOAD_MAX_MB, default 4096 MB). */
+  maxUploadBytes?: number;
 }
 
 export interface S3Config {
@@ -150,6 +154,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ...(env.PG_BIN_DIR?.trim() ? { pgBinDir: path.resolve(env.PG_BIN_DIR.trim()) } : {}),
     ...(backupS3 ? { backupS3 } : {}),
     timezone: env.TZ?.trim() || 'UTC',
+    uploadDir: path.resolve(
+      env.UPLOAD_DIR ?? path.join(env.LIBRARY_DIR ?? '/data/library', '.carrel-uploads'),
+    ),
+    maxUploadBytes: int(env.UPLOAD_MAX_MB, 4096) * 1024 * 1024,
   };
 }
 

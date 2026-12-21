@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, ChevronDown, Ellipsis, List, Moon, X } from 'lucide-react';
+import { BookOpen, ChevronDown, Ellipsis, List, Moon, ScrollText, X } from 'lucide-react';
 import { api, errorMessage, qk } from '../lib/api';
 import { audio, chapterInfo, useAudio } from '../audio/engine';
 import { Cover } from '../components/Cover';
@@ -17,6 +17,7 @@ import {
 } from '../components/icons';
 import { Spinner } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
+import { TranscriptDialog } from '../components/Transcript';
 import { clock, left } from '../lib/format';
 
 export const SPEEDS = [0.8, 1, 1.2, 1.5, 1.75, 2];
@@ -37,7 +38,7 @@ export function ListenPage() {
   const navigate = useNavigate();
   const say = useSnack();
   const [error, setError] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<null | 'speed' | 'sleep' | 'chapters'>(null);
+  const [sheet, setSheet] = useState<null | 'speed' | 'sleep' | 'chapters' | 'transcript'>(null);
 
   useEffect(() => {
     if (a.editionId !== editionId) {
@@ -106,7 +107,12 @@ export function ListenPage() {
   const chLen = ch ? ch.endMs - ch.startMs : a.durationMs;
   const ebook = book.data?.editions.find((e) => e.kind === 'ebook' && e.format === 'epub');
   const jump = book.data?.jump && book.data.jump.to === 'audiobook' ? book.data.jump : undefined;
-  const readAlongEbook = book.data?.readAlong?.ebookEditionId;
+  // Read along with this audiobook's own sync data when it has some, else the book's read-along pair.
+  const readAlongEbook =
+    book.data?.readAlongs?.find((r) => r.audioEditionId === editionId)?.ebookEditionId ??
+    book.data?.readAlong?.ebookEditionId;
+  const hasTranscript = !!book.data?.editions.find((e) => e.id === editionId)?.hasTranscript;
+  const tools = 3 + (readAlongEbook ? 1 : 0) + (hasTranscript ? 1 : 0);
   const sleepLabel =
     a.sleep.kind === 'time'
       ? `${Math.max(1, Math.round((a.sleep.endsAt - Date.now()) / 60000))} min`
@@ -258,7 +264,9 @@ export function ListenPage() {
             </button>
           </div>
 
-          <div className={`grid gap-2 ${readAlongEbook ? 'grid-cols-4' : 'grid-cols-3'}`}>
+          <div
+            className={`grid gap-2 ${tools === 5 ? 'grid-cols-5' : tools === 4 ? 'grid-cols-4' : 'grid-cols-3'}`}
+          >
             <Tool
               label="Speed"
               onClick={() => setSheet('speed')}
@@ -294,6 +302,15 @@ export function ListenPage() {
                 <BookOpen size={22} strokeWidth={1.75} />
               </Tool>
             )}
+            {hasTranscript && (
+              <Tool
+                label="Transcript"
+                aria="Show the transcript"
+                onClick={() => setSheet('transcript')}
+              >
+                <ScrollText size={22} strokeWidth={1.75} />
+              </Tool>
+            )}
           </div>
           {a.error && <p className="text-caption text-danger">{a.error}</p>}
           <p className="text-caption text-text-muted">
@@ -303,6 +320,11 @@ export function ListenPage() {
         </section>
       </main>
 
+      <TranscriptDialog
+        editionId={editionId}
+        open={sheet === 'transcript'}
+        onClose={() => setSheet(null)}
+      />
       <ChoiceDialog
         open={sheet === 'speed'}
         title="Playback speed"

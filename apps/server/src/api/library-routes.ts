@@ -1,0 +1,337 @@
+import { createRoute, z } from '@hono/zod-openapi';
+import {
+  AddSegmentsRequest,
+  ApiErrorBody,
+  CreateDerivedRequest,
+  CreateEditionRequest,
+  DerivedItem,
+  DerivedItemDetail,
+  DerivedItemQuery,
+  DerivedListQuery,
+  DerivedListResponse,
+  Edition,
+  NewDerivedVersionRequest,
+  OkResponse,
+  PatchDerivedRequest,
+  PatchEditionRequest,
+  PutAlignmentRequest,
+  PutTranscriptRequest,
+  TranscriptResponse,
+  Upload,
+  UploadQuery,
+} from '@carrel/shared';
+import type { Ctx } from '../services/context.js';
+import { bodyOf, errors, IdParam, json, newRouter } from './common.js';
+import { sendFile } from './send-file.js';
+import { receiveUpload } from '../services/uploads.js';
+import {
+  addSegments,
+  createEdition,
+  patchEdition,
+  removeEdition,
+  removeReplacedAudio,
+} from '../services/editions.js';
+import {
+  addDerivedVersion,
+  createDerived,
+  deleteDerived,
+  deleteDerivedVersion,
+  derivedContent,
+  getDerived,
+  getTranscript,
+  listDerived,
+  patchDerived,
+  putAlignment,
+  putTranscript,
+} from '../services/derived.js';
+
+const ok = { ok: true as const };
+const conflictErr = json(ApiErrorBody, 'Conflict');
+const VersionParam = z.object({ id: z.string().uuid(), version: z.coerce.number().int().min(1) });
+
+/**
+ * The library model: uploads, adding and removing editions, chapter audio, choosing which edition
+ * opens, and derived content (summaries, notes, read-along data, transcripts).
+ */
+export function libraryRoutes(ctx: Ctx) {
+  const r = newRouter();
+
+  // ---------------------------------------------------------------- Uploads
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/uploads',
+      tags: ['uploads'],
+      description:
+        'Upload one file as the raw request body (any content type), named by `?name=`. Returns an id to use ' +
+        'within a day in POST /books/{id}/editions, POST /editions/{id}/segments or POST /books/{id}/derived.',
+      request: {
+        query: UploadQuery,
+        body: {
+          content: {
+            'application/octet-stream': { schema: z.string().openapi({ format: 'binary' }) },
+          },
+          required: true,
+        },
+      },
+      responses: {
+        201: json(Upload, 'Uploaded'),
+        413: json(ApiErrorBody, 'Too large'),
+        ...errors,
+      },
+    }),
+    async (c) => c.json(await receiveUpload(ctx, c.req.valid('query').name, c.req.raw.body), 201),
+  );
+
+  // ---------------------------------------------------------------- Editions
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/books/{id}/editions',
+      tags: ['editions'],
+      description:
+        'Add uploaded files to a book as a new edition: one ebook file, or the tracks of an audiobook. ' +
+        'With `chapterAudio`, each file is one chapter’s audio and can later be replaced on its own.',
+      request: { params: IdParam, ...bodyOf(CreateEditionRequest) },
+      responses: { 201: json(Edition, 'Added'), 409: conflictErr, ...errors },
+    }),
+    async (c) =>
+      c.json(await createEdition(ctx, c.req.valid('param').id, c.req.valid('json')), 201),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'patch',
+      path: '/editions/{id}',
+      tags: ['editions'],
+      description:
+        'Rename an edition, or choose it as the one that opens for its kind (`preferred`).',
+      request: { params: IdParam, ...bodyOf(PatchEditionRequest) },
+      responses: { 200: json(Edition), ...errors },
+    }),
+    async (c) => c.json(await patchEdition(ctx, c.req.valid('param').id, c.req.valid('json')), 200),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'delete',
+      path: '/editions/{id}',
+      tags: ['editions'],
+      description:
+        'Remove an edition for good: its files in the library, places, read-along and transcript. ' +
+        'Files in the sources stay and aren’t imported again. 409 `last_edition` for the book’s only ' +
+        'edition, 409 `job_in_progress` while a job runs for the book.',
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), 409: conflictErr, ...errors },
+    }),
+    async (c) => {
+      await removeEdition(ctx, c.req.valid('param').id);
+      return c.json(ok, 200);
+    },
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/editions/{id}/segments',
+      tags: ['editions'],
+      description:
+        'Add chapter audio to an audiobook: append, insert `at` an index, or `replace` the part at an index. ' +
+        'Each change is a new version; replaced audio is kept (not played) until DELETE /editions/{id}/replaced. ' +
+        'Read-along, the transcript and the listening place move to the new timeline.',
+      request: { params: IdParam, ...bodyOf(AddSegmentsRequest) },
+      responses: { 200: json(Edition), 409: conflictErr, ...errors },
+    }),
+    async (c) => c.json(await addSegments(ctx, c.req.valid('param').id, c.req.valid('json')), 200),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'delete',
+      path: '/editions/{id}/replaced',
+      tags: ['editions'],
+      description: 'Delete the audio that newer chapter audio replaced.',
+      request: { params: IdParam },
+      responses: { 200: json(Edition), ...errors },
+    }),
+    async (c) => c.json(await removeReplacedAudio(ctx, c.req.valid('param').id), 200),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'put',
+      path: '/editions/{id}/alignment',
+      tags: ['editions'],
+      description:
+        'Add read-along sync data for this audiobook and an ebook of the same book. A pair that already has ' +
+        'it gets a new version. Read it back with GET /editions/{id}/alignment?ebook=.',
+      request: { params: IdParam, ...bodyOf(PutAlignmentRequest) },
+      responses: { 200: json(DerivedItem), ...errors },
+    }),
+    async (c) => c.json(await putAlignment(ctx, c.req.valid('param').id, c.req.valid('json')), 200),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'put',
+      path: '/editions/{id}/transcript',
+      tags: ['editions'],
+      description:
+        'Add a transcript (timed lines) for this audiobook; one that exists gets a new version. Its text is ' +
+        'searchable (GET /search?transcripts=true).',
+      request: { params: IdParam, ...bodyOf(PutTranscriptRequest) },
+      responses: { 200: json(DerivedItem), ...errors },
+    }),
+    async (c) =>
+      c.json(await putTranscript(ctx, c.req.valid('param').id, c.req.valid('json')), 200),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/editions/{id}/transcript',
+      tags: ['editions'],
+      request: { params: IdParam },
+      responses: { 200: json(TranscriptResponse), ...errors },
+    }),
+    async (c) => c.json(await getTranscript(ctx, c.req.valid('param').id), 200),
+  );
+
+  // ---------------------------------------------------------------- Derived content
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/books/{id}/derived',
+      tags: ['derived'],
+      description:
+        'Summaries, notes, transcripts, read-along data and other content made from the book.',
+      request: { params: IdParam, query: DerivedListQuery },
+      responses: { 200: json(DerivedListResponse), ...errors },
+    }),
+    async (c) =>
+      c.json(
+        await listDerived(ctx, c.req.valid('param').id, c.req.valid('query').kind || undefined),
+        200,
+      ),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/books/{id}/derived',
+      tags: ['derived'],
+      description:
+        'Add content made from the book: inline `body` (Markdown, text, up to 2 MB) or an `upload`. ' +
+        'Read-along and transcripts have their own endpoints under /editions/{id}.',
+      request: { params: IdParam, ...bodyOf(CreateDerivedRequest) },
+      responses: { 201: json(DerivedItemDetail, 'Added'), ...errors },
+    }),
+    async (c) =>
+      c.json(await createDerived(ctx, c.req.valid('param').id, c.req.valid('json')), 201),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/derived/{id}',
+      tags: ['derived'],
+      description:
+        'An item with its inline content (the newest version, or `?version=`) and its versions.',
+      request: { params: IdParam, query: DerivedItemQuery },
+      responses: { 200: json(DerivedItemDetail), ...errors },
+    }),
+    async (c) =>
+      c.json(await getDerived(ctx, c.req.valid('param').id, c.req.valid('query').version), 200),
+  );
+
+  r.openAPIRegistry.registerPath({
+    method: 'get',
+    path: '/derived/{id}/content',
+    tags: ['derived'],
+    description: 'The raw content of an item (the newest version, or `?version=`).',
+    request: { params: IdParam, query: DerivedItemQuery },
+    responses: {
+      200: {
+        description: 'Content',
+        content: { 'application/octet-stream': { schema: z.string() } },
+      },
+      ...errors,
+    },
+  });
+  r.get('/derived/:id/content', async (c) => {
+    const id = c.req.param('id');
+    const version = DerivedItemQuery.safeParse(c.req.query());
+    if (!IdParam.safeParse({ id }).success || !version.success)
+      return c.json({ error: { code: 'not_found', message: 'That item wasn’t found.' } }, 404);
+    const out = await derivedContent(ctx, id, version.data.version);
+    const disposition = `inline; filename*=UTF-8''${encodeURIComponent(out.name)}`;
+    if ('body' in out)
+      return c.body(out.body, 200, {
+        'Content-Type': out.mime,
+        'Content-Disposition': disposition,
+        'Cache-Control': 'private, no-cache',
+        'X-Content-Type-Options': 'nosniff',
+      });
+    return sendFile(c, out.file, {
+      mime: out.mime,
+      cacheControl: 'private, no-cache',
+      downloadName: out.name,
+    });
+  });
+
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/derived/{id}/versions',
+      tags: ['derived'],
+      description: 'Make the item again: adds a version and keeps the old ones until removed.',
+      request: { params: IdParam, ...bodyOf(NewDerivedVersionRequest) },
+      responses: { 200: json(DerivedItemDetail), ...errors },
+    }),
+    async (c) =>
+      c.json(await addDerivedVersion(ctx, c.req.valid('param').id, c.req.valid('json')), 200),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'patch',
+      path: '/derived/{id}',
+      tags: ['derived'],
+      request: { params: IdParam, ...bodyOf(PatchDerivedRequest) },
+      responses: { 200: json(DerivedItemDetail), ...errors },
+    }),
+    async (c) => c.json(await patchDerived(ctx, c.req.valid('param').id, c.req.valid('json')), 200),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'delete',
+      path: '/derived/{id}',
+      tags: ['derived'],
+      description: 'Remove the item and all its versions.',
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...errors },
+    }),
+    async (c) => {
+      await deleteDerived(ctx, c.req.valid('param').id);
+      return c.json(ok, 200);
+    },
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'delete',
+      path: '/derived/{id}/versions/{version}',
+      tags: ['derived'],
+      description: 'Remove one version. 409 `only_version` when it is the last one.',
+      request: { params: VersionParam },
+      responses: { 200: json(DerivedItemDetail), 409: conflictErr, ...errors },
+    }),
+    async (c) => {
+      const p = c.req.valid('param');
+      return c.json(await deleteDerivedVersion(ctx, p.id, p.version), 200);
+    },
+  );
+
+  return r;
+}

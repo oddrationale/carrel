@@ -195,15 +195,38 @@ export function useProgress(editionId: string | undefined) {
   });
 }
 
-export function useSearch(q: string, bookId?: string, limit = 20) {
+/** Search titles and text. `transcripts` also finds audiobook transcript lines (they carry `audioMs`). */
+export function useSearch(q: string, bookId?: string, limit = 20, transcripts = false) {
   const { client } = useSession();
   const key = useKey();
   return useQuery({
-    queryKey: [key, 'search', q, bookId ?? null, limit],
-    queryFn: () => client.search({ q, bookId, limit }),
+    queryKey: [key, 'search', q, bookId ?? null, limit, transcripts],
+    queryFn: () =>
+      client.search({ q, bookId, limit, ...(transcripts ? { transcripts: 'true' as const } : {}) }),
     enabled: q.trim().length > 0,
     placeholderData: (prev) => prev,
     staleTime: 60_000,
+  });
+}
+
+export function useDerived(id: string | undefined, version?: number) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'derived', id, version ?? null],
+    queryFn: () => client.derived(id!, version),
+    enabled: !!id,
+  });
+}
+
+export function useTranscript(editionId: string | undefined, enabled = true) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'transcript', editionId],
+    queryFn: () => client.transcript(editionId!),
+    enabled: !!editionId && enabled,
+    staleTime: 10 * 60_000,
   });
 }
 
@@ -273,6 +296,10 @@ export function useInvalidateLibrary() {
         'trash',
         'decks',
         'study-summary',
+        'derived',
+        'transcript',
+        'audio',
+        'progress',
       ].map((k) => qc.invalidateQueries({ queryKey: [key, k] })),
     );
 }

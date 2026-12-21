@@ -13,6 +13,7 @@ import { flushCostLookups } from '../services/ai/spending.js';
 import { splitLongNarrations } from './audiobook-parts.js';
 import { BACKUP_QUEUE, runBackup, scheduledBackup } from '../services/backups.js';
 import { emptyOldTrash } from '../services/trash.js';
+import { cleanupUploads } from '../services/uploads.js';
 
 export const QUEUES = {
   scan: 'scan',
@@ -257,6 +258,8 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     { localConcurrency: 1, pollingIntervalSeconds: 60 },
     async () => {
       await emptyOldTrash(ctx);
+      // Uploads that were never added to a book.
+      await cleanupUploads(ctx);
     },
   );
   // Backups left "running" or "queued" by a stopped worker.

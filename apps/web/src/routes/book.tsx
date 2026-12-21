@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Download,
   Ellipsis,
+  EyeOff,
   FileText,
   Headphones,
   Layers,
@@ -22,7 +23,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { BookDetail, Edition } from '@carrel/shared';
+import {
+  derivedKindLabel,
+  editionName,
+  isAiMade,
+  isReadableDerived,
+  provenanceLine,
+  type BookDetail,
+  type DerivedItem,
+  type Edition,
+} from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { MenuButton } from '../components/Menu';
@@ -34,6 +44,7 @@ import { audio, chapterInfo, useAudio } from '../audio/engine';
 import { authorLine, bytes, clock, left, pct, plural } from '../lib/format';
 import { NewShelfDialog } from './library';
 import { activeNarration, MakeAudiobookDialog, NarrationJobCard } from '../components/Narration';
+import { goesPast } from './notes';
 
 function stripHtml(s: string): string {
   const doc = new DOMParser().parseFromString(s, 'text/html');
@@ -82,23 +93,33 @@ export function BookPage() {
 }
 
 /**
- * The audiobook the book page plays: the one already in the player if it is this book's, else a recorded
- * (not AI-narrated) one, else the read-along narration. Read-along switches the player to the narrated one.
+ * The audiobook the book page plays: the one the owner chose, else the one already in the player if it
+ * is this book's, else the server's pick (`preferred`), else a recorded one, else the read-along narration.
  */
 export function pickAudiobook(book: BookDetail, loadedId: string | null): Edition | undefined {
-  const all = book.editions.filter((e) => e.kind === 'audiobook');
+  const all = book.editions.filter((e) => e.kind === 'audiobook' && e.files.length > 0);
   return (
+    all.find((e) => e.preferred) ??
     all.find((e) => e.id === loadedId) ??
+    all.find((e) => e.id === book.preferred?.audiobook) ??
     all.find((e) => !e.narration) ??
     all.find((e) => e.id === book.readAlong?.audioEditionId) ??
     all[0]
   );
 }
 
+/** The EPUB that Read opens: the chosen one, else the first. */
+export function pickEbook(book: BookDetail): Edition | undefined {
+  const all = book.editions.filter((e) => e.kind === 'ebook' && e.format === 'epub');
+  return all.find((e) => e.id === book.preferred?.ebook) ?? all[0];
+}
+
+const openable = (e: Edition) => (e.kind === 'ebook' ? e.format === 'epub' : e.files.length > 0);
+
 function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
   const a = useAudio();
   const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings });
-  const ebook = book.editions.find((e) => e.kind === 'ebook' && e.format === 'epub');
+  const ebook = pickEbook(book);
   const audiobook = pickAudiobook(book, a.editionId);
   const totalSize = book.editions.reduce((s, e) => s + e.sizeBytes, 0);
   const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf' | 'narrate'>(null);
@@ -242,6 +263,8 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
 
         <div className="col-span-2 flex flex-col gap-4 md:col-span-1 md:col-start-2">
           <Actions book={book} ebook={ebook} audiobook={audiobook} />
+          <EditionChooser book={book} kind="ebook" current={ebook} />
+          <EditionChooser book={book} kind="audiobook" current={audiobook} />
           {book.jump && <JumpPrompt book={book} ebook={ebook} audiobook={audiobook} />}
           {ebook && <ReadingLine book={book} />}
           {audiobook && <AudiobookRow book={book} edition={audiobook} />}
@@ -282,7 +305,8 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
               </span>
             </Link>
           </div>
-          <FormatsSection book={book} />
+          <DerivedSection book={book} />
+          <FormatsSection book={book} ebook={ebook} audiobook={audiobook} />
           {book.shelves.length > 0 && (
             <section aria-labelledby="shelves-h" className="flex flex-col gap-2">
               <h2 id="shelves-h" className="text-heading">
@@ -526,7 +550,16 @@ function NotesRow() {
   );
 }
 
-function FormatsSection({ book }: { book: BookDetail }) {
+function FormatsSection({
+  book,
+  ebook,
+  audiobook,
+}: {
+  book: BookDetail;
+  ebook?: Edition;
+  audiobook?: Edition;
+}) {
+  const [removing, setRemoving] = useState<Edition | null>(null);
   return (
     <section aria-labelledby="formats-h" className="flex flex-col gap-2">
       <h2 id="formats-h" className="text-heading">
@@ -534,44 +567,81 @@ function FormatsSection({ book }: { book: BookDetail }) {
       </h2>
       <div className="card divide-y divide-border">
         {book.editions.map((e) => (
-          <EditionFormat key={e.id} edition={e} />
+          <EditionFormat
+            key={e.id}
+            book={book}
+            edition={e}
+            opens={e.id === ebook?.id || e.id === audiobook?.id}
+            onRemove={() => setRemoving(e)}
+          />
         ))}
       </div>
+      <RemoveEditionDialog book={book} edition={removing} onClose={() => setRemoving(null)} />
     </section>
   );
 }
 
-function EditionFormat({ edition }: { edition: Edition }) {
+function EditionFormat({
+  book,
+  edition,
+  opens,
+  onRemove,
+}: {
+  book: BookDetail;
+  edition: Edition;
+  opens: boolean;
+  onRemove: () => void;
+}) {
   const [open, setOpen] = useState(false);
+  const qc = useQueryClient();
+  const say = useSnack();
+  const navigate = useNavigate();
   const multi = edition.files.length > 1;
   const label = FORMAT_LABEL[edition.format] ?? edition.format.toUpperCase();
+  const name = editionName(edition);
   const kind =
     edition.kind === 'audiobook'
       ? 'Audiobook'
       : edition.format === 'pdf'
         ? 'PDF document'
         : 'Ebook';
+  const sameKind = book.editions.filter((e) => e.kind === edition.kind && openable(e));
+  const choosable = openable(edition) && sameKind.length > 1;
   const parts = [
-    edition.narration
-      ? edition.title
-      : multi
-        ? plural(edition.files.length, 'file')
-        : edition.files[0]?.name,
+    provenanceLine(edition.provenance),
+    multi ? plural(edition.files.length, 'file') : edition.files[0]?.name,
     bytes(edition.sizeBytes),
     edition.durationMs ? left(edition.durationMs) : undefined,
     edition.pageCount ? plural(edition.pageCount, 'page') : undefined,
-    edition.narrators.length && !edition.narration
-      ? `Read by ${edition.narrators.join(', ')}`
-      : undefined,
   ].filter(Boolean);
   const note =
-    edition.format === 'epub'
-      ? 'Carrel opens this one.'
-      : edition.format === 'pdf'
-        ? 'Download to read; there’s no PDF reader yet.'
+    edition.format === 'pdf'
+      ? 'Download to read; there’s no PDF reader yet.'
+      : choosable && opens
+        ? edition.kind === 'audiobook'
+          ? 'Listen plays this one.'
+          : 'Read opens this one.'
         : undefined;
+  const update = useMutation({
+    mutationFn: (preferred: boolean) => api.updateEdition(edition.id, { preferred }),
+    onSuccess: (_e, preferred) => {
+      void qc.invalidateQueries({ queryKey: qk.book(book.id) });
+      say(preferred ? `${name} opens from now on.` : 'Carrel chooses again.');
+    },
+    onError: (e) => say(errorMessage(e)),
+  });
+  const clearOld = useMutation({
+    mutationFn: () => api.removeReplacedAudio(edition.id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.book(book.id) });
+      say('Removed the older audio.');
+    },
+    onError: (e) => say(errorMessage(e)),
+  });
+  const replaced = edition.replacedFiles ?? [];
+  const segments = new Map((edition.segments ?? []).map((sg) => [sg.fileId, sg]));
   return (
-    <div>
+    <div data-testid="edition-row">
       <div className="flex items-center gap-4 px-4 py-3">
         <span className="flex h-10 w-10 flex-none items-center justify-center rounded-[10px] bg-surface-2 text-text-muted">
           {edition.kind === 'audiobook' ? (
@@ -582,17 +652,27 @@ function EditionFormat({ edition }: { edition: Edition }) {
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-body">
-            {label} <span className="text-text-muted">· {kind}</span>
+            {name}
+            <span className="text-text-muted">
+              {' '}
+              · {name === label ? kind : `${kind}, ${label}`}
+            </span>
           </p>
           <p className="truncate text-caption text-text-muted" title={parts.join(' · ')}>
             {parts.join(' · ')}
           </p>
           {note && <p className="text-caption text-text-muted">{note}</p>}
+          {replaced.length > 0 && (
+            <p className="text-caption text-text-muted">
+              Older audio kept: {plural(replaced.length, 'file')},{' '}
+              {bytes(replaced.reduce((n, f) => n + f.sizeBytes, 0))}
+            </p>
+          )}
         </div>
         {multi ? (
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm max-sm:hidden"
             onClick={() => setOpen((o) => !o)}
             aria-expanded={open}
           >
@@ -600,7 +680,7 @@ function EditionFormat({ edition }: { edition: Edition }) {
           </button>
         ) : edition.files[0] ? (
           <a
-            className="btn btn-sm"
+            className="btn btn-sm max-sm:hidden"
             href={edition.files[0].url}
             download={edition.files[0].name}
             aria-label={`Download ${label}, ${bytes(edition.sizeBytes)}`}
@@ -608,26 +688,301 @@ function EditionFormat({ edition }: { edition: Edition }) {
             <Download size={18} /> Download
           </a>
         ) : null}
+        <MenuButton label={`More for ${name}`} icon={<Ellipsis size={22} />}>
+          {(close) => (
+            <>
+              {openable(edition) && (
+                <button
+                  role="menuitem"
+                  type="button"
+                  onClick={() => {
+                    close();
+                    if (edition.kind === 'ebook')
+                      void navigate({ to: '/read/$editionId', params: { editionId: edition.id } });
+                    else
+                      audio
+                        .load(edition.id, { autoplay: true, book })
+                        .catch((e) => say(errorMessage(e, 'The audiobook couldn’t be loaded.')));
+                  }}
+                >
+                  {edition.kind === 'ebook' ? (
+                    <BookOpen size={20} strokeWidth={1.75} />
+                  ) : (
+                    <Headphones size={20} strokeWidth={1.75} />
+                  )}
+                  {edition.kind === 'ebook' ? 'Read this one' : 'Listen to this one'}
+                </button>
+              )}
+              {choosable &&
+                (edition.preferred ? (
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => (close(), update.mutate(false))}
+                  >
+                    <RefreshCw size={20} strokeWidth={1.75} /> Let Carrel choose
+                  </button>
+                ) : (
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => (close(), update.mutate(true))}
+                  >
+                    <Check size={20} strokeWidth={1.75} /> Open this one by default
+                  </button>
+                ))}
+              {multi && (
+                <button role="menuitem" type="button" onClick={() => (close(), setOpen(true))}>
+                  <Download size={20} strokeWidth={1.75} /> Show files
+                </button>
+              )}
+              {!multi && edition.files[0] && (
+                <a
+                  role="menuitem"
+                  href={edition.files[0].url}
+                  download={edition.files[0].name}
+                  onClick={close}
+                >
+                  <Download size={20} strokeWidth={1.75} /> Download
+                </a>
+              )}
+              {replaced.length > 0 && (
+                <button role="menuitem" type="button" onClick={() => (close(), clearOld.mutate())}>
+                  <Trash2 size={20} strokeWidth={1.75} /> Remove the older audio
+                </button>
+              )}
+              {book.editions.length > 1 && (
+                <>
+                  <div className="divider !my-1" />
+                  <button
+                    role="menuitem"
+                    type="button"
+                    className="danger"
+                    onClick={() => (close(), onRemove())}
+                  >
+                    <Trash2 size={20} strokeWidth={1.75} /> Remove…
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </MenuButton>
       </div>
       {multi && open && (
         <ul className="border-t border-border bg-surface-2/50 py-1">
-          {edition.files.map((f) => (
-            <li key={f.id} className="flex items-center gap-3 py-1 pr-2 pl-[72px]">
-              <span className="min-w-0 flex-1 truncate text-caption">{f.name}</span>
-              <span className="tabular text-time text-text-muted">{bytes(f.sizeBytes)}</span>
-              <a
-                className="iconbtn iconbtn-sm"
-                href={f.url}
-                download={f.name}
-                aria-label={`Download ${f.name}`}
-              >
-                <Download size={18} />
-              </a>
-            </li>
-          ))}
+          {edition.files.map((f) => {
+            const sg = segments.get(f.id);
+            return (
+              <li key={f.id} className="flex items-center gap-3 py-1 pr-2 pl-[72px]">
+                <span className="min-w-0 flex-1 truncate text-caption">
+                  {sg ? sg.title : f.name}
+                  {sg?.provenance?.voiceName && (
+                    <span className="text-text-muted"> · {sg.provenance.voiceName}</span>
+                  )}
+                </span>
+                <span className="tabular text-time text-text-muted">{bytes(f.sizeBytes)}</span>
+                <a
+                  className="iconbtn iconbtn-sm"
+                  href={f.url}
+                  download={f.name}
+                  aria-label={`Download ${f.name}`}
+                >
+                  <Download size={18} />
+                </a>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
+  );
+}
+
+/** "Audiobook: AI narration · Sarah ▾" when a book has more than one of a kind to choose from. */
+function EditionChooser({
+  book,
+  kind,
+  current,
+}: {
+  book: BookDetail;
+  kind: 'ebook' | 'audiobook';
+  current?: Edition;
+}) {
+  const qc = useQueryClient();
+  const say = useSnack();
+  const options = book.editions.filter((e) => e.kind === kind && openable(e));
+  const choose = useMutation({
+    mutationFn: (id: string) => api.updateEdition(id, { preferred: true }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.book(book.id) }),
+    onError: (e) => say(errorMessage(e)),
+  });
+  if (options.length < 2 || !current) return null;
+  const what = kind === 'audiobook' ? 'Audiobook' : 'Ebook';
+  return (
+    <div
+      className="-my-2 flex items-center gap-1 text-caption text-text-muted"
+      data-testid={`choose-${kind}`}
+    >
+      <span>{what}:</span>
+      <MenuButton
+        label={`Choose the ${kind === 'audiobook' ? 'audiobook to play' : 'ebook to read'}`}
+        className="btn btn-sm btn-text !px-2"
+        align="left"
+        icon={
+          <>
+            <span className="max-w-[260px] truncate">{editionName(current)}</span>
+            <ChevronDown size={16} />
+          </>
+        }
+      >
+        {(close) =>
+          options.map((e) => (
+            <button
+              key={e.id}
+              role="menuitemradio"
+              aria-checked={e.id === current.id}
+              type="button"
+              className="!min-h-14 !items-start !py-2"
+              onClick={() => {
+                close();
+                if (e.id !== current.id) choose.mutate(e.id);
+              }}
+            >
+              <Check
+                size={18}
+                className={`mt-0.5 flex-none ${e.id === current.id ? 'text-primary' : 'invisible'}`}
+              />
+              <span className="flex w-[260px] flex-col">
+                <span className="truncate">{editionName(e)}</span>
+                <span className="truncate text-caption text-text-muted">
+                  {[
+                    provenanceLine(e.provenance),
+                    e.durationMs ? left(e.durationMs) : bytes(e.sizeBytes),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </span>
+            </button>
+          ))
+        }
+      </MenuButton>
+    </div>
+  );
+}
+
+function RemoveEditionDialog({
+  book,
+  edition,
+  onClose,
+}: {
+  book: BookDetail;
+  edition: Edition | null;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const say = useSnack();
+  const remove = useMutation({
+    mutationFn: (e: Edition) => api.removeEdition(e.id),
+    onSuccess: (_r, e) => {
+      if (audio.getSnapshot().editionId === e.id) audio.close();
+      onClose();
+      void qc.invalidateQueries({ queryKey: qk.book(book.id) });
+      void qc.invalidateQueries({ queryKey: ['library'] });
+      say(`Removed ${editionName(e)}.`);
+    },
+    onError: (e) => say(errorMessage(e)),
+  });
+  const e = edition;
+  const synced =
+    !!e &&
+    (book.readAlongs ?? []).some((r) => r.audioEditionId === e.id || r.ebookEditionId === e.id);
+  return (
+    <Dialog
+      open={!!e}
+      onClose={onClose}
+      title="Remove this edition?"
+      footer={
+        <>
+          <span className="flex-1" />
+          <button type="button" className="btn btn-primary" onClick={onClose} data-autofocus>
+            Keep it
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger-outline"
+            onClick={() => e && remove.mutate(e)}
+            disabled={remove.isPending}
+          >
+            Remove
+          </button>
+        </>
+      }
+    >
+      {e && (
+        <>
+          <p className="text-body">
+            {editionName(e)} ({bytes(e.sizeBytes)}) is deleted from your library, with your{' '}
+            {e.kind === 'audiobook' ? 'listening' : 'reading'} place in it
+            {synced ? ' and its read-along' : ''}
+            {e.hasTranscript ? ' and transcript' : ''}. This can’t be undone.
+          </p>
+          {e.provenance?.madeBy === 'import' && (
+            <p className="mt-3 text-caption text-text-muted">
+              The original in your sources isn’t touched, and Carrel won’t import it again.
+            </p>
+          )}
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+/** Summaries, chapter notes and other readable things made from the book. */
+function DerivedSection({ book }: { book: BookDetail }) {
+  const items = (book.derived ?? []).filter(isReadableDerived);
+  if (!items.length) return null;
+  return (
+    <section aria-labelledby="derived-h" className="flex flex-col gap-2">
+      <h2 id="derived-h" className="text-heading">
+        Summaries and notes
+      </h2>
+      <div className="card divide-y divide-border">
+        {items.map((d) => (
+          <DerivedRow key={d.id} book={book} item={d} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function DerivedRow({ book, item }: { book: BookDetail; item: DerivedItem }) {
+  const past = goesPast(item, book.furthest);
+  const sub = past
+    ? 'Goes past where you are'
+    : [
+        derivedKindLabel(item.kind),
+        item.scope.chapter,
+        isAiMade(item.provenance) ? 'AI-made' : undefined,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+  return (
+    <Link
+      to="/books/$bookId/notes/$itemId"
+      params={{ bookId: book.id, itemId: item.id }}
+      className="flex items-center gap-4 px-4 py-3 hover:bg-surface-2"
+      data-testid="derived-row"
+    >
+      <span className="flex h-10 w-10 flex-none items-center justify-center rounded-[10px] bg-surface-2 text-text-muted">
+        {past ? <EyeOff size={20} strokeWidth={1.75} /> : <FileText size={20} strokeWidth={1.75} />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-body">{item.title}</span>
+        <span className="block truncate text-caption text-text-muted">{sub}</span>
+      </span>
+      <ChevronRight size={20} className="text-text-muted" />
+    </Link>
   );
 }
 

@@ -7,6 +7,7 @@ import {
   doublePrecision,
   index,
   integer,
+  type AnyPgColumn,
   jsonb,
   pgTable,
   primaryKey,
@@ -100,6 +101,14 @@ export const books = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow(),
     /** Set while the book is in the trash; the worker deletes it for good TRASH_DAYS later. */
     deletedAt: ts('deleted_at'),
+    /** The owner's pick of which ebook and audiobook open (null = Carrel chooses). */
+    preferredEbookId: uuid('preferred_ebook_id').references((): AnyPgColumn => editions.id, {
+      onDelete: 'set null',
+    }),
+    preferredAudiobookId: uuid('preferred_audiobook_id').references(
+      (): AnyPgColumn => editions.id,
+      { onDelete: 'set null' },
+    ),
   },
   (t) => [
     index('books_norm_idx').on(t.normTitle, t.normAuthor),
@@ -134,6 +143,23 @@ export interface StoredNarration {
   model: string;
   voice: string;
   voiceName: string;
+}
+/**
+ * Where an edition, a chapter's audio or a piece of derived content came from. The same structure
+ * everywhere, so "AI-made" labels and exports work alike. AI-made = `model` is set.
+ */
+export interface StoredProvenance {
+  /** import = found in a source folder; owner = added by the owner; librarian = made by the AI librarian */
+  madeBy: 'import' | 'owner' | 'librarian';
+  /** e.g. "openrouter", "elevenlabs", "audible" */
+  service?: string;
+  /** e.g. "elevenlabs", "microsoft" */
+  provider?: string;
+  model?: string;
+  voice?: string;
+  voiceName?: string;
+  costUsd?: number;
+  note?: string;
 }
 export interface StoredChapter {
   index: number;
@@ -176,6 +202,14 @@ export const editions = pgTable(
     sourceId: uuid('source_id'),
     /** Set on audiobooks Carrel narrated: { provider, model, voice, voiceName } */
     narration: jsonb('narration').$type<StoredNarration>(),
+    /** Where this edition came from (null on rows from before provenance = imported). */
+    provenance: jsonb('provenance').$type<StoredProvenance>(),
+    /** The edition this one was made from (e.g. the ebook a narration was read from). */
+    sourceEditionId: uuid('source_edition_id').references((): AnyPgColumn => editions.id, {
+      onDelete: 'set null',
+    }),
+    /** Goes up each time a chapter's audio is added or replaced. */
+    version: integer('version').notNull().default(1),
     /** identity of the imported unit (hash of file hashes) */
     contentHash: text('content_hash').notNull(),
     createdAt: ts('created_at').notNull().defaultNow(),
@@ -200,6 +234,14 @@ export const files = pgTable(
     durationMs: big('duration_ms'),
     startMs: big('start_ms'),
     title: text('title'),
+    /** Chapter audio added on its own: where it came from (null = same as the edition). */
+    provenance: jsonb('provenance').$type<StoredProvenance>(),
+    /** Chapters inside this file, in file time (only when the file has several). */
+    chapters: jsonb('chapters').$type<StoredChapter[]>(),
+    /** The edition version that added this file. */
+    version: integer('version').notNull().default(1),
+    /** Set when newer audio replaced this file; it is kept (not played) until the owner removes it. */
+    replacedAt: ts('replaced_at'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [index('files_edition_idx').on(t.editionId), index('files_sha_idx').on(t.sha256)],
@@ -230,6 +272,11 @@ export const textSegments = pgTable(
     para: integer('para').notNull(),
     chapterLabel: text('chapter_label').notNull(),
     text: text('text').notNull(),
+    /** Transcript lines: audio time in the audiobook edition, and the derived version they came from. */
+    startMs: big('start_ms'),
+    derivedVersionId: uuid('derived_version_id').references(() => derivedVersions.id, {
+      onDelete: 'cascade',
+    }),
     tsv: tsvector('tsv').generatedAlwaysAs(
       (): SQL => sql`to_tsvector('english', ${textSegments.text})`,
     ),
@@ -449,7 +496,7 @@ export const backups = pgTable(
 );
 
 // ---------------------------------------------------------------------------
-// AI: spending, estimates, narration work, alignments
+// AI: spending, estimates, narration work
 // ---------------------------------------------------------------------------
 
 /** One row per paid provider request. The month's total is the only spending figure the apps show. */
@@ -524,39 +571,67 @@ export const narrationChunks = pgTable(
   (t) => [primaryKey({ columns: [t.jobId, t.chapter, t.chunk] })],
 );
 
-/** Text ↔ audio alignment between an ebook edition and an audiobook edition. */
-export const alignments = pgTable(
-  'alignments',
+// ---------------------------------------------------------------------------
+// Derived content: summaries, chapter notes, transcripts, read-along data, …
+// ---------------------------------------------------------------------------
+
+/** Part of the book an item covers. Empty = the whole book. */
+export interface StoredDerivedScope {
+  editionId?: string;
+  /** Chapter label, e.g. "Chapter 3" */
+  chapter?: string;
+  start?: StoredLocator;
+  end?: StoredLocator;
+}
+
+/** Something made from a book. Each row has one or more versions (derived_versions). */
+export const derivedItems = pgTable(
+  'derived_items',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    audioEditionId: uuid('audio_edition_id')
+    bookId: uuid('book_id')
       .notNull()
-      .references(() => editions.id, { onDelete: 'cascade' }),
-    ebookEditionId: uuid('ebook_edition_id')
+      .references(() => books.id, { onDelete: 'cascade' }),
+    /** summary | chapter_notes | study_guide | transcript | read_along | … (open-ended) */
+    kind: text('kind').notNull(),
+    title: text('title').notNull(),
+    scope: jsonb('scope').$type<StoredDerivedScope>().notNull().default({}),
+    /** Editions it was made from (read-along: the audiobook, then the ebook). */
+    sources: uuid('sources')
+      .array()
       .notNull()
-      .references(() => editions.id, { onDelete: 'cascade' }),
-    granularity: text('granularity').$type<'phrase' | 'paragraph'>().notNull(),
-    /** share of the ebook's narratable text covered, 0..1 */
-    coverage: real('coverage').notNull(),
+      .default(sql`'{}'::uuid[]`),
+    /** How far into the book it reaches, 0..1 (spoiler position); null = nothing to hide. */
+    reaches: real('reaches'),
     createdAt: ts('created_at').notNull().defaultNow(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
   },
-  (t) => [uniqueIndex('alignments_pair_idx').on(t.audioEditionId, t.ebookEditionId)],
+  (t) => [
+    index('derived_items_book_idx').on(t.bookId, t.kind),
+    index('derived_items_sources_idx').using('gin', t.sources),
+  ],
 );
 
-export const alignmentSpans = pgTable(
-  'alignment_spans',
+export const derivedVersions = pgTable(
+  'derived_versions',
   {
-    alignmentId: uuid('alignment_id')
+    id: uuid('id').primaryKey().defaultRandom(),
+    itemId: uuid('item_id')
       .notNull()
-      .references(() => alignments.id, { onDelete: 'cascade' }),
-    seq: integer('seq').notNull(),
-    href: text('href').notNull(),
-    para: integer('para').notNull(),
-    /** character offsets in the paragraph text (text_segments.text); null = whole paragraph */
-    startChar: integer('start_char'),
-    endChar: integer('end_char'),
-    startMs: integer('start_ms').notNull(),
-    endMs: integer('end_ms').notNull(),
+      .references(() => derivedItems.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    provenance: jsonb('provenance').$type<StoredProvenance>().notNull(),
+    /** markdown | text | json | vtt | epub | … */
+    format: text('format').notNull(),
+    /** Inline content (Markdown, text, JSON) */
+    body: text('body'),
+    /** Or a file, relative to the book folder */
+    relPath: text('rel_path'),
+    mime: text('mime'),
+    sizeBytes: big('size_bytes').notNull().default(0),
+    /** Small per-kind facts, e.g. read-along granularity and coverage */
+    meta: jsonb('meta').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: ts('created_at').notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.alignmentId, t.seq] })],
+  (t) => [uniqueIndex('derived_versions_item_idx').on(t.itemId, t.version)],
 );

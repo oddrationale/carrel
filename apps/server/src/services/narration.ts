@@ -4,13 +4,7 @@
  */
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type {
-  AlignmentResponse,
-  Job,
-  NarrationEstimate,
-  NarrationEstimateRequest,
-  ReadAlong,
-} from '@carrel/shared';
+import type { Job, NarrationEstimate, NarrationEstimateRequest } from '@carrel/shared';
 import type postgres from 'postgres';
 import type { Ctx } from './context.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
@@ -299,82 +293,4 @@ export async function activeJobsForBook(ctx: Ctx, bookId: string): Promise<Job[]
     if (j) out.push(j);
   }
   return out;
-}
-
-export async function readAlongForBook(ctx: Ctx, bookId: string): Promise<ReadAlong | null> {
-  const [a] = await ctx.sql<
-    {
-      audio_edition_id: string;
-      ebook_edition_id: string;
-      granularity: 'phrase' | 'paragraph';
-      coverage: number;
-    }[]
-  >`
-    select a.audio_edition_id, a.ebook_edition_id, a.granularity, a.coverage from alignments a
-    join editions e on e.id = a.audio_edition_id
-    where e.book_id = ${bookId}::uuid order by a.created_at desc limit 1`;
-  if (!a) return null;
-  return {
-    audioEditionId: a.audio_edition_id,
-    ebookEditionId: a.ebook_edition_id,
-    granularity: a.granularity,
-    coverage: Number(a.coverage),
-  };
-}
-
-export async function getAlignment(
-  ctx: Ctx,
-  audioEditionId: string,
-  ebookEditionId?: string,
-): Promise<AlignmentResponse> {
-  const [a] = ebookEditionId
-    ? await ctx.sql<
-        {
-          id: string;
-          ebook_edition_id: string;
-          granularity: 'phrase' | 'paragraph';
-          coverage: number;
-        }[]
-      >`
-        select id, ebook_edition_id, granularity, coverage from alignments
-        where audio_edition_id = ${audioEditionId}::uuid and ebook_edition_id = ${ebookEditionId}::uuid`
-    : await ctx.sql<
-        {
-          id: string;
-          ebook_edition_id: string;
-          granularity: 'phrase' | 'paragraph';
-          coverage: number;
-        }[]
-      >`
-        select id, ebook_edition_id, granularity, coverage from alignments
-        where audio_edition_id = ${audioEditionId}::uuid order by created_at desc limit 1`;
-  if (!a) throw notFound('This audiobook isn’t synced with that ebook.');
-  const rows = await ctx.sql<
-    {
-      href: string;
-      para: number;
-      start_char: number | null;
-      end_char: number | null;
-      start_ms: number;
-      end_ms: number;
-    }[]
-  >`
-    select href, para, start_char, end_char, start_ms, end_ms from alignment_spans where alignment_id = ${a.id}::uuid order by seq`;
-  return {
-    granularity: a.granularity,
-    audioEditionId,
-    ebookEditionId: a.ebook_edition_id,
-    coverage: Number(a.coverage),
-    spans: rows.map((r) => {
-      const s: AlignmentResponse['spans'][number] = {
-        href: r.href,
-        para: r.para,
-        startMs: r.start_ms,
-        endMs: r.end_ms,
-      };
-      if (r.start_char !== null) s.start = r.start_char;
-      if (r.end_char !== null) s.end = r.end_char;
-      return s;
-    }),
-  };
 }

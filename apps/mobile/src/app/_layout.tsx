@@ -73,6 +73,7 @@ function RootStack() {
         <Stack.Screen name="reader/[editionId]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="player" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="deck/[id]" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="notes/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="review" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="sources" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="ai" options={{ animation: 'slide_from_right' }} />

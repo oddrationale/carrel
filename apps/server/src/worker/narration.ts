@@ -9,7 +9,7 @@
  * the ceiling (spent so far + this request ≤ ceiling, else → approve). Finished requests are kept in
  * narration_chunks, so a chapter that is re-run (restart, approval) never pays twice. Each request's
  * cost is written to ai_usage as it happens. `assemble` joins the chapters into an M4B with chapter
- * markers and the cover, adds the audiobook edition and saves the alignment spans.
+ * markers and the cover, adds the audiobook edition and saves its read-along data.
  */
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -447,36 +447,68 @@ class Run {
     const coverage = script.bookCharacters
       ? Math.min(1, script.narratedTextChars / script.bookCharacters)
       : 0;
+    const [spent] = await sql<
+      { spent_usd: number }[]
+    >`select spent_usd from jobs where id = ${this.jobId}::uuid`;
+    const provenance = {
+      madeBy: 'librarian',
+      service: 'openrouter',
+      provider: voice.provider,
+      model: voice.model,
+      voice: voice.voice,
+      voiceName: voice.voiceName,
+      costUsd: Math.round(Number(spent?.spent_usd ?? 0) * 10000) / 10000,
+    };
     try {
       await sql.begin(async (tx) => {
         const q = tx as unknown as postgres.Sql;
         await q`
-          insert into editions (id, book_id, kind, format, title, narrators, duration_ms, size_bytes, chapters, content_hash, narration)
+          insert into editions (id, book_id, kind, format, title, narrators, duration_ms, size_bytes, chapters, content_hash, narration,
+            provenance, source_edition_id)
           values (${editionId}::uuid, ${book.id}::uuid, 'audiobook', 'm4b', ${`AI narration · ${voice.voiceName}`}, ${[voice.voiceName]},
             ${durationMs}, ${size}, ${q.json(storedChapters as never)}, ${sha},
-            ${q.json({ provider: voice.provider, model: voice.model, voice: voice.voice, voiceName: voice.voiceName } as never)})`;
+            ${q.json({ provider: voice.provider, model: voice.model, voice: voice.voice, voiceName: voice.voiceName } as never)},
+            ${q.json(provenance as never)}, ${script.ebookEditionId}::uuid)`;
         for (const [k, o] of outputs.entries())
           await q`
             insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, track_index, duration_ms, start_ms, title)
             values (${editionId}::uuid, ${path.basename(dests[k]!)}, ${path.relative(folderAbs, dests[k]!)}, ${sizes[k]!},
               'audio/mp4', ${shas[k]!}, ${k}, ${o.durationMs}, ${o.startMs},
               ${outputs.length > 1 ? `Part ${k + 1} of ${outputs.length}` : book.title})`;
-        const [al] = await q<{ id: string }[]>`
-          insert into alignments (audio_edition_id, ebook_edition_id, granularity, coverage)
-          values (${editionId}::uuid, ${script.ebookEditionId}::uuid, ${voice.sync}, ${coverage}) returning id`;
-        const rows = spans.map((s, i) => ({
-          alignment_id: al!.id,
-          seq: i,
-          href: s.href,
-          para: s.para,
-          start_char: s.start ?? null,
-          end_char: s.end ?? null,
-          start_ms: Math.round(s.startMs),
-          end_ms: Math.round(Math.max(s.startMs, Math.min(s.endMs, durationMs))),
-        }));
-        for (let i = 0; i < rows.length; i += 2000) {
-          await q`insert into alignment_spans ${q(rows.slice(i, i + 2000), 'alignment_id', 'seq', 'href', 'para', 'start_char', 'end_char', 'start_ms', 'end_ms')}`;
-        }
+        // Read-along data is derived content: one read_along item for this audiobook–ebook pair.
+        const doc = {
+          granularity: voice.sync,
+          coverage,
+          spans: spans.map((sp) => {
+            const startMs = Math.round(sp.startMs);
+            const out: {
+              href: string;
+              para: number;
+              start?: number;
+              end?: number;
+              startMs: number;
+              endMs: number;
+            } = {
+              href: sp.href,
+              para: sp.para,
+              startMs,
+              endMs: Math.round(Math.max(sp.startMs, Math.min(sp.endMs, durationMs))),
+            };
+            if (sp.start != null) out.start = sp.start;
+            if (sp.end != null) out.end = sp.end;
+            return out;
+          }),
+        };
+        const body = JSON.stringify(doc);
+        const [item] = await q<{ id: string }[]>`
+          insert into derived_items (book_id, kind, title, scope, sources)
+          values (${book.id}::uuid, 'read_along', 'Read-along', ${q.json({ editionId } as never)},
+            ${[editionId, script.ebookEditionId]}::uuid[])
+          returning id`;
+        await q`
+          insert into derived_versions (item_id, version, provenance, format, body, mime, size_bytes, meta)
+          values (${item!.id}::uuid, 1, ${q.json(provenance as never)}, 'json', ${body}, 'application/json',
+            ${Buffer.byteLength(body)}, ${q.json({ granularity: voice.sync, coverage, spans: doc.spans.length } as never)})`;
         await q`
           update jobs set status = 'done', progress = 1, minutes_left = null, finished_at = now(), label = 'Audiobook ready',
             payload = payload || ${q.json({ editionId } as never)}::jsonb

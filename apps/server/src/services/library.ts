@@ -51,14 +51,31 @@ export async function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
       narrators: string[];
       duration_ms: number | null;
       content_hash: string;
+      provenance: unknown;
+      source_edition_id: string | null;
+      version: number;
     }[]
   >`
-    select id, kind, format, title, narrators, duration_ms, content_hash from editions where book_id = ${bookId}::uuid order by created_at`;
+    select id, kind, format, title, narrators, duration_ms, content_hash, provenance, source_edition_id, version
+    from editions where book_id = ${bookId}::uuid order by created_at`;
   const fileRows = await sql<
     { edition_id: string; rel_path: string; sha256: string; size_bytes: number }[]
   >`
     select f.edition_id, f.rel_path, f.sha256, f.size_bytes from files f join editions e on e.id = f.edition_id
-    where e.book_id = ${bookId}::uuid order by f.track_index, f.name`;
+    where e.book_id = ${bookId}::uuid and f.replaced_at is null order by f.track_index, f.name`;
+  const derived = await sql<
+    {
+      id: string;
+      kind: string;
+      title: string;
+      version: number;
+      format: string;
+      rel_path: string | null;
+    }[]
+  >`
+    select i.id, i.kind, i.title, v.version, v.format, v.rel_path from derived_items i
+    join lateral (select * from derived_versions v where v.item_id = i.id order by version desc limit 1) v on true
+    where i.book_id = ${bookId}::uuid order by i.created_at`;
   const doc = {
     carrel: 1,
     id: b.id,
@@ -80,9 +97,21 @@ export async function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
       narrators: e.narrators,
       durationMs: e.duration_ms,
       contentHash: e.content_hash,
+      provenance: e.provenance ?? undefined,
+      sourceEditionId: e.source_edition_id ?? undefined,
+      version: e.version,
       files: fileRows
         .filter((f) => f.edition_id === e.id)
         .map((f) => ({ path: f.rel_path, sha256: f.sha256, sizeBytes: f.size_bytes })),
+    })),
+    // Summaries, notes, transcripts and read-along live in the database; files are listed by path.
+    derived: derived.map((d) => ({
+      id: d.id,
+      kind: d.kind,
+      title: d.title,
+      version: d.version,
+      format: d.format,
+      ...(d.rel_path ? { path: d.rel_path } : {}),
     })),
   };
   const dir = absInLibrary(config.libraryDir, b.folder);

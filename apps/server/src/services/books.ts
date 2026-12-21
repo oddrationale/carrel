@@ -11,8 +11,9 @@ import type { Ctx } from './context.js';
 import { notFound } from '../lib/http.js';
 import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress.js';
 import { deckCountsForBooks, ensureDeck } from './study.js';
-import { activeJobsForBook, readAlongForBook } from './narration.js';
-import type { StoredNarration } from '../db/schema.js';
+import { activeJobsForBook } from './narration.js';
+import { derivedForBook, readAlongsForBook } from './derived.js';
+import type { StoredChapter, StoredNarration, StoredProvenance } from '../db/schema.js';
 
 const API = '/api/v1';
 
@@ -190,7 +191,24 @@ interface EditionRow {
   spine: SpineEntry[];
   chapters: AudioChapter[];
   narration: StoredNarration | null;
-  files: { id: string; name: string; size_bytes: number; mime: string }[];
+  provenance: StoredProvenance | null;
+  source_edition_id: string | null;
+  version: number;
+  preferred: boolean;
+  has_transcript: boolean;
+  created_at: Date;
+  files: {
+    id: string;
+    name: string;
+    size_bytes: number;
+    mime: string;
+    title: string | null;
+    start_ms: number | null;
+    duration_ms: number | null;
+    provenance: StoredProvenance | null;
+    chapters: StoredChapter[] | null;
+    replaced: boolean;
+  }[];
   progress: {
     locator: Progress['locator'];
     fraction: number;
@@ -215,7 +233,18 @@ export function progressFromRow(
   return out;
 }
 
+const NARRATION_PROVIDERS = new Set(['elevenlabs', 'fish', 'microsoft']);
+
 export function editionFromRow(r: EditionRow): Edition {
+  const fileOut = (f: EditionRow['files'][number]) => ({
+    id: f.id,
+    name: f.name,
+    sizeBytes: Number(f.size_bytes),
+    mime: f.mime,
+    url: `${API}/files/${f.id}`,
+  });
+  const current = (r.files ?? []).filter((f) => !f.replaced);
+  const replaced = (r.files ?? []).filter((f) => f.replaced);
   const e: Edition = {
     id: r.id,
     bookId: r.book_id,
@@ -224,18 +253,37 @@ export function editionFromRow(r: EditionRow): Edition {
     title: r.title,
     narrators: r.narrators ?? [],
     sizeBytes: Number(r.size_bytes),
-    files: (r.files ?? []).map((f) => ({
-      id: f.id,
-      name: f.name,
-      sizeBytes: Number(f.size_bytes),
-      mime: f.mime,
-      url: `${API}/files/${f.id}`,
-    })),
+    files: current.map(fileOut),
+    version: r.version ?? 1,
   };
   if (r.duration_ms != null) e.durationMs = Number(r.duration_ms);
   if (r.page_count != null) e.pageCount = r.page_count;
   if (r.progress) e.progress = progressFromRow(r.id, r.progress);
+  const p = r.provenance;
   if (r.narration) e.narration = r.narration;
+  else if (p?.model && p.voiceName && p.provider && NARRATION_PROVIDERS.has(p.provider))
+    // Older apps label AI narrations from `narration`.
+    e.narration = {
+      provider: p.provider as 'elevenlabs',
+      model: p.model,
+      voice: p.voice ?? '',
+      voiceName: p.voiceName,
+    };
+  if (p) e.provenance = p;
+  if (r.source_edition_id) e.sourceEditionId = r.source_edition_id;
+  if (r.preferred) e.preferred = true;
+  if (r.has_transcript) e.hasTranscript = true;
+  if (replaced.length) e.replacedFiles = replaced.map(fileOut);
+  if (r.kind === 'audiobook' && current.some((f) => f.provenance)) {
+    e.segments = current.map((f, i) => ({
+      index: i,
+      fileId: f.id,
+      title: f.title ?? `Part ${i + 1}`,
+      startMs: Number(f.start_ms ?? 0),
+      durationMs: Number(f.duration_ms ?? 0),
+      ...(f.provenance ? { provenance: f.provenance } : {}),
+    }));
+  }
   return e;
 }
 
@@ -246,11 +294,16 @@ export async function editionRows(
   const { sql } = ctx;
   return sql<EditionRow[]>`
     select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters, e.narration,
-      coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime)
-                order by f.track_index, f.name) from files f where f.edition_id = e.id), '[]'::json) as files,
+      e.provenance, e.source_edition_id, e.version, e.created_at,
+      (e.id in (b.preferred_ebook_id, b.preferred_audiobook_id)) as preferred,
+      exists (select 1 from derived_items d where d.kind = 'transcript' and d.scope->>'editionId' = e.id::text) as has_transcript,
+      coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime,
+                  'title', f.title, 'start_ms', f.start_ms, 'duration_ms', f.duration_ms, 'provenance', f.provenance,
+                  'chapters', f.chapters, 'replaced', f.replaced_at is not null)
+                order by f.replaced_at nulls first, f.track_index, f.name) from files f where f.edition_id = e.id), '[]'::json) as files,
       (select row_to_json(x) from (select p.locator, p.fraction, p.label, p.updated_at, p.device
         from progress p where p.edition_id = e.id) x) as progress
-    from editions e where ${where}
+    from editions e join books b on b.id = e.book_id where ${where}
     order by case e.kind when 'ebook' then 0 else 1 end, e.created_at`;
 }
 
@@ -258,6 +311,35 @@ export async function getEdition(ctx: Ctx, id: string): Promise<Edition> {
   const rows = await editionRows(ctx, ctx.sql`e.id = ${id}::uuid`);
   if (!rows[0]) throw notFound('Edition not found.');
   return editionFromRow(rows[0]);
+}
+
+/**
+ * The edition of each kind that Read and Listen open: the owner's pick, else the one with the most
+ * recent place, else the first. Only editions the apps can open count (EPUB ebooks, audiobooks with audio);
+ * recorded audiobooks come before AI narrations.
+ */
+export function choosePreferred(editions: Edition[]): { ebook?: string; audiobook?: string } {
+  const pick = (kind: 'ebook' | 'audiobook') => {
+    const open = editions.filter(
+      (e) => e.kind === kind && (kind === 'ebook' ? e.format === 'epub' : e.files.length > 0),
+    );
+    const byPlace = [...open]
+      .filter((e) => e.progress)
+      .sort((a, b) => (a.progress!.updatedAt < b.progress!.updatedAt ? 1 : -1));
+    return (
+      open.find((e) => e.preferred) ??
+      byPlace[0] ??
+      (kind === 'ebook'
+        ? open[0]
+        : (open.find((e) => !e.narration && !e.provenance?.model) ?? open[open.length - 1]))
+    )?.id;
+  };
+  const out: { ebook?: string; audiobook?: string } = {};
+  const eb = pick('ebook');
+  const au = pick('audiobook');
+  if (eb) out.ebook = eb;
+  if (au) out.audiobook = au;
+  return out;
 }
 
 export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
@@ -285,16 +367,20 @@ export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
     suspended: 0,
   };
 
-  const latest = (kind: 'ebook' | 'audiobook') => {
-    let best: Progress | undefined;
-    for (const e of editions) {
-      if (e.kind !== kind || !e.progress) continue;
-      if (!best || e.progress.updatedAt > best.updatedAt) best = e.progress;
-    }
-    return best;
-  };
-  const reading = latest('ebook');
-  const listening = latest('audiobook');
+  const preferred = choosePreferred(editions);
+  const placeOf = (id?: string) => editions.find((e) => e.id === id)?.progress;
+  const reading = placeOf(preferred.ebook);
+  const listening = placeOf(preferred.audiobook);
+  const readAlongs = await readAlongsForBook(ctx, id);
+  const readAlong =
+    readAlongs.find(
+      (r) => r.audioEditionId === preferred.audiobook && r.ebookEditionId === preferred.ebook,
+    ) ??
+    readAlongs.find((r) => r.ebookEditionId === preferred.ebook) ??
+    readAlongs.find((r) => r.audioEditionId === preferred.audiobook) ??
+    readAlongs[0] ??
+    null;
+  const furthest = Math.max(0, ...editions.map((e) => e.progress?.fraction ?? 0));
 
   const detail: BookDetail = {
     ...summary,
@@ -303,7 +389,11 @@ export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
     shelves,
     deck: { id: deckId, total: counts.total, due: counts.due, new: counts.new },
     jobs: await activeJobsForBook(ctx, id),
-    readAlong: await readAlongForBook(ctx, id),
+    readAlong,
+    preferred,
+    readAlongs,
+    derived: await derivedForBook(ctx, id),
+    furthest,
   };
   if (b?.description) detail.description = b.description;
   if (b?.series_name) {

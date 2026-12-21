@@ -1,0 +1,140 @@
+/**
+ * Uploads: a file is streamed to disk first (POST /uploads), then added to a book by id as a new
+ * edition, chapter audio or derived content. Large audiobooks never sit in memory, and every other
+ * endpoint stays plain JSON. Unused uploads are deleted after a day.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import type { Upload } from '@carrel/shared';
+import type { Ctx } from './context.js';
+import { badRequest, HttpError, notFound } from '../lib/http.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export interface StoredUpload {
+  id: string;
+  /** Absolute path of the uploaded bytes */
+  path: string;
+  name: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
+export const uploadDirOf = (ctx: Ctx) =>
+  ctx.config.uploadDir ?? path.join(ctx.config.libraryDir, '.carrel-uploads');
+
+/** A safe file name: no folders, no control characters, at most 255 bytes. */
+export function cleanUploadName(name: string): string {
+  const base = path
+    .basename(name.replace(/\\/g, '/'))
+    // oxlint-disable-next-line no-control-regex -- control characters can't go in file names
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim();
+  if (!base || base === '.' || base === '..') throw badRequest('Give the file a name.');
+  return base.length > 200 ? base.slice(0, 160) + path.extname(base).slice(0, 40) : base;
+}
+
+export async function receiveUpload(
+  ctx: Ctx,
+  rawName: string,
+  body: ReadableStream<Uint8Array> | null,
+): Promise<Upload> {
+  const name = cleanUploadName(rawName);
+  if (!body) throw badRequest('Send the file as the request body.');
+  const max = ctx.config.maxUploadBytes ?? 4096 * 1024 * 1024;
+  const dir = uploadDirOf(ctx);
+  await mkdir(dir, { recursive: true });
+  const id = randomUUID();
+  const partial = path.join(dir, `${id}.partial`);
+  const hash = createHash('sha256');
+  let size = 0;
+  const meter = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      size += chunk.length;
+      if (size > max) {
+        cb(
+          new HttpError(
+            413,
+            'too_large',
+            `That file is larger than ${Math.round(max / 1024 / 1024)} MB, the most this server accepts.`,
+          ),
+        );
+        return;
+      }
+      hash.update(chunk);
+      cb(null, chunk);
+    },
+  });
+  try {
+    await pipeline(
+      Readable.fromWeb(body as unknown as WebReadableStream<Uint8Array>),
+      meter,
+      createWriteStream(partial, { mode: 0o600 }),
+    );
+  } catch (e) {
+    await rm(partial, { force: true });
+    if (e instanceof HttpError) throw e;
+    throw badRequest('The upload didn’t finish. Try again.', 'upload_failed');
+  }
+  if (size === 0) {
+    await rm(partial, { force: true });
+    throw badRequest('That file is empty.');
+  }
+  const sha256 = hash.digest('hex');
+  await rename(partial, path.join(dir, id));
+  await writeFile(
+    path.join(dir, `${id}.json`),
+    JSON.stringify({ name, sizeBytes: size, sha256, createdAt: new Date().toISOString() }),
+  );
+  return { id, name, sizeBytes: size, sha256 };
+}
+
+export async function getUpload(ctx: Ctx, id: string): Promise<StoredUpload> {
+  if (!ID.test(id)) throw notFound('That upload wasn’t found. Upload the file again.');
+  const dir = uploadDirOf(ctx);
+  try {
+    const meta = JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8')) as {
+      name: string;
+      sizeBytes: number;
+      sha256: string;
+    };
+    await stat(path.join(dir, id));
+    return { id, path: path.join(dir, id), ...meta };
+  } catch {
+    throw notFound('That upload wasn’t found. Upload the file again.');
+  }
+}
+
+/** Forget an upload once its file has been moved into the library (or isn't wanted). */
+export async function discardUpload(ctx: Ctx, id: string): Promise<void> {
+  if (!ID.test(id)) return;
+  const dir = uploadDirOf(ctx);
+  await rm(path.join(dir, id), { force: true });
+  await rm(path.join(dir, `${id}.json`), { force: true });
+}
+
+/** Delete uploads (and broken partial files) older than a day. */
+export async function cleanupUploads(ctx: Ctx, now = Date.now()): Promise<number> {
+  const dir = uploadDirOf(ctx);
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const n of names) {
+    const p = path.join(dir, n);
+    const s = await stat(p).catch(() => null);
+    if (!s || now - s.mtimeMs < DAY_MS) continue;
+    await rm(p, { force: true });
+    if (!n.endsWith('.json')) removed++;
+  }
+  return removed;
+}

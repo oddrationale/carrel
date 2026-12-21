@@ -152,11 +152,12 @@ type PlayableBook = Pick<
   BookDetail,
   'id' | 'title' | 'authors' | 'coverUrl' | 'coverColor' | 'coverInk' | 'editions' | 'listening'
 > &
-  Partial<Pick<BookDetail, 'readAlong'>>;
+  Partial<Pick<BookDetail, 'readAlong' | 'preferred'>>;
 
 /**
  * Which audiobook Listen plays when a book has several (e.g. a bought one and AI narrations): the one
- * loaded now, else the one last listened to, else one Carrel didn't narrate, else the read-along one.
+ * loaded now, else the one the server says opens (the owner's pick, else the most recent place),
+ * else the one last listened to, else one Carrel didn't narrate, else the read-along one.
  * (Read-along always uses the aligned narration; see readalong/useReadAlong.ts.)
  */
 export function listenEdition(book: PlayableBook) {
@@ -164,6 +165,7 @@ export function listenEdition(book: PlayableBook) {
   const loaded = store.book && audio.find((e) => e.id === store.book!.editionId);
   if (loaded && !player.getState().idle) return loaded;
   return (
+    audio.find((e) => e.id === book.preferred?.audiobook) ??
     audio.find((e) => e.id === book.listening?.editionId) ??
     audio.find((e) => !e.narration) ??
     audio.find((e) => e.id === book.readAlong?.audioEditionId) ??

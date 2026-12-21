@@ -1,0 +1,277 @@
+/**
+ * Carrel admin CLI: check a running server, its jobs and AI spending from the terminal.
+ *
+ *   mise run admin -- <command> [--json]
+ *
+ * Signs in as the owner once and reuses that device session (see session.ts). The server URL and
+ * login come from CARREL_URL / CARREL_EMAIL / CARREL_PASSWORD or ~/.config/carrel/admin.env (see
+ * config.ts). Read-only except `save-key` and `logout`.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { ApiError, createClient, type CarrelClient } from '@carrel/client';
+import { ConfigError, loadConfig, type AdminConfig, type Env } from './config.js';
+import { fileSessionStore, type SessionStore } from './session.js';
+import {
+  formatBook,
+  formatBooks,
+  formatJob,
+  formatJobs,
+  formatSettings,
+  formatSpending,
+  formatStatus,
+  formatVoices,
+} from './format.js';
+
+export const USAGE = `Usage: mise run admin -- <command> [options]
+
+Commands:
+  check             Server version, settings, voices, spending and active jobs
+  settings          AI on or off, OpenRouter key, monthly limit
+  spending          This month's AI spending and running paid jobs
+  voices            Narration voices and prices
+  jobs [--all]      Active jobs (--all: the 50 most recent)
+  job <id>          One job (an id prefix is enough)
+  books [search]    Books with their ids
+  book <id>         A book's editions, read-along and active jobs (an id prefix is enough)
+  save-key [file]   Upload an OpenRouter key and test it (default: <config dir>/openrouter.key; - for stdin)
+  logout            End the CLI's saved session
+
+Options:
+  --json            Print the raw API response
+  --help            Show this help
+
+Login: CARREL_URL, CARREL_EMAIL and CARREL_PASSWORD from the environment, or KEY=value lines in
+admin.env in CARREL_CONFIG_DIR (default ~/.config/carrel). The CLI signs in once and keeps its
+session token in admin-session.json in the same folder.`;
+
+export interface Io {
+  env: Env;
+  out: (text: string) => void;
+  err: (text: string) => void;
+  fetch?: typeof fetch;
+  readFile?: (path: string) => string;
+  /** Config loader (tests pass a fixed config). */
+  config?: (env: Env) => AdminConfig;
+  /** Where the session token is kept (default: admin-session.json in the config folder). */
+  session?: (config: AdminConfig) => SessionStore;
+}
+
+export interface Args {
+  command: string | undefined;
+  positionals: string[];
+  json: boolean;
+  all: boolean;
+  help: boolean;
+}
+
+export function parseArgs(argv: string[]): Args {
+  const args: Args = { command: undefined, positionals: [], json: false, all: false, help: false };
+  for (const a of argv) {
+    if (a === '--json') args.json = true;
+    else if (a === '--all') args.all = true;
+    else if (a === '--help' || a === '-h') args.help = true;
+    else if (a.startsWith('--')) throw new UsageError(`Unknown option ${a}`);
+    else if (args.command === undefined) args.command = a;
+    else args.positionals.push(a);
+  }
+  return args;
+}
+
+class UsageError extends Error {}
+
+/** Finds the one item whose id starts with `prefix`. */
+export function byPrefix<T extends { id: string }>(items: T[], prefix: string, what: string): T {
+  const p = prefix.toLowerCase();
+  const hits = items.filter((i) => i.id.toLowerCase().startsWith(p));
+  if (hits.length === 1) return hits[0]!;
+  throw new UsageError(
+    hits.length
+      ? `"${prefix}" matches ${hits.length} ${what}s; give more of the id.`
+      : `No ${what} "${prefix}".`,
+  );
+}
+
+type Command = (ctx: {
+  client: CarrelClient;
+  args: Args;
+  config: AdminConfig;
+  io: Io;
+}) => Promise<{ data: unknown; text: string }>;
+
+const COMMANDS: Record<string, Command> = {
+  async check({ client, config }) {
+    const [status, settings, voices, spending, jobs] = await Promise.all([
+      client.status(),
+      client.settings(),
+      client.voices(),
+      client.spending(),
+      client.jobs(true),
+    ]);
+    return {
+      data: { status, settings, voices, spending, jobs: jobs.items },
+      text: [
+        formatStatus(status, config.url),
+        '',
+        formatSettings(settings),
+        '',
+        formatVoices(voices),
+        '',
+        formatSpending(spending),
+        '',
+        formatJobs(jobs.items, true),
+      ].join('\n'),
+    };
+  },
+  async settings({ client }) {
+    const s = await client.settings();
+    return { data: s, text: formatSettings(s) };
+  },
+  async spending({ client }) {
+    const s = await client.spending();
+    return { data: s, text: formatSpending(s) };
+  },
+  async voices({ client }) {
+    const v = await client.voices();
+    return { data: v, text: formatVoices(v) };
+  },
+  async jobs({ client, args }) {
+    const { items } = await client.jobs(!args.all);
+    return { data: items, text: formatJobs(items, !args.all) };
+  },
+  async job({ client, args }) {
+    const id = args.positionals[0];
+    if (!id) throw new UsageError('job needs an id.');
+    const { items } = await client.jobs(false);
+    const job = byPrefix(items, id, 'job');
+    return { data: job, text: formatJob(job) };
+  },
+  async books({ client, args }) {
+    const q = args.positionals.join(' ');
+    const res = await client.books({ q: q || undefined, sort: 'title', limit: 500 });
+    return { data: res, text: formatBooks(res.items, res.total) };
+  },
+  async book({ client, args }) {
+    const id = args.positionals[0];
+    if (!id) throw new UsageError('book needs an id.');
+    let fullId = id;
+    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+      const { items } = await client.books({ limit: 500 });
+      fullId = byPrefix(items, id, 'book').id;
+    }
+    const b = await client.book(fullId);
+    return { data: b, text: formatBook(b) };
+  },
+  async 'save-key'({ client, args, config, io }) {
+    const src = args.positionals[0] ?? join(config.configDir, 'openrouter.key');
+    const read = io.readFile ?? ((p: string) => readFileSync(p === '-' ? 0 : p, 'utf8'));
+    const key = read(src).trim();
+    if (!key) throw new UsageError(`No key in ${src === '-' ? 'stdin' : src}.`);
+    await client.setAiKey(key);
+    const test = await client.testAiKey();
+    const settings = await client.settings();
+    const text = test.ok
+      ? `Key saved and working${test.label ? ` (${test.label})` : ''}.\n\n${formatSettings(settings)}`
+      : `Key saved, but the test failed: ${test.message ?? 'unknown error'}`;
+    return { data: { test, settings }, text };
+  },
+};
+
+/** Runs the CLI. Returns the process exit code. */
+export async function run(argv: string[], io: Io): Promise<number> {
+  let args: Args;
+  try {
+    args = parseArgs(argv);
+  } catch (e) {
+    io.err(`${(e as Error).message}\n\n${USAGE}`);
+    return 2;
+  }
+  if (args.help || !args.command) {
+    (args.help ? io.out : io.err)(USAGE);
+    return args.help ? 0 : 2;
+  }
+  if (!Object.hasOwn(COMMANDS, args.command) && args.command !== 'logout') {
+    io.err(`Unknown command "${args.command}".\n\n${USAGE}`);
+    return 2;
+  }
+
+  let config: AdminConfig;
+  try {
+    config = (io.config ?? loadConfig)(io.env);
+  } catch (e) {
+    if (e instanceof ConfigError) {
+      io.err(e.message);
+      return 2;
+    }
+    throw e;
+  }
+
+  const session = io.session?.(config) ?? fileSessionStore(config);
+  let token = session.load();
+  const client = createClient({
+    baseUrl: config.url,
+    getToken: () => token,
+    fetch: io.fetch,
+  });
+  const signIn = async () => {
+    const auth = await client.login({
+      email: config.email,
+      password: config.password,
+      deviceName: 'Carrel admin CLI',
+      kind: 'device',
+    });
+    token = auth.token;
+    session.save(token);
+  };
+
+  try {
+    if (args.command === 'logout') {
+      if (token) await client.logout().catch(ignoreUnauthorized);
+      session.clear();
+      io.out('Signed out.');
+      return 0;
+    }
+    const command = COMMANDS[args.command]!;
+    if (!token) await signIn();
+    let result;
+    try {
+      result = await command({ client, args, config, io });
+    } catch (e) {
+      // The saved session ended (signed out elsewhere or the server's database was reset).
+      if (!(e instanceof ApiError && e.isUnauthorized)) throw e;
+      session.clear();
+      token = null;
+      await signIn();
+      result = await command({ client, args, config, io });
+    }
+    io.out(args.json ? JSON.stringify(result.data, null, 2) : result.text);
+    return 0;
+  } catch (e) {
+    if (e instanceof UsageError) {
+      io.err(e.message);
+      return 2;
+    }
+    if (e instanceof ApiError) {
+      io.err(
+        e.status === 0
+          ? `Can't reach ${config.url}: ${e.message}`
+          : `${config.url} answered ${e.status} (${e.code}): ${e.message}`,
+      );
+      return 1;
+    }
+    throw e;
+  }
+}
+
+function ignoreUnauthorized(e: unknown) {
+  if (!(e instanceof ApiError && e.isUnauthorized)) throw e;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  process.exitCode = await run(process.argv.slice(2), {
+    env: process.env,
+    out: (t) => console.log(t),
+    err: (t) => console.error(t),
+  });
+}

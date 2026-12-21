@@ -53,7 +53,12 @@ mise run dev:web                               # web app dev server (with `mise 
 mise run check                                 # format, lint and type-check (vp check); --fix to fix
 mise run typecheck
 mise run test                                  # needs Docker/Podman for a throwaway Postgres
+mise run admin -- check                        # a running server's settings, spending and jobs (--help)
+mise run emulator:ui -- texts                  # read or tap the Android app on the emulator over adb
 ```
+
+`mise run admin` reads the server address and owner login from `CARREL_URL`, `CARREL_EMAIL` and
+`CARREL_PASSWORD`, or from `~/.config/carrel/admin.env`. Never put those values in the repo.
 
 Before you finish, run `mise run check`, `mise run typecheck` and `mise run test`, and make sure they pass.
 
@@ -63,6 +68,7 @@ Before you finish, run `mise run check`, `mise run typecheck` and `mise run test
 apps/server       Hono + zod-openapi API, Drizzle (Postgres), pg-boss worker, LangGraph.js narration jobs
 apps/web          React 19 web app (Vite, Tailwind v4)
 apps/mobile       Expo Android app (expo-router, NativeWind), OTA updates via EAS Update
+apps/admin        owner CLI (`mise run admin`) and the emulator UI helper (`mise run emulator:ui`)
 packages/shared   zod schemas: the API contract shared by server and clients
 packages/client   typed API client
 packages/reader   foliate-js reader bundle used by web and mobile

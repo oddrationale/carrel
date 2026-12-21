@@ -12,7 +12,7 @@ const BYTES_PER_MS = (SAMPLE_RATE * 2) / 1000; // s16le mono
 
 const ffmpegBin = () => process.env.FFMPEG_PATH ?? 'ffmpeg';
 
-function run(
+export function runFfmpeg(
   args: string[],
   opts: {
     input?: (stdin: NodeJS.WritableStream) => Promise<void>;
@@ -58,7 +58,7 @@ function run(
 
 /** Decode an audio file to 44.1 kHz mono s16le PCM. */
 export async function decodeToPcm(file: string): Promise<Buffer> {
-  return run(
+  return runFfmpeg(
     [
       '-v',
       'error',
@@ -118,7 +118,7 @@ export async function writeChapterAudio(
   outFile: string,
 ): Promise<number> {
   let totalBytes = 0;
-  await run(
+  await runFfmpeg(
     [
       '-v',
       'error',
@@ -191,5 +191,5 @@ export async function writeM4b(opts: {
   args.push('-map', '0:a', '-map_metadata', '1', '-map_chapters', '1');
   if (opts.coverJpg) args.push('-map', '2:v', '-c:v', 'mjpeg', '-disposition:v:0', 'attached_pic');
   args.push('-c:a', 'copy', '-movflags', '+faststart', '-f', 'mp4', opts.outFile);
-  await run(args, { timeoutMs: 2 * 3600_000 });
+  await runFfmpeg(args, { timeoutMs: 2 * 3600_000 });
 }

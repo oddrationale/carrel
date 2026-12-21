@@ -28,6 +28,7 @@ import { closeNarrationCheckpointer, runNarrationJob } from '../src/worker/narra
 import { flushCostLookups } from '../src/services/ai/spending.js';
 import { clearVoiceCache } from '../src/services/ai/voices.js';
 import { ffprobe } from '../src/worker/media-tools.js';
+import { splitLongNarrations } from '../src/worker/audiobook-parts.js';
 
 const KEY = 'sk-or-v1-test-0123456789abcdef0123';
 const PRICES: Record<string, number> = {
@@ -664,6 +665,71 @@ describe('narration', () => {
     expect(ed).toBeTruthy();
     const al = await call('GET', `/api/v1/editions/${ed.id}/alignment`);
     expect(al.json.spans.length).toBeGreaterThan(15); // phrases, not just paragraphs
+  });
+
+  /** An edition's files on disk, in track order, with what the audio API says about them. */
+  async function partsOf(editionId: string) {
+    const rows = await ctx.sql<
+      { rel_path: string; folder: string; start_ms: number; duration_ms: number }[]
+    >`
+      select f.rel_path, b.folder, f.start_ms, f.duration_ms from files f join editions e on e.id = f.edition_id
+      join books b on b.id = e.book_id where e.id = ${editionId}::uuid order by f.track_index`;
+    return rows.map((r) => ({ ...r, abs: path.join(ctx.config.libraryDir, r.folder, r.rel_path) }));
+  }
+
+  async function expectPlaysAsParts(editionId: string, before: { spans: number }) {
+    const audio = (await call('GET', `/api/v1/editions/${editionId}/audio`)).json;
+    expect(audio.chapters).toHaveLength(2);
+    expect(audio.tracks).toHaveLength(2);
+    // Each part starts at its chapter, in whole-book time, so chapters and read-along still line up.
+    expect(audio.tracks.map((t: any) => t.startMs)).toEqual(
+      audio.chapters.map((c: any) => c.startMs),
+    );
+    expect(audio.tracks.map((t: any) => t.title)).toEqual(['Part 1 of 2', 'Part 2 of 2']);
+    const parts = await partsOf(editionId);
+    for (const [k, p] of parts.entries()) {
+      expect(p.rel_path).toMatch(new RegExp(`Part ${k + 1} of 2\\.m4b$`));
+      const probe = await ffprobe(p.abs);
+      expect(probe.chapters).toHaveLength(1);
+      expect(probe.chapters[0]!.title).toBe(audio.chapters[k].title);
+      expect(probe.hasCover).toBe(true);
+      expect(Math.abs(probe.durationMs - Number(p.duration_ms))).toBeLessThan(50);
+    }
+    const total = parts.reduce((n, p) => n + Number(p.duration_ms), 0);
+    expect(Math.abs(total - audio.durationMs)).toBeLessThan(100);
+    const al = await call('GET', `/api/v1/editions/${editionId}/alignment`);
+    expect(al.json.spans).toHaveLength(before.spans);
+  }
+
+  it('stores a long narration as parts, one track per part in whole-book time', async () => {
+    ctx.config.audiobookMaxPartMs = 1; // every chapter "too long" for one file
+    try {
+      const { jobId } = await startJob('fish-audio/s3-pro', 'bf322df2096a46f18c579d0baa36f41d');
+      expect(await runNarrationJob(ctx, jobId)).toBe('done');
+      const [job] = await ctx.sql<{ edition_id: string }[]>`
+        select payload->>'editionId' as edition_id from jobs where id = ${jobId}::uuid`;
+      const spans = (await call('GET', `/api/v1/editions/${job!.edition_id}/alignment`)).json.spans;
+      await expectPlaysAsParts(job!.edition_id, { spans: spans.length });
+    } finally {
+      delete ctx.config.audiobookMaxPartMs;
+    }
+  });
+
+  it('splits a narration saved earlier as one long file, and only once', async () => {
+    const detail = (await call('GET', `/api/v1/books/${bookId}`)).json;
+    const sarah = detail.editions.find((e: any) => e.title === 'AI narration · Sarah');
+    const [single] = await partsOf(sarah.id);
+    expect(await partsOf(sarah.id)).toHaveLength(1);
+    const spans = (await call('GET', `/api/v1/editions/${sarah.id}/alignment`)).json.spans;
+    const before = (await call('GET', `/api/v1/books/${bookId}`)).json.editions.length;
+
+    expect(await splitLongNarrations(ctx, 1)).toBeGreaterThanOrEqual(1);
+    await expectPlaysAsParts(sarah.id, { spans: spans.length });
+    expect(existsSync(single!.abs)).toBe(false); // the old single file is gone
+    const after = (await call('GET', `/api/v1/books/${bookId}`)).json;
+    expect(after.editions).toHaveLength(before);
+    expect(after.readAlong.audioEditionId).toBeTruthy();
+    expect(await splitLongNarrations(ctx, 1)).toBe(0);
   });
 
   it('pauses at the ceiling and resumes after a new ceiling is approved', async () => {

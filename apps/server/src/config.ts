@@ -41,6 +41,8 @@ export interface Config {
   openrouterApiKey?: string;
   /** Narration work files (clips, chapter audio) while a job runs; default LIBRARY_DIR/.carrel-work */
   workDir: string;
+  /** Longest single file of a narrated audiobook (default 8 hours); tests set it lower. */
+  audiobookMaxPartMs?: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

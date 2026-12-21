@@ -11,9 +11,8 @@
  * cost is written to ai_usage as it happens. `assemble` joins the chapters into an M4B with chapter
  * markers and the cover, adds the audiobook edition and saves the alignment spans.
  */
-import { createHash } from 'node:crypto';
-import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { createReadStream, existsSync } from 'node:fs';
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Annotation, Command, END, START, StateGraph, interrupt } from '@langchain/langgraph';
@@ -56,6 +55,15 @@ import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { clipDurationMs, writeChapterAudio, writeM4b } from './audio.js';
 import { ffprobe } from './media-tools.js';
+import {
+  MAX_PART_MS,
+  contentHashOf,
+  moveInto,
+  planParts,
+  sha256File,
+  splitM4b,
+  type PartFile,
+} from './audiobook-parts.js';
 
 /** Silence after each request's audio, and at the end of a chapter. */
 export const GAP_MS = { phrase: 400, paragraph: 300 } as const;
@@ -398,26 +406,37 @@ class Run {
     const probe = await ffprobe(out);
     const durationMs = probe.durationMs || t;
 
-    // Move it into the book's folder.
+    // A long book becomes several files (see audiobook-parts.ts), each a track in whole-book time.
+    const baseName = `${safeSegment(book.title, 80)} - AI narration (${safeSegment(voice.voiceName, 40)})`;
+    const plan = planParts(chapters, this.ctx.config.audiobookMaxPartMs ?? MAX_PART_MS);
+    const outputs: PartFile[] =
+      plan.length > 1
+        ? await splitM4b({
+            file: out,
+            chapters,
+            plan,
+            outDir: path.join(this.dir, 'parts'),
+            baseName,
+          })
+        : [{ file: out, startMs: 0, durationMs }];
+
+    // Move them into the book's folder.
     const folderAbs = absInLibrary(this.ctx.config.libraryDir, book.folder);
-    await mkdir(folderAbs, { recursive: true });
-    let dest = path.join(
-      folderAbs,
-      `${safeSegment(book.title, 80)} - AI narration (${safeSegment(voice.voiceName, 40)}).m4b`,
-    );
-    for (let i = 2; existsSync(dest); i++)
-      dest = path.join(
-        folderAbs,
-        `${safeSegment(book.title, 80)} - AI narration (${safeSegment(voice.voiceName, 40)}) ${i}.m4b`,
+    const dests: string[] = [];
+    for (const o of outputs)
+      dests.push(
+        await moveInto(
+          o.file,
+          folderAbs,
+          plan.length > 1 ? path.basename(o.file) : `${baseName}.m4b`,
+        ),
       );
-    try {
-      await rename(out, dest);
-    } catch {
-      await copyFile(out, dest);
-      await rm(out, { force: true });
-    }
-    const size = (await stat(dest)).size;
-    const sha = await sha256(dest);
+    await rm(out, { force: true });
+    const sizes = await Promise.all(dests.map(async (d) => (await stat(d)).size));
+    const shas: string[] = [];
+    for (const d of dests) shas.push(await sha256File(d));
+    const size = sizes.reduce((a, b) => a + b, 0);
+    const sha = contentHashOf(shas);
     const editionId = randomUUID();
     const storedChapters = chapters.map((c, i) => ({
       index: i,
@@ -436,10 +455,12 @@ class Run {
           values (${editionId}::uuid, ${book.id}::uuid, 'audiobook', 'm4b', ${`AI narration · ${voice.voiceName}`}, ${[voice.voiceName]},
             ${durationMs}, ${size}, ${q.json(storedChapters as never)}, ${sha},
             ${q.json({ provider: voice.provider, model: voice.model, voice: voice.voice, voiceName: voice.voiceName } as never)})`;
-        await q`
-          insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, track_index, duration_ms, start_ms, title)
-          values (${editionId}::uuid, ${path.basename(dest)}, ${path.relative(folderAbs, dest)}, ${size}, 'audio/mp4', ${sha}, 0,
-            ${durationMs}, 0, ${book.title})`;
+        for (const [k, o] of outputs.entries())
+          await q`
+            insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, track_index, duration_ms, start_ms, title)
+            values (${editionId}::uuid, ${path.basename(dests[k]!)}, ${path.relative(folderAbs, dests[k]!)}, ${sizes[k]!},
+              'audio/mp4', ${shas[k]!}, ${k}, ${o.durationMs}, ${o.startMs},
+              ${outputs.length > 1 ? `Part ${k + 1} of ${outputs.length}` : book.title})`;
         const [al] = await q<{ id: string }[]>`
           insert into alignments (audio_edition_id, ebook_edition_id, granularity, coverage)
           values (${editionId}::uuid, ${script.ebookEditionId}::uuid, ${voice.sync}, ${coverage}) returning id`;
@@ -462,7 +483,7 @@ class Run {
           where id = ${this.jobId}::uuid`;
       });
     } catch (e) {
-      await rm(dest, { force: true });
+      for (const d of dests) await rm(d, { force: true });
       throw e;
     }
     await writeBookJson(this.ctx, book.id).catch((e) =>
@@ -477,16 +498,6 @@ class Run {
     });
     return { done: true };
   }
-}
-
-function sha256(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const h = createHash('sha256');
-    createReadStream(file)
-      .on('data', (d) => h.update(d))
-      .on('error', reject)
-      .on('end', () => resolve(h.digest('hex')));
-  });
 }
 
 function buildGraph(run: Run, checkpointer: PostgresSaver) {

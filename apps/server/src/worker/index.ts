@@ -10,6 +10,7 @@ import { importUnit, type ImportOutcome } from './import.js';
 import { MAX_NARRATIONS, NARRATION_QUEUE } from '../services/narration.js';
 import { closeNarrationCheckpointer, runNarrationJob } from './narration.js';
 import { flushCostLookups } from '../services/ai/spending.js';
+import { splitLongNarrations } from './audiobook-parts.js';
 
 export const QUEUES = { scan: 'scan', scanAll: 'scan-all' } as const;
 
@@ -231,6 +232,11 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     log.info('resuming narration', { jobId: j.id });
     await boss.send(NARRATION_QUEUE, { jobId: j.id }, {});
   }
+
+  // Narrated audiobooks saved as one very long file don't play on Android; store them as parts.
+  void splitLongNarrations(ctx).catch((e) =>
+    log.warn('splitting long audiobooks failed', { error: String(e) }),
+  );
 
   const watcher = new SourceWatcher(ctx);
   await watcher.sync();

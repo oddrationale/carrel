@@ -41,18 +41,23 @@ interface ProvenanceLike {
   service?: string;
   model?: string;
   voiceName?: string;
+  agent?: string;
 }
 
-/** AI-made content (an AI narration, an AI summary): the provenance names a model. */
+/** AI-made notes and summaries: the provenance names a model, or the agent that wrote them. */
 export function isAiMade(p: ProvenanceLike | undefined | null): boolean {
-  return !!p?.model;
+  return !!(p?.model || p?.agent);
 }
 
-/** "Imported", "Added by you", "Made by Carrel with elevenlabs/eleven-v3". Empty when unknown. */
+/** "Imported", "Added by you", "Made by Claude Code with claude-sonnet-5-5". Empty when unknown. */
 export function provenanceLine(p: ProvenanceLike | undefined | null): string {
   if (!p) return '';
   const who =
-    p.madeBy === 'import' ? 'Imported' : p.madeBy === 'owner' ? 'Added by you' : 'Made by Carrel';
+    p.madeBy === 'import'
+      ? 'Imported'
+      : p.madeBy === 'owner'
+        ? 'Added by you'
+        : `Made by ${p.agent || 'Carrel'}`;
   if (p.model) return `${who} with ${p.model}`;
   if (p.service) return `${who} from ${p.service}`;
   return who;
@@ -85,12 +90,13 @@ const FORMAT_NAMES: Record<string, string> = {
 export function editionName(e: EditionLike): string {
   if (e.kind === 'audiobook') {
     const voices = new Set<string>();
-    let ai = isAiMade(e.provenance) || !!e.narration;
+    // An agent can also add a recording it didn't make, so only a model means AI narration.
+    let ai = !!e.provenance?.model || !!e.narration;
     const own = e.narration?.voiceName ?? e.provenance?.voiceName;
     if (own) voices.add(own);
     for (const s of e.segments ?? []) {
       if (s.provenance?.voiceName) voices.add(s.provenance.voiceName);
-      if (isAiMade(s.provenance)) ai = true;
+      if (s.provenance?.model) ai = true;
     }
     if (ai) return voices.size ? `AI narration · ${[...voices].join(', ')}` : 'AI narration';
     if (e.narrators.length) return `Read by ${e.narrators.slice(0, 2).join(', ')}`;

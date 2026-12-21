@@ -15,7 +15,7 @@ import type {
 } from '@carrel/shared';
 import type { Ctx } from './context.js';
 import { absInLibrary, writeBookJson } from './library.js';
-import { discardUpload, getUpload, type StoredUpload } from './uploads.js';
+import { discardUpload, getUpload, noteMoved, type StoredUpload } from './uploads.js';
 import { forgetEdition, remapAudioDerived } from './derived.js';
 import { getEdition } from './books.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
@@ -51,9 +51,10 @@ async function liveEdition(ctx: Ctx, id: string): Promise<LiveEdition> {
   return e;
 }
 
-async function assertNoActiveJob(ctx: Ctx, bookId: string) {
+async function assertNoActiveJob(ctx: Ctx, bookId: string, except?: string) {
   const [busy] = await ctx.sql`
-    select 1 from jobs where book_id = ${bookId}::uuid and status in ('queued', 'running', 'paused') limit 1`;
+    select 1 from jobs where book_id = ${bookId}::uuid and status in ('queued', 'running', 'paused')
+      and id is distinct from ${except ?? null}::uuid limit 1`;
   if (busy) throw conflict('This book has a job in progress. Stop it first.', 'job_in_progress');
 }
 
@@ -184,6 +185,8 @@ export async function createEdition(
   ctx: Ctx,
   bookId: string,
   req: CreateEditionRequest,
+  /** The new edition's id (a job uses its own, so a resumed job can tell it already finished) */
+  editionId: string = randomUUID(),
 ): Promise<Edition> {
   const { sql, config } = ctx;
   const [book] = await sql<
@@ -233,7 +236,6 @@ export async function createEdition(
 
   // Move the files into the book's folder under their own names.
   const folderAbs = absInLibrary(config.libraryDir, book.folder);
-  const editionId = randomUUID();
   const dests: string[] = [];
   try {
     if (ups.length === 1) {
@@ -245,9 +247,14 @@ export async function createEdition(
           `${safeSegment(req.title ?? stem(u.name), 80)}${exts[0]}`,
         ),
       );
+      await noteMoved(ctx, u.id, dests[0]!);
     } else {
       const dir = path.join(folderAbs, `audio-${editionId.slice(0, 8)}`);
-      for (const u of ups) dests.push(await moveInto(u.path, dir, u.name));
+      for (const u of ups) {
+        const d = await moveInto(u.path, dir, u.name);
+        dests.push(d);
+        await noteMoved(ctx, u.id, d);
+      }
     }
   } catch (e) {
     await cleanup(dests);
@@ -347,11 +354,13 @@ export async function addSegments(
   ctx: Ctx,
   editionId: string,
   req: AddSegmentsRequest,
+  /** The job doing this, when it runs in the worker */
+  jobId?: string,
 ): Promise<Edition> {
   const { sql, config } = ctx;
   const e = await liveEdition(ctx, editionId);
   if (e.kind !== 'audiobook') throw badRequest('Chapter audio is for audiobooks.');
-  await assertNoActiveJob(ctx, e.book_id);
+  await assertNoActiveJob(ctx, e.book_id, jobId);
   const ups: StoredUpload[] = [];
   for (const s of req.segments) ups.push(await getUpload(ctx, s.upload));
   if (new Set(ups.map((u) => u.id)).size !== ups.length)
@@ -389,6 +398,7 @@ export async function addSegments(
     for (const u of ups) {
       const d = await moveInto(u.path, dir, u.name);
       dests.push(d);
+      await noteMoved(ctx, u.id, d);
       probes.push(await probeAudio(d, u.name));
     }
   } catch (err) {

@@ -77,7 +77,7 @@ export const EditionNarration = z.object({
 /** Who or what made an edition, a chapter's audio or derived content (Addition). AI-made = `model` is set. */
 export const ProvenanceMadeBy = z.enum(['import', 'owner', 'librarian']);
 export const Provenance = z.object({
-  /** import = found in a source folder; owner = added by the owner; librarian = made by the AI librarian */
+  /** import = found in a source folder; owner = added by the owner; librarian = made by an AI agent */
   madeBy: ProvenanceMadeBy,
   /** e.g. "openrouter", "elevenlabs", "audible" */
   service: z.string().max(100).optional(),
@@ -90,6 +90,8 @@ export const Provenance = z.object({
   voiceName: z.string().max(200).optional(),
   costUsd: z.number().min(0).optional(),
   note: z.string().max(2000).optional(),
+  /** Addition: the agent that made it, e.g. "Claude Code" */
+  agent: z.string().max(100).optional(),
 });
 
 /** One file of an audiobook made from chapter audio (Addition). Times are whole-book. */
@@ -962,6 +964,63 @@ export const TranscriptResponse = z.object({
   segments: z.array(TranscriptSegment),
 });
 
+// ---------------------------------------------------------------------------
+// Connections: access tokens for outside agents, MCP, skills (Additions)
+// ---------------------------------------------------------------------------
+
+/** read = look at the library; write = also add and change things (never delete books or editions). */
+export const TokenScope = z.enum(['read', 'write']);
+
+export const AccessToken = z.object({
+  id,
+  name: z.string(),
+  scope: TokenScope,
+  /** The token's last characters */
+  hint: z.string(),
+  createdAt: isoTime,
+  lastUsedAt: isoTime.optional(),
+  /** The app that last connected with it, e.g. "Claude Code" */
+  lastClient: z.string().optional(),
+});
+export const AccessTokensResponse = z.object({ items: z.array(AccessToken) });
+export const CreateAccessTokenRequest = z.object({
+  name: z.string().trim().min(1).max(100),
+  scope: TokenScope,
+});
+export const CreateAccessTokenResponse = z.object({
+  item: AccessToken,
+  /** The token itself. It is only ever returned here. */
+  token: z.string(),
+});
+
+/** One change an agent made with a token. */
+export const TokenActivityItem = z.object({
+  id: z.number(),
+  tokenId: z.string().optional(),
+  tokenName: z.string(),
+  /** e.g. "Claude Code" */
+  client: z.string().optional(),
+  tool: z.string(),
+  /** e.g. "Added 12 cards" */
+  summary: z.string(),
+  bookId: z.string().optional(),
+  bookTitle: z.string().optional(),
+  createdAt: isoTime,
+});
+export const TokenActivityResponse = z.object({ items: z.array(TokenActivityItem) });
+
+export const SkillInfo = z.object({ name: z.string(), description: z.string() });
+
+/** GET /connections: what an agent needs to connect to this server. */
+export const ConnectionsResponse = z.object({
+  /** e.g. https://carrel.example.com/mcp */
+  mcpUrl: z.string(),
+  /** Skills the MCP server offers, also downloadable as a zip */
+  skills: z.array(SkillInfo),
+  /** /api/v1/skills.zip */
+  skillsUrl: z.string(),
+});
+
 // SSE events on GET /events
 export const LibraryEvent = z.object({
   reason: z.string(),
@@ -1099,3 +1158,12 @@ export type TranscriptResponse = z.infer<typeof TranscriptResponse>;
 
 /** Server-sent events on GET /api/v1/events */
 export type ServerEvent = { type: 'job'; data: Job } | { type: 'library'; data: LibraryEvent };
+export type TokenScope = z.infer<typeof TokenScope>;
+export type AccessToken = z.infer<typeof AccessToken>;
+export type AccessTokensResponse = z.infer<typeof AccessTokensResponse>;
+export type CreateAccessTokenRequest = z.infer<typeof CreateAccessTokenRequest>;
+export type CreateAccessTokenResponse = z.infer<typeof CreateAccessTokenResponse>;
+export type TokenActivityItem = z.infer<typeof TokenActivityItem>;
+export type TokenActivityResponse = z.infer<typeof TokenActivityResponse>;
+export type SkillInfo = z.infer<typeof SkillInfo>;
+export type ConnectionsResponse = z.infer<typeof ConnectionsResponse>;

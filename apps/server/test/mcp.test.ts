@@ -1,0 +1,689 @@
+/**
+ * Access tokens and the MCP server, driven by the SDK's own client on both protocol eras: scopes,
+ * reading, searching, cards and notes, file links, tasks and skills.
+ */
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import postgres from 'postgres';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
+import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks';
+import { loadConfig } from '../src/config.js';
+import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { createApp } from '../src/api/app.js';
+import type { Ctx } from '../src/services/context.js';
+import { runScan } from '../src/worker/index.js';
+import { resumeLibraryJobs, runLibraryJob } from '../src/services/library-jobs.js';
+import { signLink, checkLink, LINK_TTL_MS } from '../src/services/tokens.js';
+import { parseCaptions } from '../src/lib/captions.js';
+
+const ORIGIN = 'http://carrel.test';
+
+function makeEpub(file: string) {
+  const ch = (n: number, paras: string[]) =>
+    strToU8(
+      `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c${n}</title></head><body><h2>Chapter ${n}</h2>${paras.map((p) => `<p>${p}</p>`).join('')}</body></html>`,
+    );
+  const items = [1, 2, 3];
+  writeFileSync(
+    file,
+    zipSync({
+      mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+      'META-INF/container.xml': strToU8(
+        '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+      ),
+      'content.opf':
+        strToU8(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:7b3c8e0a-1111-2222-3333-444455556666</dc:identifier><dc:title>Persuasion</dc:title><dc:creator>Jane Austen</dc:creator><dc:language>en</dc:language></metadata>
+<manifest><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>${items.map((i) => `<item id="c${i}" href="c${i}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest>
+<spine>${items.map((i) => `<itemref idref="c${i}"/>`).join('')}</spine></package>`),
+      'nav.xhtml': strToU8(
+        `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>${items.map((i) => `<li><a href="c${i}.xhtml">Chapter ${i}</a></li>`).join('')}</ol></nav></body></html>`,
+      ),
+      'c1.xhtml': ch(1, [
+        'Sir Walter Elliot, of Kellynch Hall, was a man who never took up any book but the Baronetage.',
+        'Vanity was the beginning and the end of Sir Walter Elliot’s character.',
+        ...Array.from(
+          { length: 30 },
+          (_, i) => `Filler paragraph ${i} about Somersetshire & <em>rent</em>.`,
+        ),
+      ]),
+      'c2.xhtml': ch(2, ['Mr. Shepherd was a civil, cautious lawyer.']),
+      'c3.xhtml': ch(3, ['Captain Wentworth returned, and Anne turned pale.']),
+    }),
+  );
+}
+
+function makeMp3(file: string, title: string, seconds: number, freq = 440) {
+  execFileSync('ffmpeg', [
+    '-y',
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    `sine=frequency=${freq}:duration=${seconds}`,
+    '-ac',
+    '1',
+    '-b:a',
+    '32k',
+    '-metadata',
+    `title=${title}`,
+    file,
+  ]);
+}
+
+let admin: postgres.Sql;
+let dbName = '';
+let db: Database;
+let app: ReturnType<typeof createApp>;
+let ctx: Ctx;
+let root = '';
+let session = '';
+let readToken = '';
+let writeToken = '';
+let writeTokenId = '';
+let bookId = '';
+let ebookId = '';
+const queued: { name: string; data: any }[] = [];
+
+async function call(method: string, url: string, body?: unknown, bearer = session) {
+  const res = await app.request(url, {
+    method,
+    headers: {
+      ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await res.text();
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* not JSON */
+  }
+  return { status: res.status, json, text, headers: res.headers };
+}
+
+const open: Client[] = [];
+async function mcp(
+  token: string,
+  opts: { modern?: boolean; name?: string; extensions?: any[] } = {},
+): Promise<Client> {
+  const client = new Client({ name: opts.name ?? 'claude-code', version: '1.0.0' }, {
+    ...(opts.modern ? { versionNegotiation: { mode: { pin: '2026-07-28' } } } : {}),
+    ...(opts.extensions ? { extensions: opts.extensions } : {}),
+  } as any);
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      fetch: (async (url: string | URL, init?: RequestInit) =>
+        app.request(String(url), init)) as typeof fetch,
+    }),
+  );
+  open.push(client);
+  return client;
+}
+
+async function tool(client: Client, name: string, args: Record<string, unknown> = {}) {
+  const r: any = await client.callTool({ name, arguments: args });
+  return { text: r.content?.[0]?.text as string, isError: !!r.isError };
+}
+const ok = async (client: Client, name: string, args: Record<string, unknown> = {}) => {
+  const r = await tool(client, name, args);
+  expect(r.isError, `${name}: ${r.text}`).toBe(false);
+  return r.text;
+};
+
+beforeAll(async () => {
+  const baseUrl = inject('dbUrl');
+  dbName = `carrel_mcp_${process.pid}`;
+  admin = postgres(baseUrl, { max: 1, onnotice: () => {} });
+  await admin.unsafe(`drop database if exists ${dbName}`);
+  await admin.unsafe(`create database ${dbName}`);
+  const dbUrl = baseUrl.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`);
+  root = mkdtempSync(path.join(tmpdir(), 'carrel-mcp-'));
+  const sources = path.join(root, 'sources');
+  mkdirSync(sources);
+  mkdirSync(path.join(root, 'gen'));
+  makeEpub(path.join(sources, 'persuasion.epub'));
+  const config = {
+    ...loadConfig({}),
+    publicUrl: ORIGIN,
+    databaseUrl: dbUrl,
+    libraryDir: path.join(root, 'library'),
+    sourcesDir: sources,
+    webDir: path.join(root, 'no-web'),
+    readerDir: path.join(root, 'no-reader'),
+    backupDir: path.join(root, 'backups'),
+    uploadDir: path.join(root, 'uploads'),
+    autoSource: true,
+  };
+  await runMigrations(dbUrl, config.migrationsDir);
+  db = connect(dbUrl, { max: 4 });
+  ctx = {
+    sql: db.sql,
+    config,
+    enqueue: async (name, data) => {
+      queued.push({ name, data });
+      return 'id';
+    },
+  };
+  app = createApp(ctx);
+  await call('POST', '/api/v1/setup', {
+    name: 'Owner',
+    email: 'o@example.com',
+    password: 'a-long-password',
+  });
+  session = (
+    await call('POST', '/api/v1/auth/login', {
+      email: 'o@example.com',
+      password: 'a-long-password',
+      kind: 'device',
+    })
+  ).json.token;
+  await runScan(ctx, null, (await call('GET', '/api/v1/sources')).json[0].id);
+  bookId = (await call('GET', '/api/v1/library/home')).json.recentlyAdded[0].id;
+  ebookId = (await call('GET', `/api/v1/books/${bookId}`)).json.editions[0].id;
+});
+
+afterAll(async () => {
+  for (const c of open) await c.close().catch(() => {});
+  await db?.close();
+  if (admin) {
+    await admin.unsafe(`drop database if exists ${dbName}`).catch(() => {});
+    await admin.end();
+  }
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
+describe('access tokens', () => {
+  it('are shown once and stored as a hash', async () => {
+    const r = await call('POST', '/api/v1/access-tokens', { name: 'Laptop', scope: 'read' });
+    expect(r.status).toBe(201);
+    readToken = r.json.token;
+    expect(readToken).toMatch(/^crl_[\w-]{43}$/);
+    const w = await call('POST', '/api/v1/access-tokens', { name: 'Agent', scope: 'write' });
+    writeToken = w.json.token;
+    writeTokenId = w.json.item.id;
+    const list = await call('GET', '/api/v1/access-tokens');
+    expect(list.json.items.map((t: any) => [t.name, t.scope])).toEqual([
+      ['Agent', 'write'],
+      ['Laptop', 'read'],
+    ]);
+    expect(list.text).not.toContain(readToken);
+    const rows = await ctx.sql`select * from access_tokens`;
+    expect(JSON.stringify(rows)).not.toContain(readToken);
+    expect(list.json.items[1].hint).toBe(readToken.slice(-4));
+  });
+
+  it('reach the REST API within their scope only', async () => {
+    expect((await call('GET', '/api/v1/books', undefined, readToken)).json.total).toBe(1);
+    const card = { bookId, question: 'Q', answer: 'A' };
+    const refused = await call('POST', '/api/v1/cards', card, readToken);
+    expect(refused.status).toBe(403);
+    expect(refused.json.error.message).toContain('only read');
+    const made = await call('POST', '/api/v1/cards', card, writeToken);
+    expect(made.status).toBeLessThan(300);
+    await call('DELETE', `/api/v1/cards/${made.json.id}`);
+    for (const [m, p] of [
+      ['GET', '/access-tokens'],
+      ['POST', '/access-tokens'],
+      ['GET', '/me'],
+      ['GET', '/settings'],
+      ['PATCH', '/settings'],
+      ['GET', '/backups'],
+      ['GET', '/sources'],
+      ['DELETE', `/books/${bookId}`],
+      ['DELETE', `/editions/${ebookId}`],
+      ['DELETE', '/trash'],
+      ['POST', '/auth/logout'],
+      ['PUT', '/ai/key'],
+    ] as const)
+      expect(
+        (await call(m, `/api/v1${p}`, m === 'GET' ? undefined : {}, writeToken)).status,
+        `${m} ${p}`,
+      ).toBe(403);
+    // Not in URLs, where they end up in logs.
+    expect(
+      (await call('GET', `/api/v1/books/${bookId}/cover?t=${readToken}`, undefined, '')).status,
+    ).toBe(401);
+  });
+
+  it('only work on /mcp as bearer tokens', async () => {
+    const init = { jsonrpc: '2.0', id: 1, method: 'ping' };
+    const none = await call('POST', '/mcp', init, '');
+    expect(none.status).toBe(401);
+    expect(none.headers.get('www-authenticate')).toBe('Bearer');
+    expect((await call('POST', '/mcp', init, session)).status).toBe(401);
+    expect((await call('POST', '/mcp', init, 'crl_wrong')).status).toBe(401);
+    const cookie = await app.request('/mcp', {
+      method: 'POST',
+      headers: { cookie: `carrel_session=${session}`, 'content-type': 'application/json' },
+      body: JSON.stringify(init),
+    });
+    expect(cookie.status).toBe(401);
+    const foreign = await app.request('/mcp', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${readToken}`, origin: 'https://evil.example' },
+      body: JSON.stringify(init),
+    });
+    expect(foreign.status).toBe(403);
+    // Clients look for OAuth here; the answer must not be the web app's page.
+    expect((await call('GET', '/.well-known/oauth-protected-resource', undefined, '')).status).toBe(
+      404,
+    );
+  });
+});
+
+describe.each([
+  ['2025 handshake', false],
+  ['2026-07-28', true],
+])('reading over MCP (%s)', (_name, modern) => {
+  let client: Client;
+  beforeAll(async () => {
+    client = await mcp(readToken, { modern });
+  });
+
+  it('offers read tools only, with instructions', async () => {
+    const { tools } = await client.listTools();
+    const names = tools.map((t) => t.name);
+    expect(names).toEqual(
+      expect.arrayContaining(['library_overview', 'read_text', 'search_library']),
+    );
+    expect(names).not.toContain('add_cards');
+    expect(names).not.toContain('create_upload_link');
+    expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
+    expect(client.getInstructions()).toContain('can only read');
+    const refused = await client
+      .callTool({ name: 'add_cards', arguments: { book_id: bookId, cards: [] } })
+      .then((r: any) => !!r.isError)
+      .catch(() => true);
+    expect(refused).toBe(true);
+  });
+
+  it('finds, lists and reads', async () => {
+    expect(await ok(client, 'library_overview')).toContain('Persuasion');
+    expect(await ok(client, 'list_books', { query: 'austen' })).toContain(bookId);
+    expect(await ok(client, 'list_authors')).toContain('Jane Austen (1 book)');
+    const book = await ok(client, 'get_book', { book_id: bookId });
+    expect(book).toContain(ebookId);
+    expect(book).toContain(modern ? 'furthest place is 50%' : 'hasn’t started');
+    const contents = await ok(client, 'get_contents', { book_id: bookId });
+    expect(contents).toMatch(/1\. Chapter 1 · [\d,]+ characters, 3\d paragraphs/);
+    expect(contents).toContain('3. Chapter 3');
+
+    const page = await ok(client, 'read_text', {
+      book_id: bookId,
+      chapter: 1,
+      max_characters: 500,
+    });
+    expect(page).toContain('never took up any book but the Baronetage');
+    const next = Number(/from_paragraph=(\d+)/.exec(page)![1]);
+    expect(next).toBeGreaterThan(1);
+    const rest = await ok(client, 'read_text', {
+      book_id: bookId,
+      chapter: 1,
+      from_paragraph: next,
+    });
+    expect(rest).toContain(`[${next}] `);
+    expect(rest).toContain('Next: chapter=2');
+    const bad = await tool(client, 'read_text', { book_id: bookId, chapter: 9 });
+    expect(bad).toEqual({ isError: true, text: 'There’s no chapter 9; this edition has 3.' });
+
+    const hits = await ok(client, 'search_library', { query: 'lawyer' });
+    expect(hits).toMatch(/Chapter 2 \(chapter 2, paragraph \d\)/);
+    expect(hits).toContain('**lawyer**');
+    expect(hits).toMatch(new RegExp(`${ORIGIN}/read/${ebookId}\\?href=.*c2\\.xhtml&q=Mr\\.`));
+  });
+
+  it('marks what the reader hasn’t reached', async () => {
+    const put = await call('PUT', `/api/v1/progress/${ebookId}`, {
+      locator: { editionId: ebookId, fraction: 0.5 },
+      fraction: 0.5,
+      label: 'Chapter 1',
+      device: 'test',
+      clientUpdatedAt: new Date().toISOString(),
+    });
+    expect(put.status, put.text).toBe(200);
+    const contents = await ok(client, 'get_contents', { book_id: bookId });
+    expect(contents).toContain('furthest place is 50%');
+    expect(contents).toMatch(/3\. Chapter 3 .*not reached yet/);
+    expect(contents).not.toMatch(/1\. Chapter 1 .*not reached yet/);
+    expect(await ok(client, 'search_library', { query: 'Wentworth' })).toContain(
+      'past the reader’s place',
+    );
+  });
+
+  it('gives download links that work without the token', async () => {
+    const t = await ok(client, 'get_download_links', { edition_id: ebookId });
+    const url = /http\S+\?k=\S+/.exec(t)![0];
+    const res = await app.request(url);
+    expect(res.status).toBe(200);
+    expect(
+      Buffer.from(await res.arrayBuffer())
+        .subarray(0, 2)
+        .toString(),
+    ).toBe('PK');
+    // Bound to that one file, and not usable for anything else.
+    const key = new URL(url).searchParams.get('k')!;
+    expect((await app.request(`${ORIGIN}/api/v1/books?k=${key}`)).status).toBe(401);
+    expect((await app.request(`${ORIGIN}/api/v1/files/${bookId}?k=${key}`)).status).toBe(401);
+    expect((await app.request(url.slice(0, -2) + 'xx')).status).toBe(401);
+  });
+});
+
+describe('writing over MCP', () => {
+  let client: Client;
+  beforeAll(async () => {
+    client = await mcp(writeToken, { name: 'codex-mcp-client' });
+  });
+
+  it('adds cards with their source, skipping repeats', async () => {
+    const cards = [
+      {
+        question: 'What does Sir Walter read?',
+        answer: 'The Baronetage',
+        chapter: 1,
+        paragraph: 2,
+      },
+      { question: 'Who is Mr. Shepherd?', answer: 'A lawyer', chapter: 2 },
+    ];
+    const t = await ok(client, 'add_cards', { book_id: bookId, cards });
+    expect(t).toContain('Added 2 cards to “Persuasion”');
+    expect(await ok(client, 'add_cards', { book_id: bookId, cards })).toContain('Skipped 2');
+    const deckId = /decks\/([0-9a-f-]+)/.exec(t)![1];
+    const deck = (await call('GET', `/api/v1/decks/${deckId}`)).json;
+    const card = deck.cards.find((c: any) => c.answer === 'The Baronetage');
+    expect(card.source).toMatchObject({
+      label: 'Chapter 1',
+      locator: { editionId: ebookId, para: 1 },
+    });
+    expect(await ok(client, 'get_deck', { book_id: bookId })).toContain(card.id);
+    await ok(client, 'update_card', { card_id: card.id, answer: 'Only the Baronetage' });
+    const bad = await tool(client, 'add_cards', {
+      book_id: bookId,
+      cards: [{ question: 'New?', answer: 'x', chapter: 2, paragraph: 99 }],
+    });
+    expect(bad.isError).toBe(true);
+  });
+
+  it('saves notes with provenance and how far they reach', async () => {
+    const t = await ok(client, 'save_notes', {
+      book_id: bookId,
+      kind: 'chapter_notes',
+      title: 'Chapter 1: notes',
+      markdown: '## What happens\nVanity.',
+      from_chapter: 1,
+      model: 'gpt-test',
+    });
+    const id = /item_id: (\S+)/.exec(t)![1]!;
+    const d = (await call('GET', `/api/v1/derived/${id}`)).json;
+    expect(d).toMatchObject({
+      kind: 'chapter_notes',
+      scope: { chapter: 'Chapter 1', editionId: ebookId },
+      sources: [ebookId],
+      provenance: { madeBy: 'librarian', agent: 'Codex', model: 'gpt-test' },
+    });
+    expect(d.reaches).toBeGreaterThan(0.5);
+    expect(d.reaches).toBeLessThan(1);
+    await ok(client, 'update_notes', { item_id: id, markdown: 'Second.' });
+    expect(await ok(client, 'get_notes', { item_id: id })).toContain('Second.');
+    expect(await ok(client, 'get_notes', { item_id: id, version: 1 })).toContain('Vanity.');
+    const whole = await ok(client, 'save_notes', {
+      book_id: bookId,
+      kind: 'summary',
+      title: 'Summary',
+      markdown: 'All of it.',
+    });
+    const w = (await call('GET', `/api/v1/derived/${/item_id: (\S+)/.exec(whole)![1]}`)).json;
+    expect(w.reaches).toBe(1);
+  });
+
+  it('keeps shelves', async () => {
+    const shelf = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Austen' }))![1];
+    await ok(client, 'add_to_shelf', { shelf_id: shelf, book_ids: [bookId] });
+    expect(await ok(client, 'list_books', { shelf_id: shelf })).toContain('Persuasion');
+    await ok(client, 'remove_from_shelf', { shelf_id: shelf, book_ids: [bookId] });
+    expect(await ok(client, 'list_shelves')).toContain('Austen (0 books)');
+  });
+
+  it('records what the agent changed', async () => {
+    const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
+    expect(items[items.length - 1]).toMatchObject({
+      tokenName: 'Agent',
+      client: 'Codex',
+      tool: 'add_cards',
+      summary: 'Added 2 cards',
+      bookTitle: 'Persuasion',
+    });
+    const t = (await call('GET', '/api/v1/access-tokens')).json.items[0];
+    expect(t.lastClient).toBe('Codex');
+    expect(t.lastUsedAt).toBeTruthy();
+  });
+
+  const upload = async (link: string, file: string) => {
+    const res = await app.request(`${link}&name=${encodeURIComponent(path.basename(file))}`, {
+      method: 'POST',
+      body: readFileSync(file),
+    });
+    expect(res.status).toBe(201);
+    return ((await res.json()) as any).id as string;
+  };
+  let audioId = '';
+
+  it('adds an audiobook from uploads, with chapter audio, read-along and a transcript', async () => {
+    const link = /http\S+/.exec(await ok(client, 'create_upload_link'))![0];
+    const f = (n: string) => path.join(root, 'gen', n);
+    makeMp3(f('one.mp3'), 'Chapter 1', 2);
+    makeMp3(f('two.mp3'), 'Chapter 2', 2, 500);
+    const t = await ok(client, 'add_edition', {
+      book_id: bookId,
+      files: [{ upload_id: await upload(link, f('one.mp3')), title: 'Chapter 1' }],
+      chapter_audio: true,
+      narrators: ['Sarah'],
+      made_from_edition_id: ebookId,
+      model: 'tts-test',
+      voice_name: 'Sarah',
+      cost_usd: 0.25,
+    });
+    expect(t).toContain('AI narration · Sarah');
+    audioId = /edition_id: (\S+)/.exec(t)![1]!;
+    await ok(client, 'add_chapter_audio', {
+      edition_id: audioId,
+      chapters: [{ upload_id: await upload(link, f('two.mp3')), title: 'Chapter 2' }],
+    });
+    const book = (await call('GET', `/api/v1/books/${bookId}`)).json;
+    const ed = book.editions.find((e: any) => e.id === audioId);
+    expect(ed.segments.map((s: any) => s.title)).toEqual(['Chapter 1', 'Chapter 2']);
+    expect(ed.provenance).toMatchObject({ agent: 'Codex', costUsd: 0.25 });
+
+    // No transcript yet: chapters only.
+    expect(await ok(client, 'get_contents', { book_id: bookId, edition_id: audioId })).toContain(
+      '2. Chapter 2',
+    );
+    writeFileSync(
+      f('t.srt'),
+      '1\n00:00:00,000 --> 00:00:01,500\nSir Walter Elliot\n\n2\n00:00:02,100 --> 00:00:03,000\nzanzibar <i>lawyer</i>\n',
+    );
+    await ok(client, 'add_transcript', {
+      audiobook_edition_id: audioId,
+      upload_id: await upload(link, f('t.srt')),
+      language: 'en',
+    });
+    const read = await ok(client, 'read_text', {
+      book_id: bookId,
+      edition_id: audioId,
+      chapter: 2,
+    });
+    expect(read).toContain('[1] (0:02) zanzibar lawyer');
+    expect(await ok(client, 'search_library', { query: 'zanzibar' })).toContain(
+      `/listen/${audioId}?at=2100`,
+    );
+
+    writeFileSync(f('bad.json'), '{"spans": []}');
+    const bad = await tool(client, 'add_read_along', {
+      audiobook_edition_id: audioId,
+      ebook_edition_id: ebookId,
+      upload_id: await upload(link, f('bad.json')),
+    });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toContain('granularity');
+    writeFileSync(
+      f('sync.json'),
+      JSON.stringify({
+        granularity: 'paragraph',
+        coverage: 0.9,
+        spans: [{ href: 'c1.xhtml', para: 1, startMs: 0, endMs: 1500 }],
+      }),
+    );
+    await ok(client, 'add_read_along', {
+      audiobook_edition_id: audioId,
+      ebook_edition_id: ebookId,
+      upload_id: await upload(link, f('sync.json')),
+    });
+    expect((await call('GET', `/api/v1/editions/${audioId}/alignment`)).json.spans).toHaveLength(1);
+  });
+
+  it('runs big additions as jobs that survive a restart', async () => {
+    const link = /http\S+/.exec(await ok(client, 'create_upload_link'))![0];
+    const files = [];
+    for (let i = 0; i < 11; i++) {
+      const file = path.join(root, 'gen', `part${String(i).padStart(2, '0')}.mp3`);
+      makeMp3(file, `Part ${i}`, 1, 200 + i * 20);
+      files.push({ upload_id: await upload(link, file) });
+    }
+    queued.length = 0;
+    const t = await ok(client, 'add_edition', { book_id: bookId, files, title: 'Parts' });
+    const jobId = /job_id: (\S+)/.exec(t)![1]!;
+    expect(queued).toEqual([{ name: 'library-import', data: { jobId } }]);
+    expect(await ok(client, 'job_status', { job_id: jobId })).toContain('Still working');
+    // The worker stopped half way: the job goes back in the queue when it starts again.
+    await ctx.sql`update jobs set status = 'running' where id = ${jobId}::uuid`;
+    await runLibraryJob(ctx, jobId); // already running: not run twice
+    await resumeLibraryJobs(ctx);
+    await runLibraryJob(ctx, jobId);
+    expect(await ok(client, 'job_status', { job_id: jobId })).toMatch(/Finished\. Added “Parts”/);
+    // Done but not marked so: running it again finds the edition instead of adding another.
+    await ctx.sql`update jobs set status = 'queued' where id = ${jobId}::uuid`;
+    await runLibraryJob(ctx, jobId);
+    const eds = (await call('GET', `/api/v1/books/${bookId}`)).json.editions;
+    expect(eds.filter((e: any) => e.title === 'Parts')).toHaveLength(1);
+    expect((await call('GET', '/api/v1/jobs')).json.items[0]).toMatchObject({
+      id: jobId,
+      status: 'done',
+    });
+  });
+
+  it('answers with tasks for clients that know them', async () => {
+    const ext = new TasksClientExtension();
+    await mcp(writeToken, { modern: true, extensions: [ext] });
+    const out = await ext.callTool({ name: 'scan_library', arguments: {} });
+    expect(out.kind).toBe('task');
+    const id = (out as any).task.taskId;
+    expect((await ext.get(id)).status).toBe('working');
+    await runScan(ctx, id, null);
+    const done: any = await ext.waitFor(id, { pollIntervalMs: 10 });
+    expect(done.status).toBe('completed');
+    expect(done.result.content[0].text).toContain('Nothing new found');
+
+    const link = /http\S+/.exec(await ok(client, 'create_upload_link'))![0];
+    const files = [];
+    for (let i = 0; i < 11; i++)
+      files.push({
+        upload_id: await upload(
+          link,
+          path.join(root, 'gen', `part${String(i).padStart(2, '0')}.mp3`),
+        ),
+      });
+    const add: any = await ext.callTool({
+      name: 'add_edition',
+      arguments: { book_id: bookId, files: files.slice().reverse(), title: 'Again' },
+    });
+    await ext.cancel(add.task.taskId);
+    expect((await ext.get(add.task.taskId)).status).toBe('cancelled');
+
+    // Tasks are the user's own.
+    const [other] = await ctx.sql<{ id: string }[]>`
+      insert into users (name, email, password_hash) values ('Two', 'two@example.com', 'x') returning id`;
+    await ctx.sql`update jobs set user_id = ${other!.id}::uuid where id = ${id}::uuid`;
+    await expect(ext.get(id)).rejects.toThrow();
+    await ctx.sql`delete from users where id = ${other!.id}::uuid`;
+  });
+
+  it('serves skills over MCP, as resources and as a zip', async () => {
+    const c = await mcp(readToken, { modern: true });
+    const skills = new SkillsClient(c);
+    const listed = await skills.list();
+    const names = listed.skills.map((s) => s.frontmatter.name).sort();
+    for (const s of listed.skills) expect((await skills.read(s)).verified).toBe(true);
+    expect(names).toEqual(['book-notes', 'flashcards']);
+    expect(c.getInstructions()).toContain('skill://flashcards/SKILL.md');
+    const legacy = await mcp(readToken);
+    const res: any = await legacy.readResource({ uri: 'skill://flashcards/SKILL.md' });
+    expect(res.contents[0].text).toContain('add_cards');
+    const ref: any = await legacy.readResource({
+      uri: 'skill://flashcards/references/twenty-rules.md',
+    });
+    expect(ref.contents[0].text).toContain('Keep it minimal');
+
+    const info = (await call('GET', '/api/v1/connections')).json;
+    expect(info.mcpUrl).toBe(`${ORIGIN}/mcp`);
+    expect(info.skills).toHaveLength(2);
+    const zip = await app.request('/api/v1/skills.zip', {
+      headers: { authorization: `Bearer ${readToken}` },
+    });
+    const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+    expect(Object.keys(files)).toContain('flashcards/references/twenty-rules.md');
+    expect(strFromU8(files['book-notes/SKILL.md']!)).toContain('save_notes');
+  });
+
+  it('every tool a skill names exists', async () => {
+    const { tools } = await client.listTools();
+    const names = new Set(tools.map((t) => t.name));
+    const dir = path.resolve(import.meta.dirname, '../../../skills');
+    for (const s of ['flashcards', 'book-notes']) {
+      const md = readFileSync(path.join(dir, s, 'SKILL.md'), 'utf8');
+      const params = new Set([
+        'cost_usd',
+        'from_chapter',
+        'to_chapter',
+        'item_id',
+        'chapter_notes',
+        'study_guide',
+      ]);
+      for (const [, word] of md.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g))
+        if (!params.has(word!)) expect(names, `${s} mentions ${word}`).toContain(word);
+    }
+  });
+
+  it('links expire, and revoking a token ends them and the connection', async () => {
+    const now = Date.now();
+    const old = signLink(ctx, writeTokenId, 'upload', '*', now - LINK_TTL_MS - 5000).key;
+    expect(await checkLink(ctx, old, 'upload', '*', now)).toBeNull();
+    const live = signLink(ctx, writeTokenId, 'upload', '*', now).key;
+    expect(await checkLink(ctx, live, 'upload', '*', now)).not.toBeNull();
+    expect(await checkLink(ctx, live, 'file', '*', now)).toBeNull();
+    expect((await call('DELETE', `/api/v1/access-tokens/${writeTokenId}`)).status).toBe(200);
+    expect(await checkLink(ctx, live, 'upload', '*', now)).toBeNull();
+    await expect(client.listTools()).rejects.toThrow();
+    const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
+    expect(items[0].tokenName).toBe('Agent');
+    expect(items[0].tokenId).toBeUndefined();
+  });
+});
+
+describe('captions', () => {
+  it('reads WebVTT with speakers', () => {
+    expect(
+      parseCaptions(
+        'WEBVTT\n\nNOTE x\n\n00:01.000 --> 00:02.5 align:start\n<v Anne>Hello\nthere</v>\n',
+      ),
+    ).toEqual([{ startMs: 1000, endMs: 2500, text: 'Hello there', speaker: 'Anne' }]);
+  });
+});

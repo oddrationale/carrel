@@ -10,6 +10,8 @@ import { apiRoutes } from './routes.js';
 import { aiRoutes } from './ai-routes.js';
 import { dataRoutes } from './data-routes.js';
 import { libraryRoutes } from './library-routes.js';
+import { connectionRoutes } from './connection-routes.js';
+import { mcpEndpoint } from '../mcp/index.js';
 import { mediaRoutes } from './media.js';
 import { serveStaticDir } from './static.js';
 import type { AppEnv } from './common.js';
@@ -57,6 +59,14 @@ export function createApp(ctx: Ctx) {
   app.route('/api/v1', aiRoutes(ctx));
   app.route('/api/v1', dataRoutes(ctx));
   app.route('/api/v1', libraryRoutes(ctx));
+  app.route('/api/v1', connectionRoutes(ctx));
+
+  // MCP for outside agents (its own bearer-token check). No OAuth yet, so discovery answers a plain
+  // 404 instead of the web app's page.
+  app.all('/mcp', mcpEndpoint(ctx));
+  app.all('/.well-known/*', (c) =>
+    c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404),
+  );
 
   app.doc31('/api/openapi.json', {
     openapi: '3.1.0',
@@ -65,7 +75,7 @@ export function createApp(ctx: Ctx) {
       version: VERSION,
       description:
         'Self-hosted ebook and audiobook library. Auth: `Authorization: Bearer <token>`, the `carrel_session` cookie, ' +
-        'or `?t=<token>` on media and SSE URLs. Errors are `{ error: { code, message } }`.',
+        'or `?t=<token>` on media and SSE URLs. Access tokens (`crl_…`) reach the parts that read and add to the library. Errors are `{ error: { code, message } }`.',
     },
     servers: [{ url: '/' }],
   });

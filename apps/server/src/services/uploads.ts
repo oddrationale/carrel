@@ -4,7 +4,7 @@
  * endpoint stays plain JSON. Unused uploads are deleted after a day.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -103,12 +103,29 @@ export async function getUpload(ctx: Ctx, id: string): Promise<StoredUpload> {
       name: string;
       sizeBytes: number;
       sha256: string;
+      movedTo?: string;
     };
-    await stat(path.join(dir, id));
-    return { id, path: path.join(dir, id), ...meta };
+    let file = path.join(dir, id);
+    // Work that was interrupted after moving the file into the library picks it up from there.
+    if (!existsSync(file) && meta.movedTo) file = meta.movedTo;
+    await stat(file);
+    return {
+      id,
+      path: file,
+      name: meta.name,
+      sizeBytes: meta.sizeBytes,
+      sha256: meta.sha256,
+    };
   } catch {
     throw notFound('That upload wasn’t found. Upload the file again.');
   }
+}
+
+/** Remember where an upload's file went, until the edition it belongs to is saved. */
+export async function noteMoved(ctx: Ctx, id: string, movedTo: string): Promise<void> {
+  const file = path.join(uploadDirOf(ctx), `${id}.json`);
+  const meta = JSON.parse(await readFile(file, 'utf8')) as object;
+  await writeFile(file, JSON.stringify({ ...meta, movedTo }));
 }
 
 /** Forget an upload once its file has been moved into the library (or isn't wanted). */

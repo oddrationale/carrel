@@ -63,6 +63,8 @@ export interface Config {
   uploadDir?: string;
   /** Largest single upload (UPLOAD_MAX_MB, default 4096 MB). */
   maxUploadBytes?: number;
+  /** Skill folders offered to agents over MCP (SKILLS_DIR); default the repo's `skills/` folder. */
+  skillsDir?: string;
 }
 
 export interface S3Config {
@@ -158,6 +160,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       env.UPLOAD_DIR ?? path.join(env.LIBRARY_DIR ?? '/data/library', '.carrel-uploads'),
     ),
     maxUploadBytes: int(env.UPLOAD_MAX_MB, 4096) * 1024 * 1024,
+    skillsDir: path.resolve(
+      env.SKILLS_DIR ?? firstExisting([path.resolve(SERVER_ROOT, '../../skills'), '/app/skills']),
+    ),
   };
 }
 

@@ -178,7 +178,7 @@ export async function getJob(ctx: Ctx, id: string): Promise<Job | undefined> {
 }
 
 /** Create (or reuse an already queued) scan job and hand it to the worker queue. */
-export async function requestScan(ctx: Ctx, sourceId?: string): Promise<Job> {
+export async function requestScan(ctx: Ctx, sourceId?: string, userId?: string): Promise<Job> {
   const { sql } = ctx;
   let label = 'Scanning all sources';
   if (sourceId) {
@@ -191,8 +191,9 @@ export async function requestScan(ctx: Ctx, sourceId?: string): Promise<Job> {
     order by created_at desc limit 1`;
   if (existing) return jobFromRow(existing);
   const [row] = await sql<JobRow[]>`
-    insert into jobs (kind, status, label, payload)
-    values ('scan', 'queued', ${label}, ${sql.json({ key, sourceId: sourceId ?? null } as never)}) returning *`;
+    insert into jobs (kind, status, label, payload, user_id)
+    values ('scan', 'queued', ${label}, ${sql.json({ key, sourceId: sourceId ?? null } as never)}, ${userId ?? null})
+    returning *`;
   const job = jobFromRow(row!);
   if (ctx.enqueue) await ctx.enqueue('scan', { jobId: job.id, sourceId: sourceId ?? null });
   void publish(sql, { type: 'job', data: job });

@@ -15,6 +15,7 @@ import type { Ctx } from './services/context.js';
 import { createApp } from './api/app.js';
 import { startWorker } from './worker/index.js';
 import { restoreDatabase } from './services/backups.js';
+import { IMPORT_QUEUE } from './services/library-jobs.js';
 
 type Role = 'server' | 'worker' | 'all';
 
@@ -115,6 +116,7 @@ async function main() {
   await boss.start();
   await boss.createQueue('scan', { retryLimit: 1, expireInSeconds: 6 * 3600 });
   await boss.createQueue('narration', { retryLimit: 0, expireInSeconds: 23 * 3600 });
+  await boss.createQueue(IMPORT_QUEUE, { retryLimit: 0, expireInSeconds: 6 * 3600 });
   await boss.createQueue('backup', { retryLimit: 0, expireInSeconds: 6 * 3600 });
 
   const ctx: Ctx = {

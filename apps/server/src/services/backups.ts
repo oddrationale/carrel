@@ -65,15 +65,23 @@ export async function listBackups(ctx: Ctx): Promise<BackupsResponse> {
 }
 
 /** "Back up now": queue a backup for the worker, or return the one already waiting or running. */
-export async function requestBackup(ctx: Ctx): Promise<Backup> {
+export async function requestBackup(ctx: Ctx, userId?: string): Promise<Backup> {
   const { sql } = ctx;
   const [pending] = await sql<BackupRow[]>`
     select * from backups where status in ('queued', 'running') and created_at > now() - interval '6 hours'
     order by created_at desc limit 1`;
   if (pending) return backupFromRow(pending);
-  const [row] = await sql<BackupRow[]>`insert into backups (kind) values ('manual') returning *`;
+  const [row] = await sql<BackupRow[]>`
+    insert into backups (kind, user_id) values ('manual', ${userId ?? null}) returning *`;
   if (ctx.enqueue) await ctx.enqueue(BACKUP_QUEUE, { backupId: row!.id });
   return backupFromRow(row!);
+}
+
+/** One backup's state (for MCP tasks), if it belongs to this user or to the schedule. */
+export async function backupStatus(ctx: Ctx, id: string, userId: string): Promise<Backup | null> {
+  const [row] = await ctx.sql<BackupRow[]>`
+    select * from backups where id = ${id}::uuid and (user_id = ${userId}::uuid or user_id is null)`;
+  return row ? backupFromRow(row) : null;
 }
 
 /** Absolute path of a finished backup's file, for downloading. */

@@ -69,6 +69,11 @@ import type {
   PutTranscriptRequest,
   TranscriptResponse,
   Upload,
+  AccessTokensResponse,
+  ConnectionsResponse,
+  CreateAccessTokenRequest,
+  CreateAccessTokenResponse,
+  TokenActivityResponse,
 } from '@carrel/shared';
 
 export type * from '@carrel/shared';
@@ -387,6 +392,16 @@ export function createClient(opts: ClientOptions) {
     // Backups
     backups: () => get<BackupsResponse>('/backups'),
     backUpNow: () => post<Backup>('/backups'),
+
+    // Connections: access tokens for outside agents
+    connections: () => get<ConnectionsResponse>('/connections'),
+    accessTokens: () => get<AccessTokensResponse>('/access-tokens'),
+    createAccessToken: (body: CreateAccessTokenRequest) =>
+      post<CreateAccessTokenResponse>('/access-tokens', body),
+    revokeAccessToken: (id: string) => del<OkResponse>(`/access-tokens/${enc(id)}`),
+    tokenActivity: () => get<TokenActivityResponse>('/access-tokens/activity'),
+    /** A zip of the skill folders, for agents that load skills from disk. */
+    skillsUrl: () => mediaUrl(`${API_PREFIX}/skills.zip`),
 
     // AI: key, spending, voices
     spending: () => get<AiSpending>('/ai/spending'),

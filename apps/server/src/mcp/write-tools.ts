@@ -1,0 +1,704 @@
+import { readFile } from 'node:fs/promises';
+import { z } from 'zod';
+import {
+  CreateDerivedRequest,
+  PutAlignmentRequest,
+  PutTranscriptRequest,
+  type CreateCardRequest,
+  type DerivedScope,
+} from '@carrel/shared';
+import { bookDetail } from '../services/books.js';
+import { addToShelf, createShelf, listShelves, removeFromShelf } from '../services/catalog.js';
+import {
+  addDerivedVersion,
+  createDerived,
+  getDerived,
+  putAlignment,
+  putTranscript,
+} from '../services/derived.js';
+import { patchEdition } from '../services/editions.js';
+import {
+  doLibraryWork,
+  isBigWork,
+  startLibraryJob,
+  type LibraryWork,
+} from '../services/library-jobs.js';
+import { requestBackup } from '../services/backups.js';
+import { requestScan } from '../services/sources.js';
+import { createCard, ensureDeck, getDeck, patchCard } from '../services/study.js';
+import { signLink } from '../services/tokens.js';
+import { discardUpload, getUpload } from '../services/uploads.js';
+import {
+  appLink,
+  cardSource,
+  findChapter,
+  readableEdition,
+  textChapters,
+  type TextChapter,
+} from '../services/text.js';
+import { parseCaptions } from '../lib/captions.js';
+import { publish } from '../lib/events.js';
+import { badRequest, notFound } from '../lib/http.js';
+import { count, editionLine, kindLabel } from './format.js';
+import { noteChange, provenanceFrom, startedWork, writeTool, type ToolEnv } from './env.js';
+import { base, bookId, uuid } from './read-tools.js';
+import type { ServerContext } from '@modelcontextprotocol/server';
+
+const model = z
+  .string()
+  .max(200)
+  .optional()
+  .describe('The model that wrote it: your own model id, such as claude-sonnet-5-5');
+const cost = z
+  .number()
+  .min(0)
+  .optional()
+  .describe(
+    'What paid services charged for making it, in US dollars. Leave out when nothing was paid',
+  );
+const audioProvenance = {
+  model: z
+    .string()
+    .max(200)
+    .optional()
+    .describe('The model that made it, for example the text-to-speech model'),
+  service: z
+    .string()
+    .max(100)
+    .optional()
+    .describe('Where the model ran, e.g. "openrouter" or "elevenlabs"'),
+  provider: z.string().max(100).optional().describe('Who made the model, e.g. "elevenlabs"'),
+  voice: z.string().max(200).optional().describe('Voice id'),
+  voice_name: z.string().max(200).optional().describe('Voice name to show, e.g. "Sarah"'),
+  cost_usd: cost,
+  note: z.string().max(2000).optional(),
+};
+const uploadId = uuid.describe('The id an upload answered with (see create_upload_link)');
+
+export function registerWriteTools(env: ToolEnv) {
+  const { ctx, who } = env;
+  const changed = (reason: string, id: string) =>
+    void publish(ctx.sql, { type: 'library', data: { reason, bookId: id } });
+
+  // ---------------------------------------------------------------- flashcards
+  writeTool(
+    env,
+    'add_cards',
+    {
+      title: 'Add flashcards',
+      description:
+        'Add flashcards to a book’s deck. Give each card the chapter and paragraph it comes from, so the user can go back to the passage. ' +
+        'Cards whose question is already in the deck are skipped.',
+      input: z.object({
+        book_id: bookId,
+        edition_id: uuid
+          .optional()
+          .describe('The edition the chapter numbers refer to; defaults to the one read_text uses'),
+        cards: z
+          .array(
+            z.object({
+              question: z.string().trim().min(1).max(10_000),
+              answer: z.string().trim().min(1).max(10_000),
+              chapter: z.number().int().min(1).optional().describe('Chapter number'),
+              paragraph: z.number().int().min(1).optional().describe('Paragraph number in it'),
+            }),
+          )
+          .min(1)
+          .max(100),
+      }),
+    },
+    async (a) => {
+      const book = await liveTitle(env, a.book_id);
+      const sources: CreateCardRequest['source'][] = [];
+      if (a.cards.some((c) => c.chapter)) {
+        const e = await readableEdition(ctx, a.book_id, a.edition_id);
+        const chapters = await textChapters(ctx, e.id);
+        for (const c of a.cards)
+          sources.push(
+            c.chapter ? await cardSource(ctx, e.id, chapters, c.chapter, c.paragraph) : undefined,
+          );
+      }
+      const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+      const deckId = await ensureDeck(ctx, a.book_id);
+      const have = new Set((await getDeck(ctx, deckId)).cards.map((c) => norm(c.question)));
+      const ids: string[] = [];
+      let skipped = 0;
+      await ctx.sql.begin(async (tx) => {
+        const q = { ...ctx, sql: tx as unknown as typeof ctx.sql };
+        for (const [i, c] of a.cards.entries()) {
+          if (have.has(norm(c.question))) {
+            skipped++;
+            continue;
+          }
+          have.add(norm(c.question));
+          const source = sources[i];
+          const card = await createCard(q, {
+            bookId: a.book_id,
+            question: c.question,
+            answer: c.answer,
+            ...(source ? { source } : {}),
+          });
+          ids.push(card.id);
+        }
+      });
+      const { deck } = await getDeck(ctx, deckId);
+      if (ids.length) {
+        changed('cards_changed', a.book_id);
+        await noteChange(env, 'add_cards', `Added ${count(ids.length, 'card')}`, a.book_id);
+      }
+      return [
+        `Added ${count(ids.length, 'card')} to ${book}.${skipped ? ` Skipped ${skipped} already in the deck.` : ''}`,
+        `${count(deck.total, 'card')} in the deck, ${deck.due} due today.`,
+        `View the deck: ${appLink.deck(ctx, deckId)}`,
+        ids.length ? `card_ids: ${ids.join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    },
+  );
+
+  writeTool(
+    env,
+    'update_card',
+    {
+      title: 'Change a flashcard',
+      description:
+        'Reword a flashcard, or suspend it so it stops coming up. The review schedule is kept.',
+      input: z.object({
+        card_id: uuid.describe('A card_id from get_deck'),
+        question: z.string().trim().min(1).max(10_000).optional(),
+        answer: z.string().trim().min(1).max(10_000).optional(),
+        suspended: z.boolean().optional(),
+      }),
+    },
+    async (a) => {
+      const c = await patchCard(ctx, a.card_id, {
+        ...(a.question !== undefined ? { question: a.question } : {}),
+        ...(a.answer !== undefined ? { answer: a.answer } : {}),
+        ...(a.suspended !== undefined ? { suspended: a.suspended } : {}),
+      });
+      changed('cards_changed', c.bookId);
+      await noteChange(env, 'update_card', 'Changed a card', c.bookId);
+      return `Saved.\nQ: ${c.question}\nA: ${c.answer}${c.suspended ? '\nSuspended.' : ''}`;
+    },
+  );
+
+  // ---------------------------------------------------------------- shelves
+  writeTool(
+    env,
+    'create_shelf',
+    {
+      title: 'Make a shelf',
+      description: 'Make a new, empty shelf.',
+      input: z.object({ name: z.string().trim().min(1).max(200) }),
+    },
+    async (a) => {
+      const s = await createShelf(ctx, a.name);
+      await noteChange(env, 'create_shelf', `Made the shelf “${s.name}”`);
+      return `Made the shelf “${s.name}”. shelf_id: ${s.id}`;
+    },
+  );
+
+  const shelfName = async (id: string) => {
+    const s = (await listShelves(ctx)).find((x) => x.id === id);
+    if (!s) throw notFound('Shelf not found.');
+    return s.name;
+  };
+  const shelfBooks = z.object({ shelf_id: uuid, book_ids: z.array(uuid).min(1).max(200) });
+
+  writeTool(
+    env,
+    'add_to_shelf',
+    {
+      title: 'Put books on a shelf',
+      description: 'Put one or more books on a shelf.',
+      input: shelfBooks,
+      annotations: { idempotentHint: true },
+    },
+    async (a) => {
+      const name = await shelfName(a.shelf_id);
+      for (const id of a.book_ids) await addToShelf(ctx, a.shelf_id, id);
+      await noteChange(
+        env,
+        'add_to_shelf',
+        `Put ${count(a.book_ids.length, 'book')} on “${name}”`,
+        a.book_ids.length === 1 ? a.book_ids[0] : undefined,
+      );
+      return `Put ${count(a.book_ids.length, 'book')} on “${name}”.`;
+    },
+  );
+
+  writeTool(
+    env,
+    'remove_from_shelf',
+    {
+      title: 'Take books off a shelf',
+      description: 'Take books off a shelf. The books stay in the library.',
+      input: shelfBooks,
+      annotations: { idempotentHint: true },
+    },
+    async (a) => {
+      const name = await shelfName(a.shelf_id);
+      for (const id of a.book_ids) await removeFromShelf(ctx, a.shelf_id, id);
+      await noteChange(
+        env,
+        'remove_from_shelf',
+        `Took ${count(a.book_ids.length, 'book')} off “${name}”`,
+        a.book_ids.length === 1 ? a.book_ids[0] : undefined,
+      );
+      return `Took ${count(a.book_ids.length, 'book')} off “${name}”.`;
+    },
+  );
+
+  // ---------------------------------------------------------------- summaries and notes
+  const chaptersOf = {
+    from_chapter: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe('First chapter it covers (number from get_contents). Leave out for the whole book'),
+    to_chapter: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe('Last chapter it covers; defaults to from_chapter'),
+    spoiler_free: z
+      .boolean()
+      .default(false)
+      .describe('True when it gives nothing away, so it’s shown however far the reader is'),
+  };
+
+  const coverage = async (
+    id: string,
+    a: {
+      edition_id?: string | undefined;
+      from_chapter?: number | undefined;
+      to_chapter?: number | undefined;
+      spoiler_free: boolean;
+    },
+  ): Promise<{ scope: DerivedScope; reaches: number | null; editionId: string }> => {
+    const e = await readableEdition(ctx, id, a.edition_id);
+    const chapters = await textChapters(ctx, e.id);
+    if (a.from_chapter === undefined && a.to_chapter === undefined)
+      return { scope: {}, reaches: a.spoiler_free ? null : 1, editionId: e.id };
+    const from = findChapter(chapters, a.from_chapter ?? 1);
+    const to = findChapter(chapters, a.to_chapter ?? from.index);
+    if (to.index < from.index) throw badRequest('to_chapter comes before from_chapter.');
+    const label = (c: TextChapter) => c.label || `Section ${c.index}`;
+    const start = (c: TextChapter) =>
+      c.startMs !== undefined
+        ? { editionId: e.id, audioMs: c.startMs }
+        : { editionId: e.id, href: c.href, fraction: c.start };
+    return {
+      scope: {
+        editionId: e.id,
+        chapter: (from === to ? label(from) : `${label(from)} – ${label(to)}`).slice(0, 500),
+        start: start(from),
+        end: start(to),
+      },
+      reaches: a.spoiler_free ? null : Math.min(1, to.end),
+      editionId: e.id,
+    };
+  };
+
+  writeTool(
+    env,
+    'save_notes',
+    {
+      title: 'Save a summary or notes',
+      description:
+        'Save something you wrote about a book (a summary, chapter notes, a study guide) as Markdown, so the user can read it in the app. ' +
+        'Say which chapters it covers: the app hides notes about chapters the reader hasn’t reached. To redo existing notes, use update_notes.',
+      input: z.object({
+        book_id: bookId,
+        kind: CreateDerivedRequest.shape.kind.describe(
+          'summary, chapter_notes or study_guide; or another short name in lower_case',
+        ),
+        title: z.string().trim().min(1).max(500).describe('e.g. "Chapter 3: notes"'),
+        markdown: z.string().min(1).max(500_000),
+        edition_id: uuid.optional().describe('The edition you read; defaults to the ebook'),
+        ...chaptersOf,
+        model,
+        cost_usd: cost,
+      }),
+    },
+    async (a) => {
+      const c = await coverage(a.book_id, a);
+      const d = await createDerived(ctx, a.book_id, {
+        kind: a.kind,
+        title: a.title,
+        format: 'markdown',
+        body: a.markdown,
+        scope: c.scope,
+        reaches: c.reaches,
+        sources: [c.editionId],
+        provenance: provenanceFrom(env, a),
+      });
+      await noteChange(env, 'save_notes', `Saved ${kindLabel(d.kind)}: “${d.title}”`, a.book_id);
+      return `Saved “${d.title}”.\nRead it: ${appLink.item(ctx, a.book_id, d.id)}\nitem_id: ${d.id}`;
+    },
+  );
+
+  writeTool(
+    env,
+    'update_notes',
+    {
+      title: 'Update a summary or notes',
+      description:
+        'Save a new version of a summary or notes. The old version is kept, and the user can go back to it.',
+      input: z.object({
+        item_id: uuid.describe('An item_id from get_book'),
+        markdown: z.string().min(1).max(500_000),
+        title: z.string().trim().min(1).max(500).optional(),
+        model,
+        cost_usd: cost,
+      }),
+    },
+    async (a) => {
+      const before = await getDerived(ctx, a.item_id);
+      if (!/^(markdown|md|text)$/.test(before.format))
+        throw badRequest('That item isn’t text that can be rewritten.');
+      const d = await addDerivedVersion(ctx, a.item_id, {
+        format: 'markdown',
+        body: a.markdown,
+        provenance: provenanceFrom(env, a),
+        ...(a.title ? { title: a.title } : {}),
+      });
+      await noteChange(env, 'update_notes', `Saved a new version of “${d.title}”`, d.bookId);
+      return `Saved version ${d.version} of “${d.title}”.\nRead it: ${appLink.item(ctx, d.bookId, d.id)}`;
+    },
+  );
+
+  // ---------------------------------------------------------------- editions and files
+  writeTool(
+    env,
+    'update_edition',
+    {
+      title: 'Change an edition',
+      description:
+        'Rename an edition, set its narrators, or choose it as the one that opens when the user reads or listens.',
+      input: z.object({
+        edition_id: uuid,
+        title: z.string().trim().min(1).max(500).optional(),
+        narrators: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+        preferred: z
+          .boolean()
+          .optional()
+          .describe('true: open this one; false: let Carrel choose again'),
+      }),
+      annotations: { idempotentHint: true },
+    },
+    async (a) => {
+      const e = await patchEdition(ctx, a.edition_id, {
+        ...(a.title !== undefined ? { title: a.title } : {}),
+        ...(a.narrators !== undefined ? { narrators: a.narrators } : {}),
+        ...(a.preferred !== undefined ? { preferred: a.preferred } : {}),
+      });
+      await noteChange(env, 'update_edition', `Changed the edition “${e.title}”`, e.bookId);
+      return `Saved. ${editionLine(e)}`;
+    },
+  );
+
+  writeTool(
+    env,
+    'create_upload_link',
+    {
+      title: 'Get an upload link',
+      description:
+        'A link to send files to the Carrel server with your own HTTP client, such as curl. It works for an hour, for any number of files, and needs no token; keep it private. ' +
+        'Each upload answers with an id; pass the ids to add_edition, add_chapter_audio, add_read_along or add_transcript within a day.',
+      input: z.object({}),
+    },
+    async () => {
+      const { key, expiresAt } = signLink(ctx, who.tokenId, 'upload', '*');
+      return [
+        `${base(env)}/api/v1/uploads?k=${key}`,
+        `Works until ${expiresAt}. Send each file as the raw request body and add its name as the name parameter:`,
+        `curl -fsS -X POST -T "$FILE" --url-query "name=$(basename "$FILE")" "<link>"`,
+        'The answer is JSON: {"id": "…", "name": "…", "sizeBytes": …, "sha256": "…"}',
+      ].join('\n');
+    },
+  );
+
+  const work = async (
+    w: LibraryWork,
+    tool: string,
+    id: string,
+    summary: string,
+    sctx: ServerContext,
+  ) => {
+    if (await isBigWork(ctx, w)) {
+      const job = await startLibraryJob(ctx, who.user.id, w);
+      await noteChange(env, tool, summary, id);
+      return startedWork(env, sctx, job.id, job.label);
+    }
+    const e = await doLibraryWork(ctx, w);
+    await noteChange(env, tool, summary, id);
+    return `${summary}.\n${editionLine(e)}\nIn the app: ${appLink.book(ctx, id)}`;
+  };
+
+  writeTool(
+    env,
+    'add_edition',
+    {
+      title: 'Add an edition',
+      description:
+        'Add uploaded files to a book as a new edition: one EPUB or PDF, or the audio files of an audiobook in order. ' +
+        'The other editions stay as they are. Large audiobooks are added in the background.',
+      input: z.object({
+        book_id: bookId,
+        files: z
+          .array(
+            z.object({
+              upload_id: uploadId,
+              title: z
+                .string()
+                .trim()
+                .min(1)
+                .max(500)
+                .optional()
+                .describe('Chapter or track title'),
+            }),
+          )
+          .min(1)
+          .max(2000),
+        title: z.string().trim().min(1).max(500).optional(),
+        narrators: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+        chapter_audio: z
+          .boolean()
+          .default(false)
+          .describe(
+            'Each audio file is one chapter, so a chapter can later be replaced on its own',
+          ),
+        made_from_edition_id: uuid
+          .optional()
+          .describe('The edition it was made from, e.g. the ebook a narration reads'),
+        origin: z
+          .enum(['made', 'user_file'])
+          .default('made')
+          .describe('made: you made it; user_file: it’s the user’s own file, e.g. one they bought'),
+        preferred: z.boolean().optional().describe('Open this edition from now on'),
+        ...audioProvenance,
+      }),
+    },
+    async (a, sctx) => {
+      const title = await liveTitle(env, a.book_id);
+      return work(
+        {
+          op: 'add_edition',
+          bookId: a.book_id,
+          req: {
+            files: a.files.map((f) => ({
+              upload: f.upload_id,
+              ...(f.title ? { title: f.title } : {}),
+            })),
+            provenance: a.origin === 'user_file' ? { madeBy: 'owner' } : provenanceFrom(env, a),
+            ...(a.title ? { title: a.title } : {}),
+            ...(a.narrators ? { narrators: a.narrators } : {}),
+            ...(a.chapter_audio ? { chapterAudio: true } : {}),
+            ...(a.made_from_edition_id ? { sourceEditionId: a.made_from_edition_id } : {}),
+            ...(a.preferred !== undefined ? { preferred: a.preferred } : {}),
+          },
+        },
+        'add_edition',
+        a.book_id,
+        `Added an edition to ${title}`,
+        sctx,
+      );
+    },
+  );
+
+  writeTool(
+    env,
+    'add_chapter_audio',
+    {
+      title: 'Add or replace chapter audio',
+      description:
+        'Add chapters to an audiobook, or replace one chapter’s audio (the old audio is kept until the user removes it). ' +
+        'Read-along, the transcript and the listening place move to the new times.',
+      input: z.object({
+        edition_id: uuid.describe('An audiobook edition'),
+        chapters: z
+          .array(
+            z.object({
+              upload_id: uploadId,
+              title: z.string().trim().min(1).max(500).optional(),
+              replace: z
+                .number()
+                .int()
+                .min(1)
+                .optional()
+                .describe('Replace the audio file with this number (from 1)'),
+              insert_before: z
+                .number()
+                .int()
+                .min(1)
+                .optional()
+                .describe('Insert before the file with this number; default is the end'),
+            }),
+          )
+          .min(1)
+          .max(2000),
+        ...audioProvenance,
+      }),
+    },
+    async (a, sctx) => {
+      const [e] = await ctx.sql<{ book_id: string }[]>`
+        select e.book_id from editions e join books b on b.id = e.book_id
+        where e.id = ${a.edition_id}::uuid and b.deleted_at is null`;
+      if (!e) throw notFound('Edition not found.');
+      const provenance = provenanceFrom(env, a);
+      return work(
+        {
+          op: 'add_chapter_audio',
+          editionId: a.edition_id,
+          req: {
+            segments: a.chapters.map((c) => ({
+              upload: c.upload_id,
+              provenance,
+              ...(c.title ? { title: c.title } : {}),
+              ...(c.replace ? { replace: c.replace - 1 } : {}),
+              ...(c.insert_before ? { at: c.insert_before - 1 } : {}),
+            })),
+          },
+        },
+        'add_chapter_audio',
+        e.book_id,
+        `Added audio for ${count(a.chapters.length, 'chapter')}`,
+        sctx,
+      );
+    },
+  );
+
+  writeTool(
+    env,
+    'add_read_along',
+    {
+      title: 'Add read-along data',
+      description:
+        'Sync an audiobook with an ebook of the same book, so the text is highlighted while it plays. Upload a JSON file: ' +
+        '{"granularity": "phrase" or "paragraph", "coverage": 0–1 (share of the text synced), "spans": [{"href", "para", "start"?, "end"?, "startMs", "endMs"}]}. ' +
+        'href and para are the ebook’s document and paragraph index (from 0) in it; start and end are character offsets for phrases; times are whole-audiobook.',
+      input: z.object({
+        audiobook_edition_id: uuid,
+        ebook_edition_id: uuid,
+        upload_id: uploadId,
+        ...audioProvenance,
+      }),
+    },
+    async (a) => {
+      const doc = check(
+        PutAlignmentRequest.omit({ ebookEditionId: true, provenance: true }),
+        jsonOf(await uploadText(env, a.upload_id)),
+      );
+      const d = await putAlignment(ctx, a.audiobook_edition_id, {
+        ...doc,
+        ebookEditionId: a.ebook_edition_id,
+        provenance: provenanceFrom(env, a),
+      });
+      await discardUpload(ctx, a.upload_id);
+      await noteChange(env, 'add_read_along', 'Added read-along', d.bookId);
+      return `Added read-along with ${count(doc.spans.length, 'span')} (version ${d.version}).\nIn the app: ${appLink.book(ctx, d.bookId)}`;
+    },
+  );
+
+  writeTool(
+    env,
+    'add_transcript',
+    {
+      title: 'Add a transcript',
+      description:
+        'Add a transcript to an audiobook, so it can be searched and read. Upload an SRT or WebVTT file, or JSON: ' +
+        '{"language"?, "segments": [{"startMs", "endMs", "text", "speaker"?}]}. Times are whole-audiobook.',
+      input: z.object({
+        audiobook_edition_id: uuid,
+        upload_id: uploadId,
+        language: z.string().max(20).optional().describe('e.g. "en"'),
+        ...audioProvenance,
+      }),
+    },
+    async (a) => {
+      const raw = await uploadText(env, a.upload_id);
+      const doc = check(
+        PutTranscriptRequest.omit({ provenance: true }),
+        /^\s*\{/.test(raw) ? jsonOf(raw) : { segments: parseCaptions(raw) },
+      );
+      const language = a.language ?? doc.language;
+      const d = await putTranscript(ctx, a.audiobook_edition_id, {
+        segments: doc.segments,
+        ...(language ? { language } : {}),
+        provenance: provenanceFrom(env, a),
+      });
+      await discardUpload(ctx, a.upload_id);
+      await noteChange(env, 'add_transcript', 'Added a transcript', d.bookId);
+      return `Added the transcript: ${count(doc.segments.length, 'line')} (version ${d.version}). read_text and search_library now cover this audiobook.`;
+    },
+  );
+
+  // ---------------------------------------------------------------- server work
+  writeTool(
+    env,
+    'scan_library',
+    {
+      title: 'Scan for new books',
+      description: 'Look in the source folders for new books and add them. Runs in the background.',
+      input: z.object({}),
+      annotations: { idempotentHint: true },
+    },
+    async (_a, sctx) => {
+      const job = await requestScan(ctx, undefined, who.user.id);
+      await noteChange(env, 'scan_library', 'Started a scan for new books');
+      return startedWork(env, sctx, job.id, job.label);
+    },
+  );
+
+  writeTool(
+    env,
+    'back_up',
+    {
+      title: 'Back up now',
+      description:
+        'Back up the library’s database (places, flashcards, notes, settings). Runs in the background.',
+      input: z.object({}),
+      annotations: { idempotentHint: true },
+    },
+    async (_a, sctx) => {
+      const b = await requestBackup(ctx, who.user.id);
+      await noteChange(env, 'back_up', 'Started a backup');
+      return startedWork(env, sctx, b.id, 'Backing up');
+    },
+  );
+}
+
+/** “Persuasion”; refuses books that don't exist or are in the trash. */
+async function liveTitle(env: ToolEnv, id: string): Promise<string> {
+  const b = await bookDetail(env.ctx, id);
+  return `“${b.title}”`;
+}
+
+const MAX_DATA_FILE = 100 * 1024 * 1024;
+async function uploadText(env: ToolEnv, id: string): Promise<string> {
+  const up = await getUpload(env.ctx, id);
+  if (up.sizeBytes > MAX_DATA_FILE) throw badRequest('That file is too large.', 'too_large');
+  return readFile(up.path, 'utf8');
+}
+
+function jsonOf(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw badRequest('The uploaded file isn’t valid JSON.', 'invalid_json');
+  }
+}
+
+function check<T extends z.ZodType>(schema: T, value: unknown): z.output<T> {
+  const r = schema.safeParse(value);
+  if (r.success) return r.data;
+  const why = r.error.issues
+    .slice(0, 5)
+    .map((i) => `${i.path.join('.') || 'file'}: ${i.message}`)
+    .join('; ');
+  throw badRequest(`The uploaded file doesn’t have the expected shape. ${why}`, 'bad_file');
+}

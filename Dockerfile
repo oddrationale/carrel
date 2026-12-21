@@ -69,6 +69,8 @@ COPY --from=build /out/server ./apps/server
 COPY --from=build /out/web ./web
 COPY --from=build /out/reader ./reader
 COPY scripts ./scripts
+# Skills the MCP server offers to agents (SKILLS_DIR to use others)
+COPY skills ./skills
 USER node
 EXPOSE 3000
 VOLUME ["/data/library"]

@@ -14,6 +14,8 @@ import { splitLongNarrations } from './audiobook-parts.js';
 import { BACKUP_QUEUE, runBackup, scheduledBackup } from '../services/backups.js';
 import { emptyOldTrash } from '../services/trash.js';
 import { cleanupUploads } from '../services/uploads.js';
+import { IMPORT_QUEUE, resumeLibraryJobs, runLibraryJob } from '../services/library-jobs.js';
+import { pruneActivity } from '../services/tokens.js';
 
 export const QUEUES = {
   scan: 'scan',
@@ -230,6 +232,17 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     },
   );
 
+  // Adding large editions and chapter audio (small ones run in the server).
+  await boss.createQueue(IMPORT_QUEUE, { retryLimit: 0, expireInSeconds: 6 * 3600 });
+  await resumeLibraryJobs(ctx);
+  await boss.work<{ jobId: string }>(
+    IMPORT_QUEUE,
+    { localConcurrency: 1, pollingIntervalSeconds: 2 },
+    async ([job]) => {
+      if (job) await runLibraryJob(ctx, job.data.jobId);
+    },
+  );
+
   // Data safety: scheduled database backups ("Back up now" sends to BACKUP_QUEUE) and the trash's auto-empty.
   const tz = ctx.config.timezone;
   await boss.createQueue(BACKUP_QUEUE, { retryLimit: 0, expireInSeconds: 6 * 3600 });
@@ -260,6 +273,7 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
       await emptyOldTrash(ctx);
       // Uploads that were never added to a book.
       await cleanupUploads(ctx);
+      await pruneActivity(ctx);
     },
   );
   // Backups left "running" or "queued" by a stopped worker.
@@ -268,7 +282,7 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
 
   // Scan jobs left "running" by a crashed worker. (Narrations resume instead, below.)
   await ctx.sql`update jobs set status = 'failed', error = 'Interrupted', finished_at = now()
-    where status = 'running' and kind <> 'narration' and started_at < now() - interval '6 hours'`;
+    where status = 'running' and kind = 'scan' and started_at < now() - interval '6 hours'`;
   // Resume narrations that were running (or queued) when the worker stopped.
   const unfinished = await ctx.sql<{ id: string }[]>`
     select id from jobs where kind = 'narration' and status in ('queued', 'running') order by created_at`;

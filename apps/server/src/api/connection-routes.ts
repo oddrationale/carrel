@@ -1,0 +1,112 @@
+import { createRoute, z } from '@hono/zod-openapi';
+import {
+  AccessTokensResponse,
+  ConnectionsResponse,
+  CreateAccessTokenRequest,
+  CreateAccessTokenResponse,
+  OkResponse,
+  TokenActivityResponse,
+} from '@carrel/shared';
+import type { Ctx } from '../services/context.js';
+import { bodyOf, errors, IdParam, json, newRouter } from './common.js';
+import {
+  createAccessToken,
+  listAccessTokens,
+  listActivity,
+  revokeAccessToken,
+} from '../services/tokens.js';
+import { listSkills, skillsZip } from '../services/skills.js';
+
+/** Connections: access tokens for outside agents, what they did, and the skills they can use. */
+export function connectionRoutes(ctx: Ctx) {
+  const r = newRouter();
+
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/connections',
+      tags: ['connections'],
+      description: 'The MCP address and the skills this server offers.',
+      responses: { 200: json(ConnectionsResponse), 401: errors[401] },
+    }),
+    async (c) =>
+      c.json(
+        {
+          mcpUrl: `${ctx.config.publicUrl.replace(/\/+$/, '')}/mcp`,
+          skills: await listSkills(ctx),
+          skillsUrl: '/api/v1/skills.zip',
+        },
+        200,
+      ),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/access-tokens',
+      tags: ['connections'],
+      responses: { 200: json(AccessTokensResponse), 401: errors[401] },
+    }),
+    async (c) => c.json({ items: await listAccessTokens(ctx, c.get('user').id) }, 200),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/access-tokens',
+      tags: ['connections'],
+      description: 'Make a token for an agent or a script. The token is only returned here, once.',
+      request: bodyOf(CreateAccessTokenRequest),
+      responses: { 201: json(CreateAccessTokenResponse, 'Made'), ...errors },
+    }),
+    async (c) => {
+      c.header('Cache-Control', 'no-store');
+      return c.json(await createAccessToken(ctx, c.get('user').id, c.req.valid('json')), 201);
+    },
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/access-tokens/activity',
+      tags: ['connections'],
+      description: 'What agents changed with a token, newest first (kept for 90 days).',
+      responses: { 200: json(TokenActivityResponse), 401: errors[401] },
+    }),
+    async (c) => c.json({ items: await listActivity(ctx, c.get('user').id) }, 200),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'delete',
+      path: '/access-tokens/{id}',
+      tags: ['connections'],
+      description: 'Revoke a token. It and every file link made with it stop working at once.',
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...errors },
+    }),
+    async (c) => {
+      await revokeAccessToken(ctx, c.get('user').id, c.req.valid('param').id);
+      return c.json({ ok: true as const }, 200);
+    },
+  );
+
+  r.openAPIRegistry.registerPath({
+    method: 'get',
+    path: '/skills.zip',
+    tags: ['connections'],
+    description: 'The skill folders as a zip, for agents that load skills from disk.',
+    responses: {
+      200: { description: 'Zip', content: { 'application/zip': { schema: z.string() } } },
+      401: errors[401],
+    },
+  });
+  r.get('/skills.zip', async (c) => {
+    c.header('Content-Type', 'application/zip');
+    c.header('Content-Disposition', 'attachment; filename="carrel-skills.zip"');
+    c.header('Cache-Control', 'private, no-cache');
+    return c.body(await skillsZip(ctx));
+  });
+
+  return r;
+}

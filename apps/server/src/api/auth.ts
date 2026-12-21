@@ -12,9 +12,16 @@ import {
 } from '@carrel/shared';
 import type { Ctx } from '../services/context.js';
 import { hashPassword, hashToken, newToken, RateLimiter, verifyPassword } from '../lib/auth.js';
-import { HttpError, unauthorized } from '../lib/http.js';
+import { forbidden, HttpError, unauthorized } from '../lib/http.js';
 import { STARTED_AT, VERSION } from '../config.js';
 import { bodyOf, errors, json, newRouter, type AppEnv, type AuthUser } from './common.js';
+import {
+  checkAccessToken,
+  checkLink,
+  TOKEN_PREFIX,
+  tokenMay,
+  type LinkPurpose,
+} from '../services/tokens.js';
 import { addSource, requestScan } from '../services/sources.js';
 import { log } from '../lib/log.js';
 import { existsSync } from 'node:fs';
@@ -33,6 +40,21 @@ function allowsQueryToken(method: string, path: string): boolean {
   );
 }
 
+/** What a `?k=` file link can do: open one file or one item's content, or upload files. */
+function linkTarget(
+  method: string,
+  path: string,
+): { purpose: LinkPurpose; resource: string } | null {
+  if (method === 'GET' || method === 'HEAD') {
+    const file = /^\/api\/v1\/files\/([^/]+)$/.exec(path);
+    if (file) return { purpose: 'file', resource: file[1]! };
+    const item = /^\/api\/v1\/derived\/([^/]+)\/content$/.exec(path);
+    if (item) return { purpose: 'content', resource: item[1]! };
+  }
+  if (method === 'POST' && path === '/api/v1/uploads') return { purpose: 'upload', resource: '*' };
+  return null;
+}
+
 export function clientIp(c: Parameters<MiddlewareHandler>[0]): string {
   const xff = c.req.header('x-forwarded-for');
   if (xff) return xff.split(',')[0]!.trim();
@@ -47,15 +69,51 @@ export function clientIp(c: Parameters<MiddlewareHandler>[0]): string {
 
 export function authMiddleware(ctx: Ctx): MiddlewareHandler<AppEnv> {
   const touched = new Map<string, number>();
+  const badTokens = new RateLimiter(30, 60_000);
   return async (c, next) => {
     const path = c.req.path;
     if (PUBLIC_PATHS.has(path)) return next();
     let token: string | undefined;
+
+    // A signed file link stands on its own.
+    const linkKey = c.req.query('k');
+    if (linkKey) {
+      const target = linkTarget(c.req.method, path);
+      const who = target && (await checkLink(ctx, linkKey, target.purpose, target.resource));
+      if (!who)
+        throw new HttpError(
+          401,
+          'bad_link',
+          'This link has expired or isn’t valid. Get a new one.',
+        );
+      c.set('user', who.user);
+      c.set('accessToken', who);
+      return next();
+    }
+
     const authz = c.req.header('authorization');
     if (authz?.toLowerCase().startsWith('bearer ')) token = authz.slice(7).trim();
+    const fromHeader = !!token;
     if (!token) token = getCookie(c, COOKIE_NAME);
     if (!token && allowsQueryToken(c.req.method, path)) token = c.req.query('t') ?? undefined;
     if (!token) throw unauthorized();
+    if (token.startsWith(TOKEN_PREFIX)) {
+      // Never in a URL or cookie: file links (?k=) are for that.
+      if (!fromHeader) throw unauthorized('Send the access token in the Authorization header.');
+      const who = await checkAccessToken(ctx, token);
+      if (!who) {
+        if (!badTokens.hit(clientIp(c)))
+          throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait a minute.');
+        throw unauthorized('This access token isn’t valid. It may have been revoked.');
+      }
+      const may = tokenMay(who.scope, c.req.method, path.slice('/api/v1'.length));
+      if (may === 'scope')
+        throw forbidden('This access token can only read. Make one that can also change things.');
+      if (may === 'never') throw forbidden('Access tokens can’t do this. Use the Carrel app.');
+      c.set('user', who.user);
+      c.set('accessToken', who);
+      return next();
+    }
     const rows = await ctx.sql<{ session_id: string; id: string; name: string; email: string }[]>`
       select s.id as session_id, u.id, u.name, u.email from sessions s join users u on u.id = s.user_id
       where s.token_hash = ${hashToken(token)}`;

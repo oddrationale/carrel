@@ -1,6 +1,7 @@
 import { OpenAPIHono, z } from '@hono/zod-openapi';
 import { ApiErrorBody } from '@carrel/shared';
 import type { Ctx } from '../services/context.js';
+import type { TokenIdentity } from '../services/tokens.js';
 
 export interface AuthUser {
   id: string;
@@ -13,6 +14,8 @@ export type AppEnv = {
     user: AuthUser;
     sessionId: string;
     token: string;
+    /** Set when the request came with an access token or a file link instead of a session. */
+    accessToken?: TokenIdentity;
   };
 };
 

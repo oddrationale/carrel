@@ -42,10 +42,9 @@ describe('migration 0003_library_model', () => {
     const files = readdirSync(dir)
       .filter((f) => f.endsWith('.sql'))
       .sort();
-    expect(files.at(-1)).toBe('0003_library_model.sql');
     await sql`create extension if not exists pg_trgm`;
     await sql`create extension if not exists unaccent`;
-    for (const f of files.slice(0, -1)) await apply(f);
+    for (const f of files.filter((x) => x < '0003')) await apply(f);
 
     const [book] = await sql<{ id: string }[]>`
       insert into books (title, sort_title, norm_title, folder, cover_color) values ('Alice', 'Alice', 'alice', 'A/Alice', '#333')

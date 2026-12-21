@@ -52,6 +52,47 @@ export const sessions = pgTable('sessions', {
   lastSeenAt: ts('last_seen_at').notNull().defaultNow(),
 });
 
+/**
+ * Access tokens for outside agents and scripts (Settings, Connections). Only the hash is stored;
+ * revoking a token deletes its row, which also ends every file link made with it.
+ */
+export const accessTokens = pgTable('access_tokens', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  /** The last characters, to tell tokens apart */
+  hint: text('hint').notNull(),
+  scope: text('scope').$type<'read' | 'write'>().notNull().default('read'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  lastUsedAt: ts('last_used_at'),
+  /** The app that last connected with it, e.g. "claude-code" */
+  lastClient: text('last_client'),
+});
+
+/** What tokens changed in the library (MCP write tools), kept for 90 days. */
+export const tokenActivity = pgTable(
+  'token_activity',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenId: uuid('token_id').references(() => accessTokens.id, { onDelete: 'set null' }),
+    /** Kept so the list still makes sense after a token is revoked */
+    tokenName: text('token_name').notNull(),
+    client: text('client'),
+    tool: text('tool').notNull(),
+    /** e.g. "Added 12 cards" */
+    summary: text('summary').notNull(),
+    bookId: uuid('book_id').references(() => books.id, { onDelete: 'set null' }),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('token_activity_created_idx').on(t.createdAt)],
+);
+
 export const settings = pgTable('settings', {
   key: text('key').primaryKey(),
   value: jsonb('value').notNull(),
@@ -160,6 +201,8 @@ export interface StoredProvenance {
   voiceName?: string;
   costUsd?: number;
   note?: string;
+  /** The agent that made it, e.g. "Claude Code" */
+  agent?: string;
 }
 export interface StoredChapter {
   index: number;
@@ -463,6 +506,9 @@ export const jobs = pgTable(
     pauseReason: text('pause_reason'),
     /** Ceiling the owner would need to approve to finish (estimate of the rest + 10%, whole dollars) */
     suggestedCeilingUsd: doublePrecision('suggested_ceiling_usd'),
+    /** Who asked for it (jobs started through MCP), and what it made. */
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    result: jsonb('result').$type<Record<string, unknown>>(),
     cancelRequested: boolean('cancel_requested').notNull().default(false),
     createdAt: ts('created_at').notNull().defaultNow(),
     startedAt: ts('started_at'),
@@ -489,6 +535,8 @@ export const backups = pgTable(
     /** Object key in the bucket once the off-server copy is uploaded */
     remoteKey: text('remote_key'),
     remoteError: text('remote_error'),
+    /** Who asked for it ("Back up now" and MCP); null for scheduled backups. */
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: ts('created_at').notNull().defaultNow(),
     finishedAt: ts('finished_at'),
   },

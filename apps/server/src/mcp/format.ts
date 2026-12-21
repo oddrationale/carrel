@@ -1,0 +1,74 @@
+/** How the MCP tools write things down: short plain text with ids, sized for a model. */
+import type { BookSummary, Edition, Provenance } from '@carrel/shared';
+import { derivedKindLabel, editionName, provenanceLine } from '@carrel/shared';
+
+export const percent = (f: number) => `${Math.round(f * 100)}%`;
+
+/** 1:02:10 */
+export function clock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+export const authorsOf = (b: { authors: { name: string }[] }) =>
+  b.authors.map((a) => a.name).join(', ') || 'Unknown author';
+
+export function bookLine(b: BookSummary): string {
+  const kinds = [b.hasEbook && 'ebook', b.hasAudiobook && 'audiobook'].filter(Boolean).join(' + ');
+  const place = b.progress
+    ? ` · ${b.progress.kind === 'ebook' ? 'reading' : 'listening'}, ${percent(b.progress.fraction)} (${b.progress.label})`
+    : '';
+  return `- “${b.title}” by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place} · book_id: ${b.id}`;
+}
+
+export const madeLine = (p: Provenance | undefined): string => {
+  const s = provenanceLine(p);
+  return p?.costUsd ? `${s}, cost $${p.costUsd.toFixed(2)}` : s;
+};
+
+export function editionLine(e: Edition): string {
+  const parts = [
+    `“${e.title}”`,
+    editionName(e),
+    e.kind === 'ebook' ? (e.pageCount ? `${e.pageCount} pages` : '') : '',
+    e.kind === 'audiobook' ? `${clock(e.durationMs ?? 0)} long, ${e.format.toUpperCase()}` : '',
+    e.hasTranscript ? 'has a transcript' : '',
+    madeLine(e.provenance),
+    e.sourceEditionId ? `made from edition ${e.sourceEditionId}` : '',
+    e.progress ? `at ${percent(e.progress.fraction)} (${e.progress.label})` : '',
+    `edition_id: ${e.id}`,
+  ];
+  return parts.filter(Boolean).join(' · ');
+}
+
+export const kindLabel = derivedKindLabel;
+
+/** Search snippets are HTML with <mark>; show the hits as **bold** plain text. */
+export const plainSnippet = (html: string) =>
+  html
+    .replace(/<\/?mark>/g, '**')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&');
+
+export const count = (n: number, one: string, many = `${one}s`) =>
+  `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+const CLIENTS: [RegExp, string][] = [
+  [/^claude[-_ ]code/i, 'Claude Code'],
+  [/^codex/i, 'Codex'],
+  [/^claude/i, 'Claude'],
+  [/^chatgpt|^openai/i, 'ChatGPT'],
+];
+/** "claude-code" → "Claude Code"; an app Carrel doesn't know keeps the name it gave. */
+export function clientName(info: { name?: unknown; title?: unknown } | undefined): string | null {
+  const name = typeof info?.name === 'string' ? info.name.trim() : '';
+  for (const [re, label] of CLIENTS) if (re.test(name)) return label;
+  const title = typeof info?.title === 'string' ? info.title.trim() : '';
+  // oxlint-disable-next-line no-control-regex -- a client-supplied name shown in the apps
+  return (title || name).replace(/[\u0000-\u001f]/g, '').slice(0, 100) || null;
+}

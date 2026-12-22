@@ -1,4 +1,4 @@
-import type { Locator } from '@carrel/client';
+import { readOnFrom, type Locator } from '@carrel/client';
 import { dark, light, type Palette } from '@carrel/ui-tokens';
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -134,6 +134,9 @@ export default function ReaderScreen() {
   const pending = useRef<Relocate | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quietUntil = useRef(0);
+  /** Opened at a search hit or citation: the reading place stays put until they read on from there. */
+  const visiting = useRef(hasHit);
+  const visited = useRef<number | null>(null);
   const savedOnce = useRef(false);
 
   const pal = paletteFor(prefs.theme);
@@ -268,6 +271,12 @@ export default function ReaderScreen() {
       case 'relocate': {
         const r = msg as unknown as Relocate;
         setLoc(r);
+        if (visiting.current) {
+          const settling = !ready || Date.now() < quietUntil.current;
+          if (settling || visited.current === null) visited.current = r.fraction;
+          if (!readOnFrom(visited.current, r.fraction)) break;
+          visiting.current = false;
+        }
         if (Date.now() < quietUntil.current) break;
         pending.current = r;
         if (timer.current) clearTimeout(timer.current);

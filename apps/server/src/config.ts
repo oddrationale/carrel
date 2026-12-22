@@ -59,6 +59,19 @@ export interface Config {
   maxUploadBytes?: number;
   /** Skill folders offered to agents over MCP (SKILLS_DIR); default the repo's `skills/` folder. */
   skillsDir?: string;
+  /**
+   * Where the librarian's agent service listens (AGENT_URL, e.g. http://agent:3100). Without it there
+   * is no librarian. The role `all` starts one itself.
+   */
+  agentUrl?: string;
+  /** Port the role `agent` listens on (AGENT_PORT, default 3100). */
+  agentPort?: number;
+  /** How the agent service reaches this server (INTERNAL_URL, default http://127.0.0.1:PORT). */
+  internalUrl?: string;
+  /** The model provider: OpenRouter, or another address that speaks the same API. */
+  openrouterBaseUrl?: string;
+  /** Use this key instead of one saved in Settings (OPENROUTER_API_KEY). */
+  openrouterApiKey?: string;
 }
 
 export interface S3Config {
@@ -149,6 +162,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       env.UPLOAD_DIR ?? path.join(env.LIBRARY_DIR ?? '/data/library', '.carrel-uploads'),
     ),
     maxUploadBytes: int(env.UPLOAD_MAX_MB, 4096) * 1024 * 1024,
+    ...(env.AGENT_URL?.trim() ? { agentUrl: env.AGENT_URL.trim().replace(/\/+$/, '') } : {}),
+    agentPort: int(env.AGENT_PORT, 3100),
+    internalUrl: (env.INTERNAL_URL?.trim() || `http://127.0.0.1:${env.PORT ?? 3000}`).replace(
+      /\/+$/,
+      '',
+    ),
+    openrouterBaseUrl: (env.OPENROUTER_BASE_URL?.trim() || 'https://openrouter.ai/api/v1').replace(
+      /\/+$/,
+      '',
+    ),
+    ...(env.OPENROUTER_API_KEY?.trim() ? { openrouterApiKey: env.OPENROUTER_API_KEY.trim() } : {}),
     skillsDir: path.resolve(
       env.SKILLS_DIR ?? firstExisting([path.resolve(SERVER_ROOT, '../../skills'), '/app/skills']),
     ),

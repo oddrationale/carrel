@@ -2,14 +2,7 @@ import type { BookSummary, CarrelClient, Passage } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  TextInput,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 
 import { useCoverSource, useLibraryHome, useQueryKey, useSearch } from '@/api/queries';
 import { BookRow } from '@/components/BookRow';
@@ -20,10 +13,12 @@ import { Icon } from '@/components/Icon';
 import { GroupLabel } from '@/components/ListRow';
 import { ProgressBar } from '@/components/ProgressBar';
 import { LargeTitleScreen } from '@/components/Screen';
+import { SearchField } from '@/components/SearchField';
 import { Snippet } from '@/components/Snippet';
-import { FONT_FAMILY, Text } from '@/components/Text';
+import { Text } from '@/components/Text';
 import { playBook } from '@/audio/nowPlaying';
 import { authorLine, clock } from '@/lib/format';
+import { LibrarianButton, useLibrarian } from '@/librarian/entry';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -35,46 +30,6 @@ function useDebounced<T>(value: T, ms: number) {
     return () => clearTimeout(t);
   }, [value, ms]);
   return v;
-}
-
-/** Search field (prototype `.search`): 52dp pill on surface-2. */
-function SearchField({ value, onChange }: { value: string; onChange: (s: string) => void }) {
-  const { colors } = useTheme();
-  return (
-    <View className="mx-4 h-[52px] flex-row items-center gap-2 rounded-full bg-surface-2 pl-4 pr-1">
-      <Icon name="search" size={22} color={colors['text-muted']} />
-      <TextInput
-        value={value}
-        onChangeText={onChange}
-        placeholder="Search books, authors and text"
-        placeholderTextColor={colors['text-muted']}
-        selectionColor={colors.primary}
-        cursorColor={colors.primary}
-        returnKeyType="search"
-        autoCorrect={false}
-        accessibilityLabel="Search books, authors and text"
-        style={{
-          flex: 1,
-          height: 48,
-          fontFamily: FONT_FAMILY,
-          fontSize: 16,
-          color: colors.text,
-          paddingVertical: 0,
-          paddingHorizontal: 0,
-        }}
-      />
-      {value ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Clear search"
-          onPress={() => onChange('')}
-          className="h-12 w-12 items-center justify-center"
-        >
-          <Icon name="close" size={20} color={colors['text-muted']} />
-        </Pressable>
-      ) : null}
-    </View>
-  );
 }
 
 function ShelfItem({
@@ -360,6 +315,7 @@ function SearchResults({ q }: { q: string }) {
 export default function LibraryScreen() {
   const { width } = useWindowDimensions();
   const home = useLibraryHome();
+  const librarian = useLibrarian();
   const qc = useQueryClient();
   const key = useQueryKey();
   const [query, setQuery] = useState('');
@@ -379,11 +335,16 @@ export default function LibraryScreen() {
   return (
     <LargeTitleScreen
       title="Library"
+      actions={librarian.on ? <LibrarianButton name={librarian.name} /> : undefined}
       refreshing={refreshing}
       onRefresh={refresh}
       sticky={
         <View className="pb-3">
-          <SearchField value={query} onChange={setQuery} />
+          <SearchField
+            value={query}
+            onChange={setQuery}
+            placeholder="Search books, authors and text"
+          />
         </View>
       }
     >

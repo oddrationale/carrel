@@ -24,6 +24,7 @@ import { Cover } from '../components/Cover';
 import { EmptyState, PageLoading } from '../components/ui';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
+import { LibrarianButton } from '../librarian/context';
 import { usePref } from '../lib/prefs';
 import { authorLine, clock, plural } from '../lib/format';
 import { audio } from '../audio/engine';
@@ -86,7 +87,10 @@ export function LibraryPage() {
   return (
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-5">
-        <h1 className="text-display lg:hidden">Library</h1>
+        <div className="flex items-center justify-between lg:hidden">
+          <h1 className="text-display">Library</h1>
+          <LibrarianButton />
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <form
             role="search"
@@ -146,6 +150,9 @@ export function LibraryPage() {
               </Link>
             </div>
           )}
+          <span className="hidden lg:block">
+            <LibrarianButton />
+          </span>
         </div>
       </header>
 

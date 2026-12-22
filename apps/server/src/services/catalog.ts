@@ -64,6 +64,8 @@ export async function patchBook(ctx: Ctx, id: string, req: PatchBookRequest): Pr
       await tx`update books set year = ${req.year} where id = ${id}::uuid`;
     if (req.description !== undefined)
       await tx`update books set description = ${req.description} where id = ${id}::uuid`;
+    if (req.spoilerProtection !== undefined)
+      await tx`update books set spoiler_protection = ${req.spoilerProtection} where id = ${id}::uuid`;
     await tx`update books set updated_at = now() where id = ${id}::uuid`;
   });
   if (req.title !== undefined || req.authors !== undefined) await moveBookFolder(ctx, id);

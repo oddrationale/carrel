@@ -61,7 +61,7 @@ export function ConnectionsPage() {
       <p className="max-w-[60ch] text-body text-text-muted">
         Connect an AI agent you already use, such as Claude, ChatGPT or Codex. It can look things up
         in your library, make flashcards and write notes. The agent runs on your own account with
-        its maker; Carrel itself never calls an AI service.
+        its maker.
       </p>
 
       {apps.length > 0 && (

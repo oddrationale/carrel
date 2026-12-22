@@ -61,7 +61,7 @@ env = { SAMPLES_SMALL = "1" }
 run = "scripts/fetch-samples.sh data/sources"
 
 [tasks.dev]
-description = "Run the server and worker on http://localhost:3000 against the dev database"
+description = "Run the server, worker and librarian on http://localhost:3000 against the dev database"
 depends = ["db"]
 dir = "{{config_root}}/apps/server"
 env = { DATABASE_URL = "postgres://carrel:carrel@localhost:55432/carrel", PUBLIC_URL = "http://localhost:3000", SESSION_SECRET = "dev-only-not-secret", LIBRARY_DIR = "{{config_root}}/data/library", SOURCES_DIR = "{{config_root}}/data/sources", PORT = "3000" }

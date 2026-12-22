@@ -1,5 +1,6 @@
 export * from './schemas.js';
 export * as schemas from './schemas.js';
+export * from './librarian.js';
 export {
   formatInterval,
   formatDurationLabel,

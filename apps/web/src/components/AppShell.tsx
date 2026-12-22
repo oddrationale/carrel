@@ -5,6 +5,7 @@ import { api, qk } from '../lib/api';
 import { LibraryGlyph, Wordmark } from './icons';
 import { MiniPlayer } from '../audio/MiniPlayer';
 import { useAudio } from '../audio/engine';
+import { LibrarianPanel } from '../librarian/context';
 
 function useCounts() {
   const summary = useQuery({
@@ -169,6 +170,7 @@ export function AppShell() {
         </main>
         {showMini && <MiniPlayer />}
       </div>
+      <LibrarianPanel />
       <BottomNav />
     </div>
   );

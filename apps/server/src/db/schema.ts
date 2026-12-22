@@ -182,6 +182,8 @@ export const books = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow(),
     /** Set while the book is in the trash; the worker deletes it for good TRASH_DAYS later. */
     deletedAt: ts('deleted_at'),
+    /** Whether the librarian keeps to what the owner has read (null = by the kind of book) */
+    spoilerProtection: boolean('spoiler_protection'),
     /** The owner's pick of which ebook and audiobook open (null = Carrel chooses). */
     preferredEbookId: uuid('preferred_ebook_id').references((): AnyPgColumn => editions.id, {
       onDelete: 'set null',
@@ -670,4 +672,66 @@ export const derivedVersions = pgTable(
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [uniqueIndex('derived_versions_item_idx').on(t.itemId, t.version)],
+);
+
+// ---------------------------------------------------------------------------
+// The librarian: chats. What the agent itself remembers of them is in its own schema (`agent`).
+// ---------------------------------------------------------------------------
+
+export interface StoredChatStep {
+  id: string;
+  tool: string;
+  label: string;
+  status: 'running' | 'done' | 'failed';
+}
+export interface StoredApproval {
+  id: string;
+  actions: { tool: string; title: string; details: [string, string][] }[];
+}
+
+export const chats = pgTable(
+  'chats',
+  {
+    /** Also the agent's thread id */
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** null = about the whole library */
+    bookId: uuid('book_id').references(() => books.id, { onDelete: 'cascade' }),
+    title: text('title').notNull().default(''),
+    /** The agent waits for a yes or no */
+    approval: jsonb('approval').$type<StoredApproval>(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    lastActivityAt: ts('last_activity_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('chats_activity_idx').on(t.userId, t.lastActivityAt),
+    index('chats_book_idx').on(t.bookId),
+  ],
+);
+
+export const chatMessages = pgTable(
+  'chat_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    chatId: uuid('chat_id')
+      .notNull()
+      .references(() => chats.id, { onDelete: 'cascade' }),
+    seq: bigserial('seq', { mode: 'number' }).notNull(),
+    role: text('role').$type<'user' | 'librarian'>().notNull(),
+    /** Markdown, with citations as cite: links */
+    text: text('text').notNull().default(''),
+    steps: jsonb('steps').$type<StoredChatStep[]>().notNull().default([]),
+    status: text('status')
+      .$type<'running' | 'done' | 'stopped' | 'failed'>()
+      .notNull()
+      .default('done'),
+    errorCode: text('error_code'),
+    model: text('model'),
+    /** What the provider charged for this reply, as it reported it */
+    costUsd: doublePrecision('cost_usd'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('chat_messages_chat_idx').on(t.chatId, t.seq)],
 );

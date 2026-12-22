@@ -23,6 +23,13 @@ const ICONS = {
   chevronRight: [{ d: 'M9.5 6l6 6-6 6' }],
   chevronDown: [{ d: 'M6 9.5l6 6 6-6' }],
   back: [{ d: 'M14.5 6l-6 6 6 6' }],
+  arrowUp: [{ d: 'M12 19V5M6 11l6-6 6 6' }],
+  /** A clock with an arrow back round it: earlier chats. */
+  history: [
+    { d: 'M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5' },
+    { d: 'M3.5 4v4.5H8' },
+    { d: 'M12 7.5V12l3 2' },
+  ],
   close: [{ d: 'M6 6l12 12' }, { d: 'M18 6L6 18' }],
   search: [{ d: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z' }, { d: 'M20 20l-4-4' }],
   check: [{ d: 'M5 12.5l4.5 4.5L19 7' }],

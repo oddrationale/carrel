@@ -145,7 +145,8 @@ function parseParagraph(lines: string[]): MdInline[] {
   return mergeText(out);
 }
 
-const SAFE_URL = /^(https?:\/\/|mailto:)/i;
+// `cite:` links are the librarian’s citations: the apps show them as chips, never as web links.
+const SAFE_URL = /^(https?:\/\/|mailto:|cite:)/i;
 
 export function parseInline(src: string): MdInline[] {
   const out: MdInline[] = [];

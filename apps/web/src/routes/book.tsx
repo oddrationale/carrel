@@ -21,6 +21,7 @@ import {
   Server,
   Trash2,
   X,
+  Sparkles,
 } from 'lucide-react';
 import {
   derivedKindLabel,
@@ -42,6 +43,7 @@ import { EmptyState, PageLoading, ProgressBar, Spinner } from '../components/ui'
 import { PauseGlyph, PlayGlyph } from '../components/icons';
 import { audio, chapterInfo, useAudio } from '../audio/engine';
 import { authorLine, bytes, clock, left, pct, plural } from '../lib/format';
+import { useLibrarian } from '../librarian/context';
 import { NewShelfDialog } from './library';
 import { goesPast } from './notes';
 
@@ -304,6 +306,7 @@ function Actions({
   const a = useAudio();
   const thisPlaying = !!audiobook && a.editionId === audiobook.id && a.playing;
   const say = useSnack();
+  const librarian = useLibrarian();
   if (!ebook && !audiobook) {
     return (
       <p className="text-caption text-text-muted">
@@ -338,6 +341,16 @@ function Actions({
         >
           {thisPlaying ? <PauseGlyph size={20} /> : <Headphones size={22} strokeWidth={1.75} />}
           {thisPlaying ? 'Pause' : 'Listen'}
+        </button>
+      )}
+      {librarian.on && (
+        <button
+          type="button"
+          className="btn btn-tonal min-w-[148px] flex-1 sm:flex-none"
+          data-testid="ask-btn"
+          onClick={() => librarian.ask({ id: book.id, title: book.title })}
+        >
+          <Sparkles size={20} strokeWidth={1.75} className="text-primary" /> Ask {librarian.name}
         </button>
       )}
     </div>

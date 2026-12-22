@@ -35,6 +35,9 @@ itself.
   each and offers to jump you to the right spot. It never jumps without asking.
 - **Read along.** Follow the highlighted text as the narration plays. Tap a sentence to jump the audio
   there.
+- **Ask the librarian (optional).** Ask about a book or your whole library and get answers that cite the passage,
+  without spoilers past your place. It makes flashcards and notes too. Off until you add your own
+  [OpenRouter](https://openrouter.ai) key and turn it on.
 - **Use it from your own AI agent (optional).** Carrel is an [MCP](https://modelcontextprotocol.io) server.
   Connect Claude, ChatGPT, Claude Code or Codex and ask it to find a passage, make flashcards or write
   chapter notes that stop where you are in the book. It comes with [skills](skills) for doing these well.
@@ -53,7 +56,7 @@ itself.
 ## Get started
 
 You need a machine that can run Docker (a home server, a NAS or a small VPS) and a folder of
-books. Carrel runs as three containers: the server, a background worker and Postgres.
+books. Carrel runs as four containers: the server, a background worker, the librarian and Postgres.
 
 ```sh
 git clone https://github.com/oddrationale/carrel.git
@@ -95,7 +98,9 @@ New native features come as a new APK in Releases.
 ## Your data and AI
 
 - Your books, reading positions and flashcards stay on your server.
-- Carrel itself never calls an AI service. If you connect an agent, the text it reads goes to that agent's
+- The librarian is off until you turn it on. While it's on, the passages it reads to answer you go to OpenRouter and
+  the model you picked, under your own key.
+- Nothing else in Carrel calls an AI service. If you connect an agent, the text it reads goes to that agent's
   provider, under your own account with them.
 - You connect each agent yourself in Settings → Connections, by signing in or with an access token: read
   only, or read and write. You can see what it changed and disconnect it at any time. It can't delete books

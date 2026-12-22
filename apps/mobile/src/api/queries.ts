@@ -154,6 +154,43 @@ export function useTokenActivity() {
   });
 }
 
+// ---------------------------------------------------------------------------
+// The librarian. Everything under 'librarian' is refreshed when a reply ends.
+// ---------------------------------------------------------------------------
+
+export function useChats(q: string) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'librarian', 'chats', q],
+    queryFn: () => client.chats(q ? { q } : {}),
+    placeholderData: (prev) => prev,
+    staleTime: 0,
+  });
+}
+
+export function useLibrarianModels(enabled: boolean) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'librarian-models'],
+    queryFn: () => client.librarianModels(),
+    staleTime: 3600_000,
+    enabled,
+  });
+}
+
+export function useLibrarianMemory(enabled: boolean) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'librarian', 'memory'],
+    queryFn: () => client.librarianMemory(),
+    staleTime: 0,
+    enabled,
+  });
+}
+
 export function useAlignment(
   audioEditionId: string | undefined,
   ebookEditionId: string | undefined,

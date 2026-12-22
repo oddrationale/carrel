@@ -128,10 +128,13 @@ export function LargeTitleScreen({
 /** Small top bar (64dp) for stack screens: back button + optional title. */
 export function TopBar({
   title,
+  subtitle,
   onBack,
   actions,
 }: {
   title?: string;
+  /** A line under the title */
+  subtitle?: ReactNode;
   onBack?: () => void;
   actions?: ReactNode;
 }) {
@@ -140,12 +143,13 @@ export function TopBar({
     <View className="bg-bg" style={{ paddingTop: insets.top }}>
       <View className="flex-row items-center gap-1 px-1" style={{ height: BAR }}>
         {onBack ? <IconButton icon="back" label="Back" onPress={onBack} /> : null}
-        <View className="ml-3 flex-1">
+        <View className={`flex-1 ${subtitle ? 'ml-1' : 'ml-3'}`}>
           {title ? (
-            <Text variant="bar-title" numberOfLines={1}>
+            <Text variant={subtitle ? 'body-strong' : 'bar-title'} numberOfLines={1}>
               {title}
             </Text>
           ) : null}
+          {subtitle}
         </View>
         {actions}
       </View>

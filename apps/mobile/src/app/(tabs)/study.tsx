@@ -18,6 +18,7 @@ import { Icon } from '@/components/Icon';
 import { GroupLabel, Tag } from '@/components/ListRow';
 import { LargeTitleScreen } from '@/components/Screen';
 import { Text } from '@/components/Text';
+import { LibrarianButton, useLibrarian } from '@/librarian/entry';
 import { nextDueCaption, plural } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -193,6 +194,7 @@ function StatsBlock({ stats }: { stats: StudyStats }) {
 
 export default function StudyScreen() {
   const summary = useStudySummary();
+  const librarian = useLibrarian();
   const decks = useDecks();
   const stats = useStudyStats();
   const books = useBooks({ sort: 'title', limit: 500 });
@@ -210,6 +212,7 @@ export default function StudyScreen() {
   return (
     <LargeTitleScreen
       title="Study"
+      actions={librarian.on ? <LibrarianButton name={librarian.name} /> : undefined}
       refreshing={refreshing}
       onRefresh={async () => {
         setRefreshing(true);

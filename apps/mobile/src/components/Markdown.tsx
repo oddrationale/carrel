@@ -1,5 +1,12 @@
-import { parseMarkdown, type MdBlock, type MdInline } from '@carrel/client';
-import { type ReactNode, useMemo } from 'react';
+import {
+  CITE_SCHEME,
+  inlineText,
+  parseMarkdown,
+  quotesIn,
+  type MdBlock,
+  type MdInline,
+} from '@carrel/client';
+import { createContext, type ReactNode, useContext, useMemo } from 'react';
 import { Linking, Platform, View } from 'react-native';
 
 import { useTheme } from '@/theme/ThemeProvider';
@@ -8,13 +15,23 @@ import { Text } from './Text';
 
 const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
 
+type OnCite = (code: string, quotes: string[]) => void;
+/** Opens a citation; without it (outside the librarian) a citation is plain words. */
+const Cite = createContext<OnCite | undefined>(undefined);
+/** The paragraph a citation is in: what it quotes gets underlined in the book. */
+const Around = createContext('');
+
 /**
  * Summaries and notes in Markdown, drawn with native Text (no HTML, no WebView): headings,
  * paragraphs, nested lists, quotes, code, rules, and inline strong, emphasis, code and links.
  */
-export function Markdown({ source }: { source: string }) {
+export function Markdown({ source, onCite }: { source: string; onCite?: OnCite }) {
   const blocks = useMemo(() => parseMarkdown(source), [source]);
-  return <Blocks blocks={blocks} />;
+  return (
+    <Cite.Provider value={onCite}>
+      <Blocks blocks={blocks} />
+    </Cite.Provider>
+  );
 }
 
 function Blocks({ blocks }: { blocks: MdBlock[] }) {
@@ -42,9 +59,11 @@ function Block({ b }: { b: MdBlock }) {
       );
     case 'p':
       return (
-        <Text>
-          <Inlines c={b.c} />
-        </Text>
+        <Around.Provider value={inlineText(b.c)}>
+          <Text>
+            <Inlines c={b.c} />
+          </Text>
+        </Around.Provider>
       );
     case 'list':
       return (
@@ -107,6 +126,10 @@ function Inlines({ c }: { c: MdInline[] }): ReactNode {
           </Text>
         );
       case 'link':
+        if (x.href.startsWith(CITE_SCHEME))
+          return (
+            <Citation key={i} code={x.href.slice(CITE_SCHEME.length)} label={inlineText(x.c)} />
+          );
         return (
           <Text
             key={i}
@@ -120,4 +143,23 @@ function Inlines({ c }: { c: MdInline[] }): ReactNode {
         );
     }
   });
+}
+
+/** A span rather than a view, so it wraps with the sentence it belongs to. */
+function Citation({ code, label }: { code: string; label: string }) {
+  const { colors } = useTheme();
+  const onCite = useContext(Cite);
+  const around = useContext(Around);
+  if (!onCite) return label;
+  return (
+    <Text
+      variant="caption"
+      accessibilityRole="link"
+      accessibilityHint="Opens the book there"
+      onPress={() => onCite(code, quotesIn(around))}
+      style={{ backgroundColor: colors.tonal, color: colors.primary, fontWeight: '500' }}
+    >
+      {`\u00a0${label}\u00a0`}
+    </Text>
+  );
 }

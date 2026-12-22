@@ -345,6 +345,13 @@ describe('API smoke test', () => {
       theme: 'system',
       monthlyLimitUsd: 10,
       openrouterKeySet: false,
+      librarian: {
+        available: false,
+        on: false,
+        keySet: false,
+        model: 'anthropic/claude-sonnet-5.6',
+        monthUsd: 0,
+      },
     });
     for (let i = 0; i < 12; i++)
       await call('POST', '/api/v1/cards', { bookId, question: `Q${i}`, answer: `A${i}` });

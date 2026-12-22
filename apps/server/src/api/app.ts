@@ -9,6 +9,7 @@ import { VERSION } from '../config.js';
 import { authMiddleware, authRoutes } from './auth.js';
 import { apiRoutes } from './routes.js';
 import { aiRoutes } from './ai-routes.js';
+import { librarianRoutes } from './librarian-routes.js';
 import { dataRoutes } from './data-routes.js';
 import { libraryRoutes } from './library-routes.js';
 import { connectionRoutes } from './connection-routes.js';
@@ -86,6 +87,7 @@ export function createApp(ctx: Ctx) {
   app.route('/api/v1', libraryRoutes(ctx));
   app.route('/api/v1', connectionRoutes(ctx));
   app.route('/api/v1', oauthApiRoutes(ctx));
+  app.route('/api/v1', librarianRoutes(ctx));
 
   // MCP for outside agents (its own bearer-token check), and OAuth for the ones that sign in. Other
   // discovery addresses answer a plain 404 instead of the web app's page.

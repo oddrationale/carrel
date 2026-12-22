@@ -21,7 +21,7 @@ import {
   type RelocateEvent,
   type SearchHit,
 } from '@carrel/reader';
-import type { BookDetail, Progress } from '@carrel/shared';
+import { readOnFrom, type BookDetail, type Progress } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { readerRoute } from '../router';
 import { usePref } from '../lib/prefs';
@@ -264,7 +264,9 @@ function ReaderView({
         : saved?.locator
           ? { cfi: saved.locator.cfi, href: saved.locator.href, fraction: saved.locator.fraction }
           : null;
-    // A search hit is a peek: don't move the saved place until the reader scrolls on from it.
+    // A search hit or citation is a visit: the saved place stays until they read on from it.
+    let visiting = !!hit;
+    let visited: number | null = null;
     saveAfter.current = hit ? Number.POSITIVE_INFINITY : 0;
     setFromHit(!!hit);
     const r = createReader(el, {
@@ -275,6 +277,11 @@ function ReaderView({
       onRelocate(e) {
         latest.current = e;
         setLoc(e);
+        if (visiting) {
+          if (Date.now() < saveAfter.current || visited === null) visited = e.fraction;
+          if (!readOnFrom(visited, e.fraction)) return;
+          visiting = false;
+        }
         if (Date.now() < saveAfter.current) return;
         dirty.current = true;
         window.clearTimeout(saveTimer.current);

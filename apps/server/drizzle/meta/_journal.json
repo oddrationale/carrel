@@ -57,6 +57,13 @@
       "when": 1797897317409,
       "tag": "0007_oauth_sign_in",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797912070189,
+      "tag": "0008_librarian_chats",
+      "breakpoints": true
     }
   ]
 }

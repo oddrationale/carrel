@@ -6,6 +6,7 @@ import { hasRetention, type DeckSummary, type StudyStats } from '@carrel/shared'
 import { api, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { EmptyState, PageLoading } from '../components/ui';
+import { LibrarianButton } from '../librarian/context';
 import { nextDueCaption, plural } from '../lib/format';
 
 export function StudyPage() {
@@ -29,7 +30,10 @@ export function StudyPage() {
 
   return (
     <div className="flex flex-col gap-8">
-      <h1 className="text-display">Study</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-display">Study</h1>
+        <LibrarianButton />
+      </div>
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px]">
         <div className="@container flex min-w-0 flex-col gap-8">
           {s.due > 0 ? (

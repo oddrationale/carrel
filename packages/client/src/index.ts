@@ -72,6 +72,15 @@ import type {
   OAuthDecisionResponse,
   OAuthRequestResponse,
   TokenActivityResponse,
+  Chat,
+  ChatDetail,
+  ChatsQuery,
+  ChatsResponse,
+  Citation,
+  LibrarianMemory,
+  LibrarianModelsResponse,
+  LibrarianSettings,
+  RunChatRequest,
 } from '@carrel/shared';
 
 export type * from '@carrel/shared';
@@ -90,7 +99,18 @@ export {
   scopeDetail,
   scopeLabel,
   TOKEN_PLACEHOLDER,
+  CITE_SCHEME,
+  chatSuggestions,
+  chatToResume,
+  groupChats,
+  hideOpenLink,
+  modelPrice,
+  shownSteps,
+  shortTitle,
+  quotesIn,
+  readOnFrom,
 } from '@carrel/shared';
+export { ChatSession, type ChatState } from './chat.js';
 export type { MdBlock, MdInline } from '@carrel/shared';
 
 export const API_PREFIX = '/api/v1';
@@ -123,6 +143,8 @@ export interface ClientOptions {
   credentials?: RequestCredentials;
   /** Custom fetch (tests, RN polyfills). Defaults to globalThis.fetch. */
   fetch?: typeof fetch;
+  /** A fetch that gives the body as it arrives, for the librarian's replies (React Native: expo/fetch). */
+  streamFetch?: typeof fetch;
   /** Called on any 401 response, e.g. to send the user to sign-in. */
   onUnauthorized?: (err: ApiError) => void;
 }
@@ -201,6 +223,43 @@ export function createClient(opts: ClientOptions) {
   const put = <T>(path: string, body: unknown) => request<T>('PUT', path, body);
   const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, body);
   const del = <T>(path: string) => request<T>('DELETE', path);
+
+  /** A request answered with server-sent events, returned as soon as it starts. */
+  async function events(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const headers: Record<string, string> = { Accept: 'text/event-stream' };
+    const token = opts.getToken?.();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    let res: Response;
+    try {
+      res = await (opts.streamFetch ?? doFetch)(`${base}${API_PREFIX}${path}`, {
+        method,
+        headers,
+        credentials: opts.credentials ?? 'include',
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        ...(signal ? { signal } : {}),
+      });
+    } catch (e) {
+      throw new ApiError(0, 'network_error', e instanceof Error ? e.message : 'Network error', e);
+    }
+    if (res.ok) return res;
+    const data = (await res.json().catch(() => undefined)) as
+      | { error?: { code?: string; message?: string } }
+      | undefined;
+    const err = new ApiError(
+      res.status,
+      data?.error?.code ?? `http_${res.status}`,
+      data?.error?.message ?? `Request failed (${res.status})`,
+      data,
+    );
+    if (res.status === 401) opts.onUnauthorized?.(err);
+    throw err;
+  }
 
   /** POST /uploads with the file as the raw body. */
   async function uploadFile(name: string, body: Blob | ArrayBuffer | Uint8Array): Promise<Upload> {
@@ -371,6 +430,28 @@ export function createClient(opts: ClientOptions) {
       post<OAuthDecisionResponse>('/oauth/request', body),
     /** A zip of the skill folders, for agents that load skills from disk. */
     skillsUrl: () => mediaUrl(`${API_PREFIX}/skills.zip`),
+
+    // The librarian
+    saveLibrarianKey: (key: string) => put<LibrarianSettings>('/librarian/key', { key }),
+    deleteLibrarianKey: () => del<LibrarianSettings>('/librarian/key'),
+    librarianModels: () => get<LibrarianModelsResponse>('/librarian/models'),
+    librarianMemory: () => get<LibrarianMemory>('/librarian/memory'),
+    clearLibrarianMemory: () => del<OkResponse>('/librarian/memory'),
+    /** Where a citation points; `quotes` are words quoted beside it, to underline there. */
+    citation: (code: string, quotes: string[] = []) =>
+      get<Citation>(
+        `/librarian/citations/${enc(code)}${quotes.length ? `?${quotes.map((q) => `quote=${enc(q)}`).join('&')}` : ''}`,
+      ),
+    chats: (query?: ChatsQuery) => get<ChatsResponse>('/chats', query as Query),
+    createChat: (bookId?: string) => post<ChatDetail>('/chats', bookId ? { bookId } : {}),
+    chat: (id: string) => get<ChatDetail>(`/chats/${enc(id)}`),
+    renameChat: (id: string, title: string) => patch<Chat>(`/chats/${enc(id)}`, { title }),
+    deleteChat: (id: string) => del<OkResponse>(`/chats/${enc(id)}`),
+    stopChat: (id: string) => post<OkResponse>(`/chats/${enc(id)}/stop`),
+    runChat: (id: string, body: RunChatRequest, signal?: AbortSignal) =>
+      events('POST', `/chats/${enc(id)}/runs`, body, signal),
+    followChat: (id: string, signal?: AbortSignal) =>
+      events('GET', `/chats/${enc(id)}/stream`, undefined, signal),
 
     // Left from Carrel's own narration: what it cost, and removing a saved key
     spending: () => get<AiSpending>('/ai/spending'),

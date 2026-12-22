@@ -39,6 +39,7 @@ import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { authorLine, bytes, clock, minutesLeft, percent, plural } from '@/lib/format';
 import { openReader, readEdition } from '@/lib/navigation';
+import { AskFab, useLibrarian } from '@/librarian/entry';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -241,6 +242,8 @@ export default function BookScreen() {
   const [acting, setActing] = useState<Edition | null>(null);
   const [, force] = useState(0);
   const [starting, setStarting] = useState(false);
+  const librarian = useLibrarian();
+  const [scrolled, setScrolled] = useState(false);
 
   if (!book) {
     return (
@@ -455,7 +458,12 @@ export default function BookScreen() {
         onBack={() => router.back()}
         actions={<IconButton icon="more" label="More options" onPress={() => setSheet('menu')} />}
       />
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
+      <ScrollView
+        // Room under the last row for the button that floats over it.
+        contentContainerStyle={{ paddingBottom: insets.bottom + (librarian.on ? 96 : 32) }}
+        scrollEventThrottle={32}
+        onScroll={(e) => setScrolled(e.nativeEvent.contentOffset.y > 24)}
+      >
         <View className="flex-row gap-4 px-4 pt-1">
           <Cover
             title={book.title}
@@ -652,6 +660,7 @@ export default function BookScreen() {
           />
         </View>
       </ScrollView>
+      {librarian.on ? <AskFab name={librarian.name} book={book} collapsed={scrolled} /> : null}
 
       <Sheet
         visible={sheet === 'menu'}

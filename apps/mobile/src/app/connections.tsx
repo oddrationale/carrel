@@ -192,7 +192,7 @@ export default function ConnectionsScreen() {
         <Text muted className="px-4 pt-2">
           Connect an AI agent you already use, such as Claude, ChatGPT or Codex. It can look things
           up in your library, make flashcards and write notes. The agent runs on your own account
-          with its maker; Carrel itself never calls an AI service.
+          with its maker.
         </Text>
 
         {loadError ? (

@@ -5,6 +5,7 @@ import type { BookDetail, Job } from '@carrel/shared';
 import { api, qk, queryClient } from '../lib/api';
 import { useSyncTheme } from '../lib/theme';
 import { audio } from '../audio/engine';
+import { LibrarianProvider } from '../librarian/context';
 
 const ACTIVE = new Set(['queued', 'running', 'paused']);
 
@@ -102,5 +103,9 @@ export function AuthedLayout() {
   useEffect(() => {
     void audio.restore();
   }, []);
-  return <Outlet />;
+  return (
+    <LibrarianProvider>
+      <Outlet />
+    </LibrarianProvider>
+  );
 }

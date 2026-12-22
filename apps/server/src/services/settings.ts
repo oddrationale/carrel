@@ -1,5 +1,6 @@
 import type { Settings, PatchSettingsRequest } from '@carrel/shared';
 import type { Ctx } from './context.js';
+import { checkCanTurnOn, librarianSettings, putSetting } from './librarian/provider.js';
 import { DEFAULT_MONTHLY_LIMIT_USD, narrationGone, savedKey } from './ai-leftovers.js';
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -28,6 +29,7 @@ export async function getSettings(ctx: Ctx): Promise<Settings> {
   const key = await savedKey(ctx);
   s.openrouterKeySet = key.set;
   if (key.hint) s.openrouterKeyHint = key.hint;
+  s.librarian = await librarianSettings(ctx);
   return s;
 }
 
@@ -40,10 +42,11 @@ export async function patchSettings(ctx: Ctx, patch: PatchSettingsRequest): Prom
   if (patch.monthlyLimitUsd !== undefined)
     entries.push(['monthlyLimitUsd', Math.round(patch.monthlyLimitUsd * 100) / 100]);
   if (patch.aiEnabled) throw narrationGone();
-  for (const [key, value] of entries) {
-    await ctx.sql`
-      insert into settings (key, value, updated_at) values (${key}, ${ctx.sql.json(value as never)}, now())
-      on conflict (key) do update set value = excluded.value, updated_at = now()`;
+  if (patch.librarianModel !== undefined) entries.push(['librarianModel', patch.librarianModel]);
+  if (patch.librarianOn !== undefined) {
+    if (patch.librarianOn) await checkCanTurnOn(ctx);
+    entries.push(['librarianOn', patch.librarianOn]);
   }
+  for (const [key, value] of entries) await putSetting(ctx, key, value);
   return getSettings(ctx);
 }

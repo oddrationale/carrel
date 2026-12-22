@@ -18,6 +18,7 @@ import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { GroupLabel, ListRow, Tag } from '@/components/ListRow';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
+import { LibrarianSettings } from '@/librarian/LibrarianSettings';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme, type ThemePreference } from '@/theme/ThemeProvider';
 import { ago } from '@/lib/format';
@@ -187,6 +188,8 @@ export default function SettingsScreen() {
           onPress={() => setSheet('newCards')}
         />
         <ListRow title="Export to Anki" caption="Coming soon" disabled />
+
+        {s ? <LibrarianSettings settings={s} /> : null}
 
         <GroupLabel>Agents</GroupLabel>
         <ListRow

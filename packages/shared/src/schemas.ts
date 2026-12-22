@@ -6,6 +6,7 @@
  * Framework-free: only depends on zod, so it works in Node, Vite and React Native.
  */
 import { z } from 'zod';
+import { LibrarianSettings } from './librarian.js';
 
 export const API_PREFIX = '/api/v1';
 
@@ -312,6 +313,8 @@ export const BookDetail = BookSummary.extend({
    * adaptations don't count, unless the book has nothing else.
    */
   furthest: z.number().optional(),
+  /** Addition: whether the librarian keeps to what has been read (default: yes, except non-fiction) */
+  spoilerProtection: z.boolean().optional(),
 });
 
 export const AudioTrack = z.object({
@@ -497,6 +500,8 @@ export const Settings = z.object({
   openrouterKeyHint: z.string().optional(),
   /** Addition: the key comes from the server's OPENROUTER_API_KEY (it can't be replaced or removed in the app). */
   openrouterKeyFromEnv: z.boolean().optional(),
+  /** Addition: the built-in librarian (`aiEnabled` stays false: older apps would show removed screens). */
+  librarian: LibrarianSettings.optional(),
 });
 
 export const User = z.object({ id, name: z.string(), email: z.string() });
@@ -604,6 +609,8 @@ export const PatchBookRequest = z.object({
   authors: z.array(z.string().trim().min(1).max(500)).optional(),
   year: z.number().int().min(-5000).max(3000).nullable().optional(),
   description: z.string().max(100_000).nullable().optional(),
+  /** Addition: whether the librarian keeps to what has been read; null = by the kind of book */
+  spoilerProtection: z.boolean().nullable().optional(),
 });
 
 export const CoverSize = z.enum(['sm', 'lg']);
@@ -678,6 +685,14 @@ export const PatchSettingsRequest = z.object({
   monthlyLimitUsd: z.number().min(0).max(100_000).optional(),
   newCardsPerDay: NewCardsPerDay.optional(),
   theme: Theme.optional(),
+  /** Addition: turn the built-in librarian on or off. true needs a key (400 `no_key`). */
+  librarianOn: z.boolean().optional(),
+  /** Addition: the model it uses, an OpenRouter model id */
+  librarianModel: z
+    .string()
+    .trim()
+    .regex(/^[~\w.:/-]{3,200}$/)
+    .optional(),
 });
 
 export const DecksResponse = z.object({ items: z.array(DeckSummary) });

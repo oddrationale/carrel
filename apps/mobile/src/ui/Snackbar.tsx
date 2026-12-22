@@ -37,6 +37,8 @@ interface SnackbarContextValue {
 }
 
 const SnackbarContext = createContext<SnackbarContextValue | null>(null);
+/** Apart from the other context, so showing one doesn't redraw every screen that can show one. */
+const ShowingContext = createContext(false);
 
 export function SnackbarProvider({ children }: { children: ReactNode }) {
   const [snack, setSnack] = useState<Snack | null>(null);
@@ -96,7 +98,7 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
 
   return (
     <SnackbarContext.Provider value={value}>
-      {children}
+      <ShowingContext.Provider value={!!snack}>{children}</ShowingContext.Provider>
       {snack ? (
         <Animated.View
           pointerEvents="box-none"
@@ -158,6 +160,9 @@ export function useSnackbar() {
   if (!ctx) throw new Error('useSnackbar outside SnackbarProvider');
   return ctx;
 }
+
+/** Whether a snackbar is on screen; a floating button makes way for it. */
+export const useSnackbarShowing = () => useContext(ShowingContext);
 
 /** Reserve bottom space (above the safe area) for this screen's chrome while it is focused. */
 export function useSnackbarInset(px: number) {

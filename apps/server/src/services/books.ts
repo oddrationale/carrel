@@ -13,6 +13,7 @@ import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress
 import { activeJobsForBook } from './sources.js';
 import { deckCountsForBooks, ensureDeck } from './study.js';
 import { derivedForBook, readAlongsForBook } from './derived.js';
+import { protectsByKind } from './librarian/spoilers.js';
 import type { StoredChapter, StoredNarration, StoredProvenance } from '../db/schema.js';
 
 const API = '/api/v1';
@@ -371,9 +372,10 @@ export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
       series_name: string | null;
       series_index: number | null;
       tags: string[];
+      spoiler_protection: boolean | null;
     }[]
   >`
-    select description, series_name, series_index, tags from books where id = ${id}::uuid`;
+    select description, series_name, series_index, tags, spoiler_protection from books where id = ${id}::uuid`;
   const eds = await editionRows(ctx, sql`e.book_id = ${id}::uuid`);
   const editions = eds.map(editionFromRow);
   const shelves = await sql<{ id: string; name: string }[]>`
@@ -416,6 +418,7 @@ export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
     readAlongs,
     derived: await derivedForBook(ctx, id),
     furthest,
+    spoilerProtection: b?.spoiler_protection ?? protectsByKind(b?.tags ?? []),
   };
   if (b?.description) detail.description = b.description;
   if (b?.series_name) {
@@ -442,4 +445,12 @@ export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
     if (jump) detail.jump = jump;
   }
   return detail;
+}
+
+/** The furthest place reached in a book, 0..1. Excerpts and adaptations don't count. */
+export async function furthestInBook(ctx: Ctx, id: string): Promise<number> {
+  const [r] = await ctx.sql<{ f: number | null }[]>`
+    select max(p.fraction) as f from progress p join editions e on e.id = p.edition_id
+    where e.book_id = ${id}::uuid and ${countsAsBook(ctx.sql)}`;
+  return Number(r?.f ?? 0);
 }

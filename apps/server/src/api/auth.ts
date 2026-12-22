@@ -40,7 +40,7 @@ function allowsQueryToken(method: string, path: string): boolean {
   );
 }
 
-/** What a `?k=` file link can do: open one file or one item's content, or upload files. */
+/** What a `?k=` file link can do: open one file or one item's content or an edition's work file, or upload files. */
 function linkTarget(
   method: string,
   path: string,
@@ -50,6 +50,8 @@ function linkTarget(
     if (file) return { purpose: 'file', resource: file[1]! };
     const item = /^\/api\/v1\/derived\/([^/]+)\/content$/.exec(path);
     if (item) return { purpose: 'content', resource: item[1]! };
+    const work = /^\/api\/v1\/editions\/([^/]+)\/work-file$/.exec(path);
+    if (work) return { purpose: 'work', resource: work[1]! };
   }
   if (method === 'POST' && path === '/api/v1/uploads') return { purpose: 'upload', resource: '*' };
   return null;

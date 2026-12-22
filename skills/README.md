@@ -10,5 +10,8 @@ Rules for skills here:
 
 - Work without `allowed-tools` and `!` commands; skills served over MCP don't get them.
 - Say what any script needs (for example ffmpeg or a Python package). Scripts run where the agent runs.
-- Before paid work, estimate the cost, ask, and record it in `cost_usd` when saving.
+- Scripts use Python's standard library, plus ffmpeg for audio, so there's nothing to install. They take Carrel's
+  *work file* for an edition (`get_download_links`) instead of splitting the EPUB or adding up track lengths.
+- Before paid work, estimate the cost, ask, and record it in `cost_usd` when saving. Suggest a service and let the
+  user pick another. Keys come from the environment or a file, never from the chat.
 - Keep to the reader's place unless they ask to go past it.

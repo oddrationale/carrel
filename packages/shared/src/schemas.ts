@@ -963,6 +963,11 @@ export const TranscriptSegment = z.object({
   endMs: z.number().min(0),
   text: z.string().max(20_000),
   speaker: z.string().max(200).optional(),
+  /**
+   * Addition: when each word is said, in ms from startMs, one number per whitespace-separated word of
+   * `text`. Kept for making read-along; GET /editions/:id/transcript leaves it out.
+   */
+  wordsMs: z.array(z.number().int().min(0)).max(20_000).optional(),
 });
 
 /** PUT /editions/:audioId/transcript (a new version if one exists). */
@@ -979,6 +984,39 @@ export const TranscriptResponse = z.object({
   provenance: Provenance,
   language: z.string().optional(),
   segments: z.array(TranscriptSegment),
+});
+
+/**
+ * GET /editions/:id/work-file: what a script needs to work on an edition, in one file (Addition).
+ * An ebook has its paragraphs, numbered as read-along spans number them; an audiobook has its
+ * tracks, chapters and transcript with word times.
+ */
+export const EditionWorkFile = z.object({
+  editionId: z.string(),
+  bookId: z.string(),
+  kind: EditionKind,
+  format: EditionFormat,
+  title: z.string(),
+  bookTitle: z.string(),
+  authors: z.array(z.string()),
+  narrators: z.array(z.string()),
+  language: z.string().optional(),
+  extent: EditionExtent.optional(),
+  /** Ebooks: every paragraph in reading order. */
+  paragraphs: z
+    .array(z.object({ href: z.string(), para: z.number(), chapter: z.string(), text: z.string() }))
+    .optional(),
+  durationMs: z.number().optional(),
+  /** Audiobooks. Through a file link, each url is a link too and works for an hour. */
+  tracks: z.array(AudioTrack.extend({ name: z.string(), sizeBytes: z.number() })).optional(),
+  chapters: z.array(Chapter).optional(),
+  transcript: z
+    .object({
+      version: z.number(),
+      language: z.string().optional(),
+      segments: z.array(TranscriptSegment),
+    })
+    .optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -1207,6 +1245,7 @@ export type PutAlignmentRequest = z.infer<typeof PutAlignmentRequest>;
 export type TranscriptSegment = z.infer<typeof TranscriptSegment>;
 export type PutTranscriptRequest = z.infer<typeof PutTranscriptRequest>;
 export type TranscriptResponse = z.infer<typeof TranscriptResponse>;
+export type EditionWorkFile = z.infer<typeof EditionWorkFile>;
 
 /** Server-sent events on GET /api/v1/events */
 export type ServerEvent = { type: 'job'; data: Job } | { type: 'library'; data: LibraryEvent };

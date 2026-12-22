@@ -723,7 +723,9 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Add a transcript',
       description:
         'Add a transcript to an audiobook, so it can be searched and read. Upload an SRT or WebVTT file, or JSON: ' +
-        '{"language"?, "segments": [{"startMs", "endMs", "text", "speaker"?}]}. Times are whole-audiobook.',
+        '{"language"?, "segments": [{"startMs", "endMs", "text", "speaker"?, "wordsMs"?}]}. Times are whole-audiobook; ' +
+        'wordsMs is when each whitespace-separated word of text starts, in ms from the line’s start (it makes read-along exact). ' +
+        'It replaces a transcript that’s already there, so include every line.',
       input: z.object({
         audiobook_edition_id: uuid,
         upload_id: uploadId,

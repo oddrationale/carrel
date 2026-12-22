@@ -608,8 +608,13 @@ function transcriptVersion(req: {
   language?: string;
   provenance: StoredProvenance;
 }): NewVersion {
-  for (const s of req.segments)
+  for (const s of req.segments) {
     if (s.endMs < s.startMs) throw badRequest('Each transcript line must end after it starts.');
+    if (s.wordsMs && s.wordsMs.length !== (s.text.match(/\S+/g) ?? []).length)
+      throw badRequest(
+        `wordsMs needs one time per word of the line. Line at ${s.startMs} ms: ${s.wordsMs.length} times for “${s.text.slice(0, 80)}”.`,
+      );
+  }
   const segments = [...req.segments].sort((a, b) => a.startMs - b.startMs);
   const doc: TranscriptDoc = { ...(req.language ? { language: req.language } : {}), segments };
   return {
@@ -662,7 +667,12 @@ export async function putTranscript(
   return itemFromRow(await itemOrThrow(ctx, id));
 }
 
-export async function getTranscript(ctx: Ctx, audioId: string): Promise<TranscriptResponse> {
+/** `words` keeps the word times, which the apps don't need. */
+export async function getTranscript(
+  ctx: Ctx,
+  audioId: string,
+  words = false,
+): Promise<TranscriptResponse> {
   await editionKind(ctx, audioId);
   const [item] = await itemRows(
     ctx.sql,
@@ -677,7 +687,7 @@ export async function getTranscript(ctx: Ctx, audioId: string): Promise<Transcri
     version: v.version,
     provenance: v.provenance as Provenance,
     ...(doc.language ? { language: doc.language } : {}),
-    segments: doc.segments,
+    segments: words ? doc.segments : doc.segments.map((s) => ({ ...s, wordsMs: undefined })),
   };
 }
 

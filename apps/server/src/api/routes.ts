@@ -15,6 +15,7 @@ import {
   DeckResponse,
   DecksResponse,
   Edition,
+  EditionWorkFile,
   JobsQuery,
   JobsResponse,
   LibraryHome,
@@ -60,6 +61,7 @@ import {
   resolveNeedsLook,
 } from '../services/catalog.js';
 import { getProgress, putProgress } from '../services/progress.js';
+import { audioManifest, workFile } from '../services/work-file.js';
 import { trashBook } from '../services/trash.js';
 import { search } from '../services/search.js';
 import {
@@ -272,56 +274,29 @@ export function apiRoutes(ctx: Ctx) {
   r.openapi(
     createRoute({
       method: 'get',
+      path: '/editions/{id}/work-file',
+      tags: ['editions'],
+      description:
+        'What a script needs to work on an edition: an ebook’s paragraphs, or an audiobook’s tracks, chapters and ' +
+        'transcript with word times. get_download_links (MCP) gives a link to it that needs no token.',
+      request: { params: IdParam },
+      responses: { 200: json(EditionWorkFile), ...errors },
+    }),
+    async (c) => {
+      const viaLink = c.req.query('k') ? c.get('accessToken')?.tokenId : undefined;
+      return c.json(await workFile(ctx, c.req.valid('param').id, viaLink), 200);
+    },
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'get',
       path: '/editions/{id}/audio',
       tags: ['editions'],
       request: { params: IdParam },
       responses: { 200: json(AudioResponse), ...errors },
     }),
-    async (c) => {
-      const id = c.req.valid('param').id;
-      const [e] = await ctx.sql<
-        {
-          kind: string;
-          duration_ms: number | null;
-          chapters: { index: number; title: string; startMs: number; endMs: number }[];
-        }[]
-      >`
-        select kind, duration_ms, chapters from editions where id = ${id}::uuid`;
-      if (!e) throw notFound('Edition not found.');
-      const files = await ctx.sql<
-        {
-          id: string;
-          track_index: number;
-          duration_ms: number | null;
-          start_ms: number | null;
-          title: string | null;
-        }[]
-      >`
-        select id, track_index, duration_ms, start_ms, title from files where edition_id = ${id}::uuid and replaced_at is null
-        order by track_index, name`;
-      const tracks = files.map((f, i) => {
-        const t: {
-          index: number;
-          fileId: string;
-          url: string;
-          durationMs: number;
-          startMs: number;
-          title?: string;
-        } = {
-          index: i,
-          fileId: f.id,
-          url: `/api/v1/files/${f.id}`,
-          durationMs: Number(f.duration_ms ?? 0),
-          startMs: Number(f.start_ms ?? 0),
-        };
-        if (f.title) t.title = f.title;
-        return t;
-      });
-      return c.json(
-        { tracks, chapters: e.chapters ?? [], durationMs: Number(e.duration_ms ?? 0) },
-        200,
-      );
-    },
+    async (c) => c.json(await audioManifest(ctx, c.req.valid('param').id), 200),
   );
 
   // ---------------------------------------------------------------- Progress

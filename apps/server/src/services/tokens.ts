@@ -145,7 +145,7 @@ const READ_PATHS = [
   /^\/books(\/[^/]+(\/(cover|derived))?)?$/,
   /^\/authors$/,
   /^\/shelves$/,
-  /^\/editions\/[^/]+(\/(toc|audio|alignment|transcript))?$/,
+  /^\/editions\/[^/]+(\/(toc|audio|alignment|transcript|work-file))?$/,
   /^\/derived\/[^/]+(\/content)?$/,
   /^\/files\/[^/]+$/,
   /^\/progress\/[^/]+$/,
@@ -186,12 +186,12 @@ export function tokenMay(
 
 // ---------------------------------------------------------------------------- file links
 
-export type LinkPurpose = 'file' | 'content' | 'upload';
+export type LinkPurpose = 'file' | 'content' | 'work' | 'upload';
 interface LinkPayload {
   /** token id */
   t: string;
   p: LinkPurpose;
-  /** file or derived item id; '*' for uploads (an upload link takes any number of files) */
+  /** file, derived item or edition id; '*' for uploads (an upload link takes any number of files) */
   r: string;
   /** expiry, epoch seconds */
   e: number;

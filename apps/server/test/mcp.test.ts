@@ -841,7 +841,7 @@ describe('writing over MCP', () => {
     const listed = await skills.list();
     const names = listed.skills.map((s) => s.frontmatter.name).sort();
     for (const s of listed.skills) expect((await skills.read(s)).verified).toBe(true);
-    expect(names).toEqual(['book-notes', 'flashcards']);
+    expect(names).toEqual(['book-notes', 'flashcards', 'read-along', 'transcribe-audiobook']);
     expect(c.getInstructions()).toContain('skill://flashcards/SKILL.md');
     const legacy = await mcp(readToken);
     const res: any = await legacy.readResource({ uri: 'skill://flashcards/SKILL.md' });
@@ -853,12 +853,13 @@ describe('writing over MCP', () => {
 
     const info = (await call('GET', '/api/v1/connections')).json;
     expect(info.mcpUrl).toBe(`${ORIGIN}/mcp`);
-    expect(info.skills).toHaveLength(2);
+    expect(info.skills).toHaveLength(4);
     const zip = await app.request('/api/v1/skills.zip', {
       headers: { authorization: `Bearer ${readToken}` },
     });
     const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
     expect(Object.keys(files)).toContain('flashcards/references/twenty-rules.md');
+    expect(Object.keys(files)).toContain('read-along/scripts/sync.py');
     expect(strFromU8(files['book-notes/SKILL.md']!)).toContain('save_notes');
   });
 
@@ -866,7 +867,7 @@ describe('writing over MCP', () => {
     const { tools } = await client.listTools();
     const names = new Set(tools.map((t) => t.name));
     const dir = path.resolve(import.meta.dirname, '../../../skills');
-    for (const s of ['flashcards', 'book-notes']) {
+    for (const s of ['flashcards', 'book-notes', 'read-along', 'transcribe-audiobook']) {
       const md = readFileSync(path.join(dir, s, 'SKILL.md'), 'utf8');
       const params = new Set([
         'cost_usd',

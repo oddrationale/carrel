@@ -469,7 +469,8 @@ export function registerReadTools(env: ToolEnv) {
       title: 'Get download links',
       description:
         'Links to download an edition’s files (the EPUB or PDF, or an audiobook’s tracks) with your own HTTP client, such as curl. ' +
-        'They work for an hour and need no token. Keep them private.',
+        'They work for an hour and need no token. Keep them private. ' +
+        'Also a work file for scripts, as JSON: an ebook’s numbered paragraphs, or an audiobook’s tracks, chapters and transcript.',
       input: z.object({
         edition_id: uuid,
         limit: z.number().int().min(1).max(100).default(25),
@@ -489,6 +490,7 @@ export function registerReadTools(env: ToolEnv) {
         end < e.files.length
           ? `${e.files.length} files in all. More: call again with offset=${end}.`
           : '',
+        `Work file (JSON for scripts):\n  ${base(env)}/api/v1/editions/${e.id}/work-file?k=${signLink(ctx, env.who.tokenId, 'work', e.id).key}`,
         'Example: curl -fsS -o "file name" "<link>"',
       ]
         .filter(Boolean)

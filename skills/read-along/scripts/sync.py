@@ -193,7 +193,45 @@ def match_words(a, b):
         near = sum(1 for k in range(max(0, i - 5), min(len(a), i + 6)) if k != i and match[k] >= 0 and abs(match[k] - j) <= 10)
         if near < 3 and len(a) > 6:
             keep[i] = -1
-    return keep
+    return settle(a, b, keep)
+
+
+def settle(a, b, match, far=30, short=20):
+    """A few words that occur more than once, such as a heading that's also in a list of contents, can
+    match the wrong place. Move them next to the text that is read right before or after them."""
+    runs = []  # matched words with no large gap in the text: [first, last]
+    for i, j in enumerate(match):
+        if j < 0:
+            continue
+        if runs and i - runs[-1][1] <= far:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+    for k, (i0, i1) in enumerate(runs):
+        if i1 - i0 >= short:
+            continue
+        # The words heard between this run and its neighbours, and how far away those are in the audio.
+        b0 = match[runs[k - 1][1]] + 1 if k else 0
+        b1 = match[runs[k + 1][0]] if k + 1 < len(runs) else len(b)
+        wait_before = match[i0] - b0 if k else len(b)
+        wait_after = b1 - match[i1] - 1 if k + 1 < len(runs) else len(b)
+        if min(wait_before, wait_after) > 10:
+            continue
+        if wait_after <= wait_before:
+            b0, a1 = match[i0], runs[k + 1][0]
+            a0 = max(i1 + 1, a1 - (b1 - b0) - 6)
+        else:
+            b1, a0 = match[i1] + 1, runs[k - 1][1] + 1
+            a1 = min(i0, a0 + (b1 - b0) + 6)
+        there = {}
+        word_by_word(a, b, a0, a1, b0, b1, there)
+        had = sum(1 for j in match[i0 : i1 + 1] if j >= 0)
+        if len(there) * 5 >= had * 4:
+            match[i0 : i1 + 1] = [-1] * (i1 + 1 - i0)
+            for i, j in there.items():
+                match[i] = j
+            runs[k] = [min(there), max(there)]
+    return match
 
 
 # ------------------------------------------------------------------------------------ phrases

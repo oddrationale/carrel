@@ -457,6 +457,40 @@ describe('sync.py', () => {
     expect(added.status, JSON.stringify(added.json)).toBe(200);
   });
 
+  it('puts a heading that is also in the contents list where it is read', async () => {
+    const start = 'It was a cold morning, and nobody in the village had slept well that week.';
+    const texts = [
+      ['front.xhtml', 'Part 1 – The Long Road'],
+      ['front.xhtml', 'Chapter 1 The Cold Morning tells how everything began.'],
+      ['front.xhtml', 'These notes are for teachers. '.repeat(12)],
+      ['part.xhtml', 'Part 1 The Long Road'],
+      ['one.xhtml', '1. The Cold Morning'],
+      ['one.xhtml', start],
+    ] as const;
+    const book = path.join(work, 'contents.json');
+    const heard = path.join(work, 'contents-heard.json');
+    const out = path.join(work, 'contents-sync.json');
+    const paragraphs = texts.map(([href, text], i) => {
+      const para = texts.slice(0, i).filter((t) => t[0] === href).length;
+      return { href, para, text, chapter: href };
+    });
+    writeFileSync(
+      book,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(path.join(work, 'ebook.json'), 'utf8')),
+        paragraphs,
+      }),
+    );
+    const text = `Part one, the long road. Chapter one, the cold morning. ${start}`;
+    const segments = [{ startMs: 0, endMs: 12_000, text }];
+    writeFileSync(heard, JSON.stringify({ segments }));
+    const files = [book, path.join(work, 'audiobook.json'), '--transcript', heard, '--out', out];
+    const r = await python(SYNC, files);
+    expect(r.code, r.out).toBe(0);
+    const { spans } = JSON.parse(readFileSync(out, 'utf8'));
+    expect([...new Set(spans.map((x: any) => x.href))]).toEqual(['part.xhtml', 'one.xhtml']);
+  });
+
   it('says so when the audiobook reads something else', async () => {
     const other = path.join(work, 'other.json');
     const text =

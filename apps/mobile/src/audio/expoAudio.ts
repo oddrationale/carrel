@@ -25,6 +25,9 @@ const SKIP_SECONDS = 30;
  * ExoPlayer only once, when it is created, and has no way to prepare it again: replacing the
  * tracks of a playlist that had finished (or failed) left the new audiobook unloaded, and Play did
  * nothing until the app restarted.
+ *
+ * The same goes for a player that stopped on an error (a seek while the connection was gone, say): it
+ * ignores Play and seeks from then on, so both load the audiobook again at the right place.
  */
 export class ExpoAudioPlayer implements CarrelPlayer {
   private playlist: AudioPlaylist | null = null;
@@ -32,6 +35,9 @@ export class ExpoAudioPlayer implements CarrelPlayer {
   private state: PlayerState = { ...IDLE_STATE };
   private listeners = new Set<(e: PlayerEvent) => void>();
   private subs: { remove(): void }[] = [];
+  private meta: NowPlaying | null = null;
+  /** Playing, or would be if it hadn't stopped on an error. */
+  private wantsToPlay = false;
 
   getState() {
     return this.state;
@@ -66,7 +72,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     return [i, Math.max(0, (ms - this.tracks[i]!.startMs) / 1000)];
   }
 
-  private onStatus = (s: AudioPlaylistStatus & { error?: { message?: string } }) => {
+  private onStatus = (s: AudioPlaylistStatus & { error?: { message?: string; code?: number } }) => {
     const t = this.tracks[s.currentIndex];
     const durationMs =
       this.totalMs() || (this.tracks.length === 1 ? Math.round(s.duration * 1000) : 0);
@@ -84,8 +90,12 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       rate: Math.round(s.playbackRate * 100) / 100,
       ended,
     };
-    if (s.error) patch.error = s.error.message || 'The audiobook couldn’t be played.';
-    else if (s.isLoaded) patch.error = null;
+    if (s.error) patch.error = errorText(s.error.code);
+    else if (s.isLoaded) {
+      patch.error = null;
+      // Also follows Pause and Play on the lock screen.
+      if (!s.isBuffering) this.wantsToPlay = s.playing;
+    }
     this.setState(patch);
     if (s.error) this.emit({ type: 'error', message: patch.error! });
     if (ended) this.emit({ type: 'ended' });
@@ -131,6 +141,8 @@ export class ExpoAudioPlayer implements CarrelPlayer {
   async load(tracks: PlayerTrack[], meta: NowPlaying, opts: LoadOptions = {}) {
     if (tracks.length === 0) throw new Error('No tracks to play');
     this.releasePlaylist();
+    this.meta = meta;
+    this.wantsToPlay = !!opts.autoplay;
     let at = 0;
     this.tracks = tracks.map((t) => {
       const startMs = t.startMs ?? at;
@@ -146,8 +158,11 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       rate: opts.rate ?? 1,
     });
     if (opts.rate && opts.rate !== 1) pl.playbackRate = opts.rate;
+    // Listening again to one that was finished: start over.
+    const total = this.totalMs();
+    const startAtMs = total && (opts.startAtMs ?? 0) >= total - 1000 ? 0 : opts.startAtMs;
     try {
-      if (opts.startAtMs) await this.seekTo(opts.startAtMs);
+      if (startAtMs) await this.seekTo(startAtMs);
     } catch (e) {
       if (this.playlist === pl) throw e;
     }
@@ -168,12 +183,25 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     return { title: m.title, artist: m.artist, albumTitle: m.album, artworkUrl: m.artworkUrl };
   }
 
+  /** After an error: a new player for the same audiobook. */
+  private reload(startAtMs: number, autoplay: boolean) {
+    if (!this.meta) return Promise.resolve();
+    return this.load(this.tracks, this.meta, { startAtMs, autoplay, rate: this.state.rate });
+  }
+
   play() {
+    if (this.state.error) return void this.reload(this.state.positionMs, true);
+    // At the end there's nothing left to play: start over. (By place too: a later status clears `ended`.)
+    const total = this.totalMs();
+    if (this.state.ended || (total > 0 && this.state.positionMs >= total - 250))
+      return void this.seekTo(0).then(() => this.playlist?.play());
+    this.wantsToPlay = true;
     // No POST_NOTIFICATIONS needed: media-session notifications are exempt (verified on API 35).
     this.playlist?.play();
   }
 
   pause() {
+    this.wantsToPlay = false;
     this.playlist?.pause();
   }
 
@@ -187,6 +215,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     if (!pl || this.tracks.length === 0) return;
     const total = this.totalMs();
     const clamped = Math.max(0, total ? Math.min(ms, total - 500) : ms);
+    if (this.state.error) return this.reload(clamped, this.wantsToPlay);
     const [index, seconds] = this.locate(clamped);
     if (index !== pl.currentIndex) pl.skipTo(index);
     await pl.seekTo(seconds);
@@ -203,6 +232,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
   }
 
   setNowPlaying(meta: NowPlaying) {
+    this.meta = meta;
     this.playlist?.updateLockScreenMetadata(this.lockMeta(meta));
   }
 
@@ -212,6 +242,14 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     this.tracks = [];
     this.setState({ ...IDLE_STATE });
   }
+}
+
+/** Media3's error codes: 2000–2999 are about reading the file; 2001 and 2002 are the connection. */
+function errorText(code: number | undefined): string {
+  if (code === 2001 || code === 2002) return 'Can’t reach your server. Press Play to try again.';
+  if (code !== undefined && code >= 2000 && code < 3000)
+    return 'The audiobook stopped loading. Press Play to try again.';
+  return 'This audiobook couldn’t be played. Press Play to try again.';
 }
 
 /** Audio session for an audiobook app: keep playing in the background, don't mix with other apps. */

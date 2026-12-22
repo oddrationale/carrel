@@ -231,6 +231,17 @@ export default function PlayerScreen() {
           </View>
         </View>
 
+        {st.error ? (
+          <Text
+            variant="caption"
+            tone="danger"
+            className="pt-3 text-center"
+            accessibilityRole="alert"
+          >
+            {st.error}
+          </Text>
+        ) : null}
+
         <View className="flex-row items-center justify-between pt-4">
           <IconButton icon="skipPrev" label="Previous chapter" onPress={prevChapter} />
           <IconButton
@@ -291,11 +302,6 @@ export default function PlayerScreen() {
             />
           ) : null}
         </View>
-        {st.error ? (
-          <Text tone="danger" className="pt-2 text-center">
-            {st.error}
-          </Text>
-        ) : null}
       </ScrollView>
 
       <Sheet

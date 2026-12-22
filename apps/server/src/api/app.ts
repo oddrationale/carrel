@@ -1,4 +1,5 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
+import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { cors } from 'hono/cors';
 import type { Ctx } from '../services/context.js';
@@ -11,19 +12,35 @@ import { aiRoutes } from './ai-routes.js';
 import { dataRoutes } from './data-routes.js';
 import { libraryRoutes } from './library-routes.js';
 import { connectionRoutes } from './connection-routes.js';
+import { oauthApiRoutes, oauthRoutes } from './oauth-routes.js';
 import { mcpEndpoint } from '../mcp/index.js';
 import { mediaRoutes } from './media.js';
 import { serveStaticDir } from './static.js';
 import type { AppEnv } from './common.js';
 
+/**
+ * Scripts only run from the server's own files. Books are other people's HTML, shown in frames that
+ * share this origin and so the reader's session: without this, a script inside an EPUB could do
+ * anything the owner can. (blob: is for the unzip worker, which only our own scripts can start.)
+ */
+const CSP = "script-src 'self'; worker-src 'self' blob:; object-src 'none'";
+
 export function createApp(ctx: Ctx) {
   const app = new OpenAPIHono<AppEnv>();
+
+  // Runs outside secureHeaders, so these win.
+  app.use('*', async (c, next) => {
+    await next();
+    const signIn = /^\/(connect|oauth)(\/|$)/.test(c.req.path);
+    // No page may put the approval page in a frame and collect clicks on it.
+    c.header('Content-Security-Policy', signIn ? `${CSP}; frame-ancestors 'none'` : CSP);
+    // An app may open the sign-in in a popup and wait for it to come back.
+    if (signIn) c.header('Cross-Origin-Opener-Policy', 'unsafe-none');
+  });
 
   app.use(
     '*',
     secureHeaders({
-      // The web app and the reader (foliate-js uses blob: iframes) set their own policies; keep CSP off here.
-      contentSecurityPolicy: undefined,
       crossOriginResourcePolicy: false,
       crossOriginEmbedderPolicy: false,
       crossOriginOpenerPolicy: 'same-origin',
@@ -52,6 +69,14 @@ export function createApp(ctx: Ctx) {
     }
   });
 
+  // Requests anyone can send stay small.
+  const small = bodyLimit({
+    maxSize: 16 * 1024,
+    onError: (c) =>
+      c.json({ error: { code: 'too_large', message: 'That request is too large.' } }, 413),
+  });
+  for (const p of ['/api/v1/setup', '/api/v1/auth/login', '/oauth/token']) app.use(p, small);
+
   app.use('/api/v1/*', authMiddleware(ctx));
   app.route('/api/v1', authRoutes(ctx));
   app.route('/api/v1', mediaRoutes(ctx));
@@ -60,10 +85,13 @@ export function createApp(ctx: Ctx) {
   app.route('/api/v1', dataRoutes(ctx));
   app.route('/api/v1', libraryRoutes(ctx));
   app.route('/api/v1', connectionRoutes(ctx));
+  app.route('/api/v1', oauthApiRoutes(ctx));
 
-  // MCP for outside agents (its own bearer-token check). No OAuth yet, so discovery answers a plain
-  // 404 instead of the web app's page.
+  // MCP for outside agents (its own bearer-token check), and OAuth for the ones that sign in. Other
+  // discovery addresses answer a plain 404 instead of the web app's page.
   app.all('/mcp', mcpEndpoint(ctx));
+  app.route('/', oauthRoutes(ctx));
+  app.all('/oauth/*', (c) => c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404));
   app.all('/.well-known/*', (c) =>
     c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404),
   );

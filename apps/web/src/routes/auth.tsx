@@ -5,7 +5,7 @@ import { CircleAlert } from 'lucide-react';
 import { api, ApiError, errorMessage, qk, queryClient } from '../lib/api';
 import { LogoMark } from '../components/icons';
 
-function AuthFrame({
+export function AuthFrame({
   title,
   sub,
   children,
@@ -35,7 +35,7 @@ function AuthFrame({
   );
 }
 
-function FormError({ children }: { children: ReactNode }) {
+export function FormError({ children }: { children: ReactNode }) {
   return (
     <p
       className="flex items-start gap-2 rounded-[10px] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-caption text-danger"

@@ -53,8 +53,10 @@ export const sessions = pgTable('sessions', {
 });
 
 /**
- * Access tokens for outside agents and scripts (Settings, Connections). Only the hash is stored;
- * revoking a token deletes its row, which also ends every file link made with it.
+ * How outside agents and scripts connect (Settings, Connections): an access token the owner made, or
+ * an app that signed in with OAuth (`client_id` set, `token_hash` null; its short-lived tokens are in
+ * `oauth_tokens`). Only hashes are stored. Revoking deletes the row, which also ends its OAuth tokens
+ * and every file link made with it.
  */
 export const accessTokens = pgTable('access_tokens', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -62,8 +64,10 @@ export const accessTokens = pgTable('access_tokens', {
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
-  tokenHash: text('token_hash').notNull().unique(),
-  /** The last characters, to tell tokens apart */
+  tokenHash: text('token_hash').unique(),
+  /** OAuth connections: the app's client ID (the https address of its metadata) */
+  clientId: text('client_id'),
+  /** The last characters, to tell tokens apart ('' for OAuth connections) */
   hint: text('hint').notNull(),
   scope: text('scope').$type<'read' | 'write'>().notNull().default('read'),
   createdAt: ts('created_at').notNull().defaultNow(),
@@ -71,6 +75,42 @@ export const accessTokens = pgTable('access_tokens', {
   /** The app that last connected with it, e.g. "claude-code" */
   lastClient: text('last_client'),
 });
+
+/**
+ * One-time codes from the OAuth approval page, swapped for tokens within minutes. A used code stays
+ * until it expires, so a second use is noticed and ends the connection it made.
+ */
+export const oauthCodes = pgTable('oauth_codes', {
+  codeHash: text('code_hash').primaryKey(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  clientId: text('client_id').notNull(),
+  clientName: text('client_name').notNull(),
+  redirectUri: text('redirect_uri').notNull(),
+  /** PKCE S256 */
+  codeChallenge: text('code_challenge').notNull(),
+  scope: text('scope').$type<'read' | 'write'>().notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+  /** The connection it made */
+  connectionId: uuid('connection_id').references(() => accessTokens.id, { onDelete: 'set null' }),
+});
+
+/** Access and refresh tokens of OAuth connections. Used refresh tokens stay, to notice reuse. */
+export const oauthTokens = pgTable(
+  'oauth_tokens',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => accessTokens.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<'access' | 'refresh'>().notNull(),
+    expiresAt: ts('expires_at').notNull(),
+    usedAt: ts('used_at'),
+  },
+  (t) => [index('oauth_tokens_connection_idx').on(t.connectionId)],
+);
 
 /** What tokens changed in the library (MCP write tools), kept for 90 days. */
 export const tokenActivity = pgTable(

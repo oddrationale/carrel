@@ -1,0 +1,140 @@
+import { createRoute, OpenAPIHono } from '@hono/zod-openapi';
+import {
+  OAuthDecisionRequest,
+  OAuthDecisionResponse,
+  OAuthRequestQuery,
+  OAuthRequestResponse,
+} from '@carrel/shared';
+import type { Ctx } from '../services/context.js';
+import { RateLimiter } from '../lib/auth.js';
+import { forbidden } from '../lib/http.js';
+import {
+  decideRequest,
+  describeRequest,
+  issuerOf,
+  mcpUrlOf,
+  oauthAvailable,
+  OAuthProblem,
+  tokenRequest,
+} from '../services/oauth.js';
+import { clientIp } from './auth.js';
+import { bodyOf, errors, json, newRouter, type AppEnv } from './common.js';
+
+const MAX_QUERY = 8 * 1024;
+
+/**
+ * What the apps talk to: discovery, the start of the sign-in, and the token endpoint. The part the
+ * user sees is the web app's /connect page, on top of oauthApiRoutes below.
+ */
+export function oauthRoutes(ctx: Ctx) {
+  const r = new OpenAPIHono<AppEnv>();
+  const tokenLimiter = new RateLimiter(60, 60_000);
+  if (!oauthAvailable(ctx)) return r;
+  const issuer = issuerOf(ctx);
+
+  const document = (path: string, doc: object) =>
+    r.get(path, (c) => {
+      c.header('Access-Control-Allow-Origin', '*');
+      c.header('Cache-Control', 'public, max-age=300');
+      return c.json(doc);
+    });
+  const resource = {
+    resource: mcpUrlOf(ctx),
+    resource_name: ctx.config.serverName,
+    authorization_servers: [issuer],
+    scopes_supported: ['read', 'write'],
+    bearer_methods_supported: ['header'],
+  };
+  document('/.well-known/oauth-protected-resource', resource);
+  document('/.well-known/oauth-protected-resource/mcp', resource);
+  document('/.well-known/oauth-authorization-server', {
+    issuer,
+    authorization_endpoint: `${issuer}/oauth/authorize`,
+    token_endpoint: `${issuer}/oauth/token`,
+    response_types_supported: ['code'],
+    response_modes_supported: ['query'],
+    grant_types_supported: ['authorization_code', 'refresh_token'],
+    token_endpoint_auth_methods_supported: ['none'],
+    code_challenge_methods_supported: ['S256'],
+    scopes_supported: ['read', 'write', 'offline_access'],
+    client_id_metadata_document_supported: true,
+    authorization_response_iss_parameter_supported: true,
+  });
+
+  // The request travels to the web app as one opaque value: its router would otherwise re-read the
+  // parameters, and `state` has to go back to the app exactly as it came.
+  r.get('/oauth/authorize', (c) => {
+    const query = new URL(c.req.url).search.slice(1);
+    if (query.length > MAX_QUERY) return c.text('That request is too long.', 400);
+    c.header('Cache-Control', 'no-store');
+    return c.redirect(`/connect?request=${Buffer.from(query).toString('base64url')}`, 302);
+  });
+
+  r.post('/oauth/token', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!tokenLimiter.hit(clientIp(c))) {
+      c.header('Retry-After', '60');
+      return c.json(
+        { error: 'temporarily_unavailable', error_description: 'Too many tries.' },
+        429,
+      );
+    }
+    const type = (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+    const body = type === 'application/x-www-form-urlencoded' ? await c.req.text() : null;
+    try {
+      if (body === null)
+        throw new OAuthProblem('invalid_request', 'Send a form (x-www-form-urlencoded).');
+      return c.json(await tokenRequest(ctx, new URLSearchParams(body)));
+    } catch (e) {
+      if (!(e instanceof OAuthProblem)) throw e;
+      return c.json({ error: e.code, error_description: e.message }, 400);
+    }
+  });
+
+  return r;
+}
+
+/** The approval page's API. Needs a signed-in person: access tokens can't approve connections. */
+export function oauthApiRoutes(ctx: Ctx) {
+  const r = newRouter();
+
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/oauth/request',
+      tags: ['connections'],
+      description: 'Which app is asking to connect, and what it can be given.',
+      request: { query: OAuthRequestQuery },
+      responses: { 200: json(OAuthRequestResponse), ...errors },
+    }),
+    async (c) => {
+      c.header('Cache-Control', 'no-store');
+      return c.json(await describeRequest(ctx, c.req.valid('query').request), 200);
+    },
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/oauth/request',
+      tags: ['connections'],
+      description: 'Approve or refuse the app. Send the browser to `redirectTo` afterwards.',
+      request: bodyOf(OAuthDecisionRequest),
+      responses: { 200: json(OAuthDecisionResponse), ...errors },
+    }),
+    async (c) => {
+      // SameSite cookies stop other sites; this also stops other hosts on the same domain.
+      const origin = c.req.header('origin');
+      if (
+        origin &&
+        origin !== new URL(ctx.config.publicUrl).origin &&
+        !ctx.config.corsOrigins.includes(origin)
+      )
+        throw forbidden('Approve this on your own Carrel address.');
+      c.header('Cache-Control', 'no-store');
+      return c.json(await decideRequest(ctx, c.get('user').id, c.req.valid('json')), 200);
+    },
+  );
+
+  return r;
+}

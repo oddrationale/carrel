@@ -15,6 +15,7 @@ import {
   listActivity,
   revokeAccessToken,
 } from '../services/tokens.js';
+import { mcpUrlOf, oauthAvailable } from '../services/oauth.js';
 import { listSkills, skillsZip } from '../services/skills.js';
 
 /** Connections: access tokens for outside agents, what they did, and the skills they can use. */
@@ -32,9 +33,10 @@ export function connectionRoutes(ctx: Ctx) {
     async (c) =>
       c.json(
         {
-          mcpUrl: `${ctx.config.publicUrl.replace(/\/+$/, '')}/mcp`,
+          mcpUrl: mcpUrlOf(ctx),
           skills: await listSkills(ctx),
           skillsUrl: '/api/v1/skills.zip',
+          signIn: oauthAvailable(ctx),
         },
         200,
       ),
@@ -81,7 +83,8 @@ export function connectionRoutes(ctx: Ctx) {
       method: 'delete',
       path: '/access-tokens/{id}',
       tags: ['connections'],
-      description: 'Revoke a token. It and every file link made with it stop working at once.',
+      description:
+        'Revoke a token or an app’s connection. It and every file link made with it stop working at once.',
       request: { params: IdParam },
       responses: { 200: json(OkResponse), ...errors },
     }),

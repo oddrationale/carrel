@@ -36,8 +36,8 @@ itself.
 - **Read along.** Follow the highlighted text as the narration plays. Tap a sentence to jump the audio
   there.
 - **Use it from your own AI agent (optional).** Carrel is an [MCP](https://modelcontextprotocol.io) server.
-  Connect Claude Code or Codex and ask it to find a passage, make flashcards or write chapter notes that
-  stop where you are in the book. It comes with [skills](skills) for doing these well.
+  Connect Claude, ChatGPT, Claude Code or Codex and ask it to find a passage, make flashcards or write
+  chapter notes that stop where you are in the book. It comes with [skills](skills) for doing these well.
 - **Remember what you read.** Spaced-repetition flashcards (FSRS) for each book, with calm stats:
   no streaks, no nagging.
 - **Find anything.** Search titles, authors and the full text of your books. Organise with shelves.
@@ -97,8 +97,9 @@ New native features come as a new APK in Releases.
 - Your books, reading positions and flashcards stay on your server.
 - Carrel itself never calls an AI service. If you connect an agent, the text it reads goes to that agent's
   provider, under your own account with them.
-- An agent needs an access token you make in Settings → Connections: read only, or read and write. You can
-  see what it changed and revoke it at any time. It can't delete books or change settings.
+- You connect each agent yourself in Settings → Connections, by signing in or with an access token: read
+  only, or read and write. You can see what it changed and disconnect it at any time. It can't delete books
+  or change settings.
 - Carrel has no telemetry, accounts or cloud service of its own.
 
 ## Learn more

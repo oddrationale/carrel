@@ -15,6 +15,7 @@ import { emptyOldTrash } from '../services/trash.js';
 import { cleanupUploads } from '../services/uploads.js';
 import { IMPORT_QUEUE, resumeLibraryJobs, runLibraryJob } from '../services/library-jobs.js';
 import { pruneActivity } from '../services/tokens.js';
+import { pruneOAuth } from '../services/oauth.js';
 
 export const QUEUES = {
   scan: 'scan',
@@ -282,6 +283,7 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
       // Uploads that were never added to a book.
       await cleanupUploads(ctx);
       await pruneActivity(ctx);
+      await pruneOAuth(ctx);
     },
   );
   // Backups left "running" or "queued" by a stopped worker.

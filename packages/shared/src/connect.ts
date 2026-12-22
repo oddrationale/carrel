@@ -1,6 +1,6 @@
 /** How to connect an agent to this server, the same words and commands on web and Android. */
 
-export type AgentId = 'claude' | 'codex';
+export type AgentId = 'claude' | 'codex' | 'claude-app' | 'chatgpt';
 
 export interface SetupStep {
   text: string;
@@ -15,6 +15,36 @@ export interface AgentSetup {
 
 export const TOKEN_PLACEHOLDER = 'YOUR_TOKEN';
 
+/** Apps that sign in with OAuth: no token, just the address. */
+export function appSetups(mcpUrl: string): AgentSetup[] {
+  const after = 'Sign in to Carrel if asked, then choose what it can do and allow it.';
+  return [
+    {
+      id: 'claude-app',
+      name: 'Claude',
+      steps: [
+        {
+          text: 'On claude.ai, open Customize, Connectors, and add a custom connector with this address:',
+          code: mcpUrl,
+        },
+        { text: `Then choose Connect. ${after} It also works in Claude’s desktop and phone apps.` },
+      ],
+    },
+    {
+      id: 'chatgpt',
+      name: 'ChatGPT',
+      steps: [
+        {
+          text: 'On chatgpt.com, open Plugins, choose the plus, then “Add custom MCP server”, with this address and OAuth as the sign-in:',
+          code: mcpUrl,
+        },
+        { text: `${after} Not every ChatGPT plan offers custom servers.` },
+      ],
+    },
+  ];
+}
+
+/** Agents that run on a computer and use an access token. */
 export function agentSetups(mcpUrl: string, token: string = TOKEN_PLACEHOLDER): AgentSetup[] {
   return [
     {
@@ -47,3 +77,9 @@ export function agentSetups(mcpUrl: string, token: string = TOKEN_PLACEHOLDER): 
 
 export const scopeLabel = (scope: 'read' | 'write') =>
   scope === 'write' ? 'Read and write' : 'Read only';
+
+/** What each choice lets an agent do, for the token form and the approval page. */
+export const scopeDetail = (scope: 'read' | 'write') =>
+  scope === 'write'
+    ? 'Look things up, and add flashcards, notes, shelves and audio. It can’t delete books, change settings or make tokens.'
+    : 'Look things up in your books, notes, shelves and cards.';

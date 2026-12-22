@@ -1,5 +1,6 @@
 /**
- * Access tokens: how outside agents (Claude Code, Codex) and scripts connect. The owner makes one in
+ * Access tokens: how outside agents (Claude Code, Codex) and scripts connect. Apps that sign in with
+ * OAuth instead (services/oauth.ts) are rows here too, so they're listed and revoked the same way. The owner makes one in
  * Settings, Connections; it is shown once and only its hash is stored. A token reads the library, or
  * reads and changes it, but never reaches settings, other tokens, backups' contents or removals.
  *
@@ -21,7 +22,7 @@ import { conflict, notFound } from '../lib/http.js';
 export const TOKEN_PREFIX = 'crl_';
 /** How long a file link works. */
 export const LINK_TTL_MS = 60 * 60 * 1000;
-const MAX_TOKENS = 50;
+export const MAX_TOKENS = 50;
 const ACTIVITY_DAYS = 90;
 
 interface TokenRow {
@@ -29,6 +30,7 @@ interface TokenRow {
   user_id: string;
   name: string;
   hint: string;
+  client_id: string | null;
   scope: TokenScope;
   created_at: Date;
   last_used_at: Date | null;
@@ -42,6 +44,7 @@ function tokenFromRow(r: TokenRow): AccessToken {
     scope: r.scope,
     hint: r.hint,
     createdAt: r.created_at.toISOString(),
+    kind: r.client_id ? 'app' : 'token',
   };
   if (r.last_used_at) t.lastUsedAt = r.last_used_at.toISOString();
   if (r.last_client) t.lastClient = r.last_client;
@@ -62,7 +65,7 @@ export async function createAccessToken(
   const [n] = await ctx.sql<{ n: number }[]>`
     select count(*)::int as n from access_tokens where user_id = ${userId}::uuid`;
   if ((n?.n ?? 0) >= MAX_TOKENS)
-    throw conflict('You have too many tokens. Revoke one you don’t use first.', 'too_many');
+    throw conflict('You have too many connections. Revoke one you don’t use first.', 'too_many');
   const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
   const [row] = await ctx.sql<TokenRow[]>`
     insert into access_tokens (user_id, name, token_hash, hint, scope)
@@ -87,7 +90,7 @@ export interface TokenIdentity {
   user: { id: string; name: string; email: string };
 }
 
-interface IdentityRow {
+export interface IdentityRow {
   token_id: string;
   token_name: string;
   scope: TokenScope;
@@ -97,7 +100,7 @@ interface IdentityRow {
   email: string;
 }
 
-const identity = (r: IdentityRow): TokenIdentity => ({
+export const identity = (r: IdentityRow): TokenIdentity => ({
   tokenId: r.token_id,
   tokenName: r.token_name,
   scope: r.scope,
@@ -106,7 +109,7 @@ const identity = (r: IdentityRow): TokenIdentity => ({
 });
 
 const touched = new Map<string, number>();
-function touch(ctx: Ctx, tokenId: string) {
+export function touch(ctx: Ctx, tokenId: string) {
   const now = Date.now();
   if ((touched.get(tokenId) ?? 0) > now - 60_000) return;
   touched.set(tokenId, now);

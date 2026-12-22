@@ -12,6 +12,9 @@ export default defineConfig({
       '/api': { target, changeOrigin: false },
       '/reader': { target, changeOrigin: false },
       '/healthz': { target, changeOrigin: false },
+      '/oauth': { target, changeOrigin: false },
+      '/.well-known': { target, changeOrigin: false },
+      '/mcp': { target, changeOrigin: false },
     },
   },
   preview: {
@@ -19,6 +22,9 @@ export default defineConfig({
       '/api': { target },
       '/reader': { target },
       '/healthz': { target },
+      '/oauth': { target },
+      '/.well-known': { target },
+      '/mcp': { target },
     },
   },
   build: {

@@ -92,8 +92,9 @@ scripts/          dev helpers and the sample-library fetcher
   ship with `mise run update -- "message"`.
 - **Copy and UI** follow [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions):
   plain, calm wording; no streaks or nagging; heavy or paid work always asks first and shows the cost.
-- **Carrel calls no AI provider.** AI work is done by outside agents (Claude Code, Codex) through the MCP
-  server at `/mcp`, with their own models and keys and an access token the owner made. MCP is not behind
+- **Carrel calls no AI provider.** AI work is done by outside agents (Claude, ChatGPT, Claude Code, Codex)
+  through the MCP server at `/mcp`, with their own models and keys and an access token the owner made or an
+  OAuth connection the owner approved. MCP is not behind
   an AI setting. Tools never delete books, change settings or make tokens; whatever an agent adds
   records its provenance and shows in the owner's recent changes. Carrel's skills ask before paid work
   and record its cost. The built-in librarian comes later, and will be opt-in

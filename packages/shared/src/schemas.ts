@@ -992,8 +992,10 @@ export const AccessToken = z.object({
   id,
   name: z.string(),
   scope: TokenScope,
-  /** The token's last characters */
+  /** The token's last characters ('' for an app that signed in) */
   hint: z.string(),
+  /** token = made in Connections; app = signed in with OAuth, e.g. Claude or ChatGPT */
+  kind: z.enum(['token', 'app']).optional(),
   createdAt: isoTime,
   lastUsedAt: isoTime.optional(),
   /** The app that last connected with it, e.g. "Claude Code" */
@@ -1036,7 +1038,39 @@ export const ConnectionsResponse = z.object({
   skills: z.array(SkillInfo),
   /** /api/v1/skills.zip */
   skillsUrl: z.string(),
+  /** Whether apps such as Claude and ChatGPT can sign in with OAuth (needs an https address) */
+  signIn: z.boolean().optional(),
 });
+
+/**
+ * An app asking to connect (OAuth). `request` is opaque: the server's /oauth/authorize passes it to
+ * the approval page, which hands it back.
+ */
+export const OAuthRequestQuery = z.object({ request: z.string().min(1).max(12_000) });
+/** GET /oauth/request: what to show on the approval page, or where to go when it can't continue. */
+export const OAuthRequestResponse = z.object({
+  app: z
+    .object({
+      /** e.g. "Claude" */
+      name: z.string(),
+      /** Who vouches for the app, e.g. "claude.ai" */
+      host: z.string(),
+      /** Where the browser goes after approving, e.g. "claude.ai" */
+      returnHost: z.string(),
+      /** The answer goes to a program on the user's own computer */
+      local: z.boolean(),
+    })
+    .optional(),
+  /** What the app may be given; the first is suggested */
+  scopes: z.array(TokenScope),
+  redirectTo: z.string().optional(),
+});
+export const OAuthDecisionRequest = z.object({
+  request: z.string().min(1).max(12_000),
+  approve: z.boolean(),
+  scope: TokenScope.optional(),
+});
+export const OAuthDecisionResponse = z.object({ redirectTo: z.string() });
 
 // SSE events on GET /events
 export const LibraryEvent = z.object({
@@ -1185,3 +1219,6 @@ export type TokenActivityItem = z.infer<typeof TokenActivityItem>;
 export type TokenActivityResponse = z.infer<typeof TokenActivityResponse>;
 export type SkillInfo = z.infer<typeof SkillInfo>;
 export type ConnectionsResponse = z.infer<typeof ConnectionsResponse>;
+export type OAuthRequestResponse = z.infer<typeof OAuthRequestResponse>;
+export type OAuthDecisionRequest = z.infer<typeof OAuthDecisionRequest>;
+export type OAuthDecisionResponse = z.infer<typeof OAuthDecisionResponse>;

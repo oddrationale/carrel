@@ -19,6 +19,7 @@ import { ReviewPage } from './routes/review';
 import { SettingsPage } from './routes/settings';
 import { SourcesPage } from './routes/sources';
 import { ConnectionsPage } from './routes/connections';
+import { ConnectPage } from './routes/connect';
 import { TrashPage } from './routes/trash';
 import { NotesPage } from './routes/notes';
 import { BackupsPage } from './routes/backups';
@@ -190,6 +191,16 @@ export const reviewRoute = createRoute({
   component: ReviewPage,
 });
 
+/** The approval page for apps that sign in with OAuth; /oauth/authorize sends people here. */
+export const connectRoute = createRoute({
+  getParentRoute: () => authedRoute,
+  path: 'connect',
+  validateSearch: (s: Record<string, unknown>): { request?: string } => ({
+    request: str(s.request),
+  }),
+  component: ConnectPage,
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   setupRoute,
@@ -209,6 +220,7 @@ const routeTree = rootRoute.addChildren([
     readerRoute,
     listenRoute,
     reviewRoute,
+    connectRoute,
   ]),
 ]);
 

@@ -1,0 +1,677 @@
+/**
+ * OAuth sign-in for apps such as Claude and ChatGPT: discovery, the approval page's API, codes,
+ * refresh tokens, and the ways each can be misused. The whole flow also runs with the MCP SDK's client.
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import postgres from 'postgres';
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vite-plus/test';
+import { auth, Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { loadConfig } from '../src/config.js';
+import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { createApp } from '../src/api/app.js';
+import type { Ctx } from '../src/services/context.js';
+import { pruneOAuth } from '../src/services/oauth.js';
+import { oauthClient, redirectAllowed } from '../src/services/oauth-clients.js';
+
+const ORIGIN = 'https://carrel.test';
+const CLAUDE = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
+const CLAUDE_BACK = 'https://claude.ai/api/mcp/auth_callback';
+const CLAUDE_CODE = 'https://claude.ai/oauth/claude-code-client-metadata';
+const CHATGPT = 'https://chatgpt.com/oauth/client.json';
+const CHATGPT_BACK = 'https://chatgpt.com/connector_platform_oauth_redirect';
+
+const docs: Record<string, object> = {
+  [CLAUDE]: { client_id: CLAUDE, client_name: 'Claude', redirect_uris: [CLAUDE_BACK] },
+  [CLAUDE_CODE]: {
+    client_id: CLAUDE_CODE,
+    client_name: 'Claude Code',
+    redirect_uris: ['http://localhost/callback', 'http://127.0.0.1/callback'],
+  },
+  [CHATGPT]: {
+    client_id: CHATGPT,
+    client_name: 'ChatGPT',
+    redirect_uris: [CHATGPT_BACK],
+    token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+  },
+  'https://claude.ai/oauth/liar': {
+    client_id: CLAUDE,
+    client_name: 'Claude',
+    redirect_uris: ['https://evil.example/'],
+  },
+};
+const fetched: string[] = [];
+
+let admin: postgres.Sql;
+let dbName = '';
+let db: Database;
+let ctx: Ctx;
+let app: ReturnType<typeof createApp>;
+let session = '';
+
+async function call(
+  method: string,
+  url: string,
+  body?: unknown,
+  headers: Record<string, string> = { authorization: `Bearer ${session}` },
+) {
+  const res = await app.request(url, {
+    method,
+    headers: { ...headers, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await res.text();
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* not JSON */
+  }
+  return { status: res.status, json, text, headers: res.headers };
+}
+
+let ip = 0;
+async function token(form: Record<string, string> | [string, string][]) {
+  const res = await app.request('/oauth/token', {
+    method: 'POST',
+    // A new address each time, to stay clear of the rate limit.
+    headers: { 'x-forwarded-for': `10.0.${ip >> 8}.${ip++ & 255}` },
+    body: new URLSearchParams(form),
+  });
+  return { status: res.status, json: (await res.json()) as any, headers: res.headers };
+}
+
+const verifier = randomBytes(32).toString('base64url');
+const challenge = createHash('sha256').update(verifier).digest('base64url');
+const params = (over: Record<string, string | null> = {}) => {
+  const p: Record<string, string | null> = {
+    response_type: 'code',
+    client_id: CLAUDE,
+    redirect_uri: CLAUDE_BACK,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    state: '0012e5',
+    scope: 'read write offline_access',
+    resource: `${ORIGIN}/mcp`,
+    ...over,
+  };
+  return new URLSearchParams(
+    Object.entries(p).filter((e): e is [string, string] => e[1] !== null),
+  ).toString();
+};
+const pack = (query: string) => Buffer.from(query).toString('base64url');
+const ask = (query: string) => call('GET', `/api/v1/oauth/request?request=${pack(query)}`);
+const decide = (query: string, body: object = { approve: true, scope: 'write' }) =>
+  call('POST', '/api/v1/oauth/request', { request: pack(query), ...body });
+
+async function code(query = params(), scope = 'write'): Promise<string> {
+  const r = await decide(query, { approve: true, scope });
+  expect(r.status, r.text).toBe(200);
+  return new URL(r.json.redirectTo).searchParams.get('code')!;
+}
+const exchange = (c: string, over: Record<string, string> = {}) =>
+  token({
+    grant_type: 'authorization_code',
+    code: c,
+    client_id: CLAUDE,
+    redirect_uri: CLAUDE_BACK,
+    code_verifier: verifier,
+    resource: `${ORIGIN}/mcp`,
+    ...over,
+  });
+const renew = (refresh_token: string, over: Record<string, string> = {}) =>
+  token({ grant_type: 'refresh_token', refresh_token, client_id: CLAUDE, ...over });
+async function connection(scope = 'write') {
+  const r = await exchange(await code(params(), scope));
+  expect(r.status, JSON.stringify(r.json)).toBe(200);
+  return r.json as { access_token: string; refresh_token: string; scope: string };
+}
+const ping = (bearer: string) =>
+  call(
+    'POST',
+    '/mcp',
+    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { authorization: `Bearer ${bearer}`, accept: 'application/json, text/event-stream' },
+  );
+const connections = async () =>
+  (await call('GET', '/api/v1/access-tokens')).json.items as {
+    id: string;
+    name: string;
+    kind: string;
+    scope: string;
+  }[];
+
+beforeAll(async () => {
+  const baseUrl = inject('dbUrl');
+  dbName = `carrel_oauth_${process.pid}`;
+  admin = postgres(baseUrl, { max: 1, onnotice: () => {} });
+  await admin.unsafe(`drop database if exists ${dbName}`);
+  await admin.unsafe(`create database ${dbName}`);
+  const dbUrl = baseUrl.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`);
+  const config = {
+    ...loadConfig({}),
+    publicUrl: `${ORIGIN}/`,
+    databaseUrl: dbUrl,
+    webDir: '/nonexistent',
+    readerDir: '/nonexistent',
+    autoSource: false,
+  };
+  await runMigrations(dbUrl, config.migrationsDir);
+  db = connect(dbUrl, { max: 6 });
+  ctx = { sql: db.sql, config };
+  app = createApp(ctx);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string | URL, init?: RequestInit) => {
+      fetched.push(String(url));
+      expect(init?.redirect).toBe('error');
+      const doc = docs[String(url)];
+      return doc ? Response.json(doc) : new Response('no', { status: 403 });
+    }),
+  );
+  const owner = { name: 'Owner', email: 'o@example.com', password: 'a-long-password' };
+  await call('POST', '/api/v1/setup', owner, {});
+  session = (await call('POST', '/api/v1/auth/login', { ...owner, kind: 'device' }, {})).json.token;
+});
+
+beforeEach(async () => {
+  await ctx.sql`delete from access_tokens`;
+});
+
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  await db?.close();
+  if (admin) {
+    await admin.unsafe(`drop database if exists ${dbName}`).catch(() => {});
+    await admin.end();
+  }
+});
+
+describe('discovery', () => {
+  it('leads from the 401 to both documents', async () => {
+    const none = await call('POST', '/mcp', {}, {});
+    expect(none.status).toBe(401);
+    expect(none.headers.get('www-authenticate')).toBe(
+      `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="read write"`,
+    );
+    const bad = await call('POST', '/mcp', {}, { authorization: 'Bearer crl_oat_nope' });
+    expect(bad.status).toBe(401);
+    expect(bad.headers.get('www-authenticate')).toMatch(
+      /^Bearer error="invalid_token", resource_metadata="/,
+    );
+    for (const p of ['', '/mcp']) {
+      const r = await call('GET', `/.well-known/oauth-protected-resource${p}`, undefined, {});
+      expect(r.json).toMatchObject({
+        resource: `${ORIGIN}/mcp`,
+        authorization_servers: [ORIGIN],
+      });
+    }
+    const as = await call('GET', '/.well-known/oauth-authorization-server', undefined, {});
+    expect(as.json).toMatchObject({
+      issuer: ORIGIN,
+      authorization_endpoint: `${ORIGIN}/oauth/authorize`,
+      token_endpoint: `${ORIGIN}/oauth/token`,
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['none'],
+      client_id_metadata_document_supported: true,
+      authorization_response_iss_parameter_supported: true,
+    });
+    expect((await call('GET', '/.well-known/openid-configuration', undefined, {})).status).toBe(
+      404,
+    );
+    expect((await call('GET', '/oauth/register', undefined, {})).status).toBe(404);
+  });
+
+  it('is off without https, except on this computer', async () => {
+    for (const [publicUrl, on] of [
+      ['http://carrel.lan', false],
+      ['http://localhost:3000', true],
+    ] as const) {
+      const other = createApp({ ...ctx, config: { ...ctx.config, publicUrl } });
+      const r = await other.request('/.well-known/oauth-authorization-server');
+      expect(r.status).toBe(on ? 200 : 404);
+      expect(
+        (await other.request('/mcp', { method: 'POST' })).headers.get('www-authenticate'),
+      ).toBe(
+        on
+          ? `Bearer resource_metadata="${publicUrl}/.well-known/oauth-protected-resource/mcp", scope="read write"`
+          : 'Bearer',
+      );
+    }
+  });
+});
+
+describe('asking', () => {
+  it('hands the request to the approval page untouched, and only shows it to a signed-in person', async () => {
+    const r = await app.request(`/oauth/authorize?${params()}`);
+    expect(r.status).toBe(302);
+    const to = r.headers.get('location')!;
+    expect(to).toBe(`/connect?request=${pack(params())}`);
+    const url = `/api/v1/oauth/request${to.slice('/connect'.length)}`;
+    expect((await call('GET', url, undefined, {})).status).toBe(401);
+    expect((await call('GET', url)).json).toEqual({
+      app: { name: 'Claude', host: 'claude.ai', returnHost: 'claude.ai', local: false },
+      scopes: ['write', 'read'],
+    });
+    const page = (await app.request('/connect')).headers;
+    expect(page.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(page.get('cross-origin-opener-policy')).toBe('unsafe-none');
+  });
+
+  it('refuses unknown apps without fetching anything', async () => {
+    fetched.length = 0;
+    for (const id of [
+      'https://evil.example/oauth/client.json',
+      'https://claude.ai.evil.example/oauth/x',
+      'https://claude.ai@evil.example/oauth/x',
+      'https://claude.ai:8443/oauth/x',
+      'http://claude.ai/oauth/x',
+      'https://claude.ai/oauth/../public/artifacts/x',
+      'https://claude.ai/oauth/%2e%2e/x',
+      'https://claude.ai/oauth/x?next=https://evil.example',
+      'https://claude.ai/share/x',
+      'http://169.254.169.254/latest',
+      '',
+    ])
+      expect((await ask(params({ client_id: id }))).json.error?.code, id).toBe('unknown_client');
+    expect(fetched).toEqual([]);
+  });
+
+  it('refuses a document that belongs to another app', async () => {
+    const r = await ask(
+      params({ client_id: 'https://claude.ai/oauth/liar', redirect_uri: 'https://evil.example/' }),
+    );
+    expect(r.json.error.code).toBe('client_unavailable');
+  });
+
+  it('never redirects to an address the app doesn’t list', async () => {
+    for (const uri of [
+      'https://evil.example/api/mcp/auth_callback',
+      `${CLAUDE_BACK}/../x`,
+      `${CLAUDE_BACK}?x=1`,
+      `${CLAUDE_BACK}#x`,
+      'http://localhost:4000/callback',
+      'javascript:alert(1)',
+      '',
+    ]) {
+      const q = params({ redirect_uri: uri });
+      expect((await ask(q)).json.error?.code, uri).toBe('bad_redirect');
+      expect((await decide(q)).status, uri).toBe(400);
+      expect((await decide(q, { approve: false })).status, uri).toBe(400);
+    }
+    const twice = await ask(
+      `${params()}&redirect_uri=${encodeURIComponent('https://evil.example')}`,
+    );
+    expect(twice.status).toBe(400);
+  });
+
+  it('lets a program on this computer pick its port, and nothing else', async () => {
+    const local = (redirect_uri: string) => ask(params({ client_id: CLAUDE_CODE, redirect_uri }));
+    expect((await local('http://localhost:43123/callback')).json.app).toEqual({
+      name: 'Claude Code',
+      host: 'claude.ai',
+      returnHost: 'localhost:43123',
+      local: true,
+    });
+    expect((await local('http://127.0.0.1:1/callback')).status).toBe(200);
+    for (const uri of [
+      'http://localhost:43123/other',
+      'http://localhost:43123/callback?x=1',
+      'http://localhost.evil.example/callback',
+      'http://user@localhost/callback',
+      'https://localhost/callback',
+      'http://192.168.1.2/callback',
+    ])
+      expect((await local(uri)).status, uri).toBe(400);
+  });
+
+  it('sends other mistakes back to the app, with state and iss', async () => {
+    for (const [over, error] of [
+      [{ response_type: 'token' }, 'unsupported_response_type'],
+      [{ response_mode: 'fragment' }, 'invalid_request'],
+      [{ code_challenge: null }, 'invalid_request'],
+      [{ code_challenge_method: 'plain' }, 'invalid_request'],
+      [{ code_challenge_method: null }, 'invalid_request'],
+      [{ resource: 'https://other.example/mcp' }, 'invalid_target'],
+    ] as [Record<string, string | null>, string][]) {
+      const r = await ask(params(over));
+      const to = new URL(r.json.redirectTo);
+      expect(to.origin + to.pathname).toBe(CLAUDE_BACK);
+      expect(Object.fromEntries(to.searchParams)).toMatchObject({
+        error,
+        state: '0012e5',
+        iss: ORIGIN,
+      });
+      // Approving it anyway gives no code.
+      expect(new URL((await decide(params(over))).json.redirectTo).searchParams.has('code')).toBe(
+        false,
+      );
+    }
+  });
+
+  it('uses the built-in copy when the app’s site turns the server away', async () => {
+    const id = 'https://chatgpt.com/oauth/client.json';
+    const saved = docs[id]!;
+    delete docs[id];
+    const c = await oauthClient(id);
+    docs[id] = saved;
+    expect(c).toMatchObject({ name: 'ChatGPT', host: 'chatgpt.com' });
+    expect(redirectAllowed(c, CHATGPT_BACK)).toBe(true);
+    await expect(oauthClient('https://chatgpt.com/oauth/abc/client.json')).rejects.toThrow(
+      'Try again',
+    );
+  });
+});
+
+it('lets no page run scripts that aren’t the server’s own files, books included', async () => {
+  for (const p of ['/', '/reader/', '/connect', '/api/v1/status'])
+    expect((await app.request(p)).headers.get('content-security-policy'), p).toMatch(
+      /^script-src 'self'; worker-src 'self' blob:; object-src 'none'/,
+    );
+});
+
+describe('approving', () => {
+  it('needs a person: no access tokens, OAuth tokens or other sites', async () => {
+    const body = { request: pack(params()), approve: true, scope: 'write' };
+    const made = await call('POST', '/api/v1/access-tokens', { name: 'Agent', scope: 'write' });
+    const url = '/api/v1/oauth/request';
+    const as = (authorization: string) => call('POST', url, body, { authorization });
+    expect((await call('POST', url, body, {})).status).toBe(401);
+    expect((await as(`Bearer ${made.json.token}`)).status).toBe(403);
+    expect((await as(`Bearer ${(await connection()).access_token}`)).status).toBe(401);
+    const from = (origin: string) =>
+      call('POST', url, body, { authorization: `Bearer ${session}`, origin });
+    expect((await from('https://other.carrel.test')).status).toBe(403);
+    expect((await from('null')).status).toBe(403);
+    expect((await from(ORIGIN)).status).toBe(200);
+  });
+
+  it('answers no with access_denied', async () => {
+    const to = new URL((await decide(params(), { approve: false })).json.redirectTo);
+    expect(Object.fromEntries(to.searchParams)).toMatchObject({
+      error: 'access_denied',
+      state: '0012e5',
+      iss: ORIGIN,
+    });
+    expect(await connections()).toEqual([]);
+  });
+
+  it('gives a code, state exactly as sent, and iss', async () => {
+    const to = new URL((await decide(params())).json.redirectTo);
+    expect(to.origin + to.pathname).toBe(CLAUDE_BACK);
+    expect(to.searchParams.get('state')).toBe('0012e5');
+    expect(to.searchParams.get('iss')).toBe(ORIGIN);
+    expect(to.searchParams.get('code')).toMatch(/^crl_oac_[\w-]{43}$/);
+    // Approving isn't connecting yet.
+    expect(await connections()).toEqual([]);
+  });
+
+  it('can give less than the app asked for, never more', async () => {
+    expect((await connection('read')).scope).toBe('read offline_access');
+    expect((await connections())[0]).toMatchObject({ name: 'Claude', kind: 'app', scope: 'read' });
+    const readOnly = params({ scope: 'read offline_access' });
+    expect((await ask(readOnly)).json.scopes).toEqual(['read']);
+    expect((await ask(params({ scope: null }))).json.scopes).toEqual(['read', 'write']);
+    expect((await decide(readOnly)).status).toBe(400);
+    expect((await decide(params(), { approve: true })).status).toBe(400);
+  });
+});
+
+describe('codes', () => {
+  it('make a connection once; a second use ends it', async () => {
+    const c = await code();
+    const r = await exchange(c);
+    expect(r.json).toMatchObject({
+      token_type: 'Bearer',
+      expires_in: 3600,
+      scope: 'read write offline_access',
+    });
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect((await ping(r.json.access_token)).status).toBe(200);
+    const again = await exchange(c);
+    expect([again.status, again.json.error]).toEqual([400, 'invalid_grant']);
+    expect((await ping(r.json.access_token)).status).toBe(401);
+    expect((await renew(r.json.refresh_token)).json.error).toBe('invalid_grant');
+    expect(await connections()).toEqual([]);
+  });
+
+  it('ignore a request that’s far too large', async () => {
+    const body = new ReadableStream({
+      pull: (c) => c.enqueue(new Uint8Array(8 * 1024).fill(97)),
+    });
+    const r = await app.request('/oauth/token', { method: 'POST', body, duplex: 'half' } as any);
+    expect(r.status).toBe(413);
+  });
+
+  it('used twice at the same moment make one connection at most', async () => {
+    const c = await code();
+    const rs = await Promise.all([exchange(c), exchange(c), exchange(c)]);
+    expect(rs.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(await connections()).toEqual([]);
+  });
+
+  it('need the right verifier, app and return address, and allow one try', async () => {
+    for (const over of [
+      { code_verifier: randomBytes(32).toString('base64url') },
+      { code_verifier: challenge },
+      { code_verifier: '' },
+      { client_id: CHATGPT },
+      { redirect_uri: 'https://claude.ai/other' },
+      { redirect_uri: '' },
+    ] as Record<string, string>[]) {
+      const c = await code();
+      const r = await exchange(c, over);
+      expect([r.status, r.json.error], JSON.stringify(over)).toEqual([400, 'invalid_grant']);
+      expect((await exchange(c)).json.error).toBe('invalid_grant');
+    }
+    expect(await connections()).toEqual([]);
+  });
+
+  it('expire', async () => {
+    const c = await code();
+    await ctx.sql`update oauth_codes set expires_at = now() - interval '1 second'`;
+    expect((await exchange(c)).json.error).toBe('invalid_grant');
+  });
+
+  it('are only taken as a well-formed form', async () => {
+    const c = await code();
+    expect((await exchange(c, { resource: 'https://other.example/mcp' })).json.error).toBe(
+      'invalid_target',
+    );
+    expect((await exchange(c, { client_id: '' })).json.error).toBe('invalid_client');
+    expect((await exchange(c, { grant_type: 'password' })).json.error).toBe(
+      'unsupported_grant_type',
+    );
+    const twice = await token([
+      ['grant_type', 'authorization_code'],
+      ['client_id', CLAUDE],
+      ['code', c],
+      ['code', c],
+    ]);
+    expect(twice.json.error).toBe('invalid_request');
+    expect((await call('POST', '/oauth/token', { code: c }, {})).json.error).toBe(
+      'invalid_request',
+    );
+    // None of those used it up.
+    expect((await exchange(c)).status).toBe(200);
+  });
+});
+
+describe('tokens', () => {
+  it('are stored as hashes', async () => {
+    const t = await connection();
+    const c = await code();
+    const rows = JSON.stringify([
+      await ctx.sql`select * from oauth_tokens`,
+      await ctx.sql`select * from oauth_codes`,
+      await ctx.sql`select * from access_tokens`,
+    ]);
+    for (const secret of [t.access_token, t.refresh_token, c]) expect(rows).not.toContain(secret);
+  });
+
+  it('work on /mcp only, and each only for its own job', async () => {
+    const t = await connection();
+    expect((await ping(t.access_token)).status).toBe(200);
+    expect((await ping(t.refresh_token)).status).toBe(401);
+    expect((await renew(t.access_token)).json.error).toBe('invalid_grant');
+    const rest = await call('GET', '/api/v1/books', undefined, {
+      authorization: `Bearer ${t.access_token}`,
+    });
+    expect(rest.status).toBe(401);
+  });
+
+  it('follow the connection’s scope at each request', async () => {
+    const t = await connection('write');
+    expect((await ping(t.access_token)).text).toContain('add_cards');
+    await ctx.sql`update access_tokens set scope = 'read'`;
+    expect((await ping(t.access_token)).text).not.toContain('add_cards');
+    expect((await renew(t.refresh_token)).json.scope).toBe('read offline_access');
+  });
+
+  it('expire after an hour and renew without a new connection', async () => {
+    const t = await connection();
+    const [before] = await connections();
+    await ctx.sql`update oauth_tokens set expires_at = now() where kind = 'access'`;
+    expect((await ping(t.access_token)).status).toBe(401);
+    const r = await renew(t.refresh_token, { resource: `${ORIGIN}/mcp` });
+    expect(r.status).toBe(200);
+    expect(r.json.refresh_token).not.toBe(t.refresh_token);
+    expect((await ping(r.json.access_token)).status).toBe(200);
+    expect((await connections()).map((c) => c.id)).toEqual([before!.id]);
+  });
+
+  it('allow a repeated refresh for a moment, then treat it as stolen', async () => {
+    const t = await connection();
+    const [a, b] = await Promise.all([renew(t.refresh_token), renew(t.refresh_token)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    await ctx.sql`update oauth_tokens set used_at = now() - interval '31 seconds' where used_at is not null`;
+    expect((await renew(t.refresh_token)).json.error).toBe('invalid_grant');
+    for (const r of [a, b]) {
+      expect((await ping(r.json.access_token)).status).toBe(401);
+      expect((await renew(r.json.refresh_token)).json.error).toBe('invalid_grant');
+    }
+    expect(await connections()).toEqual([]);
+  });
+
+  it('end for good even when disconnected or replayed in the middle of a refresh', async () => {
+    for (let i = 0; i < 25; i++) {
+      const t = await connection();
+      const [c] = await connections();
+      const [gone] = await Promise.all([
+        call('DELETE', `/api/v1/access-tokens/${c!.id}`),
+        renew(t.refresh_token),
+      ]);
+      expect(gone.status).toBe(200);
+      expect(await connections()).toEqual([]);
+
+      const s = await connection();
+      const next = (await renew(s.refresh_token)).json.refresh_token;
+      await ctx.sql`update oauth_tokens set used_at = now() - interval '1 minute' where used_at is not null`;
+      await Promise.all([renew(s.refresh_token), renew(next)]);
+      expect(await connections()).toEqual([]);
+    }
+  });
+
+  it('only renew for the app they were made for', async () => {
+    const t = await connection();
+    expect((await renew(t.refresh_token, { client_id: CHATGPT })).json.error).toBe('invalid_grant');
+    expect((await renew(t.refresh_token)).status).toBe(200);
+  });
+
+  it('stop at once when the owner disconnects the app', async () => {
+    const t = await connection();
+    const [c] = await connections();
+    expect((await call('DELETE', `/api/v1/access-tokens/${c!.id}`)).status).toBe(200);
+    expect((await ping(t.access_token)).status).toBe(401);
+    expect((await renew(t.refresh_token)).json.error).toBe('invalid_grant');
+    expect(await ctx.sql`select 1 from oauth_tokens`).toHaveLength(0);
+  });
+
+  it('are cleaned up once expired, with connections that can’t be used', async () => {
+    const dead = await connection();
+    await ctx.sql`update oauth_tokens set expires_at = now() - interval '1 second'`;
+    await ctx.sql`update access_tokens set created_at = now() - interval '91 days'`;
+    const live = await connection();
+    await ctx.sql`update access_tokens set created_at = now() - interval '91 days'`;
+    const made = await call('POST', '/api/v1/access-tokens', { name: 'Laptop', scope: 'read' });
+    await ctx.sql`update access_tokens set created_at = now() - interval '91 days'`;
+    await pruneOAuth(ctx);
+    expect((await connections()).map((c) => c.name).toSorted()).toEqual(['Claude', 'Laptop']);
+    expect((await renew(dead.refresh_token)).json.error).toBe('invalid_grant');
+    expect((await renew(live.refresh_token)).status).toBe(200);
+    expect((await ping(made.json.token)).status).toBe(200);
+  });
+
+  it('are rate limited per address', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 62; i++)
+      statuses.push(
+        (
+          await app.request('/oauth/token', {
+            method: 'POST',
+            headers: { 'x-forwarded-for': '10.9.9.9' },
+            body: new URLSearchParams({ grant_type: 'refresh_token', client_id: CLAUDE }),
+          })
+        ).status,
+      );
+    expect(statuses[0]).toBe(400);
+    expect(statuses.at(-1)).toBe(429);
+  });
+});
+
+it('works from start to finish with the MCP SDK’s own client', async () => {
+  const store: { tokens?: any; info?: any; verifier?: string; url?: URL } = {};
+  const provider = {
+    redirectUrl: 'http://localhost:43123/callback',
+    clientMetadataUrl: CLAUDE_CODE,
+    clientMetadata: {
+      client_name: 'Claude Code',
+      redirect_uris: ['http://localhost:43123/callback'],
+      grant_types: ['authorization_code', 'refresh_token'],
+    },
+    state: () => 'a+b/c=',
+    clientInformation: () => store.info,
+    saveClientInformation: (i: any) => void (store.info = i),
+    tokens: () => store.tokens,
+    saveTokens: (t: any) => void (store.tokens = t),
+    redirectToAuthorization: (u: URL) => void (store.url = u),
+    saveCodeVerifier: (v: string) => void (store.verifier = v),
+    codeVerifier: () => store.verifier!,
+  };
+  const fetchFn = (async (url: string | URL, init?: RequestInit) =>
+    app.request(String(url), init)) as typeof fetch;
+  const serverUrl = new URL(`${ORIGIN}/mcp`);
+
+  expect(await auth(provider, { serverUrl, fetchFn })).toBe('REDIRECT');
+  expect(store.url!.searchParams.get('client_id')).toBe(CLAUDE_CODE);
+  expect(store.url!.searchParams.get('scope')).toContain('offline_access');
+  const start = await app.request(store.url!.href);
+  const request = new URL(start.headers.get('location')!, ORIGIN).searchParams.get('request');
+  const done = await call('POST', '/api/v1/oauth/request', {
+    request,
+    approve: true,
+    scope: 'write',
+  });
+  const back = new URL(done.json.redirectTo).searchParams;
+  expect(back.get('state')).toBe('a+b/c=');
+  expect(
+    await auth(provider, {
+      serverUrl,
+      fetchFn,
+      authorizationCode: back.get('code')!,
+      iss: back.get('iss')!,
+    } as any),
+  ).toBe('AUTHORIZED');
+
+  const client = new Client({ name: 'claude-code', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(serverUrl, { authProvider: provider, fetch: fetchFn }),
+  );
+  expect((await client.listTools()).tools.map((t) => t.name)).toContain('add_cards');
+  // An expired access token renews itself.
+  const first = store.tokens.access_token;
+  await ctx.sql`update oauth_tokens set expires_at = now() where kind = 'access'`;
+  expect((await client.listTools()).tools.length).toBeGreaterThan(5);
+  expect(store.tokens.access_token).not.toBe(first);
+  await client.close();
+  expect(await connections()).toMatchObject([{ name: 'Claude Code', kind: 'app' }]);
+});

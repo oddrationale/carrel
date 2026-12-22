@@ -1,9 +1,12 @@
 import {
   agentSetups,
+  appSetups,
+  scopeDetail,
   scopeLabel,
   TOKEN_PLACEHOLDER,
   type AccessToken,
   type AgentId,
+  type AgentSetup,
   type CreateAccessTokenResponse,
   type TokenScope,
 } from '@carrel/client';
@@ -32,18 +35,12 @@ import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
-const SCOPES: { value: TokenScope; detail: string }[] = [
-  {
-    value: 'write',
-    detail:
-      'Also add flashcards, notes, shelves and audio. It can’t delete books, change settings or make tokens.',
-  },
-  { value: 'read', detail: 'Look things up in your books, notes, shelves and cards.' },
-];
+const SCOPES: TokenScope[] = ['write', 'read'];
 
 function usedLine(t: AccessToken): string {
   if (!t.lastUsedAt) return 'not used yet';
-  return `used ${ago(t.lastUsedAt)}${t.lastClient ? ` by ${t.lastClient}` : ''}`;
+  const by = t.kind !== 'app' && t.lastClient ? ` by ${t.lastClient}` : '';
+  return `used ${ago(t.lastUsedAt)}${by}`;
 }
 
 /** Selectable text (the agent runs on a computer, so the way out of the phone is Share). */
@@ -62,10 +59,9 @@ function share(message: string) {
 }
 
 /** The steps for one agent, with a switch between them. */
-function Setup({ mcpUrl, token }: { mcpUrl: string; token?: string }) {
+function Setup({ setups }: { setups: AgentSetup[] }) {
   const { colors } = useTheme();
-  const [agent, setAgent] = useState<AgentId>('claude');
-  const setups = agentSetups(mcpUrl, token);
+  const [agent, setAgent] = useState<AgentId>(setups[0]!.id);
   const setup = setups.find((s) => s.id === agent)!;
   return (
     <View className="gap-3">
@@ -124,7 +120,8 @@ export default function ConnectionsScreen() {
   const [made, setMade] = useState<CreateAccessTokenResponse | null>(null);
 
   const mcpUrl = info.data?.mcpUrl ?? '';
-  const items = tokens.data?.items ?? [];
+  const apps = tokens.data?.items.filter((t) => t.kind === 'app') ?? [];
+  const items = tokens.data?.items.filter((t) => t.kind !== 'app') ?? [];
   const refresh = () => qc.invalidateQueries({ queryKey: [key, 'connections'] });
   const failed = (e: unknown) =>
     snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
@@ -152,24 +149,26 @@ export default function ConnectionsScreen() {
       setBusy(false);
     }
   };
-  const revoke = (t: AccessToken) =>
+  const revoke = (t: AccessToken) => {
+    const app = t.kind === 'app';
     Alert.alert(
-      `Revoke “${t.name}”?`,
-      'Agents using it lose access right away. The cards and notes they made stay.',
+      app ? `Disconnect ${t.name}?` : `Revoke “${t.name}”?`,
+      `${app ? 'It loses' : 'Agents using it lose'} access right away. The cards and notes they made stay.`,
       [
         { text: 'Keep it', style: 'cancel' },
         {
-          text: 'Revoke',
+          text: app ? 'Disconnect' : 'Revoke',
           style: 'destructive',
           onPress: () =>
             void client
               .revokeAccessToken(t.id)
               .then(refresh)
-              .then(() => snack.show(`Revoked “${t.name}”.`))
+              .then(() => snack.show(app ? `Disconnected ${t.name}.` : `Revoked “${t.name}”.`))
               .catch(failed),
         },
       ],
     );
+  };
   const removeOldKey = () =>
     Alert.alert('Remove the saved OpenRouter key?', 'Nothing uses it now.', [
       { text: 'Keep it', style: 'cancel' },
@@ -191,9 +190,9 @@ export default function ConnectionsScreen() {
       <TopBar title="Connections" onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
         <Text muted className="px-4 pt-2">
-          Connect an AI agent you already use, such as Claude Code or Codex. It can look things up
-          in your library, make flashcards and write notes. The agent runs on your own account with
-          its maker; Carrel itself never calls an AI service.
+          Connect an AI agent you already use, such as Claude, ChatGPT or Codex. It can look things
+          up in your library, make flashcards and write notes. The agent runs on your own account
+          with its maker; Carrel itself never calls an AI service.
         </Text>
 
         {loadError ? (
@@ -208,11 +207,26 @@ export default function ConnectionsScreen() {
           <ActivityIndicator className="pt-10" />
         ) : (
           <>
+            {apps.length ? <GroupLabel>Connected apps</GroupLabel> : null}
+            {apps.map((t) => (
+              <ListRow
+                key={t.id}
+                title={t.name}
+                caption={`${scopeLabel(t.scope)} · ${usedLine(t)}`}
+                trailing={
+                  <Text variant="caption" tone="danger">
+                    Disconnect
+                  </Text>
+                }
+                onPress={() => revoke(t)}
+              />
+            ))}
+
             <GroupLabel>Access tokens</GroupLabel>
             {items.length === 0 ? (
               <Text variant="caption" muted className="px-4 pb-3">
-                An agent signs in with an access token. Make one for each agent, so you can revoke
-                it on its own.
+                For agents that run on your computer, and for scripts. Make one for each, so you can
+                revoke it on its own.
               </Text>
             ) : null}
             {items.map((t) => (
@@ -232,9 +246,18 @@ export default function ConnectionsScreen() {
               <Button label="New access token" icon="plus" size="sm" onPress={openNew} />
             </View>
 
-            <GroupLabel>Set up an agent</GroupLabel>
+            {info.data.signIn ? (
+              <>
+                <GroupLabel>Connect Claude or ChatGPT</GroupLabel>
+                <View className="px-4">
+                  <Setup setups={appSetups(mcpUrl)} />
+                </View>
+              </>
+            ) : null}
+
+            <GroupLabel>Set up an agent on your computer</GroupLabel>
             <View className="gap-4 px-4">
-              <Setup mcpUrl={mcpUrl} />
+              <Setup setups={agentSetups(mcpUrl)} />
               <Text variant="caption" muted>
                 {`Put your token where it says ${TOKEN_PLACEHOLDER}. Any other agent that speaks MCP over HTTP: use this address, with the token as a bearer token.`}
               </Text>
@@ -331,7 +354,7 @@ export default function ConnectionsScreen() {
         {made ? (
           <ScrollView style={{ maxHeight: 420 }} contentContainerClassName="gap-4 px-6">
             <Code>{made.token}</Code>
-            <Setup mcpUrl={mcpUrl} token={made.token} />
+            <Setup setups={agentSetups(mcpUrl, made.token)} />
           </ScrollView>
         ) : (
           <View className="gap-3">
@@ -354,22 +377,20 @@ export default function ConnectionsScreen() {
             <View accessibilityRole="radiogroup">
               {SCOPES.map((s) => (
                 <ListRow
-                  key={s.value}
+                  key={s}
                   inset={24}
-                  title={scopeLabel(s.value)}
+                  title={scopeLabel(s)}
                   caption={
                     <Text variant="caption" muted>
-                      {s.detail}
+                      {scopeDetail(s)}
                     </Text>
                   }
                   trailing={
-                    scope === s.value ? (
-                      <Icon name="check" size={22} color={colors.primary} />
-                    ) : undefined
+                    scope === s ? <Icon name="check" size={22} color={colors.primary} /> : undefined
                   }
                   accessibilityRole="radio"
-                  accessibilityState={{ checked: scope === s.value }}
-                  onPress={() => setScope(s.value)}
+                  accessibilityState={{ checked: scope === s }}
+                  onPress={() => setScope(s)}
                 />
               ))}
             </View>

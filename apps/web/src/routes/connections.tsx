@@ -1,12 +1,15 @@
 import { useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronLeft, Copy, Download, KeyRound, Plus } from 'lucide-react';
+import { AppWindow, Check, ChevronLeft, Copy, Download, KeyRound, Plus } from 'lucide-react';
 import {
   agentSetups,
+  appSetups,
+  scopeDetail,
   scopeLabel,
   type AccessToken,
   type AgentId,
+  type AgentSetup,
   type CreateAccessTokenResponse,
   type TokenActivityItem,
   type TokenScope,
@@ -19,19 +22,19 @@ import { ago, plural } from '../lib/format';
 
 const NBSP = ' ';
 
-/** One line for Settings: "2 access tokens · used 3 hours ago". */
+/** One line for Settings: "2 connections · used 3 hours ago". */
 export function connectionsLine(tokens: AccessToken[] | undefined): string {
   if (!tokens) return NBSP;
-  if (!tokens.length) return 'Use your library from Claude Code or Codex';
+  if (!tokens.length) return 'Use your library from Claude, ChatGPT or Codex';
   const last = tokens
     .map((t) => t.lastUsedAt)
     .filter((t): t is string => !!t)
     .sort()
     .at(-1);
-  return `${plural(tokens.length, 'access token')} · ${last ? `used ${ago(last)}` : 'not used yet'}`;
+  return `${plural(tokens.length, 'connection')} · ${last ? `used ${ago(last)}` : 'not used yet'}`;
 }
 
-/** Settings → Connections: the MCP address, access tokens, what agents changed, and the skills. */
+/** Settings → Connections: signed-in apps, access tokens, the MCP address, what agents changed, and the skills. */
 export function ConnectionsPage() {
   const info = useQuery({ queryKey: qk.connections, queryFn: api.connections });
   const tokens = useQuery({ queryKey: qk.tokens, queryFn: api.accessTokens });
@@ -43,8 +46,9 @@ export function ConnectionsPage() {
   if (info.isPending || tokens.isPending) return <PageLoading />;
   if (!info.data || !tokens.data)
     return <p className="text-body text-danger">{errorMessage(info.error ?? tokens.error)}</p>;
-  const { mcpUrl, skills } = info.data;
-  const items = tokens.data.items;
+  const { mcpUrl, skills, signIn } = info.data;
+  const apps = tokens.data.items.filter((t) => t.kind === 'app');
+  const items = tokens.data.items.filter((t) => t.kind !== 'app');
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-2">
@@ -55,10 +59,23 @@ export function ConnectionsPage() {
       </div>
       <h1 className="text-display">Connections</h1>
       <p className="max-w-[60ch] text-body text-text-muted">
-        Connect an AI agent you already use, such as Claude Code or Codex. It can look things up in
-        your library, make flashcards and write notes. The agent runs on your own account with its
-        maker; Carrel itself never calls an AI service.
+        Connect an AI agent you already use, such as Claude, ChatGPT or Codex. It can look things up
+        in your library, make flashcards and write notes. The agent runs on your own account with
+        its maker; Carrel itself never calls an AI service.
       </p>
+
+      {apps.length > 0 && (
+        <section aria-labelledby="apps-h">
+          <h2 id="apps-h" className="group-label">
+            Connected apps
+          </h2>
+          <div className="card divide-y divide-border overflow-hidden" data-testid="app-list">
+            {apps.map((t) => (
+              <ConnectionRow key={t.id} item={t} onRevoke={() => setRevoking(t)} />
+            ))}
+          </div>
+        </section>
+      )}
 
       <section aria-labelledby="tok-h">
         <h2 id="tok-h" className="group-label">
@@ -67,34 +84,12 @@ export function ConnectionsPage() {
         <div className="card divide-y divide-border overflow-hidden" data-testid="token-list">
           {items.length === 0 && (
             <p className="px-4 py-5 text-caption text-text-muted">
-              An agent signs in with an access token. Make one for each agent, so you can revoke it
-              on its own.
+              For agents that run on your computer, and for scripts. Make one for each, so you can
+              revoke it on its own.
             </p>
           )}
           {items.map((t) => (
-            <div
-              key={t.id}
-              className="flex min-h-[72px] items-center gap-4 py-3 pr-2 pl-4"
-              data-testid="token-row"
-            >
-              <span className="flex w-6 flex-none justify-center text-text-muted">
-                <KeyRound size={22} strokeWidth={1.75} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-body">{t.name}</p>
-                <p className="text-caption text-text-muted">
-                  {scopeLabel(t.scope)} · {usedLine(t)}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-text !text-danger"
-                onClick={() => setRevoking(t)}
-                aria-label={`Revoke ${t.name}`}
-              >
-                Revoke
-              </button>
-            </div>
+            <ConnectionRow key={t.id} item={t} onRevoke={() => setRevoking(t)} />
           ))}
         </div>
         <div className="mt-4">
@@ -109,12 +104,23 @@ export function ConnectionsPage() {
         </div>
       </section>
 
+      {signIn && (
+        <section aria-labelledby="app-set-h">
+          <h2 id="app-set-h" className="group-label">
+            Connect Claude or ChatGPT
+          </h2>
+          <div className="card px-4 py-4">
+            <Setup setups={appSetups(mcpUrl)} />
+          </div>
+        </section>
+      )}
+
       <section aria-labelledby="set-h">
         <h2 id="set-h" className="group-label">
-          Set up an agent
+          Set up an agent on your computer
         </h2>
         <div className="card flex flex-col gap-5 px-4 py-4">
-          <Setup mcpUrl={mcpUrl} />
+          <Setup setups={agentSetups(mcpUrl)} />
           <div className="flex flex-col gap-2">
             <p className="text-caption text-text-muted">
               Any other agent that speaks MCP over HTTP: use this address, with the token as a
@@ -174,9 +180,39 @@ export function ConnectionsPage() {
   );
 }
 
+function ConnectionRow({ item: t, onRevoke }: { item: AccessToken; onRevoke: () => void }) {
+  const app = t.kind === 'app';
+  const Icon = app ? AppWindow : KeyRound;
+  return (
+    <div
+      className="flex min-h-[72px] items-center gap-4 py-3 pr-2 pl-4"
+      data-testid={app ? 'app-row' : 'token-row'}
+    >
+      <span className="flex w-6 flex-none justify-center text-text-muted">
+        <Icon size={22} strokeWidth={1.75} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-body">{t.name}</p>
+        <p className="text-caption text-text-muted">
+          {scopeLabel(t.scope)} · {usedLine(t)}
+        </p>
+      </div>
+      <button
+        type="button"
+        className="btn btn-sm btn-text !text-danger"
+        onClick={onRevoke}
+        aria-label={`${app ? 'Disconnect' : 'Revoke'} ${t.name}`}
+      >
+        {app ? 'Disconnect' : 'Revoke'}
+      </button>
+    </div>
+  );
+}
+
 function usedLine(t: AccessToken): string {
   if (!t.lastUsedAt) return 'not used yet';
-  return `used ${ago(t.lastUsedAt)}${t.lastClient ? ` by ${t.lastClient}` : ''}`;
+  const by = t.kind !== 'app' && t.lastClient ? ` by ${t.lastClient}` : '';
+  return `used ${ago(t.lastUsedAt)}${by}`;
 }
 
 function ActivityRow({ item: a }: { item: TokenActivityItem }) {
@@ -237,9 +273,9 @@ function Code({ code, label }: { code: string; label: string }) {
   );
 }
 
-function Setup({ mcpUrl, token }: { mcpUrl: string; token?: string }) {
-  const [agent, setAgent] = useState<AgentId>('claude');
-  const setups = agentSetups(mcpUrl, token);
+/** The steps for one agent, with a switch between them. */
+function Setup({ setups }: { setups: AgentSetup[] }) {
+  const [agent, setAgent] = useState<AgentId>(setups[0]!.id);
   const setup = setups.find((s) => s.id === agent)!;
   return (
     <div className="flex flex-col gap-3">
@@ -253,26 +289,46 @@ function Setup({ mcpUrl, token }: { mcpUrl: string; token?: string }) {
       {setup.steps.map((s) => (
         <div key={s.text} className="flex flex-col gap-2">
           <p className="text-caption text-text-muted">{s.text}</p>
-          {s.code && <Code code={s.code} label="the command" />}
+          {s.code && (
+            <Code code={s.code} label={s.code.includes(' ') ? 'the command' : 'the address'} />
+          )}
         </div>
       ))}
     </div>
   );
 }
 
-const SCOPES: { value: TokenScope; label: string; detail: string }[] = [
-  {
-    value: 'write',
-    label: scopeLabel('write'),
-    detail:
-      'Also add flashcards, notes, shelves and audio. It can’t delete books, change settings or make tokens.',
-  },
-  {
-    value: 'read',
-    label: scopeLabel('read'),
-    detail: 'Look things up in your books, notes, shelves and cards.',
-  },
-];
+/** Read and write, or read only. */
+export function ScopeChoice({
+  scopes,
+  value,
+  onChange,
+}: {
+  scopes: TokenScope[];
+  value: TokenScope;
+  onChange: (s: TokenScope) => void;
+}) {
+  return (
+    <fieldset className="flex flex-col gap-1">
+      <legend className="mb-1 text-caption text-text-muted">What it can do</legend>
+      {scopes.map((s) => (
+        <label key={s} className="flex min-h-14 cursor-pointer items-start gap-3 py-2">
+          <input
+            type="radio"
+            name="scope"
+            className="mt-1 h-5 w-5 flex-none accent-[var(--color-primary)]"
+            checked={value === s}
+            onChange={() => onChange(s)}
+          />
+          <span>
+            <span className="block text-body">{scopeLabel(s)}</span>
+            <span className="block text-caption text-text-muted">{scopeDetail(s)}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
 
 function NewTokenDialog({
   open,
@@ -334,7 +390,7 @@ function NewTokenDialog({
               <Code code={made.token} label="the token" />
             </div>
           </div>
-          <Setup mcpUrl={mcpUrl} token={made.token} />
+          <Setup setups={agentSetups(mcpUrl, made.token)} />
         </div>
       </Dialog>
     );
@@ -387,24 +443,7 @@ function NewTokenDialog({
           />
           {err && <p className="err">{err}</p>}
         </div>
-        <fieldset className="flex flex-col gap-1">
-          <legend className="mb-1 text-caption text-text-muted">What it can do</legend>
-          {SCOPES.map((s) => (
-            <label key={s.value} className="flex min-h-14 cursor-pointer items-start gap-3 py-2">
-              <input
-                type="radio"
-                name="scope"
-                className="mt-1 h-5 w-5 flex-none accent-[var(--color-primary)]"
-                checked={scope === s.value}
-                onChange={() => setScope(s.value)}
-              />
-              <span>
-                <span className="block text-body">{s.label}</span>
-                <span className="block text-caption text-text-muted">{s.detail}</span>
-              </span>
-            </label>
-          ))}
-        </fieldset>
+        <ScopeChoice scopes={['write', 'read']} value={scope} onChange={setScope} />
       </form>
     </Dialog>
   );
@@ -413,12 +452,13 @@ function NewTokenDialog({
 function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: () => void }) {
   const qc = useQueryClient();
   const say = useSnack();
+  const app = token?.kind === 'app';
   const revoke = useMutation({
     mutationFn: (t: AccessToken) => api.revokeAccessToken(t.id),
     onSuccess: (_r, t) => {
       onClose();
       void qc.invalidateQueries({ queryKey: qk.tokens });
-      say(`Revoked “${t.name}”.`);
+      say(t.kind === 'app' ? `Disconnected ${t.name}.` : `Revoked “${t.name}”.`);
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -426,7 +466,7 @@ function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: 
     <Dialog
       open={!!token}
       onClose={onClose}
-      title={`Revoke “${token?.name ?? ''}”?`}
+      title={app ? `Disconnect ${token.name}?` : `Revoke “${token?.name ?? ''}”?`}
       footer={
         <>
           <span className="flex-1" />
@@ -440,13 +480,14 @@ function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: 
             disabled={revoke.isPending}
             data-testid="token-revoke"
           >
-            Revoke
+            {app ? 'Disconnect' : 'Revoke'}
           </button>
         </>
       }
     >
       <p className="text-body">
-        Agents using it lose access right away. The cards and notes they made stay.
+        {app ? 'It loses' : 'Agents using it lose'} access right away. The cards and notes they made
+        stay.
       </p>
     </Dialog>
   );

@@ -68,6 +68,9 @@ import type {
   ConnectionsResponse,
   CreateAccessTokenRequest,
   CreateAccessTokenResponse,
+  OAuthDecisionRequest,
+  OAuthDecisionResponse,
+  OAuthRequestResponse,
   TokenActivityResponse,
 } from '@carrel/shared';
 
@@ -83,6 +86,8 @@ export {
   parseMarkdown,
   inlineText,
   agentSetups,
+  appSetups,
+  scopeDetail,
   scopeLabel,
   TOKEN_PLACEHOLDER,
 } from '@carrel/shared';
@@ -360,6 +365,10 @@ export function createClient(opts: ClientOptions) {
       post<CreateAccessTokenResponse>('/access-tokens', body),
     revokeAccessToken: (id: string) => del<OkResponse>(`/access-tokens/${enc(id)}`),
     tokenActivity: () => get<TokenActivityResponse>('/access-tokens/activity'),
+    /** An app asking to connect with OAuth (the web app's approval page). */
+    oauthRequest: (request: string) => get<OAuthRequestResponse>('/oauth/request', { request }),
+    decideOauthRequest: (body: OAuthDecisionRequest) =>
+      post<OAuthDecisionResponse>('/oauth/request', body),
     /** A zip of the skill folders, for agents that load skills from disk. */
     skillsUrl: () => mediaUrl(`${API_PREFIX}/skills.zip`),
 

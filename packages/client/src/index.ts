@@ -45,6 +45,7 @@ import type {
   Shelf,
   ShelvesResponse,
   Source,
+  StorageStatus,
   StatusResponse,
   StudyStats,
   StudySummary,
@@ -412,6 +413,9 @@ export function createClient(opts: ClientOptions) {
     // Settings
     settings: () => get<Settings>('/settings'),
     updateSettings: (body: PatchSettingsRequest) => patch<Settings>('/settings', body),
+
+    // Where book files are stored
+    storage: () => get<StorageStatus>('/storage'),
 
     // Backups
     backups: () => get<BackupsResponse>('/backups'),

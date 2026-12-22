@@ -17,6 +17,7 @@ import { createApp } from './api/app.js';
 import { startWorker } from './worker/index.js';
 import { restoreDatabase } from './services/backups.js';
 import { IMPORT_QUEUE } from './services/library-jobs.js';
+import { moveToDisk } from './services/storage.js';
 
 type Role = 'server' | 'worker' | 'agent' | 'all';
 
@@ -67,6 +68,18 @@ async function restore(args: string[]) {
   log.info('database restored; start the server, worker and agent again', { file });
 }
 
+/** Bring the library's files back from the bucket to this disk. Stop the worker first, or it moves them again. */
+async function storageToDisk() {
+  const database = connect(config.databaseUrl, { max: 2 });
+  try {
+    const r = await moveToDisk({ sql: database.sql, config });
+    log.info('files are back on disk', { ...r });
+    if (r.failed) process.exitCode = 1;
+  } finally {
+    await database.close();
+  }
+}
+
 /** The librarian's agent service. Its libraries are large, so only this role loads them. */
 async function startAgent(port: number, hostname?: string) {
   const { selfHostedProfile, startService } = await import('@carrel/agent');
@@ -88,9 +101,12 @@ async function startAgent(port: number, hostname?: string) {
 
 async function main() {
   if (process.argv[2] === 'restore') return restore(process.argv.slice(3));
+  if (process.argv[2] === 'storage-to-disk') return storageToDisk();
   const role = (process.argv[2] ?? 'server') as Role;
   if (!['server', 'worker', 'agent', 'all'].includes(role)) {
-    console.error(`Unknown role "${role}". Use: server | worker | agent | all | restore`);
+    console.error(
+      `Unknown role "${role}". Use: server | worker | agent | all | restore | storage-to-disk`,
+    );
     process.exit(2);
   }
   log.setRole(role);

@@ -2,6 +2,7 @@
 import type {
   Backup,
   BackupsResponse,
+  StorageStatus,
   TrashResponse,
   AccessToken,
   AiSpending,
@@ -152,6 +153,20 @@ export function formatBackups(r: BackupsResponse): string {
   if (!r.items.length) lines.push('No backups yet.');
   for (const b of r.items) lines.push(formatBackup(b, r.offsite));
   return lines.join('\n');
+}
+
+export function formatStorage(s: StorageStatus): string {
+  const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`;
+  const files = (n: { files: number; bytes: number }) =>
+    `${n.files} ${n.files === 1 ? 'file' : 'files'}, ${gb(n.bytes)}`;
+  const { freeBytes, totalBytes } = s.disk;
+  return [
+    ...(s.kind === 'bucket' || s.bucket.files ? [`In the bucket: ${files(s.bucket)}`] : []),
+    `On disk: ${files(s.disk)}${s.kind === 'bucket' && s.disk.files ? ' (waiting to move to the bucket)' : ''}`,
+    ...(freeBytes !== undefined && totalBytes !== undefined
+      ? [`Free on disk: ${gb(freeBytes)} of ${gb(totalBytes)}`]
+      : []),
+  ].join('\n');
 }
 
 export function formatTrash(t: TrashResponse): string {

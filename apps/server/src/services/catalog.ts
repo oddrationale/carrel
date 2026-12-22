@@ -209,8 +209,10 @@ export async function mergeBooks(ctx: Ctx, fromBookId: string, intoBookId: strin
     { folder: string; cover_path: string | null }[]
   >`select folder, cover_path from books where id = ${intoBookId}::uuid`;
   if (!from || !into) throw notFound('Book not found.');
+  // Files in the bucket keep their key; only the ones on disk move.
   const files = await sql<{ id: string; rel_path: string; edition_id: string }[]>`
-    select f.id, f.rel_path, f.edition_id from files f join editions e on e.id = f.edition_id where e.book_id = ${fromBookId}::uuid`;
+    select f.id, f.rel_path, f.edition_id from files f join editions e on e.id = f.edition_id
+    where e.book_id = ${fromBookId}::uuid and f.object_key is null`;
   for (const f of files) {
     const src = absInLibrary(config.libraryDir, path.join(from.folder, f.rel_path));
     let rel = f.rel_path;
@@ -260,7 +262,7 @@ export async function deleteEdition(ctx: Ctx, editionId: string): Promise<void> 
   if (!e) return;
   const files = await sql<
     { rel_path: string }[]
-  >`select rel_path from files where edition_id = ${editionId}::uuid`;
+  >`select rel_path from files where edition_id = ${editionId}::uuid and object_key is null`;
   await sql`update source_files set status = 'removed', edition_id = null where edition_id = ${editionId}::uuid`;
   await sql`delete from editions where id = ${editionId}::uuid`;
   for (const f of files)

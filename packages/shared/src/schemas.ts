@@ -591,6 +591,20 @@ export const BackupsResponse = z.object({
   keepWeekly: z.number(),
 });
 
+/** GET /storage (addition). */
+export const StorageStatus = z.object({
+  /** `bucket`: book files move to an S3-compatible bucket after they are added. */
+  kind: z.enum(['disk', 'bucket']),
+  /** Book files on the server's disk. With a bucket: the ones still waiting to move. */
+  disk: z.object({
+    files: z.number(),
+    bytes: z.number(),
+    freeBytes: z.number().optional(),
+    totalBytes: z.number().optional(),
+  }),
+  bucket: z.object({ files: z.number(), bytes: z.number() }),
+});
+
 export const BookSort = z.enum(['title', 'added', 'author']);
 
 export const BooksQuery = z.object({
@@ -1221,6 +1235,7 @@ export type BackupKind = z.infer<typeof BackupKind>;
 export type BackupStatus = z.infer<typeof BackupStatus>;
 export type Backup = z.infer<typeof Backup>;
 export type BackupsResponse = z.infer<typeof BackupsResponse>;
+export type StorageStatus = z.infer<typeof StorageStatus>;
 export type BookSort = z.infer<typeof BookSort>;
 export type BooksQuery = z.input<typeof BooksQuery>;
 export type BooksResponse = z.infer<typeof BooksResponse>;

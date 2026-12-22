@@ -100,5 +100,7 @@ scripts/          dev helpers and the sample-library fetcher
   records its provenance and shows in the owner's recent changes. Carrel's skills ask before paid work
   and record its cost. A new MCP tool that changes existing data must ask first in the librarian (`ASKS_FIRST` in
   `apps/agent/src/tools.ts`), and one that returns book text must respect spoiler protection.
+- **Book files may be on disk or in a bucket** (`files.object_key`). Read them through
+  `apps/server/src/services/storage.ts`, and only move or delete local files whose `object_key` is null.
 - **Never commit secrets** (`.env`, keystores, tokens, `deploy.env`). Tests use fake keys.
 - Tests live in each package's `test/` folder (Vitest via `vp test`). Add or update tests with your change.

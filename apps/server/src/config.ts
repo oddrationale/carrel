@@ -51,6 +51,8 @@ export interface Config {
   pgBinDir?: string;
   /** Off-server copies of backups in an S3-compatible bucket (BACKUP_S3_*). */
   backupS3?: S3Config;
+  /** Keep the library's book files in an S3-compatible bucket instead of on this disk (LIBRARY_S3_*). */
+  libraryS3?: S3Config;
   /** Time zone for cron schedules (TZ). */
   timezone: string;
   /** Files uploaded through the API wait here until added to a book; default LIBRARY_DIR/.carrel-uploads */
@@ -92,13 +94,18 @@ function int(v: string | undefined, dflt: number): number {
   return v !== undefined && v.trim() !== '' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : dflt;
 }
 
-export function s3FromEnv(env: NodeJS.ProcessEnv): S3Config | undefined {
-  const endpoint = env.BACKUP_S3_ENDPOINT?.trim();
-  const bucket = env.BACKUP_S3_BUCKET?.trim();
-  const accessKeyId = env.BACKUP_S3_ACCESS_KEY_ID?.trim();
-  const secretAccessKey = env.BACKUP_S3_SECRET_ACCESS_KEY?.trim();
+/** A bucket from `<name>_ENDPOINT`, `<name>_BUCKET` and so on; undefined unless all four needed ones are set. */
+export function s3FromEnv(
+  env: NodeJS.ProcessEnv,
+  name: 'BACKUP_S3' | 'LIBRARY_S3' = 'BACKUP_S3',
+  defaultPrefix = 'carrel/',
+): S3Config | undefined {
+  const endpoint = env[`${name}_ENDPOINT`]?.trim();
+  const bucket = env[`${name}_BUCKET`]?.trim();
+  const accessKeyId = env[`${name}_ACCESS_KEY_ID`]?.trim();
+  const secretAccessKey = env[`${name}_SECRET_ACCESS_KEY`]?.trim();
   if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return undefined;
-  let prefix = env.BACKUP_S3_PREFIX?.trim() ?? 'carrel/';
+  let prefix = env[`${name}_PREFIX`]?.trim() ?? defaultPrefix;
   if (prefix && !prefix.endsWith('/')) prefix += '/';
   return {
     endpoint: (/^https?:\/\//.test(endpoint) ? endpoint : `https://${endpoint}`).replace(
@@ -106,17 +113,18 @@ export function s3FromEnv(env: NodeJS.ProcessEnv): S3Config | undefined {
       '',
     ),
     bucket,
-    region: env.BACKUP_S3_REGION?.trim() || 'auto',
+    region: env[`${name}_REGION`]?.trim() || 'auto',
     accessKeyId,
     secretAccessKey,
     prefix: prefix.replace(/^\/+/, ''),
-    pathStyle: bool(env.BACKUP_S3_PATH_STYLE, true),
+    pathStyle: bool(env[`${name}_PATH_STYLE`], true),
   };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const publicUrl = env.PUBLIC_URL ?? `http://localhost:${env.PORT ?? 3000}`;
   const backupS3 = s3FromEnv(env);
+  const libraryS3 = s3FromEnv(env, 'LIBRARY_S3', 'library/');
   return {
     databaseUrl: env.DATABASE_URL ?? 'postgres://carrel:carrel@localhost:55432/carrel',
     publicUrl,
@@ -157,6 +165,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     backupKeepWeekly: int(env.BACKUP_KEEP_WEEKLY, 4),
     ...(env.PG_BIN_DIR?.trim() ? { pgBinDir: path.resolve(env.PG_BIN_DIR.trim()) } : {}),
     ...(backupS3 ? { backupS3 } : {}),
+    ...(libraryS3 ? { libraryS3 } : {}),
     timezone: env.TZ?.trim() || 'UTC',
     uploadDir: path.resolve(
       env.UPLOAD_DIR ?? path.join(env.LIBRARY_DIR ?? '/data/library', '.carrel-uploads'),

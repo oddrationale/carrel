@@ -1,6 +1,7 @@
 /**
- * Minimal S3-compatible bucket client for backup copies (AWS S3, Backblaze B2, Cloudflare R2, MinIO):
- * upload a file (one PUT, or a multipart upload for big files) and delete an object.
+ * Minimal S3-compatible bucket client for the library's files and backup copies (AWS S3, Backblaze B2,
+ * Cloudflare R2, MinIO): upload a file (one PUT, or a multipart upload for big files), read all or part
+ * of an object, ask for its size, and delete it.
  */
 import { open, stat } from 'node:fs/promises';
 import { AwsClient } from 'aws4fetch';
@@ -8,6 +9,15 @@ import type { S3Config } from '../config.js';
 
 /** Files up to this size go up in one PUT; bigger ones in parts of this size. */
 export const PART_BYTES = 64 * 1024 * 1024;
+
+export class BucketError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 
 export class Bucket {
   private aws: AwsClient;
@@ -37,13 +47,23 @@ export class Bucket {
     return `${base}/${path}${query}`;
   }
 
-  private async call(method: string, url: string, body?: Uint8Array | string) {
-    const res = await this.aws.fetch(url, { method, ...(body !== undefined ? { body } : {}) });
+  private async call(
+    method: string,
+    url: string,
+    body?: Uint8Array | string,
+    opts: { headers?: Record<string, string>; signal?: AbortSignal } = {},
+  ) {
+    const res = await this.aws.fetch(url, {
+      method,
+      ...(body !== undefined ? { body } : {}),
+      ...opts,
+    });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       const code = /<Code>([^<]+)<\/Code>/.exec(text)?.[1];
-      throw new Error(
+      throw new BucketError(
         `The bucket answered ${res.status}${code ? ` (${code})` : ''} to ${method} ${new URL(url).pathname}`,
+        res.status,
       );
     }
     return res;
@@ -92,6 +112,41 @@ export class Bucket {
       }
     } finally {
       await fh.close();
+    }
+  }
+
+  /** An object's bytes, or the ones from `start` to `end` (both included). */
+  async get(
+    key: string,
+    range?: { start: number; end: number },
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const res = await this.call('GET', this.url(key), undefined, {
+      // Never compressed on the way, so the bytes and their count are the file's own.
+      headers: {
+        'accept-encoding': 'identity',
+        ...(range ? { range: `bytes=${range.start}-${range.end}` } : {}),
+      },
+      ...(signal ? { signal } : {}),
+    });
+    if (range && res.status !== 206) {
+      await res.body?.cancel();
+      throw new BucketError('The bucket ignored the requested range.', res.status);
+    }
+    return res;
+  }
+
+  /** An object's size in bytes; null when there is no such object. */
+  async size(key: string): Promise<number | null> {
+    try {
+      const res = await this.call('HEAD', this.url(key), undefined, {
+        headers: { 'accept-encoding': 'identity' },
+      });
+      const n = res.headers.get('content-length');
+      return n === null ? null : Number(n);
+    } catch (e) {
+      if (e instanceof BucketError && e.status === 404) return null;
+      throw e;
     }
   }
 

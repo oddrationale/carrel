@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import type { Context } from 'hono';
+import type { Bucket } from '../lib/s3.js';
 
 export interface SendFileOptions {
   mime: string;
@@ -39,7 +40,7 @@ function toWeb(stream: NodeJS.ReadableStream): ReadableStream {
   return Readable.toWeb(stream as Readable) as unknown as ReadableStream;
 }
 
-/** Stream a file with Range (206), ETag/If-None-Match (304) and HEAD support. */
+/** Stream a file on disk with Range (206), ETag/If-None-Match (304) and HEAD support. */
 export async function sendFile(
   c: Context,
   absPath: string,
@@ -53,13 +54,39 @@ export async function sendFile(
   }
   if (!st.isFile())
     return c.json({ error: { code: 'not_found', message: 'File not found.' } }, 404);
-  const size = st.size;
-  const etag = opts.etag ?? `W/"${size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+  const etag = opts.etag ?? `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+  return send(c, { size: st.size, etag, modified: st.mtime }, opts, (range) =>
+    toWeb(createReadStream(absPath, range ?? {})),
+  );
+}
+
+/** The same for an object in the library bucket: the bytes pass through this server. */
+export async function sendObject(
+  c: Context,
+  bucket: Bucket,
+  key: string,
+  opts: SendFileOptions & { etag: string; size: number },
+): Promise<Response> {
+  return send(
+    c,
+    { size: opts.size, etag: opts.etag },
+    opts,
+    async (range) => (await bucket.get(key, range, c.req.raw.signal)).body!,
+  );
+}
+
+async function send(
+  c: Context,
+  file: { size: number; etag: string; modified?: Date },
+  opts: SendFileOptions,
+  open: (range?: { start: number; end: number }) => ReadableStream | Promise<ReadableStream>,
+): Promise<Response> {
+  const { size, etag } = file;
   const headers: Record<string, string> = {
     'Content-Type': opts.mime,
     'Accept-Ranges': 'bytes',
     ETag: etag,
-    'Last-Modified': st.mtime.toUTCString(),
+    ...(file.modified ? { 'Last-Modified': file.modified.toUTCString() } : {}),
     'Cache-Control': opts.cacheControl ?? 'private, max-age=0, must-revalidate',
   };
   if (opts.downloadName) {
@@ -98,12 +125,9 @@ export async function sendFile(
       'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
     };
     if (isHead) return new Response(null, { status: 206, headers: h });
-    return new Response(toWeb(createReadStream(absPath, { start: range.start, end: range.end })), {
-      status: 206,
-      headers: h,
-    });
+    return new Response(await open(range), { status: 206, headers: h });
   }
   const h = { ...headers, 'Content-Length': String(size) };
   if (isHead) return new Response(null, { status: 200, headers: h });
-  return new Response(toWeb(createReadStream(absPath)), { status: 200, headers: h });
+  return new Response(await open(), { status: 200, headers: h });
 }

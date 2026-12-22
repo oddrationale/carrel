@@ -87,7 +87,7 @@ scan of a big library can take a while.
 **Going online?** Put Carrel behind HTTPS (Caddy, Traefik, Nginx, or a platform like
 [Dokploy](https://dokploy.com)) before exposing it to the internet. The wiki's
 [Deploying](https://github.com/oddrationale/carrel/wiki/Deploying) page walks through it, including
-updates and backups.
+updates, backups and keeping a large library's files in an S3-compatible bucket.
 
 ## The Android app
 

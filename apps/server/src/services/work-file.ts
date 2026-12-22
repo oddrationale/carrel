@@ -3,8 +3,6 @@
  * can't call MCP tools themselves, so this saves them from splitting the EPUB into paragraphs or
  * adding up track lengths on their own and getting a different answer than the server's.
  */
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import type { AudioResponse, AudioTrack, EditionWorkFile } from '@carrel/shared';
 import type { Ctx } from './context.js';
 import { notFound } from '../lib/http.js';
@@ -12,7 +10,7 @@ import { log } from '../lib/log.js';
 import type { StoredChapter } from '../db/schema.js';
 import { getEdition } from './books.js';
 import { getTranscript } from './derived.js';
-import { absInLibrary } from './library.js';
+import { readStored } from './storage.js';
 import { epubStructure } from '../worker/epub.js';
 import { signLink } from './tokens.js';
 
@@ -44,14 +42,12 @@ type Paragraphs = NonNullable<EditionWorkFile['paragraphs']>;
 
 /** What reading aloud needs beyond the text: headings, footnotes, tables, front matter, image descriptions. */
 async function addStructure(ctx: Ctx, id: string, out: EditionWorkFile, paragraphs: Paragraphs) {
-  const [f] = await ctx.sql<{ rel_path: string; folder: string }[]>`
-    select f.rel_path, b.folder from files f join editions e on e.id = f.edition_id
-    join books b on b.id = e.book_id where e.id = ${id}::uuid order by f.track_index limit 1`;
+  const [f] = await ctx.sql<{ id: string }[]>`
+    select id from files where edition_id = ${id}::uuid order by track_index limit 1`;
   if (!f) return;
   let docs: ReturnType<typeof epubStructure>;
   try {
-    const file = absInLibrary(ctx.config.libraryDir, path.join(f.folder, f.rel_path));
-    docs = epubStructure(new Uint8Array(await readFile(file)));
+    docs = epubStructure(await readStored(ctx, f.id));
   } catch (e) {
     log.warn('could not read the EPUB’s structure', { editionId: id, error: String(e) });
     return;

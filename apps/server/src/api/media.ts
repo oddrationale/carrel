@@ -1,12 +1,13 @@
-import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { z } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
 import { ApiErrorBody, CoverSize, Job, LibraryEvent } from '@carrel/shared';
 import type { Ctx } from '../services/context.js';
 import { newRouter } from './common.js';
-import { sendFile } from './send-file.js';
+import { sendFile, sendObject } from './send-file.js';
 import { coverFile } from '../services/catalog.js';
-import { absInLibrary } from '../services/library.js';
+import { needBucket, storedFile } from '../services/storage.js';
+import { HttpError } from '../lib/http.js';
 import { mimeFor } from './static.js';
 import { log } from '../lib/log.js';
 
@@ -42,26 +43,24 @@ export function mediaRoutes(ctx: Ctx) {
     const id = c.req.param('id') ?? '';
     if (!uuid.safeParse(id).success)
       return c.json({ error: { code: 'not_found', message: 'File not found.' } }, 404);
-    const [f] = await ctx.sql<
-      {
-        rel_path: string;
-        mime: string;
-        sha256: string;
-        size_bytes: number;
-        name: string;
-        folder: string;
-      }[]
-    >`
-      select f.rel_path, f.mime, f.sha256, f.size_bytes, f.name, b.folder
-      from files f join editions e on e.id = f.edition_id join books b on b.id = e.book_id where f.id = ${id}::uuid`;
+    let f = await storedFile(ctx, id);
+    // A file can move to the bucket between reading its row and opening it.
+    if (f && !f.objectKey && !existsSync(f.abs)) f = await storedFile(ctx, id);
     if (!f) return c.json({ error: { code: 'not_found', message: 'File not found.' } }, 404);
-    const abs = absInLibrary(ctx.config.libraryDir, path.join(f.folder, f.rel_path));
-    return sendFile(c, abs, {
+    const opts = {
       mime: f.mime,
       etag: `"${f.sha256.slice(0, 32)}"`,
       cacheControl: 'private, max-age=86400',
       downloadName: f.name,
-    });
+    };
+    if (!f.objectKey) return sendFile(c, f.abs, opts);
+    try {
+      return await sendObject(c, needBucket(ctx), f.objectKey, { ...opts, size: f.size });
+    } catch (e) {
+      if (e instanceof HttpError || c.req.raw.signal.aborted) throw e;
+      log.warn('the storage bucket did not send a file', { fileId: id, error: String(e) });
+      throw new HttpError(502, 'storage_error', 'The storage bucket didn’t send this file.');
+    }
   });
 
   reg.registerPath({

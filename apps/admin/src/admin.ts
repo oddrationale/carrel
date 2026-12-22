@@ -29,6 +29,7 @@ import {
   formatSettings,
   formatSpending,
   formatStatus,
+  formatStorage,
   formatTokens,
   formatActivity,
 } from './format.js';
@@ -47,6 +48,7 @@ Commands:
   backups           Database backups on the server, the schedule and off-server copies
   backup            Make a database backup now, wait for it and download it
                     (--latest: download the newest finished one; --out=<dir>, default <config dir>/backups)
+  storage           Where the book files are (disk or bucket), and the space they take
   trash             Books in the trash
   deploy            Deploy the server through the hosting platform's deploy webhook and wait for it
                     (refuses while jobs run unless --force; --no-wait returns once it has started)
@@ -181,6 +183,10 @@ async function downloadBackup(
 }
 
 const COMMANDS: Record<string, Command> = {
+  async storage({ client }) {
+    const r = await client.storage();
+    return { data: r, text: formatStorage(r) };
+  },
   async backups({ client }) {
     const r = await client.backups();
     return { data: r, text: formatBackups(r) };

@@ -177,6 +177,21 @@ describe('backup', () => {
     expect(t.err[0]).toBe('The backup failed: pg_dump failed');
   });
 
+  it('shows where the book files are', async () => {
+    const server = fakeServer({
+      'GET /storage': {
+        kind: 'bucket',
+        disk: { files: 1, bytes: 1.5e9, freeBytes: 70e9, totalBytes: 100e9 },
+        bucket: { files: 120, bytes: 57.4e9 },
+      },
+    });
+    const t = io(server.fetch);
+    expect(await run(['storage'], t.io)).toBe(0);
+    expect(t.out[0]).toBe(
+      'In the bucket: 120 files, 57.4 GB\nOn disk: 1 file, 1.5 GB (waiting to move to the bucket)\nFree on disk: 70.0 GB of 100.0 GB',
+    );
+  });
+
   it('lists backups and the trash', async () => {
     const server = fakeServer({
       'GET /backups': listOf(done),

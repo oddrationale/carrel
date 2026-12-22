@@ -329,10 +329,21 @@ export const files = pgTable(
     version: integer('version').notNull().default(1),
     /** Set when newer audio replaced this file; it is kept (not played) until the owner removes it. */
     replacedAt: ts('replaced_at'),
+    /**
+     * The file's key in the library bucket. Null = it is on disk, at rel_path. Deleting the row queues
+     * the object for removal (trigger files_forget_object, removed_objects).
+     */
+    objectKey: text('object_key'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [index('files_edition_idx').on(t.editionId), index('files_sha_idx').on(t.sha256)],
 );
+
+/** Bucket objects whose file is gone from the library; the worker deletes them (services/storage.ts). */
+export const removedObjects = pgTable('removed_objects', {
+  key: text('key').primaryKey(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
 
 /** Every file seen in a source, so rescans skip unchanged files quickly. */
 export const sourceFiles = pgTable('source_files', {

@@ -5,17 +5,19 @@ import {
   BackupsResponse,
   EmptyTrashResponse,
   OkResponse,
+  StorageStatus,
   TrashResponse,
 } from '@carrel/shared';
 import type { Ctx } from '../services/context.js';
 import { errors, IdParam, json, newRouter } from './common.js';
 import { sendFile } from './send-file.js';
 import { deleteFromTrash, emptyTrash, listTrash, restoreBook } from '../services/trash.js';
+import { storageStatus } from '../services/storage.js';
 import { backupFile, listBackups, requestBackup } from '../services/backups.js';
 
 const ok = { ok: true as const };
 
-/** Data safety: the trash and database backups. */
+/** Data safety: the trash, where book files are stored, and database backups. */
 export function dataRoutes(ctx: Ctx) {
   const r = newRouter();
 
@@ -66,6 +68,19 @@ export function dataRoutes(ctx: Ctx) {
       responses: { 200: json(EmptyTrashResponse), ...errors },
     }),
     async (c) => c.json({ ok: true as const, deleted: await emptyTrash(ctx) }, 200),
+  );
+
+  // ---------------------------------------------------------------- Storage
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/storage',
+      tags: ['storage'],
+      description:
+        'Where the book files are: on the server’s disk or in a storage bucket, and how much space they take.',
+      responses: { 200: json(StorageStatus), ...errors },
+    }),
+    async (c) => c.json(await storageStatus(ctx), 200),
   );
 
   // ---------------------------------------------------------------- Backups

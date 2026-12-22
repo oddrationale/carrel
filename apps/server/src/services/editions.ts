@@ -478,15 +478,15 @@ export async function addSegments(
 /** Delete audio that newer chapter audio replaced. */
 export async function removeReplacedAudio(ctx: Ctx, editionId: string): Promise<Edition> {
   const e = await liveEdition(ctx, editionId);
-  const rows = await ctx.sql<{ rel_path: string }[]>`
-    delete from files where edition_id = ${editionId}::uuid and replaced_at is not null returning rel_path`;
+  const rows = await ctx.sql<{ rel_path: string; object_key: string | null }[]>`
+    delete from files where edition_id = ${editionId}::uuid and replaced_at is not null returning rel_path, object_key`;
   await ctx.sql`
     update editions set size_bytes = (select coalesce(sum(size_bytes), 0) from files where edition_id = ${editionId}::uuid)
     where id = ${editionId}::uuid`;
   await removeFiles(
     ctx,
     e.folder,
-    rows.map((r) => r.rel_path),
+    rows.filter((r) => !r.object_key).map((r) => r.rel_path),
   );
   await writeBookJson(ctx, e.book_id).catch(() => {});
   void publish(ctx.sql, {
@@ -525,7 +525,7 @@ export async function patchEdition(
   return getEdition(ctx, editionId);
 }
 
-/** Delete files of an edition from the book folder, and folders that end up empty. */
+/** Delete files of an edition from the book folder (the worker deletes those in the bucket), and folders that end up empty. */
 async function removeFiles(ctx: Ctx, folder: string, relPaths: string[]) {
   const root = absInLibrary(ctx.config.libraryDir, folder);
   const dirs = new Set<string>();
@@ -556,7 +556,7 @@ export async function removeEdition(ctx: Ctx, editionId: string): Promise<void> 
   await assertNoActiveJob(ctx, e.book_id);
   const files = await sql<
     { rel_path: string }[]
-  >`select rel_path from files where edition_id = ${editionId}::uuid`;
+  >`select rel_path from files where edition_id = ${editionId}::uuid and object_key is null`;
   let derivedFiles: string[] = [];
   await sql.begin(async (tx) => {
     const q = tx as unknown as postgres.Sql;

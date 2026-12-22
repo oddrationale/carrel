@@ -16,6 +16,7 @@ import { cleanupUploads } from '../services/uploads.js';
 import { IMPORT_QUEUE, resumeLibraryJobs, runLibraryJob } from '../services/library-jobs.js';
 import { pruneActivity } from '../services/tokens.js';
 import { pruneOAuth } from '../services/oauth.js';
+import { startBucketMover } from '../services/storage.js';
 
 export const QUEUES = {
   scan: 'scan',
@@ -302,6 +303,7 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
   for (const dir of ['narration', 'previews'])
     await rm(path.join(ctx.config.workDir, dir), { recursive: true, force: true }).catch(() => {});
 
+  const stopMover = startBucketMover(ctx);
   const watcher = new SourceWatcher(ctx);
   await watcher.sync();
   const syncTimer = setInterval(() => void watcher.sync().catch(() => {}), 60_000);
@@ -316,9 +318,11 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     scanCron: ctx.config.scanCron,
     backupCron: ctx.config.backupCron ?? 'off',
     backupsOffsite: !!ctx.config.backupS3,
+    libraryIn: ctx.config.libraryS3 ? 'bucket' : 'disk',
     trashDays: ctx.config.trashDays,
   });
   return async () => {
+    stopMover();
     clearInterval(syncTimer);
     unsubscribe();
     await watcher.close();

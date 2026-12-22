@@ -1004,8 +1004,23 @@ export const EditionWorkFile = z.object({
   extent: EditionExtent.optional(),
   /** Ebooks: every paragraph in reading order. */
   paragraphs: z
-    .array(z.object({ href: z.string(), para: z.number(), chapter: z.string(), text: z.string() }))
+    .array(
+      z.object({
+        href: z.string(),
+        para: z.number(),
+        chapter: z.string(),
+        text: z.string(),
+        /** What it is, when it isn't ordinary text. note = a footnote or a digital library's own text */
+        role: z.enum(['heading', 'note', 'table']).optional(),
+        /** [start, end) offsets in `text` of footnote markers, in UTF-16 units */
+        noterefs: z.array(z.tuple([z.number(), z.number()])).optional(),
+      }),
+    )
     .optional(),
+  /** Ebooks: what the EPUB says each file is (epub:type), e.g. "copyright-page". Files without any are left out. */
+  documents: z.array(z.object({ href: z.string(), types: z.array(z.string()) })).optional(),
+  /** Ebooks: descriptions of images, each with the paragraph it comes before. */
+  images: z.array(z.object({ href: z.string(), para: z.number(), alt: z.string() })).optional(),
   durationMs: z.number().optional(),
   /** Audiobooks. Through a file link, each url is a link too and works for an hour. */
   tracks: z.array(AudioTrack.extend({ name: z.string(), sizeBytes: z.number() })).optional(),

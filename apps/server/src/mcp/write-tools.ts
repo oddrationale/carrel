@@ -662,6 +662,8 @@ export function registerWriteTools(env: ToolEnv) {
         where e.id = ${a.edition_id}::uuid and b.deleted_at is null`;
       if (!e) throw notFound('Edition not found.');
       const provenance = provenanceFrom(env, a);
+      // The cost is for all of them together, and each chapter keeps its own.
+      if (provenance.costUsd) provenance.costUsd /= a.chapters.length;
       return work(
         {
           op: 'add_chapter_audio',

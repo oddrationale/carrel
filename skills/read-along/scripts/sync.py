@@ -244,7 +244,8 @@ def settle(a, b, match, far=30, short=20):
 
 # ------------------------------------------------------------------------------------ phrases
 
-SENTENCE_END = re.compile(r"[.!?…]+[”’\"')\]]*\s+")
+# A footnote's number may follow the full stop (“bank.1 Then”), unlike in “1.5 million”.
+SENTENCE_END = re.compile(r"[.!?…]+[”’\"')\]]*\s+|(?<=[^\W\d])[.!?…]+[”’\"')\]]*\d{1,3}\s+")
 CLAUSE_END = re.compile(r"[,;:—–]+[”’\"')\]]*\s*")
 NOT_AN_END = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|Prof|Rev|Jr|Sr|Capt|Col|Gen|No|cf|e\.g|i\.e)|\b[A-Z])\.$")
 

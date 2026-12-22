@@ -237,21 +237,101 @@ const BLOCK = new Set([
 ]);
 const SKIP = new Set(['script', 'style', 'head', 'title', 'svg', 'math']);
 
-/** Split an XHTML document into paragraphs (runs of text between block boundaries). */
-export function extractParagraphs(
+/** Paragraphs of one XHTML document plus what reading them aloud needs to know. */
+export interface ParagraphsDetail {
+  paras: string[];
+  headings: string[];
+  /** epub:type tokens on <body> and its top-level <section>/<article> elements */
+  types: string[];
+  /** paragraph indexes of h1–h6 */
+  headingParas: Set<number>;
+  /** paragraph index → [start, end) offsets (in the paragraph text) of footnote reference markers */
+  noterefs: Map<number, [number, number][]>;
+  /** paragraphs inside footnotes or Project Gutenberg boilerplate */
+  skipParas: Set<number>;
+  /** paragraphs inside tables */
+  tableParas: Set<number>;
+  /** images with a description, and the index of the paragraph they come before */
+  images: { para: number; alt: string }[];
+}
+
+const NOTE_TYPES = ['footnote', 'endnote', 'rearnote', 'note'];
+
+/** Normalize whitespace like `s.replace(/\s+/g, ' ').trim()`, keeping a raw → normalized offset map. */
+function normalizeWithMap(raw: string): { text: string; at: (rawIndex: number) => number } {
+  const out: string[] = [];
+  const map = new Int32Array(raw.length + 1);
+  let inWs = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i]!;
+    if (/\s/.test(c)) {
+      if (!inWs) {
+        out.push(' ');
+        inWs = true;
+      }
+      map[i] = out.length - 1;
+    } else {
+      inWs = false;
+      map[i] = out.length;
+      out.push(c);
+    }
+  }
+  map[raw.length] = out.length;
+  const collapsed = out.join('');
+  const lead = collapsed.startsWith(' ') ? 1 : 0;
+  const trail = collapsed.length > lead && collapsed.endsWith(' ') ? 1 : 0;
+  const text = collapsed.slice(lead, collapsed.length - trail);
+  return {
+    text,
+    at: (i) =>
+      Math.max(0, Math.min(text.length, map[Math.max(0, Math.min(raw.length, i))]! - lead)),
+  };
+}
+
+/** Split an XHTML document into paragraphs (runs of text between block boundaries), with structure. */
+export function extractParagraphsDetail(
   html: string,
   onId?: (id: string, paraIndex: number) => void,
-): { paras: string[]; headings: string[] } {
+): ParagraphsDetail {
   const paras: string[] = [];
   const headings: string[] = [];
+  const types: string[] = [];
+  const headingParas = new Set<number>();
+  const noterefs = new Map<number, [number, number][]>();
+  const skipParas = new Set<number>();
+  const tableParas = new Set<number>();
+  const images: { para: number; alt: string }[] = [];
   let buf = '';
+  let bufRefs: [number, number][] = [];
+  let bufHeading = false;
+  let bufSkip = false;
   let skip = 0;
   let inHeading = 0;
+  let inHgroup = 0;
+  let inTable = 0;
   let headingBuf = '';
+  let sectionDepth = 0;
+  let inBody = false;
+  // stack of open elements that matter: noteref (start offset in buf) and skipped regions
+  const stack: { name: string; noteref?: number; skips?: boolean; section?: boolean }[] = [];
+  let skipRegion = 0;
   const flush = () => {
-    const text = buf.replace(/\s+/g, ' ').trim();
-    if (text) paras.push(text);
+    const { text, at } = normalizeWithMap(buf);
+    if (text) {
+      const idx = paras.length;
+      paras.push(text);
+      if (bufHeading) headingParas.add(idx);
+      if (bufSkip) skipParas.add(idx);
+      if (inTable) tableParas.add(idx);
+      const refs = bufRefs
+        .map(([a, b]) => [at(a), at(b)] as [number, number])
+        .filter(([a, b]) => b > a);
+      if (refs.length) noterefs.set(idx, refs);
+    }
     buf = '';
+    bufRefs = [];
+    bufHeading = inHeading > 0 || inHgroup > 0;
+    bufSkip = false;
   };
   const parser = new Parser(
     {
@@ -259,26 +339,73 @@ export function extractParagraphs(
         const n = name.toLowerCase().replace(/^.*:/, '');
         if (SKIP.has(n)) skip++;
         if (BLOCK.has(n)) flush();
+        if (n === 'table') inTable++;
+        const alt = n === 'img' ? (attrs.alt ?? '').replace(/\s+/g, ' ').trim() : '';
+        if (alt) images.push({ para: paras.length, alt });
         if (/^h[1-6]$/.test(n)) {
           inHeading++;
           headingBuf = '';
+          bufHeading = true;
+        }
+        if (n === 'hgroup') {
+          inHgroup++;
+          bufHeading = true;
         }
         if (attrs.id && onId) onId(attrs.id, paras.length);
+        const etype = (attrs['epub:type'] ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+        const entry: { name: string; noteref?: number; skips?: boolean; section?: boolean } = {
+          name: n,
+        };
+        if (n === 'body') {
+          inBody = true;
+          types.push(...etype);
+        }
+        if (n === 'section' || n === 'article' || n === 'nav') {
+          if (inBody && sectionDepth === 0) types.push(...etype);
+          sectionDepth++;
+          entry.section = true;
+        }
+        if (etype.includes('noteref')) entry.noteref = buf.length;
+        const cls = (attrs.class ?? '').toLowerCase();
+        const id = (attrs.id ?? '').toLowerCase();
+        if (
+          etype.some((t) => NOTE_TYPES.includes(t)) ||
+          id === 'pg-header' ||
+          id === 'pg-footer' ||
+          /\bpg-boilerplate\b/.test(cls)
+        ) {
+          entry.skips = true;
+          skipRegion++;
+        }
+        stack.push(entry);
       },
       ontext(t) {
         if (skip) return;
         buf += t;
+        if (skipRegion > 0 && t.trim()) bufSkip = true;
         if (inHeading) headingBuf += t;
       },
       onclosetag(name) {
         const n = name.toLowerCase().replace(/^.*:/, '');
         if (SKIP.has(n)) skip = Math.max(0, skip - 1);
+        // pop to the matching element (tolerates sloppy markup)
+        for (let i = stack.length - 1; i >= 0; i--) {
+          if (stack[i]!.name !== n) continue;
+          const [e] = stack.splice(i, 1);
+          if (e!.noteref !== undefined && buf.length > e!.noteref)
+            bufRefs.push([e!.noteref, buf.length]);
+          if (e!.skips) skipRegion = Math.max(0, skipRegion - 1);
+          if (e!.section) sectionDepth = Math.max(0, sectionDepth - 1);
+          break;
+        }
+        if (n === 'hgroup') inHgroup = Math.max(0, inHgroup - 1);
         if (/^h[1-6]$/.test(n) && inHeading) {
           inHeading--;
           const h = headingBuf.replace(/\s+/g, ' ').trim();
           if (h) headings.push(h);
         }
         if (BLOCK.has(n)) flush();
+        if (n === 'table') inTable = Math.max(0, inTable - 1);
       },
     },
     { decodeEntities: true, xmlMode: false, lowerCaseTags: true },
@@ -286,7 +413,25 @@ export function extractParagraphs(
   parser.write(html);
   parser.end();
   flush();
-  return { paras, headings };
+  return {
+    paras,
+    headings,
+    types: [...new Set(types)],
+    headingParas,
+    noterefs,
+    skipParas,
+    tableParas,
+    images,
+  };
+}
+
+/** Split an XHTML document into paragraphs (runs of text between block boundaries). */
+export function extractParagraphs(
+  html: string,
+  onId?: (id: string, paraIndex: number) => void,
+): { paras: string[]; headings: string[] } {
+  const d = extractParagraphsDetail(html, onId);
+  return { paras: d.paras, headings: d.headings };
 }
 
 function parseNav(
@@ -492,4 +637,39 @@ export function parseEpub(buf: Uint8Array, opts: { extractText?: boolean } = {})
   });
 
   return { meta, toc, spine, segments, ...(cover ? { cover } : {}) };
+}
+
+/** Per spine document: epub:type, headings, footnote markers and skipped paragraphs (for reading aloud). */
+export function epubStructure(buf: Uint8Array): Map<string, ParagraphsDetail> {
+  const files = unzipSync(buf, {
+    filter: (f) => /\.(x?html?|xml|opf)$/i.test(f.name) || f.name === 'META-INF/container.xml',
+  });
+  const get = (p: string) => files[p] ?? files[decodeURIComponent(p)];
+  const container = get('META-INF/container.xml');
+  if (!container) throw new Error('Not an EPUB (no META-INF/container.xml)');
+  const cdoc = xml.parse(strFromU8(container)) as XNode;
+  const opfPath = arr<XNode>(((cdoc.container as XNode)?.rootfiles as XNode)?.rootfile)[0]?.[
+    '@_full-path'
+  ] as string | undefined;
+  if (!opfPath || !get(opfPath)) throw new Error('EPUB package document not found');
+  const { doc } = parseOpfMetadata(strFromU8(get(opfPath)!));
+  const pkg = doc.package as XNode;
+  const manifest = new Map<string, { href: string; type: string }>();
+  for (const it of arr<XNode>((pkg.manifest as XNode | undefined)?.item)) {
+    const id = it['@_id'] as string;
+    const href = it['@_href'] as string;
+    if (id && href)
+      manifest.set(id, {
+        href: resolveHref(opfPath, href),
+        type: (it['@_media-type'] as string) ?? '',
+      });
+  }
+  const out = new Map<string, ParagraphsDetail>();
+  for (const r of arr<XNode>(((pkg.spine ?? {}) as XNode).itemref)) {
+    const m = manifest.get(r['@_idref'] as string);
+    if (!m || !/html|xml/.test(m.type) || out.has(m.href)) continue;
+    const data = get(m.href);
+    if (data) out.set(m.href, extractParagraphsDetail(strFromU8(data)));
+  }
+  return out;
 }

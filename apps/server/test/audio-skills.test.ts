@@ -457,7 +457,7 @@ describe('sync.py', () => {
     expect(added.status, JSON.stringify(added.json)).toBe(200);
   });
 
-  it('puts a heading that is also in the contents list where it is read', async () => {
+  it('puts a repeated heading where it is read, and leaves out a title named in the credits', async () => {
     const start = 'It was a cold morning, and nobody in the village had slept well that week.';
     const texts = [
       ['front.xhtml', 'Part 1 – The Long Road'],
@@ -466,6 +466,8 @@ describe('sync.py', () => {
       ['part.xhtml', 'Part 1 The Long Road'],
       ['one.xhtml', '1. The Cold Morning'],
       ['one.xhtml', start],
+      ['next.xhtml', 'Notes on the writing of this book. '.repeat(10)],
+      ['next.xhtml', 'When The Cold Morning came out, few people read it.'],
     ] as const;
     const book = path.join(work, 'contents.json');
     const heard = path.join(work, 'contents-heard.json');
@@ -481,7 +483,7 @@ describe('sync.py', () => {
         paragraphs,
       }),
     );
-    const text = `Part one, the long road. Chapter one, the cold morning. ${start}`;
+    const text = `Part one, the long road. Chapter one, the cold morning. ${start} You have been listening to a reading of The Cold Morning, made for this test.`;
     const segments = [{ startMs: 0, endMs: 12_000, text }];
     writeFileSync(heard, JSON.stringify({ segments }));
     const files = [book, path.join(work, 'audiobook.json'), '--transcript', heard, '--out', out];

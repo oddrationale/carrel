@@ -198,7 +198,8 @@ def match_words(a, b):
 
 def settle(a, b, match, far=30, short=20):
     """A few words that occur more than once, such as a heading that's also in a list of contents, can
-    match the wrong place. Move them next to the text that is read right before or after them."""
+    match the wrong place. Move them next to the text that is read right before or after them. If they
+    don't fit there and stand alone, such as a title named in the credits, they aren't the book's text."""
     runs = []  # matched words with no large gap in the text: [first, last]
     for i, j in enumerate(match):
         if j < 0:
@@ -207,30 +208,37 @@ def settle(a, b, match, far=30, short=20):
             runs[-1][1] = i
         else:
             runs.append([i, i])
+    last = None  # the run before this one, as [first, last] matched word
     for k, (i0, i1) in enumerate(runs):
+        after = runs[k + 1] if k + 1 < len(runs) else None
         if i1 - i0 >= short:
+            last = [i0, i1]
             continue
-        # The words heard between this run and its neighbours, and how far away those are in the audio.
-        b0 = match[runs[k - 1][1]] + 1 if k else 0
-        b1 = match[runs[k + 1][0]] if k + 1 < len(runs) else len(b)
-        wait_before = match[i0] - b0 if k else len(b)
-        wait_after = b1 - match[i1] - 1 if k + 1 < len(runs) else len(b)
-        if min(wait_before, wait_after) > 10:
-            continue
-        if wait_after <= wait_before:
-            b0, a1 = match[i0], runs[k + 1][0]
-            a0 = max(i1 + 1, a1 - (b1 - b0) - 6)
-        else:
-            b1, a0 = match[i1] + 1, runs[k - 1][1] + 1
-            a1 = min(i0, a0 + (b1 - b0) + 6)
-        there = {}
-        word_by_word(a, b, a0, a1, b0, b1, there)
+        # The words heard between this run and its neighbours: how far away those are in the audio.
+        b0 = match[last[1]] + 1 if last else 0
+        b1 = match[after[0]] if after else len(b)
+        wait_before = match[i0] - b0 if last else len(b)
+        wait_after = b1 - match[i1] - 1 if after else len(b)
+        wait = min(wait_before, wait_after)
         had = sum(1 for j in match[i0 : i1 + 1] if j >= 0)
-        if len(there) * 5 >= had * 4:
-            match[i0 : i1 + 1] = [-1] * (i1 + 1 - i0)
+        there = {}
+        if wait <= 10:
+            if wait_after <= wait_before:
+                b0, a1 = match[i0], after[0]
+                a0 = max(i1 + 1, a1 - (b1 - b0) - 6)
+            else:
+                b1, a0 = match[i1] + 1, last[1] + 1
+                a1 = min(i0, a0 + (b1 - b0) + 6)
+            word_by_word(a, b, a0, a1, b0, b1, there)
+        moves = there and len(there) * 5 >= had * 4
+        if not moves and (had >= 8 or wait <= 2):
+            last = [i0, i1]
+            continue
+        match[i0 : i1 + 1] = [-1] * (i1 + 1 - i0)
+        if moves:
             for i, j in there.items():
                 match[i] = j
-            runs[k] = [min(there), max(there)]
+            last = [min(there), max(there)]
     return match
 
 

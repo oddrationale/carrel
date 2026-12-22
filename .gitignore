@@ -3,6 +3,7 @@ dist/
 build/
 .expo/
 *.log
+__pycache__/
 .env
 .env.*
 !.env.example

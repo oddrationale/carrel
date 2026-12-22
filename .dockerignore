@@ -3,6 +3,7 @@
 **/.expo
 **/coverage
 **/*.log
+**/__pycache__
 .git
 data
 docs

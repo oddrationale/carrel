@@ -130,6 +130,34 @@ function splitPeople(s: string | undefined): string[] {
     .filter((x) => x && !BAD_ARTISTS.test(x));
 }
 
+const folderCoverOf = (unit: Unit): Parsed['cover'] =>
+  unit.folderCover
+    ? {
+        file: unit.folderCover,
+        ext: path.extname(unit.folderCover).slice(1).toLowerCase(),
+      }
+    : undefined;
+
+/** A cover image that turned up beside a book already imported without one. */
+async function addMissingCover(ctx: Ctx, unit: Unit): Promise<void> {
+  const cover = folderCoverOf(unit);
+  if (!cover) return;
+  const [b] = await ctx.sql<{ id: string; folder: string }[]>`
+    select b.id, b.folder from source_files s join editions e on e.id = s.edition_id
+    join books b on b.id = e.book_id
+    where s.path = ${unit.files[0]!.path} and b.cover_path is null and b.deleted_at is null`;
+  if (!b) return;
+  try {
+    const names = await writeCovers(ctx, absInLibrary(ctx.config.libraryDir, b.folder), cover);
+    if (!names) return;
+    await ctx.sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_from = ${unit.kind},
+      updated_at = now() where id = ${b.id}::uuid`;
+    await writeBookJson(ctx, b.id);
+  } catch (e) {
+    log.warn('could not add a cover', { bookId: b.id, error: String(e) });
+  }
+}
+
 export async function parseUnit(unit: Unit): Promise<Parsed> {
   const firstFile = unit.files[0]!.path;
   const base: Parsed = {
@@ -210,17 +238,15 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
         endMs: tr.startMs + tr.durationMs,
       }));
     }
-    if (unit.folderCover)
-      base.cover = {
-        file: unit.folderCover,
-        ext: path.extname(unit.folderCover).slice(1).toLowerCase(),
-      };
+    if (unit.folderCover) base.cover = folderCoverOf(unit);
     else if (probes.some((p) => p.hasCover))
       base.cover = {
         embeddedFrom: unit.files[probes.findIndex((p) => p.hasCover)]!.path,
         ext: 'jpg',
       };
   }
+
+  if (unit.kind === 'ebook' && !base.cover) base.cover = folderCoverOf(unit);
 
   // Calibre metadata.opf beside the file wins over embedded metadata.
   if (unit.calibreOpf) {
@@ -255,15 +281,28 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
 
 async function linkCandidates(sql: postgres.Sql, normTitle: string): Promise<LinkCandidate[]> {
   if (!normTitle) return [];
-  const rows = await sql<{ id: string; norm_title: string; norm_author: string; sim: number }[]>`
-    select id, norm_title, norm_author, similarity(norm_title, ${normTitle})::float8 as sim from books
+  const rows = await sql<
+    {
+      id: string;
+      title: string;
+      norm_title: string;
+      norm_author: string;
+      sim: number;
+      formats: string[];
+    }[]
+  >`
+    select id, title, norm_title, norm_author, similarity(norm_title, ${normTitle})::float8 as sim,
+      array(select distinct e.format from editions e where e.book_id = books.id) as formats
+    from books
     where deleted_at is null and (norm_title = ${normTitle} or norm_title % ${normTitle})
-    order by sim desc limit 10`;
+    order by sim desc, created_at limit 50`;
   return rows.map((r) => ({
     bookId: r.id,
     normTitle: r.norm_title,
     normAuthor: r.norm_author,
     similarity: r.sim,
+    title: r.title,
+    formats: r.formats,
   }));
 }
 
@@ -384,7 +423,10 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
     const k = knownMap.get(f.path);
     return k && Number(k.size_bytes) === f.size && Math.abs(Number(k.mtime_ms) - f.mtimeMs) < 1;
   });
-  if (unchanged) return { outcome: 'skipped' };
+  if (unchanged) {
+    await addMissingCover(ctx, unit);
+    return { outcome: 'skipped' };
+  }
 
   // 2. Hash.
   const shas: string[] = [];
@@ -493,7 +535,12 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
   let primary: LinkDecision | undefined;
   for (const t of parsed.titles) {
     const key = bookKey(t, firstAuthor);
-    const d = decideLink(key, await linkCandidates(sql, key.normTitle));
+    // A file's own title often lacks the subtitle ("Volume 2") that its catalog entry has.
+    const best = normalizeTitle(parsed.titles[0]!) === key.normTitle ? parsed.titles[0]! : t;
+    const d = decideLink(key, await linkCandidates(sql, key.normTitle), {
+      title: best,
+      format: unit.format,
+    });
     if (d.type === 'same') {
       decision = d;
       break;

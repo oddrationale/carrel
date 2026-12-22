@@ -8,6 +8,7 @@ import {
   displayAuthorName,
   normalizeTitle,
   sortTitle,
+  subtitlesDiffer,
   trigramSimilarity,
   COVER_PALETTE,
 } from '../src/lib/normalize.js';
@@ -109,6 +110,48 @@ describe('decideLink', () => {
       ]),
     ).toEqual({ type: 'new' });
     expect(decideLink(key, [])).toEqual({ type: 'new' });
+  });
+  it.each([
+    ['Letters: A Selection, Volume 1', 'Letters: A Selection, Volume 2', true],
+    ['Trail Food: Oak Edition', 'Trail Food: Origin Edition', true],
+    ['Setup Guide: Outlook for Web', 'Setup Guide: Outlook for Windows', true],
+    ['Moby Dick; Or, The Whale', 'Moby-Dick', false],
+    ['Great Demo! How To Demo', 'Great Demo! How To Demo: Third Edition', false],
+    ['Eating: Food, solved.', 'Eating: Food, Solved', false],
+    [
+      'Excel: The Definitive Guide to Applications Using Excel and VBA',
+      'Excel: The Definitive Guide to Applications Using Excel, VBA and .NET (2nd Edition)',
+      false,
+    ],
+  ])('subtitles of “%s” and “%s” differ: %s', (a, b, out) => {
+    expect(subtitlesDiffer(a, b)).toBe(out);
+    expect(subtitlesDiffer(b, a)).toBe(out);
+  });
+  it('keeps volumes and editions of a series apart', () => {
+    const book = (bookId: string, title: string, formats: string[]) => ({
+      bookId,
+      title,
+      formats,
+      ...bookKey(title, 'A. Cook'),
+      similarity: 1,
+    });
+    const have = [
+      book('oak', 'Trail Food: Oak Edition', ['pdf']),
+      book('delta', 'Trail Food: Delta Edition', ['pdf']),
+    ];
+    const decide = (title: string, format: string) =>
+      decideLink(bookKey(title, 'A. Cook'), have, { title, format });
+    expect(decide('Trail Food: Origin Edition', 'pdf')).toEqual({ type: 'new' });
+    expect(decide('Trail Food: Delta Edition', 'm4b')).toEqual({ type: 'same', bookId: 'delta' });
+    expect(decide('Trail Food', 'm4b')).toEqual({ type: 'same', bookId: 'oak' });
+    // Another format under another subtitle could be either: ask.
+    expect(decide('Trail Food: A Year Outside', 'm4b').type).toBe('uncertain');
+  });
+  it('doesn’t ask about titles that differ only in a number', () => {
+    const c = { bookId: 'l1', normAuthor: 'moran', similarity: 0.95 };
+    expect(
+      decideLink(bookKey('Course Lesson 2', 'B. Moran'), [{ ...c, normTitle: 'course lesson 1' }]),
+    ).toEqual({ type: 'new' });
   });
   it('JS trigram similarity behaves like pg_trgm', () => {
     expect(trigramSimilarity('moby dick', 'moby dick')).toBe(1);

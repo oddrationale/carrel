@@ -24,7 +24,7 @@ export interface Unit {
   files: ScannedFile[];
   /** metadata.opf beside the file (Calibre) */
   calibreOpf?: string;
-  /** cover image found in the folder (audiobooks) */
+  /** cover image found in the folder (audiobooks and Calibre's ebook folders) */
   folderCover?: string;
   /** Libation-style [ASIN] in the folder name */
   asin?: string;
@@ -86,9 +86,19 @@ export async function walkUnits(root: string, opts: { maxDepth?: number } = {}):
     const asin = /\[([A-Z0-9]{10})\]/.exec(path.basename(dir))?.[1];
     const base = { dir, ...(opf ? { calibreOpf: opf.path } : {}), ...(asin ? { asin } : {}) };
 
+    // Calibre keeps one book per folder, so its cover is this book's; in other folders it could be anything.
+    const calibreCover = opf && cover ? { folderCover: cover.path } : {};
     for (const f of files) {
       const fmt = EBOOK_EXT[ext(f)];
-      if (fmt) units.push({ ...base, kind: 'ebook', format: fmt, path: f.path, files: [f] });
+      if (fmt)
+        units.push({
+          ...base,
+          ...calibreCover,
+          kind: 'ebook',
+          format: fmt,
+          path: f.path,
+          files: [f],
+        });
     }
     const audio = files.filter((f) => AUDIO_EXT.has(ext(f)));
     const m4b = audio.filter((f) => ext(f) === '.m4b');

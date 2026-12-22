@@ -15,12 +15,28 @@ export async function parsePdf(file: string): Promise<PdfMeta> {
     updateMetadata: false,
     throwOnInvalidObject: false,
   });
-  const out: PdfMeta = { pageCount: doc.getPageCount() };
-  const title = doc.getTitle()?.trim();
-  const author = doc.getAuthor()?.trim();
+  // Every detail is optional: encrypted PDFs and odd ones have titles, dates or page lists that can't be
+  // read, and still open fine in a reader.
+  const read = <T>(get: () => T): T | undefined => {
+    try {
+      return get();
+    } catch {
+      return undefined;
+    }
+  };
+  const out: PdfMeta = {};
+  const pages = read(() => doc.getPageCount());
+  if (pages) out.pageCount = pages;
+  // An encrypted PDF's strings are still scrambled here.
+  if (doc.isEncrypted) return out;
+  // Control characters mean text in an encoding that wasn't understood.
+  const text = (s: string | undefined) =>
+    s && !/[\p{Cc}\ufffd]/u.test(s.replace(/\s/g, ' ')) ? s.trim() : undefined;
+  const title = text(read(() => doc.getTitle()));
+  const author = text(read(() => doc.getAuthor()));
   if (title && !/^(untitled|microsoft word|document)/i.test(title)) out.title = title;
   if (author) out.author = author;
-  const created = doc.getCreationDate();
+  const created = read(() => doc.getCreationDate());
   if (created && !Number.isNaN(created.getTime())) out.year = created.getFullYear();
   return out;
 }

@@ -108,6 +108,55 @@ export function bookKey(title: string, firstAuthor?: string | null): BookKey {
   return { normTitle: normalizeTitle(title), normAuthor: authorSurname(firstAuthor) };
 }
 
+/** A whole title for comparing, subtitle included: "The Tao of Seneca: Volume 2" -> "tao of seneca volume 2". */
+function wholeTitle(title: string): string {
+  return stripDiacritics(title)
+    .toLowerCase()
+    .replace(/[([{][^)\]}]*[)\]}]/g, ' ')
+    .replace(/\b(unabridged|abridged)\b/g, ' ')
+    .replace(/&/g, ' and ')
+    .replace(/[’‘`']s\b/g, 's')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(ARTICLES, '');
+}
+
+const NUMBER_WORDS =
+  'one two three four five six seven eight nine ten first second third fourth fifth sixth seventh eighth ninth tenth ii iii iv vi vii viii ix'.split(
+    ' ',
+  );
+/** The numbers in a title, which tell volumes, lessons and editions apart. */
+const numbersIn = (s: string) =>
+  s
+    .split(' ')
+    .flatMap(
+      (w) => /\d+/.exec(w)?.[0].replace(/^0+(?=\d)/, '') ?? (NUMBER_WORDS.includes(w) ? w : []),
+    )
+    .sort()
+    .join(' ');
+
+/**
+ * Whether two titles with the same main part have subtitles that say they are different books:
+ * "Volume 1" and "Volume 2", or "Oak Edition" and "Delta Edition". A missing subtitle says nothing
+ * (stores often leave it out), and small differences in wording don't count.
+ */
+export function subtitlesDiffer(a: string, b: string): boolean {
+  const sub = (t: string) => {
+    const main = normalizeTitle(t);
+    const whole = wholeTitle(t);
+    return whole.startsWith(main) ? whole.slice(main.length).trim() : '';
+  };
+  const [x, y] = [sub(a), sub(b)];
+  if (!x || !y || x === y) return false;
+  const [m, n] = [numbersIn(x), numbersIn(y)];
+  if (m && n && m !== n) return true;
+  const [p, q] = [new Set(x.split(' ')), new Set(y.split(' '))];
+  const shared = [...p].filter((w) => q.has(w)).length;
+  // One may only add to the other ("…: Third Edition"); otherwise most words must be the same.
+  if (shared === Math.min(p.size, q.size)) return false;
+  return shared / (p.size + q.size - shared) < 0.7;
+}
+
 /** Linking decision for one imported unit. */
 export type LinkDecision =
   | { type: 'same'; bookId: string }
@@ -120,23 +169,40 @@ export interface LinkCandidate {
   normAuthor: string;
   /** pg_trgm similarity between normalized titles */
   similarity: number;
+  /** The book's title as shown, to compare subtitles */
+  title?: string;
+  /** Formats the book has (epub, pdf, m4b…) */
+  formats?: string[];
 }
 
 export const FUZZY_THRESHOLD = 0.6;
 
 /**
- * Exact normalized title + first-author surname -> same book.
+ * Exact normalized title + first-author surname -> same book, unless the subtitles say otherwise: then a
+ * separate book, flagged as uncertain when it could still be that book's other format.
  * Title-only fuzzy match (similarity > 0.6) -> separate book, flagged as uncertain.
  * A missing author on either side still links on an exact title when the other side has no author.
  */
-export function decideLink(key: BookKey, candidates: LinkCandidate[]): LinkDecision {
+export function decideLink(
+  key: BookKey,
+  candidates: LinkCandidate[],
+  unit: { title?: string; format?: string } = {},
+): LinkDecision {
   if (!key.normTitle) return { type: 'new' };
-  const exact = candidates.find(
-    (c) => c.normTitle === key.normTitle && c.normAuthor === key.normAuthor,
+  const differs = (c: LinkCandidate) =>
+    !!unit.title && !!c.title && subtitlesDiffer(unit.title, c.title);
+  const exact = candidates.filter(
+    (c) => c.normTitle === key.normTitle && c.normAuthor === key.normAuthor && !differs(c),
   );
-  if (exact) return { type: 'same', bookId: exact.bookId };
+  const whole = unit.title ? wholeTitle(unit.title) : '';
+  const same = exact.find((c) => c.title && wholeTitle(c.title) === whole) ?? exact[0];
+  if (same) return { type: 'same', bookId: same.bookId };
   let best: LinkCandidate | undefined;
   for (const c of candidates) {
+    // "Lesson 1" and "Lesson 2" are close in spelling only.
+    if (numbersIn(c.normTitle) !== numbersIn(key.normTitle)) continue;
+    // Two EPUBs with different subtitles are two books, not a match to ask about.
+    if (differs(c) && unit.format && c.formats?.includes(unit.format)) continue;
     const sim = c.normTitle === key.normTitle ? 1 : c.similarity;
     if (sim > FUZZY_THRESHOLD && (!best || sim > best.similarity)) best = { ...c, similarity: sim };
   }

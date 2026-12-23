@@ -11,7 +11,7 @@ on:
     workflows: [CI]
     types: [completed]
   schedule:
-    - cron: '23 11 * * *'
+    - cron: '23 */2 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -36,7 +36,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write # merge, and delete the merged branch
+      contents: write # merge
+      checks: read
+      issues: read
       pull-requests: write # label and comment
       actions: write # try a failed CI run again, and start CI on main after merging
     steps:

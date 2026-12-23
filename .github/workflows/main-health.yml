@@ -11,7 +11,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: main-health
+  group: main-health-${{ github.event.workflow_run.workflow_id }}
   cancel-in-progress: false
 
 jobs:
@@ -24,15 +24,23 @@ jobs:
     timeout-minutes: 5
     permissions:
       issues: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       WORKFLOW: ${{ github.event.workflow_run.name }}
       CONCLUSION: ${{ github.event.workflow_run.conclusion }}
       URL: ${{ github.event.workflow_run.html_url }}
+      RUN: ${{ github.event.workflow_run.id }}
+      WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
       COMMIT: ${{ github.event.workflow_run.head_sha }}
     steps:
       - run: |
+          set -euo pipefail
+          # A re-run of an older commit mustn't clear a newer failure.
+          latest="$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs?branch=main&status=completed&per_page=50" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | select(.conclusion != "cancelled")][0].id')"
+          [ "$RUN" = "$latest" ] || exit 0
           title="$WORKFLOW fails on main"
           open="$(gh issue list --state open --label 'main: red' --json number,title \
             | jq -r --arg title "$title" 'map(select(.title == $title))[0].number // empty')"

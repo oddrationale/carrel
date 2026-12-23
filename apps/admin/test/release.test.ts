@@ -3,10 +3,12 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { changesBetween, versionAt, type Git } from '../src/release/changes.js';
 import { judge, type Comparison } from '../src/release/compare.js';
-import { cut, REQUIRED, type CutDeps } from '../src/release/cut.js';
+import { cut, type CutDeps } from '../src/release/cut.js';
 import { GitHubError } from '../src/release/github.js';
 import {
   codexState,
+  REQUIRED,
+  versionOnly,
   readiness,
   SENSITIVE,
   sensitiveIn,
@@ -178,9 +180,8 @@ describe('whether a pull request may merge itself', () => {
     files: ['apps/web/src/shelves.tsx'],
     comments: [state('completed')],
     reviewers: [],
-    thumbs: [],
     threads: [],
-    checks: [{ name: 'test', state: 'running' }],
+    checks: REQUIRED.map((name) => ({ name, state: 'passed' })),
     ...change,
   });
   const soon = new Date('2026-12-23T10:20:00Z');
@@ -188,9 +189,8 @@ describe('whether a pull request may merge itself', () => {
 
   it('may, once Codex has looked', () => {
     expect(readiness(pr(), soon, false)).toEqual({ missing: [], later: false });
-    expect(codexState(pr({ comments: [], thumbs: [`${CODEX}[bot]`] }))).toBe('done');
+    expect(codexState(pr({ headSha: 'b'.repeat(40) }))).toBe('waiting');
     expect(codexState(pr({ comments: [], reviewers: [CODEX] }))).toBe('done');
-    expect(codexState(pr({ comments: [], thumbs: ['somebody'] }))).toBe('waiting');
   });
   it('waits two hours for Codex, then goes on and says so', () => {
     for (const comments of [
@@ -207,16 +207,18 @@ describe('whether a pull request may merge itself', () => {
     const said = (body: string, author = 'oddrationale') =>
       readiness(pr({ files, comments: [state('completed'), { author, body }] }), late, false)
         .missing;
+    expect(said('Deep review of abcdef1: incomplete')).toHaveLength(1);
     expect(said('Looks good')).toHaveLength(1);
-    expect(said('Deep review of abcdef1: nothing found.')).toEqual([]);
+    expect(said(`Deep review of ${HEAD}: nothing found.`)).toEqual([]);
     expect(said('Deep review of 1234567: nothing found.')).toHaveLength(1);
-    expect(said('Deep review of abcdef1: nothing found.', CODEX)).toHaveLength(1);
+    expect(said(`Deep review of ${HEAD}: nothing found.`, 'stranger')).toHaveLength(1);
   });
   it('wants every thread answered', () => {
     const thread = (resolved: boolean, ...authors: string[]) => ({ resolved, authors, url: 'u' });
     const missing = (t: PullFacts['threads'][number]) =>
       readiness(pr({ threads: [t] }), soon, false).missing.length;
     expect(missing(thread(false, CODEX, 'oddrationale'))).toBe(1);
+    expect(missing(thread(true, CODEX, 'stranger'))).toBe(1);
     expect(missing(thread(true, CODEX))).toBe(1);
     expect(missing(thread(true, CODEX, 'oddrationale'))).toBe(0);
   });
@@ -224,9 +226,13 @@ describe('whether a pull request may merge itself', () => {
     expect(readiness(pr({ draft: true }), soon, false).missing).toHaveLength(1);
     expect(readiness(pr({ title: 'Shelves' }), soon, false).missing).toHaveLength(1);
     expect(readiness(pr(), soon, true).missing).toHaveLength(1);
-    expect(
-      readiness(pr({ checks: [{ name: 'test', state: 'failed' }] }), soon, false).missing,
-    ).toHaveLength(1);
+    expect(readiness(pr({ checks: [] }), soon, false).missing).toHaveLength(REQUIRED.length);
+  });
+  it('only exempts release notes and version bumps', () => {
+    const bump = (patch: string) => versionOnly({ filename: 'Dockerfile', patch }, '0.4.0');
+    expect(bump('-ARG CARREL_VERSION=0.3.0\n+ARG CARREL_VERSION=0.4.0')).toBe(true);
+    expect(bump('-ARG CARREL_VERSION=0.3.0\n+ARG CARREL_VERSION=0.4.0\n+RUN whoami')).toBe(false);
+    expect(versionOnly({ filename: '.github/workflows/ci.yml' }, '0.4.0')).toBe(false);
   });
   it('names sensitive files that exist', () => {
     for (const path of SENSITIVE.flatMap((s) => s.paths))
@@ -249,6 +255,10 @@ describe('making a release', () => {
       pull?: boolean;
       approve?: boolean;
       stranger?: boolean;
+      noReview?: boolean;
+      foreignRun?: boolean;
+      moved?: boolean;
+      skipped?: boolean;
     } = {},
   ) {
     const calls: string[] = [];
@@ -288,9 +298,24 @@ describe('making a release', () => {
                 labels: [{ name: 'autorelease: pending' }],
               },
             ];
+      if (path.startsWith('/pulls/5/files')) return [{ filename: 'CHANGELOG.md' }];
       if (path.startsWith('/actions/runs?'))
         return {
-          workflow_runs: started ? [] : [{ id: 1, name: 'CI', conclusion: 'action_required' }],
+          workflow_runs: started
+            ? []
+            : [
+                {
+                  id: 1,
+                  name: 'CI',
+                  event: 'pull_request',
+                  head_branch: 'release-please--branches--main',
+                  head_sha: HEAD,
+                  head_repository: {
+                    full_name: options.foreignRun ? 'other/carrel' : 'oddrationale/carrel',
+                  },
+                  conclusion: 'action_required',
+                },
+              ],
         };
       if (path === '/actions/runs/1/approve') {
         if (options.approve === false) throw new GitHubError(403, 'no');
@@ -306,8 +331,11 @@ describe('making a release', () => {
           check_runs: started
             ? REQUIRED.map((name) => ({
                 name,
+                app: { id: 15368 },
+                started_at: new Date(0).toISOString(),
                 status: 'completed',
-                conclusion: options.fail === name ? 'failure' : 'success',
+                conclusion:
+                  options.fail === name ? 'failure' : options.skipped ? 'skipped' : 'success',
                 html_url: 'check-url',
               }))
             : [],
@@ -326,7 +354,37 @@ describe('making a release', () => {
       throw new Error(`unexpected ${method} ${path}`);
     };
     const deps: CutDeps = {
-      gh: { api: api as CutDeps['gh']['api'], graphql: () => Promise.reject(new Error('no')) },
+      gh: {
+        api: api as CutDeps['gh']['api'],
+        graphql: async <T>() =>
+          ({
+            repository: {
+              pullRequest: {
+                title: 'chore(main): release 0.4.0',
+                isDraft: false,
+                createdAt: new Date(0).toISOString(),
+                headRefOid: options.moved && started ? 'new' : HEAD,
+                state: 'OPEN',
+                baseRefName: 'main',
+                changedFiles: 1,
+                comments: { nodes: [] },
+                timelineItems: { nodes: [] },
+                reviewThreads: { nodes: [], totalCount: 0 },
+                reviews: {
+                  nodes: options.noReview
+                    ? []
+                    : [
+                        {
+                          author: { login: 'chatgpt-codex-connector' },
+                          commit: { oid: HEAD },
+                          state: 'COMMENTED',
+                        },
+                      ],
+                },
+              },
+            },
+          }) as T,
+      },
       say: (l) => lines.push(l),
       sleep: async (ms) => {
         clock += ms;
@@ -342,6 +400,19 @@ describe('making a release', () => {
     expect(calls).toEqual(['POST /actions/runs/1/approve', 'PUT /pulls/5/merge']);
     expect(lines.at(-1)).toContain('v0.4.0');
   });
+  it('never approves another repository’s runs', async () => {
+    const w = github({ foreignRun: true });
+    await cut(w.deps, false);
+    expect(w.calls).not.toContain('POST /actions/runs/1/approve');
+  });
+  it.each([{ noReview: true }, { moved: true }, { skipped: true }])(
+    'keeps the release open for %j',
+    async (options) => {
+      const w = github(options);
+      await expect(cut(w.deps, false)).rejects.toThrow(/Codex|release changed|fails/);
+      expect(w.calls).not.toContain('PUT /pulls/5/merge');
+    },
+  );
   it('closes and opens the pull request when CI can’t be started otherwise', async () => {
     const { deps, calls } = github({ approve: false });
     await cut(deps, false);

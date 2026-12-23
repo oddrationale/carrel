@@ -9,12 +9,9 @@
  */
 import { pathToFileURL } from 'node:url';
 import { gitHub, GitHubError, REPO, type GitHub } from './github.ts';
-import { mainRed, RED } from './pr.ts';
+import { mainRed, RED, REQUIRED, readPull, readiness, labelLater } from './pr.ts';
 
 const PENDING = 'autorelease: pending';
-/** Has to be in step with .github/rulesets/main.json; the tests see to it. */
-export const REQUIRED = ['check', 'test', 'image', 'android', 'title'];
-
 export class Stop extends Error {}
 
 export interface CutDeps {
@@ -35,13 +32,16 @@ interface Pull {
 interface Run {
   id: number;
   name: string;
+  event: string;
+  head_branch: string;
+  head_repository: { full_name: string } | null;
   status: string;
   conclusion: string | null;
   html_url: string;
   head_sha: string;
 }
 interface Release {
-  tag_name: string;
+  draft: boolean;
   html_url: string;
 }
 
@@ -76,7 +76,7 @@ const runsOf = async (gh: GitHub, query: string) =>
   (await gh.api<{ workflow_runs: Run[] }>('GET', `/actions/${query}`)).workflow_runs;
 
 /** The release pull request, once release-please has seen everything that is on main. */
-async function releasePull(deps: CutDeps): Promise<Pull | undefined> {
+async function releasePull(deps: CutDeps, dryRun = false): Promise<Pull | undefined> {
   const since = deps.now();
   let asked = false;
   await until(deps, 10, 'the "Release PR" workflow', async () => {
@@ -84,6 +84,9 @@ async function releasePull(deps: CutDeps): Promise<Pull | undefined> {
     const runs = await runsOf(deps.gh, 'workflows/release-please.yml/runs?branch=main&per_page=10');
     // A run that is still building a release was started by a release that isn't out yet: see below.
     const run = runs.find((r) => r.head_sha === sha);
+    if (run?.status === 'completed' && run.conclusion !== 'success')
+      throw new Stop(`Release PR failed on main: ${run.html_url}`);
+    if (dryRun && !run) throw new Stop('Release PR has not run on main yet.');
     if (run) return run.status === 'completed' || (await buildsRelease(deps.gh, run)) || undefined;
     if (!asked && deps.now() - since > MINUTE) {
       asked = true;
@@ -98,18 +101,27 @@ async function releasePull(deps: CutDeps): Promise<Pull | undefined> {
     (p) =>
       p.user?.login === 'github-actions[bot]' &&
       p.head.repo?.full_name === REPO &&
-      p.head.ref.startsWith('release-please--') &&
+      p.head.ref === 'release-please--branches--main' &&
       p.labels.some((l) => l.name === PENDING),
   );
 }
 
-async function passCi(deps: CutDeps, pull: Pull) {
+async function passCi(deps: CutDeps, pull: Pull, version: string) {
   const started = new Set<number>();
   let reopened = false;
   const since = deps.now();
   await until(deps, 40, 'CI on the release pull request', async () => {
+    const pr = await readPull(deps.gh, pull.number, version);
+    if (pr.headSha !== pull.head.sha) throw new Stop('The release changed. Run this again.');
     const runs = await runsOf(deps.gh, `runs?head_sha=${pull.head.sha}&per_page=100`);
-    for (const run of runs.filter((r) => r.conclusion === 'action_required')) {
+    for (const run of runs.filter(
+      (r) =>
+        r.conclusion === 'action_required' &&
+        r.event === 'pull_request' &&
+        r.head_repository?.full_name === REPO &&
+        r.head_branch === pull.head.ref &&
+        r.head_sha === pull.head.sha,
+    )) {
       if (started.has(run.id)) continue;
       started.add(run.id);
       await deps.gh.api('POST', `/actions/runs/${run.id}/approve`).then(
@@ -120,21 +132,25 @@ async function passCi(deps: CutDeps, pull: Pull) {
         },
       );
     }
-    const { check_runs: checks } = await deps.gh.api<{
-      check_runs: { name: string; status: string; conclusion: string | null; html_url: string }[];
-    }>('GET', `/commits/${pull.head.sha}/check-runs?filter=latest&per_page=100`);
-    const wanted = checks.filter((c) => REQUIRED.includes(c.name));
-    const failed = wanted.find(
-      (c) => c.status === 'completed' && !['success', 'skipped'].includes(c.conclusion ?? ''),
-    );
+    const wanted = pr.checks.filter((c) => REQUIRED.includes(c.name));
+    const failed = wanted.find((c) => c.state === 'failed');
     if (failed)
-      throw new Stop(
-        `"${failed.name}" fails on the release pull request: ${failed.html_url}\nFix it on main; the pull request follows by itself. If it failed by chance, run it again there.`,
-      );
-    if (REQUIRED.every((name) => wanted.some((c) => c.name === name && c.status === 'completed')))
+      throw new Stop(`"${failed.name}" fails on the release pull request: ${pull.html_url}`);
+    if (
+      !pr.checks.some((c) => c.state === 'running') &&
+      REQUIRED.every((name) => wanted.some((c) => c.name === name && c.state === 'passed'))
+    ) {
+      const { missing, later } = readiness(pr, new Date(deps.now()), await mainRed(deps.gh));
+      if (missing.length) throw new Stop(missing.join('\n'));
+      if (later) await labelLater(deps.gh, pull.number);
       return true;
+    }
     // Nothing started: closing and opening it again does, since that is then done by a person.
-    if (!wanted.length && !reopened && deps.now() - since > 2 * MINUTE) {
+    if (
+      (!wanted.length || runs.some((r) => r.conclusion === 'action_required')) &&
+      !reopened &&
+      deps.now() - since > 2 * MINUTE
+    ) {
       reopened = true;
       deps.say('CI hasn’t started: closing and opening the pull request to start it.');
       await deps.gh.api('PATCH', `/pulls/${pull.number}`, { state: 'closed' });
@@ -148,7 +164,7 @@ export async function cut(deps: CutDeps, dryRun: boolean): Promise<void> {
   const { gh, say } = deps;
   if (await mainRed(gh))
     throw new Stop(`Something fails on main (see the issue labelled "${RED}"). Fix that first.`);
-  const pull = await releasePull(deps);
+  const pull = await releasePull(deps, dryRun);
   let commit: string | undefined;
   let version: string | undefined;
   if (pull) {
@@ -159,9 +175,9 @@ export async function cut(deps: CutDeps, dryRun: boolean): Promise<void> {
       say('This was a dry run: without it, CI is started on it, and it is merged and built.');
       return;
     }
-    await passCi(deps, pull);
+    await passCi(deps, pull, version);
     // Whatever was merged meanwhile belongs in the notes.
-    if ((await releasePull(deps))?.head.sha !== pull.head.sha)
+    if ((await releasePull(deps))?.head.sha !== pull.head.sha || (await mainRed(gh)))
       throw new Stop(
         'Something else was merged meanwhile, so the release changed. Run this again.',
       );
@@ -189,11 +205,14 @@ export async function cut(deps: CutDeps, dryRun: boolean): Promise<void> {
     ];
   }
   const published = () =>
-    gh.api<Release>('GET', `/releases/tags/v${version}`).catch((e: unknown) => {
-      // A draft is "not found" here.
-      if (e instanceof GitHubError && e.status === 404) return undefined;
-      throw e;
-    });
+    gh
+      .api<Release>('GET', `/releases/tags/v${version}`)
+      .then((r) => (r.draft ? undefined : r))
+      .catch((e: unknown) => {
+        // A draft is "not found" here.
+        if (e instanceof GitHubError && e.status === 404) return undefined;
+        throw e;
+      });
   if (!pull && (await published())) {
     say(
       `Nothing to release: Carrel ${version} is the newest, and nothing since then is for its notes.`,

@@ -5,10 +5,9 @@
  *   mise run pr:check -- 123 --merge    …and when nothing is, let GitHub merge it as soon as CI is green
  *
  * GitHub itself insists on green CI, a good title and answered comments. This adds what GitHub can't know:
- * whether Codex has looked, and whether somebody looked closely at what is sensitive. It takes the author's
+ * whether Codex has looked, and whether somebody looked closely at what is sensitive. It takes the owner's
  * word for the deep review: everybody here works with the same account.
  */
-import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { gitHub, REPO, type GitHub } from './github.ts';
 import { titleProblem } from './title.ts';
@@ -17,6 +16,7 @@ const CODEX = /^chatgpt-codex-connector(\[bot\])?$/;
 /** How long to wait for Codex before going on without it. */
 const PATIENCE_HOURS = 2;
 export const LATER = 'review: later';
+export const REQUIRED = ['check', 'test', 'image', 'android', 'title'];
 export const RED = 'main: red';
 
 /** Who gets in, who sees what, files that move, the database, and what runs with our keys. */
@@ -25,6 +25,10 @@ export const SENSITIVE: { why: string; paths: string[] }[] = [
     why: 'signing in',
     paths: [
       'apps/server/src/api/auth.ts',
+      'apps/server/src/api/people-routes.ts',
+      'apps/server/src/api/send-mail.ts',
+      'apps/server/src/services/invitations.ts',
+      'apps/server/src/services/leaving.ts',
       'apps/server/src/api/email-routes.ts',
       'apps/server/src/api/oauth-routes.ts',
       'apps/server/src/api/connection-routes.ts',
@@ -58,6 +62,8 @@ export const SENSITIVE: { why: string; paths: string[] }[] = [
     paths: [
       'apps/server/src/services/backups.ts',
       'apps/server/src/services/file-moves.ts',
+      'apps/server/src/services/sources.ts',
+      'apps/server/src/services/editions.ts',
       'apps/server/src/services/move-editions.ts',
       'apps/server/src/services/storage.ts',
       'apps/server/src/services/trash.ts',
@@ -75,6 +81,16 @@ export const SENSITIVE: { why: string; paths: string[] }[] = [
       'apps/admin/src/release/',
       'apps/admin/src/updates/',
       'apps/mobile/scripts/',
+      'apps/mobile/plugins/',
+      'apps/mobile/app.config.ts',
+      'apps/mobile/eas.json',
+      'apps/admin/src/config.ts',
+      'apps/admin/src/admin.ts',
+      'apps/admin/src/live/',
+      'apps/server/test/rehearsal/',
+      'package.json',
+      'pnpm-workspace.yaml',
+      '.release-please-manifest.json',
       'mise.toml',
       'release-please-config.json',
       'scripts/ci/',
@@ -97,29 +113,28 @@ export interface PullFacts {
   comments: { author: string; body: string }[];
   /** Who has left a review */
   reviewers: string[];
-  /** Who has given it a thumbs-up */
-  thumbs: string[];
   threads: { resolved: boolean; authors: string[]; url: string }[];
   checks: { name: string; state: 'passed' | 'failed' | 'running' }[];
 }
 
 export type Codex = 'done' | 'failed' | 'waiting';
 
-/** Codex keeps a comment with the state of its review; failing that, a review or a thumbs-up will do. */
-export function codexState(pr: Pick<PullFacts, 'comments' | 'reviewers' | 'thumbs'>): Codex {
-  const comments = pr.comments.filter((c) => CODEX.test(c.author)).map((c) => c.body);
-  const states = comments.flatMap(
-    (b) => /codex-review-state:v1 .*?"code_review":\{[^}]*"status":"(\w+)"/.exec(b)?.[1] ?? [],
-  );
-  if (
-    states.includes('completed') ||
-    pr.reviewers.some((r) => CODEX.test(r)) ||
-    pr.thumbs.some((r) => CODEX.test(r))
-  )
-    return 'done';
-  if (states.at(-1) === 'failed' || comments.some((b) => /usage limits/i.test(b))) return 'failed';
+/** Only a review tied to this commit counts. Reactions can survive a push. */
+export function codexState(pr: PullFacts): Codex {
+  if (pr.reviewers.some((r) => CODEX.test(r))) return 'done';
+  for (const c of pr.comments.toReversed()) {
+    if (!CODEX.test(c.author)) continue;
+    const review = /codex-review-state:v1 .*?"code_review":(\{[^}]*\})/.exec(c.body)?.[1];
+    if (review?.includes(`"commit_sha":"${pr.headSha}"`)) {
+      if (review.includes('"status":"completed"')) return 'done';
+      if (review.includes('"status":"failed"')) return 'failed';
+    }
+    if (/usage limits/i.test(c.body)) return 'failed';
+  }
   return 'waiting';
 }
+
+const owner = REPO.split('/')[0]!;
 
 export interface Readiness {
   /** What has to happen first */
@@ -137,14 +152,22 @@ export function readiness(pr: PullFacts, now: Date, mainIsRed: boolean): Readine
     missing.push(
       `Something fails on main (see the issue labelled "${RED}"). If this fixes it, add --fixes-main; otherwise wait.`,
     );
-  for (const c of pr.checks.filter((c) => c.state === 'failed'))
-    missing.push(`The check "${c.name}" failed.`);
+  for (const name of REQUIRED)
+    if (
+      pr.checks.filter((c) => c.name === name).length !== 1 ||
+      !pr.checks.some((c) => c.name === name && c.state === 'passed')
+    )
+      missing.push(`Waiting for "${name}" to pass.`);
+  for (const c of pr.checks.filter((c) => !REQUIRED.includes(c.name) && c.state !== 'passed'))
+    missing.push(`The check "${c.name}" is ${c.state}.`);
   const open = pr.threads.filter((t) => !t.resolved);
   if (open.length)
     missing.push(
       `Fix or answer, then resolve: ${open.map((t) => t.url).join(', ')}. Say why when you don't follow it.`,
     );
-  const silent = pr.threads.filter((t) => t.resolved && t.authors.every((a) => CODEX.test(a)));
+  const silent = pr.threads.filter(
+    (t) => t.resolved && t.authors[0] !== owner && !t.authors.slice(1).includes(owner),
+  );
   if (silent.length)
     missing.push(
       `Resolved without a word: ${silent.map((t) => t.url).join(', ')}. Say what you did, or why not.`,
@@ -152,12 +175,12 @@ export function readiness(pr: PullFacts, now: Date, mainIsRed: boolean): Readine
 
   const sensitive = sensitiveIn(pr.files);
   const deep = pr.comments.some((c) => {
-    const sha = /^Deep review of `?([0-9a-f]{7,40})`?:/m.exec(c.body)?.[1];
-    return !CODEX.test(c.author) && sha !== undefined && pr.headSha.startsWith(sha);
+    const sha = /^Deep review of `?([0-9a-f]{40})`?:\s+\S/.exec(c.body)?.[1];
+    return c.author === owner && sha === pr.headSha;
   });
   if (sensitive.length && !deep)
     missing.push(
-      `It touches ${sensitive.join('; ')}: another agent has to review exactly this commit closely. Put what came of it in a comment that starts with "Deep review of ${pr.headSha.slice(0, 7)}:".`,
+      `It touches ${sensitive.join('; ')}: another agent has to review exactly this commit closely. Put what came of it in a comment that starts with "Deep review of ${pr.headSha}:".`,
     );
 
   const codex = codexState(pr);
@@ -180,10 +203,16 @@ interface Answer {
       createdAt: string;
       headRefOid: string;
       state: string;
-      files: { totalCount: number; nodes: { path: string }[] };
+      baseRefName: string;
+      changedFiles: number;
       comments: { nodes: { author: { login: string } | null; body: string }[] };
-      reviews: { nodes: { author: { login: string } | null }[] };
-      reactions: { nodes: { user: { login: string } | null }[] };
+      reviews: {
+        nodes: {
+          author: { login: string } | null;
+          commit: { oid: string } | null;
+          state: string;
+        }[];
+      };
       timelineItems: { nodes: { createdAt: string }[] };
       reviewThreads: {
         totalCount: number;
@@ -199,64 +228,119 @@ interface Answer {
 const QUERY = `query($owner: String!, $name: String!, $n: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $n) {
     title isDraft createdAt headRefOid state
-    files(first: 100) { totalCount nodes { path } }
+    baseRefName changedFiles
     comments(last: 100) { nodes { author { login } body } }
-    reviews(last: 100) { nodes { author { login } } }
-    reactions(first: 50, content: THUMBS_UP) { nodes { user { login } } }
+    reviews(last: 100) { nodes { author { login } commit { oid } state } }
     timelineItems(last: 1, itemTypes: READY_FOR_REVIEW_EVENT) { nodes { ... on ReadyForReviewEvent { createdAt } } }
     reviewThreads(first: 100) { totalCount nodes { isResolved comments(first: 50) { nodes { author { login } url } } } }
   } }
 }`;
 
-export async function readPull(gh: GitHub, n: number): Promise<PullFacts> {
-  const [owner, name] = REPO.split('/');
+interface FileChange {
+  filename: string;
+  previous_filename?: string;
+  patch?: string;
+}
+
+/** The release bot can change version numbers and notes without changing how anything runs. */
+export function versionOnly(file: FileChange, version: string): boolean {
+  if (file.previous_filename) return false;
+  if (file.filename === 'CHANGELOG.md') return true;
+  if (
+    !/^(?:Dockerfile|docker-compose\.yml|\.release-please-manifest\.json|(?:apps\/(?:admin|server|web|mobile)\/)?package\.json)$/.test(
+      file.filename,
+    )
+  )
+    return false;
+  const lines = file.patch?.split('\n').filter((l) => /^[+-]/.test(l)) ?? [];
+  const [before, after] = lines;
+  return (
+    lines.length === 2 &&
+    before!.startsWith('-') &&
+    after!.startsWith('+') &&
+    after!.includes(version) &&
+    before!.slice(1).replace(/\d+\.\d+\.\d+/, version) === after!.slice(1)
+  );
+}
+
+export async function readPull(gh: GitHub, n: number, releaseVersion?: string): Promise<PullFacts> {
+  const name = REPO.split('/')[1];
   const pr = (await gh.graphql<Answer>(QUERY, { owner, name, n })).repository.pullRequest;
   if (!pr) throw new Error(`There is no pull request #${n}.`);
   if (pr.state !== 'OPEN') throw new Error(`#${n} is ${pr.state.toLowerCase()} already.`);
   if (pr.reviewThreads.totalCount > 100)
     throw new Error('More than 100 threads: too many to read.');
-  const files = pr.files.nodes.map((f) => f.path);
-  for (let page = 2; files.length < pr.files.totalCount; page++) {
-    const more = await gh.api<{ filename: string }[]>(
-      'GET',
-      `/pulls/${n}/files?per_page=100&page=${page}`,
-    );
+  if (!pr.changedFiles) throw new Error('No changed files to review.');
+  if (pr.baseRefName !== 'main') throw new Error('This pull request is not for main.');
+  const files: string[] = [];
+  for (let page = 1, count = 0; count < pr.changedFiles; page++) {
+    const more = await gh.api<FileChange[]>('GET', `/pulls/${n}/files?per_page=100&page=${page}`);
     if (!more.length) throw new Error('GitHub doesn’t list all the files of this pull request.');
-    files.push(...more.map((f) => f.filename));
+    for (const f of more) {
+      if (releaseVersion) {
+        if (!versionOnly(f, releaseVersion))
+          throw new Error(`Check the release change to ${f.filename} by hand.`);
+      } else files.push(f.filename, ...(f.previous_filename ? [f.previous_filename] : []));
+    }
+    count += more.length;
   }
-  const { check_runs: runs } = await gh.api<{
-    check_runs: { name: string; status: string; conclusion: string | null }[];
+  const { check_runs: runs, total_count } = await gh.api<{
+    total_count: number;
+    check_runs: {
+      name: string;
+      status: string;
+      conclusion: string | null;
+      started_at: string | null;
+      app: { id: number };
+    }[];
   }>('GET', `/commits/${pr.headRefOid}/check-runs?filter=latest&per_page=100`);
+  if (total_count > runs.length) throw new Error('Too many checks to verify.');
+  const started = runs
+    .filter((r) => r.app.id === 15368 && REQUIRED.includes(r.name) && r.started_at)
+    .map((r) => Date.parse(r.started_at!));
+  const ready = Date.parse(pr.timelineItems.nodes[0]?.createdAt ?? pr.createdAt);
   const login = (a: { login: string } | null) => a?.login ?? '';
   return {
     title: pr.title,
     draft: pr.isDraft,
     headSha: pr.headRefOid,
-    openSince: new Date(pr.timelineItems.nodes[0]?.createdAt ?? pr.createdAt),
+    openSince: new Date(Math.max(ready, started.length ? Math.min(...started) : ready)),
     files,
     comments: pr.comments.nodes.map((c) => ({ author: login(c.author), body: c.body })),
-    reviewers: pr.reviews.nodes.map((r) => login(r.author)),
-    thumbs: pr.reactions.nodes.map((r) => login(r.user)),
+    reviewers: pr.reviews.nodes
+      .filter(
+        (r) =>
+          r.commit?.oid === pr.headRefOid &&
+          ['APPROVED', 'COMMENTED', 'CHANGES_REQUESTED'].includes(r.state),
+      )
+      .map((r) => login(r.author)),
     threads: pr.reviewThreads.nodes.map((t) => ({
       resolved: t.isResolved,
       authors: t.comments.nodes.map((c) => login(c.author)),
       url: t.comments.nodes[0]?.url ?? '',
     })),
-    checks: runs.map((r) => ({
-      name: r.name,
-      state:
-        r.status !== 'completed'
-          ? 'running'
-          : ['success', 'skipped', 'neutral'].includes(r.conclusion ?? '')
-            ? 'passed'
-            : 'failed',
-    })),
+    checks: runs
+      .filter((r) => !REQUIRED.includes(r.name) || r.app.id === 15368)
+      .map((r) => ({
+        name: r.name,
+        state:
+          r.status !== 'completed' || r.conclusion === 'action_required'
+            ? 'running'
+            : r.conclusion === 'success' ||
+                (!REQUIRED.includes(r.name) && ['skipped', 'neutral'].includes(r.conclusion ?? ''))
+              ? 'passed'
+              : 'failed',
+      })),
   };
 }
 
 export const mainRed = async (gh: GitHub) =>
   (await gh.api<unknown[]>('GET', `/issues?state=open&labels=${encodeURIComponent(RED)}`)).length >
   0;
+
+export async function labelLater(gh: GitHub, n: number) {
+  await gh.api('POST', `/issues/${n}/labels`, { labels: [LATER] });
+}
 
 async function main(argv: string[]) {
   const n = Number(argv.find((a) => /^#?\d+$/.test(a))?.replace('#', ''));
@@ -281,28 +365,19 @@ async function main(argv: string[]) {
     console.log('It may merge: run this again with --merge.');
     return 0;
   }
-  // Without this setting (and the rules that go with it) `gh pr merge --auto` would merge right away.
+  // Switch-over enables this setting after installing the rules.
   if (!(await gh.api<{ allow_auto_merge?: boolean }>('GET', '')).allow_auto_merge) {
     console.log('Pull requests don’t merge themselves in this repository yet.');
     return 1;
   }
-  if (later) {
-    await gh
-      .api('POST', '/labels', {
-        name: LATER,
-        color: 'fbca04',
-        description: 'Merged without Codex having looked: catch up on it',
-      })
-      .catch(() => undefined); // It is there already.
-    await gh.api('POST', `/issues/${n}/labels`, { labels: [LATER] });
-  }
-  execFileSync(
-    'gh',
-    // prettier-ignore
-    ['pr', 'merge', String(n), '--repo', REPO, '--auto', '--squash', '--match-head-commit', pr.headSha],
-    { stdio: 'inherit' },
-  );
-  console.log('It merges itself when the checks have passed. Look once more to see that it did.');
+  if (later) await labelLater(gh, n);
+  // Don't leave auto-merge armed for a later commit which nobody reviewed.
+  await gh.api('PUT', `/pulls/${n}/merge`, {
+    sha: pr.headSha,
+    merge_method: 'squash',
+    commit_message: '',
+  });
+  console.log('Merged. Check CI on main.');
   return 0;
 }
 

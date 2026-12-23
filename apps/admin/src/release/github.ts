@@ -1,7 +1,8 @@
 /** Reading and asking GitHub, with the login of `gh` (or GH_TOKEN). */
 import { execFileSync } from 'node:child_process';
 
-export const REPO = process.env.CARREL_REPO || 'oddrationale/carrel';
+export const REPO =
+  process.env.CARREL_REPO || process.env.GITHUB_REPOSITORY || 'oddrationale/carrel';
 
 export class GitHubError extends Error {
   readonly status: number;
@@ -29,7 +30,10 @@ export function gitHub(fetcher: typeof fetch = fetch, token = findToken()): GitH
     });
     const text = await res.text();
     if (!res.ok)
-      throw new GitHubError(res.status, `GitHub answered ${res.status}: ${text.slice(0, 300)}`);
+      throw new GitHubError(
+        res.status,
+        `GitHub answered ${res.status} for ${method} ${new URL(url).pathname}`,
+      );
     return (text ? JSON.parse(text) : undefined) as T;
   };
   return {

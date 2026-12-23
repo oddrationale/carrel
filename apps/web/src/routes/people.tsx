@@ -18,7 +18,7 @@ import { MenuButton } from '../components/Menu';
 import { CodeToPassOn } from '../components/OneTimeCode';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, Segmented, Spinner } from '../components/ui';
-import { ago, bytes, day, plural } from '../lib/format';
+import { ago, bytes, day } from '../lib/format';
 
 /** One line for Settings: "Just you", "3 people, 1 invited". */
 export function peopleLine(d: { people: PersonOnServer[]; invitations: Invitation[] } | undefined) {
@@ -588,9 +588,4 @@ export function leftOut(people: PersonOnServer[] | undefined): PersonOnServer[] 
   return (people ?? []).filter((p) => !p.removedAt && !p.emailConfirmed);
 }
 export const namesOf = (people: PersonOnServer[]) =>
-  people.length > 4
-    ? `${people
-        .slice(0, 3)
-        .map((p) => p.name)
-        .join(', ')} and ${plural(people.length - 3, 'other')}`
-    : people.map((p) => p.name).join(', ');
+  new Intl.ListFormat('en').format(people.map((p) => p.name));

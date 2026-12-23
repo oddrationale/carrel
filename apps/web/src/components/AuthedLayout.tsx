@@ -57,6 +57,11 @@ function useServerEvents() {
             if (ev.bookId) void queryClient.invalidateQueries({ queryKey: qk.book(ev.bookId) });
             return;
           }
+          // A sign-in link was made for this person.
+          if (ev.reason === 'helped') {
+            void queryClient.invalidateQueries({ queryKey: qk.me });
+            return;
+          }
           void queryClient.invalidateQueries({ queryKey: ['library'] });
           if (ev.reason === 'needs_look' || ev.reason === 'sources' || ev.reason === 'imported') {
             void queryClient.invalidateQueries({ queryKey: qk.needs });

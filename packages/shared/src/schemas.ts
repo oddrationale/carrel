@@ -1285,6 +1285,7 @@ export const OAuthDecisionResponse = z.object({ redirectTo: z.string() });
 
 // SSE events on GET /events
 export const LibraryEvent = z.object({
+  /** `helped` (level 6): GET /me says something new, `helpedAt`. */
   reason: z.string(),
   bookId: z.string().optional(),
 });

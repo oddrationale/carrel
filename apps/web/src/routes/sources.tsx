@@ -483,8 +483,9 @@ function AddSourceDialog({
       }
     >
       <p className="text-caption text-text-muted">
-        Pick a folder inside your server’s sources folder. Carrel copies new books into your library
-        and leaves the originals alone.
+        Pick a folder inside your server’s sources folder. Carrel copies new books into{' '}
+        {people.length > 1 ? 'the library you choose' : 'your library'} and leaves the originals
+        alone.
       </p>
       <nav className="mt-4 flex flex-wrap items-center gap-1 text-caption" aria-label="Folder path">
         <button

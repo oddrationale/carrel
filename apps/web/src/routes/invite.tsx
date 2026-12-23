@@ -19,7 +19,7 @@ const APP = 'https://github.com/oddrationale/carrel/releases/latest';
  * the mail app.
  */
 export function InvitePage() {
-  const { hash } = useLocation();
+  const hash = useLocation({ select: (l) => (l.pathname === '/invite' ? l.hash : '') });
   const navigate = useNavigate();
   const [draft, setDraft] = useState(loadDraft);
   const [code, setCode] = useState(hash || draft?.code || '');

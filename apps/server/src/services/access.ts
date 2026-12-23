@@ -366,6 +366,9 @@ export async function audienceOfDerived(ctx: Ctx, itemId: string): Promise<Audie
 /** Only the viewer, on all their devices: places, their schedule of a card, which edition opens. */
 export const onlyMe = (ctx: PersonCtx): Audience => ({ people: [ctx.viewer.userId] });
 
+/** Something about someone's own account. */
+export const onlyThem = (userId: string): Audience => ({ people: [userId] });
+
 /** Whoever a job runs for. */
 export const audienceOfJob = (userId: string | null): Audience =>
   userId ? { people: [userId] } : SERVER_OWNER;

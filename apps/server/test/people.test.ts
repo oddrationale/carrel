@@ -497,6 +497,28 @@ describe('a sign-in link for someone else', () => {
     for (const p of [owner, third]) expect(await told(p.session)).toBeUndefined();
   });
 
+  it('is told at once where Carrel is open, and nowhere else', async () => {
+    const heard: Record<string, string> = {};
+    const readers = await Promise.all(
+      [owner, other, third].map(async (p) => {
+        const r = (
+          await app.request('/api/v1/events', { headers: { authorization: `Bearer ${p.session}` } })
+        ).body!.getReader();
+        await r.read();
+        heard[p.id] = '';
+        void (async () => {
+          for (let at = await r.read(); !at.done; at = await r.read())
+            heard[p.id] += Buffer.from(at.value).toString();
+        })().catch(() => {});
+        return r;
+      }),
+    );
+    await make();
+    await vi.waitFor(() => expect(heard[other.id]).toContain('"helped"'));
+    for (const p of [owner, third]) expect(heard[p.id]).not.toContain('helped');
+    await Promise.all(readers.map((r) => r.cancel()));
+  });
+
   it('is told on a device that signs in later, for thirty days', async () => {
     const { code } = await make();
     const { token } = (await useCode(code)).json;

@@ -12,11 +12,12 @@
 import type postgres from 'postgres';
 import type { Device, OneTimeCode, SessionKind } from '@carrel/shared';
 import { hashPassword, hashToken, newToken, verifyPassword } from '../lib/auth.js';
+import { publish } from '../lib/events.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 import { newCode, readCode } from '../lib/one-time-code.js';
 import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
 import { isHere, type Person } from './people.js';
-import { checkRunsServer } from './access.js';
+import { checkRunsServer, onlyThem } from './access.js';
 
 export const SESSION_IDLE_DAYS = 90;
 export const RECOVERY_MINUTES = 15;
@@ -317,6 +318,7 @@ export async function makeHelpCode(
       email: u.email,
     };
   });
+  void publish(ctx.sql, { type: 'library', data: { reason: 'helped' } }, onlyThem(userId));
   return { made: asOneTimeCode(ctx, made), email };
 }
 

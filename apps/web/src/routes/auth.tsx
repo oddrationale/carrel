@@ -96,6 +96,8 @@ export function LoginPage() {
     setPending(null);
     queryClient.setQueryData(qk.me, { user });
     await navigate({ to: ownPath(search.redirect), replace: true });
+    // (It may say that a link was made for them, which isn't in the answer.)
+    void queryClient.invalidateQueries({ queryKey: qk.me });
   }
 
   async function withPassword() {
@@ -330,7 +332,8 @@ export const CODE_INPUT = {
 /** Sign in with a one-time code, typed or from a link, and choose a new password if you like. */
 export function CodePage() {
   const search = useSearch({ from: '/code' });
-  const { hash } = useLocation();
+  // (On the way to the invitation page this one is still there, and must leave that one's code alone.)
+  const hash = useLocation({ select: (l) => (l.pathname === '/code' ? l.hash : '') });
   const navigate = useNavigate();
   const status = useQuery({ queryKey: qk.status, queryFn: api.status });
   const byPassword = status.data?.signIn?.password ?? true;

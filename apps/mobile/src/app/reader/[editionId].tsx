@@ -1,4 +1,4 @@
-import { readOnFrom, type Locator } from '@carrel/client';
+import { isFromReader, readerLink, readOnFrom, type Locator } from '@carrel/client';
 import { dark, light, type Palette } from '@carrel/ui-tokens';
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  Linking,
   Pressable,
   ScrollView,
   TextInput,
@@ -306,6 +307,7 @@ export default function ReaderScreen() {
   }, [flush]);
 
   const onMessage = (e: WebViewMessageEvent) => {
+    if (!uri || !isFromReader(e.nativeEvent.url, uri)) return;
     let msg: { type: string; [k: string]: unknown };
     try {
       msg = JSON.parse(e.nativeEvent.data);
@@ -454,6 +456,15 @@ export default function ReaderScreen() {
             source={{ uri }}
             onMessage={onMessage}
             originWhitelist={['*']}
+            onShouldStartLoadWithRequest={({ url }) => {
+              const to = readerLink(url, uri);
+              if (to === 'outside') void Linking.openURL(url).catch(() => {});
+              return to === 'stay';
+            }}
+            onNavigationStateChange={({ url }) => {
+              // The phone doesn't wait long for the answer above, so a page can still slip through.
+              if (readerLink(url, uri) !== 'stay') web.current?.goBack();
+            }}
             javaScriptEnabled
             domStorageEnabled
             textZoom={100}

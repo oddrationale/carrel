@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { BookDetail, Edition } from '@carrel/shared';
+import type { BookDetail } from '@carrel/shared';
+import { addFile, type Added } from '../lib/add-file';
 import { api, ApiError, errorMessage, queryClient } from '../lib/api';
 import { bytes } from '../lib/format';
 import { isIOS } from '../lib/ios';
@@ -43,24 +44,27 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     setFraction(0);
     const total = files.reduce((n, f) => n + f.size, 0) || 1;
     let before = 0;
-    let made: Edition;
+    let done: Added;
     try {
-      const uploads: { upload: string }[] = [];
-      for (const f of files) {
-        const upload = await send(
-          f,
-          (sent) => setFraction(Math.min(1, (before + sent) / total)),
-          (x) => (sending.current = x),
-        );
-        uploads.push({ upload });
-        before += f.size;
-      }
-      sending.current = null;
-      setFraction(1);
-      if (closed.current) return;
-      made = await api.addEdition(book.id, { files: uploads });
+      done = await addFile(files, {
+        share,
+        send: async (f) => {
+          const upload = await send(
+            f,
+            (sent) => setFraction(Math.min(1, (before + sent) / total)),
+            (x) => (sending.current = x),
+          );
+          sending.current = null;
+          before += f.size;
+          if (before >= total) setFraction(1);
+          return upload;
+        },
+        addEdition: (uploads) => api.addEdition(book.id, { files: uploads }),
+        shareEdition: (id) => api.shareEdition(id, true),
+        removeEdition: (id) => api.removeEdition(id),
+        cancelled: () => closed.current,
+      });
     } catch (e) {
-      if (closed.current) return;
       setFraction(null);
       return setError(
         e instanceof ApiError && e.code === 'duplicate'
@@ -68,20 +72,20 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
           : errorMessage(e),
       );
     }
-    let how = book.sharedBy ? 'Added. Only you see it.' : 'Added.';
-    if (closed.current) {
-      // Cancelled too late to stop it being added, but in time not to share it.
-      void queryClient.invalidateQueries({ queryKey: ['library'] });
-      return say(`The file was added already.${book.sharedBy ? ' Only you see it.' : ''}`);
-    }
-    if (share)
-      how = await api.shareEdition(made.id, true).then(
-        () => 'Added. Everyone here sees it.',
-        () => 'Added, but it couldn’t be shared. Only you see it.',
-      );
     void queryClient.invalidateQueries({ queryKey: ['library'] });
+    if (done.state === 'cancelled') return;
+    if (done.state === 'left')
+      return say('The file was added before you cancelled. You can remove it from its ⋯ menu.');
     onClose();
-    say(how);
+    say(
+      done.couldNotShare
+        ? 'Added, but it couldn’t be shared. Only you see it.'
+        : done.shared
+          ? 'Added. Everyone here sees it.'
+          : book.sharedBy
+            ? 'Added. Only you see it.'
+            : 'Added.',
+    );
   };
 
   return (

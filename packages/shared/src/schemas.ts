@@ -373,6 +373,8 @@ export const Source = z.object({
   bookCount: z.number(),
   status: SourceStatus,
   error: z.string().optional(),
+  /** Addition (level 6): whose library its books go to. While they are `removed` it isn't scanned. */
+  person: z.object({ id, name: z.string(), removed: z.boolean() }).optional(),
 });
 
 export const NeedsLookKind = z.enum([
@@ -496,7 +498,17 @@ export const Settings = z.object({
   timeZone: z.string().optional(),
 });
 
-export const User = z.object({ id, name: z.string(), email: z.string() });
+export const Role = z.enum(['owner', 'member']);
+export const User = z.object({
+  id,
+  name: z.string(),
+  email: z.string(),
+  /**
+   * Addition (level 6). owner: runs the server, so has its sources, backups and people too. Servers from before
+   * it don't say, and have only an owner.
+   */
+  role: Role.optional(),
+});
 
 // ---------------------------------------------------------------------------
 // Requests and responses, per endpoint
@@ -553,7 +565,14 @@ export const LoginRequest = z.object({
 });
 
 export const AuthResponse = z.object({ token: z.string(), user: User });
-export const MeResponse = z.object({ user: User });
+export const MeResponse = z.object({
+  user: User,
+  /**
+   * Addition (level 6): when whoever runs the server made a sign-in link for this account, until that is put away on
+   * this device (POST /auth/help-seen) or 30 days old. With it they could have signed in as this person.
+   */
+  helpedAt: isoTime.optional(),
+});
 
 // ---------------------------------------------------------------- Devices, password, one-time codes (level 2)
 
@@ -629,7 +648,96 @@ export const SignInSettings = z.object({
   /** Set to off. They still work while the server can't send email. */
   passwordsOff: z.boolean(),
 });
-export const PasswordsRequest = z.object({ on: z.boolean() });
+export const PasswordsRequest = z.object({
+  on: z.boolean(),
+  /**
+   * Addition (level 6), for turning them off: everyone who has no confirmed address and so can't sign in any more
+   * (`emailConfirmed` in GET /people), by id. 409 `people_left_out` when someone isn't in it.
+   */
+  leaveOut: z.array(id).max(1000).optional(),
+});
+
+// ---------------------------------------------------------------- People and invitations (level 6)
+
+/** A code that works once, and the page that takes it, for whoever it's for. Shown once. */
+export const OneTimeCode = z.object({ code: z.string(), link: z.string(), expiresAt: isoTime });
+
+/** Someone with an account here, for whoever runs the server. */
+export const PersonOnServer = z.object({
+  id,
+  name: z.string(),
+  email: z.string(),
+  role: Role,
+  /** A code sent to their address has come back, so they can sign in by email */
+  emailConfirmed: z.boolean(),
+  /** When one of the devices they are signed in on was last used; none: signed in nowhere */
+  lastSeenAt: isoTime.optional(),
+  /** What the files they added take, in bytes */
+  sizeBytes: z.number(),
+  /** Set once they are removed. Until `keptUntil` everything of theirs is kept and they can be brought back. */
+  removedAt: isoTime.optional(),
+  keptUntil: isoTime.optional(),
+});
+/** An invitation nobody has accepted yet. */
+export const Invitation = z.object({
+  id,
+  name: z.string(),
+  email: z.string().optional(),
+  /** It was sent to `email` */
+  mailed: z.boolean(),
+  invitedAt: isoTime,
+  expiresAt: isoTime,
+});
+export const PeopleResponse = z.object({
+  people: z.array(PersonOnServer),
+  invitations: z.array(Invitation),
+  /** The server can send email, so invitations too, and an invitation needs no address */
+  canSend: z.boolean(),
+});
+export const InviteRequest = z.object({
+  /** Who it's for. They can choose another name. */
+  name: z.string().trim().min(1).max(200),
+  /** What they sign in with. Needed when the server can't send email, which could ask them for it. */
+  email: EmailAddress.optional(),
+  /** Send it there. Otherwise the answer has the code and link, to pass on. */
+  send: z.boolean().optional(),
+});
+export const InviteResponse = z.object({
+  invitation: Invitation,
+  /** Unless it was sent */
+  code: OneTimeCode.optional(),
+});
+
+/** What someone with an invitation is asked for. Looking doesn't use it up. */
+export const LookAtInvitationRequest = z.object({ code: z.string().min(1).max(100) });
+export const InvitationDetails = z.object({
+  serverName: z.string(),
+  /** As whoever invited them wrote it */
+  name: z.string(),
+  email: z.string().optional(),
+  /** That address can be used without a code from an email to it */
+  emailNeedsNoCode: z.boolean(),
+  /** They choose a password. Otherwise they sign in by email, and none is taken. */
+  password: z.boolean(),
+  /** Another address can be used, with a code from an email to it */
+  canSend: z.boolean(),
+});
+/** Send a 6-digit code to the address someone wants to use. */
+export const InvitationEmailRequest = z.object({
+  code: z.string().min(1).max(100),
+  email: EmailAddress,
+  request: request.optional(),
+});
+export const AcceptInvitationRequest = z.object({
+  code: z.string().min(1).max(100),
+  name: z.string().trim().min(1).max(200),
+  email: EmailAddress,
+  /** From the email to that address, with the `request` that asking for it returned */
+  emailCode: z.object({ request, code: shortCode }).optional(),
+  password: newPassword.optional(),
+  deviceName: deviceName.optional(),
+  kind: SessionKind.optional(),
+});
 
 /** An address for one file or cover that works without signing in, for an hour or until this device signs out. */
 export const MediaLink = z.object({ url: z.string(), expiresAt: isoTime });
@@ -780,6 +888,8 @@ export const CreateSourceRequest = z.object({
   path: z.string().min(1).max(4096),
   label: z.string().trim().max(200).optional(),
   kind: SourceKind.optional(),
+  /** Addition (level 6): whose library its books go to; the asking person's when left out */
+  personId: z.string().uuid().optional(),
 });
 export const BrowseQuery = z.object({ path: z.string().optional() });
 export const BrowseResponse = z.object({
@@ -911,6 +1021,15 @@ const uploadRef = z.object({
   title: z.string().trim().min(1).max(500).optional(),
   /** Chapter audio: where this file came from, when it differs from the edition */
   provenance: Provenance.optional(),
+});
+
+/** Level 6: uploaded files that are a book: one ebook file, or the files of one audiobook in order. */
+export const NewBookRequest = z.object({ files: z.array(z.string()).min(1).max(2000) });
+/** One of the two: many or large files are added by a job. */
+export const NewBookResponse = z.object({
+  /** `joined`: it belonged to a book already in the library, and is another edition of that now */
+  book: z.object({ id, title: z.string(), joined: z.boolean() }).optional(),
+  job: Job.optional(),
 });
 
 export const CreateEditionRequest = z.object({
@@ -1237,6 +1356,15 @@ export type ConfirmEmailRequest = z.infer<typeof ConfirmEmailRequest>;
 export type ConfirmEmailCodeRequest = z.infer<typeof ConfirmEmailCodeRequest>;
 export type SignInSettings = z.infer<typeof SignInSettings>;
 export type PasswordsRequest = z.infer<typeof PasswordsRequest>;
+export type OneTimeCode = z.infer<typeof OneTimeCode>;
+export type PersonOnServer = z.infer<typeof PersonOnServer>;
+export type Invitation = z.infer<typeof Invitation>;
+export type PeopleResponse = z.infer<typeof PeopleResponse>;
+export type InviteRequest = z.infer<typeof InviteRequest>;
+export type InviteResponse = z.infer<typeof InviteResponse>;
+export type InvitationDetails = z.infer<typeof InvitationDetails>;
+export type InvitationEmailRequest = z.infer<typeof InvitationEmailRequest>;
+export type AcceptInvitationRequest = z.infer<typeof AcceptInvitationRequest>;
 export type MediaLink = z.infer<typeof MediaLink>;
 export type LibraryHome = z.infer<typeof LibraryHome>;
 export type TrashItem = z.infer<typeof TrashItem>;
@@ -1288,6 +1416,8 @@ export type ProvenanceMadeBy = z.infer<typeof ProvenanceMadeBy>;
 export type Provenance = z.infer<typeof Provenance>;
 export type AudioSegment = z.infer<typeof AudioSegment>;
 export type Upload = z.infer<typeof Upload>;
+export type NewBookRequest = z.infer<typeof NewBookRequest>;
+export type NewBookResponse = z.infer<typeof NewBookResponse>;
 export type CreateEditionRequest = z.infer<typeof CreateEditionRequest>;
 export type AddSegmentsRequest = z.infer<typeof AddSegmentsRequest>;
 export type PatchEditionRequest = z.infer<typeof PatchEditionRequest>;

@@ -85,6 +85,15 @@ import type {
   OAuthDecisionResponse,
   OAuthRequestResponse,
   TokenActivityResponse,
+  AcceptInvitationRequest,
+  InvitationDetails,
+  InvitationEmailRequest,
+  InviteRequest,
+  InviteResponse,
+  NewBookRequest,
+  NewBookResponse,
+  OneTimeCode,
+  PeopleResponse,
 } from '@carrel/shared';
 
 export type * from '@carrel/shared';
@@ -332,6 +341,23 @@ export function createClient(opts: ClientOptions) {
     signOutOthers: (body: SignOutOthersRequest = {}) =>
       post<OkResponse>('/auth/sign-out-others', body),
     changePassword: (body: ChangePasswordRequest) => post<OkResponse>('/auth/password', body),
+    /** A code to sign in on another device of one's own */
+    codeForDevice: () => post<OneTimeCode>('/auth/device-code'),
+    /** Put away the note that a sign-in link was made, on this device */
+    helpSeen: () => post<OkResponse>('/auth/help-seen'),
+
+    // People and invitations (level 6)
+    people: () => get<PeopleResponse>('/people'),
+    removePerson: (id: string) => del<OkResponse>(`/people/${enc(id)}`),
+    bringBack: (id: string) => post<OkResponse>(`/people/${enc(id)}/restore`),
+    signInLinkFor: (id: string) => post<OneTimeCode>(`/people/${enc(id)}/sign-in-link`),
+    invite: (body: InviteRequest) => post<InviteResponse>('/invitations', body),
+    takeBackInvitation: (id: string) => del<OkResponse>(`/invitations/${enc(id)}`),
+    lookAtInvitation: (code: string) => post<InvitationDetails>('/auth/invitation', { code }),
+    emailForInvitation: (body: InvitationEmailRequest) =>
+      post<EmailCodeResponse>('/auth/invitation/email', body),
+    acceptInvitation: (body: AcceptInvitationRequest) =>
+      post<AuthResponse>('/auth/invitation/accept', body),
     /** Signing in by email (servers from level 4 that can send it: `signIn` in `status`). */
     askForEmail: (body: EmailSignInRequest) => post<EmailCodeResponse>('/auth/login/email', body),
     signInWithEmailCode: (body: EmailCodeSignInRequest) =>
@@ -340,7 +366,9 @@ export function createClient(opts: ClientOptions) {
     /** To your own address as a test, or to a new one; `confirmEmail` takes the code. */
     sendConfirmation: (body: ConfirmEmailRequest) => post<EmailCodeResponse>('/auth/email', body),
     confirmEmail: (body: ConfirmEmailCodeRequest) => post<OkResponse>('/auth/email/confirm', body),
-    turnPasswords: (on: boolean) => put<OkResponse>('/auth/passwords', { on }),
+    /** Off: with everyone who can't sign in any more then, by id */
+    turnPasswords: (on: boolean, leaveOut?: string[]) =>
+      put<OkResponse>('/auth/passwords', { on, ...(leaveOut ? { leaveOut } : {}) }),
 
     // Library
     libraryHome: () => get<LibraryHome>('/library/home'),
@@ -368,6 +396,10 @@ export function createClient(opts: ClientOptions) {
     edition: (id: string) => get<Edition>(`/editions/${enc(id)}`),
     // Library model (Additions): uploads, editions, chapter audio, derived content
     upload: uploadFile,
+    /** Where to send a file with something else than this client, which can't say how far it is */
+    uploadUrl: (name: string) => mediaUrl(`${API_PREFIX}/uploads${qs({ name })}`),
+    /** Add uploaded files as a book */
+    addBook: (body: NewBookRequest) => post<NewBookResponse>('/books', body),
     addEdition: (bookId: string, body: CreateEditionRequest) =>
       post<Edition>(`/books/${enc(bookId)}/editions`, body),
     /** Move other books into this one: as something that goes with it (the default), or as the same book. */

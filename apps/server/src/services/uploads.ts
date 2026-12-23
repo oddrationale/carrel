@@ -25,7 +25,29 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  * server looks after the disk and has no such limits.
  */
 export const LIMITS = { waitingBytes: 20 * 1024 ** 3, freeBytes: 2 * 1024 ** 3 };
-const LOOK_AT_DISK_EVERY = 64 * 1024 * 1024;
+const LOOK_AT_DISK_EVERY = 4 * 1024 * 1024;
+
+// Allow for concurrent writes that may not yet show in statfs, including copies from staging.
+let reserved = 0;
+export async function reserveRoom(dir: string, bytes: number) {
+  reserved += bytes;
+  const release = () => {
+    reserved -= bytes;
+  };
+  try {
+    const disk = await statfs(dir);
+    if (disk.bavail * disk.bsize < LIMITS.freeBytes + reserved)
+      throw new HttpError(
+        507,
+        'disk_full',
+        'The server’s disk is nearly full, so it takes no new files. Tell whoever runs it.',
+      );
+    return release;
+  } catch (e) {
+    release();
+    throw e;
+  }
+}
 
 export interface StoredUpload {
   id: string;
@@ -89,7 +111,9 @@ function memberLimits(ctx: PersonCtx, dir: string) {
   waitingOf.set(userId, w);
   w.uploads++;
   let counted = 0;
-  let looked = -Infinity;
+  let left = 0;
+  let finished = false;
+  let release: (() => void) | undefined;
   const look = async () => {
     const { came } = w;
     const kept = await waitingBytes(dir, userId);
@@ -111,18 +135,19 @@ function memberLimits(ctx: PersonCtx, dir: string) {
           'too_much_waiting',
           'The files you’ve sent but not added yet take too much room. Add some of them first, or wait a day: then they’re cleared.',
         );
-      if (counted - looked < LOOK_AT_DISK_EVERY) return;
-      looked = counted;
-      const disk = await statfs(dir);
-      if (disk.bavail * disk.bsize < LIMITS.freeBytes)
-        throw new HttpError(
-          507,
-          'disk_full',
-          'The server’s disk is nearly full, so it takes no new files. Tell whoever runs it.',
-        );
+      if (bytes > left) {
+        release?.();
+        release = undefined;
+        left = Math.max(bytes, LOOK_AT_DISK_EVERY);
+        release = await reserveRoom(dir, left);
+        if (finished) release();
+      }
+      left -= bytes;
     },
     /** It's on disk now, or it stopped. */
     done: (kept: boolean) => {
+      finished = true;
+      release?.();
       w.coming -= counted;
       if (kept) {
         w.kept += counted;

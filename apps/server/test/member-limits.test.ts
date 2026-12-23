@@ -165,6 +165,14 @@ describe('what a member can have waiting to be added', () => {
     expect(onDisk()).toBe(before);
   });
 
+  it('leaves room when copying an upload into the library too', async () => {
+    const files = [await sendEpub(asOther, 'The Sea')];
+    LIMITS.freeBytes = Number.MAX_SAFE_INTEGER;
+    expect(await codeOf(asOther('POST', '/books', { files }))).toBe('507 disk_full');
+    Object.assign(LIMITS, usual);
+    expect((await asOther('POST', '/books', { files })).book.title).toBe('The Sea');
+  });
+
   it('isn’t miscounted by files that nobody can read', async () => {
     LIMITS.waitingBytes = 5000;
     mkdirSync(uploadDirOf(ctx), { recursive: true });
@@ -200,6 +208,23 @@ describe('jobs', () => {
       .sort(([i, a], [j, b]) => b.priority - a.priority || i - j)
       .map(([, s]) => name(s.jobId));
   };
+
+  it('gives the last place to only one of several jobs arriving together', async () => {
+    await ctx.sql`insert into jobs(kind,status,label,user_id)
+      select 'import','queued','Book',${other.id} from generate_series(1,${MOST_WAITING - 1})`;
+    const id = (await upload(asOther, 10)).id;
+    const jobs = await Promise.allSettled(
+      Array.from({ length: 6 }, () =>
+        startLibraryJob(queueing(other), {
+          op: 'add_book',
+          req: { files: [id], provenance: { madeBy: 'owner' }, label: 'Book' },
+        }),
+      ),
+    );
+    expect(jobs.filter((j) => j.status === 'fulfilled')).toHaveLength(1);
+    for (const j of jobs)
+      if (j.status === 'rejected') expect(j.reason).toMatchObject({ code: 'too_many_jobs' });
+  });
 
   it('take turns: whoever runs the server first, then each member’s first before anyone’s second', async () => {
     for (let i = 0; i < 3; i++) await start(other, asOther);

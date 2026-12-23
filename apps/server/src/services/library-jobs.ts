@@ -87,21 +87,28 @@ async function queueJob(
   bookId: string | null,
 ): Promise<Job> {
   const { sql } = ctx;
-  if (ctx.viewer.role !== 'owner') {
-    const [n] = await sql<{ waiting: number }[]>`
+  const row = await sql.begin(async (tx) => {
+    // Count and insert under the same lock. Removal takes it before cancelling queued work.
+    const [here] =
+      await tx`select 1 from users where id=${ctx.viewer.userId}::uuid and removed_at is null for update`;
+    if (!here) throw new HttpError(410, 'gone', 'The person who asked for this is gone.');
+    if (ctx.viewer.role !== 'owner') {
+      const [n] = await tx<{ waiting: number }[]>`
       select count(*)::int as waiting from jobs j where j.kind = 'import' and j.status = 'queued' and ${ownJob(ctx, 'j')}`;
-    if (n!.waiting >= MOST_WAITING)
-      throw new HttpError(
-        429,
-        'too_many_jobs',
-        `${MOST_WAITING} of your files are waiting to be added. Wait until some are done.`,
-      );
-  }
-  const [row] = await sql<{ id: string }[]>`
+      if (n!.waiting >= MOST_WAITING)
+        throw new HttpError(
+          429,
+          'too_many_jobs',
+          `${MOST_WAITING} of your files are waiting to be added. Wait until some are done.`,
+        );
+    }
+    const [job] = await tx<{ id: string }[]>`
     insert into jobs (kind, status, label, payload, book_id, user_id)
     values ('import', 'queued', ${label}, ${sql.json({ work: w } as never)}, ${bookId}::uuid, ${ctx.viewer.userId}::uuid)
     returning id`;
-  await sendJob(ctx, row!.id);
+    return job!;
+  });
+  await sendJob(ctx, row.id);
   void announceJob(ctx, row!.id);
   return (await seeJob(ctx, row!.id))!;
 }

@@ -8,7 +8,13 @@ import path from 'node:path';
 import type { Provenance } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { followsBook, ownBook } from './access.js';
-import { discardUpload, getUpload, uploadDirOf, type StoredUpload } from './uploads.js';
+import {
+  discardUpload,
+  getUpload,
+  reserveRoom,
+  uploadDirOf,
+  type StoredUpload,
+} from './uploads.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { contentHashOf } from '../worker/audiobook-parts.js';
@@ -76,6 +82,14 @@ export async function addBook(
   // nothing about the book ("audiobook" is one the parser ignores).
   const stage = path.join(uploadDirOf(ctx), `book-${editionId}`);
   const dir = path.join(stage, 'audiobook');
+  // A full copy may be needed even after the upload fitted, especially across volumes.
+  const release =
+    ctx.viewer.role === 'owner'
+      ? undefined
+      : await reserveRoom(
+          ctx.config.libraryDir,
+          ups.reduce((total, u) => total + u.sizeBytes, 0),
+        );
   try {
     await rm(stage, { recursive: true, force: true });
     await mkdir(dir, { recursive: true });
@@ -111,6 +125,7 @@ export async function addBook(
     for (const u of ups) await discardUpload(ctx, u.id);
     return added;
   } finally {
+    release?.();
     await rm(stage, { recursive: true, force: true }).catch(() => {});
   }
 }

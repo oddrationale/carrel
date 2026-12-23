@@ -333,7 +333,7 @@ describe('the thirty days', () => {
     } finally {
       await ctx.sql.unsafe('drop trigger pause_delete on books; drop function pause_delete()');
     }
-    expect((await Promise.all([run(), run()])).sort()).toEqual([0, 1]);
+    expect((await Promise.all([run(), run()])).sort((a, b) => a - b)).toEqual([0, 1]);
     await whatStays();
   });
 

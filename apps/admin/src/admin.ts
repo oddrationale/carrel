@@ -411,7 +411,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
       return 0;
     }
     const command = COMMANDS[args.command]!;
-    if (!token) await signIn();
+    // A recovery deploy can be needed precisely because nobody can sign in.
+    if (!token && !(args.command === 'deploy' && args.force)) await signIn();
     let result;
     try {
       result = await command({ client, args, config, io, token: () => token });

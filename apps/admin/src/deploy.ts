@@ -106,8 +106,8 @@ export async function deploy(opts: DeployOptions, deps: DeployDeps): Promise<Dep
       headers: { 'content-type': 'application/json', 'x-github-event': 'push' },
       body: JSON.stringify(body),
     });
-  } catch (e) {
-    throw new DeployError(`Can't reach ${host}: ${(e as Error).message}`);
+  } catch {
+    throw new DeployError(`Can't reach ${host}.`);
   }
   const text = await res.text();
   let message = text.trim();
@@ -117,13 +117,16 @@ export async function deploy(opts: DeployOptions, deps: DeployDeps): Promise<Dep
   } catch {
     /* plain text */
   }
+  if (/branch not match/i.test(message))
+    throw new DeployError('The webhook follows another branch.');
   if (!res.ok) {
     const hint = /disabled/i.test(message)
       ? ' Turn on automatic deployments for the app in the hosting platform; the webhook only works then.'
       : '';
-    throw new DeployError(`${host} refused the deploy (${res.status}): ${message}.${hint}`);
+    throw new DeployError(`${host} refused the deploy (${res.status}).${hint}`);
   }
-  deps.progress(`Deploy started: ${message || 'ok'}.`);
+  message = /deployment queued/i.test(message) ? 'Deployment queued' : 'ok';
+  deps.progress(`Deploy started: ${message}.`);
   if (!opts.wait) return { commit, started: message, status: null, waitedMs: 0 };
 
   // Wait for the server to come back as a new process: its startedAt changes. Servers that don't

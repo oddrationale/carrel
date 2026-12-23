@@ -329,6 +329,21 @@ describe('run', () => {
     expect(t.out[0]).toBe('Signed out.');
   });
 
+  it('can call the recovery webhook even with no session and no login', async () => {
+    const server = fakeServer({ 'POST /deploy': { message: 'queued' } });
+    const t = io(server.fetch, {
+      config: () => ({
+        ...config(),
+        password: undefined,
+        deployWebhook: 'https://host.example/deploy',
+      }),
+      git: () => null,
+    });
+    expect(await run(['deploy', '--force', '--no-wait'], t.io)).toBe(0);
+    expect(server.calls.some((c) => c.path === '/auth/login')).toBe(false);
+    expect(server.calls.at(-1)?.path).toBe('/deploy');
+  });
+
   it('deploy says where the webhook goes when it is missing, without calling anything', async () => {
     const server = fakeServer({});
     const t = io(server.fetch);

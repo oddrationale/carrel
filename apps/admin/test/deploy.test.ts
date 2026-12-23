@@ -109,11 +109,14 @@ describe('deploy', () => {
     const err = await deploy(options, f.deps).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DeployError);
     const msg = (err as Error).message;
-    expect(msg).toMatch(
-      /host\.example refused the deploy \(400\): Automatic deployments are disabled/,
-    );
+    expect(msg).toMatch(/host\.example refused the deploy \(400\)/);
     expect(msg).toMatch(/Turn on automatic deployments/);
     expect(msg + f.lines.join('\n')).not.toContain('fake-secret-token');
+  });
+
+  it('stops on a branch mismatch even when the webhook returns 200', async () => {
+    const f = fakes({ webhook: { status: 200, body: 'Branch Not Match' } });
+    await expect(deploy({ ...options, wait: false }, f.deps)).rejects.toThrow('another branch');
   });
 
   it('gives up with a pointer to the platform when the server never restarts', async () => {

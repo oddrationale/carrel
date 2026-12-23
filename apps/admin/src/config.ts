@@ -95,7 +95,7 @@ export function loadConfig(
     );
   }
   if (!/^https?:\/\//.test(url)) {
-    throw new ConfigError(`CARREL_URL must start with http:// or https:// (got "${url}").`);
+    throw new ConfigError(`CARREL_URL must start with http:// or https://.`);
   }
   const config: AdminConfig = { url, email, ...(password ? { password } : {}), configDir: dir };
   const webhook = pick('CARREL_DEPLOY_WEBHOOK');

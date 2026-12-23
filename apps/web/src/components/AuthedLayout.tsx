@@ -8,6 +8,19 @@ import { audio } from '../audio/engine';
 
 const ACTIVE = new Set(['queued', 'running']);
 
+/**
+ * A book that comes or goes for someone, or whose things are in another book now, brings or takes their cards in it
+ * and its files with it.
+ */
+const MOVED = new Set([
+  'book_shared',
+  'book_unshared',
+  'book_trashed',
+  'book_restored',
+  'books_merged',
+  'edition_separated',
+]);
+
 /** Keep the book page's job line live: replace the job in the cached book, or drop it once finished. */
 function applyBookJob(job: Job) {
   if (!job.bookId) return;
@@ -72,14 +85,16 @@ function useServerEvents() {
           if (
             ev.reason === 'derived_changed' ||
             ev.reason === 'edition_changed' ||
-            ev.reason === 'edition_removed'
+            ev.reason === 'edition_removed' ||
+            MOVED.has(ev.reason)
           )
             void queryClient.invalidateQueries({ queryKey: ['edition'] });
           // An agent added or changed cards.
           if (
             ev.reason === 'cards_changed' ||
             ev.reason === 'book_deleted' ||
-            ev.reason === 'imported'
+            ev.reason === 'imported' ||
+            MOVED.has(ev.reason)
           )
             void queryClient.invalidateQueries({ queryKey: ['study'] });
         } catch {

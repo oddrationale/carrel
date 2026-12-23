@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Download,
   Ellipsis,
+  Eye,
   EyeOff,
   FileText,
   FolderInput,
@@ -21,24 +22,35 @@ import {
   RefreshCw,
   Server,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
+  canChangeBook,
+  canChangeEdition,
   derivedKindLabel,
+  EDITION_SHARING,
   editionName,
+  editionProvenance,
+  editionSharedLine,
+  editionSharing,
   extentLabel,
   isAiMade,
   isReadableDerived,
-  provenanceLine,
+  othersKeep,
+  sharedLine,
   splitEditions,
   type BookDetail,
   type BookSummary,
   type DerivedItem,
   type Edition,
+  type EditionSharing,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
+import { AddFileDialog } from '../components/AddFileDialog';
 import { BookPicker } from '../components/BookPicker';
+import { SharingDialog } from '../components/SharingDialog';
 import { MenuButton } from '../components/Menu';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
@@ -81,7 +93,9 @@ export function BookPage() {
           </Link>
         }
       >
-        {nf ? 'It may have been deleted.' : errorMessage(book.error)}
+        {nf
+          ? 'It may have been deleted, or whoever shared it stopped. Files, notes and cards that you added to a shared book stay yours, in a book of your own.'
+          : errorMessage(book.error)}
       </EmptyState>
     );
   }
@@ -129,7 +143,11 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
   const ebook = pickEbook(book);
   const audiobook = pickAudiobook(book, a.editionId);
   const totalSize = book.editions.reduce((s, e) => s + e.sizeBytes, 0);
-  const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf' | 'move'>(null);
+  const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf' | 'move' | 'share'>(null);
+  const mine = canChangeBook(book);
+  const shared = book.sharedBy
+    ? sharedLine(book)
+    : book.shared && 'You share this with everyone here';
   const description = useMemo(
     () => (book.description ? stripHtml(book.description) : ''),
     [book.description],
@@ -147,21 +165,42 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
               <button role="menuitem" type="button" onClick={() => (close(), setDialog('shelf'))}>
                 <LibraryBig size={20} strokeWidth={1.75} /> Add to shelf
               </button>
-              <button role="menuitem" type="button" onClick={() => (close(), setDialog('move'))}>
-                <FolderInput size={20} strokeWidth={1.75} /> Move into another book…
-              </button>
-              <button role="menuitem" type="button" onClick={() => (close(), setDialog('edit'))}>
-                <Pencil size={20} strokeWidth={1.75} /> Edit details
-              </button>
-              <div className="divider !my-1" />
-              <button
-                role="menuitem"
-                type="button"
-                className="danger"
-                onClick={() => (close(), setDialog('delete'))}
-              >
-                <Trash2 size={20} strokeWidth={1.75} /> Move to trash
-              </button>
+              {mine && (
+                <>
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => (close(), setDialog('share'))}
+                    data-testid="share-book"
+                  >
+                    <Users size={20} strokeWidth={1.75} />
+                    {book.shared ? 'Stop sharing…' : 'Share with everyone here…'}
+                  </button>
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => (close(), setDialog('move'))}
+                  >
+                    <FolderInput size={20} strokeWidth={1.75} /> Move into another book…
+                  </button>
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => (close(), setDialog('edit'))}
+                  >
+                    <Pencil size={20} strokeWidth={1.75} /> Edit details
+                  </button>
+                  <div className="divider !my-1" />
+                  <button
+                    role="menuitem"
+                    type="button"
+                    className="danger"
+                    onClick={() => (close(), setDialog('delete'))}
+                  >
+                    <Trash2 size={20} strokeWidth={1.75} /> Move to trash
+                  </button>
+                </>
+              )}
             </>
           )}
         </MenuButton>
@@ -203,6 +242,11 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
             )}
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-muted">
+            {shared && (
+              <span className="inline-flex items-center gap-1.5" data-testid="book-sharing">
+                <Users size={17} strokeWidth={1.75} className="flex-none" /> {shared}
+              </span>
+            )}
             {book.readAlong && (
               <span className="inline-flex items-center gap-1.5" data-testid="read-along-ready">
                 <RefreshCw size={17} strokeWidth={1.75} /> Read-along ready
@@ -264,6 +308,9 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
         </div>
       </div>
 
+      {dialog === 'share' && (
+        <SharingDialog books={[book]} share={!book.shared} onClose={() => setDialog(null)} />
+      )}
       <EditDetailsDialog book={book} open={dialog === 'edit'} onClose={() => setDialog(null)} />
       <DeleteDialog book={book} open={dialog === 'delete'} onClose={() => setDialog(null)} />
       <ShelfDialog book={book} open={dialog === 'shelf'} onClose={() => setDialog(null)} />
@@ -435,7 +482,7 @@ function FormatRow({ book, edition }: { book: BookDetail; edition: Edition }) {
                 <span className="truncate text-caption text-text-muted">
                   {[
                     extentLabel(e),
-                    provenanceLine(e.provenance),
+                    editionSharedLine(book, e) ?? editionProvenance(book, e),
                     e.durationMs ? left(e.durationMs) : bytes(e.sizeBytes),
                   ]
                     .filter(Boolean)
@@ -555,6 +602,7 @@ function FormatsSection({
   audiobook?: Edition;
 }) {
   const [removing, setRemoving] = useState<Edition | null>(null);
+  const [adding, setAdding] = useState(false);
   return (
     <section aria-labelledby="formats-h" className="flex flex-col gap-2">
       <h2 id="formats-h" className="text-heading">
@@ -571,6 +619,18 @@ function FormatsSection({
           />
         ))}
       </div>
+      <button
+        type="button"
+        className="row -mx-4 !w-auto"
+        onClick={() => setAdding(true)}
+        data-testid="add-file"
+      >
+        <span className="lead">
+          <Plus size={22} strokeWidth={1.75} className="text-primary" />
+        </span>
+        <span className="grow text-body text-primary">Add a file</span>
+      </button>
+      {adding && <AddFileDialog book={book} onClose={() => setAdding(false)} />}
       <RemoveEditionDialog book={book} edition={removing} onClose={() => setRemoving(null)} />
     </section>
   );
@@ -607,7 +667,7 @@ function EditionFormat({
     own.filter((e) => e.kind === edition.kind && openable(e)).length > 1;
   const parts = [
     extentLabel(edition),
-    provenanceLine(edition.provenance),
+    editionProvenance(book, edition),
     multi ? plural(edition.files.length, 'file') : edition.files[0]?.name,
     bytes(edition.sizeBytes),
     edition.durationMs ? left(edition.durationMs) : undefined,
@@ -638,6 +698,20 @@ function EditionFormat({
     onError: (e) => say(errorMessage(e)),
   });
   const companion = !own.includes(edition);
+  const can = canChangeEdition(book, edition);
+  const whose = editionSharedLine(book, edition);
+  const sharing = editionSharing(book, edition);
+  /** What came with a shared book, or was shared on one */
+  const seenByOthers = edition.yours ? !!edition.shared : !!book.shared;
+  const changeWhoSees = useMutation({
+    mutationFn: (what: EditionSharing) =>
+      what === 'share' || what === 'keep'
+        ? api.shareEdition(edition.id, what === 'share')
+        : api.hideEdition(edition.id, what === 'hide'),
+    onSuccess: (_e, what) => say(EDITION_SHARING[what].done),
+    onError: (e) => say(errorMessage(e)),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
+  });
   const setExtent = useMutation({
     mutationFn: (extent: 'full' | 'companion') =>
       api.updateEdition(edition.id, {
@@ -659,9 +733,13 @@ function EditionFormat({
     onSuccess: (made) => {
       if (audio.getSnapshot().editionId === edition.id) audio.close();
       void qc.invalidateQueries({ queryKey: ['library'] });
-      say(`“${made.title}” is a book of its own now.`, 'Open', () => {
-        void navigate({ to: '/books/$bookId', params: { bookId: made.id } });
-      });
+      say(
+        `“${made.title}” is a book of its own now.${seenByOthers ? ' Only you see it.' : ''}`,
+        'Open',
+        () => {
+          void navigate({ to: '/books/$bookId', params: { bookId: made.id } });
+        },
+      );
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -688,6 +766,11 @@ function EditionFormat({
           <p className="truncate text-caption text-text-muted" title={parts.join(' · ')}>
             {parts.join(' · ')}
           </p>
+          {whose && (
+            <p className="text-caption text-text-muted" data-testid="edition-sharing">
+              {whose}
+            </p>
+          )}
           {note && <p className="text-caption text-text-muted">{note}</p>}
           {replaced.length > 0 && (
             <p className="text-caption text-text-muted">
@@ -779,12 +862,29 @@ function EditionFormat({
                   <Download size={20} strokeWidth={1.75} /> Download
                 </a>
               )}
-              {replaced.length > 0 && (
+              {sharing && (
+                <button
+                  role="menuitem"
+                  type="button"
+                  onClick={() => (close(), changeWhoSees.mutate(sharing))}
+                  data-testid="change-who-sees"
+                >
+                  {sharing === 'hide' ? (
+                    <EyeOff size={20} strokeWidth={1.75} />
+                  ) : sharing === 'show' ? (
+                    <Eye size={20} strokeWidth={1.75} />
+                  ) : (
+                    <Users size={20} strokeWidth={1.75} />
+                  )}
+                  {EDITION_SHARING[sharing].label}
+                </button>
+              )}
+              {can && replaced.length > 0 && (
                 <button role="menuitem" type="button" onClick={() => (close(), clearOld.mutate())}>
                   <Trash2 size={20} strokeWidth={1.75} /> Remove the older audio
                 </button>
               )}
-              {companion ? (
+              {!can ? null : companion ? (
                 <button
                   role="menuitem"
                   type="button"
@@ -803,12 +903,12 @@ function EditionFormat({
                   </button>
                 )
               )}
-              {book.editions.length > 1 && (
+              {can && book.editions.length > 1 && (
                 <button role="menuitem" type="button" onClick={() => (close(), separate.mutate())}>
                   <BookOpen size={20} strokeWidth={1.75} /> Make it its own book
                 </button>
               )}
-              {book.editions.length > 1 && (
+              {can && book.editions.length > 1 && (
                 <>
                   <div className="divider !my-1" />
                   <button
@@ -909,7 +1009,9 @@ function RemoveEditionDialog({
             {editionName(e)} ({bytes(e.sizeBytes)}) is deleted from your library, with your{' '}
             {e.kind === 'audiobook' ? 'listening' : 'reading'} place in it
             {synced ? ' and its read-along' : ''}
-            {e.hasTranscript ? ' and transcript' : ''}. This can’t be undone.
+            {e.hasTranscript ? ' and transcript' : ''}.
+            {(e.yours ? e.shared : book.shared) && ' Everyone else here loses it too.'} This can’t
+            be undone.
           </p>
           {e.provenance?.madeBy === 'import' && (
             <p className="mt-3 text-caption text-text-muted">
@@ -983,28 +1085,37 @@ function StudySection({ book }: { book: BookDetail }) {
           </span>
         </Link>
         <NotesRow />
-        <button
-          type="button"
-          className="row -mx-4 !w-auto"
-          onClick={() => setAdding(true)}
-          data-testid="add-to-study"
-        >
-          <span className="lead">
-            <Plus size={22} strokeWidth={1.75} className="text-primary" />
-          </span>
-          <span className="grow">
-            <span className="text-body text-primary">Add from your library</span>
-            <span className="text-caption text-text-muted">
-              Workbooks and guides that go with this book
+        {canChangeBook(book) && (
+          <button
+            type="button"
+            className="row -mx-4 !w-auto"
+            onClick={() => setAdding(true)}
+            data-testid="add-to-study"
+          >
+            <span className="lead">
+              <Plus size={22} strokeWidth={1.75} className="text-primary" />
             </span>
-          </span>
-        </button>
+            <span className="grow">
+              <span className="text-body text-primary">Add from your library</span>
+              <span className="text-caption text-text-muted">
+                Workbooks and guides that go with this book
+              </span>
+            </span>
+          </button>
+        )}
       </div>
       <BookPicker
         open={adding}
         onClose={() => setAdding(false)}
         title="Add to Study"
-        note="Workbooks, guides and other books that go with this one. They move here and leave the list of books. You can make each a book of its own again."
+        note={(picked) => (
+          <>
+            Workbooks, guides and other books that go with this one. They move here and leave the
+            list of books. You can make each a book of its own again.
+            {picked.length > 0 && <MovedSharing from={picked} into={book} />}
+          </>
+        )}
+        own
         without={[book.id]}
         authors={book.authors}
         multiple
@@ -1012,6 +1123,20 @@ function StudySection({ book }: { book: BookDetail }) {
         onPick={(picked) => add.mutate(picked)}
       />
     </section>
+  );
+}
+
+/** That moving books into another changes who sees them, when it does. */
+function MovedSharing({ from, into }: { from: BookSummary[]; into: BookSummary }) {
+  const changed = from.filter((b) => !!b.shared !== !!into.shared);
+  if (!changed.length) return null;
+  const it = changed.length === 1 ? `“${changed[0].title}”` : `${changed.length} of these`;
+  return (
+    <span className="mt-2 block text-text" role="status" data-testid="moved-sharing">
+      {into.shared
+        ? `Everyone here sees “${into.title}”, so they will see ${it} too.`
+        : `Only you see “${into.title}”, so ${it} won’t be shared any more. ${othersKeep(changed.length)}`}
+    </span>
   );
 }
 
@@ -1051,6 +1176,7 @@ function MoveIntoDialog({
         onClose={close}
         title="Move into another book"
         note={`Choose the book that “${book.title}” belongs in.`}
+        own
         without={[book.id]}
         authors={book.authors}
         multiple={false}
@@ -1108,6 +1234,11 @@ function MoveIntoDialog({
             </label>
           ))}
         </fieldset>
+        {into && (
+          <p className="mt-4 text-caption empty:hidden">
+            <MovedSharing from={[book]} into={into} />
+          </p>
+        )}
       </Dialog>
     </>
   );
@@ -1397,6 +1528,12 @@ function DeleteDialog({
       <p className="mt-3 text-caption text-text-muted">
         Find it in Settings → Trash. The original files in your sources aren’t touched.
       </p>
+      {book.shared && (
+        <p className="mt-3 text-body">
+          Nobody else here sees it while it’s in the trash. Once it’s deleted for good:{' '}
+          {othersKeep(1).replace(/^W/, 'w')}
+        </p>
+      )}
     </Dialog>
   );
 }

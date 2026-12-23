@@ -64,7 +64,7 @@ export function PeoplePage() {
           On this server
         </h2>
         <p className="-mt-1 mb-3 text-caption text-text-muted">
-          Everyone has a library of their own, and sees only that.
+          Everyone has a library of their own. They see that, and the books that people here share.
         </p>
         <div className="card divide-y divide-border">
           {here.map((p) => (
@@ -333,8 +333,8 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
         }}
       >
         <p className="text-body">
-          They get a library of their own. You don’t see their books, places or cards in Carrel, and
-          they don’t see yours.
+          They get a library of their own, with the books that people here share in it. Nobody sees
+          each other’s other books, and never each other’s places, notes or cards in Carrel.
         </p>
         <div className="field">
           <label htmlFor="invite-name">Name</label>
@@ -447,7 +447,8 @@ function RemoveDialog({ person, onClose }: { person: PersonOnServer | null; onCl
         </p>
         <p>
           After that, their account, private books, places, notes and cards are deleted for good.
-          Files in source folders and copies in backups stay where they are.
+          Books they shared stay shared and become yours. Files in source folders and copies in
+          backups stay where they are.
         </p>
       </div>
     </Dialog>

@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
-import { BookOpen, Headphones } from 'lucide-react';
-import type { BookSummary } from '@carrel/shared';
+import { BookOpen, Headphones, Users } from 'lucide-react';
+import { sharedLine, type BookSummary } from '@carrel/shared';
 import { Cover } from './Cover';
 import { ProgressBar } from './ui';
 import { authorLine, pct } from '../lib/format';
@@ -16,6 +16,30 @@ export function Formats({
     <span className="inline-flex items-center gap-1.5 text-text-muted">
       {book.hasEbook && <BookOpen size={size} strokeWidth={1.75} aria-label="Ebook" />}
       {book.hasAudiobook && <Headphones size={size} strokeWidth={1.75} aria-label="Audiobook" />}
+    </span>
+  );
+}
+
+/**
+ * After the author: that everyone here sees this book. Others' books say whose they are; one's own only have the
+ * sign, unless there's room (`full`), since they can be many.
+ */
+export function SharedMark({
+  book,
+  full = false,
+}: {
+  book: Pick<BookSummary, 'shared' | 'sharedBy'>;
+  full?: boolean;
+}) {
+  const line = sharedLine(book);
+  if (!line) return null;
+  return (
+    <span
+      className="relative ml-2 inline-flex max-w-[60%] flex-none items-center gap-1"
+      title={line}
+    >
+      <Users size={14} strokeWidth={1.75} className="flex-none" aria-hidden />
+      {full ? <span className="truncate">{line}</span> : <span className="sr-only">{line}</span>}
     </span>
   );
 }
@@ -62,7 +86,20 @@ export function BookTile({
         <span className="clamp2 text-[15px] leading-5 font-medium group-hover:underline group-hover:decoration-1 group-hover:underline-offset-2">
           {book.title}
         </span>
-        <span className="truncate text-caption text-text-muted">{authorLine(book.authors)}</span>
+        <span className="flex min-w-0 text-caption text-text-muted">
+          <span className="truncate">{authorLine(book.authors)}</span>
+          {!book.sharedBy && <SharedMark book={book} />}
+        </span>
+        {book.sharedBy && (
+          <span
+            className="relative flex min-w-0 items-center gap-1 text-caption text-text-muted"
+            data-testid="shared-by"
+          >
+            <Users size={14} strokeWidth={1.75} className="flex-none" aria-hidden />
+            <span className="sr-only">Shared by </span>
+            <span className="truncate">{book.sharedBy.name}</span>
+          </span>
+        )}
       </div>
     </Link>
   );
@@ -81,9 +118,12 @@ export function BookListRow({ book }: { book: BookSummary }) {
       <Cover book={book} variant="thumb" size="sm" className="w-10" />
       <div className="grow">
         <span className="truncate text-body">{book.title}</span>
-        <span className="truncate text-caption text-text-muted">
-          {authorLine(book.authors)}
-          {book.year ? ` · ${book.year}` : ''}
+        <span className="flex min-w-0 text-caption text-text-muted">
+          <span className="truncate">
+            {authorLine(book.authors)}
+            {book.year ? ` · ${book.year}` : ''}
+          </span>
+          <SharedMark book={book} full />
         </span>
       </div>
       {p && (

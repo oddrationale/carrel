@@ -464,7 +464,7 @@ export function registerWriteTools(env: ToolEnv) {
         `Moved ${names.length > 3 ? count(names.length, 'book') : names.join(', ')} into “${b.title}”`,
         b.id,
       );
-      return `Moved.\n${b.editions.map(editionLine).join('\n')}\nIn the app: ${appLink.book(ctx, b.id)}`;
+      return `Moved.\n${b.editions.map((e) => editionLine(e, b)).join('\n')}\nIn the app: ${appLink.book(ctx, b.id)}`;
     },
   );
 

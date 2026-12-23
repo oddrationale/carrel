@@ -1,6 +1,12 @@
 /** How the MCP tools write things down: short plain text with ids, sized for a model. */
 import type { BookSummary, Edition, Provenance } from '@carrel/shared';
-import { derivedKindLabel, editionName, extentLabel, provenanceLine } from '@carrel/shared';
+import {
+  derivedKindLabel,
+  editionName,
+  editionProvenance,
+  extentLabel,
+  provenanceLine,
+} from '@carrel/shared';
 
 export const percent = (f: number) => `${Math.round(f * 100)}%`;
 
@@ -32,10 +38,9 @@ export function bookLine(b: BookSummary): string {
   return `- “${b.title}” by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place}${sharingOf(b) ? ` · ${sharingOf(b)}` : ''} · book_id: ${b.id}`;
 }
 
-export const madeLine = (p: Provenance | undefined): string => {
-  const s = provenanceLine(p);
-  return p?.costUsd ? `${s}, cost $${p.costUsd.toFixed(2)}` : s;
-};
+const withCost = (s: string, p: Provenance | undefined): string =>
+  p?.costUsd ? `${s}, cost $${p.costUsd.toFixed(2)}` : s;
+export const madeLine = (p: Provenance | undefined): string => withCost(provenanceLine(p), p);
 
 /** Whose file it is, when it isn't the book's own, and who else sees it. */
 function addedOf(e: Edition): string {
@@ -49,7 +54,8 @@ function addedOf(e: Edition): string {
   return who && `${who}, only they can change it`;
 }
 
-export function editionLine(e: Edition): string {
+/** `book` when it's at hand: then nothing on someone else's book says that the user added it. */
+export function editionLine(e: Edition, book: Pick<BookSummary, 'sharedBy'> = {}): string {
   const parts = [
     `“${e.title}”`,
     editionName({ ...e, extent: 'full' }),
@@ -58,7 +64,7 @@ export function editionLine(e: Edition): string {
     e.kind === 'ebook' ? (e.pageCount ? `${e.pageCount} pages` : '') : '',
     e.kind === 'audiobook' ? `${clock(e.durationMs ?? 0)} long, ${e.format.toUpperCase()}` : '',
     e.hasTranscript ? 'has a transcript' : '',
-    madeLine(e.provenance),
+    withCost(editionProvenance(book, e), e.provenance),
     e.sourceEditionId ? `made from edition ${e.sourceEditionId}` : '',
     e.progress ? `at ${percent(e.progress.fraction)} (${e.progress.label})` : '',
     `edition_id: ${e.id}`,

@@ -1,0 +1,201 @@
+import { useEffect, useRef, useState } from 'react';
+import type { BookDetail } from '@carrel/shared';
+import { addFile, type Added } from '../lib/add-file';
+import { api, ApiError, errorMessage, queryClient } from '../lib/api';
+import { bytes } from '../lib/format';
+import { isIOS } from '../lib/ios';
+import { BOOK_FILES, booksOf, send } from '../lib/upload';
+import { Dialog } from './Dialog';
+import { useSnack } from './Snackbar';
+import { ProgressBar, Spinner } from './ui';
+
+/** Send a file from this device to a book one sees: another format of it, or a narration. */
+export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const sending = useRef<XMLHttpRequest | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [share, setShare] = useState(false);
+  const [fraction, setFraction] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const say = useSnack();
+  const busy = fraction !== null;
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+      sending.current?.abort();
+    };
+  }, []);
+
+  const choose = (chosen: File[]) => {
+    if (!chosen.length) return;
+    const { books, others } = booksOf(chosen);
+    setFiles([]);
+    if (others.length) return setError(`Not a kind of file Carrel knows: ${others[0].name}.`);
+    if (books.length > 1)
+      return setError('Choose one ebook, or the files of one audiobook, at a time.');
+    setError(null);
+    setFiles(books[0].files);
+  };
+
+  const add = async () => {
+    setError(null);
+    setFraction(0);
+    const total = files.reduce((n, f) => n + f.size, 0) || 1;
+    let before = 0;
+    let done: Added;
+    try {
+      done = await addFile(files, {
+        share,
+        send: async (f) => {
+          const upload = await send(
+            f,
+            (sent) => setFraction(Math.min(1, (before + sent) / total)),
+            (x) => (sending.current = x),
+          );
+          sending.current = null;
+          before += f.size;
+          if (before >= total) setFraction(1);
+          return upload;
+        },
+        addEdition: (uploads) => api.addEdition(book.id, { files: uploads }),
+        shareEdition: (id) => api.shareEdition(id, true),
+        removeEdition: (id) => api.removeEdition(id),
+        cancelled: () => closed.current,
+      });
+    } catch (e) {
+      setFraction(null);
+      return setError(
+        e instanceof ApiError && e.code === 'duplicate'
+          ? 'This book has that file already.'
+          : errorMessage(e),
+      );
+    }
+    void queryClient.invalidateQueries({ queryKey: ['library'] });
+    if (done.state === 'cancelled') return;
+    if (done.state === 'left')
+      return say('The file was added before you cancelled. You can remove it from its ⋯ menu.');
+    onClose();
+    say(
+      done.couldNotShare
+        ? 'Added, but it couldn’t be shared. Only you see it.'
+        : done.shared
+          ? 'Added. Everyone here sees it.'
+          : book.sharedBy
+            ? 'Added. Only you see it.'
+            : 'Added.',
+    );
+  };
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Add a file"
+      footer={
+        <>
+          <span className="flex-1" />
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!files.length || busy}
+            onClick={() => void add()}
+            data-testid="add-file-yes"
+          >
+            {busy && <Spinner className="!h-4 !w-4" label="" />} Add
+          </button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-body">
+          Another format of “{book.title}”, or a recording of it: an EPUB, a PDF or an audiobook.
+        </p>
+        <input
+          ref={input}
+          type="file"
+          multiple
+          hidden
+          // (iOS greys out what it has no type for, .mobi and .m4b among them.)
+          accept={isIOS ? undefined : BOOK_FILES.join(',')}
+          onChange={(e) => {
+            choose([...(e.target.files ?? [])]);
+            e.target.value = '';
+          }}
+          data-testid="edition-files"
+        />
+        {files.length > 0 ? (
+          <div className="flex items-center gap-3 rounded-[12px] bg-surface-2 px-4 py-3">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-body">{files[0].name}</span>
+              <span className="block text-caption text-text-muted">
+                {files.length > 1 && `and ${files.length - 1} more · `}
+                {bytes(files.reduce((n, f) => n + f.size, 0))}
+              </span>
+            </span>
+            {!busy && (
+              <button
+                type="button"
+                className="btn btn-sm btn-text"
+                onClick={() => input.current?.click()}
+              >
+                Change
+              </button>
+            )}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="btn self-start"
+            onClick={() => input.current?.click()}
+            data-autofocus
+          >
+            Choose files
+          </button>
+        )}
+        {book.sharedBy ? (
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              className="mt-1.5"
+              checked={share}
+              disabled={busy}
+              onChange={(e) => setShare(e.target.checked)}
+            />
+            <span>
+              <span className="block text-body">Share it with everyone here</span>
+              <span className="block text-caption text-text-muted">
+                Otherwise only you see it. You can change this later.
+              </span>
+            </span>
+          </label>
+        ) : (
+          book.shared && (
+            <p className="text-caption text-text-muted">
+              You share this book, so everyone here will see the file.
+            </p>
+          )
+        )}
+        {busy && (
+          <div>
+            <ProgressBar fraction={fraction} label="Sending" />
+            <p className="mt-2 text-caption text-text-muted" role="status">
+              {fraction < 1
+                ? 'Sending. Keep this page open.'
+                : 'Adding it. This can take a moment.'}
+            </p>
+          </div>
+        )}
+        {error && (
+          <p className="text-caption text-danger" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}

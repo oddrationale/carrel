@@ -15,10 +15,12 @@ export {
   readOnFrom,
   canChangeBook,
   canChangeEdition,
+  editionProvenance,
 } from './format.js';
 export { connectedBy, connectHint, scopeDetail, scopeLabel } from './connect.js';
 export { parseMarkdown, parseInline, inlineText } from './markdown.js';
 export type { MdBlock, MdInline } from './markdown.js';
 
+export * from './sharing.js';
 export * from './version.js';
 export * from './time-zone.js';

@@ -49,9 +49,14 @@ export function isAiMade(p: ProvenanceLike | undefined | null): boolean {
   return !!(p?.model || p?.agent);
 }
 
-/** "Imported", "Added by you", "Made by Claude Code with claude-sonnet-5-5". Empty when unknown. */
-export function provenanceLine(p: ProvenanceLike | undefined | null): string {
+/**
+ * "Imported", "Added by you", "Made by Claude Code with claude-sonnet-5-5". Empty when unknown. When someone else than
+ * the reader of this added it (`byReader` false), it doesn't say who.
+ */
+export function provenanceLine(p: ProvenanceLike | undefined | null, byReader = true): string {
   if (!p) return '';
+  if (p.madeBy === 'owner' && !byReader)
+    return p.model ? `Made with ${p.model}` : p.service ? `From ${p.service}` : '';
   const who =
     p.madeBy === 'import'
       ? 'Imported'
@@ -188,3 +193,13 @@ export const canChangeEdition = (
   book: { sharedBy?: unknown },
   edition: { addedBy?: unknown; yours?: boolean | undefined },
 ): boolean => !!edition.yours || (!edition.addedBy && canChangeBook(book));
+
+/** Where an edition is from. Who added it to a shared book is said apart (`editionSharedLine`). */
+export const editionProvenance = (
+  book: { shared?: unknown; sharedBy?: unknown },
+  edition: {
+    addedBy?: unknown;
+    yours?: boolean | undefined;
+    provenance?: ProvenanceLike | undefined;
+  },
+): string => provenanceLine(edition.provenance, !edition.yours && canChangeEdition(book, edition));

@@ -42,11 +42,9 @@ import { absInLibrary, writeBookJson } from './library.js';
 import { discardUpload, getUpload } from './uploads.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
-import type { StoredChapter, StoredProvenance } from '../db/schema.js';
+import { READ_ALONG, TRANSCRIPT, type StoredChapter, type StoredProvenance } from '../db/schema.js';
 import { moveInto } from '../worker/audiobook-parts.js';
 
-export const READ_ALONG = 'read_along';
-export const TRANSCRIPT = 'transcript';
 const API = '/api/v1';
 
 type Sql = postgres.Sql | postgres.TransactionSql;

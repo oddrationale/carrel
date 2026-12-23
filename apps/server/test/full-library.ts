@@ -55,6 +55,37 @@ function sound(dir: string): Buffer {
   return mp3;
 }
 
+/**
+ * An audiobook that someone adds to a book of another's, with a transcript and read-along of its own. (There is no
+ * way to do this in the app yet, so the edition goes straight into the database. Only its adder sees it.)
+ */
+export async function addNarration(
+  ctx: PersonCtx,
+  to: { book: string; ebook: string },
+  mark: string,
+): Promise<{ edition: string; transcript: string; readAlong: string }> {
+  const { sql } = ctx;
+  const [e] = await sql<{ id: string }[]>`
+    insert into editions (book_id, added_by, kind, format, title, content_hash, duration_ms, chapters, narrators)
+    values (${to.book}::uuid, ${ctx.viewer.userId}::uuid, 'audiobook', 'mp3', ${`${mark} reads`}, ${mark}, 60000,
+      ${sql.json([{ index: 0, title: `${mark} 1`, startMs: 0, endMs: 60_000 }] as never)}, ${[mark]}) returning id`;
+  await sql`insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, duration_ms, start_ms)
+    values (${e!.id}::uuid, ${`${mark}.mp3`}, ${`${mark}.mp3`}, 9, 'audio/mpeg', ${mark}, 60000, 0)`;
+  const provenance = { madeBy: 'librarian' as const, agent: `${mark} agent` };
+  const transcript = await putTranscript(ctx, e!.id, {
+    segments: [{ startMs: 0, endMs: 5000, text: `Whispered by ${mark}` }],
+    provenance,
+  });
+  const readAlong = await putAlignment(ctx, e!.id, {
+    ebookEditionId: to.ebook,
+    granularity: 'phrase',
+    coverage: 0.5,
+    spans: [{ href: 'c1.xhtml', para: 0, startMs: 0, endMs: 5000 }],
+    provenance,
+  });
+  return { edition: e!.id, transcript: transcript.id, readAlong: readAlong.id };
+}
+
 /** Empty these tables, and those that hang on them. */
 async function truncate(app: AppCtx, tables: string[]): Promise<void> {
   // A request may still be writing down when a token was last used, after its answer. Let it finish.

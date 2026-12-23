@@ -26,6 +26,7 @@ import {
 import { bookDetail, notAboutTrashed } from './books.js';
 import { absInLibrary, moveBookFolder, removeBookFolder, writeBookJson } from './library.js';
 import { publish, type Audience } from '../lib/events.js';
+import { forgetEdition } from './derived.js';
 import { mergeBooks } from './move-editions.js';
 import type postgres from 'postgres';
 
@@ -230,7 +231,13 @@ export async function deleteEdition(ctx: PersonCtx, editionId: string): Promise<
     { rel_path: string }[]
   >`select rel_path from files where edition_id = ${editionId}::uuid and object_key is null`;
   await sql`update source_files set status = 'removed', edition_id = null where edition_id = ${editionId}::uuid`;
-  await sql`delete from editions where id = ${editionId}::uuid`;
+  // Its transcript and read-along go with it.
+  const derivedFiles = await sql.begin(async (tx) => {
+    const left = await forgetEdition(ctx, tx, editionId);
+    await tx`delete from editions where id = ${editionId}::uuid`;
+    return left;
+  });
+  for (const f of derivedFiles) await rm(f, { force: true }).catch(() => {});
   for (const f of files)
     await rm(absInLibrary(config.libraryDir, path.join(e.folder, f.rel_path)), {
       force: true,

@@ -9,8 +9,8 @@
  *
  * Every book belongs to someone (`books.owner_id`), and so do places, shelves, settings, sources and what
  * needs a look. A book is private until it's shared with everyone on the server (`shared_at`; nothing sets it
- * yet). Decks, cards, reviews and notes don't say whose they are yet: they are the book owner's, also on a shared
- * book. That someone runs the server (`role`) says nothing about whose books they see.
+ * yet). A transcript or read-along goes with the editions it's for. Decks, cards, reviews and notes don't say
+ * whose they are yet: they are the book owner's, also on a shared book. That someone runs the server (`role`) says nothing about whose books they see.
  */
 import type postgres from 'postgres';
 import type { Ctx, PersonCtx, Viewer } from './context.js';
@@ -21,7 +21,9 @@ import {
   editions,
   needsLook,
   progress,
+  READ_ALONG,
   shelves,
+  TRANSCRIPT,
   userBooks,
   userSettings,
   type StoredChapter,
@@ -130,12 +132,20 @@ const ownEdition = (ctx: Ctx, e: string, b: string): Condition =>
 
 // ---------------------------------------------------------------------------- conditions: study material
 
+const goesWithEditions = ({ sql }: Ctx, i: string): Condition =>
+  sql`${sql(i)}.kind in (${TRANSCRIPT}, ${READ_ALONG})`;
+
 /**
- * Summaries, notes, transcripts and read-along `i` the viewer sees of a book they can see: what they made and
- * what was shared. A transcript or read-along goes with its editions instead.
+ * Summaries, notes, transcripts and read-along `i` the viewer sees **of a book they can see**: what they made
+ * and what was shared. A transcript or read-along is seen by whoever sees every edition it's for, and only by
+ * them: someone's private narration of a shared book would show in its read-along too.
  */
-export const showsDerived = (ctx: Ctx, i: string): Condition =>
-  ctx.sql`(${mine.derived(ctx, i)} or ${shared.derived(ctx, i)})`;
+export const showsDerived = (ctx: Ctx, i: string): Condition => ctx.sql`
+  (case when ${goesWithEditions(ctx, i)} then cardinality(${ctx.sql(i)}.sources) > 0 and not exists (
+      select 1 from unnest(${ctx.sql(i)}.sources) as source (id) where not exists (
+        select 1 from editions de where de.id = source.id and de.book_id = ${ctx.sql(i)}.book_id
+          and ${showsEdition(ctx, 'de')}))
+    else ${mine.derived(ctx, i)} or ${shared.derived(ctx, i)} end)`;
 
 /** Decks `d` whose cards the viewer can read: their own and shared ones. */
 export const showsDeck = (ctx: Ctx, d: string): Condition =>
@@ -249,10 +259,16 @@ export async function changeEdition(ctx: Ctx, id: string): Promise<EditionRef> {
   return e;
 }
 
-/** A summary, notes, transcript or read-along (already seen by the viewer), to change or remove. */
+/**
+ * A summary, notes, transcript or read-along (already seen by the viewer), to change or remove. A transcript or
+ * read-along belongs to its audiobook, the first of its editions, so it takes being able to change that.
+ */
 export async function changeDerived(ctx: Ctx, id: string): Promise<void> {
   const [i] = await ctx.sql`
-    select 1 from derived_items i where i.id = ${id}::uuid and ${mine.derived(ctx, 'i')}`;
+    select 1 from derived_items i where i.id = ${id}::uuid and case when ${goesWithEditions(ctx, 'i')}
+      then exists (select 1 from editions e join books b on b.id = e.book_id
+        where e.id = i.sources[1] and ${ownEdition(ctx, 'e', 'b')})
+      else ${mine.derived(ctx, 'i')} end`;
   if (!i) throw forbidden('Only the person who made this can change it.');
 }
 
@@ -292,11 +308,28 @@ export async function audienceOfEdition(ctx: Ctx, editionId: string): Promise<Au
   return { people: 'everyone' in book ? [e.added_by!] : [] };
 }
 
-/** Everyone who can see a summary, notes, a transcript or read-along: the book's owner, until they can be shared. */
+/** Who is in both audiences. */
+function both(a: Audience, b: Audience): Audience {
+  if ('everyone' in a) return b;
+  if ('everyone' in b) return a;
+  if ('role' in a || 'role' in b)
+    throw new Error('A book’s audience is never whoever runs the server.');
+  return { people: a.people.filter((p) => b.people.includes(p)) };
+}
+
+/**
+ * Everyone who can see a summary or notes (the book's owner, until they can be shared), or a transcript or
+ * read-along (whoever sees all of its editions).
+ */
 export async function audienceOfDerived(ctx: Ctx, itemId: string): Promise<Audience> {
-  const rows = await ctx.sql<{ owner_id: string }[]>`
-    select b.owner_id from derived_items i join books b on b.id = i.book_id where i.id = ${itemId}::uuid`;
-  return { people: rows.map((r) => r.owner_id) };
+  const [i] = await ctx.sql<{ owner_id: string; sources: string[] | null }[]>`
+    select b.owner_id, case when ${goesWithEditions(ctx, 'i')} then i.sources end as sources
+    from derived_items i join books b on b.id = i.book_id where i.id = ${itemId}::uuid`;
+  if (!i) return { people: [] };
+  if (!i.sources) return { people: [i.owner_id] };
+  let to: Audience = i.sources.length ? EVERYONE : { people: [] };
+  for (const e of i.sources) to = both(to, await audienceOfEdition(ctx, e));
+  return to;
 }
 
 /** Only the viewer, on all their devices: places, cards, which edition opens. */

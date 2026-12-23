@@ -721,6 +721,10 @@ export interface StoredDerivedScope {
   end?: StoredLocator;
 }
 
+/** Made from editions, for those editions: of use only to whoever can open them. */
+export const READ_ALONG = 'read_along';
+export const TRANSCRIPT = 'transcript';
+
 /** Something made from a book. Each row has one or more versions (derived_versions). */
 export const derivedItems = pgTable(
   'derived_items',
@@ -733,7 +737,7 @@ export const derivedItems = pgTable(
     kind: text('kind').notNull(),
     title: text('title').notNull(),
     scope: jsonb('scope').$type<StoredDerivedScope>().notNull().default({}),
-    /** Editions it was made from (read-along: the audiobook, then the ebook). */
+    /** Editions it was made from (read-along: the audiobook, then the ebook; a transcript: its audiobook). */
     sources: uuid('sources')
       .array()
       .notNull()

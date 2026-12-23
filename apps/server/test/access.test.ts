@@ -18,7 +18,12 @@ import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { EventHub, type LiveEvent } from '../src/lib/events.js';
 import type { HttpError } from '../src/lib/http.js';
 import { toolNeeds } from '../src/mcp/env.js';
-import { mayHear } from '../src/services/access.js';
+import {
+  audienceOfBook,
+  audienceOfDerived,
+  audienceOfEdition,
+  mayHear,
+} from '../src/services/access.js';
 import { backupFile, backupStatus, listBackups, requestBackup } from '../src/services/backups.js';
 import { libraryHome, listBooks } from '../src/services/books.js';
 import { listNeedsLook, listShelves } from '../src/services/catalog.js';
@@ -42,7 +47,14 @@ import { emptyTrash, trashBook } from '../src/services/trash.js';
 import { listAccessTokens, signLink } from '../src/services/tokens.js';
 import { getUpload } from '../src/services/uploads.js';
 import { ROUTES, TOOLS, type RouteSample } from './access-samples.js';
-import { emptyLibrary, emptyServer, fillLibrary, MARK, type FullLibrary } from './full-library.js';
+import {
+  addNarration,
+  emptyLibrary,
+  emptyServer,
+  fillLibrary,
+  MARK,
+  type FullLibrary,
+} from './full-library.js';
 import { epub } from './make-epub.js';
 import { NOT_YET } from './not-yet.js';
 import { addAccount, system, withAccess, type TestPerson } from './people.js';
@@ -57,10 +69,11 @@ let app: ReturnType<typeof createApp>;
 let root: string;
 let owner: TestPerson;
 let other: TestPerson;
+let third: TestPerson;
 let library: FullLibrary;
 /** The owner's first access token, by id */
 let ownerToken: string;
-let ids: { owner: string; other: string };
+let ids: { owner: string; other: string; third: string };
 let routes: Declared[];
 
 async function agentOf(p: TestPerson) {
@@ -73,6 +86,7 @@ async function reset() {
   await emptyServer(ctx);
   owner = await withAccess(ctx, ids.owner);
   other = await withAccess(ctx, ids.other);
+  third = await withAccess(ctx, ids.third);
   const agent = await agentOf(owner);
   ownerToken = agent.id;
   library = await fillLibrary(owner.ctx, { tokenId: agent.id, tokenName: `${MARK} agent` });
@@ -105,7 +119,11 @@ beforeAll(async () => {
   await ctx.hub!.start();
   app = createApp(ctx);
   routes = routesOf(app).filter((r) => r.path.startsWith('/api/v1/') && r.needs?.who !== 'anyone');
-  ids = { owner: await addAccount(ctx, 'Ishmael'), other: await addAccount(ctx, 'Pip') };
+  ids = {
+    owner: await addAccount(ctx, 'Ishmael'),
+    other: await addAccount(ctx, 'Pip'),
+    third: await addAccount(ctx, 'Daggoo'),
+  };
 });
 
 afterAll(async () => {
@@ -150,6 +168,10 @@ const sampleOf = (r: Declared) => {
  */
 const byBook = 'select b.owner_id from books b where b.id = t.book_id';
 const byEdition = `select coalesce(e.added_by, b.owner_id) from editions e join books b on b.id = e.book_id where e.id = t.edition_id`;
+/** (A transcript or read-along is of whoever added its audiobook.) */
+const byDerived = (i: string) => `coalesce(
+  (select e.added_by from editions e where e.id = ${i}.sources[1] and ${i}.kind in ('transcript', 'read_along')),
+  (select b.owner_id from books b where b.id = ${i}.book_id))`;
 const WHOSE: Record<string, string> = {
   users: 't.id',
   sessions: 't.user_id',
@@ -164,9 +186,8 @@ const WHOSE: Record<string, string> = {
   text_segments: byEdition,
   user_settings: 't.user_id',
   user_books: 't.user_id',
-  derived_items: byBook,
-  derived_versions:
-    'select b.owner_id from derived_items i join books b on b.id = i.book_id where i.id = t.item_id',
+  derived_items: byDerived('t'),
+  derived_versions: `select ${byDerived('i')} from derived_items i where i.id = t.item_id`,
   shelves: 't.user_id',
   shelf_books: 'select s.user_id from shelves s where s.id = t.shelf_id',
   progress: 't.user_id',
@@ -592,6 +613,7 @@ const requestsOf =
   };
 const asOwner = requestsOf(() => owner);
 const asOther = requestsOf(() => other);
+const asThird = requestsOf(() => third);
 
 /** What someone's agent is told; throws it when it's an error. */
 async function agentSays(p: TestPerson, name: string, args: Record<string, unknown>) {
@@ -697,6 +719,149 @@ describe('everyone has a library of their own', () => {
       await asOther('DELETE', '/trash');
       expect((await asOther('GET', '/library/home')).total).toBe(0);
     }, ['/trash', '/library/home']));
+});
+
+// ---------------------------------------------------------------------------- shared books
+
+/** Nothing can be shared in the app yet, so these say so in the database. */
+describe('a narration someone adds to a shared book', () => {
+  const NARRATOR = 'Tashtego';
+  let added: Awaited<ReturnType<typeof addNarration>>;
+  beforeEach(async () => {
+    await reset();
+    await ctx.sql`update books set shared_at = now() where id = ${library.book}::uuid`;
+    added = await addNarration(other.ctx, library, NARRATOR);
+  });
+
+  /** Who finds it: the edition, its transcript and its read-along, wherever they could turn up. */
+  async function whoSees(): Promise<string[]> {
+    const out: string[] = [];
+    for (const [name, as, p] of [
+      ['owner', asOwner, owner],
+      ['adder', asOther, other],
+      ['third', asThird, third],
+    ] as const) {
+      const status = async (url: string) =>
+        as('GET', url).then(
+          (a) => ({ ok: true, text: JSON.stringify(a) }),
+          (e: Error) => ({ ok: false, text: e.message }),
+        );
+      const direct = [
+        `/editions/${added.edition}`,
+        `/editions/${added.edition}/toc`,
+        `/editions/${added.edition}/audio`,
+        `/editions/${added.edition}/transcript`,
+        `/editions/${added.edition}/alignment`,
+        `/editions/${added.edition}/alignment?ebook=${library.ebook}`,
+        `/editions/${added.edition}/work-file`,
+        `/derived/${added.transcript}`,
+        `/derived/${added.readAlong}`,
+        // (Its content isn't JSON the API made, but it is JSON.)
+        `/derived/${added.transcript}/content`,
+      ];
+      const opened = await Promise.all(direct.map(status));
+      const sees = opened[0]!.ok;
+      for (const [i, a] of opened.entries()) {
+        expect(a.ok, `${name} ${direct[i]}`).toBe(sees);
+        if (!sees) expect(a.text, `${name} ${direct[i]}`).toMatch(/^404 /);
+      }
+      const passing = await Promise.all(
+        [
+          `/books/${library.book}`,
+          `/books/${library.book}/derived`,
+          '/search?q=whispered&transcripts=true',
+        ].map(status),
+      );
+      const mentions = new RegExp(`${NARRATOR}|${Object.values(added).join('|')}`);
+      for (const a of passing) expect(mentions.test(a.text), `${name}: ${a.text}`).toBe(sees);
+      const text = await agentSays(p, 'get_book', { book_id: library.book }).catch(String);
+      expect(mentions.test(text), `${name}: ${text}`).toBe(sees);
+      // And they hear about what they see, and about nothing else.
+      const hears = mayHear(p.ctx);
+      for (const to of [
+        await audienceOfEdition(system(ctx), added.edition),
+        await audienceOfDerived(system(ctx), added.transcript),
+        await audienceOfDerived(system(ctx), added.readAlong),
+      ])
+        expect(hears(to), name).toBe(sees);
+      if (sees) out.push(name);
+    }
+    return out;
+  }
+
+  it('is seen by who may see it, with its transcript and read-along', async () => {
+    const { sql } = ctx;
+    expect(await whoSees()).toEqual(['adder']);
+    await sql`update editions set shared_at = now() where id = ${added.edition}::uuid`;
+    expect(await whoSees()).toEqual(['owner', 'adder', 'third']);
+    await sql`update editions set hidden_at = now() where id = ${added.edition}::uuid`;
+    expect(await whoSees()).toEqual(['adder']);
+    await sql`update editions set hidden_at = null where id = ${added.edition}::uuid`;
+    // Without the book there is nothing to see for whoever added to it.
+    await sql`update books set shared_at = null where id = ${library.book}::uuid`;
+    expect(await whoSees()).toEqual(['owner']);
+  });
+
+  it('is only its adder’s to change, also when everyone sees it', async () => {
+    await ctx.sql`update editions set shared_at = now() where id = ${added.edition}::uuid`;
+    const transcript = {
+      segments: [{ startMs: 0, endMs: 900, text: 'Changed' }],
+      provenance: { madeBy: 'owner' },
+    };
+    const readAlong = {
+      ebookEditionId: library.ebook,
+      granularity: 'paragraph',
+      coverage: 1,
+      spans: [{ href: 'c1.xhtml', para: 0, startMs: 0, endMs: 900 }],
+      provenance: { madeBy: 'owner' },
+    };
+    const changes: [string, string, unknown?][] = [
+      ['PUT', `/editions/${added.edition}/transcript`, transcript],
+      ['PUT', `/editions/${added.edition}/alignment`, readAlong],
+      ['PATCH', `/editions/${added.edition}`, { title: 'Changed' }],
+      ['POST', `/editions/${added.edition}/segments`, { segments: [{ upload: library.audio }] }],
+      ['POST', `/editions/${added.edition}/separate`],
+      ['PATCH', `/derived/${added.transcript}`, { title: 'Changed' }],
+      ['DELETE', `/derived/${added.transcript}`],
+      ['DELETE', `/derived/${added.readAlong}`],
+      ['DELETE', `/editions/${added.edition}`],
+    ];
+    const before = await everything(ids.other);
+    const theirs = await everything(ids.owner);
+    for (const as of [asOwner, asThird])
+      for (const [method, url, body] of changes)
+        await expect(as(method, url, body), `${method} ${url}`).rejects.toThrow(/^403 /);
+    expect(await everything(ids.other)).toEqual(before);
+    expect(await everything(ids.owner)).toEqual(theirs);
+
+    for (const [method, url, body] of changes)
+      if (!url.endsWith('segments') && !url.endsWith('separate')) await asOther(method, url, body);
+    expect(await everything(ids.other)).toEqual(before);
+    expect(await whoSees()).toEqual([]);
+  });
+
+  it('leaves the rest of the book as it was: what came with it is seen by everyone, notes by its owner', async () => {
+    for (const [as, notes] of [
+      [asOwner, true],
+      [asOther, false],
+      [asThird, false],
+    ] as const) {
+      const b = await as('GET', `/books/${library.book}`);
+      const kinds = b.derived
+        .filter((d: any) => !Object.values(added).includes(d.id))
+        .map((d: any) => d.kind);
+      expect(kinds).toEqual(
+        notes ? ['read_along', 'summary', 'transcript'] : ['read_along', 'transcript'],
+      );
+      const t = await as('GET', `/editions/${library.audiobook}/transcript`);
+      expect(t.segments[0].text).toContain(MARK);
+      await (notes
+        ? as('GET', `/derived/${library.notes}`)
+        : expect(as('GET', `/derived/${library.notes}`)).rejects.toThrow('404'));
+      const to = await audienceOfBook(system(ctx), library.book);
+      expect(to).toEqual({ everyone: true });
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------- what comes next

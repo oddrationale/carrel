@@ -1,0 +1,202 @@
+/**
+ * That everything says for whom it works: each route and agent tool declares what it needs, services take
+ * a viewer, and the ways around that are few and known.
+ */
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import postgres from 'postgres';
+import { afterAll, describe, expect, it } from 'vite-plus/test';
+import { McpServer } from '@modelcontextprotocol/server';
+import { createApp } from '../src/api/app.js';
+import { loadConfig } from '../src/config.js';
+import { toolNeeds, type ToolEnv } from '../src/mcp/env.js';
+import { registerReadTools } from '../src/mcp/read-tools.js';
+import { registerWriteTools } from '../src/mcp/write-tools.js';
+import { libraryHome } from '../src/services/books.js';
+import { checkRunsServer, inLibrary } from '../src/services/access.js';
+import type { AppCtx, Ctx, SystemViewer } from '../src/services/context.js';
+import { emptyOldTrash } from '../src/services/trash.js';
+import { TOOLS } from './access-samples.js';
+import { system } from './people.js';
+import { routesOf } from './routes-of.js';
+
+// (Never connects: nothing here asks the database.)
+const app: AppCtx = {
+  sql: postgres('postgres://nobody@127.0.0.1:1/none', { max: 1 }),
+  config: { ...loadConfig({}), publicUrl: 'https://carrel.test' },
+};
+afterAll(() => app.sql.end());
+
+const SRC = path.join(import.meta.dirname, '../src');
+const sources = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
+  .filter((f) => f.endsWith('.ts'))
+  .map((f) => ({ file: f, text: readFileSync(path.join(SRC, f), 'utf8') }));
+
+describe('routes', () => {
+  const routes = routesOf(createApp(app));
+
+  it('all say what they need', () => {
+    expect(routes.length).toBeGreaterThan(95);
+    expect(routes.filter((r) => !r.needs).map((r) => r.key)).toEqual([]);
+  });
+
+  it('are open to anyone only when listed here', () => {
+    expect(routes.filter((r) => r.needs?.who === 'anyone').map((r) => r.key)).toEqual([
+      'GET /healthz',
+      'GET /status',
+      'POST /setup',
+      'POST /auth/login',
+      'GET /.well-known/oauth-protected-resource',
+      'GET /.well-known/oauth-protected-resource/mcp',
+      'GET /.well-known/oauth-authorization-server',
+      'GET /oauth/authorize',
+      'POST /oauth/token',
+      'ALL /oauth/*',
+      'ALL /.well-known/*',
+      'GET /api/openapi.json',
+      'ALL /api/*',
+      'GET /reader',
+      'GET /reader/*',
+      'GET /*',
+    ]);
+  });
+
+  it('take the sign-in from the address, or a link, only when listed here', () => {
+    const inUrl = routes.filter((r) => r.needs?.sessionInUrl).map((r) => r.key);
+    expect(inUrl.sort()).toEqual([
+      'GET /books/:id/cover',
+      'GET /editions/:id',
+      'GET /editions/:id/alignment',
+      'GET /editions/:id/audio',
+      'GET /editions/:id/toc',
+      'GET /editions/:id/transcript',
+      'GET /editions/:id/work-file',
+      'GET /events',
+      'GET /files/:id',
+    ]);
+    const links = routes.filter((r) => r.needs?.link).map((r) => `${r.key} ${r.needs!.link}`);
+    expect(links.sort()).toEqual([
+      'GET /derived/:id/content content',
+      'GET /editions/:id/work-file work',
+      'GET /files/:id file',
+      'POST /uploads upload',
+    ]);
+  });
+
+  it('never let a token remove a book, change settings or make tokens', () => {
+    const closed =
+      /^(\w+ \/(settings|access-tokens|trash|auth|oauth)\b|DELETE \/(books|editions|derived|sources))/;
+    for (const r of routes.filter((x) => closed.test(x.key) && x.needs?.who !== 'anyone'))
+      expect(r.needs!.token, r.key).toBe('never');
+  });
+});
+
+describe('agent tools', () => {
+  const names = (role: 'owner' | 'member', scope: 'read' | 'write') => {
+    const seen: string[] = [];
+    const server = new McpServer({ name: 'test', version: '1' });
+    server.registerTool = ((name: string) => void seen.push(name)) as never;
+    const viewer = { kind: 'person' as const, userId: 'someone', role };
+    const env = { ctx: { ...app, viewer }, who: { scope }, agent: 'test', server } as ToolEnv;
+    registerReadTools(env);
+    registerWriteTools(env);
+    return seen.sort();
+  };
+
+  it('all say what they need, and are only offered to whom may use them', () => {
+    const all = names('owner', 'write');
+    expect([...toolNeeds.keys()].sort()).toEqual(all);
+    const read = all.filter((n) => toolNeeds.get(n)!.token === 'read');
+    expect(names('owner', 'read')).toEqual(read);
+    expect(names('member', 'read')).toEqual(read);
+    expect(all.filter((n) => !names('member', 'write').includes(n))).toEqual([
+      'back_up',
+      'scan_library',
+    ]);
+    // access.test.ts uses every one of them as someone else.
+    expect(Object.keys(TOOLS).sort()).toEqual(all);
+  });
+});
+
+describe('the viewer', () => {
+  it('can’t be left out', () => {
+    // Never called: these must not compile. (@ts-expect-error fails the type check when one does.)
+    const mistakes = [
+      // @ts-expect-error -- nobody said for whom
+      () => libraryHome(app),
+      // @ts-expect-error -- nobody said for whom
+      () => inLibrary(app, 'b'),
+      // @ts-expect-error -- a person's home, not the system's
+      () => libraryHome(system(app)),
+      // @ts-expect-error -- not for a person
+      (c: Ctx) => emptyOldTrash(c),
+      // @ts-expect-error -- only asSystem makes one
+      (): SystemViewer => ({ kind: 'system', task: 'scan' }),
+    ];
+    expect(mistakes).toHaveLength(5);
+  });
+
+  it('is the system only for the worker and the command line', () => {
+    const users = sources.filter((s) => s.text.includes('system-viewer.js')).map((s) => s.file);
+    expect(users.sort()).toEqual(['index.ts', 'worker/index.ts']);
+    expect(() => checkRunsServer(system(app))).not.toThrow();
+  });
+
+  it('is asked for by every service that isn’t on this list', () => {
+    const found = sources
+      .filter((s) => /^(services|worker)\//.test(s.file))
+      .flatMap((s) =>
+        [
+          ...s.text.matchAll(/^export (?:async )?(?:function|const) (\w+)[^{;]*?\bapp: AppCtx/gm),
+        ].map((m) => `${path.basename(s.file, '.ts')}.${m[1]}`),
+      );
+    expect(found.sort()).toEqual(
+      [
+        // Before it's known who asks.
+        'oauth.checkOAuthToken',
+        'oauth.describeRequest',
+        'oauth.tokenRequest',
+        'people.personById',
+        'tokens.checkAccessToken',
+        'tokens.checkLink',
+        'tokens.rememberClient',
+        'tokens.signLink',
+        'tokens.touch',
+        // On a row the caller has checked.
+        'catalog.deleteBook',
+        'context.forPerson',
+        'derived.forgetEdition',
+        'editions.assertNoActiveJob',
+        'import.forgetTries',
+        'import.writeCovers',
+        'library.moveBookFolder',
+        'library.removeBookFolder',
+        'library.writeBookJson',
+        'sources.announceJob',
+        'uploads.discardUpload',
+        'uploads.noteMoved',
+        // About the server's settings and folders, not anyone's books.
+        'oauth.issuerOf',
+        'oauth.mcpUrlOf',
+        'oauth.oauthAvailable',
+        'skills.listSkills',
+        'skills.skillCatalog',
+        'skills.skillsZip',
+        'storage.libraryBucket',
+        'storage.needBucket',
+        'uploads.uploadDirOf',
+        // Where a viewer is made.
+        'index.startWorker',
+        'system-viewer.asSystem',
+      ].sort(),
+    );
+  });
+
+  it('isn’t gone around: routes and tools leave the database to the services', () => {
+    const direct = sources
+      .filter((s) => /^(api|mcp)\//.test(s.file) && /\bsql(<[^`]*>)?`/.test(s.text))
+      .map((s) => s.file);
+    // Signing in, and whether the database is up.
+    expect(direct.sort()).toEqual(['api/app.ts', 'api/auth.ts']);
+  });
+});

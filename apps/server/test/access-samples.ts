@@ -1,0 +1,314 @@
+/**
+ * For access.test.ts: a request for every route and a call for every agent tool, on the owner's library
+ * (full-library.ts), with what someone else gets for it. Everything here works for the owner. A route or
+ * tool without a sample fails the test, so add one along with it.
+ */
+import { MARK, type FullLibrary } from './full-library.js';
+
+export interface RouteSample {
+  path: string;
+  body?: unknown;
+  /** Someone else's answer. 200 = nothing of the owner's in it, and nothing of the owner's changed. */
+  other: number;
+  /** The owner's answer, when it isn't a success */
+  owner?: number;
+  /** For lists: the same with filters. The owner finds something with each, someone else nothing. */
+  also?: string[];
+}
+
+const provenance = { madeBy: 'owner' };
+const now = () => new Date().toISOString();
+
+/** By method and path, without /api/v1. `token` is one of the owner's access tokens. */
+export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSample> = {
+  // Lists: someone else's are empty.
+  'GET /library/home': () => ({ path: '/library/home', other: 200 }),
+  'GET /books': (l) => ({
+    path: '/books',
+    other: 200,
+    also: [
+      `/books?q=${MARK}`,
+      `/books?author=${l.author}`,
+      `/books?shelf=${l.shelf}`,
+      '/books?sort=opened&limit=1&offset=1',
+      '/books?sort=author',
+      '/books?sort=added',
+    ],
+  }),
+  'GET /authors': () => ({ path: '/authors', other: 200 }),
+  'GET /shelves': () => ({ path: '/shelves', other: 200 }),
+  'GET /search': (l) => ({
+    path: `/search?q=${MARK}`,
+    other: 200,
+    also: [
+      `/search?q=road&bookId=${l.book}`,
+      '/search?q=road&offset=1&limit=1',
+      '/search?q=heard&transcripts=true',
+    ],
+  }),
+  'GET /decks': () => ({ path: '/decks', other: 200 }),
+  'GET /study/summary': () => ({ path: '/study/summary', other: 200 }),
+  'GET /study/stats': () => ({ path: '/study/stats', other: 200 }),
+  'GET /review/next': (l) => ({
+    path: '/review/next',
+    other: 200,
+    also: [`/review/next?deckId=${l.deck}`],
+  }),
+  'GET /needs-a-look': () => ({ path: '/needs-a-look', other: 200 }),
+  'GET /jobs': () => ({ path: '/jobs', other: 200 }),
+  'GET /trash': () => ({ path: '/trash', other: 200 }),
+  'GET /settings': () => ({ path: '/settings', other: 200 }),
+  'GET /access-tokens': () => ({ path: '/access-tokens', other: 200 }),
+  'GET /access-tokens/activity': () => ({ path: '/access-tokens/activity', other: 200 }),
+  'GET /connections': () => ({ path: '/connections', other: 200 }),
+  'GET /skills.zip': () => ({ path: '/skills.zip', other: 200 }),
+  'GET /me': () => ({ path: '/me', other: 200 }),
+  'GET /events': () => ({ path: '/events', other: 200 }),
+
+  // One thing of the owner's: as if it didn't exist.
+  'GET /books/:id': (l) => ({ path: `/books/${l.book}`, other: 404 }),
+  'GET /books/:id/cover': (l) => ({ path: `/books/${l.book}/cover`, other: 404 }),
+  'GET /books/:id/derived': (l) => ({ path: `/books/${l.book}/derived`, other: 404 }),
+  'GET /editions/:id': (l) => ({ path: `/editions/${l.ebook}`, other: 404 }),
+  'GET /editions/:id/toc': (l) => ({ path: `/editions/${l.ebook}/toc`, other: 404 }),
+  'GET /editions/:id/audio': (l) => ({ path: `/editions/${l.audiobook}/audio`, other: 404 }),
+  'GET /editions/:id/work-file': (l) => ({
+    path: `/editions/${l.audiobook}/work-file`,
+    other: 404,
+  }),
+  'GET /editions/:id/alignment': (l) => ({
+    path: `/editions/${l.audiobook}/alignment?ebook=${l.ebook}`,
+    other: 404,
+  }),
+  'GET /editions/:id/transcript': (l) => ({
+    path: `/editions/${l.audiobook}/transcript`,
+    other: 404,
+  }),
+  'GET /files/:id': (l) => ({ path: `/files/${l.ebookFile}`, other: 404 }),
+  'GET /derived/:id': (l) => ({ path: `/derived/${l.notes}`, other: 404 }),
+  'GET /derived/:id/content': (l) => ({ path: `/derived/${l.notes}/content`, other: 404 }),
+  'GET /decks/:id': (l) => ({ path: `/decks/${l.deck}`, other: 404 }),
+  // (`null`, as for an edition nobody has opened.)
+  'GET /progress/:editionId': (l) => ({ path: `/progress/${l.ebook}`, other: 200 }),
+
+  // Changing the owner's things.
+  'PATCH /books/:id': (l) => ({ path: `/books/${l.book}`, body: { title: 'Mine' }, other: 404 }),
+  'DELETE /books/:id': (l) => ({ path: `/books/${l.other}`, other: 404 }),
+  'POST /books/:id/merge': (l) => ({
+    path: `/books/${l.book}/merge`,
+    body: { bookIds: [l.other] },
+    other: 404,
+  }),
+  'POST /books/:id/editions': (l) => ({
+    path: `/books/${l.other}/editions`,
+    body: { files: [{ upload: l.audio }] },
+    other: 404,
+  }),
+  'POST /books/:id/derived': (l) => ({
+    path: `/books/${l.other}/derived`,
+    body: { kind: 'summary', title: 'Mine', format: 'markdown', body: 'Mine', provenance },
+    other: 404,
+  }),
+  'PATCH /editions/:id': (l) => ({
+    path: `/editions/${l.ebook}`,
+    body: { title: 'Mine', preferred: true },
+    other: 404,
+  }),
+  'DELETE /editions/:id': (l) => ({ path: `/editions/${l.extra}`, other: 404 }),
+  'DELETE /editions/:id/replaced': (l) => ({ path: `/editions/${l.extra}/replaced`, other: 404 }),
+  'POST /editions/:id/separate': (l) => ({ path: `/editions/${l.extra}/separate`, other: 404 }),
+  'POST /editions/:id/segments': (l) => ({
+    path: `/editions/${l.audiobook}/segments`,
+    body: { segments: [{ upload: l.audio }] },
+    other: 404,
+  }),
+  'PUT /editions/:id/alignment': (l) => ({
+    path: `/editions/${l.audiobook}/alignment`,
+    body: {
+      ebookEditionId: l.ebook,
+      granularity: 'paragraph',
+      coverage: 0.5,
+      spans: [{ href: 'c1.xhtml', para: 0, startMs: 0, endMs: 900 }],
+      provenance,
+    },
+    other: 404,
+  }),
+  'PUT /editions/:id/transcript': (l) => ({
+    path: `/editions/${l.audiobook}/transcript`,
+    body: { segments: [{ startMs: 0, endMs: 900, text: 'Mine' }], provenance },
+    other: 404,
+  }),
+  'PUT /progress/:editionId': (l) => ({
+    path: `/progress/${l.ebook}`,
+    body: {
+      locator: { editionId: l.ebook, fraction: 0.9 },
+      fraction: 0.9,
+      label: 'Mine',
+      clientUpdatedAt: now(),
+    },
+    other: 404,
+  }),
+  'POST /derived/:id/versions': (l) => ({
+    path: `/derived/${l.notes}/versions`,
+    body: { format: 'markdown', body: 'Mine', provenance },
+    other: 404,
+  }),
+  'PATCH /derived/:id': (l) => ({
+    path: `/derived/${l.notes}`,
+    body: { title: 'Mine' },
+    other: 404,
+  }),
+  'DELETE /derived/:id': (l) => ({ path: `/derived/${l.notes}`, other: 404 }),
+  // (The only version of the owner's notes can't be removed on its own.)
+  'DELETE /derived/:id/versions/:version': (l) => ({
+    path: `/derived/${l.notes}/versions/1`,
+    other: 404,
+    owner: 409,
+  }),
+  'PATCH /shelves/:id': (l) => ({
+    path: `/shelves/${l.shelf}`,
+    body: { name: 'Mine' },
+    other: 404,
+  }),
+  'DELETE /shelves/:id': (l) => ({ path: `/shelves/${l.shelf}`, other: 404 }),
+  'POST /shelves/:id/books': (l) => ({
+    path: `/shelves/${l.shelf}/books`,
+    body: { bookId: l.other },
+    other: 404,
+  }),
+  // (Taking a book off a shelf it isn't on is fine, so these say yes and do nothing.)
+  'DELETE /shelves/:id/books': (l) => ({
+    path: `/shelves/${l.shelf}/books`,
+    body: { bookId: l.book },
+    other: 200,
+  }),
+  'DELETE /shelves/:id/books/:bookId': (l) => ({
+    path: `/shelves/${l.shelf}/books/${l.book}`,
+    other: 200,
+  }),
+  'POST /cards': (l) => ({
+    path: '/cards',
+    body: { bookId: l.other, question: 'Mine?', answer: 'Mine' },
+    other: 404,
+  }),
+  'PATCH /cards/:id': (l) => ({
+    path: `/cards/${l.card}`,
+    body: { suspended: true },
+    other: 404,
+  }),
+  'DELETE /cards/:id': (l) => ({ path: `/cards/${l.card}`, other: 404 }),
+  'POST /review/:cardId': (l) => ({
+    path: `/review/${l.card}`,
+    body: { rating: 'good', durationMs: 900 },
+    other: 404,
+  }),
+  'POST /review/undo': () => ({ path: '/review/undo', other: 404 }),
+  'POST /needs-a-look/:id': (l) => ({
+    path: `/needs-a-look/${l.look}`,
+    body: { action: 'dismiss' },
+    other: 404,
+  }),
+  'POST /jobs/:id/cancel': (l) => ({ path: `/jobs/${l.job}/cancel`, other: 404 }),
+  'POST /trash/:id/restore': (l) => ({ path: `/trash/${l.trashed}/restore`, other: 404 }),
+  'DELETE /trash/:id': (l) => ({ path: `/trash/${l.trashed}`, other: 404 }),
+  'DELETE /trash': () => ({ path: '/trash', other: 200 }),
+  'DELETE /access-tokens/:id': (_l, token) => ({ path: `/access-tokens/${token}`, other: 404 }),
+
+  // Things of one's own. Those that say 403 are what not-yet.ts is about.
+  'POST /shelves': () => ({ path: '/shelves', body: { name: 'Mine' }, other: 403 }),
+  'PATCH /settings': () => ({ path: '/settings', body: { newCardsPerDay: 20 }, other: 403 }),
+  'POST /uploads': () => ({ path: '/uploads?name=mine.txt', body: 'Mine', other: 403 }),
+  'POST /access-tokens': () => ({
+    path: '/access-tokens',
+    body: { name: 'Mine', scope: 'read' },
+    other: 200,
+  }),
+  'POST /auth/logout': () => ({ path: '/auth/logout', other: 200 }),
+  // (Which app is asking can't be looked up here, so this isn't a valid request for anyone.)
+  'GET /oauth/request': () => ({ path: '/oauth/request?request=eA', other: 400, owner: 400 }),
+  'POST /oauth/request': () => ({
+    path: '/oauth/request',
+    body: { request: 'eA', approve: false },
+    other: 400,
+    owner: 400,
+  }),
+
+  // About the server: only for whoever runs it.
+  'GET /sources': () => ({ path: '/sources', other: 403 }),
+  'GET /sources/browse': () => ({ path: '/sources/browse', other: 403 }),
+  'POST /sources': () => ({ path: '/sources', body: { path: `${MARK} new` }, other: 403 }),
+  'POST /sources/scan': () => ({ path: '/sources/scan', other: 403 }),
+  'DELETE /sources/:id': (l) => ({ path: `/sources/${l.source}`, other: 403 }),
+  'GET /storage': () => ({ path: '/storage', other: 403 }),
+  'GET /backups': () => ({ path: '/backups', other: 403 }),
+  'POST /backups': () => ({ path: '/backups', other: 403 }),
+  'GET /backups/:id/download': (l) => ({ path: `/backups/${l.backup}/download`, other: 403 }),
+};
+
+export interface ToolSample {
+  args: Record<string, unknown>;
+  /** What someone else gets: an answer without anything of the owner's, or an error */
+  other: 'nothing' | 'error';
+}
+
+export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
+  library_overview: () => ({ args: {}, other: 'nothing' }),
+  list_books: () => ({ args: { query: MARK }, other: 'nothing' }),
+  list_authors: () => ({ args: {}, other: 'nothing' }),
+  search_library: (l) => ({ args: { query: 'road', book_id: l.book }, other: 'nothing' }),
+  list_shelves: () => ({ args: {}, other: 'nothing' }),
+  list_decks: () => ({ args: {}, other: 'nothing' }),
+  get_book: (l) => ({ args: { book_id: l.book }, other: 'error' }),
+  get_contents: (l) => ({
+    args: { book_id: l.book, edition_id: l.audiobook },
+    other: 'error',
+  }),
+  read_text: (l) => ({ args: { book_id: l.book, chapter: 1 }, other: 'error' }),
+  get_notes: (l) => ({ args: { item_id: l.notes }, other: 'error' }),
+  get_deck: (l) => ({ args: { book_id: l.book }, other: 'error' }),
+  get_download_links: (l) => ({ args: { edition_id: l.ebook }, other: 'error' }),
+  job_status: (l) => ({ args: { job_id: l.job }, other: 'error' }),
+
+  add_cards: (l) => ({
+    args: { book_id: l.book, cards: [{ question: 'Mine?', answer: 'Mine' }] },
+    other: 'error',
+  }),
+  update_card: (l) => ({ args: { card_id: l.card, answer: 'Mine' }, other: 'error' }),
+  create_shelf: () => ({ args: { name: 'Mine' }, other: 'error' }),
+  add_to_shelf: (l) => ({ args: { shelf_id: l.shelf, book_ids: [l.other] }, other: 'error' }),
+  remove_from_shelf: (l) => ({ args: { shelf_id: l.shelf, book_ids: [l.book] }, other: 'error' }),
+  save_notes: (l) => ({
+    args: { book_id: l.book, kind: 'summary', title: 'Mine', markdown: 'Mine' },
+    other: 'error',
+  }),
+  update_notes: (l) => ({ args: { item_id: l.notes, markdown: 'Mine' }, other: 'error' }),
+  update_edition: (l) => ({ args: { edition_id: l.ebook, title: 'Mine' }, other: 'error' }),
+  move_into_book: (l) => ({ args: { book_id: l.book, from_book_ids: [l.other] }, other: 'error' }),
+  separate_edition: (l) => ({ args: { edition_id: l.extra }, other: 'error' }),
+  // (The link is their own; what it takes is checked when it's used.)
+  create_upload_link: () => ({ args: {}, other: 'nothing' }),
+  add_book: (l) => ({ args: { upload_ids: [l.audio] }, other: 'error' }),
+  update_book: (l) => ({ args: { book_id: l.book, title: 'Mine' }, other: 'error' }),
+  add_edition: (l) => ({
+    args: { book_id: l.other, files: [{ upload_id: l.audio }] },
+    other: 'error',
+  }),
+  add_chapter_audio: (l) => ({
+    args: { edition_id: l.audiobook, chapters: [{ upload_id: l.audio }] },
+    other: 'error',
+  }),
+  add_read_along: (l) => ({
+    args: {
+      audiobook_edition_id: l.audiobook,
+      ebook_edition_id: l.ebook,
+      upload_id: l.spans,
+    },
+    other: 'error',
+  }),
+  add_transcript: (l) => ({
+    args: { audiobook_edition_id: l.audiobook, upload_id: l.lines },
+    other: 'error',
+  }),
+  scan_library: () => ({ args: {}, other: 'error' }),
+  back_up: () => ({ args: {}, other: 'error' }),
+};

@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect } from 'vite-plus/test';
 import { Bucket } from '../src/lib/s3.js';
-import { shareBook, shareEdition, shareNotes } from '../src/services/sharing.js';
+import { shareBook, shareEdition } from '../src/services/sharing.js';
 import { moveToBucket, sweepBucket } from '../src/services/storage.js';
 import {
   asOther,
@@ -43,7 +43,7 @@ export interface Added {
   transcript: string;
   /** Their audio with the owner's ebook, their audio with their copy, the owner's audiobook with their copy */
   pairs: { mixed: string; own: string; owners: string };
-  /** Shared, about their audio and the owner's ebook, with a file. And one of their own, about the whole book */
+  /** About their audio and the owner's ebook, with a file. And one about the owner's ebook only. Both are theirs alone */
   notes: string;
   thoughts: string;
   /** Cards: about their audio, answered once; about the owner's ebook */
@@ -137,7 +137,6 @@ export async function gather(): Promise<Added> {
     sources: [audio, library.ebook],
     scope: { editionId: audio, chapter: 'One', start: at(audio), end: at(audio) },
   });
-  await shareNotes(other.ctx, notes, true);
   const thoughts = await note(asOther, 'Pip’s thoughts', {
     sources: [library.ebook],
     scope: { editionId: library.ebook, chapter: 'Two', start: at(library.ebook) },

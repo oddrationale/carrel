@@ -29,7 +29,6 @@ import {
   changeEdition,
   holdBook,
   inLibrary,
-  mayName,
   ownDerived,
   seeBook,
   seeEdition,
@@ -109,19 +108,13 @@ function itemFromRow(r: ItemRow): DerivedItem {
 }
 
 /**
- * Items with their newest version. `where` says which, and that the viewer may see them. What others made leaves
- * out the editions the viewer can't see. (A transcript or read-along shows only with all of its editions.)
+ * Items with their newest version. `where` says which, and that the viewer may see them: summaries and notes only
+ * their maker does, and a transcript or read-along shows only with all of its editions.
  */
 function itemRows(ctx: PersonCtx, where: Condition, q: Sql = ctx.sql) {
   const sql = asSql(q);
-  const whole = sql`(${ownDerived(ctx, 'i')} or i.kind in (${READ_ALONG}, ${TRANSCRIPT}))`;
-  const inScope = sql`i.scope->>'editionId', i.scope->'start'->>'editionId', i.scope->'end'->>'editionId'`;
   return sql<ItemRow[]>`
-    select i.id, i.book_id, i.kind, i.title, i.reaches, i.created_at, i.updated_at,
-      case when ${whole} or ${mayName(ctx, 'i', inScope)} then i.scope
-        else i.scope - 'editionId' - 'start' - 'end' end as scope,
-      case when ${whole} then i.sources else array(select s.id from unnest(i.sources) with ordinality as s (id, n)
-        where ${mayName(ctx, 'i', sql`s.id::text`)} order by s.n) end as sources,
+    select i.id, i.book_id, i.kind, i.title, i.reaches, i.created_at, i.updated_at, i.scope, i.sources,
       v.version, v.provenance, v.format, v.size_bytes,
       (select count(*) from derived_versions x where x.item_id = i.id)::int as versions
     from derived_items i

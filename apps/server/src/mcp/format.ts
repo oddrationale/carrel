@@ -35,6 +35,7 @@ export function editionLine(e: Edition): string {
     editionName({ ...e, extent: 'full' }),
     extentLabel(e) ? `${extentLabel(e).toLowerCase()}, not the full book` : '',
     e.hidden ? 'someone else added it and the user hid it' : '',
+    e.hiddenByOwner ? 'the user added it, and the book’s owner hides it from others' : '',
     e.kind === 'ebook' ? (e.pageCount ? `${e.pageCount} pages` : '') : '',
     e.kind === 'audiobook' ? `${clock(e.durationMs ?? 0)} long, ${e.format.toUpperCase()}` : '',
     e.hasTranscript ? 'has a transcript' : '',

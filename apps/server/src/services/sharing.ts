@@ -1,5 +1,6 @@
 /**
- * Sharing books, and what people add to them, with everyone on this server.
+ * Sharing books, and the files people add to them, with everyone on this server. Notes and flashcards are never
+ * shared.
  *
  * No route or tool leads here yet: sharing gets its screens in a later release (issue #41), and with one person
  * on a server it would do nothing. test/access-declared.test.ts keeps it that way.
@@ -7,17 +8,13 @@
 import type { PersonCtx } from './context.js';
 import {
   audienceOfBook,
-  audienceOfDerived,
   audienceOfEdition,
   changeBook,
-  changeDerived,
   changeEdition,
   seeEdition,
 } from './access.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
-import { READ_ALONG, TRANSCRIPT } from '../db/schema.js';
-import { getDerived } from './derived.js';
 import { movingFiles } from './file-moves.js';
 import { keepOwn, type Kept } from './keep-own.js';
 import { lockBooks, writeBookJson } from './library.js';
@@ -27,7 +24,7 @@ function changed(ctx: PersonCtx, reason: string, bookId: string, to: Audience) {
   void publish(ctx.sql, { type: 'library', data: { reason, bookId } }, to);
 }
 
-/** Let everyone on the server see a book of the viewer's. Files and notes that others add stay theirs to share. */
+/** Let everyone on the server see a book of the viewer's. Files that others add stay theirs to share. */
 export async function shareBook(ctx: PersonCtx, id: string): Promise<void> {
   await changeBook(ctx, id);
   await ctx.sql`update books set shared_at = coalesce(shared_at, now()) where id = ${id}::uuid`;
@@ -75,16 +72,4 @@ export async function hideEdition(ctx: PersonCtx, id: string, on: boolean): Prom
   await ctx.sql`
     update editions set hidden_at = ${on ? ctx.sql`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`;
   changed(ctx, 'edition_changed', bookId, on ? before : await audienceOfEdition(ctx, id));
-}
-
-/** Let everyone who sees the book read notes the viewer made from it, or take that back. */
-export async function shareNotes(ctx: PersonCtx, id: string, on: boolean): Promise<void> {
-  const item = await getDerived(ctx, id);
-  if (item.kind === TRANSCRIPT || item.kind === READ_ALONG)
-    throw badRequest('This goes with the editions it was made for.');
-  await changeDerived(ctx, id);
-  const before = await audienceOfDerived(ctx, id);
-  await ctx.sql`
-    update derived_items set shared_at = ${on ? ctx.sql`coalesce(shared_at, now())` : null} where id = ${id}::uuid`;
-  changed(ctx, 'derived_changed', item.bookId, on ? await audienceOfDerived(ctx, id) : before);
 }

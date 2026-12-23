@@ -13,6 +13,7 @@ import type { Ctx, PersonCtx } from './context.js';
 import {
   canSeeBook,
   editionInLibrary,
+  hidByOwner,
   hidByViewer,
   inLibrary,
   openEdition,
@@ -242,6 +243,7 @@ interface EditionRow {
   preferred: boolean;
   has_transcript: boolean;
   hidden: boolean;
+  hidden_by_owner: boolean;
   created_at: Date;
   files: {
     id: string;
@@ -321,6 +323,7 @@ export function editionFromRow(r: EditionRow): Edition {
   if (r.preferred) e.preferred = true;
   if (r.has_transcript) e.hasTranscript = true;
   if (r.hidden) e.hidden = true;
+  if (r.hidden_by_owner) e.hiddenByOwner = true;
   if (replaced.length) e.replacedFiles = replaced.map(fileOut);
   if (r.kind === 'audiobook' && current.some((f) => f.provenance)) {
     e.segments = current.map((f, i) => ({
@@ -346,7 +349,7 @@ async function editionRows(ctx: PersonCtx, where: Condition): Promise<EditionRow
       exists (select 1 from user_books ub where ub.book_id = b.id and ${ownChoice(ctx, 'ub')}
         and e.id in (ub.preferred_ebook_id, ub.preferred_audiobook_id)) as preferred,
       exists (select 1 from derived_items d where d.kind = 'transcript' and d.scope->>'editionId' = e.id::text) as has_transcript,
-      ${hidByViewer(ctx, 'e')} as hidden,
+      ${hidByViewer(ctx, 'e')} as hidden, ${hidByOwner(ctx, 'e')} as hidden_by_owner,
       coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime,
                   'title', f.title, 'start_ms', f.start_ms, 'duration_ms', f.duration_ms, 'provenance', f.provenance,
                   'chapters', f.chapters, 'replaced', f.replaced_at is not null)

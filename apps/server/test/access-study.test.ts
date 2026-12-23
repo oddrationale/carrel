@@ -443,7 +443,7 @@ describe('notes on a book someone shared', () => {
     return out;
   }
 
-  it('are their maker’s, private until shared, and nobody else’s to change', async () => {
+  it('are their maker’s alone, on any book they see, and nobody else’s to read or change', async () => {
     const before = await everything(ids.other);
     const pips = await save(asOther, 'Pip’s view');
     const saved = await agentSays(other, 'save_notes', {
@@ -472,49 +472,26 @@ describe('notes on a book someone shared', () => {
     const all = await everyRow();
     for (const [method, url, body] of changes)
       for (const as of [asOwner, asThird]) await refused(as(method, url, body), 404);
-    await ctx.sql`update derived_items set shared_at = now() where id = ${pips}::uuid`;
-    expect(await whoSees(pips, 'Pip’s view')).toEqual(['owner', 'other', 'third']);
-    expect(await whoSees(agents, 'Pip’s agent’s view')).toEqual(['other']);
-    for (const [method, url, body] of changes)
-      for (const as of [asOwner, asThird]) await refused(as(method, url, body), 403);
     const agent = await connectAs(owner.writeToken);
-    expect((await use(agent, 'update_notes', { item_id: pips, markdown: 'No' })).isError).toBe(
-      true,
-    );
-    await ctx.sql`update derived_items set shared_at = null where id = ${pips}::uuid`;
+    const asAgent = () => use(agent, 'update_notes', { item_id: pips, markdown: 'No' });
+    expect((await asAgent()).isError).toBe(true);
     expect(await everyRow()).toEqual(all);
 
-    // A shared note goes with the book when that isn't shared any more.
-    await ctx.sql`update derived_items set shared_at = now() where id = ${library.notes}::uuid`;
-    expect(await whoSees(library.notes, `${MARK} in short`)).toEqual(['owner', 'other', 'third']);
-    await ctx.sql`update books set shared_at = null where id = ${library.book}::uuid`;
-    await refused(asOther('GET', `/derived/${library.notes}`), 404);
-    await refused(asOther('GET', `/derived/${library.notes}/content`), 404);
+    // Notes are never shared: the column that once said so (it goes with the next clean-up) changes nothing.
+    await ctx.sql`update derived_items set shared_at = now() where id in (${pips}::uuid, ${library.notes}::uuid)`;
+    expect(await whoSees(pips, 'Pip’s view')).toEqual(['other']);
+    expect(await whoSees(library.notes, `${MARK} in short`)).toEqual(['owner']);
+    const marked = await everyRow();
+    for (const [method, url, body] of changes)
+      for (const as of [asOwner, asThird]) await refused(as(method, url, body), 404);
+    expect((await asAgent()).isError).toBe(true);
+    expect(await everyRow()).toEqual(marked);
   });
 
-  it('don’t name a file the reader can’t see', async () => {
+  it('go on naming a file that was taken back, but a card doesn’t lead there any more', async () => {
     const added = await addNarration(other.ctx, library, 'Fedallah');
     const at = (audioMs: number) => ({ editionId: added.edition, audioMs });
-    const id = await save(asOther, 'Heard', {
-      sources: [library.ebook, added.edition],
-      scope: { editionId: added.edition, chapter: 'One', start: at(0), end: at(9) },
-    });
-    await ctx.sql`update derived_items set shared_at = now() where id = ${id}::uuid`;
-    const theirs = await asOther('GET', `/derived/${id}`);
-    expect(theirs.sources).toEqual([library.ebook, added.edition]);
-    expect(theirs.scope).toMatchObject({ chapter: 'One', start: at(0) });
-    for (const as of [asOwner, asThird]) {
-      const seen = [
-        await as('GET', `/derived/${id}`),
-        await as('GET', `/books/${library.book}`),
-        await as('GET', `/books/${library.book}/derived`),
-      ];
-      expect(JSON.stringify(seen)).not.toContain(added.edition);
-      expect(seen[0]).toMatchObject({ sources: [library.ebook], scope: { chapter: 'One' } });
-    }
-    // Once they can see it, it's named.
     await ctx.sql`update editions set shared_at = now() where id = ${added.edition}::uuid`;
-    expect((await asThird('GET', `/derived/${id}`)).sources).toHaveLength(2);
     // What they made of it themselves goes on naming it, but a card doesn't lead there any more.
     const thirds = await save(asThird, 'Also heard', { sources: [added.edition] });
     const card = await make(asThird, 'Heard where?', library.book, {

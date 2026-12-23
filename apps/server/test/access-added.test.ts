@@ -11,13 +11,7 @@ import type { LiveEvent } from '../src/lib/events.js';
 import { audienceOfBook, audienceOfEdition, mayHear } from '../src/services/access.js';
 import { furthestInBook } from '../src/services/books.js';
 import { separateEdition } from '../src/services/move-editions.js';
-import {
-  hideEdition,
-  shareBook,
-  shareEdition,
-  shareNotes,
-  stopSharingBook,
-} from '../src/services/sharing.js';
+import { hideEdition, shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
 import { emptyOldTrash } from '../src/services/trash.js';
 import {
   addTo,
@@ -108,7 +102,6 @@ const BEFORE = {
     files: [...THEIRS, ...CAME].sort(),
     made: [
       'About Pip’s reading',
-      'Pip’s notes',
       'Read-along',
       'Read-along',
       'Read-along',
@@ -143,15 +136,7 @@ const BEFORE = {
   },
   reader: {
     files: [...THEIRS, ...CAME].sort(),
-    made: [
-      'Pip’s notes',
-      'Read-along',
-      'Read-along',
-      'Read-along',
-      'Read-along',
-      'Transcript',
-      'Transcript',
-    ],
+    made: ['Read-along', 'Read-along', 'Read-along', 'Read-along', 'Transcript', 'Transcript'],
     pairs: 4,
     cards: [],
     places: { [NIGHTS]: 0.8, 'Pip aloud': 0.9 },
@@ -607,11 +592,25 @@ describe('a file that someone shared on another’s book', () => {
     expect([await found(asOwner), await found(asOther), await found(asThird)]).toEqual([0, 1, 0]);
     const says = await agentSays(owner, 'get_book', { book_id: library.book });
     expect(says).toMatch(/“Pip aloud”.*the user hid it/);
-    const others = await Promise.all(
+    // Whoever added it sees that it's hidden, quietly; the reader hears nothing of it.
+    const theirs = await asOther('GET', `/books/${library.book}`);
+    const marked = (b: any) => b.editions.filter((e: any) => e.hiddenByOwner).map((e: any) => e.id);
+    expect(marked(theirs)).toEqual([added.audio]);
+    expect(marked(b)).toEqual([]);
+    expect(theirs.editions.some((e: any) => e.hidden)).toBe(false);
+    expect((await asOther('GET', `/editions/${added.audio}`)).hiddenByOwner).toBe(true);
+    expect(JSON.stringify(await asThird('GET', `/books/${library.book}`))).not.toContain('idden');
+    const [adders, readers] = await Promise.all(
       [other, third].map((p) => agentSays(p, 'get_book', { book_id: library.book })),
     );
-    expect(others.join()).not.toContain('hid it');
-    expect(JSON.stringify(await asOther('GET', `/books/${library.book}`))).not.toContain('hidden');
+    expect(adders).toMatch(/“Pip aloud”.*the book’s owner hides it from others/);
+    expect(adders).not.toContain('the user hid it');
+    expect(readers).not.toMatch(/hid it|hides it/);
+    // It stays so when they stop sharing it, and when they share it again: only the book's owner can undo it.
+    for (const on of [false, true]) {
+      await shareEdition(other.ctx, added.audio, on);
+      expect(marked(await asOther('GET', `/books/${library.book}`))).toEqual([added.audio]);
+    }
     expect(
       (await bookJson(library.book)).editions.find((e: any) => e.id === added.audio),
     ).toMatchObject({ shared: true, hidden: true });
@@ -629,6 +628,7 @@ describe('a file that someone shared on another’s book', () => {
       await whoHears('edition_changed', () => hideEdition(owner.ctx, added.audio, false)),
     ).toEqual(['owner', 'adder', 'reader']);
     expect(await all()).toEqual(BEFORE);
+    expect(JSON.stringify(await asOther('GET', `/books/${library.book}`))).not.toContain('idden');
   });
 
   it('that its owner had chosen doesn’t open once they hide it, and an edition counts without it', async () => {
@@ -723,15 +723,11 @@ describe('a file that someone shared on another’s book', () => {
     for (const p of [owner, third]) {
       await expect(shareEdition(p.ctx, added.copy, false)).rejects.toThrow('Only the person');
       await expect(shareEdition(p.ctx, added.draft, true)).rejects.toThrow('not found');
-      await expect(shareNotes(p.ctx, added.notes, false)).rejects.toThrow('Only the person');
-      await expect(shareNotes(p.ctx, added.thoughts, true)).rejects.toThrow('wasn’t found');
     }
     // What came with the book goes with it.
     for (const p of [owner, other])
       for (const change of [shareEdition, hideEdition])
         await expect(change(p.ctx, library.ebook, true)).rejects.toThrow('came with the book');
-    for (const id of [added.transcript, added.pairs.own])
-      await expect(shareNotes(other.ctx, id, true)).rejects.toThrow('goes with the editions');
     expect(await everyRow()).toEqual(rows);
 
     expect(
@@ -741,10 +737,6 @@ describe('a file that someone shared on another’s book', () => {
     expect(now.adder).toEqual(BEFORE.adder);
     expect(now.reader).toEqual(without('reader', 'Pip aloud', 2, { made: made('reader', 2, 1) }));
     expect(now.owner).toEqual(without('owner', 'Pip aloud', 2, { made: made('owner', 2, 1) }));
-    // Their shared notes are still there, and don't say what they are about.
-    const notes = await asThird('GET', `/derived/${added.notes}`);
-    expect(notes).toMatchObject({ sources: [library.ebook], scope: { chapter: 'One' } });
-    expect(JSON.stringify(notes)).not.toContain(added.audio);
     expect(
       await whoHears('edition_changed', () => shareEdition(other.ctx, added.draft, true)),
     ).toEqual(['owner', 'adder', 'reader']);

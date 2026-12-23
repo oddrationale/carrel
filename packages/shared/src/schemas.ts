@@ -147,6 +147,11 @@ export const Edition = z.object({
    * It then doesn't open by itself and isn't searched.
    */
   hidden: z.boolean().optional(),
+  /**
+   * Addition: true when this person added it to someone else's book and the book's owner hid it. This person keeps it;
+   * nobody else sees it, also when it's shared.
+   */
+  hiddenByOwner: z.boolean().optional(),
   /** Addition: set when this isn't the full book. It then never counts as the reader's place in it. */
   extent: EditionExtent.optional(),
   /** Addition: true when it was a book of its own before it was moved into this one. */

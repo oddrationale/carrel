@@ -84,9 +84,27 @@ const MAX_HITS = 300;
 const params = new URLSearchParams(location.search);
 const edition = params.get('edition') ?? undefined;
 const token = params.get('t');
-let src = params.get('src');
-if (src && token && !/[?&]t=/.test(src))
-  src += (src.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(token);
+
+/**
+ * The book's address, when it is on this server. Anyone can make a link to this page, and it needs no
+ * sign-in, so a book from somewhere else would show its maker's pages under this server's address.
+ */
+function ownBook(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw, location.href);
+  } catch {
+    return null;
+  }
+  // (A blob: address has an origin too: that of the page that made it.)
+  if (!/^https?:$/.test(url.protocol) || url.origin !== location.origin) return null;
+  if (url.username || url.password) return null;
+  if (token && !url.searchParams.has('t')) url.searchParams.set('t', token);
+  return url.href;
+}
+
+const srcParam = params.get('src');
+const src = srcParam && ownBook(srcParam);
 
 const parseStart = (raw: string | null): ReaderLocator | null => {
   if (!raw) return null;
@@ -141,7 +159,10 @@ const showStatus = (text: string) => {
   status.hidden = !text;
 };
 
-if (!src) {
+if (srcParam && !src) {
+  showStatus('This page only opens books from its own server.');
+  post({ type: 'error', message: 'The book is on another server' });
+} else if (!src) {
   showStatus('No book to open. Add ?src=<file URL> to the address.');
   post({ type: 'error', message: 'Missing src parameter' });
 } else {

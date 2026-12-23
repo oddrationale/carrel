@@ -8,7 +8,6 @@
 // place; a selection is reported with a CFI that finds its sentence, and a tap that dismisses it does
 // nothing else; spanOnScreen follows the page. Screenshots: data/reader-shots/pg-*.png.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   booksDir,
@@ -16,11 +15,12 @@ import {
   findChromium,
   loadPlaywright,
   openPage,
-  repo,
+  readSegments,
   serve,
   shotsDir,
   step,
 } from './harness.mjs';
+import { checkHostileBooks } from './hostile.mjs';
 
 const QUIET_MS = 4000;
 
@@ -53,8 +53,7 @@ async function main() {
   const file = await ensureStandardEbook(
     'lewis-carroll/alices-adventures-in-wonderland/john-tenniel',
   );
-  const { parseEpub } = await import(join(repo, 'apps/server/src/worker/epub.ts'));
-  const { segments } = parseEpub(new Uint8Array(readFileSync(join(booksDir, file))));
+  const segments = await readSegments(join(booksDir, file));
   const server = await serve();
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch({ executablePath: findChromium(), headless: true });
@@ -320,6 +319,8 @@ async function main() {
 
     const errors = await msgs('error');
     assert.equal(errors.length, 0, `bridge errors: ${JSON.stringify(errors)}`);
+
+    await checkHostileBooks(browser);
     console.log(`ok — screenshots in ${shotsDir}`);
   } finally {
     await browser.close();

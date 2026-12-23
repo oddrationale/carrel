@@ -30,6 +30,8 @@ export interface FoliateBook {
   metadata?: { title?: unknown; language?: string | string[] } & Record<string, unknown>
   dir?: string
   rendition?: { layout?: string }
+  /** Fires `data` ({ data, type }, both replaceable) for each document and resource before it is shown */
+  transformTarget?: EventTarget
   resolveHref(href: string): FoliateResolved | null
   splitTOCHref(href: string): [string, string | undefined] | string[]
   getTOCFragment(doc: Document, id: string): Element | null

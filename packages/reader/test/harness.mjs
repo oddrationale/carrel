@@ -1,21 +1,20 @@
 // Shared bits for the reader's browser tests: playwright-core + Chromium, a static server for
 // dist/ and the test books, and the bridge helpers. (render.test.mjs predates this file.)
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
+  readFileSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -99,33 +98,54 @@ export async function ensureStandardEbook(path) {
   return file;
 }
 
-/** Serve dist/ at /reader/ and data/test-books at /books/. */
-export async function serve() {
+/** The paragraphs of a book as the server counts them. */
+export async function readSegments(file) {
+  const { parseEpub } = await import(join(repo, 'apps/server/src/worker/epub.ts'));
+  return parseEpub(new Uint8Array(readFileSync(file))).segments;
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
+/**
+ * Serve dist/ at /reader/, data/test-books at /books/, and `files` (path to body) made by a test.
+ * `requests` lists the path of every request.
+ */
+export async function serve({ files = {}, headers = {} } = {}) {
   assert.ok(
     existsSync(join(pkg, 'dist/reader.html')),
     'dist/reader.html missing: run `pnpm build` first',
   );
-  const root = mkdtempSync(join(tmpdir(), 'carrel-reader-'));
-  symlinkSync(join(pkg, 'dist'), join(root, 'reader'));
-  symlinkSync(booksDir, join(root, 'books'));
+  const requests = [];
+  const server = createHttpServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    requests.push(path);
+    const [, top, ...rest] = path.split('/');
+    const dir = { reader: join(pkg, 'dist'), books: booksDir }[top];
+    const file = dir && resolve(dir, rest.join('/'));
+    let body = files[path];
+    if (body === undefined && file?.startsWith(dir) && existsSync(file) && statSync(file).isFile())
+      body = readFileSync(file);
+    res.writeHead(body === undefined ? 404 : 200, {
+      'content-type': MIME[extname(path)] ?? 'application/octet-stream',
+      ...headers,
+    });
+    res.end(body);
+  });
   const port = await freePort();
-  const server = spawn(
-    'python3',
-    ['-m', 'http.server', String(port), '--bind', '127.0.0.1', '--directory', root],
-    {
-      stdio: 'ignore',
+  await new Promise((done) => server.listen(port, '127.0.0.1', done));
+  return {
+    base: `http://127.0.0.1:${port}`,
+    requests,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
     },
-  );
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) {
-    try {
-      if ((await fetch(`${base}/reader/reader.html`)).ok) break;
-    } catch {
-      /* not yet */
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  return { base, close: () => server.kill() };
+  };
 }
 
 /** A 390×844 @2x touch page with a fake ReactNativeWebView bridge collecting messages. */
@@ -142,7 +162,7 @@ export async function openPage(browser, failures) {
   const page = await context.newPage();
   page.on('pageerror', (e) => failures.push(`pageerror: ${e.message}`));
   page.on('console', (m) => {
-    if (m.type() === 'error' || m.type() === 'warning')
+    if ((m.type() === 'error' || m.type() === 'warning') && !/its sandboxing/.test(m.text()))
       console.log(`  [console.${m.type()}]`, m.text());
   });
   const msgs = (type) => page.evaluate((t) => window.__msgs.filter((m) => m.type === t), type);

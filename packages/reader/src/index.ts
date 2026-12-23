@@ -9,6 +9,7 @@ import type {
 import { collapse } from '../vendor/foliate-js/epubcfi.js';
 import { searchMatcher } from '../vendor/foliate-js/search.js';
 import { textWalker } from '../vendor/foliate-js/text-walker.js';
+import { cleanBook } from './clean.js';
 import { prettyLabel } from './labels.js';
 import { drawHit, drawPlace, sentenceRangeAt, textLeftOf } from './marks.js';
 import { createReadAlong } from './read-along.js';
@@ -656,6 +657,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     const file = new File([blob], 'book.epub', { type: 'application/epub+zip' });
     book = await makeBook(file);
     if (destroyed) return;
+    cleanBook(book);
     await host.open(book);
     const r = renderer();
     r.setAttribute('flow', flow);

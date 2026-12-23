@@ -142,7 +142,8 @@ ${server}/reader/?src=<file URL>&edition=<editionId>&start=<JSON locator>&theme=
 ```
 
 - `src` (**required**): the EPUB's URL, already carrying `?t=<token>` if needed. It may be absolute, or
-  relative to `/reader/`. Use the edition's file:
+  relative to `/reader/`, but it must be on the page's own origin: the page needs no sign-in, so it
+  refuses books from anywhere else. Use the edition's file:
   `src=${encodeURIComponent(`${server}/api/v1/files/${edition.files[0].id}?t=${token}`)}`
   (or `../api/v1/files/<id>?t=<token>`). If you pass `t` separately and `src` has no `t=`, the page
   appends it.

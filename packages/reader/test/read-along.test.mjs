@@ -14,7 +14,6 @@
 // - dark and sepia tints, paginated layout, clearReadAlong.
 // Screenshots: data/reader-shots/ra-*.png.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   booksDir,
@@ -22,7 +21,7 @@ import {
   findChromium,
   loadPlaywright,
   openPage,
-  repo,
+  readSegments,
   serve,
   shotsDir,
   step,
@@ -89,8 +88,7 @@ async function main() {
   const file = await ensureStandardEbook(
     'lewis-carroll/alices-adventures-in-wonderland/john-tenniel',
   );
-  const { parseEpub } = await import(join(repo, 'apps/server/src/worker/epub.ts'));
-  const { segments } = parseEpub(new Uint8Array(readFileSync(join(booksDir, file))));
+  const segments = await readSegments(join(booksDir, file));
   const seg = (re, para) => segments.find((s) => re.test(s.spineHref) && s.para === para);
 
   const server = await serve();

@@ -1,9 +1,12 @@
-/** Migration 0016, which adds the table of one-time codes: nothing else changes, also when it stops, and back. */
+/**
+ * Migrations 0016, which adds the table of one-time codes, and 0017, which adds what email needs to it and to
+ * accounts: nothing else changes, also when they stop, and back.
+ */
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
@@ -44,7 +47,9 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const toThis = () => migrateUpTo(url, config.migrationsDir, 16, path.join(root, String(n++)));
+const to = (version: number) =>
+  migrateUpTo(url, config.migrationsDir, version, path.join(root, String(n++)));
+const toThis = () => to(16);
 const applied = async () =>
   (await db.sql`select count(*)::int as n from drizzle.__drizzle_migrations`)[0]!.n as number;
 const columns = () =>
@@ -104,4 +109,75 @@ it('can be taken back, before the one before it, and done again', async () => {
   await toThis();
   expect(await applied()).toBe(count + 1);
   expect(await signedIn()).toBe(200);
+});
+
+describe('0017', () => {
+  const NEW = {
+    users: ['email_confirmed_at', 'email_used_at'],
+    sign_in_codes: ['email', 'request_hash', 'short_hash', 'tries'],
+  } as Record<string, string[]>;
+  beforeEach(async () => {
+    await toThis();
+    await db.sql`insert into sign_in_codes (kind, user_id, code_hash, expires_at)
+      values ('recovery', ${OLD.first}, 'x', now() + interval '1 hour')`;
+  });
+  /** Every row, without what 0017 adds */
+  const without = async () =>
+    JSON.parse(JSON.stringify(await allRows(db.sql)), (key, value) =>
+      Object.values(NEW).flat().includes(key) && key !== 'email' ? undefined : value,
+    );
+
+  it('adds columns, with nobody’s address confirmed, and changes nothing else', async () => {
+    const [before, had] = [await without(), await columns()];
+    await to(17);
+    const after = await without();
+    for (const c of after.sign_in_codes) delete c.email;
+    expect(after).toEqual(before);
+    expect(
+      (await columns()).filter(
+        (c) =>
+          !NEW[c.table_name]?.includes(c.column_name) ||
+          (c.table_name === 'users' && c.column_name === 'email'),
+      ),
+    ).toEqual([...had]);
+    const [u] =
+      await db.sql`select count(email_confirmed_at)::int + count(email_used_at)::int as n from users`;
+    expect(u!.n).toBe(0);
+    expect(await signedIn()).toBe(200);
+  });
+
+  it('changes nothing when it stops at its end, and goes through the next time', async () => {
+    const [before, had, count] = [await allRows(db.sql), await columns(), await applied()];
+    const broken = path.join(root, 'broken-17');
+    cpSync(config.migrationsDir, broken, { recursive: true });
+    const file = path.join(broken, '0017_email_sign_in.sql');
+    writeFileSync(file, `${readFileSync(file, 'utf8')}\n--> statement-breakpoint\nSELECT 1 / 0;`);
+    await expect(runMigrations(url, broken)).rejects.toThrow();
+    expect(await allRows(db.sql)).toEqual(before);
+    expect(await columns()).toEqual(had);
+    expect(await applied()).toBe(count);
+    await to(17);
+    expect(await applied()).toBe(count + 1);
+  });
+
+  it('can be taken back, before the one before it, and done again', async () => {
+    const [before, had, count] = [await allRows(db.sql), await columns(), await applied()];
+    await to(17);
+    await db.sql`insert into sign_in_codes (kind, user_id, email, code_hash, request_hash, short_hash, expires_at)
+      values ('email', ${OLD.first}, 'x', 'y', 'z', 'z', now() + interval '1 hour')`;
+    await db.sql`update users set email_confirmed_at = now(), email_used_at = now()`;
+    await db.sql`insert into settings (key, value) values ('passwords', '"off"')`;
+    await expect(undo('0016.sql')).rejects.toThrow('0017');
+    expect(await applied()).toBe(count + 1);
+    await undo('0017.sql');
+    // The code from the command line still works, and passwords do again.
+    expect(await allRows(db.sql)).toEqual(before);
+    expect(await columns()).toEqual(had);
+    expect(await applied()).toBe(count);
+    await undo('0016.sql');
+    expect(await applied()).toBe(count - 1);
+    await to(17);
+    expect(await applied()).toBe(count + 1);
+    expect(await signedIn()).toBe(200);
+  });
 });

@@ -10,6 +10,7 @@ import {
   parseApiLevel,
 } from '@carrel/shared';
 import type { AppCtx } from '../services/context.js';
+import { Mailer } from '../services/mail.js';
 import { OpenStreams } from '../services/open-streams.js';
 import { HttpError } from '../lib/http.js';
 import { newCode } from '../lib/one-time-code.js';
@@ -33,6 +34,7 @@ export function createApp(ctx: AppCtx) {
   const app = new OpenAPIHono<AppEnv>();
   ctx.setupCode ??= newCode();
   ctx.streams ??= new OpenStreams(ctx);
+  if (ctx.config.mail) ctx.mailer ??= new Mailer(ctx.config.mail);
   const inUse = new RecentAddresses();
 
   // Runs outside secureHeaders, so these win.
@@ -89,7 +91,14 @@ export function createApp(ctx: AppCtx) {
     onError: (c) =>
       c.json({ error: { code: 'too_large', message: 'That request is too large.' } }, 413),
   });
-  for (const p of ['/api/v1/setup', '/api/v1/auth/login', '/api/v1/auth/code', '/oauth/token'])
+  for (const p of [
+    '/api/v1/setup',
+    '/api/v1/auth/login',
+    '/api/v1/auth/login/email',
+    '/api/v1/auth/login/email/code',
+    '/api/v1/auth/code',
+    '/oauth/token',
+  ])
     app.use(p, small);
 
   // The version check (packages/shared/src/version.ts). An app that sends no level isn't stopped.

@@ -3,6 +3,7 @@
  * scheduled scans and backups) or `all` (everything in one process, for local development).
  * `restore <file|latest> [--force]` replaces the database with a backup (stop the server and worker first).
  * `sign-in-link [email]` prints a link and a code that sign someone in once, for when they can't otherwise.
+ * `passwords-on` turns passwords on again, after the owner turned them off.
  */
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -20,7 +21,14 @@ import { restoreDatabase } from './services/backups.js';
 import { IMPORT_QUEUE } from './services/library-jobs.js';
 import { moveToDisk } from './services/storage.js';
 import { findPerson } from './services/people.js';
-import { codeLink, makeRecoveryCode, RECOVERY_MINUTES } from './services/sign-in.js';
+import {
+  codeLink,
+  makeRecoveryCode,
+  passwordsOn,
+  passwordsSetOff,
+  passwordsWork,
+  RECOVERY_MINUTES,
+} from './services/sign-in.js';
 
 type Role = 'server' | 'worker' | 'all';
 
@@ -103,11 +111,33 @@ async function signInLink(email: string | undefined) {
       `\nSigns in ${person.name} (${person.email}), once, in the next ${RECOVERY_MINUTES} minutes:\n\n` +
         `  ${codeLink(config.publicUrl, code)}\n\n` +
         `Or choose “Use a one-time code” where you sign in, on the web or in the app, and enter\n\n  ${code}\n\n` +
-        'You can choose a new password at the same time. Don’t share either: they open your library.\n',
+        // (This process may not have the settings for email that the server has, so it doesn't look at those.)
+        ((await passwordsSetOff(ctx)) ? '' : 'You can choose a new password at the same time. ') +
+        'Don’t share either: they open your library.\n',
     );
   } finally {
     await database.close();
   }
+}
+
+/** Without looking at anything else: it's for when something doesn't work. */
+async function turnPasswordsOn() {
+  const database = connect(config.databaseUrl, { max: 1 });
+  try {
+    await passwordsOn(asSystem({ sql: database.sql, config }, 'sign-in'));
+    console.log(
+      '\nPasswords work again, the same ones as before. If you don’t know yours, `sign-in-link` lets you choose a new one.\n',
+    );
+  } finally {
+    await database.close();
+  }
+}
+
+/** What the owner should know about email: in the log, as in Settings. */
+async function checkMail(ctx: AppCtx) {
+  if (config.mailProblem) log.warn(config.mailProblem);
+  if ((await passwordsSetOff(ctx)) && (await passwordsWork(ctx)))
+    log.warn('Passwords are turned off, but this server can’t send email, so they work for now.');
 }
 
 /** A new server asks for a code from its log, so that whoever finds it first can't make it theirs. */
@@ -125,10 +155,11 @@ async function main() {
   if (process.argv[2] === 'restore') return restore(process.argv.slice(3));
   if (process.argv[2] === 'storage-to-disk') return storageToDisk();
   if (process.argv[2] === 'sign-in-link') return signInLink(process.argv[3]);
+  if (process.argv[2] === 'passwords-on') return turnPasswordsOn();
   const role = (process.argv[2] ?? 'server') as Role;
   if (!['server', 'worker', 'all'].includes(role)) {
     console.error(
-      `Unknown role "${role}". Use: server | worker | all | restore | storage-to-disk | sign-in-link`,
+      `Unknown role "${role}". Use: server | worker | all | restore | storage-to-disk | sign-in-link | passwords-on`,
     );
     process.exit(2);
   }
@@ -197,6 +228,7 @@ async function main() {
     ctx.hub = hub;
     const app = createApp(ctx);
     await announceSetup(ctx);
+    await checkMail(ctx);
     const server = serve(
       { fetch: app.fetch, port: config.port, hostname: process.env.HOST ?? '0.0.0.0' },
       (info) => {

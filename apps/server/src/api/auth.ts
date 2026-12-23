@@ -2,7 +2,9 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import {
   API_LEVEL,
+  API_LEVEL_HEADER,
   MIN_APP_API_LEVEL,
+  ApiErrorBody,
   AuthResponse,
   ChangePasswordRequest,
   CodeSignInRequest,
@@ -10,7 +12,9 @@ import {
   LoginRequest,
   MeResponse,
   OkResponse,
+  parseApiLevel,
   SetupRequest,
+  SignOutOthersRequest,
   StatusResponse,
 } from '@carrel/shared';
 import { timingSafeEqual } from 'node:crypto';
@@ -31,6 +35,7 @@ import {
   IdParam,
   json,
   newRouter,
+  optionalBodyOf,
   type AppEnv,
   type AuthUser,
 } from './common.js';
@@ -40,11 +45,15 @@ import {
   checkSession,
   createSession,
   listDevices,
+  needPasswords,
+  passwordsWork,
   redeemCode,
   signOutDevice,
   signOutOthers,
   type NewDevice,
 } from '../services/sign-in.js';
+import { anyoneByEmail } from '../services/email-codes.js';
+import { emailRoutes } from './email-routes.js';
 import type { Credential } from '../services/open-streams.js';
 import type { Person } from '../services/people.js';
 import { addSource, requestScan } from '../services/sources.js';
@@ -54,7 +63,7 @@ import { existsSync } from 'node:fs';
 export const COOKIE_NAME = 'carrel_session';
 /** A link's key, from what can send headers (packages/reader/src/standalone.ts): the address stays the same. */
 const LINK_HEADER = 'x-carrel-link';
-const BROWSER_COOKIE = 'carrel_browser';
+export const BROWSER_COOKIE = 'carrel_browser';
 const LOGIN_PATH = '/api/v1/auth/login';
 
 /** What a `?k=` link must have been made for: the `:id` in the route's path, or "*" where there is none. */
@@ -74,7 +83,7 @@ export const callerKey = (app: AppCtx, c: Context) =>
   addressKey(clientAddress(c, app.config.trustedProxies));
 
 /** Refuse what another website made this browser send. */
-function onlyOwnPages(app: AppCtx, c: Context) {
+export function onlyOwnPages(app: AppCtx, c: Context) {
   if (!fromOwnPages(c.req.raw.headers, app.config))
     throw new HttpError(
       403,
@@ -153,6 +162,14 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
   };
 }
 
+const deviceOf = (
+  c: Context,
+  body: { deviceName?: string | undefined; kind?: NewDevice['kind'] | undefined },
+): NewDevice => ({
+  kind: body.kind ?? 'web',
+  name: body.deviceName ?? c.req.header('user-agent'),
+});
+
 export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
   const r = newRouter();
   const loginLimiter = new RateLimiter(5, 60_000);
@@ -169,13 +186,6 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       throw new HttpError(429, 'rate_limited', 'Too many tries. Wait a minute and try again.');
     return { right: () => wrongCodes.undo(key) };
   };
-  const deviceOf = (
-    c: Context,
-    body: { deviceName?: string | undefined; kind?: NewDevice['kind'] | undefined },
-  ): NewDevice => ({
-    kind: body.kind ?? 'web',
-    name: body.deviceName ?? c.req.header('user-agent'),
-  });
   const cookie = (c: Context, name: string, value: string, path: string) =>
     setCookie(c, name, value, {
       httpOnly: true,
@@ -187,6 +197,12 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
   const setCookieFor = (c: Context, token: string) => cookie(c, COOKIE_NAME, token, '/');
   const rememberBrowser = (c: Context, userId: string) =>
     cookie(c, BROWSER_COOKIE, newBrowserKey(app.config.sessionSecret, userId), LOGIN_PATH);
+  const signedIn = (c: Context, device: NewDevice, token: string, user: AuthUser) => {
+    if (device.kind === 'web') setCookieFor(c, token);
+    rememberBrowser(c, user.id);
+    return { token, user: { id: user.id, name: user.name, email: user.email } };
+  };
+  r.route('/', emailRoutes(app, inUse, { tryCode, deviceOf, signedIn }));
 
   const setupNeeded = async () => {
     const [row] = await app.sql<{ n: number }[]>`select count(*)::int as n from users`;
@@ -209,6 +225,10 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
           startedAt: STARTED_AT,
           apiLevel: API_LEVEL,
           minAppApiLevel: MIN_APP_API_LEVEL,
+          signIn: {
+            password: await passwordsWork(app),
+            email: !!app.config.mail && (await anyoneByEmail(app)),
+          },
         },
         200,
       ),
@@ -277,7 +297,13 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       path: '/auth/login',
       tags: ['auth'],
       request: bodyOf(LoginRequest),
-      responses: { 200: json(AuthResponse), 400: errors[400], 401: errors[401], 429: errors[400] },
+      responses: {
+        200: json(AuthResponse),
+        400: errors[400],
+        401: errors[401],
+        403: json(ApiErrorBody, 'Passwords are turned off'),
+        429: errors[400],
+      },
     }),
     async (c) => {
       onlyOwnPages(app, c);
@@ -291,6 +317,8 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
         );
       }
       const body = c.req.valid('json');
+      const level = parseApiLevel(c.req.header(API_LEVEL_HEADER)) ?? 0;
+      await needPasswords(app, body.kind === 'device' && level < 3);
       const email = body.email.toLowerCase();
       const [u] = await app.sql<(AuthUser & { password_hash: string })[]>`
         select id, name, email, password_hash from users where lower(email) = ${email}`;
@@ -321,9 +349,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
         throw new HttpError(401, 'invalid_credentials', 'That email and password don’t match.');
       }
       failures.undo(counter);
-      if (device.kind === 'web') setCookieFor(c, token);
-      rememberBrowser(c, u.id);
-      return c.json({ token, user: { id: u.id, name: u.name, email: u.email } }, 200);
+      return c.json(signedIn(c, device, token, u), 200);
     },
   );
 
@@ -333,24 +359,28 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       path: '/auth/code',
       tags: ['auth'],
       description:
-        'Sign in with a one-time code (the `sign-in-link` command makes one). With `newPassword` it also sets that, ' +
+        'Sign in with a one-time code (from the `sign-in-link` command, or the link in an email). With `newPassword` it also sets that, ' +
         'and signs out the other devices. The code works once; opening the link with it doesn’t use it.',
       request: bodyOf(CodeSignInRequest),
-      responses: { 200: json(AuthResponse), 400: errors[400], 429: errors[400] },
+      responses: {
+        200: json(AuthResponse),
+        400: errors[400],
+        403: json(ApiErrorBody, 'Passwords are turned off, so there is none to choose'),
+        429: errors[400],
+      },
     }),
     async (c) => {
       onlyOwnPages(app, c);
       const tried = tryCode(c);
       const body = c.req.valid('json');
+      if (body.newPassword) await needPasswords(app);
       const device = deviceOf(c, body);
       const { token, user } = await redeemCode(app, body, device);
       tried.right();
       log.info('signed in with a one-time code', {
         address: clientAddress(c, app.config.trustedProxies),
       });
-      if (device.kind === 'web') setCookieFor(c, token);
-      rememberBrowser(c, user.id);
-      return c.json({ token, user: { id: user.id, name: user.name, email: user.email } }, 200);
+      return c.json(signedIn(c, device, token, user), 200);
     },
   );
 
@@ -385,11 +415,14 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       method: 'post',
       path: '/auth/sign-out-others',
       tags: ['auth'],
-      description: 'Sign out every device but this one.',
+      description:
+        'Sign out every device but this one. Agents stay connected, unless `disconnectAgents` is true.',
+      request: optionalBodyOf(SignOutOthersRequest),
       responses: { 200: json(OkResponse), 401: errors[401] },
     }),
     async (c) => {
-      await signOutOthers(ctxOf(c), c.get('sessionId'));
+      const { disconnectAgents } = c.req.valid('json') ?? {};
+      await signOutOthers(ctxOf(c), c.get('sessionId'), disconnectAgents);
       return c.json({ ok: true as const }, 200);
     },
   );
@@ -399,12 +432,20 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       method: 'post',
       path: '/auth/password',
       tags: ['auth'],
-      description: 'Change the password. Signs out every other device; agents stay connected.',
+      description:
+        'Change the password. Signs out every other device; agents stay connected, unless `disconnectAgents` is true.',
       request: bodyOf(ChangePasswordRequest),
-      responses: { 200: json(OkResponse), 400: errors[400], 401: errors[401], 429: errors[400] },
+      responses: {
+        200: json(OkResponse),
+        400: errors[400],
+        401: errors[401],
+        403: json(ApiErrorBody, 'Passwords are turned off'),
+        429: errors[400],
+      },
     }),
     async (c) => {
       const session = c.get('sessionId');
+      await needPasswords(app);
       if (!wrongPasswords.hit(session))
         throw new HttpError(
           429,

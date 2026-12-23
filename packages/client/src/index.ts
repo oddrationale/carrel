@@ -25,6 +25,13 @@ import type {
   JobsResponse,
   LibraryHome,
   LoginRequest,
+  ConfirmEmailCodeRequest,
+  ConfirmEmailRequest,
+  EmailCodeResponse,
+  EmailCodeSignInRequest,
+  EmailSignInRequest,
+  SignInSettings,
+  SignOutOthersRequest,
   MeResponse,
   NeedsLookActionRequest,
   NeedsLookResponse,
@@ -318,8 +325,18 @@ export function createClient(opts: ClientOptions) {
     signInWithCode: (body: CodeSignInRequest) => post<AuthResponse>('/auth/code', body),
     devices: () => get<DevicesResponse>('/auth/devices'),
     signOutDevice: (id: string) => del<OkResponse>(`/auth/devices/${enc(id)}`),
-    signOutOthers: () => post<OkResponse>('/auth/sign-out-others'),
+    signOutOthers: (body: SignOutOthersRequest = {}) =>
+      post<OkResponse>('/auth/sign-out-others', body),
     changePassword: (body: ChangePasswordRequest) => post<OkResponse>('/auth/password', body),
+    /** Signing in by email (servers from level 3 that can send it: `signIn` in `status`). */
+    askForEmail: (body: EmailSignInRequest) => post<EmailCodeResponse>('/auth/login/email', body),
+    signInWithEmailCode: (body: EmailCodeSignInRequest) =>
+      post<AuthResponse>('/auth/login/email/code', body),
+    signInSettings: () => get<SignInSettings>('/auth/sign-in'),
+    /** To your own address as a test, or to a new one; `confirmEmail` takes the code. */
+    sendConfirmation: (body: ConfirmEmailRequest) => post<EmailCodeResponse>('/auth/email', body),
+    confirmEmail: (body: ConfirmEmailCodeRequest) => post<OkResponse>('/auth/email/confirm', body),
+    turnPasswords: (on: boolean) => put<OkResponse>('/auth/passwords', { on }),
 
     // Library
     libraryHome: () => get<LibraryHome>('/library/home'),

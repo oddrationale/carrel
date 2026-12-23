@@ -64,6 +64,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'GET /connections': () => ({ path: '/connections', other: 200 }),
   'GET /skills.zip': () => ({ path: '/skills.zip', other: 200 }),
   'GET /me': () => ({ path: '/me', other: 200 }),
+  'GET /auth/sign-in': () => ({ path: '/auth/sign-in', other: 200 }),
   'GET /auth/devices': () => ({ path: '/auth/devices', other: 200 }),
   'GET /events': () => ({ path: '/events', other: 200 }),
 
@@ -240,6 +241,20 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     other: 400,
     owner: 400,
   }),
+  // (The server of these tests can't send email, nor turn passwords off.)
+  'POST /auth/email': () => ({
+    path: '/auth/email',
+    body: { email: 'new@example.test' },
+    other: 400,
+    owner: 400,
+  }),
+  'POST /auth/email/confirm': () => ({
+    path: '/auth/email/confirm',
+    body: { request: 'x', code: '123456' },
+    other: 400,
+    owner: 400,
+  }),
+  'PUT /auth/passwords': () => ({ path: '/auth/passwords', body: { on: true }, other: 403 }),
   'POST /auth/logout': () => ({ path: '/auth/logout', other: 200 }),
   // (Which app is asking can't be looked up here, so this isn't a valid request for anyone.)
   'GET /oauth/request': () => ({ path: '/oauth/request?request=eA', other: 400, owner: 400 }),

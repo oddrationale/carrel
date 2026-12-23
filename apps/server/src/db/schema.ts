@@ -41,6 +41,10 @@ export const users = pgTable(
     /** owner: runs the server. It says nothing about whose books they see. */
     role: text('role').$type<'owner' | 'member'>().notNull().default('member'),
     createdAt: ts('created_at').notNull().defaultNow(),
+    /** When a code sent to this address came back. Until then nobody signs in with an email to it. */
+    emailConfirmedAt: ts('email_confirmed_at'),
+    /** The last sign-in with an email to this address */
+    emailUsedAt: ts('email_used_at'),
   },
   (t) => [
     uniqueIndex('users_email_idx').on(sql`lower(${t.email})`),
@@ -66,17 +70,32 @@ export const sessions = pgTable('sessions', {
 });
 
 /**
- * One-time codes to sign in with, typed or opened as a link (services/sign-in.ts). Only the hash is kept,
- * and using a code deletes it. `user_id` is null for what is about nobody yet: an invite.
+ * One-time codes, typed or opened as a link (services/sign-in.ts, services/email-codes.ts). Only the hash is kept,
+ * and using a code deletes it. `user_id` is null for what is about nobody yet: an invite, or an address without
+ * an account that someone asked a code for.
+ *
+ * recovery: made on the server, signs in. email: mailed, signs in. address: mailed, confirms `email` as someone's.
  */
-export const signInCodes = pgTable('sign_in_codes', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  kind: text('kind').$type<'recovery'>().notNull(),
-  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
-  codeHash: text('code_hash').notNull().unique(),
-  createdAt: ts('created_at').notNull().defaultNow(),
-  expiresAt: ts('expires_at').notNull(),
-});
+export const signInCodes = pgTable(
+  'sign_in_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').$type<'recovery' | 'email' | 'address'>().notNull(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull().unique(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    expiresAt: ts('expires_at').notNull(),
+    /** For mailed ones: where to */
+    email: text('email'),
+    /** Who asked: a secret only that browser or app has. The 6-digit code works with it and no other. */
+    requestHash: text('request_hash'),
+    /** The 6-digit code, hashed together with that secret, so that the hash can't be tried out */
+    shortHash: text('short_hash'),
+    /** How often a 6-digit code was tried */
+    tries: smallint('tries').notNull().default(0),
+  },
+  (t) => [index('sign_in_codes_request_idx').on(t.requestHash)],
+);
 
 /**
  * How outside agents and scripts connect (Settings, Connections): an access token the owner made, or

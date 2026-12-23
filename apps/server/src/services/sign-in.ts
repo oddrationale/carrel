@@ -3,13 +3,16 @@
  *
  * A session ends 90 days after its last use, when it's signed out, or when the password changes on another
  * device. A one-time code signs someone in without the password, once. It comes from the server's command
- * line (`sign-in-link`), as a code to type and as a link with the same code in it. Of both kinds of secret
- * only a hash is kept.
+ * line (`sign-in-link`), as a code to type and as a link with the same code in it, or in an email
+ * (email-codes.ts). Of every secret only a hash is kept.
+ *
+ * Passwords can be turned off for the whole server, when signing in by email works. That only counts while the
+ * server has settings for email: without them passwords work again, so nobody is locked out.
  */
 import type postgres from 'postgres';
 import type { Device, SessionKind } from '@carrel/shared';
 import { hashPassword, hashToken, newToken, verifyPassword } from '../lib/auth.js';
-import { badRequest, notFound } from '../lib/http.js';
+import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 import { newCode, readCode } from '../lib/one-time-code.js';
 import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
 import type { Person } from './people.js';
@@ -100,16 +103,75 @@ export async function signOutDevice(ctx: PersonCtx, id: string): Promise<void> {
 }
 
 /** Sign out everywhere but here. */
-export async function signOutOthers(ctx: PersonCtx, current: string): Promise<number> {
-  const gone = await ctx.sql`
-    delete from sessions where user_id = ${ctx.viewer.userId}::uuid and id <> ${current}::uuid`;
-  return gone.count;
+export async function signOutOthers(
+  ctx: PersonCtx,
+  current: string,
+  agentsToo = false,
+): Promise<void> {
+  const { userId } = ctx.viewer;
+  await ctx.sql.begin(async (tx) => {
+    await tx`delete from sessions where user_id = ${userId}::uuid and id <> ${current}::uuid`;
+    if (agentsToo) await disconnectAgents(tx, userId);
+  });
+}
+
+/** Within a transaction: end every connection of agents and scripts, and those being made. */
+async function disconnectAgents(tx: postgres.TransactionSql, userId: string) {
+  await tx`delete from oauth_codes where user_id = ${userId}::uuid`;
+  await tx`delete from access_tokens where user_id = ${userId}::uuid`;
+}
+
+/** Did whoever uses this device sign in in the last hour? For what a borrowed device shouldn't be enough for. */
+export async function signedInLately(ctx: PersonCtx, current: string): Promise<boolean> {
+  const [s] = await ctx.sql`
+    select 1 from sessions where id = ${current}::uuid and created_at > now() - interval '1 hour'`;
+  return !!s;
 }
 
 /** Drop what has expired. */
 export async function pruneSignIn(ctx: SystemCtx): Promise<void> {
   await ctx.sql`delete from sessions where not (${unexpired(ctx)})`;
   await ctx.sql`delete from sign_in_codes where expires_at < now()`;
+}
+
+// ---------------------------------------------------------------------------- passwords on or off
+
+/** Set to off, whether or not that counts now. */
+export async function passwordsSetOff(app: AppCtx): Promise<boolean> {
+  const [r] = await app.sql<
+    { value: unknown }[]
+  >`select value from settings where key = 'passwords'`;
+  return r?.value === 'off';
+}
+
+export const passwordsWork = async (app: AppCtx): Promise<boolean> =>
+  !app.config.mail || !(await passwordsSetOff(app));
+
+/** Refuse a password. (Android apps from before level 3 show this message only with a 403.) */
+export async function needPasswords(app: AppCtx, oldApp = false): Promise<void> {
+  if (await passwordsWork(app)) return;
+  throw new HttpError(
+    403,
+    'passwords_off',
+    oldApp
+      ? 'Passwords are turned off on this server. Close Carrel and open it again, twice if needed, to get the version that signs in by email. Or use a one-time code.'
+      : 'Passwords are turned off on this server. Get a code by email instead.',
+  );
+}
+
+export async function passwordsOn(app: AppCtx): Promise<void> {
+  await app.sql`delete from settings where key = 'passwords'`;
+}
+
+/** Only for someone who has just seen that signing in by email works, or everyone would be locked out. */
+export async function turnPasswordsOff(ctx: PersonCtx): Promise<void> {
+  if (!ctx.config.mail) throw conflict('This server can’t send email.', 'no_email');
+  const done = await ctx.sql`
+    insert into settings (key, value) select 'passwords', '"off"'::jsonb from users
+    where id = ${ctx.viewer.userId}::uuid and email_confirmed_at is not null and email_used_at is not null
+    on conflict (key) do update set value = excluded.value, updated_at = now()`;
+  if (!done.count)
+    throw conflict('Sign in by email once first, so you know that it works.', 'email_not_tried');
 }
 
 // ---------------------------------------------------------------------------- the password
@@ -126,11 +188,15 @@ async function setPassword(
   await tx`delete from sign_in_codes where user_id = ${userId}::uuid`;
 }
 
-/** Change the password. Other devices are signed out; agents stay connected. */
+/** Change the password. Other devices are signed out; agents stay connected unless asked otherwise. */
 export async function changePassword(
   ctx: PersonCtx,
   current: string,
-  req: { currentPassword: string; newPassword: string },
+  req: {
+    currentPassword: string;
+    newPassword: string;
+    disconnectAgents?: boolean | undefined;
+  },
 ): Promise<void> {
   const { userId } = ctx.viewer;
   const wrong = () => badRequest('That isn’t your current password.', 'wrong_password');
@@ -144,6 +210,7 @@ export async function changePassword(
       select 1 from users where id = ${userId}::uuid and password_hash = ${u.password_hash} for update`;
     if (!same.count) throw wrong();
     await setPassword(tx, userId, hash, current);
+    if (req.disconnectAgents) await disconnectAgents(tx, userId);
   });
 }
 
@@ -167,27 +234,50 @@ export async function makeRecoveryCode(ctx: SystemCtx, userId: string): Promise<
 export const codeLink = (publicUrl: string, code: string) =>
   `${publicUrl.replace(/\/+$/, '')}/code#${code}`;
 
-/** Sign in with a code, and with a new password if one is given. */
+/** Sign in with a code, or a link pasted for one, and with a new password if one is given. */
 export async function redeemCode(
   app: AppCtx,
   req: { code: string; newPassword?: string | undefined },
   device: NewDevice,
 ): Promise<{ token: string; user: Person }> {
-  const codeHash = hashToken(readCode(req.code));
+  const typed = req.code.slice(req.code.indexOf('#') + 1).trim();
   const useless = () =>
-    badRequest('That code doesn’t work. It may be mistyped, used or expired.', 'bad_code');
-  const [found] = await app.sql<{ user_id: string }[]>`
-    select user_id from sign_in_codes where code_hash = ${codeHash} and expires_at > now()`;
+    badRequest(
+      /^\d{3}\s?\d{3}$/.test(typed)
+        ? 'A 6-digit code only works on the screen where you asked for the email. Go back there, or open the link in the email.'
+        : 'That code doesn’t work. It may be mistyped, used or expired.',
+      'bad_code',
+    );
+  const [found] = await app.sql<{ id: string; user_id: string }[]>`
+    select id, user_id from sign_in_codes where code_hash = ${hashToken(readCode(typed))}
+      and kind in ('recovery', 'email') and user_id is not null and expires_at > now()`;
   if (!found) throw useless();
-  const hash = req.newPassword ? await hashPassword(req.newPassword) : null;
+  const done = await useCode(app, found, req.newPassword ?? null, device);
+  if (!done) throw useless();
+  return done;
+}
+
+/** Use a code up and sign its person in. Null when it was used meanwhile, or their address isn't that any more. */
+export async function useCode(
+  app: AppCtx,
+  found: { id: string; user_id: string },
+  newPassword: string | null,
+  device: NewDevice,
+): Promise<{ token: string; user: Person } | null> {
+  const hash = newPassword ? await hashPassword(newPassword) : null;
   return app.sql.begin(async (tx) => {
     // The person first, then the code, as when changing the password: whichever comes second sees the first.
     const [user] = await tx<Person[]>`
       select id, name, email, role from users where id = ${found.user_id}::uuid for update`;
-    const used = await tx`
-      delete from sign_in_codes where code_hash = ${codeHash} and expires_at > now()`;
-    if (!user || !used.count) throw useless();
+    const [code] = await tx<{ kind: string }[]>`
+      delete from sign_in_codes c using users u
+      where c.id = ${found.id}::uuid and c.user_id = u.id and c.expires_at > now()
+        and (c.kind = 'recovery' or (c.email = lower(u.email) and u.email_confirmed_at is not null))
+      returning c.kind`;
+    if (!user || !code) return null;
     if (hash) await setPassword(tx, user.id, hash, null);
+    if (code.kind === 'email')
+      await tx`update users set email_used_at = now() where id = ${user.id}::uuid`;
     const token = await createSession(tx as unknown as postgres.Sql, user.id, device);
     return { token: token!, user };
   });

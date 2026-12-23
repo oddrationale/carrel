@@ -587,6 +587,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   const onSectionLoad = (e: Event) => {
     const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail;
     const win = doc.defaultView;
+    opts.onSection?.(doc);
     doc.addEventListener('wheel', onWheel, { passive: true });
     doc.addEventListener('touchstart', onTouchStart, { passive: true });
     doc.addEventListener('touchmove', onTouchMove, { passive: !fixed });

@@ -34,6 +34,7 @@ import { BookPicker } from '../components/BookPicker';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
 import { useSnack } from '../components/Snackbar';
+import { isIOS } from '../lib/ios';
 import { usePref } from '../lib/prefs';
 import { authorLine, clock, plural } from '../lib/format';
 import { audio } from '../audio/engine';
@@ -103,6 +104,8 @@ export function LibraryPage() {
             className="searchfield w-full max-w-[640px] flex-1 basis-[320px]"
             onSubmit={(e) => {
               e.preventDefault();
+              // Put the phone's keyboard away: it covers the results.
+              if (isIOS) inputRef.current?.blur();
               void navigate({
                 search: (s) => ({ ...s, q: text.trim() || undefined }),
                 replace: true,

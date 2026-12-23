@@ -27,7 +27,7 @@ import { api, errorMessage, qk } from '../lib/api';
 import { readerRoute } from '../router';
 import { usePref } from '../lib/prefs';
 import { useIsDark } from '../lib/theme';
-import { setStatusBarColor } from '../lib/ios';
+import { isIOS, setStatusBarColor } from '../lib/ios';
 import { pct, plural } from '../lib/format';
 import { Spinner } from '../components/ui';
 import { ReadAlongBar, useReadAlong } from '../audio/ReadAlong';
@@ -155,6 +155,11 @@ function ReaderView({
     setStatusBarColor(pal.bg);
     return () => setStatusBarColor();
   }, [pal.bg, isDark]);
+  // The book scrolls inside the page; on iOS the page itself would bounce along with it.
+  useEffect(() => {
+    document.documentElement.classList.add('reader-open');
+    return () => document.documentElement.classList.remove('reader-open');
+  }, []);
 
   const host = useRef<HTMLDivElement>(null);
   const readerRef = useRef<ReaderHandle | null>(null);
@@ -167,6 +172,9 @@ function ReaderView({
   const [panel, setPanel] = useState<Panel>(null);
   const [fromHit, setFromHit] = useState(false);
   const [selection, setSelection] = useState<{ cfi: string; href: string } | null>(null);
+  /** "Listen from here" is being pressed. iOS takes the selection away as soon as something else is touched. */
+  const pressing = useRef(false);
+  const selectionGone = useRef(false);
   const say = useSnack();
 
   // ---- read-along ---------------------------------------------------------------------------
@@ -285,7 +293,18 @@ function ReaderView({
       theme,
       fontSize,
       flow,
-      onSelect: (e) => setSelection(e && { cfi: e.cfi, href: e.href }),
+      onSelect: (e) => {
+        selectionGone.current = !e;
+        if (e || !pressing.current) setSelection(e && { cfi: e.cfi, href: e.href });
+      },
+      ...(isIOS && {
+        // A quick double tap on the text zoomed the page in. Pinching still does.
+        onSection: (doc: Document) => {
+          doc.documentElement.style.touchAction = 'manipulation';
+        },
+        // Taps on the book don't reach the page around it, and the panel covers most of a phone.
+        onTap: () => setPanel((p) => (p === 'text' ? null : p)),
+      }),
       onRelocate(e) {
         latest.current = e;
         setLoc(e);
@@ -371,6 +390,13 @@ function ReaderView({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [panel]);
+
+  /** Let go of "Listen from here", perhaps without pressing it. */
+  const released = () => {
+    if (!pressing.current) return;
+    pressing.current = false;
+    if (selectionGone.current) setSelection(null);
+  };
 
   const back = () => {
     void saveNow(false);
@@ -514,9 +540,15 @@ function ReaderView({
             type="button"
             className="btn btn-primary absolute bottom-4 left-1/2 z-10 -translate-x-1/2 shadow-[var(--shadow-sheet)]"
             // Pressing it mustn't take the selection away first.
-            onPointerDown={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              pressing.current = true;
+            }}
+            onPointerUp={() => window.setTimeout(released, 400)}
+            onPointerCancel={released}
             onClick={() => {
               const at = selection;
+              pressing.current = false;
               readerRef.current?.clearSelection();
               setSelection(null);
               void along.start({ at });
@@ -775,6 +807,8 @@ function BookSearch({
         className="px-4"
         onSubmit={(e) => {
           e.preventDefault();
+          // Put the phone's keyboard away: it covers the results.
+          if (isIOS) (document.activeElement as HTMLElement | null)?.blur();
           void run(q);
         }}
       >
@@ -785,6 +819,7 @@ function BookSearch({
           <Search size={18} style={{ color: pal.muted }} />
           <input
             className="min-w-0 flex-1 bg-transparent text-body outline-none"
+            enterKeyHint="search"
             placeholder="Find words in this book"
             aria-label="Find words in this book"
             value={q}
@@ -861,8 +896,9 @@ function TextPanel({
       )
         onClose();
     };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+    // (iOS sends mouse events only for things it takes for buttons.)
+    document.addEventListener('pointerdown', onDoc);
+    return () => document.removeEventListener('pointerdown', onDoc);
   }, [onClose]);
   const i = Math.max(0, SIZES.indexOf(fontSize));
   const colourLabel = fixed ? 'Colour around the page' : 'Page colour';

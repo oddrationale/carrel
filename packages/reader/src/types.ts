@@ -158,6 +158,11 @@ export interface ReaderOptions {
   onSelect?(e: SelectionEvent | null): void;
   /** While read-along is on: a tap on a paragraph asks for the audio to jump to this span. */
   onReadAlongSeek?(e: ReadAlongSeekEvent): void;
+  /**
+   * A part of the book was put on screen, in a document of its own. For small adjustments to how it takes
+   * touches; changing its text would break saved places. The Android app's page doesn't use it.
+   */
+  onSection?(doc: Document): void;
   /** Override the `fetch` used to download the book (e.g. to add headers). */
   fetch?: typeof fetch;
 }

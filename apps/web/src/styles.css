@@ -992,6 +992,33 @@
 /* ------------------------------------------------------------------ iPhone and iPad (lib/ios.ts) */
 /* Outside the layers, so that these win over the utilities. */
 
+/* No double-tap zoom on buttons pressed twice quickly, like "Back 30 seconds". Pinching still zooms. */
+.ios {
+  touch-action: manipulation;
+}
+/* iOS zooms in on a field with smaller text and stays there. */
+.ios select {
+  font-size: 16px;
+}
+.ios.reader-open,
+.ios.reader-open body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+/* Sheets fill the part of the page that the keyboard leaves. */
+.ios .dialog-backdrop {
+  top: var(--seen-top, 0px);
+  bottom: var(--seen-bottom, 0px);
+}
+.ios.keyboard .dialog {
+  max-height: 100%;
+  padding-bottom: 0;
+}
+.ios .dialog-body,
+.ios.reader-open #reader-panel > div {
+  overscroll-behavior: contain;
+}
+
 /* A phone on its side: the player's controls beside a small cover, all on one screen. */
 @media (orientation: landscape) and (max-height: 480px) {
   .ios .player {

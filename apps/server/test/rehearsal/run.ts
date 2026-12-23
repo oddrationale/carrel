@@ -504,6 +504,9 @@ function settle(a: { status: number; body: any }) {
   return a;
 }
 
+/** What this version adds to answers that were there before. Only as additions: a value that changed is a difference. */
+const NEW_FIELDS = ['/me → .body.user.role', '/sources → .body[].person'];
+
 function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: Set<string>) {
   const all = Object.keys(was);
   // (What each version made anew has an id of its own, and a cover's address says when the book was changed.)
@@ -517,12 +520,17 @@ function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: S
   let same = 0;
   const errors = new Map<string, number>();
   const found = new Map<string, { count: number; first: string }>();
+  const added = new Set<string>();
   for (const q of all) {
     const [a, b] = [was[q], is[q]] as [
       { status: number; body: unknown },
       { status: number; body: unknown },
     ];
-    const d = differences(settle(a), settle(b)).filter((x) => !but.some((e) => x.at.endsWith(e)));
+    const d = differences(settle(a), settle(b)).filter((x) => {
+      const what = `${kindOf(q)} → ${x.at}`;
+      if (x.a === undefined && NEW_FIELDS.includes(what)) return !added.add(what);
+      return !but.some((e) => x.at.endsWith(e));
+    });
     if (!d.length) {
       same++;
       if (a.status >= 300)
@@ -536,6 +544,7 @@ function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: S
     }
   }
   check(same === all.length, `${n(all.length)} questions, ${n(same)} answers the same`);
+  for (const k of added) say(`          (new: ${k})`);
   for (const [k, c] of errors) say(`          (${n(c)} × an error in both: ${k})`);
   for (const [k, { count, first }] of [...found].slice(0, 40)) {
     say(`          differs ${n(count)} ×: ${k}`);

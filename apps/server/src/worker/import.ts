@@ -478,7 +478,9 @@ export async function importUnit(
   const known = await sql<
     { path: string; size_bytes: number; mtime_ms: number; sha256: string | null; status: string }[]
   >`
-    select path, size_bytes, mtime_ms, sha256, status from source_files where path = any(${unit.files.map((f) => f.path)})`;
+    select path, size_bytes, mtime_ms, sha256, status from source_files where path = any(${unit.files.map((f) => f.path)})
+      and (status <> 'removed'
+        or coalesce(removed_for, (select id from users where role = 'owner')) = ${ctx.viewer.userId}::uuid)`;
   const knownMap = new Map(known.map((k) => [k.path, k]));
   const triedOnce = known.some((k) => k.status === 'trying');
   const triedTwice = known.some((k) => k.status === 'trying_again');
@@ -500,13 +502,21 @@ export async function importUnit(
   // 3. Same content already among the viewer's own books? That someone else has it too is no reason to leave
   // it out, nor something to tell.
   // A copy of a book in the trash isn't imported again (restore it from the trash instead).
-  const [existing] = await sql<{ id: string; book_id: string; title: string; trashed: boolean }[]>`
-    select e.id, e.book_id, b.title, b.deleted_at is not null as trashed
+  const [existing] = await sql<
+    { id: string; book_id: string; title: string; trashed: boolean; unclaimed: boolean }[]
+  >`
+    select e.id, e.book_id, b.title, b.deleted_at is not null as trashed,
+      coalesce(e.provenance->>'madeBy', 'import') = 'import'
+        and not exists (select 1 from source_files s where s.edition_id = e.id) as unclaimed
     from editions e join books b on b.id = e.book_id where e.content_hash = ${contentHash}
       and ${ownBook(ctx, 'b')} and ${followsBook(ctx, 'e')}
     order by (b.deleted_at is null) desc limit 1`;
   if (existing) {
-    const samePath = unit.files.every((f, i) => knownMap.get(f.path)?.sha256 === shas[i]);
+    // Imported before, from a source that isn't one any more: this is where it came from, or is now.
+    if (existing.unclaimed)
+      await sql`update editions set source_id = ${source.id}::uuid where id = ${existing.id}::uuid`;
+    const samePath =
+      existing.unclaimed || unit.files.every((f, i) => knownMap.get(f.path)?.sha256 === shas[i]);
     if (!samePath && !existing.trashed) {
       await addNeedsLook(ctx, {
         kind: 'duplicate',

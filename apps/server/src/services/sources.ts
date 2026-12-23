@@ -1,8 +1,10 @@
 import { readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import type postgres from 'postgres';
 import type { Job, Source, CreateSourceRequest } from '@carrel/shared';
 import type { AppCtx, Ctx, PersonCtx } from './context.js';
 import { audienceOfJob, checkRunsServer, ownJob, whoRunsServer } from './access.js';
+import { personById } from './people.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
 import { publish } from '../lib/events.js';
 
@@ -15,6 +17,9 @@ interface SourceRow {
   error: string | null;
   last_scan_at: Date | null;
   book_count: number;
+  user_id: string;
+  person_name: string;
+  person_removed: boolean;
 }
 
 function sourceFromRow(r: SourceRow): Source {
@@ -25,27 +30,28 @@ function sourceFromRow(r: SourceRow): Source {
     label: r.label,
     status: r.status,
     bookCount: r.book_count,
+    person: { id: r.user_id, name: r.person_name, removed: r.person_removed },
   };
   if (r.last_scan_at) s.lastScanAt = r.last_scan_at.toISOString();
   if (r.error) s.error = r.error;
   return s;
 }
 
+const sourceRows = (ctx: Ctx, id?: string) => ctx.sql<SourceRow[]>`
+  select s.*, u.name as person_name, u.removed_at is not null as person_removed,
+    (select count(distinct e.book_id)::int from editions e join books b on b.id = e.book_id
+      where e.source_id = s.id and b.owner_id = s.user_id and b.deleted_at is null) as book_count
+  from sources s join users u on u.id = s.user_id
+  ${id ? ctx.sql`where s.id = ${id}::uuid` : ctx.sql``} order by s.created_at`;
+
 export async function listSources(ctx: PersonCtx): Promise<Source[]> {
   checkRunsServer(ctx);
-  const rows = await ctx.sql<SourceRow[]>`
-    select s.*, (select count(distinct e.book_id)::int from editions e join books b on b.id = e.book_id
-      where e.source_id = s.id and b.owner_id = s.user_id and b.deleted_at is null) as book_count
-    from sources s order by s.created_at`;
-  return rows.map(sourceFromRow);
+  return (await sourceRows(ctx)).map(sourceFromRow);
 }
 
 export async function getSource(ctx: Ctx, id: string): Promise<Source> {
   checkRunsServer(ctx);
-  const rows = await ctx.sql<SourceRow[]>`
-    select s.*, (select count(distinct e.book_id)::int from editions e join books b on b.id = e.book_id
-      where e.source_id = s.id and b.owner_id = s.user_id and b.deleted_at is null) as book_count
-    from sources s where s.id = ${id}::uuid`;
+  const rows = await sourceRows(ctx, id);
   if (!rows[0]) throw notFound('Source not found.');
   return sourceFromRow(rows[0]);
 }
@@ -97,18 +103,56 @@ export async function browse(
   return { dirs, path: r };
 }
 
-/** Watch a folder. What's in it is added to the library of whoever adds it. */
+const within = (inner: string, outer: string) =>
+  inner === outer || inner.startsWith(outer === path.sep ? outer : outer + path.sep);
+
+/**
+ * A folder of someone else's that this one is, is inside of or has inside it, whatever links lead there. A file has
+ * one row in `source_files`, and goes to one library: which one must not depend on which folder was looked at first.
+ */
+export async function overlapping(
+  app: AppCtx,
+  folder: string,
+  userId: string,
+): Promise<{ label: string; person: string } | null> {
+  const here = await realpath(folder).catch(() => folder);
+  const others = await app.sql<{ path: string; label: string; person: string }[]>`
+    select s.path, s.label, u.name as person from sources s join users u on u.id = s.user_id
+    where s.user_id <> ${userId}::uuid order by s.created_at`;
+  for (const o of others) {
+    const abs = await absSourcePath(app.config.sourcesDir, o.path);
+    const there = await realpath(abs).catch(() => abs);
+    if (within(here, there) || within(there, here)) return o;
+  }
+  return null;
+}
+
+/** Watch a folder. What's in it is added to the library of the person given, or of whoever adds it. */
 export async function addSource(ctx: PersonCtx, req: CreateSourceRequest): Promise<Source> {
   checkRunsServer(ctx);
-  const { rel } = await resolveSourcePath(ctx.config.sourcesDir, req.path);
+  const person = req.personId ?? ctx.viewer.userId;
+  if (!(await personById(ctx, person))) throw notFound('Nobody here has that id.');
+  const { abs, rel } = await resolveSourcePath(ctx.config.sourcesDir, req.path);
   const label = req.label?.trim() || (rel === '.' ? 'Sources' : path.basename(rel));
   const kind = req.kind ?? 'folder';
-  const ins = await ctx.sql<{ id: string }[]>`
-    insert into sources (user_id, path, kind, label) values (${ctx.viewer.userId}::uuid, ${rel}, ${kind}, ${label})
-    on conflict (path) do nothing returning id`;
-  if (!ins[0]) throw conflict('That folder is already a source.', 'already_exists');
+  const id = await ctx.sql.begin(async (tx) => {
+    // (One at a time, so that two at once see each other.)
+    await tx`select pg_advisory_xact_lock(727005)`;
+    const [same] = await tx`select 1 from sources where path = ${rel}`;
+    if (same) throw conflict('That folder is already a source.', 'already_exists');
+    const other = await overlapping({ ...ctx, sql: tx as unknown as postgres.Sql }, abs, person);
+    if (other)
+      throw conflict(
+        `That folder overlaps with “${other.label}”, whose books go to ${other.person}. Two people’s folders can’t be inside each other. Choose another folder, or remove that source first.`,
+        'overlaps',
+      );
+    const [s] = await tx<{ id: string }[]>`
+      insert into sources (user_id, path, kind, label) values (${person}::uuid, ${rel}, ${kind}, ${label})
+      returning id`;
+    return s!.id;
+  });
   void publish(ctx.sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);
-  return getSource(ctx, ins[0].id);
+  return getSource(ctx, id);
 }
 
 export async function deleteSource(ctx: PersonCtx, id: string): Promise<void> {
@@ -196,6 +240,11 @@ export async function requestScan(ctx: Ctx, sourceId?: string): Promise<Job> {
   let label = 'Scanning all sources';
   if (sourceId) {
     const src = await getSource(ctx, sourceId);
+    if (src.person!.removed)
+      throw conflict(
+        `${src.person!.name} was removed, so this folder isn’t scanned.`,
+        'person_removed',
+      );
     label = `Scanning ${src.label}`;
   }
   const key = sourceId ?? 'all';

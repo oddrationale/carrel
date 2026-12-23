@@ -70,6 +70,8 @@ Edit `.env`:
 - `PUBLIC_URL`: the address you'll open Carrel at, e.g. `https://books.example.com`. For a quick
   try on your own network, use `http://<your-server>:3000`. An `https://` address turns on secure
   cookies, and those won't work over plain HTTP.
+- `SMTP_HOST` and the four settings below it (optional): a mail server, for signing in with a code by
+  email instead of a password.
 
 To reach Carrel on port 3000 without a reverse proxy, set `TRUSTED_PROXIES=0` in `.env` and copy the
 example override:

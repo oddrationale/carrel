@@ -1,0 +1,29 @@
+--- a/paginator.js (upstream 78914aef4466eb960965702401634c2cb348e9b1)
++++ b/paginator.js (carrel)
+@@ -218,6 +218,8 @@
+     #column = true
+     #size
+     #layout = {}
++    // [carrel] whether the frame has its chapter: until then its document may not have a body
++    loaded = false
+     constructor({ container, onExpand }) {
+         this.container = container
+         this.onExpand = onExpand
+@@ -255,6 +257,7 @@
+         return new Promise(resolve => {
+             this.#iframe.addEventListener('load', () => {
+                 const doc = this.document
++                this.loaded = true
+                 afterLoad?.(doc)
+ 
+                 // it needs to be visible for Firefox to get computed style
+@@ -752,7 +755,8 @@
+         return { height, width, margin, gap, columnWidth }
+     }
+     render() {
+-        if (!this.#view) return
++        // [carrel] a chapter that is still loading is laid out, with the size of that moment, once it has
++        if (!this.#view?.loaded) return
+         this.#view.render(this.#beforeRender({
+             vertical: this.#vertical,
+             rtl: this.#rtl,

@@ -32,6 +32,9 @@ Not included: `comic-book.js`, `fb2.js`, `mobi.js`, `pdf.js`, `tts.js`, `footnot
 - `fixed-layout.js`: two small fixes, marked `[carrel]`: two centred pages in a row are two spreads (the
   second used to take the place of the first), and going to the other page of the spread on screen lasts
   past the next resize. The exact diff is `carrel-fixed-layout.patch`.
+- `paginator.js`: one small fix, marked `[carrel]`: a change of size while a chapter is still loading waits
+  for the chapter, instead of laying out a document without a body (`Cannot destructure property 'style'`).
+  The exact diff is `carrel-paginator.patch`, and `test/loading.test.mjs` covers it.
 - `*.d.ts` files (`view.d.ts`, `epubcfi.d.ts`, `overlayer.d.ts`, `search.d.ts`, `text-walker.d.ts`) are hand-written,
   partial type declarations added by Carrel. They are not part of upstream.
 
@@ -40,6 +43,6 @@ Not included: `comic-book.js`, `fb2.js`, `mobi.js`, `pdf.js`, `tts.js`, `footnot
 1. `git clone https://github.com/johnfactotum/foliate-js && git -C foliate-js checkout <commit>`
 2. Copy the files listed above over these ones.
 3. Re-apply `carrel-view.patch` (`patch -p1 view.js < carrel-view.patch` style, or by hand) and
-   `carrel-fixed-layout.patch` the same way. `src/fixed.ts` relies on how `fixed-layout.js` lays out its
+   `carrel-fixed-layout.patch` and `carrel-paginator.patch` the same way. `src/fixed.ts` relies on how `fixed-layout.js` lays out its
    frames: `test/fixed.test.mjs` shows whether that still holds.
 4. Update the commit above, then `pnpm --filter @carrel/reader build && pnpm --filter @carrel/reader test`.

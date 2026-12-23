@@ -42,7 +42,7 @@ The tests write screenshots (390×844 @2x) to `data/reader-shots/` (`ra-*.png` f
 need `playwright-core` (`PLAYWRIGHT_CORE=/path/to/playwright-core`) and Chromium
 (`CHROMIUM=/path/to/chrome`, or the default `~/.cache/ms-playwright/chromium-*`; `mise run setup:browser`).
 `render.test.mjs` uses Moby-Dick (Gutenberg), `read-along` and `pages*` Standard Ebooks' *Alice's Adventures in
-Wonderland*; both are downloaded once into `~/.cache/carrel/test-books/`. `fixed.test.mjs` and `hostile.test.mjs` make their own books.
+Wonderland*; both are downloaded once into `~/.cache/carrel/test-books/`. `fixed.test.mjs`, `hostile.test.mjs` and `loading.test.mjs` make their own books.
 The pages are served with the server's own content policy (`apps/server/src/api/csp.ts`). `read-along.test.mjs`
 imports the server's `apps/server/src/worker/epub.ts` directly (Node 24 strips the types) to check
 that every paragraph the server extracts is found with the same text at the same index here.

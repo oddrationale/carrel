@@ -15,6 +15,7 @@ const tests = [
   'pages-voice',
   'fixed',
   'hostile',
+  'loading',
 ];
 const testTasks = Object.fromEntries(
   tests.map((name) => [

@@ -4,12 +4,23 @@
  *   mise run release [-- --dry-run]
  *
  * It starts CI on the release pull request (GitHub leaves that to somebody, because a workflow made the pull
- * request), waits for it, merges, and waits until the image, the APK and the notes are published. It can be
- * run again at any point. Nothing reaches the server or a phone: that is `mise run release:live`.
+ * request), asks Codex to review it if it hasn't, waits for both, merges, and waits until the image, the APK
+ * and the notes are published. It can be run again at any point. Nothing reaches the server or a phone:
+ * that is `mise run release:live`.
  */
 import { pathToFileURL } from 'node:url';
 import { gitHub, GitHubError, REPO, type GitHub } from './github.ts';
-import { mainRed, RED, REQUIRED, readPull, readiness, labelLater } from './pr.ts';
+import {
+  askCodex,
+  askedCodex,
+  codexState,
+  mainRed,
+  RED,
+  REQUIRED,
+  readPull,
+  readiness,
+  labelLater,
+} from './pr.ts';
 
 const PENDING = 'autorelease: pending';
 /** What release-please calls its branch, with the package-name of release-please-config.json. */
@@ -48,6 +59,8 @@ interface Release {
 }
 
 const MINUTE = 60_000;
+/** How long to wait for the review Codex was asked for, before stopping. */
+const CODEX_MINUTES = 20;
 
 async function until<T>(
   deps: CutDeps,
@@ -99,22 +112,47 @@ async function releasePull(deps: CutDeps, dryRun = false): Promise<Pull | undefi
     return undefined;
   });
   const pulls = await deps.gh.api<Pull[]>('GET', '/pulls?state=open&base=main&per_page=100');
-  return pulls.find(
+  const oddities = (p: Pull) => [
+    ...(p.user?.login === 'github-actions[bot]' ? [] : [`it is by ${p.user?.login ?? 'nobody'}`]),
+    ...(p.head.ref === RELEASE_BRANCH ? [] : [`its branch is "${p.head.ref}"`]),
+    ...(p.labels.some((l) => l.name === PENDING) ? [] : [`it has no label "${PENDING}"`]),
+  ];
+  // Anybody can open a pull request from a fork: those never count.
+  const ours = pulls.filter((p) => p.head.repo?.full_name === REPO);
+  const pull = ours.find((p) => !oddities(p).length);
+  if (pull) return pull;
+  // Not "nothing to release" when there is one that looks different from what this expects.
+  const odd = ours.find(
     (p) =>
-      p.user?.login === 'github-actions[bot]' &&
-      p.head.repo?.full_name === REPO &&
-      p.head.ref === RELEASE_BRANCH &&
-      p.labels.some((l) => l.name === PENDING),
+      p.head.ref.startsWith('release-please--') ||
+      p.labels.some((l) => l.name === PENDING) ||
+      p.title.startsWith('chore(main): release '),
   );
+  if (odd)
+    throw new Stop(
+      `A release pull request is open, but not as expected: ${oddities(odd).join(', ')}. Nothing was merged. Look at ${odd.html_url}. If release-please made it, apps/admin/src/release/cut.ts has to learn what it looks like now.`,
+    );
+  return undefined;
 }
 
 async function passCi(deps: CutDeps, pull: Pull, version: string) {
   const started = new Set<number>();
   let reopened = false;
+  let looked = false;
+  let told = false;
   const since = deps.now();
   await until(deps, 40, 'CI on the release pull request', async () => {
     const pr = await readPull(deps.gh, pull.number, version);
     if (pr.headSha !== pull.head.sha) throw new Stop('The release changed. Run this again.');
+    // Codex doesn't look at a bot's pull request by itself. Once for each commit, also when run again.
+    const ask = !looked && codexState(pr) !== 'done' && !askedCodex(pr);
+    looked = true;
+    if (ask) {
+      await askCodex(deps.gh, pull.number, pr.headSha);
+      deps.say('Asked Codex to review the release pull request.');
+      // What was read before the question can't be judged any more: an older "usage limits" would count.
+      return undefined;
+    }
     const runs = await runsOf(deps.gh, `runs?head_sha=${pull.head.sha}&per_page=100`);
     for (const run of runs.filter(
       (r) =>
@@ -143,6 +181,11 @@ async function passCi(deps: CutDeps, pull: Pull, version: string) {
       REQUIRED.every((name) => wanted.some((c) => c.name === name && c.state === 'passed'))
     ) {
       const { missing, later } = readiness(pr, new Date(deps.now()), await mainRed(deps.gh));
+      if (!later && codexState(pr) === 'waiting' && deps.now() - since < CODEX_MINUTES * MINUTE) {
+        if (!told) deps.say('CI passed. Waiting for Codex…');
+        told = true;
+        return undefined;
+      }
       if (missing.length) throw new Stop(missing.join('\n'));
       if (later) await labelLater(deps.gh, pull.number);
       return true;

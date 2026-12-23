@@ -72,7 +72,7 @@ function world(w: World = {}) {
       if (last.endsWith('Dockerfile')) return `ARG CARREL_VERSION=${version(last)}`;
       if (last.endsWith('app.config.ts')) return `const EAS_PROJECT_ID = '${'a'.repeat(36)}';`;
       if (last.endsWith('docker-compose.yml'))
-        return `image: ghcr.io/oddrationale/carrel:${version(last)} ${version(last) === '0.5.0' ? (w.compose ?? '') : ''}`;
+        return `image: \${CARREL_IMAGE:-ghcr.io/oddrationale/carrel:${version(last)}} ${version(last) === '0.5.0' ? (w.compose ?? '') : ''}`;
       return '';
     }
     throw new Error(`git ${args.join(' ')}`);

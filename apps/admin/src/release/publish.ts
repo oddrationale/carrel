@@ -44,7 +44,7 @@ export function readableNotes(
     .trim();
   const newApp = previousRuntime !== facts.android.runtimeVersion;
   const updating = [
-    `- **Server:** \`git pull\`, then \`docker compose up -d\` ([how to update](${WIKI}/Deploying#updating)). The image is \`${facts.image}:${facts.version}\`.`,
+    `- **Server:** \`git fetch --tags && git switch --detach v${facts.version}\`, then \`docker compose up -d\` ([how to update](${WIKI}/Deploying#updating)). The image is \`${facts.image}:${facts.version}\`.`,
     changes.migrations.length
       ? '- **Database:** it is updated when the server starts. Make a backup first (Settings → Backups).'
       : '- **Database:** nothing changes, so you can go back to the version before at any time.',
@@ -85,7 +85,8 @@ async function main(notesFile: string) {
         .digest('hex'),
     },
   };
-  if (!apk.includes(facts.version)) throw new Error(`${apk} isn't version ${facts.version}`);
+  if (apk !== `carrel-${facts.version}.apk`)
+    throw new Error(`${apk} isn't version ${facts.version}`);
   const previous = git('describe', '--tags', '--abbrev=0', '--match', 'v*', `${facts.commit}^`);
   const res = await fetch(
     `https://github.com/${need('GH_REPO')}/releases/download/${previous}/release.json`,

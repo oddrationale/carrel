@@ -148,7 +148,9 @@ export async function servedUpdate(
   });
   if (res.status === 204) return null;
   if (!res.ok) throw new Stop(`Expo answered ${res.status}. Try again later.`);
-  const part = /name="manifest"[^]*?\r?\n\r?\n(\{.*\})\r?\n/.exec(await res.text())?.[1];
+  const body = await res.text();
+  if (/name="directive"[^]*?"type"\s*:\s*"rollBackToEmbedded"/.test(body)) return null;
+  const part = /name="manifest"[^]*?\r?\n\r?\n(\{.*\})\r?\n/.exec(body)?.[1];
   if (!part) throw new Stop('Expo sent no release manifest. Check the production channel.');
   const manifest = JSON.parse(part) as {
     metadata: { updateGroup: string };
@@ -302,7 +304,11 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
     );
   const facts = await readRelease(deps, version);
   if (facts.commit !== commit) throw new Stop(`Release ${version} was made from another commit.`);
-  if (!deps.git('show', 'HEAD:docker-compose.yml').includes(`${facts.image}:${version}`))
+  if (
+    !deps
+      .git('show', 'HEAD:docker-compose.yml')
+      .includes(`CARREL_IMAGE:-${facts.image}:${version}}`)
+  )
     throw new Stop(`docker-compose.yml at v${version} doesn't name the image of ${version}.`);
 
   const live = deps.git('rev-parse', `origin/${BRANCH}`);
@@ -485,9 +491,10 @@ export async function goBack(deps: LiveDeps, options: Options): Promise<void> {
     throw new Stop(
       'Going back across 0018 needs the old worker kept stopped while anyone is removed. Leave 0018 installed. See Deploying → Going back.',
     );
-  const previous = deps.git('show', `${to}:docker-compose.yml`).includes('ghcr.io/')
-    ? await readRelease(deps, version)
-    : null;
+  // The last source build predates release.json. Check every published image by digest.
+  const source =
+    version === '0.1.0' && /^    build: \.$/m.test(deps.git('show', `${to}:docker-compose.yml`));
+  const previous = source ? null : await readRelease(deps, version);
   if (previous && previous.commit !== to)
     throw new Stop('The earlier image belongs to another commit.');
   if (changes.migrations.length && !options.accept.includes('database'))
@@ -512,7 +519,7 @@ export async function goBack(deps: LiveDeps, options: Options): Promise<void> {
   deps.state.write(current, { ...state, back: 'started' });
   await moveServer(deps, live, to, version, down);
   if (!(await deps.command('mise', 'run', 'check:live')))
-    throw new Stop(`The server runs ${version}, but the look at it failed (above).`);
+    throw new Stop(`The server runs ${version}, but the look at it failed.`);
 
   await healthy(deps, to, version);
   const update = state.update;

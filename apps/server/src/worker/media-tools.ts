@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { clip, LONGEST } from '../lib/normalize.js';
 
 const exec = promisify(execFile);
 
@@ -14,7 +15,8 @@ export interface ProbeResult {
 function lowerTags(t: Record<string, unknown> | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(t ?? {}))
-    if (typeof v === 'string' && v.trim()) out[k.toLowerCase()] = v.trim();
+    if (typeof v === 'string' && v.trim())
+      out[k.toLowerCase()] = clip(v.trim(), LONGEST.description);
   return out;
 }
 

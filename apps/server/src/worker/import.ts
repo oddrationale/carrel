@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { constants as fsc } from 'node:fs';
-import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
 import type { AppCtx, PersonCtx, SystemCtx } from '../services/context.js';
@@ -17,9 +17,11 @@ import { log } from '../lib/log.js';
 import {
   authorSurname,
   bookKey,
+  clip,
   coverColors,
   decideLink,
   cleanTitle,
+  LONGEST,
   normalizeTitle,
   safeSegment,
   sortTitle,
@@ -173,6 +175,67 @@ async function addMissingCover(ctx: PersonCtx, unit: Unit): Promise<void> {
   }
 }
 
+/** Most authors, narrators and other lists of names have a few. */
+const MOST_NAMES = 100;
+
+/**
+ * What a file said, in what the library can hold: Postgres takes no NUL characters, and nothing about a book
+ * is longer than LONGEST. The text itself is kept whole.
+ */
+export function withinLimits(p: Parsed): Parsed {
+  const line = (s: string, max: number) => clip(s.replaceAll('\0', ''), max);
+  const names = (list: string[]) =>
+    list
+      .slice(0, MOST_NAMES)
+      .map((s) => line(s, LONGEST.name).trim())
+      .filter(Boolean);
+  const { meta } = p;
+  return {
+    ...p,
+    titles: p.titles.map((s) => line(s, LONGEST.title)),
+    editionTitle: line(p.editionTitle, LONGEST.title),
+    authors: names(p.authors),
+    narrators: names(p.narrators),
+    meta: {
+      ...meta,
+      ...(meta.title ? { title: line(meta.title, LONGEST.title) } : {}),
+      ...(meta.description ? { description: line(meta.description, LONGEST.description) } : {}),
+      ...(meta.language ? { language: line(meta.language, LONGEST.other) } : {}),
+      ...(meta.series
+        ? { series: { ...meta.series, name: line(meta.series.name, LONGEST.other) } }
+        : {}),
+      ...(meta.tags ? { tags: names(meta.tags) } : {}),
+      ...(meta.identifiers
+        ? {
+            identifiers: Object.fromEntries(
+              Object.entries(meta.identifiers)
+                .slice(0, MOST_NAMES)
+                .map(([k, v]) => [line(k, LONGEST.other), line(v, LONGEST.other)]),
+            ),
+          }
+        : {}),
+    },
+    toc: p.toc.map((t) => ({
+      ...t,
+      label: line(t.label, LONGEST.other),
+      href: t.href.replaceAll('\0', ''),
+    })),
+    spine: p.spine.map((t) => ({
+      ...t,
+      label: line(t.label, LONGEST.other),
+      href: t.href.replaceAll('\0', ''),
+    })),
+    segments: p.segments.map((t) => ({
+      ...t,
+      chapterLabel: line(t.chapterLabel, LONGEST.other),
+      spineHref: t.spineHref.replaceAll('\0', ''),
+      text: t.text.replaceAll('\0', ''),
+    })),
+    chapters: p.chapters.map((t) => ({ ...t, title: line(t.title, LONGEST.other) })),
+    tracks: p.tracks.map((t) => ({ ...t, title: line(t.title, LONGEST.other) })),
+  };
+}
+
 /** Calibre's metadata.opf is a few KB. */
 const MAX_OPF = 5 * 1024 * 1024;
 
@@ -201,7 +264,9 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
         delete base.meta.year;
       if (r.meta.title) base.titles.push(r.meta.title);
       // Some files put every author in one name.
-      base.authors = r.meta.authors.flatMap((a) => (a.includes(',') ? splitPeople(a) : [a]));
+      base.authors = r.meta.authors
+        .slice(0, MOST_NAMES)
+        .flatMap((a) => (a.includes(',') ? splitPeople(a) : [a]));
       base.narrators = r.meta.narrators;
       base.toc = r.toc;
       base.spine = r.spine;
@@ -295,7 +360,9 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
   }
   if (unit.asin) base.meta.identifiers = { ...base.meta.identifiers, asin: unit.asin };
 
-  base.titles = base.titles.map((s) => cleanTitle(s.replace(/\s+/g, ' '))).filter(Boolean);
+  base.titles = base.titles
+    .map((s) => cleanTitle(s.replaceAll('\0', '').replace(/\s+/g, ' ')))
+    .filter(Boolean);
   if (!base.titles.length) {
     base.titleMissing = true;
     base.titles.push(
@@ -303,7 +370,7 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
     );
   }
   base.editionTitle = base.titles[0]!;
-  return base;
+  return withinLimits(base);
 }
 
 /**
@@ -686,6 +753,11 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
     sha: string;
     index: number;
   }[] = [];
+  const undo = async () => {
+    for (const c of copied) await rm(c.abs, { force: true }).catch(() => {});
+    // (Only when it's empty.)
+    if (isNewBook) await rmdir(folderAbs).catch(() => {});
+  };
   try {
     if (unit.files.length === 1) {
       const src = unit.files[0]!;
@@ -719,7 +791,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
       }
     }
   } catch (e) {
-    for (const c of copied) await rm(c.abs, { force: true }).catch(() => {});
+    await undo();
     throw e;
   }
 
@@ -771,7 +843,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
       }
     });
   } catch (e) {
-    for (const c of copied) await rm(c.abs, { force: true }).catch(() => {});
+    await undo();
     throw e;
   }
 

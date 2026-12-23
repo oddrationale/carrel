@@ -2,6 +2,7 @@
  * EPUB parsing: OPF metadata, cover, TOC (nav or NCX), and paragraph text for full-text search.
  * hrefs are paths inside the EPUB zip (e.g. "OEBPS/text/ch01.xhtml#c1"), which is what foliate-js resolves.
  */
+import { clip, LONGEST } from '../lib/normalize.js';
 import { XMLParser } from 'fast-xml-parser';
 import { Parser } from 'htmlparser2';
 import path from 'node:path';
@@ -172,7 +173,7 @@ export function parseOpfMetadata(opfXml: string): { meta: BookMeta; doc: XNode }
       if (Number.isFinite(pos)) series.index = pos;
     }
   }
-  const desc = text(arr(md.description)[0]);
+  const desc = clip(text(arr(md.description)[0]) ?? '', LONGEST.description);
   const meta: BookMeta = {
     authors,
     narrators,

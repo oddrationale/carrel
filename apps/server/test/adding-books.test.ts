@@ -91,6 +91,24 @@ describe.each([
     await expect(add(file)).rejects.toThrow(/409 .*"duplicate"/);
   });
 
+  it('files whose details are far too long, without keeping anyone waiting', async () => {
+    const start = performance.now();
+    const text = epub('('.repeat(200_000), `Ada ${' '.repeat(200_000)}Quill`, ['Hello there.']);
+    const { book } = await add(['long.epub', text]);
+    expect(book.title).toBe('('.repeat(500));
+    const spoken = audio('long.mp3', `Gull${' '.repeat(100_000)}Songs`, '['.repeat(100_000), 350);
+    expect((await add(['long.mp3', spoken])).book.title).toBe('Gull');
+    expect(performance.now() - start).toBeLessThan(10_000);
+  });
+
+  it('a title in any alphabet, and details the database can’t hold', async () => {
+    const { book } = await add(['night.epub', epub('夜'.repeat(120), 'Ada Quill', ['High.'])]);
+    expect(book.title).toBe('夜'.repeat(120));
+    const nul = await add(['nul.epub', epub('No\0thing', 'Ada\0 Quill', ['Hel\0lo.'])]);
+    expect(nul.book.title).toBe('Nothing');
+    expect(waiting()).toEqual([]);
+  });
+
   it('a PDF', async () => {
     const { book } = await add(['charts.pdf', await pdf('Sea Charts')]);
     expect(book).toMatchObject({ title: 'Sea Charts', joined: false });

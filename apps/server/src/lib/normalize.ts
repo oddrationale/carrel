@@ -2,6 +2,21 @@
  * Title/author normalization and linking rules (wiki: First-build-plan, "Import and linking details").
  */
 
+/**
+ * The most Carrel keeps of what a file says about itself. Real titles and names are far shorter, and a file
+ * from anywhere may hold megabytes: the patterns below take the square of the length, on the server's one thread.
+ */
+export const LONGEST = { title: 500, name: 300, people: 2000, description: 20_000, other: 500 };
+
+/** The start of a text, never ending in half an emoji. */
+export const clip = (s: string, max: number): string =>
+  s.length > max
+    ? s
+        .slice(0, max)
+        .replace(/[\ud800-\udbff]$/, '')
+        .trimEnd()
+    : s;
+
 const ARTICLES = /^(the|a|an)\s+/;
 
 export function stripDiacritics(s: string): string {
@@ -17,7 +32,7 @@ export function stripDiacritics(s: string): string {
  *   "Great Demo! How To Create…" -> "great demo" (a "!" or "?" mid-title starts a subtitle too)
  */
 export function normalizeTitle(title: string): string {
-  let s = stripDiacritics(title).toLowerCase().trim();
+  let s = stripDiacritics(clip(title, LONGEST.title)).toLowerCase().trim();
   s = s.replace(/[’‘`]/g, "'");
   // bracketed notes: (Unabridged), [Dramatized], (Version 2), {..}
   s = s.replace(/[([{][^)\]}]*[)\]}]/g, ' ');
@@ -39,11 +54,12 @@ export function normalizeTitle(title: string): string {
  *   "A Wizard of Earthsea (Unabridged)" -> "A Wizard of Earthsea"
  */
 export function cleanTitle(title: string): string {
-  const s = title
+  const start = clip(title.trimStart(), LONGEST.title);
+  const s = start
     .replace(/\s*[([]\s*unabridged\s*[)\]]/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return s || title.trim();
+  return s || start.trim();
 }
 
 const SUFFIX = /^(jr|sr|ii|iii|iv|inc|llc|ltd)\.?$/i;
@@ -77,7 +93,9 @@ export function displayAuthorName(name: string): string {
 /** "Herman Melville" -> "melville"; "Melville, Herman" -> "melville"; "Arthur Conan Doyle" -> "doyle" */
 export function authorSurname(name: string | undefined | null): string {
   if (!name) return '';
-  const s = displayAuthorName(stripDiacritics(name).replace(/\s*\([^)]*\)\s*/g, ' '))
+  const s = displayAuthorName(
+    stripDiacritics(clip(name, LONGEST.people)).replace(/\s*\([^)]*\)\s*/g, ' '),
+  )
     // What is left after a comma is a suffix or another person.
     .split(',')[0]!
     .replace(/\b(jr|sr|ii|iii|iv|phd|md)\.?$/i, '')
@@ -114,7 +132,7 @@ const MAIN_ROLE = /^(author|writer|narrator|reader|read by)/i;
  */
 export function splitPeople(s: string | undefined, opts: { listed?: boolean } = {}): string[] {
   const people: { name: string; main: boolean }[] = [];
-  for (const chunk of (s ?? '').split(/\s*(?:;|\/|&| and )\s*/i)) {
+  for (const chunk of clip(s ?? '', LONGEST.people).split(/\s*(?:;|\/|&| and )\s*/i)) {
     const parts = chunk
       .split(',')
       .map((x) => x.trim().replace(/\s+/g, ' '))
@@ -176,7 +194,7 @@ export function bookKey(title: string, firstAuthor?: string | null): BookKey {
 
 /** A whole title for comparing, subtitle included: "The Tao of Seneca: Volume 2" -> "tao of seneca volume 2". */
 function wholeTitle(title: string): string {
-  return stripDiacritics(title)
+  return stripDiacritics(clip(title, LONGEST.title))
     .toLowerCase()
     .replace(/[([{][^)\]}]*[)\]}]/g, ' ')
     .replace(/\b(unabridged|abridged)\b/g, ' ')
@@ -321,15 +339,19 @@ export function coverColors(title: string): { color: string; ink: string } {
   return { color, ink };
 }
 
+/** Bytes a file system takes for one name (255), less what Carrel puts after a title: " [<book id>]". */
+const SEGMENT_BYTES = 200;
+
 /** Safe single path segment for library folders. */
 export function safeSegment(s: string, max = 80): string {
-  const cleaned = stripDiacritics(s)
+  const cleaned = stripDiacritics(clip(s, 1000))
     // oxlint-disable-next-line no-control-regex -- control characters can't go in file names
     .replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ')
     .replace(/\s+/g, ' ')
-    .replace(/^\.+/, '')
-    .trim();
-  const cut = cleaned.length > max ? cleaned.slice(0, max).trim() : cleaned;
+    .replace(/^[. ]+/, '');
+  let cut = clip(cleaned, max).trim();
+  // Letters outside the Latin alphabet take up to four bytes each.
+  while (Buffer.byteLength(cut) > SEGMENT_BYTES) cut = clip(cut, cut.length - 1);
   return cut || 'Unknown';
 }
 

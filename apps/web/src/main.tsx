@@ -5,6 +5,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import './styles.css';
 import { queryClient, setUnauthorizedHandler, qk } from './lib/api';
 import { router } from './router';
+import { ReloadBar } from './components/ReloadBar';
 import { SnackbarProvider } from './components/Snackbar';
 
 setUnauthorizedHandler(() => {
@@ -20,6 +21,7 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <SnackbarProvider>
         <RouterProvider router={router} />
+        <ReloadBar />
       </SnackbarProvider>
     </QueryClientProvider>
   </StrictMode>,

@@ -14,6 +14,8 @@ import {
 import { KEYS, storage } from '@/lib/storage';
 import { fetchWithTimeout } from '@/lib/url';
 
+import { setAppTooOld } from './appVersion';
+
 export type CarrelClient = ReturnType<typeof createClient>;
 
 interface Session {
@@ -65,6 +67,7 @@ export function clientFor(
     credentials: 'omit',
     fetch: timeoutFetch,
     onUnauthorized: onUnauthorized ? () => onUnauthorized() : undefined,
+    onTooOld: () => setAppTooOld(true),
   });
 }
 

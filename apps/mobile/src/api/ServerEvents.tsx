@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { openEventStream } from '@/lib/sse';
+import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
 
 import { isActiveJob, useInvalidateLibrary } from './queries';
@@ -54,6 +55,7 @@ export function ServerEvents() {
         if (type === 'library') onLibrary((JSON.parse(data) as LibraryEvent).reason);
       },
       {
+        headers: LEVEL_HEADERS,
         // After a reconnect, catch up on anything missed.
         onOpen: () => invalidate('book'),
       },

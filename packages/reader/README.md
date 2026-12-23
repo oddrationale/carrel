@@ -172,6 +172,14 @@ Example: `https://carrel.example/reader/?src=https%3A%2F%2Fcarrel.example%2Fapi%
 The page shows only the text. The app draws its own app bar and footer
 ("3% of book · About 6 min left in chapter") from `relocate`.
 
+### Versions
+
+Every message from the reader has `v`, the version of the messages (`MESSAGES_VERSION` in
+`src/standalone.ts`, now 1), and the app puts the version it knows in `v` on its commands. The page
+comes from the server, so either side can be the newer one. Unknown messages, commands and fields are
+ignored. Raise the version only for a change the other side would get wrong; an app that sees a
+higher version than it knows asks to be updated instead of opening the book.
+
 ### Messages from the reader
 
 They are sent as `window.ReactNativeWebView.postMessage(JSON.stringify(msg))`. Inside an iframe they

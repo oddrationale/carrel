@@ -14,6 +14,13 @@ import type {
   SearchHit,
 } from './types.js';
 
+/**
+ * The version of the messages below, sent as `v` in each one. The page comes from the server, so it can
+ * be newer or older than the app around it. Raise it only when an app that knows the version before
+ * would get something wrong; a new message or field doesn't need it. Apps send theirs as `v` too.
+ */
+export const MESSAGES_VERSION = 1;
+
 type OutMessage =
   | { type: 'ready'; title: string; sectionCount: number; layout: ReaderLayout }
   | { type: 'relocate'; [k: string]: unknown }
@@ -27,7 +34,8 @@ type OutMessage =
   | { type: 'spanOnScreen'; onScreen: boolean; id?: string | number }
   | { type: 'spanAt'; spanIndex: number | null; id?: string | number };
 
-type Command =
+/** `v` is the app's version of the messages (none from apps before it was added). */
+type Command = { v?: number } & (
   | {
       type: 'goTo';
       target?: ReaderLocator | string;
@@ -52,7 +60,8 @@ type Command =
   | { type: 'spokenAt'; ms: number }
   | { type: 'clearReadAlong' }
   | { type: 'spanAt'; locator?: ReaderLocator | string | null; id?: string | number }
-  | { type: 'spanOnScreen'; spanIndex: number; id?: string | number };
+  | { type: 'spanOnScreen'; spanIndex: number; id?: string | number }
+);
 
 declare global {
   interface Window {
@@ -130,7 +139,8 @@ const flow: ReaderFlow = params.get('flow') === 'paginated' ? 'paginated' : 'scr
 const searchQ = params.get('q');
 const searchHref = params.get('href');
 
-const post = (msg: OutMessage) => {
+const post = (out: OutMessage) => {
+  const msg = { v: MESSAGES_VERSION, ...out };
   try {
     window.ReactNativeWebView?.postMessage(JSON.stringify(msg));
   } catch {

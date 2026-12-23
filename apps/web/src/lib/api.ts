@@ -1,4 +1,4 @@
-import { ApiError, createClient } from '@carrel/client';
+import { API_LEVEL, ApiError, createClient } from '@carrel/client';
 import { QueryClient } from '@tanstack/react-query';
 
 let onUnauthorized: (() => void) | null = null;
@@ -6,11 +6,33 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn;
 }
 
+/** Whether the server has a newer API than this page, which was loaded before an update. */
+export const pageIsOld = (() => {
+  let old = false;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => old,
+    subscribe: (fn: () => void) => {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    },
+    set: () => {
+      if (old) return;
+      old = true;
+      for (const fn of listeners) fn();
+    },
+  };
+})();
+
 /** Same-origin client; the httpOnly `carrel_session` cookie carries auth. */
 export const api = createClient({
   baseUrl: '',
   credentials: 'include',
   onUnauthorized: () => onUnauthorized?.(),
+  onTooOld: () => pageIsOld.set(),
+  onServerLevel: (level) => {
+    if (level > API_LEVEL) pageIsOld.set();
+  },
 });
 
 export { ApiError };

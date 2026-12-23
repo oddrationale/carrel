@@ -2,6 +2,8 @@ import { createRoute } from '@hono/zod-openapi';
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import {
+  API_LEVEL,
+  MIN_APP_API_LEVEL,
   AuthResponse,
   LoginRequest,
   MeResponse,
@@ -190,6 +192,8 @@ export function authRoutes(ctx: Ctx) {
           version: VERSION,
           serverName: ctx.config.serverName,
           startedAt: STARTED_AT,
+          apiLevel: API_LEVEL,
+          minAppApiLevel: MIN_APP_API_LEVEL,
         },
         200,
       ),

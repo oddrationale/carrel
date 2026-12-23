@@ -10,6 +10,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ServerEvents } from '@/api/ServerEvents';
 import { configureAudio } from '@/audio';
 import { setOnProgressSaved, stopPlayback } from '@/audio/nowPlaying';
+import { UpdateNeeded } from '@/components/UpdateNeeded';
+import { useAppTooOld } from '@/session/appVersion';
 import { SnackbarProvider } from '@/ui/Snackbar';
 import { SessionProvider, useSession } from '@/session/SessionProvider';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
@@ -28,6 +30,7 @@ setOnProgressSaved(() => {
 function RootStack() {
   const { scheme, colors, ready } = useTheme();
   const { status } = useSession();
+  const tooOld = useAppTooOld();
 
   useEffect(() => {
     if (ready && status !== 'loading') SplashScreen.hideAsync().catch(() => {});
@@ -49,6 +52,13 @@ function RootStack() {
   }, [scheme, colors]);
 
   if (!ready || status === 'loading') return null;
+  if (tooOld)
+    return (
+      <>
+        <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+        <UpdateNeeded />
+      </>
+    );
 
   return (
     <NavThemeProvider value={navTheme}>

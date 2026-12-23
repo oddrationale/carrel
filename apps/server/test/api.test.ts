@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
 import { strToU8, zipSync } from 'fflate';
+import { API_LEVEL, MIN_APP_API_LEVEL } from '@carrel/shared';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
@@ -426,6 +427,30 @@ describe('API smoke test', () => {
       trashCount: 0,
     });
     expect((await call('GET', '/api/v1/review/next')).json.remaining).toBe(dueBefore);
+  });
+
+  it('tells its API level, and stops only apps that say they are too old', async () => {
+    const get = (url: string, level?: string) =>
+      app.request(url, {
+        headers: { Authorization: `Bearer ${token}`, ...(level && { 'Carrel-Api-Level': level }) },
+      });
+    const status = await get('/api/v1/status', '0');
+    expect(await status.json()).toMatchObject({
+      apiLevel: API_LEVEL,
+      minAppApiLevel: MIN_APP_API_LEVEL,
+    });
+    const old = await get('/api/v1/settings', String(MIN_APP_API_LEVEL - 1));
+    expect([old.status, ((await old.json()) as any).error.code]).toEqual([426, 'app_too_old']);
+    // Today's app, a newer one, apps from before the check, and nonsense all get through.
+    for (const level of [String(API_LEVEL), String(API_LEVEL + 5), undefined, 'x']) {
+      const r = await get('/api/v1/settings', level);
+      expect([level, r.status, r.headers.get('Carrel-Api-Level')]).toEqual([
+        level,
+        200,
+        String(API_LEVEL),
+      ]);
+    }
+    expect((await get('/api/v1/nope')).headers.get('Carrel-Api-Level')).toBe(String(API_LEVEL));
   });
 
   it('stops an addition that hasn’t started, and nothing else', async () => {

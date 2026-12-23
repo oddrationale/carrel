@@ -110,8 +110,11 @@ scripts/          dev helpers and the sample-library fetcher
 
 ## Conventions
 
-- **API changes are additive.** Add fields and endpoints in `packages/shared`. Don't rename or remove
-  them, because installed Android apps may be older than the server. List each addition on the
+- **API changes are additive.** Add fields and endpoints in `packages/shared`. Installed Android apps may
+  be older than the server, so rename or remove something only by raising the lowest accepted app level:
+  publish an app that no longer needs it, then raise `MIN_APP_API_LEVEL` in `packages/shared/src/version.ts`
+  to that app's level. Raise `API_LEVEL` by one with every API change. Apps below the lowest level are
+  shown "Please update Carrel". List each change on the
   [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) page.
 - **The Android app updates over the air** only while its native fingerprint is unchanged. Adding a
   native module or changing `app.config.ts` needs a new APK (`mise run apk:eas`). JS-only changes can

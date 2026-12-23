@@ -93,8 +93,13 @@ export {
   scopeDetail,
   scopeLabel,
   readOnFrom,
+  API_LEVEL,
+  API_LEVEL_HEADER,
+  appIsTooOld,
 } from '@carrel/shared';
 export type { MdBlock, MdInline } from '@carrel/shared';
+
+import { API_LEVEL, API_LEVEL_HEADER, APP_TOO_OLD, parseApiLevel } from '@carrel/shared';
 
 export const API_PREFIX = '/api/v1';
 
@@ -128,6 +133,10 @@ export interface ClientOptions {
   fetch?: typeof fetch;
   /** Called on any 401 response, e.g. to send the user to sign-in. */
   onUnauthorized?: (err: ApiError) => void;
+  /** Called when the server refuses this app as too old (426). */
+  onTooOld?: () => void;
+  /** Called with the server's API level on every answer that has it. */
+  onServerLevel?: (level: number) => void;
 }
 
 type Query = Record<string, string | number | boolean | undefined | null>;
@@ -143,36 +152,36 @@ function qs(q?: Query): string {
 }
 
 const enc = encodeURIComponent;
+const JSON_BODY = { 'Content-Type': 'application/json' };
 
 export function createClient(opts: ClientOptions) {
   const base = opts.baseUrl.replace(/\/+$/, '');
   const doFetch: typeof fetch = opts.fetch ?? ((...args) => globalThis.fetch(...args));
 
-  async function request<T>(
-    method: string,
+  /** Send a request with this app's headers; an answer that isn't ok throws an ApiError. */
+  async function send(
     path: string,
-    body?: unknown,
-    query?: Query,
-  ): Promise<T> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    init: { method: string; headers?: Record<string, string>; body?: BodyInit },
+  ): Promise<unknown> {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      [API_LEVEL_HEADER]: String(API_LEVEL),
+      ...init.headers,
+    };
     const token = opts.getToken?.();
     if (token) headers.Authorization = `Bearer ${token}`;
-    let payload: string | undefined;
-    if (body !== undefined) {
-      headers['Content-Type'] = 'application/json';
-      payload = JSON.stringify(body);
-    }
     let res: Response;
     try {
-      res = await doFetch(`${base}${API_PREFIX}${path}${qs(query)}`, {
-        method,
+      res = await doFetch(`${base}${API_PREFIX}${path}`, {
+        ...init,
         headers,
-        body: payload,
         credentials: opts.credentials ?? 'include',
       });
     } catch (e) {
       throw new ApiError(0, 'network_error', e instanceof Error ? e.message : 'Network error', e);
     }
+    const serverLevel = parseApiLevel(res.headers.get(API_LEVEL_HEADER));
+    if (serverLevel !== undefined) opts.onServerLevel?.(serverLevel);
     const text = await res.text();
     let data: unknown = undefined;
     if (text) {
@@ -182,21 +191,40 @@ export function createClient(opts: ClientOptions) {
         data = text;
       }
     }
-    if (!res.ok) {
-      const err =
-        data && typeof data === 'object' && 'error' in data && (data as { error?: unknown }).error
-          ? (data as { error: { code?: string; message?: string } }).error
-          : undefined;
-      const apiErr = new ApiError(
-        res.status,
-        err?.code ?? `http_${res.status}`,
-        err?.message ?? (res.statusText || `Request failed (${res.status})`),
-        data,
-      );
-      if (res.status === 401) opts.onUnauthorized?.(apiErr);
-      throw apiErr;
-    }
-    return data as T;
+    if (res.ok) return data;
+    const err =
+      data && typeof data === 'object' && 'error' in data
+        ? (data as { error?: { code?: string; message?: string } }).error
+        : undefined;
+    // An older server without what this app asked for.
+    const missing =
+      res.status === 404 && err?.message === 'No such endpoint.' && (serverLevel ?? 0) < API_LEVEL;
+    const apiErr = missing
+      ? new ApiError(
+          404,
+          'server_too_old',
+          'Your Carrel server needs an update before this works.',
+          data,
+        )
+      : new ApiError(
+          res.status,
+          err?.code ?? `http_${res.status}`,
+          err?.message ?? (res.statusText || `Request failed (${res.status})`),
+          data,
+        );
+    if (res.status === 401) opts.onUnauthorized?.(apiErr);
+    if (res.status === 426 && err?.code === APP_TOO_OLD) opts.onTooOld?.();
+    throw apiErr;
+  }
+
+  async function request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    query?: Query,
+  ): Promise<T> {
+    const json = body === undefined ? {} : { headers: JSON_BODY, body: JSON.stringify(body) };
+    return (await send(`${path}${qs(query)}`, { method, ...json })) as T;
   }
 
   const get = <T>(path: string, query?: Query) => request<T>('GET', path, undefined, query);
@@ -206,39 +234,12 @@ export function createClient(opts: ClientOptions) {
   const del = <T>(path: string) => request<T>('DELETE', path);
 
   /** POST /uploads with the file as the raw body. */
-  async function uploadFile(name: string, body: Blob | ArrayBuffer | Uint8Array): Promise<Upload> {
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      'Content-Type': 'application/octet-stream',
-    };
-    const token = opts.getToken?.();
-    if (token) headers.Authorization = `Bearer ${token}`;
-    let res: Response;
-    try {
-      res = await doFetch(`${base}${API_PREFIX}/uploads${qs({ name })}`, {
-        method: 'POST',
-        headers,
-        body: body as BodyInit,
-        credentials: opts.credentials ?? 'include',
-      });
-    } catch (e) {
-      throw new ApiError(0, 'network_error', e instanceof Error ? e.message : 'Network error', e);
-    }
-    const data = (await res.json().catch(() => undefined)) as
-      | (Upload & { error?: { code?: string; message?: string } })
-      | undefined;
-    if (!res.ok) {
-      const apiErr = new ApiError(
-        res.status,
-        data?.error?.code ?? `http_${res.status}`,
-        data?.error?.message ?? `Upload failed (${res.status})`,
-        data,
-      );
-      if (res.status === 401) opts.onUnauthorized?.(apiErr);
-      throw apiErr;
-    }
-    return data as Upload;
-  }
+  const uploadFile = async (name: string, body: Blob | ArrayBuffer | Uint8Array) =>
+    (await send(`/uploads${qs({ name })}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: body as BodyInit,
+    })) as Upload;
 
   /**
    * Absolute URL for media (files, covers, reader). Appends ?t=<token> when a token is set, so it

@@ -1,6 +1,7 @@
 import type { BooksQuery, BookSummary, Job, PatchSettingsRequest, Settings } from '@carrel/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
 
 /**
@@ -110,7 +111,7 @@ export function useCoverSource() {
   return (coverUrl: string | undefined | null) => {
     if (!coverUrl || !session) return null;
     const uri = /^https?:\/\//.test(coverUrl) ? coverUrl : `${session.serverUrl}${coverUrl}`;
-    return { uri, headers: { Authorization: `Bearer ${session.token}` } };
+    return { uri, headers: { ...LEVEL_HEADERS, Authorization: `Bearer ${session.token}` } };
   };
 }
 

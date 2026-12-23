@@ -73,6 +73,8 @@ async function main() {
     step('open + toc');
     await page.goto(url());
     await waitFor(async () => (await msgs('ready')).length, 'ready');
+    // Each message says which version of the messages it is, and commands may (packages/reader/README.md).
+    assert.ok(await page.evaluate(() => window.__msgs.every((m) => m.v === 1)), 'messages have v');
     const [{ items: toc }] = await msgs('toc');
     assert.ok(toc.length > 100, `toc has ${toc.length} items`);
     const ch1 = toc.find((i) => /Loomings/.test(i.label));
@@ -81,7 +83,7 @@ async function main() {
 
     step('go to chapter 1');
     let n = (await msgs('relocate')).length;
-    await send({ type: 'goTo', href: ch1.href });
+    await send({ v: 1, type: 'goTo', href: ch1.href });
     let rel = await relocatesAfter(n);
     await settle();
     rel = await lastRelocate();

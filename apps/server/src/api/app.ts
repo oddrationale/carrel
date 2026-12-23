@@ -2,6 +2,13 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { cors } from 'hono/cors';
+import {
+  API_LEVEL,
+  API_LEVEL_HEADER,
+  APP_TOO_OLD,
+  MIN_APP_API_LEVEL,
+  parseApiLevel,
+} from '@carrel/shared';
 import type { Ctx } from '../services/context.js';
 import { HttpError } from '../lib/http.js';
 import { log } from '../lib/log.js';
@@ -47,7 +54,14 @@ export function createApp(ctx: Ctx) {
 
   // Same-origin only by default. CORS_ORIGINS allows e.g. a Vite dev server.
   if (ctx.config.corsOrigins.length) {
-    app.use('/api/*', cors({ origin: ctx.config.corsOrigins, credentials: true }));
+    app.use(
+      '/api/*',
+      cors({
+        origin: ctx.config.corsOrigins,
+        credentials: true,
+        exposeHeaders: [API_LEVEL_HEADER],
+      }),
+    );
   }
 
   app.get('/healthz', async (c) => {
@@ -70,6 +84,22 @@ export function createApp(ctx: Ctx) {
   });
   for (const p of ['/api/v1/setup', '/api/v1/auth/login', '/oauth/token']) app.use(p, small);
 
+  // The version check (packages/shared/src/version.ts). An app that sends no level isn't stopped.
+  app.use('/api/v1/*', async (c, next) => {
+    const level = parseApiLevel(c.req.header(API_LEVEL_HEADER));
+    if (level !== undefined && level < MIN_APP_API_LEVEL && c.req.path !== '/api/v1/status')
+      c.res = c.json(
+        {
+          error: {
+            code: APP_TOO_OLD,
+            message: 'This version of Carrel is too old for your server. Please update it.',
+          },
+        },
+        426,
+      );
+    else await next();
+    c.header(API_LEVEL_HEADER, String(API_LEVEL));
+  });
   app.use('/api/v1/*', authMiddleware(ctx));
   app.route('/api/v1', authRoutes(ctx));
   app.route('/api/v1', mediaRoutes(ctx));

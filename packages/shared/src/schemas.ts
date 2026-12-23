@@ -493,6 +493,10 @@ export const StatusResponse = z.object({
   serverName: z.string(),
   /** Addition: when the server process started (ISO time); changes on every restart or deploy. */
   startedAt: isoTime.optional(),
+  /** Addition: the server's API level (see version.ts). Servers from before the version check send none. */
+  apiLevel: z.number().int().optional(),
+  /** Addition: the lowest app API level the server accepts. */
+  minAppApiLevel: z.number().int().optional(),
 });
 
 export const SetupRequest = z.object({

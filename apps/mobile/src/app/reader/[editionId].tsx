@@ -42,6 +42,8 @@ import { useSnackbar } from '@/ui/Snackbar';
 type ReaderTheme = 'light' | 'sepia' | 'dark';
 /** One long column, or a page at a time. */
 type ReaderFlow = 'scrolled' | 'paginated';
+/** The version of the reader page's messages this app knows (packages/reader/src/standalone.ts). */
+const READER_MESSAGES = 1;
 const SIZES = [14, 16, 18, 20, 22, 24, 28];
 const SPEEDS = [0.8, 1, 1.2, 1.5, 2];
 
@@ -203,7 +205,7 @@ export default function ReaderScreen() {
 
   const send = useCallback((cmd: Record<string, unknown>) => {
     web.current?.injectJavaScript(
-      `window.carrel && window.carrel.handle(${JSON.stringify(cmd)}); true;`,
+      `window.carrel && window.carrel.handle(${JSON.stringify({ v: READER_MESSAGES, ...cmd })}); true;`,
     );
   }, []);
 
@@ -297,6 +299,12 @@ export default function ReaderScreen() {
     try {
       msg = JSON.parse(e.nativeEvent.data);
     } catch {
+      return;
+    }
+    if (typeof msg.v === 'number' && msg.v > READER_MESSAGES) {
+      setError(
+        'Your server has a newer reader. Update Carrel on this phone, then open the book again.',
+      );
       return;
     }
     if (ra.onMessage(msg)) return;

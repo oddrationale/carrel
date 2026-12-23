@@ -1,3 +1,4 @@
+import { appIsTooOld } from '@carrel/client';
 import * as Linking from 'expo-linking';
 import { router } from 'expo-router';
 import { useState } from 'react';
@@ -8,6 +9,7 @@ import { Button } from '@/components/Button';
 import { Logo } from '@/components/Logo';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
+import { setAppTooOld } from '@/session/appVersion';
 import { clientFor, useSession } from '@/session/SessionProvider';
 import { connectError } from '@/lib/connectError';
 import { displayHost, normalizeServerUrl } from '@/lib/url';
@@ -31,6 +33,11 @@ export default function ConnectScreen() {
     setPhase({ kind: 'checking' });
     try {
       const status = await clientFor(url).status();
+      if (appIsTooOld(status)) {
+        await setServerUrl(url, status.serverName);
+        setAppTooOld(true);
+        return;
+      }
       if (status.setupNeeded) {
         setPhase({ kind: 'setupNeeded', url });
         return;

@@ -379,6 +379,11 @@ export function either(a: Audience, b: Audience): Audience {
   return { people: [...new Set([...a.people, ...b.people])] };
 }
 
+/** Whether everyone in the first audience is in the second too. */
+export const within = (a: Audience, b: Audience): boolean =>
+  'everyone' in b ||
+  ('people' in a && 'people' in b && a.people.every((p) => b.people.includes(p)));
+
 /** Who is in both audiences. */
 function both(a: Audience, b: Audience): Audience {
   if ('everyone' in a) return b;

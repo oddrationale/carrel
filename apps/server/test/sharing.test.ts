@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { canChangeBook, canChangeEdition } from '@carrel/shared';
-import { hideEdition, shareBook, stopSharingBook } from '../src/services/sharing.js';
+import { hideEdition, shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
 import {
   filesAreRight,
   gather,
@@ -121,6 +121,21 @@ describe('sharing books', () => {
     for (const bookIds of [[], Array.from({ length: 501 }, () => library.book), ['x']])
       await refused(share(asOwner, true, ...bookIds), /^400 /);
     expect(await share(asOwner, true, library.book, library.book)).toEqual({ failed: [] });
+  });
+
+  it('takes ids in capitals too', async () => {
+    const { book } = library;
+    const heard = await hears(async () =>
+      expect(await share(asOwner, true, book.toUpperCase(), book)).toEqual({ failed: [] }),
+    );
+    expect(heard[0]).toEqual(['owner', { reason: 'book_shared', bookId: book }]);
+    expect(await share(asOwner, false, book.toUpperCase())).toEqual({ failed: [] });
+    expect(await titles(asOther)).toEqual([]);
+    const moved = await asOwner('POST', `/books/${book.toUpperCase()}/merge`, {
+      bookIds: [library.other.toUpperCase()],
+    });
+    expect(moved.id).toBe(book);
+    await inOnePiece();
   });
 
   it('goes on with the others when one can’t be taken back, and says which', async () => {
@@ -361,6 +376,46 @@ describe('a file on someone else’s book', () => {
   });
 });
 
+describe('moving what others saw', () => {
+  beforeEach(async () => {
+    added = await gather();
+  });
+  /** What each of them hears of this, and whether that names the book. */
+  const told = async (reason: string, work: () => Promise<{ id: string }>) => {
+    let id = '';
+    const heard = await hears(async () => {
+      id = (await work()).id;
+    });
+    expect(JSON.stringify(heard)).toContain(reason);
+    return heard
+      .filter(([, e]) => e.reason === reason)
+      .map(([name, e]) => [name, e.bookId === undefined ? null : e.bookId === id]);
+  };
+  const separate = (as: As, id: string) => () => as('POST', `/editions/${id}/separate`);
+  const move = (into: string, from: string) => () =>
+    asOwner('POST', `/books/${into}/merge`, { bookIds: [from] });
+  const nameless = PEOPLE.map(([name]) => [name, null]);
+
+  it('doesn’t name the private book it went to, unless only its owner hears of it', async () => {
+    expect(await told('edition_separated', separate(asOwner, library.extra))).toEqual(nameless);
+    await hideEdition(owner.ctx, added.audio, true);
+    expect(await told('edition_separated', separate(asOther, added.audio))).toEqual(
+      nameless.filter(([name]) => name !== 'reader'),
+    );
+    expect(await told('edition_separated', separate(asOther, added.draft))).toEqual([
+      ['adder', true],
+    ]);
+    expect(await told('books_merged', move(library.other, library.book))).toEqual(nameless);
+    await inOnePiece();
+  });
+
+  it('names a shared one', async () => {
+    expect(await told('books_merged', move(library.book, library.other))).toEqual(
+      PEOPLE.map(([name]) => [name, true]),
+    );
+  });
+});
+
 describe('two at once', () => {
   it('a book that goes to the trash just before isn’t shared from there', async () => {
     await reset();
@@ -459,9 +514,14 @@ describe('agents', () => {
     await refused(move(library.other, own, library.book), /keep it from them/);
     const split = (p: typeof owner, edition_id: string) =>
       agentSays(p, 'separate_edition', { edition_id });
-    await refused(split(owner, library.extra), /Everyone on this server sees this edition/);
-    await refused(split(other, added.audio), /Everyone on this server sees this edition/);
+    await refused(split(owner, library.extra), /Someone else on this server sees this edition too/);
+    await refused(split(other, added.audio), /Someone else on this server sees this edition too/);
     expect(await rows()).toEqual(before);
+    // Hidden, only the book's owner sees it besides whoever added it. It isn't taken from them either.
+    await hideEdition(owner.ctx, added.audio, true);
+    const hidden = await rows();
+    await refused(split(other, added.audio), /Someone else on this server sees this edition too/);
+    expect(await rows()).toEqual(hidden);
 
     // What only the user sees, they can.
     expect(await move(library.other, own)).toContain('Moved.');
@@ -471,6 +531,17 @@ describe('agents', () => {
     // And the user themselves can do all of it.
     await asOwner('POST', `/editions/${library.extra}/separate`);
     await inOnePiece();
+  });
+
+  it('can’t take away a file that is shared just then', async () => {
+    const [, taken] = await inTurn(
+      () => shareEdition(other.ctx, added.draft, true),
+      () => agentSays(other, 'separate_edition', { edition_id: added.draft }),
+    );
+    expect(String(taken)).toMatch(/Someone else on this server sees this edition too/);
+    expect((await asThird('GET', `/books/${library.book}`)).editions).toContainEqual(
+      expect.objectContaining({ id: added.draft }),
+    );
   });
 
   it('can’t join a book that is shared just then', async () => {

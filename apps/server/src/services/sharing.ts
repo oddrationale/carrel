@@ -31,7 +31,7 @@ const tell = (ctx: PersonCtx, reason: string, to: Audience, bookId?: string) =>
 /** A book of the viewer's, which nothing else changes until this transaction is over. */
 async function lockOwn(now: PersonCtx, id: string): Promise<LockedBook> {
   await changeBook(now, id);
-  const book = (await lockBooks(now.sql, id)).get(id);
+  const [book] = (await lockBooks(now.sql, id)).values();
   // (Again, now that it stays as it is.)
   await changeBook(now, id);
   return book!;
@@ -89,7 +89,8 @@ export async function shareBooks(
   bookIds: string[],
   on: boolean,
 ): Promise<{ failed: string[] }> {
-  const ids = [...new Set(bookIds)];
+  // (An id may come in capitals. The database gives them without.)
+  const ids = [...new Set(bookIds.map((id) => id.toLowerCase()))];
   for (const id of ids) await changeBook(ctx, id);
   const failed: string[] = [];
   let to: Audience = { people: [] };

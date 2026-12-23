@@ -1,0 +1,19 @@
+# Tools from mise.toml and the JS dependencies, for every workflow here.
+#
+# Actions used through .github/actions/* are updated and merged by themselves (see
+# .github/dependabot.yml). GitHub doesn't let a workflow's own token change the files in
+# .github/workflows, so keep `uses:` lines of other people's actions here where possible.
+name: Set up tools and dependencies
+description: Install the given tools from mise.toml, then the JS dependencies
+inputs:
+  tools:
+    description: Tools from mise.toml to install, separated by spaces
+    default: node pnpm vp
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      with:
+        install_args: ${{ inputs.tools }}
+    - run: pnpm install --frozen-lockfile
+      shell: bash

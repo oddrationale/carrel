@@ -4,7 +4,8 @@
 #   docker run ... carrel                       -> server (port 3000)
 #   docker run ... carrel node apps/server/dist/index.js worker
 
-ARG NODE_IMAGE=node:24-bookworm-slim
+# Kept up to date by Dependabot, within Node 24 (.github/dependabot.yml).
+ARG NODE_IMAGE=node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 # ---------------------------------------------------------------- build
 FROM ${NODE_IMAGE} AS build

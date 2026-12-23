@@ -1,12 +1,18 @@
-# Format, lint, type-check and test every pull request and every push to main.
+# Format, lint, type-check and test every pull request and every push to main, build the server image
+# and the Android app's JavaScript.
 # Tools come from mise.toml, like on a developer's machine. The API test starts its own Postgres
 # container with the runner's Docker.
+#
+# Dependency updates merge themselves on the strength of these jobs: REQUIRED_JOBS in
+# apps/admin/src/updates/policy.ts names them, and a test keeps the two in step.
 name: CI
 
 on:
   pull_request:
   push:
     branches: [main]
+  # After it merges updates, updates.yml starts CI on main: merges made with a workflow's token don't.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,17 +22,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Two jobs side by side: the tests take longest, and the checks don't need a browser or a database.
+  # Jobs side by side: the tests take longest, and the checks don't need a browser or a database.
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Only what these steps need: no Java or Android SDK.
-          install_args: node pnpm vp
-      - run: pnpm install --frozen-lockfile
+          persist-credentials: false
+      # Only what these steps need: no Java or Android SDK.
+      - uses: ./.github/actions/setup
       # Same as `mise run setup:js`: type-aware lint reads the shared packages' built types.
       - run: pnpm run build:packages
       - run: mise run check
@@ -36,22 +41,49 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          install_args: node pnpm vp ffmpeg postgres
-      # Chromium, for the playwright-core version that the root package.json pins.
-      - uses: actions/cache@v6
+          persist-credentials: false
+      - uses: ./.github/actions/setup
         with:
-          path: ~/.cache/ms-playwright
-          key: chromium-${{ runner.os }}-${{ hashFiles('package.json') }}
-      # The public-domain books the reader's tests open; harness.mjs downloads any that are missing.
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/carrel/test-books
-          key: test-books-${{ hashFiles('packages/reader/test/harness.mjs') }}
-          restore-keys: test-books-
-      - run: pnpm install --frozen-lockfile
+          tools: node pnpm vp ffmpeg postgres
+      - uses: ./.github/actions/test-caches
       # The runner's image already has the libraries Chromium needs, so no --with-deps.
       - run: pnpm exec playwright-core install --no-shell chromium
       - run: mise run test
+
+  # The image builds, and a server and worker started from it come up against an empty database.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-image
+        with:
+          load: 'true'
+          tags: carrel:ci
+      - run: scripts/ci/try-image.sh carrel:ci
+
+  # The app's JavaScript bundles, and a dependency update doesn't change the app's fingerprint: that would
+  # cut installed apps off from over-the-air updates until there is a new APK.
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # a pull request's merge commit and main, its first parent
+      - uses: ./.github/actions/setup
+      - run: pnpm run build:packages
+      - run: pnpm exec expo export --platform android --output-dir "$RUNNER_TEMP/export"
+        working-directory: apps/mobile
+        env:
+          EXPO_NO_TELEMETRY: '1'
+      - if: github.event_name == 'pull_request'
+        run: scripts/ci/android-fingerprint.sh HEAD^1
+        env:
+          # Others may change it on purpose (and are told); an update never may.
+          FAIL_ON_CHANGE: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && '1' || '0' }}

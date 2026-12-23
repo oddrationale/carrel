@@ -1,0 +1,16 @@
+name: Test caches
+description: Keep the test browser and the test books between runs
+runs:
+  using: composite
+  steps:
+    # Chromium, for the playwright-core version that the root package.json pins.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: chromium-${{ runner.os }}-${{ hashFiles('package.json') }}
+    # The public-domain books the reader's tests open; harness.mjs downloads any that are missing.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/carrel/test-books
+        key: test-books-${{ hashFiles('packages/reader/test/harness.mjs') }}
+        restore-keys: test-books-

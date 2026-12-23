@@ -117,10 +117,12 @@ New native features come as a new APK in Releases.
 
 ## Contributing
 
-Contributions are welcome. The [Development](https://github.com/oddrationale/carrel/wiki/Development)
-page covers setup (all you need is [mise](https://mise.jdx.dev) and Docker or Podman), tests and
-releases. Pick an [issue](https://github.com/oddrationale/carrel/issues) or open one to discuss an idea
-first. Working with an AI coding agent? It will find its instructions in [AGENTS.md](AGENTS.md).
+Carrel is early in development, so I'm not taking pull requests for now. Bug reports and feature ideas
+are very welcome as [issues](https://github.com/oddrationale/carrel/issues). See
+[CONTRIBUTING.md](CONTRIBUTING.md) for what to include. To run or change Carrel yourself, the
+[Development](https://github.com/oddrationale/carrel/wiki/Development) page covers setup (all you need is
+[mise](https://mise.jdx.dev) and Docker or Podman), tests and releases. Working with an AI coding agent?
+It will find its instructions in [AGENTS.md](AGENTS.md).
 
 ## Licence
 

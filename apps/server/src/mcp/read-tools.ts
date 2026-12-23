@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { BookSort } from '@carrel/shared';
 import {
+  apartFromBook,
+  audiobookChapters,
   bookDetail,
-  countsAsBook,
   furthestInBook,
   getEdition,
   libraryHome,
@@ -11,7 +12,7 @@ import {
 import { listAuthors, listShelves } from '../services/catalog.js';
 import { getDerived } from '../services/derived.js';
 import { search } from '../services/search.js';
-import { ensureDeck, getDeck, listDecks, studySummary } from '../services/study.js';
+import { deckOfBook, getDeck, listDecks, studySummary } from '../services/study.js';
 import { signLink } from '../services/tokens.js';
 import {
   appLink,
@@ -21,7 +22,7 @@ import {
   textChapters,
   findChapter,
 } from '../services/text.js';
-import type { StoredChapter } from '../db/schema.js';
+import { seeBook } from '../services/access.js';
 import { badRequest } from '../lib/http.js';
 import {
   authorsOf,
@@ -45,16 +46,6 @@ const offset = z.number().int().min(0).default(0).describe('Skip this many (for 
 
 /** The furthest place reached in a book, 0..1. Excerpts and adaptations don't count. */
 export const furthestOf = (env: ToolEnv, id: string) => furthestInBook(env.ctx, id);
-
-/**
- * Of these editions, the excerpts and adaptations whose places don't line up with the reader's place
- * in the book (none when the book has nothing else).
- */
-async function apartFromBook(env: ToolEnv, ids: string[]): Promise<Map<string, string>> {
-  const rows = await env.ctx.sql<{ id: string; extent: string }[]>`
-    select e.id, e.extent from editions e where e.id = any(${ids}::uuid[]) and not ${countsAsBook(env.ctx.sql)}`;
-  return new Map(rows.map((r) => [r.id, r.extent]));
-}
 
 const apartNote = (extent: string) =>
   `This edition is ${/^[aeiou]/.test(extent) ? 'an' : 'a'} ${extent}, so its chapters don’t line up with the reader’s place in the book.`;
@@ -224,26 +215,24 @@ export function registerReadTools(env: ToolEnv) {
       const furthest = await furthestOf(env, a.book_id);
       if (a.edition_id) {
         // An audiobook without a transcript still has a chapter list.
-        const [e] = await ctx.sql<{ chapters: StoredChapter[]; has_text: boolean; dur: number }[]>`
-          select chapters, coalesce(duration_ms, 0)::float8 as dur, exists (select 1 from text_segments s where s.edition_id = e.id) as has_text
-          from editions e where id = ${a.edition_id}::uuid and book_id = ${a.book_id}::uuid and kind = 'audiobook'`;
-        if (e && !e.has_text) {
-          const apart = (await apartFromBook(env, [a.edition_id])).get(a.edition_id);
+        const e = await audiobookChapters(ctx, a.book_id, a.edition_id);
+        if (e && !e.hasText) {
+          const apart = (await apartFromBook(ctx, [a.edition_id])).get(a.edition_id);
           return [
             editionLine(await getEdition(ctx, a.edition_id)),
             placeNote(furthest),
             ...(apart ? [apartNote(apart)] : []),
             'No transcript, so read_text doesn’t work on this edition.\n',
-            ...(e.chapters ?? []).map(
+            ...e.chapters.map(
               (c, i) =>
-                `${i + 1}. ${c.title} · ${clock(c.startMs)}–${clock(c.endMs)}${!apart && past(c.startMs / (e.dur || 1), furthest) ? ' · not reached yet' : ''}`,
+                `${i + 1}. ${c.title} · ${clock(c.startMs)}–${clock(c.endMs)}${!apart && past(c.startMs / (e.durationMs || 1), furthest) ? ' · not reached yet' : ''}`,
             ),
           ].join('\n');
         }
       }
       const e = await readableEdition(ctx, a.book_id, a.edition_id);
       const chapters = await textChapters(ctx, e.id);
-      const apart = (await apartFromBook(env, [e.id])).get(e.id);
+      const apart = (await apartFromBook(ctx, [e.id])).get(e.id);
       return [
         `Chapters of ${editionLine(e)}`,
         placeNote(furthest),
@@ -282,15 +271,13 @@ export function registerReadTools(env: ToolEnv) {
       if (!page.paragraphs.length)
         throw badRequest(`This chapter has ${count(c.paragraphs, 'paragraph')}.`);
       const furthest = await furthestOf(env, a.book_id);
-      const apart = (await apartFromBook(env, [e.id])).get(e.id);
+      const apart = (await apartFromBook(ctx, [e.id])).get(e.id);
       const { paragraphs, next } = page;
       const first = paragraphs[0]!;
       const last = paragraphs[paragraphs.length - 1]!;
-      const [b] = await ctx.sql<
-        { title: string }[]
-      >`select title from books where id = ${a.book_id}::uuid`;
+      const b = await seeBook(ctx, a.book_id);
       return [
-        `“${b?.title}”, ${c.label || `section ${c.index}`} (chapter ${c.index} of ${chapters.length}), paragraphs ${first.n}–${last.n} of ${c.paragraphs}`,
+        `“${b.title}”, ${c.label || `section ${c.index}`} (chapter ${c.index} of ${chapters.length}), paragraphs ${first.n}–${last.n} of ${c.paragraphs}`,
         `edition_id: ${e.id} · ${inApp(appLink.passage(ctx, e.id, first))}`,
         apart
           ? apartNote(apart)
@@ -346,7 +333,7 @@ export function registerReadTools(env: ToolEnv) {
           if (found[i]) where.set(`${ed} ${h.href} ${h.para}`, found[i]);
         });
       }
-      const apart = await apartFromBook(env, [...new Set(r.passages.map((p) => p.editionId))]);
+      const apart = await apartFromBook(ctx, [...new Set(r.passages.map((p) => p.editionId))]);
       const furthest = new Map<string, number>();
       for (const id of new Set(r.passages.map((p) => p.bookId)))
         furthest.set(id, await furthestOf(env, id));
@@ -449,7 +436,7 @@ export function registerReadTools(env: ToolEnv) {
       }),
     },
     async (a) => {
-      const { deck, cards } = await getDeck(ctx, await ensureDeck(ctx, a.book_id));
+      const { deck, cards } = await getDeck(ctx, await deckOfBook(ctx, a.book_id));
       const page = cards.slice(a.offset, a.offset + a.limit);
       const end = a.offset + page.length;
       return [
@@ -511,7 +498,7 @@ export function registerReadTools(env: ToolEnv) {
       input: z.object({ job_id: uuid }),
     },
     async (a) => {
-      const w = await workStatus(ctx, a.job_id, env.who.user.id);
+      const w = await workStatus(ctx, a.job_id);
       if (!w) throw badRequest('There’s no job with that id.');
       if (w.status === 'completed')
         return {

@@ -8,6 +8,7 @@ import {
   type CreateCardRequest,
   type DerivedScope,
 } from '@carrel/shared';
+import { seeEdition } from '../services/access.js';
 import { bookDetail, getEdition } from '../services/books.js';
 import {
   addToShelf,
@@ -33,7 +34,7 @@ import {
 } from '../services/library-jobs.js';
 import { requestBackup } from '../services/backups.js';
 import { requestScan } from '../services/sources.js';
-import { createCard, ensureDeck, getDeck, patchCard } from '../services/study.js';
+import { cardsChanged, createCard, deckOfBook, getDeck, patchCard } from '../services/study.js';
 import { signLink } from '../services/tokens.js';
 import { discardUpload, getUpload } from '../services/uploads.js';
 import {
@@ -45,11 +46,17 @@ import {
   type TextChapter,
 } from '../services/text.js';
 import { parseCaptions } from '../lib/captions.js';
-import { publish } from '../lib/events.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { addedText } from './added.js';
 import { bookLine, count, editionLine, kindLabel } from './format.js';
-import { noteChange, provenanceFrom, startedWork, writeTool, type ToolEnv } from './env.js';
+import {
+  noteChange,
+  ownerTool,
+  provenanceFrom,
+  startedWork,
+  writeTool,
+  type ToolEnv,
+} from './env.js';
 import { base, bookId, uuid } from './read-tools.js';
 import type { ServerContext } from '@modelcontextprotocol/server';
 
@@ -95,8 +102,6 @@ const uploadId = uuid.describe('The id an upload answered with (see create_uploa
 
 export function registerWriteTools(env: ToolEnv) {
   const { ctx, who } = env;
-  const changed = (reason: string, id: string) =>
-    void publish(ctx.sql, { type: 'library', data: { reason, bookId: id } });
 
   // ---------------------------------------------------------------- flashcards
   writeTool(
@@ -137,7 +142,7 @@ export function registerWriteTools(env: ToolEnv) {
           );
       }
       const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-      const deckId = await ensureDeck(ctx, a.book_id);
+      const deckId = await deckOfBook(ctx, a.book_id);
       const have = new Set((await getDeck(ctx, deckId)).cards.map((c) => norm(c.question)));
       const ids: string[] = [];
       let skipped = 0;
@@ -161,7 +166,7 @@ export function registerWriteTools(env: ToolEnv) {
       });
       const { deck } = await getDeck(ctx, deckId);
       if (ids.length) {
-        changed('cards_changed', a.book_id);
+        cardsChanged(ctx, a.book_id);
         await noteChange(env, 'add_cards', `Added ${count(ids.length, 'card')}`, a.book_id);
       }
       return [
@@ -195,7 +200,7 @@ export function registerWriteTools(env: ToolEnv) {
         ...(a.answer !== undefined ? { answer: a.answer } : {}),
         ...(a.suspended !== undefined ? { suspended: a.suspended } : {}),
       });
-      changed('cards_changed', c.bookId);
+      cardsChanged(ctx, c.bookId);
       await noteChange(env, 'update_card', 'Changed a card', c.bookId);
       return `Saved.\nQ: ${c.question}\nA: ${c.answer}${c.suspended ? '\nSuspended.' : ''}`;
     },
@@ -504,7 +509,7 @@ export function registerWriteTools(env: ToolEnv) {
     sctx: ServerContext,
   ) => {
     if (await isBigWork(ctx, w)) {
-      const job = await startLibraryJob(ctx, who.user.id, w);
+      const job = await startLibraryJob(ctx, w);
       await noteChange(env, tool, summary, id);
       return startedWork(env, sctx, job.id, job.label);
     }
@@ -542,7 +547,7 @@ export function registerWriteTools(env: ToolEnv) {
         },
       };
       if (await isBigWork(ctx, w)) {
-        const job = await startLibraryJob(ctx, who.user.id, w);
+        const job = await startLibraryJob(ctx, w);
         await noteChange(env, 'add_book', `Started ${job.label.replace(/^A/, 'a')}`);
         return startedWork(env, sctx, job.id, job.label);
       }
@@ -711,10 +716,7 @@ export function registerWriteTools(env: ToolEnv) {
       }),
     },
     async (a, sctx) => {
-      const [e] = await ctx.sql<{ book_id: string }[]>`
-        select e.book_id from editions e join books b on b.id = e.book_id
-        where e.id = ${a.edition_id}::uuid and b.deleted_at is null`;
-      if (!e) throw notFound('Edition not found.');
+      const e = await seeEdition(ctx, a.edition_id);
       const provenance = provenanceFrom(env, a);
       // The cost is for all of them together, and each chapter keeps its own.
       if (provenance.costUsd) provenance.costUsd /= a.chapters.length;
@@ -808,7 +810,7 @@ export function registerWriteTools(env: ToolEnv) {
   );
 
   // ---------------------------------------------------------------- server work
-  writeTool(
+  ownerTool(
     env,
     'scan_library',
     {
@@ -819,13 +821,13 @@ export function registerWriteTools(env: ToolEnv) {
       annotations: { idempotentHint: true },
     },
     async (_a, sctx) => {
-      const job = await requestScan(ctx, undefined, who.user.id);
+      const job = await requestScan(ctx);
       await noteChange(env, 'scan_library', 'Started a scan for new books');
       return startedWork(env, sctx, job.id, job.label);
     },
   );
 
-  writeTool(
+  ownerTool(
     env,
     'back_up',
     {
@@ -836,7 +838,7 @@ export function registerWriteTools(env: ToolEnv) {
       annotations: { idempotentHint: true },
     },
     async (_a, sctx) => {
-      const b = await requestBackup(ctx, who.user.id);
+      const b = await requestBackup(ctx);
       await noteChange(env, 'back_up', 'Started a backup');
       return startedWork(env, sctx, b.id, 'Backing up');
     },

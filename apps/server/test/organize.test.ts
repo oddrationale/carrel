@@ -21,7 +21,8 @@ import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import { setBookAuthors } from '../src/services/catalog.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { system } from './people.js';
 import { moveToBucket } from '../src/services/storage.js';
 import { repairAudioDetails } from '../src/worker/repair-details.js';
 import { FakeS3 } from './fake-s3.js';
@@ -30,7 +31,7 @@ const DB = 'carrel_organize_test';
 
 let admin: postgres.Sql;
 let db: Database;
-let ctx: Ctx;
+let ctx: AppCtx;
 let root: string;
 let s3: FakeS3;
 let app: ReturnType<typeof createApp>;
@@ -158,7 +159,7 @@ describe('correcting audiobook details', () => {
       authors: ['Ada Prow'],
       tags: { album: promo, title: 'The Harbour', artist: 'Ada Prow', ...AUDIBLE },
     });
-    expect((await moveToBucket(ctx, { settleMs: -1000 })).moved).toBe(2);
+    expect((await moveToBucket(system(ctx), { settleMs: -1000 })).moved).toBe(2);
     const roles = await add({
       title: 'Old Songs',
       authors: ['Eve Keel - translator Homer'],
@@ -178,7 +179,7 @@ describe('correcting audiobook details', () => {
       tags: { album: 'Mine', artist: 'Ada Prow, Ben Stern', composer: 'Cy Hull', ...AUDIBLE },
     });
 
-    expect(await repairAudioDetails(ctx)).toBe(3);
+    expect(await repairAudioDetails(system(ctx))).toBe(3);
     const names = (b: any) => b.authors.map((a: any) => a.name);
     const a = await book(two.id);
     expect(names(a)).toEqual(['Ada Prow', 'Ben Stern']);
@@ -196,7 +197,7 @@ describe('correcting audiobook details', () => {
     expect(d.editions[0].narrators).toEqual(['Cy Hull, Di Mast']);
 
     await ctx.sql`update editions set narrators = array['the poet'] where id = ${roles.editionId}::uuid`;
-    expect(await repairAudioDetails(ctx)).toBe(0);
+    expect(await repairAudioDetails(system(ctx))).toBe(0);
   });
 
   it('tries files it couldn’t read again at the next start', async () => {
@@ -207,9 +208,9 @@ describe('correcting audiobook details', () => {
     });
     const bytes = readFileSync(a.abs);
     writeFileSync(a.abs, 'not audio');
-    expect(await repairAudioDetails(ctx)).toBe(0);
+    expect(await repairAudioDetails(system(ctx))).toBe(0);
     writeFileSync(a.abs, bytes);
-    expect(await repairAudioDetails(ctx)).toBe(1);
+    expect(await repairAudioDetails(system(ctx))).toBe(1);
   });
 });
 

@@ -1,5 +1,5 @@
 /** What agents are told after books or editions were added: names and ids to go on with. */
-import type { Ctx } from '../services/context.js';
+import type { PersonCtx } from '../services/context.js';
 import { getEdition, summariesByIds } from '../services/books.js';
 import type { LibraryResult } from '../services/library-jobs.js';
 import { appLink } from '../services/text.js';
@@ -7,7 +7,7 @@ import type { AddedUnit } from '../worker/import.js';
 import type { ScanResult } from '../worker/index.js';
 import { bookLine, count, editionLine } from './format.js';
 
-async function doubts(ctx: Ctx, a: AddedUnit): Promise<string[]> {
+async function doubts(ctx: PersonCtx, a: AddedUnit): Promise<string[]> {
   const out: string[] = [];
   if (a.noTitle)
     out.push(
@@ -28,7 +28,7 @@ async function doubts(ctx: Ctx, a: AddedUnit): Promise<string[]> {
 }
 
 /** After add_book, add_edition or add_chapter_audio. */
-export async function addedText(ctx: Ctx, r: LibraryResult): Promise<string> {
+export async function addedText(ctx: PersonCtx, r: LibraryResult): Promise<string> {
   const e = await getEdition(ctx, r.editionId);
   const [book] = await summariesByIds(ctx, [e.bookId!]);
   const lines: string[] = [];
@@ -47,7 +47,7 @@ export async function addedText(ctx: Ctx, r: LibraryResult): Promise<string> {
 }
 
 /** After scan_library: what was added, by name. */
-export async function scanText(ctx: Ctx, r: ScanResult): Promise<string> {
+export async function scanText(ctx: PersonCtx, r: ScanResult): Promise<string> {
   const books = new Map(
     (await summariesByIds(ctx, [...new Set(r.added.map((a) => a.bookId))])).map((b) => [b.id, b]),
   );

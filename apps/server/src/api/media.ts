@@ -2,8 +2,10 @@ import { existsSync } from 'node:fs';
 import { z } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
 import { ApiErrorBody, CoverSize, Job, LibraryEvent } from '@carrel/shared';
-import type { Ctx } from '../services/context.js';
-import { newRouter } from './common.js';
+import type { AppCtx } from '../services/context.js';
+import { IN_APP, needs, READ_MEDIA } from './needs.js';
+import { mayHear } from '../services/access.js';
+import { ctxOf, newRouter } from './common.js';
 import { sendFile, sendObject } from './send-file.js';
 import { coverFile } from '../services/catalog.js';
 import { needBucket, storedFile } from '../services/storage.js';
@@ -13,7 +15,7 @@ import { log } from '../lib/log.js';
 
 const uuid = z.string().uuid();
 
-export function mediaRoutes(ctx: Ctx) {
+export function mediaRoutes(app: AppCtx) {
   const r = newRouter();
   const reg = r.openAPIRegistry;
   const err = { description: 'Error', content: { 'application/json': { schema: ApiErrorBody } } };
@@ -39,7 +41,8 @@ export function mediaRoutes(ctx: Ctx) {
       416: { description: 'Range not satisfiable' },
     },
   });
-  r.get('/files/:id', async (c) => {
+  r.get('/files/:id', needs({ ...READ_MEDIA, link: 'file' }), async (c) => {
+    const ctx = ctxOf(c);
     const id = c.req.param('id') ?? '';
     if (!uuid.safeParse(id).success)
       return c.json({ error: { code: 'not_found', message: 'File not found.' } }, 404);
@@ -77,12 +80,12 @@ export function mediaRoutes(ctx: Ctx) {
       404: err,
     },
   });
-  r.get('/books/:id/cover', async (c) => {
+  r.get('/books/:id/cover', needs(READ_MEDIA), async (c) => {
     const id = c.req.param('id');
     if (!uuid.safeParse(id).success)
       return c.json({ error: { code: 'not_found', message: 'No cover.' } }, 404);
     const size = c.req.query('size') === 'sm' ? 'sm' : 'lg';
-    const file = await coverFile(ctx, id, size);
+    const file = await coverFile(ctxOf(c), id, size);
     if (!file) return c.json({ error: { code: 'not_found', message: 'No cover.' } }, 404);
     return sendFile(c, file, { mime: mimeFor(file), cacheControl: 'private, max-age=86400' });
   });
@@ -101,13 +104,14 @@ export function mediaRoutes(ctx: Ctx) {
       },
     },
   });
-  r.get('/events', (c) => {
+  r.get('/events', needs({ ...IN_APP, sessionInUrl: true }), (c) => {
+    const hears = mayHear(ctxOf(c));
     c.header('Cache-Control', 'no-cache, no-transform');
     c.header('X-Accel-Buffering', 'no');
     return streamSSE(c, async (stream) => {
       const queue: { event: string; data: string }[] = [];
       let wake: (() => void) | undefined;
-      const unsubscribe = ctx.hub?.subscribe((msg) => {
+      const unsubscribe = app.hub?.subscribe(hears, (msg) => {
         queue.push({ event: msg.type, data: JSON.stringify(msg.data) });
         wake?.();
       });

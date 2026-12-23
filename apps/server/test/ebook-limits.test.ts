@@ -12,7 +12,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'v
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { owner, system } from './people.js';
 import { addBook } from '../src/services/add-book.js';
 import { runScan } from '../src/worker/index.js';
 import {
@@ -176,7 +177,7 @@ describe('reading in a process of its own', () => {
 describe('adding ebooks', () => {
   let admin: postgres.Sql;
   let db: Database;
-  let ctx: Ctx;
+  let ctx: AppCtx;
   let app: ReturnType<typeof createApp>;
   let token = '';
   const limits = { ...PARSE_LIMITS };
@@ -253,7 +254,8 @@ describe('adding ebooks', () => {
 
   it('refuses an upload that is too big to read, and still answers', async () => {
     PARSE_LIMITS.zip = SMALL;
-    const add = (id: string) => addBook(ctx, { files: [id], provenance, label: 'Test' });
+    const add = async (id: string) =>
+      addBook(await owner(ctx), { files: [id], provenance, label: 'Test' });
     const big = epub({ chapters: [`<p>${'a'.repeat(30 * KB)}</p>`] });
     await expect(add(await upload('big.epub', big))).rejects.toMatchObject({
       status: 400,
@@ -278,7 +280,7 @@ describe('adding ebooks', () => {
     doc.addPage();
     doc.setTitle('Inside');
     writeFileSync(at('sources/Atlas.pdf'), await doc.save());
-    expect(await runScan(ctx, null, null)).toMatchObject({ imported: 1, unreadable: 0 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 1, unreadable: 0 });
     const [b] = await ctx.sql`select title from books`;
     expect(b!.title).toBe('Atlas');
   });
@@ -286,9 +288,9 @@ describe('adding ebooks', () => {
   it('says so when a file in a source folder is too big', async () => {
     PARSE_LIMITS.zip = SMALL;
     writeFileSync(at('sources/big.epub'), epub({ chapters: [`<p>${'a'.repeat(30 * KB)}</p>`] }));
-    expect(await runScan(ctx, null, null)).toMatchObject({ imported: 0, unreadable: 1 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, unreadable: 1 });
     expect(await looks()).toEqual(['Too big for Carrel to open']);
-    expect(await runScan(ctx, null, null)).toMatchObject({ skipped: 1, unreadable: 0 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ skipped: 1, unreadable: 0 });
   });
 
   /** What a worker leaves behind when it dies while reading the file. */
@@ -304,17 +306,17 @@ describe('adding ebooks', () => {
     writeFileSync(at('sources/a.epub'), epub({ title: 'First' }));
     // Once can be bad luck, so it's tried again.
     await crashOn('a.epub', 1);
-    expect(await runScan(ctx, null, null)).toMatchObject({ imported: 1 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 1 });
     expect(await state('a.epub')).toBe('imported');
 
     writeFileSync(at('sources/a.epub'), epub({ title: 'Second' }));
     await crashOn('a.epub', 2);
-    expect(await runScan(ctx, null, null)).toMatchObject({ imported: 0, unreadable: 1 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, unreadable: 1 });
     expect(await looks()).toEqual(['Couldn’t open this file']);
-    expect(await runScan(ctx, null, null)).toMatchObject({ imported: 0, skipped: 1 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, skipped: 1 });
 
     writeFileSync(at('sources/a.epub'), epub({ title: 'Second, mended' }));
-    expect(await runScan(ctx, null, null)).toMatchObject({ imported: 1 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 1 });
   });
 
   it('notes the try before it reads the file, and forgets it when asked to stop', async () => {
@@ -328,7 +330,7 @@ describe('adding ebooks', () => {
         return q;
       },
     });
-    await runScan({ ...ctx, sql }, null, null);
+    await runScan(system({ ...ctx, sql }), null, null);
     expect([...seen][0]).toBe('trying');
     await crashOn('slow.epub', 2);
     await forgetTries(ctx);
@@ -337,7 +339,7 @@ describe('adding ebooks', () => {
 
   it('fails a job that stopped the worker twice, but not one that was asked to stop', async () => {
     const queued: string[] = [];
-    const jobs: Ctx = {
+    const jobs: AppCtx = {
       ...ctx,
       enqueue: async (_name: string, data: unknown) => {
         queued.push((data as { jobId: string }).jobId);
@@ -355,27 +357,27 @@ describe('adding ebooks', () => {
       (await ctx.sql`select status, error, payload from jobs where id = ${id}::uuid`)[0]!;
     /** Start the job, and leave it as if the worker had died. */
     const crash = async () => {
-      await runLibraryJob(jobs, id);
+      await runLibraryJob(system(jobs), id);
       expect((await row()).status).not.toBe('queued');
       await ctx.sql`update jobs set status = 'running', error = null where id = ${id}::uuid`;
     };
 
     await crash();
-    await resumeLibraryJobs(jobs);
+    await resumeLibraryJobs(system(jobs));
     expect(queued).toEqual([id]);
     // A normal stop, such as an update, doesn't count.
     await crash();
-    await uncountRunningJobs(jobs);
-    await resumeLibraryJobs(jobs);
+    await uncountRunningJobs(system(jobs));
+    await resumeLibraryJobs(system(jobs));
     expect(queued).toEqual([id, id]);
     await crash();
-    await resumeLibraryJobs(jobs);
+    await resumeLibraryJobs(system(jobs));
     expect(queued).toEqual([id, id]);
     expect(await row()).toMatchObject({
       status: 'failed',
       error: expect.stringContaining('stopped twice'),
     });
-    await runLibraryJob(jobs, id);
+    await runLibraryJob(system(jobs), id);
     expect((await row()).status).toBe('failed');
   });
 });

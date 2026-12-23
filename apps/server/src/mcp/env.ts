@@ -11,13 +11,15 @@ import {
 } from '@modelcontextprotocol/server/ext/tasks';
 import type { z } from 'zod';
 import type { Provenance } from '@carrel/shared';
-import type { Ctx } from '../services/context.js';
+import type { PersonCtx } from '../services/context.js';
+import { OWNER_WRITE, READ, WRITE, type Needs } from '../api/needs.js';
 import { recordActivity, type TokenIdentity } from '../services/tokens.js';
 import { HttpError } from '../lib/http.js';
 import { log } from '../lib/log.js';
 
 export interface ToolEnv {
-  ctx: Ctx;
+  /** Works for the person whose token it is */
+  ctx: PersonCtx;
   who: TokenIdentity;
   /** The agent, e.g. "Claude Code"; the token's name when the app didn't say */
   agent: string;
@@ -39,13 +41,21 @@ type Handler<I extends z.ZodObject> = (
   sctx: ServerContext,
 ) => Promise<string | CallToolResult>;
 
+/** What each tool needs, as it said when it was registered (test/access-declared.test.ts looks). */
+export const toolNeeds = new Map<string, Needs>();
+
+/** Registers a tool if this token may use it: one that can't be used isn't listed. */
 function register<I extends z.ZodObject>(
   env: ToolEnv,
+  needs: Needs,
   name: string,
   spec: ToolSpec<I>,
   annotations: ToolAnnotations,
   handler: Handler<I>,
 ) {
+  toolNeeds.set(name, needs);
+  if (needs.token === 'write' && env.who.scope !== 'write') return;
+  if (needs.who === 'owner' && env.ctx.viewer.role !== 'owner') return;
   env.server.registerTool(
     name,
     {
@@ -78,18 +88,25 @@ export const readTool = <I extends z.ZodObject>(
   name: string,
   spec: ToolSpec<I>,
   handler: Handler<I>,
-) => register(env, name, spec, { readOnlyHint: true }, handler);
+) => register(env, READ, name, spec, { readOnlyHint: true }, handler);
+
+const ADDS: ToolAnnotations = { readOnlyHint: false, destructiveHint: false };
 
 /** A tool that changes the library: only exists for read-and-write tokens. */
-export function writeTool<I extends z.ZodObject>(
+export const writeTool = <I extends z.ZodObject>(
   env: ToolEnv,
   name: string,
   spec: ToolSpec<I>,
   handler: Handler<I>,
-) {
-  if (env.who.scope !== 'write') return;
-  register(env, name, spec, { readOnlyHint: false, destructiveHint: false }, handler);
-}
+) => register(env, WRITE, name, spec, ADDS, handler);
+
+/** A tool about the server itself: only for whoever runs it, with a read-and-write token. */
+export const ownerTool = <I extends z.ZodObject>(
+  env: ToolEnv,
+  name: string,
+  spec: ToolSpec<I>,
+  handler: Handler<I>,
+) => register(env, OWNER_WRITE, name, spec, ADDS, handler);
 
 /** Keep a line about what a tool changed (Settings, Connections, Recent activity). */
 export async function noteChange(env: ToolEnv, tool: string, summary: string, bookId?: string) {

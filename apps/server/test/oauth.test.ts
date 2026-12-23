@@ -9,7 +9,8 @@ import { auth, Client, StreamableHTTPClientTransport } from '@modelcontextprotoc
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { system } from './people.js';
 import { pruneOAuth } from '../src/services/oauth.js';
 import { oauthClient, redirectAllowed } from '../src/services/oauth-clients.js';
 
@@ -44,7 +45,7 @@ const fetched: string[] = [];
 let admin: postgres.Sql;
 let dbName = '';
 let db: Database;
-let ctx: Ctx;
+let ctx: AppCtx;
 let app: ReturnType<typeof createApp>;
 let session = '';
 
@@ -620,7 +621,7 @@ describe('tokens', () => {
     await ctx.sql`update access_tokens set created_at = now() - interval '91 days'`;
     const made = await call('POST', '/api/v1/access-tokens', { name: 'Laptop', scope: 'read' });
     await ctx.sql`update access_tokens set created_at = now() - interval '91 days'`;
-    await pruneOAuth(ctx);
+    await pruneOAuth(system(ctx));
     expect((await connections()).map((c) => c.name).toSorted()).toEqual(['Claude', 'Laptop']);
     expect((await renew(dead.refresh_token)).json.error).toBe('invalid_grant');
     expect((await renew(live.refresh_token)).status).toBe(200);

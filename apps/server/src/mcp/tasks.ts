@@ -13,10 +13,11 @@ import {
   type TaskStore,
 } from '@modelcontextprotocol/server/ext/tasks';
 import type { Job } from '@carrel/shared';
-import type { Ctx } from '../services/context.js';
+import { forPerson, type AppCtx, type PersonCtx } from '../services/context.js';
+import { personById } from '../services/people.js';
 import { backupStatus } from '../services/backups.js';
 import { cancelLibraryJob, type LibraryResult } from '../services/library-jobs.js';
-import { getJob } from '../services/sources.js';
+import { seeJobResult } from '../services/sources.js';
 import type { ScanResult } from '../worker/index.js';
 import { addedText, scanText } from './added.js';
 
@@ -37,16 +38,12 @@ export interface WorkStatus {
   result?: { text: string; isError: boolean };
 }
 
-/** The state of a job or backup this user may see, or null. */
-export async function workStatus(ctx: Ctx, id: string, userId: string): Promise<WorkStatus | null> {
+/** The state of a job or backup of the viewer's, or null. */
+export async function workStatus(ctx: PersonCtx, id: string): Promise<WorkStatus | null> {
   if (!UUID.test(id)) return null;
-  const [mine] = await ctx.sql<{ result: JobResult }[]>`
-    select result from jobs where id = ${id}::uuid and (user_id = ${userId}::uuid or user_id is null)`;
-  if (mine) {
-    const job = (await getJob(ctx, id))!;
-    return fromJob(ctx, job, mine.result);
-  }
-  const b = await backupStatus(ctx, id, userId);
+  const mine = await seeJobResult(ctx, id);
+  if (mine) return fromJob(ctx, mine.job, mine.result as JobResult);
+  const b = await backupStatus(ctx, id);
   if (!b) return null;
   const base = { id, createdAt: b.createdAt, updatedAt: b.finishedAt ?? b.createdAt };
   if (b.status === 'done')
@@ -73,7 +70,7 @@ export async function workStatus(ctx: Ctx, id: string, userId: string): Promise<
   };
 }
 
-async function fromJob(ctx: Ctx, job: Job, result: JobResult): Promise<WorkStatus> {
+async function fromJob(ctx: PersonCtx, job: Job, result: JobResult): Promise<WorkStatus> {
   const base = {
     id: job.id,
     createdAt: job.createdAt,
@@ -103,13 +100,19 @@ async function fromJob(ctx: Ctx, job: Job, result: JobResult): Promise<WorkStatu
 }
 
 class JobTaskStore implements TaskStore {
-  constructor(private ctx: Ctx) {}
+  constructor(private app: AppCtx) {}
+
+  /** The context of whoever is asking, as they are now. */
+  private async asCaller(principal: string | null | undefined): Promise<PersonCtx | null> {
+    const person = principal ? await personById(this.app, principal) : null;
+    return person && forPerson(this.app, person);
+  }
 
   /** The tool has already made the job; a task is a view of it, so it's durable from the start. */
   async create(p: CreateTaskParams): Promise<Task> {
     const id = p.context?.workId;
-    const w =
-      p.principal && typeof id === 'string' ? await workStatus(this.ctx, id, p.principal) : null;
+    const ctx = await this.asCaller(p.principal);
+    const w = ctx && typeof id === 'string' ? await workStatus(ctx, id) : null;
     if (!w) throw new Error('A task needs a job that belongs to the caller.');
     return {
       taskId: w.id,
@@ -123,7 +126,8 @@ class JobTaskStore implements TaskStore {
   }
 
   async get(taskId: string, access?: TaskAccess): Promise<DetailedTask | undefined> {
-    const w = access?.principal ? await workStatus(this.ctx, taskId, access.principal) : null;
+    const ctx = await this.asCaller(access?.principal);
+    const w = ctx && (await workStatus(ctx, taskId));
     if (!w) return undefined;
     const base = {
       taskId: w.id,
@@ -149,10 +153,11 @@ class JobTaskStore implements TaskStore {
   }
 
   async cancel(taskId: string, access?: TaskAccess): Promise<boolean> {
-    const w = access?.principal ? await workStatus(this.ctx, taskId, access.principal) : null;
-    if (!w) return false;
+    const ctx = await this.asCaller(access?.principal);
+    const w = ctx && (await workStatus(ctx, taskId));
+    if (!ctx || !w) return false;
     // Only additions that haven't started can be stopped; anything else runs to its end.
-    await cancelLibraryJob(this.ctx, taskId).catch(() => undefined);
+    await cancelLibraryJob(ctx, taskId).catch(() => undefined);
     return true;
   }
 }
@@ -162,8 +167,8 @@ export const principalOf = (ctx: ServerContext): string | undefined => {
   return typeof id === 'string' ? id : undefined;
 };
 
-export const tasksExtension = (ctx: Ctx) =>
-  new TasksExtension(new JobTaskStore(ctx), {
+export const tasksExtension = (app: AppCtx) =>
+  new TasksExtension(new JobTaskStore(app), {
     principal: principalOf,
     defaultTtlMs: null,
     defaultPollIntervalMs: POLL_MS,

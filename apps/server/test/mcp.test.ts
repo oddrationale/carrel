@@ -15,7 +15,8 @@ import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { system } from './people.js';
 import { runScan } from '../src/worker/index.js';
 import { resumeLibraryJobs, runLibraryJob } from '../src/services/library-jobs.js';
 import { signLink, checkLink, LINK_TTL_MS } from '../src/services/tokens.js';
@@ -89,7 +90,7 @@ let admin: postgres.Sql;
 let dbName = '';
 let db: Database;
 let app: ReturnType<typeof createApp>;
-let ctx: Ctx;
+let ctx: AppCtx;
 let root = '';
 let session = '';
 let readToken = '';
@@ -195,7 +196,7 @@ beforeAll(async () => {
       kind: 'device',
     })
   ).json.token;
-  await runScan(ctx, null, (await call('GET', '/api/v1/sources')).json[0].id);
+  await runScan(system(ctx), null, (await call('GET', '/api/v1/sources')).json[0].id);
   bookId = (await call('GET', '/api/v1/library/home')).json.recentlyAdded[0].id;
   ebookId = (await call('GET', `/api/v1/books/${bookId}`)).json.editions[0].id;
 });
@@ -573,13 +574,13 @@ describe('writing over MCP', () => {
     expect(await ok(client, 'job_status', { job_id: jobId })).toContain('Still working');
     // The worker stopped half way: the job goes back in the queue when it starts again.
     await ctx.sql`update jobs set status = 'running' where id = ${jobId}::uuid`;
-    await runLibraryJob(ctx, jobId); // already running: not run twice
-    await resumeLibraryJobs(ctx);
-    await runLibraryJob(ctx, jobId);
+    await runLibraryJob(system(ctx), jobId); // already running: not run twice
+    await resumeLibraryJobs(system(ctx));
+    await runLibraryJob(system(ctx), jobId);
     expect(await ok(client, 'job_status', { job_id: jobId })).toMatch(/Finished\. Added “Parts”/);
     // Done but not marked so: running it again finds the edition instead of adding another.
     await ctx.sql`update jobs set status = 'queued' where id = ${jobId}::uuid`;
-    await runLibraryJob(ctx, jobId);
+    await runLibraryJob(system(ctx), jobId);
     const eds = (await call('GET', `/api/v1/books/${bookId}`)).json.editions;
     expect(eds.filter((e: any) => e.title === 'Parts')).toHaveLength(1);
     expect((await call('GET', '/api/v1/jobs')).json.items[0]).toMatchObject({
@@ -595,7 +596,7 @@ describe('writing over MCP', () => {
     expect(out.kind).toBe('task');
     const id = (out as any).task.taskId;
     expect((await ext.get(id)).status).toBe('working');
-    await runScan(ctx, id, null);
+    await runScan(system(ctx), id, null);
     const done: any = await ext.waitFor(id, { pollIntervalMs: 10 });
     expect(done.status).toBe('completed');
     expect(done.result.content[0].text).toContain('Nothing new found');
@@ -791,14 +792,14 @@ describe('writing over MCP', () => {
     }
     const t = await ok(client, 'add_book', { upload_ids: ids });
     const jobId = /job_id: (\S+)/.exec(t)![1]!;
-    await runLibraryJob(ctx, jobId);
+    await runLibraryJob(system(ctx), jobId);
     const done = await ok(client, 'job_status', { job_id: jobId });
     expect(done).toMatch(
       /Added a new book:\n- “Lady Susan” by Jane Austen · audiobook .*book_id: /,
     );
     // Finished but not marked so: running it again doesn’t add it twice.
     await ctx.sql`update jobs set status = 'queued' where id = ${jobId}::uuid`;
-    await runLibraryJob(ctx, jobId);
+    await runLibraryJob(system(ctx), jobId);
     const books = (await call('GET', '/api/v1/books?q=Lady%20Susan')).json;
     expect(books.total).toBe(1);
     const b = (await call('GET', `/api/v1/books/${books.items[0].id}`)).json;
@@ -852,7 +853,7 @@ describe('writing over MCP', () => {
     writeFileSync(path.join(root, 'sources', 'bad.epub'), 'not a zip');
     const t = await ok(client, 'scan_library');
     const jobId = /job_id: (\S+)/.exec(t)![1]!;
-    await runScan(ctx, jobId, null);
+    await runScan(system(ctx), jobId, null);
     const done = await ok(client, 'job_status', { job_id: jobId });
     expect(done).toMatch(
       /Added 1 item:\n- “Sanditon” by Jane Austen .*book_id: \S+ · new edition_id: /,

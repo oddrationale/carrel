@@ -7,7 +7,7 @@
  */
 import type { Context } from 'hono';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
-import type { Ctx } from '../services/context.js';
+import { forPerson, type AppCtx } from '../services/context.js';
 import { VERSION } from '../config.js';
 import { RateLimiter } from '../lib/auth.js';
 import { log } from '../lib/log.js';
@@ -25,9 +25,9 @@ import { tasksExtension } from './tasks.js';
 const MAX_BODY = 4 * 1024 * 1024;
 const CLIENT_INFO = 'io.modelcontextprotocol/clientInfo';
 
-function instructions(ctx: Ctx, canWrite: boolean, skills: { name: string; uri: string }[]) {
+function instructions(app: AppCtx, canWrite: boolean, skills: { name: string; uri: string }[]) {
   return [
-    `Carrel is the user’s own library of ebooks and audiobooks (${ctx.config.serverName}). These tools act as the user.`,
+    `Carrel is the user’s own library of ebooks and audiobooks (${app.config.serverName}). These tools act as the user.`,
     'Finding things: library_overview shows what they’re reading; search_library finds books and passages; get_book lists a book’s editions, notes and deck; get_contents numbers its chapters and read_text reads them, a chapter at a time.',
     'Cite passages by book and chapter, with the link the tools give, which opens the app there.',
     'Spoilers: results say how far the reader has got. Don’t reveal what comes later unless they ask for it.',
@@ -72,18 +72,18 @@ function clientOf(body: unknown): string | null {
   return null;
 }
 
-export function mcpEndpoint(ctx: Ctx): (c: Context<AppEnv>) => Promise<Response> {
+export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Response> {
   const badTokens = new RateLimiter(30, 60_000);
   const calls = new RateLimiter(600, 60_000);
-  const tasks = tasksExtension(ctx);
+  const tasks = tasksExtension(app);
   // Points apps that sign in with OAuth at where to start (RFC 9728).
   const challenge = (invalid: boolean) =>
     'Bearer' +
     [
       ...(invalid ? ['error="invalid_token"'] : []),
-      ...(oauthAvailable(ctx)
+      ...(oauthAvailable(app)
         ? [
-            `resource_metadata="${issuerOf(ctx)}/.well-known/oauth-protected-resource/mcp"`,
+            `resource_metadata="${issuerOf(app)}/.well-known/oauth-protected-resource/mcp"`,
             'scope="read write"',
           ]
         : []),
@@ -94,20 +94,26 @@ export function mcpEndpoint(ctx: Ctx): (c: Context<AppEnv>) => Promise<Response>
   const handler = createMcpHandler(
     async ({ authInfo }) => {
       const who = authInfo!.extra!.who as TokenIdentity;
-      const catalog = await skillCatalog(ctx);
+      const catalog = await skillCatalog(app);
       const canWrite = who.scope === 'write';
       const server = new McpServer(
-        { name: 'carrel', title: ctx.config.serverName, version: VERSION },
+        { name: 'carrel', title: app.config.serverName, version: VERSION },
         {
           instructions: instructions(
-            ctx,
+            app,
             canWrite,
             (catalog?.entries ?? []).map((s) => ({ name: s.frontmatter.name, uri: s.uri })),
           ),
           extensions: [tasks, ...(catalog ? [catalog] : [])],
         },
       );
-      const env = { ctx, who, agent: String(authInfo!.extra!.agent), server, tasks };
+      const env = {
+        ctx: forPerson(app, who.user),
+        who,
+        agent: String(authInfo!.extra!.agent),
+        server,
+        tasks,
+      };
       registerReadTools(env);
       registerWriteTools(env);
       return server;
@@ -121,16 +127,16 @@ export function mcpEndpoint(ctx: Ctx): (c: Context<AppEnv>) => Promise<Response>
   return async (c) => {
     // A browser page can't send a bearer token by accident, but refuse other sites anyway.
     const origin = c.req.header('origin');
-    if (origin && !sameSite(ctx, origin, c.req.header('host')))
+    if (origin && !sameSite(app, origin, c.req.header('host')))
       return rpcError(403, 'This origin isn’t allowed.');
 
     const authz = c.req.header('authorization') ?? '';
     const token = /^bearer\s+(.+)$/i.exec(authz)?.[1]?.trim();
     const who = token
-      ? ((await checkOAuthToken(ctx, token)) ?? (await checkAccessToken(ctx, token)))
+      ? ((await checkOAuthToken(app, token)) ?? (await checkAccessToken(app, token)))
       : null;
     if (!who) {
-      if (token && !badTokens.hit(callerKey(ctx, c)))
+      if (token && !badTokens.hit(callerKey(app, c)))
         return rpcError(429, 'Too many attempts. Wait a minute.', { 'retry-after': '60' });
       return rpcError(
         401,
@@ -165,7 +171,7 @@ export function mcpEndpoint(ctx: Ctx): (c: Context<AppEnv>) => Promise<Response>
       const client = clientOf(parsedBody);
       if (client && client !== who.lastClient) {
         who.lastClient = client;
-        await rememberClient(ctx, who.tokenId, client);
+        await rememberClient(app, who.tokenId, client);
       }
     }
     const res = await handler.fetch(c.req.raw, {
@@ -181,11 +187,11 @@ export function mcpEndpoint(ctx: Ctx): (c: Context<AppEnv>) => Promise<Response>
   };
 }
 
-function sameSite(ctx: Ctx, origin: string, host: string | undefined): boolean {
-  if (ctx.config.corsOrigins.includes(origin)) return true;
+function sameSite(app: AppCtx, origin: string, host: string | undefined): boolean {
+  if (app.config.corsOrigins.includes(origin)) return true;
   try {
     const o = new URL(origin);
-    return o.host === host || o.host === new URL(ctx.config.publicUrl).host;
+    return o.host === host || o.host === new URL(app.config.publicUrl).host;
   } catch {
     return false;
   }

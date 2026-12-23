@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/tes
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
 import { signLink } from '../src/services/tokens.js';
 
 const DB = 'carrel_other_sites_test';
@@ -16,7 +16,7 @@ const DEV = 'http://localhost:5173';
 
 let admin: postgres.Sql;
 let db: Database;
-let ctx: Ctx;
+let ctx: AppCtx;
 let app: ReturnType<typeof createApp>;
 let root: string;
 let token = '';

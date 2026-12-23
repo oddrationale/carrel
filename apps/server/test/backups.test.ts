@@ -18,7 +18,8 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { addAccount, owner, system } from './people.js';
 import {
   pgConnection,
   pruneBackups,
@@ -35,7 +36,7 @@ const DB = 'carrel_backup_test';
 
 let admin: postgres.Sql;
 let db: Database;
-let ctx: Ctx;
+let ctx: AppCtx;
 let root: string;
 
 let s3: FakeS3;
@@ -59,6 +60,7 @@ beforeAll(async () => {
   await runMigrations(config.databaseUrl, config.migrationsDir);
   db = connect(config.databaseUrl, { max: 2 });
   ctx = { sql: db.sql, config };
+  await addAccount(ctx, 'Ishmael');
   s3 = new FakeS3();
   await s3.start();
 });
@@ -81,8 +83,8 @@ describe('backups', () => {
 
   it('backs up, then restores the database as it was', async () => {
     await ctx.sql`insert into shelves (name) values ('Sea stories')`;
-    const queued = await requestBackup(ctx);
-    const done = await runBackup(ctx, queued.id);
+    const queued = await requestBackup(await owner(ctx));
+    const done = await runBackup(system(ctx), queued.id);
     expect(done.status).toBe('done');
     const [row] = await ctx.sql<
       { file_name: string }[]
@@ -126,7 +128,11 @@ describe('backups', () => {
     await admin.unsafe(`create database ${DB}_old`);
     await runMigrations(url.toString(), old);
     const oldDb = connect(url.toString(), { max: 2 });
-    const oldCtx: Ctx = { sql: oldDb.sql, config: { ...ctx.config, databaseUrl: url.toString() } };
+    const oldCtx: AppCtx = {
+      sql: oldDb.sql,
+      config: { ...ctx.config, databaseUrl: url.toString() },
+    };
+    await addAccount(oldCtx, 'Ishmael');
     // Installs from then have the extension, though nothing used it.
     await oldDb.sql`create extension if not exists vector`;
     const [book] = await oldDb.sql<{ id: string }[]>`
@@ -137,7 +143,7 @@ describe('backups', () => {
       insert into editions (book_id, kind, format, title, content_hash, narration, provenance)
       values (${book!.id}, 'audiobook', 'm4b', 'x', 'h', ${oldDb.sql.json(voice)}, '{"madeBy": "librarian", "costUsd": 2.5}')`;
     await oldDb.sql`insert into ai_usage (kind, model, cost_usd) values ('narration', 'm', 2.5)`;
-    const made = await runBackup(oldCtx, (await requestBackup(oldCtx)).id);
+    const made = await runBackup(system(oldCtx), (await requestBackup(await owner(oldCtx))).id);
     expect(made.status).toBe('done');
     const [row] = await oldDb.sql<{ file_name: string }[]>`
       select file_name from backups where id = ${made.id}::uuid`;
@@ -146,7 +152,7 @@ describe('backups', () => {
 
     // Restored over today's database, then started.
     const keep = path.join(root, 'today.dump');
-    const now = await runBackup(ctx, (await requestBackup(ctx)).id);
+    const now = await runBackup(system(ctx), (await requestBackup(await owner(ctx))).id);
     const [mine] = await ctx.sql<{ file_name: string }[]>`
       select file_name from backups where id = ${now.id}::uuid`;
     cpSync(path.join(ctx.config.backupDir, mine!.file_name), keep);
@@ -155,7 +161,7 @@ describe('backups', () => {
     await runMigrations(ctx.config.databaseUrl, ctx.config.migrationsDir);
     db = connect(ctx.config.databaseUrl, { max: 2 });
     ctx = { ...ctx, sql: db.sql };
-    const [detail] = (await bookDetail(ctx, book!.id)).editions;
+    const [detail] = (await bookDetail(await owner(ctx), book!.id)).editions;
     expect(detail).toMatchObject({
       narration: voice,
       provenance: { madeBy: 'librarian', costUsd: 2.5, ...voice },
@@ -187,7 +193,7 @@ describe('backups', () => {
     const t0 = Date.parse('2026-12-01T03:00:00Z');
     const kinds: string[] = [];
     for (let i = 0; i < 9; i++) {
-      const b = await scheduledBackup(ctx, new Date(t0 + i * day));
+      const b = await scheduledBackup(system(ctx), new Date(t0 + i * day));
       kinds.push(b!.kind);
       // Pretend each backup was made on its own day.
       await ctx.sql`update backups set created_at = ${new Date(t0 + i * day)} where id = ${b!.id}::uuid`;
@@ -203,7 +209,7 @@ describe('backups', () => {
       'weekly',
       'daily',
     ]);
-    await pruneBackups(ctx);
+    await pruneBackups(system(ctx));
     const left = await ctx.sql<{ kind: string; created_at: Date }[]>`
       select kind, created_at from backups order by created_at`;
     expect(left.map((r) => [r.kind, (r.created_at.getTime() - t0) / day])).toEqual([
@@ -233,11 +239,11 @@ describe('backups', () => {
   it('copies each backup to the bucket and removes old copies when pruning', async () => {
     await ctx.sql`delete from backups`;
     s3.objects.clear();
-    const withBucket: Ctx = { ...ctx, config: { ...ctx.config, backupS3: s3.config() } };
+    const withBucket: AppCtx = { ...ctx, config: { ...ctx.config, backupS3: s3.config() } };
     const keys: string[] = [];
     for (let i = 0; i < 4; i++) {
-      const queued = await requestBackup(withBucket);
-      const b = await runBackup(withBucket, queued.id);
+      const queued = await requestBackup(await owner(withBucket));
+      const b = await runBackup(system(withBucket), queued.id);
       expect(b).toMatchObject({ status: 'done', uploaded: true });
       const [row] = await ctx.sql<
         { remote_key: string }[]
@@ -251,12 +257,12 @@ describe('backups', () => {
 
   it('records a failed upload but keeps the local backup', async () => {
     await ctx.sql`delete from backups`;
-    const badBucket: Ctx = {
+    const badBucket: AppCtx = {
       ...ctx,
       config: { ...ctx.config, backupS3: { ...s3.config(), endpoint: 'http://127.0.0.1:1' } },
     };
-    const queued = await requestBackup(badBucket);
-    const b = await runBackup(badBucket, queued.id);
+    const queued = await requestBackup(await owner(badBucket));
+    const b = await runBackup(system(badBucket), queued.id);
     expect(b.status).toBe('done');
     expect(b.uploaded).toBe(false);
     expect(b.uploadError).toBeTruthy();
@@ -264,12 +270,12 @@ describe('backups', () => {
   });
 
   it('marks a backup failed when pg_dump is missing', async () => {
-    const noTools: Ctx = {
+    const noTools: AppCtx = {
       ...ctx,
       config: { ...ctx.config, pgBinDir: path.join(root, 'nowhere') },
     };
-    const queued = await requestBackup(noTools);
-    const b = await runBackup(noTools, queued.id);
+    const queued = await requestBackup(await owner(noTools));
+    const b = await runBackup(system(noTools), queued.id);
     expect(b.status).toBe('failed');
     expect(b.error).toMatch(/isn’t installed/);
   });

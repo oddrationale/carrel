@@ -1,6 +1,7 @@
 import { OpenAPIHono, z } from '@hono/zod-openapi';
 import { ApiErrorBody } from '@carrel/shared';
-import type { Ctx } from '../services/context.js';
+import type { Context } from 'hono';
+import type { PersonCtx } from '../services/context.js';
 import type { TokenIdentity } from '../services/tokens.js';
 
 export interface AuthUser {
@@ -12,6 +13,8 @@ export interface AuthUser {
 export type AppEnv = {
   Variables: {
     user: AuthUser;
+    /** The process, working for whoever made the request. Read it with `ctxOf`. */
+    ctx: PersonCtx;
     sessionId: string;
     token: string;
     /** Set when the request came with an access token or a file link instead of a session. */
@@ -57,4 +60,9 @@ export function newRouter() {
   });
 }
 
-export type RouterFactory = (ctx: Ctx) => OpenAPIHono<AppEnv>;
+/** For whom a request is answered. Every route that isn't for anyone has this. */
+export function ctxOf(c: Context<AppEnv>): PersonCtx {
+  const ctx = c.get('ctx') as PersonCtx | undefined;
+  if (!ctx) throw new Error(`${c.req.path} is open to anyone, so it has no viewer.`);
+  return ctx;
+}

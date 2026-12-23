@@ -11,7 +11,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'v
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { owner, system } from './people.js';
 import { deleteBook, deleteEdition } from '../src/services/catalog.js';
 import { mergeBooks } from '../src/services/move-editions.js';
 import {
@@ -28,7 +29,7 @@ const DB = 'carrel_storage_test';
 
 let admin: postgres.Sql;
 let db: Database;
-let ctx: Ctx;
+let ctx: AppCtx;
 let root: string;
 let s3: FakeS3;
 let app: ReturnType<typeof createApp>;
@@ -63,7 +64,7 @@ async function addFile(title: string, name: string, size = 5000): Promise<Added>
   return { bookId, editionId: e!.id, fileId: f!.id, folder, abs, bytes };
 }
 
-const move = () => moveToBucket(ctx, { settleMs: -1000 });
+const move = () => moveToBucket(system(ctx), { settleMs: -1000 });
 const keyOf = async (fileId: string) =>
   (
     await ctx.sql<
@@ -155,12 +156,12 @@ describe('library bucket', () => {
     expect(s3.requests.length).toBe(reads); // the headers come from the database
 
     let copy = '';
-    await withStoredFile(ctx, a.fileId, async (file) => {
+    await withStoredFile(await owner(ctx), a.fileId, async (file) => {
       copy = file;
       expect(readFileSync(file)).toEqual(a.bytes);
     });
     expect(existsSync(copy)).toBe(false);
-    expect(await storageStatus(ctx)).toMatchObject({
+    expect(await storageStatus(await owner(ctx))).toMatchObject({
       kind: 'bucket',
       disk: { files: 0, bytes: 0 },
       bucket: { files: 1, bytes: 5000 },
@@ -193,7 +194,7 @@ describe('library bucket', () => {
 
   it('waits for new files and books with a running job', async () => {
     const a = await addFile('Fresh', 'a.m4b');
-    expect(await moveToBucket(ctx)).toMatchObject({ moved: 0, failed: 0 });
+    expect(await moveToBucket(system(ctx))).toMatchObject({ moved: 0, failed: 0 });
     await ctx.sql`insert into jobs (kind, label, status, book_id)
       values ('import', 'Test', 'running', ${a.bookId}::uuid)`;
     expect(await move()).toMatchObject({ moved: 0, failed: 0 });
@@ -226,9 +227,9 @@ describe('library bucket', () => {
     const c = await addFile('Three', 'a.m4b');
     await move();
     expect(s3.objects.size).toBe(3);
-    await deleteBook(ctx, a.bookId);
-    await deleteEdition(ctx, b.editionId);
-    expect(await sweepBucket(ctx, new Bucket(ctx.config.libraryS3!))).toBe(2);
+    await deleteBook(ctx, a.bookId, { role: 'owner' });
+    await deleteEdition(await owner(ctx), b.editionId);
+    expect(await sweepBucket(system(ctx), new Bucket(ctx.config.libraryS3!))).toBe(2);
     expect([...s3.objects.keys()]).toEqual([`/books/${await keyOf(c.fileId)}`]);
   });
 
@@ -236,9 +237,9 @@ describe('library bucket', () => {
     const a = await addFile('Same', 'Same.m4b');
     await move();
     const b = await addFile('Same', 'Same.m4b');
-    await mergeBooks(ctx, a.bookId, b.bookId); // a's file is in the bucket, b's on disk, both "Same.m4b"
+    await mergeBooks(await owner(ctx), a.bookId, b.bookId); // a's file is in the bucket, b's on disk, both "Same.m4b"
     expect(Buffer.from(await (await get(a.fileId)).arrayBuffer())).toEqual(a.bytes);
-    await deleteEdition(ctx, a.editionId);
+    await deleteEdition(await owner(ctx), a.editionId);
     expect(readFileSync(b.abs)).toEqual(b.bytes);
     await move();
     expect(s3.objects.size).toBe(1);
@@ -250,7 +251,7 @@ describe('library bucket', () => {
     await move();
     mkdirSync(path.dirname(a.abs), { recursive: true });
     writeFileSync(a.abs, 'someone else’s file');
-    expect(await moveToDisk(ctx)).toEqual({ moved: 1, bytes: 5000, failed: 0 });
+    expect(await moveToDisk(system(ctx))).toEqual({ moved: 1, bytes: 5000, failed: 0 });
     expect(await keyOf(a.fileId)).toBeNull();
     expect(readFileSync(a.abs, 'utf8')).toBe('someone else’s file');
     expect(Buffer.from(await (await get(a.fileId)).arrayBuffer())).toEqual(a.bytes);

@@ -12,7 +12,8 @@ import { API_LEVEL, MIN_APP_API_LEVEL } from '@carrel/shared';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { system } from './people.js';
 import { runScan } from '../src/worker/index.js';
 import { emptyOldTrash } from '../src/services/trash.js';
 import { runBackup } from '../src/services/backups.js';
@@ -79,7 +80,7 @@ function makeMp3(file: string, title: string) {
 
 let db: Database;
 let app: ReturnType<typeof createApp>;
-let ctx: Ctx;
+let ctx: AppCtx;
 let root: string;
 let token = '';
 
@@ -214,7 +215,7 @@ describe('API smoke test', () => {
   it('imports the sources folder and links the ebook and audiobook into one book', async () => {
     const sources = await call('GET', '/api/v1/sources');
     expect(sources.json).toHaveLength(1); // added automatically at setup
-    await runScan(ctx, null, sources.json[0].id);
+    await runScan(system(ctx), null, sources.json[0].id);
     const home = await call('GET', '/api/v1/library/home');
     expect(home.json.total).toBe(1);
     const b = home.json.recentlyAdded[0];
@@ -234,7 +235,7 @@ describe('API smoke test', () => {
     expect(kinds).toEqual(['duplicate', 'unreadable']);
     expect(home.json.needsLookCount).toBe(2);
     // rescan is a no-op
-    const again = await runScan(ctx, null, null);
+    const again = await runScan(system(ctx), null, null);
     expect(again.imported).toBe(0);
   });
 
@@ -367,7 +368,7 @@ describe('API smoke test', () => {
     expect(queued.json).toMatchObject({ kind: 'manual', status: 'queued', uploaded: false });
     // A second request while one is waiting returns the same backup.
     expect((await call('POST', '/api/v1/backups')).json.id).toBe(queued.json.id);
-    const done = await runBackup(ctx, queued.json.id);
+    const done = await runBackup(system(ctx), queued.json.id);
     expect(done).toMatchObject({ status: 'done', uploaded: false });
     expect(done.sizeBytes).toBeGreaterThan(1000);
     const list = await call('GET', '/api/v1/backups');
@@ -406,7 +407,7 @@ describe('API smoke test', () => {
     expect((await call('GET', '/api/v1/decks')).json.items).toEqual([]);
     expect((await call('GET', '/api/v1/review/next')).json.remaining).toBe(0);
     // The scan neither imports it again nor flags its source files.
-    expect((await runScan(ctx, null, null)).imported).toBe(0);
+    expect((await runScan(system(ctx), null, null)).imported).toBe(0);
 
     const trash = await call('GET', '/api/v1/trash');
     expect(trash.json.days).toBe(30);
@@ -492,7 +493,7 @@ describe('API smoke test', () => {
     expect((await call('DELETE', `/api/v1/trash/${bookId}`)).json).toEqual({ ok: true });
     expect(existsSync(folder)).toBe(false);
     expect((await call('GET', '/api/v1/trash')).json.items).toEqual([]);
-    await runScan(ctx, null, null);
+    await runScan(system(ctx), null, null);
     expect((await call('GET', '/api/v1/library/home')).json).toMatchObject({
       total: 0,
       trashCount: 0,
@@ -510,7 +511,7 @@ describe('API smoke test', () => {
     };
     const old = await mk('Old', 31);
     const recent = await mk('Recent', 1);
-    expect(await emptyOldTrash(ctx)).toBe(1);
+    expect(await emptyOldTrash(system(ctx))).toBe(1);
     const ids = (await call('GET', '/api/v1/trash')).json.items.map((i: any) => i.id);
     expect(ids).toEqual([recent]);
     expect(ids).not.toContain(old);

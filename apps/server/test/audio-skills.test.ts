@@ -15,7 +15,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'v
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { system } from './people.js';
 import { signLink } from '../src/services/tokens.js';
 import { runScan } from '../src/worker/index.js';
 
@@ -75,7 +76,7 @@ let root = '';
 let admin: postgres.Sql;
 let dbName = '';
 let db: Database;
-let ctx: Ctx;
+let ctx: AppCtx;
 let server: ReturnType<typeof serve>;
 let origin = '';
 let session = '';
@@ -232,7 +233,7 @@ beforeAll(async () => {
   const owner = { email: 'o@example.com', password: 'a-long-password' };
   await call('POST', '/api/v1/setup', { name: 'Owner', ...owner });
   session = (await call('POST', '/api/v1/auth/login', { ...owner, kind: 'device' })).json.token;
-  await runScan(ctx, null, (await call('GET', '/api/v1/sources')).json[0].id);
+  await runScan(system(ctx), null, (await call('GET', '/api/v1/sources')).json[0].id);
   const books = (await call('GET', '/api/v1/books')).json.items;
   expect(books).toHaveLength(1);
   const { editions } = (await call('GET', `/api/v1/books/${books[0].id}`)).json;

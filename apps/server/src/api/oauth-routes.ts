@@ -1,11 +1,11 @@
-import { createRoute, OpenAPIHono } from '@hono/zod-openapi';
+import { OpenAPIHono } from '@hono/zod-openapi';
 import {
   OAuthDecisionRequest,
   OAuthDecisionResponse,
   OAuthRequestQuery,
   OAuthRequestResponse,
 } from '@carrel/shared';
-import type { Ctx } from '../services/context.js';
+import type { AppCtx } from '../services/context.js';
 import { RateLimiter } from '../lib/auth.js';
 import { forbidden } from '../lib/http.js';
 import {
@@ -18,7 +18,8 @@ import {
   tokenRequest,
 } from '../services/oauth.js';
 import { callerKey } from './auth.js';
-import { bodyOf, errors, json, newRouter, type AppEnv } from './common.js';
+import { ANYONE, IN_APP, needs, route } from './needs.js';
+import { bodyOf, errors, json, newRouter, ctxOf, type AppEnv } from './common.js';
 
 const MAX_QUERY = 8 * 1024;
 
@@ -26,21 +27,21 @@ const MAX_QUERY = 8 * 1024;
  * What the apps talk to: discovery, the start of the sign-in, and the token endpoint. The part the
  * user sees is the web app's /connect page, on top of oauthApiRoutes below.
  */
-export function oauthRoutes(ctx: Ctx) {
+export function oauthRoutes(app: AppCtx) {
   const r = new OpenAPIHono<AppEnv>();
   const tokenLimiter = new RateLimiter(60, 60_000);
-  if (!oauthAvailable(ctx)) return r;
-  const issuer = issuerOf(ctx);
+  if (!oauthAvailable(app)) return r;
+  const issuer = issuerOf(app);
 
   const document = (path: string, doc: object) =>
-    r.get(path, (c) => {
+    r.get(path, needs(ANYONE), (c) => {
       c.header('Access-Control-Allow-Origin', '*');
       c.header('Cache-Control', 'public, max-age=300');
       return c.json(doc);
     });
   const resource = {
-    resource: mcpUrlOf(ctx),
-    resource_name: ctx.config.serverName,
+    resource: mcpUrlOf(app),
+    resource_name: app.config.serverName,
     authorization_servers: [issuer],
     scopes_supported: ['read', 'write'],
     bearer_methods_supported: ['header'],
@@ -63,16 +64,16 @@ export function oauthRoutes(ctx: Ctx) {
 
   // The request travels to the web app as one opaque value: its router would otherwise re-read the
   // parameters, and `state` has to go back to the app exactly as it came.
-  r.get('/oauth/authorize', (c) => {
+  r.get('/oauth/authorize', needs(ANYONE), (c) => {
     const query = new URL(c.req.url).search.slice(1);
     if (query.length > MAX_QUERY) return c.text('That request is too long.', 400);
     c.header('Cache-Control', 'no-store');
     return c.redirect(`/connect?request=${Buffer.from(query).toString('base64url')}`, 302);
   });
 
-  r.post('/oauth/token', async (c) => {
+  r.post('/oauth/token', needs(ANYONE), async (c) => {
     c.header('Cache-Control', 'no-store');
-    if (!tokenLimiter.hit(callerKey(ctx, c))) {
+    if (!tokenLimiter.hit(callerKey(app, c))) {
       c.header('Retry-After', '60');
       return c.json(
         { error: 'temporarily_unavailable', error_description: 'Too many tries.' },
@@ -84,7 +85,7 @@ export function oauthRoutes(ctx: Ctx) {
     try {
       if (body === null)
         throw new OAuthProblem('invalid_request', 'Send a form (x-www-form-urlencoded).');
-      return c.json(await tokenRequest(ctx, new URLSearchParams(body)));
+      return c.json(await tokenRequest(app, new URLSearchParams(body)));
     } catch (e) {
       if (!(e instanceof OAuthProblem)) throw e;
       return c.json({ error: e.code, error_description: e.message }, 400);
@@ -95,11 +96,11 @@ export function oauthRoutes(ctx: Ctx) {
 }
 
 /** The approval page's API. Needs a signed-in person: access tokens can't approve connections. */
-export function oauthApiRoutes(ctx: Ctx) {
+export function oauthApiRoutes(app: AppCtx) {
   const r = newRouter();
 
   r.openapi(
-    createRoute({
+    route(IN_APP, {
       method: 'get',
       path: '/oauth/request',
       tags: ['connections'],
@@ -109,12 +110,12 @@ export function oauthApiRoutes(ctx: Ctx) {
     }),
     async (c) => {
       c.header('Cache-Control', 'no-store');
-      return c.json(await describeRequest(ctx, c.req.valid('query').request), 200);
+      return c.json(await describeRequest(app, c.req.valid('query').request), 200);
     },
   );
 
   r.openapi(
-    createRoute({
+    route(IN_APP, {
       method: 'post',
       path: '/oauth/request',
       tags: ['connections'],
@@ -127,12 +128,12 @@ export function oauthApiRoutes(ctx: Ctx) {
       const origin = c.req.header('origin');
       if (
         origin &&
-        origin !== new URL(ctx.config.publicUrl).origin &&
-        !ctx.config.corsOrigins.includes(origin)
+        origin !== new URL(app.config.publicUrl).origin &&
+        !app.config.corsOrigins.includes(origin)
       )
         throw forbidden('Approve this on your own Carrel address.');
       c.header('Cache-Control', 'no-store');
-      return c.json(await decideRequest(ctx, c.get('user').id, c.req.valid('json')), 200);
+      return c.json(await decideRequest(ctxOf(c), c.req.valid('json')), 200);
     },
   );
 

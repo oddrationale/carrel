@@ -15,7 +15,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'v
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { system } from './people.js';
 import { signLink } from '../src/services/tokens.js';
 import { runScan } from '../src/worker/index.js';
 
@@ -76,7 +77,7 @@ let root = '';
 let admin: postgres.Sql;
 let dbName = '';
 let db: Database;
-let ctx: Ctx;
+let ctx: AppCtx;
 let server: ReturnType<typeof serve>;
 let origin = '';
 let session = '';
@@ -227,7 +228,7 @@ beforeAll(async () => {
   const owner = { email: 'o@example.com', password: 'a-long-password' };
   await call('POST', '/setup', { name: 'Owner', ...owner });
   session = (await call('POST', '/auth/login', { ...owner, kind: 'device' })).json.token;
-  await runScan(ctx, null, (await call('GET', '/sources')).json[0].id);
+  await runScan(system(ctx), null, (await call('GET', '/sources')).json[0].id);
   bookId = (await call('GET', '/books')).json.items[0].id;
   ebookId = (await call('GET', `/books/${bookId}`)).json.editions[0].id;
   tokenId = (await call('POST', '/access-tokens', { name: 'Agent', scope: 'write' })).json.item.id;

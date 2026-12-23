@@ -8,7 +8,7 @@ import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { addressFrom, addressKey } from '../src/lib/client-address.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
 
 const DB = 'carrel_sign_in_limits_test';
 const EMAIL = 'o@example.com';
@@ -16,7 +16,7 @@ const PASSWORD = 'a-long-password';
 
 let admin: postgres.Sql;
 let db: Database;
-let ctx: Ctx;
+let ctx: AppCtx;
 const servers: { close(): unknown }[] = [];
 
 beforeAll(async () => {

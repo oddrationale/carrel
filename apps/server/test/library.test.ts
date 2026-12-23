@@ -22,7 +22,8 @@ import { editionName } from '@carrel/shared';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { system } from './people.js';
 import { runScan } from '../src/worker/index.js';
 import { writeBookJson } from '../src/services/library.js';
 import { cleanupUploads } from '../src/services/uploads.js';
@@ -83,7 +84,7 @@ let admin: postgres.Sql;
 let dbName = '';
 let db: Database;
 let app: ReturnType<typeof createApp>;
-let ctx: Ctx;
+let ctx: AppCtx;
 let root: string;
 let token = '';
 
@@ -182,7 +183,7 @@ beforeAll(async () => {
   });
   token = login.json.token;
   const src = await call('GET', '/api/v1/sources');
-  await runScan(ctx, null, src.json[0].id);
+  await runScan(system(ctx), null, src.json[0].id);
 });
 
 afterAll(async () => {
@@ -232,8 +233,8 @@ describe('library model', () => {
     expect(big.status).toBe(413);
     expect(big.json.error.code).toBe('too_large');
     // Old uploads are cleaned up; fresh ones stay.
-    expect(await cleanupUploads(ctx)).toBe(0);
-    expect(await cleanupUploads(ctx, Date.now() + 2 * 86_400_000)).toBe(1);
+    expect(await cleanupUploads(system(ctx))).toBe(0);
+    expect(await cleanupUploads(system(ctx), Date.now() + 2 * 86_400_000)).toBe(1);
   });
 
   it('adds an AI narration made of chapter audio, told apart by its voice', async () => {
@@ -652,7 +653,7 @@ describe('library model', () => {
     const e = (await call('POST', `/api/v1/books/${bookId}/editions`, { files: [{ upload: up }] }))
       .json;
     // Only audiobooks Carrel narrated itself are split.
-    expect(await splitLongNarrations(ctx, 1)).toBe(0);
+    expect(await splitLongNarrations(system(ctx), 1)).toBe(0);
     await ctx.sql`update editions set provenance = ${ctx.sql.json({
       madeBy: 'librarian',
       provider: 'elevenlabs',
@@ -662,7 +663,7 @@ describe('library model', () => {
     })} where id = ${e.id}::uuid`;
     const single = path.join(folder, e.files[0].name);
     expect(existsSync(single)).toBe(true);
-    expect(await splitLongNarrations(ctx, 1)).toBe(1);
+    expect(await splitLongNarrations(system(ctx), 1)).toBe(1);
     expect(existsSync(single)).toBe(false);
     const after = (await call('GET', `/api/v1/editions/${e.id}`)).json;
     expect(after.files).toHaveLength(3);
@@ -673,7 +674,7 @@ describe('library model', () => {
       ['Part 2 of 3', 1000],
       ['Part 3 of 3', 2000],
     ]);
-    expect(await splitLongNarrations(ctx, 1)).toBe(0);
+    expect(await splitLongNarrations(system(ctx), 1)).toBe(0);
     expect((await call('DELETE', `/api/v1/editions/${e.id}`)).status).toBe(200);
   });
 
@@ -704,7 +705,7 @@ describe('library model', () => {
     expect((await call('DELETE', `/api/v1/editions/${recordedId}`)).status).toBe(200);
     expect(existsSync(path.join(ctx.config.sourcesDir, 'Persuasion', '01.mp3'))).toBe(true);
     const src = await call('GET', '/api/v1/sources');
-    await runScan(ctx, null, src.json[0].id);
+    await runScan(system(ctx), null, src.json[0].id);
     const after = (await call('GET', `/api/v1/books/${bookId}`)).json;
     expect(after.editions.map((e: any) => e.kind)).toEqual(['ebook', 'ebook']);
     expect(after.preferred.audiobook).toBeUndefined();

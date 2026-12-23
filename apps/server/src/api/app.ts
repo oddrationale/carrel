@@ -9,10 +9,11 @@ import {
   MIN_APP_API_LEVEL,
   parseApiLevel,
 } from '@carrel/shared';
-import type { Ctx } from '../services/context.js';
+import type { AppCtx } from '../services/context.js';
 import { HttpError } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { VERSION } from '../config.js';
+import { ANYONE, needs, READ } from './needs.js';
 import { authMiddleware, authRoutes } from './auth.js';
 import { apiRoutes } from './routes.js';
 import { dataRoutes } from './data-routes.js';
@@ -25,7 +26,7 @@ import { CSP } from './csp.js';
 import { serveStaticDir } from './static.js';
 import type { AppEnv } from './common.js';
 
-export function createApp(ctx: Ctx) {
+export function createApp(ctx: AppCtx) {
   const app = new OpenAPIHono<AppEnv>();
 
   // Runs outside secureHeaders, so these win.
@@ -64,7 +65,7 @@ export function createApp(ctx: Ctx) {
     );
   }
 
-  app.get('/healthz', async (c) => {
+  app.get('/healthz', needs(ANYONE), async (c) => {
     try {
       await ctx.sql`select 1`;
       return c.json({ ok: true as const });
@@ -103,21 +104,25 @@ export function createApp(ctx: Ctx) {
   app.use('/api/v1/*', authMiddleware(ctx));
   app.route('/api/v1', authRoutes(ctx));
   app.route('/api/v1', mediaRoutes(ctx));
-  app.route('/api/v1', apiRoutes(ctx));
-  app.route('/api/v1', dataRoutes(ctx));
-  app.route('/api/v1', libraryRoutes(ctx));
+  app.route('/api/v1', apiRoutes());
+  app.route('/api/v1', dataRoutes());
+  app.route('/api/v1', libraryRoutes());
   app.route('/api/v1', connectionRoutes(ctx));
   app.route('/api/v1', oauthApiRoutes(ctx));
 
   // MCP for outside agents (its own bearer-token check), and OAuth for the ones that sign in. Other
   // discovery addresses answer a plain 404 instead of the web app's page.
-  app.all('/mcp', mcpEndpoint(ctx));
+  // (Every agent tool says what it needs itself.)
+  app.all('/mcp', needs(READ), mcpEndpoint(ctx));
   app.route('/', oauthRoutes(ctx));
-  app.all('/oauth/*', (c) => c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404));
-  app.all('/.well-known/*', (c) =>
+  app.all('/oauth/*', needs(ANYONE), (c) =>
+    c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404),
+  );
+  app.all('/.well-known/*', needs(ANYONE), (c) =>
     c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404),
   );
 
+  app.get('/api/openapi.json', needs(ANYONE));
   app.doc31('/api/openapi.json', {
     openapi: '3.1.0',
     info: {
@@ -130,13 +135,13 @@ export function createApp(ctx: Ctx) {
     servers: [{ url: '/' }],
   });
 
-  app.all('/api/*', (c) =>
+  app.all('/api/*', needs(ANYONE), (c) =>
     c.json({ error: { code: 'not_found', message: 'No such endpoint.' } }, 404),
   );
 
   // Reader bundle for the Android WebView.
-  app.get('/reader', (c) => c.redirect(`/reader/${new URL(c.req.url).search}`, 301));
-  app.get('/reader/*', (c) =>
+  app.get('/reader', needs(ANYONE), (c) => c.redirect(`/reader/${new URL(c.req.url).search}`, 301));
+  app.get('/reader/*', needs(ANYONE), (c) =>
     serveStaticDir(c, ctx.config.readerDir, c.req.path.slice('/reader'.length) || '/', {
       spa: false,
       indexNames: ['reader.html', 'index.html'],
@@ -145,7 +150,7 @@ export function createApp(ctx: Ctx) {
   );
 
   // Web app (SPA fallback for non-API GETs).
-  app.get('*', (c) =>
+  app.get('*', needs(ANYONE), (c) =>
     serveStaticDir(c, ctx.config.webDir, c.req.path, {
       spa: true,
       indexNames: ['index.html'],

@@ -1,4 +1,4 @@
-import { createRoute, z } from '@hono/zod-openapi';
+import { z } from '@hono/zod-openapi';
 import {
   AccessTokensResponse,
   ConnectionsResponse,
@@ -7,8 +7,9 @@ import {
   OkResponse,
   TokenActivityResponse,
 } from '@carrel/shared';
-import type { Ctx } from '../services/context.js';
-import { bodyOf, errors, IdParam, json, newRouter } from './common.js';
+import type { AppCtx } from '../services/context.js';
+import { IN_APP, needs, READ, route } from './needs.js';
+import { bodyOf, errors, IdParam, json, newRouter, ctxOf } from './common.js';
 import {
   createAccessToken,
   listAccessTokens,
@@ -19,11 +20,11 @@ import { mcpUrlOf, oauthAvailable } from '../services/oauth.js';
 import { listSkills, skillsZip } from '../services/skills.js';
 
 /** Connections: access tokens for outside agents, what they did, and the skills they can use. */
-export function connectionRoutes(ctx: Ctx) {
+export function connectionRoutes(app: AppCtx) {
   const r = newRouter();
 
   r.openapi(
-    createRoute({
+    route(READ, {
       method: 'get',
       path: '/connections',
       tags: ['connections'],
@@ -33,27 +34,27 @@ export function connectionRoutes(ctx: Ctx) {
     async (c) =>
       c.json(
         {
-          mcpUrl: mcpUrlOf(ctx),
-          skills: await listSkills(ctx),
+          mcpUrl: mcpUrlOf(app),
+          skills: await listSkills(app),
           skillsUrl: '/api/v1/skills.zip',
-          signIn: oauthAvailable(ctx),
+          signIn: oauthAvailable(app),
         },
         200,
       ),
   );
 
   r.openapi(
-    createRoute({
+    route(IN_APP, {
       method: 'get',
       path: '/access-tokens',
       tags: ['connections'],
       responses: { 200: json(AccessTokensResponse), 401: errors[401] },
     }),
-    async (c) => c.json({ items: await listAccessTokens(ctx, c.get('user').id) }, 200),
+    async (c) => c.json({ items: await listAccessTokens(ctxOf(c)) }, 200),
   );
 
   r.openapi(
-    createRoute({
+    route(IN_APP, {
       method: 'post',
       path: '/access-tokens',
       tags: ['connections'],
@@ -63,23 +64,23 @@ export function connectionRoutes(ctx: Ctx) {
     }),
     async (c) => {
       c.header('Cache-Control', 'no-store');
-      return c.json(await createAccessToken(ctx, c.get('user').id, c.req.valid('json')), 201);
+      return c.json(await createAccessToken(ctxOf(c), c.req.valid('json')), 201);
     },
   );
 
   r.openapi(
-    createRoute({
+    route(IN_APP, {
       method: 'get',
       path: '/access-tokens/activity',
       tags: ['connections'],
       description: 'What agents changed with a token, newest first (kept for 90 days).',
       responses: { 200: json(TokenActivityResponse), 401: errors[401] },
     }),
-    async (c) => c.json({ items: await listActivity(ctx, c.get('user').id) }, 200),
+    async (c) => c.json({ items: await listActivity(ctxOf(c)) }, 200),
   );
 
   r.openapi(
-    createRoute({
+    route(IN_APP, {
       method: 'delete',
       path: '/access-tokens/{id}',
       tags: ['connections'],
@@ -89,7 +90,7 @@ export function connectionRoutes(ctx: Ctx) {
       responses: { 200: json(OkResponse), ...errors },
     }),
     async (c) => {
-      await revokeAccessToken(ctx, c.get('user').id, c.req.valid('param').id);
+      await revokeAccessToken(ctxOf(c), c.req.valid('param').id);
       return c.json({ ok: true as const }, 200);
     },
   );
@@ -104,11 +105,11 @@ export function connectionRoutes(ctx: Ctx) {
       401: errors[401],
     },
   });
-  r.get('/skills.zip', async (c) => {
+  r.get('/skills.zip', needs(READ), async (c) => {
     c.header('Content-Type', 'application/zip');
     c.header('Content-Disposition', 'attachment; filename="carrel-skills.zip"');
     c.header('Cache-Control', 'private, no-cache');
-    return c.body(await skillsZip(ctx));
+    return c.body(await skillsZip(app));
   });
 
   return r;

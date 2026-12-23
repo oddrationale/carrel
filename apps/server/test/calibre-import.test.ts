@@ -8,14 +8,15 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
-import type { Ctx } from '../src/services/context.js';
+import type { AppCtx } from '../src/services/context.js';
+import { system } from './people.js';
 import { measureCovers } from '../src/worker/import.js';
 import { runScan } from '../src/worker/index.js';
 
 const DB = 'carrel_calibre_test';
 let admin: postgres.Sql;
 let db: Database;
-let ctx: Ctx;
+let ctx: AppCtx;
 let root: string;
 
 async function pdf(pages: number, title?: string): Promise<Buffer> {
@@ -76,7 +77,7 @@ describe('Calibre folders', () => {
   it('imports PDFs whose own details can’t be read, one book per volume', async () => {
     oak = calibre('Trail Food: Oak Edition', await pdf(2, 'Trail Food'), 1);
     calibre('Trail Food: Delta Edition', await pdf(3, 'Trail Food'), 2);
-    expect(await runScan(ctx, null, null)).toMatchObject({ imported: 2, unreadable: 0 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 2, unreadable: 0 });
     expect((await books()).map((b) => b.title)).toEqual([
       'Trail Food: Delta Edition',
       'Trail Food: Oak Edition',
@@ -99,7 +100,7 @@ describe('Calibre folders', () => {
       '1',
       jpg,
     ]);
-    expect(await runScan(ctx, null, null)).toMatchObject({ imported: 0, skipped: 2 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, skipped: 2 });
     const b = (await books())[1]!;
     expect(b.cover_path).toBe('cover.jpg');
     expect(existsSync(path.join(ctx.config.libraryDir, b.folder, 'cover.jpg'))).toBe(true);
@@ -111,16 +112,16 @@ describe('Calibre folders', () => {
     const imported = await aspect();
     expect(imported).toBeCloseTo(400 / 600, 2);
     await ctx.sql`update books set cover_aspect = null`;
-    expect(await measureCovers(ctx)).toBe(1);
+    expect(await measureCovers(system(ctx))).toBe(1);
     expect(await aspect()).toBe(imported);
-    expect(await measureCovers(ctx)).toBe(0);
+    expect(await measureCovers(system(ctx))).toBe(0);
   });
 
   it('tries a file again once it has changed', async () => {
     const file = path.join(oak, 'book.pdf');
     await ctx.sql`delete from books`;
-    expect(await runScan(ctx, null, null)).toMatchObject({ imported: 0, skipped: 2 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, skipped: 2 });
     utimesSync(file, new Date(), new Date());
-    expect(await runScan(ctx, null, null)).toMatchObject({ imported: 1, skipped: 1 });
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 1, skipped: 1 });
   });
 });

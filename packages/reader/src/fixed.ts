@@ -191,7 +191,9 @@ export function adaptFixed(r: FoliatePaginator, book: FoliateBook): FixedPages {
   let asked: number | null = null;
   const page = () => {
     const pages = shown().map((c) => c.index);
-    return asked != null && pages.includes(asked) ? asked : (pages[0] ?? asked ?? 0);
+    if (asked != null && pages.includes(asked)) return asked;
+    // Nothing on screen when the page's file is missing: it is still where the reader is.
+    return pages[0] ?? asked ?? Math.max(0, (r as unknown as { index: number }).index);
   };
 
   let reported = false;

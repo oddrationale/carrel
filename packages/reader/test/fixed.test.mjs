@@ -20,7 +20,7 @@ const VIEWPORT = '<meta name="viewport" content="width=600, height=800"/>';
 
 /**
  * A book of `count` pages of 600 by 800. `sides[i]` is a page's place in a spread, `pages[i]` replaces its
- * head or makes it a bare SVG.
+ * head, makes it a bare SVG or leaves its file out.
  */
 function makeBook({ count = 8, spread, dir, sides = {}, pages = {} } = {}) {
   const name = (i) => (pages[i]?.svg ? `p${i}.svg` : `p${i}.xhtml`);
@@ -46,7 +46,7 @@ ${all.map((i) => `<item id="p${i}" href="${name(i)}" media-type="${pages[i]?.svg
     'page.css':
       'body { margin: 0; width: 600px; height: 800px } p { margin: 300px 60px 0; font: 40px/50px serif; border-left: 7px solid #c33 }',
   };
-  for (const i of all)
+  for (const i of all.filter((i) => !pages[i]?.missing))
     files[name(i)] = pages[i]?.svg
       ? `<svg xmlns="http://www.w3.org/2000/svg" ${pages[i].svg}><rect width="600" height="800" fill="#cde"/></svg>`
       : `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title>${pages[i]?.head ?? VIEWPORT}<link rel="stylesheet" href="page.css"/></head><body><p>This is page number ${i} of shapes.</p></body></html>`;
@@ -69,6 +69,8 @@ const BOOKS = {
     ),
   }),
   '/centred.epub': makeBook({ sides: { 0: 'center', 1: 'center', 2: 'left', 3: 'right' } }),
+  '/long.epub': makeBook({ count: 60, spread: 'landscape' }),
+  '/gap.epub': makeBook({ spread: 'none', pages: { 2: { missing: true } } }),
   '/odd.epub': makeBook({
     pages: {
       0: { head: '' },
@@ -111,6 +113,21 @@ async function main() {
     const opened = await openPage(browser, failures);
     const { page, msgs, waitFor, settle } = opened;
     await page.setViewportSize(size);
+    // Counts the files of the book that are held in memory.
+    await page.addInitScript(() => {
+      const live = (window.liveUrls = new Set());
+      const create = URL.createObjectURL.bind(URL);
+      const revoke = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = (b) => {
+        const url = create(b);
+        live.add(url);
+        return url;
+      };
+      URL.revokeObjectURL = (url) => {
+        live.delete(url);
+        revoke(url);
+      };
+    });
     const query = new URLSearchParams({ src: file, edition: 'e1', theme: 'light', ...params });
     await page.goto(`${server.base}/reader/reader.html?${query}`);
     await waitFor(async () => (await msgs('ready')).length, `${file} to open`);
@@ -217,7 +234,7 @@ async function main() {
         assert.equal(place.fraction, 5 / 8);
         assert.equal(place.chapterLabel, 'Squares');
         assert.equal(place.locator.href, 'p4.xhtml');
-        assert.equal(place.minutesLeftInChapter, undefined);
+        assert.equal(place.minutesLeftInChapter, null, 'not left out: older apps would say NaN');
         await send({ type: 'goTo', fraction: 1 });
         await on([7], 'the last page');
         assert.equal((await last()).fraction, 1);
@@ -297,6 +314,48 @@ async function main() {
           await on(p, `pages ${p.join(', ')}`);
           await page.keyboard.press('ArrowRight');
         }
+      });
+    },
+
+    async 'many pages'() {
+      step('a page whose file is missing is still a place in the book');
+      await withBook('/gap.epub', PHONE, {}, async ({ page, on, last, waitFor }) => {
+        await page.keyboard.press('ArrowRight');
+        await on([1], 'page 1');
+        await page.keyboard.press('ArrowRight');
+        await waitFor(async () => (await last()).sectionIndex === 2, 'the missing page');
+        assert.equal((await last()).fraction, 3 / 8);
+        await page.keyboard.press('ArrowRight');
+        await on([3], 'the page after it');
+      });
+      await withBook('/long.epub', PHONE, {}, async ({ page, send, on, settle }) => {
+        step('turning quickly while the screen changes keeps up, and holds on to a few pages only');
+        for (let k = 0; k < 40; k++) {
+          await page.keyboard.press(k % 5 === 4 ? 'ArrowLeft' : 'ArrowRight');
+          if (k % 7 === 0) await page.setViewportSize(k % 2 ? WIDE : PHONE);
+          if (k % 3 === 0) await settle(40);
+        }
+        for (const [href, there] of [
+          ['p50.xhtml', [50]],
+          ['p20.xhtml', [20]],
+          ['p31.xhtml', [31]],
+        ]) {
+          await page.setViewportSize(PHONE);
+          await send({ type: 'goTo', href: 'p9.xhtml' });
+          await send({ type: 'goTo', href });
+          await on(there, href);
+        }
+        await settle(500);
+        const held = await page.evaluate(() => window.liveUrls.size);
+        assert.ok(held <= 8, `${held} files held: five pages, their stylesheet and little else`);
+        assert.equal(
+          (await page.evaluate(() => {
+            window.carrel.reader.destroy();
+            return new Promise((r) => setTimeout(() => r(window.liveUrls.size), 200));
+          })) <= 2,
+          true,
+          'and lets go of them when the book is closed',
+        );
       });
     },
 

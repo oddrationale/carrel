@@ -56,7 +56,7 @@ interface Relocate {
   chapterLabel: string;
   chapterTitle: string;
   /** Unknown in a book with a fixed layout. */
-  minutesLeftInChapter?: number;
+  minutesLeftInChapter?: number | null;
 }
 
 function paletteFor(t: ReaderTheme): Palette {

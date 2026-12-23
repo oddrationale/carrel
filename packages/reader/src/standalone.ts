@@ -182,6 +182,8 @@ if (srcParam && !src) {
       post({
         type: 'relocate',
         ...e,
+        // Not left out when unknown: Android apps from before fixed layouts would say "About NaN min left".
+        minutesLeftInChapter: e.minutesLeftInChapter ?? null,
         locator: edition ? { editionId: edition, ...e.locator } : e.locator,
       });
     },

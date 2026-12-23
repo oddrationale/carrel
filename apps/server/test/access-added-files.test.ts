@@ -4,10 +4,19 @@
  * and must then have changed nothing, and work when it's done again. Here with files on disk.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { removeEdition } from '../src/services/editions.js';
+import { FileMoves, placeNew } from '../src/services/file-moves.js';
 import { finishFolderMoves } from '../src/services/library.js';
 import { separateEdition } from '../src/services/move-editions.js';
 import { stopSharingBook } from '../src/services/sharing.js';
@@ -81,6 +90,48 @@ describe('a disk', () => {
       await inOnePiece();
       expect(await titles()).toEqual([...left].sort());
     }
+  });
+
+  it('without second names keeps files apart that get the same name at the same moment', async () => {
+    disk.links = false;
+    const dir = path.join(ctx.config.workDir, 'same-moment');
+    mkdirSync(path.join(dir, 'from'), { recursive: true });
+    const texts = ['Stubb', 'Flask', 'Starbuck'];
+    for (const t of texts) writeFileSync(path.join(dir, 'from', t), `${t} wrote this.`);
+    const placed = await Promise.all(
+      texts.map((t) => placeNew(path.join(dir, 'from', t), path.join(dir, 'to'), 'Twice.epub')),
+    );
+    expect(placed.map((f) => path.basename(f)).sort()).toEqual([
+      'Twice 2.epub',
+      'Twice 3.epub',
+      'Twice.epub',
+    ]);
+    for (const [i, f] of placed.entries())
+      expect(readFileSync(f, 'utf8')).toBe(`${texts[i]} wrote this.`);
+    expect(readdirSync(path.join(dir, 'to'))).toHaveLength(3);
+  });
+
+  it('goes on where a move stopped halfway: the same place, and no second copy', async () => {
+    const root = path.join(ctx.config.workDir, 'halfway');
+    for (const d of ['from', 'to']) mkdirSync(path.join(root, d), { recursive: true });
+    writeFileSync(path.join(root, 'from', 'Once.epub'), 'Queequeg wrote this.');
+    // As a move leaves it that made the new place and never heard that it was saved.
+    linkSync(path.join(root, 'from', 'Once.epub'), path.join(root, 'to', 'Once.epub'));
+    const moves = new FileMoves(root);
+    expect(await moves.place('from', 'to', 'Once.epub', 'spare')).toBe('Once.epub');
+    await moves.finish();
+    expect(readdirSync(path.join(root, 'to'))).toEqual(['Once.epub']);
+    expect(readFileSync(path.join(root, 'to', 'Once.epub'), 'utf8')).toBe('Queequeg wrote this.');
+    expect(existsSync(path.join(root, 'from', 'Once.epub'))).toBe(false);
+    // Another file of that name is something else: then it gets a place of its own, and both stay whole.
+    writeFileSync(path.join(root, 'from', 'Once.epub'), 'Tashtego wrote this.');
+    const again = new FileMoves(root);
+    expect(await again.place('from', 'to', 'Once.epub', 'spare')).toBe('spare/Once.epub');
+    await again.finish();
+    expect(readFileSync(path.join(root, 'to', 'Once.epub'), 'utf8')).toBe('Queequeg wrote this.');
+    expect(readFileSync(path.join(root, 'to', 'spare', 'Once.epub'), 'utf8')).toBe(
+      'Tashtego wrote this.',
+    );
   });
 
   it('gives someone who is just reading a file all of it, though it moves', async () => {

@@ -4,6 +4,7 @@
  * change in one transaction, and only when that is saved does the old place go. Stopped before that, the old rows
  * and places are still right; stopped after, so are the new ones. What can be left behind is a second name for a file.
  */
+import { randomUUID } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
 import { copyFile, link, mkdir, open, rename, rm, rmdir, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -20,9 +21,14 @@ const statOf = (file: string): Promise<Stats | null> =>
     throw e;
   });
 
-/** Copy a file and make sure all of it is on the disk before it has its name. */
-async function copyWhole(from: string, to: string): Promise<void> {
-  const part = `${to}.part`;
+/**
+ * Copy a file and make sure all of it is on the disk before it has its name. A book file takes a name nothing has
+ * (`over` false): the name is taken first, so two copies at once never get the same one, and the second fails with
+ * EEXIST as a second name for a file would. A cover is written over what was there.
+ */
+async function copyWhole(from: string, to: string, over = false): Promise<void> {
+  if (!over) await (await open(to, 'wx')).close();
+  const part = `${to}.${randomUUID()}.part`;
   try {
     await copyFile(from, part, constants.COPYFILE_FICLONE);
     const file = await open(part, 'r+');
@@ -32,6 +38,7 @@ async function copyWhole(from: string, to: string): Promise<void> {
     await rename(part, to);
   } catch (e) {
     await rm(part, { force: true });
+    if (!over) await rm(to, { force: true });
     throw e;
   }
 }
@@ -113,7 +120,7 @@ export class FileMoves {
     }
     const dst = absInLibrary(this.root, path.join(to, as));
     await mkdir(path.dirname(dst), { recursive: true });
-    await copyWhole(src, dst);
+    await copyWhole(src, dst, true);
     this.made.push(dst);
     return as;
   }

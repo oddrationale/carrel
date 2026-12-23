@@ -23,16 +23,16 @@ and a 3px accent rule in the left margin beside its lines, and the page follows 
 ```sh
 pnpm --filter @carrel/reader build      # vite → dist/reader.html + assets, tsc → dist/lib (+ dist/vendor, dist/fonts)
 pnpm --filter @carrel/reader typecheck
-pnpm --filter @carrel/reader test       # headless Chromium e2e: render, read-along and pages
+pnpm exec vp run --filter @carrel/reader test   # headless Chromium e2e; add --no-cache to run remembered passes again
 pnpm --filter @carrel/reader dev        # vite dev server; open /reader.html?src=/@fs/<abs path to an .epub>
 ```
 
 The tests write screenshots (390×844 @2x) to `data/reader-shots/` (`ra-*.png` for read-along, `pg-*.png` for pages). They
 need `playwright-core` (`PLAYWRIGHT_CORE=/path/to/playwright-core`) and Chromium
 (`CHROMIUM=/path/to/chrome`, or the default `~/.cache/ms-playwright/chromium-*`; `mise run setup:browser`).
-`render.test.mjs` downloads Moby-Dick (Gutenberg) to `data/test-books/`. `read-along.test.mjs` uses
-Standard Ebooks' *Alice's Adventures in Wonderland*: it copies it from `data/sources/ebooks/` (after
-`mise run samples`, i.e. `SAMPLES_SMALL=1 scripts/fetch-samples.sh data/sources`) or downloads it. It
+`render.test.mjs` uses Moby-Dick (Gutenberg), `read-along` and `pages*` Standard Ebooks' *Alice's Adventures in
+Wonderland*; both are downloaded once into `~/.cache/carrel/test-books/`. `hostile.test.mjs` makes its own books.
+The pages are served with the server's own content policy (`apps/server/src/api/csp.ts`). `read-along.test.mjs`
 imports the server's `apps/server/src/worker/epub.ts` directly (Node 24 strips the types) to check
 that every paragraph the server extracts is found with the same text at the same index here.
 

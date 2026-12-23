@@ -103,7 +103,7 @@ async function moveDerivedFiles(app: AppCtx, itemIds: string[], from: string, to
 }
 
 /**
- * Join one book into another: its editions, flashcards, notes and chats move, and the emptied book goes.
+ * Join one book into another: its editions, flashcards and notes move, and the emptied book goes.
  * `as` says what its editions are to the other book when they aren't the same book ('full').
  */
 export async function mergeBooks(
@@ -183,7 +183,7 @@ export async function mergeBooks(
     await tx`update editions set book_id = ${intoBookId}::uuid, was_book = coalesce(was_book, ${tx.json(was as never)})
       where book_id = ${fromBookId}::uuid`;
     await tx`update cards set book_id = ${intoBookId}::uuid, deck_id = ${intoDeck}::uuid where book_id = ${fromBookId}::uuid`;
-    for (const table of ['derived_items', 'chats', 'jobs', 'token_activity'])
+    for (const table of ['derived_items', 'jobs', 'token_activity'])
       await tx`update ${tx(table)} set book_id = ${intoBookId}::uuid where book_id = ${fromBookId}::uuid`;
     // A workbook's shelf isn't the book's.
     if (as === 'full')

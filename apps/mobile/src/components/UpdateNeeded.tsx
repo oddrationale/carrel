@@ -22,7 +22,7 @@ const TEXT: Record<Phase, string> = {
   looking: 'Your server has been updated and needs a newer app. Getting it now…',
   ready: 'The new version is ready. Restart Carrel to start using it.',
   install:
-    'Your server has been updated and needs a newer app, and this one can’t update itself. Install the new version over it: ask whoever looks after your server, or get it from Carrel’s download page. You stay signed in.',
+    'Your server has been updated and needs a newer app, and this one can’t update itself. Install the new version over it: ask whoever looks after your server, or look on Carrel’s download page, where new versions appear when they are ready. You stay signed in.',
   offline:
     'Your server has been updated and needs a newer app. It couldn’t be downloaded just now. Check the connection and try again.',
 };

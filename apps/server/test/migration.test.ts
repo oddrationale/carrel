@@ -1,5 +1,6 @@
 /**
- * Migrations 0003 (library model), 0005 (no narration job) and 0012 (nothing left of narration). Migration 0003 on data from before it: narrated editions get provenance (voice,
+ * Migrations 0003 (library model), 0005 (no narration job), 0012 (nothing left of narration) and 0013
+ * (nothing left of the built-in librarian). Migration 0003 on data from before it: narrated editions get provenance (voice,
  * model, cost, the ebook they were read from), imported ones { madeBy: import }, and read-along
  * alignments become read_along derived content with the same spans.
  */
@@ -8,6 +9,7 @@ import path from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
+import { AGENT_SCHEMA_SQL } from './agent-schema.js';
 
 let admin: postgres.Sql;
 let sql: postgres.Sql;
@@ -37,7 +39,7 @@ afterAll(async () => {
   }
 });
 
-describe('migrations 0003, 0005 and 0012', () => {
+describe('migrations 0003, 0005, 0012 and 0013', () => {
   it('moves alignments into derived content and records provenance', async () => {
     const files = readdirSync(dir)
       .filter((f) => f.endsWith('.sql'))
@@ -181,5 +183,66 @@ describe('migrations 0003, 0005 and 0012', () => {
     const [items] = await sql`
       select to_regclass('ai_usage') as usage, (select count(*)::int from derived_items) as items`;
     expect(items).toEqual({ usage: null, items: 1 });
+  });
+
+  it('drops what the librarian left, whatever of it is there, and nothing else', async () => {
+    const file = readdirSync(dir).find((f) => f.startsWith('0013'))!;
+    /** Every table and view with its columns, and how many rows each table holds. */
+    const contents = async () => {
+      const columns = await sql<{ name: string; columns: string[] }[]>`
+        select table_schema || '.' || table_name as name,
+          array_agg(column_name::text order by ordinal_position) as columns
+        from information_schema.columns
+        where table_schema not in ('pg_catalog', 'information_schema') group by 1 order by 1`;
+      const out: Record<string, { columns: string[]; rows: number }> = {};
+      for (const c of columns) {
+        const [n] = await sql.unsafe(`select count(*)::int as n from ${c.name}`);
+        out[c.name] = { columns: c.columns, rows: n!.n };
+      }
+      return out;
+    };
+
+    // As it is on a server where the librarian ran: its agent made these itself.
+    const [book] = await sql<{ id: string }[]>`
+      update books set spoiler_protection = true returning id`;
+    const [user] = await sql<{ id: string }[]>`
+      insert into users (name, email, password_hash) values ('Owner', 'owner@example.com', 'x') returning id`;
+    const [chat] = await sql<{ id: string }[]>`
+      insert into chats (user_id, book_id) values (${user!.id}, ${book!.id}) returning id`;
+    await sql`insert into chat_messages (chat_id, role, text) values (${chat!.id}, 'user', 'Hello')`;
+    await sql.unsafe(AGENT_SCHEMA_SQL);
+    // Something of someone else's, in the same schema and with the same name elsewhere.
+    await sql`create table agent.other (x int)`;
+    await sql`create schema elsewhere`;
+    await sql`create table elsewhere.chats (x int)`;
+    await sql`insert into elsewhere.chats values (1)`;
+
+    const expected = await contents();
+    for (const name of Object.keys(expected))
+      if (/^agent\.(checkpoint|store)|^public\.chat/.test(name)) delete expected[name];
+    const books = expected['public.books']!;
+    books.columns = books.columns.filter((c) => c !== 'spoiler_protection');
+    expect(books.rows).toBe(1);
+
+    await apply(file);
+    expect(await contents()).toEqual(expected);
+
+    // With nothing of someone else's in it, the schema goes too.
+    await sql`drop table agent.other`;
+    delete expected['agent.other'];
+    await sql.unsafe(AGENT_SCHEMA_SQL.replace('create schema agent;', ''));
+    await apply(file);
+    expect(await contents()).toEqual(expected);
+    const agentSchema = () => sql`select 1 from pg_namespace where nspname = 'agent'`;
+    expect(await agentSchema()).toHaveLength(0);
+
+    // None of it there, and only some of it there.
+    await apply(file);
+    await sql`create schema agent`;
+    await sql`create table agent.store (key text)`;
+    await sql`create table chats (id int)`;
+    await apply(file);
+    expect(await contents()).toEqual(expected);
+    expect(await agentSchema()).toHaveLength(0);
   });
 });

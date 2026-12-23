@@ -89,7 +89,8 @@ updates, backups and keeping a large library's files in an S3-compatible bucket.
 
 ## The Android app
 
-Download the APK from the [latest release](https://github.com/oddrationale/carrel/releases/latest),
+A new version of the app is coming, so the latest release has no app file right now. When it is out,
+download the APK from the [releases page](https://github.com/oddrationale/carrel/releases/latest),
 install it, and enter your server's address. The app updates itself over the air for small changes.
 New native features come as a new APK in Releases.
 

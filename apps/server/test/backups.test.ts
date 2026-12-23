@@ -30,6 +30,7 @@ import {
 } from '../src/services/backups.js';
 import { bookDetail } from '../src/services/books.js';
 import { Bucket } from '../src/lib/s3.js';
+import { AGENT_SCHEMA_SQL } from './agent-schema.js';
 import { FakeS3 } from './fake-s3.js';
 
 const DB = 'carrel_backup_test';
@@ -114,7 +115,7 @@ describe('backups', () => {
     await runMigrations(ctx.config.databaseUrl, ctx.config.migrationsDir);
   });
 
-  it('restores a backup from before narration was removed, and brings it up to date', async () => {
+  it('restores a backup from before narration and the librarian were removed, and brings it up to date', async () => {
     // The database as version 0011 left it.
     const old = path.join(root, 'migrations-0011');
     cpSync(ctx.config.migrationsDir, old, { recursive: true });
@@ -143,6 +144,12 @@ describe('backups', () => {
       insert into editions (book_id, kind, format, title, content_hash, narration, provenance)
       values (${book!.id}, 'audiobook', 'm4b', 'x', 'h', ${oldDb.sql.json(voice)}, '{"madeBy": "librarian", "costUsd": 2.5}')`;
     await oldDb.sql`insert into ai_usage (kind, model, cost_usd) values ('narration', 'm', 2.5)`;
+    await oldDb.sql`update books set spoiler_protection = true`;
+    await oldDb.sql`
+      with u as (insert into users (name, email, password_hash) values ('Old', 'old@example.com', 'x') returning id),
+        c as (insert into chats (user_id, book_id) select id, ${book!.id} from u returning id)
+      insert into chat_messages (chat_id, role, text) select id, 'user', 'Hello' from c`;
+    await oldDb.sql.unsafe(AGENT_SCHEMA_SQL);
     const made = await runBackup(system(oldCtx), (await requestBackup(await owner(oldCtx))).id);
     expect(made.status).toBe('done');
     const [row] = await oldDb.sql<{ file_name: string }[]>`
@@ -166,8 +173,20 @@ describe('backups', () => {
       narration: voice,
       provenance: { madeBy: 'librarian', costUsd: 2.5, ...voice },
     });
-    const [gone] = await ctx.sql`select to_regclass('ai_usage') as t`;
-    expect(gone!.t).toBeNull();
+    const [gone] = await ctx.sql`
+      select to_regclass('ai_usage') as usage, to_regclass('chats') as chats,
+        to_regclass('chat_messages') as messages, to_regnamespace('agent') as agent,
+        (select count(*)::int from information_schema.columns
+          where table_name = 'books' and column_name = 'spoiler_protection') as setting,
+        (select count(*)::int from users where email = 'old@example.com') as users`;
+    expect(gone).toEqual({
+      usage: null,
+      chats: null,
+      messages: null,
+      agent: null,
+      setting: 0,
+      users: 1,
+    });
 
     // Back to where the other tests expect it.
     await db.close();

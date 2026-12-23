@@ -143,5 +143,10 @@ scripts/          dev helpers and the sample-library fetcher
   The built-in librarian was taken out; the last version with it is tagged `librarian-parked`.
 - **Book files may be on disk or in a bucket** (`files.object_key`). Read them through
   `apps/server/src/services/storage.ts`, and only move or delete local files whose `object_key` is null.
+- **Dependency updates merge themselves.** Dependabot opens them weekly, and routine ones are merged when CI
+  passes (`.github/workflows/updates.yml`). Which ones wait, and get the label `updates: waiting`, is in
+  `apps/admin/src/updates/policy.ts`; keep it and `.github/dependabot.yml` in step, also when you add a 0.x
+  package or a CI job. Pin actions to a commit, and use them through `.github/actions/` where you can.
+  Taking on a waiting one: [Development](https://github.com/oddrationale/carrel/wiki/Development#dependency-updates).
 - **Never commit secrets** (`.env`, keystores, tokens, `deploy.env`). Tests use fake keys.
 - Tests live in each package's `test/` folder (Vitest via `vp test`). Add or update tests with your change.

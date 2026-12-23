@@ -1,0 +1,49 @@
+# Merges Dependabot's routine updates once CI has passed, and labels the ones that wait for somebody.
+# The rules are in apps/admin/src/updates/policy.ts.
+#
+# This runs with a token that can write, so it only ever runs what main has: no code, title or branch name
+# from a pull request, no other people's actions but GitHub's checkout, and nothing is installed. The
+# event only says that it is time to look; what to merge is read from GitHub.
+name: Updates
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] nothing of the pull request is run or trusted, see above
+    workflows: [CI]
+    types: [completed]
+  schedule:
+    - cron: '23 11 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only say what would happen
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: updates
+  cancel-in-progress: false
+
+jobs:
+  updates:
+    if: >-
+      github.event_name != 'workflow_run' || (
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # merge, and delete the merged branch
+      pull-requests: write # label and comment
+      actions: write # try a failed CI run again, and start CI on main after merging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - run: node apps/admin/src/updates/merge.ts ${{ inputs.dry_run && '--dry-run' || '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}

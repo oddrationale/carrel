@@ -1,0 +1,113 @@
+# Updates come once a week, a week after they were published (the same week as minimumReleaseAge in
+# pnpm-workspace.yaml), and merge themselves when CI passes. Which ones wait for somebody is decided in
+# apps/admin/src/updates/policy.ts; the groups here follow it, so that an update that waits doesn't hold
+# up the rest. A test (apps/admin/test/updates.test.ts) keeps the two in step.
+# Security updates ignore the schedule, the groups and the week.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday, time: '05:00', timezone: America/Chicago }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 10
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies]
+    # A package goes into the first group that fits.
+    groups:
+      # --- These wait ---
+      expo:
+        patterns:
+          - expo
+          - 'expo-*'
+          - '@expo/*'
+          - react
+          - react-dom
+          - '@types/react'
+          - '@types/react-dom'
+          - react-native
+          - 'react-native-*'
+          - '@react-native/*'
+          - nativewind
+        update-types: [minor, patch]
+      careful:
+        patterns:
+          - pg-boss
+          - drizzle-orm
+          - drizzle-kit
+          - postgres
+          - nodemailer
+          - fflate
+      toolchain:
+        patterns:
+          - vite
+          - vitest
+          - vite-plus
+          - '@voidzero-dev/*'
+      major:
+        patterns: ['*']
+        exclude-patterns: [expo]
+        update-types: [major]
+      # --- These merge themselves ---
+      app:
+        dependency-type: production
+        update-types: [minor, patch]
+      tools:
+        dependency-type: development
+        update-types: [minor, patch]
+    # Each Expo SDK goes with certain versions of React, React Native and its libraries (`expo install
+    # --check` knows them), so those only get patches here. A new SDK comes as one pull request for `expo`,
+    # as a reminder: do it with `expo install --fix`, not by merging that. This doesn't hold back
+    # security updates.
+    ignore:
+      - { dependency-name: 'expo-*', update-types: ['version-update:semver-major'] }
+      - { dependency-name: '@expo/*', update-types: ['version-update:semver-major'] }
+      - dependency-name: react
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: react-dom
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: '@types/react'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: '@types/react-dom'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: react-native
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'react-native-*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: '@react-native/*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: nativewind
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+
+  # The actions CI runs, which merge themselves.
+  - package-ecosystem: github-actions
+    directories: ['/.github/actions/*']
+    schedule: { interval: weekly, day: monday, time: '05:00', timezone: America/Chicago }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: ci, include: scope }
+    labels: [dependencies]
+    groups:
+      actions:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  # The ones named in the workflow files themselves: actions/checkout, and what only a release runs. These
+  # wait, because CI doesn't try the release and a workflow's token can't change workflow files. Monthly.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly, time: '05:00', timezone: America/Chicago }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: ci, include: scope }
+    labels: [dependencies]
+    groups:
+      workflows:
+        patterns: ['*']
+
+  # The server image's Node, within its major version: that one is also in mise.toml and package.json.
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly, day: monday, time: '05:00', timezone: America/Chicago }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies]
+    ignore:
+      - { dependency-name: node, update-types: ['version-update:semver-major'] }

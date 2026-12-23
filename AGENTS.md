@@ -54,7 +54,8 @@ mise run dev                                   # server + worker on :3000 agains
 mise run dev:web                               # web app dev server (with `mise run dev`)
 mise run check                                 # format, lint and type-check (vp check); --fix to fix
 mise run typecheck
-mise run test                                  # needs Docker/Podman for a throwaway Postgres
+mise run test                                  # needs Docker/Podman for a throwaway Postgres; about 20 s
+mise run test:fresh                            # the same, without reusing remembered browser-test passes
 mise run admin -- check                        # a running server's settings, tokens and jobs (--help)
 mise run deploy                                # deploy the server through its deploy webhook and wait
 mise run emulator:ui -- texts                  # read or tap the Android app on the emulator over adb
@@ -64,6 +65,26 @@ mise run emulator:ui -- texts                  # read or tap the Android app on 
 `CARREL_PASSWORD`, or from `~/.config/carrel/admin.env`; `mise run deploy` also needs
 `CARREL_DEPLOY_WEBHOOK` (there or in `~/.config/carrel/dokploy.env`). Never put those values in the repo.
 Deploying restarts the owner's server: only deploy when the owner asks.
+
+### Several worktrees at once
+
+Each git worktree has its own ports, dev database and `data/`, so agents can work side by side. The main
+checkout keeps port 3000 and the `carrel-dev-pg` database on 55432.
+
+```sh
+mise trust && mise run worktree                # once in a fresh worktree: everything `dev` and the checks need
+mise run worktree:info                         # this checkout's ports, database and data folder
+mise run worktree:clean                        # before `git worktree remove`: drops its database and data/
+mise run worktree:clean -- --gone              # the leftovers of worktrees that were deleted without it
+mise run emulator:release                      # when you are done with the emulator
+```
+
+- Use the ports `mise run dev` prints; never assume 3000. Cookies ignore ports, so signing in on one
+  `localhost` server signs a browser out of another: open `http://<any-name>.localhost:<port>` instead.
+- There is one emulator. `mise run emulator` and `emulator:ui` reserve it for your checkout until 20 minutes
+  after the last use, and fail while another checkout has it: do other work and try again. Before using
+  `adb` directly, run `mise run emulator:take`, and don't get around it. Run one local APK build at a time,
+  while you hold the emulator.
 
 Before you finish, run `mise run check`, `mise run typecheck` and `mise run test`, and make sure they pass.
 

@@ -33,16 +33,31 @@ run = [
 [tasks."setup:browser"]
 description = "Download the headless Chromium used by the reader test and web screenshots"
 depends = ["setup:js"]
+# Keep browser versions that other projects or worktrees installed.
+env = { PLAYWRIGHT_SKIP_BROWSER_GC = "1" }
 run = "pnpm exec playwright-core install chromium"
 
 [tasks."setup:android"]
 description = "Install the Android SDK packages and the carrel-test emulator (into mise's ANDROID_HOME); WITH_EMULATOR=0 skips the emulator"
 run = "scripts/dev/android-sdk.sh"
 
+[tasks.worktree]
+description = "Get a fresh git worktree ready (`mise trust` first): JS dependencies, built packages and web app, test browser"
+depends = ["setup:js", "setup:browser"]
+run = ["vp run build", "mise run worktree:info"]
+
+[tasks."worktree:info"]
+description = "Print this checkout's ports, database and data folder"
+run = "bash -c 'source scripts/dev/env.sh && print_env'"
+
+[tasks."worktree:clean"]
+description = "Remove this worktree's dev database, data/ folder and port slot; -- --gone for worktrees already deleted"
+run = "scripts/dev/worktree-clean.sh"
+
 # ---- Local server ------------------------------------------------------------------------------
 
 [tasks.db]
-description = "Start the dev Postgres container (localhost:55432). Also: db:down, db:reset, db:psql"
+description = "Start the dev Postgres container and this checkout's database. Also: db:down, db:reset, db:psql"
 run = "scripts/dev/db.sh up"
 
 [tasks."db:down"]
@@ -60,17 +75,16 @@ description = "Download a small public-domain sample library into data/sources (
 env = { SAMPLES_SMALL = "1" }
 run = "scripts/fetch-samples.sh data/sources"
 
+# Ports, database and folders per checkout come from scripts/dev/env.sh: 3000 and 55432 in the main
+# checkout, others in each git worktree (`mise run worktree:info` prints them).
 [tasks.dev]
-description = "Run the server, worker and librarian on http://localhost:3000 against the dev database"
+description = "Run the server, worker and librarian against the dev database, on http://localhost:3000 (a worktree has its own port)"
 depends = ["db"]
-dir = "{{config_root}}/apps/server"
-env = { DATABASE_URL = "postgres://carrel:carrel@localhost:55432/carrel", PUBLIC_URL = "http://localhost:3000", SESSION_SECRET = "dev-only-not-secret", LIBRARY_DIR = "{{config_root}}/data/library", SOURCES_DIR = "{{config_root}}/data/sources", PORT = "3000" }
-run = "mkdir -p {{config_root}}/data/library {{config_root}}/data/sources && pnpm dev"
+run = "scripts/dev/dev.sh server"
 
 [tasks."dev:web"]
-description = "Run the web app's Vite dev server (proxies the API to :3000; start `mise run dev` too)"
-dir = "{{config_root}}/apps/web"
-run = "pnpm dev"
+description = "Run the web app's Vite dev server (proxies the API to this checkout's `mise run dev`; start that too)"
+run = "scripts/dev/dev.sh web"
 
 # ---- Owner tools -------------------------------------------------------------------------------
 
@@ -87,7 +101,7 @@ run = "node --import vite-plus/register src/admin.ts deploy"
 [tasks."emulator:ui"]
 description = "Drive the app on the emulator over adb: mise run emulator:ui -- texts | tap <text> | type <text> | clear | shot <file>"
 dir = "{{config_root}}/apps/admin"
-run = "node --import vite-plus/register src/emulator-ui.ts"
+run = ["../../scripts/dev/emulator-lease.sh take", "node --import vite-plus/register src/emulator-ui.ts"]
 
 # ---- Checks and builds -------------------------------------------------------------------------
 
@@ -104,6 +118,10 @@ run = "vp run typecheck"
 [tasks.test]
 description = "Run the tests (the server's API test starts a throwaway Postgres container)"
 run = "vp run test"
+
+[tasks."test:fresh"]
+description = "Run the tests without reusing remembered passes of the reader's browser tests"
+run = "vp run --no-cache test"
 
 [tasks.check]
 description = "Format check, lint and type-check the whole repo in one pass (vp check); --fix to fix"
@@ -149,4 +167,12 @@ run = "bash apps/mobile/scripts/eas.sh update"
 
 [tasks.emulator]
 description = "Start a headless Android test emulator (carrel-test); add -- --window for a window"
-run = "scripts/dev/emulator.sh"
+run = ["scripts/dev/emulator-lease.sh take", "scripts/dev/emulator.sh"]
+
+[tasks."emulator:take"]
+description = "Reserve the one emulator for this checkout (emulator and emulator:ui do this themselves); lasts 20 minutes after its last use"
+run = "scripts/dev/emulator-lease.sh take"
+
+[tasks."emulator:release"]
+description = "Let other worktrees use the emulator"
+run = "scripts/dev/emulator-lease.sh release"

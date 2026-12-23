@@ -7,7 +7,8 @@
  */
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, readFile, rename, rm, rmdir, stat, statfs } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, rmdir, stat, statfs } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -107,12 +108,16 @@ export async function storedFile(ctx: Ctx, id: string): Promise<StoredFile | nul
   };
 }
 
-/** A whole book file in memory (EPUBs; not for audio). */
-export async function readStored(ctx: Ctx, id: string): Promise<Uint8Array> {
+/** Do something with a book file on disk: the file itself, or for one in the bucket a copy that goes away afterwards. */
+export async function withStoredFile<T>(
+  ctx: Ctx,
+  id: string,
+  use: (file: string) => Promise<T>,
+): Promise<T> {
   let f = await storedFile(ctx, id);
   if (f && !f.objectKey) {
     try {
-      return new Uint8Array(await readFile(f.abs));
+      return await use(f.abs);
     } catch (e) {
       // It may have moved to the bucket since the row was read.
       f = await storedFile(ctx, id);
@@ -120,8 +125,19 @@ export async function readStored(ctx: Ctx, id: string): Promise<Uint8Array> {
     }
   }
   if (!f) throw new Error('File not found.');
-  return new Uint8Array(await (await needBucket(ctx).get(f.objectKey!)).arrayBuffer());
+  const dir = await mkdtemp(path.join(tmpdir(), 'carrel-book-'));
+  try {
+    const copy = path.join(dir, 'file');
+    const res = await needBucket(ctx).get(f.objectKey!);
+    await pipeline(bodyOf(res), createWriteStream(copy));
+    return await use(copy);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
+
+const bodyOf = (res: Response) =>
+  Readable.fromWeb(res.body as unknown as Parameters<typeof Readable.fromWeb>[0]);
 
 async function hashObject(bucket: Bucket, key: string): Promise<string> {
   const h = createHash('sha256');
@@ -247,9 +263,8 @@ export async function moveToDisk(ctx: Ctx): Promise<MoveResult> {
       await mkdir(path.dirname(abs), { recursive: true });
       const h = createHash('sha256');
       const res = await bucket.get(f.objectKey);
-      const body = Readable.fromWeb(res.body as unknown as Parameters<typeof Readable.fromWeb>[0]);
       await pipeline(
-        body,
+        bodyOf(res),
         async function* (chunks: AsyncIterable<Buffer>) {
           for await (const c of chunks) {
             h.update(c);

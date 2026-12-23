@@ -27,14 +27,9 @@ import {
   type LinkDecision,
 } from '../lib/normalize.js';
 import type { StoredProvenance } from '../db/schema.js';
-import {
-  parseEpub,
-  parseOpfMetadata,
-  publicationYear,
-  type BookMeta,
-  type EpubSegment,
-} from './epub.js';
-import { parsePdf } from './pdf.js';
+import { parseOpfMetadata, publicationYear, type BookMeta, type EpubSegment } from './epub.js';
+import { parseFile, TooBigError } from './parse.js';
+import type { PdfMeta } from './pdf.js';
 import {
   extractCover,
   ffprobe,
@@ -176,6 +171,9 @@ async function addMissingCover(ctx: Ctx, unit: Unit): Promise<void> {
   }
 }
 
+/** Calibre's metadata.opf is a few KB. */
+const MAX_OPF = 5 * 1024 * 1024;
+
 export async function parseUnit(unit: Unit): Promise<Parsed> {
   const firstFile = unit.files[0]!.path;
   const base: Parsed = {
@@ -194,7 +192,7 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
 
   if (unit.kind === 'ebook') {
     if (unit.format === 'epub') {
-      const r = parseEpub(new Uint8Array(await readFile(firstFile)));
+      const r = await parseFile('epub', firstFile);
       base.meta = r.meta;
       // Project Gutenberg's dc:date is the ebook's release date, not when the book was written.
       if (r.meta.identifiers.gutenberg || /gutenberg/i.test(JSON.stringify(r.meta.identifiers)))
@@ -208,7 +206,12 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
       base.segments = r.segments;
       if (r.cover) base.cover = { data: r.cover.data, ext: r.cover.ext };
     } else if (unit.format === 'pdf') {
-      const p = await parsePdf(firstFile);
+      // A PDF opens fine without its details, so one that takes too much to read is added without them.
+      const p = await parseFile('pdf', firstFile).catch((e): PdfMeta => {
+        if (!(e instanceof TooBigError)) throw e;
+        log.warn('added a PDF without its details', { file: firstFile, error: String(e) });
+        return {};
+      });
       if (p.title) base.titles.push(p.title);
       if (p.author) base.authors = splitPeople(p.author);
       if (p.pageCount) base.pageCount = p.pageCount;
@@ -272,6 +275,7 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
   // Calibre metadata.opf beside the file wins over embedded metadata.
   if (unit.calibreOpf) {
     try {
+      if ((await stat(unit.calibreOpf)).size > MAX_OPF) throw new Error('It is too big.');
       const { meta } = parseOpfMetadata(await readFile(unit.calibreOpf, 'utf8'));
       if (meta.title) base.titles.unshift(meta.title);
       if (meta.authors.length) base.authors = meta.authors;
@@ -462,11 +466,13 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
   >`
     select path, size_bytes, mtime_ms, sha256, status from source_files where path = any(${unit.files.map((f) => f.path)})`;
   const knownMap = new Map(known.map((k) => [k.path, k]));
+  const triedOnce = known.some((k) => k.status === 'trying');
+  const triedTwice = known.some((k) => k.status === 'trying_again');
   const unchanged = unit.files.every((f) => {
     const k = knownMap.get(f.path);
     return k && Number(k.size_bytes) === f.size && Math.abs(Number(k.mtime_ms) - f.mtimeMs) < 1;
   });
-  if (unchanged) {
+  if (unchanged && !triedOnce && !triedTwice) {
     await addMissingCover(ctx, unit);
     return { outcome: 'skipped' };
   }
@@ -508,16 +514,11 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
     return { outcome: samePath ? 'skipped' : 'duplicate' };
   }
 
-  // 4. Parse.
-  let parsed: Parsed;
-  try {
-    parsed = await parseUnit(unit);
-  } catch (e) {
-    log.warn('could not read file', { path: unit.path, error: String(e) });
+  const giveUp = async (reason: string): Promise<ImportResult> => {
     await addNeedsLook(sql, {
       kind: 'unreadable',
       title: displayName,
-      reason: 'Couldn’t open this file',
+      reason,
       sourceLabel: source.label,
       caption,
       action: 'dismiss',
@@ -525,21 +526,61 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
     });
     await recordSourceFiles(sql, unit, source.id, 'unreadable', shas, null);
     return { outcome: 'unreadable' };
-  }
+  };
 
-  const added = await addUnit(ctx, {
+  // 4. Note the try before reading the file. When the worker dies on it, the next scan finds the note:
+  // it tries once more, since something else may have stopped the worker, and then leaves the file alone.
+  if (unchanged && triedTwice) {
+    log.warn('left out a file that stopped the worker twice', { path: unit.path });
+    return giveUp('Couldn’t open this file');
+  }
+  await recordSourceFiles(
+    sql,
     unit,
-    parsed,
+    source.id,
+    unchanged && triedOnce ? 'trying_again' : 'trying',
     shas,
-    contentHash,
-    sourceId: source.id,
-    label: source.label,
-    sourcePath: unit.path,
-    name: displayName,
-    provenance: { madeBy: 'import' },
-  });
-  await recordSourceFiles(sql, unit, source.id, 'imported', shas, added.editionId);
-  return { outcome: 'imported', added };
+    null,
+  );
+
+  // 5. Parse.
+  try {
+    let parsed: Parsed;
+    try {
+      parsed = await parseUnit(unit);
+    } catch (e) {
+      log.warn('could not read file', { path: unit.path, error: String(e) });
+      return await giveUp(
+        e instanceof TooBigError ? 'Too big for Carrel to open' : 'Couldn’t open this file',
+      );
+    }
+
+    const added = await addUnit(ctx, {
+      unit,
+      parsed,
+      shas,
+      contentHash,
+      sourceId: source.id,
+      label: source.label,
+      sourcePath: unit.path,
+      name: displayName,
+      provenance: { madeBy: 'import' },
+    });
+    await recordSourceFiles(sql, unit, source.id, 'imported', shas, added.editionId);
+    return { outcome: 'imported', added };
+  } catch (e) {
+    // The worker is fine (a full disk, say), so this try doesn't count.
+    await forgetTries(ctx, unit.files);
+    throw e;
+  }
+}
+
+/** Forget that these files were being tried (default: any), so the next scan starts again with them. */
+export async function forgetTries(ctx: Ctx, files?: { path: string }[]): Promise<void> {
+  const { sql } = ctx;
+  await sql`
+    delete from source_files where status in ('trying', 'trying_again')
+      ${files ? sql`and path = any(${files.map((f) => f.path)})` : sql``}`;
 }
 
 export interface NewUnit {
@@ -572,7 +613,7 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
     ...(n.sourcePath ? { sourcePath: n.sourcePath } : {}),
   };
 
-  // 5. Link.
+  // 6. Link.
   const firstAuthor = parsed.authors[0];
   let decision: LinkDecision = { type: 'new' };
   let primary: LinkDecision | undefined;
@@ -610,7 +651,7 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
   }
   const folderAbs = absInLibrary(config.libraryDir, folderRel);
 
-  // 6. Copy files into the library (originals untouched).
+  // 7. Copy files into the library (originals untouched).
   await mkdir(folderAbs, { recursive: true });
   const copied: {
     abs: string;
@@ -656,7 +697,7 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
     throw e;
   }
 
-  // 7. Database rows.
+  // 8. Database rows.
   const editionId = n.editionId ?? randomUUID();
   const sizeBytes = unit.files.reduce((n, f) => n + f.size, 0);
   const meta = parsed.meta;
@@ -704,7 +745,7 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
     throw e;
   }
 
-  // 8. Text for search, cover, book.json, deck.
+  // 9. Text for search, cover, book.json, deck.
   if (parsed.segments.length) await insertSegments(sql, editionId, parsed.segments);
   const [b] = await sql<{ cover_path: string | null; cover_from: string | null }[]>`
     select cover_path, cover_from from books where id = ${bookId}::uuid`;
@@ -726,7 +767,7 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
     log.warn('book.json write failed', { error: String(e) }),
   );
 
-  // 9. Needs a look.
+  // 10. Needs a look.
   let secondCopy = false;
   if (decision.type === 'same') {
     const [twin] =

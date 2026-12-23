@@ -372,7 +372,10 @@ export const sourceFiles = pgTable('source_files', {
   sizeBytes: big('size_bytes').notNull(),
   mtimeMs: doublePrecision('mtime_ms').notNull(),
   sha256: text('sha256'),
-  /** imported | duplicate | unreadable | removed | skipped */
+  /**
+   * imported | duplicate | unreadable | removed | skipped, or while it's being read trying (trying_again
+   * when the worker stopped during the first try)
+   */
   status: text('status').notNull(),
   editionId: uuid('edition_id'),
   updatedAt: ts('updated_at').notNull().defaultNow(),

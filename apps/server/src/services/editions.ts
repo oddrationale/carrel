@@ -27,6 +27,7 @@ import type { StoredChapter, StoredLocator, StoredProvenance } from '../db/schem
 import { contentHashOf, moveInto } from '../worker/audiobook-parts.js';
 import { insertSegments, MIME, parseUnit, writeCovers, type Parsed } from '../worker/import.js';
 import { ffprobe, type ProbeResult } from '../worker/media-tools.js';
+import { unreadable } from '../worker/parse.js';
 import { AUDIO_EXT, audioFormat, EBOOK_EXT, type UnitFormat } from '../worker/scan.js';
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -273,7 +274,7 @@ export async function createEdition(
     await cleanup(dests);
     if (e instanceof Error && 'status' in e) throw e;
     log.warn('could not read uploaded file', { name: ups[0]!.name, error: String(e) });
-    throw badRequest(`Carrel couldn’t read “${ups[0]!.name}”.`, 'unreadable');
+    throw badRequest(unreadable(e, ups[0]!.name), 'unreadable');
   }
 
   const provenance: StoredProvenance = req.provenance ?? { madeBy: 'owner' };

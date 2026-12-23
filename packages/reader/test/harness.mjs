@@ -100,8 +100,10 @@ export async function ensureStandardEbook(path) {
 
 /** The paragraphs of a book as the server counts them. */
 export async function readSegments(file) {
+  // (The server's sources import each other as .js, which plain Node doesn't find.)
+  await import('vite-plus/register');
   const { parseEpub } = await import(join(repo, 'apps/server/src/worker/epub.ts'));
-  return parseEpub(new Uint8Array(readFileSync(file))).segments;
+  return parseEpub(file).segments;
 }
 
 const MIME = {

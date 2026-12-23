@@ -108,7 +108,9 @@ async function announce(ctx: Ctx, id: string) {
 export async function runLibraryJob(ctx: Ctx, jobId: string): Promise<void> {
   const { sql } = ctx;
   const [job] = await sql<{ payload: { work: LibraryWork } }[]>`
-    update jobs set status = 'running', started_at = now() where id = ${jobId}::uuid and kind = 'import' and status = 'queued'
+    update jobs set status = 'running', started_at = now(),
+      payload = payload || jsonb_build_object('tries', coalesce((payload->>'tries')::int, 0) + 1)
+    where id = ${jobId}::uuid and kind = 'import' and status = 'queued'
     returning payload`;
   if (!job) return;
   await announce(ctx, jobId);
@@ -129,14 +131,32 @@ export async function runLibraryJob(ctx: Ctx, jobId: string): Promise<void> {
   await announce(ctx, jobId);
 }
 
+/** How often a job is started when the worker keeps dying during it. */
+const MAX_TRIES = 2;
+
 /** Worker start: send jobs again that a stopped worker left waiting or half done. */
 export async function resumeLibraryJobs(ctx: Ctx): Promise<void> {
+  const failed = await ctx.sql<{ id: string }[]>`
+    update jobs set status = 'failed', finished_at = now(),
+      error = 'Carrel stopped twice while adding this, so it won’t try again. The file may be damaged.'
+    where kind = 'import' and status = 'running' and (payload->>'tries')::int >= ${MAX_TRIES} returning id`;
+  for (const r of failed) {
+    log.warn('gave up on a library job that stopped the worker twice', { jobId: r.id });
+    await announce(ctx, r.id);
+  }
   const rows = await ctx.sql<{ id: string }[]>`
     update jobs set status = 'queued' where kind = 'import' and status in ('queued', 'running') returning id`;
   for (const r of rows) {
     log.info('resuming library job', { jobId: r.id });
     if (ctx.enqueue) await ctx.enqueue(IMPORT_QUEUE, { jobId: r.id });
   }
+}
+
+/** Worker stop: being asked to stop (an update, say) isn't the job's fault, so this try doesn't count. */
+export async function uncountRunningJobs(ctx: Ctx): Promise<void> {
+  await ctx.sql`
+    update jobs set payload = payload || jsonb_build_object('tries', (payload->>'tries')::int - 1)
+    where kind = 'import' and status = 'running' and (payload->>'tries')::int > 0`;
 }
 
 /** Stop an import that hasn't started. Once files are being moved it runs to the end. */

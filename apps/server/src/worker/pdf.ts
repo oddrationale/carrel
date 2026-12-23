@@ -8,6 +8,7 @@ export interface PdfMeta {
   year?: number;
 }
 
+/** Read a PDF's details. Call it through parse.ts, which does this in a process of its own. */
 export async function parsePdf(file: string): Promise<PdfMeta> {
   const buf = await readFile(file);
   const doc = await PDFDocument.load(buf, {

@@ -17,7 +17,7 @@ import { mergeBooks } from '../src/services/move-editions.js';
 import {
   moveToBucket,
   moveToDisk,
-  readStored,
+  withStoredFile,
   storageStatus,
   sweepBucket,
 } from '../src/services/storage.js';
@@ -154,7 +154,12 @@ describe('library bucket', () => {
     expect([head.status, head.headers.get('content-length')]).toEqual([200, '5000']);
     expect(s3.requests.length).toBe(reads); // the headers come from the database
 
-    expect(Buffer.from(await readStored(ctx, a.fileId))).toEqual(a.bytes);
+    let copy = '';
+    await withStoredFile(ctx, a.fileId, async (file) => {
+      copy = file;
+      expect(readFileSync(file)).toEqual(a.bytes);
+    });
+    expect(existsSync(copy)).toBe(false);
     expect(await storageStatus(ctx)).toMatchObject({
       kind: 'bucket',
       disk: { files: 0, bytes: 0 },

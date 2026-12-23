@@ -2,10 +2,10 @@
  * EPUB parsing: OPF metadata, cover, TOC (nav or NCX), and paragraph text for full-text search.
  * hrefs are paths inside the EPUB zip (e.g. "OEBPS/text/ch01.xhtml#c1"), which is what foliate-js resolves.
  */
-import { unzipSync, strFromU8 } from 'fflate';
 import { XMLParser } from 'fast-xml-parser';
 import { Parser } from 'htmlparser2';
 import path from 'node:path';
+import { Zip, type ZipLimits } from './zip.js';
 
 /** Years that tools write when they don't know the date: Calibre's 0101-01-01 (0100-12-31 in some time zones), 0001 and 0000. */
 const PLACEHOLDER_YEARS = new Set([0, 1, 100, 101]);
@@ -510,21 +510,41 @@ function parseNcx(
   return out;
 }
 
-export function parseEpub(buf: Uint8Array, opts: { extractText?: boolean } = {}): EpubResult {
-  const files = unzipSync(buf, {
-    filter: (f) =>
-      !/\.(jpe?g|png|gif|webp|svg|mp3|mp4|ttf|otf|woff2?)$/i.test(f.name) ||
-      /cover/i.test(f.name) ||
-      f.size < 3_000_000,
-  });
-  const get = (p: string) => files[p] ?? files[decodeURIComponent(p)];
+/** The package document: found through META-INF/container.xml. `get` reads a file of the book by its href. */
+function openEpub(zip: Zip) {
+  const nameOf = (p: string) => (zip.has(p) ? p : decodeURIComponent(p));
+  const get = (p: string) => zip.read(nameOf(p));
+  const has = (p: string) => zip.has(nameOf(p));
   const container = get('META-INF/container.xml');
   if (!container) throw new Error('Not an EPUB (no META-INF/container.xml)');
-  const cdoc = xml.parse(strFromU8(container)) as XNode;
+  const cdoc = xml.parse(utf8(container)) as XNode;
   const rootfile = arr<XNode>(((cdoc.container as XNode)?.rootfiles as XNode)?.rootfile)[0];
   const opfPath = rootfile?.['@_full-path'] as string | undefined;
-  if (!opfPath || !get(opfPath)) throw new Error('EPUB package document not found');
-  const { meta, doc } = parseOpfMetadata(strFromU8(get(opfPath)!));
+  const opf = opfPath && get(opfPath);
+  if (!opfPath || !opf) throw new Error('EPUB package document not found');
+  return { get, has, opfPath, ...parseOpfMetadata(utf8(opf)) };
+}
+
+const decoder = new TextDecoder();
+/** (Drops a byte order mark, which toString would keep.) */
+const utf8 = (b: Buffer) => decoder.decode(b);
+
+function withZip<T>(file: string, limits: ZipLimits | undefined, use: (zip: Zip) => T): T {
+  const zip = new Zip(file, limits);
+  try {
+    return use(zip);
+  } finally {
+    zip.close();
+  }
+}
+
+/** Read an EPUB file. Call it through parse.ts, which does this in a process of its own. */
+export function parseEpub(file: string, limits?: ZipLimits): EpubResult {
+  return withZip(file, limits, readEpub);
+}
+
+function readEpub(zip: Zip): EpubResult {
+  const { get, has, opfPath, meta, doc } = openEpub(zip);
   const pkg = doc.package as XNode;
   const manifest = new Map<string, { href: string; type: string; props: string }>();
   for (const it of arr<XNode>((pkg.manifest as XNode | undefined)?.item)) {
@@ -547,9 +567,9 @@ export function parseEpub(buf: Uint8Array, opts: { extractText?: boolean } = {})
   // TOC
   let toc: EpubResult['toc'] = [];
   const nav = [...manifest.values()].find((m) => m.props.split(/\s+/).includes('nav'));
-  if (nav && get(nav.href)) {
+  if (nav && has(nav.href)) {
     try {
-      toc = parseNav(strFromU8(get(nav.href)!), nav.href);
+      toc = parseNav(utf8(get(nav.href)!), nav.href);
     } catch {
       toc = [];
     }
@@ -559,9 +579,9 @@ export function parseEpub(buf: Uint8Array, opts: { extractText?: boolean } = {})
     const ncx =
       (ncxId && manifest.get(ncxId)) ||
       [...manifest.values()].find((m) => m.type === 'application/x-dtbncx+xml');
-    if (ncx && get(ncx.href)) {
+    if (ncx && has(ncx.href)) {
       try {
-        toc = parseNcx(strFromU8(get(ncx.href)!), ncx.href);
+        toc = parseNcx(utf8(get(ncx.href)!), ncx.href);
       } catch {
         toc = [];
       }
@@ -577,8 +597,12 @@ export function parseEpub(buf: Uint8Array, opts: { extractText?: boolean } = {})
     (coverId ? manifest.get(coverId) : undefined) ??
     [...manifest.values()].find((m) => m.type.startsWith('image/') && /cover/i.test(m.href));
   if (coverItem && coverItem.type.startsWith('image/')) {
-    const data = get(coverItem.href);
-    if (data) cover = { data, ext: path.extname(coverItem.href).slice(1).toLowerCase() || 'jpg' };
+    try {
+      const data = get(coverItem.href);
+      if (data) cover = { data, ext: path.extname(coverItem.href).slice(1).toLowerCase() || 'jpg' };
+    } catch {
+      /* A book opens fine without its cover. */
+    }
   }
 
   // Text
@@ -601,7 +625,7 @@ export function parseEpub(buf: Uint8Array, opts: { extractText?: boolean } = {})
     let paras: string[] = [];
     let headings: string[] = [];
     if (data) {
-      const res = extractParagraphs(strFromU8(data), (id, at) => {
+      const res = extractParagraphs(utf8(data), (id, at) => {
         const l = fragLabels.get(id);
         if (l) switches.push({ at, label: l });
       });
@@ -622,15 +646,13 @@ export function parseEpub(buf: Uint8Array, opts: { extractText?: boolean } = {})
         si++;
       }
       chars += p.length;
-      if (opts.extractText !== false) {
-        segments.push({
-          spineIndex,
-          spineHref: item.href,
-          para: i,
-          chapterLabel: label,
-          text: p.slice(0, 20_000),
-        });
-      }
+      segments.push({
+        spineIndex,
+        spineHref: item.href,
+        para: i,
+        chapterLabel: label,
+        text: p.slice(0, 20_000),
+      });
     });
     carried = label;
     spine.push({ href: item.href, chars, label: firstLabel });
@@ -639,20 +661,13 @@ export function parseEpub(buf: Uint8Array, opts: { extractText?: boolean } = {})
   return { meta, toc, spine, segments, ...(cover ? { cover } : {}) };
 }
 
-/** Per spine document: epub:type, headings, footnote markers and skipped paragraphs (for reading aloud). */
-export function epubStructure(buf: Uint8Array): Map<string, ParagraphsDetail> {
-  const files = unzipSync(buf, {
-    filter: (f) => /\.(x?html?|xml|opf)$/i.test(f.name) || f.name === 'META-INF/container.xml',
-  });
-  const get = (p: string) => files[p] ?? files[decodeURIComponent(p)];
-  const container = get('META-INF/container.xml');
-  if (!container) throw new Error('Not an EPUB (no META-INF/container.xml)');
-  const cdoc = xml.parse(strFromU8(container)) as XNode;
-  const opfPath = arr<XNode>(((cdoc.container as XNode)?.rootfiles as XNode)?.rootfile)[0]?.[
-    '@_full-path'
-  ] as string | undefined;
-  if (!opfPath || !get(opfPath)) throw new Error('EPUB package document not found');
-  const { doc } = parseOpfMetadata(strFromU8(get(opfPath)!));
+/** Per spine document: epub:type, headings, footnote markers and skipped paragraphs (for reading aloud). Call it through parse.ts too. */
+export function epubStructure(file: string, limits?: ZipLimits): Map<string, ParagraphsDetail> {
+  return withZip(file, limits, readStructure);
+}
+
+function readStructure(zip: Zip): Map<string, ParagraphsDetail> {
+  const { get, opfPath, doc } = openEpub(zip);
   const pkg = doc.package as XNode;
   const manifest = new Map<string, { href: string; type: string }>();
   for (const it of arr<XNode>((pkg.manifest as XNode | undefined)?.item)) {
@@ -669,7 +684,7 @@ export function epubStructure(buf: Uint8Array): Map<string, ParagraphsDetail> {
     const m = manifest.get(r['@_idref'] as string);
     if (!m || !/html|xml/.test(m.type) || out.has(m.href)) continue;
     const data = get(m.href);
-    if (data) out.set(m.href, extractParagraphsDetail(strFromU8(data)));
+    if (data) out.set(m.href, extractParagraphsDetail(utf8(data)));
   }
   return out;
 }

@@ -10,8 +10,9 @@ import { log } from '../lib/log.js';
 import type { StoredChapter } from '../db/schema.js';
 import { getEdition } from './books.js';
 import { getTranscript } from './derived.js';
-import { readStored } from './storage.js';
-import { epubStructure } from '../worker/epub.js';
+import { withStoredFile } from './storage.js';
+import type { ParagraphsDetail } from '../worker/epub.js';
+import { parseFile } from '../worker/parse.js';
 import { signLink } from './tokens.js';
 
 /** An audiobook's tracks and chapters on its whole-book timeline. */
@@ -45,9 +46,9 @@ async function addStructure(ctx: Ctx, id: string, out: EditionWorkFile, paragrap
   const [f] = await ctx.sql<{ id: string }[]>`
     select id from files where edition_id = ${id}::uuid order by track_index limit 1`;
   if (!f) return;
-  let docs: ReturnType<typeof epubStructure>;
+  let docs: Map<string, ParagraphsDetail>;
   try {
-    docs = epubStructure(await readStored(ctx, f.id));
+    docs = await withStoredFile(ctx, f.id, (file) => parseFile('structure', file));
   } catch (e) {
     log.warn('could not read the EPUB’s structure', { editionId: id, error: String(e) });
     return;

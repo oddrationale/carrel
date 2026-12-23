@@ -12,6 +12,7 @@ import { badRequest, conflict } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { contentHashOf } from '../worker/audiobook-parts.js';
 import { addUnit, parseUnit, uniquePath, type AddedUnit, type Parsed } from '../worker/import.js';
+import { unreadable } from '../worker/parse.js';
 import { AUDIO_EXT, audioFormat, EBOOK_EXT, type Unit } from '../worker/scan.js';
 
 export interface AddBookRequest {
@@ -87,7 +88,7 @@ export async function addBook(
       parsed = await parseUnit(unit);
     } catch (e) {
       log.warn('could not read uploaded file', { name: ups[0]!.name, error: String(e) });
-      throw badRequest(`Carrel couldn’t read “${ups[0]!.name}”.`, 'unreadable');
+      throw badRequest(unreadable(e, ups[0]!.name), 'unreadable');
     }
     if (what.kind === 'audiobook') {
       const silent = parsed.tracks.findIndex((t) => !t.durationMs);

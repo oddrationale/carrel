@@ -8,13 +8,24 @@ import { absSourcePath, getJob, requestScan } from '../services/sources.js';
 import { EventHub, publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { walkUnits } from './scan.js';
-import { importUnit, measureCovers, type AddedUnit, type ImportOutcome } from './import.js';
+import {
+  forgetTries,
+  importUnit,
+  measureCovers,
+  type AddedUnit,
+  type ImportOutcome,
+} from './import.js';
 import { repairAudioDetails } from './repair-details.js';
 import { splitLongNarrations } from './audiobook-parts.js';
 import { BACKUP_QUEUE, runBackup, scheduledBackup } from '../services/backups.js';
 import { emptyOldTrash } from '../services/trash.js';
 import { cleanupUploads } from '../services/uploads.js';
-import { IMPORT_QUEUE, resumeLibraryJobs, runLibraryJob } from '../services/library-jobs.js';
+import {
+  IMPORT_QUEUE,
+  resumeLibraryJobs,
+  runLibraryJob,
+  uncountRunningJobs,
+} from '../services/library-jobs.js';
 import { pruneActivity } from '../services/tokens.js';
 import { pruneOAuth } from '../services/oauth.js';
 import { startBucketMover } from '../services/storage.js';
@@ -329,6 +340,9 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     trashDays: ctx.config.trashDays,
   });
   return async () => {
+    // First: there may be little time before the process is killed.
+    await uncountRunningJobs(ctx).catch(() => {});
+    await forgetTries(ctx).catch(() => {});
     stopMover();
     clearInterval(syncTimer);
     unsubscribe();

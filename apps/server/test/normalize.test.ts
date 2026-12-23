@@ -6,8 +6,10 @@ import {
   coverColors,
   decideLink,
   displayAuthorName,
+  normalizeAuthorName,
   normalizeTitle,
   sortTitle,
+  splitPeople,
   subtitlesDiffer,
   trigramSimilarity,
   COVER_PALETTE,
@@ -71,6 +73,40 @@ describe('authors', () => {
   it('shows "Last, First" as "First Last"', () => {
     expect(displayAuthorName('Melville, Herman')).toBe('Herman Melville');
     expect(displayAuthorName('Lewis Carroll')).toBe('Lewis Carroll');
+  });
+  it('doesn’t take two people for one', () => {
+    const two = 'Anna B. Carver, Miles Pennington';
+    expect(displayAuthorName(two)).toBe(two);
+    expect(authorSurname(two)).toBe('carver');
+    expect(displayAuthorName('Dana McGill, MD')).toBe('Dana McGill, MD');
+    expect(authorSurname('Martin Luther King, Jr.')).toBe('king');
+    expect(displayAuthorName('Conan Doyle, Arthur')).toBe('Arthur Conan Doyle');
+    expect(displayAuthorName('Le Guin, Ursula K.')).toBe('Ursula K. Le Guin');
+    expect(normalizeAuthorName('García Márquez, Gabriel')).toBe('gabriel garcia marquez');
+  });
+  it.each([
+    ['Anna B. Carver, Miles Pennington', ['Anna B. Carver', 'Miles Pennington']],
+    ['Lee Kim, Owen Behrens, Carl Stafford', ['Lee Kim', 'Owen Behrens', 'Carl Stafford']],
+    ['Sophocles, Ivo Johnson - translator', ['Sophocles']],
+    ['Homer, Robert Fagles', ['Homer', 'Robert Fagles']],
+    ['Joe Hall, Brendan Moyle, Jan Schaffer (foreword)', ['Joe Hall', 'Brendan Moyle']],
+    ['Ivo Johnson - translator', ['Ivo Johnson']],
+    ['The Great Courses, Dan Rook', ['Dan Rook']],
+    ['The Great Courses', ['The Great Courses']],
+    ['Dana McGill, MD, John Small', ['Dana McGill', 'John Small']],
+    ['Marta Rosen PhD', ['Marta Rosen']],
+    ['Prof. Ann Lee, Ph.D., Lake State University', ['Prof. Ann Lee']],
+    ['Martin Luther King, Jr.', ['Martin Luther King Jr.']],
+    ['Melville, Herman', ['Herman Melville']],
+    ['Carver, Anna; Pennington, Miles', ['Anna Carver', 'Miles Pennington']],
+    ['Ann Lee, Bob Ray, and Cy Hull', ['Ann Lee', 'Bob Ray', 'Cy Hull']],
+    ['LibriVox', []],
+    [undefined, []],
+  ])('people in “%s”', (tag, out) => {
+    expect(splitPeople(tag)).toEqual(out);
+  });
+  it('never turns names around where commas only list people', () => {
+    expect(splitPeople('Plutarch, Bob', { listed: true })).toEqual(['Plutarch', 'Bob']);
   });
   it('sorts titles without leading articles', () => {
     expect(sortTitle('The Odyssey')).toBe('Odyssey, The');
@@ -201,5 +237,14 @@ describe('narratorFromTags', () => {
   it('prefers an explicit narrator tag or "read by"', () => {
     expect(narratorFromTags({ artist: 'X', narrator: 'A', composer: 'B' })).toBe('A');
     expect(narratorFromTags({ comment: 'Read by Jim Dale.' })).toBe('Jim Dale');
+    expect(narratorFromTags({ comment: 'Read by Ann Lee and Bob Ray in one go.' })).toBe(
+      'Ann Lee and Bob Ray',
+    );
+  });
+  it('doesn’t take a phrase in the description for a name', () => {
+    const description = 'His books, read by new generations and loved.';
+    expect(narratorFromTags({ artist: 'X', composer: 'Ann Lee', description })).toBe('Ann Lee');
+    expect(narratorFromTags({ artist: 'X', description })).toBeUndefined();
+    expect(narratorFromTags({ comment: 'Read by the author.' })).toBeUndefined();
   });
 });

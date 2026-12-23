@@ -11,6 +11,7 @@ import {
   Card,
   CreateCardRequest,
   CreateShelfRequest,
+  PatchShelfRequest,
   CreateSourceRequest,
   DeckResponse,
   DecksResponse,
@@ -53,6 +54,7 @@ import {
   addToShelf,
   createShelf,
   deleteShelf,
+  renameShelf,
   listAuthors,
   listNeedsLook,
   listShelves,
@@ -188,6 +190,18 @@ export function apiRoutes(ctx: Ctx) {
       responses: { 200: json(Shelf), ...errors },
     }),
     async (c) => c.json(await createShelf(ctx, c.req.valid('json').name), 200),
+  );
+  r.openapi(
+    createRoute({
+      method: 'patch',
+      path: '/shelves/{id}',
+      tags: ['shelves'],
+      description: 'Rename a shelf.',
+      request: { params: IdParam, ...bodyOf(PatchShelfRequest) },
+      responses: { 200: json(Shelf), ...errors },
+    }),
+    async (c) =>
+      c.json(await renameShelf(ctx, c.req.valid('param').id, c.req.valid('json').name), 200),
   );
   r.openapi(
     createRoute({

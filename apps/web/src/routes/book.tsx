@@ -11,6 +11,7 @@ import {
   Ellipsis,
   EyeOff,
   FileText,
+  FolderInput,
   Headphones,
   Layers,
   LibraryBig,
@@ -32,11 +33,13 @@ import {
   provenanceLine,
   splitEditions,
   type BookDetail,
+  type BookSummary,
   type DerivedItem,
   type Edition,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
+import { BookPicker } from '../components/BookPicker';
 import { MenuButton } from '../components/Menu';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
@@ -45,7 +48,7 @@ import { PlayGlyph } from '../components/icons';
 import { audio, chapterInfo, useAudio } from '../audio/engine';
 import { authorLine, bytes, left, pct, plural } from '../lib/format';
 import { useLibrarian } from '../librarian/context';
-import { NewShelfDialog } from './library';
+import { ShelfNameDialog } from './library';
 import { goesPast } from './notes';
 
 function stripHtml(s: string): string {
@@ -128,7 +131,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
   const ebook = pickEbook(book);
   const audiobook = pickAudiobook(book, a.editionId);
   const totalSize = book.editions.reduce((s, e) => s + e.sizeBytes, 0);
-  const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf'>(null);
+  const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf' | 'move'>(null);
   const description = useMemo(
     () => (book.description ? stripHtml(book.description) : ''),
     [book.description],
@@ -145,6 +148,9 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
             <>
               <button role="menuitem" type="button" onClick={() => (close(), setDialog('shelf'))}>
                 <LibraryBig size={20} strokeWidth={1.75} /> Add to shelf
+              </button>
+              <button role="menuitem" type="button" onClick={() => (close(), setDialog('move'))}>
+                <FolderInput size={20} strokeWidth={1.75} /> Move into another book…
               </button>
               <button role="menuitem" type="button" onClick={() => (close(), setDialog('edit'))}>
                 <Pencil size={20} strokeWidth={1.75} /> Edit details
@@ -263,6 +269,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
       <EditDetailsDialog book={book} open={dialog === 'edit'} onClose={() => setDialog(null)} />
       <DeleteDialog book={book} open={dialog === 'delete'} onClose={() => setDialog(null)} />
       <ShelfDialog book={book} open={dialog === 'shelf'} onClose={() => setDialog(null)} />
+      <MoveIntoDialog book={book} open={dialog === 'move'} onClose={() => setDialog(null)} />
     </article>
   );
 }
@@ -643,6 +650,34 @@ function EditionFormat({
     },
     onError: (e) => say(errorMessage(e)),
   });
+  const companion = !own.includes(edition);
+  const setExtent = useMutation({
+    mutationFn: (extent: 'full' | 'companion') =>
+      api.updateEdition(edition.id, {
+        extent,
+        ...(edition.preferred ? { preferred: false } : {}),
+      }),
+    onSuccess: (_e, extent) => {
+      void qc.invalidateQueries({ queryKey: ['library'] });
+      say(
+        extent === 'full'
+          ? `${name} is one of the book’s files now.`
+          : `${name} is under Study now.`,
+      );
+    },
+    onError: (e) => say(errorMessage(e)),
+  });
+  const separate = useMutation({
+    mutationFn: () => api.separateEdition(edition.id),
+    onSuccess: (made) => {
+      if (audio.getSnapshot().editionId === edition.id) audio.close();
+      void qc.invalidateQueries({ queryKey: ['library'] });
+      say(`“${made.title}” is a book of its own now.`, 'Open', () => {
+        void navigate({ to: '/books/$bookId', params: { bookId: made.id } });
+      });
+    },
+    onError: (e) => say(errorMessage(e)),
+  });
   const replaced = edition.replacedFiles ?? [];
   const segments = new Map((edition.segments ?? []).map((sg) => [sg.fileId, sg]));
   return (
@@ -760,6 +795,30 @@ function EditionFormat({
               {replaced.length > 0 && (
                 <button role="menuitem" type="button" onClick={() => (close(), clearOld.mutate())}>
                   <Trash2 size={20} strokeWidth={1.75} /> Remove the older audio
+                </button>
+              )}
+              {companion ? (
+                <button
+                  role="menuitem"
+                  type="button"
+                  onClick={() => (close(), setExtent.mutate('full'))}
+                >
+                  <FileText size={20} strokeWidth={1.75} /> Take out of Study
+                </button>
+              ) : (
+                own.length > 1 && (
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => (close(), setExtent.mutate('companion'))}
+                  >
+                    <Layers size={20} strokeWidth={1.75} /> Move to Study
+                  </button>
+                )
+              )}
+              {book.editions.length > 1 && (
+                <button role="menuitem" type="button" onClick={() => (close(), separate.mutate())}>
+                  <BookOpen size={20} strokeWidth={1.75} /> Make it its own book
                 </button>
               )}
               {book.editions.length > 1 && (
@@ -883,6 +942,24 @@ function RemoveEditionDialog({
 function StudySection({ book }: { book: BookDetail }) {
   const { companions } = splitEditions(book.editions);
   const items = (book.derived ?? []).filter(isReadableDerived);
+  const [adding, setAdding] = useState(false);
+  const qc = useQueryClient();
+  const say = useSnack();
+  const add = useMutation({
+    mutationFn: (picked: BookSummary[]) =>
+      api.moveIntoBook(book.id, { bookIds: picked.map((b) => b.id) }),
+    onSuccess: (_b, picked) => {
+      if (picked.some((b) => b.id === audio.getSnapshot().book?.id)) audio.close();
+      setAdding(false);
+      void qc.invalidateQueries({ queryKey: ['library'] });
+      say(
+        picked.length === 1
+          ? `“${picked[0].title}” is under Study now.`
+          : `${plural(picked.length, 'book')} are under Study now.`,
+      );
+    },
+    onError: (e) => say(errorMessage(e)),
+  });
   return (
     <section aria-labelledby="study-h" className="flex flex-col gap-2">
       <h2 id="study-h" className="text-heading">
@@ -919,8 +996,133 @@ function StudySection({ book }: { book: BookDetail }) {
           </span>
         </Link>
         <NotesRow />
+        <button
+          type="button"
+          className="row -mx-4 !w-auto"
+          onClick={() => setAdding(true)}
+          data-testid="add-to-study"
+        >
+          <span className="lead">
+            <Plus size={22} strokeWidth={1.75} className="text-primary" />
+          </span>
+          <span className="grow">
+            <span className="text-body text-primary">Add from your library</span>
+            <span className="text-caption text-text-muted">
+              Workbooks and guides that go with this book
+            </span>
+          </span>
+        </button>
       </div>
+      <BookPicker
+        open={adding}
+        onClose={() => setAdding(false)}
+        title="Add to Study"
+        note="Workbooks, guides and other books that go with this one. They move here and leave the list of books. You can make each a book of its own again."
+        without={[book.id]}
+        authors={book.authors}
+        multiple
+        busy={add.isPending}
+        onPick={(picked) => add.mutate(picked)}
+      />
     </section>
+  );
+}
+
+/** Move this book into another one: as something that goes with it, or as another copy of the same book. */
+function MoveIntoDialog({
+  book,
+  open,
+  onClose,
+}: {
+  book: BookDetail;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const [into, setInto] = useState<BookSummary | null>(null);
+  const [as, setAs] = useState<'companion' | 'full'>('companion');
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const say = useSnack();
+  const close = () => (setInto(null), onClose());
+  const move = useMutation({
+    mutationFn: (target: BookSummary) => api.moveIntoBook(target.id, { bookIds: [book.id], as }),
+    onSuccess: async (_b, target) => {
+      if (audio.getSnapshot().book?.id === book.id) audio.close();
+      close();
+      // This page is of a book that isn't one any more.
+      await navigate({ to: '/books/$bookId', params: { bookId: target.id }, replace: true });
+      qc.removeQueries({ queryKey: qk.book(book.id) });
+      void qc.invalidateQueries({ queryKey: ['library'] });
+      say(`Moved into “${target.title}”.`);
+    },
+    onError: (e) => say(errorMessage(e)),
+  });
+  return (
+    <>
+      <BookPicker
+        open={open && !into}
+        onClose={close}
+        title="Move into another book"
+        note={`Choose the book that “${book.title}” belongs in.`}
+        without={[book.id]}
+        authors={book.authors}
+        multiple={false}
+        onPick={([b]) => setInto(b)}
+      />
+      <Dialog
+        open={open && !!into}
+        onClose={close}
+        title={into ? `Move into “${into.title}”?` : ''}
+        footer={
+          <>
+            <button type="button" className="btn btn-text" onClick={() => setInto(null)}>
+              Choose another
+            </button>
+            <span className="flex-1" />
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => into && move.mutate(into)}
+              disabled={move.isPending}
+            >
+              {move.isPending && <Spinner className="!h-4 !w-4" label="" />} Move
+            </button>
+          </>
+        }
+      >
+        <fieldset className="flex flex-col gap-3">
+          <legend className="mb-2 text-body">What is “{book.title}” to it?</legend>
+          {(
+            [
+              [
+                'companion',
+                'Something that goes with it',
+                'A workbook, a guide, a companion. It shows under Study.',
+              ],
+              [
+                'full',
+                'The same book',
+                'Another format or edition. It becomes one of the book’s files.',
+              ],
+            ] as const
+          ).map(([value, label, hint]) => (
+            <label key={value} className="flex cursor-pointer items-start gap-3">
+              <input
+                type="radio"
+                name="move-as"
+                className="mt-1.5"
+                checked={as === value}
+                onChange={() => setAs(value)}
+              />
+              <span>
+                <span className="block text-body">{label}</span>
+                <span className="block text-caption text-text-muted">{hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      </Dialog>
+    </>
   );
 }
 
@@ -1272,7 +1474,7 @@ function ShelfDialog({
           </button>
         </div>
       </Dialog>
-      <NewShelfDialog
+      <ShelfNameDialog
         open={open && creating}
         onClose={() => setCreating(false)}
         onCreated={(id) => {

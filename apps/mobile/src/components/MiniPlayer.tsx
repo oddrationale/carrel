@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
 
-import { player, usePlayerState } from '@/audio';
+import { player, usePlayButton, usePlayerState } from '@/audio';
 import { chapterAt, useNowPlaying } from '@/audio/nowPlaying';
 import { useCoverSource } from '@/api/queries';
 import { minutesLeft } from '@/lib/format';
@@ -9,7 +9,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 
 import { IconButton } from './Button';
 import { Cover } from './Cover';
-import { Icon } from './Icon';
+import { PlayIcon } from './PlayIcon';
 import { Text } from './Text';
 
 /** Height including its 8dp outer margin, for snackbar/scroll insets. */
@@ -22,6 +22,7 @@ export const MINI_PLAYER_SPACE = 72;
 export function MiniPlayer() {
   const { book } = useNowPlaying();
   const st = usePlayerState();
+  const button = usePlayButton();
   const { colors } = useTheme();
   const cover = useCoverSource();
   if (!book || st.idle) return null;
@@ -33,7 +34,9 @@ export function MiniPlayer() {
   // "1. Loomings" when chapters have names; plain "Chapter 3" when that is all the title says.
   const named = chapter ? chapter.title.replace(/^Chapter\s+\w+\s*[:.·-]?\s*/i, '') : '';
   const where = chapter ? (named ? `${index + 1}. ${named}` : chapter.title) : book.author;
-  const caption = `${where} · ${minutesLeft((chEnd - st.positionMs) / (st.rate || 1))}`;
+  const caption = button.loading
+    ? 'Loading…'
+    : `${where} · ${minutesLeft((chEnd - st.positionMs) / (st.rate || 1))}`;
   return (
     // zIndex: expo-router's TabSlot gives the focused screen zIndex 1, which would swallow touches.
     <View className="px-3 pb-2" style={{ zIndex: 2 }}>
@@ -73,11 +76,12 @@ export function MiniPlayer() {
         />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={st.playing ? 'Pause' : 'Play'}
+          accessibilityLabel={button.on ? 'Pause' : 'Play'}
+          accessibilityState={{ busy: button.loading }}
           onPress={() => player.toggle()}
           className="mr-1 h-12 w-12 items-center justify-center"
         >
-          <Icon name={st.playing ? 'pause' : 'play'} size={26} color={colors.text} />
+          <PlayIcon size={26} color={colors.text} />
         </Pressable>
         <View
           pointerEvents="none"

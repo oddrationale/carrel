@@ -1,20 +1,24 @@
 import type { BookSort, BookSummary } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAllBooks } from '@/api/queries';
+import { useAllBooks, useInvalidateLibrary } from '@/api/queries';
 import { BookRow } from '@/components/BookRow';
 import { BookTile, tileHeight } from '@/components/BookTile';
 import { Button, IconButton } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { LETTER_STRIP_WIDTH, LetterStrip } from '@/components/LetterStrip';
 import { TopBar } from '@/components/Screen';
-import { ChoiceSheet } from '@/components/Sheet';
+import { ChoiceSheet, Sheet } from '@/components/Sheet';
+import { SheetAction } from '@/components/SheetAction';
+import { ShelfNameSheet } from '@/components/ShelfSheets';
 import { Text } from '@/components/Text';
 import { plural } from '@/lib/format';
 import { KEYS, storage } from '@/lib/storage';
+import { useSession } from '@/session/SessionProvider';
+import { useSnackbar } from '@/ui/Snackbar';
 
 type Layout = 'gallery' | 'list';
 
@@ -79,6 +83,32 @@ export default function BooksScreen() {
   const { view, sort } = prefs;
   const books = useAllBooks({ sort, author, shelf }, prefs.loaded);
   const [sorting, setSorting] = useState(false);
+  const { client } = useSession();
+  const snack = useSnackbar();
+  const invalidate = useInvalidateLibrary();
+  const [shelfSheet, setShelfSheet] = useState<null | 'menu' | 'rename'>(null);
+  const addBooks = () =>
+    router.push({ pathname: '/pick', params: { for: 'shelf', id: shelf!, name: title } });
+  const deleteShelf = () => {
+    setShelfSheet(null);
+    Alert.alert(`Delete the shelf “${title}”?`, 'The books on it stay in your library.', [
+      { text: 'Keep it', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await client.deleteShelf(shelf!);
+            router.back();
+            snack.show(`Deleted the shelf “${title}”.`);
+            await invalidate();
+          } catch (e) {
+            snack.show(e instanceof Error ? e.message : 'Couldn’t delete the shelf.');
+          }
+        },
+      },
+    ]);
+  };
   const list = useRef<FlatList<BookSummary>>(null);
   const items = useMemo(() => books.data ?? [], [books.data]);
 
@@ -112,11 +142,20 @@ export default function BooksScreen() {
         title={title ?? 'All books'}
         onBack={() => router.back()}
         actions={
-          <IconButton
-            icon={view === 'gallery' ? 'list' : 'grid'}
-            label={view === 'gallery' ? 'Show as a list' : 'Show as a gallery'}
-            onPress={() => prefs.setView(view === 'gallery' ? 'list' : 'gallery')}
-          />
+          <>
+            <IconButton
+              icon={view === 'gallery' ? 'list' : 'grid'}
+              label={view === 'gallery' ? 'Show as a list' : 'Show as a gallery'}
+              onPress={() => prefs.setView(view === 'gallery' ? 'list' : 'gallery')}
+            />
+            {shelf ? (
+              <IconButton
+                icon="more"
+                label="More for this shelf"
+                onPress={() => setShelfSheet('menu')}
+              />
+            ) : null}
+          </>
         }
       />
       <View className="flex-row items-center justify-between px-4 pb-3">
@@ -160,9 +199,10 @@ export default function BooksScreen() {
             showsVerticalScrollIndicator={!letters.size}
             initialNumToRender={8}
             ListEmptyComponent={
-              <Text muted className="px-4 pt-6">
-                No books here yet.
-              </Text>
+              <View className="gap-4 px-4 pt-6">
+                <Text muted>No books here yet.</Text>
+                {shelf ? <Button label="Add books" icon="plus" onPress={addBooks} /> : null}
+              </View>
             }
           />
           {letters.size ? (
@@ -186,6 +226,33 @@ export default function BooksScreen() {
         value={sort}
         onChange={prefs.setSort}
       />
+      {shelf ? (
+        <>
+          <Sheet
+            visible={shelfSheet === 'menu'}
+            onClose={() => setShelfSheet(null)}
+            title={title ?? 'Shelf'}
+          >
+            <SheetAction
+              icon="plus"
+              label="Add books"
+              onPress={() => {
+                setShelfSheet(null);
+                addBooks();
+              }}
+            />
+            <SheetAction icon="pencil" label="Rename" onPress={() => setShelfSheet('rename')} />
+            <View className="mx-6 border-t border-border" />
+            <SheetAction icon="trash" label="Delete shelf" danger onPress={deleteShelf} />
+          </Sheet>
+          <ShelfNameSheet
+            shelf={{ id: shelf, name: title ?? '' }}
+            visible={shelfSheet === 'rename'}
+            onClose={() => setShelfSheet(null)}
+            onSaved={(s) => router.setParams({ title: s.name })}
+          />
+        </>
+      ) : null}
     </View>
   );
 }

@@ -22,6 +22,7 @@ import {
   normalizeTitle,
   safeSegment,
   sortTitle,
+  splitPeople,
   type LinkCandidate,
   type LinkDecision,
 } from '../lib/normalize.js';
@@ -126,14 +127,25 @@ export interface Parsed {
   cover?: { data?: Uint8Array; file?: string; embeddedFrom?: string; ext: string };
 }
 
-const BAD_ARTISTS = /^(librivox|unknown|various( artists)?|audiobook)$/i;
+/** Audible's own tags, which list people with commas and never write "Last, First". */
+const fromAudible = (t: Record<string, string | undefined>, unit?: Pick<Unit, 'asin'>) =>
+  !!(t.audible_asin || t.audible_acr || unit?.asin);
 
-function splitPeople(s: string | undefined): string[] {
-  if (!s) return [];
-  return s
-    .split(/\s*(?:;|\/|&| and )\s*/i)
-    .map((x) => x.trim())
-    .filter((x) => x && !BAD_ARTISTS.test(x));
+/** The title and people an audio file's tags give. */
+export function detailsFromTags(
+  t: Record<string, string | undefined>,
+  opts: { audible?: boolean } = {},
+): { title?: string; authors: string[]; narrators: string[] } {
+  const listed = opts.audible || fromAudible(t);
+  // Some store files have a promotional link where the album should be.
+  const title = [t.album, t.title].find((x) => x?.trim() && !/https?:\/\//i.test(x));
+  let authors = splitPeople(t.album_artist ?? t.artist ?? t.author ?? t.composer, { listed });
+  if (!authors.length && t.artist) authors = splitPeople(t.artist, { listed });
+  return {
+    ...(title ? { title } : {}),
+    authors,
+    narrators: splitPeople(narratorFromTags(t, listed), { listed }),
+  };
 }
 
 const folderCoverOf = (unit: Unit): Parsed['cover'] =>
@@ -188,7 +200,8 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
       if (r.meta.identifiers.gutenberg || /gutenberg/i.test(JSON.stringify(r.meta.identifiers)))
         delete base.meta.year;
       if (r.meta.title) base.titles.push(r.meta.title);
-      base.authors = r.meta.authors;
+      // Some files put every author in one name.
+      base.authors = r.meta.authors.flatMap((a) => (a.includes(',') ? splitPeople(a) : [a]));
       base.narrators = r.meta.narrators;
       base.toc = r.toc;
       base.spine = r.spine;
@@ -209,11 +222,13 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
     const multi = unit.files.length > 1;
     if (multi && !isGenericFolderName(folderName))
       base.titles.push(titleFromName(folderName.replace(/\s*\[[A-Z0-9]{10}\]\s*/, ' ')));
-    if (t.album) base.titles.push(t.album);
-    if (!multi && t.title && !t.album) base.titles.push(t.title);
-    base.authors = splitPeople(t.album_artist ?? t.artist ?? t.author ?? t.composer);
-    if (!base.authors.length && t.artist) base.authors = splitPeople(t.artist);
-    base.narrators = splitPeople(narratorFromTags(t));
+    // The title of one of many tracks is a chapter's.
+    const tagged = detailsFromTags(multi ? { ...t, title: undefined } : t, {
+      audible: fromAudible(t, unit),
+    });
+    if (tagged.title) base.titles.push(tagged.title);
+    base.authors = tagged.authors;
+    base.narrators = tagged.narrators;
     const year = publicationYear(t.date ?? t.year);
     if (year) base.meta.year = year;
     if (t.description || t.comment) {

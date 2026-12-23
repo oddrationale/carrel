@@ -3,8 +3,9 @@ import { X } from 'lucide-react';
 import type { ReaderHandle } from '@carrel/reader';
 import type { AlignmentResponse, AlignmentSpan, BookDetail, ReadAlong } from '@carrel/shared';
 import { api, errorMessage, qk, queryClient } from '../lib/api';
-import { audio, chapterInfo, useAudio } from './engine';
-import { PauseGlyph, PlayGlyph, Replay30 } from '../components/icons';
+import { audio, chapterInfo, useAudio, usePlayButton } from './engine';
+import { PlayMark } from './PlayMark';
+import { Replay30 } from '../components/icons';
 import { Spinner } from '../components/ui';
 import { left } from '../lib/format';
 import { ChoiceDialog, SPEEDS, speedLabel } from '../routes/listen';
@@ -175,7 +176,8 @@ export function useReadAlong({
 
   /** Play/pause from the bar. From an unsynced place, play starts the synced part. */
   const toggle = useCallback(() => {
-    if (audio.getSnapshot().playing) return audio.pause();
+    const now = audio.getSnapshot();
+    if (now.playing || now.waiting) return audio.pause();
     if (!armed.current) {
       armed.current = true;
       const idx = pendingStart.current;
@@ -203,6 +205,9 @@ export function useReadAlong({
     const r = reader.current;
     if (!r) return;
     const idx = armed.current ? spanIndexAt(spansRef.current, a.positionMs) : null;
+    // Within a passage that runs over the page: turn when the voice gets there.
+    if (idx != null && idx === lastIdx.current && a.playing)
+      void r.readAlong.spokenAt(a.positionMs);
     if (idx === lastIdx.current) return;
     lastIdx.current = idx;
     void r.readAlong.highlight(idx);
@@ -217,7 +222,7 @@ export function useReadAlong({
         s.synced === synced && s.nextLabel === nextLabel ? s : { ...s, synced, nextLabel },
       );
     }
-  }, [onThis, ready, a.positionMs, reader]);
+  }, [onThis, ready, a.positionMs, a.playing, reader]);
 
   // Another audiobook took over the player (e.g. from the book page): read-along is over.
   useEffect(() => {
@@ -254,13 +259,14 @@ export function ReadAlongBar({
   onClose: () => void;
 }) {
   const a = useAudio();
+  const button = usePlayButton();
   const [speed, setSpeed] = useState(false);
   const info = chapterInfo(a);
   const title = state.loading
     ? 'Starting read-along…'
     : !state.synced
       ? 'This part isn’t synced'
-      : a.playing
+      : button.on
         ? 'Reading along'
         : 'Paused';
   const caption = state.loading
@@ -299,18 +305,13 @@ export function ReadAlongBar({
       <button
         type="button"
         className="playbtn h-12 w-12"
-        aria-label={a.playing ? 'Pause' : 'Play'}
+        aria-label={button.on ? 'Pause' : 'Play'}
+        aria-busy={state.loading || button.loading}
         onClick={onToggle}
         disabled={state.loading}
         data-testid="along-toggle"
       >
-        {state.loading || (a.loading && a.playing) ? (
-          <Spinner className="!h-5 !w-5" label="" />
-        ) : a.playing ? (
-          <PauseGlyph size={24} />
-        ) : (
-          <PlayGlyph size={24} />
-        )}
+        {state.loading ? <Spinner className="!h-5 !w-5" label="" /> : <PlayMark size={24} />}
       </button>
       <button
         type="button"

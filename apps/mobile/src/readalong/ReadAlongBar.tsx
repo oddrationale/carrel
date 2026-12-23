@@ -1,9 +1,9 @@
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
-import { player, usePlayerState } from '@/audio';
+import { player, usePlayButton, usePlayerState } from '@/audio';
 import { chapterAt, useNowPlaying } from '@/audio/nowPlaying';
 import { IconButton } from '@/components/Button';
-import { Icon } from '@/components/Icon';
+import { PlayIcon } from '@/components/PlayIcon';
 import { Text } from '@/components/Text';
 import { minutesLeft } from '@/lib/format';
 import type { Palette } from '@carrel/ui-tokens';
@@ -30,6 +30,7 @@ export function ReadAlongBar({
   onClose: () => void;
 }) {
   const st = usePlayerState();
+  const button = usePlayButton();
   const { book } = useNowPlaying();
   const chapters = book?.chapters ?? [];
   const { chapter } = chapterAt(chapters, st.positionMs);
@@ -37,10 +38,11 @@ export function ReadAlongBar({
   const chEnd = chapter?.endMs ?? (st.durationMs || book?.durationMs || 0);
   const len = Math.max(1, chEnd - chStart);
   const into = Math.max(0, st.positionMs - chStart);
-  const title =
-    starting || (st.buffering && !st.playing)
-      ? 'Starting…'
-      : st.playing
+  const title = starting
+    ? 'Starting…'
+    : button.loading
+      ? 'Loading…'
+      : button.on
         ? 'Reading along'
         : 'Paused';
   const caption =
@@ -68,7 +70,8 @@ export function ReadAlongBar({
       />
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={st.playing ? 'Pause' : 'Play'}
+        accessibilityLabel={button.on ? 'Pause' : 'Play'}
+        accessibilityState={{ busy: starting || button.loading }}
         onPress={() => player.toggle()}
         className="h-12 w-12 items-center justify-center rounded-full"
         style={{ backgroundColor: pal['primary-fill'] }}
@@ -76,11 +79,10 @@ export function ReadAlongBar({
         {starting ? (
           <ActivityIndicator size="small" color={pal['on-primary-fill']} />
         ) : (
-          <Icon
-            name={st.playing ? 'pause' : 'play'}
+          <PlayIcon
             size={24}
             color={pal['on-primary-fill']}
-            strokeWidth={st.playing ? 2 : 1.5}
+            strokeWidth={{ play: 1.5, pause: 2 }}
           />
         )}
       </Pressable>

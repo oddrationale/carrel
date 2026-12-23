@@ -87,6 +87,7 @@ const reader = createReader(el, { /* … */, onReadAlongSeek({ spanIndex }) { au
 reader.readAlong.setSpans(spans, 'phrase')      // or 'paragraph'; spans in audio order (see below)
 const from = await reader.readAlong.spanAt()    // first span at/after the reading place (or a locator: CFI, href, href + para, fraction)
 await reader.readAlong.highlight(i)             // as the audio plays; null = no highlight (e.g. "This part isn't synced")
+await reader.readAlong.spokenAt(ms)             // a few times a second while it plays: turns the page inside a long span
 reader.readAlong.isOnScreen(i)                  // is that span on the page being shown?
 await reader.readAlong.textOf(i)                // the text span i covers, as the reader finds it (for checks)
 reader.readAlong.active; reader.readAlong.current
@@ -115,6 +116,10 @@ to its page. Within 4 seconds of the reader scrolling, swiping, using the keyboa
 `scroll`/`goTo`/`nextSection`/`prevSection`, `highlight` only draws (if the span is on screen) and doesn't
 move the page; the next call after that follows again. The saved-place mark goes away once a span is
 highlighted.
+
+A span can go on past the page. `spokenAt(ms)` judges how far into the span the voice is by its letters,
+and turns the page (or scrolls, once the voice is 80% down the screen) as it gets there. It only moves
+forward, from a page that shows some of the span, and keeps to the same 4 quiet seconds.
 
 While spans are set, a tap on a paragraph (not a link or a selection) calls `onReadAlongSeek` with the span
 under the finger (phrase spans: the one containing the tapped character, else the nearest in that
@@ -194,6 +199,7 @@ or an iframe.
 | `nextSection` / `prevSection` | |
 | `setSpans` | `spans: { href, para, start?, end?, startMs, endMs }[]`, `granularity: 'phrase' \| 'paragraph'` (read-along on; see Read-along above) |
 | `highlight` | `spanIndex` (number, or `null` for no highlight) |
+| `spokenAt` | `ms` (where the audio is, a few times a second while it plays) |
 | `clearReadAlong` | (read-along off) |
 | `spanAt` | optional `locator` (`{ cfi?, href?, fraction? }` or a CFI string; default: the current place), optional `id`; replies with a `spanAt` message |
 | `spanOnScreen` | `spanIndex`, optional `id`; replies with a `spanOnScreen` message |

@@ -126,7 +126,8 @@ async function main() {
     await page.mouse.click(370, 420);
     const next = await waitFor(async () => {
       const i = await info();
-      return i.section !== ch1 ? i : null;
+      // The chapter is there a moment before its first page is in place (page 0 until then).
+      return i.section !== ch1 && i.page > 0 ? i : null;
     }, 'chapter 2');
     assert.equal(next.page, 1);
     await settle(400);
@@ -255,6 +256,57 @@ async function main() {
       await settle();
       assert.equal(await shown(`${flow}-away`), false);
     }
+
+    step('a span that goes on over the page: the page turns with the voice');
+    await send({ type: 'setFlow', flow: 'paginated' });
+    await send({ type: 'goTo', href: chapter(1) });
+    await settle(400);
+    // A paragraph of chapter 1 with lines on two pages, and the share of its text on the first of them.
+    const over = await page.evaluate(() => {
+      const r = document.querySelector('foliate-view').renderer;
+      const doc = r.getContents()[0].doc;
+      for (const el of doc.querySelectorAll('p')) {
+        const range = doc.createRange();
+        range.selectNodeContents(el);
+        const pages = [...range.getClientRects()]
+          .filter((b) => b.width > 1)
+          .map((b) => Math.floor(b.left / r.size) + 1);
+        const first = pages[0];
+        const share = pages.filter((n) => n === first).length / pages.length;
+        if (pages.at(-1) === first + 1 && share > 0.25 && share < 0.75)
+          return { page: first, share, text: el.textContent.replace(/\s+/g, ' ').trim() };
+      }
+      return null;
+    });
+    assert.ok(over, 'a paragraph over two pages');
+    const para = segments.find(
+      (s) => s.spineHref === chapter(1) && s.text.slice(0, 60) === over.text.slice(0, 60),
+    );
+    const long = { href: chapter(1), para: para.para, startMs: 1000, endMs: 21_000 };
+    const voice = (share) => send({ type: 'spokenAt', ms: 1000 + 20_000 * share });
+    await page.waitForTimeout(QUIET_MS + 100);
+    await send({ type: 'setSpans', spans: [long], granularity: 'paragraph' });
+    await send({ type: 'highlight', spanIndex: 0 });
+    await at(ch1, over.page, 'the page it starts on');
+    await settle(400);
+    await voice(Math.max(0, over.share - 0.2));
+    await settle(400);
+    assert.equal((await info()).page, over.page, 'stays while the voice is on this page');
+    await voice(Math.min(0.99, over.share + 0.15));
+    await at(ch1, over.page + 1, 'the next page, before the span ends');
+    await settle(400);
+    await voice(0.02);
+    await settle(400);
+    assert.equal((await info()).page, over.page + 1, 'never turns back');
+    await page.evaluate(() => window.carrel.reader.scroll(-1, 'page'));
+    await at(ch1, over.page, 'back, by the reader');
+    await voice(0.95);
+    await settle(400);
+    assert.equal((await info()).page, over.page, 'the reader just turned the page: leave it');
+    await page.waitForTimeout(QUIET_MS);
+    await voice(0.95);
+    await at(ch1, over.page + 1, 'follows again');
+    await send({ type: 'clearReadAlong' });
 
     step('two pages side by side on a wide screen');
     await page.setViewportSize({ width: 1500, height: 900 });

@@ -59,7 +59,7 @@ async function apartFromBook(env: ToolEnv, ids: string[]): Promise<Map<string, s
 }
 
 const apartNote = (extent: string) =>
-  `This edition is an ${extent}, so its chapters don’t line up with the reader’s place in the book.`;
+  `This edition is ${/^[aeiou]/.test(extent) ? 'an' : 'a'} ${extent}, so its chapters don’t line up with the reader’s place in the book.`;
 
 const placeNote = (furthest: number) =>
   furthest <= 0

@@ -47,6 +47,15 @@ export class Bucket {
     return `${base}/${path}${query}`;
   }
 
+  /** A link to one object that works for a few minutes, for tools that read by URL (ffprobe). */
+  async signedUrl(key: string, seconds = 600): Promise<string> {
+    const signed = await this.aws.sign(this.url(key, `?X-Amz-Expires=${seconds}`), {
+      method: 'GET',
+      aws: { signQuery: true },
+    });
+    return signed.url;
+  }
+
   private async call(
     method: string,
     url: string,

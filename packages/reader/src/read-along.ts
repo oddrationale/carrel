@@ -38,6 +38,10 @@ export const QUIET_MS = 4000;
 const FOLLOW_AT = 0.33;
 const BAND = [0.3, 0.7] as const;
 const FADE_MS = 200;
+/** Move on this long before the voice gets to the words, so the page is there when it does. */
+const LEAD_MS = 250;
+/** Scrolling: the voice may get this far down the screen inside one long span. */
+const FOLLOW_TO = 0.8;
 
 export interface ReadAlongContext {
   ready: Promise<void>;
@@ -278,6 +282,49 @@ export function createReadAlong(ctx: ReadAlongContext): ReadAlongController {
     await ctx.autoMove(() => r.scrollToAnchor(anchorFor(doc, g)));
   };
 
+  /** The word being said `ms` into the audio: how far into the span the voice is, by its letters. */
+  const spokenWord = (doc: Document, span: ReadAlongSpan, ms: number): Geometry | null => {
+    const para = paragraphsOf(doc).paras[span.para];
+    const long = span.endMs - span.startMs;
+    if (!para || !(long > 0)) return null;
+    const from = Math.max(0, span.start ?? 0);
+    const to = Math.min(para.text.length, span.end ?? para.text.length);
+    const share = Math.min(1, Math.max(0, (ms - span.startMs) / long));
+    let at = Math.min(to - 1, from + Math.floor((to - from) * share));
+    while (at > from && !/\s/.test(para.text[at - 1]!)) at--;
+    while (at < to - 1 && /\s/.test(para.text[at]!)) at++;
+    const range = paragraphRange(para, at, at + 1);
+    return range && { para, range, textRanges: paragraphTextRanges(para, at, at + 1) };
+  };
+
+  /**
+   * A span can go on past the page: move on when the voice does. Only forward, and only from a page that
+   * shows some of the span, so a reader who went elsewhere isn't pulled back in the middle of it.
+   */
+  const followVoice = async (tok: number, ms: number) => {
+    const i = currentIndex;
+    const span = i == null ? undefined : spans[i];
+    const c = ctx.current();
+    const r = ctx.renderer();
+    if (tok !== token || i == null || !span || !c || !r || quiet()) return;
+    if (sections()[i] !== c.index || ms < span.startMs || ms >= span.endMs) return;
+    const g = geometry(c.doc, span);
+    const word = spokenWord(c.doc, span, ms + LEAD_MS);
+    const box = word && lineRects(word)[0];
+    if (!g || !box) return;
+    const lines = lineRects(g);
+    if (r.scrolled) {
+      const margin = parseFloat(r.getAttribute('margin') ?? '0') || 0;
+      const seen = lines.some(
+        (l) => l.top + margin >= r.start - 1 && l.top + margin < r.start + r.size,
+      );
+      if (!seen || box.bottom + margin <= r.start + r.size * FOLLOW_TO) return;
+    } else if (!onPage(lines, r) || box.left < r.end - r.size - 1) return;
+    await ctx.autoMove(() => r.scrollToAnchor(anchorFor(c.doc, word)));
+  };
+
+  let following = false;
+
   const step = async (tok: number) => {
     if (tok !== token) return;
     const i = currentIndex;
@@ -401,6 +448,17 @@ export function createReadAlong(ctx: ReadAlongContext): ReadAlongController {
         .then(() => ctx.ready)
         .then(() => step(tok))
         .catch((err: unknown) => console.warn('[reader] read-along', err));
+      return queue;
+    },
+    spokenAt(ms) {
+      // One at a time: a page turn takes longer than the time between calls.
+      if (following || currentIndex == null) return queue;
+      following = true;
+      const tok = token;
+      queue = queue
+        .then(() => followVoice(tok, ms))
+        .catch((err: unknown) => console.warn('[reader] read-along', err))
+        .finally(() => (following = false));
       return queue;
     },
     async spanAt(locator) {

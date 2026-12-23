@@ -44,7 +44,9 @@ export class FakeS3 {
       url: req.url ?? '',
       auth: req.headers.authorization ?? '',
     });
-    if (!String(req.headers.authorization).startsWith('AWS4-HMAC-SHA256 ')) return { status: 403 };
+    const signed = url.searchParams.has('X-Amz-Signature') && req.method === 'GET';
+    if (!signed && !String(req.headers.authorization).startsWith('AWS4-HMAC-SHA256 '))
+      return { status: 403 };
     const key = decodeURIComponent(url.pathname);
     const uploadId = url.searchParams.get('uploadId');
     if (req.method === 'POST' && url.searchParams.has('uploads')) {
@@ -72,11 +74,16 @@ export class FakeS3 {
     if (req.method === 'GET' || req.method === 'HEAD') {
       const o = this.objects.get(key);
       if (!o) return { status: 404 };
-      const m = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range ?? ''));
-      const part = m ? o.subarray(Number(m[1]), Number(m[2]) + 1) : o;
+      const m = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ''));
+      const part = m ? o.subarray(Number(m[1]), m[2] ? Number(m[2]) + 1 : undefined) : o;
       return {
         status: m ? 206 : 200,
-        headers: { 'content-length': String(part.length) },
+        headers: {
+          'content-length': String(part.length),
+          ...(m
+            ? { 'content-range': `bytes ${m[1]}-${Number(m[1]) + part.length - 1}/${o.length}` }
+            : {}),
+        },
         ...(req.method === 'GET' ? { body: part } : {}),
       };
     }

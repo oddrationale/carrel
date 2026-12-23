@@ -71,16 +71,23 @@ interface EditionLike {
   narration?: { voiceName: string };
   provenance?: ProvenanceLike;
   segments?: { provenance?: ProvenanceLike }[];
-  extent?: 'full' | 'excerpt' | 'adaptation';
+  extent?: 'full' | 'excerpt' | 'adaptation' | 'companion';
 }
 
-/** "Excerpt" or "Adaptation" for an edition that isn't the full book, else ''. */
+const EXTENT_LABELS = {
+  full: '',
+  excerpt: 'Excerpt',
+  adaptation: 'Adaptation',
+  companion: 'Companion',
+};
+
+/** "Excerpt", "Adaptation" or "Companion" for an edition that isn't the full book, else ''. */
 export const extentLabel = (e: Pick<EditionLike, 'extent'>): string =>
-  e.extent === 'excerpt' ? 'Excerpt' : e.extent === 'adaptation' ? 'Adaptation' : '';
+  (e.extent && EXTENT_LABELS[e.extent]) || '';
 
 /**
- * A book's editions, split into the book itself and what was made from it. The book is every edition of
- * the full text; companions are excerpts and adaptations (a condensed version, one chapter's audio, a
+ * A book's editions, split into the book itself and what goes with it. The book is every edition of
+ * the full text; companions are the rest (a workbook, a condensed version, one chapter's audio, a
  * podcast about it). A book with nothing in full has no companions: what it has is the book.
  */
 export function splitEditions<T extends Pick<EditionLike, 'extent'>>(
@@ -149,4 +156,17 @@ export function isReadableDerived(item: { kind: string; format: string }): boole
     item.kind !== 'transcript' &&
     /^(markdown|text|md)$/.test(item.format)
   );
+}
+
+const fold = (s: string) =>
+  s.normalize('NFD').replace(/\p{M}/gu, '').replace(/[’']/g, '').toLowerCase();
+
+/** Whether every word typed is in the book's title or authors (for picking a book from a list). */
+export function matchesBook(
+  book: { title: string; authors: { name: string }[] },
+  typed: string,
+): boolean {
+  const words = fold(typed).split(/\s+/).filter(Boolean);
+  const text = fold([book.title, ...book.authors.map((a) => a.name)].join(' '));
+  return words.every((w) => text.includes(w));
 }

@@ -3,6 +3,7 @@ import type {
   BookDetail,
   BookSummary,
   Edition,
+  EditionExtent,
   LibraryHome,
   Progress,
   BooksQuery,
@@ -72,8 +73,8 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
 }
 
 /**
- * For editions (alias e): whether a place in it is a place in the book. Excerpts and adaptations don't
- * count, unless the book has nothing else.
+ * For editions (alias e): whether a place in it is a place in the book. Excerpts, adaptations and
+ * companions don't count, unless the book has nothing else.
  */
 export const countsAsBook = (sql: postgres.Sql) => sql`(e.extent = 'full'
   or not exists (select 1 from editions fe where fe.book_id = e.book_id and fe.extent = 'full'))`;
@@ -101,8 +102,8 @@ export function summaryQuery(
     select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_aspect, b.cover_color, b.cover_ink, b.created_at, b.updated_at, b.deleted_at,
       coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position)
                 from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), '[]'::json) as authors,
-      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'ebook') as has_ebook,
-      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'audiobook') as has_audiobook,
+      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'ebook' and ${countsAsBook(sql)}) as has_ebook,
+      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'audiobook' and ${countsAsBook(sql)}) as has_audiobook,
       exists(select 1 from needs_look n where (n.book_id = b.id or n.candidate_book_id = b.id) and n.status = 'open') as needs_look,
       (select row_to_json(x) from (
          select e.kind, p.fraction, p.label, p.updated_at from progress p join editions e on e.id = p.edition_id
@@ -213,7 +214,8 @@ interface EditionRow {
   provenance: StoredProvenance | null;
   source_edition_id: string | null;
   version: number;
-  extent: 'full' | 'excerpt' | 'adaptation';
+  extent: EditionExtent;
+  was_book: boolean;
   preferred: boolean;
   has_transcript: boolean;
   created_at: Date;
@@ -292,6 +294,7 @@ export function editionFromRow(r: EditionRow): Edition {
   if (p) e.provenance = p;
   if (r.source_edition_id) e.sourceEditionId = r.source_edition_id;
   if (r.extent !== 'full') e.extent = r.extent;
+  if (r.was_book) e.wasBook = true;
   if (r.preferred) e.preferred = true;
   if (r.has_transcript) e.hasTranscript = true;
   if (replaced.length) e.replacedFiles = replaced.map(fileOut);
@@ -315,7 +318,7 @@ export async function editionRows(
   const { sql } = ctx;
   return sql<EditionRow[]>`
     select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters, e.narration,
-      e.provenance, e.source_edition_id, e.version, e.extent, e.created_at,
+      e.provenance, e.source_edition_id, e.version, e.extent, e.was_book is not null as was_book, e.created_at,
       (e.id in (b.preferred_ebook_id, b.preferred_audiobook_id)) as preferred,
       exists (select 1 from derived_items d where d.kind = 'transcript' and d.scope->>'editionId' = e.id::text) as has_transcript,
       coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime,

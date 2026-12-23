@@ -1,3 +1,4 @@
+import type { EditionExtent } from '@carrel/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import {
   bigint,
@@ -260,6 +261,21 @@ export interface StoredToc {
   level: number;
 }
 
+/** What a book was before its editions moved into another book. */
+export interface StoredWasBook {
+  title: string;
+  authors: string[];
+  year: number | null;
+  description: string | null;
+  seriesName: string | null;
+  seriesIndex: number | null;
+  language: string | null;
+  identifiers: Record<string, string>;
+  tags: string[];
+  /** Its cover, relative to the folder of the book it is in now. */
+  cover?: { lg: string; sm: string; aspect: number | null; from: string | null };
+}
+
 export const editions = pgTable(
   'editions',
   {
@@ -297,8 +313,10 @@ export const editions = pgTable(
     }),
     /** Goes up each time a chapter's audio is added or replaced. */
     version: integer('version').notNull().default(1),
-    /** Places in an excerpt or adaptation don't count as the reader's place in the book. */
-    extent: text('extent').$type<'full' | 'excerpt' | 'adaptation'>().notNull().default('full'),
+    /** Only places in the full text count as the reader's place in the book. */
+    extent: text('extent').$type<EditionExtent>().notNull().default('full'),
+    /** The book it was before it was moved into this one, to be able to make it one again. */
+    wasBook: jsonb('was_book').$type<StoredWasBook>(),
     /** identity of the imported unit (hash of file hashes) */
     contentHash: text('content_hash').notNull(),
     createdAt: ts('created_at').notNull().defaultNow(),

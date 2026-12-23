@@ -38,6 +38,8 @@ export class ExpoAudioPlayer implements CarrelPlayer {
   private meta: NowPlaying | null = null;
   /** Playing, or would be if it hadn't stopped on an error. */
   private wantsToPlay = false;
+  /** While `load` finds its place: a status then says nothing about Play or Pause. */
+  private loading = false;
 
   getState() {
     return this.state;
@@ -77,9 +79,13 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     const durationMs =
       this.totalMs() || (this.tracks.length === 1 ? Math.round(s.duration * 1000) : 0);
     const ended = s.didJustFinish && s.currentIndex >= this.tracks.length - 1;
+    if (s.isLoaded && !s.error && !s.isBuffering && !this.loading)
+      // Also follows Pause and Play on the lock screen.
+      this.wantsToPlay = s.playing;
     const patch: Partial<PlayerState> = {
       idle: false,
-      playing: s.playing,
+      // While it buffers, expo-audio goes on saying "playing" after a Pause.
+      playing: s.playing && (this.wantsToPlay || !s.isBuffering),
       buffering: s.isBuffering,
       loaded: s.isLoaded,
       trackIndex: s.currentIndex,
@@ -91,11 +97,10 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       ended,
     };
     if (s.error) patch.error = errorText(s.error.code);
-    else if (s.isLoaded) {
-      patch.error = null;
-      // Also follows Pause and Play on the lock screen.
-      if (!s.isBuffering) this.wantsToPlay = s.playing;
-    }
+    else if (s.isLoaded) patch.error = null;
+    const failed = s.error || (this.state.error && !s.isLoaded);
+    patch.waiting =
+      this.wantsToPlay && !failed && !s.didJustFinish && (s.isBuffering || !s.isLoaded);
     this.setState(patch);
     if (s.error) this.emit({ type: 'error', message: patch.error! });
     if (ended) this.emit({ type: 'ended' });
@@ -143,6 +148,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     this.releasePlaylist();
     this.meta = meta;
     this.wantsToPlay = !!opts.autoplay;
+    this.loading = true;
     let at = 0;
     this.tracks = tracks.map((t) => {
       const startMs = t.startMs ?? at;
@@ -156,6 +162,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       trackCount: this.tracks.length,
       durationMs: this.totalMs(),
       rate: opts.rate ?? 1,
+      waiting: this.wantsToPlay,
     });
     if (opts.rate && opts.rate !== 1) pl.playbackRate = opts.rate;
     // Listening again to one that was finished: start over.
@@ -164,10 +171,15 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     try {
       if (startAtMs) await this.seekTo(startAtMs);
     } catch (e) {
-      if (this.playlist === pl) throw e;
+      if (this.playlist === pl) {
+        this.loading = false;
+        this.setState({ waiting: false });
+        throw e;
+      }
     }
     // A newer load replaced this one while it was seeking.
     if (this.playlist !== pl) return;
+    this.loading = false;
     pl.setActiveForLockScreen(true, this.lockMeta(meta), {
       showSeekBackward: true,
       showSeekForward: true,
@@ -176,7 +188,8 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       showNextTrack: false,
       showPreviousTrack: false,
     });
-    if (opts.autoplay) this.play();
+    // Play or Pause may have been pressed since.
+    if (this.wantsToPlay) this.play();
   }
 
   private lockMeta(m: NowPlaying) {
@@ -194,8 +207,14 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     // At the end there's nothing left to play: start over. (By place too: a later status clears `ended`.)
     const total = this.totalMs();
     if (this.state.ended || (total > 0 && this.state.positionMs >= total - 250))
-      return void this.seekTo(0).then(() => this.playlist?.play());
+      return void this.seekTo(0).then(() => {
+        this.wantsToPlay = true;
+        this.playlist?.play();
+      });
     this.wantsToPlay = true;
+    if (this.playlist && (this.loading || !this.state.loaded || this.state.buffering))
+      this.setState({ waiting: true });
+    if (this.loading) return; // `load` starts it.
     // No POST_NOTIFICATIONS needed: media-session notifications are exempt (verified on API 35).
     this.playlist?.play();
   }
@@ -203,10 +222,11 @@ export class ExpoAudioPlayer implements CarrelPlayer {
   pause() {
     this.wantsToPlay = false;
     this.playlist?.pause();
+    if (this.state.waiting) this.setState({ waiting: false, playing: false });
   }
 
   toggle() {
-    if (this.state.playing) this.pause();
+    if (this.state.playing || this.state.waiting) this.pause();
     else this.play();
   }
 
@@ -240,6 +260,8 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     if (!this.playlist) return;
     this.releasePlaylist();
     this.tracks = [];
+    this.wantsToPlay = false;
+    this.loading = false;
     this.setState({ ...IDLE_STATE });
   }
 }

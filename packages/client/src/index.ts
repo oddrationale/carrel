@@ -55,6 +55,7 @@ import type {
   AddSegmentsRequest,
   CreateDerivedRequest,
   CreateEditionRequest,
+  MoveIntoBookRequest,
   DerivedItem,
   DerivedItemDetail,
   DerivedListResponse,
@@ -91,6 +92,7 @@ export {
   provenanceLine,
   editionName,
   extentLabel,
+  matchesBook,
   splitEditions,
   derivedKindLabel,
   isReadableDerived,
@@ -352,6 +354,7 @@ export function createClient(opts: ClientOptions) {
     authors: () => get<AuthorsResponse>('/authors'),
     shelves: () => get<ShelvesResponse>('/shelves'),
     createShelf: (name: string) => post<Shelf>('/shelves', { name }),
+    renameShelf: (id: string, name: string) => patch<Shelf>(`/shelves/${enc(id)}`, { name }),
     deleteShelf: (id: string) => del<OkResponse>(`/shelves/${enc(id)}`),
     addToShelf: (shelfId: string, bookId: string) =>
       post<OkResponse>(`/shelves/${enc(shelfId)}/books`, { bookId }),
@@ -364,6 +367,11 @@ export function createClient(opts: ClientOptions) {
     upload: uploadFile,
     addEdition: (bookId: string, body: CreateEditionRequest) =>
       post<Edition>(`/books/${enc(bookId)}/editions`, body),
+    /** Move other books into this one: as something that goes with it (the default), or as the same book. */
+    moveIntoBook: (bookId: string, body: MoveIntoBookRequest) =>
+      post<BookDetail>(`/books/${enc(bookId)}/merge`, body),
+    /** Make an edition a book of its own again. Answers with that book. */
+    separateEdition: (id: string) => post<BookDetail>(`/editions/${enc(id)}/separate`, {}),
     updateEdition: (id: string, body: PatchEditionRequest) =>
       patch<Edition>(`/editions/${enc(id)}`, body),
     removeEdition: (id: string) => del<OkResponse>(`/editions/${enc(id)}`),

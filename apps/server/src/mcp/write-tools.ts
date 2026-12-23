@@ -24,6 +24,7 @@ import {
   putTranscript,
 } from '../services/derived.js';
 import { patchEdition } from '../services/editions.js';
+import { moveIntoBook, separateEdition } from '../services/move-editions.js';
 import {
   doLibraryWork,
   isBigWork,
@@ -82,12 +83,13 @@ const audioProvenance = {
   note: z.string().max(2000).optional(),
 };
 const extent = z
-  .enum(['full', 'excerpt', 'adaptation'])
+  .enum(['full', 'excerpt', 'adaptation', 'companion'])
   .optional()
   .describe(
     'How much of the book it is. excerpt: only part of it, such as one chapter read aloud (set it to full once the rest is added); ' +
-      'adaptation: rewritten or condensed, such as a plain-English or Cliff Notes version. ' +
-      'Places in an excerpt or adaptation don’t count as the reader’s place in the book, and it doesn’t open by default',
+      'adaptation: rewritten or condensed, such as a plain-English or Cliff Notes version; ' +
+      'companion: something that goes with the book, such as a workbook. ' +
+      'Only places in the full book count as the reader’s place, and the others don’t open by default',
   );
 const uploadId = uuid.describe('The id an upload answered with (see create_upload_link)');
 
@@ -396,7 +398,7 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Change an edition',
       description:
-        'Rename an edition, set its narrators, say that it’s only an excerpt or an adaptation of the book, or choose it as the one that opens when the user reads or listens.',
+        'Rename an edition, set its narrators, say that it’s only an excerpt, an adaptation or a companion of the book, or choose it as the one that opens when the user reads or listens.',
       input: z.object({
         edition_id: uuid,
         title: z.string().trim().min(1).max(500).optional(),
@@ -418,6 +420,58 @@ export function registerWriteTools(env: ToolEnv) {
       });
       await noteChange(env, 'update_edition', `Changed the edition “${e.title}”`, e.bookId);
       return `Saved. ${editionLine(e)}`;
+    },
+  );
+
+  writeTool(
+    env,
+    'move_into_book',
+    {
+      title: 'Move books into another book',
+      description:
+        'Move books that are in the library on their own into the book they belong to: a workbook or course handout that goes with a book (companion, shown under Study), or the same book in another format (same_book). ' +
+        'Their files, places, flashcards and notes move along, and they stop being books of their own; separate_edition takes one out again.',
+      input: z.object({
+        book_id: bookId.describe('The book to move them into'),
+        from_book_ids: z.array(uuid).min(1).max(100).describe('The books to move'),
+        as: z
+          .enum(['companion', 'excerpt', 'adaptation', 'same_book'])
+          .default('companion')
+          .describe('What they are to the book'),
+      }),
+    },
+    async (a) => {
+      const names = [];
+      for (const id of a.from_book_ids) names.push(await liveTitle(env, id));
+      const b = await moveIntoBook(
+        ctx,
+        a.book_id,
+        a.from_book_ids,
+        a.as === 'same_book' ? 'full' : a.as,
+      );
+      await noteChange(
+        env,
+        'move_into_book',
+        `Moved ${names.length > 3 ? count(names.length, 'book') : names.join(', ')} into “${b.title}”`,
+        b.id,
+      );
+      return `Moved.\n${b.editions.map(editionLine).join('\n')}\nIn the app: ${appLink.book(ctx, b.id)}`;
+    },
+  );
+
+  writeTool(
+    env,
+    'separate_edition',
+    {
+      title: 'Make an edition its own book',
+      description:
+        'Take an edition out of a book and make it a book of its own, with the title, authors and cover it had if it was one before. A book’s only edition can’t be taken out.',
+      input: z.object({ edition_id: uuid }),
+    },
+    async (a) => {
+      const b = await separateEdition(ctx, a.edition_id);
+      await noteChange(env, 'separate_edition', `Made “${b.title}” a book of its own`, b.id);
+      return `Done.\n${bookLine(b)}\nIn the app: ${appLink.book(ctx, b.id)}`;
     },
   );
 

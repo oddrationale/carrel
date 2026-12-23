@@ -3,18 +3,12 @@ import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/re
 import { useQuery } from '@tanstack/react-query';
 import { BookOpen, ChevronDown, Ellipsis, List, Moon, ScrollText, X } from 'lucide-react';
 import { api, errorMessage, qk } from '../lib/api';
-import { audio, chapterInfo, useAudio } from '../audio/engine';
+import { audio, chapterInfo, useAudio, usePlayButton } from '../audio/engine';
+import { PlayMark } from '../audio/PlayMark';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
-import {
-  Forward30,
-  PauseGlyph,
-  PlayGlyph,
-  Replay30,
-  SkipNext,
-  SkipPrev,
-} from '../components/icons';
+import { Forward30, Replay30, SkipNext, SkipPrev } from '../components/icons';
 import { Spinner } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
 import { TranscriptDialog } from '../components/Transcript';
@@ -36,6 +30,7 @@ export function ListenPage() {
   // ?at=<ms>: a link to a passage opens there, paused.
   const { at } = useSearch({ from: '/authed/listen/$editionId' });
   const a = useAudio();
+  const button = usePlayButton();
   const router = useRouter();
   const navigate = useNavigate();
   const say = useSnack();
@@ -216,6 +211,7 @@ export function ListenPage() {
             posMs={a.positionMs - chStart}
             lenMs={chLen}
             rate={a.rate}
+            loading={button.loading}
             onSeek={(ms) => audio.seek(chStart + ms)}
           />
 
@@ -240,16 +236,11 @@ export function ListenPage() {
               type="button"
               className="playbtn h-[76px] w-[76px]"
               onClick={() => audio.toggle()}
-              aria-label={a.playing ? 'Pause' : 'Play'}
+              aria-label={button.on ? 'Pause' : 'Play'}
+              aria-busy={button.loading}
               data-testid="player-toggle"
             >
-              {a.loading && a.playing ? (
-                <Spinner className="!h-7 !w-7" />
-              ) : a.playing ? (
-                <PauseGlyph size={32} />
-              ) : (
-                <PlayGlyph size={32} />
-              )}
+              <PlayMark size={32} />
             </button>
             <button
               type="button"
@@ -445,11 +436,14 @@ function Seek({
   posMs,
   lenMs,
   rate,
+  loading,
   onSeek,
 }: {
   posMs: number;
   lenMs: number;
   rate: number;
+  /** Play was pressed and the sound isn't here yet. */
+  loading: boolean;
   onSeek: (ms: number) => void;
 }) {
   const [drag, setDrag] = useState<number | null>(null);
@@ -487,6 +481,9 @@ function Seek({
       />
       <div className="flex justify-between text-time-lg text-text-muted tabular">
         <span data-testid="pos">{clock(v)}</span>
+        <span role="status" className="text-caption">
+          {loading ? 'Loading…' : ''}
+        </span>
         <span>-{clock((lenMs - v) / rate)}</span>
       </div>
     </div>

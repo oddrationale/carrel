@@ -31,6 +31,7 @@ import {
 } from '@/audio/nowPlaying';
 import { isActiveJob, useBook, useCoverSource, useInvalidateLibrary } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
+import { Chip } from '@/components/Chip';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
 import { ListRow } from '@/components/ListRow';
@@ -38,6 +39,8 @@ import { ProgressBar } from '@/components/ProgressBar';
 import { TopBar } from '@/components/Screen';
 import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
 import { Sheet } from '@/components/Sheet';
+import { SheetAction } from '@/components/SheetAction';
+import { BookShelvesSheet } from '@/components/ShelfSheets';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } from '@/lib/format';
@@ -85,42 +88,6 @@ function formatDetail(e: Edition) {
   return [extentLabel(e), provenanceLine(e.provenance), sizeLine(e), files, use]
     .filter(Boolean)
     .join(' · ');
-}
-
-function SheetAction({
-  icon,
-  label,
-  caption,
-  danger,
-  onPress,
-}: {
-  icon: IconName;
-  label: string;
-  caption?: string;
-  danger?: boolean;
-  onPress: () => void;
-}) {
-  const { colors } = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      android_ripple={{ color: colors['surface-2'] }}
-      className="min-h-14 flex-row items-center gap-4 px-6 py-2"
-    >
-      <Icon name={icon} size={22} color={danger ? colors.danger : colors.text} />
-      <View className="flex-1">
-        <Text variant="body-strong" tone={danger ? 'danger' : undefined}>
-          {label}
-        </Text>
-        {caption ? (
-          <Text variant="caption" muted>
-            {caption}
-          </Text>
-        ) : null}
-      </View>
-    </Pressable>
-  );
 }
 
 /**
@@ -363,9 +330,9 @@ export default function BookScreen() {
   const ebook = book ? readEdition(book) : undefined;
   const np = useNowPlaying();
   const st = usePlayerState();
-  const [sheet, setSheet] = useState<null | 'menu' | 'edition' | 'audiobook' | 'ebook' | 'edit'>(
-    null,
-  );
+  const [sheet, setSheet] = useState<
+    null | 'menu' | 'edition' | 'audiobook' | 'ebook' | 'edit' | 'shelves'
+  >(null);
   const [acting, setActing] = useState<Edition | null>(null);
   const [, force] = useState(0);
   const [starting, setStarting] = useState(false);
@@ -392,7 +359,7 @@ export default function BookScreen() {
   }
 
   const isThis = !!audioEd && np.book?.editionId === audioEd.id && !st.idle;
-  const playing = isThis && st.playing;
+  const playing = isThis && (st.playing || st.waiting);
   const jump =
     book.jump && !dismissedJumps.has(`${book.id}:${book.jump.from}:${book.jump.label}`)
       ? book.jump
@@ -483,7 +450,7 @@ export default function BookScreen() {
       async () => {
         await client.updateEdition(e.id, { preferred: true });
         if (e.kind === 'audiobook' && loadedHere) {
-          await playBook(client, book, { editionId: e.id, autoplay: st.playing });
+          await playBook(client, book, { editionId: e.id, autoplay: st.playing || st.waiting });
         }
       },
       e.kind === 'audiobook' ? 'Listen plays this one now.' : 'Read opens this one now.',
@@ -560,6 +527,43 @@ export default function BookScreen() {
     );
   };
 
+  /** Between the book's own files and what goes with it. */
+  const setExtent = (e: Edition, extent: 'full' | 'companion') => {
+    setSheet(null);
+    void run(
+      () => client.updateEdition(e.id, { extent, ...(e.preferred ? { preferred: false } : {}) }),
+      extent === 'full' ? 'It’s one of the book’s files now.' : 'It’s under Study now.',
+    );
+  };
+
+  const separate = (e: Edition) => {
+    setSheet(null);
+    const name = editionLabel(e, book.editions);
+    Alert.alert(
+      `Make “${name}” a book of its own?`,
+      'It leaves this book and shows in your library by itself. Your place in it is kept.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Make it a book',
+          onPress: async () => {
+            try {
+              if (np.book?.editionId === e.id && !st.idle) await stopPlayback();
+              const made = await client.separateEdition(e.id);
+              await invalidate();
+              snack.show(`“${made.title}” is a book of its own now.`, {
+                action: 'Open',
+                onAction: () => router.push({ pathname: '/book/[id]', params: { id: made.id } }),
+              });
+            } catch (err) {
+              snack.show(err instanceof Error ? err.message : 'Couldn’t do that. Try again.');
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const deckCaption =
     book.deck.total === 0
       ? 'None yet'
@@ -580,7 +584,7 @@ export default function BookScreen() {
     : heard?.fraction;
   const listenCaption = isThis
     ? [
-        st.playing ? 'Now playing' : 'Paused',
+        st.waiting ? 'Loading…' : st.playing ? 'Now playing' : 'Paused',
         here?.title,
         here ? minutesLeft((here.endMs - st.positionMs) / (st.rate || 1)) : null,
       ]
@@ -739,7 +743,7 @@ export default function BookScreen() {
             title={editionLabel(e, book.editions)}
             caption={[
               extentLabel(e),
-              e.kind === 'audiobook' ? 'Audio' : 'Ebook',
+              e.kind === 'audiobook' ? 'Audio' : e.format === 'pdf' ? 'PDF' : 'Ebook',
               isAiMade(e.provenance) ? 'AI-made' : null,
               e.progress ? percent(e.progress.fraction) : sizeLine(e),
             ]
@@ -789,6 +793,32 @@ export default function BookScreen() {
           chevron
           onPress={() => snack.show('Notes and highlights come in a later version.')}
         />
+        <ListRow
+          leading={<Icon name="plus" size={22} color={colors.primary} />}
+          title="Add from your library"
+          tone="primary"
+          caption="Workbooks and guides that go with this book"
+          onPress={() => router.push({ pathname: '/pick', params: { for: 'study', id: book.id } })}
+        />
+
+        {book.shelves.length ? (
+          <>
+            <Text variant="heading" accessibilityRole="header" className="px-4 pb-3 pt-6">
+              On shelves
+            </Text>
+            <View className="flex-row flex-wrap gap-2 px-4">
+              {book.shelves.map((s) => (
+                <Chip
+                  key={s.id}
+                  label={s.name}
+                  onPress={() =>
+                    router.push({ pathname: '/books', params: { title: s.name, shelf: s.id } })
+                  }
+                />
+              ))}
+            </View>
+          </>
+        ) : null}
       </ScrollView>
       {librarian.on ? (
         <AskFab name={librarian.name} book={book} collapsed={scrolled} lift={mini} />
@@ -809,30 +839,26 @@ export default function BookScreen() {
         note={authorLine(book.authors)}
       >
         <View className="mx-6 border-t border-border" />
-        <Pressable
-          accessibilityRole="button"
+        <SheetAction icon="library" label="Shelves…" onPress={() => setSheet('shelves')} />
+        <SheetAction
+          icon="book"
+          label="Move into another book…"
+          caption="For a workbook, or another format of a book you have."
+          onPress={() => {
+            setSheet(null);
+            router.push({ pathname: '/pick', params: { for: 'move', id: book.id } });
+          }}
+        />
+        <SheetAction
+          icon="pencil"
+          label="Edit details"
           onPress={() => {
             setEdits((n) => n + 1);
             setSheet('edit');
           }}
-          android_ripple={{ color: colors['surface-2'] }}
-          className="min-h-14 flex-row items-center gap-4 px-6"
-        >
-          <Icon name="pencil" size={22} color={colors.text} />
-          <Text variant="body-strong">Edit details</Text>
-        </Pressable>
+        />
         <View className="mx-6 border-t border-border" />
-        <Pressable
-          accessibilityRole="button"
-          onPress={confirmDelete}
-          android_ripple={{ color: colors['surface-2'] }}
-          className="min-h-14 flex-row items-center gap-4 px-6"
-        >
-          <Icon name="trash" size={22} color={colors.danger} />
-          <Text variant="body-strong" tone="danger">
-            Move to trash
-          </Text>
-        </Pressable>
+        <SheetAction icon="trash" label="Move to trash" danger onPress={confirmDelete} />
       </Sheet>
 
       <FilesSheet
@@ -901,6 +927,28 @@ export default function BookScreen() {
                 onPress={() => removeOlderAudio(acting)}
               />
             ) : null}
+            {companions.includes(acting) ? (
+              <SheetAction
+                icon="file"
+                label="Show with the book’s files"
+                caption="For another format or edition of the same book."
+                onPress={() => setExtent(acting, 'full')}
+              />
+            ) : own.length > 1 ? (
+              <SheetAction
+                icon="study"
+                label="Move to Study"
+                caption="For a workbook or guide that goes with the book."
+                onPress={() => setExtent(acting, 'companion')}
+              />
+            ) : null}
+            {book.editions.length > 1 ? (
+              <SheetAction
+                icon="book"
+                label="Make it its own book…"
+                onPress={() => separate(acting)}
+              />
+            ) : null}
             {book.editions.length > 1 ? (
               <>
                 <View className="mx-6 border-t border-border" />
@@ -915,6 +963,8 @@ export default function BookScreen() {
           </>
         ) : null}
       </Sheet>
+
+      <BookShelvesSheet book={book} visible={sheet === 'shelves'} onClose={() => setSheet(null)} />
 
       <EditDetailsSheet
         key={edits}

@@ -90,6 +90,7 @@ export function useReadAlong({
   const spans = useRef<AlignmentSpan[]>([]);
   const activeEdition = useRef<string | null>(null);
   const lastSent = useRef<number | null | undefined>(undefined);
+  const lastTold = useRef(0);
   const pending = useRef(new Map<number, (i: number | null) => void>());
   const seq = useRef(0);
   /** Finding where to start: the page stays put until that's known. */
@@ -280,13 +281,21 @@ export function useReadAlong({
     const t = setInterval(() => {
       if (!foreground || placing.current) return;
       if (loadedEdition !== activeEdition.current || player.getState().idle) return highlight(null);
-      highlight(spanAtTime(spans.current, positionNow()));
+      const ms = positionNow();
+      const i = spanAtTime(spans.current, ms);
+      highlight(i);
+      // Longer ones can go on over the page: say where the voice is, so the page turns with it.
+      const s = i === null ? undefined : spans.current[i];
+      if (s && s.endMs - s.startMs > 1500 && clock.playing && Date.now() - lastTold.current > 340) {
+        lastTold.current = Date.now();
+        send({ type: 'spokenAt', ms });
+      }
     }, 120);
     return () => {
       clearInterval(t);
       sub.remove();
     };
-  }, [on, loadedEdition, highlight]);
+  }, [on, loadedEdition, highlight, send]);
 
   return {
     /** The book has an aligned audiobook for this ebook. */

@@ -43,7 +43,7 @@ interface LiveEdition {
   duration_ms: number | null;
 }
 
-async function liveEdition(ctx: Ctx, id: string): Promise<LiveEdition> {
+export async function liveEdition(ctx: Ctx, id: string): Promise<LiveEdition> {
   const [e] = await ctx.sql<LiveEdition[]>`
     select e.id, e.book_id, e.kind, b.folder, e.version, e.provenance, e.chapters, e.duration_ms
     from editions e join books b on b.id = e.book_id
@@ -52,7 +52,7 @@ async function liveEdition(ctx: Ctx, id: string): Promise<LiveEdition> {
   return e;
 }
 
-async function assertNoActiveJob(ctx: Ctx, bookId: string, except?: string) {
+export async function assertNoActiveJob(ctx: Ctx, bookId: string, except?: string) {
   const [busy] = await ctx.sql`
     select 1 from jobs where book_id = ${bookId}::uuid and status in ('queued', 'running', 'paused')
       and id is distinct from ${except ?? null}::uuid limit 1`;

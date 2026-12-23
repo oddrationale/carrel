@@ -108,10 +108,10 @@ export const AudioSegment = z.object({
 
 /**
  * How much of the book an edition is. full = the whole text; excerpt = only a part of it, such as one
- * chapter's audio; adaptation = rewritten or condensed. Places in an excerpt or adaptation don't say
- * how far the reader is in the book.
+ * chapter's audio; adaptation = rewritten or condensed; companion = something that goes with the book, such
+ * as a workbook or a course handout (Addition). Only places in the full text say how far the reader is.
  */
-export const EditionExtent = z.enum(['full', 'excerpt', 'adaptation']);
+export const EditionExtent = z.enum(['full', 'excerpt', 'adaptation', 'companion']);
 
 export const Edition = z.object({
   id,
@@ -145,6 +145,8 @@ export const Edition = z.object({
   hasTranscript: z.boolean().optional(),
   /** Addition: set when this isn't the full book. It then never counts as the reader's place in it. */
   extent: EditionExtent.optional(),
+  /** Addition: true when it was a book of its own before it was moved into this one. */
+  wasBook: z.boolean().optional(),
 });
 
 /** Part of a book an item covers. Empty = the whole book. */
@@ -640,6 +642,17 @@ export const AuthorsResponse = z.object({
 export const Shelf = z.object({ id, name: z.string(), bookCount: z.number() });
 export const ShelvesResponse = z.object({ items: z.array(Shelf) });
 export const CreateShelfRequest = z.object({ name: z.string().trim().min(1).max(200) });
+/** Addition: rename a shelf. */
+export const PatchShelfRequest = CreateShelfRequest;
+/** Addition: move other books into a book, as something that goes with it or as the same book. */
+export const MoveIntoBookRequest = z.object({
+  bookIds: z.array(z.string().uuid()).min(1).max(100),
+  /**
+   * What the moved books are to this one. companion (the default), excerpt and adaptation show under
+   * Study; full = the same book in another format.
+   */
+  as: EditionExtent.default('companion'),
+});
 export const ShelfBookRequest = z.object({ bookId: z.string() });
 
 export const TocResponse = z.object({ items: z.array(TocItem) });
@@ -941,7 +954,7 @@ export const PatchEditionRequest = z.object({
   narrators: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
   /** true = open this one for its kind; false = let Carrel choose again */
   preferred: z.boolean().optional(),
-  /** Addition: whether it's the full book, an excerpt or an adaptation */
+  /** Addition: whether it's the full book, an excerpt, an adaptation or something that goes with it */
   extent: EditionExtent.optional(),
 });
 
@@ -1248,6 +1261,8 @@ export type AuthorsResponse = z.infer<typeof AuthorsResponse>;
 export type Shelf = z.infer<typeof Shelf>;
 export type ShelvesResponse = z.infer<typeof ShelvesResponse>;
 export type CreateShelfRequest = z.infer<typeof CreateShelfRequest>;
+export type PatchShelfRequest = z.infer<typeof PatchShelfRequest>;
+export type MoveIntoBookRequest = z.input<typeof MoveIntoBookRequest>;
 export type ShelfBookRequest = z.infer<typeof ShelfBookRequest>;
 export type TocResponse = z.infer<typeof TocResponse>;
 export type AudioResponse = z.infer<typeof AudioResponse>;

@@ -28,6 +28,8 @@ export interface PlayerState {
   idle: boolean;
   playing: boolean;
   buffering: boolean;
+  /** Play was pressed, but there is no sound yet: the audio is still on its way. */
+  waiting: boolean;
   /** Current track has loaded enough to play. */
   loaded: boolean;
   trackIndex: number;
@@ -75,6 +77,7 @@ export const IDLE_STATE: PlayerState = {
   idle: true,
   playing: false,
   buffering: false,
+  waiting: false,
   loaded: false,
   trackIndex: 0,
   trackCount: 0,

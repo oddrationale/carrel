@@ -822,6 +822,31 @@ describe('writing over MCP', () => {
     });
   });
 
+  it('moves a workbook into its book, and takes it out again', async () => {
+    const link = /http\S+/.exec(await ok(client, 'create_upload_link'))![0];
+    const f = path.join(root, 'gen', 'workbook.epub');
+    makeEpub(f, { title: 'The Persuasion Workbook', date: '1999' });
+    const added = await ok(client, 'add_book', { upload_ids: [await upload(link, f)] });
+    const workbook = /book_id: ([0-9a-f-]{36})/.exec(added)![1]!;
+    expect(workbook).not.toBe(bookId);
+
+    const t = await ok(client, 'move_into_book', { book_id: bookId, from_book_ids: [workbook] });
+    expect(t).toContain('The Persuasion Workbook');
+    expect((await call('GET', `/api/v1/books/${workbook}`)).status).toBe(404);
+    const moved = (await call('GET', `/api/v1/books/${bookId}`)).json.editions.find(
+      (e: { extent?: string }) => e.extent === 'companion',
+    );
+    expect(moved.wasBook).toBe(true);
+
+    const out = await ok(client, 'separate_edition', { edition_id: moved.id });
+    expect(out).toContain('“The Persuasion Workbook”');
+    const activity = (await call('GET', '/api/v1/access-tokens/activity')).json.items;
+    expect(activity.slice(0, 2).map((x: { tool: string }) => x.tool)).toEqual([
+      'separate_edition',
+      'move_into_book',
+    ]);
+  });
+
   it('names what a scan added', async () => {
     makeEpub(path.join(root, 'sources', 'sanditon.epub'), { title: 'Sanditon' });
     writeFileSync(path.join(root, 'sources', 'bad.epub'), 'not a zip');

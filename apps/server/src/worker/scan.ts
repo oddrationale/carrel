@@ -137,20 +137,32 @@ export async function walkUnits(root: string, opts: { maxDepth?: number } = {}):
   return units;
 }
 
-/** Turn a file or folder name into a readable title guess. */
+const NAME = String.raw`(?:\p{Lu}[\p{L}'’.-]*|de|del|der|van|von|la|le|di|da)`;
+/** "Read by Jim Dale", and not "read by the author" or "read by new generations". */
+const READ_BY = new RegExp(
+  String.raw`\b[Rr]ead by (\p{Lu}[\p{L}'’.-]*(?:(?:,? and | & |, | )${NAME})*)`,
+  'u',
+);
+
 /**
  * The narrator from audio tags (lowercased keys). Audible downloads (Libation, OpenAudible)
  * put the narrator in "composer" (author-narrated books included), so use it unless the
  * file has no other author tag and "composer" is standing in for the author.
  */
-export function narratorFromTags(t: Record<string, string | undefined>): string | undefined {
-  const named =
-    t.narrator ?? t.performer ?? /read by ([^.;\n]+)/i.exec(t.comment ?? t.description ?? '')?.[1];
+export function narratorFromTags(
+  t: Record<string, string | undefined>,
+  audible = false,
+): string | undefined {
+  const named = t.narrator ?? t.performer;
   if (named) return named;
   const hasAuthorTag = !!(t.album_artist ?? t.artist ?? t.author);
-  return hasAuthorTag ? t.composer?.trim() || undefined : undefined;
+  const composer = hasAuthorTag ? t.composer?.trim() || undefined : undefined;
+  if (audible && composer) return composer;
+  const said = READ_BY.exec(t.comment ?? t.description ?? '')?.[1]?.replace(/\.$/, '');
+  return said ?? composer;
 }
 
+/** Turn a file or folder name into a readable title guess. */
 export function titleFromName(name: string): string {
   let s = path.basename(name).replace(/\.[a-z0-9]{2,5}$/i, '');
   s = s.replace(/\[[A-Z0-9]{10}\]/g, '');

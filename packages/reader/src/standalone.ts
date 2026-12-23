@@ -48,6 +48,7 @@ type Command =
   | { type: 'prevSection' }
   | { type: 'setSpans'; spans: ReadAlongSpan[]; granularity?: ReadAlongGranularity }
   | { type: 'highlight'; spanIndex?: number | null; index?: number | null }
+  | { type: 'spokenAt'; ms: number }
   | { type: 'clearReadAlong' }
   | { type: 'spanAt'; locator?: ReaderLocator | string | null; id?: string | number }
   | { type: 'spanOnScreen'; spanIndex: number; id?: string | number };
@@ -73,6 +74,7 @@ const COMMANDS = new Set([
   'prevSection',
   'setSpans',
   'highlight',
+  'spokenAt',
   'clearReadAlong',
   'spanAt',
   'spanOnScreen',
@@ -259,6 +261,9 @@ if (!src) {
         reader.readAlong.highlight(typeof i === 'number' ? i : null).catch(fail);
         break;
       }
+      case 'spokenAt':
+        if (typeof cmd.ms === 'number') reader.readAlong.spokenAt(cmd.ms).catch(fail);
+        break;
       case 'clearReadAlong':
         reader.readAlong.clear();
         break;

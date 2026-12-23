@@ -26,6 +26,8 @@ export const ASKS_FIRST: Record<string, string> = {
   update_book: 'Change this book’s details',
   update_edition: 'Change this edition',
   update_notes: 'Save a new version of these notes',
+  move_into_book: 'Move books into another book',
+  separate_edition: 'Make this edition a book of its own',
   remove_from_shelf: 'Take books off a shelf',
   back_up: 'Back up the library now',
 };
@@ -173,6 +175,7 @@ const DETAIL_LABELS: Record<string, string> = {
   language: 'Language',
   narrators: 'Narrators',
   extent: 'Length',
+  as: 'As',
   kind: 'Kind',
   body: 'Text',
 };

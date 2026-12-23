@@ -12,7 +12,8 @@ import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { Ctx } from '../src/services/context.js';
-import { deleteBook, deleteEdition, mergeBooks } from '../src/services/catalog.js';
+import { deleteBook, deleteEdition } from '../src/services/catalog.js';
+import { mergeBooks } from '../src/services/move-editions.js';
 import {
   moveToBucket,
   moveToDisk,

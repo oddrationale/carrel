@@ -9,6 +9,7 @@ export {
   provenanceLine,
   editionName,
   extentLabel,
+  matchesBook,
   splitEditions,
   derivedKindLabel,
   isReadableDerived,

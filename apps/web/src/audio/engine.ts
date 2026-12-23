@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { AudioTrack, BookDetail, Chapter } from '@carrel/shared';
 import { api, qk, queryClient } from '../lib/api';
 
@@ -27,6 +27,8 @@ export interface AudioSnapshot {
   playing: boolean;
   /** Waiting for data (buffering or loading the edition) */
   loading: boolean;
+  /** Play was pressed, but there is no sound yet */
+  waiting: boolean;
   rate: number;
   sleep: SleepTimer;
   error: string | null;
@@ -53,6 +55,7 @@ class AudioEngine {
     positionMs: 0,
     playing: false,
     loading: false,
+    waiting: false,
     rate: readRate(),
     sleep: { kind: 'off' },
     error: null,
@@ -64,6 +67,10 @@ class AudioEngine {
   private sleepTimer: number | undefined;
   private loadToken = 0;
   private lastPositionStateAt = 0;
+  /** Playing, or will be as soon as there is something to play. */
+  private wantsToPlay = false;
+  /** The edition's tracks are still being fetched. */
+  private fetching = false;
 
   constructor() {
     this.el = new Audio();
@@ -87,7 +94,8 @@ class AudioEngine {
     el.addEventListener('play', () => this.set({ playing: true, error: null }));
     el.addEventListener('playing', () => this.set({ playing: true, loading: false }));
     el.addEventListener('pause', () => {
-      if (el.ended) return;
+      if (el.ended || this.fetching) return;
+      this.wantsToPlay = false;
       this.set({ playing: false });
       void this.save(true);
     });
@@ -96,6 +104,7 @@ class AudioEngine {
     el.addEventListener('ended', () => this.onEnded());
     el.addEventListener('error', () => {
       if (!el.src) return;
+      this.wantsToPlay = false;
       this.set({
         playing: false,
         loading: false,
@@ -117,6 +126,7 @@ class AudioEngine {
   getSnapshot = () => this.snap;
   private set(patch: Partial<AudioSnapshot>) {
     this.snap = { ...this.snap, ...patch };
+    this.snap.waiting = this.wantsToPlay && (this.snap.loading || !this.snap.playing);
     this.listeners.forEach((l) => l());
   }
 
@@ -149,8 +159,28 @@ class AudioEngine {
     }
     if (this.snap.editionId) await this.save(true);
     const token = ++this.loadToken;
+    this.fetching = true;
+    this.wantsToPlay = autoplay;
     this.el.pause();
-    this.set({ loading: true, error: null, editionId, playing: false });
+    this.set({ loading: true, error: null, editionId, playing: false, tracks: [] });
+    this.trackIndex = -1;
+    try {
+      await this.fetchAndStart(editionId, opts, token);
+    } catch (e) {
+      if (token === this.loadToken) {
+        this.fetching = false;
+        this.wantsToPlay = false;
+        this.set({ loading: false });
+      }
+      throw e;
+    }
+  }
+
+  private async fetchAndStart(
+    editionId: string,
+    opts: { startMs?: number; book?: BookDetail },
+    token: number,
+  ) {
     const edition = await api.edition(editionId);
     const [audio, book, progress] = await Promise.all([
       api.audio(editionId),
@@ -164,6 +194,7 @@ class AudioEngine {
       opts.startMs == null ? api.progress(editionId).catch(() => null) : Promise.resolve(null),
     ]);
     if (token !== this.loadToken) return;
+    this.fetching = false;
     const tracks = [...audio.tracks].sort((a, b) => a.startMs - b.startMs);
     const chapters =
       audio.chapters.length > 0
@@ -200,14 +231,18 @@ class AudioEngine {
     });
     this.lastSavedMs = start;
     localStorage.setItem(LAST_KEY, editionId);
-    this.loadAt(start, autoplay);
+    // Play or Pause may have been pressed while it was fetched.
+    this.loadAt(start, this.wantsToPlay);
     this.updateMediaMetadata();
-    if (!autoplay) this.set({ loading: false });
+    if (!this.wantsToPlay) this.set({ loading: false });
   }
 
   /** Stop and forget the current audiobook (hides the mini player). */
   close() {
     void this.save(true);
+    this.loadToken++;
+    this.fetching = false;
+    this.wantsToPlay = false;
     this.el.pause();
     this.el.removeAttribute('src');
     this.el.load();
@@ -261,27 +296,43 @@ class AudioEngine {
     try {
       await this.el.play();
     } catch (err) {
-      if ((err as Error)?.name === 'NotAllowedError') this.set({ playing: false, loading: false });
-      else if ((err as Error)?.name !== 'AbortError') this.set({ playing: false, loading: false });
+      // Another load or a Pause got in first.
+      if ((err as Error)?.name === 'AbortError') return;
+      this.wantsToPlay = false;
+      this.set({ playing: false, loading: false });
     }
   }
 
   // ------------------------------------------------------------------ transport
   play() {
     if (!this.snap.editionId) return;
+    this.wantsToPlay = true;
+    this.set({});
+    if (this.fetching) return; // It starts once the tracks are here.
+    if (!this.snap.tracks.length) {
+      // They couldn't be fetched last time: try again.
+      this.load(this.snap.editionId).catch(() =>
+        this.set({ error: 'This audiobook couldn’t be loaded.' }),
+      );
+      return;
+    }
+    // The element ignores Play after an error: give it the file again.
+    if (this.snap.error) this.trackIndex = -1;
     if (this.trackIndex < 0) this.loadAt(this.snap.positionMs, true);
     else void this.playEl();
   }
   pause() {
+    this.wantsToPlay = false;
     this.el.pause();
+    this.set({});
   }
   toggle() {
-    if (this.snap.playing) this.pause();
+    if (this.snap.playing || this.snap.waiting) this.pause();
     else this.play();
   }
   seek(ms: number) {
     const clamped = Math.max(0, Math.min(this.snap.durationMs - 250, ms));
-    this.loadAt(clamped, this.snap.playing);
+    this.loadAt(clamped, this.snap.playing || this.wantsToPlay);
     this.scheduleSave();
   }
   skip(deltaMs: number) {
@@ -360,6 +411,7 @@ class AudioEngine {
       this.loadAt(next.startMs, true);
       return;
     }
+    this.wantsToPlay = false;
     this.set({ playing: false, positionMs: this.snap.durationMs });
     void this.save(true);
   }
@@ -373,7 +425,7 @@ class AudioEngine {
 
   async save(refresh: boolean, unloading = false) {
     const { editionId, durationMs, chapters, book } = this.snap;
-    if (!editionId || !durationMs) return;
+    if (!editionId || !durationMs || !this.snap.tracks.length) return;
     const ms = Math.round(this.currentMs());
     if (Math.abs(ms - this.lastSavedMs) < 1000) return;
     this.lastSavedMs = ms;
@@ -489,6 +541,24 @@ export const audio = new AudioEngine();
 
 export function useAudio(): AudioSnapshot {
   return useSyncExternalStore(audio.subscribe, audio.getSnapshot);
+}
+
+/**
+ * What a play button shows. `on`: playing or about to, so a press pauses. `loading`: Play was pressed
+ * and the sound is taking its time (a skip that is over in a moment doesn't count).
+ */
+export function usePlayButton(): { on: boolean; loading: boolean } {
+  const { playing, waiting } = useAudio();
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = window.setTimeout(() => setLate(true), 300);
+    return () => {
+      window.clearTimeout(t);
+      setLate(false);
+    };
+  }, [waiting]);
+  return { on: playing || waiting, loading: waiting && late };
 }
 
 /** Derived numbers for the current chapter. */

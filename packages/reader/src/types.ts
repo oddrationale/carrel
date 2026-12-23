@@ -108,6 +108,11 @@ export interface ReadAlongHandle {
    */
   highlight(index: number | null): Promise<void>;
   /**
+   * The audio is at `ms`. Call it a few times a second while it plays: when the highlighted span goes on
+   * past the page, the reader moves on as the voice gets there (judged by how far into the span it is).
+   */
+  spokenAt(ms: number): Promise<void>;
+  /**
    * The first span at or after a place (default: the current reading place), i.e. the span to
    * start the audio from. `null` if no span is at or after it.
    */

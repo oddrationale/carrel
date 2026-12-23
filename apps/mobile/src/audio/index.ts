@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { configureAudioSession, ExpoAudioPlayer } from './expoAudio';
 import type { CarrelPlayer, PlayerState } from './types';
@@ -20,4 +20,22 @@ export function usePlayerState(): PlayerState {
     () => player.getState(),
     () => player.getState(),
   );
+}
+
+/**
+ * What a play button shows. `on`: playing or about to, so a press pauses. `loading`: Play was pressed
+ * and the sound is taking its time (a skip that is over in a moment doesn't count).
+ */
+export function usePlayButton(): { on: boolean; loading: boolean } {
+  const { playing, waiting } = usePlayerState();
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setLate(true), 300);
+    return () => {
+      clearTimeout(t);
+      setLate(false);
+    };
+  }, [waiting]);
+  return { on: playing || waiting, loading: waiting && late };
 }

@@ -10,7 +10,9 @@ import {
 import {
   ChevronDown,
   ChevronRight,
+  Ellipsis,
   LayoutGrid,
+  Pencil,
   Plus,
   Quote,
   Rows3,
@@ -28,7 +30,9 @@ import { libraryRoute } from '../router';
 import { BookListRow, BookTile } from '../components/BookTile';
 import { Cover } from '../components/Cover';
 import { EmptyState, PageLoading } from '../components/ui';
+import { BookPicker } from '../components/BookPicker';
 import { Dialog } from '../components/Dialog';
+import { MenuButton } from '../components/Menu';
 import { useSnack } from '../components/Snackbar';
 import { LibrarianButton } from '../librarian/context';
 import { usePref } from '../lib/prefs';
@@ -407,6 +411,19 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
       ? authors.data?.items.find((a) => a.id === id)?.name
       : shelves.data?.items.find((s) => s.id === id)?.name;
   const [confirm, setConfirm] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const add = useMutation({
+    mutationFn: async (picked: BookSummary[]) => {
+      for (const b of picked) await api.addToShelf(id, b.id);
+    },
+    onSuccess: (_r, picked) => {
+      setAdding(false);
+      say(`Added ${plural(picked.length, 'book')} to ${name ?? 'the shelf'}.`);
+    },
+    onError: (e) => say(errorMessage(e)),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
+  });
   const del = useMutation({
     mutationFn: () => api.deleteShelf(id),
     onSuccess: () => {
@@ -434,13 +451,33 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
         </h2>
         <div className="flex items-center gap-2">
           {kind === 'shelf' && (
-            <button
-              type="button"
-              className="btn btn-sm btn-text btn-danger"
-              onClick={() => setConfirm(true)}
-            >
-              <Trash2 size={18} /> Delete shelf
-            </button>
+            <>
+              <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
+                <Plus size={18} /> Add books
+              </button>
+              <MenuButton label="More for this shelf" icon={<Ellipsis size={22} />}>
+                {(close) => (
+                  <>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={() => (close(), setRenaming(true))}
+                    >
+                      <Pencil size={20} strokeWidth={1.75} /> Rename
+                    </button>
+                    <div className="divider !my-1" />
+                    <button
+                      role="menuitem"
+                      type="button"
+                      className="danger"
+                      onClick={() => (close(), setConfirm(true))}
+                    >
+                      <Trash2 size={20} strokeWidth={1.75} /> Delete shelf
+                    </button>
+                  </>
+                )}
+              </MenuButton>
+            </>
           )}
           <LayoutToggle />
         </div>
@@ -450,7 +487,9 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
       ) : books.data?.items.length ? (
         <BooksView items={books.data.items} />
       ) : (
-        <EmptyState title="No books on this shelf yet">Add books from a book’s ⋯ menu.</EmptyState>
+        <EmptyState title="No books on this shelf yet">
+          Add books here, or from a book’s ⋯ menu.
+        </EmptyState>
       )}
       <Dialog
         open={confirm}
@@ -475,6 +514,24 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
       >
         <p className="muted">The books on it stay in your library.</p>
       </Dialog>
+      {kind === 'shelf' && (
+        <>
+          <ShelfNameDialog
+            shelf={{ id, name: name ?? '' }}
+            open={renaming}
+            onClose={() => setRenaming(false)}
+          />
+          <BookPicker
+            open={adding}
+            onClose={() => setAdding(false)}
+            title={`Add to ${name ?? 'the shelf'}`}
+            without={books.data?.items.map((b) => b.id) ?? []}
+            multiple
+            busy={add.isPending}
+            onPick={(picked) => add.mutate(picked)}
+          />
+        </>
+      )}
     </section>
   );
 }
@@ -525,6 +582,7 @@ function sortName(name: string) {
 function ShelvesView() {
   const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
   const [creating, setCreating] = useState(false);
+  const navigate = useNavigate();
   if (shelves.isPending) return <PageLoading />;
   const items = shelves.data?.items ?? [];
   return (
@@ -539,7 +597,7 @@ function ShelvesView() {
       </div>
       {items.length === 0 ? (
         <EmptyState title="No shelves yet">
-          Make a shelf, then add books to it from a book’s ⋯ menu.
+          Make a shelf, then add books to it here or from a book’s ⋯ menu.
         </EmptyState>
       ) : (
         <div className="-mx-4 grid sm:grid-cols-2">
@@ -556,30 +614,44 @@ function ShelvesView() {
           ))}
         </div>
       )}
-      <NewShelfDialog open={creating} onClose={() => setCreating(false)} />
+      <ShelfNameDialog
+        open={creating}
+        onClose={() => setCreating(false)}
+        onCreated={(id) => void navigate({ to: '/', search: { shelf: id } })}
+      />
     </section>
   );
 }
 
-export function NewShelfDialog({
+/** Name a new shelf, or rename `shelf`. */
+export function ShelfNameDialog({
+  shelf,
   open,
   onClose,
   onCreated,
 }: {
+  shelf?: { id: string; name: string };
   open: boolean;
   onClose: () => void;
   onCreated?: (id: string) => void;
 }) {
   const [name, setName] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const old = shelf?.name ?? '';
+  useEffect(() => {
+    if (!open) return;
+    setName(old);
+    setErr(null);
+  }, [open, old]);
   const qc = useQueryClient();
   const say = useSnack();
   const create = useMutation({
-    mutationFn: () => api.createShelf(name.trim()),
+    mutationFn: () =>
+      shelf ? api.renameShelf(shelf.id, name.trim()) : api.createShelf(name.trim()),
     onSuccess: (s) => {
-      void qc.invalidateQueries({ queryKey: qk.shelves });
-      setName('');
+      void qc.invalidateQueries({ queryKey: ['library'] });
       onClose();
+      if (shelf) return say(`Renamed to “${s.name}”.`);
       say(`Made the shelf “${s.name}”.`);
       onCreated?.(s.id);
     },
@@ -589,7 +661,7 @@ export function NewShelfDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="New shelf"
+      title={shelf ? 'Rename shelf' : 'New shelf'}
       footer={
         <>
           <span className="flex-1" />
@@ -602,7 +674,7 @@ export function NewShelfDialog({
             className="btn btn-primary"
             disabled={create.isPending}
           >
-            Make shelf
+            {shelf ? 'Save' : 'Make shelf'}
           </button>
         </>
       }

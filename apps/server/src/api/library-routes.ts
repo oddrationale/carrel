@@ -2,6 +2,7 @@ import { createRoute, z } from '@hono/zod-openapi';
 import {
   AddSegmentsRequest,
   ApiErrorBody,
+  BookDetail,
   CreateDerivedRequest,
   CreateEditionRequest,
   DerivedItem,
@@ -10,6 +11,7 @@ import {
   DerivedListQuery,
   DerivedListResponse,
   Edition,
+  MoveIntoBookRequest,
   NewDerivedVersionRequest,
   OkResponse,
   PatchDerivedRequest,
@@ -31,6 +33,7 @@ import {
   removeEdition,
   removeReplacedAudio,
 } from '../services/editions.js';
+import { moveIntoBook, separateEdition } from '../services/move-editions.js';
 import {
   addDerivedVersion,
   createDerived,
@@ -97,6 +100,39 @@ export function libraryRoutes(ctx: Ctx) {
     }),
     async (c) =>
       c.json(await createEdition(ctx, c.req.valid('param').id, c.req.valid('json')), 201),
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/books/{id}/merge',
+      tags: ['editions'],
+      description:
+        'Move other books into this one, with their files, places, flashcards and notes. By default they go ' +
+        'with it, like a workbook, and show under Study (`as`: companion); `as`: full means they are the same ' +
+        'book in another format. The moved books stop being books of their own; POST /editions/{id}/separate ' +
+        'takes one out again. 409 `job_in_progress` while a job runs for one of them.',
+      request: { params: IdParam, ...bodyOf(MoveIntoBookRequest) },
+      responses: { 200: json(BookDetail), 409: conflictErr, ...errors },
+    }),
+    async (c) => {
+      const { bookIds, as } = c.req.valid('json');
+      return c.json(await moveIntoBook(ctx, c.req.valid('param').id, bookIds, as), 200);
+    },
+  );
+
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/editions/{id}/separate',
+      tags: ['editions'],
+      description:
+        'Make an edition a book of its own, with the details it had if it was one before. Answers with that ' +
+        'book. 409 `last_edition` for the book’s only edition.',
+      request: { params: IdParam },
+      responses: { 200: json(BookDetail), 409: conflictErr, ...errors },
+    }),
+    async (c) => c.json(await separateEdition(ctx, c.req.valid('param').id), 200),
   );
 
   r.openapi(

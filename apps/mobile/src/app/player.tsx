@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { player, usePlayerState } from '@/audio';
+import { player, usePlayButton, usePlayerState } from '@/audio';
 import {
   chapterAt,
   setRate,
@@ -17,6 +17,7 @@ import { useBook, useCoverSource } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
+import { PlayIcon } from '@/components/PlayIcon';
 import { SeekSlider } from '@/components/SeekSlider';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
@@ -77,6 +78,7 @@ export default function PlayerScreen() {
   const cover = useCoverSource();
   const { book, sleep } = useNowPlaying();
   const st = usePlayerState();
+  const button = usePlayButton();
   const detail = useBook(book?.bookId);
   const [sheet, setSheet] = useState<null | 'chapters' | 'speed' | 'sleep' | 'menu' | 'transcript'>(
     null,
@@ -234,6 +236,11 @@ export default function PlayerScreen() {
             <Text variant="time-lg" muted>
               {clock(into)}
             </Text>
+            {button.loading ? (
+              <Text variant="caption" muted accessibilityLiveRegion="polite">
+                Loading…
+              </Text>
+            ) : null}
             <Text variant="time-lg" muted>
               {`-${clock(chLen - into)}`}
             </Text>
@@ -261,15 +268,12 @@ export default function PlayerScreen() {
           />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={st.playing ? 'Pause' : 'Play'}
+            accessibilityLabel={button.on ? 'Pause' : 'Play'}
+            accessibilityState={{ busy: button.loading }}
             onPress={() => player.toggle()}
             className="h-[76px] w-[76px] items-center justify-center overflow-hidden rounded-full bg-primary-fill"
           >
-            <Icon
-              name={st.playing ? 'pause' : 'play'}
-              size={32}
-              color={colors['on-primary-fill']}
-            />
+            <PlayIcon size={32} color={colors['on-primary-fill']} />
           </Pressable>
           <IconButton
             icon="forward30"

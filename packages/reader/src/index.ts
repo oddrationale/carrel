@@ -862,6 +862,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       if (index != null) clearPlace();
       return readAlong.highlight(index);
     },
+    spokenAt: (ms) => readAlong.spokenAt(ms),
     spanAt: (locator) => readAlong.spanAt(locator),
     textOf: (index) => readAlong.textOf(index),
     isOnScreen: (index) => readAlong.isOnScreen(index),

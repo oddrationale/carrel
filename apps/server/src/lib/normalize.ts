@@ -46,42 +46,108 @@ export function cleanTitle(title: string): string {
   return s || title.trim();
 }
 
-/** "Herman Melville" -> "melville"; "Melville, Herman" -> "melville"; "Arthur Conan Doyle" -> "doyle" */
-export function authorSurname(name: string | undefined | null): string {
-  if (!name) return '';
-  let s = stripDiacritics(name).trim();
-  s = s.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
-  if (s.includes(',')) {
-    const before = s.split(',')[0]!.trim();
-    // "Smith, Jr." edge: if the part before comma has a space and the rest is a suffix, keep last word
-    s = before;
-  } else {
-    s = s.replace(/\b(jr|sr|ii|iii|iv|phd|md)\.?$/i, '').trim();
-    const parts = s.split(/\s+/);
-    s = parts[parts.length - 1] ?? s;
-  }
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, '');
-}
+const SUFFIX = /^(jr|sr|ii|iii|iv|inc|llc|ltd)\.?$/i;
+const DEGREE =
+  /^(m\.?d|ph\.?\s?d|psy\.?d|ed\.?d|j\.?d|d\.?o|d\.?d\.?s|m\.?b\.?a|m\.?a|m\.?s|r\.?n|r\.?d|c\.?p\.?a|esq)\.?$/i;
+const PARTICLE = /^(van|von|der|den|de|del|della|di|da|dos|la|le|du|ter|ten|st\.?|al|el|bin|ibn)$/i;
+/** Known by one name, so "Homer, Robert Fagles" is two people. */
+const ONE_NAME =
+  /^(homer|plato|sophocles|euripides|aeschylus|aristophanes|aristotle|virgil|ovid|epictetus|dante|voltaire|confucius|laozi|rumi)$/i;
+const isInitials = (w: string) => /^(?:\p{Lu}\.?-?){1,3}$/u.test(w);
 
-/** Display-name normalization used for de-duplicating authors. */
-export function normalizeAuthorName(name: string): string {
-  let s = stripDiacritics(name).toLowerCase().trim();
-  if (s.includes(',')) {
-    const [last, first] = s.split(',', 2);
-    s = `${first ?? ''} ${last ?? ''}`;
-  }
-  return s
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
+/**
+ * Whether "a, b" is one person written "Last, First" ("Melville, Herman", "Conan Doyle, Arthur") and not
+ * two people ("Anna B. Carver, Miles Pennington").
+ */
+function isLastFirst(a: string, b: string): boolean {
+  if (SUFFIX.test(b) || DEGREE.test(b) || ONE_NAME.test(a)) return false;
+  const last = a.split(/\s+/).filter((w) => !PARTICLE.test(w));
+  const first = b.split(/\s+/);
+  if (last.length <= 1) return first.length <= 4;
+  return last.length === 2 && !last.some(isInitials) && first.slice(1).every(isInitials);
 }
 
 /** "Melville, Herman" -> "Herman Melville" (display form). */
 export function displayAuthorName(name: string): string {
   const s = name.trim().replace(/\s+/g, ' ');
   const m = /^([^,]+),\s*([^,]+)$/.exec(s);
-  if (m && !/\b(jr|sr|ii|iii|iv)\.?$/i.test(m[2]!)) return `${m[2]} ${m[1]}`;
-  return s;
+  return m && isLastFirst(m[1]!, m[2]!) ? `${m[2]} ${m[1]}` : s;
+}
+
+/** "Herman Melville" -> "melville"; "Melville, Herman" -> "melville"; "Arthur Conan Doyle" -> "doyle" */
+export function authorSurname(name: string | undefined | null): string {
+  if (!name) return '';
+  const s = displayAuthorName(stripDiacritics(name).replace(/\s*\([^)]*\)\s*/g, ' '))
+    // What is left after a comma is a suffix or another person.
+    .split(',')[0]!
+    .replace(/\b(jr|sr|ii|iii|iv|phd|md)\.?$/i, '')
+    .trim();
+  return (s.split(/\s+/).pop() ?? s).toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+/** Display-name normalization used for de-duplicating authors. */
+export function normalizeAuthorName(name: string): string {
+  return stripDiacritics(displayAuthorName(name))
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+const NOT_A_PERSON = /^(librivox|unknown|various( artists)?|audiobook)$/i;
+/** Listed as an author beside the real one. */
+const PUBLISHER = /^(the )?(great courses|teaching company)$/i;
+const AFFILIATION = /\b(university|college|institute)\b/i;
+/** What someone did, after their name: " - translator", "(foreword)". */
+const ROLE =
+  /\s+[-–—]\s+([a-z][a-z /]*)$|\s*\(((?:foreword|afterword|introduction|preface|translat|edit|contribut|illustrat|narrat|essay|adapt|author)[^)]*)\)$/;
+const MAIN_ROLE = /^(author|writer|narrator|reader|read by)/i;
+
+/**
+ * The people in one tag of an audio file or PDF, which holds them all as one text:
+ *   "Anna B. Carver, Miles Pennington"                     -> both
+ *   "Sophocles, Ivo Johnson - translator"                   -> Sophocles
+ *   "Carla Mathis, The Great Courses"                    -> Carla Mathis
+ *   "Melville, Herman"                                       -> Herman Melville
+ * Translators and writers of forewords are left out, unless they are all there is.
+ * `listed`: commas always go between people here (Audible never writes "Last, First").
+ */
+export function splitPeople(s: string | undefined, opts: { listed?: boolean } = {}): string[] {
+  const people: { name: string; main: boolean }[] = [];
+  for (const chunk of (s ?? '').split(/\s*(?:;|\/|&| and )\s*/i)) {
+    const parts = chunk
+      .split(',')
+      .map((x) => x.trim().replace(/\s+/g, ' '))
+      .filter(Boolean);
+    if (parts.length === 2 && !opts.listed && isLastFirst(parts[0]!, parts[1]!)) {
+      people.push({ name: `${parts[1]} ${parts[0]}`, main: true });
+      continue;
+    }
+    const own: typeof people = [];
+    for (const part of parts) {
+      const before = own[own.length - 1];
+      if (DEGREE.test(part)) continue;
+      if (SUFFIX.test(part) && before) {
+        before.name += ` ${part}`;
+        continue;
+      }
+      const m = ROLE.exec(part);
+      const role = m?.[1] ?? m?.[2];
+      own.push({
+        name: (m ? part.slice(0, m.index) : part).replace(/\s+(ph\.?d|m\.?d)\.?$/i, '').trim(),
+        main: !role || MAIN_ROLE.test(role),
+      });
+    }
+    people.push(...own);
+  }
+  let names = people.filter((p) => p.name && !NOT_A_PERSON.test(p.name));
+  for (const keep of [
+    (p: (typeof people)[number]) => p.main,
+    (p: (typeof people)[number]) => !PUBLISHER.test(p.name),
+    (p: (typeof people)[number]) => !AFFILIATION.test(p.name),
+  ])
+    if (names.some(keep)) names = names.filter(keep);
+  return [...new Set(names.map((p) => p.name))];
 }
 
 /** "Herman Melville" -> "Melville, Herman" */

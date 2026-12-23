@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { api, ApiError, errorMessage, qk, queryClient } from './api';
-import { sendFile } from './send-file';
+import { overHttp, sendFile } from './send-file';
 
 const EBOOKS = ['.epub', '.pdf', '.kfx', '.azw', '.azw3', '.mobi'];
 const PARTS = ['.mp3', '.m4a', '.aac', '.ogg', '.opus', '.flac'];
@@ -20,8 +20,8 @@ export interface Sending {
   fraction?: number;
   /** The connection is gone; it goes on by itself */
   offline?: boolean;
-  /** Upload ids of the files that are on the server */
-  sent?: string[];
+  /** Finished upload ids, in the same order as files, with gaps for files still to send */
+  sent?: (string | undefined)[];
   /** It failed because the connection didn't come back, so trying again helps */
   again?: boolean;
   jobId?: string;
@@ -80,7 +80,8 @@ export const clearSending = (overJobs: ReadonlySet<string> = new Set()) =>
   set(list.filter((s) => isBusy(s) || (s.state === 'job' && !overJobs.has(s.jobId!))));
 /** Try one again that failed. It goes on from where it was. */
 export function sendAgain(id: number) {
-  change(id, { state: 'waiting', text: undefined, again: false });
+  if (!list.some((s) => s.id === id && s.state === 'failed')) return;
+  change(id, { state: 'waiting', text: undefined, again: false, offline: false });
   void run();
 }
 export function stopSending() {
@@ -109,21 +110,38 @@ const lostConnection = (e: unknown) =>
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+async function stillSent(id: string): Promise<boolean> {
+  try {
+    return (await overHttp.progress(id)).finished;
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'not_found') return false;
+    throw e;
+  }
+}
+
 async function add(s: Sending, signal: AbortSignal): Promise<Partial<Sending>> {
   const total = s.files.reduce((n, f) => n + f.size, 0) || 1;
-  let ids = s.sent ?? [];
-  let before = s.files.slice(0, ids.length).reduce((n, f) => n + f.size, 0);
-  for (const f of s.files.slice(ids.length)) {
-    const id = await sendFile(
-      f,
-      ({ bytes, waiting }) =>
-        change(s.id, { fraction: Math.min(1, (before + bytes) / total), offline: waiting }),
-      signal,
-    );
+  const sent = [...(s.sent ?? [])];
+  for (const [i, id] of sent.entries()) {
+    if (id && !(await stillSent(id))) sent[i] = undefined;
     if (signal.aborted) return {};
-    ids = [...ids, id];
+  }
+  const ids: string[] = [];
+  let before = 0;
+  for (const [i, f] of s.files.entries()) {
+    const id =
+      sent[i] ??
+      (await sendFile(
+        f,
+        ({ bytes, waiting }) =>
+          change(s.id, { fraction: Math.min(1, (before + bytes) / total), offline: waiting }),
+        signal,
+      ));
+    if (signal.aborted) return {};
+    sent[i] = id;
+    ids.push(id);
     before += f.size;
-    change(s.id, { sent: ids });
+    change(s.id, { sent: [...sent], fraction: before / total });
   }
   for (;;) {
     change(s.id, { state: 'adding', text: undefined });

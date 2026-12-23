@@ -100,7 +100,8 @@ describe('sending a file', () => {
     // So the parts of an audiobook take one request each.
     await send(fileOf(5 * MB), s.wire);
     expect(s.seen.whole).toBe(2);
-  });
+    // It moves 35 MB through memory, which takes a busy CI machine more than the usual 5 seconds.
+  }, 30_000);
 
   test('after a lost connection it goes on from where the server is, and says that it waits', async () => {
     const s = serverWith({ trouble: (n) => (n === 2 ? { after: 300 * KB } : undefined) });

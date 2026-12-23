@@ -1,4 +1,5 @@
 /** What agents are told after books or editions were added: names and ids to go on with. */
+import type { BookSummary, Edition } from '@carrel/shared';
 import type { PersonCtx } from '../services/context.js';
 import { getEdition, summariesByIds } from '../services/books.js';
 import type { LibraryResult } from '../services/library-jobs.js';
@@ -27,6 +28,16 @@ async function doubts(ctx: PersonCtx, a: AddedUnit): Promise<string[]> {
   return out;
 }
 
+/** Who else sees what was just added, when the book is shared. */
+export function whoSees(book: BookSummary | undefined, e: Edition): string {
+  if (!book?.shared) return '';
+  return e.yours
+    ? e.shared
+      ? 'Everyone who sees the book sees it.'
+      : 'Only the user sees it. They can share it in the app, on the book’s page.'
+    : 'The user shares this book, so everyone on this server sees what was added.';
+}
+
 /** After add_book, add_edition or add_chapter_audio. */
 export async function addedText(ctx: PersonCtx, r: LibraryResult): Promise<string> {
   const e = await getEdition(ctx, r.editionId);
@@ -42,6 +53,7 @@ export async function addedText(ctx: PersonCtx, r: LibraryResult): Promise<strin
       `Its new edition: ${editionLine(e)}`,
       ...(await doubts(ctx, r.book)),
     );
+  if (whoSees(book, e)) lines.push(whoSees(book, e));
   if (book) lines.push(`In the app: ${appLink.book(ctx, book.id)}`);
   return lines.join('\n');
 }

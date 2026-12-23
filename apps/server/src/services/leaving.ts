@@ -13,6 +13,7 @@
  */
 import type { PersonCtx, SystemCtx } from './context.js';
 import { forPerson } from './context.js';
+import { audienceOfBook } from './access.js';
 import { deleteBook } from './catalog.js';
 import { forgetNotes } from './derived.js';
 import { dropEdition } from './editions.js';
@@ -21,6 +22,7 @@ import { keepUnshared } from './keep-own.js';
 import { clearRemovedFolder, lockBooks, writeBookJson } from './library.js';
 import { retention } from './people.js';
 import { READ_ALONG, TRANSCRIPT } from '../db/schema.js';
+import { publish } from '../lib/events.js';
 import { notFound } from '../lib/http.js';
 import { log } from '../lib/log.js';
 
@@ -102,6 +104,14 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
 const noteInFolder = (ctx: SystemCtx, book: string) =>
   writeBookJson(ctx, book).catch((e) => log.warn('book.json write failed', { error: String(e) }));
 
+/** Everyone who sees the book hears that someone else's name is on it now. */
+const tellReaders = (ctx: SystemCtx, book: string) =>
+  publish(
+    ctx.sql,
+    { type: 'library', data: { reason: 'book_updated', bookId: book } },
+    audienceOfBook(ctx, book),
+  );
+
 /** Books they shared go to whoever runs the server, with what was made for them. (Not from their trash: those nobody sees.) */
 async function passOnBooks(ctx: SystemCtx, id: string): Promise<void> {
   const shared = await ctx.sql<{ id: string }[]>`
@@ -122,6 +132,7 @@ async function passOnBooks(ctx: SystemCtx, id: string): Promise<void> {
     });
     await noteInFolder(ctx, book);
     if (kept) await noteInFolder(ctx, kept.bookId);
+    await tellReaders(ctx, book);
   }
 }
 
@@ -143,6 +154,7 @@ async function passOnEditions(ctx: SystemCtx, id: string): Promise<void> {
           and not exists (select 1 from editions e where e.id = any(i.sources) and e.added_by = ${id}::uuid)`;
     });
     await noteInFolder(ctx, book);
+    await tellReaders(ctx, book);
   }
 }
 

@@ -31,7 +31,7 @@ beforeEach(resetWithThree);
 
 // (The other two are alike.)
 describe.each(['owner', 'third'] as const)('%s, using their own library', (name) => {
-  it('can do everything with it, and nobody else sees, hears or loses anything', async () => {
+  it('can do everything with it, and nobody else sees, hears or loses anything but what is shared', async () => {
     const heard = await hearing(name, async (during) => {
       for (const r of routes) {
         const { p, l, marks } = world(name);
@@ -57,7 +57,12 @@ describe.each(['owner', 'third'] as const)('%s, using their own library', (name)
     });
     for (const n of NAMES)
       if (n === name) expect(heard[n].length, n).toBeGreaterThan(15);
-      else expect(heard[n], n).toEqual([]);
+      // (But for the one time a book is shared with them.)
+      else
+        expect(
+          heard[n].map((e) => (e.data as any).reason),
+          n,
+        ).toEqual(['book_shared']);
   });
 
   it('can do everything with it through an agent', async () => {

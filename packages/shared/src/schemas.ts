@@ -113,6 +113,9 @@ export const AudioSegment = z.object({
  */
 export const EditionExtent = z.enum(['full', 'excerpt', 'adaptation', 'companion']);
 
+/** Someone else on this server, by name: whoever shared a book, or a file on it. (Level 7) */
+export const Sharer = z.object({ id, name: z.string() });
+
 export const Edition = z.object({
   id,
   kind: EditionKind,
@@ -153,6 +156,15 @@ export const Edition = z.object({
    * nobody else sees it, also when it's shared.
    */
   hiddenByOwner: z.boolean().optional(),
+  /** Addition: who added it, when that is neither this person nor the book's owner. Only they can change it. */
+  addedBy: Sharer.optional(),
+  /** Addition: true when this person added it to someone else's book, so they can change it. */
+  yours: z.boolean().optional(),
+  /**
+   * Addition: true when whoever added it to someone else's book lets everyone who sees the book see it. Absent on
+   * what came with the book, which everyone who sees the book sees.
+   */
+  shared: z.boolean().optional(),
   /** Addition: set when this isn't the full book. It then never counts as the reader's place in it. */
   extent: EditionExtent.optional(),
   /** Addition: true when it was a book of its own before it was moved into this one. */
@@ -233,6 +245,10 @@ export const BookSummary = z.object({
   coverInk: z.string().optional(),
   /** Addition: the cover's width divided by its height (1 = square, as most audiobook art). */
   coverAspect: z.number().optional(),
+  /** Addition: true when everyone on this server sees it. */
+  shared: z.boolean().optional(),
+  /** Addition: whose it is, when it's someone else's. Only they can change or remove it. */
+  sharedBy: Sharer.optional(),
 });
 
 export const Jump = z.object({
@@ -749,6 +765,10 @@ export const LibraryHome = z.object({
   needsLookCount: z.number(),
   /** Addition: books in the trash. */
   trashCount: z.number().optional(),
+  /** Addition: how many of `total` are this person's own. */
+  ownCount: z.number().optional(),
+  /** Addition: everyone who shares books here, this person too, and how many. Empty when nothing is shared. */
+  sharing: z.array(Sharer.extend({ bookCount: z.number() })).optional(),
 });
 
 // ---------------------------------------------------------------- Trash (addition)
@@ -811,10 +831,16 @@ export const StorageStatus = z.object({
 /** added = newest first; opened = the book read or listened to last first (Addition). */
 export const BookSort = z.enum(['title', 'added', 'author', 'opened']);
 
+/** mine = the viewer's own books, shared or not; shared = those everyone here sees, the viewer's too (Addition). */
+export const BooksOf = z.enum(['mine', 'shared']);
+
 export const BooksQuery = z.object({
   q: z.string().optional(),
   author: z.string().optional(),
   shelf: z.string().optional(),
+  whose: BooksOf.optional(),
+  /** Addition: only the books this person shares. */
+  sharedBy: z.string().uuid().toLowerCase().optional(),
   sort: BookSort.optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
   offset: z.coerce.number().int().min(0).optional(),
@@ -841,9 +867,20 @@ export const ShelvesResponse = z.object({ items: z.array(Shelf) });
 export const CreateShelfRequest = z.object({ name: z.string().trim().min(1).max(200) });
 /** Addition: rename a shelf. */
 export const PatchShelfRequest = CreateShelfRequest;
+/** Addition: let everyone on this server see books of one's own, or keep them to oneself again. */
+export const ShareBooksRequest = z.object({
+  bookIds: z.array(z.string().uuid().toLowerCase()).min(1).max(500),
+  shared: z.boolean(),
+});
+/** Those that couldn't be done just now, and are as they were. */
+export const ShareBooksResponse = z.object({ failed: z.array(z.string()) });
+/** Addition: let everyone who sees the book see a file one added to it, or keep that to oneself again. */
+export const ShareEditionRequest = z.object({ shared: z.boolean() });
+/** Addition: hide a file that someone else shared on one's own book, or show it again. */
+export const HideEditionRequest = z.object({ hidden: z.boolean() });
 /** Addition: move other books into a book, as something that goes with it or as the same book. */
 export const MoveIntoBookRequest = z.object({
-  bookIds: z.array(z.string().uuid()).min(1).max(100),
+  bookIds: z.array(z.string().uuid().toLowerCase()).min(1).max(100),
   /**
    * What the moved books are to this one. companion (the default), excerpt and adaptation show under
    * Study; full = the same book in another format.
@@ -889,7 +926,7 @@ export const CreateSourceRequest = z.object({
   label: z.string().trim().max(200).optional(),
   kind: SourceKind.optional(),
   /** Addition (level 6): whose library its books go to; the asking person's when left out */
-  personId: z.string().uuid().optional(),
+  personId: z.string().uuid().toLowerCase().optional(),
 });
 export const BrowseQuery = z.object({ path: z.string().optional() });
 export const BrowseResponse = z.object({
@@ -1016,7 +1053,7 @@ export const Upload = z.object({
 
 const uploadRef = z.object({
   /** An upload id from POST /uploads */
-  upload: z.string(),
+  upload: z.string().toLowerCase(),
   /** Track or chapter title; defaults to the file's own */
   title: z.string().trim().min(1).max(500).optional(),
   /** Chapter audio: where this file came from, when it differs from the edition */
@@ -1089,7 +1126,7 @@ export const NewDerivedVersionRequest = z.object({
   format: derivedFormat,
   /** Inline content (up to 2 MB); or `upload` for a file */
   body: z.string().max(2_000_000).optional(),
-  upload: z.string().optional(),
+  upload: z.string().toLowerCase().optional(),
   title: z.string().trim().min(1).max(500).optional(),
   reaches: z.number().min(0).max(1).nullable().optional(),
 });
@@ -1098,7 +1135,7 @@ export const CreateDerivedRequest = NewDerivedVersionRequest.extend({
   kind: derivedKind,
   title: z.string().trim().min(1).max(500),
   scope: DerivedScope.optional(),
-  sources: z.array(z.string()).max(20).optional(),
+  sources: z.array(z.string().toLowerCase()).max(20).optional(),
 });
 
 export const PatchDerivedRequest = z.object({
@@ -1285,7 +1322,11 @@ export const OAuthDecisionResponse = z.object({ redirectTo: z.string() });
 
 // SSE events on GET /events
 export const LibraryEvent = z.object({
-  /** `helped` (level 6): GET /me says something new, `helpedAt`. */
+  /**
+   * `helped` (level 6): GET /me says something new, `helpedAt`.
+   * `book_shared`, `book_unshared` (level 7): without a `bookId` it's about several books. What someone had on one
+   * that isn't shared any more may be in a book of their own now.
+   */
   reason: z.string(),
   bookId: z.string().optional(),
 });
@@ -1309,6 +1350,7 @@ export type AlignmentResponse = z.infer<typeof AlignmentResponse>;
 export type Edition = z.infer<typeof Edition>;
 export type BookProgressSummary = z.infer<typeof BookProgressSummary>;
 export type BookSummary = z.infer<typeof BookSummary>;
+export type Sharer = z.infer<typeof Sharer>;
 export type Jump = z.infer<typeof Jump>;
 export type DeckRef = z.infer<typeof DeckRef>;
 export type BookDetail = z.infer<typeof BookDetail>;
@@ -1377,6 +1419,7 @@ export type Backup = z.infer<typeof Backup>;
 export type BackupsResponse = z.infer<typeof BackupsResponse>;
 export type StorageStatus = z.infer<typeof StorageStatus>;
 export type BookSort = z.infer<typeof BookSort>;
+export type BooksOf = z.infer<typeof BooksOf>;
 export type BooksQuery = z.input<typeof BooksQuery>;
 export type BooksResponse = z.infer<typeof BooksResponse>;
 export type PatchBookRequest = z.infer<typeof PatchBookRequest>;
@@ -1387,6 +1430,10 @@ export type ShelvesResponse = z.infer<typeof ShelvesResponse>;
 export type CreateShelfRequest = z.infer<typeof CreateShelfRequest>;
 export type PatchShelfRequest = z.infer<typeof PatchShelfRequest>;
 export type MoveIntoBookRequest = z.input<typeof MoveIntoBookRequest>;
+export type ShareBooksRequest = z.infer<typeof ShareBooksRequest>;
+export type ShareBooksResponse = z.infer<typeof ShareBooksResponse>;
+export type ShareEditionRequest = z.infer<typeof ShareEditionRequest>;
+export type HideEditionRequest = z.infer<typeof HideEditionRequest>;
 export type ShelfBookRequest = z.infer<typeof ShelfBookRequest>;
 export type TocResponse = z.infer<typeof TocResponse>;
 export type AudioResponse = z.infer<typeof AudioResponse>;

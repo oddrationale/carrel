@@ -15,7 +15,16 @@ import { bringBack, removePerson } from '../src/services/people.js';
 import { hideEdition, shareBook, shareEdition } from '../src/services/sharing.js';
 import { moveToBucket } from '../src/services/storage.js';
 import { runScan } from '../src/worker/index.js';
-import { addTo, filesAreRight, finds, place, rowsAreRight, shelfOf, sweep } from './added-world.js';
+import {
+  addTo,
+  filesAreRight,
+  finds,
+  hears,
+  place,
+  rowsAreRight,
+  shelfOf,
+  sweep,
+} from './added-world.js';
 import {
   asOther,
   asOwner,
@@ -190,7 +199,14 @@ describe.each(['on disk', 'in the bucket'] as const)(
 
     it('what they shared stays, all else of theirs goes, and the others keep everything', async () => {
       await removedFor(31);
-      expect(await run()).toBe(1);
+      const heard = await hears(async () => expect(await run()).toBe(1));
+      // Another name is on what they shared now, for everyone.
+      for (const book of [gift, library.book])
+        expect(
+          heard
+            .filter(([, e]) => e.reason === 'book_updated' && e.bookId === book)
+            .map(([name]) => name),
+        ).toEqual(expect.arrayContaining(['owner', 'reader']));
       await whatStays();
       const files = await ctx.sql`select 1 from files`;
       expect(files).toHaveLength(FILES);

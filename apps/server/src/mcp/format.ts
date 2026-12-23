@@ -16,12 +16,20 @@ export function clock(ms: number): string {
 export const authorsOf = (b: { authors: { name: string }[] }) =>
   b.authors.map((a) => a.name).join(', ') || 'Unknown author';
 
+/** Who else sees a book, when anyone does. */
+export const sharingOf = (b: BookSummary): string =>
+  b.sharedBy
+    ? `shared by ${b.sharedBy.name}, only they can change it`
+    : b.shared
+      ? 'the user shares it with everyone on this server'
+      : '';
+
 export function bookLine(b: BookSummary): string {
   const kinds = [b.hasEbook && 'ebook', b.hasAudiobook && 'audiobook'].filter(Boolean).join(' + ');
   const place = b.progress
     ? ` · ${b.progress.kind === 'ebook' ? 'reading' : 'listening'}, ${percent(b.progress.fraction)} (${b.progress.label})`
     : '';
-  return `- “${b.title}” by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place} · book_id: ${b.id}`;
+  return `- “${b.title}” by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place}${sharingOf(b) ? ` · ${sharingOf(b)}` : ''} · book_id: ${b.id}`;
 }
 
 export const madeLine = (p: Provenance | undefined): string => {
@@ -29,13 +37,24 @@ export const madeLine = (p: Provenance | undefined): string => {
   return p?.costUsd ? `${s}, cost $${p.costUsd.toFixed(2)}` : s;
 };
 
+/** Whose file it is, when it isn't the book's own, and who else sees it. */
+function addedOf(e: Edition): string {
+  if (e.hiddenByOwner) return 'the user added it, and the book’s owner hides it from others';
+  if (e.yours)
+    return e.shared
+      ? 'the user added it and shares it with everyone who sees the book'
+      : 'the user added it, and only they see it';
+  const who = e.addedBy ? `${e.addedBy.name} added it` : '';
+  if (e.hidden) return `${who || 'someone else added it'} and the user hid it`;
+  return who && `${who}, only they can change it`;
+}
+
 export function editionLine(e: Edition): string {
   const parts = [
     `“${e.title}”`,
     editionName({ ...e, extent: 'full' }),
     extentLabel(e) ? `${extentLabel(e).toLowerCase()}, not the full book` : '',
-    e.hidden ? 'someone else added it and the user hid it' : '',
-    e.hiddenByOwner ? 'the user added it, and the book’s owner hides it from others' : '',
+    addedOf(e),
     e.kind === 'ebook' ? (e.pageCount ? `${e.pageCount} pages` : '') : '',
     e.kind === 'audiobook' ? `${clock(e.durationMs ?? 0)} long, ${e.format.toUpperCase()}` : '',
     e.hasTranscript ? 'has a transcript' : '',

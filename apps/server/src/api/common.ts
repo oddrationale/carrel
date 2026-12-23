@@ -45,7 +45,8 @@ export const optionalBodyOf = <T extends z.ZodType>(schema: T) => ({
   body: { content: { 'application/json': { schema } }, required: false },
 });
 
-export const IdParam = z.object({ id: z.string().uuid() });
+/** (An id may come in capitals. The database gives them without, and they are compared.) */
+export const IdParam = z.object({ id: z.string().uuid().toLowerCase() });
 
 export function newRouter() {
   return new OpenAPIHono<AppEnv>({

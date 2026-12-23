@@ -15,7 +15,7 @@ import { HttpError, notFound } from '../lib/http.js';
 import { mimeFor } from './static.js';
 import { log } from '../lib/log.js';
 
-const uuid = z.string().uuid();
+const uuid = z.string().uuid().toLowerCase();
 /** The player asks for the next track with the address it got at the start, so that lasts a day's listening. */
 const LISTENING_MS = 12 * 3600_000;
 

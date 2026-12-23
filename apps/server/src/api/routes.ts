@@ -91,9 +91,12 @@ import {
 } from '../services/study.js';
 
 const ok = { ok: true as const };
-const EditionParam = z.object({ editionId: z.string().uuid() });
-const CardParam = z.object({ cardId: z.string().uuid() });
-const ShelfBookParam = z.object({ id: z.string().uuid(), bookId: z.string().uuid() });
+const EditionParam = z.object({ editionId: z.string().uuid().toLowerCase() });
+const CardParam = z.object({ cardId: z.string().uuid().toLowerCase() });
+const ShelfBookParam = z.object({
+  id: z.string().uuid().toLowerCase(),
+  bookId: z.string().uuid().toLowerCase(),
+});
 
 export function apiRoutes() {
   const r = newRouter();

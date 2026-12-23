@@ -185,7 +185,7 @@ describe('every route', () => {
     expect(await everything()).toEqual(before);
   });
 
-  it('works for the owner, and nobody else hears of it', async () => {
+  it('works for the owner, and nobody else hears of it but when a book is shared', async () => {
     const heard: LiveEvent[] = [];
     const own: LiveEvent[] = [];
     const stops = [
@@ -206,7 +206,7 @@ describe('every route', () => {
     }
     await settle();
     for (const stop of stops) stop();
-    expect(heard).toEqual([]);
+    expect(heard.map((e) => (e.data as any).reason)).toEqual(['book_shared']);
     expect(own.length).toBeGreaterThan(20);
   });
 });

@@ -13,12 +13,15 @@ import {
   changeBook,
   changeEdition,
   followsBook,
+  onlyMe,
   ownBook,
   ownDerived,
+  sharedBook,
+  within,
 } from './access.js';
 import { READ_ALONG, TRANSCRIPT, type StoredWasBook } from '../db/schema.js';
-import { publish } from '../lib/events.js';
-import { badRequest, conflict, notFound } from '../lib/http.js';
+import { publish, type Audience } from '../lib/events.js';
+import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/normalize.js';
 import { bookDetail } from './books.js';
@@ -49,6 +52,35 @@ interface BookRow {
   cover_sm_path: string | null;
   cover_aspect: number | null;
   cover_from: string | null;
+}
+
+/** For what agents do: refuse whatever would change who sees something. Only someone in the app decides that. */
+export interface KeepSharing {
+  keepSharing?: boolean;
+}
+
+/** Books joined with one that others see or don't see, unlike them, would be shared by it, or no longer. */
+async function sameSharing(ctx: PersonCtx, intoBookId: string, fromBookIds: string[]) {
+  const [b] = await ctx.sql<{ title: string; shared: boolean }[]>`
+    select b.title, ${sharedBook(ctx, 'b')} as shared from books b where b.id = any(${fromBookIds}::uuid[])
+      and ${ownBook(ctx, 'b')} and ${sharedBook(ctx, 'b')} is distinct from
+        (select ${sharedBook(ctx, 'i')} from books i where i.id = ${intoBookId}::uuid)
+    order by b.sort_title limit 1`;
+  if (b)
+    throw forbidden(
+      b.shared
+        ? `Everyone on this server sees “${b.title}”, but not the book it would go into. Moving it would keep it from them, which only the user can do, in the app.`
+        : `Only the user sees “${b.title}”, but everyone on this server sees the book it would go into. Moving it would share it, which only the user can do, in the app.`,
+    );
+}
+
+/**
+ * Tell everyone who saw what was moved. Which book it's in now is said only when all of them see that book: to anyone
+ * else it would say that there is one.
+ */
+async function tellMoved(ctx: PersonCtx, reason: string, bookId: string, to: Audience) {
+  const seen = within(to, await audienceOfBook(ctx, bookId));
+  await publish(ctx.sql, { type: 'library', data: { reason, ...(seen ? { bookId } : {}) } }, to);
 }
 
 /** A book of the viewer's, whole. */
@@ -89,6 +121,7 @@ export async function mergeBooks(
   fromBookId: string,
   intoBookId: string,
   as: EditionExtent = 'full',
+  { keepSharing }: KeepSharing = {},
 ): Promise<void> {
   if (fromBookId === intoBookId) return;
   const [folder, kept] = await movingFiles(ctx, async (tx, moves) => {
@@ -96,6 +129,7 @@ export async function mergeBooks(
     const now = { ...ctx, sql: tx };
     const from = await bookToMove(now, fromBookId);
     const into = await bookToMove(now, intoBookId);
+    if (keepSharing) await sameSharing(now, intoBookId, [fromBookId]);
     const kept =
       locked.get(fromBookId)!.shared_at && !locked.get(intoBookId)!.shared_at
         ? await keepOwn(tx, moves, locked.get(fromBookId)!)
@@ -183,6 +217,7 @@ export async function moveIntoBook(
   intoBookId: string,
   fromBookIds: string[],
   as: EditionExtent,
+  how: KeepSharing = {},
 ): Promise<BookDetail> {
   const ids = [...new Set(fromBookIds)];
   if (ids.includes(intoBookId)) throw badRequest('A book can’t be moved into itself.');
@@ -191,13 +226,10 @@ export async function moveIntoBook(
     await bookToMove(ctx, id);
     await assertNoActiveJob(ctx, id);
   }
+  if (how.keepSharing) await sameSharing(ctx, intoBookId, ids);
   const audience = await audienceOfBook(ctx, intoBookId, ...ids);
-  for (const id of ids) await mergeBooks(ctx, id, intoBookId, as);
-  void publish(
-    ctx.sql,
-    { type: 'library', data: { reason: 'books_merged', bookId: intoBookId } },
-    audience,
-  );
+  for (const id of ids) await mergeBooks(ctx, id, intoBookId, as, how);
+  void tellMoved(ctx, 'books_merged', intoBookId, audience);
   log.info('books moved into another', { bookId: intoBookId, books: ids.length, as });
   return bookDetail(ctx, intoBookId);
 }
@@ -206,15 +238,17 @@ export async function moveIntoBook(
  * Make an edition a book of its own, with what it had if it was one before. It is the viewer's, and private, also
  * when they had added the edition to someone else's book.
  */
-export async function separateEdition(ctx: PersonCtx, editionId: string): Promise<BookDetail> {
-  const { sql } = ctx;
+export async function separateEdition(
+  ctx: PersonCtx,
+  editionId: string,
+  { keepSharing }: KeepSharing = {},
+): Promise<BookDetail> {
   const e = await changeEdition(ctx, editionId);
   if (await isOnlyEdition(ctx, editionId))
     throw conflict('This is the book’s only edition, so it’s a book already.', 'last_edition');
   await assertNoActiveJob(ctx, e.book_id);
-  const audience = await audienceOfEdition(ctx, editionId);
   const id = randomUUID();
-  const from = await movingFiles(ctx, async (tx, moves) => {
+  const [from, audience] = await movingFiles(ctx, async (tx, moves) => {
     const now = { ...ctx, sql: tx };
     const { book_id } = await changeEdition(now, editionId);
     const book = (await lockBooks(tx, book_id)).get(book_id);
@@ -223,6 +257,12 @@ export async function separateEdition(ctx: PersonCtx, editionId: string): Promis
       throw conflict('This edition was just moved. Try again.', 'moved');
     if (await isOnlyEdition(now, editionId))
       throw conflict('This is the book’s only edition, so it’s a book already.', 'last_edition');
+    const audience = await audienceOfEdition(now, editionId);
+    // (A hidden one is still seen by the book's owner.)
+    if (keepSharing && !within(audience, onlyMe(ctx)))
+      throw forbidden(
+        'Someone else on this server sees this edition too. As a book of its own only the user would, and only the user can do that, in the app.',
+      );
     const [row] = await tx<{ title: string; was_book: StoredWasBook | null }[]>`
       select title, was_book from editions where id = ${editionId}::uuid`;
     const was = row!.was_book;
@@ -267,17 +307,13 @@ export async function separateEdition(ctx: PersonCtx, editionId: string): Promis
     await tx`update books b set updated_at = now() where b.id = ${book_id}::uuid and ${ownBook(ctx, 'b')}`;
     await tx`update needs_look set status = 'resolved', resolved_at = now()
       where status = 'open' and edition_id = ${editionId}::uuid`;
-    return book_id;
+    return [book_id, audience] as const;
   });
   for (const b of [id, from])
     await writeBookJson(ctx, b).catch((err) =>
       log.warn('book.json write failed', { error: String(err) }),
     );
-  void publish(
-    sql,
-    { type: 'library', data: { reason: 'edition_separated', bookId: id } },
-    audience,
-  );
+  void tellMoved(ctx, 'edition_separated', id, audience);
   log.info('edition made a book of its own', { bookId: id, from, editionId });
   return bookDetail(ctx, id);
 }

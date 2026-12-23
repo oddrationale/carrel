@@ -6,8 +6,11 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect } from 'vite-plus/test';
+import { expect, vi } from 'vite-plus/test';
+import type { LiveEvent } from '../src/lib/events.js';
 import { Bucket } from '../src/lib/s3.js';
+import { mayHear } from '../src/services/access.js';
+import { lockBooks } from '../src/services/library.js';
 import { shareBook, shareEdition } from '../src/services/sharing.js';
 import { moveToBucket, sweepBucket } from '../src/services/storage.js';
 import {
@@ -20,6 +23,8 @@ import {
   owner,
   reset,
   sendEpub,
+  settle,
+  third,
 } from './access-world.js';
 import type { FakeS3 } from './fake-s3.js';
 import { MARK, sound } from './full-library.js';
@@ -230,6 +235,49 @@ export async function ownBookOf(as: As, title = `${MARK} Nights`): Promise<strin
   const found = items.filter((b: any) => b.title === title);
   expect(found).toHaveLength(1);
   return found[0].id;
+}
+
+// ---------------------------------------------------------------------------- live, and at once
+
+/** The live updates each of the three gets while this runs. */
+export async function hears(work: () => Promise<unknown>) {
+  // (What was said before has arrived.)
+  await settle();
+  const heard: [string, LiveEvent][] = [];
+  const stops = Object.entries({ owner, adder: other, reader: third }).map(([name, p]) =>
+    ctx.hub!.subscribe(mayHear(p.ctx), (e) => heard.push([name, e])),
+  );
+  await work();
+  await settle();
+  for (const stop of stops) stop();
+  return heard.map(([name, e]) => [name, e.data] as [string, { reason: string; bookId?: string }]);
+}
+
+/** Who of them hears of the library while this runs, for this reason. */
+export const whoHears = async (reason: string, work: () => Promise<unknown>) =>
+  (await hears(work)).filter(([, e]) => e.reason === reason).map(([name]) => name);
+
+/** Wait until this many are waiting for a lock. */
+export const waiting = (n: number) =>
+  vi.waitFor(
+    async () => {
+      const [r] = await ctx.sql<{ n: number }[]>`
+        select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
+      expect(r!.n).toBe(n);
+    },
+    { timeout: 20_000, interval: 20 },
+  );
+/** Do these at once, with the book held until each of them waits for it, in this order. */
+export async function inTurn(...work: (() => Promise<unknown>)[]) {
+  const running: Promise<unknown>[] = [];
+  await ctx.sql.begin(async (tx) => {
+    await lockBooks(tx, library.book);
+    for (const [i, w] of work.entries()) {
+      running.push(w().catch((e: unknown) => e));
+      await waiting(i + 1);
+    }
+  });
+  return Promise.all(running);
 }
 
 // ---------------------------------------------------------------------------- in one piece

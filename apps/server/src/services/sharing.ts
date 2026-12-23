@@ -2,75 +2,171 @@
  * Sharing books, and the files people add to them, with everyone on this server. Notes and flashcards are never
  * shared.
  *
- * No route or tool leads here yet: sharing gets its screens in a later release (issue #41), and with one person
- * on a server it would do nothing. test/access-declared.test.ts keeps it that way.
+ * Only someone in the app does this: api/library-routes.ts leads here, and no access token or agent tool does
+ * (test/access-declared.test.ts). Tools that would change who sees something refuse (`keepSharing` in
+ * move-editions.ts).
+ *
+ * What others kept when a book is no longer shared isn't told to its owner: it would say who has something private.
  */
+import type postgres from 'postgres';
 import type { PersonCtx } from './context.js';
 import {
   audienceOfBook,
   audienceOfEdition,
   changeBook,
   changeEdition,
+  either,
   seeEdition,
 } from './access.js';
-import { badRequest, notFound } from '../lib/http.js';
+import { badRequest } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
+import { log } from '../lib/log.js';
 import { movingFiles } from './file-moves.js';
 import { keepOwn, type Kept } from './keep-own.js';
-import { lockBooks, writeBookJson } from './library.js';
+import { holdBookOf, lockBooks, writeBookJson, type LockedBook } from './library.js';
 
-function changed(ctx: PersonCtx, reason: string, bookId: string, to: Audience) {
-  void writeBookJson(ctx, bookId).catch(() => {});
-  void publish(ctx.sql, { type: 'library', data: { reason, bookId } }, to);
+const tell = (ctx: PersonCtx, reason: string, to: Audience, bookId?: string) =>
+  void publish(ctx.sql, { type: 'library', data: { reason, ...(bookId ? { bookId } : {}) } }, to);
+
+/** A book of the viewer's, which nothing else changes until this transaction is over. */
+async function lockOwn(now: PersonCtx, id: string): Promise<LockedBook> {
+  await changeBook(now, id);
+  const [book] = (await lockBooks(now.sql, id)).values();
+  // (Again, now that it stays as it is.)
+  await changeBook(now, id);
+  return book!;
+}
+
+/** Who hears of it, or null when it was shared already. */
+const share = (ctx: PersonCtx, id: string): Promise<Audience | null> =>
+  ctx.sql.begin(async (q) => {
+    const tx = q as unknown as postgres.Sql;
+    const now = { ...ctx, sql: tx };
+    const book = await lockOwn(now, id);
+    if (book.shared_at) return null;
+    await tx`update books set shared_at = now() where id = ${id}::uuid`;
+    return audienceOfBook(now, id);
+  }) as Promise<Audience | null>;
+
+/** Who saw it until now, or null when it wasn't shared; and who goes on with something in a book of their own. */
+async function stopSharing(
+  ctx: PersonCtx,
+  id: string,
+): Promise<{ to: Audience | null; kept: Kept[] }> {
+  const done = await movingFiles(ctx, async (tx, moves) => {
+    const now = { ...ctx, sql: tx };
+    const book = await lockOwn(now, id);
+    if (!book.shared_at) return { to: null, kept: [] };
+    const to = await audienceOfBook(now, id);
+    await tx`update books set shared_at = null where id = ${id}::uuid`;
+    return { to, kept: await keepOwn(tx, moves, book) };
+  });
+  if (done.to)
+    for (const b of [id, ...done.kept.map((k) => k.bookId)])
+      await writeBookJson(ctx, b).catch(() => {});
+  return done;
 }
 
 /** Let everyone on the server see a book of the viewer's. Files that others add stay theirs to share. */
 export async function shareBook(ctx: PersonCtx, id: string): Promise<void> {
-  await changeBook(ctx, id);
-  await ctx.sql`update books set shared_at = coalesce(shared_at, now()) where id = ${id}::uuid`;
-  changed(ctx, 'book_shared', id, await audienceOfBook(ctx, id));
+  const to = await share(ctx, id);
+  if (to) tell(ctx, 'book_shared', to, id);
 }
 
 /** Keep a book of the viewer's to themselves again. Whoever added something to it goes on with that in a book of their own. */
 export async function stopSharingBook(ctx: PersonCtx, id: string): Promise<Kept[]> {
-  await changeBook(ctx, id);
-  const audience = await audienceOfBook(ctx, id);
-  const kept = await movingFiles(ctx, async (tx, moves) => {
-    const book = (await lockBooks(tx, id)).get(id);
-    if (!book) throw notFound('Book not found.');
-    await tx`update books set shared_at = null where id = ${id}::uuid`;
-    return keepOwn(tx, moves, book);
-  });
-  for (const k of kept) await writeBookJson(ctx, k.bookId).catch(() => {});
-  changed(ctx, 'book_unshared', id, audience);
+  const { to, kept } = await stopSharing(ctx, id);
+  if (to) tell(ctx, 'book_unshared', to, id);
   return kept;
 }
 
-/** An edition that someone added to another's book. What came with a book goes with it. */
-async function bookOfAdded(ctx: PersonCtx, id: string, showing = false): Promise<string> {
-  const { book_id } = await seeEdition(ctx, id);
+/**
+ * The same for several books. When one of them isn't the viewer's, nothing happens to any. Otherwise they go one by
+ * one, so a book whose files can't be moved just now doesn't hold up the others: the answer says which those are.
+ */
+export async function shareBooks(
+  ctx: PersonCtx,
+  bookIds: string[],
+  on: boolean,
+): Promise<{ failed: string[] }> {
+  const ids = [...new Set(bookIds)];
+  for (const id of ids) await changeBook(ctx, id);
+  const failed: string[] = [];
+  let to: Audience = { people: [] };
+  let changed = 0;
+  let error: unknown;
+  for (const id of ids)
+    try {
+      const heard = on ? await share(ctx, id) : (await stopSharing(ctx, id)).to;
+      if (!heard) continue;
+      to = either(to, heard);
+      changed++;
+    } catch (e) {
+      error = e;
+      failed.push(id);
+      log.warn('could not change who sees a book', { bookId: id, shared: on, error: String(e) });
+    }
+  if (changed)
+    tell(ctx, on ? 'book_shared' : 'book_unshared', to, ids.length === 1 ? ids[0] : undefined);
+  if (failed.length === ids.length) throw error;
+  return { failed };
+}
+
+/**
+ * Change who sees an edition, once nothing else can move it to another book or do the same. `may` checks that the
+ * viewer can, and `set` does it. Whoever saw it before hears of it, and whoever does now.
+ */
+async function changeWhoSees(
+  ctx: PersonCtx,
+  id: string,
+  may: (now: PersonCtx, bookId: string) => Promise<unknown>,
+  set: (tx: postgres.Sql) => Promise<unknown>,
+): Promise<void> {
+  const { bookId, to } = (await ctx.sql.begin(async (q) => {
+    const tx = q as unknown as postgres.Sql;
+    const now = { ...ctx, sql: tx };
+    const book = await holdBookOf(tx, async () => (await seeEdition(now, id)).book_id);
+    await tx`select 1 from editions where id = ${id}::uuid for update`;
+    // (Again, now that nobody else can change it.)
+    await seeEdition(now, id);
+    await may(now, book.id);
+    const before = await audienceOfEdition(now, id);
+    await set(tx);
+    return { bookId: book.id, to: either(before, await audienceOfEdition(now, id)) };
+  })) as { bookId: string; to: Audience };
+  await writeBookJson(ctx, bookId).catch(() => {});
+  tell(ctx, 'edition_changed', to, bookId);
+}
+
+/** What came with a book goes with it, but for a hidden file that its owner was left with (leaving.ts). */
+async function checkAdded(ctx: PersonCtx, id: string, showing = false): Promise<void> {
   const [e] =
     await ctx.sql`select 1 from editions where id = ${id}::uuid and (added_by is not null or (${showing} and hidden_at is not null))`;
   if (!e) throw badRequest('This came with the book, so it’s shared when the book is.');
-  return book_id;
 }
 
 /** Let everyone who sees the book see a file the viewer added to it, or take that back. It doesn't undo hiding. */
-export async function shareEdition(ctx: PersonCtx, id: string, on: boolean): Promise<void> {
-  const bookId = await bookOfAdded(ctx, id);
-  await changeEdition(ctx, id);
-  const before = await audienceOfEdition(ctx, id);
-  await ctx.sql`
-    update editions set shared_at = ${on ? ctx.sql`coalesce(shared_at, now())` : null} where id = ${id}::uuid`;
-  changed(ctx, 'edition_changed', bookId, on ? await audienceOfEdition(ctx, id) : before);
-}
+export const shareEdition = (ctx: PersonCtx, id: string, on: boolean): Promise<void> =>
+  changeWhoSees(
+    ctx,
+    id,
+    async (now) => {
+      await checkAdded(now, id);
+      await changeEdition(now, id);
+    },
+    (tx) => tx`
+      update editions set shared_at = ${on ? tx`coalesce(shared_at, now())` : null} where id = ${id}::uuid`,
+  );
 
 /** Keep a file that someone shared on the viewer's book from everyone but them and whoever added it, or undo that. */
-export async function hideEdition(ctx: PersonCtx, id: string, on: boolean): Promise<void> {
-  const bookId = await bookOfAdded(ctx, id, !on);
-  await changeBook(ctx, bookId);
-  const before = await audienceOfEdition(ctx, id);
-  await ctx.sql`
-    update editions set hidden_at = ${on ? ctx.sql`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`;
-  changed(ctx, 'edition_changed', bookId, on ? before : await audienceOfEdition(ctx, id));
-}
+export const hideEdition = (ctx: PersonCtx, id: string, on: boolean): Promise<void> =>
+  changeWhoSees(
+    ctx,
+    id,
+    async (now, bookId) => {
+      await checkAdded(now, id, !on);
+      await changeBook(now, bookId);
+    },
+    (tx) => tx`
+      update editions set hidden_at = ${on ? tx`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`,
+  );

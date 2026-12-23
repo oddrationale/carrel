@@ -220,7 +220,7 @@ describe('whether a pull request may merge itself', () => {
     expect(said('Focused review of abcdef1: incomplete')).toHaveLength(1);
     expect(said('Looks good')).toHaveLength(1);
     expect(said(`Focused review of ${HEAD}: nothing found.`)).toEqual([]);
-    expect(said('Focused review of 1234567: nothing found.')).toHaveLength(1);
+    expect(said(`Focused review of ${'1'.repeat(40)}: stale.`)).toHaveLength(1);
     expect(said(`Focused review of ${HEAD}: nothing found.`, 'stranger')).toHaveLength(1);
   });
   it('wants every thread answered', () => {
@@ -395,7 +395,7 @@ describe('making a release', () => {
                     : [
                         {
                           author: { login: 'chatgpt-codex-connector' },
-                          commit: { oid: HEAD },
+                          commit: { oid: options.moved && started ? 'new' : HEAD },
                           state: 'COMMENTED',
                         },
                       ],

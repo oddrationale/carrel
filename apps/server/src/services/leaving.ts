@@ -114,7 +114,7 @@ async function passOnBooks(ctx: SystemCtx, id: string): Promise<void> {
       const own = await keepUnshared(tx, moves, b, to!.id);
       await tx`update books set owner_id = ${to!.id}::uuid where id = ${book}::uuid`;
       // What the new owner had shared on it comes with their book now.
-      await tx`update editions set added_by = null, shared_at = null, hidden_at = null
+      await tx`update editions set added_by = null, shared_at = null
         where book_id = ${book}::uuid and added_by = ${to!.id}::uuid`;
       await tx`update derived_items set owner_id = ${to!.id}::uuid
         where book_id = ${book}::uuid and owner_id = ${id}::uuid and kind in (${TRANSCRIPT}, ${READ_ALONG})`;
@@ -134,7 +134,7 @@ async function passOnEditions(ctx: SystemCtx, id: string): Promise<void> {
     await ctx.sql.begin(async (tx) => {
       const b = (await lockBooks(tx, book)).get(book);
       if (!b) return;
-      await tx`update editions set added_by = null, shared_at = null, hidden_at = null
+      await tx`update editions set added_by = null, shared_at = null
         where book_id = ${book}::uuid and added_by = ${id}::uuid and shared_at is not null`;
       // A transcript that is for this file only, or for it and others that stay, stays too.
       await tx`

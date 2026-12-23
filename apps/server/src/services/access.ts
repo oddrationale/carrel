@@ -75,7 +75,7 @@ const shared = {
   edition: ({ sql }, e) => sql`(${sql(e)}.shared_at is not null and ${sql(e)}.hidden_at is null)`,
 } satisfies Record<string, Rule>;
 
-/** Editions `e` that go with their book: its owner's, and seen by whoever sees the book. The rest someone added. */
+/** Editions the book owns, including a hidden file inherited from someone who left. */
 export const followsBook: Rule = ({ sql }, e) => sql`${sql(e)}.added_by is null`;
 
 /**
@@ -110,12 +110,15 @@ export const canSeeBook = (ctx: Ctx, b: string): Condition =>
 export const inLibrary = (ctx: Ctx, b: string): Condition =>
   ctx.sql`(${ctx.sql(b)}.deleted_at is null and ${canSeeBook(ctx, b)})`;
 
+const visibleWithBook: Rule = (ctx, e) =>
+  ctx.sql`(${followsBook(ctx, e)} and ${ctx.sql(e)}.hidden_at is null)`;
+
 /**
  * Editions `e` that make up a book for the viewer, **once they can see the book**: what opens by itself, what search
  * finds, and what counts as their place in it. `showsEdition` is wider.
  */
 export const partOfBook = (ctx: Ctx, e: string): Condition =>
-  ctx.sql`(${followsBook(ctx, e)} or ${mine.edition(ctx, e)} or ${shared.edition(ctx, e)})`;
+  ctx.sql`(${visibleWithBook(ctx, e)} or ${mine.edition(ctx, e)} or ${shared.edition(ctx, e)})`;
 
 /**
  * Editions `e` the viewer sees **of a book they can see**. Only for a query that has checked the book;
@@ -129,7 +132,7 @@ export const showsEdition = (ctx: Ctx, e: string): Condition =>
  * mind.
  */
 export const hidByViewer = (ctx: Ctx, e: string): Condition => ctx.sql`
-  (${ctx.sql(e)}.hidden_at is not null and ${ctx.sql(e)}.shared_at is not null
+  (${ctx.sql(e)}.hidden_at is not null and (${ctx.sql(e)}.shared_at is not null or ${followsBook(ctx, e)})
     and exists (select 1 from books hb where hb.id = ${ctx.sql(e)}.book_id and ${mine.book(ctx, 'hb')}))`;
 
 /**
@@ -328,14 +331,21 @@ export async function audienceOfBook(ctx: Ctx, ...bookIds: string[]): Promise<Au
 /** Everyone who can see an edition: fewer people than its book, when someone keeps it to themselves. */
 export async function audienceOfEdition(ctx: Ctx, editionId: string): Promise<Audience> {
   const [e] = await ctx.sql<
-    { book_id: string; added_by: string; owner_id: string; with_book: boolean; offered: boolean }[]
+    {
+      book_id: string;
+      added_by: string | null;
+      owner_id: string;
+      with_book: boolean;
+      offered: boolean;
+    }[]
   >`
-    select e.book_id, e.added_by, b.owner_id, ${followsBook(ctx, 'e')} or ${shared.edition(ctx, 'e')} as with_book,
+    select e.book_id, e.added_by, b.owner_id, ${visibleWithBook(ctx, 'e')} or ${shared.edition(ctx, 'e')} as with_book,
       e.shared_at is not null as offered
     from editions e join books b on b.id = e.book_id where e.id = ${editionId}::uuid`;
   if (!e) return { people: [] };
   const book = await audienceOfBook(ctx, e.book_id);
   if (e.with_book) return book;
+  if (!e.added_by) return { people: [e.owner_id] };
   // Whoever added it sees it for as long as they see the book, and the book's owner if it's them who hid it.
   return {
     people: [...('everyone' in book ? [e.added_by] : []), ...(e.offered ? [e.owner_id] : [])],

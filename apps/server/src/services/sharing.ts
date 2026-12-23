@@ -47,9 +47,10 @@ export async function stopSharingBook(ctx: PersonCtx, id: string): Promise<Kept[
 }
 
 /** An edition that someone added to another's book. What came with a book goes with it. */
-async function bookOfAdded(ctx: PersonCtx, id: string): Promise<string> {
+async function bookOfAdded(ctx: PersonCtx, id: string, showing = false): Promise<string> {
   const { book_id } = await seeEdition(ctx, id);
-  const [e] = await ctx.sql`select 1 from editions where id = ${id}::uuid and added_by is not null`;
+  const [e] =
+    await ctx.sql`select 1 from editions where id = ${id}::uuid and (added_by is not null or (${showing} and hidden_at is not null))`;
   if (!e) throw badRequest('This came with the book, so it’s shared when the book is.');
   return book_id;
 }
@@ -66,7 +67,7 @@ export async function shareEdition(ctx: PersonCtx, id: string, on: boolean): Pro
 
 /** Keep a file that someone shared on the viewer's book from everyone but them and whoever added it, or undo that. */
 export async function hideEdition(ctx: PersonCtx, id: string, on: boolean): Promise<void> {
-  const bookId = await bookOfAdded(ctx, id);
+  const bookId = await bookOfAdded(ctx, id, !on);
   await changeBook(ctx, bookId);
   const before = await audienceOfEdition(ctx, id);
   await ctx.sql`

@@ -295,7 +295,7 @@ export async function rowsAreRight() {
   const { sql } = ctx;
   const wrong = {
     'added to their own book': sql`select e.title from editions e join books b on b.id = e.book_id where e.added_by = b.owner_id`,
-    'shared or hidden, and the book’s own': sql`select title from editions where added_by is null and (shared_at is not null or hidden_at is not null)`,
+    'shared separately, and the book’s own': sql`select title from editions where added_by is null and shared_at is not null`,
     'a card in another book than its deck': sql`select question from cards c join decks d on d.id = c.deck_id where d.book_id <> c.book_id`,
     'made for editions of another book': sql`select i.title from derived_items i, unnest(i.sources) s where i.kind in ('transcript', 'read_along')
       and not exists (select 1 from editions e where e.id = s and e.book_id = i.book_id)`,

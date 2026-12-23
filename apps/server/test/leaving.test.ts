@@ -8,6 +8,7 @@ import path from 'node:path';
 import type postgres from 'postgres';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { SystemCtx } from '../src/services/context.js';
+import { audienceOfEdition } from '../src/services/access.js';
 import { FileMoves } from '../src/services/file-moves.js';
 import { deleteLeftPeople, sweepFolders } from '../src/services/leaving.js';
 import { bringBack, removePerson } from '../src/services/people.js';
@@ -131,12 +132,15 @@ async function whatStays() {
       `${MARK} Nights again`,
       `${MARK} Nights by ear`,
       'Pip aloud',
-      'Pip’s copy',
+      'Pip’s copy (hidden)',
     ].sort(),
   );
   expect(nights.made).toContain('About Pip’s reading');
   expect(nights.made.join()).not.toMatch(/Pip’s (notes|thoughts)/);
-  expect(nights.pairs).toBe(4);
+  expect(nights.pairs).toBe(2);
+  expect((await finds(asThird, library.book)).files).not.toContain('Pip’s copy');
+  await expect(asThird('GET', `/editions/${added.copy}`)).rejects.toThrow('404');
+  expect(await audienceOfEdition(owner.ctx, added.copy)).toEqual({ people: [owner.id] });
   expect(nights.cards).toContain('Who reads?');
   expect(nights.places['Pip aloud']).toBe(0.7);
   expect(nights.chosen).toContain('Pip’s copy');
@@ -199,6 +203,19 @@ describe.each(['on disk', 'in the bucket'] as const)(
       const before = await everyRow();
       expect(await run()).toBe(0);
       expect(await everyRow()).toEqual(before);
+    });
+
+    it('lets the book’s owner show an inherited hidden file or remove it', async () => {
+      await hideEdition(owner.ctx, added.audio, true);
+      await removedFor(31);
+      expect(await run()).toBe(1);
+      await expect(hideEdition(third.ctx, added.copy, false)).rejects.toThrow('not found');
+      await hideEdition(owner.ctx, added.copy, false);
+      expect((await finds(asThird, library.book)).files).toContain('Pip’s copy');
+      await asOwner('DELETE', `/editions/${added.audio}`);
+      await expect(asOwner('GET', `/editions/${added.audio}`)).rejects.toThrow('404');
+      if (where === 'in the bucket') await sweep();
+      await filesAreRight({ s3 });
     });
 
     it('stopped at any question to the database, loses nothing of the others’, and goes on the next day', async () => {
@@ -289,6 +306,34 @@ describe('the thirty days', () => {
       await ctx.sql.unsafe('drop trigger pause_delete on books; drop function pause_delete()');
     }
     expect((await Promise.all([run(), run()])).sort()).toEqual([0, 1]);
+    await whatStays();
+  });
+
+  it('passes on only transcripts and read-along whose sources stay, even midway', async () => {
+    // Keep the private draft and its read-along in place long enough to inspect their ownership.
+    const { id } = await asOther('PUT', `/editions/${added.audio}/alignment`, {
+      ebookEditionId: added.draft,
+      granularity: 'paragraph',
+      coverage: 1,
+      spans: [{ href: 'c1.xhtml', para: 0, startMs: 0, endMs: 900 }],
+      provenance: { madeBy: 'owner' },
+    });
+    await removedFor(31);
+    await ctx.sql.unsafe(`create function pause_drop() returns trigger language plpgsql as $$ begin
+      raise exception 'Not now.'; end $$;
+      create trigger pause_drop before delete on editions for each row execute function pause_drop()`);
+    try {
+      expect(await run()).toBe(0);
+      const maker = async (item: string) =>
+        (await ctx.sql`select owner_id from derived_items where id = ${item}`)[0]?.owner_id;
+      expect(await maker(added.transcript)).toBe(owner.id);
+      expect(await maker(added.pairs.own)).toBe(owner.id);
+      expect(await maker(id)).toBe(other.id);
+    } finally {
+      await ctx.sql.unsafe('drop trigger pause_drop on editions; drop function pause_drop()');
+    }
+    expect(await run()).toBe(1);
+    expect(await ctx.sql`select 1 from derived_items where id = ${id}`).toHaveLength(0);
     await whatStays();
   });
 

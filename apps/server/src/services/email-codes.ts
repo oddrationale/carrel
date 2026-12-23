@@ -126,9 +126,9 @@ export async function anyoneByEmail(app: AppCtx): Promise<boolean> {
 export async function personByEmail(
   app: AppCtx,
   email: string,
-): Promise<{ id: string; email: string; confirmed: boolean } | null> {
-  const [u] = await app.sql<{ id: string; email: string; confirmed: boolean }[]>`
-    select id, email, email_confirmed_at is not null as confirmed from users u
+): Promise<{ id: string; email: string; confirmed: boolean; owner: boolean } | null> {
+  const [u] = await app.sql<{ id: string; email: string; confirmed: boolean; owner: boolean }[]>`
+    select id, email, role='owner' as owner, email_confirmed_at is not null as confirmed from users u
     where lower(email) = ${email} and ${isHere(app, 'u')}`;
   return u ?? null;
 }

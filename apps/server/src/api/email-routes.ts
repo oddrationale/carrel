@@ -100,11 +100,12 @@ export function emailRoutes(
     async (c) => {
       onlyOwnPages(app, c);
       const mail = mailer();
-      if (!asksFrom.hit(callerKey(app, c)))
-        throw tooMany('Too many emails asked for from here. Wait a while and try again.');
       const { email, request } = c.req.valid('json');
       const person = await personByEmail(app, email);
       const by = askedBy(c, email, person?.id);
+      const returningOwner = person?.owner && by.key.startsWith('browser:');
+      if (!asksFrom.hit(returningOwner ? by.key : callerKey(app, c)))
+        throw tooMany('Too many emails asked for from here. Wait a while and try again.');
       if (!(by.known ? asksByKnown : asksByStrangers).hit(by.key)) {
         log.warn('email not sent: enough to this address for now');
         throw tooMany(
@@ -120,7 +121,7 @@ export function emailRoutes(
       // Everyone has been answered by the time anything is sent, so the answer's timing says nothing either.
       if (person?.confirmed)
         later(100 + Math.random() * 900, async () => {
-          if (!mail.take(by.known ? 'known' : 'stranger')) return;
+          if (!mail.take(returningOwner ? 'owner' : by.known ? 'known' : 'stranger')) return;
           await mail.send(
             person.email,
             signInMail(app.config, {

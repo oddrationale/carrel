@@ -10,7 +10,7 @@ import { API_LEVEL_HEADER } from '@carrel/shared';
 import { createApp } from '../src/api/app.js';
 import { hashPassword, hashToken } from '../src/lib/auth.js';
 import { makeEmailCode } from '../src/services/email-codes.js';
-import { Mailer, MOST_A_DAY, MOST_FOR_STRANGERS } from '../src/services/mail.js';
+import { Mailer, MOST_A_DAY, MOST_FOR_STRANGERS, FOR_OWNER } from '../src/services/mail.js';
 import { makeRecoveryCode, pruneSignIn } from '../src/services/sign-in.js';
 import { ctx, other, owner, reset, startWorld, stopWorld, third } from './access-world.js';
 import { codeOf, FakeMail, headerOf, linkOf, textOf } from './fake-mail.js';
@@ -455,6 +455,27 @@ describe('asking again and again', () => {
     return all.filter((s) => s === 200).length;
   };
 
+  it('keeps room for the owner on a familiar browser when the family shares an address', async () => {
+    const { cookies } = await call('POST', 'auth/login', {
+      email: owner.email,
+      password: PASSWORD,
+    });
+    const cookie = cookies.find((c) => c.startsWith('carrel_browser='))!.split(';')[0]!;
+    const config = { ...ctx.config, publicUrl: ORIGIN, mail: mail.config() };
+    const mailer = new Mailer(config.mail);
+    for (let i = 0; i < MOST_A_DAY; i++) mailer.take('known');
+    app = createApp({ ...ctx, config, mailer });
+    for (let i = 0; i < 10; i++) {
+      await askFor(`nobody-${i}@example.com`);
+      await login({}, { email: other.email, password: 'wrong password' });
+    }
+    expect((await login()).status).toBe(429);
+    expect((await askFor(owner.email)).status).toBe(429);
+    expect((await login({ cookie })).status).toBe(200);
+    const { request, code } = await asked({ cookie });
+    expect((await enter(request, code)).status).toBe(200);
+  });
+
   it('strangers can send an address a few emails, from wherever they ask, and its owner still gets in', async () => {
     // A browser the owner has signed in with before, and a home where Carrel is used.
     const { request, code } = await asked(stranger(1));
@@ -750,7 +771,7 @@ describe('one’s own address', () => {
   it('counts towards the server’s emails for the day', async () => {
     const config = { ...ctx.config, publicUrl: ORIGIN, mail: mail.config() };
     const mailer = new Mailer(config.mail);
-    for (let i = 1; i < MOST_A_DAY; i++) mailer.take('known');
+    for (let i = 1; i < MOST_A_DAY - FOR_OWNER; i++) mailer.take('known');
     const on = createApp({ ...ctx, config, mailer });
     const test = () => call('POST', 'auth/email', { email: owner.email }, { ...as(), on });
     expect((await test()).status).toBe(200);
@@ -760,7 +781,7 @@ describe('one’s own address', () => {
   it('tells the old address of a change only while the server has emails left for the day', async () => {
     const config = { ...ctx.config, publicUrl: ORIGIN, mail: mail.config() };
     const mailer = new Mailer(config.mail);
-    for (let i = 1; i < MOST_A_DAY; i++) mailer.take('known');
+    for (let i = 1; i < MOST_A_DAY - FOR_OWNER; i++) mailer.take('known');
     const on = { ...as(), on: createApp({ ...ctx, config, mailer }) };
     const { json } = await send('new@example.test', on);
     expect((await confirm(json.request, codeOf(await mail.next()), on)).status).toBe(200);

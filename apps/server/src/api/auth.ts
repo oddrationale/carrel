@@ -317,13 +317,6 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       onlyOwnPages(app, c);
       const address = clientAddress(c, app.config.trustedProxies);
       const place = addressKey(address);
-      if (!loginLimiter.hit(place)) {
-        throw new HttpError(
-          429,
-          'rate_limited',
-          'Too many sign-in attempts. Wait a minute and try again.',
-        );
-      }
       const body = c.req.valid('json');
       const level = parseApiLevel(c.req.header(API_LEVEL_HEADER)) ?? 0;
       await needPasswords(app, body.kind === 'device' && level < 4);
@@ -333,6 +326,15 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
         where lower(email) = ${email} and ${isHere(app, 'u')}`;
       const browser =
         u && knownBrowser(app.config.sessionSecret, u.id, getCookie(c, BROWSER_COOKIE));
+      // A family may all have the same network address. A signed browser cookie
+      // gives the owner's returning browser its own limit, still five tries a minute.
+      if (!loginLimiter.hit(browser && u.role === 'owner' ? `browser:${browser}` : place)) {
+        throw new HttpError(
+          429,
+          'rate_limited',
+          'Too many sign-in attempts. Wait a minute and try again.',
+        );
+      }
       // The same for an email without an account, so the answer doesn't tell which ones have one.
       const counter = browser
         ? `browser:${browser}`

@@ -1,7 +1,7 @@
 /** Sending email: the settings, encryption, and mail servers that are slow, broken or unwilling. */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { loadConfig, mailFromEnv } from '../src/config.js';
-import { Mailer, MOST_A_DAY, MOST_FOR_STRANGERS } from '../src/services/mail.js';
+import { Mailer, MOST_A_DAY, MOST_FOR_STRANGERS, FOR_OWNER } from '../src/services/mail.js';
 import { compose, confirmMail, signInMail } from '../src/services/mail-texts.js';
 import { FakeMail, headerOf, htmlOf, textOf, type Mode } from './fake-mail.js';
 
@@ -278,10 +278,11 @@ describe('sending', () => {
 
   it('stops at a number a day, and lets strangers use only a part of that', () => {
     const mailer = new Mailer(server.config());
-    const take = (who: 'known' | 'stranger', n: number) =>
+    const take = (who: 'known' | 'stranger' | 'owner', n: number) =>
       Array.from({ length: n }, () => mailer.take(who)).filter(Boolean).length;
     expect(take('stranger', 200)).toBe(MOST_FOR_STRANGERS);
-    expect(take('known', 200)).toBe(MOST_A_DAY - MOST_FOR_STRANGERS);
+    expect(take('known', 200)).toBe(MOST_A_DAY - MOST_FOR_STRANGERS - FOR_OWNER);
+    expect(take('owner', 200)).toBe(FOR_OWNER);
     expect(MOST_A_DAY).toBeLessThan(100);
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 24 * 3600_000 + 1);
     expect(take('known', 1)).toBe(1);

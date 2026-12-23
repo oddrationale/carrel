@@ -22,6 +22,8 @@ export interface Mail {
 const DAY = 24 * 3600_000;
 /** Emails in 24 hours. Small free plans have 100. */
 export const MOST_A_DAY = 90;
+/** Keep a few for signing in from a browser the server owner has used before. */
+export const FOR_OWNER = 5;
 /** How many of those can come from strangers: what anyone may ask for from anywhere. */
 export const MOST_FOR_STRANGERS = 50;
 
@@ -31,13 +33,17 @@ export class Mailer {
   /** What was wrong with the last email, until one goes through again. For the owner. */
   problem: string | undefined;
   private all = new RateLimiter(MOST_A_DAY, DAY);
+  private ordinary = new RateLimiter(MOST_A_DAY - FOR_OWNER, DAY);
   private strangers = new RateLimiter(MOST_FOR_STRANGERS, DAY);
 
   constructor(private config: MailConfig) {}
 
   /** Count an email about to be sent. False when today's are used up. */
-  take(who: 'known' | 'stranger'): boolean {
-    const ok = (who === 'known' || this.strangers.hit('')) && this.all.hit('');
+  take(who: 'known' | 'stranger' | 'owner'): boolean {
+    const ok =
+      (who !== 'stranger' || this.strangers.hit('')) &&
+      (who === 'owner' || this.ordinary.hit('')) &&
+      this.all.hit('');
     if (!ok) log.warn('email not sent: enough for 24 hours', { who });
     return ok;
   }

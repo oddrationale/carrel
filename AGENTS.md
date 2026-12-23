@@ -95,7 +95,7 @@ scripts/          dev helpers and the sample-library fetcher
   plain, calm wording; no streaks or nagging; heavy or paid work always asks first and shows the cost.
 - **AI work is done by agents, through the MCP server at `/mcp`**: outside agents (Claude, ChatGPT, Claude Code,
   Codex) with their own models and keys and an access token the owner made or an OAuth connection the owner
-  approved, and the built-in librarian (`apps/agent`), which is off until the owner adds an OpenRouter key and turns
+  approved, and the built-in librarian (`apps/agent`), which is on hold: it is left out unless the server has `LIBRARIAN=true`, and then off until the owner adds an OpenRouter key and turns
   it on. Nothing else in Carrel calls an AI provider. MCP is not behind an AI setting. Tools never delete books, change settings or make tokens; whatever an agent adds
   records its provenance and shows in the owner's recent changes. Carrel's skills ask before paid work
   and record its cost. A new MCP tool that changes existing data must ask first in the librarian (`ASKS_FIRST` in

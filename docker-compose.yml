@@ -1,4 +1,4 @@
-# Carrel: server, worker, the librarian's agent service and Postgres. Settings come from .env (see .env.example).
+# Carrel: server, worker and Postgres, plus the librarian's agent service if you want it. Settings come from .env (see .env.example).
 #   cp .env.example .env   # then edit
 #   docker compose up -d --build
 # Dokploy's Traefik routes to the server container on port 3000, so no host port is published here.
@@ -36,7 +36,8 @@ x-carrel-env: &carrel-env
   LIBRARY_S3_REGION: ${LIBRARY_S3_REGION:-auto}
   LIBRARY_S3_PREFIX: ${LIBRARY_S3_PREFIX:-library/}
   LIBRARY_S3_PATH_STYLE: ${LIBRARY_S3_PATH_STYLE:-true}
-  # The librarian (off until the owner turns it on in Settings). AGENT_URL= in .env leaves it out.
+  # The built-in librarian: LIBRARIAN=true and COMPOSE_PROFILES=librarian in .env (see .env.example).
+  LIBRARIAN: ${LIBRARIAN:-false}
   AGENT_URL: ${AGENT_URL-http://agent:3100}
   INTERNAL_URL: http://server:3000
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
@@ -104,8 +105,9 @@ services:
       server:
         condition: service_started
 
-  # The librarian's agent. It has no access to the library's files: it reads books through the server.
+  # The librarian's agent, only started with COMPOSE_PROFILES=librarian. It has no access to the library's files: it reads books through the server.
   agent:
+    profiles: ['librarian']
     build: .
     image: carrel:latest
     command: ['node', 'apps/server/dist/index.js', 'agent']

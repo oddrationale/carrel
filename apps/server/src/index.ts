@@ -180,7 +180,7 @@ async function main() {
     const hub = new EventHub(database.sql);
     await hub.start();
     ctx.hub = hub;
-    if (role === 'all' && !config.agentUrl) {
+    if (role === 'all' && config.librarian && !config.agentUrl) {
       const agent = await startAgent(0, '127.0.0.1');
       config.agentUrl = `http://127.0.0.1:${agent.port}`;
       stops.push(() => agent.stop());

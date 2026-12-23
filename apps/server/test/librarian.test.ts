@@ -272,6 +272,13 @@ beforeEach(() => {
 
 // ---------------------------------------------------------------------------- tests
 
+it('is left out unless the server asks for it', () => {
+  const AGENT_URL = 'http://agent:3100';
+  expect(loadConfig({ AGENT_URL })).toMatchObject({ librarian: false });
+  expect(loadConfig({ AGENT_URL }).agentUrl).toBeUndefined();
+  expect(loadConfig({ AGENT_URL, LIBRARIAN: 'true' }).agentUrl).toBe(AGENT_URL);
+});
+
 describe('settings', () => {
   it('has no librarian without its service', async () => {
     const s = (await call('GET', '/settings')).json;

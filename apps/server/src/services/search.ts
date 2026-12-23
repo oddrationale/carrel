@@ -1,5 +1,6 @@
 import type { SearchResult } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { PersonCtx } from './context.js';
+import { editionInLibrary, inLibrary } from './access.js';
 import { summariesByIds } from './books.js';
 
 const START = '\u0001';
@@ -24,7 +25,7 @@ export function markSnippet(raw: string): string {
 }
 
 export async function search(
-  ctx: Ctx,
+  ctx: PersonCtx,
   q: string,
   opts: { bookId?: string; limit?: number; offset?: number; transcripts?: boolean } = {},
 ): Promise<SearchResult> {
@@ -45,7 +46,7 @@ export async function search(
                     from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), 0),
           case when b.title ilike ${like} then 1 else 0 end) as score
       from books b
-      where b.deleted_at is null and (b.title ilike ${like}
+      where ${inLibrary(ctx, 'b')} and (b.title ilike ${like}
          or b.title % ${query} or ${query} <% b.title
          or exists (select 1 from book_authors ba join authors a on a.id = ba.author_id
                     where ba.book_id = b.id and (a.name ilike ${like} or a.name % ${query} or ${query} <% a.name)))
@@ -58,8 +59,8 @@ export async function search(
   }
 
   const bookFilter = opts.bookId ? sql`and e.book_id = ${opts.bookId}::uuid` : sql``;
-  // Leave out passages from books in the trash.
-  const notTrashed = sql`and not exists (select 1 from books tb where tb.id = e.book_id and tb.deleted_at is not null)
+  // Only passages the viewer can open.
+  const visible = sql`and ${editionInLibrary(ctx, 'e')}
     ${opts.transcripts ? sql`` : sql`and s.start_ms is null`}`;
   const passages = await sql<
     {
@@ -78,7 +79,7 @@ export async function search(
       select s.id, s.edition_id, s.spine_index, s.spine_href, s.para, s.chapter_label, s.text, s.start_ms, e.book_id,
              ts_rank_cd(s.tsv, q.tsq) as rank
       from text_segments s join editions e on e.id = s.edition_id, q
-      where s.tsv @@ q.tsq ${bookFilter} ${notTrashed}
+      where s.tsv @@ q.tsq ${bookFilter} ${visible}
       order by ${opts.bookId ? sql`s.spine_index, s.para` : sql`rank desc, s.edition_id, s.spine_index, s.para`}
       limit ${limit} offset ${offset}
     )
@@ -91,7 +92,7 @@ export async function search(
   const totals = await sql<{ book_id: string; total: number }[]>`
     select e.book_id, count(*)::int as total
     from text_segments s join editions e on e.id = s.edition_id
-    where s.tsv @@ websearch_to_tsquery('english', ${query}) ${bookFilter} ${notTrashed}
+    where s.tsv @@ websearch_to_tsquery('english', ${query}) ${bookFilter} ${visible}
     group by e.book_id order by total desc`;
 
   return {

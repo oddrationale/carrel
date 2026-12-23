@@ -1,10 +1,12 @@
 import type { Settings, PatchSettingsRequest } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { PersonCtx } from './context.js';
+import { checkCanAdd, ownSetting } from './access.js';
 
 export const DEFAULT_SETTINGS: Settings = { newCardsPerDay: 20, theme: 'system' };
 
-export async function getSettings(ctx: Ctx): Promise<Settings> {
-  const rows = await ctx.sql<{ key: string; value: unknown }[]>`select key, value from settings`;
+export async function getSettings(ctx: PersonCtx): Promise<Settings> {
+  const rows = await ctx.sql<{ key: string; value: unknown }[]>`
+    select st.key, st.value from settings st where ${ownSetting(ctx, 'st')}`;
   const s: Settings = { ...DEFAULT_SETTINGS };
   for (const r of rows) {
     if (r.key === 'newCardsPerDay' && (r.value === 10 || r.value === 20 || r.value === 30))
@@ -15,7 +17,11 @@ export async function getSettings(ctx: Ctx): Promise<Settings> {
   return s;
 }
 
-export async function patchSettings(ctx: Ctx, patch: PatchSettingsRequest): Promise<Settings> {
+export async function patchSettings(
+  ctx: PersonCtx,
+  patch: PatchSettingsRequest,
+): Promise<Settings> {
+  checkCanAdd(ctx);
   const entries: [string, unknown][] = [];
   if (patch.newCardsPerDay !== undefined) entries.push(['newCardsPerDay', patch.newCardsPerDay]);
   if (patch.theme !== undefined) entries.push(['theme', patch.theme]);

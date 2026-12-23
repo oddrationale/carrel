@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { copyFile, link, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Provenance } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { PersonCtx } from './context.js';
+import { canSeeEdition, checkCanAdd } from './access.js';
 import { discardUpload, getUpload, uploadDirOf, type StoredUpload } from './uploads.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { log } from '../lib/log.js';
@@ -43,11 +44,12 @@ function kindOf(ups: StoredUpload[]): Pick<Unit, 'kind' | 'format'> {
 }
 
 export async function addBook(
-  ctx: Ctx,
+  ctx: PersonCtx,
   req: AddBookRequest,
   /** The new edition's id (a job uses its own, so a resumed job can tell it already finished) */
   editionId: string = randomUUID(),
 ): Promise<AddedUnit> {
+  checkCanAdd(ctx);
   const { sql } = ctx;
   const ups: StoredUpload[] = [];
   for (const id of req.files) ups.push(await getUpload(ctx, id));
@@ -60,6 +62,7 @@ export async function addBook(
   const [copy] = await sql<{ id: string; title: string; trashed: boolean }[]>`
     select b.id, b.title, b.deleted_at is not null as trashed
     from editions e join books b on b.id = e.book_id where e.content_hash = ${contentHash}
+      and ${canSeeEdition(ctx, 'e')}
     order by (b.deleted_at is null) desc limit 1`;
   if (copy)
     throw conflict(

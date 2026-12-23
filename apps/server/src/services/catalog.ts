@@ -1,7 +1,20 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { BookDetail, NeedsLook, PatchBookRequest, Shelf } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { AppCtx, Ctx, PersonCtx } from './context.js';
+import {
+  audienceOfBook,
+  canSeeBook,
+  changeBook,
+  changeEdition,
+  checkCanAdd,
+  inLibrary,
+  onlyMe,
+  ownNeedsLook,
+  ownShelf,
+  seeBook,
+  seeShelf,
+} from './access.js';
 import { badRequest, notFound } from '../lib/http.js';
 import {
   authorSortName,
@@ -13,7 +26,7 @@ import {
 } from '../lib/normalize.js';
 import { bookDetail, notAboutTrashed } from './books.js';
 import { absInLibrary, moveBookFolder, removeBookFolder, writeBookJson } from './library.js';
-import { publish } from '../lib/events.js';
+import { publish, type Audience } from '../lib/events.js';
 import { mergeBooks } from './move-editions.js';
 import type postgres from 'postgres';
 
@@ -45,12 +58,18 @@ export async function setBookAuthors(sql: Sql, bookId: string, names: string[]):
   await q`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
 }
 
-export async function patchBook(ctx: Ctx, id: string, req: PatchBookRequest): Promise<BookDetail> {
+export async function patchBook(
+  ctx: PersonCtx,
+  id: string,
+  req: PatchBookRequest,
+): Promise<BookDetail> {
+  await updateBook(ctx, id, req);
+  return bookDetail(ctx, id);
+}
+
+export async function updateBook(ctx: Ctx, id: string, req: PatchBookRequest): Promise<void> {
   const { sql } = ctx;
-  const [b] = await sql<
-    { id: string; title: string }[]
-  >`select id, title from books where id = ${id}::uuid and deleted_at is null`;
-  if (!b) throw notFound('Book not found.');
+  await changeBook(ctx, id);
   await sql.begin(async (tx) => {
     if (req.title !== undefined) {
       await tx`update books set title = ${req.title}, sort_title = ${sortTitle(req.title)}, norm_title = ${normalizeTitle(req.title)}
@@ -68,13 +87,19 @@ export async function patchBook(ctx: Ctx, id: string, req: PatchBookRequest): Pr
   });
   if (req.title !== undefined || req.authors !== undefined) await moveBookFolder(ctx, id);
   await writeBookJson(ctx, id).catch(() => {});
-  void publish(sql, { type: 'library', data: { reason: 'book_updated', bookId: id } });
-  return bookDetail(ctx, id);
+  void publish(
+    sql,
+    { type: 'library', data: { reason: 'book_updated', bookId: id } },
+    audienceOfBook(ctx, id),
+  );
 }
 
-/** Delete a book for good: its database rows and its folder in the library. (The API trashes first.) */
-export async function deleteBook(ctx: Ctx, id: string): Promise<void> {
-  const { sql } = ctx;
+/**
+ * Delete a book for good: its database rows and its folder in the library. (The API trashes first.)
+ * The caller has checked that it may go; `audience` is who could see it.
+ */
+export async function deleteBook(app: AppCtx, id: string, audience: Audience): Promise<void> {
+  const { sql } = app;
   const [b] = await sql<{ folder: string }[]>`select folder from books where id = ${id}::uuid`;
   if (!b) throw notFound('Book not found.');
   await sql.begin(async (tx) => {
@@ -84,27 +109,30 @@ export async function deleteBook(ctx: Ctx, id: string): Promise<void> {
     await tx`delete from books where id = ${id}::uuid`;
     await tx`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
   });
-  await removeBookFolder(ctx, b.folder).catch(() => {});
-  void publish(sql, { type: 'library', data: { reason: 'book_deleted', bookId: id } });
+  await removeBookFolder(app, b.folder).catch(() => {});
+  void publish(sql, { type: 'library', data: { reason: 'book_deleted', bookId: id } }, audience);
 }
 
-export async function listAuthors(ctx: Ctx) {
+/** The authors of the books the viewer sees. */
+export async function listAuthors(ctx: PersonCtx) {
   return ctx.sql<{ id: string; name: string; bookCount: number }[]>`
     select a.id, a.name, count(ba.book_id)::int as "bookCount"
     from authors a join book_authors ba on ba.author_id = a.id
-      join books b on b.id = ba.book_id and b.deleted_at is null
+      join books b on b.id = ba.book_id and ${inLibrary(ctx, 'b')}
     group by a.id order by a.sort_name`;
 }
 
+/** A book's cover, also in the trash (which shows covers). */
 export async function coverFile(
-  ctx: Ctx,
+  ctx: PersonCtx,
   bookId: string,
   size: 'sm' | 'lg',
 ): Promise<string | null> {
   const [b] = await ctx.sql<
     { folder: string; cover_path: string | null; cover_sm_path: string | null }[]
   >`
-    select folder, cover_path, cover_sm_path from books where id = ${bookId}::uuid`;
+    select b.folder, b.cover_path, b.cover_sm_path from books b
+    where b.id = ${bookId}::uuid and ${canSeeBook(ctx, 'b')}`;
   if (!b) return null;
   const rel = size === 'sm' ? (b.cover_sm_path ?? b.cover_path) : b.cover_path;
   if (!rel) return null;
@@ -115,41 +143,45 @@ export async function coverFile(
 // Shelves
 // ---------------------------------------------------------------------------
 
-export async function listShelves(ctx: Ctx): Promise<Shelf[]> {
+export async function listShelves(ctx: PersonCtx): Promise<Shelf[]> {
   return ctx.sql<Shelf[]>`
     select s.id, s.name, (select count(*)::int from shelf_books sb join books b on b.id = sb.book_id
-      where sb.shelf_id = s.id and b.deleted_at is null) as "bookCount"
-    from shelves s order by lower(s.name)`;
+      where sb.shelf_id = s.id and ${inLibrary(ctx, 'b')}) as "bookCount"
+    from shelves s where ${ownShelf(ctx, 's')} order by lower(s.name)`;
 }
 
-export async function createShelf(ctx: Ctx, name: string): Promise<Shelf> {
+export async function createShelf(ctx: PersonCtx, name: string): Promise<Shelf> {
+  checkCanAdd(ctx);
   const [row] = await ctx.sql<
     { id: string; name: string }[]
   >`insert into shelves (name) values (${name.trim()}) returning id, name`;
   return { id: row!.id, name: row!.name, bookCount: 0 };
 }
 
-export async function renameShelf(ctx: Ctx, id: string, name: string): Promise<Shelf> {
-  const res = await ctx.sql`update shelves set name = ${name.trim()} where id = ${id}::uuid`;
-  if (res.count === 0) throw notFound('Shelf not found.');
+export async function renameShelf(ctx: PersonCtx, id: string, name: string): Promise<Shelf> {
+  await seeShelf(ctx, id);
+  await ctx.sql`update shelves set name = ${name.trim()} where id = ${id}::uuid`;
   return (await listShelves(ctx)).find((s) => s.id === id)!;
 }
 
-export async function deleteShelf(ctx: Ctx, id: string): Promise<void> {
-  const res = await ctx.sql`delete from shelves where id = ${id}::uuid`;
-  if (res.count === 0) throw notFound('Shelf not found.');
+export async function deleteShelf(ctx: PersonCtx, id: string): Promise<void> {
+  await seeShelf(ctx, id);
+  await ctx.sql`delete from shelves where id = ${id}::uuid`;
 }
 
-export async function addToShelf(ctx: Ctx, shelfId: string, bookId: string): Promise<void> {
-  const [s] = await ctx.sql`select 1 from shelves where id = ${shelfId}::uuid`;
-  if (!s) throw notFound('Shelf not found.');
-  const [b] = await ctx.sql`select 1 from books where id = ${bookId}::uuid and deleted_at is null`;
-  if (!b) throw notFound('Book not found.');
+export async function addToShelf(ctx: PersonCtx, shelfId: string, bookId: string): Promise<void> {
+  await seeShelf(ctx, shelfId);
+  await seeBook(ctx, bookId);
   await ctx.sql`insert into shelf_books (shelf_id, book_id) values (${shelfId}::uuid, ${bookId}::uuid) on conflict do nothing`;
 }
 
-export async function removeFromShelf(ctx: Ctx, shelfId: string, bookId: string): Promise<void> {
-  await ctx.sql`delete from shelf_books where shelf_id = ${shelfId}::uuid and book_id = ${bookId}::uuid`;
+export async function removeFromShelf(
+  ctx: PersonCtx,
+  shelfId: string,
+  bookId: string,
+): Promise<void> {
+  await ctx.sql`delete from shelf_books sb using shelves s
+    where s.id = sb.shelf_id and ${ownShelf(ctx, 's')} and s.id = ${shelfId}::uuid and sb.book_id = ${bookId}::uuid`;
 }
 
 // ---------------------------------------------------------------------------
@@ -170,10 +202,11 @@ interface NeedsRow {
   created_at: Date;
 }
 
-export async function listNeedsLook(ctx: Ctx): Promise<NeedsLook[]> {
+export async function listNeedsLook(ctx: PersonCtx): Promise<NeedsLook[]> {
   const rows = await ctx.sql<
     NeedsRow[]
-  >`select * from needs_look n where n.status = 'open' and ${notAboutTrashed(ctx.sql)} order by n.created_at desc`;
+  >`select * from needs_look n where n.status = 'open' and ${ownNeedsLook(ctx, 'n')}
+    and ${notAboutTrashed(ctx.sql)} order by n.created_at desc`;
   return rows.map((r) => {
     const n: NeedsLook = {
       id: r.id,
@@ -191,11 +224,10 @@ export async function listNeedsLook(ctx: Ctx): Promise<NeedsLook[]> {
   });
 }
 
-export async function deleteEdition(ctx: Ctx, editionId: string): Promise<void> {
+/** Remove a second copy that the import noticed. */
+export async function deleteEdition(ctx: PersonCtx, editionId: string): Promise<void> {
   const { sql, config } = ctx;
-  const [e] = await sql<{ book_id: string; folder: string }[]>`
-    select e.book_id, b.folder from editions e join books b on b.id = e.book_id where e.id = ${editionId}::uuid`;
-  if (!e) return;
+  const e = await changeEdition(ctx, editionId);
   const files = await sql<
     { rel_path: string }[]
   >`select rel_path from files where edition_id = ${editionId}::uuid and object_key is null`;
@@ -209,12 +241,13 @@ export async function deleteEdition(ctx: Ctx, editionId: string): Promise<void> 
 }
 
 export async function resolveNeedsLook(
-  ctx: Ctx,
+  ctx: PersonCtx,
   id: string,
   action: 'merge' | 'dismiss' | 'keep_separate',
 ): Promise<void> {
   const { sql } = ctx;
-  const [n] = await sql<NeedsRow[]>`select * from needs_look where id = ${id}::uuid`;
+  const [n] = await sql<NeedsRow[]>`
+    select * from needs_look n where n.id = ${id}::uuid and ${ownNeedsLook(ctx, 'n')}`;
   if (!n) throw notFound('Item not found.');
   if (n.kind === 'unreadable' || n.kind === 'missing_details') {
     if (action === 'merge') throw badRequest('This item cannot be merged.');
@@ -231,5 +264,5 @@ export async function resolveNeedsLook(
     await sql`update needs_look set status = ${action === 'dismiss' ? 'dismissed' : 'resolved'}, resolved_at = now()
       where id = ${id}::uuid`;
   }
-  void publish(sql, { type: 'library', data: { reason: 'needs_look' } });
+  void publish(sql, { type: 'library', data: { reason: 'needs_look' } }, onlyMe(ctx));
 }

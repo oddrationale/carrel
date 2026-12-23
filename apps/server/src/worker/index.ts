@@ -1,8 +1,10 @@
 import { existsSync } from 'node:fs';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { PgBoss } from 'pg-boss';
-import type { Ctx } from '../services/context.js';
-import { absSourcePath, getJob, requestScan } from '../services/sources.js';
+import type { AppCtx, SystemCtx } from '../services/context.js';
+import { asSystem } from '../services/system-viewer.js';
+import { whoRunsServer } from '../services/access.js';
+import { absSourcePath, announceJob, requestScan } from '../services/sources.js';
 import { EventHub, publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { walkUnits } from './scan.js';
@@ -36,11 +38,11 @@ export const QUEUES = {
 } as const;
 
 async function setJob(
-  ctx: Ctx,
+  app: AppCtx,
   id: string,
   patch: { status?: string; progress?: number | null; label?: string; error?: string | null },
 ) {
-  const { sql } = ctx;
+  const { sql } = app;
   await sql`
     update jobs set
       status = coalesce(${patch.status ?? null}, status),
@@ -50,8 +52,7 @@ async function setJob(
       started_at = case when ${patch.status ?? null}::text = 'running' and started_at is null then now() else started_at end,
       finished_at = case when ${patch.status ?? null}::text in ('done', 'failed') then now() else finished_at end
     where id = ${id}::uuid`;
-  const job = await getJob(ctx, id);
-  if (job) await publish(sql, { type: 'job', data: job });
+  await announceJob(app, id);
 }
 
 /** A big first scan can add thousands; its result lists the first ones. */
@@ -68,7 +69,7 @@ export interface ScanResult {
 
 /** Scan one source (or all) and import what's new. Updates the jobs row as it goes. */
 export async function runScan(
-  ctx: Ctx,
+  ctx: SystemCtx,
   jobId: string | null,
   sourceId: string | null,
 ): Promise<Record<ImportOutcome, number>> {
@@ -92,7 +93,7 @@ export async function runScan(
   try {
     for (const src of sources) {
       await sql`update sources set status = 'scanning', error = null where id = ${src.id}::uuid`;
-      void publish(sql, { type: 'library', data: { reason: 'sources' } });
+      void publish(sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);
       try {
         const root = await absSourcePath(config.sourcesDir, src.path);
         if (!existsSync(root)) throw new Error('This folder is missing.');
@@ -125,7 +126,7 @@ export async function runScan(
         failed = msg;
         await sql`update sources set status = 'error', error = ${msg}, last_scan_at = now() where id = ${src.id}::uuid`;
       }
-      void publish(sql, { type: 'library', data: { reason: 'sources' } });
+      void publish(sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);
     }
   } finally {
     if (jobId) {
@@ -159,7 +160,7 @@ class SourceWatcher {
   private watchers = new Map<string, FSWatcher>();
   private timers = new Map<string, NodeJS.Timeout>();
   private chain: Promise<void> = Promise.resolve();
-  constructor(private ctx: Ctx) {}
+  constructor(private ctx: SystemCtx) {}
 
   /** Serialized so overlapping calls never create two watchers for one source. */
   sync(): Promise<void> {
@@ -225,10 +226,10 @@ class SourceWatcher {
   }
 }
 
-export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise<void>> {
+export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Promise<void>> {
   await boss.createQueue(QUEUES.scan, { retryLimit: 1, expireInSeconds: 6 * 3600 });
   await boss.createQueue(QUEUES.scanAll, { retryLimit: 0 });
-  await boss.schedule(QUEUES.scanAll, ctx.config.scanCron, {});
+  await boss.schedule(QUEUES.scanAll, app.config.scanCron, {});
 
   await boss.work<{ jobId: string | null; sourceId: string | null }>(
     QUEUES.scan,
@@ -237,10 +238,10 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
       if (!job) return;
       const { jobId, sourceId } = job.data;
       try {
-        await runScan(ctx, jobId, sourceId);
+        await runScan(asSystem(app, 'scan'), jobId, sourceId);
       } catch (e) {
         if (jobId)
-          await setJob(ctx, jobId, {
+          await setJob(app, jobId, {
             status: 'failed',
             error: e instanceof Error ? e.message : String(e),
           });
@@ -249,39 +250,39 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     },
   );
   await boss.work(QUEUES.scanAll, { localConcurrency: 1, pollingIntervalSeconds: 30 }, async () => {
-    await requestScan(ctx);
+    await requestScan(asSystem(app, 'scan'));
   });
 
   // Adding large editions and chapter audio (small ones run in the server).
   await boss.createQueue(IMPORT_QUEUE, { retryLimit: 0, expireInSeconds: 6 * 3600 });
-  await resumeLibraryJobs(ctx);
+  await resumeLibraryJobs(asSystem(app, 'jobs'));
   await boss.work<{ jobId: string }>(
     IMPORT_QUEUE,
     { localConcurrency: 1, pollingIntervalSeconds: 2 },
     async ([job]) => {
-      if (job) await runLibraryJob(ctx, job.data.jobId);
+      if (job) await runLibraryJob(asSystem(app, 'jobs'), job.data.jobId);
     },
   );
 
   // Data safety: scheduled database backups ("Back up now" sends to BACKUP_QUEUE) and the trash's auto-empty.
-  const tz = ctx.config.timezone;
+  const tz = app.config.timezone;
   await boss.createQueue(BACKUP_QUEUE, { retryLimit: 0, expireInSeconds: 6 * 3600 });
   await boss.createQueue(QUEUES.backupScheduled, { retryLimit: 0, expireInSeconds: 6 * 3600 });
-  if (ctx.config.backupCron)
-    await boss.schedule(QUEUES.backupScheduled, ctx.config.backupCron, {}, { tz, missed: 'once' });
+  if (app.config.backupCron)
+    await boss.schedule(QUEUES.backupScheduled, app.config.backupCron, {}, { tz, missed: 'once' });
   else await boss.unschedule(QUEUES.backupScheduled);
   await boss.work<{ backupId: string }>(
     BACKUP_QUEUE,
     { localConcurrency: 1, pollingIntervalSeconds: 5 },
     async ([job]) => {
-      if (job) await runBackup(ctx, job.data.backupId);
+      if (job) await runBackup(asSystem(app, 'backups'), job.data.backupId);
     },
   );
   await boss.work(
     QUEUES.backupScheduled,
     { localConcurrency: 1, pollingIntervalSeconds: 30 },
     async () => {
-      await scheduledBackup(ctx);
+      await scheduledBackup(asSystem(app, 'backups'));
     },
   );
   await boss.createQueue(QUEUES.trashCleanup, { retryLimit: 1 });
@@ -290,53 +291,58 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
     QUEUES.trashCleanup,
     { localConcurrency: 1, pollingIntervalSeconds: 60 },
     async () => {
-      await emptyOldTrash(ctx);
+      await emptyOldTrash(asSystem(app, 'clean-up'));
       // Uploads that were never added to a book.
-      await cleanupUploads(ctx);
-      await pruneActivity(ctx);
-      await pruneOAuth(ctx);
+      await cleanupUploads(asSystem(app, 'clean-up'));
+      await pruneActivity(asSystem(app, 'clean-up'));
+      await pruneOAuth(asSystem(app, 'clean-up'));
     },
   );
   // Backups left "running" or "queued" by a stopped worker.
-  await ctx.sql`update backups set status = 'failed', error = 'Interrupted', finished_at = now()
+  await app.sql`update backups set status = 'failed', error = 'Interrupted', finished_at = now()
     where status in ('queued', 'running') and created_at < now() - interval '6 hours'`;
 
   // Scan jobs left "running" by a crashed worker.
-  await ctx.sql`update jobs set status = 'failed', error = 'Interrupted', finished_at = now()
+  await app.sql`update jobs set status = 'failed', error = 'Interrupted', finished_at = now()
     where status = 'running' and kind = 'scan' and started_at < now() - interval '6 hours'`;
   // Narrated audiobooks saved as one very long file don't play on Android; store them as parts.
-  void splitLongNarrations(ctx).catch((e) =>
+  void splitLongNarrations(asSystem(app, 'repairs')).catch((e) =>
     log.warn('splitting long audiobooks failed', { error: String(e) }),
   );
 
-  void measureCovers(ctx).catch((e) => log.warn('measuring covers failed', { error: String(e) }));
+  void measureCovers(asSystem(app, 'repairs')).catch((e) =>
+    log.warn('measuring covers failed', { error: String(e) }),
+  );
 
-  void repairAudioDetails(ctx).catch((e) =>
+  void repairAudioDetails(asSystem(app, 'repairs')).catch((e) =>
     log.warn('correcting audiobook details failed', { error: String(e) }),
   );
 
-  const stopMover = startBucketMover(ctx);
-  const watcher = new SourceWatcher(ctx);
+  const stopMover = startBucketMover(asSystem(app, 'storage'));
+  const watcher = new SourceWatcher(asSystem(app, 'scan'));
   await watcher.sync();
   const syncTimer = setInterval(() => void watcher.sync().catch(() => {}), 60_000);
   // Start watching a new source right away (the server announces source changes over NOTIFY).
-  const hub = ctx.hub ?? new EventHub(ctx.sql);
-  if (!ctx.hub) await hub.start();
-  const unsubscribe = hub.subscribe((msg) => {
-    if (msg.type === 'library' && msg.data.reason === 'sources')
-      void watcher.sync().catch(() => {});
-  });
+  const hub = app.hub ?? new EventHub(app.sql);
+  if (!app.hub) await hub.start();
+  const unsubscribe = hub.subscribe(
+    () => true,
+    (msg) => {
+      if (msg.type === 'library' && msg.data.reason === 'sources')
+        void watcher.sync().catch(() => {});
+    },
+  );
   log.info('worker ready', {
-    scanCron: ctx.config.scanCron,
-    backupCron: ctx.config.backupCron ?? 'off',
-    backupsOffsite: !!ctx.config.backupS3,
-    libraryIn: ctx.config.libraryS3 ? 'bucket' : 'disk',
-    trashDays: ctx.config.trashDays,
+    scanCron: app.config.scanCron,
+    backupCron: app.config.backupCron ?? 'off',
+    backupsOffsite: !!app.config.backupS3,
+    libraryIn: app.config.libraryS3 ? 'bucket' : 'disk',
+    trashDays: app.config.trashDays,
   });
   return async () => {
     // First: there may be little time before the process is killed.
-    await uncountRunningJobs(ctx).catch(() => {});
-    await forgetTries(ctx).catch(() => {});
+    await uncountRunningJobs(asSystem(app, 'jobs')).catch(() => {});
+    await forgetTries(app).catch(() => {});
     stopMover();
     clearInterval(syncTimer);
     unsubscribe();

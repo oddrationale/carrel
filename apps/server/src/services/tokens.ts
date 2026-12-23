@@ -15,7 +15,9 @@ import type {
   TokenActivityItem,
   TokenScope,
 } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { AppCtx, PersonCtx, Role, SystemCtx } from './context.js';
+import { canSeeBook, inLibrary } from './access.js';
+import { roleOf } from './people.js';
 import { hashToken } from '../lib/auth.js';
 import { conflict, notFound } from '../lib/http.js';
 
@@ -51,32 +53,31 @@ function tokenFromRow(r: TokenRow): AccessToken {
   return t;
 }
 
-export async function listAccessTokens(ctx: Ctx, userId: string): Promise<AccessToken[]> {
+export async function listAccessTokens(ctx: PersonCtx): Promise<AccessToken[]> {
   const rows = await ctx.sql<TokenRow[]>`
-    select * from access_tokens where user_id = ${userId}::uuid order by created_at desc`;
+    select * from access_tokens where user_id = ${ctx.viewer.userId}::uuid order by created_at desc`;
   return rows.map(tokenFromRow);
 }
 
 export async function createAccessToken(
-  ctx: Ctx,
-  userId: string,
+  ctx: PersonCtx,
   req: CreateAccessTokenRequest,
 ): Promise<CreateAccessTokenResponse> {
   const [n] = await ctx.sql<{ n: number }[]>`
-    select count(*)::int as n from access_tokens where user_id = ${userId}::uuid`;
+    select count(*)::int as n from access_tokens where user_id = ${ctx.viewer.userId}::uuid`;
   if ((n?.n ?? 0) >= MAX_TOKENS)
     throw conflict('You have too many connections. Revoke one you don’t use first.', 'too_many');
   const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
   const [row] = await ctx.sql<TokenRow[]>`
     insert into access_tokens (user_id, name, token_hash, hint, scope)
-    values (${userId}::uuid, ${req.name}, ${hashToken(token)}, ${token.slice(-4)}, ${req.scope}) returning *`;
+    values (${ctx.viewer.userId}::uuid, ${req.name}, ${hashToken(token)}, ${token.slice(-4)}, ${req.scope}) returning *`;
   return { item: tokenFromRow(row!), token };
 }
 
 /** Revoke: the row goes, and with it every link made through the token. */
-export async function revokeAccessToken(ctx: Ctx, userId: string, id: string): Promise<void> {
+export async function revokeAccessToken(ctx: PersonCtx, id: string): Promise<void> {
   const res = await ctx.sql`
-    delete from access_tokens where id = ${id}::uuid and user_id = ${userId}::uuid`;
+    delete from access_tokens where id = ${id}::uuid and user_id = ${ctx.viewer.userId}::uuid`;
   if (res.count === 0) throw notFound('That token wasn’t found.');
 }
 
@@ -87,7 +88,7 @@ export interface TokenIdentity {
   tokenName: string;
   scope: TokenScope;
   lastClient: string | null;
-  user: { id: string; name: string; email: string };
+  user: { id: string; name: string; email: string; role: Role };
 }
 
 export interface IdentityRow {
@@ -98,6 +99,7 @@ export interface IdentityRow {
   id: string;
   name: string;
   email: string;
+  role: Role;
 }
 
 export const identity = (r: IdentityRow): TokenIdentity => ({
@@ -105,83 +107,36 @@ export const identity = (r: IdentityRow): TokenIdentity => ({
   tokenName: r.token_name,
   scope: r.scope,
   lastClient: r.last_client,
-  user: { id: r.id, name: r.name, email: r.email },
+  user: { id: r.id, name: r.name, email: r.email, role: r.role },
 });
 
 const touched = new Map<string, number>();
-export function touch(ctx: Ctx, tokenId: string) {
+export function touch(app: AppCtx, tokenId: string) {
   const now = Date.now();
   if ((touched.get(tokenId) ?? 0) > now - 60_000) return;
   touched.set(tokenId, now);
-  void ctx.sql`update access_tokens set last_used_at = now() where id = ${tokenId}::uuid`.catch(
+  void app.sql`update access_tokens set last_used_at = now() where id = ${tokenId}::uuid`.catch(
     () => {},
   );
 }
 
 /** Who a token belongs to, or null when it's unknown or revoked. */
-export async function checkAccessToken(ctx: Ctx, token: string): Promise<TokenIdentity | null> {
+export async function checkAccessToken(app: AppCtx, token: string): Promise<TokenIdentity | null> {
   if (!token.startsWith(TOKEN_PREFIX)) return null;
-  const [r] = await ctx.sql<IdentityRow[]>`
-    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email
+  const [r] = await app.sql<IdentityRow[]>`
+    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email,
+      ${roleOf(app.sql)} as role
     from access_tokens t join users u on u.id = t.user_id where t.token_hash = ${hashToken(token)}`;
   if (!r) return null;
-  touch(ctx, r.token_id);
+  touch(app, r.token_id);
   return identity(r);
 }
 
 /** Remember which app uses a token (shown in Connections, and used for provenance). */
-export async function rememberClient(ctx: Ctx, tokenId: string, client: string): Promise<void> {
-  await ctx.sql`
+export async function rememberClient(app: AppCtx, tokenId: string, client: string): Promise<void> {
+  await app.sql`
     update access_tokens set last_client = ${client.slice(0, 100)}
     where id = ${tokenId}::uuid and last_client is distinct from ${client.slice(0, 100)}`;
-}
-
-/**
- * The part of the REST API a token can use, so scripts can call it directly. Everything else
- * (settings, tokens, sign-in, sources, backups' files, trash, removing anything) answers 403.
- */
-const READ_PATHS = [
-  /^\/library\/home$/,
-  /^\/books(\/[^/]+(\/(cover|derived))?)?$/,
-  /^\/authors$/,
-  /^\/shelves$/,
-  /^\/editions\/[^/]+(\/(toc|audio|alignment|transcript|work-file))?$/,
-  /^\/derived\/[^/]+(\/content)?$/,
-  /^\/files\/[^/]+$/,
-  /^\/progress\/[^/]+$/,
-  /^\/search$/,
-  /^\/decks(\/[^/]+)?$/,
-  /^\/study\/(summary|stats)$/,
-  /^\/jobs$/,
-  /^\/connections$/,
-  /^\/skills\.zip$/,
-];
-const WRITE_PATHS: [string, RegExp][] = [
-  ['POST', /^\/uploads$/],
-  ['POST', /^\/books\/[^/]+\/(editions|derived)$/],
-  ['PATCH', /^\/editions\/[^/]+$/],
-  ['POST', /^\/editions\/[^/]+\/segments$/],
-  ['PUT', /^\/editions\/[^/]+\/(alignment|transcript)$/],
-  ['PATCH', /^\/derived\/[^/]+$/],
-  ['POST', /^\/derived\/[^/]+\/versions$/],
-  ['POST', /^\/cards$/],
-  ['PATCH', /^\/cards\/[^/]+$/],
-  ['POST', /^\/shelves(\/[^/]+\/books)?$/],
-  ['DELETE', /^\/shelves\/[^/]+\/books\/[^/]+$/],
-  ['POST', /^\/sources\/scan$/],
-  ['POST', /^\/backups$/],
-];
-
-/** 'ok', 'scope' (needs a read-and-change token) or 'never' (tokens can't do this). */
-export function tokenMay(
-  scope: TokenScope,
-  method: string,
-  apiPath: string,
-): 'ok' | 'scope' | 'never' {
-  if (method === 'GET' || method === 'HEAD')
-    return READ_PATHS.some((p) => p.test(apiPath)) ? 'ok' : 'never';
-  if (!WRITE_PATHS.some(([m, p]) => m === method && p.test(apiPath))) return 'never';
-  return scope === 'write' ? 'ok' : 'scope';
 }
 
 // ---------------------------------------------------------------------------- file links
@@ -198,11 +153,11 @@ interface LinkPayload {
 }
 
 /** A key only used for links, so a link's signature is useless anywhere else. */
-const linkMac = (ctx: Ctx, body: string) =>
-  createHmac('sha256', `carrel-file-link:${ctx.config.sessionSecret}`).update(body).digest();
+const linkMac = (app: AppCtx, body: string) =>
+  createHmac('sha256', `carrel-file-link:${app.config.sessionSecret}`).update(body).digest();
 
 export function signLink(
-  ctx: Ctx,
+  app: AppCtx,
   tokenId: string,
   purpose: LinkPurpose,
   resource: string,
@@ -212,14 +167,14 @@ export function signLink(
   const payload: LinkPayload = { t: tokenId, p: purpose, r: resource, e };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return {
-    key: `${body}.${linkMac(ctx, body).toString('base64url')}`,
+    key: `${body}.${linkMac(app, body).toString('base64url')}`,
     expiresAt: new Date(e * 1000).toISOString(),
   };
 }
 
 /** Who a link key was made for, or null when it's wrong, expired, for something else, or its token is gone. */
 export async function checkLink(
-  ctx: Ctx,
+  app: AppCtx,
   key: string,
   purpose: LinkPurpose,
   resource: string,
@@ -228,7 +183,7 @@ export async function checkLink(
   const [body, mac] = key.split('.');
   if (!body || !mac) return null;
   const given = Buffer.from(mac, 'base64url');
-  const want = linkMac(ctx, body);
+  const want = linkMac(app, body);
   if (given.length !== want.length || !timingSafeEqual(given, want)) return null;
   let p: LinkPayload;
   try {
@@ -237,8 +192,9 @@ export async function checkLink(
     return null;
   }
   if (p.p !== purpose || p.r !== resource || p.e * 1000 < now) return null;
-  const [r] = await ctx.sql<IdentityRow[]>`
-    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email
+  const [r] = await app.sql<IdentityRow[]>`
+    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email,
+      ${roleOf(app.sql)} as role
     from access_tokens t join users u on u.id = t.user_id where t.id = ${p.t}::uuid`;
   if (!r || (purpose === 'upload' && r.scope !== 'write')) return null;
   return identity(r);
@@ -247,22 +203,18 @@ export async function checkLink(
 // ---------------------------------------------------------------------------- activity
 
 export async function recordActivity(
-  ctx: Ctx,
+  ctx: PersonCtx,
   who: TokenIdentity,
   a: { tool: string; summary: string; bookId?: string | undefined; client?: string | undefined },
 ): Promise<void> {
   await ctx.sql`
     insert into token_activity (user_id, token_id, token_name, client, tool, summary, book_id)
-    select ${who.user.id}::uuid, (select id from access_tokens where id = ${who.tokenId}::uuid), ${who.tokenName},
+    select ${ctx.viewer.userId}::uuid, (select id from access_tokens where id = ${who.tokenId}::uuid), ${who.tokenName},
       ${a.client ?? null}, ${a.tool}, ${a.summary.slice(0, 500)},
-      (select id from books where id = ${a.bookId ?? null}::uuid)`;
+      (select b.id from books b where b.id = ${a.bookId ?? null}::uuid and ${canSeeBook(ctx, 'b')})`;
 }
 
-export async function listActivity(
-  ctx: Ctx,
-  userId: string,
-  limit = 50,
-): Promise<TokenActivityItem[]> {
+export async function listActivity(ctx: PersonCtx, limit = 50): Promise<TokenActivityItem[]> {
   const rows = await ctx.sql<
     {
       id: number;
@@ -277,8 +229,8 @@ export async function listActivity(
     }[]
   >`
     select a.*, b.title as book_title from token_activity a
-    left join books b on b.id = a.book_id and b.deleted_at is null
-    where a.user_id = ${userId}::uuid order by a.id desc limit ${limit}`;
+    left join books b on b.id = a.book_id and ${inLibrary(ctx, 'b')}
+    where a.user_id = ${ctx.viewer.userId}::uuid order by a.id desc limit ${limit}`;
   return rows.map((r) => ({
     id: Number(r.id),
     ...(r.token_id ? { tokenId: r.token_id } : {}),
@@ -291,6 +243,6 @@ export async function listActivity(
   }));
 }
 
-export async function pruneActivity(ctx: Ctx): Promise<void> {
+export async function pruneActivity(ctx: SystemCtx): Promise<void> {
   await ctx.sql`delete from token_activity where created_at < now() - make_interval(days => ${ACTIVITY_DAYS})`;
 }

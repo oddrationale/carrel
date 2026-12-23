@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm, rmdir, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { Ctx } from './context.js';
+import type { AppCtx } from './context.js';
 import { safeSegment } from '../lib/normalize.js';
 import { log } from '../lib/log.js';
 
@@ -27,10 +27,10 @@ const writing = new Map<string, Promise<void>>();
  * Rewrite book.json (metadata, editions, links) so the library could be rebuilt from files. One write
  * at a time for each book: an earlier one that finishes later would leave old details behind.
  */
-export function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
+export function writeBookJson(app: AppCtx, bookId: string): Promise<void> {
   const turn: Promise<void> = (writing.get(bookId) ?? Promise.resolve())
     .catch(() => {})
-    .then(() => rewriteBookJson(ctx, bookId))
+    .then(() => rewriteBookJson(app, bookId))
     .finally(() => {
       if (writing.get(bookId) === turn) writing.delete(bookId);
     });
@@ -38,8 +38,8 @@ export function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
   return turn;
 }
 
-async function rewriteBookJson(ctx: Ctx, bookId: string): Promise<void> {
-  const { sql, config } = ctx;
+async function rewriteBookJson(app: AppCtx, bookId: string): Promise<void> {
+  const { sql, config } = app;
   const [b] = await sql<
     {
       id: string;
@@ -147,8 +147,8 @@ async function rewriteBookJson(ctx: Ctx, bookId: string): Promise<void> {
 }
 
 /** Move a book's folder after a title/author change. */
-export async function moveBookFolder(ctx: Ctx, bookId: string): Promise<void> {
-  const { sql, config } = ctx;
+export async function moveBookFolder(app: AppCtx, bookId: string): Promise<void> {
+  const { sql, config } = app;
   const [b] = await sql<
     { folder: string; title: string }[]
   >`select folder, title from books where id = ${bookId}::uuid`;
@@ -171,9 +171,9 @@ export async function moveBookFolder(ctx: Ctx, bookId: string): Promise<void> {
   }
 }
 
-export async function removeBookFolder(ctx: Ctx, folder: string): Promise<void> {
-  const dir = absInLibrary(ctx.config.libraryDir, folder);
-  if (dir === path.resolve(ctx.config.libraryDir)) return;
+export async function removeBookFolder(app: AppCtx, folder: string): Promise<void> {
+  const dir = absInLibrary(app.config.libraryDir, folder);
+  if (dir === path.resolve(app.config.libraryDir)) return;
   await rm(dir, { recursive: true, force: true });
   await rmdir(path.dirname(dir)).catch(() => {});
 }

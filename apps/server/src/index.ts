@@ -11,7 +11,8 @@ import { config, secretProblem, VERSION } from './config.js';
 import { connect, runMigrations, waitForMigrations } from './db/index.js';
 import { EventHub } from './lib/events.js';
 import { log } from './lib/log.js';
-import type { Ctx } from './services/context.js';
+import type { AppCtx } from './services/context.js';
+import { asSystem } from './services/system-viewer.js';
 import { createApp } from './api/app.js';
 import { startWorker } from './worker/index.js';
 import { restoreDatabase } from './services/backups.js';
@@ -71,7 +72,7 @@ async function restore(args: string[]) {
 async function storageToDisk() {
   const database = connect(config.databaseUrl, { max: 2 });
   try {
-    const r = await moveToDisk({ sql: database.sql, config });
+    const r = await moveToDisk(asSystem({ sql: database.sql, config }, 'storage'));
     log.info('files are back on disk', { ...r });
     if (r.failed) process.exitCode = 1;
   } finally {
@@ -138,7 +139,7 @@ async function main() {
   await boss.createQueue(IMPORT_QUEUE, { retryLimit: 0, expireInSeconds: 6 * 3600 });
   await boss.createQueue('backup', { retryLimit: 0, expireInSeconds: 6 * 3600 });
 
-  const ctx: Ctx = {
+  const ctx: AppCtx = {
     sql: database.sql,
     config,
     enqueue: (name, data, opts) => boss.send(name, data, opts ?? {}),

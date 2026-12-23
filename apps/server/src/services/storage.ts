@@ -13,7 +13,8 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { StorageStatus } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { AppCtx, Ctx, PersonCtx, SystemCtx } from './context.js';
+import { canSeeEdition, checkRunsServer } from './access.js';
 import { absInLibrary } from './library.js';
 import { Bucket } from '../lib/s3.js';
 import { HttpError } from '../lib/http.js';
@@ -29,12 +30,12 @@ const MAX_FAILURES = 3;
 const RETRY_MS = 3600_000;
 const retryAt = new Map<string, number>();
 
-export const libraryBucket = (ctx: Ctx): Bucket | null =>
-  ctx.config.libraryS3 ? new Bucket(ctx.config.libraryS3) : null;
+export const libraryBucket = (app: AppCtx): Bucket | null =>
+  app.config.libraryS3 ? new Bucket(app.config.libraryS3) : null;
 
 /** The bucket, for a file that is in it. */
-export function needBucket(ctx: Ctx): Bucket {
-  const b = libraryBucket(ctx);
+export function needBucket(app: AppCtx): Bucket {
+  const b = libraryBucket(app);
   if (!b)
     throw new HttpError(
       503,
@@ -81,6 +82,7 @@ export interface StoredFile {
   abs: string;
 }
 
+/** A file of an edition the viewer can open. */
 export async function storedFile(ctx: Ctx, id: string): Promise<StoredFile | null> {
   const [f] = await ctx.sql<
     {
@@ -95,7 +97,8 @@ export async function storedFile(ctx: Ctx, id: string): Promise<StoredFile | nul
     }[]
   >`
     select f.id, f.name, f.mime, f.sha256, f.size_bytes, f.object_key, f.rel_path, b.folder
-    from files f join editions e on e.id = f.edition_id join books b on b.id = e.book_id where f.id = ${id}::uuid`;
+    from files f join editions e on e.id = f.edition_id join books b on b.id = e.book_id
+    where f.id = ${id}::uuid and ${canSeeEdition(ctx, 'e')}`;
   if (!f) return null;
   return {
     id: f.id,
@@ -147,7 +150,7 @@ async function hashObject(bucket: Bucket, key: string): Promise<string> {
 }
 
 /** Delete the objects of files that are no longer in the library. */
-export async function sweepBucket(ctx: Ctx, bucket: Bucket): Promise<number> {
+export async function sweepBucket(ctx: SystemCtx, bucket: Bucket): Promise<number> {
   const rows = await ctx.sql<{ key: string }[]>`
     select key from removed_objects r where not exists (select 1 from files f where f.object_key = r.key)
     order by created_at limit 1000`;
@@ -166,7 +169,7 @@ export interface MoveResult {
 
 /** Move the library's files from disk to the bucket, oldest first. Safe to stop and run again. */
 export async function moveToBucket(
-  ctx: Ctx,
+  ctx: SystemCtx,
   opts: { settleMs?: number; stopped?: () => boolean } = {},
 ): Promise<MoveResult> {
   const out: MoveResult = { moved: 0, bytes: 0, failed: 0 };
@@ -235,7 +238,7 @@ export async function moveToBucket(
  * Bring every file back from the bucket to disk (the `storage-to-disk` command), for leaving the bucket.
  * Each is checked against its hash before the row changes; the sweep then deletes the object.
  */
-export async function moveToDisk(ctx: Ctx): Promise<MoveResult> {
+export async function moveToDisk(ctx: SystemCtx): Promise<MoveResult> {
   const out: MoveResult = { moved: 0, bytes: 0, failed: 0 };
   const { sql, config } = ctx;
   const rows = await sql<
@@ -290,7 +293,8 @@ export async function moveToDisk(ctx: Ctx): Promise<MoveResult> {
   return out;
 }
 
-export async function storageStatus(ctx: Ctx): Promise<StorageStatus> {
+export async function storageStatus(ctx: PersonCtx): Promise<StorageStatus> {
+  checkRunsServer(ctx);
   const [n] = await ctx.sql<
     { disk_n: number; disk_b: number; bucket_n: number; bucket_b: number }[]
   >`
@@ -312,7 +316,7 @@ export async function storageStatus(ctx: Ctx): Promise<StorageStatus> {
 }
 
 /** Moves files whenever there are some to move: at the start, then every minute. */
-export function startBucketMover(ctx: Ctx): () => void {
+export function startBucketMover(ctx: SystemCtx): () => void {
   if (!ctx.config.libraryS3) return () => {};
   let stopped = false;
   let busy = false;

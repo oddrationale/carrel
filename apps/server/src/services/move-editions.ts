@@ -7,7 +7,8 @@ import { copyFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
 import type { BookDetail, EditionExtent } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { AppCtx, PersonCtx } from './context.js';
+import { audienceOfBook, changeBook, changeEdition } from './access.js';
 import type { StoredWasBook } from '../db/schema.js';
 import { publish } from '../lib/events.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
@@ -15,7 +16,7 @@ import { log } from '../lib/log.js';
 import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/normalize.js';
 import { bookDetail } from './books.js';
 import { setBookAuthors } from './catalog.js';
-import { assertNoActiveJob, liveEdition } from './editions.js';
+import { assertNoActiveJob } from './editions.js';
 import { absInLibrary, bookFolderFor, removeBookFolder, writeBookJson } from './library.js';
 import { ensureDeck } from './study.js';
 
@@ -52,7 +53,9 @@ interface BookRow {
   cover_from: string | null;
 }
 
-async function bookRow(ctx: Ctx, id: string): Promise<BookRow> {
+/** A book of the viewer's, whole. */
+async function bookToMove(ctx: PersonCtx, id: string): Promise<BookRow> {
+  await changeBook(ctx, id);
   const [b] = await ctx.sql<BookRow[]>`
     select id, title, folder, year, description, series_name, series_index, language, identifiers, tags,
       cover_path, cover_sm_path, cover_aspect, cover_from
@@ -61,16 +64,16 @@ async function bookRow(ctx: Ctx, id: string): Promise<BookRow> {
   return b;
 }
 
-const authorsOf = async (ctx: Ctx, bookId: string) =>
+const authorsOf = async (app: AppCtx, bookId: string) =>
   (
-    await ctx.sql<{ name: string }[]>`
+    await app.sql<{ name: string }[]>`
       select a.name from book_authors ba join authors a on a.id = ba.author_id
       where ba.book_id = ${bookId}::uuid order by ba.position`
   ).map((a) => a.name);
 
 /** Move an edition's files on disk from one book's folder to another's. Files in the bucket keep their key. */
-async function moveEditionFiles(ctx: Ctx, editionIds: string[], from: string, to: string) {
-  const { sql, config } = ctx;
+async function moveEditionFiles(app: AppCtx, editionIds: string[], from: string, to: string) {
+  const { sql, config } = app;
   const files = await sql<{ id: string; rel_path: string; edition_id: string }[]>`
     select id, rel_path, edition_id from files
     where edition_id = any(${editionIds}::uuid[]) and object_key is null`;
@@ -89,13 +92,13 @@ async function moveEditionFiles(ctx: Ctx, editionIds: string[], from: string, to
 }
 
 /** The same for files of summaries and notes, which are named after their item. */
-async function moveDerivedFiles(ctx: Ctx, itemIds: string[], from: string, to: string) {
-  const rows = await ctx.sql<{ rel_path: string }[]>`
+async function moveDerivedFiles(app: AppCtx, itemIds: string[], from: string, to: string) {
+  const rows = await app.sql<{ rel_path: string }[]>`
     select rel_path from derived_versions where item_id = any(${itemIds}::uuid[]) and rel_path is not null`;
   for (const r of rows)
     await moveFile(
-      absInLibrary(ctx.config.libraryDir, path.join(from, r.rel_path)),
-      absInLibrary(ctx.config.libraryDir, path.join(to, r.rel_path)),
+      absInLibrary(app.config.libraryDir, path.join(from, r.rel_path)),
+      absInLibrary(app.config.libraryDir, path.join(to, r.rel_path)),
     ).catch((e) => log.warn('could not move a notes file', { file: r.rel_path, error: String(e) }));
 }
 
@@ -104,15 +107,15 @@ async function moveDerivedFiles(ctx: Ctx, itemIds: string[], from: string, to: s
  * `as` says what its editions are to the other book when they aren't the same book ('full').
  */
 export async function mergeBooks(
-  ctx: Ctx,
+  ctx: PersonCtx,
   fromBookId: string,
   intoBookId: string,
   as: EditionExtent = 'full',
 ): Promise<void> {
   const { sql, config } = ctx;
   if (fromBookId === intoBookId) return;
-  const from = await bookRow(ctx, fromBookId);
-  const into = await bookRow(ctx, intoBookId);
+  const from = await bookToMove(ctx, fromBookId);
+  const into = await bookToMove(ctx, intoBookId);
   const abs = (folder: string, rel: string) =>
     absInLibrary(config.libraryDir, path.join(folder, rel));
   const editions = await sql<{ id: string; was_book: StoredWasBook | null }[]>`
@@ -198,7 +201,7 @@ export async function mergeBooks(
 
 /** Move other books into a book, by the owner's choice. */
 export async function moveIntoBook(
-  ctx: Ctx,
+  ctx: PersonCtx,
   intoBookId: string,
   fromBookIds: string[],
   as: EditionExtent,
@@ -207,20 +210,25 @@ export async function moveIntoBook(
   if (ids.includes(intoBookId)) throw badRequest('A book can’t be moved into itself.');
   // Check everything first, so either all of them move or none.
   for (const id of [intoBookId, ...ids]) {
-    await bookRow(ctx, id);
+    await bookToMove(ctx, id);
     await assertNoActiveJob(ctx, id);
   }
+  const audience = await audienceOfBook(ctx, intoBookId, ...ids);
   for (const id of ids) await mergeBooks(ctx, id, intoBookId, as);
-  void publish(ctx.sql, { type: 'library', data: { reason: 'books_merged', bookId: intoBookId } });
+  void publish(
+    ctx.sql,
+    { type: 'library', data: { reason: 'books_merged', bookId: intoBookId } },
+    audience,
+  );
   log.info('books moved into another', { bookId: intoBookId, books: ids.length, as });
   return bookDetail(ctx, intoBookId);
 }
 
 /** Make an edition a book of its own, with what it had if it was one before. */
-export async function separateEdition(ctx: Ctx, editionId: string): Promise<BookDetail> {
+export async function separateEdition(ctx: PersonCtx, editionId: string): Promise<BookDetail> {
   const { sql, config } = ctx;
-  const e = await liveEdition(ctx, editionId);
-  const book = await bookRow(ctx, e.book_id);
+  const e = await changeEdition(ctx, editionId);
+  const book = await bookToMove(ctx, e.book_id);
   const [row] = await sql<{ title: string; was_book: StoredWasBook | null; others: number }[]>`
     select e.title, e.was_book,
       (select count(*)::int from editions o where o.book_id = e.book_id and o.id <> e.id) as others
@@ -249,6 +257,7 @@ export async function separateEdition(ctx: Ctx, editionId: string): Promise<Book
     }
   }
   // Notes made only from this edition go with it.
+  const audience = await audienceOfBook(ctx, e.book_id);
   const mine = await sql<{ id: string }[]>`
     select id from derived_items where book_id = ${e.book_id}::uuid and kind <> 'read_along'
       and (sources = array[${editionId}::uuid] or scope->>'editionId' = ${editionId})`;
@@ -290,7 +299,11 @@ export async function separateEdition(ctx: Ctx, editionId: string): Promise<Book
     await writeBookJson(ctx, b).catch((err) =>
       log.warn('book.json write failed', { error: String(err) }),
     );
-  void publish(sql, { type: 'library', data: { reason: 'edition_separated', bookId: id } });
+  void publish(
+    sql,
+    { type: 'library', data: { reason: 'edition_separated', bookId: id } },
+    audience,
+  );
   log.info('edition made a book of its own', { bookId: id, from: e.book_id, editionId });
   return bookDetail(ctx, id);
 }

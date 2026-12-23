@@ -11,7 +11,8 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { Upload } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { AppCtx, Ctx, PersonCtx, SystemCtx } from './context.js';
+import { checkCanAdd, ownUpload } from './access.js';
 import { badRequest, HttpError, notFound } from '../lib/http.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -26,8 +27,8 @@ export interface StoredUpload {
   sha256: string;
 }
 
-export const uploadDirOf = (ctx: Ctx) =>
-  ctx.config.uploadDir ?? path.join(ctx.config.libraryDir, '.carrel-uploads');
+export const uploadDirOf = (app: AppCtx) =>
+  app.config.uploadDir ?? path.join(app.config.libraryDir, '.carrel-uploads');
 
 /** A safe file name: no folders, no control characters, at most 255 bytes. */
 export function cleanUploadName(name: string): string {
@@ -41,10 +42,11 @@ export function cleanUploadName(name: string): string {
 }
 
 export async function receiveUpload(
-  ctx: Ctx,
+  ctx: PersonCtx,
   rawName: string,
   body: ReadableStream<Uint8Array> | null,
 ): Promise<Upload> {
+  checkCanAdd(ctx);
   const name = cleanUploadName(rawName);
   if (!body) throw badRequest('Send the file as the request body.');
   const max = ctx.config.maxUploadBytes ?? 4096 * 1024 * 1024;
@@ -90,11 +92,18 @@ export async function receiveUpload(
   await rename(partial, path.join(dir, id));
   await writeFile(
     path.join(dir, `${id}.json`),
-    JSON.stringify({ name, sizeBytes: size, sha256, createdAt: new Date().toISOString() }),
+    JSON.stringify({
+      name,
+      sizeBytes: size,
+      sha256,
+      userId: ctx.viewer.userId,
+      createdAt: new Date().toISOString(),
+    }),
   );
   return { id, name, sizeBytes: size, sha256 };
 }
 
+/** A file the viewer sent. */
 export async function getUpload(ctx: Ctx, id: string): Promise<StoredUpload> {
   if (!ID.test(id)) throw notFound('That upload wasn’t found. Upload the file again.');
   const dir = uploadDirOf(ctx);
@@ -104,7 +113,9 @@ export async function getUpload(ctx: Ctx, id: string): Promise<StoredUpload> {
       sizeBytes: number;
       sha256: string;
       movedTo?: string;
+      userId?: string;
     };
+    if (!ownUpload(ctx, meta.userId)) throw new Error('Someone else’s');
     let file = path.join(dir, id);
     // Work that was interrupted after moving the file into the library picks it up from there.
     if (!existsSync(file) && meta.movedTo) file = meta.movedTo;
@@ -121,23 +132,23 @@ export async function getUpload(ctx: Ctx, id: string): Promise<StoredUpload> {
   }
 }
 
-/** Remember where an upload's file went, until the edition it belongs to is saved. */
-export async function noteMoved(ctx: Ctx, id: string, movedTo: string): Promise<void> {
-  const file = path.join(uploadDirOf(ctx), `${id}.json`);
+/** Remember where an upload's file (from getUpload) went, until the edition it belongs to is saved. */
+export async function noteMoved(app: AppCtx, id: string, movedTo: string): Promise<void> {
+  const file = path.join(uploadDirOf(app), `${id}.json`);
   const meta = JSON.parse(await readFile(file, 'utf8')) as object;
   await writeFile(file, JSON.stringify({ ...meta, movedTo }));
 }
 
-/** Forget an upload once its file has been moved into the library (or isn't wanted). */
-export async function discardUpload(ctx: Ctx, id: string): Promise<void> {
+/** Forget an upload (from getUpload) once its file has been moved into the library, or isn't wanted. */
+export async function discardUpload(app: AppCtx, id: string): Promise<void> {
   if (!ID.test(id)) return;
-  const dir = uploadDirOf(ctx);
+  const dir = uploadDirOf(app);
   await rm(path.join(dir, id), { force: true });
   await rm(path.join(dir, `${id}.json`), { force: true });
 }
 
 /** Delete uploads (and broken partial files) older than a day. */
-export async function cleanupUploads(ctx: Ctx, now = Date.now()): Promise<number> {
+export async function cleanupUploads(ctx: SystemCtx, now = Date.now()): Promise<number> {
   const dir = uploadDirOf(ctx);
   let names: string[];
   try {

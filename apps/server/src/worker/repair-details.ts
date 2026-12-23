@@ -4,9 +4,9 @@
  * ("- translator") as part of the name. This reads the tags again and corrects what still says exactly what
  * the old import wrote, so anything the owner or an agent has changed since is left alone.
  */
-import type { Ctx } from '../services/context.js';
-import { patchBook } from '../services/catalog.js';
-import { patchEdition } from '../services/editions.js';
+import type { SystemCtx } from '../services/context.js';
+import { updateBook } from '../services/catalog.js';
+import { updateEdition } from '../services/editions.js';
 import { libraryBucket, storedFile } from '../services/storage.js';
 import { cleanTitle } from '../lib/normalize.js';
 import { log } from '../lib/log.js';
@@ -51,7 +51,7 @@ const same = (a: string[], b: string[]) =>
 const oddName = (n: string) =>
   /[,(“”]|\s[-–—]\s|great courses/i.test(n) || /^\p{Ll}/u.test(n) || n.split(/\s+/).length > 2;
 
-async function readTags(ctx: Ctx, fileId: string): Promise<Tags | null> {
+async function readTags(ctx: SystemCtx, fileId: string): Promise<Tags | null> {
   const f = await storedFile(ctx, fileId);
   if (!f) return null;
   if (!f.objectKey) return (await ffprobe(f.abs)).tags;
@@ -59,7 +59,7 @@ async function readTags(ctx: Ctx, fileId: string): Promise<Tags | null> {
   return bucket ? (await ffprobe(await bucket.signedUrl(f.objectKey))).tags : null;
 }
 
-export async function repairAudioDetails(ctx: Ctx): Promise<number> {
+export async function repairAudioDetails(ctx: SystemCtx): Promise<number> {
   const { sql } = ctx;
   const [mark] = await sql<{ value: unknown }[]>`select value from settings where key = ${DONE}`;
   if (mark?.value === true) return 0;
@@ -108,12 +108,12 @@ export async function repairAudioDetails(ctx: Ctx): Promise<number> {
           ? now.narrators
           : undefined;
       if (title || authors)
-        await patchBook(ctx, r.book_id, {
+        await updateBook(ctx, r.book_id, {
           ...(title ? { title } : {}),
           ...(authors ? { authors } : {}),
         });
       if (narrators || (title && r.edition_title === r.title))
-        await patchEdition(ctx, r.id, {
+        await updateEdition(ctx, r.id, {
           ...(narrators ? { narrators } : {}),
           ...(title && r.edition_title === r.title ? { title } : {}),
         });

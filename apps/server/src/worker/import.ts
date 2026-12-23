@@ -7,7 +7,8 @@ import { constants as fsc } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
-import type { Ctx } from '../services/context.js';
+import type { AppCtx, Ctx, SystemCtx } from '../services/context.js';
+import { audienceOfBook, canSeeEdition, ownBook } from '../services/access.js';
 import { absInLibrary, bookFolderFor, writeBookJson } from '../services/library.js';
 import { setBookAuthors } from '../services/catalog.js';
 import { ensureDeck } from '../services/study.js';
@@ -152,7 +153,7 @@ const folderCoverOf = (unit: Unit): Parsed['cover'] =>
     : undefined;
 
 /** A cover image that turned up beside a book already imported without one. */
-async function addMissingCover(ctx: Ctx, unit: Unit): Promise<void> {
+async function addMissingCover(ctx: AppCtx, unit: Unit): Promise<void> {
   const cover = folderCoverOf(unit);
   if (!cover) return;
   const [b] = await ctx.sql<{ id: string; folder: string }[]>`
@@ -304,7 +305,9 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
   return base;
 }
 
-async function linkCandidates(sql: postgres.Sql, normTitle: string): Promise<LinkCandidate[]> {
+/** Books of the viewer's that a file might belong to. */
+async function linkCandidates(ctx: Ctx, normTitle: string): Promise<LinkCandidate[]> {
+  const { sql } = ctx;
   if (!normTitle) return [];
   const rows = await sql<
     {
@@ -319,7 +322,7 @@ async function linkCandidates(sql: postgres.Sql, normTitle: string): Promise<Lin
     select id, title, norm_title, norm_author, similarity(norm_title, ${normTitle})::float8 as sim,
       array(select distinct e.format from editions e where e.book_id = books.id) as formats
     from books
-    where deleted_at is null and (norm_title = ${normTitle} or norm_title % ${normTitle})
+    where ${ownBook(ctx, 'books')} and deleted_at is null and (norm_title = ${normTitle} or norm_title % ${normTitle})
     order by sim desc, created_at limit 50`;
   return rows.map((r) => ({
     bookId: r.id,
@@ -348,7 +351,7 @@ export async function uniquePath(abs: string): Promise<string> {
 }
 
 /** Measure covers saved before Carrel kept their shape (apps draw covers uncropped). */
-export async function measureCovers(ctx: Ctx): Promise<number> {
+export async function measureCovers(ctx: SystemCtx): Promise<number> {
   const rows = await ctx.sql<{ id: string; folder: string; cover_path: string }[]>`
     select id, folder, cover_path from books where cover_path is not null and cover_aspect is null`;
   let n = 0;
@@ -366,7 +369,7 @@ export async function measureCovers(ctx: Ctx): Promise<number> {
 }
 
 export async function writeCovers(
-  ctx: Ctx,
+  app: AppCtx,
   bookFolderAbs: string,
   cover: NonNullable<Parsed['cover']>,
 ): Promise<{ lg: string; sm: string; aspect: number | null } | null> {
@@ -488,6 +491,7 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
   const [existing] = await sql<{ id: string; book_id: string; title: string; trashed: boolean }[]>`
     select e.id, e.book_id, b.title, b.deleted_at is not null as trashed
     from editions e join books b on b.id = e.book_id where e.content_hash = ${contentHash}
+      and ${canSeeEdition(ctx, 'e')}
     order by (b.deleted_at is null) desc limit 1`;
   if (existing) {
     const samePath = unit.files.every((f, i) => knownMap.get(f.path)?.sha256 === shas[i]);
@@ -576,8 +580,8 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
 }
 
 /** Forget that these files were being tried (default: any), so the next scan starts again with them. */
-export async function forgetTries(ctx: Ctx, files?: { path: string }[]): Promise<void> {
-  const { sql } = ctx;
+export async function forgetTries(app: AppCtx, files?: { path: string }[]): Promise<void> {
+  const { sql } = app;
   await sql`
     delete from source_files where status in ('trying', 'trying_again')
       ${files ? sql`and path = any(${files.map((f) => f.path)})` : sql``}`;
@@ -621,7 +625,7 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
     const key = bookKey(t, firstAuthor);
     // A file's own title often lacks the subtitle ("Volume 2") that its catalog entry has.
     const best = normalizeTitle(parsed.titles[0]!) === key.normTitle ? parsed.titles[0]! : t;
-    const d = decideLink(key, await linkCandidates(sql, key.normTitle), {
+    const d = decideLink(key, await linkCandidates(ctx, key.normTitle), {
       title: best,
       format: unit.format,
     });
@@ -817,7 +821,11 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
     link: decision.type,
     bookId,
   });
-  void publish(sql, { type: 'library', data: { reason: 'imported', bookId } });
+  void publish(
+    sql,
+    { type: 'library', data: { reason: 'imported', bookId } },
+    audienceOfBook(ctx, bookId),
+  );
   return {
     bookId,
     editionId,

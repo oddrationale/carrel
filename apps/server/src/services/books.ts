@@ -6,9 +6,22 @@ import type {
   EditionExtent,
   LibraryHome,
   Progress,
+  TocResponse,
   BooksQuery,
 } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { Ctx, PersonCtx } from './context.js';
+import {
+  canSeeBook,
+  editionInLibrary,
+  inLibrary,
+  openEdition,
+  ownBook,
+  ownNeedsLook,
+  ownPlace,
+  ownShelf,
+  showsEdition,
+  type Condition,
+} from './access.js';
 import { notFound } from '../lib/http.js';
 import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress.js';
 import { activeJobsForBook } from './sources.js';
@@ -73,10 +86,11 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
 
 /**
  * For editions (alias e): whether a place in it is a place in the book. Excerpts, adaptations and
- * companions don't count, unless the book has nothing else.
+ * companions don't count, unless the book has nothing else (that the viewer sees).
  */
-export const countsAsBook = (sql: postgres.Sql) => sql`(e.extent = 'full'
-  or not exists (select 1 from editions fe where fe.book_id = e.book_id and fe.extent = 'full'))`;
+export const countsAsBook = (ctx: Ctx): Condition => ctx.sql`(e.extent = 'full'
+  or not exists (select 1 from editions fe where fe.book_id = e.book_id and fe.extent = 'full'
+    and ${showsEdition(ctx, 'fe')}))`;
 
 /** The same for a book's loaded editions. */
 export function editionsThatCount(editions: Edition[]): Edition[] {
@@ -85,38 +99,43 @@ export function editionsThatCount(editions: Edition[]): Edition[] {
 }
 
 /**
- * Shared SELECT for BookSummary rows. `where`/`order` are sql fragments. Books in the trash are left
- * out unless `trashed` is set, which lists only them.
+ * Shared SELECT for BookSummary rows: the books the viewer sees, as they see them. `where`/`order` are sql
+ * fragments. Books in the trash are left out unless `trashed` is set, which lists only the viewer's.
  */
 export function summaryQuery(
-  sql: postgres.Sql,
-  where: postgres.PendingQuery<postgres.Row[]> | null,
-  order: postgres.PendingQuery<postgres.Row[]>,
+  ctx: PersonCtx,
+  where: Condition | null,
+  order: Condition,
   limit: number,
   offset = 0,
   trashed = false,
 ) {
-  const inTrash = trashed ? sql`b.deleted_at is not null` : sql`b.deleted_at is null`;
+  const { sql } = ctx;
+  const which = trashed
+    ? sql`b.deleted_at is not null and ${ownBook(ctx, 'b')}`
+    : inLibrary(ctx, 'b');
+  const counts = sql`${showsEdition(ctx, 'e')} and ${countsAsBook(ctx)}`;
   return sql<SummaryRow[]>`
     select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_aspect, b.cover_color, b.cover_ink, b.created_at, b.updated_at, b.deleted_at,
       coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position)
                 from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), '[]'::json) as authors,
-      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'ebook' and ${countsAsBook(sql)}) as has_ebook,
-      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'audiobook' and ${countsAsBook(sql)}) as has_audiobook,
-      exists(select 1 from needs_look n where (n.book_id = b.id or n.candidate_book_id = b.id) and n.status = 'open') as needs_look,
+      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'ebook' and ${counts}) as has_ebook,
+      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'audiobook' and ${counts}) as has_audiobook,
+      exists(select 1 from needs_look n where (n.book_id = b.id or n.candidate_book_id = b.id) and n.status = 'open'
+        and ${ownNeedsLook(ctx, 'n')}) as needs_look,
       (select row_to_json(x) from (
          select e.kind, p.fraction, p.label, p.updated_at from progress p join editions e on e.id = p.edition_id
-         where e.book_id = b.id and ${countsAsBook(sql)} order by p.updated_at desc limit 1) x) as progress
+         where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${counts} order by p.updated_at desc limit 1) x) as progress
     from books b
-    where ${inTrash} ${where ? sql`and ${where}` : sql``}
+    where ${which} ${where ? sql`and ${where}` : sql``}
     order by ${order}
     limit ${limit} offset ${offset}`;
 }
 
-export async function summariesByIds(ctx: Ctx, ids: string[]): Promise<BookSummary[]> {
+export async function summariesByIds(ctx: PersonCtx, ids: string[]): Promise<BookSummary[]> {
   if (!ids.length) return [];
   const rows = await summaryQuery(
-    ctx.sql,
+    ctx,
     ctx.sql`b.id = any(${ids}::uuid[])`,
     ctx.sql`b.sort_title`,
     ids.length,
@@ -126,11 +145,11 @@ export async function summariesByIds(ctx: Ctx, ids: string[]): Promise<BookSumma
 }
 
 export async function listBooks(
-  ctx: Ctx,
+  ctx: PersonCtx,
   q: BooksQuery,
 ): Promise<{ items: BookSummary[]; total: number }> {
   const { sql } = ctx;
-  const conds: postgres.PendingQuery<postgres.Row[]>[] = [];
+  const conds: Condition[] = [];
   if (q.q && q.q.trim()) {
     const like = `%${q.q.trim().replace(/[\\%_]/g, (m) => '\\' + m)}%`;
     conds.push(sql`(b.title ilike ${like} or exists(select 1 from book_authors ba join authors a on a.id = ba.author_id
@@ -142,9 +161,10 @@ export async function listBooks(
     );
   if (q.shelf)
     conds.push(
-      sql`exists(select 1 from shelf_books sb where sb.book_id = b.id and sb.shelf_id = ${q.shelf}::uuid)`,
+      sql`exists(select 1 from shelf_books sb join shelves s on s.id = sb.shelf_id
+        where sb.book_id = b.id and s.id = ${q.shelf}::uuid and ${ownShelf(ctx, 's')})`,
     );
-  let where: postgres.PendingQuery<postgres.Row[]> | null = null;
+  let where: Condition | null = null;
   for (const c of conds) where = where ? sql`${where} and ${c}` : c;
   const order =
     q.sort === 'added'
@@ -154,14 +174,14 @@ export async function listBooks(
                where ba.book_id = b.id order by ba.position limit 1) nulls last, lower(b.sort_title)`
         : q.sort === 'opened'
           ? sql`(select max(p.updated_at) from progress p join editions e on e.id = p.edition_id
-                 where e.book_id = b.id) desc nulls last, b.created_at desc, b.sort_title`
+                 where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${showsEdition(ctx, 'e')}) desc nulls last, b.created_at desc, b.sort_title`
           : sql`lower(b.sort_title)`;
   const limit = Number(q.limit ?? 50);
   const offset = Number(q.offset ?? 0);
-  const rows = await summaryQuery(sql, where, order, limit, offset);
+  const rows = await summaryQuery(ctx, where, order, limit, offset);
   const [count] = await sql<
     { n: number }[]
-  >`select count(*)::int as n from books b where b.deleted_at is null ${where ? sql`and ${where}` : sql``}`;
+  >`select count(*)::int as n from books b where ${inLibrary(ctx, 'b')} ${where ? sql`and ${where}` : sql``}`;
   return { items: rows.map(summaryFromRow), total: count?.n ?? 0 };
 }
 
@@ -170,24 +190,25 @@ export function notAboutTrashed(sql: postgres.Sql) {
   return sql`not exists (select 1 from books tb where tb.id in (n.book_id, n.candidate_book_id) and tb.deleted_at is not null)`;
 }
 
-export async function libraryHome(ctx: Ctx): Promise<LibraryHome> {
+export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
   const { sql } = ctx;
   const cont = await sql<{ id: string }[]>`
     select b.id from books b
     join lateral (select max(p.updated_at) as at, max(p.fraction) as f from progress p join editions e on e.id = p.edition_id
-                  where e.book_id = b.id and ${countsAsBook(sql)}) lp on lp.at is not null
-    where lp.f < 0.995 and b.deleted_at is null
+                  where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${showsEdition(ctx, 'e')}
+                    and ${countsAsBook(ctx)}) lp on lp.at is not null
+    where lp.f < 0.995 and ${inLibrary(ctx, 'b')}
     order by lp.at desc limit 10`;
   const continueBooks = await summariesByIds(
     ctx,
     cont.map((r) => r.id),
   );
-  const recent = await summaryQuery(sql, null, sql`b.created_at desc, b.sort_title`, 20);
+  const recent = await summaryQuery(ctx, null, sql`b.created_at desc, b.sort_title`, 20);
   const [counts] = await sql<{ total: number; trashed: number }[]>`
-    select count(*) filter (where deleted_at is null)::int as total,
-      count(*) filter (where deleted_at is not null)::int as trashed from books`;
+    select count(*) filter (where ${inLibrary(ctx, 'b')})::int as total,
+      count(*) filter (where b.deleted_at is not null and ${ownBook(ctx, 'b')})::int as trashed from books b`;
   const [needs] = await sql<{ n: number }[]>`
-    select count(*)::int as n from needs_look n where n.status = 'open' and ${notAboutTrashed(sql)}`;
+    select count(*)::int as n from needs_look n where n.status = 'open' and ${ownNeedsLook(ctx, 'n')} and ${notAboutTrashed(sql)}`;
   return {
     continue: continueBooks,
     recentlyAdded: recent.map(summaryFromRow),
@@ -308,10 +329,8 @@ export function editionFromRow(r: EditionRow): Edition {
   return e;
 }
 
-export async function editionRows(
-  ctx: Ctx,
-  where: postgres.PendingQuery<postgres.Row[]>,
-): Promise<EditionRow[]> {
+/** Editions with the viewer's place in each. `where` says which, and that the viewer may see them. */
+async function editionRows(ctx: PersonCtx, where: Condition): Promise<EditionRow[]> {
   const { sql } = ctx;
   return sql<EditionRow[]>`
     select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters,
@@ -323,15 +342,60 @@ export async function editionRows(
                   'chapters', f.chapters, 'replaced', f.replaced_at is not null)
                 order by f.replaced_at nulls first, f.track_index, f.name) from files f where f.edition_id = e.id), '[]'::json) as files,
       (select row_to_json(x) from (select p.locator, p.fraction, p.label, p.updated_at, p.device
-        from progress p where p.edition_id = e.id) x) as progress
+        from progress p where p.edition_id = e.id and ${ownPlace(ctx, 'p')}) x) as progress
     from editions e join books b on b.id = e.book_id where ${where}
     order by case e.kind when 'ebook' then 0 else 1 end, e.created_at`;
 }
 
-export async function getEdition(ctx: Ctx, id: string): Promise<Edition> {
-  const rows = await editionRows(ctx, ctx.sql`e.id = ${id}::uuid`);
+/** The editions of a book in the library. */
+export const editionsOfBook = (ctx: PersonCtx, bookId: string): Promise<EditionRow[]> =>
+  editionRows(
+    ctx,
+    ctx.sql`e.book_id = ${bookId}::uuid and ${inLibrary(ctx, 'b')} and ${showsEdition(ctx, 'e')}`,
+  );
+
+/** One edition, also of a book in the trash (openEdition in access.ts says why). */
+export async function getEdition(ctx: PersonCtx, id: string): Promise<Edition> {
+  const rows = await editionRows(
+    ctx,
+    ctx.sql`e.id = ${id}::uuid and ${canSeeBook(ctx, 'b')} and ${showsEdition(ctx, 'e')}`,
+  );
   if (!rows[0]) throw notFound('Edition not found.');
   return editionFromRow(rows[0]);
+}
+
+/** An audiobook's own chapter list, for one that belongs to this book. */
+export async function audiobookChapters(
+  ctx: PersonCtx,
+  bookId: string,
+  editionId: string,
+): Promise<{ chapters: StoredChapter[]; durationMs: number; hasText: boolean } | null> {
+  const [e] = await ctx.sql<{ chapters: StoredChapter[] | null; dur: number; has_text: boolean }[]>`
+    select e.chapters, coalesce(e.duration_ms, 0)::float8 as dur,
+      exists (select 1 from text_segments s where s.edition_id = e.id) as has_text
+    from editions e where e.id = ${editionId}::uuid and e.book_id = ${bookId}::uuid and e.kind = 'audiobook'
+      and ${editionInLibrary(ctx, 'e')}`;
+  return e ? { chapters: e.chapters ?? [], durationMs: e.dur, hasText: e.has_text } : null;
+}
+
+/**
+ * Of these editions, the excerpts and adaptations whose places don't line up with the reader's place
+ * in the book (none when the book has nothing else).
+ */
+export async function apartFromBook(ctx: PersonCtx, ids: string[]): Promise<Map<string, string>> {
+  const rows = await ctx.sql<{ id: string; extent: string }[]>`
+    select e.id, e.extent from editions e where e.id = any(${ids}::uuid[]) and ${editionInLibrary(ctx, 'e')}
+      and not ${countsAsBook(ctx)}`;
+  return new Map(rows.map((r) => [r.id, r.extent]));
+}
+
+/** An edition's table of contents. */
+export async function editionToc(ctx: PersonCtx, id: string): Promise<TocResponse['items']> {
+  await openEdition(ctx, id);
+  const [e] = await ctx.sql<
+    { toc: TocResponse['items'] | null }[]
+  >`select toc from editions where id = ${id}::uuid`;
+  return e?.toc ?? [];
 }
 
 /**
@@ -367,7 +431,7 @@ export function choosePreferred(editions: Edition[]): { ebook?: string; audioboo
   return out;
 }
 
-export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
+export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail> {
   const { sql } = ctx;
   const [summary] = await summariesByIds(ctx, [id]);
   if (!summary) throw notFound('Book not found.');
@@ -380,10 +444,10 @@ export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
     }[]
   >`
     select description, series_name, series_index, tags from books where id = ${id}::uuid`;
-  const eds = await editionRows(ctx, sql`e.book_id = ${id}::uuid`);
+  const eds = await editionsOfBook(ctx, id);
   const editions = eds.map(editionFromRow);
   const shelves = await sql<{ id: string; name: string }[]>`
-    select s.id, s.name from shelf_books sb join shelves s on s.id = sb.shelf_id where sb.book_id = ${id}::uuid order by s.name`;
+    select s.id, s.name from shelf_books sb join shelves s on s.id = sb.shelf_id where sb.book_id = ${id}::uuid and ${ownShelf(ctx, 's')} order by s.name`;
   const deckId = await ensureDeck(ctx, id);
   const counts = (await deckCountsForBooks(ctx, [id])).get(id) ?? {
     total: 0,
@@ -451,9 +515,10 @@ export async function bookDetail(ctx: Ctx, id: string): Promise<BookDetail> {
 }
 
 /** The furthest place reached in a book, 0..1. Excerpts and adaptations don't count. */
-export async function furthestInBook(ctx: Ctx, id: string): Promise<number> {
+export async function furthestInBook(ctx: PersonCtx, id: string): Promise<number> {
   const [r] = await ctx.sql<{ f: number | null }[]>`
     select max(p.fraction) as f from progress p join editions e on e.id = p.edition_id
-    where e.book_id = ${id}::uuid and ${countsAsBook(ctx.sql)}`;
+    where e.book_id = ${id}::uuid and ${ownPlace(ctx, 'p')} and ${editionInLibrary(ctx, 'e')}
+      and ${countsAsBook(ctx)}`;
   return Number(r?.f ?? 0);
 }

@@ -10,7 +10,8 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { OAuthRequestResponse, TokenScope } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
+import { roleOf } from './people.js';
 import { hashToken } from '../lib/auth.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { isLoopback, oauthClient, redirectAllowed, type OAuthClient } from './oauth-clients.js';
@@ -38,13 +39,13 @@ const ACCESS_PREFIX = `${TOKEN_PREFIX}oat_`;
 const newSecret = (prefix: string) => prefix + randomBytes(32).toString('base64url');
 
 /** The server's public address without a trailing slash; also the OAuth issuer. */
-export const issuerOf = (ctx: Ctx) => ctx.config.publicUrl.replace(/\/+$/, '');
-export const mcpUrlOf = (ctx: Ctx) => `${issuerOf(ctx)}/mcp`;
+export const issuerOf = (app: AppCtx) => app.config.publicUrl.replace(/\/+$/, '');
+export const mcpUrlOf = (app: AppCtx) => `${issuerOf(app)}/mcp`;
 
 /** Codes and tokens mustn't cross a network in the clear: https, or this computer in development. */
-export function oauthAvailable(ctx: Ctx): boolean {
-  return URL.canParse(ctx.config.publicUrl)
-    ? ctx.config.publicUrl.startsWith('https://') || isLoopback(ctx.config.publicUrl)
+export function oauthAvailable(app: AppCtx): boolean {
+  return URL.canParse(app.config.publicUrl)
+    ? app.config.publicUrl.startsWith('https://') || isLoopback(app.config.publicUrl)
     : false;
 }
 
@@ -70,25 +71,26 @@ interface AuthRequest {
 }
 
 /** Where to send the browser with an answer. `iss` says which server answered (RFC 9207). */
-function answer(ctx: Ctx, redirectUri: string, state: string | null, params: object): string {
+function answer(app: AppCtx, redirectUri: string, state: string | null, params: object): string {
   const u = new URL(redirectUri);
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
   if (state !== null) u.searchParams.set('state', state);
-  u.searchParams.set('iss', issuerOf(ctx));
+  u.searchParams.set('iss', issuerOf(app));
   return u.href;
 }
 
-const sameResource = (ctx: Ctx, resource: string) => resource.replace(/\/+$/, '') === mcpUrlOf(ctx);
+const sameResource = (app: AppCtx, resource: string) =>
+  resource.replace(/\/+$/, '') === mcpUrlOf(app);
 
 /**
  * Check an authorization request (the raw query string, base64url). A wrong app or return address is
  * an error to show here, never a redirect; anything else wrong goes back to the app as `redirectTo`.
  */
 async function readRequest(
-  ctx: Ctx,
+  app: AppCtx,
   request: string,
 ): Promise<AuthRequest | { redirectTo: string }> {
-  if (!oauthAvailable(ctx)) throw badRequest('Signing in from apps needs an https address.');
+  if (!oauthAvailable(app)) throw badRequest('Signing in from apps needs an https address.');
   const q = new URLSearchParams(Buffer.from(request, 'base64url').toString('utf8'));
   const names = [...q.keys()];
   const repeated = names.find((k, i) => k !== 'resource' && names.indexOf(k) !== i);
@@ -104,7 +106,7 @@ async function readRequest(
 
   const state = q.get('state');
   const refuse = (error: string, error_description: string) => ({
-    redirectTo: answer(ctx, redirectUri, state, { error, error_description }),
+    redirectTo: answer(app, redirectUri, state, { error, error_description }),
   });
   if (q.get('response_type') !== 'code')
     return refuse('unsupported_response_type', 'Only response_type=code is supported.');
@@ -113,8 +115,8 @@ async function readRequest(
   const codeChallenge = q.get('code_challenge') ?? '';
   if (q.get('code_challenge_method') !== 'S256' || !/^[\w-]{43}$/.test(codeChallenge))
     return refuse('invalid_request', 'PKCE with S256 is required.');
-  if (!q.getAll('resource').every((r) => sameResource(ctx, r)))
-    return refuse('invalid_target', `The only resource here is ${mcpUrlOf(ctx)}.`);
+  if (!q.getAll('resource').every((r) => sameResource(app, r)))
+    return refuse('invalid_target', `The only resource here is ${mcpUrlOf(app)}.`);
 
   const asked = (q.get('scope') ?? '').split(' ');
   return {
@@ -131,8 +133,8 @@ async function readRequest(
 }
 
 /** What the approval page shows. */
-export async function describeRequest(ctx: Ctx, request: string): Promise<OAuthRequestResponse> {
-  const r = await readRequest(ctx, request);
+export async function describeRequest(app: AppCtx, request: string): Promise<OAuthRequestResponse> {
+  const r = await readRequest(app, request);
   if ('redirectTo' in r) return { scopes: [], redirectTo: r.redirectTo };
   return {
     app: {
@@ -147,8 +149,7 @@ export async function describeRequest(ctx: Ctx, request: string): Promise<OAuthR
 
 /** The user's answer on the approval page. Everything in the request is checked again. */
 export async function decideRequest(
-  ctx: Ctx,
-  userId: string,
+  ctx: PersonCtx,
   d: { request: string; approve: boolean; scope?: TokenScope | undefined },
 ): Promise<{ redirectTo: string }> {
   const r = await readRequest(ctx, d.request);
@@ -162,13 +163,13 @@ export async function decideRequest(
     };
   if (!d.scope || !r.scopes.includes(d.scope)) throw badRequest('Choose what the app can do.');
   const [n] = await ctx.sql<{ n: number }[]>`
-    select count(*)::int as n from access_tokens where user_id = ${userId}::uuid`;
+    select count(*)::int as n from access_tokens where user_id = ${ctx.viewer.userId}::uuid`;
   if ((n?.n ?? 0) >= MAX_TOKENS)
     throw conflict('You have too many connections. Revoke one you don’t use first.', 'too_many');
   const code = newSecret(`${TOKEN_PREFIX}oac_`);
   await ctx.sql`
     insert into oauth_codes (code_hash, user_id, client_id, client_name, redirect_uri, code_challenge, scope, expires_at)
-    values (${hashToken(code)}, ${userId}::uuid, ${r.client.id}, ${r.client.name}, ${r.redirectUri},
+    values (${hashToken(code)}, ${ctx.viewer.userId}::uuid, ${r.client.id}, ${r.client.name}, ${r.redirectUri},
       ${r.codeChallenge}, ${d.scope}, now() + make_interval(secs => ${CODE_TTL_S}))`;
   return { redirectTo: answer(ctx, r.redirectUri, r.state, { code }) };
 }
@@ -183,7 +184,7 @@ export interface TokenAnswer {
   scope: string;
 }
 
-type Tx = Parameters<Parameters<Ctx['sql']['begin']>[1]>[0];
+type Tx = Parameters<Parameters<AppCtx['sql']['begin']>[1]>[0];
 
 async function issue(tx: Tx, connectionId: string, scope: TokenScope): Promise<TokenAnswer> {
   const access = newSecret(ACCESS_PREFIX);
@@ -209,9 +210,9 @@ function pkceMatches(verifier: string, challenge: string): boolean {
 }
 
 /** Swap a one-time code for tokens. This is what makes the connection. */
-async function exchangeCode(ctx: Ctx, f: URLSearchParams): Promise<TokenAnswer> {
+async function exchangeCode(app: AppCtx, f: URLSearchParams): Promise<TokenAnswer> {
   let copied: string | null = null;
-  const made = await ctx.sql.begin(async (tx) => {
+  const made = await app.sql.begin(async (tx) => {
     const [c] = await tx<
       {
         code_hash: string;
@@ -247,15 +248,15 @@ async function exchangeCode(ctx: Ctx, f: URLSearchParams): Promise<TokenAnswer> 
   });
   // Used twice: somebody else has it, so whatever it made ends too. (Outside the transaction, which
   // holds the code's row: revoking locks the two the other way round.)
-  if (copied) await ctx.sql`delete from access_tokens where id = ${copied}::uuid`;
+  if (copied) await app.sql`delete from access_tokens where id = ${copied}::uuid`;
   if (!made) throw new OAuthProblem('invalid_grant', 'This code isn’t valid. Connect again.');
   return made;
 }
 
 /** Swap a refresh token for new tokens. The old one is spent. */
-async function refresh(ctx: Ctx, f: URLSearchParams): Promise<TokenAnswer> {
+async function refresh(app: AppCtx, f: URLSearchParams): Promise<TokenAnswer> {
   const hash = hashToken(f.get('refresh_token') ?? '');
-  const made = await ctx.sql.begin(async (tx) => {
+  const made = await app.sql.begin(async (tx) => {
     // The connection first, then its tokens: the order revoking takes, so the two can't deadlock.
     await tx`select 1 from access_tokens
       where id = (select connection_id from oauth_tokens where token_hash = ${hash}) for update`;
@@ -281,18 +282,18 @@ async function refresh(ctx: Ctx, f: URLSearchParams): Promise<TokenAnswer> {
 }
 
 /** The token endpoint, given its form fields. */
-export async function tokenRequest(ctx: Ctx, f: URLSearchParams): Promise<TokenAnswer> {
+export async function tokenRequest(app: AppCtx, f: URLSearchParams): Promise<TokenAnswer> {
   const names = [...f.keys()];
   if (names.some((k, i) => k !== 'resource' && names.indexOf(k) !== i))
     throw new OAuthProblem('invalid_request', 'A parameter was sent twice.');
   if (!f.get('client_id')) throw new OAuthProblem('invalid_client', 'client_id is missing.');
-  if (!f.getAll('resource').every((r) => sameResource(ctx, r)))
-    throw new OAuthProblem('invalid_target', `The only resource here is ${mcpUrlOf(ctx)}.`);
+  if (!f.getAll('resource').every((r) => sameResource(app, r)))
+    throw new OAuthProblem('invalid_target', `The only resource here is ${mcpUrlOf(app)}.`);
   switch (f.get('grant_type')) {
     case 'authorization_code':
-      return exchangeCode(ctx, f);
+      return exchangeCode(app, f);
     case 'refresh_token':
-      return refresh(ctx, f);
+      return refresh(app, f);
     default:
       throw new OAuthProblem(
         'unsupported_grant_type',
@@ -305,19 +306,20 @@ export async function tokenRequest(ctx: Ctx, f: URLSearchParams): Promise<TokenA
  * Whose OAuth access token this is, or null when it's unknown, expired or its connection was revoked.
  * Only the MCP endpoint asks: these tokens are issued for it, so the REST API doesn't take them.
  */
-export async function checkOAuthToken(ctx: Ctx, token: string): Promise<TokenIdentity | null> {
+export async function checkOAuthToken(app: AppCtx, token: string): Promise<TokenIdentity | null> {
   if (!token.startsWith(ACCESS_PREFIX)) return null;
-  const [r] = await ctx.sql<IdentityRow[]>`
-    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email
+  const [r] = await app.sql<IdentityRow[]>`
+    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email,
+      ${roleOf(app.sql)} as role
     from oauth_tokens o join access_tokens t on t.id = o.connection_id join users u on u.id = t.user_id
     where o.token_hash = ${hashToken(token)} and o.kind = 'access' and o.expires_at > now()`;
   if (!r) return null;
-  touch(ctx, r.token_id);
+  touch(app, r.token_id);
   return identity(r);
 }
 
 /** Drop expired codes and tokens, and connections nothing can use any more. */
-export async function pruneOAuth(ctx: Ctx): Promise<void> {
+export async function pruneOAuth(ctx: SystemCtx): Promise<void> {
   await ctx.sql`delete from oauth_codes where expires_at < now()`;
   await ctx.sql`delete from oauth_tokens where expires_at < now()`;
   await ctx.sql`

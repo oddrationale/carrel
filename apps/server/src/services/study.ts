@@ -1,4 +1,3 @@
-import type postgres from 'postgres';
 import type {
   Card,
   CardSource,
@@ -12,7 +11,19 @@ import type {
   StudySummary,
 } from '@carrel/shared';
 import { formatDurationLabel } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { Ctx, PersonCtx } from './context.js';
+import { publish } from '../lib/events.js';
+import {
+  checkCanAdd,
+  inLibrary,
+  onlyMe,
+  ownCard,
+  ownReview,
+  seeBook,
+  showsDeck,
+  studiesCard,
+  type Condition,
+} from './access.js';
 import { notFound, badRequest } from '../lib/http.js';
 import {
   previewIntervals,
@@ -96,11 +107,12 @@ function reviewItem(r: CardRow, now: Date): ReviewItem {
   return item;
 }
 
-/** Live (not voided) reviews. */
-const live = (sql: postgres.Sql) => sql`
-  (select r.* from card_reviews r where r.kind = 'review'
+/** The viewer's live (not voided) reviews. */
+const live = (ctx: PersonCtx): Condition => ctx.sql`
+  (select r.* from card_reviews r where r.kind = 'review' and ${ownReview(ctx, 'r')}
      and not exists (select 1 from card_reviews v where v.kind = 'void' and v.voids_id = r.id))`;
 
+/** The deck of a book the caller has checked; every book has one. */
 export async function ensureDeck(ctx: Ctx, bookId: string): Promise<string> {
   const { sql } = ctx;
   const ins = await sql<{ id: string }[]>`
@@ -111,12 +123,27 @@ export async function ensureDeck(ctx: Ctx, bookId: string): Promise<string> {
   return row.id;
 }
 
+/** Tell the viewer's other devices that a deck changed. */
+export function cardsChanged(ctx: PersonCtx, bookId: string): void {
+  void publish(
+    ctx.sql,
+    { type: 'library', data: { reason: 'cards_changed', bookId } },
+    onlyMe(ctx),
+  );
+}
+
+/** The deck of a book in the library. */
+export async function deckOfBook(ctx: PersonCtx, bookId: string): Promise<string> {
+  await seeBook(ctx, bookId);
+  return ensureDeck(ctx, bookId);
+}
+
 /** New cards still allowed today (New cards a day minus new cards first reviewed today). */
-export async function newAllowance(ctx: Ctx, now = new Date()): Promise<number> {
+export async function newAllowance(ctx: PersonCtx, now = new Date()): Promise<number> {
   const { sql } = ctx;
   const settings = await getSettings(ctx);
   const [row] = await sql<{ n: number }[]>`
-    select count(distinct lr.card_id)::int as n from ${live(sql)} lr
+    select count(distinct lr.card_id)::int as n from ${live(ctx)} lr
     where lr.state_before = 0 and lr.reviewed_at >= ${startOfDay(now)}`;
   return Math.max(0, settings.newCardsPerDay - (row?.n ?? 0));
 }
@@ -130,7 +157,7 @@ interface Counts {
 }
 
 export async function deckCountsForBooks(
-  ctx: Ctx,
+  ctx: PersonCtx,
   bookIds: string[],
   now = new Date(),
 ): Promise<Map<string, Counts>> {
@@ -148,12 +175,12 @@ export async function deckCountsForBooks(
       next_due: Date | null;
     }[]
   >`
-    select book_id, count(*)::int as total,
-      count(*) filter (where not suspended and state > 0 and due <= ${now})::int as due,
-      count(*) filter (where not suspended and state = 0)::int as new,
-      count(*) filter (where suspended)::int as suspended,
-      min(due) filter (where not suspended and state > 0) as next_due
-    from cards where book_id = any(${bookIds}::uuid[]) group by book_id`;
+    select c.book_id, count(*)::int as total,
+      count(*) filter (where not c.suspended and c.state > 0 and c.due <= ${now})::int as due,
+      count(*) filter (where not c.suspended and c.state = 0)::int as new,
+      count(*) filter (where c.suspended)::int as suspended,
+      min(c.due) filter (where not c.suspended and c.state > 0) as next_due
+    from cards c where c.book_id = any(${bookIds}::uuid[]) and ${studiesCard(ctx, 'c')} group by c.book_id`;
   for (const r of rows) {
     const c: Counts = {
       total: r.total,
@@ -167,14 +194,11 @@ export async function deckCountsForBooks(
   return out;
 }
 
-async function deckSummaries(
-  ctx: Ctx,
-  where: postgres.PendingQuery<postgres.Row[]>,
-): Promise<DeckSummary[]> {
+async function deckSummaries(ctx: PersonCtx, where: Condition): Promise<DeckSummary[]> {
   const { sql } = ctx;
   const decks = await sql<{ id: string; book_id: string; title: string }[]>`
     select d.id, d.book_id, b.title from decks d join books b on b.id = d.book_id
-    where b.deleted_at is null and ${where} order by b.sort_title`;
+    where ${inLibrary(ctx, 'b')} and ${showsDeck(ctx, 'd')} and ${where} order by b.sort_title`;
   const counts = await deckCountsForBooks(
     ctx,
     decks.map((d) => d.book_id),
@@ -196,12 +220,12 @@ async function deckSummaries(
   });
 }
 
-export async function listDecks(ctx: Ctx): Promise<DeckSummary[]> {
+export async function listDecks(ctx: PersonCtx): Promise<DeckSummary[]> {
   return deckSummaries(ctx, ctx.sql`exists (select 1 from cards c where c.deck_id = d.id)`);
 }
 
 export async function getDeck(
-  ctx: Ctx,
+  ctx: PersonCtx,
   deckId: string,
 ): Promise<{ deck: DeckSummary; cards: Card[] }> {
   const { sql } = ctx;
@@ -213,13 +237,10 @@ export async function getDeck(
   return { deck, cards: rows.map(cardFromRow) };
 }
 
-export async function createCard(ctx: Ctx, req: CreateCardRequest): Promise<Card> {
+export async function createCard(ctx: PersonCtx, req: CreateCardRequest): Promise<Card> {
   const { sql } = ctx;
-  const [book] = await sql<
-    { id: string }[]
-  >`select id from books where id = ${req.bookId}::uuid and deleted_at is null`;
-  if (!book) throw notFound('Book not found.');
-  const deckId = await ensureDeck(ctx, req.bookId);
+  const deckId = await deckOfBook(ctx, req.bookId);
+  checkCanAdd(ctx);
   const s = newSchedule();
   const [row] = await sql<CardRow[]>`
     insert into cards (deck_id, book_id, question, answer, source, state, due, stability, difficulty,
@@ -231,43 +252,43 @@ export async function createCard(ctx: Ctx, req: CreateCardRequest): Promise<Card
   return cardFromRow(row!);
 }
 
-export async function patchCard(ctx: Ctx, id: string, req: PatchCardRequest): Promise<Card> {
+export async function patchCard(ctx: PersonCtx, id: string, req: PatchCardRequest): Promise<Card> {
   const { sql } = ctx;
   const [row] = await sql<CardRow[]>`
-    update cards set
+    update cards c set
       question = coalesce(${req.question ?? null}, question),
       answer = coalesce(${req.answer ?? null}, answer),
       suspended = coalesce(${req.suspended ?? null}::boolean, suspended),
       updated_at = now()
-    where id = ${id}::uuid returning *`;
+    where c.id = ${id}::uuid and ${ownCard(ctx, 'c')} returning *`;
   if (!row) throw notFound('Card not found.');
   return cardFromRow(row);
 }
 
-export async function deleteCard(ctx: Ctx, id: string): Promise<void> {
-  const res = await ctx.sql`delete from cards where id = ${id}::uuid`;
+export async function deleteCard(ctx: PersonCtx, id: string): Promise<void> {
+  const res = await ctx.sql`delete from cards c where c.id = ${id}::uuid and ${ownCard(ctx, 'c')}`;
   if (res.count === 0) throw notFound('Card not found.');
 }
 
-async function queue(ctx: Ctx, deckId: string | undefined, now: Date) {
+async function queue(ctx: PersonCtx, deckId: string | undefined, now: Date) {
   const { sql } = ctx;
   const deckFilter = deckId ? sql`and c.deck_id = ${deckId}::uuid` : sql``;
   const allowance = await newAllowance(ctx, now);
   const due = await sql<CardRow[]>`
-    select c.*, b.title as book_title from cards c join books b on b.id = c.book_id and b.deleted_at is null
-    where not c.suspended and c.state > 0 and c.due <= ${now} ${deckFilter}
+    select c.*, b.title as book_title from cards c join books b on b.id = c.book_id and ${inLibrary(ctx, 'b')}
+    where ${studiesCard(ctx, 'c')} and not c.suspended and c.state > 0 and c.due <= ${now} ${deckFilter}
     order by c.due, c.id`;
   const fresh =
     allowance > 0
       ? await sql<CardRow[]>`
-        select c.*, b.title as book_title from cards c join books b on b.id = c.book_id and b.deleted_at is null
-        where not c.suspended and c.state = 0 ${deckFilter}
+        select c.*, b.title as book_title from cards c join books b on b.id = c.book_id and ${inLibrary(ctx, 'b')}
+        where ${studiesCard(ctx, 'c')} and not c.suspended and c.state = 0 ${deckFilter}
         order by c.created_at, c.id limit ${allowance}`
       : [];
   return { due, fresh };
 }
 
-async function doneToday(ctx: Ctx, deckId: string | undefined, now: Date) {
+async function doneToday(ctx: PersonCtx, deckId: string | undefined, now: Date) {
   const { sql } = ctx;
   const deckFilter = deckId ? sql`and c.deck_id = ${deckId}::uuid` : sql``;
   const [row] = await sql<{ total: number; first_try: number; again: number }[]>`
@@ -275,7 +296,7 @@ async function doneToday(ctx: Ctx, deckId: string | undefined, now: Date) {
       select lr.card_id, lr.rating, lr.id,
         row_number() over (partition by lr.card_id order by lr.id) as first_rank,
         row_number() over (partition by lr.card_id order by lr.id desc) as last_rank
-      from ${live(sql)} lr join cards c on c.id = lr.card_id
+      from ${live(ctx)} lr join cards c on c.id = lr.card_id
       where lr.reviewed_at >= ${startOfDay(now)} ${deckFilter}
     )
     select count(distinct card_id)::int as total,
@@ -286,7 +307,7 @@ async function doneToday(ctx: Ctx, deckId: string | undefined, now: Date) {
 }
 
 export async function reviewNext(
-  ctx: Ctx,
+  ctx: PersonCtx,
   deckId?: string,
   now = new Date(),
 ): Promise<ReviewNextResponse> {
@@ -300,7 +321,7 @@ export async function reviewNext(
 }
 
 export async function reviewCard(
-  ctx: Ctx,
+  ctx: PersonCtx,
   cardId: string,
   rating: RatingName,
   durationMs: number,
@@ -309,7 +330,8 @@ export async function reviewCard(
 ): Promise<ReviewResponse> {
   if (!(rating in RATINGS)) throw badRequest('Unknown rating.');
   await ctx.sql.begin(async (tx) => {
-    const [row] = await tx<CardRow[]>`select * from cards where id = ${cardId}::uuid for update`;
+    const [row] = await tx<CardRow[]>`
+      select * from cards c where c.id = ${cardId}::uuid and ${studiesCard(ctx, 'c')} for update`;
     if (!row) throw notFound('Card not found.');
     const prev = scheduleFromRow(row);
     const next = schedule(prev, rating, now);
@@ -332,7 +354,7 @@ export async function reviewCard(
   return { next: n.item, remaining: n.remaining };
 }
 
-export async function undoLastReview(ctx: Ctx): Promise<Card> {
+export async function undoLastReview(ctx: PersonCtx): Promise<Card> {
   let restored: CardRow | undefined;
   await ctx.sql.begin(async (tx) => {
     const [last] = await tx<
@@ -344,7 +366,7 @@ export async function undoLastReview(ctx: Ctx): Promise<Card> {
           | null;
       }[]
     >`
-      select lr.id, lr.card_id, lr.prev from ${live(tx as unknown as postgres.Sql)} lr order by lr.id desc limit 1`;
+      select lr.id, lr.card_id, lr.prev from ${live(ctx)} lr order by lr.id desc limit 1`;
     if (!last || !last.prev) throw notFound('Nothing to undo.');
     await tx`insert into card_reviews (card_id, kind, voids_id) values (${last.card_id}::uuid, 'void', ${last.id})`;
     const p = last.prev;
@@ -359,7 +381,7 @@ export async function undoLastReview(ctx: Ctx): Promise<Card> {
   return cardFromRow(restored);
 }
 
-export async function studySummary(ctx: Ctx, now = new Date()): Promise<StudySummary> {
+export async function studySummary(ctx: PersonCtx, now = new Date()): Promise<StudySummary> {
   const { sql } = ctx;
   const { due, fresh } = await queue(ctx, undefined, now);
   const all = [...due, ...fresh];
@@ -373,13 +395,13 @@ export async function studySummary(ctx: Ctx, now = new Date()): Promise<StudySum
   };
   if (!all.length) {
     const [next] = await sql<{ due: Date; book_title: string }[]>`
-      select c.due, b.title as book_title from cards c join books b on b.id = c.book_id and b.deleted_at is null
-      where not c.suspended and c.state > 0 and c.due > ${now} order by c.due limit 1`;
+      select c.due, b.title as book_title from cards c join books b on b.id = c.book_id and ${inLibrary(ctx, 'b')}
+      where ${studiesCard(ctx, 'c')} and not c.suspended and c.state > 0 and c.due > ${now} order by c.due limit 1`;
     if (next && next.due.getTime() - now.getTime() <= 24 * 3600 * 1000) {
       const windowEnd = new Date(next.due.getTime() + 15 * 60 * 1000);
       const [cnt] = await sql<{ n: number }[]>`
-        select count(*)::int as n from cards c join books b on b.id = c.book_id and b.deleted_at is null
-        where not c.suspended and c.state > 0 and c.due > ${now} and c.due <= ${windowEnd}`;
+        select count(*)::int as n from cards c join books b on b.id = c.book_id and ${inLibrary(ctx, 'b')}
+        where ${studiesCard(ctx, 'c')} and not c.suspended and c.state > 0 and c.due > ${now} and c.due <= ${windowEnd}`;
       out.soon = {
         count: cnt?.n ?? 1,
         bookTitle: next.book_title,
@@ -397,7 +419,7 @@ function localDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export async function studyStats(ctx: Ctx, now = new Date()): Promise<StudyStats> {
+export async function studyStats(ctx: PersonCtx, now = new Date()): Promise<StudyStats> {
   const { sql } = ctx;
   const today = startOfDay(now);
   const d30 = new Date(today.getTime() - 29 * 86400_000);
@@ -411,13 +433,13 @@ export async function studyStats(ctx: Ctx, now = new Date()): Promise<StudyStats
       coalesce(sum(duration_ms) filter (where reviewed_at >= ${today}), 0)::float8 as ms_today,
       count(*) filter (where reviewed_at >= ${d30} and state_before = 2)::int as ret_n,
       count(*) filter (where reviewed_at >= ${d30} and state_before = 2 and rating > 1)::int as ret_ok
-    from ${live(sql)} lr`;
+    from ${live(ctx)} lr`;
   const days = await sql<{ d: string }[]>`
     select distinct to_char((reviewed_at at time zone ${TZ})::date, 'YYYY-MM-DD') as d
-    from ${live(sql)} lr where reviewed_at >= ${d120} order by d`;
+    from ${live(ctx)} lr where reviewed_at >= ${d120} order by d`;
   const dueRows = await sql<{ due: Date }[]>`
-    select c.due from cards c join books b on b.id = c.book_id and b.deleted_at is null
-    where not c.suspended and c.state > 0 and c.due < ${new Date(today.getTime() + 14 * 86400_000)}`;
+    select c.due from cards c join books b on b.id = c.book_id and ${inLibrary(ctx, 'b')}
+    where ${studiesCard(ctx, 'c')} and not c.suspended and c.state > 0 and c.due < ${new Date(today.getTime() + 14 * 86400_000)}`;
   const forecast: { date: string; count: number }[] = [];
   const index = new Map<string, number>();
   for (let i = 0; i < 14; i++) {

@@ -4,13 +4,14 @@
  * these jobs seen over MCP (src/mcp/tasks.ts).
  */
 import type { AddSegmentsRequest, CreateEditionRequest, Job } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import { forPerson, type AppCtx, type PersonCtx, type SystemCtx } from './context.js';
+import { changeEdition, checkCanAdd, seeBook } from './access.js';
+import { personById } from './people.js';
 import { addBook, type AddBookRequest } from './add-book.js';
 import { addSegments, createEdition } from './editions.js';
-import { getJob } from './sources.js';
+import { announceJob, seeJob } from './sources.js';
 import { getUpload } from './uploads.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
-import { publish } from '../lib/events.js';
 import type { AddedUnit } from '../worker/import.js';
 import { log } from '../lib/log.js';
 
@@ -38,7 +39,7 @@ export const uploadsOf = (w: LibraryWork): string[] =>
       : w.req.segments.map((s) => s.upload);
 
 /** Whether this should run as a job: many files to probe and move, or big ones. */
-export async function isBigWork(ctx: Ctx, w: LibraryWork): Promise<boolean> {
+export async function isBigWork(ctx: PersonCtx, w: LibraryWork): Promise<boolean> {
   const ids = uploadsOf(w);
   let bytes = 0;
   for (const id of ids) bytes += (await getUpload(ctx, id)).sizeBytes; // also fails early on a bad id
@@ -46,7 +47,7 @@ export async function isBigWork(ctx: Ctx, w: LibraryWork): Promise<boolean> {
 }
 
 export async function doLibraryWork(
-  ctx: Ctx,
+  ctx: PersonCtx,
   w: LibraryWork,
   jobId?: string,
 ): Promise<LibraryResult> {
@@ -64,26 +65,22 @@ export async function doLibraryWork(
   return { editionId: (await createEdition(ctx, w.bookId, w.req, jobId)).id };
 }
 
-export async function startLibraryJob(ctx: Ctx, userId: string, w: LibraryWork): Promise<Job> {
-  const { sql } = ctx;
+export async function startLibraryJob(ctx: PersonCtx, w: LibraryWork): Promise<Job> {
+  checkCanAdd(ctx);
   if (w.op === 'add_book') {
     const name = (await getUpload(ctx, w.req.files[0]!)).name;
-    return queueJob(ctx, userId, w, `Adding ${name}`, null);
+    return queueJob(ctx, w, `Adding ${name}`, null);
   }
-  const [book] = await sql<{ id: string; title: string }[]>`
-    select b.id, b.title from books b where b.deleted_at is null and b.id = ${
-      w.op === 'add_edition'
-        ? sql`${w.bookId}::uuid`
-        : sql`(select book_id from editions where id = ${w.editionId}::uuid)`
-    }`;
-  if (!book) throw notFound(w.op === 'add_edition' ? 'Book not found.' : 'Edition not found.');
+  const book = await seeBook(
+    ctx,
+    w.op === 'add_edition' ? w.bookId : (await changeEdition(ctx, w.editionId)).book_id,
+  );
   const label = `Adding ${w.op === 'add_edition' ? 'an edition of' : 'chapter audio to'} ${book.title}`;
-  return queueJob(ctx, userId, w, label, book.id);
+  return queueJob(ctx, w, label, book.id);
 }
 
 async function queueJob(
-  ctx: Ctx,
-  userId: string,
+  ctx: PersonCtx,
   w: LibraryWork,
   label: string,
   bookId: string | null,
@@ -91,31 +88,32 @@ async function queueJob(
   const { sql } = ctx;
   const [row] = await sql<{ id: string }[]>`
     insert into jobs (kind, status, label, payload, book_id, user_id)
-    values ('import', 'queued', ${label}, ${sql.json({ work: w } as never)}, ${bookId}::uuid, ${userId}::uuid)
+    values ('import', 'queued', ${label}, ${sql.json({ work: w } as never)}, ${bookId}::uuid, ${ctx.viewer.userId}::uuid)
     returning id`;
   if (ctx.enqueue) await ctx.enqueue(IMPORT_QUEUE, { jobId: row!.id });
-  const job = (await getJob(ctx, row!.id))!;
-  void publish(sql, { type: 'job', data: job });
-  return job;
+  void announceJob(ctx, row!.id);
+  return (await seeJob(ctx, row!.id))!;
 }
 
-async function announce(ctx: Ctx, id: string) {
-  const job = await getJob(ctx, id);
-  if (job) void publish(ctx.sql, { type: 'job', data: job });
+/** The person a job runs for: whoever asked, as they are now. */
+async function whoAsked(app: AppCtx, userId: string | null): Promise<PersonCtx> {
+  const person = userId && (await personById(app, userId));
+  if (!person) throw new HttpError(410, 'gone', 'The person who asked for this is gone.');
+  return forPerson(app, person);
 }
 
-/** Worker: run one import job. A job that is already running, stopped or done isn't run again. */
-export async function runLibraryJob(ctx: Ctx, jobId: string): Promise<void> {
+/** Worker: run one import job, as the person who started it. A job that is already running, stopped or done isn't run again. */
+export async function runLibraryJob(ctx: SystemCtx, jobId: string): Promise<void> {
   const { sql } = ctx;
-  const [job] = await sql<{ payload: { work: LibraryWork } }[]>`
+  const [job] = await sql<{ payload: { work: LibraryWork }; user_id: string | null }[]>`
     update jobs set status = 'running', started_at = now(),
       payload = payload || jsonb_build_object('tries', coalesce((payload->>'tries')::int, 0) + 1)
     where id = ${jobId}::uuid and kind = 'import' and status = 'queued'
-    returning payload`;
+    returning payload, user_id`;
   if (!job) return;
-  await announce(ctx, jobId);
+  await announceJob(ctx, jobId);
   try {
-    const result = await doLibraryWork(ctx, job.payload.work, jobId);
+    const result = await doLibraryWork(await whoAsked(ctx, job.user_id), job.payload.work, jobId);
     await sql`update jobs set status = 'done', progress = 1, finished_at = now(),
       result = ${sql.json(result as never)}, book_id = coalesce(book_id, ${result.book?.bookId ?? null}::uuid)
       where id = ${jobId}::uuid`;
@@ -128,21 +126,21 @@ export async function runLibraryJob(ctx: Ctx, jobId: string): Promise<void> {
     const message = e instanceof HttpError ? e.message : 'Something went wrong on the server.';
     await sql`update jobs set status = 'failed', error = ${message}, finished_at = now() where id = ${jobId}::uuid`;
   }
-  await announce(ctx, jobId);
+  await announceJob(ctx, jobId);
 }
 
 /** How often a job is started when the worker keeps dying during it. */
 const MAX_TRIES = 2;
 
 /** Worker start: send jobs again that a stopped worker left waiting or half done. */
-export async function resumeLibraryJobs(ctx: Ctx): Promise<void> {
+export async function resumeLibraryJobs(ctx: SystemCtx): Promise<void> {
   const failed = await ctx.sql<{ id: string }[]>`
     update jobs set status = 'failed', finished_at = now(),
       error = 'Carrel stopped twice while adding this, so it won’t try again. The file may be damaged.'
     where kind = 'import' and status = 'running' and (payload->>'tries')::int >= ${MAX_TRIES} returning id`;
   for (const r of failed) {
     log.warn('gave up on a library job that stopped the worker twice', { jobId: r.id });
-    await announce(ctx, r.id);
+    await announceJob(ctx, r.id);
   }
   const rows = await ctx.sql<{ id: string }[]>`
     update jobs set status = 'queued' where kind = 'import' and status in ('queued', 'running') returning id`;
@@ -153,25 +151,25 @@ export async function resumeLibraryJobs(ctx: Ctx): Promise<void> {
 }
 
 /** Worker stop: being asked to stop (an update, say) isn't the job's fault, so this try doesn't count. */
-export async function uncountRunningJobs(ctx: Ctx): Promise<void> {
+export async function uncountRunningJobs(ctx: SystemCtx): Promise<void> {
   await ctx.sql`
     update jobs set payload = payload || jsonb_build_object('tries', (payload->>'tries')::int - 1)
     where kind = 'import' and status = 'running' and (payload->>'tries')::int > 0`;
 }
 
 /** Stop a job. Only an import that hasn't started can be stopped: once files are being moved it runs to the end. */
-export async function cancelLibraryJob(ctx: Ctx, jobId: string): Promise<Job> {
-  const before = await getJob(ctx, jobId);
+export async function cancelLibraryJob(ctx: PersonCtx, jobId: string): Promise<Job> {
+  const before = await seeJob(ctx, jobId);
   if (!before) throw notFound('Job not found.');
   if (['done', 'failed', 'cancelled'].includes(before.status)) return before;
   if (before.kind !== 'import') throw badRequest('This job can’t be stopped.', 'not_cancellable');
   const rows = await ctx.sql`
     update jobs set status = 'cancelled', finished_at = now()
     where id = ${jobId}::uuid and kind = 'import' and status = 'queued' returning id`;
-  const job = await getJob(ctx, jobId);
+  const job = await seeJob(ctx, jobId);
   if (!job) throw notFound('Job not found.');
   if (!rows.length && job.status === 'running')
     throw conflict('This job is already being finished and can’t be stopped.', 'too_late');
-  if (rows.length) void publish(ctx.sql, { type: 'job', data: job });
+  if (rows.length) void announceJob(ctx, jobId);
   return job;
 }

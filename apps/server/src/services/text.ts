@@ -4,9 +4,10 @@
  * audiobook's transcript. A chapter is a run of paragraphs with the same chapter label, in book order.
  */
 import type { CardSource, Edition } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { AppCtx, PersonCtx } from './context.js';
+import { editionInLibrary } from './access.js';
 import { badRequest, notFound } from '../lib/http.js';
-import { choosePreferred, editionFromRow, editionRows, editionsThatCount } from './books.js';
+import { choosePreferred, editionFromRow, editionsOfBook, editionsThatCount } from './books.js';
 
 export interface TextChapter {
   index: number;
@@ -31,8 +32,11 @@ export interface TextParagraph {
   startMs?: number;
 }
 
-/** Every paragraph of an edition with its chapter number (a new one each time the label changes). */
-const numbered = (ctx: Ctx, editionId: string) => ctx.sql`
+/**
+ * Every paragraph of an edition with its chapter number (a new one each time the label changes); none of
+ * one the viewer can't see.
+ */
+const numbered = (ctx: PersonCtx, editionId: string) => ctx.sql`
   select g.*, row_number() over (partition by chapter order by spine_index, para)::int as n
   from (
     select s.*, (sum(brk) over (order by spine_index, para rows unbounded preceding))::int as chapter
@@ -40,10 +44,11 @@ const numbered = (ctx: Ctx, editionId: string) => ctx.sql`
       select id, spine_index, spine_href, para, chapter_label, text, start_ms, length(text) as len,
         case when lag(chapter_label) over (order by spine_index, para) is distinct from chapter_label then 1 else 0 end as brk
       from text_segments where edition_id = ${editionId}::uuid
+        and exists (select 1 from editions e where e.id = ${editionId}::uuid and ${editionInLibrary(ctx, 'e')})
     ) s
   ) g`;
 
-export async function textChapters(ctx: Ctx, editionId: string): Promise<TextChapter[]> {
+export async function textChapters(ctx: PersonCtx, editionId: string): Promise<TextChapter[]> {
   const rows = await ctx.sql<
     {
       chapter: number;
@@ -78,7 +83,7 @@ export async function textChapters(ctx: Ctx, editionId: string): Promise<TextCha
 
 /** Paragraphs of one chapter from number `from`, up to `maxChars` (always at least one). */
 export async function chapterText(
-  ctx: Ctx,
+  ctx: PersonCtx,
   editionId: string,
   chapter: number,
   from: number,
@@ -109,14 +114,11 @@ export async function chapterText(
 
 /** The edition to read: the one asked for, else the book's chosen ebook, else any edition with text. */
 export async function readableEdition(
-  ctx: Ctx,
+  ctx: PersonCtx,
   bookId: string,
   editionId?: string,
 ): Promise<Edition> {
-  const rows = await editionRows(
-    ctx,
-    ctx.sql`e.book_id = ${bookId}::uuid and b.deleted_at is null`,
-  );
+  const rows = await editionsOfBook(ctx, bookId);
   if (!rows.length) throw notFound('Book not found.');
   const editions = rows.map(editionFromRow);
   const withText = new Set(
@@ -173,7 +175,7 @@ export function findChapter(chapters: TextChapter[], which: number | string): Te
 
 /** Where a flashcard comes from, for its `source`: chapter label plus the exact paragraph. */
 export async function cardSource(
-  ctx: Ctx,
+  ctx: PersonCtx,
   editionId: string,
   chapters: TextChapter[],
   chapter: number,
@@ -200,32 +202,32 @@ export async function cardSource(
 export const firstWords = (text: string) =>
   text.split(/\s+/).filter(Boolean).slice(0, 8).join(' ').slice(0, 80);
 
-const site = (ctx: Ctx) => ctx.config.publicUrl.replace(/\/+$/, '');
+const site = (app: AppCtx) => app.config.publicUrl.replace(/\/+$/, '');
 
 export const appLink = {
-  book: (ctx: Ctx, id: string) => `${site(ctx)}/books/${id}`,
-  deck: (ctx: Ctx, id: string) => `${site(ctx)}/study/decks/${id}`,
-  item: (ctx: Ctx, bookId: string, id: string) => `${site(ctx)}/books/${bookId}/notes/${id}`,
+  book: (app: AppCtx, id: string) => `${site(app)}/books/${id}`,
+  deck: (app: AppCtx, id: string) => `${site(app)}/study/decks/${id}`,
+  item: (app: AppCtx, bookId: string, id: string) => `${site(app)}/books/${bookId}/notes/${id}`,
   /** Opens the reader at a paragraph (found by its first words), or the player at a time. */
   passage(
-    ctx: Ctx,
+    app: AppCtx,
     editionId: string,
     p: { href?: string; text?: string; startMs?: number },
   ): string {
     if (p.startMs !== undefined)
-      return `${site(ctx)}/listen/${editionId}?at=${Math.max(0, Math.round(p.startMs))}`;
+      return `${site(app)}/listen/${editionId}?at=${Math.max(0, Math.round(p.startMs))}`;
     const q = new URLSearchParams();
     if (p.href) q.set('href', p.href);
     const words = firstWords(p.text ?? '');
     if (words) q.set('q', words);
     const s = q.toString();
-    return `${site(ctx)}/read/${editionId}${s ? `?${s}` : ''}`;
+    return `${site(app)}/read/${editionId}${s ? `?${s}` : ''}`;
   },
 };
 
 /** Chapter and paragraph number of search hits in one edition, and how far into it they are. */
 export async function locateHits(
-  ctx: Ctx,
+  ctx: PersonCtx,
   editionId: string,
   hits: { href: string; para: number }[],
 ): Promise<({ chapter: number; n: number; at: number; text: string } | undefined)[]> {

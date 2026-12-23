@@ -10,7 +10,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
-import type { Ctx } from '../services/context.js';
+import type { SystemCtx } from '../services/context.js';
 import { absInLibrary, writeBookJson } from '../services/library.js';
 import { log } from '../lib/log.js';
 import { runFfmpeg } from './audio.js';
@@ -166,7 +166,10 @@ export async function moveInto(src: string, folderAbs: string, name: string): Pr
  * stored as one file longer than `maxMs`. Imported audiobooks are never touched. Safe to run again: a split edition has several
  * files and is skipped.
  */
-export async function splitLongNarrations(ctx: Ctx, maxMs: number = MAX_PART_MS): Promise<number> {
+export async function splitLongNarrations(
+  ctx: SystemCtx,
+  maxMs: number = MAX_PART_MS,
+): Promise<number> {
   const { sql } = ctx;
   const rows = await sql<
     {

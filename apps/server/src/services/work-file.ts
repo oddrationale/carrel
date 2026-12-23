@@ -4,10 +4,10 @@
  * adding up track lengths on their own and getting a different answer than the server's.
  */
 import type { AudioResponse, AudioTrack, EditionWorkFile } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { PersonCtx } from './context.js';
+import { openEdition } from './access.js';
 import { notFound } from '../lib/http.js';
 import { log } from '../lib/log.js';
-import type { StoredChapter } from '../db/schema.js';
 import { getEdition } from './books.js';
 import { getTranscript } from './derived.js';
 import { withStoredFile } from './storage.js';
@@ -16,10 +16,8 @@ import { parseFile } from '../worker/parse.js';
 import { signLink } from './tokens.js';
 
 /** An audiobook's tracks and chapters on its whole-book timeline. */
-export async function audioManifest(ctx: Ctx, id: string): Promise<AudioResponse> {
-  const [e] = await ctx.sql<{ duration_ms: number | null; chapters: StoredChapter[] }[]>`
-    select duration_ms, chapters from editions where id = ${id}::uuid`;
-  if (!e) throw notFound('Edition not found.');
+export async function audioManifest(ctx: PersonCtx, id: string): Promise<AudioResponse> {
+  const e = await openEdition(ctx, id);
   const files = await ctx.sql<
     { id: string; duration_ms: number | null; start_ms: number | null; title: string | null }[]
   >`
@@ -42,7 +40,12 @@ export async function audioManifest(ctx: Ctx, id: string): Promise<AudioResponse
 type Paragraphs = NonNullable<EditionWorkFile['paragraphs']>;
 
 /** What reading aloud needs beyond the text: headings, footnotes, tables, front matter, image descriptions. */
-async function addStructure(ctx: Ctx, id: string, out: EditionWorkFile, paragraphs: Paragraphs) {
+async function addStructure(
+  ctx: PersonCtx,
+  id: string,
+  out: EditionWorkFile,
+  paragraphs: Paragraphs,
+) {
   const [f] = await ctx.sql<{ id: string }[]>`
     select id from files where edition_id = ${id}::uuid order by track_index limit 1`;
   if (!f) return;
@@ -71,7 +74,7 @@ async function addStructure(ctx: Ctx, id: string, out: EditionWorkFile, paragrap
 
 /** `linkTokenId`: the access token whose file link asked, so the tracks get links that work too. */
 export async function workFile(
-  ctx: Ctx,
+  ctx: PersonCtx,
   id: string,
   linkTokenId?: string,
 ): Promise<EditionWorkFile> {

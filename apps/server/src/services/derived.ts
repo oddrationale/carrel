@@ -22,11 +22,26 @@ import type {
   TranscriptResponse,
   TranscriptSegment,
 } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { AppCtx, PersonCtx } from './context.js';
+import {
+  audienceOfDerived,
+  canSeeEdition,
+  changeDerived,
+  changeEdition,
+  checkCanAdd,
+  inLibrary,
+  seeBook,
+  seeEdition,
+  showsDerived,
+  showsEdition,
+  type BookRef,
+  type Condition,
+  type EditionRef,
+} from './access.js';
 import { absInLibrary, writeBookJson } from './library.js';
 import { discardUpload, getUpload } from './uploads.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
-import { publish } from '../lib/events.js';
+import { publish, type Audience } from '../lib/events.js';
 import type { StoredChapter, StoredProvenance } from '../db/schema.js';
 import { moveInto } from '../worker/audiobook-parts.js';
 
@@ -67,10 +82,10 @@ interface ItemRow {
   size_bytes: number;
 }
 
-/** Tell the apps, and keep book.json's list of derived content current. */
-function changed(ctx: Ctx, bookId: string) {
-  void publish(ctx.sql, { type: 'library', data: { reason: 'derived_changed', bookId } });
-  void writeBookJson(ctx, bookId).catch(() => {});
+/** Tell the apps of whoever sees the item, and keep book.json's list of derived content current. */
+function changed(app: AppCtx, bookId: string, audience: Audience | Promise<Audience>) {
+  void publish(app.sql, { type: 'library', data: { reason: 'derived_changed', bookId } }, audience);
+  void writeBookJson(app, bookId).catch(() => {});
 }
 
 const iso = (d: Date | string) => (d instanceof Date ? d : new Date(d)).toISOString();
@@ -96,7 +111,8 @@ function itemFromRow(r: ItemRow): DerivedItem {
   return out;
 }
 
-function itemRows(q: Sql, where: postgres.PendingQuery<postgres.Row[]>) {
+/** Items with their newest version. `where` says which, and that the viewer may see them. */
+function itemRows(q: Sql, where: Condition) {
   const sql = asSql(q);
   return sql<ItemRow[]>`
     select i.id, i.book_id, i.kind, i.title, i.scope, i.sources, i.reaches, i.created_at, i.updated_at,
@@ -108,38 +124,40 @@ function itemRows(q: Sql, where: postgres.PendingQuery<postgres.Row[]>) {
     order by i.kind, i.created_at`;
 }
 
-async function liveBook(ctx: Ctx, bookId: string): Promise<{ id: string; folder: string }> {
-  const [b] = await ctx.sql<{ id: string; folder: string }[]>`
-    select id, folder from books where id = ${bookId}::uuid and deleted_at is null`;
-  if (!b) throw notFound('Book not found.');
-  return b;
-}
-
-async function itemOrThrow(ctx: Ctx, id: string): Promise<ItemRow> {
+/** An item of a book in the library, if the viewer sees it. */
+async function itemOrThrow(ctx: PersonCtx, id: string): Promise<ItemRow> {
   const [r] = await itemRows(
     ctx.sql,
-    ctx.sql`i.id = ${id}::uuid and exists (select 1 from books b where b.id = i.book_id and b.deleted_at is null)`,
+    ctx.sql`i.id = ${id}::uuid and ${showsDerived(ctx, 'i')}
+      and exists (select 1 from books b where b.id = i.book_id and ${inLibrary(ctx, 'b')})`,
   );
   if (!r) throw notFound('That item wasn’t found.');
   return r;
 }
 
+/** The same, to change or remove. */
+async function itemToChange(ctx: PersonCtx, id: string): Promise<ItemRow> {
+  const r = await itemOrThrow(ctx, id);
+  await changeDerived(ctx, id);
+  return r;
+}
+
+/** The items the viewer sees of a book the caller has checked. */
 export async function derivedForBook(
-  ctx: Ctx,
+  ctx: PersonCtx,
   bookId: string,
   kind?: string,
 ): Promise<DerivedItem[]> {
   const rows = await itemRows(
     ctx.sql,
-    kind
-      ? ctx.sql`i.book_id = ${bookId}::uuid and i.kind = ${kind}`
-      : ctx.sql`i.book_id = ${bookId}::uuid`,
+    ctx.sql`i.book_id = ${bookId}::uuid and ${showsDerived(ctx, 'i')}
+      ${kind ? ctx.sql`and i.kind = ${kind}` : ctx.sql``}`,
   );
   return rows.map(itemFromRow);
 }
 
-export async function listDerived(ctx: Ctx, bookId: string, kind?: string) {
-  await liveBook(ctx, bookId);
+export async function listDerived(ctx: PersonCtx, bookId: string, kind?: string) {
+  await seeBook(ctx, bookId);
   return { items: await derivedForBook(ctx, bookId, kind) };
 }
 
@@ -156,18 +174,18 @@ interface VersionRow {
   created_at: Date;
 }
 
-async function versionRow(ctx: Ctx, itemId: string, version?: number): Promise<VersionRow> {
+async function versionRow(app: AppCtx, itemId: string, version?: number): Promise<VersionRow> {
   const [v] = version
-    ? await ctx.sql<VersionRow[]>`
+    ? await app.sql<VersionRow[]>`
         select * from derived_versions where item_id = ${itemId}::uuid and version = ${version}`
-    : await ctx.sql<VersionRow[]>`
+    : await app.sql<VersionRow[]>`
         select * from derived_versions where item_id = ${itemId}::uuid order by version desc limit 1`;
   if (!v) throw notFound('That version wasn’t found.');
   return v;
 }
 
 export async function getDerived(
-  ctx: Ctx,
+  ctx: PersonCtx,
   id: string,
   version?: number,
 ): Promise<DerivedItemDetail> {
@@ -199,7 +217,7 @@ export async function getDerived(
 
 /** The raw content of a version: inline text, or the file in the book folder. */
 export async function derivedContent(
-  ctx: Ctx,
+  ctx: PersonCtx,
   id: string,
   version?: number,
 ): Promise<
@@ -221,10 +239,11 @@ export async function derivedContent(
   };
 }
 
-async function checkEditions(ctx: Ctx, bookId: string, ids: string[]) {
+async function checkEditions(ctx: PersonCtx, bookId: string, ids: string[]) {
   if (!ids.length) return;
   const rows = await ctx.sql<{ id: string }[]>`
-    select id from editions where book_id = ${bookId}::uuid and id = any(${ids}::uuid[])`;
+    select e.id from editions e where e.book_id = ${bookId}::uuid and e.id = any(${ids}::uuid[])
+      and ${showsEdition(ctx, 'e')}`;
   if (rows.length !== new Set(ids).size)
     throw badRequest('Each source must be an edition of this book.', 'bad_source');
 }
@@ -239,7 +258,7 @@ interface NewVersion {
 
 /** Insert version `version` of an item (inline body, or an upload moved into the book folder). */
 async function insertVersion(
-  ctx: Ctx,
+  ctx: PersonCtx,
   q: Sql,
   item: { id: string; folder: string },
   version: number,
@@ -276,12 +295,13 @@ function guardKind(kind: string) {
 }
 
 export async function createDerived(
-  ctx: Ctx,
+  ctx: PersonCtx,
   bookId: string,
   req: CreateDerivedRequest,
 ): Promise<DerivedItemDetail> {
   guardKind(req.kind);
-  const book = await liveBook(ctx, bookId);
+  const book = await seeBook(ctx, bookId);
+  checkCanAdd(ctx);
   const sources = [...new Set(req.sources ?? [])];
   const scope = req.scope ?? {};
   await checkEditions(ctx, bookId, [...sources, ...(scope.editionId ? [scope.editionId] : [])]);
@@ -293,12 +313,13 @@ export async function createDerived(
     reaches: req.reaches ?? null,
     version: req,
   });
+  changed(ctx, bookId, audienceOfDerived(ctx, id));
   return getDerived(ctx, id);
 }
 
 async function createItem(
-  ctx: Ctx,
-  book: { id: string; folder: string },
+  ctx: PersonCtx,
+  book: Pick<BookRef, 'id' | 'folder'>,
   i: {
     kind: string;
     title: string;
@@ -322,7 +343,6 @@ async function createItem(
   };
   try {
     const out = q === ctx.sql ? await ctx.sql.begin((tx) => run(tx)) : await run(q);
-    changed(ctx, book.id);
     return out.itemId;
   } catch (e) {
     if (moved) await rm(moved, { force: true });
@@ -332,7 +352,7 @@ async function createItem(
 
 /** Add version n+1 of an item. Returns the new version's id. */
 async function addVersion(
-  ctx: Ctx,
+  ctx: PersonCtx,
   q: Sql,
   item: ItemRow,
   folder: string,
@@ -351,11 +371,11 @@ async function addVersion(
 }
 
 export async function addDerivedVersion(
-  ctx: Ctx,
+  ctx: PersonCtx,
   id: string,
   req: NewDerivedVersionRequest,
 ): Promise<DerivedItemDetail> {
-  const item = await itemOrThrow(ctx, id);
+  const item = await itemToChange(ctx, id);
   guardKind(item.kind);
   const [b] = await ctx.sql<
     { folder: string }[]
@@ -373,31 +393,27 @@ export async function addDerivedVersion(
     if (moved) await rm(moved, { force: true });
     throw e;
   }
-  changed(ctx, item.book_id);
+  changed(ctx, item.book_id, audienceOfDerived(ctx, id));
   return getDerived(ctx, id);
 }
 
 export async function patchDerived(
-  ctx: Ctx,
+  ctx: PersonCtx,
   id: string,
   req: PatchDerivedRequest,
 ): Promise<DerivedItemDetail> {
-  const item = await itemOrThrow(ctx, id);
+  const item = await itemToChange(ctx, id);
   await ctx.sql`
     update derived_items set updated_at = now(),
       title = coalesce(${req.title ?? null}, title),
       reaches = ${req.reaches !== undefined ? req.reaches : ctx.sql`reaches`}
     where id = ${id}::uuid`;
-  changed(ctx, item.book_id);
+  changed(ctx, item.book_id, audienceOfDerived(ctx, id));
   return getDerived(ctx, id);
 }
 
 /** Files of the given derived versions, to delete after their rows are gone. */
-async function versionFiles(
-  q: Sql,
-  where: postgres.PendingQuery<postgres.Row[]>,
-  libraryDir: string,
-) {
+async function versionFiles(q: Sql, where: Condition, libraryDir: string) {
   const sql = asSql(q);
   const rows = await sql<{ rel_path: string; folder: string }[]>`
     select v.rel_path, b.folder from derived_versions v join derived_items i on i.id = v.item_id
@@ -405,8 +421,9 @@ async function versionFiles(
   return rows.map((r) => absInLibrary(libraryDir, path.join(r.folder, r.rel_path)));
 }
 
-export async function deleteDerived(ctx: Ctx, id: string): Promise<void> {
-  const item = await itemOrThrow(ctx, id);
+export async function deleteDerived(ctx: PersonCtx, id: string): Promise<void> {
+  const item = await itemToChange(ctx, id);
+  const audience = await audienceOfDerived(ctx, id);
   const files = await versionFiles(
     ctx.sql,
     ctx.sql`v.item_id = ${id}::uuid`,
@@ -414,15 +431,15 @@ export async function deleteDerived(ctx: Ctx, id: string): Promise<void> {
   );
   await ctx.sql`delete from derived_items where id = ${id}::uuid`;
   for (const f of files) await rm(f, { force: true });
-  changed(ctx, item.book_id);
+  changed(ctx, item.book_id, audience);
 }
 
 export async function deleteDerivedVersion(
-  ctx: Ctx,
+  ctx: PersonCtx,
   id: string,
   version: number,
 ): Promise<DerivedItemDetail> {
-  const item = await itemOrThrow(ctx, id);
+  const item = await itemToChange(ctx, id);
   await versionRow(ctx, id, version);
   if (item.versions <= 1)
     throw conflict('This is the only version. Remove the item instead.', 'only_version');
@@ -434,10 +451,10 @@ export async function deleteDerivedVersion(
   await ctx.sql.begin(async (tx) => {
     await tx`delete from derived_versions where item_id = ${id}::uuid and version = ${version}`;
     // A transcript's search lines belong to its newest version.
-    if (item.kind === TRANSCRIPT && version === item.version) await reindexTranscript(ctx, tx, id);
+    if (item.kind === TRANSCRIPT && version === item.version) await reindexTranscript(tx, id);
   });
   for (const f of files) await rm(f, { force: true });
-  changed(ctx, item.book_id);
+  changed(ctx, item.book_id, audienceOfDerived(ctx, id));
   return getDerived(ctx, id);
 }
 
@@ -445,11 +462,11 @@ export async function deleteDerivedVersion(
  * Remove what an edition's removal leaves behind: read-along and transcripts made for it, and items
  * scoped to it, are deleted; other items just stop listing it as a source. Returns files to delete.
  */
-export async function forgetEdition(ctx: Ctx, q: Sql, editionId: string): Promise<string[]> {
+export async function forgetEdition(app: AppCtx, q: Sql, editionId: string): Promise<string[]> {
   const sql = asSql(q);
   const where = sql`(${editionId}::uuid = any(i.sources) and i.kind in (${READ_ALONG}, ${TRANSCRIPT}))
     or i.scope->>'editionId' = ${editionId}`;
-  const files = await versionFiles(q, where, ctx.config.libraryDir);
+  const files = await versionFiles(q, where, app.config.libraryDir);
   await sql`delete from derived_items i where ${where}`;
   await sql`update derived_items set sources = array_remove(sources, ${editionId}::uuid)
     where ${editionId}::uuid = any(sources)`;
@@ -464,24 +481,14 @@ interface AlignmentDoc {
   spans: AlignmentResponse['spans'];
 }
 
-async function editionKind(ctx: Ctx, id: string) {
-  const [e] = await ctx.sql<
-    { id: string; book_id: string; kind: string; folder: string; chapters: StoredChapter[] }[]
-  >`
-    select e.id, e.book_id, e.kind, b.folder, e.chapters from editions e join books b on b.id = e.book_id
-    where e.id = ${id}::uuid and b.deleted_at is null`;
-  if (!e) throw notFound('Edition not found.');
-  return e;
-}
-
 export async function putAlignment(
-  ctx: Ctx,
+  ctx: PersonCtx,
   audioId: string,
   req: PutAlignmentRequest,
 ): Promise<DerivedItem> {
-  const audio = await editionKind(ctx, audioId);
+  const audio = await changeEdition(ctx, audioId);
   if (audio.kind !== 'audiobook') throw badRequest('Read-along belongs to an audiobook edition.');
-  const ebook = await editionKind(ctx, req.ebookEditionId);
+  const ebook = await seeEdition(ctx, req.ebookEditionId);
   if (ebook.kind !== 'ebook' || ebook.book_id !== audio.book_id)
     throw badRequest('Pair it with an ebook edition of the same book.', 'bad_source');
   for (const s of req.spans)
@@ -502,7 +509,6 @@ export async function putAlignment(
   if (existing) {
     await ctx.sql.begin((tx) => addVersion(ctx, tx, existing, audio.folder, version));
     id = existing.id;
-    changed(ctx, audio.book_id);
   } else {
     id = await createItem(
       ctx,
@@ -517,17 +523,19 @@ export async function putAlignment(
       },
     );
   }
+  changed(ctx, audio.book_id, audienceOfDerived(ctx, id));
   return itemFromRow(await itemOrThrow(ctx, id));
 }
 
-/** Every synced pair of a book, newest first. */
-export async function readAlongsForBook(ctx: Ctx, bookId: string): Promise<ReadAlong[]> {
+/** Every synced pair the viewer sees of a book the caller has checked, newest first. */
+export async function readAlongsForBook(ctx: PersonCtx, bookId: string): Promise<ReadAlong[]> {
   const rows = await ctx.sql<
     { id: string; sources: string[]; meta: { granularity?: string; coverage?: number } }[]
   >`
     select i.id, i.sources, v.meta from derived_items i
     join lateral (select meta from derived_versions v where v.item_id = i.id order by version desc limit 1) v on true
     where i.book_id = ${bookId}::uuid and i.kind = ${READ_ALONG} and cardinality(i.sources) >= 2
+      and ${showsDerived(ctx, 'i')}
     order by i.updated_at desc`;
   return rows.map((r) => ({
     id: r.id,
@@ -539,13 +547,13 @@ export async function readAlongsForBook(ctx: Ctx, bookId: string): Promise<ReadA
 }
 
 export async function getAlignment(
-  ctx: Ctx,
+  ctx: PersonCtx,
   audioEditionId: string,
   ebookEditionId?: string,
 ): Promise<AlignmentResponse> {
   const [row] = await ctx.sql<{ id: string; sources: string[] }[]>`
-    select i.id, i.sources from derived_items i
-    where i.kind = ${READ_ALONG} and i.sources[1] = ${audioEditionId}::uuid
+    select i.id, i.sources from derived_items i join editions e on e.id = i.sources[1]
+    where ${canSeeEdition(ctx, 'e')} and ${showsDerived(ctx, 'i')} and i.kind = ${READ_ALONG} and i.sources[1] = ${audioEditionId}::uuid
       ${ebookEditionId ? ctx.sql`and i.sources[2] = ${ebookEditionId}::uuid` : ctx.sql``}
     order by i.updated_at desc limit 1`;
   if (!row) throw notFound('This audiobook isn’t synced with that ebook.');
@@ -574,7 +582,7 @@ function chapterAt(chapters: StoredChapter[], ms: number): string {
 }
 
 /** Index the newest version of a transcript item for search (text_segments rows on the audiobook). */
-async function reindexTranscript(ctx: Ctx, q: Sql, itemId: string) {
+async function reindexTranscript(q: Sql, itemId: string) {
   const sql = asSql(q);
   const [item] = await sql<{ edition_id: string }[]>`
     select (scope->>'editionId') as edition_id from derived_items where id = ${itemId}::uuid`;
@@ -626,11 +634,11 @@ function transcriptVersion(req: {
 }
 
 export async function putTranscript(
-  ctx: Ctx,
+  ctx: PersonCtx,
   audioId: string,
   req: PutTranscriptRequest,
 ): Promise<DerivedItem> {
-  const audio = await editionKind(ctx, audioId);
+  const audio: EditionRef = await changeEdition(ctx, audioId);
   if (audio.kind !== 'audiobook') throw badRequest('Transcripts belong to an audiobook edition.');
   const version = transcriptVersion(req);
   const [existing] = await itemRows(
@@ -641,7 +649,7 @@ export async function putTranscript(
   if (existing) {
     await ctx.sql.begin(async (tx) => {
       await addVersion(ctx, tx, existing, audio.folder, version);
-      await reindexTranscript(ctx, tx, existing.id);
+      await reindexTranscript(tx, existing.id);
     });
     id = existing.id;
   } else {
@@ -659,24 +667,24 @@ export async function putTranscript(
         },
         tx,
       );
-      await reindexTranscript(ctx, tx, itemId);
+      await reindexTranscript(tx, itemId);
       return itemId;
     });
   }
-  changed(ctx, audio.book_id);
+  changed(ctx, audio.book_id, audienceOfDerived(ctx, id));
   return itemFromRow(await itemOrThrow(ctx, id));
 }
 
 /** `words` keeps the word times, which the apps don't need. */
 export async function getTranscript(
-  ctx: Ctx,
+  ctx: PersonCtx,
   audioId: string,
   words = false,
 ): Promise<TranscriptResponse> {
-  await editionKind(ctx, audioId);
+  await seeEdition(ctx, audioId);
   const [item] = await itemRows(
     ctx.sql,
-    ctx.sql`i.kind = ${TRANSCRIPT} and i.scope->>'editionId' = ${audioId}`,
+    ctx.sql`i.kind = ${TRANSCRIPT} and i.scope->>'editionId' = ${audioId} and ${showsDerived(ctx, 'i')}`,
   );
   if (!item) throw notFound('This audiobook has no transcript.');
   const v = await versionRow(ctx, item.id);
@@ -699,7 +707,7 @@ export async function getTranscript(
  * was replaced; those spans and lines are dropped.
  */
 export async function remapAudioDerived(
-  ctx: Ctx,
+  ctx: PersonCtx,
   q: Sql,
   editionId: string,
   map: (ms: number) => number | null,
@@ -746,16 +754,7 @@ export async function remapAudioDerived(
         body: JSON.stringify({ ...doc, segments }),
         meta: { ...v.meta, segments: segments.length, remapped: true },
       });
-      await reindexTranscript(ctx, q, item.id);
+      await reindexTranscript(q, item.id);
     }
   }
-}
-
-/** Whether each audiobook edition has a transcript (for Edition.hasTranscript). */
-export async function editionsWithTranscript(ctx: Ctx, editionIds: string[]): Promise<Set<string>> {
-  if (!editionIds.length) return new Set();
-  const rows = await ctx.sql<{ id: string }[]>`
-    select scope->>'editionId' as id from derived_items
-    where kind = ${TRANSCRIPT} and scope->>'editionId' = any(${editionIds})`;
-  return new Set(rows.map((r) => r.id));
 }

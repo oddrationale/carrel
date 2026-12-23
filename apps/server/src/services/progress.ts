@@ -1,6 +1,7 @@
 import type { Progress, PutProgressRequest } from '@carrel/shared';
-import type { Ctx } from './context.js';
-import { notFound, badRequest } from '../lib/http.js';
+import type { PersonCtx } from './context.js';
+import { onlyMe, openEdition, ownPlace } from './access.js';
+import { badRequest } from '../lib/http.js';
 import { shouldAcceptProgress } from '../lib/progress.js';
 import { publish } from '../lib/events.js';
 
@@ -25,14 +26,15 @@ function fromRow(r: Row): Progress {
   return p;
 }
 
-export async function getProgress(ctx: Ctx, editionId: string): Promise<Progress | null> {
-  const [r] = await ctx.sql<Row[]>`select * from progress where edition_id = ${editionId}::uuid`;
+export async function getProgress(ctx: PersonCtx, editionId: string): Promise<Progress | null> {
+  const [r] = await ctx.sql<Row[]>`
+    select * from progress p where p.edition_id = ${editionId}::uuid and ${ownPlace(ctx, 'p')}`;
   return r ? fromRow(r) : null;
 }
 
 /** Last writer by clientUpdatedAt wins; an older write returns the stored progress unchanged. */
 export async function putProgress(
-  ctx: Ctx,
+  ctx: PersonCtx,
   editionId: string,
   req: PutProgressRequest,
   device?: string,
@@ -40,16 +42,13 @@ export async function putProgress(
   const { sql } = ctx;
   const at = new Date(req.clientUpdatedAt);
   if (Number.isNaN(at.getTime())) throw badRequest('clientUpdatedAt must be an ISO time.');
-  const [ed] = await sql<
-    { id: string; book_id: string }[]
-  >`select id, book_id from editions where id = ${editionId}::uuid`;
-  if (!ed) throw notFound('Edition not found.');
+  // Also in the trash: an app that was offline sends its last place later.
+  const ed = await openEdition(ctx, editionId);
   const locator = { ...req.locator, editionId };
   let result: Row | undefined;
   await sql.begin(async (tx) => {
-    const [existing] = await tx<
-      Row[]
-    >`select * from progress where edition_id = ${editionId}::uuid for update`;
+    const [existing] = await tx<Row[]>`
+      select * from progress p where p.edition_id = ${editionId}::uuid and ${ownPlace(ctx, 'p')} for update`;
     if (existing && !shouldAcceptProgress({ updatedAt: existing.updated_at }, at)) {
       result = existing;
       return;
@@ -62,6 +61,10 @@ export async function putProgress(
       returning *`;
     result = row;
   });
-  void publish(sql, { type: 'library', data: { reason: 'progress', bookId: ed.book_id } });
+  void publish(
+    sql,
+    { type: 'library', data: { reason: 'progress', bookId: ed.book_id } },
+    onlyMe(ctx),
+  );
   return fromRow(result!);
 }

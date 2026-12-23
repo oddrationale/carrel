@@ -9,7 +9,8 @@ import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Backup, BackupKind, BackupsResponse } from '@carrel/shared';
 import type { Config } from '../config.js';
-import type { Ctx } from './context.js';
+import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
+import { checkRunsServer } from './access.js';
 import { notFound } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { Bucket } from '../lib/s3.js';
@@ -48,12 +49,13 @@ function backupFromRow(r: BackupRow): Backup {
   return b;
 }
 
-async function getBackup(ctx: Ctx, id: string): Promise<BackupRow | undefined> {
-  const [row] = await ctx.sql<BackupRow[]>`select * from backups where id = ${id}::uuid`;
+async function getBackup(app: AppCtx, id: string): Promise<BackupRow | undefined> {
+  const [row] = await app.sql<BackupRow[]>`select * from backups where id = ${id}::uuid`;
   return row;
 }
 
-export async function listBackups(ctx: Ctx): Promise<BackupsResponse> {
+export async function listBackups(ctx: PersonCtx): Promise<BackupsResponse> {
+  checkRunsServer(ctx);
   const rows = await ctx.sql<BackupRow[]>`select * from backups order by created_at desc limit 50`;
   return {
     items: rows.map(backupFromRow),
@@ -65,27 +67,32 @@ export async function listBackups(ctx: Ctx): Promise<BackupsResponse> {
 }
 
 /** "Back up now": queue a backup for the worker, or return the one already waiting or running. */
-export async function requestBackup(ctx: Ctx, userId?: string): Promise<Backup> {
+export async function requestBackup(ctx: PersonCtx): Promise<Backup> {
+  checkRunsServer(ctx);
   const { sql } = ctx;
   const [pending] = await sql<BackupRow[]>`
     select * from backups where status in ('queued', 'running') and created_at > now() - interval '6 hours'
     order by created_at desc limit 1`;
   if (pending) return backupFromRow(pending);
   const [row] = await sql<BackupRow[]>`
-    insert into backups (kind, user_id) values ('manual', ${userId ?? null}) returning *`;
+    insert into backups (kind, user_id) values ('manual', ${ctx.viewer.userId}::uuid) returning *`;
   if (ctx.enqueue) await ctx.enqueue(BACKUP_QUEUE, { backupId: row!.id });
   return backupFromRow(row!);
 }
 
-/** One backup's state (for MCP tasks), if it belongs to this user or to the schedule. */
-export async function backupStatus(ctx: Ctx, id: string, userId: string): Promise<Backup | null> {
-  const [row] = await ctx.sql<BackupRow[]>`
-    select * from backups where id = ${id}::uuid and (user_id = ${userId}::uuid or user_id is null)`;
+/** One backup's state (for MCP tasks); null when there's none for the viewer. */
+export async function backupStatus(ctx: PersonCtx, id: string): Promise<Backup | null> {
+  if (ctx.viewer.role !== 'owner') return null;
+  const row = await getBackup(ctx, id);
   return row ? backupFromRow(row) : null;
 }
 
 /** Absolute path of a finished backup's file, for downloading. */
-export async function backupFile(ctx: Ctx, id: string): Promise<{ abs: string; name: string }> {
+export async function backupFile(
+  ctx: PersonCtx,
+  id: string,
+): Promise<{ abs: string; name: string }> {
+  checkRunsServer(ctx);
   const row = await getBackup(ctx, id);
   if (!row || row.status !== 'done' || !row.file_name) throw notFound('Backup not found.');
   const abs = path.join(ctx.config.backupDir, path.basename(row.file_name));
@@ -218,7 +225,7 @@ function fileNameFor(id: string, kind: BackupKind, at: Date): string {
 }
 
 /** Make the backup for a queued row: dump, upload the off-server copy, then prune old backups. */
-export async function runBackup(ctx: Ctx, id: string): Promise<Backup> {
+export async function runBackup(ctx: SystemCtx, id: string): Promise<Backup> {
   const { sql, config } = ctx;
   const row = await getBackup(ctx, id);
   if (!row) throw new Error(`No backup ${id}`);
@@ -264,7 +271,7 @@ export async function runBackup(ctx: Ctx, id: string): Promise<Backup> {
  * The scheduled backup. It counts as the weekly one when the last weekly backup is about a week old,
  * otherwise as a daily one. Skipped while another backup is running.
  */
-export async function scheduledBackup(ctx: Ctx, now = new Date()): Promise<Backup | null> {
+export async function scheduledBackup(ctx: SystemCtx, now = new Date()): Promise<Backup | null> {
   const { sql } = ctx;
   const [busy] = await sql`
     select 1 from backups where status = 'running' and created_at > now() - interval '6 hours'`;
@@ -284,7 +291,7 @@ export async function scheduledBackup(ctx: Ctx, now = new Date()): Promise<Backu
 }
 
 /** Keep the newest daily, weekly and manual backups; delete older files, bucket copies and rows. */
-export async function pruneBackups(ctx: Ctx): Promise<number> {
+export async function pruneBackups(ctx: SystemCtx): Promise<number> {
   const { sql, config } = ctx;
   const bucket = config.backupS3 ? new Bucket(config.backupS3) : null;
   const keep: [BackupKind, number][] = [

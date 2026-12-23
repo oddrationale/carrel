@@ -10,14 +10,14 @@ import { zipSync } from 'fflate';
 import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
 import type { SkillInfo } from '@carrel/shared';
-import type { Ctx } from './context.js';
+import type { AppCtx } from './context.js';
 import { log } from '../lib/log.js';
 
 const catalogs = new Map<string, Promise<SkillCatalog | null>>();
 
 /** The skill catalog, loaded once (skills only change with a new version of Carrel). */
-export function skillCatalog(ctx: Ctx): Promise<SkillCatalog | null> {
-  const dir = ctx.config.skillsDir;
+export function skillCatalog(app: AppCtx): Promise<SkillCatalog | null> {
+  const dir = app.config.skillsDir;
   if (!dir || !existsSync(dir)) return Promise.resolve(null);
   let c = catalogs.get(dir);
   if (!c) {
@@ -32,17 +32,17 @@ export function skillCatalog(ctx: Ctx): Promise<SkillCatalog | null> {
   return c;
 }
 
-export async function listSkills(ctx: Ctx): Promise<SkillInfo[]> {
-  const cat = await skillCatalog(ctx);
+export async function listSkills(app: AppCtx): Promise<SkillInfo[]> {
+  const cat = await skillCatalog(app);
   return (cat?.entries ?? []).map((s) => ({
     name: s.frontmatter.name,
     description: s.frontmatter.description,
   }));
 }
 
-export async function skillsZip(ctx: Ctx): Promise<Uint8Array<ArrayBuffer>> {
+export async function skillsZip(app: AppCtx): Promise<Uint8Array<ArrayBuffer>> {
   const files: Record<string, Uint8Array> = {};
-  const root = ctx.config.skillsDir;
+  const root = app.config.skillsDir;
   if (root && existsSync(root)) {
     for (const e of await readdir(root, { recursive: true, withFileTypes: true })) {
       if (!e.isFile()) continue;

@@ -318,7 +318,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       }
       const body = c.req.valid('json');
       const level = parseApiLevel(c.req.header(API_LEVEL_HEADER)) ?? 0;
-      await needPasswords(app, body.kind === 'device' && level < 3);
+      await needPasswords(app, body.kind === 'device' && level < 4);
       const email = body.email.toLowerCase();
       const [u] = await app.sql<(AuthUser & { password_hash: string })[]>`
         select id, name, email, password_hash from users where lower(email) = ${email}`;

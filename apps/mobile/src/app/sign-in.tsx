@@ -39,7 +39,7 @@ export default function SignInScreen() {
     queryFn: () => clientFor(url).status(),
     enabled: !!url,
   });
-  // (Servers from before level 3 take passwords only.)
+  // (Servers from before level 4 take passwords only.)
   const { password: byPassword, email: byEmail } = status.data?.signIn ?? {
     password: true,
     email: false,

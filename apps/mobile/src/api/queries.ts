@@ -174,7 +174,7 @@ export function useDevices() {
   return useQuery({ queryKey: [key, 'devices'], queryFn: () => client.devices() });
 }
 
-/** One's email address, and whether passwords are on. Servers from before level 3 don't have it. */
+/** One's email address, and whether passwords are on. Servers from before level 4 don't have it. */
 export function useSignInSettings() {
   const { client } = useSession();
   const key = useKey();

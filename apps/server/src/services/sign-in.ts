@@ -147,7 +147,7 @@ export async function passwordsSetOff(app: AppCtx): Promise<boolean> {
 export const passwordsWork = async (app: AppCtx): Promise<boolean> =>
   !app.config.mail || !(await passwordsSetOff(app));
 
-/** Refuse a password. (Android apps from before level 3 show this message only with a 403.) */
+/** Refuse a password. (Android apps from before level 4 show this message only with a 403.) */
 export async function needPasswords(app: AppCtx, oldApp = false): Promise<void> {
   if (await passwordsWork(app)) return;
   throw new HttpError(

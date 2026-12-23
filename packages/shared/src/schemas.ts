@@ -507,7 +507,7 @@ export const StatusResponse = z.object({
   apiLevel: z.number().int().optional(),
   /** Addition: the lowest app API level the server accepts. */
   minAppApiLevel: z.number().int().optional(),
-  /** Addition (level 3): how people sign in here. Servers from before it take passwords only. */
+  /** Addition (level 4): how people sign in here. Servers from before it take passwords only. */
   signIn: z.object({ password: z.boolean(), email: z.boolean() }).optional(),
 });
 
@@ -564,10 +564,10 @@ export const DevicesResponse = z.object({ items: z.array(Device) });
 export const ChangePasswordRequest = z.object({
   currentPassword: z.string().min(1).max(1024),
   newPassword,
-  /** Addition (level 3): also end every connection of agents and scripts */
+  /** Addition (level 4): also end every connection of agents and scripts */
   disconnectAgents: z.boolean().optional(),
 });
-/** Addition (level 3) */
+/** Addition (level 4) */
 export const SignOutOthersRequest = z.object({ disconnectAgents: z.boolean().optional() });
 
 /** Sign in with a one-time code, typed or from a link. */
@@ -579,7 +579,7 @@ export const CodeSignInRequest = z.object({
   kind: SessionKind.optional(),
 });
 
-// ---------------------------------------------------------------- Email (level 3)
+// ---------------------------------------------------------------- Email (level 4)
 
 /**
  * The answer to asking for a code by email, the same whether or not one was sent. The 6-digit code in that email

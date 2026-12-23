@@ -85,7 +85,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<'password' | 'email' | null>(null);
-  // (Servers from before level 3 don't say.)
+  // (Servers from before level 4 don't say.)
   const { password: byPassword, email: byEmail } = status.data?.signIn ?? {
     password: true,
     email: false,

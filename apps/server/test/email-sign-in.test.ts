@@ -845,17 +845,19 @@ describe('turning passwords off', () => {
   it('tells an older Android app how to go on, where it shows it', async () => {
     await off();
     // It shows the server's own words only for a 403.
-    for (const headers of [{}, { [API_LEVEL_HEADER]: '1' }, { [API_LEVEL_HEADER]: '2' }] as Record<
-      string,
-      string
-    >[]) {
+    for (const headers of [
+      {},
+      ...['1', '2', '3'].map((level) => ({ [API_LEVEL_HEADER]: level })),
+    ] as Record<string, string>[]) {
       const res = await login({ headers });
       expect(res.status).toBe(403);
       expect(res.message).toMatch(/Close Carrel and open it again.*one-time code/);
     }
-    const now = await login({ headers: { [API_LEVEL_HEADER]: '3' } });
+    // (From somewhere else: sign-ins from one place are limited.)
+    const from = '198.51.100.30';
+    const now = await login({ from, headers: { [API_LEVEL_HEADER]: '4' } });
     expect(now.message).toMatch(/Get a code by email/);
-    const web = await login({}, { kind: 'web' });
+    const web = await login({ from }, { kind: 'web' });
     expect(web.message).toMatch(/Get a code by email/);
   });
 

@@ -452,7 +452,7 @@ function PasswordSheet({
   onChanged,
 }: {
   visible: boolean;
-  /** The server can disconnect agents along with it (level 3). */
+  /** The server can disconnect agents along with it (level 4). */
   canDisconnect: boolean;
   onClose: () => void;
   onChanged: () => void;

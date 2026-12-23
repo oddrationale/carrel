@@ -328,7 +328,7 @@ export function createClient(opts: ClientOptions) {
     signOutOthers: (body: SignOutOthersRequest = {}) =>
       post<OkResponse>('/auth/sign-out-others', body),
     changePassword: (body: ChangePasswordRequest) => post<OkResponse>('/auth/password', body),
-    /** Signing in by email (servers from level 3 that can send it: `signIn` in `status`). */
+    /** Signing in by email (servers from level 4 that can send it: `signIn` in `status`). */
     askForEmail: (body: EmailSignInRequest) => post<EmailCodeResponse>('/auth/login/email', body),
     signInWithEmailCode: (body: EmailCodeSignInRequest) =>
       post<AuthResponse>('/auth/login/email/code', body),

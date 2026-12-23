@@ -9,6 +9,7 @@ export {
   provenanceLine,
   editionName,
   extentLabel,
+  splitEditions,
   derivedKindLabel,
   isReadableDerived,
 } from './format.js';

@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import type { BookSummary } from '@carrel/shared';
 
-type CoverBook = Pick<BookSummary, 'title' | 'authors' | 'coverUrl' | 'coverColor' | 'coverInk'>;
+type CoverBook = Pick<
+  BookSummary,
+  'title' | 'authors' | 'coverUrl' | 'coverColor' | 'coverInk' | 'coverAspect'
+>;
 
 function lum(hex: string): number {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
@@ -113,28 +116,44 @@ function Placeholder({ book, variant }: { book: CoverBook; variant: 'full' | 'sh
   );
 }
 
+const BOOK = 2 / 3;
+
+/**
+ * A cover in its own shape, never cropped: most audiobook covers are square. It stands in a 2:3 slot as
+ * wide as `className` says, so shelves line up; `hug` drops the slot.
+ */
 export function Cover({
   book,
   variant = 'full',
   size,
+  hug = false,
   className = '',
-  style,
 }: {
   book: CoverBook;
   variant?: 'full' | 'shelf' | 'thumb';
   /** 'sm' asks the server for the ~320px cover */
   size?: 'sm' | 'lg';
+  hug?: boolean;
   className?: string;
-  style?: React.CSSProperties;
 }) {
+  const [natural, setNatural] = useState<number>();
   const [failed, setFailed] = useState(false);
   const light = lum(book.coverColor || '#888888') > 0.7;
   const src =
     book.coverUrl && !failed
       ? book.coverUrl + (size === 'sm' ? (book.coverUrl.includes('?') ? '&' : '?') + 'size=sm' : '')
       : null;
-  return (
-    <span className={`cv ${light ? 'light' : ''} ${className}`} style={style}>
+  const aspect = (src && (book.coverAspect ?? natural)) || BOOK;
+  // Close to 2:3 counts as 2:3, so rows line up.
+  const shape = Math.abs(aspect / BOOK - 1) < 0.05 ? BOOK : aspect;
+  const art = (
+    <span
+      className={`cv ${light ? 'light' : ''} ${hug ? className : ''}`}
+      style={{
+        aspectRatio: shape,
+        ...(hug ? {} : shape < BOOK ? { height: '100%' } : { width: '100%' }),
+      }}
+    >
       {src ? (
         <img
           src={src}
@@ -142,11 +161,21 @@ export function Cover({
           loading="lazy"
           decoding="async"
           onError={() => setFailed(true)}
+          onLoad={(e) => {
+            const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+            if (!book.coverAspect && h) setNatural(w / h);
+          }}
           draggable={false}
         />
       ) : (
         <Placeholder book={book} variant={variant} />
       )}
+    </span>
+  );
+  if (hug) return art;
+  return (
+    <span className={`cv-slot ${variant === 'thumb' ? 'items-center' : 'items-end'} ${className}`}>
+      {art}
     </span>
   );
 }

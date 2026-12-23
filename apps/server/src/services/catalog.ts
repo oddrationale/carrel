@@ -202,9 +202,14 @@ export async function mergeBooks(ctx: Ctx, fromBookId: string, intoBookId: strin
   const { sql, config } = ctx;
   if (fromBookId === intoBookId) return;
   const [from] = await sql<
-    { folder: string; cover_path: string | null; cover_sm_path: string | null }[]
+    {
+      folder: string;
+      cover_path: string | null;
+      cover_sm_path: string | null;
+      cover_aspect: number | null;
+    }[]
   >`
-    select folder, cover_path, cover_sm_path from books where id = ${fromBookId}::uuid`;
+    select folder, cover_path, cover_sm_path, cover_aspect from books where id = ${fromBookId}::uuid`;
   const [into] = await sql<
     { folder: string; cover_path: string | null }[]
   >`select folder, cover_path from books where id = ${intoBookId}::uuid`;
@@ -237,7 +242,8 @@ export async function mergeBooks(ctx: Ctx, fromBookId: string, intoBookId: strin
         absInLibrary(config.libraryDir, path.join(into.folder, rel)),
       ).catch(() => {});
     }
-    await sql`update books set cover_path = ${from.cover_path}, cover_sm_path = ${from.cover_sm_path}, cover_from = 'merged', updated_at = now()
+    await sql`update books set cover_path = ${from.cover_path}, cover_sm_path = ${from.cover_sm_path},
+        cover_aspect = ${from.cover_aspect}, cover_from = 'merged', updated_at = now()
       where id = ${intoBookId}::uuid`;
   }
   const intoDeck = await ensureDeck(ctx, intoBookId);

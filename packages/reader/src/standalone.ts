@@ -7,6 +7,7 @@ import { palettes } from './theme.js';
 import type {
   ReadAlongGranularity,
   ReadAlongSpan,
+  ReaderFlow,
   ReaderLocator,
   ReaderTheme,
   SearchHit,
@@ -20,7 +21,9 @@ type OutMessage =
   | { type: 'matchResult'; href: string; found: boolean }
   | { type: 'error'; message: string }
   | { type: 'tap'; x: number; y: number }
+  | { type: 'selection'; text: string | null; cfi?: string; href?: string }
   | { type: 'readAlongSeek'; spanIndex: number }
+  | { type: 'spanOnScreen'; onScreen: boolean; id?: string | number }
   | { type: 'spanAt'; spanIndex: number | null; id?: string | number };
 
 type Command =
@@ -37,6 +40,8 @@ type Command =
   | { type: 'clearSearch' }
   | { type: 'setTheme'; theme: ReaderTheme }
   | { type: 'setFontSize'; size?: number; fontSize?: number }
+  | { type: 'setFlow'; flow: ReaderFlow }
+  | { type: 'clearSelection' }
   | { type: 'goToFirstMatch'; href: string; phrase?: string; q?: string }
   | { type: 'highlightPhrase'; text: string }
   | { type: 'nextSection' }
@@ -44,7 +49,8 @@ type Command =
   | { type: 'setSpans'; spans: ReadAlongSpan[]; granularity?: ReadAlongGranularity }
   | { type: 'highlight'; spanIndex?: number | null; index?: number | null }
   | { type: 'clearReadAlong' }
-  | { type: 'spanAt'; locator?: ReaderLocator | string | null; id?: string | number };
+  | { type: 'spanAt'; locator?: ReaderLocator | string | null; id?: string | number }
+  | { type: 'spanOnScreen'; spanIndex: number; id?: string | number };
 
 declare global {
   interface Window {
@@ -59,6 +65,8 @@ const COMMANDS = new Set([
   'clearSearch',
   'setTheme',
   'setFontSize',
+  'setFlow',
+  'clearSelection',
   'goToFirstMatch',
   'highlightPhrase',
   'nextSection',
@@ -67,6 +75,7 @@ const COMMANDS = new Set([
   'highlight',
   'clearReadAlong',
   'spanAt',
+  'spanOnScreen',
 ]);
 const MAX_HITS = 300;
 
@@ -96,6 +105,7 @@ const theme: ReaderTheme =
       ? 'dark'
       : 'light';
 const fontSize = Number(params.get('fontSize') ?? params.get('size')) || 18;
+const flow: ReaderFlow = params.get('flow') === 'paginated' ? 'paginated' : 'scrolled';
 const searchQ = params.get('q');
 const searchHref = params.get('href');
 
@@ -138,6 +148,7 @@ if (!src) {
     start: searchQ && searchHref ? { href: searchHref } : parseStart(params.get('start')),
     theme,
     fontSize,
+    flow,
     onReady: (info) => {
       showStatus('');
       post({ type: 'ready', ...info });
@@ -151,6 +162,7 @@ if (!src) {
       });
     },
     onTap: (e) => post({ type: 'tap', ...e }),
+    onSelect: (e) => post({ type: 'selection', ...(e ?? { text: null }) }),
     onReadAlongSeek: (e) => post({ type: 'readAlongSeek', spanIndex: e.spanIndex }),
     onError: (err) => {
       showStatus("Couldn't open this book.");
@@ -213,6 +225,12 @@ if (!src) {
       case 'setFontSize':
         reader.setFontSize(Number(cmd.size ?? cmd.fontSize) || 18);
         break;
+      case 'setFlow':
+        reader.setFlow(cmd.flow);
+        break;
+      case 'clearSelection':
+        reader.clearSelection();
+        break;
       case 'goToFirstMatch': {
         const href = cmd.href;
         reader
@@ -244,6 +262,15 @@ if (!src) {
       case 'clearReadAlong':
         reader.readAlong.clear();
         break;
+      case 'spanOnScreen': {
+        const id = cmd.id;
+        post({
+          type: 'spanOnScreen',
+          onScreen: reader.readAlong.isOnScreen(cmd.spanIndex),
+          ...(id !== undefined ? { id } : {}),
+        });
+        break;
+      }
       case 'spanAt': {
         const id = cmd.id;
         reader.readAlong
@@ -275,6 +302,7 @@ if (!src) {
       PageDown: [1, 'page'],
       PageUp: [-1, 'page'],
       ' ': [e.shiftKey ? -1 : 1, 'page'],
+      ...(reader.flow === 'paginated' ? { ArrowRight: [1, 'page'], ArrowLeft: [-1, 'page'] } : {}),
     };
     const k = keys[e.key];
     if (!k) return;

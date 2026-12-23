@@ -7,6 +7,7 @@ import {
   isReadableDerived,
   parseMarkdown,
   provenanceLine,
+  splitEditions,
 } from '@carrel/shared';
 
 describe('parseMarkdown', () => {
@@ -108,6 +109,18 @@ describe('labels', () => {
     );
     expect(editionName({ ...base, kind: 'ebook', format: 'epub' })).toBe('EPUB');
     expect(editionName(base)).toBe('Audiobook');
+  });
+  it('keeps the book apart from what was made from it', () => {
+    const epub = { ...base, kind: 'ebook' as const, format: 'epub', extent: undefined };
+    const full = { ...base, extent: 'full' as const };
+    const podcast = { ...base, title: 'A podcast', extent: 'adaptation' as const };
+    const chapter = { ...base, title: 'Chapter 1', extent: 'excerpt' as const };
+    expect(splitEditions([podcast, epub, chapter, full])).toEqual({
+      book: [epub, full],
+      companions: [podcast, chapter],
+    });
+    // A book that only has an adaptation: that is the book.
+    expect(splitEditions([podcast])).toEqual({ book: [podcast], companions: [] });
   });
   it('describes where things came from', () => {
     expect(provenanceLine({ madeBy: 'import' })).toBe('Imported');

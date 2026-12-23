@@ -70,7 +70,7 @@ export interface ReadAlongController extends ReadAlongHandle {
     clientY: number,
     target: EventTarget | null,
   ): boolean;
-  /** Theme or type size changed. */
+  /** Theme, type size or flow changed. */
   redraw(): void;
 }
 
@@ -261,7 +261,11 @@ export function createReadAlong(ctx: ReadAlongContext): ReadAlongController {
       // A span taller than the band is fine once its top is in the band.
       return top >= lo && (tall ? top <= hi : bottom <= hi);
     }
-    // Paginated (horizontal, LTR): the visible page is [start - size, end - size) in iframe x.
+    return onPage(lines, r);
+  };
+
+  /** Paginated (horizontal, LTR): the visible page is [start - size, end - size) in iframe x. */
+  const onPage = (lines: { left: number }[], r: FoliatePaginator) => {
     const lo = r.start - r.size;
     const hi = r.end - r.size;
     return lines.some((l) => l.left >= lo - 1 && l.left < hi - 1);
@@ -428,6 +432,21 @@ export function createReadAlong(ctx: ReadAlongContext): ReadAlongController {
       const para = doc ? paragraphsOf(doc).paras[span.para] : undefined;
       if (!para) return null;
       return para.text.slice(span.start ?? 0, span.end ?? para.text.length);
+    },
+    isOnScreen(index) {
+      const c = ctx.current();
+      const r = ctx.renderer();
+      const span = spans[index];
+      if (!c || !r || !span || sections()[index] !== c.index) return false;
+      const g = geometry(c.doc, span);
+      const lines = g ? lineRects(g) : [];
+      if (!lines.length) return false;
+      if (!r.scrolled) return onPage(lines, r);
+      const margin = parseFloat(r.getAttribute('margin') ?? '0') || 0;
+      return (
+        lines[lines.length - 1]!.bottom + margin > r.start &&
+        lines[0]!.top + margin < r.start + r.size
+      );
     },
     clear() {
       spans = [];

@@ -41,10 +41,14 @@ export function drawHit(rects: DOMRectList, options?: Record<string, unknown>): 
  */
 export function drawPlace(rects: DOMRectList, options?: Record<string, unknown>): SVGElement {
   const p = options?.palette as Palette;
-  const textLeft = options?.textLeft as number;
-  const list = usable(rects);
+  const all = usable(rects);
   const g = svg('g');
-  if (!list.length) return g;
+  if (!all.length) return g;
+  // Paginated: a sentence can run on to the next column; mark the lines in the one it starts in.
+  const columnOf = options?.columnOf as ((r: DOMRect) => { left: number; index: number }) | null;
+  const column = columnOf?.(all[0]!);
+  const list = column ? all.filter((r) => columnOf!(r).index === column.index) : all;
+  const textLeft = column ? column.left : (options?.textLeft as number);
   const top = Math.min(...list.map((r) => r.top));
   const bottom = Math.max(...list.map((r) => r.bottom));
   const line = (options?.lineHeight as number) ?? 28;

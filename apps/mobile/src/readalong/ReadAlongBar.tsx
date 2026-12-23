@@ -10,19 +10,22 @@ import type { Palette } from '@carrel/ui-tokens';
 
 /**
  * Read-along bar (prototype `.ra`): replay 30 · play/pause · "Reading along"/"Paused" + time left ·
- * speed chip · close, with a thin chapter progress line. Colours come from the reader's page palette
+ * speed chip · close, with a thin chapter progress line. Tapping the words opens the player. Colours come from the reader's page palette
  * (light, sepia or dark), not the app theme.
  */
 export function ReadAlongBar({
   pal,
   synced,
   starting,
+  onOpen,
   onSpeed,
   onClose,
 }: {
   pal: Palette;
   synced: boolean;
   starting: boolean;
+  /** The words in the middle open the player. */
+  onOpen: () => void;
   onSpeed: () => void;
   onClose: () => void;
 }) {
@@ -81,14 +84,20 @@ export function ReadAlongBar({
           />
         )}
       </Pressable>
-      <View className="min-w-0 flex-1 pl-3" accessibilityLiveRegion="polite">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${title}, ${caption}. Open player`}
+        accessibilityLiveRegion="polite"
+        onPress={onOpen}
+        className="h-full min-w-0 flex-1 justify-center pl-3"
+      >
         <Text variant="body-strong" tone="none" numberOfLines={1} style={{ color: pal.text }}>
           {title}
         </Text>
         <Text variant="caption" tone="none" numberOfLines={1} style={{ color: pal['text-muted'] }}>
           {caption}
         </Text>
-      </View>
+      </Pressable>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Playback speed ${rate}`}

@@ -36,10 +36,13 @@ export function AskFab({
   name,
   book,
   collapsed,
+  lift = 0,
 }: {
   name: string;
   book: { id: string; title: string };
   collapsed: boolean;
+  /** Room for what is under it (the mini player). */
+  lift?: number;
 }) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
@@ -49,7 +52,7 @@ export function AskFab({
       style={{
         position: 'absolute',
         right: 16,
-        bottom: insets.bottom + 16,
+        bottom: insets.bottom + 16 + lift,
         borderRadius: 16,
         overflow: 'hidden',
         backgroundColor: colors.fab,

@@ -71,6 +71,13 @@
       "when": 1797970529033,
       "tag": "0009_library_bucket",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797986482817,
+      "tag": "0010_cover_aspect",
+      "breakpoints": true
     }
   ]
 }

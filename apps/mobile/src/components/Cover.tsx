@@ -18,30 +18,54 @@ export interface CoverProps {
   ink?: string;
   /** Cover image; falls back to the typographic placeholder on error. */
   source?: { uri: string; headers?: Record<string, string> } | null;
+  /** Width over height of the cover (BookSummary.coverAspect); read from the image when absent. */
+  aspect?: number;
+  /** Width of the 2:3 slot the cover sits in; a narrow cover may be drawn narrower. */
   width: number;
+  /**
+   * Where a cover that isn't 2:3 (most audiobook covers are square) sits in its slot. `hug` drops the
+   * slot: the component is as big as the cover.
+   */
+  fit?: 'bottom' | 'center' | 'hug';
   /** thumb: initial only (32–80dp rows); shelf: title + rule; full: title + rule + author. */
   variant?: 'thumb' | 'shelf' | 'full';
 }
 
-/** Book cover, 2:3, with the prototype's typographic placeholder when there's no image. */
+const BOOK = 2 / 3;
+
+/** The size a cover is drawn at in a 2:3 slot `width` wide. Close to 2:3 counts as 2:3, so rows line up. */
+export function coverSize(width: number, aspect: number | undefined) {
+  const height = Math.round(width / BOOK);
+  if (!aspect || Math.abs(aspect / BOOK - 1) < 0.05) return { width, height };
+  const w = Math.min(width, Math.round(height * aspect));
+  return { width: w, height: Math.round(w / aspect) };
+}
+
+/**
+ * Book cover in its own shape, never cropped, with the prototype's typographic placeholder (2:3) when
+ * there's no image.
+ */
 export function Cover({
   title,
   author,
   color = '#1f3a4d',
   ink: inkProp,
   source,
-  width,
+  aspect,
+  width: slot,
+  fit = 'bottom',
   variant = 'shelf',
 }: CoverProps) {
   const { scheme } = useTheme();
   const [failed, setFailed] = useState(false);
-  const height = Math.round((width * 3) / 2);
+  const [natural, setNatural] = useState<number>();
+  const showImage = !!source?.uri && !failed;
+  const { width, height } = coverSize(slot, showImage ? (aspect ?? natural) : undefined);
   const k = width / 200; // placeholder art is drawn on a 200×300 grid
   const ink = inkProp ?? coverInk(color);
   const light = luminance(color) > 0.7;
-  const showImage = !!source?.uri && !failed;
 
-  return (
+  const art = (
     <View
       style={{
         width,
@@ -63,6 +87,9 @@ export function Cover({
           style={{ width, height }}
           contentFit="cover"
           onError={() => setFailed(true)}
+          onLoad={(e) => {
+            if (!aspect && e.source.height) setNatural(e.source.width / e.source.height);
+          }}
           transition={120}
         />
       ) : variant === 'thumb' ? (
@@ -159,6 +186,19 @@ export function Cover({
           borderColor: scheme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)',
         }}
       />
+    </View>
+  );
+  if (fit === 'hug') return art;
+  return (
+    <View
+      style={{
+        width: slot,
+        height: Math.round(slot / BOOK),
+        alignItems: 'center',
+        justifyContent: fit === 'center' ? 'center' : 'flex-end',
+      }}
+    >
+      {art}
     </View>
   );
 }

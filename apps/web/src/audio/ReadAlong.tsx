@@ -26,6 +26,13 @@ export function spanIndexAt(spans: AlignmentSpan[], ms: number): number | null {
 
 const bare = (h: string | undefined) =>
   decodeURIComponent((h ?? '').split('#')[0]).replace(/^\/+/, '');
+/** The last span that starts at or before `ms`: where the audio is, also in a stretch that isn't synced. */
+function lastSpanBefore(spans: AlignmentSpan[], ms: number): number | null {
+  let found: number | null = null;
+  for (let i = 0; i < spans.length && spans[i].startMs <= ms; i++) found = i;
+  return found;
+}
+
 /** Server hrefs are zip paths ("epub/text/chapter-3.xhtml"); the reader's may be relative ("text/chapter-3.xhtml"). */
 export function sameDoc(a: string | undefined, b: string | undefined): boolean {
   const x = bare(a);
@@ -44,8 +51,9 @@ export type AlongState = {
 };
 
 /**
- * Read-along in the web reader: loads the alignment and the narrated audiobook, starts the audio from the reading
- * place (or keeps it where it is when coming from the player), highlights the span being spoken and jumps the audio
+ * Read-along in the web reader: loads the alignment and the narrated audiobook, starts the audio where it was if
+ * those words are on the page, else from the reading place (or keeps it where it is when coming from the player),
+ * highlights the span being spoken and jumps the audio
  * when a paragraph is tapped.
  */
 export function useReadAlong({
@@ -92,7 +100,7 @@ export function useReadAlong({
   };
 
   const start = useCallback(
-    async (opts: { fromAudio?: boolean } = {}) => {
+    async (opts: { fromAudio?: boolean; at?: { cfi?: string; href?: string } } = {}) => {
       const r = reader.current;
       if (!r || !readAlong) return;
       setState((s) => ({ ...s, on: true, loading: true, error: null }));
@@ -110,7 +118,18 @@ export function useReadAlong({
           setState((s) => ({ ...s, loading: false, synced }));
           return;
         }
-        const idx = await r.readAlong.spanAt();
+        if (!opts.at) {
+          const ms = audio.getSnapshot().positionMs;
+          const was = lastSpanBefore(al.spans, ms);
+          if (was != null && r.readAlong.isOnScreen(was)) {
+            armed.current = true;
+            audio.play();
+            const synced = spanIndexAt(al.spans, ms) != null;
+            setState((s) => ({ ...s, loading: false, synced, nextLabel: null }));
+            return;
+          }
+        }
+        const idx = await r.readAlong.spanAt(opts.at);
         const here =
           idx != null && sameDoc(al.spans[idx].href, r.location?.locator.href ?? currentHref);
         if (here && idx != null) {
@@ -224,11 +243,14 @@ export function ReadAlongBar({
   pal,
   state,
   onToggle,
+  onOpen,
   onClose,
 }: {
   pal: Pal;
   state: AlongState;
   onToggle: () => void;
+  /** The words in the middle open the player. */
+  onOpen: () => void;
   onClose: () => void;
 }) {
   const a = useAudio();
@@ -290,19 +312,25 @@ export function ReadAlongBar({
           <PlayGlyph size={24} />
         )}
       </button>
-      <div className="flex min-w-0 flex-1 flex-col pl-3" aria-live="polite">
+      <button
+        type="button"
+        className="flex h-full min-w-0 flex-1 flex-col justify-center pl-3 text-left"
+        aria-live="polite"
+        title="Open player"
+        onClick={onOpen}
+        data-testid="along-open"
+      >
         <span className="truncate text-body-strong" data-testid="along-title">
           {title}
         </span>
         <span
           className="truncate text-caption"
           style={{ color: pal.muted }}
-          title={caption}
           data-testid="along-caption"
         >
           {caption}
         </span>
-      </div>
+      </button>
       <button
         type="button"
         className="relative inline-flex h-9 min-w-[52px] flex-none items-center justify-center rounded-full px-3 text-[14px] font-semibold tabular after:absolute after:inset-x-0 after:-inset-y-2 after:content-['']"

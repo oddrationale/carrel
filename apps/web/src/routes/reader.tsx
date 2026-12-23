@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   createReader,
+  type ReaderFlow,
   type ReaderHandle,
   type ReaderTheme,
   type ReaderTocItem,
@@ -147,6 +148,7 @@ function ReaderView({
   const [themePref, setThemePref] = usePref<ReaderTheme | null>('reader.theme', null);
   const theme: ReaderTheme = themePref ?? (isDark ? 'dark' : 'light');
   const [fontSize, setFontSize] = usePref<number>('reader.fontSize', 18);
+  const [flow, setFlow] = usePref<ReaderFlow>('reader.flow', 'scrolled');
   const pal = PALETTE[theme];
 
   const host = useRef<HTMLDivElement>(null);
@@ -157,6 +159,7 @@ function ReaderView({
   const [toc, setToc] = useState<ReaderTocItem[]>([]);
   const [panel, setPanel] = useState<Panel>(null);
   const [fromHit, setFromHit] = useState(false);
+  const [selection, setSelection] = useState<{ cfi: string; href: string } | null>(null);
   const say = useSnack();
 
   // ---- read-along ---------------------------------------------------------------------------
@@ -274,6 +277,8 @@ function ReaderView({
       start,
       theme,
       fontSize,
+      flow,
+      onSelect: (e) => setSelection(e && { cfi: e.cfi, href: e.href }),
       onRelocate(e) {
         latest.current = e;
         setLoc(e);
@@ -314,6 +319,7 @@ function ReaderView({
 
   useEffect(() => readerRef.current?.setTheme(theme), [theme]);
   useEffect(() => readerRef.current?.setFontSize(fontSize), [fontSize]);
+  useEffect(() => readerRef.current?.setFlow(flow), [flow]);
 
   // ---- keyboard -----------------------------------------------------------------------------
   useEffect(() => {
@@ -347,8 +353,10 @@ function ReaderView({
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         void r.scroll(-1, 'line');
-      } else if (e.key === 'ArrowRight') void r.nextSection();
-      else if (e.key === 'ArrowLeft') void r.prevSection();
+      } else if (e.key === 'ArrowRight')
+        void (r.flow === 'paginated' ? r.scroll(1, 'page') : r.nextSection());
+      else if (e.key === 'ArrowLeft')
+        void (r.flow === 'paginated' ? r.scroll(-1, 'page') : r.prevSection());
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -358,6 +366,19 @@ function ReaderView({
     void saveNow(false);
     if (bookId) void navigate({ to: '/books/$bookId', params: { bookId } });
     else void navigate({ to: '/', search: {} });
+  };
+
+  /** The player over the reader: coming back goes on reading along. */
+  const openPlayer = async () => {
+    if (!readAlong) return;
+    await saveNow(false);
+    await navigate({
+      to: '/read/$editionId',
+      params: { editionId },
+      search: { along: 1 },
+      replace: true,
+    });
+    await navigate({ to: '/listen/$editionId', params: { editionId: readAlong.audioEditionId } });
   };
 
   const footer = loc
@@ -478,11 +499,30 @@ function ReaderView({
             </p>
           </div>
         )}
+        {selection && readAlong && !along.state.loading && (
+          <button
+            type="button"
+            className="btn btn-primary absolute bottom-4 left-1/2 z-10 -translate-x-1/2 shadow-[var(--shadow-sheet)]"
+            // Pressing it mustn't take the selection away first.
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => {
+              const at = selection;
+              readerRef.current?.clearSelection();
+              setSelection(null);
+              void along.start({ at });
+            }}
+            data-testid="listen-from-here"
+          >
+            <Headphones size={20} strokeWidth={1.75} /> Listen from here
+          </button>
+        )}
         {panel === 'text' && (
           <TextPanel
             pal={pal}
             theme={theme}
             fontSize={fontSize}
+            flow={flow}
+            onFlow={(f) => setFlow(f)}
             onTheme={(t) => setThemePref(t)}
             onSize={(s) => setFontSize(s)}
             onClose={() => setPanel(null)}
@@ -526,7 +566,13 @@ function ReaderView({
 
       {along.state.on && <style>{`:root{--snack-bottom:88px}`}</style>}
       {along.state.on ? (
-        <ReadAlongBar pal={pal} state={along.state} onToggle={along.toggle} onClose={along.stop} />
+        <ReadAlongBar
+          pal={pal}
+          state={along.state}
+          onToggle={along.toggle}
+          onOpen={() => void openPlayer()}
+          onClose={along.stop}
+        />
       ) : (
         <footer
           className="flex h-10 flex-none items-center justify-between gap-4 px-4 text-[13px] leading-[18px] tabular sm:px-6"
@@ -776,13 +822,17 @@ function TextPanel({
   pal,
   theme,
   fontSize,
+  flow,
   onTheme,
   onSize,
+  onFlow,
   onClose,
 }: {
   pal: Pal;
   theme: ReaderTheme;
   fontSize: number;
+  flow: ReaderFlow;
+  onFlow: (f: ReaderFlow) => void;
   onTheme: (t: ReaderTheme) => void;
   onSize: (n: number) => void;
   onClose: () => void;
@@ -839,6 +889,27 @@ function TextPanel({
         >
           <Plus size={20} />
         </button>
+      </div>
+      <p className="mt-5 text-group-label" style={{ color: pal.muted }}>
+        Layout
+      </p>
+      <div className="mt-2 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Layout">
+        {(['scrolled', 'paginated'] as const).map((f) => (
+          <button
+            key={f}
+            type="button"
+            role="radio"
+            aria-checked={flow === f}
+            onClick={() => onFlow(f)}
+            className="h-11 rounded-[12px] text-caption font-medium"
+            style={{
+              boxShadow:
+                flow === f ? '0 0 0 2px var(--color-primary)' : `inset 0 0 0 1px ${pal.border}`,
+            }}
+          >
+            {f === 'scrolled' ? 'Scroll' : 'Pages'}
+          </button>
+        ))}
       </div>
       <p className="mt-5 text-group-label" style={{ color: pal.muted }}>
         Page colour

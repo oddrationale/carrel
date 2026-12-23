@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   ChevronDown,
   ChevronRight,
@@ -254,6 +260,7 @@ const SORTS: { value: BookSort; label: string }[] = [
   { value: 'title', label: 'Title' },
   { value: 'author', label: 'Author' },
   { value: 'added', label: 'Recently added' },
+  { value: 'opened', label: 'Recently opened' },
 ];
 
 function LayoutToggle() {
@@ -307,18 +314,25 @@ const PAGE = 60;
 
 function AllBooks({ total }: { total: number }) {
   const [sort, setSort] = usePref<BookSort>('library.sort', 'title');
-  const [limit, setLimit] = useState(PAGE);
-  const books = useQuery({
-    queryKey: qk.books({ sort, limit }),
-    queryFn: () => api.books({ sort, limit }),
+  const books = useInfiniteQuery({
+    queryKey: [...qk.books({ sort }), 'pages'],
+    queryFn: ({ pageParam }) => api.books({ sort, limit: PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const got = pages.reduce((n, p) => n + p.items.length, 0);
+      return last.items.length && got < last.total ? got : undefined;
+    },
     placeholderData: keepPreviousData,
   });
+  const items = books.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <section aria-labelledby="all-h" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="all-h" className="text-title">
           All books{' '}
-          <span className="font-normal text-text-muted">· {books.data?.total ?? total}</span>
+          <span className="font-normal text-text-muted">
+            · {books.data?.pages[0].total ?? total}
+          </span>
         </h2>
         <div className="flex items-center gap-2">
           <label className="sr-only" htmlFor="sort">
@@ -337,7 +351,9 @@ function AllBooks({ total }: { total: number }) {
                     ? 'Sorted by title'
                     : s.value === 'author'
                       ? 'Sorted by author'
-                      : 'Recently added first'}
+                      : s.value === 'opened'
+                        ? 'Recently opened first'
+                        : 'Recently added first'}
                 </option>
               ))}
             </select>
@@ -349,14 +365,15 @@ function AllBooks({ total }: { total: number }) {
           <LayoutToggle />
         </div>
       </div>
-      {books.isPending ? (
-        <PageLoading />
-      ) : books.data ? (
-        <BooksView items={books.data.items} />
-      ) : null}
-      {books.data && books.data.total > books.data.items.length && (
+      {books.isPending ? <PageLoading /> : books.data ? <BooksView items={items} /> : null}
+      {books.hasNextPage && (
         <div className="flex justify-center pt-2">
-          <button type="button" className="btn" onClick={() => setLimit((l) => l + PAGE)}>
+          <button
+            type="button"
+            className="btn"
+            disabled={books.isFetchingNextPage}
+            onClick={() => void books.fetchNextPage()}
+          >
             Show more
           </button>
         </div>

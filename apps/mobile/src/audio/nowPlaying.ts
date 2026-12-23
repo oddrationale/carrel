@@ -1,4 +1,4 @@
-import type { BookDetail, CarrelClient, Chapter } from '@carrel/client';
+import { splitEditions, type BookDetail, type CarrelClient, type Chapter } from '@carrel/client';
 import { useSyncExternalStore } from 'react';
 
 import { KEYS, storage } from '@/lib/storage';
@@ -18,6 +18,7 @@ export interface NowPlayingBook {
   coverUrl?: string;
   coverColor: string;
   coverInk?: string;
+  coverAspect?: number;
   chapters: Chapter[];
   durationMs: number;
 }
@@ -150,7 +151,15 @@ function artwork(b: NowPlayingBook) {
 
 type PlayableBook = Pick<
   BookDetail,
-  'id' | 'title' | 'authors' | 'coverUrl' | 'coverColor' | 'coverInk' | 'editions' | 'listening'
+  | 'id'
+  | 'title'
+  | 'authors'
+  | 'coverUrl'
+  | 'coverColor'
+  | 'coverInk'
+  | 'coverAspect'
+  | 'editions'
+  | 'listening'
 > &
   Partial<Pick<BookDetail, 'readAlong' | 'preferred'>>;
 
@@ -158,10 +167,11 @@ type PlayableBook = Pick<
  * Which audiobook Listen plays when a book has several (e.g. a bought one and AI narrations): the one
  * loaded now, else the one the server says opens (the owner's pick, else the most recent place),
  * else the one last listened to, else one Carrel didn't narrate, else the read-along one.
+ * Excerpts and adaptations count only when the book has nothing in full.
  * (Read-along always uses the aligned narration; see readalong/useReadAlong.ts.)
  */
 export function listenEdition(book: PlayableBook) {
-  const audio = book.editions.filter((e) => e.kind === 'audiobook');
+  const audio = splitEditions(book.editions).book.filter((e) => e.kind === 'audiobook');
   const loaded = store.book && audio.find((e) => e.id === store.book!.editionId);
   if (loaded && !player.getState().idle) return loaded;
   return (
@@ -212,6 +222,7 @@ export async function playBook(
     coverUrl: book.coverUrl,
     coverColor: book.coverColor,
     coverInk: book.coverInk,
+    coverAspect: book.coverAspect,
     chapters: audio.chapters.length
       ? audio.chapters
       : audio.tracks.map((t, i) => ({

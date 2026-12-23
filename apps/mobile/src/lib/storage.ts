@@ -24,5 +24,8 @@ export const KEYS = {
   theme: 'carrel.theme',
   readerTheme: 'carrel.readerTheme',
   readerFontSize: 'carrel.readerFontSize',
+  readerFlow: 'carrel.readerFlow',
+  booksView: 'carrel.booksView',
+  booksSort: 'carrel.booksSort',
   playbackRate: 'carrel.playbackRate',
 } as const;

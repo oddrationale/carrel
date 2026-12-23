@@ -565,11 +565,16 @@
   }
 
   /* Covers */
+  .cv-slot {
+    display: flex;
+    flex: none;
+    justify-content: center;
+    aspect-ratio: 2 / 3;
+  }
   .cv {
     position: relative;
     display: block;
     flex: none;
-    aspect-ratio: 2 / 3;
     border-radius: 4px;
     overflow: hidden;
     box-shadow: var(--shadow-cover);

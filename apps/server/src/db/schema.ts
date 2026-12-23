@@ -174,6 +174,8 @@ export const books = pgTable(
     /** Cover files relative to the book folder */
     coverPath: text('cover_path'),
     coverSmPath: text('cover_sm_path'),
+    /** Width / height of the cover; null until the worker has measured it */
+    coverAspect: real('cover_aspect'),
     /** edition kind the cover came from; ebook covers replace audiobook art */
     coverFrom: text('cover_from'),
     coverColor: text('cover_color').notNull(),

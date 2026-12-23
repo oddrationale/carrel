@@ -70,7 +70,12 @@ export const fontUrls = {
 const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 /** CSS injected after the book's own styles (so it wins where it must). */
-export function bookCss(theme: ReaderTheme, fontSize: number, viewportHeight = 0): string {
+export function bookCss(
+  theme: ReaderTheme,
+  fontSize: number,
+  viewportHeight = 0,
+  paged = false,
+): string {
   const p = palettes[theme];
   const lh = lineHeightFor(fontSize);
   return `
@@ -102,7 +107,7 @@ body {
   font-optical-sizing: auto;
   font-kerning: normal;
   font-variant-ligatures: common-ligatures;
-  padding: 16px ${SIDE_PADDING}px ${lh * 2}px !important;
+  padding: ${paged ? `0 ${SIDE_PADDING}px` : `16px ${SIDE_PADDING}px ${lh * 2}px`} !important;
   box-sizing: border-box !important;
   text-align: start;
   -webkit-hyphens: auto; hyphens: auto;
@@ -164,7 +169,7 @@ aside[epub|type~="note"], aside[epub|type~="rearnote"] { display: none; }
 
 /* Carrel's own end-of-section control (not part of the book). */
 [data-carrel-ui] {
-  display: block !important;
+  display: ${paged ? 'none' : 'block'} !important;
   margin: ${lh * 2}px 0 ${lh}px !important;
   text-align: center !important;
   text-indent: 0 !important;
@@ -187,6 +192,9 @@ aside[epub|type~="note"], aside[epub|type~="rearnote"] { display: none; }
 [data-carrel-ui] button:focus-visible { outline: 2px solid ${p.accent}; outline-offset: 2px; }
 `;
 }
+
+/** Space above and below the text of a page (paginated flow). */
+export const PAGE_MARGIN = 20;
 
 /** Fades over the scrolled text: 28px at the bottom, 12px at the top once scrolled. */
 export function fadeMask(scrolled: boolean): string {

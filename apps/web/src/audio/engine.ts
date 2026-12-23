@@ -14,6 +14,7 @@ export interface AudioBook {
   coverUrl?: string;
   coverColor: string;
   coverInk?: string;
+  coverAspect?: number;
 }
 
 export interface AudioSnapshot {
@@ -188,6 +189,7 @@ class AudioEngine {
             coverUrl: book.coverUrl,
             coverColor: book.coverColor,
             coverInk: book.coverInk,
+            coverAspect: book.coverAspect,
           }
         : { id: edition.bookId ?? '', title: edition.title, authors: [], coverColor: '#1f3a4d' },
       tracks,

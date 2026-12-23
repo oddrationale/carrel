@@ -34,7 +34,13 @@ import {
   type EpubSegment,
 } from './epub.js';
 import { parsePdf } from './pdf.js';
-import { extractCover, ffprobe, resizeImage, type ProbeResult } from './media-tools.js';
+import {
+  extractCover,
+  ffprobe,
+  imageAspect,
+  resizeImage,
+  type ProbeResult,
+} from './media-tools.js';
 import {
   chapterTitleFrom,
   isGenericFolderName,
@@ -150,7 +156,7 @@ async function addMissingCover(ctx: Ctx, unit: Unit): Promise<void> {
   try {
     const names = await writeCovers(ctx, absInLibrary(ctx.config.libraryDir, b.folder), cover);
     if (!names) return;
-    await ctx.sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_from = ${unit.kind},
+    await ctx.sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_aspect = ${names.aspect}, cover_from = ${unit.kind},
       updated_at = now() where id = ${b.id}::uuid`;
     await writeBookJson(ctx, b.id);
   } catch (e) {
@@ -322,11 +328,29 @@ export async function uniquePath(abs: string): Promise<string> {
   return `${stem}-${randomUUID().slice(0, 8)}${ext}`;
 }
 
+/** Measure covers saved before Carrel kept their shape (apps draw covers uncropped). */
+export async function measureCovers(ctx: Ctx): Promise<number> {
+  const rows = await ctx.sql<{ id: string; folder: string; cover_path: string }[]>`
+    select id, folder, cover_path from books where cover_path is not null and cover_aspect is null`;
+  let n = 0;
+  for (const b of rows) {
+    const aspect = await imageAspect(
+      absInLibrary(ctx.config.libraryDir, path.join(b.folder, b.cover_path)),
+    );
+    if (aspect === null) continue;
+    await ctx.sql`update books set cover_aspect = ${aspect}
+      where id = ${b.id}::uuid and cover_path = ${b.cover_path} and cover_aspect is null`;
+    n++;
+  }
+  if (n) log.info('covers measured', { books: n });
+  return n;
+}
+
 export async function writeCovers(
   ctx: Ctx,
   bookFolderAbs: string,
   cover: NonNullable<Parsed['cover']>,
-): Promise<{ lg: string; sm: string } | null> {
+): Promise<{ lg: string; sm: string; aspect: number | null } | null> {
   await mkdir(bookFolderAbs, { recursive: true });
   const ext = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(cover.ext)
     ? cover.ext === 'jpeg'
@@ -345,7 +369,11 @@ export async function writeCovers(
   const okSm = await resizeImage(orig, sm, 320);
   if (okLg) await rm(orig, { force: true });
   const lgName = okLg ? 'cover.jpg' : path.basename(orig);
-  return { lg: lgName, sm: okSm ? 'cover-sm.jpg' : lgName };
+  return {
+    lg: lgName,
+    sm: okSm ? 'cover-sm.jpg' : lgName,
+    aspect: await imageAspect(path.join(bookFolderAbs, lgName)),
+  };
 }
 
 export async function insertSegments(sql: postgres.Sql, editionId: string, segs: EpubSegment[]) {
@@ -670,7 +698,8 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
     try {
       const names = await writeCovers(ctx, folderAbs, parsed.cover);
       if (names) {
-        await sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_from = ${unit.kind}, updated_at = now()
+        await sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_aspect = ${names.aspect},
+          cover_from = ${unit.kind}, updated_at = now()
           where id = ${bookId}::uuid`;
       }
     } catch (e) {

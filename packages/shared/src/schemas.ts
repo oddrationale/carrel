@@ -219,6 +219,8 @@ export const BookSummary = z.object({
   needsLook: z.boolean(),
   /** Addition: ink colour that reads on coverColor. */
   coverInk: z.string().optional(),
+  /** Addition: the cover's width divided by its height (1 = square, as most audiobook art). */
+  coverAspect: z.number().optional(),
 });
 
 export const Jump = z.object({
@@ -605,7 +607,8 @@ export const StorageStatus = z.object({
   bucket: z.object({ files: z.number(), bytes: z.number() }),
 });
 
-export const BookSort = z.enum(['title', 'added', 'author']);
+/** added = newest first; opened = the book read or listened to last first (Addition). */
+export const BookSort = z.enum(['title', 'added', 'author', 'opened']);
 
 export const BooksQuery = z.object({
   q: z.string().optional(),

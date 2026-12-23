@@ -296,6 +296,17 @@ describe('API smoke test', () => {
     expect(d.json.progress.kind).toBe('audiobook');
   });
 
+  it('lists the books opened last first', async () => {
+    const [o] = await ctx.sql<{ id: string }[]>`
+      insert into books (title, sort_title, norm_title, folder, cover_color)
+      values ('Newer, never opened', 'Newer, never opened', 'newer never opened', 'x', '#123456') returning id`;
+    const ids = async (sort: string) =>
+      (await call('GET', `/api/v1/books?sort=${sort}`)).json.items.map((b: any) => b.id);
+    expect((await ids('added'))[0]).toBe(o!.id);
+    expect((await ids('opened'))[0]).toBe(bookId);
+    await ctx.sql`delete from books where id = ${o!.id}::uuid`;
+  });
+
   it('makes cards, reviews with FSRS (Again = 10 min) and undoes', async () => {
     const c = await call('POST', '/api/v1/cards', {
       bookId,

@@ -1,11 +1,13 @@
-import type { BookDetail } from '@carrel/client';
+import { splitEditions, type BookDetail } from '@carrel/client';
 import { router } from 'expo-router';
 
 type ReadableBook = Pick<BookDetail, 'id' | 'editions'> & Partial<Pick<BookDetail, 'preferred'>>;
 
 /** The EPUB that Read opens: the one the server says opens (the owner's pick), else the first EPUB. */
 export function readEdition(book: ReadableBook) {
-  const epubs = book.editions.filter((e) => e.kind === 'ebook' && e.format === 'epub');
+  const epubs = splitEditions(book.editions).book.filter(
+    (e) => e.kind === 'ebook' && e.format === 'epub',
+  );
   return epubs.find((e) => e.id === book.preferred?.ebook) ?? epubs[0];
 }
 

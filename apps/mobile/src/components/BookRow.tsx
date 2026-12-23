@@ -33,7 +33,9 @@ export function BookRow({
         color={book.coverColor}
         ink={book.coverInk}
         source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)}
+        aspect={book.coverAspect}
         width={40}
+        fit="center"
         variant="thumb"
       />
       <View className="min-w-0 flex-1">

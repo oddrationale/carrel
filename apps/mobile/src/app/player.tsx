@@ -1,5 +1,5 @@
 import { editionName } from '@carrel/client';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -69,8 +69,10 @@ function Tool({
 }
 
 export default function PlayerScreen() {
+  /** Opened from the bar in the reader: reading is a step back, not another reader on top. */
+  const fromReader = useLocalSearchParams<{ from?: string }>().from === 'reader';
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const { colors } = useTheme();
   const cover = useCoverSource();
   const { book, sleep } = useNowPlaying();
@@ -102,7 +104,10 @@ export default function PlayerScreen() {
   const chEnd = chapter?.endMs ?? (st.durationMs || book.durationMs);
   const chLen = Math.max(1, chEnd - chStart);
   const into = scrub !== null ? scrub * chLen : Math.max(0, st.positionMs - chStart);
-  const coverSize = Math.min(256, height * 0.3);
+  // The width of a 2:3 cover; a square one may be wider for the same presence.
+  const portrait = Math.min(256, height * 0.3);
+  const coverWidth =
+    book.coverAspect && book.coverAspect > 0.85 ? Math.min(width - 48, portrait * 1.3) : portrait;
   const total = st.durationMs || book.durationMs;
   // Only for the edition loaded here: after switching editions the hint may still be about another one.
   const jump =
@@ -119,6 +124,7 @@ export default function PlayerScreen() {
   const canReadAlong = hasEpub && (!!pair || !!edition?.narration);
   const audiobooks = detail.data?.editions.filter((e) => e.kind === 'audiobook') ?? [];
   const readAlong = () => {
+    if (fromReader) return router.back();
     if (!detail.data) return;
     // Following a narration: keep the audio where it is and let the text catch up. Otherwise switch to
     // the narrated edition, starting from the reading place.
@@ -182,7 +188,9 @@ export default function PlayerScreen() {
             color={book.coverColor}
             ink={book.coverInk}
             source={cover(book.coverUrl)}
-            width={coverSize}
+            aspect={book.coverAspect}
+            width={coverWidth}
+            fit="hug"
             variant="full"
           />
         </View>
@@ -191,7 +199,7 @@ export default function PlayerScreen() {
         </Text>
         <Text muted>{subtitle}</Text>
 
-        {jump && jumpKey !== dismissedJump ? (
+        {jump && !fromReader && jumpKey !== dismissedJump ? (
           <View className="mt-3 flex-row items-center rounded-md bg-tonal">
             <Text variant="caption" className="flex-1 py-2 pl-4">
               You read further in the ebook
@@ -200,6 +208,7 @@ export default function PlayerScreen() {
               variant="text"
               size="sm"
               label="Jump there"
+              className="self-center"
               onPress={() => void player.seekTo(jump.locator.audioMs ?? 0)}
             />
             <IconButton
@@ -408,7 +417,8 @@ export default function PlayerScreen() {
             accessibilityRole="button"
             onPress={() => {
               setSheet(null);
-              openReader(detail.data!);
+              if (fromReader) router.back();
+              else openReader(detail.data!);
             }}
             className="min-h-14 flex-row items-center gap-4 px-6"
           >

@@ -36,12 +36,25 @@ function positionNow() {
   return clock.pos + Math.min(1000, Date.now() - clock.at) * clock.rate;
 }
 
+/** The last span that starts at or before `ms`: where the audio is, also in a stretch that isn't synced. */
+function lastSpanBefore(spans: AlignmentSpan[], ms: number): number | null {
+  let found: number | null = null;
+  for (let i = 0; i < spans.length && spans[i]!.startMs <= ms; i++) found = i;
+  return found;
+}
+
+/** Where a reader selection starts. */
+export interface ReaderPlace {
+  cfi?: string;
+  href?: string;
+}
+
 type Send = (cmd: Record<string, unknown>) => void;
 
 /**
  * Read-along in the reader: the aligned (narrated) audiobook drives the reader's spoken highlight
- * (bridge: setSpans / highlight / clearReadAlong / spanAt in, readAlongSeek / spanAt out), and a tap
- * on a paragraph seeks the audio. The audiobook is the narration loaded now (if it belongs to this
+ * (bridge: setSpans / highlight / clearReadAlong / spanAt / spanOnScreen in, readAlongSeek / spanAt /
+ * spanOnScreen out), and a tap on a paragraph seeks the audio. The audiobook is the narration loaded now (if it belongs to this
  * book), else the book's read-along one.
  */
 export function useReadAlong({
@@ -79,6 +92,9 @@ export function useReadAlong({
   const lastSent = useRef<number | null | undefined>(undefined);
   const pending = useRef(new Map<number, (i: number | null) => void>());
   const seq = useRef(0);
+  /** Finding where to start: the page stays put until that's known. */
+  const placing = useRef(false);
+  const seen = useRef(new Map<number, (on: boolean) => void>());
   const cache = useRef(new Map<string, AlignmentResponse>());
 
   const highlight = useCallback(
@@ -92,11 +108,11 @@ export function useReadAlong({
   );
 
   const askSpanAt = useCallback(
-    () =>
+    (place?: ReaderPlace) =>
       new Promise<number | null>((resolve) => {
         const id = ++seq.current;
         pending.current.set(id, resolve);
-        send({ type: 'spanAt', id });
+        send({ type: 'spanAt', id, ...(place ? { locator: place } : {}) });
         setTimeout(() => {
           if (pending.current.delete(id)) resolve(null);
         }, 4000);
@@ -104,12 +120,42 @@ export function useReadAlong({
     [send],
   );
 
-  /** `from`: 'reading' starts the audio at the reading place; 'audio' follows wherever the audio is. */
+  /** Whether a span is on the page now. A reader that doesn't know the question counts as no. */
+  const askOnScreen = useCallback(
+    (spanIndex: number) =>
+      new Promise<boolean>((resolve) => {
+        const id = ++seq.current;
+        seen.current.set(id, resolve);
+        send({ type: 'spanOnScreen', spanIndex, id });
+        setTimeout(() => {
+          if (seen.current.delete(id)) resolve(false);
+        }, 600);
+      }),
+    [send],
+  );
+
+  /** Where the audiobook is: the player if it's loaded, else the saved listening place. */
+  const audioPlace = useCallback(
+    async (audioId: string) => {
+      if (np.book?.editionId === audioId && !player.getState().idle) return positionNow();
+      const saved = await client.progress(audioId).catch(() => null);
+      return saved?.locator.audioMs ?? null;
+    },
+    [client, np.book?.editionId],
+  );
+
+  /**
+   * Where the audio starts. 'reading': where it was, if that is on the page now (so pausing and starting
+   * again goes on from the same words), else at the top of the page. 'audio': follow wherever the audio
+   * is. A place: at those words.
+   */
   const start = useCallback(
-    async (from: 'reading' | 'audio') => {
+    async (from: 'reading' | 'audio' | ReaderPlace) => {
       if (!book || !audioEditionId || !ready) return;
       setStarting(true);
       setError(null);
+      const wasOn = on;
+      placing.current = true;
       try {
         let al = cache.current.get(audioEditionId);
         if (!al) {
@@ -123,27 +169,42 @@ export function useReadAlong({
         send({ type: 'setSpans', spans: al.spans, granularity: al.granularity });
         setOn(true);
         const loaded = np.book?.editionId === audioEditionId && !player.getState().idle;
-        if (from === 'reading') {
-          const i = await askSpanAt();
-          const at = i !== null ? al.spans[i]!.startMs : undefined;
-          await playBook(client, book, {
-            editionId: audioEditionId,
-            startAtMs: at,
-            autoplay: true,
-          });
+        if (from === 'audio') {
+          if (!loaded) await playBook(client, book, { editionId: audioEditionId, autoplay: true });
+        } else {
+          let startAtMs: number | undefined;
+          let i: number | null = null;
+          if (from === 'reading') {
+            const ms = await audioPlace(audioEditionId);
+            const was = ms === null ? null : lastSpanBefore(al.spans, ms);
+            if (ms !== null && was !== null && (await askOnScreen(was))) {
+              startAtMs = loaded ? undefined : ms;
+              i = spanAtTime(al.spans, ms);
+            } else {
+              i = await askSpanAt();
+              if (i !== null) startAtMs = al.spans[i]!.startMs;
+            }
+          } else {
+            i = await askSpanAt(from);
+            if (i === null) throw new Error('That part isn’t in the audiobook.');
+            startAtMs = al.spans[i]!.startMs;
+          }
+          await playBook(client, book, { editionId: audioEditionId, startAtMs, autoplay: true });
           if (i !== null) highlight(i);
-        } else if (!loaded) {
-          await playBook(client, book, { editionId: audioEditionId, autoplay: true });
         }
       } catch (e) {
-        send({ type: 'clearReadAlong' });
-        setOn(false);
+        if (!wasOn) {
+          send({ type: 'clearReadAlong' });
+          setOn(false);
+        }
         setError(e instanceof Error ? e.message : 'Couldn’t start reading along.');
       } finally {
+        placing.current = false;
         setStarting(false);
       }
     },
     [
+      on,
       book,
       audioEditionId,
       ready,
@@ -151,6 +212,8 @@ export function useReadAlong({
       ebookEditionId,
       send,
       np.book?.editionId,
+      audioPlace,
+      askOnScreen,
       askSpanAt,
       highlight,
     ],
@@ -164,6 +227,12 @@ export function useReadAlong({
     player.pause();
   }, [send]);
 
+  // "Stop and close" in the player ends reading along too.
+  const nothingLoaded = !np.book;
+  useEffect(() => {
+    if (on && !starting && nothingLoaded) stop();
+  }, [on, starting, nothingLoaded, stop]);
+
   /** Handle reader messages that belong to read-along; returns true when handled. */
   const onMessage = useCallback(
     (msg: { type: string; [k: string]: unknown }) => {
@@ -173,6 +242,15 @@ export function useReadAlong({
         if (r) {
           pending.current.delete(id);
           r(typeof msg.spanIndex === 'number' ? msg.spanIndex : null);
+        }
+        return true;
+      }
+      if (msg.type === 'spanOnScreen') {
+        const id = Number(msg.id);
+        const r = seen.current.get(id);
+        if (r) {
+          seen.current.delete(id);
+          r(msg.onScreen === true);
         }
         return true;
       }
@@ -200,7 +278,7 @@ export function useReadAlong({
       if (foreground) lastSent.current = undefined;
     });
     const t = setInterval(() => {
-      if (!foreground) return;
+      if (!foreground || placing.current) return;
       if (loadedEdition !== activeEdition.current || player.getState().idle) return highlight(null);
       highlight(spanAtTime(spans.current, positionNow()));
     }, 120);

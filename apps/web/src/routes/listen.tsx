@@ -173,7 +173,11 @@ export function ListenPage() {
       </header>
 
       <main className="mx-auto grid w-full max-w-[980px] flex-1 items-center gap-8 px-6 pt-2 pb-10 md:grid-cols-[minmax(0,380px)_minmax(0,1fr)] md:gap-14 md:pt-6">
-        <Cover book={a.book} className="mx-auto w-[min(64vw,256px)] md:w-full md:max-w-[380px]" />
+        <Cover
+          book={a.book}
+          hug
+          className={`mx-auto md:w-full md:max-w-[380px] ${(a.book.coverAspect ?? 0) > 0.85 ? 'w-[min(80vw,320px)]' : 'w-[min(64vw,256px)]'}`}
+        />
         <section
           className="flex w-full max-w-[520px] min-w-0 flex-col gap-5 justify-self-center md:justify-self-start"
           aria-label="Player"

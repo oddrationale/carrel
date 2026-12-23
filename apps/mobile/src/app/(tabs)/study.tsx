@@ -34,7 +34,7 @@ function DeckRow({
   cover,
 }: {
   deck: DeckSummary;
-  cover?: { color: string; ink?: string; url?: string };
+  cover?: { color: string; ink?: string; url?: string; aspect?: number };
 }) {
   const { colors } = useTheme();
   const src = useCoverSource();
@@ -51,7 +51,9 @@ function DeckRow({
         color={cover?.color}
         ink={cover?.ink}
         source={src(cover?.url ? `${cover.url}&size=sm` : null)}
+        aspect={cover?.aspect}
         width={40}
+        fit="center"
         variant="thumb"
       />
       <View className="min-w-0 flex-1">
@@ -206,7 +208,9 @@ export default function StudyScreen() {
   const totalCards = items.reduce((n, d) => n + d.total, 0);
   const coverOf = (bookId: string) => {
     const b = books.data?.items.find((x) => x.id === bookId);
-    return b ? { color: b.coverColor, ink: b.coverInk, url: b.coverUrl } : undefined;
+    return b
+      ? { color: b.coverColor, ink: b.coverInk, url: b.coverUrl, aspect: b.coverAspect }
+      : undefined;
   };
 
   return (

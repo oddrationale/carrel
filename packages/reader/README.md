@@ -7,7 +7,8 @@ see `vendor/foliate-js/README-VENDOR.md`). It ships in two forms:
 2. **A standalone page**, `dist/reader.html` (also copied to `dist/index.html`). The server serves it at
    `/reader/` for the Android WebView. It also works in an iframe or a plain browser.
 
-Layout is a scrolled flow within each section (no pages). Text is Literata 18/28 (bundled, OFL), with a
+Layout is a scrolled flow within each section, or pages (`flow: 'paginated'`): one column on a phone, two
+on a wide screen, turned by a swipe, the wheel, the arrow keys or a tap near the left or right edge. Text is Literata 18/28 (bundled, OFL), with a
 1.5em indent between paragraphs and no paragraph spacing. The measure is about 36em. Hyphenation is
 limited (`hyphenate-limit-chars: 12 6 6`). The book's images are kept, and headings keep their
 alignment but get calmer sizes. There is a 28px fade at the bottom and a 12px fade at the top once
@@ -22,11 +23,11 @@ and a 3px accent rule in the left margin beside its lines, and the page follows 
 ```sh
 pnpm --filter @carrel/reader build      # vite → dist/reader.html + assets, tsc → dist/lib (+ dist/vendor, dist/fonts)
 pnpm --filter @carrel/reader typecheck
-pnpm --filter @carrel/reader test       # headless Chromium e2e: render.test.mjs, then read-along.test.mjs
+pnpm --filter @carrel/reader test       # headless Chromium e2e: render, read-along and pages
 pnpm --filter @carrel/reader dev        # vite dev server; open /reader.html?src=/@fs/<abs path to an .epub>
 ```
 
-The tests write screenshots (390×844 @2x) to `data/reader-shots/` (`ra-*.png` for read-along). They
+The tests write screenshots (390×844 @2x) to `data/reader-shots/` (`ra-*.png` for read-along, `pg-*.png` for pages). They
 need `playwright-core` (`PLAYWRIGHT_CORE=/path/to/playwright-core`) and Chromium
 (`CHROMIUM=/path/to/chrome`, or the default `~/.cache/ms-playwright/chromium-*`; `mise run setup:browser`).
 `render.test.mjs` downloads Moby-Dick (Gutenberg) to `data/test-books/`. `read-along.test.mjs` uses
@@ -45,6 +46,7 @@ const reader = createReader(containerEl, {
   start: progress?.locator,                 // { cfi?, href?, fraction? } (editionId is ignored)
   theme: 'light',                           // 'light' | 'sepia' | 'dark'
   fontSize: 18,                             // px; line height follows 28/18
+  flow: 'scrolled',                         // or 'paginated'
   onRelocate(e: RelocateEvent) {
     // e.locator = { cfi, href, fraction }   → PUT /progress/:editionId with { ...e.locator, editionId }
     // e.fraction (0..1 of the book), e.chapterLabel ("Chapter 1 · Loomings"), e.chapterTitle (raw TOC label),
@@ -53,7 +55,9 @@ const reader = createReader(containerEl, {
   onToc(items) {},                          // [{ label, href, level }]
   onReady({ title, sectionCount }) {},
   onError(err) {},
-  onTap({ x, y }) {},                       // tap on text (not a link or a selection), 0..1 coordinates
+  onTap({ x, y }) {},                       // tap on text (not a link or a selection), 0..1 coordinates.
+                                            // In pages, a tap near an edge turns the page instead
+  onSelect(sel) {},                         // { text, cfi, href } once a selection settles, null when it goes away
 })
 
 await reader.ready
@@ -67,6 +71,8 @@ await reader.highlightPhrase('quoted phrase')                // mark a phrase in
 reader.clearHighlights()
 reader.setTheme('dark')
 reader.setFontSize(20)
+reader.setFlow('paginated')                           // keeps the place
+reader.clearSelection()
 await reader.nextSection(); await reader.prevSection()
 await reader.scroll(1, 'page')                        // or 'line'; keyboard: wire PageDown/Space/arrows to this
 reader.location; reader.toc
@@ -81,6 +87,7 @@ const reader = createReader(el, { /* … */, onReadAlongSeek({ spanIndex }) { au
 reader.readAlong.setSpans(spans, 'phrase')      // or 'paragraph'; spans in audio order (see below)
 const from = await reader.readAlong.spanAt()    // first span at/after the reading place (or a locator: CFI, href, href + para, fraction)
 await reader.readAlong.highlight(i)             // as the audio plays; null = no highlight (e.g. "This part isn't synced")
+reader.readAlong.isOnScreen(i)                  // is that span on the page being shown?
 await reader.readAlong.textOf(i)                // the text span i covers, as the reader finds it (for checks)
 reader.readAlong.active; reader.readAlong.current
 reader.readAlong.clear()                        // read-along off
@@ -126,7 +133,7 @@ button.
 ### URL
 
 ```
-${server}/reader/?src=<file URL>&edition=<editionId>&start=<JSON locator>&theme=<light|sepia|dark>&fontSize=<px>
+${server}/reader/?src=<file URL>&edition=<editionId>&start=<JSON locator>&theme=<light|sepia|dark>&fontSize=<px>&flow=<scrolled|paginated>
 ```
 
 - `src` (**required**): the EPUB's URL, already carrying `?t=<token>` if needed. It may be absolute, or
@@ -139,7 +146,8 @@ ${server}/reader/?src=<file URL>&edition=<editionId>&start=<JSON locator>&theme=
   a bare CFI. Opens there and shows the saved-place mark.
 - `q` + `href` (optional): open a server search hit. `href` is the passage's spine href and `q` is the
   phrase or snippet. These take precedence over `start`.
-- `theme` (default: follows `prefers-color-scheme`) and `fontSize` (default 18).
+- `theme` (default: follows `prefers-color-scheme`) `fontSize` (default 18) and `flow`
+  (default `scrolled`).
 
 Example: `https://carrel.example/reader/?src=https%3A%2F%2Fcarrel.example%2Fapi%2Fv1%2Ffiles%2F<fileId>%3Ft%3D<token>&edition=<editionId>&theme=dark`
 
@@ -158,9 +166,11 @@ also go out as `window.parent.postMessage(msg, '*')`.
 | `relocate` | `locator: { editionId?, cfi, href, fraction }`, `fraction`, `chapterLabel`, `chapterTitle`, `minutesLeftInChapter`, `sectionIndex`, `sectionCount` |
 | `searchResults` | `query`, `hits: { cfi, excerpt, pre, match, post, chapterLabel, href }[]` (first 300), `total`, `done: true` |
 | `matchResult` | `href`, `found` (after `goToFirstMatch` or `q`/`href`) |
-| `tap` | `x`, `y` (0..1). A tap on the text. Use it to toggle the app's chrome |
+| `tap` | `x`, `y` (0..1). A tap on the text. Use it to toggle the app's chrome. In pages, taps near the edges turn the page instead |
+| `selection` | `text`, `cfi`, `href`; `text: null` when the selection goes away |
 | `readAlongSeek` | `spanIndex`. While read-along is on: a tap on a paragraph; jump the audio to that span (instead of `tap`) |
 | `spanAt` | `spanIndex` (`null` if no span at or after the place), `id` (echoed). Reply to the `spanAt` command |
+| `spanOnScreen` | `onScreen`, `id` (echoed). Reply to the `spanOnScreen` command |
 | `error` | `message` |
 
 ### Commands to the reader
@@ -179,12 +189,18 @@ or an iframe.
 | `highlightPhrase` | `text` |
 | `setTheme` | `theme` |
 | `setFontSize` | `size` |
+| `setFlow` | `flow` (`scrolled` or `paginated`); keeps the place |
+| `clearSelection` | |
 | `nextSection` / `prevSection` | |
 | `setSpans` | `spans: { href, para, start?, end?, startMs, endMs }[]`, `granularity: 'phrase' \| 'paragraph'` (read-along on; see Read-along above) |
 | `highlight` | `spanIndex` (number, or `null` for no highlight) |
 | `clearReadAlong` | (read-along off) |
 | `spanAt` | optional `locator` (`{ cfi?, href?, fraction? }` or a CFI string; default: the current place), optional `id`; replies with a `spanAt` message |
+| `spanOnScreen` | `spanIndex`, optional `id`; replies with a `spanOnScreen` message |
 
 Save progress on `relocate`, debounced: `PUT /api/v1/progress/:editionId` with
 `{ locator, fraction, label: chapterLabel, clientUpdatedAt }`. Reopening with that `locator` as
 `start` lands on exactly the same CFI.
+
+A page served by an older server ignores commands it doesn't know, so an app that waits for a reply needs a
+short timeout.

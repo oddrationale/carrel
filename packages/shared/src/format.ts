@@ -78,6 +78,20 @@ interface EditionLike {
 export const extentLabel = (e: Pick<EditionLike, 'extent'>): string =>
   e.extent === 'excerpt' ? 'Excerpt' : e.extent === 'adaptation' ? 'Adaptation' : '';
 
+/**
+ * A book's editions, split into the book itself and what was made from it. The book is every edition of
+ * the full text; companions are excerpts and adaptations (a condensed version, one chapter's audio, a
+ * podcast about it). A book with nothing in full has no companions: what it has is the book.
+ */
+export function splitEditions<T extends Pick<EditionLike, 'extent'>>(
+  editions: T[],
+): { book: T[]; companions: T[] } {
+  const full = editions.filter((e) => !extentLabel(e));
+  return full.length
+    ? { book: full, companions: editions.filter((e) => extentLabel(e)) }
+    : { book: editions, companions: [] };
+}
+
 const FORMAT_NAMES: Record<string, string> = {
   epub: 'EPUB',
   pdf: 'PDF',

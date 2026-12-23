@@ -1,4 +1,4 @@
-import type { BooksQuery, Job, PatchSettingsRequest, Settings } from '@carrel/client';
+import type { BooksQuery, BookSummary, Job, PatchSettingsRequest, Settings } from '@carrel/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useSession } from '@/session/SessionProvider';
@@ -61,6 +61,27 @@ export function useBooks(query: BooksQuery) {
   return useQuery({
     queryKey: [key, 'books', query],
     queryFn: () => client.books(query),
+    placeholderData: (prev) => prev,
+  });
+}
+
+const PAGE = 500;
+
+/** Every book that matches, however many there are (fetched 500 at a time). */
+export function useAllBooks(query: Omit<BooksQuery, 'limit' | 'offset'>, enabled = true) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'books', 'all', query],
+    queryFn: async () => {
+      const items: BookSummary[] = [];
+      for (;;) {
+        const page = await client.books({ ...query, limit: PAGE, offset: items.length });
+        items.push(...page.items);
+        if (!page.items.length || items.length >= page.total) return items;
+      }
+    },
+    enabled,
     placeholderData: (prev) => prev,
   });
 }

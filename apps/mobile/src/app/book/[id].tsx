@@ -5,15 +5,23 @@ import {
   isAiMade,
   isReadableDerived,
   provenanceLine,
+  splitEditions,
   type BookDetail,
   type Edition,
 } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { player, usePlayerState } from '@/audio';
+import { usePlayerState } from '@/audio';
 import {
   chapterAt,
   listenEdition,
@@ -21,28 +29,23 @@ import {
   stopPlayback,
   useNowPlaying,
 } from '@/audio/nowPlaying';
-import {
-  isActiveJob,
-  useAudio,
-  useBook,
-  useCoverSource,
-  useInvalidateLibrary,
-} from '@/api/queries';
+import { isActiveJob, useBook, useCoverSource, useInvalidateLibrary } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
 import { ListRow } from '@/components/ListRow';
 import { ProgressBar } from '@/components/ProgressBar';
 import { TopBar } from '@/components/Screen';
-import { ChoiceSheet, Sheet } from '@/components/Sheet';
+import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
+import { Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
-import { authorLine, bytes, clock, minutesLeft, percent, plural } from '@/lib/format';
+import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } from '@/lib/format';
 import { openReader, readEdition } from '@/lib/navigation';
 import { AskFab, useLibrarian } from '@/librarian/entry';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
-import { useSnackbar } from '@/ui/Snackbar';
+import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
 
 /** Jump prompts the user closed, for this app session. */
 const dismissedJumps = new Set<string>();
@@ -57,12 +60,6 @@ function Meta({ icon, label }: { icon: IconName; label: string }) {
       </Text>
     </View>
   );
-}
-
-function formatLabel(e: Edition) {
-  return e.format === 'other'
-    ? (e.files[0]?.name.split('.').pop()?.toUpperCase() ?? 'File')
-    : e.format.toUpperCase();
 }
 
 /** Audiobooks and EPUBs can be opened here; other files are only stored. */
@@ -83,14 +80,9 @@ function editionLabel(e: Edition, all: Edition[]) {
 }
 
 function formatDetail(e: Edition) {
-  const kind = e.kind === 'ebook' ? 'Ebook' : 'Audiobook';
   const files = e.files.length > 1 ? plural(e.files.length, 'file') : '';
-  const use = openable(e)
-    ? e.preferred
-      ? 'opens by default'
-      : ''
-    : 'stored, can’t be opened here yet';
-  return [kind, extentLabel(e), provenanceLine(e.provenance), sizeLine(e), files, use]
+  const use = openable(e) ? '' : 'stored, can’t be opened here yet';
+  return [extentLabel(e), provenanceLine(e.provenance), sizeLine(e), files, use]
     .filter(Boolean)
     .join(' · ');
 }
@@ -131,15 +123,151 @@ function SheetAction({
   );
 }
 
-/** "Audiobook · AI narration · Sarah   Change" under Read and Listen, when there's a choice. */
-function ChooserRow({ label, onChange }: { label: string; onChange: () => void }) {
+/**
+ * One way into the book: "Ebook · EPUB" or "Audiobook · AI narration · George", how far along it is, and
+ * a down arrow, because tapping it picks which file Read or Listen uses.
+ */
+function FormatRow({
+  kind,
+  name,
+  caption,
+  fraction,
+  playing,
+  onPress,
+}: {
+  kind: Edition['kind'];
+  name: string;
+  caption: string;
+  fraction?: number;
+  playing?: boolean;
+  onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  const what = kind === 'ebook' ? 'Ebook' : 'Audiobook';
   return (
-    <View className="flex-row items-center gap-2 pl-4 pr-2">
-      <Text variant="caption" muted numberOfLines={1} className="min-w-0 flex-1">
-        {label}
-      </Text>
-      <Button label="Change" variant="text" size="sm" onPress={onChange} />
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${what}, ${name}. ${caption}`}
+      accessibilityHint={`Shows this book’s ${what.toLowerCase()} files`}
+      onPress={onPress}
+      android_ripple={{ color: colors['surface-2'] }}
+      className="min-h-18 flex-row items-center gap-4 px-4 py-3"
+    >
+      <View className="w-10 items-center">
+        <Icon
+          name={playing ? 'bars' : kind === 'ebook' ? 'openBook' : 'headphones'}
+          size={22}
+          color={playing ? colors.primary : colors.text}
+        />
+      </View>
+      <View className="min-w-0 flex-1 gap-1">
+        <Text variant="body-strong" numberOfLines={1}>
+          {name === what ? what : `${what} · ${name}`}
+        </Text>
+        {fraction !== undefined ? <ProgressBar value={fraction} className="my-1" /> : null}
+        <Text variant="caption" muted numberOfLines={1}>
+          {caption}
+        </Text>
+      </View>
+      <Icon name="chevronDown" size={20} color={colors['text-muted']} />
+    </Pressable>
+  );
+}
+
+/** The files of one kind: choose which one opens, or see what else can be done with each. */
+function FilesSheet({
+  kind,
+  visible,
+  onClose,
+  editions,
+  all,
+  current,
+  onChoose,
+  onActions,
+}: {
+  kind: Edition['kind'];
+  visible: boolean;
+  onClose: () => void;
+  editions: Edition[];
+  all: Edition[];
+  /** The one that opens now. */
+  current?: string;
+  onChoose: (e: Edition) => void;
+  onActions: (e: Edition) => void;
+}) {
+  const { colors } = useTheme();
+  const { height } = useWindowDimensions();
+  const open = editions.filter(openable);
+  const other = editions.filter((e) => !openable(e));
+  const choice = open.length > 1;
+  const row = (e: Edition, radio: boolean) => {
+    const on = e.id === current;
+    const name = editionLabel(e, all);
+    const words = (
+      <View className="min-w-0 flex-1">
+        <Text variant="body-strong">{name}</Text>
+        <Text variant="caption" muted>
+          {formatDetail(e)}
+        </Text>
+      </View>
+    );
+    return (
+      <View key={e.id} className="flex-row items-center pr-3">
+        {radio ? (
+          <Pressable
+            accessibilityRole="radio"
+            accessibilityState={{ checked: on }}
+            onPress={() => {
+              onChoose(e);
+              onClose();
+            }}
+            android_ripple={{ color: colors['surface-2'] }}
+            className="min-h-14 min-w-0 flex-1 flex-row items-center gap-4 py-2 pl-6"
+          >
+            <View
+              className="h-5 w-5 items-center justify-center rounded-full"
+              style={{ borderWidth: 2, borderColor: on ? colors.primary : colors.outline }}
+            >
+              {on ? <View className="h-2.5 w-2.5 rounded-full bg-primary" /> : null}
+            </View>
+            {words}
+          </Pressable>
+        ) : (
+          <View className="min-h-14 min-w-0 flex-1 flex-row items-center py-2 pl-6">{words}</View>
+        )}
+        <IconButton icon="more" size={20} label={`More for ${name}`} onPress={() => onActions(e)} />
+      </View>
+    );
+  };
+  return (
+    <Sheet
+      visible={visible}
+      onClose={onClose}
+      title={kind === 'ebook' ? 'Ebook' : 'Audiobook'}
+      note={
+        choice
+          ? kind === 'ebook'
+            ? 'Read opens the one you choose.'
+            : 'Listen plays the one you choose.'
+          : undefined
+      }
+    >
+      <ScrollView style={{ maxHeight: height * 0.6 }}>
+        <View accessibilityRole={choice ? 'radiogroup' : undefined}>
+          {open.map((e) => row(e, choice))}
+        </View>
+        {other.length ? (
+          <>
+            {open.length ? (
+              <Text variant="group-label" muted className="px-6 pb-1 pt-4">
+                Other files
+              </Text>
+            ) : null}
+            {other.map((e) => row(e, false))}
+          </>
+        ) : null}
+      </ScrollView>
+    </Sheet>
   );
 }
 
@@ -233,17 +361,19 @@ export default function BookScreen() {
   const book = q.data;
   const audioEd = book ? listenEdition(book) : undefined;
   const ebook = book ? readEdition(book) : undefined;
-  const audio = useAudio(audioEd?.id);
   const np = useNowPlaying();
   const st = usePlayerState();
-  const [sheet, setSheet] = useState<
-    null | 'menu' | 'formats' | 'edition' | 'chooseAudio' | 'chooseEbook' | 'edit'
-  >(null);
+  const [sheet, setSheet] = useState<null | 'menu' | 'edition' | 'audiobook' | 'ebook' | 'edit'>(
+    null,
+  );
   const [acting, setActing] = useState<Edition | null>(null);
   const [, force] = useState(0);
   const [starting, setStarting] = useState(false);
   const librarian = useLibrarian();
   const [scrolled, setScrolled] = useState(false);
+  const [edits, setEdits] = useState(0);
+  const mini = np.book && !st.idle ? MINI_PLAYER_SPACE + 8 : 0;
+  useSnackbarInset(mini);
 
   if (!book) {
     return (
@@ -263,38 +393,22 @@ export default function BookScreen() {
 
   const isThis = !!audioEd && np.book?.editionId === audioEd.id && !st.idle;
   const playing = isThis && st.playing;
-  const chapters = isThis ? np.book!.chapters : (audio.data?.chapters ?? []);
-  const listenMs = isThis ? st.positionMs : (book.listening?.locator.audioMs ?? 0);
-  const { chapter } = chapterAt(chapters, listenMs);
-  const chLen = chapter ? chapter.endMs - chapter.startMs : (audio.data?.durationMs ?? 0);
-  const chInto = chapter ? listenMs - chapter.startMs : listenMs;
   const jump =
     book.jump && !dismissedJumps.has(`${book.id}:${book.jump.from}:${book.jump.label}`)
       ? book.jump
       : null;
 
+  /** Listen always plays and opens the player, as Read opens the reader. */
   const listen = async () => {
-    if (isThis) return player.toggle();
     setStarting(true);
     try {
-      await playBook(client, book, { autoplay: true });
+      await playBook(client, book, { autoplay: true, editionId: audioEd?.id });
+      router.push('/player');
     } catch (e) {
       snack.show(e instanceof Error ? e.message : 'Couldn’t start the audiobook.');
     } finally {
       setStarting(false);
     }
-  };
-
-  const openPlayer = async () => {
-    if (!isThis) {
-      try {
-        await playBook(client, book, { autoplay: false });
-      } catch (e) {
-        snack.show(e instanceof Error ? e.message : 'Couldn’t load the audiobook.');
-        return;
-      }
-    }
-    router.push('/player');
   };
 
   const doJump = async () => {
@@ -344,8 +458,10 @@ export default function BookScreen() {
     );
   };
 
-  const audiobooks = book.editions.filter((e) => e.kind === 'audiobook');
-  const epubs = book.editions.filter((e) => e.kind === 'ebook' && e.format === 'epub');
+  // The book itself, and what was made from it (excerpts, condensed versions), which goes under Study.
+  const { book: own, companions } = splitEditions(book.editions);
+  const audiobooks = own.filter((e) => e.kind === 'audiobook');
+  const ebooks = own.filter((e) => e.kind === 'ebook');
   const loadedHere = np.book?.bookId === book.id && !st.idle;
   const notes = (book.derived ?? []).filter(isReadableDerived);
   const furthest = book.furthest ?? 0;
@@ -450,7 +566,35 @@ export default function BookScreen() {
       : book.deck.due > 0
         ? `${book.deck.due} due`
         : `${book.deck.total} cards`;
-  const formats = [...new Set(book.editions.map(formatLabel))].join(', ');
+
+  const readCaption = !ebook
+    ? 'Stored, can’t be opened here yet'
+    : ebook.progress
+      ? `Read ${percent(ebook.progress.fraction)} · ${ebook.progress.label}`
+      : 'Not started';
+  const heard = audioEd?.progress;
+  const length = audioEd?.durationMs;
+  const here = isThis ? chapterAt(np.book!.chapters, st.positionMs).chapter : null;
+  const listenFraction = isThis
+    ? st.positionMs / (st.durationMs || np.book!.durationMs || 1)
+    : heard?.fraction;
+  const listenCaption = isThis
+    ? [
+        st.playing ? 'Now playing' : 'Paused',
+        here?.title,
+        here ? minutesLeft((here.endMs - st.positionMs) / (st.rate || 1)) : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : heard
+      ? `Listened ${percent(heard.fraction)} · ${heard.label}`
+      : ['Not started', length ? hoursMinutes(length) : null].filter(Boolean).join(' · ');
+
+  const openCompanion = (e: Edition) => {
+    if (e.kind === 'audiobook') void listenTo(e);
+    else if (e.format === 'epub') openReader(book, { editionId: e.id });
+    else openEdition(e);
+  };
 
   return (
     <View className="flex-1 bg-bg">
@@ -460,7 +604,7 @@ export default function BookScreen() {
       />
       <ScrollView
         // Room under the last row for the button that floats over it.
-        contentContainerStyle={{ paddingBottom: insets.bottom + (librarian.on ? 96 : 32) }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + (librarian.on ? 96 : 32) + mini }}
         scrollEventThrottle={32}
         onScroll={(e) => setScrolled(e.nativeEvent.contentOffset.y > 24)}
       >
@@ -471,7 +615,9 @@ export default function BookScreen() {
             color={book.coverColor}
             ink={book.coverInk}
             source={cover(book.coverUrl)}
-            width={108}
+            aspect={book.coverAspect}
+            width={book.coverAspect && book.coverAspect > 0.85 ? 132 : 108}
+            fit="hug"
             variant="shelf"
           />
           <View className="min-w-0 flex-1 gap-1">
@@ -479,10 +625,7 @@ export default function BookScreen() {
               {book.title}
             </Text>
             <Text muted>{[authorLine(book.authors), book.year].filter(Boolean).join(' · ')}</Text>
-            <View className="mt-2 flex-row flex-wrap gap-x-3 gap-y-1">
-              {book.hasEbook ? <Meta icon="openBook" label="Ebook" /> : null}
-              {book.hasAudiobook ? <Meta icon="headphones" label="Audiobook" /> : null}
-            </View>
+            <View className="mt-1" />
             {book.readAlong ? <Meta icon="sync" label="Read-along ready" /> : null}
             <Meta icon="cloud" label="Streams from your server" />
           </View>
@@ -503,8 +646,8 @@ export default function BookScreen() {
           {audioEd ? (
             <View className="flex-1">
               <Button
-                label={playing ? 'Pause' : 'Listen'}
-                icon={playing ? 'pause' : 'headphones'}
+                label="Listen"
+                icon="headphones"
                 variant={ebook ? 'outlined' : 'primary'}
                 block
                 loading={starting}
@@ -513,34 +656,6 @@ export default function BookScreen() {
             </View>
           ) : null}
         </View>
-
-        {(ebook && epubs.length > 1) || (audioEd && audiobooks.length > 1) ? (
-          <View className="pt-1">
-            {ebook && epubs.length > 1 ? (
-              <ChooserRow
-                label={`Ebook · ${editionLabel(ebook, book.editions)}`}
-                onChange={() => setSheet('chooseEbook')}
-              />
-            ) : null}
-            {audioEd && audiobooks.length > 1 ? (
-              <ChooserRow
-                label={`Audiobook · ${editionLabel(audioEd, book.editions)}`}
-                onChange={() => setSheet('chooseAudio')}
-              />
-            ) : null}
-          </View>
-        ) : null}
-
-        {ebook ? (
-          <View className="gap-2 px-4 pt-4">
-            <ProgressBar value={book.reading?.fraction ?? 0} />
-            <Text variant="caption" muted>
-              {book.reading
-                ? `Read ${percent(book.reading.fraction)} · ${book.reading.label}`
-                : 'Not started'}
-            </Text>
-          </View>
-        ) : null}
 
         {jump ? (
           <View className="mx-4 mt-3 flex-row items-center rounded-md bg-tonal">
@@ -568,31 +683,27 @@ export default function BookScreen() {
           </View>
         ) : null}
 
-        {audioEd ? (
-          <View className="pt-2">
-            <ListRow
-              leading={
-                <Icon
-                  name={playing ? 'bars' : 'headphones'}
-                  size={22}
-                  color={playing ? colors.primary : colors.text}
-                />
-              }
-              title={`Audiobook · ${chapter ? chapter.title : 'Not started'}`}
-              caption={
-                playing
-                  ? `Now playing · ${minutesLeft(chLen - chInto)}`
-                  : chapter && (listenMs > 0 || isThis)
-                    ? `Listened to ${clock(chInto)} of ${clock(chLen)}`
-                    : audio.data
-                      ? `${clock(audio.data.durationMs)} in all`
-                      : ' '
-              }
-              chevron
-              onPress={openPlayer}
+        <View className="pt-3">
+          {ebooks.length ? (
+            <FormatRow
+              kind="ebook"
+              name={editionLabel(ebook ?? ebooks[0]!, own)}
+              caption={readCaption}
+              fraction={ebook?.progress?.fraction}
+              onPress={() => setSheet('ebook')}
             />
-          </View>
-        ) : null}
+          ) : null}
+          {audioEd ? (
+            <FormatRow
+              kind="audiobook"
+              name={editionLabel(audioEd, own)}
+              caption={listenCaption}
+              fraction={listenFraction}
+              playing={playing}
+              onPress={() => setSheet('audiobook')}
+            />
+          ) : null}
+        </View>
 
         {book.jobs.filter(isActiveJob).map((j) => (
           <View key={j.id} className="flex-row items-center gap-3 px-4 pt-3">
@@ -610,57 +721,86 @@ export default function BookScreen() {
           </View>
         ) : null}
 
-        {notes.length > 0 ? (
-          <View className="pt-4">
-            <Text variant="heading" className="px-4 pb-1">
-              Summaries and notes
-            </Text>
-            {notes.map((d) => {
-              const ahead = d.reaches != null && d.reaches > furthest + 0.01;
-              return (
-                <ListRow
-                  key={d.id}
-                  leading={<Icon name="list" size={22} color={colors.text} />}
-                  title={d.title}
-                  caption={
-                    ahead
-                      ? 'Goes past where you are'
-                      : `${derivedKindLabel(d.kind)}${isAiMade(d.provenance) ? ' · AI-made' : ''}`
-                  }
-                  chevron
-                  onPress={() => router.push({ pathname: '/notes/[id]', params: { id: d.id } })}
-                />
-              );
-            })}
-          </View>
-        ) : null}
-
         <View className="mx-4 mt-4 border-t border-border" />
-        <View className="pt-2">
+        {/* Everything made from the book, or about it; the book itself is in the rows above. */}
+        <Text variant="heading" accessibilityRole="header" className="px-4 pb-1 pt-5">
+          Study
+        </Text>
+        {companions.map((e) => (
           <ListRow
-            leading={<Icon name="quote" size={22} color={colors.text} />}
-            title="Notes and highlights"
-            value="None yet"
-            chevron
-            onPress={() => snack.show('Notes and highlights come in a later version.')}
+            key={e.id}
+            leading={
+              <Icon
+                name={e.kind === 'audiobook' ? 'headphones' : 'openBook'}
+                size={22}
+                color={colors.text}
+              />
+            }
+            title={editionLabel(e, book.editions)}
+            caption={[
+              extentLabel(e),
+              e.kind === 'audiobook' ? 'Audio' : 'Ebook',
+              isAiMade(e.provenance) ? 'AI-made' : null,
+              e.progress ? percent(e.progress.fraction) : sizeLine(e),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            trailing={
+              <View className="-mr-3">
+                <IconButton
+                  icon="more"
+                  size={20}
+                  label={`More for ${editionLabel(e, book.editions)}`}
+                  onPress={() => openEdition(e)}
+                />
+              </View>
+            }
+            onPress={() => openCompanion(e)}
           />
-          <ListRow
-            leading={<Icon name="study" size={22} color={colors.text} />}
-            title="Flashcards"
-            value={deckCaption}
-            chevron
-            onPress={() => router.push({ pathname: '/deck/[id]', params: { id: book.deck.id } })}
-          />
-          <ListRow
-            leading={<Icon name="file" size={22} color={colors.text} />}
-            title="Formats"
-            value={formats}
-            chevron
-            onPress={() => setSheet('formats')}
-          />
-        </View>
+        ))}
+        {notes.map((d) => {
+          const ahead = d.reaches != null && d.reaches > furthest + 0.01;
+          return (
+            <ListRow
+              key={d.id}
+              leading={<Icon name="list" size={22} color={colors.text} />}
+              title={d.title}
+              caption={
+                ahead
+                  ? 'Goes past where you are'
+                  : `${derivedKindLabel(d.kind)}${isAiMade(d.provenance) ? ' · AI-made' : ''}`
+              }
+              chevron
+              onPress={() => router.push({ pathname: '/notes/[id]', params: { id: d.id } })}
+            />
+          );
+        })}
+        <ListRow
+          leading={<Icon name="study" size={22} color={colors.text} />}
+          title="Flashcards"
+          value={deckCaption}
+          chevron
+          onPress={() => router.push({ pathname: '/deck/[id]', params: { id: book.deck.id } })}
+        />
+        <ListRow
+          leading={<Icon name="quote" size={22} color={colors.text} />}
+          title="Notes and highlights"
+          value="None yet"
+          chevron
+          onPress={() => snack.show('Notes and highlights come in a later version.')}
+        />
       </ScrollView>
-      {librarian.on ? <AskFab name={librarian.name} book={book} collapsed={scrolled} /> : null}
+      {librarian.on ? (
+        <AskFab name={librarian.name} book={book} collapsed={scrolled} lift={mini} />
+      ) : null}
+      {mini ? (
+        <View
+          className="absolute bottom-0 left-0 right-0 bg-bg pt-2"
+          style={{ paddingBottom: insets.bottom }}
+        >
+          <MiniPlayer />
+        </View>
+      ) : null}
 
       <Sheet
         visible={sheet === 'menu'}
@@ -671,7 +811,10 @@ export default function BookScreen() {
         <View className="mx-6 border-t border-border" />
         <Pressable
           accessibilityRole="button"
-          onPress={() => setSheet('edit')}
+          onPress={() => {
+            setEdits((n) => n + 1);
+            setSheet('edit');
+          }}
           android_ripple={{ color: colors['surface-2'] }}
           className="min-h-14 flex-row items-center gap-4 px-6"
         >
@@ -692,36 +835,26 @@ export default function BookScreen() {
         </Pressable>
       </Sheet>
 
-      <Sheet
-        visible={sheet === 'formats'}
+      <FilesSheet
+        kind="ebook"
+        visible={sheet === 'ebook'}
         onClose={() => setSheet(null)}
-        title="Formats"
-        note="Carrel keeps every file you add."
-      >
-        {book.editions.map((e) => (
-          <Pressable
-            key={e.id}
-            accessibilityRole="button"
-            accessibilityLabel={`${editionLabel(e, book.editions)}, ${formatDetail(e)}`}
-            accessibilityHint="Shows what you can do with it"
-            android_ripple={{ color: colors['surface-2'] }}
-            onPress={() => openEdition(e)}
-            className="min-h-14 flex-row items-center gap-3 px-6 py-2"
-          >
-            <View className="flex-1">
-              <Text variant="body-strong">{editionLabel(e, book.editions)}</Text>
-              <Text variant="caption" muted>
-                {formatDetail(e)}
-              </Text>
-            </View>
-            {np.book?.editionId === e.id && !st.idle ? (
-              <Icon name="bars" size={20} color={colors.primary} />
-            ) : (
-              <Icon name="more" size={20} color={colors['text-muted']} />
-            )}
-          </Pressable>
-        ))}
-      </Sheet>
+        editions={ebooks}
+        all={own}
+        current={ebook?.id}
+        onChoose={choose}
+        onActions={openEdition}
+      />
+      <FilesSheet
+        kind="audiobook"
+        visible={sheet === 'audiobook'}
+        onClose={() => setSheet(null)}
+        editions={audiobooks}
+        all={own}
+        current={audioEd?.id}
+        onChoose={choose}
+        onActions={openEdition}
+      />
 
       <Sheet
         visible={sheet === 'edition' && !!acting}
@@ -759,18 +892,6 @@ export default function BookScreen() {
                 }
                 onPress={() => setPreferred(acting, false)}
               />
-            ) : openable(acting) &&
-              (acting.kind === 'audiobook' ? audiobooks : epubs).length > 1 ? (
-              <SheetAction
-                icon="check"
-                label="Open this one by default"
-                caption={
-                  acting.kind === 'audiobook'
-                    ? 'Listen plays this audiobook.'
-                    : 'Read opens this ebook.'
-                }
-                onPress={() => setPreferred(acting, true)}
-              />
             ) : null}
             {acting.replacedFiles?.length ? (
               <SheetAction
@@ -795,42 +916,12 @@ export default function BookScreen() {
         ) : null}
       </Sheet>
 
-      <ChoiceSheet
-        visible={sheet === 'chooseAudio'}
+      <EditDetailsSheet
+        key={edits}
+        book={book}
+        visible={sheet === 'edit'}
         onClose={() => setSheet(null)}
-        title="Which audiobook plays"
-        note="Listen plays the one you choose."
-        options={audiobooks.map((e) => ({
-          value: e.id,
-          label: editionLabel(e, book.editions),
-          detail: [provenanceLine(e.provenance), sizeLine(e)].filter(Boolean).join(' · '),
-        }))}
-        value={audioEd?.id ?? ''}
-        onChange={(v) => {
-          const e = audiobooks.find((x) => x.id === v);
-          if (e) choose(e);
-        }}
       />
-      <ChoiceSheet
-        visible={sheet === 'chooseEbook'}
-        onClose={() => setSheet(null)}
-        title="Which ebook opens"
-        note="Read opens the one you choose."
-        options={epubs.map((e) => ({
-          value: e.id,
-          label: editionLabel(e, book.editions),
-          detail: [provenanceLine(e.provenance), sizeLine(e)].filter(Boolean).join(' · '),
-        }))}
-        value={ebook?.id ?? ''}
-        onChange={(v) => {
-          const e = epubs.find((x) => x.id === v);
-          if (e) choose(e);
-        }}
-      />
-
-      {sheet === 'edit' ? (
-        <EditDetailsSheet book={book} visible onClose={() => setSheet(null)} />
-      ) : null}
     </View>
   );
 }

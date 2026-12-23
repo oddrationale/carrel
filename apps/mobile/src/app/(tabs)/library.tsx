@@ -6,18 +6,18 @@ import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } f
 
 import { useCoverSource, useLibraryHome, useQueryKey, useSearch } from '@/api/queries';
 import { BookRow } from '@/components/BookRow';
+import { BookTile } from '@/components/BookTile';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { GroupLabel } from '@/components/ListRow';
-import { ProgressBar } from '@/components/ProgressBar';
 import { LargeTitleScreen } from '@/components/Screen';
 import { SearchField } from '@/components/SearchField';
 import { Snippet } from '@/components/Snippet';
 import { Text } from '@/components/Text';
 import { playBook } from '@/audio/nowPlaying';
-import { authorLine, clock } from '@/lib/format';
+import { clock } from '@/lib/format';
 import { LibrarianButton, useLibrarian } from '@/librarian/entry';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -30,45 +30,6 @@ function useDebounced<T>(value: T, ms: number) {
     return () => clearTimeout(t);
   }, [value, ms]);
   return v;
-}
-
-function ShelfItem({
-  book,
-  width,
-  showProgress,
-}: {
-  book: BookSummary;
-  width: number;
-  showProgress?: boolean;
-}) {
-  const cover = useCoverSource();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${book.title}, ${authorLine(book.authors)}`}
-      onPress={() => router.push({ pathname: '/book/[id]', params: { id: book.id } })}
-      style={{ width }}
-      className="gap-2"
-    >
-      <Cover
-        title={book.title}
-        color={book.coverColor}
-        ink={book.coverInk}
-        source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)}
-        width={width}
-        variant="shelf"
-      />
-      {showProgress ? <ProgressBar value={book.progress?.fraction ?? 0} className="mt-1" /> : null}
-      <View>
-        <Text variant="caption" style={{ fontSize: 15, lineHeight: 20 }} numberOfLines={2}>
-          {book.title}
-        </Text>
-        <Text variant="caption" muted numberOfLines={1} style={{ fontSize: 13, lineHeight: 18 }}>
-          {authorLine(book.authors)}
-        </Text>
-      </View>
-    </Pressable>
-  );
 }
 
 function Shelf({
@@ -87,7 +48,7 @@ function Shelf({
       contentContainerClassName="gap-3 px-4"
     >
       {books.map((b) => (
-        <ShelfItem key={b.id} book={b} width={width} showProgress={showProgress} />
+        <BookTile key={b.id} book={b} width={width} showProgress={showProgress} />
       ))}
     </ScrollView>
   );
@@ -184,6 +145,7 @@ function BookPassages({
   coverColor,
   coverInk,
   coverUrl,
+  coverAspect,
   passages,
   total,
   q,
@@ -193,6 +155,7 @@ function BookPassages({
   coverColor?: string;
   coverInk?: string;
   coverUrl?: string;
+  coverAspect?: number;
   passages: Passage[];
   total: number;
   q: string;
@@ -209,7 +172,9 @@ function BookPassages({
           color={coverColor}
           ink={coverInk}
           source={cover(coverUrl ? `${coverUrl}&size=sm` : null)}
+          aspect={coverAspect}
           width={24}
+          fit="center"
           variant="thumb"
         />
         <Text variant="body-strong" numberOfLines={1} className="flex-1">
@@ -300,6 +265,7 @@ function SearchResults({ q }: { q: string }) {
                 coverColor={book?.coverColor}
                 coverInk={book?.coverInk}
                 coverUrl={book?.coverUrl}
+                coverAspect={book?.coverAspect}
                 passages={g.passages}
                 total={g.total}
                 q={q}
@@ -349,6 +315,10 @@ export default function LibraryScreen() {
       }
     >
       <View className="flex-row flex-wrap gap-2 px-4 pb-2">
+        <Chip
+          label="All books"
+          onPress={() => router.push({ pathname: '/books', params: { title: 'All books' } })}
+        />
         <Chip label="Shelves" onPress={() => router.push('/shelves')} />
         <Chip label="Authors" onPress={() => router.push('/authors')} />
       </View>

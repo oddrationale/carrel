@@ -91,6 +91,7 @@ export {
   provenanceLine,
   editionName,
   extentLabel,
+  splitEditions,
   derivedKindLabel,
   isReadableDerived,
   parseMarkdown,

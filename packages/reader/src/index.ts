@@ -14,6 +14,8 @@ import { drawHit, drawPlace, sentenceRangeAt, textLeftOf } from './marks.js';
 import { createReadAlong } from './read-along.js';
 import {
   DEFAULT_FONT_SIZE,
+  PAGE_MARGIN,
+  SIDE_PADDING,
   bookCss,
   fadeMask,
   lineHeightFor,
@@ -23,6 +25,7 @@ import {
 import type {
   GoToOptions,
   ReadAlongHandle,
+  ReaderFlow,
   ReaderHandle,
   ReaderLocator,
   ReaderOptions,
@@ -94,12 +97,14 @@ const phraseCandidates = (phrase: string): string[] => {
 };
 
 /**
- * Open an EPUB in `container` (scrolled layout, Carrel typography).
+ * Open an EPUB in `container` (scrolled or paginated, Carrel typography).
  * Returns a handle immediately; `handle.ready` resolves when the first place is shown.
  */
 export function createReader(container: HTMLElement, opts: ReaderOptions): ReaderHandle {
   let theme: ReaderTheme = opts.theme ?? 'light';
   let fontSize = clampFont(opts.fontSize ?? DEFAULT_FONT_SIZE);
+  let flow: ReaderFlow = opts.flow === 'paginated' ? 'paginated' : 'scrolled';
+  const paged = () => flow === 'paginated';
   let destroyed = false;
   let book: FoliateBook | null = null;
   let location: RelocateEvent | null = null;
@@ -146,7 +151,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   Object.assign(host.style, { display: 'block', width: '100%', height: '100%' });
   wrapper.append(host);
   const setFade = (scrolled: boolean) => {
-    const m = fadeMask(scrolled);
+    const m = paged() ? 'none' : fadeMask(scrolled);
     host.style.setProperty('mask-image', m);
     host.style.setProperty('-webkit-mask-image', m);
   };
@@ -208,6 +213,17 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
 
   // ---- marks -------------------------------------------------------------------------
 
+  /** Paginated: which column a line is in, and where that column's text starts. */
+  const columnOf = (r: DOMRect) => {
+    const root = current()?.doc.documentElement;
+    const cs = root?.ownerDocument.defaultView?.getComputedStyle(root);
+    const page = renderer()?.size || 1;
+    const wanted = parseFloat(cs?.columnWidth ?? '') || page;
+    const width = page / Math.max(1, Math.round(page / wanted));
+    const index = Math.floor((r.left + 1) / width);
+    return { index, left: index * width + SIDE_PADDING };
+  };
+
   const addMark = (key: string, m: Mark) => {
     const c = current();
     if (!c?.overlayer || c.index !== m.index) return;
@@ -215,6 +231,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       c.overlayer.add(key, m.range, drawPlace, {
         palette: palette(),
         textLeft: textLeftOf(c.doc),
+        columnOf: paged() ? columnOf : null,
         lineHeight: lineHeight(),
       });
     } else c.overlayer.add(key, m.range, drawHit, { palette: palette() });
@@ -270,13 +287,14 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   const applyLayout = () => {
     const r = renderer();
     if (!r) return;
-    r.setAttribute('margin', `${lineHeight()}px`);
+    r.setAttribute('margin', `${paged() ? PAGE_MARGIN : lineHeight()}px`);
     r.setAttribute('max-inline-size', `${maxInlineSizeFor(fontSize)}px`);
   };
   const applyStyles = () => {
     wrapper.style.background = palette().bg;
     const r = renderer();
-    r?.setStyles(bookCss(theme, fontSize, r.size || host.clientHeight));
+    const height = paged() ? host.clientHeight - PAGE_MARGIN * 2 : r?.size || host.clientHeight;
+    r?.setStyles(bookCss(theme, fontSize, height, paged()));
   };
 
   // ---- progress ------------------------------------------------------------------------
@@ -346,6 +364,31 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
 
   // ---- per-section wiring --------------------------------------------------------------
 
+  let turning = false;
+  let nextTurn: 1 | -1 | 0 = 0;
+  /** Paginated: turn one page. A turn asked for while one is animating follows it. */
+  const turnPage = async (dir: 1 | -1): Promise<void> => {
+    clearPlace();
+    userMoved();
+    if (turning) {
+      nextTurn = dir;
+      return;
+    }
+    turning = true;
+    try {
+      await (dir > 0 ? renderer()?.next() : renderer()?.prev());
+    } finally {
+      turning = false;
+    }
+    const again = nextTurn;
+    nextTurn = 0;
+    if (again && !destroyed) await turnPage(again);
+  };
+  /** Right-to-left books turn the other way. */
+  const towards = (side: 'left' | 'right'): 1 | -1 =>
+    (side === 'right') !== (book?.dir === 'rtl') ? 1 : -1;
+
+  let wheelLock = 0;
   let wheelAcc = 0;
   let wheelLast = 0;
   let wheelStartedAtEdge: 1 | -1 | 0 = 0;
@@ -353,6 +396,17 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     clearPlace();
     userMoved();
     const now = e.timeStamp || performance.now();
+    if (paged()) {
+      // One page per flick: a trackpad's momentum mustn't turn several.
+      if (now - wheelLast > 200) wheelAcc = 0;
+      wheelLast = now;
+      wheelAcc += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (Math.abs(wheelAcc) < 50 || now < wheelLock) return;
+      wheelLock = now + 400;
+      void turnPage(wheelAcc > 0 ? 1 : -1);
+      wheelAcc = 0;
+      return;
+    }
     if (now - wheelLast > 350) {
       // a new gesture: only an edge it *starts* at may turn the section
       wheelAcc = 0;
@@ -370,19 +424,29 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   };
 
   let touch: { y: number; end: boolean; start: boolean } | null = null;
+  let touchMoved = false;
   const onTouchStart = (e: TouchEvent) => {
+    touchMoved = false;
     const t = e.changedTouches[0];
     if (t) touch = { y: t.screenY, end: atEnd(), start: atStart() };
   };
   const onTouchMove = () => {
+    touchMoved = true;
     clearPlace();
     userMoved();
+  };
+  /**
+   * The paginator snaps to a page whenever a finger lifts. After a plain tap that would fight the page
+   * turn the tap asked for, and report a move nobody made, so it only gets to see the end of a swipe.
+   */
+  const onTouchEndFirst = (e: TouchEvent) => {
+    if (paged() && !touchMoved) e.stopImmediatePropagation();
   };
   const onTouchEnd = (e: TouchEvent) => {
     const t = e.changedTouches[0];
     const s = touch;
     touch = null;
-    if (!t || !s) return;
+    if (!t || !s || paged()) return; // the paginator turns pages on a swipe itself
     const dy = s.y - t.screenY;
     const threshold = 110;
     if (dy > threshold && s.end && atEnd()) void renderer()?.next();
@@ -392,6 +456,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   const scrollBy = (dir: 1 | -1, unit: 'page' | 'line') => {
     const r = renderer();
     if (!r) return Promise.resolve();
+    if (paged()) return turnPage(dir);
     clearPlace();
     userMoved();
     const lh = lineHeight();
@@ -421,6 +486,11 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       case ' ':
         void scrollBy(e.shiftKey ? -1 : 1, 'page');
         break;
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        handled = paged();
+        if (handled) void turnPage(towards(e.key === 'ArrowRight' ? 'right' : 'left'));
+        break;
       default:
         handled = false;
     }
@@ -435,6 +505,43 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       y: Math.min(1, Math.max(0, (clientY - rect.top) / rect.height)),
     });
   };
+  /** A tap that wasn't on a link or a selection: turn the page, seek the read-along, or tell the app. */
+  const onPlainTap = (clientX: number, clientY: number, seek?: () => boolean) => {
+    if (paged()) {
+      const rect = host.getBoundingClientRect();
+      const x = (clientX - rect.left) / (rect.width || 1);
+      // Reading along, the text itself is for choosing a sentence; only the very edges turn.
+      const edge = readAlong.active ? 0.08 : 0.25;
+      if (x < edge || x > 1 - edge) {
+        void turnPage(towards(x < edge ? 'left' : 'right'));
+        return;
+      }
+    }
+    if (seek?.()) return;
+    emitTap(clientX, clientY);
+  };
+
+  let selected = false;
+  let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+  const reportSelection = (doc: Document, index: number) => {
+    if (destroyed || current()?.doc !== doc) return;
+    const sel = doc.getSelection();
+    const text = sel && !sel.isCollapsed ? sel.toString().replace(/\s+/g, ' ').trim() : '';
+    if (!text || !sel?.rangeCount || !book) {
+      if (selected) opts.onSelect?.(null);
+      selected = false;
+      return;
+    }
+    let cfi: string;
+    try {
+      cfi = collapse(host.getCFI(index, sel.getRangeAt(0)));
+    } catch {
+      return;
+    }
+    selected = true;
+    opts.onSelect?.({ text: text.slice(0, 500), cfi, href: book.sections[index]?.id ?? '' });
+  };
+
   const isInteractive = (t: EventTarget | null) =>
     !!(t as Element | null)?.closest?.(
       'a[href], button, input, textarea, select, label, audio, video, [data-carrel-ui]',
@@ -446,16 +553,32 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     doc.addEventListener('wheel', onWheel, { passive: true });
     doc.addEventListener('touchstart', onTouchStart, { passive: true });
     doc.addEventListener('touchmove', onTouchMove, { passive: true });
+    doc.addEventListener('touchend', onTouchEndFirst, { capture: true, passive: true });
     doc.addEventListener('touchend', onTouchEnd, { passive: true });
     doc.addEventListener('keydown', onKey);
-    doc.addEventListener('click', (ev: MouseEvent) => {
-      if (isInteractive(ev.target)) return;
+    if (selected) {
+      selected = false;
+      opts.onSelect?.(null);
+    }
+    const hasSelection = () => {
       const sel = doc.getSelection();
-      if (sel && !sel.isCollapsed && sel.toString().trim()) return;
-      if (readAlong.active && readAlong.onClick(doc, index, ev.clientX, ev.clientY, ev.target))
-        return;
+      return !!sel && !sel.isCollapsed && !!sel.toString().trim();
+    };
+    doc.addEventListener('selectionchange', () => {
+      clearTimeout(selectionTimer);
+      selectionTimer = setTimeout(() => reportSelection(doc, index), 200);
+    });
+    // A tap that puts a selection away does only that.
+    let hadSelection = false;
+    doc.addEventListener('pointerdown', () => (hadSelection = hasSelection()));
+    doc.addEventListener('click', (ev: MouseEvent) => {
+      const dismissed = hadSelection;
+      hadSelection = false;
+      if (isInteractive(ev.target) || dismissed || hasSelection()) return;
       const frame = win?.frameElement?.getBoundingClientRect();
-      emitTap((frame?.left ?? 0) + ev.clientX, (frame?.top ?? 0) + ev.clientY);
+      onPlainTap((frame?.left ?? 0) + ev.clientX, (frame?.top ?? 0) + ev.clientY, () =>
+        readAlong.active ? readAlong.onClick(doc, index, ev.clientX, ev.clientY, ev.target) : false,
+      );
     });
     // "Continue" control at the end of the section (appended last so no CFI changes).
     if (book && doc.body) {
@@ -535,7 +658,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     if (destroyed) return;
     await host.open(book);
     const r = renderer();
-    r.setAttribute('flow', 'scrolled');
+    r.setAttribute('flow', flow);
     r.setAttribute('gap', '0%');
     r.setAttribute('animated', '');
     applyLayout();
@@ -576,6 +699,10 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       }
     });
     listen(host, 'wheel', onWheel, { passive: true });
+    // Touches on the margins, outside the page's own document.
+    listen(host, 'touchstart', () => (touchMoved = false), { capture: true, passive: true });
+    listen(host, 'touchmove', () => (touchMoved = true), { capture: true, passive: true });
+    listen(host, 'touchend', onTouchEndFirst, { capture: true, passive: true });
     let lastHeight = host.clientHeight;
     const ro = new ResizeObserver(() => {
       if (Math.abs(host.clientHeight - lastHeight) < 40) return;
@@ -585,7 +712,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     ro.observe(host);
     cleanups.push(() => ro.disconnect());
     listen(host, 'click', (e: MouseEvent) => {
-      if (e.target === host) emitTap(e.clientX, e.clientY);
+      if (e.target === host) onPlainTap(e.clientX, e.clientY);
     });
 
     opts.onToc?.(toc);
@@ -701,7 +828,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   const showContextAbove = async (range: Range) => {
     const c = current();
     const r = renderer();
-    if (!c || !r) return;
+    if (!c || !r || !r.scrolled) return; // a page shows the hit with what is around it
     const rect = Array.from(range.getClientRects()).find((x) => x.width > 0 && x.height > 0);
     if (!rect) return;
     const lh = lineHeight();
@@ -737,6 +864,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     },
     spanAt: (locator) => readAlong.spanAt(locator),
     textOf: (index) => readAlong.textOf(index),
+    isOnScreen: (index) => readAlong.isOnScreen(index),
     clear: () => readAlong.clear(),
     get active() {
       return readAlong.active;
@@ -790,6 +918,23 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       applyStyles();
       setTimeout(redrawMarks, 50);
     },
+    get flow() {
+      return flow;
+    },
+    setFlow(next) {
+      if (next !== 'scrolled' && next !== 'paginated') return;
+      if (next === flow) return;
+      flow = next;
+      applyLayout();
+      applyStyles();
+      const r = renderer();
+      r?.setAttribute('flow', flow);
+      if (r) setFade(r.start > 1);
+      setTimeout(redrawMarks, 50);
+    },
+    clearSelection() {
+      current()?.doc.getSelection()?.removeAllRanges();
+    },
     async nextSection() {
       await ready;
       clearPlace();
@@ -815,6 +960,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      clearTimeout(selectionTimer);
       readAlong.clear();
       for (const fn of cleanups.splice(0)) fn();
       try {

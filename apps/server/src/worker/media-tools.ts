@@ -85,6 +85,25 @@ export async function extractCover(file: string, outJpg: string): Promise<boolea
   }
 }
 
+/** An image's width / height, or null when it can't be read. */
+export async function imageAspect(file: string): Promise<number | null> {
+  try {
+    const { stdout } = await exec(
+      process.env.FFPROBE_PATH ?? 'ffprobe',
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height'].concat([
+        '-of',
+        'csv=p=0',
+        file,
+      ]),
+      { timeout: 30_000 },
+    );
+    const [w, h] = stdout.trim().split(',').map(Number);
+    return w && h ? Math.round((w / h) * 1000) / 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Resize an image to a JPEG of the given width (keeps aspect). */
 export async function resizeImage(input: string, outJpg: string, width: number): Promise<boolean> {
   try {

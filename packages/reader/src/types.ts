@@ -1,5 +1,8 @@
 export type ReaderTheme = 'light' | 'sepia' | 'dark';
 
+/** scrolled: one continuous column per section. paginated: one page (two on wide screens) at a time. */
+export type ReaderFlow = 'scrolled' | 'paginated';
+
 /**
  * A place in the book. Mirrors `Locator` in packages/shared (minus `editionId`, which the
  * reader does not know; the caller adds it before saving).
@@ -53,6 +56,15 @@ export interface TapEvent {
   y: number;
 }
 
+/** Text the reader selected in the book. */
+export interface SelectionEvent {
+  /** The selected text, at most 500 characters. */
+  text: string;
+  /** Where the selection starts. */
+  cfi: string;
+  href: string;
+}
+
 /** What one read-along span covers: a phrase (part of a paragraph) or a whole paragraph. */
 export type ReadAlongGranularity = 'phrase' | 'paragraph';
 
@@ -102,6 +114,8 @@ export interface ReadAlongHandle {
   spanAt(locator?: ReaderLocator | string | null): Promise<number | null>;
   /** The text span `index` covers, as the reader finds it in the book (normalised whitespace). */
   textOf(index: number): Promise<string | null>;
+  /** Whether any of span `index` is on the page as it is scrolled now. */
+  isOnScreen(index: number): boolean;
   /** Remove the spans and the highlight; taps are taps again. */
   clear(): void;
   /** Whether spans are set. */
@@ -118,12 +132,19 @@ export interface ReaderOptions {
   theme?: ReaderTheme;
   /** Body text size in px (default 18; line height is 28/18 of it). */
   fontSize?: number;
+  /** Default 'scrolled'. */
+  flow?: ReaderFlow;
   onRelocate?(e: RelocateEvent): void;
   onToc?(items: ReaderTocItem[]): void;
   onReady?(info: { title: string; sectionCount: number }): void;
   onError?(error: Error): void;
-  /** A tap on the text that wasn't a link or a selection (apps use it to toggle their chrome). */
+  /**
+   * A tap on the text that wasn't a link or a selection (apps use it to toggle their chrome). In the
+   * paginated flow, taps near the left and right edges turn the page instead.
+   */
   onTap?(e: TapEvent): void;
+  /** Text was selected, or (`null`) the selection went away. */
+  onSelect?(e: SelectionEvent | null): void;
   /** While read-along is on: a tap on a paragraph asks for the audio to jump to this span. */
   onReadAlongSeek?(e: ReadAlongSeekEvent): void;
   /** Override the `fetch` used to download the book (e.g. to add headers). */
@@ -152,9 +173,13 @@ export interface ReaderHandle {
   clearHighlights(): void;
   setTheme(theme: ReaderTheme): void;
   setFontSize(px: number): void;
+  readonly flow: ReaderFlow;
+  /** Switch between scrolling and pages; the place stays. */
+  setFlow(flow: ReaderFlow): void;
+  clearSelection(): void;
   nextSection(): Promise<void>;
   prevSection(): Promise<void>;
-  /** Scroll by a page or three lines; continues into the next/previous section at the edges. */
+  /** Scroll by a page or three lines (always a page when paginated); continues into the next/previous section at the edges. */
   scroll(direction: 1 | -1, unit?: 'page' | 'line'): Promise<void>;
   /** The last reported place, if any. */
   readonly location: RelocateEvent | null;

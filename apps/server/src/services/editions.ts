@@ -323,7 +323,8 @@ export async function createEdition(
     try {
       const names = await writeCovers(ctx, folderAbs, parsed.cover);
       if (names)
-        await sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_from = ${kind}, updated_at = now()
+        await sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_aspect = ${names.aspect},
+          cover_from = ${kind}, updated_at = now()
           where id = ${bookId}::uuid`;
     } catch (e) {
       log.warn('cover extraction failed', { bookId, error: String(e) });

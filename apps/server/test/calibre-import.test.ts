@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/tes
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import type { Ctx } from '../src/services/context.js';
+import { measureCovers } from '../src/worker/import.js';
 import { runScan } from '../src/worker/index.js';
 
 const DB = 'carrel_calibre_test';
@@ -103,6 +104,16 @@ describe('Calibre folders', () => {
     expect(b.cover_path).toBe('cover.jpg');
     expect(existsSync(path.join(ctx.config.libraryDir, b.folder, 'cover.jpg'))).toBe(true);
     expect((await books())[0]!.cover_path).toBeNull();
+
+    // Its shape is kept, and measured later for covers saved before Carrel did that.
+    const aspect = async () =>
+      (await ctx.sql`select cover_aspect from books where cover_path is not null`)[0]!.cover_aspect;
+    const imported = await aspect();
+    expect(imported).toBeCloseTo(400 / 600, 2);
+    await ctx.sql`update books set cover_aspect = null`;
+    expect(await measureCovers(ctx)).toBe(1);
+    expect(await aspect()).toBe(imported);
+    expect(await measureCovers(ctx)).toBe(0);
   });
 
   it('tries a file again once it has changed', async () => {

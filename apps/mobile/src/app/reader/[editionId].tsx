@@ -34,12 +34,14 @@ import { FONT_FAMILY, Text } from '@/components/Text';
 import { percent } from '@/lib/format';
 import { KEYS, storage } from '@/lib/storage';
 import { ReadAlongBar } from '@/readalong/ReadAlongBar';
-import { useReadAlong } from '@/readalong/useReadAlong';
+import { useReadAlong, type ReaderPlace } from '@/readalong/useReadAlong';
 import { deviceName, useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
 type ReaderTheme = 'light' | 'sepia' | 'dark';
+/** One long column, or a page at a time. */
+type ReaderFlow = 'scrolled' | 'paginated';
 const SIZES = [14, 16, 18, 20, 22, 24, 28];
 const SPEEDS = [0.8, 1, 1.2, 1.5, 2];
 
@@ -73,12 +75,18 @@ function useReaderPrefs() {
   const { scheme } = useTheme();
   const [theme, setThemeState] = useState<ReaderTheme | null>(null);
   const [size, setSizeState] = useState<number | null>(null);
+  const [flow, setFlowState] = useState<ReaderFlow>('scrolled');
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    void Promise.all([storage.get(KEYS.readerTheme), storage.get(KEYS.readerFontSize)])
-      .then(([t, s]) => {
+    void Promise.all([
+      storage.get(KEYS.readerTheme),
+      storage.get(KEYS.readerFontSize),
+      storage.get(KEYS.readerFlow),
+    ])
+      .then(([t, s, f]) => {
         if (t === 'light' || t === 'sepia' || t === 'dark') setThemeState(t);
         if (s && SIZES.includes(Number(s))) setSizeState(Number(s));
+        if (f === 'paginated') setFlowState(f);
       })
       .finally(() => setLoaded(true));
   }, []);
@@ -86,6 +94,7 @@ function useReaderPrefs() {
     loaded,
     theme: theme ?? (scheme === 'dark' ? 'dark' : 'light'),
     size: size ?? 18,
+    flow,
     setTheme: (t: ReaderTheme) => {
       setThemeState(t);
       storage.set(KEYS.readerTheme, t).catch(() => {});
@@ -94,8 +103,15 @@ function useReaderPrefs() {
       setSizeState(n);
       storage.set(KEYS.readerFontSize, String(n)).catch(() => {});
     },
+    setFlow: (f: ReaderFlow) => {
+      setFlowState(f);
+      storage.set(KEYS.readerFlow, f).catch(() => {});
+    },
   };
 }
+
+/** Laid over the page, full width. */
+const OVER = { position: 'absolute', left: 0, right: 0, zIndex: 1 } as const;
 
 export default function ReaderScreen() {
   const params = useLocalSearchParams<{
@@ -110,6 +126,7 @@ export default function ReaderScreen() {
   const { editionId } = params;
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
+  const { colors } = useTheme();
   const { session, client } = useSession();
   const snack = useSnackbar();
   const qc = useQueryClient();
@@ -140,6 +157,11 @@ export default function ReaderScreen() {
   const savedOnce = useRef(false);
 
   const pal = paletteFor(prefs.theme);
+  /** Text selected in a book with a synced audiobook: "Listen from here" is offered. */
+  const [selection, setSelection] = useState<ReaderPlace | null>(null);
+  // Hiding the status bar can take its inset away; the page mustn't move when it does.
+  const [topInset, setTopInset] = useState(insets.top);
+  if (insets.top > topInset) setTopInset(insets.top);
 
   // Build the URL once (theme and size changes go over the bridge so the page doesn't reload).
   // Wait for a fresh fetch: cached progress from an earlier visit may be behind what was saved since.
@@ -156,6 +178,7 @@ export default function ReaderScreen() {
       edition: editionId,
       theme: prefs.theme,
       fontSize: String(prefs.size),
+      flow: prefs.flow,
     });
     if (hasHit) {
       p.set('href', params.href!);
@@ -207,6 +230,22 @@ export default function ReaderScreen() {
     if (ra.error) snack.show(ra.error);
   }, [ra.error, snack]);
   const showChrome = chrome || ra.on;
+  const paged = prefs.flow === 'paginated';
+  // Pages mustn't be laid out again each time the bars come and go, so there the bars lie over the page.
+  const overlay = paged && !ra.on;
+  // Once the book is open the bars get out of the way of the page they cover.
+  useEffect(() => {
+    if (!ready || !overlay) return;
+    const t = setTimeout(() => setChrome(false), 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+  const listenFromHere = () => {
+    if (!selection) return;
+    send({ type: 'clearSelection' });
+    setSelection(null);
+    void ra.start(selection);
+  };
 
   const flush = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current);
@@ -271,6 +310,7 @@ export default function ReaderScreen() {
       case 'relocate': {
         const r = msg as unknown as Relocate;
         setLoc(r);
+        if (overlay && ready && Date.now() > quietUntil.current) setChrome(false);
         if (visiting.current) {
           const settling = !ready || Date.now() < quietUntil.current;
           if (settling || visited.current === null) visited.current = r.fraction;
@@ -289,6 +329,13 @@ export default function ReaderScreen() {
       case 'tap':
         if (!ra.on) setChrome((c) => !c);
         break;
+      case 'selection':
+        setSelection(
+          typeof msg.cfi === 'string'
+            ? { cfi: msg.cfi, href: typeof msg.href === 'string' ? msg.href : undefined }
+            : null,
+        );
+        break;
       case 'error':
         setError(typeof msg.message === 'string' ? msg.message : 'The book couldn’t be opened.');
         break;
@@ -302,8 +349,16 @@ export default function ReaderScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: pal.bg }}>
       <StatusBar style={prefs.theme === 'dark' ? 'light' : 'dark'} hidden={!showChrome} />
+      {overlay ? <View style={{ height: topInset }} /> : null}
       {showChrome ? (
-        <View style={{ paddingTop: insets.top, backgroundColor: pal.bg }}>
+        <View
+          style={[
+            { paddingTop: topInset, backgroundColor: pal.bg },
+            overlay
+              ? { ...OVER, top: 0, borderBottomWidth: 1, borderBottomColor: pal.border }
+              : null,
+          ]}
+        >
           <View className="h-16 flex-row items-center gap-1 px-1">
             <IconButton icon="back" label="Back" color={pal.text} onPress={() => router.back()} />
             <Pressable
@@ -364,11 +419,11 @@ export default function ReaderScreen() {
             />
           </View>
         </View>
-      ) : (
-        <View style={{ height: insets.top }} />
+      ) : overlay ? null : (
+        <View style={{ height: topInset }} />
       )}
 
-      <View style={{ flex: 1 }}>
+      <View key="page" style={{ flex: 1 }}>
         {uri && !error ? (
           <AndroidWebView
             ref={web}
@@ -412,6 +467,27 @@ export default function ReaderScreen() {
             <Button label="Back to the book" onPress={() => router.back()} />
           </View>
         ) : null}
+        {selection && ra.available && !ra.starting ? (
+          <View
+            pointerEvents="box-none"
+            style={{ ...OVER, bottom: overlay && chrome ? 52 : 16, alignItems: 'center' }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              onPress={listenFromHere}
+              className="h-12 flex-row items-center gap-2 rounded-full px-6"
+              style={{
+                backgroundColor: pal['primary-fill'],
+                boxShadow: '0 4px 16px rgba(0,0,0,0.2)',
+              }}
+            >
+              <Icon name="headphones" size={20} color={pal['on-primary-fill']} />
+              <Text variant="body-strong" tone="none" style={{ color: pal['on-primary-fill'] }}>
+                Listen from here
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
       </View>
 
       {ra.on ? (
@@ -420,12 +496,18 @@ export default function ReaderScreen() {
             pal={pal}
             synced={ra.following && ra.current !== null}
             starting={ra.starting}
+            onOpen={() => router.push({ pathname: '/player', params: { from: 'reader' } })}
             onSpeed={() => setSheet('speed')}
             onClose={ra.stop}
           />
         </View>
       ) : chrome ? (
-        <View style={{ paddingBottom: insets.bottom, backgroundColor: pal.bg }}>
+        <View
+          style={[
+            { paddingBottom: insets.bottom, backgroundColor: pal.bg },
+            overlay ? { ...OVER, bottom: 0, borderTopWidth: 1, borderTopColor: pal.border } : null,
+          ]}
+        >
           <View className="h-9 flex-row items-center justify-between px-4">
             <Text
               variant="label"
@@ -447,9 +529,10 @@ export default function ReaderScreen() {
             </Text>
           </View>
         </View>
-      ) : (
+      ) : overlay ? null : (
         <View style={{ height: insets.bottom }} />
       )}
+      {overlay ? <View style={{ height: insets.bottom }} /> : null}
 
       <Sheet
         visible={sheet === 'chapters'}
@@ -528,7 +611,43 @@ export default function ReaderScreen() {
           </View>
           <View className="gap-2">
             <Text variant="caption" style={{ fontWeight: '500' }}>
-              Page
+              Layout
+            </Text>
+            <View className="flex-row gap-3" accessibilityRole="radiogroup">
+              {(['scrolled', 'paginated'] as const).map((f) => {
+                const on = prefs.flow === f;
+                return (
+                  <Pressable
+                    key={f}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: on }}
+                    onPress={() => {
+                      if (on) return;
+                      prefs.setFlow(f);
+                      send({ type: 'setFlow', flow: f });
+                    }}
+                    className="h-12 flex-1 items-center justify-center rounded-md"
+                    style={{
+                      borderWidth: on ? 2 : 1,
+                      borderColor: on ? colors.primary : colors.border,
+                    }}
+                  >
+                    <Text variant={on ? 'body-strong' : 'body'}>
+                      {f === 'scrolled' ? 'Scroll' : 'Pages'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text variant="caption" muted>
+              {paged
+                ? 'Tap the sides or swipe to turn the page. Tap the middle for the menus.'
+                : 'Scroll through each chapter. Tap the page to show or hide the menus.'}
+            </Text>
+          </View>
+          <View className="gap-2">
+            <Text variant="caption" style={{ fontWeight: '500' }}>
+              Page colour
             </Text>
             <View className="flex-row gap-3" accessibilityRole="radiogroup">
               {(['light', 'sepia', 'dark'] as const).map((t) => {

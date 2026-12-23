@@ -24,6 +24,7 @@ interface SummaryRow {
   sort_title: string;
   year: number | null;
   cover_path: string | null;
+  cover_aspect: number | null;
   cover_color: string;
   cover_ink: string;
   created_at: Date;
@@ -58,6 +59,7 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
   };
   if (r.year != null) s.year = r.year;
   if (r.cover_path) s.coverUrl = `${API}/books/${r.id}/cover?v=${new Date(r.updated_at).getTime()}`;
+  if (r.cover_path && r.cover_aspect) s.coverAspect = Number(r.cover_aspect);
   if (r.progress) {
     s.progress = {
       kind: r.progress.kind,
@@ -96,7 +98,7 @@ export function summaryQuery(
 ) {
   const inTrash = trashed ? sql`b.deleted_at is not null` : sql`b.deleted_at is null`;
   return sql<SummaryRow[]>`
-    select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_color, b.cover_ink, b.created_at, b.updated_at, b.deleted_at,
+    select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_aspect, b.cover_color, b.cover_ink, b.created_at, b.updated_at, b.deleted_at,
       coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position)
                 from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), '[]'::json) as authors,
       exists(select 1 from editions e where e.book_id = b.id and e.kind = 'ebook') as has_ebook,
@@ -150,7 +152,10 @@ export async function listBooks(
       : q.sort === 'author'
         ? sql`(select a.sort_name from book_authors ba join authors a on a.id = ba.author_id
                where ba.book_id = b.id order by ba.position limit 1) nulls last, lower(b.sort_title)`
-        : sql`lower(b.sort_title)`;
+        : q.sort === 'opened'
+          ? sql`(select max(p.updated_at) from progress p join editions e on e.id = p.edition_id
+                 where e.book_id = b.id) desc nulls last, b.created_at desc, b.sort_title`
+          : sql`lower(b.sort_title)`;
   const limit = Number(q.limit ?? 50);
   const offset = Number(q.offset ?? 0);
   const rows = await summaryQuery(sql, where, order, limit, offset);

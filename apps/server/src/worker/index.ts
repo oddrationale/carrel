@@ -8,7 +8,7 @@ import { absSourcePath, getJob, requestScan } from '../services/sources.js';
 import { EventHub, publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { walkUnits } from './scan.js';
-import { importUnit, type AddedUnit, type ImportOutcome } from './import.js';
+import { importUnit, measureCovers, type AddedUnit, type ImportOutcome } from './import.js';
 import { splitLongNarrations } from './audiobook-parts.js';
 import { BACKUP_QUEUE, runBackup, scheduledBackup } from '../services/backups.js';
 import { emptyOldTrash } from '../services/trash.js';
@@ -298,6 +298,8 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
   void splitLongNarrations(ctx).catch((e) =>
     log.warn('splitting long audiobooks failed', { error: String(e) }),
   );
+
+  void measureCovers(ctx).catch((e) => log.warn('measuring covers failed', { error: String(e) }));
 
   // Work files of the narration job earlier versions had.
   for (const dir of ['narration', 'previews'])

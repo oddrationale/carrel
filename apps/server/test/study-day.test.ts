@@ -402,7 +402,8 @@ describe('a person’s study day', () => {
     });
 
     it('is one of the two when two devices ask at once', async () => {
-      const zones = ['Asia/Tokyo', 'Europe/Paris', 'America/Lima', 'Asia/Kolkata'];
+      // (Not Asia/Kolkata: Node knows it as Asia/Calcutta.)
+      const zones = ['Asia/Tokyo', 'Europe/Paris', 'America/Lima', 'Australia/Sydney'];
       await Promise.all(zones.map((z) => asOwner('PATCH', '/settings', { deviceTimeZone: z })));
       const { timeZone } = await asOwner('GET', '/settings');
       expect(zones).toContain(timeZone);

@@ -3,14 +3,17 @@
  * joined into a private one or split, or one file is removed. Each of these is stopped at every step on the way,
  * and must then have changed nothing, and work when it's done again. Here with files in the bucket, and on their way there or back.
  */
-import { rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import type postgres from 'postgres';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { FileMoves } from '../src/services/file-moves.js';
 import { moveToBucket, moveToDisk } from '../src/services/storage.js';
+import { mergeBooks } from '../src/services/move-editions.js';
 import { stopSharingBook } from '../src/services/sharing.js';
 import { finds, ownBookOf, shelfOf, sweep, toBucket } from './added-world.js';
-import { asOther, asOwner, ctx, library, owner, settle } from './access-world.js';
+import { asOther, asOwner, ctx, library, owner, sendEpub, settle } from './access-world.js';
 import {
   added,
   CHANGES,
@@ -76,6 +79,100 @@ describe('files on their way to the bucket or back', () => {
     await inOnePiece();
     await toBucket();
     await inOnePiece();
+  });
+
+  it('leave alone a file of the same name in the book theirs is joined into just then', async () => {
+    await start('in the bucket');
+    // Two files of the owner's with one name, each in its own book and still on disk.
+    const sameName = async (book: string, text: string) =>
+      (
+        await asOwner('POST', `/books/${book}/editions`, {
+          files: [{ upload: await sendEpub(asOwner, text) }],
+          title: 'Twice',
+        })
+      ).id as string;
+    const here = await sameName(library.book, 'Stubb');
+    const there = await sameName(library.other, 'Flask');
+    await settle();
+    const places = await ctx.sql<{ rel_path: string }[]>`
+      select rel_path from files where edition_id in (${here}::uuid, ${there}::uuid)`;
+    expect(places.map((f) => f.rel_path)).toEqual(['Twice.epub', 'Twice.epub']);
+    // The books are joined at the worst moment: the row of the first says it's in the bucket, and its file is
+    // still to be cleared from the disk.
+    let joined: Promise<void> | undefined;
+    const join = () => (joined ??= mergeBooks(owner.ctx, library.book, library.other));
+    const marking = (strings: unknown) =>
+      Array.isArray(strings) && strings.join('').includes('update files set object_key');
+    const sql = new Proxy(ctx.sql, {
+      apply: (target, self, args: [unknown, ...unknown[]]) => {
+        const asked = Reflect.apply(target as never, self, args) as Promise<unknown>;
+        if (!marking(args[0])) return asked;
+        return asked.then(async (rows) => {
+          await join();
+          return rows;
+        });
+      },
+      get: (target, key) =>
+        key !== 'begin'
+          ? Reflect.get(target, key)
+          : async (work: (tx: postgres.TransactionSql) => unknown) => {
+              let marked = false;
+              const out = await target.begin((tx) =>
+                work(
+                  new Proxy(tx, {
+                    apply: (t, s, a: [unknown, ...unknown[]]) => {
+                      marked ||= marking(a[0]);
+                      return Reflect.apply(t as never, s, a);
+                    },
+                  }),
+                ),
+              );
+              if (marked) await join();
+              return out;
+            },
+    });
+    await moveToBucket({ ...system(ctx), sql }, { settleMs: -1000 });
+    expect(joined).toBeDefined();
+    await joined;
+    await toBucket();
+    await inOnePiece();
+    expect(await titles()).toEqual([...OWNERS, ...THEIRS, ...REST, 'Twice', 'Twice'].sort());
+  });
+
+  it('coming back to disk don’t take the place of a file that got their name just then', async () => {
+    await start('in the bucket');
+    const [f] = await ctx.sql<{ id: string; sha256: string; at: string }[]>`
+      select f.id, f.sha256, b.folder || '/' || f.rel_path as at from files f
+        join editions e on e.id = f.edition_id join books b on b.id = e.book_id
+      where f.object_key is not null order by f.created_at, f.id limit 1`;
+    const at = path.join(ctx.config.libraryDir, f!.at);
+    expect(existsSync(at)).toBe(false);
+    // Another file gets the name while this one is on its way down: after the look, before the book is held.
+    let came = false;
+    const sql = new Proxy(ctx.sql, {
+      get: (target, key) =>
+        key !== 'begin' || came
+          ? Reflect.get(target, key)
+          : (work: (tx: postgres.TransactionSql) => unknown) => {
+              came = true;
+              mkdirSync(path.dirname(at), { recursive: true });
+              writeFileSync(at, 'Someone else’s file.');
+              return target.begin(work);
+            },
+    });
+    const first = await moveToDisk({ ...system(ctx), sql });
+    expect(first.failed).toBe(1);
+    expect(readFileSync(at, 'utf8')).toBe('Someone else’s file.');
+    // The next time it finds the name taken, and comes back beside it.
+    expect((await moveToDisk(system(ctx))).failed).toBe(0);
+    expect(readFileSync(at, 'utf8')).toBe('Someone else’s file.');
+    const [now] = await ctx.sql<{ at: string; object_key: string | null }[]>`
+      select b.folder || '/' || f.rel_path as at, f.object_key from files f
+        join editions e on e.id = f.edition_id join books b on b.id = e.book_id where f.id = ${f!.id}::uuid`;
+    expect(now!.object_key).toBeNull();
+    expect(now!.at).not.toBe(f!.at);
+    const back = readFileSync(path.join(ctx.config.libraryDir, now!.at));
+    expect(createHash('sha256').update(back).digest('hex')).toBe(f!.sha256);
   });
 
   it('need no folder on disk to change books', async () => {

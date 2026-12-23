@@ -16,7 +16,7 @@ import type postgres from 'postgres';
 import type { StorageStatus } from '@carrel/shared';
 import type { AppCtx, Ctx, PersonCtx, SystemCtx } from './context.js';
 import { canSeeEdition, checkRunsServer } from './access.js';
-import { absInLibrary, lockBooks } from './library.js';
+import { absInLibrary, holdBookOf, lockBooks } from './library.js';
 import { Bucket } from '../lib/s3.js';
 import { HttpError } from '../lib/http.js';
 import { log } from '../lib/log.js';
@@ -216,21 +216,33 @@ export async function moveToBucket(
         await bucket.remove(key).catch(() => {});
         throw new Error('The copy in the bucket differs from the original.');
       }
-      const [set] = await sql`
-        update files set object_key = ${key} where id = ${f.id}::uuid and object_key is null returning id`;
-      if (!set) {
+      // The row changes while its book is held, so the file on disk is where it says: a move to another book is over
+      // by then, or starts afterwards and leaves this file where it is.
+      const row = await sql.begin(async (tx) => {
+        const q = tx as unknown as postgres.Sql;
+        const gone = new Error('gone');
+        const book = await holdBookOf(q, async () => {
+          const at = await placeOf(q, f.id);
+          if (!at) throw gone;
+          return at.book_id;
+        }).catch((e: unknown) => {
+          if (e !== gone) throw e;
+          return null;
+        });
+        if (!book) return null;
+        const [set] = await q<{ rel_path: string }[]>`
+          update files set object_key = ${key} where id = ${f.id}::uuid and object_key is null returning rel_path`;
+        return set ? { folder: book.folder, rel_path: set.rel_path } : null;
+      });
+      if (!row) {
         // Removed from the library meanwhile (or another worker moved it, which the sweep checks for).
         await sql`insert into removed_objects (key) values (${key}) on conflict do nothing`;
         continue;
       }
-      // Where it is by now: it may have moved to another book while it was copied.
-      const row = await placeOf(sql, f.id);
-      if (row) {
-        const abs = absInLibrary(config.libraryDir, path.join(row.folder, row.rel_path));
-        await rm(abs, { force: true });
-        // A folder of tracks goes when its last file has; the book's own folder keeps its cover.
-        if (path.dirname(row.rel_path) !== '.') await rmdir(path.dirname(abs)).catch(() => {});
-      }
+      const abs = absInLibrary(config.libraryDir, path.join(row.folder, row.rel_path));
+      await rm(abs, { force: true });
+      // A folder of tracks goes when its last file has; the book's own folder keeps its cover.
+      if (path.dirname(row.rel_path) !== '.') await rmdir(path.dirname(abs)).catch(() => {});
       out.moved++;
       out.bytes += f.size;
       inARow = 0;
@@ -295,6 +307,9 @@ export async function moveToDisk(ctx: SystemCtx): Promise<MoveResult> {
         const now = await placeOf(tx as unknown as postgres.Sql, id);
         if (now?.book_id !== r.book_id || book?.folder !== r.folder)
           throw new Error('Its book was moved meanwhile. The next run brings it back.');
+        // (Nothing is added to a held book, so what isn't there now can't come in the way.)
+        if (await taken())
+          throw new Error('Another file took its place meanwhile. The next run brings it back.');
         await rename(part, abs);
         await tx`update files set object_key = null, rel_path = ${rel} where id = ${id}::uuid`;
         await tx`insert into removed_objects (key) values (${key}) on conflict do nothing`;

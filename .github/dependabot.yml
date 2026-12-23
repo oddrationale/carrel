@@ -12,7 +12,6 @@ updates:
     open-pull-requests-limit: 10
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies]
-    # A package goes into the first group that fits.
     groups:
       # --- These wait ---
       expo:
@@ -48,17 +47,64 @@ updates:
         exclude-patterns: [expo]
         update-types: [major]
       # --- These merge themselves ---
+      # They leave out the names above: Dependabot prefers a group without patterns to a pattern with a `*`.
       app:
         dependency-type: production
+        exclude-patterns:
+          - expo
+          - 'expo-*'
+          - '@expo/*'
+          - react
+          - react-dom
+          - '@types/react'
+          - '@types/react-dom'
+          - react-native
+          - 'react-native-*'
+          - '@react-native/*'
+          - nativewind
+          - pg-boss
+          - drizzle-orm
+          - drizzle-kit
+          - postgres
+          - nodemailer
+          - fflate
+          - vite
+          - vitest
+          - vite-plus
+          - '@voidzero-dev/*'
         update-types: [minor, patch]
       tools:
         dependency-type: development
+        exclude-patterns:
+          - expo
+          - 'expo-*'
+          - '@expo/*'
+          - react
+          - react-dom
+          - '@types/react'
+          - '@types/react-dom'
+          - react-native
+          - 'react-native-*'
+          - '@react-native/*'
+          - nativewind
+          - pg-boss
+          - drizzle-orm
+          - drizzle-kit
+          - postgres
+          - nodemailer
+          - fflate
+          - vite
+          - vitest
+          - vite-plus
+          - '@voidzero-dev/*'
         update-types: [minor, patch]
     # Each Expo SDK goes with certain versions of React, React Native and its libraries (`expo install
     # --check` knows them), so those only get patches here. A new SDK comes as one pull request for `expo`,
     # as a reminder: do it with `expo install --fix`, not by merging that. This doesn't hold back
     # security updates.
     ignore:
+      # A nightly version, chosen to go with nativewind: changed by hand together with that.
+      - { dependency-name: react-native-css }
       - { dependency-name: 'expo-*', update-types: ['version-update:semver-major'] }
       - { dependency-name: '@expo/*', update-types: ['version-update:semver-major'] }
       - dependency-name: react

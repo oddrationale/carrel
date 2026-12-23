@@ -286,7 +286,11 @@ describe('the files that go with the policy', () => {
 
   it('groups the packages that wait apart from the ones that don’t', () => {
     const groups = ['expo', 'careful', 'toolchain'].flatMap(group);
-    expect(groups.toSorted()).toEqual(WAITING.flatMap((w) => w.names).toSorted());
+    const waiting = WAITING.flatMap((w) => w.names).toSorted();
+    expect(groups.toSorted()).toEqual(waiting);
+    // The groups that merge themselves have to leave each of them out.
+    expect(group('app').toSorted()).toEqual(waiting);
+    expect(group('tools').toSorted()).toEqual(waiting);
   });
 
   it('knows every 0.x package, so that its minor updates don’t hold up the others', () => {

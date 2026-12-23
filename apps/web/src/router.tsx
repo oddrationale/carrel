@@ -126,6 +126,11 @@ export type LibrarySearch = {
   view?: 'authors' | 'shelves';
   author?: string;
   shelf?: string;
+  /** Only one's own books, or only shared ones, and then perhaps only one person's */
+  whose?: 'mine' | 'shared';
+  by?: string;
+  /** Choosing several, to share them */
+  select?: true;
 };
 export const libraryRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -135,6 +140,9 @@ export const libraryRoute = createRoute({
     view: s.view === 'authors' || s.view === 'shelves' ? s.view : undefined,
     author: str(s.author),
     shelf: str(s.shelf),
+    whose: s.whose === 'mine' || s.whose === 'shared' ? s.whose : undefined,
+    by: s.whose === 'shared' ? str(s.by) : undefined,
+    select: s.select ? true : undefined,
   }),
   component: LibraryPage,
 });

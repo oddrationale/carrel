@@ -178,7 +178,7 @@ export function registerReadTools(env: ToolEnv) {
         `\nEditions:\n${b.editions
           .map((e) => {
             const opens = e.id === b.preferred?.ebook || e.id === b.preferred?.audiobook;
-            return `- ${editionLine(e)}${opens ? ` · opens by default as the ${e.kind}` : ''}`;
+            return `- ${editionLine(e, b)}${opens ? ` · opens by default as the ${e.kind}` : ''}`;
           })
           .join('\n')}`,
         b.readAlongs?.length

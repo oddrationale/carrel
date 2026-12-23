@@ -470,6 +470,8 @@ describe('agents', () => {
     expect(theirs).toContain('Sharing: shared by Ishmael, only they can change it');
     expect(theirs).toMatch(/“Pip aloud”.*the user added it and shares it with everyone/);
     expect(theirs).toMatch(/“Pip’s draft”.*the user added it, and only they see it/);
+    // (What came from Ishmael isn’t the user’s.)
+    expect(theirs.split('Read-along pairs')[0]).not.toContain('Added by you');
     const owners = await agentSays(owner, 'get_book', book);
     expect(owners).toContain('Sharing: the user shares it with everyone on this server');
     expect(owners).toMatch(/“Pip aloud”.*Pip added it, only they can change it/);

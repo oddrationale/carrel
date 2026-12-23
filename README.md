@@ -18,7 +18,7 @@ builds a clean library, pairs each ebook with its audiobook, and remembers your 
 It's free and open source, runs on a small home server or VPS, and never sends your books anywhere by
 itself.
 
-> **Early days.** Carrel is young (v0.3) and built for one reader per server for now. It works well
+> **Early days.** Carrel is young, and made for one person or a family on one server. It works well
 > for everyday reading and listening, but expect rough edges. Ideas and bug reports are welcome in
 > [Issues](https://github.com/oddrationale/carrel/issues).
 
@@ -41,6 +41,8 @@ itself.
   chapter notes that stop where you are in the book. It comes with [skills](skills) for doing these well.
 - **Remember what you read.** Spaced-repetition flashcards (FSRS) for each book, with calm stats:
   no streaks, no nagging.
+- **Share a server with your family.** Everyone you invite has a library of their own. Share the books you
+  choose with all of them; notes, flashcards and reading places stay private.
 - **Find anything.** Search titles, authors and the full text of your books. Organise with shelves.
 
 <p align="center">

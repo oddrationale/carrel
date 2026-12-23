@@ -355,8 +355,8 @@ function Accept({
         )}
         <div className="rounded-[12px] bg-surface-2 px-4 py-3 text-caption" data-testid="who-sees">
           <p>
-            Your library is yours: nobody else here sees your books, places, notes or cards in
-            Carrel.
+            Your library is yours: nobody else here sees your books in Carrel until you share them,
+            and never your places, notes or cards. Books that others share show up in it too.
           </p>
           <p className="mt-2">
             Whoever runs this server looks after its files and backups, though, and can reach
@@ -381,11 +381,18 @@ function Accept({
 /** After accepting: getting Carrel onto one's own phone, in the way that works on it. */
 export function WelcomePage() {
   const me = useQuery({ queryKey: qk.me, queryFn: api.me });
+  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
   const android = /Android/.test(navigator.userAgent);
   return (
     <AuthFrame
       title={`Welcome, ${me.data?.user.name ?? 'you'}`}
-      sub="Your library is ready. It’s empty for now."
+      sub={
+        !home.data
+          ? 'Your library is ready.'
+          : home.data.total
+            ? 'Your library is ready. Books that people here share are in it already.'
+            : 'Your library is ready. It’s empty for now.'
+      }
     >
       <div className="flex flex-col gap-6" data-testid="welcome">
         {isIOS && !isStandalone ? (

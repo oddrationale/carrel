@@ -83,11 +83,15 @@ export function forgetSending() {
 
 let now: XMLHttpRequest | undefined;
 
-/** One file to the server. (fetch can't say how far it is.) */
-function send(file: File, onProgress: (sent: number) => void): Promise<string> {
+/** One file to the server. (fetch can't say how far it is.) `started` gets what can stop it. */
+export function send(
+  file: File,
+  onProgress: (sent: number) => void,
+  started: (x: XMLHttpRequest) => void,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
-    now = x;
+    started(x);
     x.open('POST', api.uploadUrl(file.name));
     x.withCredentials = true;
     x.setRequestHeader('Content-Type', 'application/octet-stream');
@@ -134,7 +138,11 @@ async function add(s: Sending): Promise<Partial<Sending>> {
   const ids: string[] = [];
   for (const f of s.files) {
     ids.push(
-      await send(f, (sent) => change(s.id, { fraction: Math.min(1, (before + sent) / total) })),
+      await send(
+        f,
+        (sent) => change(s.id, { fraction: Math.min(1, (before + sent) / total) }),
+        (x) => (now = x),
+      ),
     );
     before += f.size;
   }

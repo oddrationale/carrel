@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Ellipsis,
   LayoutGrid,
+  ListChecks,
   Pencil,
   Plus,
   Quote,
@@ -23,11 +24,13 @@ import {
   Library as LibraryIcon,
   Headphones,
 } from 'lucide-react';
-import type { BookSort, BookSummary, Passage } from '@carrel/shared';
+import type { BookSort, BooksQuery, BookSummary, Passage } from '@carrel/shared';
+import { canChangeBook } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { libraryRoute } from '../router';
 import { BookListRow, BookTile } from '../components/BookTile';
 import { Cover } from '../components/Cover';
+import { SelectBooks } from '../components/SelectBooks';
 import { EmptyState, PageLoading } from '../components/ui';
 import { BookPicker } from '../components/BookPicker';
 import { Dialog } from '../components/Dialog';
@@ -96,12 +99,22 @@ export function LibraryPage() {
   const view = search.view;
   const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
   // (An empty library has a button of its own, and a shelf's "Add books" is about books already here.)
-  const canAdd = !!home.data?.total && !q && !search.shelf;
+  const canAdd = !!home.data?.total && !q && !search.shelf && !search.select;
+  const addBooks = canAdd && (
+    <Link to="/settings/sources" className="btn btn-sm btn-tonal">
+      <Plus size={18} /> Add books
+    </Link>
+  );
+  // Once anything is shared, one can look at only that or only one's own.
+  const filters = !!home.data?.sharing?.length || !!search.whose;
 
   return (
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-5">
-        <h1 className="text-display lg:hidden">Library</h1>
+        <div className="flex items-center justify-between gap-3 lg:hidden">
+          <h1 className="text-display">Library</h1>
+          {addBooks}
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <form
             role="search"
@@ -143,8 +156,20 @@ export function LibraryPage() {
               </button>
             )}
           </form>
-          {!q && (
-            <div className="flex gap-2">
+          {!q && !search.select && (
+            <div className="flex flex-wrap gap-2">
+              {filters &&
+                (['mine', 'shared'] as const).map((whose) => (
+                  <Link
+                    key={whose}
+                    to="/"
+                    search={search.whose === whose ? {} : { whose }}
+                    className="chip"
+                    aria-pressed={search.whose === whose}
+                  >
+                    {whose === 'mine' ? 'Mine' : 'Shared'}
+                  </Link>
+                ))}
               <Link
                 to="/"
                 search={view === 'shelves' ? {} : { view: 'shelves' }}
@@ -163,15 +188,17 @@ export function LibraryPage() {
               </Link>
             </div>
           )}
-          {canAdd && (
-            <Link to="/settings/sources" className="btn btn-sm btn-tonal ml-auto">
-              <Plus size={18} /> Add books
-            </Link>
-          )}
+          {addBooks && <span className="ml-auto max-lg:hidden">{addBooks}</span>}
         </div>
       </header>
 
-      {q ? (
+      {search.select ? (
+        <SelectBooks
+          among={{ author: search.author, shelf: search.shelf }}
+          q={q}
+          onClose={() => void navigate({ search: (s) => ({ ...s, select: undefined }) })}
+        />
+      ) : q ? (
         <SearchResults q={q} />
       ) : view === 'authors' ? (
         <AuthorsView />
@@ -181,6 +208,8 @@ export function LibraryPage() {
         <FilteredBooks kind="author" id={search.author} />
       ) : search.shelf ? (
         <FilteredBooks kind="shelf" id={search.shelf} />
+      ) : search.whose ? (
+        <WhoseBooks whose={search.whose} by={search.by} />
       ) : (
         <Home />
       )}
@@ -268,6 +297,12 @@ function Home() {
           </div>
         </section>
       )}
+      {h.ownCount === 0 && (
+        <p className="max-w-[65ch] text-caption text-text-muted" data-testid="none-of-ones-own">
+          Books that people here share show up in your library. You can add your own too. Only you
+          see those, until you share them.
+        </p>
+      )}
       <AllBooks total={h.total} />
     </>
   );
@@ -279,6 +314,30 @@ const SORTS: { value: BookSort; label: string }[] = [
   { value: 'added', label: 'Recently added' },
   { value: 'opened', label: 'Recently opened' },
 ];
+
+/** Leads to choosing several books, among those one is looking at. */
+function SelectMenuItem({ close }: { close: () => void }) {
+  const navigate = useNavigate({ from: '/' });
+  return (
+    <button
+      role="menuitem"
+      type="button"
+      onClick={() => (close(), void navigate({ search: (s) => ({ ...s, select: true }) }))}
+    >
+      <ListChecks size={20} strokeWidth={1.75} /> Select books to share…
+    </button>
+  );
+}
+function SelectMenu() {
+  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
+  // (Without books of one's own there are none to share.)
+  if (!home.data?.ownCount) return null;
+  return (
+    <MenuButton label="More for these books" icon={<Ellipsis size={22} />}>
+      {(close) => <SelectMenuItem close={close} />}
+    </MenuButton>
+  );
+}
 
 function LayoutToggle() {
   const [layout, setLayout] = usePref<'grid' | 'list'>('library.layout', 'grid');
@@ -329,11 +388,83 @@ function BooksView({ items }: { items: BookSummary[] }) {
 
 const PAGE = 60;
 
-function AllBooks({ total }: { total: number }) {
+/** One's own books, or the shared ones, and whose those are when several people share. */
+function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
+  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
+  const me = useQuery({ queryKey: qk.me, queryFn: api.me });
+  if (home.isPending) return <PageLoading />;
+  if (home.isError)
+    return (
+      <EmptyState title="Your library couldn’t be loaded">{errorMessage(home.error)}</EmptyState>
+    );
+  const { ownCount = 0, sharing = [] } = home.data;
+  if (whose === 'mine')
+    return ownCount ? (
+      <AllBooks title="Your books" total={ownCount} query={{ whose }} />
+    ) : (
+      <EmptyState
+        icon={<LibraryIcon size={28} />}
+        title="No books of your own yet"
+        action={
+          <Link to="/settings/sources" className="btn btn-primary">
+            Add books
+          </Link>
+        }
+      >
+        Only you see the books that you add, until you share them.
+      </EmptyState>
+    );
+  if (!sharing.length)
+    return (
+      <EmptyState title="Nothing is shared here now">Your own books are under Mine.</EmptyState>
+    );
+  const mine = me.data?.user?.id;
+  const people = [
+    ...sharing.filter((p) => p.id !== mine),
+    ...sharing.filter((p) => p.id === mine).map((p) => ({ ...p, name: 'You' })),
+  ];
+  const one = people.find((p) => p.id === by);
+  return (
+    <>
+      {people.length > 1 && (
+        <nav aria-label="Shared by" className="-mt-2 flex flex-wrap gap-2">
+          {[{ id: undefined, name: 'Everyone' }, ...people].map((p) => (
+            <Link
+              key={p.id ?? ''}
+              to="/"
+              search={{ whose, by: p.id }}
+              className="chip"
+              // (Otherwise everyone's link counts as the current page for each person's too.)
+              activeOptions={{ exact: true, includeSearch: true }}
+              aria-pressed={one?.id === p.id}
+            >
+              <span className="max-w-[180px] truncate">{p.name}</span>
+            </Link>
+          ))}
+        </nav>
+      )}
+      <AllBooks
+        title="Shared books"
+        total={(one ? [one] : people).reduce((n, p) => n + p.bookCount, 0)}
+        query={one ? { sharedBy: one.id } : { whose }}
+      />
+    </>
+  );
+}
+
+function AllBooks({
+  title = 'All books',
+  total,
+  query = {},
+}: {
+  title?: string;
+  total: number;
+  query?: Pick<BooksQuery, 'whose' | 'sharedBy'>;
+}) {
   const [sort, setSort] = usePref<BookSort>('library.sort', 'title');
   const books = useInfiniteQuery({
-    queryKey: [...qk.books({ sort }), 'pages'],
-    queryFn: ({ pageParam }) => api.books({ sort, limit: PAGE, offset: pageParam }),
+    queryKey: [...qk.books({ sort, ...query }), 'pages'],
+    queryFn: ({ pageParam }) => api.books({ sort, ...query, limit: PAGE, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {
       const got = pages.reduce((n, p) => n + p.items.length, 0);
@@ -346,7 +477,7 @@ function AllBooks({ total }: { total: number }) {
     <section aria-labelledby="all-h" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="all-h" className="text-title">
-          All books{' '}
+          {title}{' '}
           <span className="font-normal text-text-muted">
             · {books.data?.pages[0].total ?? total}
           </span>
@@ -380,6 +511,7 @@ function AllBooks({ total }: { total: number }) {
             />
           </span>
           <LayoutToggle />
+          <SelectMenu />
         </div>
       </div>
       {books.isPending ? <PageLoading /> : books.data ? <BooksView items={items} /> : null}
@@ -471,6 +603,7 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
               <MenuButton label="More for this shelf" icon={<Ellipsis size={22} />}>
                 {(close) => (
                   <>
+                    <SelectMenuItem close={close} />
                     <button
                       role="menuitem"
                       type="button"
@@ -493,6 +626,7 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
             </>
           )}
           <LayoutToggle />
+          {kind === 'author' && <SelectMenu />}
         </div>
       </div>
       {books.isPending ? (
@@ -771,9 +905,16 @@ function SearchResults({ q }: { q: string }) {
     >
       {data.books.length > 0 && (
         <section aria-labelledby="books-h">
-          <h2 id="books-h" className="group-label">
-            Books · {data.books.length}
-          </h2>
+          <div className="flex items-center justify-between">
+            <h2 id="books-h" className="group-label">
+              Books · {data.books.length}
+            </h2>
+            {data.books.some(canChangeBook) && (
+              <Link to="/" search={{ q, select: true }} className="btn btn-sm btn-text">
+                Select
+              </Link>
+            )}
+          </div>
           <div className="-mx-4 grid lg:grid-cols-2">
             {data.books.map((b) => (
               <BookListRow key={b.id} book={b} />

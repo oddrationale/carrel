@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, Ellipsis, RotateCcw, Trash2 } from 'lucide-react';
-import type { TrashItem } from '@carrel/shared';
+import { othersKeep, type TrashItem } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
@@ -60,6 +60,7 @@ export function TrashPage() {
   if (trash.isPending) return <PageLoading />;
   const items = trash.data?.items ?? [];
   const days = trash.data?.days ?? 0;
+  const shared = items.filter((b) => b.shared).length;
 
   return (
     <div className="mx-auto flex max-w-[880px] flex-col gap-2">
@@ -160,6 +161,7 @@ export function TrashPage() {
           “{forGood?.title}” and its places and flashcards are deleted, with Carrel’s copy in the
           library folder. This can’t be undone.
         </p>
+        {forGood?.shared && <p className="mt-3 text-body">You shared it. {othersKeep(1)}</p>}
         <p className="mt-3 text-caption text-text-muted">
           The original files in your sources aren’t touched.
         </p>
@@ -195,6 +197,12 @@ export function TrashPage() {
           {plural(items.length, 'book')} and their places and flashcards are deleted for good, with
           Carrel’s copies in the library folder. This can’t be undone.
         </p>
+        {shared > 0 && (
+          <p className="mt-3 text-body">
+            {shared === items.length ? 'You shared' : `You shared ${shared} of`} them.{' '}
+            {othersKeep(2)}
+          </p>
+        )}
       </Dialog>
     </div>
   );

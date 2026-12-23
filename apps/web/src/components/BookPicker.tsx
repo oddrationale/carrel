@@ -2,31 +2,23 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Check, Search } from 'lucide-react';
 import { matchesBook, type BookSummary } from '@carrel/shared';
-import { api, qk } from '../lib/api';
+import { qk } from '../lib/api';
+import { everyBook } from '../lib/every-book';
 import { authorLine, plural } from '../lib/format';
 import { Cover } from './Cover';
 import { Dialog } from './Dialog';
 import { Spinner } from './ui';
 
-const PAGE = 500;
-
-/** Every book in the library, however many there are. */
-async function everyBook(): Promise<BookSummary[]> {
-  const items: BookSummary[] = [];
-  for (;;) {
-    const page = await api.books({ sort: 'title', limit: PAGE, offset: items.length });
-    items.push(...page.items);
-    if (!page.items.length || items.length >= page.total) return items;
-  }
-}
-
 interface Props {
   open: boolean;
   onClose: () => void;
   title: string;
-  note?: ReactNode;
+  /** What to say above the list, also about what is picked */
+  note?: ReactNode | ((picked: BookSummary[]) => ReactNode);
   /** Books that can't be picked: the book itself, or those already there. */
   without: string[];
+  /** Only one's own: nobody can move other people's. */
+  own?: boolean;
   /** Their other books come first. */
   authors?: { id: string }[];
   busy?: boolean;
@@ -42,8 +34,11 @@ export function BookPicker(props: Pick) {
   return props.open ? <Picker {...props} /> : null;
 }
 
-function Picker({ onClose, title, note, without, authors, busy, multiple, onPick }: Pick) {
-  const all = useQuery({ queryKey: qk.books({ every: true }), queryFn: everyBook });
+function Picker({ onClose, title, note, without, own, authors, busy, multiple, onPick }: Pick) {
+  const all = useQuery({
+    queryKey: qk.books({ whose: own && 'mine', every: true }),
+    queryFn: () => everyBook(own ? { whose: 'mine' } : {}),
+  });
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<BookSummary[]>([]);
   const groups = useMemo(() => {
@@ -129,7 +124,11 @@ function Picker({ onClose, title, note, without, authors, busy, multiple, onPick
         ) : undefined
       }
     >
-      {note && <p className="mb-3 text-caption text-text-muted">{note}</p>}
+      {note && (
+        <p className="mb-3 text-caption text-text-muted">
+          {typeof note === 'function' ? note(picked) : note}
+        </p>
+      )}
       <label className="input !flex items-center gap-2">
         <Search size={20} className="flex-none text-text-muted" />
         <input

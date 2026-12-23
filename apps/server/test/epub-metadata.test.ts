@@ -19,6 +19,17 @@ describe('parseOpfMetadata dates', () => {
   });
 });
 
+describe('parseOpfMetadata description', () => {
+  it('drops the tags and turns each entity into its character once', () => {
+    const { meta } = parseOpfMetadata(
+      opf(
+        '<dc:title>T</dc:title><dc:description><![CDATA[<p>Q&amp;A: &lt;b&gt; is &amp;lt;b&amp;gt;</p>]]></dc:description>',
+      ),
+    );
+    expect(meta.description).toBe('Q&A: <b> is &lt;b&gt;');
+  });
+});
+
 describe('parseOpfMetadata creators', () => {
   it('counts a creator with several refined roles as an author when one of them is aut (Standard Ebooks)', () => {
     const { meta } = parseOpfMetadata(

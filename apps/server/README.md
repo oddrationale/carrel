@@ -40,7 +40,7 @@ pnpm --filter @carrel/server test
 ```
 
 Unit tests (normalization/linking, FSRS wrapper, progress) plus an API smoke test against a throwaway
-`pgvector/pgvector:pg17` container started with docker or podman on a free port from 55433
+`pgvector/pgvector:pg17` container started with docker or podman on a free port
 (or set `TEST_DATABASE_URL`). Needs `ffmpeg` on PATH.
 
 ## Migrations

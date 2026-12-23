@@ -3,7 +3,6 @@
  * unless TEST_DATABASE_URL is set. The container is removed afterwards.
  */
 import { execFileSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import postgres from 'postgres';
 import type { TestProject } from 'vite-plus/test/node';
 
@@ -27,14 +26,6 @@ function runtime(): string {
   throw new Error('Set TEST_DATABASE_URL or make docker/podman available for the API smoke test.');
 }
 
-function portFree(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const s = createServer();
-    s.once('error', () => resolve(false));
-    s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
-  });
-}
-
 async function waitReady(url: string) {
   const deadline = Date.now() + 120_000;
   let okCount = 0;
@@ -43,14 +34,14 @@ async function waitReady(url: string) {
     try {
       await sql`select 1`;
       okCount++;
-      // the image restarts once after initdb; require two successes a moment apart
+      // two in a row, a moment apart, in case the image is still restarting after initdb
       if (okCount >= 2) return;
     } catch {
       okCount = 0;
     } finally {
       await sql.end({ timeout: 1 }).catch(() => {});
     }
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 200));
   }
   throw new Error('Test Postgres did not become ready');
 }
@@ -61,29 +52,22 @@ export default async function setup(project: TestProject) {
     return;
   }
   const bin = runtime();
-  let port = 55433;
-  while (!(await portFree(port)) && port < 55499) port++;
   const name = `carrel-dev-test-pg-${process.pid}`;
-  execFileSync(
-    bin,
-    [
-      'run',
-      '-d',
-      '--rm',
-      '--name',
-      name,
-      '-e',
-      'POSTGRES_USER=carrel',
-      '-e',
-      'POSTGRES_PASSWORD=carrel',
-      '-e',
-      'POSTGRES_DB=carrel_test',
-      '-p',
-      `127.0.0.1:${port}:5432`,
-      'docker.io/pgvector/pgvector:pg17',
-    ],
-    { stdio: 'ignore', timeout: 300_000 },
-  );
+  const args = ['run', '-d', '--rm', '--name', name];
+  args.push('-e', 'POSTGRES_USER=carrel', '-e', 'POSTGRES_PASSWORD=carrel');
+  args.push('-e', 'POSTGRES_DB=carrel_test');
+  // The runtime picks a free port, so test runs in several worktrees never race for one.
+  args.push('-p', '127.0.0.1::5432');
+  // Ends itself after half an hour, in case this process is killed before it can remove it.
+  args.push('--entrypoint', 'timeout', 'docker.io/pgvector/pgvector:pg17');
+  args.push('30m', 'docker-entrypoint.sh', 'postgres');
+  // Nobody needs this data after a crash, so don't wait for the disk.
+  args.push('-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off');
+  execFileSync(bin, args, { stdio: ['ignore', 'ignore', 'inherit'], timeout: 300_000 });
+  const port = execFileSync(bin, ['port', name, '5432/tcp'], { encoding: 'utf8' })
+    .split('\n')[0]!
+    .split(':')
+    .at(-1)!;
   const url = `postgres://carrel:carrel@127.0.0.1:${port}/carrel_test`;
   try {
     await waitReady(url);

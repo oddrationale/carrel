@@ -45,6 +45,13 @@ export const users = pgTable(
     emailConfirmedAt: ts('email_confirmed_at'),
     /** The last sign-in with an email to this address */
     emailUsedAt: ts('email_used_at'),
+    /**
+     * When whoever runs the server removed them. They can't sign in, everything of theirs stays as it is for 30
+     * days, and then it goes (services/leaving.ts).
+     */
+    removedAt: ts('removed_at'),
+    /** When whoever runs the server last made a sign-in link for them. They are told on each of their devices. */
+    helpedAt: ts('helped_at'),
   },
   (t) => [
     uniqueIndex('users_email_idx').on(sql`lower(${t.email})`),
@@ -53,6 +60,8 @@ export const users = pgTable(
       .on(t.role)
       .where(sql`${t.role} = 'owner'`),
     check('users_role_check', sql`${t.role} in ('owner', 'member')`),
+    // Someone always runs the server.
+    check('users_owner_stays_check', sql`${t.role} <> 'owner' or ${t.removedAt} is null`),
   ],
 );
 
@@ -67,25 +76,37 @@ export const sessions = pgTable('sessions', {
   kind: text('kind').$type<'web' | 'device'>().notNull().default('web'),
   createdAt: ts('created_at').notNull().defaultNow(),
   lastSeenAt: ts('last_seen_at').notNull().defaultNow(),
+  /**
+   * When whoever uses it showed who they are, if that isn't when it began: a device signed in from another one is
+   * no newer than that one.
+   */
+  provenAt: ts('proven_at'),
+  /** When they put away the note here about a sign-in link made for them (`users.helped_at`) */
+  helpSeenAt: ts('help_seen_at'),
 });
 
 /**
  * One-time codes, typed or opened as a link (services/sign-in.ts, services/email-codes.ts). Only the hash is kept,
- * and using a code deletes it. `user_id` is null for what is about nobody yet: an invite, or an address without
- * an account that someone asked a code for.
+ * and using a code deletes it. `user_id` is null for what is about nobody yet: an invitation, or an address without
+ * an account that someone asked a code for. So null alone says nothing: look at `kind`.
  *
- * recovery: made on the server, signs in. email: mailed, signs in. address: mailed, confirms `email` as someone's.
+ * recovery: made on the server or by whoever runs it, signs in. device: made on one of their devices for another
+ * one, signs in. email: mailed, signs in. address: mailed, confirms `email` as someone's.
+ * invitation: makes an account, and never opens one (services/invitations.ts). invited: mailed, confirms `email`
+ * for whoever is accepting one.
  */
 export const signInCodes = pgTable(
   'sign_in_codes',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    kind: text('kind').$type<'recovery' | 'email' | 'address'>().notNull(),
+    kind: text('kind')
+      .$type<'recovery' | 'device' | 'email' | 'address' | 'invitation' | 'invited'>()
+      .notNull(),
     userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
     codeHash: text('code_hash').notNull().unique(),
     createdAt: ts('created_at').notNull().defaultNow(),
     expiresAt: ts('expires_at').notNull(),
-    /** For mailed ones: where to */
+    /** For mailed ones: where to. For an invitation: the address its maker gave, if any. */
     email: text('email'),
     /** Who asked: a secret only that browser or app has. The 6-digit code works with it and no other. */
     requestHash: text('request_hash'),
@@ -93,6 +114,12 @@ export const signInCodes = pgTable(
     shortHash: text('short_hash'),
     /** How often a 6-digit code was tried */
     tries: smallint('tries').notNull().default(0),
+    /** Of an invitation: who it's for, as its maker wrote it */
+    name: text('name'),
+    /** Of an invitation: it went to `email` by mail, and nobody else was shown it */
+    mailed: boolean('mailed').notNull().default(false),
+    /** The device a `device` code was made on. Signing that out ends the code too. */
+    sessionId: uuid('session_id').references(() => sessions.id, { onDelete: 'cascade' }),
   },
   (t) => [index('sign_in_codes_request_idx').on(t.requestHash)],
 );
@@ -463,6 +490,12 @@ export const removedObjects = pgTable('removed_objects', {
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
+/** The same for folders of deleted books in LIBRARY_DIR: a row stays until the folder is gone (library.ts). */
+export const removedFolders = pgTable('removed_folders', {
+  folder: text('folder').primaryKey(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
 /** Every file seen in a source, so rescans skip unchanged files quickly. */
 export const sourceFiles = pgTable('source_files', {
   path: text('path').primaryKey(),
@@ -477,6 +510,11 @@ export const sourceFiles = pgTable('source_files', {
   status: text('status').notNull(),
   editionId: uuid('edition_id'),
   updatedAt: ts('updated_at').notNull().defaultNow(),
+  /**
+   * For `removed`: whose library it was removed from. Only theirs does without it from then on. (Null on rows from
+   * before there were several: the server owner's.)
+   */
+  removedFor: uuid('removed_for').references(() => users.id, { onDelete: 'cascade' }),
 });
 
 export const textSegments = pgTable(

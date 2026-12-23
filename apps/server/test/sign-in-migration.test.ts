@@ -1,6 +1,6 @@
 /**
- * Migrations 0016, which adds the table of one-time codes, and 0017, which adds what email needs to it and to
- * accounts: nothing else changes, also when they stop, and back.
+ * Migrations 0016, which adds the table of one-time codes, 0017, which adds what email needs to it and to
+ * accounts, and 0018, which adds what several people need: nothing else changes, also when they stop, and back.
  */
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -61,7 +61,9 @@ const undo = async (file: string) => {
     .unsafe(readFileSync(path.join(config.migrationsDir, 'undo', file), 'utf8'))
     .finally(() => psql.end());
 };
+/** Once the rest is done too: this version runs on the newest tables only. */
 const signedIn = async () => {
+  await runMigrations(url, config.migrationsDir);
   const res = await createApp({ sql: db.sql, config }).request('/api/v1/me', {
     headers: { cookie: `carrel_session=${session}` },
   });
@@ -179,5 +181,86 @@ describe('0017', () => {
     await to(17);
     expect(await applied()).toBe(count + 1);
     expect(await signedIn()).toBe(200);
+  });
+});
+
+describe('0018', () => {
+  const NEW = {
+    users: ['helped_at', 'removed_at'],
+    sessions: ['help_seen_at', 'proven_at'],
+    sign_in_codes: ['mailed', 'name', 'session_id'],
+    source_files: ['removed_for'],
+  } as Record<string, string[]>;
+  beforeEach(async () => {
+    await to(17);
+    await db.sql`insert into sign_in_codes (kind, user_id, code_hash, expires_at)
+      values ('recovery', ${OLD.first}, 'x', now() + interval '1 hour')`;
+    await db.sql`insert into source_files (path, size_bytes, mtime_ms, status) values ('/a', 1, 1, 'removed')`;
+  });
+
+  it('adds empty columns and an empty table, and changes nothing else', async () => {
+    const [before, had] = [await allRows(db.sql), await columns()];
+    await to(18);
+    const { removed_folders: folders, ...after } = await allRows(db.sql);
+    expect(folders).toEqual([]);
+    let added = 0;
+    for (const [table, names] of Object.entries(NEW))
+      for (const row of after[table]!)
+        for (const name of names) {
+          expect(row[name], `${table}.${name}`).toBe(name === 'mailed' ? false : null);
+          delete row[name];
+          added++;
+        }
+    expect(added).toBeGreaterThan(6);
+    expect(after).toEqual(before);
+    expect(
+      (await columns()).filter(
+        (c) => c.table_name !== 'removed_folders' && !NEW[c.table_name]?.includes(c.column_name),
+      ),
+    ).toEqual([...had]);
+    expect(await signedIn()).toBe(200);
+  });
+
+  it('changes nothing when it stops at its end, and goes through the next time', async () => {
+    const [before, had, count] = [await allRows(db.sql), await columns(), await applied()];
+    const broken = path.join(root, 'broken-18');
+    cpSync(config.migrationsDir, broken, { recursive: true });
+    const file = path.join(broken, '0018_people.sql');
+    writeFileSync(file, `${readFileSync(file, 'utf8')}\n--> statement-breakpoint\nSELECT 1 / 0;`);
+    await expect(runMigrations(url, broken)).rejects.toThrow();
+    expect(await allRows(db.sql)).toEqual(before);
+    expect(await columns()).toEqual(had);
+    expect(await applied()).toBe(count);
+    await to(18);
+    expect(await applied()).toBe(count + 1);
+  });
+
+  it('can be taken back, before the one before it, and done again', async () => {
+    const [before, had, count] = [await allRows(db.sql), await columns(), await applied()];
+    await to(18);
+    await db.sql`insert into sign_in_codes (kind, name, code_hash, expires_at)
+      values ('invitation', 'Pip', 'y', now() + interval '7 days')`;
+    await db.sql`insert into users (name, email, password_hash, removed_at) values ('Pip', 'pip@example.test', 'x', now())`;
+    await expect(undo('0017.sql')).rejects.toThrow('0018');
+    // Not while someone is removed: an older version would let them in.
+    await expect(undo('0018.sql')).rejects.toThrow('Bring them back first');
+    expect(await applied()).toBe(count + 1);
+    await db.sql`delete from users where removed_at is not null`;
+    await undo('0018.sql');
+    expect(await allRows(db.sql)).toEqual(before);
+    expect(await columns()).toEqual(had);
+    expect(await applied()).toBe(count);
+    await undo('0017.sql');
+    expect(await applied()).toBe(count - 1);
+    await to(18);
+    expect(await applied()).toBe(count + 1);
+    expect(await signedIn()).toBe(200);
+  });
+
+  it('doesn’t let whoever runs the server be removed', async () => {
+    await to(18);
+    await expect(db.sql`update users set removed_at = now() where role = 'owner'`).rejects.toThrow(
+      'users_owner_stays_check',
+    );
   });
 });

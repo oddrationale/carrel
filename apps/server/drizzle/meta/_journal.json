@@ -127,6 +127,13 @@
       "when": 1798034137978,
       "tag": "0017_email_sign_in",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798045276295,
+      "tag": "0018_people",
+      "breakpoints": true
     }
   ]
 }

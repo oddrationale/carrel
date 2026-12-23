@@ -83,6 +83,8 @@ function useServerEvents() {
       });
       es.onerror = () => {
         es?.close();
+        // It also ends when this browser is signed out from elsewhere. Asking anything tells.
+        if (!closed) void api.me().catch(() => {});
         if (!closed) retry = window.setTimeout(connect, 5000);
       };
     };

@@ -1,8 +1,9 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { CircleAlert } from 'lucide-react';
 import { api, ApiError, errorMessage, qk, queryClient } from '../lib/api';
+import { ownPath } from '../lib/redirect';
 import { LogoMark } from '../components/icons';
 
 export function AuthFrame({
@@ -97,11 +98,7 @@ export function LoginPage() {
         deviceName: deviceName(),
       });
       queryClient.setQueryData(qk.me, { user: res.user });
-      const to =
-        search.redirect && search.redirect.startsWith('/') && !search.redirect.startsWith('//')
-          ? search.redirect
-          : '/';
-      await navigate({ to, replace: true });
+      await navigate({ to: ownPath(search.redirect), replace: true });
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.code === 'invalid_credentials'))
         setError('That email and password don’t match.');
@@ -144,6 +141,119 @@ export function LoginPage() {
         <button type="submit" className="btn btn-primary btn-block mt-1" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
+        <Link to="/code" search={search} className="btn btn-text -my-2 self-center">
+          Use a one-time code
+        </Link>
+      </form>
+    </AuthFrame>
+  );
+}
+
+/** For codes: letters and digits, so not a numeric keyboard. */
+const CODE_INPUT = {
+  className: 'input font-mono',
+  autoComplete: 'one-time-code',
+  autoCapitalize: 'characters',
+  autoCorrect: 'off',
+  spellCheck: false,
+  maxLength: 100,
+} as const;
+
+/** Sign in with a one-time code, typed or from a link, and choose a new password if you like. */
+export function CodePage() {
+  const search = useSearch({ from: '/code' });
+  const { hash } = useLocation();
+  const navigate = useNavigate();
+  const [code, setCode] = useState(hash);
+  const [password, setPassword] = useState('');
+  const [errors, setErrors] = useState<{ code?: string; password?: string }>({});
+  const [busy, setBusy] = useState(false);
+
+  // Out of the address, so it isn't kept in the history or shown to whoever looks on.
+  useEffect(() => {
+    if (!hash) return;
+    setCode(hash);
+    void navigate({ to: '/code', search, hash: '', replace: true });
+  }, [hash, navigate, search]);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const errs: typeof errors = {};
+    if (!code.trim()) errs.code = 'Enter the code.';
+    if (password && password.length < 10) errs.password = 'Use at least 10 characters.';
+    setErrors(errs);
+    if (errs.code || errs.password) return;
+    setBusy(true);
+    try {
+      const res = await api.signInWithCode({
+        code,
+        ...(password ? { newPassword: password } : {}),
+        kind: 'web',
+        deviceName: deviceName(),
+      });
+      // (This browser may have been signed in as someone else.)
+      queryClient.clear();
+      queryClient.setQueryData(qk.me, { user: res.user });
+      await navigate({ to: ownPath(search.redirect), replace: true });
+    } catch (err) {
+      setErrors({ code: errorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthFrame
+      title="Use a one-time code"
+      sub="For when you can’t sign in with your password. Whoever runs this server can make one for you."
+    >
+      <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
+        <div className="field">
+          <label htmlFor="code">Code</label>
+          <input
+            id="code"
+            {...CODE_INPUT}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            aria-invalid={!!errors.code}
+            aria-describedby={errors.code ? 'code-err' : undefined}
+            autoFocus
+          />
+          {errors.code && (
+            <p className="err" id="code-err">
+              <CircleAlert size={16} className="flex-none" /> {errors.code}
+            </p>
+          )}
+        </div>
+        <div className="field">
+          <label htmlFor="new-password">New password, if you want one</label>
+          <input
+            id="new-password"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-invalid={!!errors.password}
+            aria-describedby="new-password-note"
+          />
+          <p
+            id="new-password-note"
+            className={errors.password ? 'err' : 'text-caption text-text-muted'}
+          >
+            {errors.password ?? 'At least 10 characters. It signs out your other devices.'}
+          </p>
+        </div>
+        <button type="submit" className="btn btn-primary btn-block mt-1" disabled={busy}>
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+        <Link
+          to="/login"
+          search={{ redirect: search.redirect }}
+          className="btn btn-text -my-2 self-center"
+        >
+          Use your password
+        </Link>
       </form>
     </AuthFrame>
   );
@@ -151,10 +261,12 @@ export function LoginPage() {
 
 export function SetupPage() {
   const navigate = useNavigate();
+  const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<{
+    code?: string;
     name?: string;
     email?: string;
     password?: string;
@@ -165,6 +277,7 @@ export function SetupPage() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     const errs: typeof errors = {};
+    if (!code.trim()) errs.code = 'Enter the setup code.';
     if (!name.trim()) errs.name = 'Add your name.';
     if (!/^\S+@\S+\.\S+$/.test(email.trim()))
       errs.email = 'Enter an email address, like you@example.com.';
@@ -173,25 +286,28 @@ export function SetupPage() {
     if (Object.keys(errs).length) return;
     setBusy(true);
     try {
-      const res = await api.setup({ name: name.trim(), email: email.trim(), password });
+      const res = await api.setup({
+        code,
+        name: name.trim(),
+        email: email.trim(),
+        password,
+        deviceName: deviceName(),
+      });
       queryClient.setQueryData(qk.me, { user: res.user });
       queryClient.setQueryData(qk.status, (s: unknown) =>
         s ? { ...(s as object), setupNeeded: false } : s,
       );
-      // Setup returns a token; sign in with a web session so the cookie is set.
-      await api
-        .login({ email: email.trim(), password, kind: 'web', deviceName: deviceName() })
-        .catch(() => null);
       await navigate({ to: '/', search: {}, replace: true });
     } catch (err) {
-      setErrors({ form: errorMessage(err) });
+      const about = err instanceof ApiError && err.code === 'bad_setup_code' ? 'code' : 'form';
+      setErrors({ [about]: errorMessage(err) });
     } finally {
       setBusy(false);
     }
   }
 
   const field = (
-    id: 'name' | 'email' | 'password',
+    id: 'code' | 'name' | 'email' | 'password',
     label: string,
     input: ReactNode,
     hint?: string,
@@ -201,7 +317,7 @@ export function SetupPage() {
       {input}
       {errors[id] ? (
         <p className="err" id={`${id}-err`}>
-          <CircleAlert size={16} /> {errors[id]}
+          <CircleAlert size={16} className="flex-none" /> {errors[id]}
         </p>
       ) : hint ? (
         <p className="text-caption text-text-muted" id={`${id}-hint`}>
@@ -218,6 +334,20 @@ export function SetupPage() {
     >
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
         {field(
+          'code',
+          'Setup code',
+          <input
+            id="code"
+            {...CODE_INPUT}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            aria-invalid={!!errors.code}
+            aria-describedby={errors.code ? 'code-err' : 'code-hint'}
+            autoFocus
+          />,
+          'It’s in the server’s log, so only you can set it up.',
+        )}
+        {field(
           'name',
           'Your name',
           <input
@@ -228,7 +358,6 @@ export function SetupPage() {
             onChange={(e) => setName(e.target.value)}
             aria-invalid={!!errors.name}
             aria-describedby={errors.name ? 'name-err' : undefined}
-            autoFocus
           />,
         )}
         {field(

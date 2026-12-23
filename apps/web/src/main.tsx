@@ -13,7 +13,7 @@ setUpIOS();
 
 setUnauthorizedHandler(() => {
   const path = router.state.location.pathname;
-  if (path === '/login' || path === '/setup') return;
+  if (path === '/login' || path === '/setup' || path === '/code') return;
   queryClient.setQueryData(qk.me, null);
   queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'status' });
   void router.navigate({ to: '/login', search: { redirect: router.state.location.href } });

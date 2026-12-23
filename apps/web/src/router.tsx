@@ -8,7 +8,7 @@ import {
 import { api, ApiError, qk, queryClient } from './lib/api';
 import { AppShell } from './components/AppShell';
 import { AuthedLayout } from './components/AuthedLayout';
-import { LoginPage, SetupPage } from './routes/auth';
+import { CodePage, LoginPage, SetupPage } from './routes/auth';
 import { LibraryPage } from './routes/library';
 import { BookPage } from './routes/book';
 import { ReaderPage } from './routes/reader';
@@ -19,6 +19,7 @@ import { ReviewPage } from './routes/review';
 import { SettingsPage } from './routes/settings';
 import { SourcesPage } from './routes/sources';
 import { ConnectionsPage } from './routes/connections';
+import { DevicesPage } from './routes/devices';
 import { ConnectPage } from './routes/connect';
 import { TrashPage } from './routes/trash';
 import { NotesPage } from './routes/notes';
@@ -60,6 +61,16 @@ export const setupRoute = createRoute({
     if (st && !st.setupNeeded) throw redirect({ to: '/login', search: { redirect: undefined } });
   },
   component: SetupPage,
+});
+
+/** Where a one-time link opens (`/code#…`). Nothing is sent, so nothing is used up, until its button is pressed. */
+export const codeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'code',
+  validateSearch: (s: Record<string, unknown>): { redirect?: string } => ({
+    redirect: str(s.redirect),
+  }),
+  component: CodePage,
 });
 
 const authedRoute = createRoute({
@@ -148,6 +159,11 @@ export const connectionsRoute = createRoute({
   path: 'settings/connections',
   component: ConnectionsPage,
 });
+export const devicesRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'settings/devices',
+  component: DevicesPage,
+});
 export const trashRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'settings/trash',
@@ -204,6 +220,7 @@ export const connectRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   loginRoute,
   setupRoute,
+  codeRoute,
   authedRoute.addChildren([
     shellRoute.addChildren([
       libraryRoute,
@@ -214,6 +231,7 @@ const routeTree = rootRoute.addChildren([
       settingsRoute,
       sourcesRoute,
       connectionsRoute,
+      devicesRoute,
       trashRoute,
       backupsRoute,
     ]),

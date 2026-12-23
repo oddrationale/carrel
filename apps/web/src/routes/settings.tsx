@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronRight,
   FolderOpen,
+  KeyRound,
   LogOut,
   Server,
   Share2,
@@ -24,6 +25,7 @@ import { audio } from '../audio/engine';
 import { plural } from '../lib/format';
 import { backupLine } from './backups';
 import { connectionsLine } from './connections';
+import { devicesLine } from './devices';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -69,6 +71,7 @@ export function SettingsPage() {
   const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources });
   const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook });
   const tokens = useQuery({ queryKey: qk.tokens, queryFn: api.accessTokens });
+  const devices = useQuery({ queryKey: qk.devices, queryFn: api.devices });
   const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
   const backups = useQuery({ queryKey: qk.backups, queryFn: api.backups });
   const qc = useQueryClient();
@@ -284,6 +287,22 @@ export function SettingsPage() {
             <LogOut size={18} /> Sign out
           </button>
         </Row>
+        <Link
+          to="/settings/devices"
+          className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
+          data-testid="devices-link"
+        >
+          <span className="flex w-6 flex-none justify-center text-text-muted">
+            <KeyRound size={22} strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-body">Devices and password</span>
+            <span className="block text-caption text-text-muted">
+              {devicesLine(devices.data?.items)}
+            </span>
+          </span>
+          <ChevronRight size={20} className="text-text-muted" />
+        </Link>
       </Section>
 
       <p className="pt-8 pb-4 text-center text-caption text-text-muted">

@@ -41,6 +41,10 @@ export interface Config {
   trustedProxies: number;
   corsOrigins: string[];
   watchPolling: boolean;
+  /**
+   * Cron for the scheduled scan of the source folders (SCAN_CRON, default 05:00 every day, after the backup and
+   * the trash). New files are normally noticed by watching; this is for what watching misses.
+   */
   scanCron: string;
   autoSource: boolean;
   serverName: string;
@@ -226,7 +230,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .map((s) => s.trim())
       .filter(Boolean),
     watchPolling: bool(env.WATCH_POLLING, false),
-    scanCron: env.SCAN_CRON ?? '*/30 * * * *',
+    scanCron: env.SCAN_CRON?.trim() || '0 5 * * *',
     autoSource: bool(env.AUTO_SOURCE, true),
     serverName: env.SERVER_NAME ?? 'Carrel',
     workDir: path.resolve(

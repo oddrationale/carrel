@@ -52,14 +52,14 @@ Commands:
   trash             Books in the trash
   deploy            Have the hosting platform deploy the branch \`live\` again, through its deploy webhook, and wait
                     (a new version goes live with \`mise run release:live\`, which moves that branch)
-                    (refuses while jobs run unless --force; --no-wait returns once it has started)
+                    (refuses while a job or backup runs unless --force; --no-wait returns once it has started)
   sign-in [code]    Sign in without a password: sends an email and asks for its 6-digit code, or takes a
                     one-time code or link (\`sign-in-link\` on the server makes one)
   logout            End the CLI's saved session
 
 Options:
   --json            Print the raw API response
-  --force           deploy: deploy even while jobs are running
+  --force           deploy: deploy even while a job or backup is running
   --no-wait         deploy: don't wait for the server to restart
   --latest          backup: download the newest backup instead of making one
   --out=<dir>       backup: folder to save the backup in
@@ -308,6 +308,7 @@ const COMMANDS: Record<string, Command> = {
         {
           status: () => client.status(),
           activeJobs: async () => (await client.jobs(true)).items,
+          backups: () => client.backups(),
           commit: io.git ?? gitCommit,
           fetch: io.fetch ?? globalThis.fetch,
           sleep: io.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),

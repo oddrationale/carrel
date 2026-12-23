@@ -20,6 +20,7 @@ x-carrel-env: &carrel-env
   PORT: '3000'
   TZ: ${TZ:-UTC}
   WATCH_POLLING: ${WATCH_POLLING:-false}
+  SCAN_CRON: '${SCAN_CRON:-0 5 * * *}'
   LOG_LEVEL: ${LOG_LEVEL:-info}
   TRASH_DAYS: ${TRASH_DAYS:-30}
   UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-4096}

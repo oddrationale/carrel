@@ -4,6 +4,7 @@
 import type {
   AlignmentResponse,
   Job,
+  AudioLinks,
   AudioResponse,
   AuthResponse,
   Backup,
@@ -275,6 +276,21 @@ export function createClient(opts: ClientOptions) {
     }
   }
 
+  /** An audiobook with addresses for its tracks that work by themselves, for 12 hours. */
+  async function audioLinks(editionId: string): Promise<AudioResponse> {
+    const path = `/editions/${enc(editionId)}/audio`;
+    try {
+      const { tracks, chapters, durationMs } = await post<AudioLinks>(`${path}/link`);
+      return { tracks: tracks.map((t) => ({ ...t, url: mediaUrl(t.url) })), chapters, durationMs };
+    } catch (e) {
+      const token = opts.getToken?.();
+      if (!token || !(e instanceof ApiError) || e.code !== 'server_too_old') throw e;
+      const audio = await get<AudioResponse>(path);
+      const tracks = audio.tracks.map((t) => ({ ...t, url: `${mediaUrl(t.url)}?t=${enc(token)}` }));
+      return { ...audio, tracks };
+    }
+  }
+
   return {
     baseUrl: base,
     request,
@@ -286,6 +302,7 @@ export function createClient(opts: ClientOptions) {
     fileUrl,
     fileLink: (fileId: string) => linkTo(fileUrl(fileId)),
     coverLink: (bookId: string) => linkTo(coverUrl(bookId)),
+    audioLinks,
 
     // System and auth
     healthz: async (): Promise<OkResponse> => {

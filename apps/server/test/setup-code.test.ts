@@ -88,6 +88,7 @@ it('makes one owner when many use it at the same time', async () => {
   const code = ctx.setupCode!;
   const all = await Promise.all(Array.from({ length: 8 }, (_, i) => setUp(code, `203.0.113.${i}`)));
   expect(all.filter((r) => r.status === 200)).toHaveLength(1);
+  for (const r of all.filter((r) => r.status !== 200)) expect(r.code).toBe('already_set_up');
   expect(await accounts()).toEqual(['owner']);
 });
 

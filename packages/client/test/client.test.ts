@@ -49,6 +49,11 @@ describe('createClient', () => {
     });
     await api.coverLink('b1');
     expect(s.calls[1]!.url).toBe('http://carrel.test/api/v1/books/b1/cover/link');
+
+    const a = server(200, { tracks: [{ url: '/api/v1/files/f2?k=key' }], chapters: [] });
+    const { tracks } = await createClient({ ...opts, fetch: a.fetch }).audioLinks('e1');
+    expect(a.calls[0]!.url).toBe('http://carrel.test/api/v1/editions/e1/audio/link');
+    expect(tracks[0]!.url).toBe('http://carrel.test/api/v1/files/f2?k=key');
   });
 
   it('opens books on a server that has no links yet', async () => {
@@ -56,6 +61,12 @@ describe('createClient', () => {
     const opts = { baseUrl: 'http://carrel.test', getToken: () => 'a/c', fetch: old.fetch };
     expect(await createClient(opts).fileLink('f1')).toBe(
       'http://carrel.test/api/v1/files/f1?t=a%2Fc',
+    );
+    const audio = server(200, { tracks: [{ url: '/api/v1/files/f2' }], chapters: [] }, 1);
+    const both: typeof fetch = (url, init) =>
+      (init?.method === 'POST' ? old : audio).fetch(url, init);
+    expect((await createClient({ ...opts, fetch: both }).audioLinks('e1')).tracks[0]!.url).toBe(
+      'http://carrel.test/api/v1/files/f2?t=a%2Fc',
     );
     // Not when the file is gone, or the server didn't answer.
     const gone = server(404, { error: { code: 'not_found', message: 'File not found.' } }, 2);

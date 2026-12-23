@@ -672,6 +672,8 @@ export const AudioResponse = z.object({
   chapters: z.array(Chapter),
   durationMs: z.number(),
 });
+/** The same, with addresses for the tracks that work without signing in until `expiresAt` or this device signs out. */
+export const AudioLinks = AudioResponse.extend({ expiresAt: isoTime });
 
 export const PutProgressRequest = z.object({
   locator: Locator,
@@ -1168,6 +1170,7 @@ export type MoveIntoBookRequest = z.input<typeof MoveIntoBookRequest>;
 export type ShelfBookRequest = z.infer<typeof ShelfBookRequest>;
 export type TocResponse = z.infer<typeof TocResponse>;
 export type AudioResponse = z.infer<typeof AudioResponse>;
+export type AudioLinks = z.infer<typeof AudioLinks>;
 export type PutProgressRequest = z.infer<typeof PutProgressRequest>;
 export type SearchQuery = z.input<typeof SearchQuery>;
 export type SourcesResponse = z.infer<typeof SourcesResponse>;

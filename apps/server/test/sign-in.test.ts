@@ -320,6 +320,7 @@ describe('a one-time code', () => {
   it('signs in once, however it’s typed', async () => {
     const made = await codeFor();
     expect(made).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}$/);
+    expect(readCode(' o0Oi-1lL ')).toBe('0001111');
     const typed = ` ${made.toLowerCase().replace(/-/g, ' ').replace(/0/g, 'o').replace(/1/g, 'l')} `;
     const res = await code({ code: typed, kind: 'device', deviceName: 'New phone' });
     expect(res.status).toBe(200);
@@ -490,7 +491,7 @@ describe('a stranger', () => {
   });
 
   it('doesn’t make their address count as a home by failing to sign in', async () => {
-    for (const bearer of ['made-up', owner.readToken])
+    for (const bearer of ['made-up', 'crl_made-up', owner.readToken])
       await call('GET', 'me', { bearer, from: '198.51.100.1' });
     await login('wrong', { from: '198.51.100.1' });
     for (let i = 2; i < 12; i++) await login('wrong', { from: `198.51.100.${i}` });
@@ -555,11 +556,16 @@ describe('a link to one file', () => {
     ])
       expect(await status('GET', url), url).toBe(401);
     expect(await status('POST', `uploads?name=a.txt&k=${key}`, { body: {} })).toBe(401);
-    const forged = json.url.replace(
-      /k=(.)/,
-      (_: string, c: string) => `k=${c === 'a' ? 'b' : 'a'}`,
-    );
-    expect(await status('GET', forged)).toBe(401);
+    // The same key made out to another file, or for longer.
+    const [body, mac] = key.split('.');
+    const says = JSON.parse(Buffer.from(body!, 'base64url').toString());
+    for (const other of [{ r: files[0].id }, { e: says.e + 60 }]) {
+      const forged = Buffer.from(JSON.stringify({ ...says, ...other })).toString('base64url');
+      expect(await status('GET', `files/${other.r ?? says.r}?k=${forged}.${mac}`)).toBe(401);
+    }
+    // What it's for counts too, not only the id.
+    const cover = signSessionLink(ctx, says.s, 'cover', library.ebookFile).key;
+    expect(await status('GET', `files/${library.ebookFile}?k=${cover}`)).toBe(401);
   });
 
   it('ends with the session, and after an hour', async () => {
@@ -583,6 +589,38 @@ describe('a link to one file', () => {
     expect(
       await status('POST', `books/${otherLibrary.book}/cover/link`, { bearer: owner.session }),
     ).toBe(404);
+  });
+
+  it('plays an audiobook, a link for each track, for 12 hours', async () => {
+    const ask = (id: string, bearer = owner.session) =>
+      call('POST', `editions/${id}/audio/link`, { bearer });
+    const token = await device();
+    const { json } = await ask(library.audiobook, token);
+    const plain = (await call('GET', `editions/${library.audiobook}/audio`, { bearer: token }))
+      .json;
+    const { expiresAt, ...audio } = json;
+    expect(audio.tracks.length).toBeGreaterThan(0);
+    const bare = audio.tracks.map((t: { url: string }) => ({ ...t, url: t.url.split('?')[0] }));
+    expect({ ...audio, tracks: bare }).toEqual(plain);
+    const hours = (Date.parse(expiresAt) - Date.now()) / 3600_000;
+    expect(hours).toBeGreaterThan(11.9);
+    expect(hours).toBeLessThanOrEqual(12);
+
+    const url = audio.tracks[0].url as string;
+    expect(await status('GET', url)).toBe(200);
+    const key = new URL(url, ORIGIN).searchParams.get('k')!;
+    expect(await status('GET', `files/${library.ebookFile}?k=${key}`)).toBe(401);
+    expect((await ask(otherLibrary.audiobook)).status).toBe(404);
+    expect((await ask(library.audiobook, owner.writeToken)).status).toBe(403);
+
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 12 * 3600_000 + 2000 });
+    try {
+      expect(await status('GET', url)).toBe(401);
+    } finally {
+      vi.useRealTimers();
+    }
+    await call('POST', 'auth/logout', { bearer: token });
+    expect(await status('GET', url)).toBe(401);
   });
 
   it('shows a cover, and that cover alone', async () => {
@@ -686,16 +724,35 @@ describe('when a sign-in ends', () => {
     const made = await createAccessToken(owner.ctx, { name: 'Gone soon', scope: 'read' });
     const file = await open(on, `files/${library.ebookFile}`, made.token);
     const stays = await open(on, `files/${library.ebookFile}`, owner.readToken);
+    // How an app hears about changes: the answer stays open.
     const listening = await on.request('/mcp', {
-      method: 'GET',
-      headers: { authorization: `Bearer ${made.token}`, accept: 'text/event-stream' },
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${made.token}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2026-07-28',
+        'mcp-method': 'subscriptions/listen',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'subscriptions/listen',
+        params: {
+          notifications: { toolsListChanged: true },
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientInfo': { name: 'Test', version: '1' },
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      }),
     });
-    const streaming = listening.headers.get('content-type')?.startsWith('text/event-stream');
-    expect(c.streams!.size).toBe(streaming ? 3 : 2);
+    expect(c.streams!.size).toBe(3);
     await call('DELETE', `access-tokens/${made.item.id}`, { bearer: owner.session });
     await check();
     await ends(file.arrayBuffer());
-    if (streaming) await ends(listening.text());
+    await ends(listening.text());
     expect((await stays.arrayBuffer()).byteLength).toBeGreaterThan(0);
     expect(c.streams!.size).toBe(0);
   });

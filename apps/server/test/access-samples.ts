@@ -88,6 +88,10 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   }),
   'GET /files/:id': (l) => ({ path: `/files/${l.ebookFile}`, other: 404 }),
   'POST /files/:id/link': (l) => ({ path: `/files/${l.ebookFile}/link`, other: 404 }),
+  'POST /editions/:id/audio/link': (l) => ({
+    path: `/editions/${l.audiobook}/audio/link`,
+    other: 404,
+  }),
   'POST /books/:id/cover/link': (l) => ({ path: `/books/${l.book}/cover/link`, other: 404 }),
   'GET /derived/:id': (l) => ({ path: `/derived/${l.notes}`, other: 404 }),
   'GET /derived/:id/content': (l) => ({ path: `/derived/${l.notes}/content`, other: 404 }),

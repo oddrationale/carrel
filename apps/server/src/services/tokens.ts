@@ -164,8 +164,9 @@ function sign(
   purpose: LinkPurpose,
   resource: string,
   now: number,
+  ttlMs = LINK_TTL_MS,
 ): { key: string; expiresAt: string } {
-  const e = Math.floor((now + LINK_TTL_MS) / 1000);
+  const e = Math.floor((now + ttlMs) / 1000);
   const payload: LinkPayload = { ...who, p: purpose, r: resource, e };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return {
@@ -190,7 +191,8 @@ export const signSessionLink = (
   purpose: 'file' | 'cover',
   resource: string,
   now = Date.now(),
-) => sign(app, { s: sessionId }, purpose, resource, now);
+  ttlMs = LINK_TTL_MS,
+) => sign(app, { s: sessionId }, purpose, resource, now, ttlMs);
 
 export interface LinkIdentity {
   user: Person;

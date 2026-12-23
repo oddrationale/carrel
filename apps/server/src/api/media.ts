@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { z } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
-import { ApiErrorBody, CoverSize, Job, LibraryEvent, MediaLink } from '@carrel/shared';
+import { ApiErrorBody, AudioLinks, CoverSize, Job, LibraryEvent, MediaLink } from '@carrel/shared';
 import type { AppCtx } from '../services/context.js';
 import { IN_APP, needs, READ_MEDIA, route } from './needs.js';
 import { mayHear } from '../services/access.js';
@@ -10,11 +10,14 @@ import { sendFile, sendObject } from './send-file.js';
 import { coverFile } from '../services/catalog.js';
 import { needBucket, storedFile } from '../services/storage.js';
 import { signSessionLink } from '../services/tokens.js';
+import { audioManifest } from '../services/work-file.js';
 import { HttpError, notFound } from '../lib/http.js';
 import { mimeFor } from './static.js';
 import { log } from '../lib/log.js';
 
 const uuid = z.string().uuid();
+/** The player asks for the next track with the address it got at the start, so that lasts a day's listening. */
+const LISTENING_MS = 12 * 3600_000;
 
 export function mediaRoutes(app: AppCtx) {
   const r = newRouter();
@@ -98,7 +101,7 @@ export function mediaRoutes(app: AppCtx) {
     return sendFile(c, file, { mime: mimeFor(file), cacheControl: 'private, max-age=86400' });
   });
 
-  // For what the Android app can't send its sign-in with: the reader's web view, and the lock screen's cover.
+  // For what the Android app can't send its sign-in with: the reader's web view, the player and the lock screen.
   r.openapi(
     route(IN_APP, {
       method: 'post',
@@ -130,6 +133,34 @@ export function mediaRoutes(app: AppCtx) {
       if (!(await coverFile(ctxOf(c), id, 'lg'))) throw notFound('No cover.');
       const { key, expiresAt } = signSessionLink(app, c.get('sessionId'), 'cover', id);
       return c.json({ url: `/api/v1/books/${id}/cover?k=${key}`, expiresAt }, 200);
+    },
+  );
+  r.openapi(
+    route(IN_APP, {
+      method: 'post',
+      path: '/editions/{id}/audio/link',
+      tags: ['media'],
+      description:
+        'An audiobook’s tracks and chapters (as `GET /editions/{id}/audio`), with an address for each track that works for 12 hours, or until this device signs out.',
+      request: { params: IdParam },
+      responses: { 200: json(AudioLinks), 401: errors[401], 404: errors[404] },
+    }),
+    async (c) => {
+      const audio = await audioManifest(ctxOf(c), c.req.valid('param').id);
+      const now = Date.now();
+      const tracks = audio.tracks.map((t) => {
+        const { key } = signSessionLink(
+          app,
+          c.get('sessionId'),
+          'file',
+          t.fileId,
+          now,
+          LISTENING_MS,
+        );
+        return { ...t, url: `${t.url}?k=${key}` };
+      });
+      const expiresAt = new Date(now + LISTENING_MS).toISOString();
+      return c.json({ ...audio, tracks, expiresAt }, 200);
     },
   );
 

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { CircleAlert, ExternalLink } from 'lucide-react';
 import { api, ApiError, errorMessage, qk, queryClient } from '../lib/api';
+import { CodeBox } from '../components/CodeBox';
 import { InstallSteps } from '../components/InstallHint';
 import { DeviceCode } from '../components/OneTimeCode';
 import { EmailCodeField } from '../components/EmailCode';
@@ -411,23 +412,29 @@ export function WelcomePage() {
             <section className="flex flex-col items-start gap-3">
               <h2 className="text-heading">Get the Android app</h2>
               <p className="text-body">
-                It keeps books on your phone, for when you’re offline. Download the file that ends
-                in .apk, open it, and let your phone install it.
+                On the download page, scroll to Assets and tap the file that ends in .apk. Open your
+                phone’s Files app, go to Downloads, and tap the file.
               </p>
               <a className="btn btn-sm" href={APP} target="_blank" rel="noreferrer">
                 <ExternalLink size={18} /> Go to the download
               </a>
+              <p className="text-body">
+                If Android asks for permission to install, tap Settings and turn on Allow from this
+                source. Go back and tap Install.
+              </p>
             </section>
             <section className="flex flex-col gap-3">
               <h2 className="text-heading">Sign in there</h2>
+              <p className="text-body">Open Carrel and paste this address into Server address.</p>
               <Address />
               <p className="text-body">
-                Then choose “Use a one-time code”, and enter one that you make here.
+                Tap Continue, then come back to this page to make a code. In the app, choose “Use a
+                one-time code” and enter the code.
               </p>
               <DeviceCode />
             </section>
             <p className="text-caption text-text-muted">
-              You can also stay in this browser. Everything works here too, except books offline.
+              You can also read and listen in this browser.
             </p>
           </>
         ) : (
@@ -459,8 +466,8 @@ export function WelcomePage() {
 }
 
 const Address = () => (
-  <p className="text-body">
-    This server’s address:{' '}
-    <span className="font-mono text-caption select-all">{location.origin}</span>
-  </p>
+  <div className="flex flex-col gap-1">
+    <p className="text-label text-text-muted">Server address</p>
+    <CodeBox code={location.origin} label="the server address" />
+  </div>
 );

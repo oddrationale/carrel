@@ -69,6 +69,10 @@ import type {
   ConnectionsResponse,
   CreateAccessTokenRequest,
   CreateAccessTokenResponse,
+  ChangePasswordRequest,
+  CodeSignInRequest,
+  DevicesResponse,
+  MediaLink,
   OAuthDecisionRequest,
   OAuthDecisionResponse,
   OAuthRequestResponse,
@@ -241,32 +245,47 @@ export function createClient(opts: ClientOptions) {
       body: body as BodyInit,
     })) as Upload;
 
-  /**
-   * Absolute URL for media (files, covers, reader). Appends ?t=<token> when a token is set, so it
-   * works from <audio>, <img>, WebView and expo-audio without headers.
-   */
+  /** Absolute URL. It needs the session cookie or `authHeaders`: there's no sign-in in the address. */
   function mediaUrl(path: string): string {
-    const abs = /^https?:\/\//.test(path)
-      ? path
-      : `${base}${path.startsWith('/') ? '' : '/'}${path}`;
-    const token = opts.getToken?.();
-    if (!token) return abs;
-    return `${abs}${abs.includes('?') ? '&' : '?'}t=${enc(token)}`;
+    return /^https?:\/\//.test(path) ? path : `${base}${path.startsWith('/') ? '' : '/'}${path}`;
   }
 
-  /** URL for the SSE stream (use with EventSource). */
-  function eventsUrl(): string {
-    return mediaUrl(`${API_PREFIX}/events`);
+  /** What other requests to the server than this client's own have to send. */
+  function authHeaders(): Record<string, string> {
+    const token = opts.getToken?.();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }
+
+  const fileUrl = (fileId: string) => mediaUrl(`${API_PREFIX}/files/${enc(fileId)}`);
+  const coverUrl = (bookId: string, size?: CoverSize) =>
+    mediaUrl(`${API_PREFIX}/books/${enc(bookId)}/cover${size ? `?size=${size}` : ''}`);
+
+  /** An address that works by itself, for what can't send headers. It's for one thing and for an hour. */
+  async function linkTo(url: string): Promise<string> {
+    try {
+      return mediaUrl(
+        (await post<MediaLink>(`${url.slice(mediaUrl(API_PREFIX).length)}/link`)).url,
+      );
+    } catch (e) {
+      const token = opts.getToken?.();
+      // A server from before level 2 has no links, and takes this instead.
+      if (token && e instanceof ApiError && e.code === 'server_too_old')
+        return `${url}?t=${enc(token)}`;
+      throw e;
+    }
   }
 
   return {
     baseUrl: base,
     request,
     mediaUrl,
-    eventsUrl,
-    coverUrl: (bookId: string, size?: CoverSize) =>
-      mediaUrl(`${API_PREFIX}/books/${enc(bookId)}/cover${size ? `?size=${size}` : ''}`),
-    fileUrl: (fileId: string) => mediaUrl(`${API_PREFIX}/files/${enc(fileId)}`),
+    authHeaders,
+    /** The live updates (server-sent events). */
+    eventsUrl: () => mediaUrl(`${API_PREFIX}/events`),
+    coverUrl,
+    fileUrl,
+    fileLink: (fileId: string) => linkTo(fileUrl(fileId)),
+    coverLink: (bookId: string) => linkTo(coverUrl(bookId)),
 
     // System and auth
     healthz: async (): Promise<OkResponse> => {
@@ -279,6 +298,11 @@ export function createClient(opts: ClientOptions) {
     login: (body: LoginRequest) => post<AuthResponse>('/auth/login', body),
     logout: () => post<OkResponse>('/auth/logout'),
     me: () => get<MeResponse>('/me'),
+    signInWithCode: (body: CodeSignInRequest) => post<AuthResponse>('/auth/code', body),
+    devices: () => get<DevicesResponse>('/auth/devices'),
+    signOutDevice: (id: string) => del<OkResponse>(`/auth/devices/${enc(id)}`),
+    signOutOthers: () => post<OkResponse>('/auth/sign-out-others'),
+    changePassword: (body: ChangePasswordRequest) => post<OkResponse>('/auth/password', body),
 
     // Library
     libraryHome: () => get<LibraryHome>('/library/home'),

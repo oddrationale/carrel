@@ -26,7 +26,41 @@ describe('createClient', () => {
     await api.books({ q: 'emma & co' });
     expect(s.calls[0]!.url).toBe('http://carrel.test/api/v1/books?q=emma%20%26%20co');
     expect(s.headers().Authorization).toBe('Bearer abc');
-    expect(api.coverUrl('b1')).toBe('http://carrel.test/api/v1/books/b1/cover?t=abc');
+  });
+
+  it('keeps the sign-in out of addresses', async () => {
+    const s = server(200, { url: '/api/v1/files/f1?k=key', expiresAt: '' });
+    const opts = { baseUrl: 'http://carrel.test/', getToken: () => 'abc', fetch: s.fetch };
+    const api = createClient(opts);
+    for (const url of [
+      api.fileUrl('f1'),
+      api.coverUrl('b1', 'sm'),
+      api.eventsUrl(),
+      api.skillsUrl(),
+      api.mediaUrl('/reader/index.html'),
+    ])
+      expect(url).not.toContain('abc');
+    expect(api.authHeaders()).toEqual({ Authorization: 'Bearer abc' });
+
+    expect(await api.fileLink('f1')).toBe('http://carrel.test/api/v1/files/f1?k=key');
+    expect(s.calls[0]).toMatchObject({
+      url: 'http://carrel.test/api/v1/files/f1/link',
+      init: { method: 'POST' },
+    });
+    await api.coverLink('b1');
+    expect(s.calls[1]!.url).toBe('http://carrel.test/api/v1/books/b1/cover/link');
+  });
+
+  it('opens books on a server that has no links yet', async () => {
+    const old = server(404, { error: { code: 'not_found', message: 'No such endpoint.' } }, 1);
+    const opts = { baseUrl: 'http://carrel.test', getToken: () => 'a/c', fetch: old.fetch };
+    expect(await createClient(opts).fileLink('f1')).toBe(
+      'http://carrel.test/api/v1/files/f1?t=a%2Fc',
+    );
+    // Not when the file is gone, or the server didn't answer.
+    const gone = server(404, { error: { code: 'not_found', message: 'File not found.' } }, 2);
+    await expect(createClient({ ...opts, fetch: gone.fetch }).fileLink('f1')).rejects.toThrow();
+    await expect(createClient({ ...opts, fetch: gone.fetch }).coverLink('b1')).rejects.toThrow();
   });
 
   it('throws the server’s code and message, and reports a 401', async () => {

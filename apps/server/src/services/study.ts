@@ -239,8 +239,9 @@ export async function getDeck(
 
 export async function createCard(ctx: PersonCtx, req: CreateCardRequest): Promise<Card> {
   const { sql } = ctx;
-  const deckId = await deckOfBook(ctx, req.bookId);
+  await seeBook(ctx, req.bookId);
   checkCanAdd(ctx);
+  const deckId = await ensureDeck(ctx, req.bookId);
   const s = newSchedule();
   const [row] = await sql<CardRow[]>`
     insert into cards (deck_id, book_id, question, answer, source, state, due, stability, difficulty,

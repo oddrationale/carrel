@@ -2,20 +2,43 @@
  * Every route and every agent tool, used by someone else than the owner of the library, and by nobody.
  * They may get nothing of the owner's, change nothing of it, and hear nothing about it.
  */
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { Hono } from 'hono';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createApp } from '../src/api/app.js';
+import { authMiddleware } from '../src/api/auth.js';
+import type { AppEnv } from '../src/api/common.js';
+import { needs, OWNER, OWNER_WRITE } from '../src/api/needs.js';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { EventHub, type LiveEvent } from '../src/lib/events.js';
+import type { HttpError } from '../src/lib/http.js';
 import { toolNeeds } from '../src/mcp/env.js';
 import { mayHear } from '../src/services/access.js';
-import type { AppCtx } from '../src/services/context.js';
+import { backupFile, backupStatus, listBackups, requestBackup } from '../src/services/backups.js';
+import { libraryHome, listBooks } from '../src/services/books.js';
+import { listNeedsLook, listShelves } from '../src/services/catalog.js';
+import { forPerson, type AppCtx, type PersonCtx, type Role } from '../src/services/context.js';
+import { getDerived } from '../src/services/derived.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
+import { getProgress } from '../src/services/progress.js';
+import { search } from '../src/services/search.js';
+import { DEFAULT_SETTINGS, getSettings } from '../src/services/settings.js';
+import {
+  addSource,
+  browse,
+  deleteSource,
+  getSource,
+  listSources,
+  requestScan,
+} from '../src/services/sources.js';
+import { storageStatus } from '../src/services/storage.js';
+import { getDeck, patchCard, reviewCard, undoLastReview } from '../src/services/study.js';
+import { emptyTrash, trashBook } from '../src/services/trash.js';
 import { listAccessTokens, signLink } from '../src/services/tokens.js';
 import { getUpload } from '../src/services/uploads.js';
 import { ROUTES, TOOLS, type RouteSample } from './access-samples.js';
@@ -387,6 +410,96 @@ describe('every agent tool', () => {
     for (const stop of stops) stop();
     expect(heard).toEqual([]);
     expect(own.length).toBeGreaterThan(10);
+  });
+});
+
+// ---------------------------------------------------------------------------- one guard behind another
+
+/** What only the person who runs the server may do, asked of the services directly. */
+const FOR_THE_SERVER: Record<string, (c: PersonCtx, l: FullLibrary) => Promise<unknown>> = {
+  'sources.listSources': (c) => listSources(c),
+  'sources.getSource': (c, l) => getSource(c, l.source),
+  'sources.browse': (c) => browse(c),
+  'sources.addSource': (c) => addSource(c, { path: `${MARK} new` }),
+  'sources.deleteSource': (c, l) => deleteSource(c, l.source),
+  'sources.requestScan': (c) => requestScan(c),
+  'storage.storageStatus': (c) => storageStatus(c),
+  'backups.listBackups': (c) => listBackups(c),
+  'backups.requestBackup': (c) => requestBackup(c),
+  'backups.backupFile': (c, l) => backupFile(c, l.backup),
+};
+
+/** The route asks who runs the server, and so does the service. Each has to hold without the other. */
+describe('what only the person who runs the server may do', () => {
+  const ONLY = 'Only the person who runs this server can do this.';
+  beforeEach(reset);
+
+  it('is refused by the services, whatever let the request through', async () => {
+    const checking = readdirSync(path.join(import.meta.dirname, '../src/services')).flatMap((f) =>
+      readFileSync(path.join(import.meta.dirname, '../src/services', f), 'utf8')
+        .split(/^export async function /m)
+        .slice(1)
+        .filter((fn) => fn.includes('checkRunsServer(ctx)'))
+        .map((fn) => `${path.basename(f, '.ts')}.${/^\w+/.exec(fn)![0]}`),
+    );
+    expect(checking.sort()).toEqual(Object.keys(FOR_THE_SERVER).sort());
+
+    const before = await everything();
+    for (const [name, use] of Object.entries(FOR_THE_SERVER))
+      await expect(use(other.ctx, library), name).rejects.toThrow(ONLY);
+    expect(await backupStatus(other.ctx, library.backup)).toBeNull();
+    expect(await everything()).toEqual(before);
+    for (const [name, use] of Object.entries(FOR_THE_SERVER)) {
+      // For the owner each one works, so that the refusals above are about the person.
+      await use(owner.ctx, library).catch((e: unknown) => {
+        throw new Error(`${name} for the owner: ${String(e)}`);
+      });
+      await reset();
+    }
+  });
+
+  it('is refused at the route, whatever the service does', async () => {
+    const bare = new Hono<AppEnv>();
+    bare.onError((e) => new Response(e.message, { status: (e as HttpError).status }));
+    bare.use(authMiddleware(ctx));
+    bare.get('/api/v1/server', needs(OWNER), (c) => c.text('in'));
+    bare.get('/api/v1/server-by-agent', needs(OWNER_WRITE), (c) => c.text('in'));
+    const as = async (url: string, bearer: string) => {
+      const res = await bare.request(url, { headers: { authorization: `Bearer ${bearer}` } });
+      return `${res.status} ${await res.text()}`;
+    };
+    expect(await as('/api/v1/server', owner.session)).toBe('200 in');
+    expect(await as('/api/v1/server', other.session)).toBe(`403 ${ONLY}`);
+    expect(await as('/api/v1/server-by-agent', owner.writeToken)).toBe('200 in');
+    expect(await as('/api/v1/server-by-agent', other.writeToken)).toBe(`403 ${ONLY}`);
+  });
+});
+
+describe('whose the library is', () => {
+  beforeEach(reset);
+
+  it('has nothing to do with who runs the server', async () => {
+    const as = (id: string, role: Role) => forPerson(ctx, { id, role });
+    for (const role of ['owner', 'member'] as const) {
+      expect((await listBooks(as(ids.owner, role), {})).total, role).toBe(2);
+      expect((await listBooks(as(ids.other, role), {})).total, role).toBe(0);
+    }
+    const before = await everything();
+    const pretender = as(ids.other, 'owner');
+    expect(await libraryHome(pretender)).toMatchObject({ total: 0, trashCount: 0 });
+    expect((await search(pretender, MARK)).books).toEqual([]);
+    expect(await listShelves(pretender)).toEqual([]);
+    expect(await listNeedsLook(pretender)).toEqual([]);
+    expect(await getSettings(pretender)).toEqual(DEFAULT_SETTINGS);
+    expect(await getProgress(pretender, library.ebook)).toBeNull();
+    await expect(getDerived(pretender, library.notes)).rejects.toThrow('wasn’t found');
+    await expect(getDeck(pretender, library.deck)).rejects.toThrow('not found');
+    await expect(patchCard(pretender, library.card, {})).rejects.toThrow('not found');
+    await expect(reviewCard(pretender, library.card, 'good', 1)).rejects.toThrow('not found');
+    await expect(undoLastReview(pretender)).rejects.toThrow('Nothing to undo');
+    await expect(trashBook(pretender, library.book)).rejects.toThrow('not found');
+    expect(await emptyTrash(pretender)).toBe(0);
+    expect(await everything()).toEqual(before);
   });
 });
 

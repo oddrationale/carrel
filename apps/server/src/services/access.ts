@@ -7,8 +7,8 @@
  *   exactly like something that doesn't exist. What they can see but not change answers 403.
  * - **Audiences** (`audienceOfBook`, …) say who a live update goes to.
  *
- * Today nothing in the library has an owner yet: all of it belongs to the person who runs the server, and
- * anyone else has an empty library they can't add to. When rows get owners and can be shared, `mine`,
+ * Today nothing in the library has an owner yet: all of it belongs to the first account, who also runs the
+ * server, and anyone else has an empty library they can't add to. When rows get owners and can be shared, `mine`,
  * `shared`, `followsBook`, `checkCanAdd` and the audiences change, and what uses them stays as it is.
  */
 import type postgres from 'postgres';
@@ -21,17 +21,47 @@ export type Condition = postgres.PendingQuery<postgres.Row[]>;
 
 // ---------------------------------------------------------------------------- the rules
 
+/** Whether a row of a table, by its alias in the query, is what the rule says. */
+type Rule = (ctx: Ctx, row: string) => Condition;
+
+/**
+ * Nothing in the library says whose it is yet: all of it belongs to the first account. That they also run
+ * the server has nothing to do with it, so nothing here asks for the role.
+ */
+const firstAccounts: Rule = ({ sql, viewer }) =>
+  viewer.kind === 'system'
+    ? sql`true`
+    : sql`((select u.id from users u order by u.created_at, u.id limit 1) = ${viewer.userId}::uuid)`;
+
+/** Whose a row is, table by table. */
+const mine = {
+  book: firstAccounts,
+  edition: firstAccounts,
+  shelf: firstAccounts,
+  place: firstAccounts,
+  setting: firstAccounts,
+  needsLook: firstAccounts,
+  deck: firstAccounts,
+  card: firstAccounts,
+  review: firstAccounts,
+  derived: firstAccounts,
+} satisfies Record<string, Rule>;
+
+const nothing: Rule = ({ sql }) => sql`false`;
+
+/** What whoever it belongs to has shared: for now, nothing. */
+const shared = {
+  book: nothing,
+  edition: nothing,
+  deck: nothing,
+  derived: nothing,
+} satisfies Record<string, Rule>;
+
+/** Editions, and what goes with one, that came with their book rather than from someone else: for now, all. */
+const followsBook: Rule = ({ sql }) => sql`true`;
+
+/** Runs the server: sources, scans, storage and backups. It says nothing about whose books someone sees. */
 const runsServer = (v: Viewer) => v.kind === 'system' || v.role === 'owner';
-
-/** Rows of `t` that belong to the viewer: for now, everything is the server owner's. */
-const mine = (ctx: Ctx, _t: string): Condition =>
-  runsServer(ctx.viewer) ? ctx.sql`true` : ctx.sql`false`;
-
-/** Rows of `t` that whoever they belong to has shared: for now, none. */
-const shared = (ctx: Ctx, _t: string): Condition => ctx.sql`false`;
-
-/** Editions `e`, and what goes with one, that came with their book rather than from someone else: for now, all. */
-const followsBook = (ctx: Ctx, _e: string): Condition => ctx.sql`true`;
 
 /**
  * New books, cards, shelves and settings belong to the viewer. Until rows can say so they'd become the
@@ -57,11 +87,11 @@ const notYours = (what: string) =>
 // ---------------------------------------------------------------------------- conditions: books and editions
 
 /** Books `b` the viewer added, in the trash or not. */
-export const ownBook = (ctx: Ctx, b: string): Condition => mine(ctx, b);
+export const ownBook = (ctx: Ctx, b: string): Condition => mine.book(ctx, b);
 
 /** Books `b` the viewer can open: their own, also from the trash, and shared ones until they go there. */
 export const canSeeBook = (ctx: Ctx, b: string): Condition =>
-  ctx.sql`(${mine(ctx, b)} or (${shared(ctx, b)} and ${ctx.sql(b)}.deleted_at is null))`;
+  ctx.sql`(${mine.book(ctx, b)} or (${shared.book(ctx, b)} and ${ctx.sql(b)}.deleted_at is null))`;
 
 /** Books `b` in the viewer's library or the shared one, without the trash. For every list, count and search. */
 export const inLibrary = (ctx: Ctx, b: string): Condition =>
@@ -72,7 +102,7 @@ export const inLibrary = (ctx: Ctx, b: string): Condition =>
  * otherwise use `canSeeEdition` or `editionInLibrary`.
  */
 export const showsEdition = (ctx: Ctx, e: string): Condition =>
-  ctx.sql`(${followsBook(ctx, e)} or ${mine(ctx, e)} or ${shared(ctx, e)})`;
+  ctx.sql`(${followsBook(ctx, e)} or ${mine.edition(ctx, e)} or ${shared.edition(ctx, e)})`;
 
 /** Editions `e` the viewer can open, by themselves: book and all. */
 export const canSeeEdition = (ctx: Ctx, e: string): Condition => ctx.sql`
@@ -86,7 +116,7 @@ export const editionInLibrary = (ctx: Ctx, e: string): Condition => ctx.sql`
 
 /** Editions `e`, of a book `b`, that the viewer may change: what they added, and what came with their own book. */
 const ownEdition = (ctx: Ctx, e: string, b: string): Condition =>
-  ctx.sql`((${followsBook(ctx, e)} and ${mine(ctx, b)}) or (not ${followsBook(ctx, e)} and ${mine(ctx, e)}))`;
+  ctx.sql`((${followsBook(ctx, e)} and ${mine.book(ctx, b)}) or (not ${followsBook(ctx, e)} and ${mine.edition(ctx, e)}))`;
 
 // ---------------------------------------------------------------------------- conditions: study material
 
@@ -95,31 +125,31 @@ const ownEdition = (ctx: Ctx, e: string, b: string): Condition =>
  * what was shared. A transcript or read-along goes with its editions instead.
  */
 export const showsDerived = (ctx: Ctx, i: string): Condition =>
-  ctx.sql`(${mine(ctx, i)} or ${shared(ctx, i)})`;
+  ctx.sql`(${mine.derived(ctx, i)} or ${shared.derived(ctx, i)})`;
 
 /** Decks `d` whose cards the viewer can read: their own and shared ones. */
 export const showsDeck = (ctx: Ctx, d: string): Condition =>
-  ctx.sql`(${mine(ctx, d)} or ${shared(ctx, d)})`;
+  ctx.sql`(${mine.deck(ctx, d)} or ${shared.deck(ctx, d)})`;
 
 /** Cards `c` the viewer made, so may change. */
-export const ownCard = (ctx: Ctx, c: string): Condition => mine(ctx, c);
+export const ownCard = (ctx: Ctx, c: string): Condition => mine.card(ctx, c);
 
 /** Cards `c` the viewer studies: they come up in their reviews and count as due. */
-export const studiesCard = (ctx: Ctx, c: string): Condition => mine(ctx, c);
+export const studiesCard = (ctx: Ctx, c: string): Condition => mine.card(ctx, c);
 
 // ---------------------------------------------------------------------------- conditions: always private
 
 /** Places `p`. */
-export const ownPlace = (ctx: Ctx, p: string): Condition => mine(ctx, p);
+export const ownPlace = (ctx: Ctx, p: string): Condition => mine.place(ctx, p);
 /** Shelves `s`. */
-export const ownShelf = (ctx: Ctx, s: string): Condition => mine(ctx, s);
+export const ownShelf = (ctx: Ctx, s: string): Condition => mine.shelf(ctx, s);
 /** Reviews `r` of cards. */
-export const ownReview = (ctx: Ctx, r: string): Condition => mine(ctx, r);
+export const ownReview = (ctx: Ctx, r: string): Condition => mine.review(ctx, r);
 /** Settings `st`. */
-export const ownSetting = (ctx: Ctx, st: string): Condition => mine(ctx, st);
+export const ownSetting = (ctx: Ctx, st: string): Condition => mine.setting(ctx, st);
 
 /** Needs a look `n`: about the viewer's own files. */
-export const ownNeedsLook = (ctx: Ctx, n: string): Condition => mine(ctx, n);
+export const ownNeedsLook = (ctx: Ctx, n: string): Condition => mine.needsLook(ctx, n);
 
 /** Jobs `j` the viewer started. The server's own (a scheduled scan) are for whoever runs it. */
 export function ownJob(ctx: Ctx, j: string): Condition {
@@ -202,7 +232,7 @@ export async function changeEdition(ctx: Ctx, id: string): Promise<EditionRef> {
 /** A summary, notes, transcript or read-along (already seen by the viewer), to change or remove. */
 export async function changeDerived(ctx: Ctx, id: string): Promise<void> {
   const [i] = await ctx.sql`
-    select 1 from derived_items i where i.id = ${id}::uuid and ${mine(ctx, 'i')}`;
+    select 1 from derived_items i where i.id = ${id}::uuid and ${mine.derived(ctx, 'i')}`;
   if (!i) throw forbidden('Only the person who made this can change it.');
 }
 

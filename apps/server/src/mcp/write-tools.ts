@@ -8,7 +8,7 @@ import {
   type CreateCardRequest,
   type DerivedScope,
 } from '@carrel/shared';
-import { seeEdition } from '../services/access.js';
+import { seeBook, seeEdition } from '../services/access.js';
 import { bookDetail, getEdition } from '../services/books.js';
 import {
   addToShelf,
@@ -240,6 +240,8 @@ export function registerWriteTools(env: ToolEnv) {
     },
     async (a) => {
       const name = await shelfName(a.shelf_id);
+      // All of them first, so one that isn't there doesn't leave the rest half done.
+      for (const id of a.book_ids) await seeBook(ctx, id);
       for (const id of a.book_ids) await addToShelf(ctx, a.shelf_id, id);
       await noteChange(
         env,

@@ -16,6 +16,22 @@ function server(status: number, body: unknown, level?: number) {
 }
 
 describe('createClient', () => {
+  it('says the connection was lost, also when that happens half way through the answer', async () => {
+    const half = new ReadableStream<Uint8Array>({
+      start: (to) => to.enqueue(new TextEncoder().encode('{"id":"u1",')),
+      pull: (to) => to.error(new TypeError('terminated')),
+    });
+    for (const fetch of [
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => Promise.resolve(new Response(half)),
+    ]) {
+      const api = createClient({ baseUrl: 'http://carrel.test/', fetch });
+      const e = await api.uploadProgress('u1').catch((x) => x);
+      expect(e).toBeInstanceOf(ApiError);
+      expect(e).toMatchObject({ status: 0, code: 'network_error' });
+    }
+  });
+
   it('sends the token and the query', async () => {
     const s = server(200, { items: [] });
     const api = createClient({

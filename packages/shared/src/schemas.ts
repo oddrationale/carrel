@@ -1051,8 +1051,34 @@ export const Upload = z.object({
   sha256: z.string(),
 });
 
+/**
+ * Level 8: a file sent in pieces, so that no request takes long and a lost connection costs little. Start (POST
+ * /uploads/start), send each piece where the server is (PUT /uploads/:upload?at=…), and finish (POST
+ * /uploads/:upload/finish), which gives the same `Upload` as sending it whole. After any failure, ask how far it got
+ * (GET /uploads/:upload) and go on from there.
+ */
+export const StartUploadRequest = z.object({
+  name: UploadQuery.shape.name,
+  /** Of the whole file */
+  sizeBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  /**
+   * The sender's own mark for exactly this file, such as a hash of parts of it and when it was changed. The same person
+   * starting it again with the same mark, name and size goes on with what they sent before.
+   */
+  key: z.string().min(1).max(200).optional(),
+});
+export const UploadProgress = z.object({
+  id,
+  name: z.string(),
+  sizeBytes: z.number(),
+  /** The next piece starts here */
+  receivedBytes: z.number(),
+  finished: z.boolean(),
+});
+export const UploadPieceQuery = z.object({ at: z.coerce.number().int().min(0) });
+
 const uploadRef = z.object({
-  /** An upload id from POST /uploads */
+  /** An upload id from POST /uploads, or of a file sent in pieces */
   upload: z.string().toLowerCase(),
   /** Track or chapter title; defaults to the file's own */
   title: z.string().trim().min(1).max(500).optional(),
@@ -1464,6 +1490,8 @@ export type ProvenanceMadeBy = z.infer<typeof ProvenanceMadeBy>;
 export type Provenance = z.infer<typeof Provenance>;
 export type AudioSegment = z.infer<typeof AudioSegment>;
 export type Upload = z.infer<typeof Upload>;
+export type StartUploadRequest = z.infer<typeof StartUploadRequest>;
+export type UploadProgress = z.infer<typeof UploadProgress>;
 export type NewBookRequest = z.infer<typeof NewBookRequest>;
 export type NewBookResponse = z.infer<typeof NewBookResponse>;
 export type CreateEditionRequest = z.infer<typeof CreateEditionRequest>;

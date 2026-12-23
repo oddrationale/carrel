@@ -4,6 +4,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { api, ApiError, errorMessage, qk, queryClient } from './api';
+import { sendFile } from './send-file';
 
 const EBOOKS = ['.epub', '.pdf', '.kfx', '.azw', '.azw3', '.mobi'];
 const PARTS = ['.mp3', '.m4a', '.aac', '.ogg', '.opus', '.flac'];
@@ -17,6 +18,12 @@ export interface Sending {
   state: 'waiting' | 'sending' | 'adding' | 'job' | 'added' | 'failed';
   /** While it's sending: how far, 0 to 1 */
   fraction?: number;
+  /** The connection is gone; it goes on by itself */
+  offline?: boolean;
+  /** Upload ids of the files that are on the server */
+  sent?: string[];
+  /** It failed because the connection didn't come back, so trying again helps */
+  again?: boolean;
   jobId?: string;
   bookId?: string;
   /** What to say about how it went */
@@ -71,6 +78,11 @@ export function sendBooks(files: File[]): string[] {
 /** Forget the ones that are done. A job's item is done when the job is: `overJobs` says which are. */
 export const clearSending = (overJobs: ReadonlySet<string> = new Set()) =>
   set(list.filter((s) => isBusy(s) || (s.state === 'job' && !overJobs.has(s.jobId!))));
+/** Try one again that failed. It goes on from where it was. */
+export function sendAgain(id: number) {
+  change(id, { state: 'waiting', text: undefined, again: false });
+  void run();
+}
 export function stopSending() {
   set(list.filter((s) => !isBusy(s)));
   now?.abort();
@@ -81,45 +93,7 @@ export function forgetSending() {
   now?.abort();
 }
 
-let now: XMLHttpRequest | undefined;
-
-/** One file to the server. (fetch can't say how far it is.) `started` gets what can stop it. */
-export function send(
-  file: File,
-  onProgress: (sent: number) => void,
-  started: (x: XMLHttpRequest) => void,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const x = new XMLHttpRequest();
-    started(x);
-    x.open('POST', api.uploadUrl(file.name));
-    x.withCredentials = true;
-    x.setRequestHeader('Content-Type', 'application/octet-stream');
-    x.upload.onprogress = (e) => onProgress(e.loaded);
-    const failed = () => reject(new ApiError(0, 'network', ''));
-    x.onerror = failed;
-    x.onabort = failed;
-    x.onload = () => {
-      let body: any;
-      try {
-        body = JSON.parse(x.responseText);
-      } catch {
-        /* not from Carrel */
-      }
-      if (x.status < 300 && body?.id) resolve(body.id as string);
-      else
-        reject(
-          new ApiError(
-            x.status,
-            body?.error?.code ?? 'upload_failed',
-            body?.error?.message ??
-              (x.status === 413 ? 'That file is larger than this server accepts.' : ''),
-          ),
-        );
-    };
-    x.send(file);
-  });
-}
+let now: AbortController | undefined;
 
 /** What went wrong, in the words of someone adding their own book. */
 function why(e: unknown): string {
@@ -127,24 +101,29 @@ function why(e: unknown): string {
     if (e.code === 'duplicate') return 'You have this one already.';
     if (e.code === 'in_trash') return 'This one is in your trash. You can restore it there.';
   }
-  return errorMessage(e);
+  return lostConnection(e) ? 'The connection didn’t come back.' : errorMessage(e);
 }
+const lostConnection = (e: unknown) =>
+  e instanceof ApiError &&
+  (e.status === 0 || e.status === 408 || (e.status !== 413 && e.code.startsWith('http_')));
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function add(s: Sending): Promise<Partial<Sending>> {
+async function add(s: Sending, signal: AbortSignal): Promise<Partial<Sending>> {
   const total = s.files.reduce((n, f) => n + f.size, 0) || 1;
-  let before = 0;
-  const ids: string[] = [];
-  for (const f of s.files) {
-    ids.push(
-      await send(
-        f,
-        (sent) => change(s.id, { fraction: Math.min(1, (before + sent) / total) }),
-        (x) => (now = x),
-      ),
+  let ids = s.sent ?? [];
+  let before = s.files.slice(0, ids.length).reduce((n, f) => n + f.size, 0);
+  for (const f of s.files.slice(ids.length)) {
+    const id = await sendFile(
+      f,
+      ({ bytes, waiting }) =>
+        change(s.id, { fraction: Math.min(1, (before + bytes) / total), offline: waiting }),
+      signal,
     );
+    if (signal.aborted) return {};
+    ids = [...ids, id];
     before += f.size;
+    change(s.id, { sent: ids });
   }
   for (;;) {
     change(s.id, { state: 'adding', text: undefined });
@@ -159,6 +138,13 @@ async function add(s: Sending): Promise<Partial<Sending>> {
           : `Added ${book!.title}.`,
       };
     } catch (e) {
+      // (It may have been added all the same, and asking twice could add it twice.)
+      if (lostConnection(e))
+        throw new ApiError(
+          400,
+          'unsure',
+          'The connection was lost while this was being added. Look in your library in a moment, and send it again if it isn’t there.',
+        );
       if (!(e instanceof ApiError && e.code === 'too_many_jobs')) throw e;
       change(s.id, { text: 'Waiting for the ones before it.' });
       await wait(15_000);
@@ -176,8 +162,16 @@ async function run() {
     for (;;) {
       const s = list.find((x) => x.state === 'waiting');
       if (!s) break;
-      change(s.id, { state: 'sending', fraction: 0 });
-      change(s.id, await add(s).catch((e) => ({ state: 'failed' as const, text: why(e) })));
+      change(s.id, { state: 'sending', fraction: s.fraction ?? 0 });
+      now = new AbortController();
+      change(
+        s.id,
+        await add(s, now.signal).catch((e) => ({
+          state: 'failed' as const,
+          text: why(e),
+          again: lostConnection(e),
+        })),
+      );
       void queryClient.invalidateQueries({ queryKey: ['library'] });
       void queryClient.invalidateQueries({ queryKey: qk.jobs });
       void queryClient.invalidateQueries({ queryKey: qk.needs });

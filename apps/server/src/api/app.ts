@@ -105,14 +105,16 @@ export function createApp(ctx: AppCtx) {
   ])
     app.use(p, small);
 
-  // Files go to /uploads, which writes them to disk as they come. Everything else is read into memory whole.
+  // Files, and pieces of them, are written to disk as they come. Everything else is read into memory whole.
   const inMemory = bodyLimit({
     maxSize: 64 * 1024 * 1024,
     onError: (c) =>
       c.json({ error: { code: 'too_large', message: 'That request is too large.' } }, 413),
   });
+  const isFile = (method: string, p: string) =>
+    p === '/api/v1/uploads' || (method === 'PUT' && /^\/api\/v1\/uploads\/[^/]+$/.test(p));
   app.use('/api/v1/*', (c, next) =>
-    c.req.path === '/api/v1/uploads' ? next() : inMemory(c, next),
+    isFile(c.req.method, c.req.path) ? next() : inMemory(c, next),
   );
 
   // The version check (packages/shared/src/version.ts). An app that sends no level isn't stopped.

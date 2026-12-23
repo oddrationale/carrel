@@ -174,7 +174,8 @@ describe('every route', () => {
       expect(answers(r.needs!.link ? s.other : 401), r.key).toContain(theirs.status);
       expectNothingOf(before, inUrl.text + theirs.text, r.key);
       if (!r.needs!.link) continue;
-      expect((await ask(r, s, { url: link(ownerToken) })).status, r.key).toBeLessThan(300);
+      const works = await ask(r, s, { url: link(ownerToken) });
+      expect(answers(s.owner ?? 200), r.key).toContain(works.status);
       const wrong = r.needs!.link === 'file' ? 'content' : 'file';
       expect((await ask(r, s, { url: link(ownerToken, wrong) })).status, r.key).toBe(401);
       // One made for something else of the same kind.

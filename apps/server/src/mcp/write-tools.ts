@@ -501,6 +501,10 @@ export function registerWriteTools(env: ToolEnv) {
         `Works until ${expiresAt}. Send each file as the raw request body and add its name as the name parameter:`,
         `curl -fsS -X POST -T "$FILE" --url-query "name=$(basename "$FILE")" "<link>"`,
         'The answer is JSON: {"id": "…", "name": "…", "sizeBytes": …, "sha256": "…"}',
+        'A file that takes more than a minute to send may be cut off. Send it in pieces of a few MB instead, with the same k:',
+        `1. POST ${base(env)}/api/v1/uploads/start with the JSON {"name": "…", "sizeBytes": …}. It answers with an id.`,
+        '2. PUT each piece as the raw request body, in order, to /api/v1/uploads/<id>?at=<bytes sent before it>. After a failure, GET /api/v1/uploads/<id> and go on from its receivedBytes.',
+        '3. POST /api/v1/uploads/<id>/finish. The answer is the same JSON as above.',
       ].join('\n');
     },
   );

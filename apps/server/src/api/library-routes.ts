@@ -27,13 +27,22 @@ import {
   ShareBooksResponse,
   ShareEditionRequest,
   TranscriptResponse,
+  StartUploadRequest,
   Upload,
+  UploadPieceQuery,
+  UploadProgress,
   UploadQuery,
 } from '@carrel/shared';
 import { IN_APP, needs, READ, READ_MEDIA, route, WRITE } from './needs.js';
-import { bodyOf, errors, IdParam, json, newRouter, ctxOf, whileSignedIn } from './common.js';
+import { bodyOf, errors, IdParam, json, newRouter, ctxOf, withFile } from './common.js';
 import { sendFile } from './send-file.js';
-import { receiveUpload } from '../services/uploads.js';
+import {
+  finishUpload,
+  receivePiece,
+  receiveUpload,
+  startUpload,
+  uploadProgress,
+} from '../services/uploads.js';
 import {
   addSegments,
   createEdition,
@@ -68,6 +77,8 @@ import {
 
 const ok = { ok: true as const };
 const conflictErr = json(ApiErrorBody, 'Conflict');
+/** (Not `id`: an upload link is for any number of files, and `:id` is what a link is for.) */
+const UploadParam = z.object({ upload: z.string().toLowerCase() });
 const VersionParam = z.object({
   id: z.string().uuid().toLowerCase(),
   version: z.coerce.number().int().min(1),
@@ -81,37 +92,92 @@ export function libraryRoutes() {
   const r = newRouter();
 
   // ---------------------------------------------------------------- Uploads
+  const UPLOADS = { ...WRITE, link: 'upload' } as const;
+  const file = {
+    content: { 'application/octet-stream': { schema: z.string().openapi({ format: 'binary' }) } },
+    required: true,
+  };
+  const noRoom = {
+    413: json(ApiErrorBody, 'Too large, or too much waiting to be added'),
+    507: json(ApiErrorBody, 'The server’s disk is nearly full'),
+  };
   r.openapi(
-    route(
-      { ...WRITE, link: 'upload' },
-      {
-        method: 'post',
-        path: '/uploads',
-        tags: ['uploads'],
-        description:
-          'Upload one file as the raw request body (any content type), named by `?name=`. Returns an id to use ' +
-          'within a day in POST /books, POST /books/{id}/editions, POST /editions/{id}/segments or POST /books/{id}/derived.',
-        request: {
-          query: UploadQuery,
-          body: {
-            content: {
-              'application/octet-stream': { schema: z.string().openapi({ format: 'binary' }) },
-            },
-            required: true,
-          },
-        },
-        responses: {
-          201: json(Upload, 'Uploaded'),
-          413: json(ApiErrorBody, 'Too large, or too much waiting to be added'),
-          507: json(ApiErrorBody, 'The server’s disk is nearly full'),
-          ...errors,
-        },
-      },
-    ),
+    route(UPLOADS, {
+      method: 'post',
+      path: '/uploads',
+      tags: ['uploads'],
+      description:
+        'Upload one file as the raw request body (any content type), named by `?name=`. Returns an id to use ' +
+        'within a day in POST /books, POST /books/{id}/editions, POST /editions/{id}/segments or POST /books/{id}/derived.',
+      request: { query: UploadQuery, body: file },
+      responses: { 201: json(Upload, 'Uploaded'), ...noRoom, ...errors },
+    }),
     async (c) => {
-      const body = c.req.raw.body && whileSignedIn(c, c.req.raw.body);
-      return c.json(await receiveUpload(ctxOf(c), c.req.valid('query').name, body), 201);
+      const { name } = c.req.valid('query');
+      return c.json(await withFile(c, (body) => receiveUpload(ctxOf(c), name, body)), 201);
     },
+  );
+  r.openapi(
+    route(UPLOADS, {
+      method: 'post',
+      path: '/uploads/start',
+      tags: ['uploads'],
+      description:
+        'Start sending a large file in pieces, or go on with one that was cut off (the same `key`, name and size). ' +
+        'Then PUT the pieces to /uploads/{upload}, and POST /uploads/{upload}/finish.',
+      request: bodyOf(StartUploadRequest),
+      responses: { 200: json(UploadProgress), ...noRoom, ...errors },
+    }),
+    async (c) => c.json(await startUpload(ctxOf(c), c.req.valid('json')), 200),
+  );
+  r.openapi(
+    route(UPLOADS, {
+      method: 'get',
+      path: '/uploads/{upload}',
+      tags: ['uploads'],
+      description: 'How much of a file has arrived.',
+      request: { params: UploadParam },
+      responses: { 200: json(UploadProgress), ...errors },
+    }),
+    async (c) => c.json(await uploadProgress(ctxOf(c), c.req.valid('param').upload), 200),
+  );
+  r.openapi(
+    route(UPLOADS, {
+      method: 'put',
+      path: '/uploads/{upload}',
+      tags: ['uploads'],
+      description:
+        'Send the next piece as the raw request body, of any length. `at` is where in the file it starts, which has to be ' +
+        '`receivedBytes`. What arrives of a request that is cut off is kept. Keep each piece well under a minute.',
+      request: { params: UploadParam, query: UploadPieceQuery, body: file },
+      responses: {
+        200: json(UploadProgress),
+        409: json(ApiErrorBody, 'The server is somewhere else in this file (`wrong_offset`)'),
+        507: noRoom[507],
+        ...errors,
+      },
+    }),
+    async (c) => {
+      const { upload } = c.req.valid('param');
+      const { at } = c.req.valid('query');
+      return c.json(await withFile(c, (body) => receivePiece(ctxOf(c), upload, at, body)), 200);
+    },
+  );
+  r.openapi(
+    route(UPLOADS, {
+      method: 'post',
+      path: '/uploads/{upload}/finish',
+      tags: ['uploads'],
+      description:
+        'All pieces are sent. Answers like POST /uploads, and the same again when asked twice.',
+      request: { params: UploadParam },
+      responses: {
+        200: json(Upload),
+        409: json(ApiErrorBody, 'Some of it is missing (`not_complete`)'),
+        ...errors,
+      },
+    }),
+    async (c) => c.json(await finishUpload(ctxOf(c), c.req.valid('param').upload), 200),
   );
 
   // ---------------------------------------------------------------- Books

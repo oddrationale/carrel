@@ -4,7 +4,8 @@ import { addFile, type Added } from '../lib/add-file';
 import { api, ApiError, errorMessage, queryClient } from '../lib/api';
 import { bytes } from '../lib/format';
 import { isIOS } from '../lib/ios';
-import { BOOK_FILES, booksOf, send } from '../lib/upload';
+import { sendFile } from '../lib/send-file';
+import { BOOK_FILES, booksOf } from '../lib/upload';
 import { Dialog } from './Dialog';
 import { useSnack } from './Snackbar';
 import { ProgressBar, Spinner } from './ui';
@@ -12,10 +13,11 @@ import { ProgressBar, Spinner } from './ui';
 /** Send a file from this device to a book one sees: another format of it, or a narration. */
 export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: () => void }) {
   const input = useRef<HTMLInputElement>(null);
-  const sending = useRef<XMLHttpRequest | null>(null);
+  const sending = useRef<AbortController | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [share, setShare] = useState(false);
   const [fraction, setFraction] = useState<number | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const say = useSnack();
   const busy = fraction !== null;
@@ -45,16 +47,20 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     const total = files.reduce((n, f) => n + f.size, 0) || 1;
     let before = 0;
     let done: Added;
+    const stop = new AbortController();
+    sending.current = stop;
     try {
       done = await addFile(files, {
         share,
         send: async (f) => {
-          const upload = await send(
+          const upload = await sendFile(
             f,
-            (sent) => setFraction(Math.min(1, (before + sent) / total)),
-            (x) => (sending.current = x),
+            (sent) => {
+              setFraction(Math.min(1, (before + sent.bytes) / total));
+              setWaiting(sent.waiting);
+            },
+            stop.signal,
           );
-          sending.current = null;
           before += f.size;
           if (before >= total) setFraction(1);
           return upload;
@@ -184,9 +190,11 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
           <div>
             <ProgressBar fraction={fraction} label="Sending" />
             <p className="mt-2 text-caption text-text-muted" role="status">
-              {fraction < 1
-                ? 'Sending. Keep this page open.'
-                : 'Adding it. This can take a moment.'}
+              {waiting
+                ? 'Waiting for the connection. It goes on by itself.'
+                : fraction < 1
+                  ? 'Sending. Keep this page open.'
+                  : 'Adding it. This can take a moment.'}
             </p>
           </div>
         )}

@@ -19,6 +19,8 @@ export interface Questions {
   now: number;
   urls: string[];
   tools: { name: string; args: Record<string, unknown> }[];
+  /** Do these first, one after the other */
+  acts?: { method: string; url: string; body?: unknown }[];
   /** Ask each url this many times and answer with the median, in ms, instead */
   times?: number;
 }
@@ -61,10 +63,13 @@ const db = connect(config.databaseUrl, { max: 4 });
 const app = createApp({ sql: db.sql, config });
 const out: Answers = {};
 
-const get = async (url: string) => {
-  const res = await app.request(`/api/v1${url}`, {
-    headers: { authorization: `Bearer ${q.session}` },
-  });
+const get = async (url: string, method = 'GET', data?: unknown) => {
+  const headers: Record<string, string> = { authorization: `Bearer ${q.session}` };
+  if (data !== undefined) headers['content-type'] = 'application/json';
+  const body = data === undefined ? undefined : JSON.stringify(data);
+  return answer(await app.request(`/api/v1${url}`, { method, headers, body }));
+};
+const answer = async (res: Response) => {
   const text = await res.text();
   let body: unknown = text;
   try {
@@ -75,6 +80,11 @@ const get = async (url: string) => {
   return { status: res.status as number, body };
 };
 
+for (const [i, a] of (q.acts ?? []).entries()) {
+  // (A moment later each time: cards answered at the very same one come in any order.)
+  q.now += 1000;
+  out[`act ${a.method} ${a.url} (${i + 1})`] = await get(a.url, a.method, a.body);
+}
 if (q.times) {
   for (const url of q.urls) {
     const took: number[] = [];

@@ -1,19 +1,21 @@
 /**
- * A rehearsal of giving books owners (migration 0014), before it runs on a real server:
+ * A rehearsal of an update that changes the database, before it runs on a real server. This one: cards, reviews
+ * and notes get owners, and everyone their own schedule per card (migration 0015).
  *
- *   mise run rehearse:owners -- <backup.dump>        on a copy of a backup
- *   mise run rehearse:owners -- --made-up 400        on a made-up library of that many books
+ *   mise run rehearse -- <backup.dump>        on a copy of a backup
+ *   mise run rehearse -- --made-up 400        on a made-up library of that many books
  *
  * It restores the backup into a throwaway Postgres, copies that, runs the migration on the copy, and compares
- * the two: every row, whose everything is, places, which edition opens, settings. Then it asks the version of the
- * server from before (--old, a git ref or a checkout; the commit this branch started from) and this one for all
- * that the owner can read, by the API and as an agent, and compares the answers. It prints counts, never titles.
- * The backup is only read, and nothing here talks to a server.
+ * the two: every row, whose everything is, every card's schedule, reviews per card and day. Then it asks the version
+ * of the server from before (--old, a git ref or a checkout; the commit this branch started from) and this one for
+ * all that the owner can read, by the API and as an agent, and compares the answers; then has the owner review
+ * cards, take reviews back and put cards aside in both, and compares again. It prints counts, never titles. The
+ * backup is only read, and nothing here talks to a server.
  *
  *   --old <ref or folder>   the version to compare with
  *   --books <n>             how many books to ask about one by one (default 500, spread over the library)
- *   --times                 also: how long home, lists, a book and search take, before, after, and after with
- *                           a second person who added 5% of the editions
+ *   --times                 also: how long home, lists, a book, study and search take, before, after, and after
+ *                           with a second person who added 5% of the editions and studies those books
  *   --show                  print the first differences in full (titles and all)
  */
 import { execFileSync, spawn } from 'node:child_process';
@@ -200,61 +202,100 @@ async function compareData(before: postgres.Sql, after: postgres.Sql, me: string
     after`select count(*)::int as n from users where (role = 'owner') <> (id = ${me}::uuid)`,
   );
   for (const [t, column] of [
-    ['books', 'owner_id'],
-    ['progress', 'user_id'],
-    ['shelves', 'user_id'],
-    ['needs_look', 'user_id'],
-    ['sources', 'user_id'],
-    ['user_books', 'user_id'],
-    ['user_settings', 'user_id'],
+    ['decks', 'owner_id'],
+    ['card_states', 'user_id'],
+    ['card_reviews', 'user_id'],
+    ['derived_items', 'owner_id'],
   ] as const)
     await none(
-      `${t}: all of the first account`,
-      after`select count(*)::int as n from ${after(t)} where ${after(column)} is distinct from ${me}::uuid`,
+      `${t}: all of whoever has the book`,
+      after`select count(*)::int as n from ${after(t)} t join books b on b.id = ${
+        t === 'card_states' || t === 'card_reviews'
+          ? after`(select c.book_id from cards c where c.id = t.card_id)`
+          : after`t.book_id`
+      } where t.${after(column)} is distinct from b.owner_id`,
     );
   await none(
-    'Every book is private',
-    after`select count(*)::int as n from books where shared_at is not null`,
-  );
-  await none(
-    'Every edition came with its book, and none is shared or hidden by itself',
-    after`select count(*)::int as n from editions where added_by is not null or shared_at is not null or hidden_at is not null`,
+    'Every deck and note is private',
+    after`select (select count(*) from decks where shared_at is not null)::int
+      + (select count(*) from derived_items where shared_at is not null)::int as n`,
   );
   await none(
     'Every constraint has been checked',
     after`select count(*)::int as n from pg_constraint where not convalidated`,
   );
+}
 
-  say('\nWhat was kept once for everyone');
+/** How every card goes, and its history, for the owner: kept with the card before, and with the person now. */
+async function compareStudy(before: postgres.Sql, after: postgres.Sql, me: string) {
   const same = async (
     what: string,
-    a: PromiseLike<readonly unknown[]>,
-    b: PromiseLike<readonly unknown[]>,
+    a: postgres.PendingQuery<any>,
+    b: postgres.PendingQuery<any>,
   ) => {
-    const [x, y] = [await a, await b];
+    const [x, y] = await Promise.all([a, b]);
+    const other = [...x.keys()].filter((i) => JSON.stringify(x[i]) !== JSON.stringify(y[i]));
     check(
-      JSON.stringify(x) === JSON.stringify(y),
+      x.length === y.length && !other.length,
       `${what}: ${n(y.length)}, the same`,
-      `${x.length} before`,
+      `${n(x.length)} before, ${n(other.length)} differ`,
     );
   };
+  const schedule = (sql: postgres.Sql) => sql`state, due::text, stability, difficulty, reps, lapses,
+    scheduled_days, learning_steps, last_review::text, suspended`;
   await same(
-    'Places, by edition',
-    before`select edition_id, locator, fraction, label, updated_at, device from progress order by edition_id`,
-    after`select edition_id, locator, fraction, label, updated_at, device from progress where user_id = ${me}::uuid order by edition_id`,
+    'Cards, with their state, due date, stability, difficulty, reps and lapses',
+    before`select id, ${schedule(before)} from cards c
+      where exists (select 1 from books b where b.id = c.book_id and b.owner_id = ${me}::uuid) order by id`,
+    after`select card_id as id, ${schedule(after)} from card_states where user_id = ${me}::uuid order by card_id`,
   );
+  for (const s of await after<{ what: string; n: number }[]>`
+    select case when suspended then 'put aside' else (array['new', 'learning', 'in review', 'relearning'])[state + 1] end as what,
+      count(*)::int as n from card_states where user_id = ${me}::uuid group by 1 order by 1`)
+    say(`          ${n(s.n).padStart(9)} ${s.what}`);
+  const days = (sql: postgres.Sql, mine: postgres.PendingQuery<any>) => sql`
+    select card_id, (reviewed_at at time zone 'UTC')::date::text as day, kind, count(*)::int as n, sum(rating)::int as ratings,
+      sum(duration_ms)::text as ms, count(*) filter (where exists (select 1 from card_reviews v where v.voids_id = r.id))::int as undone
+    from card_reviews r where ${mine} group by 1, 2, 3 order by 1, 2, 3`;
   await same(
-    'Books with an edition that opens',
-    before`select id, preferred_ebook_id as e, preferred_audiobook_id as a from books
-      where preferred_ebook_id is not null or preferred_audiobook_id is not null order by id`,
-    after`select book_id as id, preferred_ebook_id as e, preferred_audiobook_id as a from user_books
-      where user_id = ${me}::uuid order by book_id`,
+    'Reviews, by card and day (and those taken back)',
+    days(
+      before,
+      before`exists (select 1 from cards c join books b on b.id = c.book_id where c.id = r.card_id and b.owner_id = ${me}::uuid)`,
+    ),
+    days(after, after`r.user_id = ${me}::uuid`),
   );
-  await same(
-    'Settings',
-    before`select key, value from settings where key in ('newCardsPerDay', 'theme') order by key`,
-    after`select key, value from user_settings where user_id = ${me}::uuid order by key`,
-  );
+  const [r] =
+    await after`select count(*) filter (where kind = 'review')::int as reviews, count(*) filter (where kind = 'void')::int as undone,
+    count(distinct reviewed_at::date)::int as days from card_reviews where user_id = ${me}::uuid`;
+  say(`          (${n(r!.reviews)} reviews on ${n(r!.days)} days, ${n(r!.undone)} taken back)`);
+}
+
+/** What the owner does next, in both: review, take back, put aside, reword, on cards of every kind. */
+async function deeds(sql: postgres.Sql, me: string) {
+  const cards = await sql<{ id: string }[]>`
+    select id from (select c.id, c.state, row_number() over (partition by c.state, c.suspended order by md5(c.id::text)) as n
+      from cards c join books b on b.id = c.book_id where b.owner_id = ${me}::uuid and b.deleted_at is null) x
+    where n <= 15 order by n, state, id`;
+  const undo = { method: 'POST', url: '/review/undo' };
+  return cards.flatMap(({ id }, i) => {
+    const rate = (rating: string) => ({
+      method: 'POST',
+      url: `/review/${id}`,
+      body: { rating, durationMs: 1000 + i },
+    });
+    const change = (body: object) => ({ method: 'PATCH', url: `/cards/${id}`, body });
+    const rating = ['again', 'hard', 'good', 'easy'][i % 4]!;
+    return [
+      [rate(rating)],
+      [rate(rating), undo],
+      [rate('again'), rate(rating), undo],
+      [change({ suspended: true })],
+      [change({ suspended: false }), rate(rating)],
+      [rate(rating), undo, undo],
+      [change({ question: `Changed ${i}?` }), rate(rating), change({ suspended: true })],
+    ][i % 7]!;
+  });
 }
 
 // ---------------------------------------------------------------------------- the answers
@@ -407,7 +448,7 @@ function settle(a: { status: number; body: any }) {
   return a;
 }
 
-function compareAnswers(was: Answers, is: Answers) {
+function compareAnswers(was: Answers, is: Answers, but: string[] = []) {
   const all = Object.keys(was);
   let same = 0;
   const errors = new Map<string, number>();
@@ -417,7 +458,7 @@ function compareAnswers(was: Answers, is: Answers) {
       { status: number; body: unknown },
       { status: number; body: unknown },
     ];
-    const d = differences(settle(a), settle(b));
+    const d = differences(settle(a), settle(b)).filter((x) => !but.some((e) => x.at.endsWith(e)));
     if (!d.length) {
       same++;
       if (a.status !== 200)
@@ -490,41 +531,42 @@ try {
   if (!me) say('There is no account and there are no books, so there is nothing to compare.');
   else {
     await compareData(before.sql, after.sql, me.id);
+    say('\nWhat the owner has studied');
+    await compareStudy(before.sql, after.sql, me.id);
 
     say('\nWhat the owner is answered, by the version before and by this one');
     const q = await questions(before.sql, me.id, Number(opts.books));
-    // A transcript or read-along now shows only with every edition it is for, in the same book.
-    const lost = await before.sql<{ kind: string; why: string; trashed: boolean; n: number }[]>`
-      select i.kind, b.deleted_at is not null as trashed, count(*)::int as n,
-        case when cardinality(i.sources) = 0 then 'names no edition'
-          when exists (select 1 from unnest(i.sources) s where not exists (select 1 from editions e where e.id = s))
-            then 'is for an edition that is gone'
-          else 'is for an edition that is in another book now' end as why
-      from derived_items i join books b on b.id = i.book_id
-      where i.kind in ('transcript', 'read_along') and (cardinality(i.sources) = 0 or exists (
-        select 1 from unnest(i.sources) s where not exists (
-          select 1 from editions e where e.id = s and e.book_id = i.book_id)))
-      group by 1, 2, 4 order by 1, 4, 2`;
-    for (const l of lost)
-      say(
-        `  note    ${n(l.n)} × a ${l.kind.replace('_', '-')} that ${l.why}${l.trashed ? ' (its book is in the trash)' : ''}. This version leaves it out, so answers about it differ.`,
-      );
-    if (!lost.length)
-      say('  (No transcript or read-along is without its editions: none will be left out.)');
     const about = { session, token, now: Date.now(), urls: q.urls, tools: q.tools };
     t0 = performance.now();
-    const [was, is] = await Promise.all([
-      ask(
-        { ...about, code: old.dir, databaseUrl: at('before'), dir: path.join(work, 'files') },
-        'old',
-      ),
-      ask(
-        { ...about, code: SERVER, databaseUrl: at('after'), dir: path.join(work, 'files') },
-        'new',
-      ),
-    ]);
+    const both = (more: Partial<Questions> = {}) =>
+      Promise.all(
+        (
+          [
+            [old.dir, 'before'],
+            [SERVER, 'after'],
+          ] as const
+        ).map(([code, database]) =>
+          ask(
+            { ...about, ...more, code, databaseUrl: at(database), dir: path.join(work, 'files') },
+            database,
+          ),
+        ),
+      ) as Promise<[Answers, Answers]>;
+    const [was, is] = await both();
     say(`  (About ${n(q.books)} of ${n(q.total)} books one by one, and all lists. ${seconds(t0)})`);
     compareAnswers(was, is);
+
+    const acts = await deeds(before.sql, me.id);
+    say(
+      `\nAfter ${n(acts.length)} more reviews, undos and changes to cards, made with each version`,
+    );
+    const cards = /^\/(decks|study|review)/;
+    compareAnswers(
+      ...(await both({ acts, urls: q.urls.filter((u) => cards.test(u)), tools: [] })),
+      // (When a card was last changed is by the database's clock.)
+      ['.updatedAt'],
+    );
+    await compareStudy(before.sql, after.sql, me.id);
 
     if (opts.times) {
       say('\nHow long it takes, in ms (median of 15, one at a time)');
@@ -534,6 +576,9 @@ try {
         { id: string }[]
       >`select book_id as id from editions e join books b on b.id = e.book_id
         where b.deleted_at is null group by book_id order by count(*) desc, book_id limit 1`;
+      const [deck] = await before.sql<{ id: string }[]>`
+        select d.id from decks d join books b on b.id = d.book_id join cards c on c.deck_id = d.id
+        where b.deleted_at is null group by d.id order by count(*) desc, d.id limit 1`;
       const urls = {
         Home: '/library/home',
         'Books, first 60': '/books?limit=60',
@@ -545,6 +590,11 @@ try {
         'Search, a rare word': `/search?q=${encodeURIComponent(q.words.at(-1)!)}`,
         'Search in one book': `/search?q=${encodeURIComponent(q.words[0]!)}&bookId=${book!.id}`,
         'Study, summary': '/study/summary',
+        'Study, statistics': '/study/stats',
+        'Study, next card': '/review/next',
+        'Study, next card of one deck': `/review/next?deckId=${deck?.id}`,
+        Decks: '/decks',
+        'One deck': `/decks/${deck?.id}`,
       };
       const time = (code: string, database: string, name: string) =>
         ask(

@@ -1,6 +1,6 @@
 /**
- * For the rehearsal without a backup: fill a database, as it was before books had owners (migration 0013),
- * with a made-up library of any size. The same size always gives the same library, but for its ids.
+ * For the rehearsal without a backup: fill a database, as it was before cards had owners (migration 0014), with
+ * one person's made-up library of any size. The same size always gives the same library, but for its ids.
  */
 import type postgres from 'postgres';
 
@@ -29,18 +29,19 @@ export async function makeLibrary(sql: postgres.Sql, books: number): Promise<voi
     const id = (kind: string, n: string) =>
       `overlay(overlay(md5('${kind}' || ${n}) placing '4' from 13) placing '8' from 17)::uuid`;
     const q = (text: string) => tx.unsafe(text);
+    const me = id('user', "'1'");
 
-    await q(`insert into users (id, name, email, password_hash, created_at)
-      values (${id('user', "'1'")}, 'Ishmael', 'ishmael@example.test', 'x', now() - interval '400 days')`);
-    await q(`insert into sources (id, path, kind, label) values
-      (${id('source', "'1'")}, 'ebooks', 'folder', 'Ebooks'), (${id('source', "'2'")}, 'audio', 'folder', 'Audiobooks')`);
+    await q(`insert into users (id, name, email, password_hash, role, created_at)
+      values (${me}, 'Ishmael', 'ishmael@example.test', 'x', 'owner', now() - interval '400 days')`);
+    await q(`insert into sources (id, user_id, path, kind, label) values
+      (${id('source', "'1'")}, ${me}, 'ebooks', 'folder', 'Ebooks'), (${id('source', "'2'")}, ${me}, 'audio', 'folder', 'Audiobooks')`);
     const authors = Math.max(1, Math.round(books / 3));
     await q(`insert into authors (id, name, sort_name, norm_name)
       select ${id('author', 'n')}, initcap(pg_temp.say(n, 2)) || ' ' || n, initcap(pg_temp.say(n, 1)) || ' ' || n, 'author ' || n
       from generate_series(1, ${authors}) n`);
-    await q(`insert into books (id, title, sort_title, norm_title, norm_author, description, series_name, series_index,
+    await q(`insert into books (id, owner_id, title, sort_title, norm_title, norm_author, description, series_name, series_index,
         folder, cover_color, created_at, deleted_at)
-      select ${id('book', 'n')}, t, t, lower(t), 'author ' || 1 + n % ${authors}, pg_temp.say(n + 7, 40),
+      select ${id('book', 'n')}, ${me}, t, t, lower(t), 'author ' || 1 + n % ${authors}, pg_temp.say(n + 7, 40),
         case when n % 5 = 0 then 'Series ' || n / 25 end, case when n % 5 = 0 then n / 5 % 5 end,
         'Author/' || n, '#333333', now() - n * interval '1 hour', case when n % 100 = 0 then now() - n * interval '1 minute' end
       from (select n, initcap(pg_temp.say(n + 100000, 3)) || ' ' || n as t from generate_series(1, ${books}) n) x`);
@@ -74,12 +75,9 @@ export async function makeLibrary(sql: postgres.Sql, books: number): Promise<voi
         from generate_series(1, ${books}) n ${only}`);
     }
     // Which one opens: chosen for the books with two.
-    await q(
-      `update books b set preferred_ebook_id = e.id from editions e where e.book_id = b.id and e.format = 'pdf'`,
-    );
-    await q(
-      `update books b set preferred_audiobook_id = e.id from editions e where e.book_id = b.id and e.format = 'mp3'`,
-    );
+    await q(`insert into user_books (user_id, book_id, preferred_ebook_id, preferred_audiobook_id)
+      select ${me}, book_id, (array_agg(id) filter (where format = 'pdf'))[1], (array_agg(id) filter (where format = 'mp3'))[1]
+      from editions where format in ('pdf', 'mp3') group by book_id`);
     // (Every book has a word that no other has.)
     const paragraphs = Math.min(400, Math.max(40, Math.round(360_000 / books)));
     await q(`insert into text_segments (edition_id, spine_index, spine_href, para, chapter_label, text)
@@ -88,28 +86,38 @@ export async function makeLibrary(sql: postgres.Sql, books: number): Promise<voi
       from generate_series(1, ${books}) n, generate_series(0, ${paragraphs - 1}) p`);
 
     // Reading: a place in one of three books, shelves, cards with reviews, notes, transcripts and read-along.
-    await q(`insert into progress (edition_id, locator, fraction, label, updated_at, device)
-      select e.id, jsonb_build_object('editionId', e.id, 'fraction', f), f, 'Chapter 1', now() - n * interval '3 hours' - case when e.kind = 'audiobook' then interval '20 minutes' else '0' end
+    await q(`insert into progress (user_id, edition_id, locator, fraction, label, updated_at, device)
+      select ${me}, e.id, jsonb_build_object('editionId', e.id, 'fraction', f), f, 'Chapter 1', now() - n * interval '3 hours' - case when e.kind = 'audiobook' then interval '20 minutes' else '0' end
           - case when e.format in ('mp3', 'pdf') then interval '5 minutes' else '0' end, 'Phone'
       from (select n, (n % 100) / 100.0 as f from generate_series(1, ${books}) n where n % 3 = 0) x
         join editions e on e.book_id = ${id('book', 'n')}`);
-    await q(
-      `insert into shelves (id, name) select ${id('shelf', 'n')}, 'Shelf ' || n from generate_series(1, 12) n`,
-    );
+    await q(`insert into shelves (id, user_id, name)
+      select ${id('shelf', 'n')}, ${me}, 'Shelf ' || n from generate_series(1, 12) n`);
     await q(`insert into shelf_books (shelf_id, book_id) select ${id('shelf', '1 + n % 12')}, ${id('book', 'n')}
       from generate_series(1, ${books}) n where n % 2 = 0`);
     await q(`insert into decks (id, book_id) select ${id('deck', 'n')}, ${id('book', 'n')}
       from generate_series(1, ${books}) n where n % 4 = 0`);
-    await q(`insert into cards (id, deck_id, book_id, question, answer, state, due, stability, difficulty, reps, created_at)
+    // Cards in every state, one in eleven put aside.
+    await q(`insert into cards (id, deck_id, book_id, question, answer, source, suspended, state, due, stability, difficulty,
+        scheduled_days, learning_steps, reps, lapses, last_review, created_at)
       select ${id('card', "n || '-' || c")}, ${id('deck', 'n')}, ${id('book', 'n')}, pg_temp.say(n + c, 8) || '?', pg_temp.say(n - c, 12),
-        c % 4, now() + (c - 10) * interval '1 day', c % 4 * 2.5, case when c % 4 = 0 then 0 else 5 end, c % 4,
+        case when c % 2 = 0 then jsonb_build_object('label', 'Chapter 1', 'locator', jsonb_build_object('editionId', ${id('ebook', 'n')})) end,
+        (n + c) % 11 = 0, s, now() + (c - 10) * interval '1 day' + n * interval '1 second', s * (2.5 + n / 7.0 + c / 13.0),
+        case when s = 0 then 0 else 5 + c / 17.0 end, s * c, s % 2, case when s = 0 then 0 else 1 + (n + c) % 7 end,
+        case when s = 3 then 1 + c % 3 else 0 end, case when s > 0 then now() - c * interval '1 day' end,
         now() - (n * 20 + c) * interval '1 minute'
-      from generate_series(1, ${books}) n, generate_series(1, 20) c where n % 4 = 0`);
+      from (select n, c, c % 4 as s from generate_series(1, ${books}) n, generate_series(1, 20) c where n % 4 = 0) x`);
+    // As many reviews as each says it has had, spread over months; one in nine was taken back.
     await q(`insert into card_reviews (card_id, kind, rating, state_before, prev, duration_ms, reviewed_at)
-      select id, 'review', 3, 0, '{"state": 0}', 2000, now() - interval '1 day' * (row_number() over (order by id) % 60)
-      from cards where state > 0`);
-    await q(`insert into needs_look (book_id, kind, title, reason, source_label, action)
-      select id, 'duplicate', title, 'Looks like a second copy', 'Ebooks', 'merge' from books order by id limit ${Math.ceil(books / 50)}`);
+      select id, 'review', 1 + (reps + r) % 4, before, jsonb_build_object('state', before, 'due', '2026-01-01T00:00:00.000Z',
+          'stability', r * 1.5, 'difficulty', 5, 'scheduledDays', r, 'learningSteps', 0, 'reps', r - 1, 'lapses', 0, 'lastReview', null),
+        1000 + r * 700, last_review - (reps - r) * interval '9 days'
+      from (select c.*, r, case when r = 1 then 0 when r = 2 then 1 else 2 + (r + reps) % 2 end as before
+        from cards c, generate_series(1, c.reps) r) x order by 7, 1`);
+    await q(`insert into card_reviews (card_id, kind, voids_id, reviewed_at)
+      select card_id, 'void', id, reviewed_at + interval '5 seconds' from card_reviews where id % 9 = 0 order by id`);
+    await q(`insert into needs_look (user_id, book_id, kind, title, reason, source_label, action)
+      select ${me}, id, 'duplicate', title, 'Looks like a second copy', 'Ebooks', 'merge' from books order by id limit ${Math.ceil(books / 50)}`);
     for (const [kind, format, only, sources] of [
       ['summary', 'markdown', 'n % 6 = 0', id('ebook', 'n')],
       ['transcript', 'json', 'n % 5 = 0', id('audio', 'n')],
@@ -129,15 +137,15 @@ export async function makeLibrary(sql: postgres.Sql, books: number): Promise<voi
         select ${id(kind, 'n')}, 1, '{"madeBy": "librarian", "agent": "Agent"}', '${format}', ${body}, 100
         from generate_series(1, ${books}) n where ${only}`);
     }
-    await q(
-      `insert into settings (key, value) values ('newCardsPerDay', '15'), ('theme', '"dark"')`,
-    );
+    await q(`insert into user_settings (user_id, key, value)
+      values (${me}, 'newCardsPerDay', '15'), (${me}, 'theme', '"dark"')`);
   });
 }
 
 /**
- * One more person, once books have owners: every twentieth edition is theirs, on a book that is shared, and they
- * have places and a shelf. (Nothing in the app can do this yet.)
+ * One more person, on this version: every twentieth edition is theirs, on a book that is shared, and they have
+ * places and a shelf. They study the shared books' decks, and have a deck of their own, shared too, on every other
+ * one. (Nothing in the app can do this yet.)
  */
 export async function addSomeone(sql: postgres.Sql): Promise<{ editions: number; id: string }> {
   return sql.begin(async (tx) => {
@@ -156,6 +164,18 @@ export async function addSomeone(sql: postgres.Sql): Promise<{ editions: number;
       insert into shelves (user_id, name) values (${u!.id}::uuid, 'Theirs') returning id`;
     await tx`insert into shelf_books (shelf_id, book_id)
       select ${s!.id}::uuid, id from books where shared_at is not null`;
+    await tx`update decks d set shared_at = now() from books b where b.id = d.book_id and b.shared_at is not null`;
+    await tx`insert into card_states (user_id, card_id, state, due, stability, difficulty, reps, last_review)
+      select ${u!.id}::uuid, c.id, 2, now() + interval '3 days', 4, 5, 3, now() from cards c join decks d on d.id = c.deck_id
+      where d.shared_at is not null`;
+    await tx`insert into card_reviews (user_id, card_id, kind, rating, state_before, prev, duration_ms, reviewed_at)
+      select user_id, card_id, 'review', 3, 2, '{}', 900, now() - r * interval '7 days' from card_states, generate_series(1, 3) r
+      where user_id = ${u!.id}::uuid`;
+    await tx`insert into decks (book_id, owner_id, shared_at)
+      select book_id, ${u!.id}::uuid, now() from (
+        select id as book_id, row_number() over (order by id) as n from books where shared_at is not null) x where n % 2 = 0`;
+    await tx`insert into cards (deck_id, book_id, question, answer)
+      select id, book_id, 'Pip’s ' || n || '?', 'Yes' from decks, generate_series(1, 10) n where owner_id = ${u!.id}::uuid`;
     return { editions: theirs.length, id: u!.id };
   });
 }

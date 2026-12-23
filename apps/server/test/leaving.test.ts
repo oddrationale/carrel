@@ -283,6 +283,8 @@ describe('the thirty days', () => {
     await removedFor(40);
     await removePerson(owner.ctx, third.id);
     await ctx.sql`update users set removed_at = now() - interval '31 days' where id = ${third.id}`;
+    const [job] = await ctx.sql`insert into jobs (kind, status, label, user_id)
+      values ('import', 'running', 'Adding', ${other.id}) returning id`;
     // Something of Pip's can't be deleted.
     await ctx.sql.unsafe(`create function stay() returns trigger language plpgsql as $$ begin
       if old.id = '${own}' then raise exception 'Not now.'; end if; return old; end $$;
@@ -294,6 +296,10 @@ describe('the thirty days', () => {
       ).toEqual([other.id]);
       await filesAreRight({ strays: true, s3 });
       expect(existsSync(ownFolder)).toBe(true);
+      // What was still being added for them isn't any more.
+      expect((await ctx.sql`select status from jobs where id = ${job!.id}`)[0]!.status).toBe(
+        'cancelled',
+      );
     } finally {
       await ctx.sql.unsafe('drop trigger stay on books; drop function stay()');
     }

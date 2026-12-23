@@ -100,7 +100,14 @@ describe('a folder for someone', () => {
     });
     await scan(s.id);
     expect(spy).toHaveBeenCalledTimes(1);
+    // Nothing is wrong with it, and it isn't looked at again.
+    const state = async () => ({
+      ...(await ctx.sql`select status, error, last_scan_at from sources where id = ${s.id}`)[0]!,
+    });
+    const waiting = await state();
+    expect(waiting).toMatchObject({ status: 'idle', error: null });
     expect(await scan(s.id)).toMatchObject({ imported: 0 });
+    expect(await state()).toEqual(waiting);
     vi.restoreAllMocks();
     await expect(asOwner('POST', '/sources/scan', { sourceId: s.id })).rejects.toThrow(
       'person_removed',

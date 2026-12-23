@@ -2,7 +2,7 @@
  * Adding books from the browser, and what keeps one member from filling the disk or keeping the worker busy for
  * everyone: how much of theirs can wait, a disk that is nearly full, and whose turn it is.
  */
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   afterAll,
@@ -112,6 +112,32 @@ describe('what a member can have waiting to be added', () => {
     expect(await codeOf(upload(asOther, 200))).toBe('413 too_much_waiting');
     rmSync(uploadDirOf(ctx), { recursive: true });
     expect(await codeOf(upload(asOther, 4900))).toBe('fine');
+  });
+
+  it('what is added while they send more makes room for that too', async () => {
+    LIMITS.waitingBytes = 5000;
+    await upload(asOther, 3000);
+    // A slow one, and meanwhile the first is added.
+    let more!: ReadableStreamDefaultController<Uint8Array>;
+    const slow = app.request('/api/v1/uploads?name=b.epub', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${other.session}` },
+      body: new ReadableStream<Uint8Array>({ start: (to) => void (more = to) }),
+      duplex: 'half',
+    } as RequestInit);
+    more.enqueue(Buffer.alloc(1500, 1));
+    await vi.waitFor(() =>
+      expect(
+        readdirSync(uploadDirOf(ctx))
+          .filter((f) => f.endsWith('.partial'))
+          .map((f) => statSync(path.join(uploadDirOf(ctx), f)).size),
+      ).toEqual([1500]),
+    );
+    for (const f of readdirSync(uploadDirOf(ctx)))
+      if (!f.endsWith('.partial')) rmSync(path.join(uploadDirOf(ctx), f));
+    more.enqueue(Buffer.alloc(1500, 1));
+    more.close();
+    expect((await slow).status).toBe(201);
   });
 
   it('counts what they are sending at the same time', async () => {

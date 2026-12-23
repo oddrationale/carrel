@@ -455,7 +455,9 @@ describe('bringing someone back', () => {
 
   it('nothing that got in while they were away comes to life', async () => {
     const p = await withAccess(c, other.id);
+    const code = await makeRecoveryCode(system(c), other.id);
     await removedFor(1);
+    expect((await useCode(code)).status).toBe(400);
     expect((await back(other)).status).toBe(200);
     for (const key of [p.session, p.writeToken])
       expect((await call('GET', 'me', undefined, key)).status).toBe(401);

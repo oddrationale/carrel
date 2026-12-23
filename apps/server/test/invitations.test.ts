@@ -290,7 +290,7 @@ describe('an invitation that doesn’t work', () => {
     const answers = await Promise.all(
       all.map(([email, emailCode]) => accept(code, { email, emailCode })),
     );
-    expect(answers.map((r) => r.status).toSorted()).toEqual([200, 400, 400]);
+    expect(answers.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 400, 400]);
     for (const r of answers) if (r.status !== 200) expect(r).toMatchObject(USELESS);
     expect(await count()).toBe(n + 1);
   });
@@ -432,6 +432,15 @@ describe('the address of an invitation', () => {
     ]);
     expect(both.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 409]);
     expect(await count()).toBe(4);
+  });
+
+  it('one that goes to an address is over once its person came in with another', async () => {
+    const a = await invited({ email: undefined, name: 'A' });
+    const b = await invited({ name: 'B' });
+    await invited({ email: 'pip@example.org', name: 'Pip' });
+    expect((await accept(a.code, { emailCode: await proof(a.code, QUEEQUEG) })).status).toBe(200);
+    expect((await people()).invitations.map((i: { name: string }) => i.name)).toEqual(['Pip']);
+    expect(await look(b.code)).toMatchObject(USELESS);
   });
 });
 

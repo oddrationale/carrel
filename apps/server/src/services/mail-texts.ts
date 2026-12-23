@@ -57,16 +57,18 @@ export function compose(config: Pick<Config, 'publicUrl' | 'serverName'>, l: Let
 
 type For = Pick<Config, 'publicUrl' | 'serverName'>;
 
+// The code is in the subject too, where mail apps look for one to offer a "Copy code" button, and it keeps them
+// from piling the emails into one conversation. Never anything that signs in by itself: no link, no long code.
 export const signInMail = (config: For, m: { code: string; link: string; minutes: number }) =>
   compose(config, {
     about: 'sign-in',
-    subject: 'Sign in to Carrel',
-    intro: 'Your code for signing in to Carrel:',
+    subject: `Your Carrel verification code: ${m.code}`,
+    intro: 'Your Carrel verification code for signing in:',
     code: m.code,
-    what: 'Enter it on the screen where you typed your address. Or open this link and press “Sign in” there:',
+    what: 'Enter it where you typed your address, or open this link and press “Sign in”:',
     link: { label: 'Sign in to Carrel', url: m.link },
     notes: [
-      `Either works once, for ${m.minutes} minutes. Don’t pass them on: they open your library.`,
+      `Either works once, for ${m.minutes} minutes. Don’t pass them on.`,
       'If you didn’t ask for this, you don’t have to do anything.',
     ],
   });
@@ -74,8 +76,8 @@ export const signInMail = (config: For, m: { code: string; link: string; minutes
 export const confirmMail = (config: For, m: { code: string; minutes: number }) =>
   compose(config, {
     about: 'address',
-    subject: 'Confirm your address for Carrel',
-    intro: 'Email from your Carrel server arrives here. This code confirms the address:',
+    subject: `Carrel address verification code: ${m.code}`,
+    intro: 'Your verification code to confirm this address for Carrel:',
     code: m.code,
     what: 'Enter it in Carrel, where you asked for this email.',
     notes: [

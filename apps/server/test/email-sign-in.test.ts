@@ -147,9 +147,7 @@ describe('an email to sign in with', () => {
   it('has a 6-digit code for the screen that asked, once', async () => {
     const { request, code, got } = await asked();
     expect(got.to).toEqual([owner.email]);
-    expect(headerOf(got, 'Subject')).toBe('Sign in to Carrel');
-    // (Not where a locked phone shows it.)
-    expect(got.raw.split('\r\n\r\n')[0]).not.toContain(code);
+    expect(headerOf(got, 'Subject')).toBe(`Your Carrel verification code: ${code}`);
     const res = await enter(
       request,
       ` ${code.slice(0, 3)} ${code.slice(3)} `,
@@ -226,7 +224,10 @@ describe('an email to sign in with', () => {
     expect((await enter(request, code)).status).toBe(200);
   });
 
-  it('leaves nothing of itself in the log or the database', async () => {
+  it('leaves nothing of itself in the log, the database or a job', async () => {
+    // (The subject has the code in it.)
+    const enqueue = vi.fn(async () => null);
+    app = createApp({ ...ctx, enqueue, config: { ...ctx.config, mail: mail.config() } });
     const { request, code, link } = await asked();
     await enter(request, otherThan(code));
     const rows = JSON.stringify(await ctx.sql`select * from sign_in_codes`);
@@ -240,6 +241,7 @@ describe('an email to sign in with', () => {
     await enter(request, code);
     expect(logged).toContain('signed in with a code from an email');
     expect(logged).not.toContain(owner.email);
+    expect(enqueue).not.toHaveBeenCalled();
   });
 });
 
@@ -904,7 +906,9 @@ describe('turning passwords off', () => {
     expect((await login({}, { email: 'new@example.test' })).status).toBe(403);
     const res = await askFor('new@example.test');
     await vi.waitFor(() => expect(mail.received).toHaveLength(3));
-    const mine = mail.received.find((m) => m.raw.includes('Sign in to Carrel'))!;
+    const mine = mail.received.find((m) =>
+      headerOf(m, 'Subject')?.startsWith('Your Carrel verification code'),
+    )!;
     expect((await enter(res.json.request, codeOf(mine))).status).toBe(200);
   });
 });

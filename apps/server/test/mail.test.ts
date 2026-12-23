@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { loadConfig, mailFromEnv } from '../src/config.js';
 import { Mailer, MOST_A_DAY, MOST_FOR_STRANGERS } from '../src/services/mail.js';
-import { compose, signInMail } from '../src/services/mail-texts.js';
+import { compose, confirmMail, signInMail } from '../src/services/mail-texts.js';
 import { FakeMail, headerOf, htmlOf, textOf, type Mode } from './fake-mail.js';
 
 const good = {
@@ -87,13 +87,28 @@ describe('an email', () => {
       link: 'https://books.example.com/code#ABCD-EFGH-JKMN',
       minutes: 15,
     });
-    expect(mail.subject).toBe('Sign in to Carrel');
+    expect(mail.subject).toBe('Your Carrel verification code: 012345');
     expect(mail.text).toMatch(/^012345$/m);
     expect(mail.text).toMatch(/^https:\/\/books\.example\.com\/code#ABCD-EFGH-JKMN$/m);
     expect(mail.html).toContain('href="https://books.example.com/code#ABCD-EFGH-JKMN"');
     expect(mail.html).not.toMatch(/<img|<link|<script|url\(|src=|@import/i);
     // The only address in it is the button's.
     expect(mail.html.match(/https?:/g)).toHaveLength(1);
+  });
+  it('has the code in the subject and at the top, and nothing else that signs in', () => {
+    const link = 'https://books.example.com/code#ABCD-EFGH-JKMN';
+    for (const mail of [
+      signInMail(config, { code: '012345', link, minutes: 15 }),
+      confirmMail(config, { code: '012345', minutes: 15 }),
+    ]) {
+      expect(mail.subject).toMatch(/verification code: 012345$/);
+      expect(mail.subject).not.toMatch(/https?:|#|[A-Z0-9]{4}-[A-Z0-9]{4}/);
+      expect(mail.text.split('\n\n').slice(0, 2)).toEqual([
+        expect.stringContaining('verification code'),
+        '012345',
+      ]);
+      expect(mail.html).toContain('>012345</p>');
+    }
   });
   it('shows text as text', () => {
     const mail = compose(
@@ -117,7 +132,9 @@ describe('an email', () => {
 
 describe('sending', () => {
   const server = new FakeMail();
-  const mail = { about: 'test', subject: 'Hello', text: 'The code\n\n123456\n', html: '<p>Hi</p>' };
+  // A subject with a code in it, like the real ones: it may be in no log and no error either.
+  const subject = 'Your Carrel verification code: 123456';
+  const mail = { about: 'test', subject, text: 'The code\n\n123456\n', html: '<p>Hi</p>' };
   let printed = '';
   beforeAll(() => server.start());
   afterAll(() => server.stop());
@@ -146,7 +163,7 @@ describe('sending', () => {
     });
     expect(textOf(got)).toBe('The code\n\n123456\n');
     expect(htmlOf(got)).toContain('<p>Hi</p>');
-    expect(headerOf(got, 'Subject')).toBe('Hello');
+    expect(headerOf(got, 'Subject')).toBe(subject);
     expect(headerOf(got, 'From')).toBe('Carrel <carrel@example.com>');
     expect(headerOf(got, 'Auto-Submitted')).toBe('auto-generated');
     expect(server.lines.find((l) => l.startsWith('AUTH'))).toBeTruthy();

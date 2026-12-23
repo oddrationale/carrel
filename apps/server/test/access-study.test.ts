@@ -303,12 +303,21 @@ describe('a deck that isn’t shared, or whose book isn’t', () => {
   it.each(HIDE)('is gone for others when %s, with what they did kept', async (_why, hide) => {
     const card = await reviewed();
     await review(asOther, card, 'good');
+    const comesUp = (when: Date) =>
+      ctx.sql`update card_states set due = ${when} where user_id = ${ids.other}::uuid`;
+    const longAgo = new Date(Date.UTC(2026, 0, 1));
+    await comesUp(longAgo);
     const mine = await studyOf(asOther, other);
+    expect(mine['/study/summary'].due).toBe(2);
     const stats = await asOther('GET', '/study/stats');
     await hide();
+    // Neither as due, nor as what comes up next.
+    for (const when of [new Date(Date.now() + 3_600_000), longAgo]) {
+      await comesUp(when);
+      expect(await asOther('GET', '/study/summary')).toEqual({ due: 0, minutes: 0, fromBooks: [] });
+    }
     const all = await everyRow();
     expect((await asOther('GET', '/decks')).items).toEqual([]);
-    expect(await asOther('GET', '/study/summary')).toEqual({ due: 0, minutes: 0, fromBooks: [] });
     for (const next of ['/review/next', `/review/next?deckId=${library.deck}`])
       expect(await asOther('GET', next)).toMatchObject({ item: null, remaining: 0 });
     // (What they did today still counts, and gives nothing away.)
@@ -340,6 +349,27 @@ describe('a deck that isn’t shared, or whose book isn’t', () => {
     await ctx.sql`update decks set shared_at = now() where id = ${library.deck}::uuid`;
     await ctx.sql`update books set shared_at = now(), deleted_at = null where id = ${library.book}::uuid`;
     expect(await studyOf(asOther, other)).toEqual(mine);
+  });
+});
+
+describe('what comes up next, and decks without cards', () => {
+  it('leaves out cards of a book one can’t see any more', async () => {
+    const make = { bookId: library.other, question: 'Pip’s?', answer: 'Yes' };
+    await review(asOther, (await asOther('POST', '/cards', make)).id, 'good');
+    await review(asOther, await reviewed(), 'good');
+    await asOther('PATCH', `/cards/${library.card}`, { suspended: true });
+    await ctx.sql`update card_states set due = now() + interval '1 hour' where user_id = ${ids.other}::uuid`;
+    expect((await asOther('GET', '/study/summary')).soon).toMatchObject({ count: 2 });
+    await ctx.sql`update books set shared_at = null where id = ${library.book}::uuid`;
+    expect((await asOther('GET', '/study/summary')).soon).toMatchObject({ count: 1 });
+  });
+
+  it('says nothing of someone’s shared deck until it has cards', async () => {
+    await asOwner('GET', `/books/${library.other}`);
+    await ctx.sql`update decks set shared_at = now() where book_id = ${library.other}::uuid`;
+    expect((await asOther('GET', '/decks')).items.map((d: any) => d.id)).toEqual([library.deck]);
+    const agent = await connectAs(other.readToken);
+    expect((await use(agent, 'get_deck', { book_id: library.other })).isError).toBe(true);
   });
 });
 
@@ -605,21 +635,23 @@ describe('notes on a book someone shared', () => {
     await ctx.sql`update editions set shared_at = now() where id = ${added.edition}::uuid`;
     expect((await asThird('GET', `/derived/${id}`)).sources).toHaveLength(2);
     expect((await cardOf(asThird, card.id, card.deckId)).source.locator).toEqual(at(5));
+    // What they made of it themselves goes on naming it.
+    const thirds = await save(asThird, 'Also heard', { sources: [added.edition] });
+    await ctx.sql`update editions set shared_at = null where id = ${added.edition}::uuid`;
+    expect((await asThird('GET', `/derived/${thirds}`)).sources).toEqual([added.edition]);
   });
 
   it('stay when the book’s owner removes the edition they are about', async () => {
-    const scope = { editionId: library.extra, chapter: 'One' };
+    const at = { editionId: library.extra, fraction: 0.1 };
+    const scope = { editionId: library.extra, chapter: 'One', start: at, end: at };
     const [pips, mine] = [
       await save(asOther, 'Pip’s', { sources: [library.extra], scope }),
       await save(asOwner, 'Mine', { sources: [library.extra], scope }),
     ];
     await asOwner('DELETE', `/editions/${library.extra}`);
-    expect(await asOther('GET', `/derived/${pips}`)).toMatchObject({
-      title: 'Pip’s',
-      sources: [],
-      scope: { chapter: 'One' },
-      body: 'Pip’s, all of it.',
-    });
+    const left = await asOther('GET', `/derived/${pips}`);
+    expect(left).toMatchObject({ title: 'Pip’s', sources: [], body: 'Pip’s, all of it.' });
+    expect(left.scope).toEqual({ chapter: 'One' });
     await refused(asOwner('GET', `/derived/${mine}`), 404);
   });
 });

@@ -3,7 +3,17 @@
  * back up, change the data, restore; a broken file changes nothing; daily/weekly retention; and the
  * off-server copy through a fake S3 bucket (one PUT and a multipart upload).
  */
-import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
@@ -13,6 +23,7 @@ import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { forPerson, type AppCtx } from '../src/services/context.js';
 import { addAccount, owner, system } from './people.js';
 import {
+  failInterrupted,
   pgConnection,
   pruneBackups,
   requestBackup,
@@ -105,6 +116,8 @@ describe('backups', () => {
     ).toEqual(['Sea stories']);
     const [left] = await ctx.sql<{ t: string | null }[]>`select to_regclass('leftover')::text as t`;
     expect(left!.t).toBeNull();
+    // It was being made when it was saved, so it would be in the way of the next one.
+    expect(await failInterrupted(ctx)).toBe(1);
     // Migrations are recorded, so the next start doesn't re-run them.
     await runMigrations(ctx.config.databaseUrl, ctx.config.migrationsDir);
   });
@@ -245,6 +258,85 @@ describe('backups', () => {
     db = connect(ctx.config.databaseUrl, { max: 2 });
     ctx = { ...ctx, sql: db.sql };
     expect((await ctx.sql`select name from shelves`).length).toBe(1);
+  });
+
+  describe('when a worker stops in the middle of one', () => {
+    /** A worker with its own connections, whose pg_dump goes on until `finish()` or `die()`. */
+    async function busyWorker() {
+      const bin = mkdtempSync(path.join(root, 'bin-'));
+      const go = path.join(bin, 'go');
+      const script = `#!/bin/sh\nuntil [ -e '${go}' ]; do sleep 0.05; done\n[ -s '${go}' ] && exit 1\nfor a; do case $a in --file=*) echo dump > "\${a#--file=}";; esac; done\n`;
+      writeFileSync(path.join(bin, 'pg_dump'), script);
+      chmodSync(path.join(bin, 'pg_dump'), 0o755);
+      const own = connect(ctx.config.databaseUrl, { max: 3 });
+      const worker = system({ sql: own.sql, config: { ...ctx.config, pgBinDir: bin } });
+      await ctx.sql`delete from backups`;
+      const { id } = await requestBackup(await owner(ctx));
+      const result = runBackup(worker, id).catch((e: unknown) => e);
+      await expect.poll(() => statusOf(id)).toBe('running');
+      return {
+        id,
+        own,
+        result,
+        finish: () => writeFileSync(go, ''),
+        die: () => {
+          // In one step, so that it isn't seen while it is still empty.
+          writeFileSync(`${go}.new`, 'die');
+          renameSync(`${go}.new`, go);
+        },
+      };
+    }
+    const statusOf = async (id: string) =>
+      (await ctx.sql<{ status: string }[]>`select status from backups where id = ${id}::uuid`)[0]
+        ?.status;
+
+    it('leaves one alone that is still being made, also when another worker starts', async () => {
+      const { id, own, result, finish } = await busyWorker();
+      expect(await failInterrupted(ctx)).toBe(0);
+      expect((await requestBackup(await owner(ctx))).id).toBe(id);
+      expect(await scheduledBackup(system(ctx))).toBeNull();
+      expect(await statusOf(id)).toBe('running');
+      finish();
+      expect(await result).toMatchObject({ id, status: 'done' });
+      expect(await failInterrupted(ctx)).toBe(0);
+      expect(await statusOf(id)).toBe('done');
+      await own.close();
+    });
+
+    it('makes a new one at once when the worker is gone, and deletes no file', async () => {
+      const { id, own, result, die } = await busyWorker();
+      mkdirSync(ctx.config.backupDir, { recursive: true });
+      const partial = path.join(ctx.config.backupDir, 'carrel-cut-off.dump.partial');
+      writeFileSync(partial, 'half');
+      // As when the process is killed: Postgres sees its connections end.
+      await own.sql.end({ timeout: 0 });
+      die();
+      await result;
+      let next = id;
+      await expect
+        .poll(async () => (next = (await requestBackup(await owner(ctx))).id))
+        .not.toBe(id);
+      expect(await statusOf(id)).toBe('failed');
+      expect((await runBackup(system(ctx), next)).status).toBe('done');
+      expect(existsSync(partial)).toBe(true);
+      expect(await statusOf(id)).toBe('failed');
+      rmSync(partial);
+    });
+
+    it('leaves one alone that a worker from before the lock is making', async () => {
+      await ctx.sql`delete from backups`;
+      const [row] = await ctx.sql<{ id: string }[]>`
+        insert into backups (kind, status) values ('daily', 'running') returning id`;
+      const dump = postgres(ctx.config.databaseUrl, {
+        max: 1,
+        connection: { application_name: 'pg_dump' },
+      });
+      await dump`select 1`;
+      expect(await failInterrupted(ctx)).toBe(0);
+      await dump.end();
+      await expect.poll(() => failInterrupted(ctx)).toBe(1);
+      expect(await statusOf(row!.id)).toBe('failed');
+    });
   });
 
   it('keeps the newest daily and weekly backups', async () => {

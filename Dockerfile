@@ -42,7 +42,7 @@ RUN pnpm --filter @carrel/server deploy --prod /out/server \
 FROM ${NODE_IMAGE} AS runtime
 # The release this source comes from, or what the release workflow sets; shown by GET /api/v1/status.
 # x-release-please-start-version
-ARG CARREL_VERSION=0.4.0
+ARG CARREL_VERSION=0.5.0
 # x-release-please-end
 LABEL org.opencontainers.image.source="https://github.com/oddrationale/carrel" \
       org.opencontainers.image.licenses="MIT"

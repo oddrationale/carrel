@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.1](https://github.com/oddrationale/carrel/compare/v0.5.0...v0.5.1) (2026-12-23)
+
+
+### Fixed
+
+* **web:** Keep invitation links ready after reload ([#135](https://github.com/oddrationale/carrel/issues/135)) ([54b8ff7](https://github.com/oddrationale/carrel/commit/54b8ff7037f645cfef18701f02d93a0e29fc482d))
+* **web:** Retry missing uploads ([#136](https://github.com/oddrationale/carrel/issues/136)) ([7174b4b](https://github.com/oddrationale/carrel/commit/7174b4b97f13fcc25ce5ae1e9d8eafdec5a757f9))
+
 ## [0.5.0](https://github.com/oddrationale/carrel/compare/v0.4.0...v0.5.0) (2026-12-23)
 
 

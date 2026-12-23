@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { CircleAlert, ExternalLink } from 'lucide-react';
@@ -8,7 +8,7 @@ import { InstallSteps } from '../components/InstallHint';
 import { DeviceCode } from '../components/OneTimeCode';
 import { EmailCodeField } from '../components/EmailCode';
 import { isIOS, isStandalone } from '../lib/ios';
-import { loadDraft, saveDraft } from '../lib/invitation-draft';
+import { loadDraft, saveDraft, type InvitationDraft } from '../lib/invitation-draft';
 import { forgetSending } from '../lib/upload';
 import { AuthFrame, CODE_INPUT, deviceName, FormError } from './auth';
 
@@ -22,24 +22,36 @@ const APP = 'https://github.com/oddrationale/carrel/releases/latest';
 export function InvitePage() {
   const hash = useLocation({ select: (l) => (l.pathname === '/invite' ? l.hash : '') });
   const navigate = useNavigate();
-  const [draft, setDraft] = useState(loadDraft);
-  const [code, setCode] = useState(hash || draft?.code || '');
-  const [fromLink, setFromLink] = useState(!!hash);
+  const [saved, setSaved] = useState(loadDraft);
+  const [code, setCode] = useState(hash || saved?.code || '');
+  const draft = saved?.details ? saved : null;
+  const fromLink = !!hash || (!!saved && !draft);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const keep = (d: typeof draft) => {
+  const revision = useRef(0);
+  const current = revision.current;
+  const keep = (d: InvitationDraft | null) => {
+    // A response for an earlier link must not replace the one open now.
+    if (current !== revision.current) return false;
     saveDraft(d);
-    setDraft(d);
+    setSaved(d);
+    setCode('');
+    return true;
+  };
+  const refused = (message: string) => {
+    if (keep(null)) setError(message);
   };
 
-  // Out of the address, so it isn't kept in the history or shown to whoever looks on.
-  useEffect(() => {
+  // Keep the code in this tab before replacing the history entry that brought it here.
+  useLayoutEffect(() => {
     if (!hash) return;
+    revision.current += 1;
+    const pending = { code: hash };
+    saveDraft(pending);
+    setSaved(pending);
     setCode(hash);
-    setFromLink(true);
     setError(null);
-    saveDraft(null);
-    setDraft(null);
+    setBusy(false);
     void navigate({ to: '/invite', hash: '', replace: true });
   }, [hash, navigate]);
 
@@ -52,24 +64,15 @@ export function InvitePage() {
       const details = await api.lookAtInvitation(code);
       keep({ code, details, name: details.name, email: details.email ?? '' });
     } catch (err) {
-      setError(errorMessage(err));
+      if (current !== revision.current) return;
+      if (err instanceof ApiError && err.code === 'bad_code') refused(errorMessage(err));
+      else setError(errorMessage(err));
     } finally {
-      setBusy(false);
+      if (current === revision.current) setBusy(false);
     }
   }
 
-  if (draft)
-    return (
-      <Accept
-        draft={draft}
-        onDraft={keep}
-        onUseless={(message) => {
-          keep(null);
-          setFromLink(false);
-          setError(message);
-        }}
-      />
-    );
+  if (draft) return <Accept draft={draft} onDraft={keep} onUseless={refused} />;
   return (
     <AuthFrame
       title="You’re invited to Carrel"
@@ -123,7 +126,7 @@ function SignedInAs() {
   );
 }
 
-type Draft = NonNullable<ReturnType<typeof loadDraft>>;
+type Draft = InvitationDraft;
 
 function Accept({
   draft,
@@ -131,7 +134,7 @@ function Accept({
   onUseless,
 }: {
   draft: Draft;
-  onDraft: (d: Draft | null) => void;
+  onDraft: (d: Draft | null) => boolean;
   onUseless: (message: string) => void;
 }) {
   const { code, details, name, email, request } = draft;
@@ -157,7 +160,7 @@ function Accept({
     setNote(null);
   };
 
-  function failed(err: unknown) {
+  async function failed(err: unknown) {
     const message = errorMessage(err);
     const about = err instanceof ApiError ? err.code : '';
     if (about === 'bad_code') return onUseless(message);
@@ -167,11 +170,14 @@ function Accept({
     }
     if (about === 'wrong_code' || about === 'code_over') return setErrors({ digits: message });
     // Passwords were turned off or on since this page was opened.
-    if (['passwords_off', 'password_needed', 'email_code_needed'].includes(about))
-      void api
-        .lookAtInvitation(code)
-        .then((d) => edit({ details: d }))
-        .catch(() => {});
+    if (['passwords_off', 'password_needed', 'email_code_needed'].includes(about)) {
+      try {
+        edit({ details: await api.lookAtInvitation(code) });
+      } catch (lookupError) {
+        if (lookupError instanceof ApiError && lookupError.code === 'bad_code')
+          return onUseless(errorMessage(lookupError));
+      }
+    }
     setErrors({ form: message });
   }
 
@@ -198,7 +204,7 @@ function Accept({
       edit({ request: made.request });
       if (again) setNote('Another email is on its way.');
     } catch (err) {
-      failed(err);
+      await failed(err);
     } finally {
       setBusy(null);
     }
@@ -217,14 +223,14 @@ function Accept({
         kind: 'web',
         deviceName: deviceName(),
       });
-      saveDraft(null);
+      const stillOpen = onDraft(null);
       // (This browser may have been signed in as someone else.)
       forgetSending();
       queryClient.clear();
       queryClient.setQueryData(qk.me, { user });
-      await navigate({ to: '/welcome', replace: true });
+      if (stillOpen) await navigate({ to: '/welcome', replace: true });
     } catch (err) {
-      failed(err);
+      await failed(err);
     } finally {
       setBusy(null);
     }

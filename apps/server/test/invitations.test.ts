@@ -356,6 +356,44 @@ describe('the address of an invitation', () => {
     expect((await people()).invitations).toHaveLength(1);
   });
 
+  it('requires the email proof to still be there at the moment the invitation is consumed', async () => {
+    const { code } = await invited({ email: undefined });
+    const emailCode = await proof(code, QUEEQUEG);
+    // Lose the proof after it has checked out, just before its final use.
+    await ctx.sql.unsafe(`create function lose_proof() returns trigger language plpgsql as $$ begin
+      delete from sign_in_codes where kind = 'invited'; return old; end $$;
+      create trigger lose_proof after delete on sign_in_codes for each row
+        when (old.kind = 'invitation') execute function lose_proof()`);
+    try {
+      expect(await accept(code, { emailCode })).toMatchObject({ status: 400, code: 'code_over' });
+      expect(await account()).toBeUndefined();
+      expect((await look(code)).status).toBe(200);
+    } finally {
+      await ctx.sql.unsafe('drop trigger lose_proof on sign_in_codes; drop function lose_proof()');
+    }
+    expect((await accept(code, { emailCode })).status).toBe(200);
+  });
+
+  it('checks the expiry again after waiting for sign-in settings', async () => {
+    const { code, id } = await invited();
+    let joining!: ReturnType<typeof accept>;
+    await ctx.sql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(727003)`;
+      joining = accept(code);
+      await vi.waitFor(
+        async () => {
+          expect(
+            await tx`select 1 from pg_stat_activity a where pg_backend_pid() = any(pg_blocking_pids(a.pid))`,
+          ).toHaveLength(1);
+        },
+        { timeout: 10000 },
+      );
+      await tx`update sign_in_codes set expires_at = clock_timestamp() where id = ${id}`;
+    });
+    expect(await joining).toMatchObject(USELESS);
+    expect(await account()).toBeUndefined();
+  });
+
   it('can be another one, which has to be shown', async () => {
     const { code } = await invited();
     const email = 'q@example.test';

@@ -59,7 +59,7 @@ export async function listInvitations(ctx: PersonCtx): Promise<Invitation[]> {
   checkRunsServer(ctx);
   const rows = await ctx.sql<InvitationRow[]>`
     select id, name, email, mailed, created_at, expires_at from sign_in_codes
-    where kind = 'invitation' and expires_at > now() order by created_at`;
+    where kind = 'invitation' and expires_at > clock_timestamp() order by created_at`;
   return rows.map(invitationFromRow);
 }
 
@@ -141,7 +141,7 @@ const useless = () =>
 async function open(app: AppCtx, code: string): Promise<InvitationRow> {
   const [r] = await app.sql<InvitationRow[]>`
     select id, name, email, mailed, created_at, expires_at from sign_in_codes
-    where code_hash = ${hashToken(readCode(typedCode(code)))} and kind = 'invitation' and expires_at > now()`;
+    where code_hash = ${hashToken(readCode(typedCode(code)))} and kind = 'invitation' and expires_at > clock_timestamp()`;
   if (!r) throw useless();
   return r;
 }
@@ -191,17 +191,18 @@ export async function acceptInvitation(
     return await app.sql.begin(async (tx) => {
       await holdPasswords(tx);
       const [off] = await tx`select 1 from settings where key = 'passwords' and value = '"off"'`;
-      if (!confirmed && off && app.config.mail)
+      // Settings may have changed while the password was being hashed.
+      if (app.config.mail && !!off === byPassword)
         throw badRequest(
-          'Show that this address is yours, with the code from an email to it.',
-          'email_code_needed',
+          'Sign-in settings changed. Open the invitation again.',
+          'settings_changed',
         );
       const used = await tx`
-        delete from sign_in_codes where id = ${i.id}::uuid and kind = 'invitation' and expires_at > now()`;
+        delete from sign_in_codes where id = ${i.id}::uuid and kind = 'invitation' and expires_at > clock_timestamp()`;
       if (!used.count) throw useless();
       if (proof) {
         const shown = await tx`
-          delete from sign_in_codes where id = ${proof.id}::uuid and expires_at > now()`;
+          delete from sign_in_codes where id = ${proof.id}::uuid and expires_at > clock_timestamp()`;
         if (!shown.count)
           throw badRequest('That code is too old. Ask for a new email.', 'code_over');
       }

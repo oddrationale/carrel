@@ -140,7 +140,7 @@ async function disconnectAgents(tx: postgres.TransactionSql, userId: string) {
 export async function signedInLately(ctx: PersonCtx, current: string): Promise<boolean> {
   const [s] = await ctx.sql`
     select 1 from sessions
-    where id = ${current}::uuid and coalesce(proven_at, created_at) > now() - interval '1 hour'`;
+    where id = ${current}::uuid and user_id = ${ctx.viewer.userId}::uuid and coalesce(proven_at, created_at) > now() - interval '1 hour'`;
   return !!s;
 }
 
@@ -176,7 +176,10 @@ export async function needPasswords(app: AppCtx, oldApp = false): Promise<void> 
 }
 
 export async function passwordsOn(app: AppCtx): Promise<void> {
-  await app.sql`delete from settings where key = 'passwords'`;
+  await app.sql.begin(async (tx) => {
+    await holdPasswords(tx);
+    await tx`delete from settings where key = 'passwords'`;
+  });
 }
 
 /**
@@ -191,6 +194,7 @@ export const holdPasswords = (tx: postgres.TransactionSql) =>
  * confirmed address can't sign in any more, so they have to be named in `leaveOut`: nobody is locked out unseen.
  */
 export async function turnPasswordsOff(ctx: PersonCtx, leaveOut: string[] = []): Promise<void> {
+  checkRunsServer(ctx);
   if (!ctx.config.mail) throw conflict('This server can’t send email.', 'no_email');
   await ctx.sql.begin(async (tx) => {
     await holdPasswords(tx);
@@ -288,7 +292,10 @@ export async function makeRecoveryCode(ctx: SystemCtx, userId: string): Promise<
 export async function makeDeviceCode(ctx: PersonCtx, session: string): Promise<OneTimeCode> {
   const { userId } = ctx.viewer;
   const made = await ctx.sql.begin(async (tx) => {
-    await tx`select 1 from users where id = ${userId}::uuid for update`;
+    const [active] = await tx`select 1 from users u join sessions s on s.user_id = u.id
+      where u.id = ${userId}::uuid and u.removed_at is null and s.id = ${session}::uuid
+        and ${unexpired(ctx)} for update of u for share of s`;
+    if (!active) throw new HttpError(401, 'signed_out', 'Sign in again to make a code.');
     return newCodeFor(tx, userId, { kind: 'device', minutes: DEVICE_CODE_MINUTES, session });
   });
   return asOneTimeCode(ctx, made);
@@ -303,7 +310,7 @@ export async function makeHelpCode(
   userId: string,
 ): Promise<{ made: OneTimeCode; email: string | null }> {
   checkRunsServer(ctx);
-  if (userId === ctx.viewer.userId)
+  if (userId.toLowerCase() === ctx.viewer.userId)
     throw badRequest(
       'This is for someone else. Make a code for another device of your own instead.',
     );
@@ -312,7 +319,7 @@ export async function makeHelpCode(
       select case when email_confirmed_at is not null then email end as email from users
       where id = ${userId}::uuid and removed_at is null for update`;
     if (!u) throw notFound('Nobody here has that id.');
-    await tx`update users set helped_at = now() where id = ${userId}::uuid`;
+    await tx`update users set helped_at = clock_timestamp() where id = ${userId}::uuid`;
     return {
       ...(await newCodeFor(tx, userId, { kind: 'recovery', minutes: HELP_HOURS * 60 })),
       email: u.email,
@@ -399,8 +406,10 @@ export async function useCode(
       where id = ${found.user_id}::uuid and removed_at is null for update`;
     const [code] = await tx<{ kind: string; session_id: string | null }[]>`
       delete from sign_in_codes c using users u
-      where c.id = ${found.id}::uuid and c.user_id = u.id and c.expires_at > now()
-        and (c.kind in ('recovery', 'device')
+      where c.id = ${found.id}::uuid and c.user_id = u.id and c.expires_at > clock_timestamp()
+        and (c.kind = 'recovery'
+          or (c.kind = 'device' and exists (select 1 from sessions s where s.id = c.session_id
+            and s.user_id = u.id and ${unexpired(app)} for share))
           or (c.kind = 'email' and c.email = lower(u.email) and u.email_confirmed_at is not null))
       returning c.kind, c.session_id`;
     if (!user || !code) return null;

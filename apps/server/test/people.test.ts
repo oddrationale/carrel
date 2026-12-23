@@ -503,6 +503,13 @@ describe('a sign-in link for someone else', () => {
   const told = async (session: string) =>
     (await call('GET', 'me', undefined, session)).json.helpedAt;
 
+  it('is never a recovery code for the owner, whatever the case of the id', async () => {
+    expect((await asOwner('POST', `people/${owner.id.toUpperCase()}/sign-in-link`)).status).toBe(
+      400,
+    );
+    expect(await told(owner.session)).toBeUndefined();
+  });
+
   it('works for a day, once, and can come with a new password', async () => {
     const { code, link, expiresAt } = await make();
     expect(link).toBe(`${ORIGIN}/code#${code}`);
@@ -607,6 +614,12 @@ describe('a code for another device', () => {
     const [a, b] = [await make(other.session), await make(other.session)];
     expect((await useCode(a.code)).code).toBe('bad_code');
     expect((await useCode(b.code)).status).toBe(200);
+  });
+
+  it('ends if the original session expires before it is used, even before pruning', async () => {
+    const { code } = await make(other.session);
+    await ctx.sql`update sessions set last_seen_at = now() - interval '91 days' where user_id = ${other.id}`;
+    expect((await useCode(code)).code).toBe('bad_code');
   });
 
   it('ends with the device that made it, and isn’t for agents', async () => {

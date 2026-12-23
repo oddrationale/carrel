@@ -7,8 +7,8 @@ import { constants as fsc } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
-import type { AppCtx, Ctx, PersonCtx, SystemCtx } from '../services/context.js';
-import { audienceOfBook, canSeeEdition, ownBook, ownNeedsLook } from '../services/access.js';
+import type { AppCtx, PersonCtx, SystemCtx } from '../services/context.js';
+import { audienceOfBook, followsBook, ownBook, ownNeedsLook } from '../services/access.js';
 import { absInLibrary, bookFolderFor, writeBookJson } from '../services/library.js';
 import { setBookAuthors } from '../services/catalog.js';
 import { ensureDeck } from '../services/study.js';
@@ -152,14 +152,15 @@ const folderCoverOf = (unit: Unit): Parsed['cover'] =>
       }
     : undefined;
 
-/** A cover image that turned up beside a book already imported without one. */
-async function addMissingCover(ctx: AppCtx, unit: Unit): Promise<void> {
+/** A cover image that turned up beside a book of the viewer's that was imported without one. */
+async function addMissingCover(ctx: PersonCtx, unit: Unit): Promise<void> {
   const cover = folderCoverOf(unit);
   if (!cover) return;
   const [b] = await ctx.sql<{ id: string; folder: string }[]>`
     select b.id, b.folder from source_files s join editions e on e.id = s.edition_id
     join books b on b.id = e.book_id
-    where s.path = ${unit.files[0]!.path} and b.cover_path is null and b.deleted_at is null`;
+    where s.path = ${unit.files[0]!.path} and b.cover_path is null and b.deleted_at is null
+      and ${ownBook(ctx, 'b')} and ${followsBook(ctx, 'e')}`;
   if (!b) return;
   try {
     const names = await writeCovers(ctx, absInLibrary(ctx.config.libraryDir, b.folder), cover);
@@ -305,8 +306,11 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
   return base;
 }
 
-/** Books of the viewer's that a file might belong to. */
-async function linkCandidates(ctx: Ctx, normTitle: string): Promise<LinkCandidate[]> {
+/**
+ * Books of the viewer's own that a file might belong to. A file never joins someone else's book, shared or not,
+ * and what others added to the viewer's doesn't count: they may be keeping it to themselves.
+ */
+async function linkCandidates(ctx: PersonCtx, normTitle: string): Promise<LinkCandidate[]> {
   const { sql } = ctx;
   if (!normTitle) return [];
   const rows = await sql<
@@ -320,7 +324,7 @@ async function linkCandidates(ctx: Ctx, normTitle: string): Promise<LinkCandidat
     }[]
   >`
     select id, title, norm_title, norm_author, similarity(norm_title, ${normTitle})::float8 as sim,
-      array(select distinct e.format from editions e where e.book_id = books.id) as formats
+      array(select distinct e.format from editions e where e.book_id = books.id and ${followsBook(ctx, 'e')}) as formats
     from books
     where ${ownBook(ctx, 'books')} and deleted_at is null and (norm_title = ${normTitle} or norm_title % ${normTitle})
     order by sim desc, created_at limit 50`;
@@ -493,12 +497,13 @@ export async function importUnit(
   const contentHash =
     shas.length === 1 ? shas[0]! : createHash('sha256').update(shas.join('\n')).digest('hex');
 
-  // 3. Same content already imported?
+  // 3. Same content already among the viewer's own books? That someone else has it too is no reason to leave
+  // it out, nor something to tell.
   // A copy of a book in the trash isn't imported again (restore it from the trash instead).
   const [existing] = await sql<{ id: string; book_id: string; title: string; trashed: boolean }[]>`
     select e.id, e.book_id, b.title, b.deleted_at is not null as trashed
     from editions e join books b on b.id = e.book_id where e.content_hash = ${contentHash}
-      and ${canSeeEdition(ctx, 'e')}
+      and ${ownBook(ctx, 'b')} and ${followsBook(ctx, 'e')}
     order by (b.deleted_at is null) desc limit 1`;
   if (existing) {
     const samePath = unit.files.every((f, i) => knownMap.get(f.path)?.sha256 === shas[i]);
@@ -782,8 +787,8 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
   let secondCopy = false;
   if (decision.type === 'same') {
     const [twin] =
-      await sql`select 1 from editions where book_id = ${bookId}::uuid and kind = ${unit.kind} and format = ${unit.format}
-        and extent = 'full' and id <> ${editionId}::uuid`;
+      await sql`select 1 from editions e where e.book_id = ${bookId}::uuid and e.kind = ${unit.kind} and e.format = ${unit.format}
+        and e.extent = 'full' and e.id <> ${editionId}::uuid and ${followsBook(ctx, 'e')}`;
     if (twin) {
       secondCopy = true;
       await addNeedsLook(ctx, {

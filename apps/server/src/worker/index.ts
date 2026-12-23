@@ -15,6 +15,7 @@ import {
   measureCovers,
   type AddedUnit,
   type ImportOutcome,
+  type ImportResult,
 } from './import.js';
 import { repairAudioDetails } from './repair-details.js';
 import { splitLongNarrations } from './audiobook-parts.js';
@@ -59,13 +60,23 @@ async function setJob(
 /** A big first scan can add thousands; its result lists the first ones. */
 const MAX_LISTED = 100;
 
-/** What a scan found, kept in its job row (`result`). */
+/** What a scan found, kept in its job row (`result`): in the folders of whoever it runs for. */
 export interface ScanResult {
   added: AddedUnit[];
   addedCount: number;
   /** Second copies of files already in the library, left out */
   copies: number;
   unreadable: number;
+  /** Added from other people's folders, to their libraries: only how many */
+  forOthers?: number;
+}
+
+/** Whoever a scan's result is for: who asked, or else who runs the server. */
+async function scanIsFor(app: AppCtx, jobId: string): Promise<string | undefined> {
+  const [r] = await app.sql<{ id: string }[]>`
+    select coalesce((select user_id from jobs where id = ${jobId}::uuid),
+      (select id from users where role = 'owner')) as id`;
+  return r?.id;
 }
 
 /** Scan one source (or all) and import what's new. Updates the jobs row as it goes. */
@@ -81,10 +92,24 @@ export async function runScan(
     duplicate: 0,
     unreadable: 0,
   };
-  const added: AddedUnit[] = [];
+  const result: ScanResult = { added: [], addedCount: 0, copies: 0, unreadable: 0, forOthers: 0 };
+  const isFor = jobId ? await scanIsFor(ctx, jobId) : undefined;
   const sources = await sql<{ id: string; path: string; label: string; user_id: string }[]>`
     select id, path, label, user_id from sources
     ${sourceId ? sql`where id = ${sourceId}::uuid` : sql``} order by created_at`;
+  const note = (whose: string, r: ImportResult) => {
+    const theirs = whose !== isFor;
+    if (r.outcome === 'imported') {
+      if (theirs) result.forOthers!++;
+      else {
+        result.addedCount++;
+        if (result.added.length < MAX_LISTED) result.added.push(r.added);
+      }
+    } else if (!theirs) {
+      if (r.outcome === 'duplicate') result.copies++;
+      if (r.outcome === 'unreadable') result.unreadable++;
+    }
+  };
   if (jobId) await setJob(ctx, jobId, { status: 'running', progress: 0 });
   let failed: string | null = null;
   try {
@@ -103,9 +128,10 @@ export async function runScan(
           try {
             const r = await importUnit(person, u, { id: src.id, label: src.label });
             counts[r.outcome]++;
-            if (r.outcome === 'imported') added.push(r.added);
+            note(src.user_id, r);
           } catch (e) {
             counts.unreadable++;
+            note(src.user_id, { outcome: 'unreadable' });
             log.error('import failed', {
               path: u.path,
               error: e instanceof Error ? (e.stack ?? e.message) : String(e),
@@ -134,12 +160,6 @@ export async function runScan(
           ? `Added ${counts.imported} ${counts.imported === 1 ? 'item' : 'items'}`
           : 'Nothing new found';
       // What an agent that asked for the scan is told (src/mcp/tasks.ts).
-      const result: ScanResult = {
-        added: added.slice(0, MAX_LISTED),
-        addedCount: added.length,
-        copies: counts.duplicate,
-        unreadable: counts.unreadable,
-      };
       await sql`update jobs set result = ${sql.json(result as never)} where id = ${jobId}::uuid`;
       await setJob(
         ctx,

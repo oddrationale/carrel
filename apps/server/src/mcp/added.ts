@@ -68,6 +68,9 @@ export async function scanText(ctx: PersonCtx, r: ScanResult): Promise<string> {
     r.addedCount > r.added.length
       ? `…and ${count(r.addedCount - r.added.length, 'more item', 'more items')}. list_books with sort "added" shows them.`
       : '',
+    r.forOthers
+      ? `Added ${count(r.forOthers, 'item')} from other people’s folders to their own libraries.`
+      : '',
     r.copies ? `${count(r.copies, 'second copy', 'second copies')} left out.` : '',
     r.unreadable
       ? `${count(r.unreadable, 'file')} couldn’t be read (listed under Needs a look in the app).`

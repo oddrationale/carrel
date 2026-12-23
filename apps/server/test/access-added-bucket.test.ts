@@ -10,7 +10,7 @@ import type postgres from 'postgres';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { FileMoves } from '../src/services/file-moves.js';
 import { moveToBucket, moveToDisk } from '../src/services/storage.js';
-import { mergeBooks } from '../src/services/move-editions.js';
+import { mergeBooks, separateEdition } from '../src/services/move-editions.js';
 import { stopSharingBook } from '../src/services/sharing.js';
 import { finds, ownBookOf, shelfOf, sweep, toBucket } from './added-world.js';
 import { asOther, asOwner, ctx, library, owner, sendEpub, settle } from './access-world.js';
@@ -173,6 +173,46 @@ describe('files on their way to the bucket or back', () => {
     expect(now!.at).not.toBe(f!.at);
     const back = readFileSync(path.join(ctx.config.libraryDir, now!.at));
     expect(createHash('sha256').update(back).digest('hex')).toBe(f!.sha256);
+  });
+
+  it('coming back to disk stay in the bucket when they become a book of their own just then', async () => {
+    await start('in the bucket');
+    const [f] = await ctx.sql<{ id: string; edition: string; book: string }[]>`
+      select f.id, f.edition_id as edition, e.book_id as book from files f
+        join editions e on e.id = f.edition_id
+      where f.object_key is not null and e.book_id = ${library.book}::uuid and e.added_by is null
+        and e.id <> ${library.ebook}::uuid
+      order by f.created_at, f.id limit 1`;
+    // The file is down and checked; it leaves its book, whose folder stays, before the row can say it's here.
+    let came = false;
+    const sql = new Proxy(ctx.sql, {
+      get: (target, key) =>
+        key !== 'begin'
+          ? Reflect.get(target, key)
+          : async (work: (tx: postgres.TransactionSql) => unknown) => {
+              const [next] = await ctx.sql<{ id: string }[]>`
+                select id from files where object_key is not null order by created_at, id limit 1`;
+              if (!came && next?.id === f!.id) {
+                came = true;
+                await separateEdition(owner.ctx, f!.edition);
+              }
+              return target.begin(work);
+            },
+    });
+    const all = (await ctx.sql`select 1 from files where object_key is not null`).length;
+    expect(await moveToDisk({ ...system(ctx), sql })).toMatchObject({ moved: all - 1, failed: 1 });
+    expect(came).toBe(true);
+    const [still] = await ctx.sql<{ object_key: string | null; book: string }[]>`
+      select f.object_key, e.book_id as book from files f join editions e on e.id = f.edition_id
+      where f.id = ${f!.id}::uuid`;
+    expect(still!.book).not.toBe(f!.book);
+    expect(still!.object_key).not.toBeNull();
+    await inOnePiece();
+    // The next time it comes back to the book it is in now.
+    expect(await moveToDisk(system(ctx))).toMatchObject({ moved: 1, failed: 0 });
+    await sweep();
+    await inOnePiece();
+    expect(s3.objects.size).toBe(0);
   });
 
   it('need no folder on disk to change books', async () => {

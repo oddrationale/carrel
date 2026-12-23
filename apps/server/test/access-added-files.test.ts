@@ -14,16 +14,27 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import type postgres from 'postgres';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { removeEdition } from '../src/services/editions.js';
 import { FileMoves, placeNew } from '../src/services/file-moves.js';
-import { finishFolderMoves } from '../src/services/library.js';
-import { separateEdition } from '../src/services/move-editions.js';
+import { finishFolderMoves, moveBookFolder } from '../src/services/library.js';
+import { mergeBooks, separateEdition } from '../src/services/move-editions.js';
 import { stopSharingBook } from '../src/services/sharing.js';
 import { withStoredFile } from '../src/services/storage.js';
 import { deleteFromTrash } from '../src/services/trash.js';
 import { finds, ownBookOf } from './added-world.js';
-import { asOther, asOwner, ctx, everyRow, library, other, owner, settle } from './access-world.js';
+import {
+  asOther,
+  asOwner,
+  ctx,
+  everyRow,
+  library,
+  other,
+  owner,
+  sendEpub,
+  settle,
+} from './access-world.js';
 import {
   added,
   CHANGES,
@@ -111,6 +122,39 @@ describe('a disk', () => {
     expect(readdirSync(path.join(dir, 'to'))).toHaveLength(3);
   });
 
+  it('that lost one file doesn’t give its row another file of that name in the book it joins', async () => {
+    const sameName = async (book: string, text: string) =>
+      (
+        await asOwner('POST', `/books/${book}/editions`, {
+          files: [{ upload: await sendEpub(asOwner, text) }],
+          title: 'Twice',
+        })
+      ).id as string;
+    const lost = await sameName(library.book, 'Stubb');
+    const kept = await sameName(library.other, 'Flask');
+    await settle();
+    const placeOf = async (edition: string) => {
+      const [f] = await ctx.sql<{ at: string }[]>`
+        select b.folder || '/' || f.rel_path as at from files f join editions e on e.id = f.edition_id
+          join books b on b.id = e.book_id where e.id = ${edition}::uuid`;
+      return path.join(ctx.config.libraryDir, f!.at);
+    };
+    expect(path.basename(await placeOf(lost))).toBe(path.basename(await placeOf(kept)));
+    const whole = createHash('sha256')
+      .update(readFileSync(await placeOf(kept)))
+      .digest('hex');
+    renameSync(await placeOf(lost), path.join(ctx.config.workDir, 'lost-twice.epub'));
+    await mergeBooks(owner.ctx, library.book, library.other);
+    // Two rows never name one file: taking the lost one out would take the other's file with it.
+    expect(await placeOf(lost)).not.toBe(await placeOf(kept));
+    await removeEdition(owner.ctx, lost);
+    expect(
+      createHash('sha256')
+        .update(readFileSync(await placeOf(kept)))
+        .digest('hex'),
+    ).toBe(whole);
+  });
+
   it('goes on where a move stopped halfway: the same place, and no second copy', async () => {
     const root = path.join(ctx.config.workDir, 'halfway');
     for (const d of ['from', 'to']) mkdirSync(path.join(root, d), { recursive: true });
@@ -131,6 +175,23 @@ describe('a disk', () => {
     expect(readFileSync(path.join(root, 'to', 'Once.epub'), 'utf8')).toBe('Queequeg wrote this.');
     expect(readFileSync(path.join(root, 'to', 'spare', 'Once.epub'), 'utf8')).toBe(
       'Tashtego wrote this.',
+    );
+  });
+
+  it('leaves a book its folder when its last file goes, and takes only the folders inside it', async () => {
+    const root = path.join(ctx.config.workDir, 'emptied');
+    mkdirSync(path.join(root, 'Author', 'From', 'part'), { recursive: true });
+    mkdirSync(path.join(root, 'Author', 'To'), { recursive: true });
+    writeFileSync(path.join(root, 'Author', 'From', 'part', 'One.mp3'), 'Daggoo read this.');
+    const moves = new FileMoves(root);
+    expect(await moves.place('Author/From', 'Author/To', 'part/One.mp3', 'spare')).toBe(
+      'part/One.mp3',
+    );
+    await moves.finish();
+    // (The book is still there, and a book without its folder looks like a disk that is missing.)
+    expect(readdirSync(path.join(root, 'Author', 'From'))).toEqual([]);
+    expect(readFileSync(path.join(root, 'Author', 'To', 'part', 'One.mp3'), 'utf8')).toBe(
+      'Daggoo read this.',
     );
   });
 
@@ -172,5 +233,44 @@ describe('a disk', () => {
     expect(existsSync(abs(now!.folder))).toBe(true);
     await inOnePiece();
     expect(await finishFolderMoves(system(ctx))).toBe(0);
+  });
+
+  it('where a book’s folder gets a new name stays where the library says, saved or not', async () => {
+    const abs = (f: string) => path.join(ctx.config.libraryDir, f);
+    const folder = async () =>
+      (
+        await ctx.sql<
+          { folder: string }[]
+        >`select folder from books where id = ${library.book}::uuid`
+      )[0]!.folder;
+    const before = await folder();
+    // Not saved: the folder has its old name again.
+    await ctx.sql`update books set title = 'Rachel' where id = ${library.book}::uuid`;
+    await ctx.sql`create or replace function stop_here() returns trigger language plpgsql as
+      $$ begin if new.folder is distinct from old.folder then raise exception 'Not saved.'; end if; return new; end $$`;
+    await ctx.sql`create trigger stop_here before update on books for each row execute function stop_here()`;
+    try {
+      await moveBookFolder(ctx, library.book);
+    } finally {
+      await ctx.sql`drop trigger stop_here on books`;
+    }
+    expect(await folder()).toBe(before);
+    expect(existsSync(abs(before))).toBe(true);
+    await inOnePiece();
+    // Saved, but nobody hears so: the folder keeps its new name.
+    const unheard = new Proxy(ctx.sql, {
+      get: (target, key) =>
+        key !== 'begin'
+          ? Reflect.get(target, key)
+          : async (work: (tx: postgres.TransactionSql) => unknown) => {
+              await target.begin(work);
+              throw new Error('The connection is gone.');
+            },
+    });
+    await moveBookFolder({ ...ctx, sql: unheard }, library.book);
+    expect(path.basename(await folder())).toBe(`Rachel [${library.book}]`);
+    expect(existsSync(abs(await folder()))).toBe(true);
+    expect(existsSync(abs(before))).toBe(false);
+    await inOnePiece();
   });
 });

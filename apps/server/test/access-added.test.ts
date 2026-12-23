@@ -611,9 +611,14 @@ describe('a file that someone shared on another’s book', () => {
       await shareEdition(other.ctx, added.audio, on);
       expect(marked(await asOther('GET', `/books/${library.book}`))).toEqual([added.audio]);
     }
-    expect(
-      (await bookJson(library.book)).editions.find((e: any) => e.id === added.audio),
-    ).toMatchObject({ shared: true, hidden: true });
+    // (The book's file is written after the answer.)
+    await vi.waitFor(
+      async () =>
+        expect(
+          (await bookJson(library.book)).editions.find((e: any) => e.id === added.audio),
+        ).toMatchObject({ shared: true, hidden: true }),
+      { timeout: 20_000, interval: 50 },
+    );
     // What the reader had with it is there again when it's shown again.
     expect(await asThird('GET', `/progress/${added.audio}`)).toBeNull();
     // What happens to it now is between the two who see it.

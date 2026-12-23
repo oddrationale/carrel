@@ -1,0 +1,264 @@
+/**
+ * The people on this server, for whoever runs it (services/people.ts), and accepting an invitation, for whoever
+ * has one (services/invitations.ts).
+ */
+import {
+  AcceptInvitationRequest,
+  ApiErrorBody,
+  AuthResponse,
+  EmailCodeResponse,
+  InvitationDetails,
+  InvitationEmailRequest,
+  InviteRequest,
+  InviteResponse,
+  LookAtInvitationRequest,
+  OkResponse,
+  OneTimeCode,
+  PeopleResponse,
+} from '@carrel/shared';
+import { clientAddress } from '../lib/client-address.js';
+import { log } from '../lib/log.js';
+import type { AppCtx } from '../services/context.js';
+import { EMAIL_CODE_MINUTES, makeEmailCode } from '../services/email-codes.js';
+import {
+  acceptInvitation,
+  INVITATION_DAYS,
+  invite,
+  listInvitations,
+  lookAtInvitation,
+  takeBackInvitation,
+} from '../services/invitations.js';
+import { helpMail, invitationMail, invitedMail } from '../services/mail-texts.js';
+import { bringBack, listPeople, removePerson } from '../services/people.js';
+import { makeHelpCode } from '../services/sign-in.js';
+import { hashToken } from '../lib/auth.js';
+import { onlyOwnPages } from './auth.js';
+import { bodyOf, ctxOf, errors, IdParam, json, newRouter } from './common.js';
+import type { Helpers } from './email-routes.js';
+import { ANYONE, OWNER, route } from './needs.js';
+import { later, limits, mailSender, MINUTES, tooMany } from './send-mail.js';
+
+export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpers) {
+  const r = newRouter();
+  const { mailer, sendNow } = mailSender(app);
+  const refused = { 401: errors[401], 403: json(ApiErrorBody, 'Only for whoever runs the server') };
+
+  // -------------------------------------------------------------------------- whoever runs the server
+
+  r.openapi(
+    route(OWNER, {
+      method: 'get',
+      path: '/people',
+      tags: ['people'],
+      description: 'Everyone with an account, the ones who were removed, and open invitations.',
+      responses: { 200: json(PeopleResponse), ...refused },
+    }),
+    async (c) => {
+      const ctx = ctxOf(c);
+      const [people, invitations] = await Promise.all([listPeople(ctx), listInvitations(ctx)]);
+      return c.json({ people, invitations, canSend: !!app.config.mail }, 200);
+    },
+  );
+
+  r.openapi(
+    route(OWNER, {
+      method: 'delete',
+      path: '/people/{id}',
+      tags: ['people'],
+      description:
+        'Remove someone. They are signed out at once, with their agents and links. Everything of theirs is kept for ' +
+        '30 days, and after that deleted for good.',
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...refused, 404: errors[404], 409: errors[400] },
+    }),
+    async (c) => {
+      await removePerson(ctxOf(c), c.req.valid('param').id);
+      return c.json({ ok: true as const }, 200);
+    },
+  );
+
+  r.openapi(
+    route(OWNER, {
+      method: 'post',
+      path: '/people/{id}/restore',
+      tags: ['people'],
+      description:
+        'Bring someone back within 30 days. They find everything as it was, and sign in again.',
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...refused, 404: errors[404], 409: errors[400] },
+    }),
+    async (c) => {
+      await bringBack(ctxOf(c), c.req.valid('param').id);
+      return c.json({ ok: true as const }, 200);
+    },
+  );
+
+  r.openapi(
+    route(OWNER, {
+      method: 'post',
+      path: '/people/{id}/sign-in-link',
+      tags: ['people'],
+      description:
+        'A one-time code with which someone else signs in, and can choose a new password. It works for a day. They ' +
+        'are told that it was made: in Carrel on each of their devices, and by email when their address is confirmed.',
+      request: { params: IdParam },
+      responses: { 200: json(OneTimeCode), 400: errors[400], ...refused, 404: errors[404] },
+    }),
+    async (c) => {
+      const { made, email } = await makeHelpCode(ctxOf(c), c.req.valid('param').id);
+      log.info('a sign-in link was made for someone', { person: c.req.valid('param').id });
+      if (email)
+        later(0, async () => {
+          if (app.mailer?.take('known')) await app.mailer.send(email, helpMail(app.config));
+        });
+      return c.json(made, 200);
+    },
+  );
+
+  r.openapi(
+    route(OWNER, {
+      method: 'post',
+      path: '/invitations',
+      tags: ['people'],
+      description:
+        'Invite someone, who gets an account with a library of their own by accepting. The answer has a code and ' +
+        'a link to pass on, once; with `send` they are sent to the address instead.',
+      request: bodyOf(InviteRequest),
+      responses: {
+        200: json(InviteResponse),
+        400: errors[400],
+        ...refused,
+        409: errors[400],
+        429: errors[400],
+        502: json(ApiErrorBody, 'The mail server didn’t take it'),
+      },
+    }),
+    async (c) => {
+      const ctx = ctxOf(c);
+      const body = c.req.valid('json');
+      if (body.send) mailer();
+      const { invitation, code } = await invite(ctx, body);
+      if (!body.send) return c.json({ invitation, code }, 200);
+      try {
+        await sendNow(
+          invitation.email!,
+          invitationMail(app.config, { ...code, days: INVITATION_DAYS }),
+          true,
+        );
+      } catch (e) {
+        await takeBackInvitation(ctx, invitation.id).catch(() => {});
+        throw e;
+      }
+      return c.json({ invitation }, 200);
+    },
+  );
+
+  r.openapi(
+    route(OWNER, {
+      method: 'delete',
+      path: '/invitations/{id}',
+      tags: ['people'],
+      description: 'Take an invitation back: its code and link stop working.',
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...refused, 404: errors[404] },
+    }),
+    async (c) => {
+      await takeBackInvitation(ctxOf(c), c.req.valid('param').id);
+      return c.json({ ok: true as const }, 200);
+    },
+  );
+
+  // -------------------------------------------------------------------------- whoever was invited
+
+  // Someone with an invitation can have Carrel email any address, so not many, and few to one address. (Its
+  // 6-digit codes only confirm an address for that invitation: guessing one gets nobody into an account.)
+  const byInvitation = limits(5, 60 * MINUTES, 10);
+  const toAddress = limits(3, 15 * MINUTES, 6);
+
+  r.openapi(
+    route(ANYONE, {
+      method: 'post',
+      path: '/auth/invitation',
+      tags: ['auth'],
+      description: 'What an invitation asks for. This doesn’t use it.',
+      request: bodyOf(LookAtInvitationRequest),
+      responses: { 200: json(InvitationDetails), 400: errors[400], 429: errors[400] },
+    }),
+    async (c) => {
+      onlyOwnPages(app, c);
+      const tried = tryCode(c);
+      const { id: _, ...details } = await lookAtInvitation(app, c.req.valid('json').code);
+      tried.right();
+      return c.json(details, 200);
+    },
+  );
+
+  r.openapi(
+    route(ANYONE, {
+      method: 'post',
+      path: '/auth/invitation/email',
+      tags: ['auth'],
+      description:
+        'Send a 6-digit code to the address someone with an invitation wants to use. The answer is the same when ' +
+        'that address has an account here: accepting then says so, to whoever has the code.',
+      request: bodyOf(InvitationEmailRequest),
+      responses: {
+        200: json(EmailCodeResponse),
+        400: errors[400],
+        429: errors[400],
+        502: json(ApiErrorBody, 'The mail server didn’t take it'),
+      },
+    }),
+    async (c) => {
+      onlyOwnPages(app, c);
+      const tried = tryCode(c);
+      const { code, email, request } = c.req.valid('json');
+      const { id } = await lookAtInvitation(app, code);
+      tried.right();
+      mailer();
+      if (!byInvitation.hit(id) || !toAddress.hit(hashToken(email)))
+        throw tooMany('That’s enough emails for now. Use the newest one, or wait a while.');
+      const made = await makeEmailCode(app, { kind: 'invited', email, request });
+      await sendNow(
+        email,
+        invitedMail(app.config, { code: made.short, minutes: EMAIL_CODE_MINUTES }),
+        false,
+      );
+      return c.json({ request: made.request }, 200);
+    },
+  );
+
+  r.openapi(
+    route(ANYONE, {
+      method: 'post',
+      path: '/auth/invitation/accept',
+      tags: ['auth'],
+      description:
+        'Make the account an invitation is for, and sign this device in to it. That uses the invitation. When ' +
+        'passwords work a `password` is needed, and otherwise none is taken; an address other than the ' +
+        'invitation’s needs an `emailCode`.',
+      request: bodyOf(AcceptInvitationRequest),
+      responses: {
+        200: json(AuthResponse),
+        400: errors[400],
+        403: json(ApiErrorBody, 'Passwords are turned off'),
+        409: errors[400],
+        429: errors[400],
+      },
+    }),
+    async (c) => {
+      onlyOwnPages(app, c);
+      const tried = tryCode(c);
+      const body = c.req.valid('json');
+      const device = deviceOf(c, body);
+      const { token, user } = await acceptInvitation(app, body, device);
+      tried.right();
+      log.info('an invitation was accepted', {
+        address: clientAddress(c, app.config.trustedProxies),
+      });
+      return c.json(signedIn(c, device, token, user), 200);
+    },
+  );
+
+  return r;
+}

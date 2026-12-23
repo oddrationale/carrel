@@ -96,3 +96,44 @@ export const addressChangedMail = (config: For) =>
       'If that wasn’t you, someone else is using your account. Whoever runs the server can make you a one-time link; sign in with it, sign out your other devices and change the address back.',
     ],
   });
+
+export const invitationMail = (config: For, m: { code: string; link: string; days: number }) =>
+  compose(config, {
+    about: 'invitation',
+    subject: 'Your invitation to Carrel',
+    intro:
+      'You’re invited to Carrel, a place for your own ebooks and audiobooks. Open this link to make your account:',
+    link: { label: 'Accept the invitation', url: m.link },
+    notes: [
+      `If the page asks for a code, it’s ${m.code}.`,
+      `The invitation works once, for ${m.days} days. It’s for you alone: whoever opens it first gets the account.`,
+      'If you don’t know who this is from, you don’t have to do anything.',
+    ],
+  });
+
+/** To someone who is accepting an invitation, or whose address they typed */
+export const invitedMail = (config: For, m: { code: string; minutes: number }) =>
+  compose(config, {
+    about: 'address',
+    subject: 'Confirm your address for Carrel',
+    intro:
+      'Someone is making an account at Carrel with this address. This code confirms that it’s you:',
+    code: m.code,
+    what: 'Enter it on the page with your invitation.',
+    notes: [
+      `It works once, for ${m.minutes} minutes.`,
+      'If that wasn’t you, you don’t have to do anything.',
+    ],
+  });
+
+export const helpMail = (config: For) =>
+  compose(config, {
+    about: 'sign-in link made',
+    subject: 'A sign-in link was made for your Carrel account',
+    intro:
+      'Whoever runs your Carrel server has made a one-time link that signs in to your account, to pass on to you. It works for a day.',
+    notes: [
+      'If you asked for it, everything is fine.',
+      'If you didn’t, ask them about it, and look in Carrel under Settings, Devices for one that isn’t yours. You can sign it out there.',
+    ],
+  });

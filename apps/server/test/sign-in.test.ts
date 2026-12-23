@@ -324,7 +324,12 @@ describe('a one-time code', () => {
     const typed = ` ${made.toLowerCase().replace(/-/g, ' ').replace(/0/g, 'o').replace(/1/g, 'l')} `;
     const res = await code({ code: typed, kind: 'device', deviceName: 'New phone' });
     expect(res.status).toBe(200);
-    expect(res.json.user).toEqual({ id: owner.id, name: owner.name, email: owner.email });
+    expect(res.json.user).toEqual({
+      id: owner.id,
+      name: owner.name,
+      email: owner.email,
+      role: 'owner',
+    });
     expect((await devices(res.json.token))[0]).toMatchObject({ name: 'New phone', current: true });
     // (An app keeps the token itself.)
     expect(res.cookies.some((c) => c.startsWith('carrel_session='))).toBe(false);

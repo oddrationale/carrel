@@ -66,6 +66,7 @@ async function signIn() {
     await ctx.sql`delete from users`;
     await addPeople();
   }
+  await ctx.sql`update users set removed_at = null, helped_at = null`;
   owner = await withAccess(ctx, ids.owner);
   other = await withAccess(ctx, ids.other);
   third = await withAccess(ctx, ids.third);
@@ -203,6 +204,7 @@ export const WHOSE: Record<string, string> = {
   token_activity: 't.user_id',
   settings: 'null',
   removed_objects: 'null',
+  removed_folders: 'null',
   oauth_codes: 't.user_id',
   oauth_tokens: 'select a.user_id from access_tokens a where a.id = t.connection_id',
 };
@@ -325,7 +327,7 @@ export async function deleteOthers(p: TestPerson): Promise<void> {
   await sql`delete from books where not ${own('owner_id')}`;
   await sql`delete from editions where added_by <> ${p.id}::uuid`;
   await sql`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
-  for (const t of ['sources', 'needs_look', 'token_activity', 'jobs', 'backups'])
+  for (const t of ['sources', 'needs_look', 'token_activity', 'jobs', 'backups', 'sign_in_codes'])
     await sql`delete from ${sql(t)} where not ${own('user_id')}`;
   // (With what hangs on an account: sessions, tokens, places, shelves, settings.)
   await sql`delete from users where id <> ${p.id}::uuid`;

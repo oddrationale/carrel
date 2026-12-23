@@ -23,9 +23,9 @@ import {
   PasswordsRequest,
   SignInSettings,
 } from '@carrel/shared';
-import { hashToken, RateLimiter } from '../lib/auth.js';
+import { hashToken } from '../lib/auth.js';
 import { clientAddress } from '../lib/client-address.js';
-import { badRequest, HttpError } from '../lib/http.js';
+import { HttpError } from '../lib/http.js';
 import { knownBrowser } from '../lib/known-browser.js';
 import { log } from '../lib/log.js';
 import type { RecentAddresses } from '../lib/recent-addresses.js';
@@ -38,7 +38,6 @@ import {
   signInSettings,
   signInWithEmailCode,
 } from '../services/email-codes.js';
-import { MailError, type Mail } from '../services/mail.js';
 import { addressChangedMail, confirmMail, signInMail } from '../services/mail-texts.js';
 import {
   codeLink,
@@ -50,19 +49,10 @@ import {
 import { BROWSER_COOKIE, callerKey, onlyOwnPages } from './auth.js';
 import { bodyOf, ctxOf, errors, json, newRouter, type AuthUser } from './common.js';
 import { ANYONE, IN_APP, OWNER, route } from './needs.js';
+import { later, limits, mailSender, MINUTES, tooMany } from './send-mail.js';
 
-const MINUTES = 60_000;
-const DAY = 24 * 60 * MINUTES;
-/** How long someone who asks for an email in the app waits for the mail server's answer. */
-const PATIENCE_MS = 10_000;
-
-/** A few in a short time, and more in a day. What the first refuses doesn't count for the second. */
-const limits = (few: number, windowMs: number, inADay: number) => {
-  const all = [new RateLimiter(few, windowMs), new RateLimiter(inADay, DAY)];
-  return { hit: (key: string) => all.every((l) => l.hit(key)) };
-};
-
-interface Helpers {
+/** What every way to sign in goes through (auth.ts) */
+export interface Helpers {
   tryCode: (c: Context) => { right: () => void };
   deviceOf: (
     c: Context,
@@ -85,12 +75,7 @@ export function emailRoutes(
   const asksByKnown = limits(5, 15 * MINUTES, 10);
   const asksInApp = limits(5, 60 * MINUTES, 10);
 
-  const tooMany = (message: string) => new HttpError(429, 'too_many_emails', message);
-  const mailer = () => {
-    if (!app.mailer)
-      throw badRequest('This server can’t send email. Sign in another way.', 'no_email');
-    return app.mailer;
-  };
+  const { mailer, sendNow } = mailSender(app);
   /** The key to count an address by, and whether it's asked from where its person has been before. */
   const askedBy = (c: Context, email: string, userId: string | null | undefined) => {
     const place = callerKey(app, c);
@@ -187,31 +172,6 @@ export function emailRoutes(
     async (c) => c.json(await signInSettings(ctxOf(c)), 200),
   );
 
-  /** Send now, and wait for it for a while: whoever asked is looking at the screen. */
-  async function sendNow(to: string, m: Mail, forOwner: boolean) {
-    const mail = mailer();
-    if (!mail.take('known'))
-      throw tooMany('Carrel has sent enough emails for today. Try again tomorrow.');
-    let timer: ReturnType<typeof setTimeout>;
-    try {
-      await Promise.race([
-        mail.send(to, m),
-        new Promise<void>((resolve) => (timer = setTimeout(resolve, PATIENCE_MS))),
-      ]);
-    } catch (e) {
-      if (!(e instanceof MailError)) throw e;
-      throw new HttpError(
-        502,
-        'email_failed',
-        forOwner
-          ? `The email couldn’t be sent. ${e.message}`
-          : 'The email couldn’t be sent. Whoever runs this server can see why in Settings.',
-      );
-    } finally {
-      clearTimeout(timer!);
-    }
-  }
-
   r.openapi(
     route(IN_APP, {
       method: 'post',
@@ -285,14 +245,15 @@ export function emailRoutes(
       tags: ['auth'],
       description:
         'Turn passwords off for everyone on this server, or on again. Off needs an address that is confirmed and ' +
-        'that you have signed in with by email. Signed-in devices stay signed in.',
+        'that you have signed in with by email, and the ids of everyone who can’t sign in any more then (`leaveOut`). ' +
+        'Signed-in devices stay signed in.',
       request: bodyOf(PasswordsRequest),
       responses: { 200: json(OkResponse), 401: errors[401], 409: errors[400] },
     }),
     async (c) => {
-      const { on } = c.req.valid('json');
+      const { on, leaveOut } = c.req.valid('json');
       if (on) await passwordsOn(app);
-      else await turnPasswordsOff(ctxOf(c));
+      else await turnPasswordsOff(ctxOf(c), leaveOut);
       log.info(`passwords turned ${on ? 'on' : 'off'}`, {
         address: clientAddress(c, app.config.trustedProxies),
       });
@@ -301,13 +262,4 @@ export function emailRoutes(
   );
 
   return r;
-}
-
-/** After the answer. A failed email is already in the log, and the owner sees it in Settings. */
-function later(ms: number, work: () => Promise<void>) {
-  setTimeout(() => {
-    work().catch((e) => {
-      if (!(e instanceof MailError)) log.error('email not sent', { error: String(e) });
-    });
-  }, ms);
 }

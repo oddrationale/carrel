@@ -20,6 +20,8 @@ export const MARK = 'Zanzibar';
 
 export interface FullLibrary {
   mark: string;
+  /** Whose it is */
+  person: string;
   book: string;
   /** Another one, to move or put on a shelf */
   other: string;
@@ -40,6 +42,8 @@ export interface FullLibrary {
   backup: string;
   /** Another device they are signed in on */
   device: string;
+  /** Someone being invited to the server (which is the server's, not theirs) */
+  invitation: string;
   /** Uploads: an audio file, and JSON for notes, read-along and a transcript */
   audio: string;
   text: string;
@@ -125,6 +129,7 @@ const LIBRARY = [
   'jobs',
   'backups',
   'token_activity',
+  'removed_folders',
 ];
 
 /** Empty the library and all that goes with it. People stay, signed in and with their agents. */
@@ -259,6 +264,9 @@ export async function fillLibrary(
   const device = await one(sql`
     insert into sessions (user_id, token_hash, kind, device_name)
     values (${me}::uuid, ${`${mark} token`}, 'device', ${`${mark} phone`}) returning id`);
+  const invitation = await one(sql`
+    insert into sign_in_codes (kind, name, code_hash, expires_at)
+    values ('invitation', ${`${mark} guest`}, ${`${mark} invitation`}, now() + interval '7 days') returning id`);
   await sql`insert into sign_in_codes (kind, user_id, code_hash, expires_at)
     values ('recovery', ${me}::uuid, ${`${mark} code`}, now() + interval '1 hour')`;
   await recordActivity(
@@ -276,6 +284,7 @@ export async function fillLibrary(
     (await receiveUpload(ctx, name, new Blob([new Uint8Array(Buffer.from(bytes))]).stream())).id;
   return {
     mark,
+    person: me,
     book,
     other,
     trashed,
@@ -293,6 +302,7 @@ export async function fillLibrary(
     look,
     backup,
     device,
+    invitation,
     audio: await upload(`${mark} sung.mp3`, sound(config.workDir, mark)),
     text: await upload(`${mark}.md`, `More about ${mark}`),
     spans: await upload(

@@ -13,6 +13,7 @@ import type { OAuthRequestResponse, TokenScope } from '@carrel/shared';
 import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
 import { hashToken } from '../lib/auth.js';
 import { badRequest, conflict } from '../lib/http.js';
+import { isHere } from './people.js';
 import { isLoopback, oauthClient, redirectAllowed, type OAuthClient } from './oauth-clients.js';
 import {
   identity,
@@ -168,8 +169,9 @@ export async function decideRequest(
   const code = newSecret(`${TOKEN_PREFIX}oac_`);
   await ctx.sql`
     insert into oauth_codes (code_hash, user_id, client_id, client_name, redirect_uri, code_challenge, scope, expires_at)
-    values (${hashToken(code)}, ${ctx.viewer.userId}::uuid, ${r.client.id}, ${r.client.name}, ${r.redirectUri},
-      ${r.codeChallenge}, ${d.scope}, now() + make_interval(secs => ${CODE_TTL_S}))`;
+    select ${hashToken(code)}, id, ${r.client.id}, ${r.client.name}, ${r.redirectUri},
+      ${r.codeChallenge}, ${d.scope}, now() + make_interval(secs => ${CODE_TTL_S})
+    from users u where id = ${ctx.viewer.userId}::uuid and ${isHere(ctx, 'u')} for share`;
   return { redirectTo: answer(ctx, r.redirectUri, r.state, { code }) };
 }
 
@@ -212,6 +214,9 @@ function pkceMatches(verifier: string, challenge: string): boolean {
 async function exchangeCode(app: AppCtx, f: URLSearchParams): Promise<TokenAnswer> {
   let copied: string | null = null;
   const made = await app.sql.begin(async (tx) => {
+    // The person first, then their code: the order removing someone takes.
+    await tx`select 1 from users
+      where id = (select user_id from oauth_codes where code_hash = ${hashToken(f.get('code') ?? '')}) for share`;
     const [c] = await tx<
       {
         code_hash: string;
@@ -241,9 +246,11 @@ async function exchangeCode(app: AppCtx, f: URLSearchParams): Promise<TokenAnswe
       return null;
     const [row] = await tx<{ id: string }[]>`
       insert into access_tokens (user_id, name, client_id, hint, scope)
-      values (${c.user_id}::uuid, ${c.client_name}, ${c.client_id}, '', ${c.scope}) returning id`;
-    await tx`update oauth_codes set connection_id = ${row!.id}::uuid where code_hash = ${c.code_hash}`;
-    return issue(tx, row!.id, c.scope);
+      select id, ${c.client_name}, ${c.client_id}, '', ${c.scope} from users
+      where id = ${c.user_id}::uuid and removed_at is null for share returning id`;
+    if (!row) return null;
+    await tx`update oauth_codes set connection_id = ${row.id}::uuid where code_hash = ${c.code_hash}`;
+    return issue(tx, row.id, c.scope);
   });
   // Used twice: somebody else has it, so whatever it made ends too. (Outside the transaction, which
   // holds the code's row: revoking locks the two the other way round.)
@@ -310,7 +317,8 @@ export async function checkOAuthToken(app: AppCtx, token: string): Promise<Token
   const [r] = await app.sql<IdentityRow[]>`
     select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email, u.role
     from oauth_tokens o join access_tokens t on t.id = o.connection_id join users u on u.id = t.user_id
-    where o.token_hash = ${hashToken(token)} and o.kind = 'access' and o.expires_at > now()`;
+    where o.token_hash = ${hashToken(token)} and o.kind = 'access' and o.expires_at > now()
+      and ${isHere(app, 'u')}`;
   if (!r) return null;
   touch(app, r.token_id);
   return identity(r);

@@ -12,6 +12,7 @@ import {
   LoginRequest,
   MeResponse,
   OkResponse,
+  OneTimeCode,
   parseApiLevel,
   SetupRequest,
   SignOutOthersRequest,
@@ -44,7 +45,10 @@ import {
   changePassword,
   checkSession,
   createSession,
+  helpSeen,
+  helpToTell,
   listDevices,
+  makeDeviceCode,
   needPasswords,
   passwordsWork,
   redeemCode,
@@ -54,8 +58,9 @@ import {
 } from '../services/sign-in.js';
 import { anyoneByEmail } from '../services/email-codes.js';
 import { emailRoutes } from './email-routes.js';
+import { peopleRoutes } from './people-routes.js';
 import type { Credential } from '../services/open-streams.js';
-import type { Person } from '../services/people.js';
+import { isHere, type Person } from '../services/people.js';
 import { addSource, requestScan } from '../services/sources.js';
 import { log } from '../lib/log.js';
 import { existsSync } from 'node:fs';
@@ -101,7 +106,7 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
     const go = (user: Person, credential: Credential) => {
       if (needs.who === 'owner' && user.role !== 'owner')
         throw forbidden('Only the person who runs this server can do this.');
-      c.set('user', { id: user.id, name: user.name, email: user.email });
+      c.set('user', { id: user.id, name: user.name, email: user.email, role: user.role });
       c.set('ctx', forPerson(app, user));
       c.set('credential', credential);
       return next();
@@ -200,9 +205,11 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
   const signedIn = (c: Context, device: NewDevice, token: string, user: AuthUser) => {
     if (device.kind === 'web') setCookieFor(c, token);
     rememberBrowser(c, user.id);
-    return { token, user: { id: user.id, name: user.name, email: user.email } };
+    const { id, name, email, role } = user;
+    return { token, user: { id, name, email, role } };
   };
   r.route('/', emailRoutes(app, inUse, { tryCode, deviceOf, signedIn }));
+  r.route('/', peopleRoutes(app, { tryCode, deviceOf, signedIn }));
 
   const setupNeeded = async () => {
     const [row] = await app.sql<{ n: number }[]>`select count(*)::int as n from users`;
@@ -263,7 +270,8 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
         const [n] = await tx<{ n: number }[]>`select count(*)::int as n from users`;
         if ((n?.n ?? 0) > 0) throw alreadySetUp();
         const [u] = await tx<AuthUser[]>`insert into users (name, email, password_hash, role)
-          values (${body.name}, ${body.email.toLowerCase()}, ${hash}, 'owner') returning id, name, email`;
+          values (${body.name}, ${body.email.toLowerCase()}, ${hash}, 'owner')
+          returning id, name, email, role`;
         user = u;
       });
       app.setupCode = newCode();
@@ -321,7 +329,8 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       await needPasswords(app, body.kind === 'device' && level < 4);
       const email = body.email.toLowerCase();
       const [u] = await app.sql<(AuthUser & { password_hash: string })[]>`
-        select id, name, email, password_hash from users where lower(email) = ${email}`;
+        select id, name, email, role, password_hash from users u
+        where lower(email) = ${email} and ${isHere(app, 'u')}`;
       const browser =
         u && knownBrowser(app.config.sessionSecret, u.id, getCookie(c, BROWSER_COOKIE));
       // The same for an email without an account, so the answer doesn't tell which ones have one.
@@ -413,6 +422,34 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
   r.openapi(
     route(IN_APP, {
       method: 'post',
+      path: '/auth/device-code',
+      tags: ['auth'],
+      description:
+        'A one-time code for signing in on another device of your own (POST /auth/code). It works for 15 minutes, ' +
+        'as long as this device is signed in, and replaces the one before.',
+      responses: { 200: json(OneTimeCode), 401: errors[401] },
+    }),
+    async (c) => c.json(await makeDeviceCode(ctxOf(c), c.get('sessionId')), 200),
+  );
+
+  r.openapi(
+    route(IN_APP, {
+      method: 'post',
+      path: '/auth/help-seen',
+      tags: ['auth'],
+      description:
+        'Stop telling on this device that a sign-in link was made (`helpedAt` in GET /me).',
+      responses: { 200: json(OkResponse), 401: errors[401] },
+    }),
+    async (c) => {
+      await helpSeen(ctxOf(c), c.get('sessionId'));
+      return c.json({ ok: true as const }, 200);
+    },
+  );
+
+  r.openapi(
+    route(IN_APP, {
+      method: 'post',
       path: '/auth/sign-out-others',
       tags: ['auth'],
       description:
@@ -483,7 +520,8 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     async (c) => {
       // Browsers drop a cookie after 400 days at most. The web app asks this each time it opens.
       if (getCookie(c, COOKIE_NAME) === c.get('token')) setCookieFor(c, c.get('token'));
-      return c.json({ user: c.get('user') }, 200);
+      const helpedAt = await helpToTell(ctxOf(c), c.get('sessionId'));
+      return c.json({ user: c.get('user'), ...(helpedAt ? { helpedAt } : {}) }, 200);
     },
   );
 

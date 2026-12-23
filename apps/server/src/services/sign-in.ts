@@ -2,23 +2,29 @@
  * Being signed in: sessions (one for each device), the password, and one-time codes.
  *
  * A session ends 90 days after its last use, when it's signed out, or when the password changes on another
- * device. A one-time code signs someone in without the password, once. It comes from the server's command
- * line (`sign-in-link`), as a code to type and as a link with the same code in it, or in an email
- * (email-codes.ts). Of every secret only a hash is kept.
+ * device. A one-time code signs someone in without the password, once: a code to type, and a link with the same code
+ * in it. It comes from the server's command line (`sign-in-link`), from whoever runs the server (Settings, People),
+ * from another device of one's own, or in an email (email-codes.ts). Of every secret only a hash is kept.
  *
  * Passwords can be turned off for the whole server, when signing in by email works. That only counts while the
  * server has settings for email: without them passwords work again, so nobody is locked out.
  */
 import type postgres from 'postgres';
-import type { Device, SessionKind } from '@carrel/shared';
+import type { Device, OneTimeCode, SessionKind } from '@carrel/shared';
 import { hashPassword, hashToken, newToken, verifyPassword } from '../lib/auth.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 import { newCode, readCode } from '../lib/one-time-code.js';
 import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
-import type { Person } from './people.js';
+import { isHere, type Person } from './people.js';
+import { checkRunsServer } from './access.js';
 
 export const SESSION_IDLE_DAYS = 90;
 export const RECOVERY_MINUTES = 15;
+export const DEVICE_CODE_MINUTES = 15;
+/** One from whoever runs the server is sent by chat, say, so it may wait a while. */
+export const HELP_HOURS = 24;
+/** How long someone is told that they were made one. */
+export const HELP_TOLD_DAYS = 30;
 
 // ---------------------------------------------------------------------------- sessions
 
@@ -36,7 +42,7 @@ export async function checkSession(
   const [r] = await app.sql<(Person & { session_id: string })[]>`
     select s.id as session_id, u.id, u.name, u.email, u.role
     from (select * from sessions where token_hash = ${hashToken(token)} and ${unexpired(app)}) s
-    join users u on u.id = s.user_id`;
+    join users u on u.id = s.user_id where ${isHere(app, 'u')}`;
   if (!r) return null;
   const { session_id: sessionId, ...user } = r;
   const now = Date.now();
@@ -56,19 +62,24 @@ export interface NewDevice {
 
 /**
  * Sign a device in; the token is only known here. With the hash of the password that was given: null when the
- * password has changed since it was checked, so nobody gets in with the old one while it's being changed.
+ * password has changed since it was checked, so nobody gets in with the old one while it's being changed. Null too
+ * when the person has been removed.
  */
 export async function createSession(
   sql: postgres.Sql,
   userId: string,
   device: NewDevice,
   passwordHash?: string,
+  /** The device this one was signed in from */
+  fromSession?: string,
 ): Promise<string | null> {
   const token = newToken();
   const made = await sql`
-    insert into sessions (user_id, token_hash, kind, device_name)
-    select id, ${hashToken(token)}, ${device.kind}, ${device.name?.slice(0, 200) ?? null} from users
-    where id = ${userId}::uuid and password_hash = coalesce(${passwordHash ?? null}, password_hash) for share`;
+    insert into sessions (user_id, token_hash, kind, device_name, proven_at)
+    select id, ${hashToken(token)}, ${device.kind}, ${device.name?.slice(0, 200) ?? null},
+      (select coalesce(o.proven_at, o.created_at) from sessions o where o.id = ${fromSession ?? null}::uuid)
+    from users where id = ${userId}::uuid and removed_at is null
+      and password_hash = coalesce(${passwordHash ?? null}, password_hash) for share`;
   return made.count ? token : null;
 }
 
@@ -121,10 +132,14 @@ async function disconnectAgents(tx: postgres.TransactionSql, userId: string) {
   await tx`delete from access_tokens where user_id = ${userId}::uuid`;
 }
 
-/** Did whoever uses this device sign in in the last hour? For what a borrowed device shouldn't be enough for. */
+/**
+ * Did whoever uses this device show who they are in the last hour? For what a borrowed device shouldn't be enough for:
+ * signing in from another device of theirs shows no more than that one did.
+ */
 export async function signedInLately(ctx: PersonCtx, current: string): Promise<boolean> {
   const [s] = await ctx.sql`
-    select 1 from sessions where id = ${current}::uuid and created_at > now() - interval '1 hour'`;
+    select 1 from sessions
+    where id = ${current}::uuid and coalesce(proven_at, created_at) > now() - interval '1 hour'`;
   return !!s;
 }
 
@@ -163,15 +178,37 @@ export async function passwordsOn(app: AppCtx): Promise<void> {
   await app.sql`delete from settings where key = 'passwords'`;
 }
 
-/** Only for someone who has just seen that signing in by email works, or everyone would be locked out. */
-export async function turnPasswordsOff(ctx: PersonCtx): Promise<void> {
+/**
+ * Within a transaction: whether passwords work stays as it is until this is over. So nobody gets an account with only
+ * a password while they are being turned off.
+ */
+export const holdPasswords = (tx: postgres.TransactionSql) =>
+  tx`select pg_advisory_xact_lock(727003)`;
+
+/**
+ * Only for someone who has just seen that signing in by email works, or everyone would be locked out. Whoever has no
+ * confirmed address can't sign in any more, so they have to be named in `leaveOut`: nobody is locked out unseen.
+ */
+export async function turnPasswordsOff(ctx: PersonCtx, leaveOut: string[] = []): Promise<void> {
   if (!ctx.config.mail) throw conflict('This server can’t send email.', 'no_email');
-  const done = await ctx.sql`
-    insert into settings (key, value) select 'passwords', '"off"'::jsonb from users
-    where id = ${ctx.viewer.userId}::uuid and email_confirmed_at is not null and email_used_at is not null
-    on conflict (key) do update set value = excluded.value, updated_at = now()`;
-  if (!done.count)
-    throw conflict('Sign in by email once first, so you know that it works.', 'email_not_tried');
+  await ctx.sql.begin(async (tx) => {
+    await holdPasswords(tx);
+    const [me] = await tx`
+      select 1 from users where id = ${ctx.viewer.userId}::uuid
+        and email_confirmed_at is not null and email_used_at is not null`;
+    if (!me)
+      throw conflict('Sign in by email once first, so you know that it works.', 'email_not_tried');
+    const out = await tx<{ id: string; name: string }[]>`
+      select id, name from users where removed_at is null and email_confirmed_at is null order by created_at`;
+    if (out.some((u) => !leaveOut.includes(u.id)))
+      throw conflict(
+        `Without passwords, ${out.map((u) => u.name).join(', ')} couldn’t sign in any more: no confirmed email address. ` +
+          'Ask them to confirm one first (Settings, Devices and password).',
+        'people_left_out',
+      );
+    await tx`insert into settings (key, value) values ('passwords', '"off"'::jsonb)
+      on conflict (key) do update set value = excluded.value, updated_at = now()`;
+  });
 }
 
 // ---------------------------------------------------------------------------- the password
@@ -216,23 +253,99 @@ export async function changePassword(
 
 // ---------------------------------------------------------------------------- one-time codes
 
-/** A code that signs this person in, for a while and once. It replaces the one made before. */
-export async function makeRecoveryCode(ctx: SystemCtx, userId: string): Promise<string> {
+/** Within a transaction that has locked the person: a new code of theirs. It replaces the one made before. */
+async function newCodeFor(
+  tx: postgres.TransactionSql,
+  userId: string,
+  c: { kind: 'recovery' | 'device'; minutes: number; session?: string },
+): Promise<{ code: string; expiresAt: Date }> {
   const code = newCode();
-  await ctx.sql.begin(async (tx) => {
+  await tx`delete from sign_in_codes where user_id = ${userId}::uuid and kind = ${c.kind}`;
+  const [row] = await tx<{ expires_at: Date }[]>`
+    insert into sign_in_codes (kind, user_id, code_hash, session_id, expires_at)
+    values (${c.kind}, ${userId}::uuid, ${hashToken(readCode(code))}, ${c.session ?? null}::uuid,
+      now() + make_interval(mins => ${c.minutes})) returning expires_at`;
+  return { code, expiresAt: row!.expires_at };
+}
+
+const asOneTimeCode = (app: AppCtx, c: { code: string; expiresAt: Date }): OneTimeCode => ({
+  code: c.code,
+  link: codeLink(app.config.publicUrl, c.code),
+  expiresAt: c.expiresAt.toISOString(),
+});
+
+/** A code that signs this person in, for the command line. */
+export async function makeRecoveryCode(ctx: SystemCtx, userId: string): Promise<string> {
+  return ctx.sql.begin(async (tx) => {
     // (In the same order as when a code is used.)
     await tx`select 1 from users where id = ${userId}::uuid for update`;
-    await tx`delete from sign_in_codes where user_id = ${userId}::uuid and kind = 'recovery'`;
-    await tx`insert into sign_in_codes (kind, user_id, code_hash, expires_at)
-      values ('recovery', ${userId}::uuid, ${hashToken(readCode(code))},
-        now() + make_interval(mins => ${RECOVERY_MINUTES}))`;
+    return (await newCodeFor(tx, userId, { kind: 'recovery', minutes: RECOVERY_MINUTES })).code;
   });
-  return code;
+}
+
+/** A code for signing in on another device of one's own, from this one. It ends when this one is signed out. */
+export async function makeDeviceCode(ctx: PersonCtx, session: string): Promise<OneTimeCode> {
+  const { userId } = ctx.viewer;
+  const made = await ctx.sql.begin(async (tx) => {
+    await tx`select 1 from users where id = ${userId}::uuid for update`;
+    return newCodeFor(tx, userId, { kind: 'device', minutes: DEVICE_CODE_MINUTES, session });
+  });
+  return asOneTimeCode(ctx, made);
+}
+
+/**
+ * A way back in for someone else, from whoever runs the server. They could use it themselves, so its person is told
+ * on every device, and by email if they have confirmed an address (`email` is that).
+ */
+export async function makeHelpCode(
+  ctx: PersonCtx,
+  userId: string,
+): Promise<{ made: OneTimeCode; email: string | null }> {
+  checkRunsServer(ctx);
+  if (userId === ctx.viewer.userId)
+    throw badRequest(
+      'This is for someone else. Make a code for another device of your own instead.',
+    );
+  const { email, ...made } = await ctx.sql.begin(async (tx) => {
+    const [u] = await tx<{ email: string | null }[]>`
+      select case when email_confirmed_at is not null then email end as email from users
+      where id = ${userId}::uuid and removed_at is null for update`;
+    if (!u) throw notFound('Nobody here has that id.');
+    await tx`update users set helped_at = now() where id = ${userId}::uuid`;
+    return {
+      ...(await newCodeFor(tx, userId, { kind: 'recovery', minutes: HELP_HOURS * 60 })),
+      email: u.email,
+    };
+  });
+  return { made: asOneTimeCode(ctx, made), email };
+}
+
+/** When a sign-in link was made for someone, as long as this device should tell them. */
+export async function helpToTell(ctx: PersonCtx, session: string): Promise<string | undefined> {
+  const [r] = await ctx.sql<{ at: Date }[]>`
+    select u.helped_at as at from users u join sessions s on s.user_id = u.id
+    where s.id = ${session}::uuid and u.id = ${ctx.viewer.userId}::uuid
+      and u.helped_at > now() - make_interval(days => ${HELP_TOLD_DAYS})
+      and (s.help_seen_at is null or s.help_seen_at < u.helped_at)`;
+  return r?.at.toISOString();
+}
+
+/** They have read it, here. Their other devices go on telling: this one may not be theirs. */
+export async function helpSeen(ctx: PersonCtx, session: string): Promise<void> {
+  await ctx.sql`update sessions set help_seen_at = now()
+    where id = ${session}::uuid and user_id = ${ctx.viewer.userId}::uuid`;
 }
 
 /** The page that takes the code. What comes after # stays in the browser: no server or log sees it. */
 export const codeLink = (publicUrl: string, code: string) =>
   `${publicUrl.replace(/\/+$/, '')}/code#${code}`;
+
+/** The page that takes an invitation. */
+export const invitationLink = (publicUrl: string, code?: string) =>
+  `${publicUrl.replace(/\/+$/, '')}/invite${code ? `#${code}` : ''}`;
+
+/** What someone typed or pasted for a code: also the whole link. */
+export const typedCode = (s: string) => s.slice(s.indexOf('#') + 1).trim();
 
 /** Sign in with a code, or a link pasted for one, and with a new password if one is given. */
 export async function redeemCode(
@@ -240,7 +353,7 @@ export async function redeemCode(
   req: { code: string; newPassword?: string | undefined },
   device: NewDevice,
 ): Promise<{ token: string; user: Person }> {
-  const typed = req.code.slice(req.code.indexOf('#') + 1).trim();
+  const typed = typedCode(req.code);
   const useless = () =>
     badRequest(
       /^\d{3}\s?\d{3}$/.test(typed)
@@ -248,10 +361,22 @@ export async function redeemCode(
         : 'That code doesn’t work. It may be mistyped, used or expired.',
       'bad_code',
     );
-  const [found] = await app.sql<{ id: string; user_id: string }[]>`
-    select id, user_id from sign_in_codes where code_hash = ${hashToken(readCode(typed))}
-      and kind in ('recovery', 'email') and user_id is not null and expires_at > now()`;
+  const [found] = await app.sql<{ id: string; user_id: string; kind: string }[]>`
+    select id, user_id, kind from sign_in_codes where code_hash = ${hashToken(readCode(typed))}
+      and (kind = 'invitation' or (kind in ('recovery', 'device', 'email') and user_id is not null))
+      and expires_at > now()`;
+  if (found?.kind === 'invitation')
+    throw badRequest(
+      `This code is an invitation. To accept it, open ${invitationLink(app.config.publicUrl)} in a browser and enter it there.`,
+      'is_invitation',
+    );
   if (!found) throw useless();
+  // (Whoever changes the password has to know it, or have been let in by someone who may.)
+  if (found.kind === 'device' && req.newPassword)
+    throw badRequest(
+      'With a code from another device you can’t choose a new password. Leave it empty.',
+      'no_new_password',
+    );
   const done = await useCode(app, found, req.newPassword ?? null, device);
   if (!done) throw useless();
   return done;
@@ -268,17 +393,25 @@ export async function useCode(
   return app.sql.begin(async (tx) => {
     // The person first, then the code, as when changing the password: whichever comes second sees the first.
     const [user] = await tx<Person[]>`
-      select id, name, email, role from users where id = ${found.user_id}::uuid for update`;
-    const [code] = await tx<{ kind: string }[]>`
+      select id, name, email, role from users
+      where id = ${found.user_id}::uuid and removed_at is null for update`;
+    const [code] = await tx<{ kind: string; session_id: string | null }[]>`
       delete from sign_in_codes c using users u
       where c.id = ${found.id}::uuid and c.user_id = u.id and c.expires_at > now()
-        and (c.kind = 'recovery' or (c.email = lower(u.email) and u.email_confirmed_at is not null))
-      returning c.kind`;
+        and (c.kind in ('recovery', 'device')
+          or (c.kind = 'email' and c.email = lower(u.email) and u.email_confirmed_at is not null))
+      returning c.kind, c.session_id`;
     if (!user || !code) return null;
     if (hash) await setPassword(tx, user.id, hash, null);
     if (code.kind === 'email')
       await tx`update users set email_used_at = now() where id = ${user.id}::uuid`;
-    const token = await createSession(tx as unknown as postgres.Sql, user.id, device);
+    const token = await createSession(
+      tx as unknown as postgres.Sql,
+      user.id,
+      device,
+      undefined,
+      code.session_id ?? undefined,
+    );
     return { token: token!, user };
   });
 }

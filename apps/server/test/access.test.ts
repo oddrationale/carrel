@@ -23,10 +23,13 @@ import { libraryHome, listBooks } from '../src/services/books.js';
 import { listNeedsLook, listShelves } from '../src/services/catalog.js';
 import { forPerson, type PersonCtx, type Role } from '../src/services/context.js';
 import { getDerived } from '../src/services/derived.js';
+import { invite, listInvitations, takeBackInvitation } from '../src/services/invitations.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
+import { bringBack, listPeople, removePerson } from '../src/services/people.js';
 import { getProgress } from '../src/services/progress.js';
 import { search } from '../src/services/search.js';
 import { DEFAULT_SETTINGS, getSettings } from '../src/services/settings.js';
+import { makeHelpCode } from '../src/services/sign-in.js';
 import {
   addSource,
   browse,
@@ -281,6 +284,13 @@ const FOR_THE_SERVER: Record<string, (c: PersonCtx, l: FullLibrary) => Promise<u
   'sources.browse': (c) => browse(c),
   'sources.addSource': (c) => addSource(c, { path: `${MARK} new` }),
   'sources.deleteSource': (c, l) => deleteSource(c, l.source),
+  'people.listPeople': (c) => listPeople(c),
+  'people.removePerson': (c) => removePerson(c, ids.third),
+  'people.bringBack': (c) => bringBack(c, ids.third),
+  'sign-in.makeHelpCode': (c) => makeHelpCode(c, ids.third),
+  'invitations.listInvitations': (c) => listInvitations(c),
+  'invitations.invite': (c) => invite(c, { name: 'Queequeg', email: 'queequeg@example.test' }),
+  'invitations.takeBackInvitation': (c, l) => takeBackInvitation(c, l.invitation),
   'sources.requestScan': (c) => requestScan(c),
   'storage.storageStatus': (c) => storageStatus(c),
   'backups.listBackups': (c) => listBackups(c),

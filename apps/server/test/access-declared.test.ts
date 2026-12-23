@@ -45,6 +45,9 @@ describe('routes', () => {
       'GET /healthz',
       'POST /auth/login/email',
       'POST /auth/login/email/code',
+      'POST /auth/invitation',
+      'POST /auth/invitation/email',
+      'POST /auth/invitation/accept',
       'GET /status',
       'POST /setup',
       'POST /auth/login',
@@ -89,7 +92,7 @@ describe('routes', () => {
 
   it('never let a token remove a book, change settings or make tokens', () => {
     const closed =
-      /^(\w+ \/(settings|access-tokens|trash|auth|oauth)\b|DELETE \/(books|editions|derived|sources))/;
+      /^(\w+ \/(settings|access-tokens|trash|auth|oauth|people|invitations)\b|DELETE \/(books|editions|derived|sources))/;
     for (const r of routes.filter((x) => closed.test(x.key) && x.needs?.who !== 'anyone'))
       expect(r.needs!.token, r.key).toBe('never');
   });
@@ -161,9 +164,13 @@ describe('the viewer', () => {
         'oauth.describeRequest',
         'oauth.tokenRequest',
         'people.personById',
+        'people.isHere',
+        'invitations.acceptInvitation',
+        'invitations.lookAtInvitation',
         'email-codes.anyoneByEmail',
         'email-codes.makeEmailCode',
         'email-codes.personByEmail',
+        'email-codes.provesAddress',
         'email-codes.signInWithEmailCode',
         'sign-in.checkSession',
         'sign-in.needPasswords',
@@ -181,6 +188,8 @@ describe('the viewer', () => {
         'tokens.touch',
         // On a row the caller has checked.
         'catalog.deleteBook',
+        'library.clearRemovedFolder',
+        'sources.overlapping',
         'context.forPerson',
         'file-moves.movingFiles',
         'import.forgetTries',

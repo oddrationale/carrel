@@ -15,12 +15,13 @@ import { badRequest, conflict } from '../lib/http.js';
 import { newCode, readCode } from '../lib/one-time-code.js';
 import type { AppCtx, PersonCtx } from './context.js';
 import { passwordsSetOff, useCode, type NewDevice } from './sign-in.js';
-import type { Person } from './people.js';
+import { isHere, type Person } from './people.js';
 
 export const EMAIL_CODE_MINUTES = 15;
 export const MOST_TRIES = 5;
 
-type Kind = 'email' | 'address';
+/** invited: to confirm the address of someone who is accepting an invitation, and so isn't anyone yet */
+type Kind = 'email' | 'address' | 'invited';
 
 const shortHash = (request: string, code: string) =>
   hashToken(`${request}:${code.replace(/\D/g, '')}`);
@@ -39,12 +40,12 @@ export interface MadeCode {
  */
 export async function makeEmailCode(
   app: AppCtx,
-  c: { kind: Kind; email: string; userId: string | null; request?: string | undefined },
+  c: { kind: Kind; email: string; userId?: string | null; request?: string | undefined },
 ): Promise<MadeCode> {
   await app.sql`delete from sign_in_codes where expires_at < now()`;
   const [asked] = c.request
     ? await app.sql`select 1 from sign_in_codes where request_hash = ${hashToken(c.request)}
-        and kind = ${c.kind} and email = ${c.email} and user_id is not distinct from ${c.userId}::uuid`
+        and kind = ${c.kind} and email = ${c.email} and user_id is not distinct from ${c.userId ?? null}::uuid`
     : [];
   const made = {
     request: asked ? c.request! : newToken(),
@@ -53,7 +54,7 @@ export async function makeEmailCode(
   };
   await app.sql`
     insert into sign_in_codes (kind, user_id, email, code_hash, request_hash, short_hash, expires_at)
-    values (${c.kind}, ${c.userId}::uuid, ${c.email}, ${hashToken(readCode(made.long))},
+    values (${c.kind}, ${c.userId ?? null}::uuid, ${c.email}, ${hashToken(readCode(made.long))},
       ${hashToken(made.request)}, ${shortHash(made.request, made.short)},
       now() + make_interval(mins => ${EMAIL_CODE_MINUTES}))`;
   return made;
@@ -72,14 +73,35 @@ const wrong = () =>
  * the code's own: a guess costs whoever asked for that email one of its five tries and nobody else anything.
  */
 async function tryShort(app: AppCtx, kind: Kind, request: string, code: string) {
-  const rows = await app.sql<{ id: string; user_id: string | null; short_hash: string }[]>`
+  const rows = await app.sql<
+    { id: string; user_id: string | null; email: string; short_hash: string }[]
+  >`
     update sign_in_codes set tries = tries + 1
     where request_hash = ${hashToken(request)} and kind = ${kind} and expires_at > now() and tries < ${MOST_TRIES}
-    returning id, user_id, short_hash`;
+    returning id, user_id, email, short_hash`;
   if (!rows.length) throw over();
   const found = rows.find((r) => r.short_hash === shortHash(request, code));
-  if (!found?.user_id) throw wrong();
-  return { id: found.id, user_id: found.user_id };
+  if (!found) throw wrong();
+  return found;
+}
+
+/** The same for a code that is about someone with an account. */
+async function tryTheirs(app: AppCtx, kind: 'email' | 'address', request: string, code: string) {
+  const { id, user_id } = await tryShort(app, kind, request, code);
+  // (Asked for with an address nobody here has: no email went out, so nobody can know it.)
+  if (!user_id) throw wrong();
+  return { id, user_id };
+}
+
+/** Whoever is accepting an invitation gets the email of this address. Returns the code, to use up along with it. */
+export async function provesAddress(
+  app: AppCtx,
+  email: string,
+  req: { request: string; code: string },
+): Promise<{ id: string }> {
+  const found = await tryShort(app, 'invited', req.request, req.code);
+  if (found.email !== email) throw wrong();
+  return { id: found.id };
 }
 
 export async function signInWithEmailCode(
@@ -87,7 +109,7 @@ export async function signInWithEmailCode(
   req: { request: string; code: string },
   device: NewDevice,
 ): Promise<{ token: string; user: Person }> {
-  const found = await tryShort(app, 'email', req.request, req.code);
+  const found = await tryTheirs(app, 'email', req.request, req.code);
   const done = await useCode(app, found, null, device);
   if (!done) throw over();
   return done;
@@ -95,7 +117,8 @@ export async function signInWithEmailCode(
 
 /** Has anyone here an address that emails can go to? */
 export async function anyoneByEmail(app: AppCtx): Promise<boolean> {
-  const [u] = await app.sql`select 1 from users where email_confirmed_at is not null limit 1`;
+  const [u] = await app.sql`
+    select 1 from users u where email_confirmed_at is not null and ${isHere(app, 'u')} limit 1`;
   return !!u;
 }
 
@@ -105,7 +128,8 @@ export async function personByEmail(
   email: string,
 ): Promise<{ id: string; email: string; confirmed: boolean } | null> {
   const [u] = await app.sql<{ id: string; email: string; confirmed: boolean }[]>`
-    select id, email, email_confirmed_at is not null as confirmed from users where lower(email) = ${email}`;
+    select id, email, email_confirmed_at is not null as confirmed from users u
+    where lower(email) = ${email} and ${isHere(app, 'u')}`;
   return u ?? null;
 }
 
@@ -118,13 +142,13 @@ export async function confirmEmail(
   req: { request: string; code: string },
 ): Promise<{ before: string | null }> {
   const { userId } = ctx.viewer;
-  const found = await tryShort(ctx, 'address', req.request, req.code);
+  const found = await tryTheirs(ctx, 'address', req.request, req.code);
   if (found.user_id !== userId) throw wrong();
   try {
     return await ctx.sql.begin(async (tx) => {
       // The person first, then the code, as when signing in with one.
       const [user] = await tx<{ email: string }[]>`
-        select email from users where id = ${userId}::uuid for update`;
+        select email from users where id = ${userId}::uuid and removed_at is null for update`;
       const [code] = await tx<{ email: string }[]>`
         delete from sign_in_codes where id = ${found.id}::uuid and expires_at > now() returning email`;
       if (!user || !code) throw over();

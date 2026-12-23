@@ -265,7 +265,26 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     owner: 400,
   }),
 
+  'POST /books': (l) => ({ path: '/books', body: { files: [l.audio] }, other: 404 }),
+  'POST /auth/device-code': () => ({ path: '/auth/device-code', other: 200 }),
+  'POST /auth/help-seen': () => ({ path: '/auth/help-seen', other: 200 }),
+
   // About the server: only for whoever runs it.
+  'GET /people': () => ({ path: '/people', other: 403 }),
+  // (Whoever runs it stays, and has no need of the others. people.test.ts does these to someone else.)
+  'DELETE /people/:id': (l) => ({ path: `/people/${l.person}`, other: 403, owner: 409 }),
+  'POST /people/:id/restore': (l) => ({ path: `/people/${l.person}/restore`, other: 403 }),
+  'POST /people/:id/sign-in-link': (l) => ({
+    path: `/people/${l.person}/sign-in-link`,
+    other: 403,
+    owner: 400,
+  }),
+  'POST /invitations': (l) => ({
+    path: '/invitations',
+    body: { name: 'Queequeg', email: `${l.mark.toLowerCase()}@example.test` },
+    other: 403,
+  }),
+  'DELETE /invitations/:id': (l) => ({ path: `/invitations/${l.invitation}`, other: 403 }),
   'GET /sources': () => ({ path: '/sources', other: 403 }),
   'GET /sources/browse': () => ({ path: '/sources/browse', other: 403 }),
   'POST /sources': (l) => ({ path: '/sources', body: { path: `${l.mark} new` }, other: 403 }),

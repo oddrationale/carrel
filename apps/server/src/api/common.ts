@@ -1,7 +1,7 @@
 import { OpenAPIHono, z } from '@hono/zod-openapi';
 import { ApiErrorBody } from '@carrel/shared';
 import type { Context } from 'hono';
-import type { PersonCtx } from '../services/context.js';
+import type { PersonCtx, Role } from '../services/context.js';
 import type { Credential } from '../services/open-streams.js';
 import type { TokenIdentity } from '../services/tokens.js';
 
@@ -9,6 +9,7 @@ export interface AuthUser {
   id: string;
   name: string;
   email: string;
+  role: Role;
 }
 
 export type AppEnv = {

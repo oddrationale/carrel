@@ -97,9 +97,22 @@ export function createApp(ctx: AppCtx) {
     '/api/v1/auth/login/email',
     '/api/v1/auth/login/email/code',
     '/api/v1/auth/code',
+    '/api/v1/auth/invitation',
+    '/api/v1/auth/invitation/email',
+    '/api/v1/auth/invitation/accept',
     '/oauth/token',
   ])
     app.use(p, small);
+
+  // Files go to /uploads, which writes them to disk as they come. Everything else is read into memory whole.
+  const inMemory = bodyLimit({
+    maxSize: 64 * 1024 * 1024,
+    onError: (c) =>
+      c.json({ error: { code: 'too_large', message: 'That request is too large.' } }, 413),
+  });
+  app.use('/api/v1/*', (c, next) =>
+    c.req.path === '/api/v1/uploads' ? next() : inMemory(c, next),
+  );
 
   // The version check (packages/shared/src/version.ts). An app that sends no level isn't stopped.
   app.use('/api/v1/*', async (c, next) => {

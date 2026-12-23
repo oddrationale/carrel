@@ -12,7 +12,7 @@ import { hashPassword, hashToken } from '../src/lib/auth.js';
 import { makeEmailCode } from '../src/services/email-codes.js';
 import { Mailer, MOST_A_DAY, MOST_FOR_STRANGERS } from '../src/services/mail.js';
 import { makeRecoveryCode, pruneSignIn } from '../src/services/sign-in.js';
-import { ctx, other, owner, reset, startWorld, stopWorld } from './access-world.js';
+import { ctx, other, owner, reset, startWorld, stopWorld, third } from './access-world.js';
 import { codeOf, FakeMail, headerOf, linkOf, textOf } from './fake-mail.js';
 import { system } from './people.js';
 
@@ -158,7 +158,12 @@ describe('an email to sign in with', () => {
       },
     );
     expect(res.status).toBe(200);
-    expect(res.json.user).toEqual({ id: owner.id, name: owner.name, email: owner.email });
+    expect(res.json.user).toEqual({
+      id: owner.id,
+      name: owner.name,
+      email: owner.email,
+      role: 'owner',
+    });
     expect(res.cookies.some((c) => c.startsWith('carrel_session='))).toBe(false);
     const { items } = (await call('GET', 'auth/devices', undefined, { bearer: res.json.token }))
       .json;
@@ -786,7 +791,9 @@ describe('one’s own address', () => {
 // ---------------------------------------------------------------------------- passwords off
 
 describe('turning passwords off', () => {
-  const turn = (on: boolean, a: Ask = as()) => call('PUT', 'auth/passwords', { on }, a);
+  /** (The others here have no confirmed address. That turning them off says so: people.test.ts.) */
+  const turn = (on: boolean, a: Ask = as()) =>
+    call('PUT', 'auth/passwords', on ? { on } : { on, leaveOut: [other.id, third.id] }, a);
   const off = async () => {
     await ctx.sql`update users set email_used_at = now() where id = ${owner.id}`;
     expect((await turn(false)).status).toBe(200);

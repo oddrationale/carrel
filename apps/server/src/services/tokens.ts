@@ -17,10 +17,10 @@ import type {
 } from '@carrel/shared';
 import type { AppCtx, PersonCtx, Role, SystemCtx } from './context.js';
 import { canSeeBook, inLibrary } from './access.js';
-import type { Person } from './people.js';
+import { isHere, type Person } from './people.js';
 import { unexpired } from './sign-in.js';
 import { hashToken } from '../lib/auth.js';
-import { conflict, notFound } from '../lib/http.js';
+import { conflict, notFound, unauthorized } from '../lib/http.js';
 
 export const TOKEN_PREFIX = 'crl_';
 /** How long a file link works. */
@@ -71,8 +71,10 @@ export async function createAccessToken(
   const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
   const [row] = await ctx.sql<TokenRow[]>`
     insert into access_tokens (user_id, name, token_hash, hint, scope)
-    values (${ctx.viewer.userId}::uuid, ${req.name}, ${hashToken(token)}, ${token.slice(-4)}, ${req.scope}) returning *`;
-  return { item: tokenFromRow(row!), token };
+    select id, ${req.name}, ${hashToken(token)}, ${token.slice(-4)}, ${req.scope} from users u
+    where id = ${ctx.viewer.userId}::uuid and ${isHere(ctx, 'u')} for share returning *`;
+  if (!row) throw unauthorized();
+  return { item: tokenFromRow(row), token };
 }
 
 /** Revoke: the row goes, and with it every link made through the token. */
@@ -126,7 +128,8 @@ export async function checkAccessToken(app: AppCtx, token: string): Promise<Toke
   if (!token.startsWith(TOKEN_PREFIX)) return null;
   const [r] = await app.sql<IdentityRow[]>`
     select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email, u.role
-    from access_tokens t join users u on u.id = t.user_id where t.token_hash = ${hashToken(token)}`;
+    from access_tokens t join users u on u.id = t.user_id
+    where t.token_hash = ${hashToken(token)} and ${isHere(app, 'u')}`;
   if (!r) return null;
   touch(app, r.token_id);
   return identity(r);
@@ -223,13 +226,14 @@ export async function checkLink(
   if (p.p !== purpose || p.r !== resource || p.e * 1000 < now) return null;
   if (p.s) {
     const [user] = await app.sql<Person[]>`
-      select id, name, email, role from users where id =
-        (select user_id from sessions where id = ${p.s}::uuid and ${unexpired(app)})`;
+      select id, name, email, role from users u where id =
+        (select user_id from sessions where id = ${p.s}::uuid and ${unexpired(app)}) and ${isHere(app, 'u')}`;
     return user ? { user, sessionId: p.s } : null;
   }
   const [r] = await app.sql<IdentityRow[]>`
     select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email, u.role
-    from access_tokens t join users u on u.id = t.user_id where t.id = ${p.t ?? null}::uuid`;
+    from access_tokens t join users u on u.id = t.user_id
+    where t.id = ${p.t ?? null}::uuid and ${isHere(app, 'u')}`;
   if (!r || (purpose === 'upload' && r.scope !== 'write')) return null;
   const token = identity(r);
   return { user: token.user, token };

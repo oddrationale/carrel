@@ -45,7 +45,7 @@ follow-up work you find instead of leaving TODO lists in the repo.
 The only prerequisites are [mise](https://mise.jdx.dev) and Docker or Podman. mise installs Node, pnpm,
 Vite+ (`vp`), Java, the Android SDK, ffmpeg and Python from `mise.toml`. Don't install tools globally
 or add new system prerequisites. Add them to `mise.toml` instead.
-pnpm refuses package versions published less than two weeks ago (`minimumReleaseAge` in `pnpm-workspace.yaml`,
+pnpm refuses package versions published less than one week ago (`minimumReleaseAge` in `pnpm-workspace.yaml`,
 which also says how to except an urgent security fix): don't work around it.
 
 ```sh

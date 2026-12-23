@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AppWindow, Check, ChevronLeft, Copy, KeyRound, Plus } from 'lucide-react';
+import { AppWindow, Check, ChevronLeft, Copy, KeyRound, Plus, Share2 } from 'lucide-react';
 import {
+  connectedBy,
   connectHint,
   scopeDetail,
   scopeLabel,
@@ -31,7 +32,7 @@ export function connectionsLine(tokens: AccessToken[] | undefined): string {
   return `${plural(tokens.length, 'connection')} · ${last ? `used ${ago(last)}` : 'not used yet'}`;
 }
 
-/** Settings → Connections: the MCP address, signed-in apps, what agents changed, and access tokens. */
+/** Settings → Connections: the MCP address, signed-in apps, access tokens, and what agents changed. */
 export function ConnectionsPage() {
   const info = useQuery({ queryKey: qk.connections, queryFn: api.connections });
   const tokens = useQuery({ queryKey: qk.tokens, queryFn: api.accessTokens });
@@ -48,31 +49,6 @@ export function ConnectionsPage() {
   const items = tokens.data.items.filter((t) => t.kind !== 'app');
 
   const changes = activity.data?.items ?? [];
-  const tokenSection = (
-    <section aria-labelledby="tok-h">
-      <h2 id="tok-h" className="group-label">
-        Access tokens
-      </h2>
-      <div className="card divide-y divide-border overflow-hidden" data-testid="token-list">
-        {items.map((t) => (
-          <ConnectionRow key={t.id} item={t} onRevoke={() => setRevoking(t)} />
-        ))}
-        <div className="flex min-h-[72px] items-center gap-4 py-3 pr-3 pl-4">
-          <p className="min-w-0 flex-1 text-caption text-text-muted">
-            For scripts, and for agents that can’t sign in.
-          </p>
-          <button
-            type="button"
-            className="btn btn-sm flex-none"
-            onClick={() => setCreating(true)}
-            data-testid="token-new"
-          >
-            <Plus size={18} /> New token
-          </button>
-        </div>
-      </div>
-    </section>
-  );
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-2">
@@ -97,9 +73,6 @@ export function ConnectionsPage() {
         </div>
       </section>
 
-      {/* Without sign-in, a token is the only way to connect. */}
-      {!signIn && tokenSection}
-
       {apps.length > 0 && (
         <section aria-labelledby="apps-h">
           <h2 id="apps-h" className="group-label">
@@ -113,6 +86,30 @@ export function ConnectionsPage() {
         </section>
       )}
 
+      <section aria-labelledby="tok-h">
+        <h2 id="tok-h" className="group-label">
+          Access tokens
+        </h2>
+        <div className="card divide-y divide-border overflow-hidden" data-testid="token-list">
+          {items.map((t) => (
+            <ConnectionRow key={t.id} item={t} onRevoke={() => setRevoking(t)} />
+          ))}
+          <div className="flex min-h-[72px] items-center gap-4 py-3 pr-3 pl-4">
+            <p className="min-w-0 flex-1 text-caption text-text-muted">
+              For scripts, and for agents that can’t sign in.
+            </p>
+            <button
+              type="button"
+              className="btn btn-sm flex-none"
+              onClick={() => setCreating(true)}
+              data-testid="token-new"
+            >
+              <Plus size={18} /> New token
+            </button>
+          </div>
+        </div>
+      </section>
+
       {changes.length > 0 && (
         <section aria-labelledby="act-h">
           <h2 id="act-h" className="group-label">
@@ -125,8 +122,6 @@ export function ConnectionsPage() {
           </div>
         </section>
       )}
-
-      {signIn && tokenSection}
 
       {settings.data?.openrouterKeySet && <OldKey hint={settings.data.openrouterKeyHint} />}
 
@@ -150,7 +145,7 @@ function ConnectionRow({ item: t, onRevoke }: { item: AccessToken; onRevoke: () 
       <div className="min-w-0 flex-1">
         <p className="truncate text-body">{t.name}</p>
         <p className="text-caption text-text-muted">
-          {scopeLabel(t.scope)} · {usedLine(t)}
+          {connectedBy(t.kind)} · {scopeLabel(t.scope)} · {usedLine(t)}
         </p>
       </div>
       <button
@@ -196,7 +191,7 @@ function ActivityRow({ item: a }: { item: TokenActivityItem }) {
   );
 }
 
-/** A command or address with a Copy button. */
+/** An address or token, with Copy, and Share where the browser has it (phones, mostly). */
 function Code({ code, label }: { code: string; label: string }) {
   const say = useSnack();
   const [copied, setCopied] = useState(false);
@@ -217,6 +212,16 @@ function Code({ code, label }: { code: string; label: string }) {
       <code ref={ref} className="min-w-0 flex-1 py-2.5 font-mono text-[14px] leading-6 break-all">
         {code}
       </code>
+      {'share' in navigator && (
+        <button
+          type="button"
+          className="iconbtn flex-none"
+          onClick={() => void navigator.share({ text: code }).catch(() => {})}
+          aria-label={`Share ${label}`}
+        >
+          <Share2 size={20} />
+        </button>
+      )}
       <button
         type="button"
         className="iconbtn flex-none"

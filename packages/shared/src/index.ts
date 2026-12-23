@@ -14,6 +14,6 @@ export {
   derivedKindLabel,
   isReadableDerived,
 } from './format.js';
-export { connectHint, scopeDetail, scopeLabel } from './connect.js';
+export { connectedBy, connectHint, scopeDetail, scopeLabel } from './connect.js';
 export { parseMarkdown, parseInline, inlineText } from './markdown.js';
 export type { MdBlock, MdInline } from './markdown.js';

@@ -98,6 +98,7 @@ export {
   isReadableDerived,
   parseMarkdown,
   inlineText,
+  connectedBy,
   connectHint,
   scopeDetail,
   scopeLabel,

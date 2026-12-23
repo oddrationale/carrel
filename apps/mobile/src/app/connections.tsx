@@ -1,4 +1,5 @@
 import {
+  connectedBy,
   connectHint,
   scopeDetail,
   scopeLabel,
@@ -9,7 +10,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, Share, View } from 'react-native';
+import { ActivityIndicator, Alert, Clipboard, ScrollView, Share, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -19,7 +20,7 @@ import {
   useSettings,
   useTokenActivity,
 } from '@/api/queries';
-import { Button } from '@/components/Button';
+import { Button, IconButton } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { GroupLabel, ListRow } from '@/components/ListRow';
 import { TopBar } from '@/components/Screen';
@@ -39,22 +40,42 @@ function usedLine(t: AccessToken): string {
   return `used ${ago(t.lastUsedAt)}${by}`;
 }
 
-/** Selectable text (the agent runs on a computer, so the way out of the phone is Share). */
-function Code({ children }: { children: string }) {
+/**
+ * An address or token, with Copy and Share (the agent is often on another computer). The clipboard is
+ * React Native's own: marked for removal, but already in the app, so this needs no new APK.
+ */
+function Code({ label, children }: { label: string; children: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    Clipboard.setString(children);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
   return (
-    <View className="rounded-md bg-surface-2 px-4 py-3">
-      <Text variant="caption" selectable style={{ fontFamily: 'monospace' }}>
+    <View className="flex-row items-center rounded-md bg-surface-2 py-1 pl-4 pr-1">
+      <Text
+        variant="caption"
+        selectable
+        className="flex-1 py-2"
+        style={{ fontFamily: 'monospace' }}
+      >
         {children}
       </Text>
+      <IconButton
+        icon="share"
+        label={`Share ${label}`}
+        onPress={() => void Share.share({ message: children }).catch(() => {})}
+      />
+      <IconButton
+        icon={copied ? 'check' : 'copy'}
+        label={copied ? 'Copied' : `Copy ${label}`}
+        onPress={copy}
+      />
     </View>
   );
 }
 
-function share(message: string) {
-  void Share.share({ message }).catch(() => {});
-}
-
-/** Settings → Connections: the MCP address, signed-in apps, what agents changed, and access tokens. */
+/** Settings → Connections: the MCP address, signed-in apps, access tokens, and what agents changed. */
 export default function ConnectionsScreen() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
@@ -141,30 +162,6 @@ export default function ConnectionsScreen() {
   const loadError = info.error ?? tokens.error;
   const signIn = !!info.data?.signIn;
   const changes = activity.data?.items ?? [];
-  const tokenSection = (
-    <>
-      <GroupLabel>Access tokens</GroupLabel>
-      <Text variant="caption" muted className="px-4 pb-1">
-        For scripts, and for agents that can’t sign in.
-      </Text>
-      {items.map((t) => (
-        <ListRow
-          key={t.id}
-          title={t.name}
-          caption={`${scopeLabel(t.scope)} · ${usedLine(t)}`}
-          trailing={
-            <Text variant="caption" tone="danger">
-              Revoke
-            </Text>
-          }
-          onPress={() => revoke(t)}
-        />
-      ))}
-      <View className="flex-row px-4 pt-2">
-        <Button label="New token" icon="plus" size="sm" onPress={openNew} />
-      </View>
-    </>
-  );
   return (
     <View className="flex-1 bg-bg">
       <TopBar title="Connections" onBack={() => router.back()} />
@@ -188,24 +185,18 @@ export default function ConnectionsScreen() {
           <>
             <GroupLabel>MCP address</GroupLabel>
             <View className="gap-3 px-4">
-              <Code>{mcpUrl}</Code>
+              <Code label="the MCP address">{mcpUrl}</Code>
               <Text variant="caption" muted>
                 {connectHint(signIn)}
               </Text>
-              <View className="flex-row">
-                <Button label="Send to my computer" size="sm" onPress={() => share(mcpUrl)} />
-              </View>
             </View>
-
-            {/* Without sign-in, a token is the only way to connect. */}
-            {signIn ? null : tokenSection}
 
             {apps.length ? <GroupLabel>Connected</GroupLabel> : null}
             {apps.map((t) => (
               <ListRow
                 key={t.id}
                 title={t.name}
-                caption={`${scopeLabel(t.scope)} · ${usedLine(t)}`}
+                caption={`${connectedBy(t.kind)} · ${scopeLabel(t.scope)} · ${usedLine(t)}`}
                 trailing={
                   <Text variant="caption" tone="danger">
                     Disconnect
@@ -214,6 +205,27 @@ export default function ConnectionsScreen() {
                 onPress={() => revoke(t)}
               />
             ))}
+
+            <GroupLabel>Access tokens</GroupLabel>
+            <Text variant="caption" muted className="px-4 pb-1">
+              For scripts, and for agents that can’t sign in.
+            </Text>
+            {items.map((t) => (
+              <ListRow
+                key={t.id}
+                title={t.name}
+                caption={`${connectedBy(t.kind)} · ${scopeLabel(t.scope)} · ${usedLine(t)}`}
+                trailing={
+                  <Text variant="caption" tone="danger">
+                    Revoke
+                  </Text>
+                }
+                onPress={() => revoke(t)}
+              />
+            ))}
+            <View className="flex-row px-4 pt-2">
+              <Button label="New token" icon="plus" size="sm" onPress={openNew} />
+            </View>
 
             {changes.length ? <GroupLabel>Recent changes</GroupLabel> : null}
             {changes.slice(0, 30).map((a) => (
@@ -230,8 +242,6 @@ export default function ConnectionsScreen() {
                 }
               />
             ))}
-
-            {signIn ? tokenSection : null}
 
             {settings.data?.openrouterKeySet ? (
               <>
@@ -284,10 +294,7 @@ export default function ConnectionsScreen() {
       >
         {made ? (
           <ScrollView style={{ maxHeight: 420 }} contentContainerClassName="gap-4 px-6">
-            <Code>{made.token}</Code>
-            <View className="flex-row">
-              <Button label="Send to my computer" size="sm" onPress={() => share(made.token)} />
-            </View>
+            <Code label="the token">{made.token}</Code>
           </ScrollView>
         ) : (
           <View className="gap-3">

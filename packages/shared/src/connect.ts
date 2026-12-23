@@ -6,6 +6,10 @@ export const connectHint = (signIn: boolean) =>
     ? 'Add this address to Claude, ChatGPT, Claude Code or Codex as an MCP server. You’ll be asked to sign in here and choose what it can do.'
     : 'Add this address to an agent as an MCP server, with an access token. Signing in instead needs an https address.';
 
+/** How a connection gets in: the app signed in, or it uses a token the owner made. */
+export const connectedBy = (kind: 'token' | 'app' | undefined) =>
+  kind === 'app' ? 'OAuth' : 'Access token';
+
 export const scopeLabel = (scope: 'read' | 'write') =>
   scope === 'write' ? 'Read and write' : 'Read only';
 

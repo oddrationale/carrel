@@ -234,13 +234,12 @@ describe('someone else’s id inside a request about one’s own things', () => 
  * time, with every book and edition shared, so that nothing else could be what keeps someone's things apart.
  */
 describe('each rule by itself, when every book is shared', () => {
-  const { ownBook, ownDeck, studiesCard, ownPlace, ownShelf, ownReview, ownSchedule } = access;
-  const { ownSetting, ownChoice, ownNeedsLook, ownJob, showsDeck } = access;
+  const { ownBook, ownDeck, ownCard, ownPlace, ownShelf, ownReview, ownSchedule } = access;
+  const { ownSetting, ownChoice, ownNeedsLook, ownJob } = access;
   const RULES: [string, (c: PersonCtx, row: string) => access.Condition, string][] = [
     ['books', ownBook, 'ownBook'],
-    ['cards', studiesCard, 'studiesCard'],
+    ['cards', ownCard, 'ownCard'],
     ['decks', ownDeck, 'ownDeck'],
-    ['decks', showsDeck, 'showsDeck'],
     ['card_states', ownSchedule, 'ownSchedule'],
     ['card_reviews', ownReview, 'ownReview'],
     ['progress', ownPlace, 'ownPlace'],

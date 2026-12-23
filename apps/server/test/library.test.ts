@@ -664,6 +664,21 @@ describe('library model', () => {
     })} where id = ${e.id}::uuid`;
     const single = path.join(folder, e.files[0].name);
     expect(existsSync(single)).toBe(true);
+    // When the book goes elsewhere meanwhile, the file stays as it was.
+    const moving = new Proxy(ctx.sql, {
+      get: (target, key) =>
+        key !== 'begin'
+          ? Reflect.get(target, key)
+          : async (work: any) => {
+              await target`update books set folder = folder || '-moved' where id = ${bookId}::uuid`;
+              return target.begin(work);
+            },
+    });
+    const names = readdirSync(folder).sort();
+    expect(await splitLongNarrations({ ...system(ctx), sql: moving }, 1)).toBe(0);
+    expect(readdirSync(folder).sort()).toEqual(names);
+    expect(await ctx.sql`select 1 from files where edition_id = ${e.id}::uuid`).toHaveLength(1);
+    await ctx.sql`update books set folder = replace(folder, '-moved', '') where id = ${bookId}::uuid`;
     expect(await splitLongNarrations(system(ctx), 1)).toBe(1);
     expect(existsSync(single)).toBe(false);
     const after = (await call('GET', `/api/v1/editions/${e.id}`)).json;

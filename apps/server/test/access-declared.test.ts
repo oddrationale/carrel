@@ -171,7 +171,7 @@ describe('the viewer', () => {
         // On a row the caller has checked.
         'catalog.deleteBook',
         'context.forPerson',
-        'editions.assertNoActiveJob',
+        'file-moves.movingFiles',
         'import.forgetTries',
         'import.writeCovers',
         'library.moveBookFolder',
@@ -179,7 +179,6 @@ describe('the viewer', () => {
         'library.writeBookJson',
         'sources.announceJob',
         'uploads.discardUpload',
-        'uploads.noteMoved',
         // About the server's settings and folders, not anyone's books.
         'oauth.issuerOf',
         'oauth.mcpUrlOf',
@@ -195,6 +194,19 @@ describe('the viewer', () => {
         'system-viewer.asSystem',
       ].sort(),
     );
+  });
+
+  it('can’t share anything yet: no route or tool leads there', () => {
+    const users = sources.filter((s) => /\bsharing\.js['"]/.test(s.text)).map((s) => s.file);
+    expect(users).toEqual([]);
+    const setters = sources
+      .filter(
+        (s) =>
+          s.file !== 'db/schema.ts' &&
+          /set (?:shared_at|hidden_at) = (?!null)|(?:shared|hidden)At:/.test(s.text),
+      )
+      .map((s) => s.file);
+    expect(setters.sort()).toEqual(['services/sharing.ts']);
   });
 
   it('isn’t gone around: routes and tools leave the database to the services', () => {

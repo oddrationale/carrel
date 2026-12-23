@@ -113,7 +113,7 @@ export async function startWorld(name: string) {
   };
   mkdirSync(config.workDir);
   await runMigrations(config.databaseUrl, config.migrationsDir);
-  db = connect(config.databaseUrl, { max: 4 });
+  db = connect(config.databaseUrl, { max: 6 });
   ctx = { sql: db.sql, config, hub: new EventHub(db.sql) };
   await ctx.hub!.start();
   app = createApp(ctx);

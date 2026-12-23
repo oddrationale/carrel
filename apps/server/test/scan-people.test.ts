@@ -3,7 +3,7 @@
  * about those. (Two of them have source folders, put in the database: only whoever runs the server can add one.)
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
@@ -202,5 +202,40 @@ describe('adding a file', () => {
     await app.sql`update books set deleted_at = now() where id = ${second.bookId}::uuid`;
     await expect(add(starbuck, sea)).rejects.toThrow('in the trash');
     expect(await editions(ahab)).toBe(1);
+  });
+
+  /** Their context, where this happens to the library just before anything is saved. */
+  const meanwhile = (c: PersonCtx, change: () => Promise<unknown>): PersonCtx => ({
+    ...c,
+    sql: new Proxy(app.sql, {
+      get: (target, key) =>
+        key !== 'begin'
+          ? Reflect.get(target, key)
+          : async (work: (tx: postgres.TransactionSql) => unknown) => {
+              await change();
+              return target.begin(work);
+            },
+    }) as postgres.Sql,
+  });
+  const inLibrary = () =>
+    readdirSync(app.config.libraryDir, { recursive: true, withFileTypes: true })
+      .filter((f) => f.isFile() && f.name.endsWith('.epub'))
+      .map((f) => f.name);
+
+  it.each([
+    ['its folder moved', (id: string) => app.sql`update books set folder = 'x' where id = ${id}`],
+    ['trashed', (id: string) => app.sql`update books set deleted_at = now() where id = ${id}`],
+  ])('leaves nothing behind when the book it belongs to is %s meanwhile', async (_, change) => {
+    const { bookId } = await add(ahab, sea);
+    const before = inLibrary();
+    expect(before).toHaveLength(1);
+    await expect(
+      add(
+        meanwhile(ahab, () => change(bookId)),
+        seaAgain,
+      ),
+    ).rejects.toThrow('was moved or removed');
+    expect(await editions(ahab)).toBe(1);
+    expect(inLibrary()).toEqual(before);
   });
 });

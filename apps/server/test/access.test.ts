@@ -62,7 +62,6 @@ import {
   reset,
   routes,
   sampleOf,
-  sendEpub,
   settle,
   startWorld,
   stopWorld,
@@ -72,7 +71,6 @@ import {
   WHOSE,
 } from './access-world.js';
 import { addNarration, emptyLibrary, MARK, type FullLibrary } from './full-library.js';
-import { NOT_YET } from './not-yet.js';
 import { system, withAccess, type TestPerson } from './people.js';
 
 beforeAll(() => startWorld('access'));
@@ -417,7 +415,7 @@ describe('a narration someone adds to a shared book', () => {
   });
 
   /** Who finds it: the edition, its transcript and its read-along, wherever they could turn up. */
-  async function whoSees(): Promise<string[]> {
+  async function whoSees({ hidden = false } = {}): Promise<string[]> {
     const out: string[] = [];
     for (const [name, as, p] of [
       ['owner', asOwner, owner],
@@ -456,7 +454,11 @@ describe('a narration someone adds to a shared book', () => {
         ].map(status),
       );
       const mentions = new RegExp(`${NARRATOR}|${Object.values(added).join('|')}`);
-      for (const a of passing) expect(mentions.test(a.text), `${name}: ${a.text}`).toBe(sees);
+      for (const [i, a] of passing.entries())
+        // (Who hid it still finds it at the book, to undo that, but not by searching.)
+        expect(mentions.test(a.text), `${name}: ${a.text}`).toBe(
+          sees && !(hidden && name === 'owner' && i === 2),
+        );
       const text = await agentSays(p, 'get_book', { book_id: library.book }).catch(String);
       expect(mentions.test(text), `${name}: ${text}`).toBe(sees);
       // And they hear about what they see, and about nothing else.
@@ -478,7 +480,7 @@ describe('a narration someone adds to a shared book', () => {
     await sql`update editions set shared_at = now() where id = ${added.edition}::uuid`;
     expect(await whoSees()).toEqual(['owner', 'adder', 'third']);
     await sql`update editions set hidden_at = now() where id = ${added.edition}::uuid`;
-    expect(await whoSees()).toEqual(['adder']);
+    expect(await whoSees({ hidden: true })).toEqual(['owner', 'adder']);
     await sql`update editions set hidden_at = null where id = ${added.edition}::uuid`;
     // Without the book there is nothing to see for whoever added to it.
     await sql`update books set shared_at = null where id = ${library.book}::uuid`;
@@ -517,6 +519,7 @@ describe('a narration someone adds to a shared book', () => {
     expect(await everything(ids.other)).toEqual(before);
     expect(await everything(ids.owner)).toEqual(theirs);
 
+    // (access-added.test.ts has them make it a book of its own.)
     for (const [method, url, body] of changes)
       if (!url.endsWith('segments') && !url.endsWith('separate')) await asOther(method, url, body);
     expect(await everything(ids.other)).toEqual(before);
@@ -544,19 +547,5 @@ describe('a narration someone adds to a shared book', () => {
       const to = await audienceOfBook(system(ctx), library.book);
       expect(to).toEqual({ everyone: true });
     }
-  });
-});
-
-// ---------------------------------------------------------------------------- what comes next
-
-describe('not yet: on a book someone shared', () => {
-  beforeEach(reset);
-  // This test fails for whatever works by now: take it off the list, and make it a test of its own.
-  it.each(NOT_YET)('$what', async ({ attempt }) => {
-    await ctx.sql`update books set shared_at = now() where id = ${library.book}::uuid`;
-    const before = await everything();
-    const world = { call: asOther, file: () => sendEpub(asOther, 'Mine'), shared: library.book };
-    await expect(attempt(world)).rejects.toThrow(/^403 .*For now, only they can add files to it/);
-    expect(await everything()).toEqual(before);
   });
 });

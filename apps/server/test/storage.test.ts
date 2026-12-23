@@ -13,7 +13,8 @@ import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
 import { owner, system } from './people.js';
-import { deleteBook, deleteEdition } from '../src/services/catalog.js';
+import { deleteFromTrash, trashBook } from '../src/services/trash.js';
+import { dropEdition } from '../src/services/editions.js';
 import { mergeBooks } from '../src/services/move-editions.js';
 import {
   moveToBucket,
@@ -227,8 +228,9 @@ describe('library bucket', () => {
     const c = await addFile('Three', 'a.m4b');
     await move();
     expect(s3.objects.size).toBe(3);
-    await deleteBook(ctx, a.bookId, { role: 'owner' });
-    await deleteEdition(await owner(ctx), b.editionId);
+    await trashBook(await owner(ctx), a.bookId);
+    await deleteFromTrash(await owner(ctx), a.bookId);
+    await dropEdition(await owner(ctx), b.editionId);
     expect(await sweepBucket(system(ctx), new Bucket(ctx.config.libraryS3!))).toBe(2);
     expect([...s3.objects.keys()]).toEqual([`/books/${await keyOf(c.fileId)}`]);
   });
@@ -239,7 +241,7 @@ describe('library bucket', () => {
     const b = await addFile('Same', 'Same.m4b');
     await mergeBooks(await owner(ctx), a.bookId, b.bookId); // a's file is in the bucket, b's on disk, both "Same.m4b"
     expect(Buffer.from(await (await get(a.fileId)).arrayBuffer())).toEqual(a.bytes);
-    await deleteEdition(await owner(ctx), a.editionId);
+    await dropEdition(await owner(ctx), a.editionId);
     expect(readFileSync(b.abs)).toEqual(b.bytes);
     await move();
     expect(s3.objects.size).toBe(1);

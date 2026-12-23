@@ -48,7 +48,7 @@ export interface FullLibrary {
 }
 
 const sounds = new Map<string, Buffer>();
-function sound(dir: string, mark: string): Buffer {
+export function sound(dir: string, mark: string): Buffer {
   let mp3 = sounds.get(mark);
   if (!mp3) {
     const file = path.join(dir, 'sound.mp3');
@@ -62,8 +62,8 @@ function sound(dir: string, mark: string): Buffer {
 }
 
 /**
- * An audiobook that someone adds to a book of another's, with a transcript and read-along of its own. (There is no
- * way to do this in the app yet, so the edition goes straight into the database. Only its adder sees it.)
+ * An audiobook that someone adds to a book of another's, with a transcript and read-along of its own.
+ * (Straight into the database, without a file. Only its adder sees it. For real files see added-world.ts.)
  */
 export async function addNarration(
   ctx: PersonCtx,
@@ -216,12 +216,13 @@ export async function fillLibrary(
     segments: [{ startMs: 0, endMs: 5000, text: `Heard in ${mark}` }],
     provenance,
   });
-  for (const e of [ebook.id, audiobook.id])
+  // (A second apart: with two places of the same time, either could be the last.)
+  for (const [i, e] of [ebook.id, audiobook.id].entries())
     await putProgress(ctx, e, {
       locator: { editionId: e, fraction: 0.4, audioMs: 24_000 },
       fraction: 0.4,
       label: `${mark} 1`,
-      clientUpdatedAt: new Date().toISOString(),
+      clientUpdatedAt: new Date(Date.now() - 1000 + i * 1000).toISOString(),
     });
   const shelf = await one(
     sql`insert into shelves (user_id, name) values (${me}::uuid, ${`${mark} shelf`}) returning id`,

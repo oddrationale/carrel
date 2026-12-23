@@ -1,11 +1,10 @@
 /**
- * Studying a book that everyone sees: a deck two people share, each with a schedule, a history and a daily number
- * of new cards of their own; decks and notes someone keeps to themselves, next to shared ones. (Nothing can be
- * shared in the app yet, so these say so in the database.)
+ * Studying a book that everyone sees: each person's cards are their own, and nobody else's to see. Notes someone
+ * keeps to themselves, next to shared ones. (Nothing can be shared in the app yet, so these say so in the database.)
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { type LiveEvent } from '../src/lib/events.js';
-import { audienceOfDeck, audienceOfDerived, mayHear } from '../src/services/access.js';
+import { audienceOfDerived, mayHear } from '../src/services/access.js';
 import {
   agentSays,
   asOther,
@@ -29,7 +28,7 @@ import {
 import { addNarration, MARK } from './full-library.js';
 import { system, type TestPerson } from './people.js';
 
-const NO_DECK = '00000000-0000-0000-0000-000000000000';
+const NOBODY = '00000000-0000-0000-0000-000000000000';
 type As = typeof asOwner;
 
 beforeAll(() => startWorld('study'));
@@ -37,18 +36,17 @@ afterAll(stopWorld);
 beforeEach(async () => {
   await reset();
   await ctx.sql`update books set shared_at = now() where id in (${library.book}::uuid, ${library.other}::uuid)`;
-  await ctx.sql`update decks set shared_at = now() where id = ${library.deck}::uuid`;
 });
 
 /** Everything about cards that someone is told, by the API and as an agent. */
 async function studyOf(as: As, p: TestPerson) {
   const urls = [
     '/decks',
-    `/decks/${library.deck}`,
+    `/decks/${library.book}`,
     '/study/summary',
     '/study/stats',
     '/review/next',
-    `/review/next?deckId=${library.deck}`,
+    `/review/next?deckId=${library.book}`,
     `/books/${library.book}`,
   ];
   const tools = [
@@ -65,7 +63,7 @@ const cardOf = async (as: As, id: string, deck = library.deck) =>
   (await as('GET', `/decks/${deck}`)).cards.find((c: any) => c.id === id);
 const review = (as: As, id: string, rating: string, durationMs = 900) =>
   as('POST', `/review/${id}`, { rating, durationMs });
-/** The card its owner has reviewed once, before the other person opens the deck. */
+/** The card the owner has reviewed once. */
 const reviewed = async () =>
   (
     await ctx.sql<{ id: string }[]>`
@@ -74,331 +72,104 @@ const reviewed = async () =>
 const refused = async (request: Promise<unknown>, status: number) =>
   expect(request).rejects.toThrow(new RegExp(`^${status} `));
 
-describe('a deck two people study', () => {
-  it('is new to whoever hasn’t studied it, whatever its owner did', async () => {
-    const mine = await studyOf(asOwner, owner);
-    expect(mine[`/decks/${library.deck}`].deck).toMatchObject({ total: 2, due: 1, new: 1 });
-    expect(mine['/study/stats']).toMatchObject({ reviewsToday: 1, reviews30d: 1 });
-    expect(mine['/review/next']).toMatchObject({ remaining: 1, done: { total: 1, firstTry: 1 } });
+/** A card the other person makes on the owner's shared book. */
+const make = (as: As, question: string, bookId = library.book, more: object = {}) =>
+  as('POST', '/cards', { bookId, question, answer: 'A', ...more });
 
-    const theirs = await studyOf(asOther, other);
-    const { deck, cards } = theirs[`/decks/${library.deck}`];
-    expect(deck).toMatchObject({ total: 2, due: 2, new: 2, suspended: 0 });
-    expect(deck.nextDue).toBeUndefined();
-    expect(theirs['/decks'].items).toEqual([deck]);
-    expect(cards).toHaveLength(2);
-    for (const c of cards) {
-      expect(c).toMatchObject({ state: 'new', suspended: false });
-      expect(c.lastReview).toBeUndefined();
-    }
-    expect(theirs['/study/summary']).toMatchObject({ due: 2 });
-    expect(theirs['/study/stats']).toMatchObject({
-      reviewsToday: 0,
-      reviews30d: 0,
-      minutesToday: 0,
-      retentionSamples: 0,
-      studyDays: [],
-    });
-    expect(theirs['/study/stats'].forecast.every((d: any) => d.count === 0)).toBe(true);
-    for (const next of ['/review/next', `/review/next?deckId=${library.deck}`])
-      expect(theirs[next]).toMatchObject({ remaining: 2, done: { total: 0, firstTry: 0 } });
-    expect(theirs.list_decks).toContain('2 cards, 2 due, 2 new');
-    expect(theirs.library_overview).toContain('Flashcards due today: 2');
-    expect(theirs.get_deck).not.toContain('review');
-  });
-
-  it('gives each their own schedule, and nothing one does shows for the other', async () => {
-    const card = await reviewed();
-    const mine = await studyOf(asOwner, owner);
-    const before = await everything(ids.other);
-    await review(asOther, card, 'again');
-    await review(asOther, library.card, 'easy');
-    await asOther('PATCH', `/cards/${library.card}`, { suspended: true });
-    expect(await studyOf(asOwner, owner)).toEqual(mine);
-    expect(await everything(ids.other)).toEqual(before);
-    expect(await cardOf(asOther, card)).toMatchObject({ state: 'learning' });
-    expect(await cardOf(asOther, library.card)).toMatchObject({ state: 'review', suspended: true });
-    expect(await cardOf(asOwner, card)).toMatchObject({ state: 'review', suspended: false });
-    expect(await cardOf(asOwner, library.card)).toMatchObject({ state: 'new', suspended: false });
-
-    // And the other way round.
-    const theirs = await studyOf(asOther, other);
-    const [was, all] = [await cardOf(asOwner, card), await everything(ids.owner)];
-    await review(asOwner, card, 'again');
-    await asOwner('PATCH', `/cards/${card}`, { suspended: true });
-    await review(asOwner, library.card, 'hard');
-    await asOwner('POST', '/review/undo');
-    expect(await studyOf(asOther, other)).toEqual(theirs);
-    expect(await everything(ids.owner)).toEqual(all);
-    expect(await cardOf(asOwner, card)).toMatchObject({ state: 'relearning', suspended: true });
-    expect((await cardOf(asOwner, card)).due).not.toBe(was.due);
-    expect((await studyOf(asThird, third))[`/decks/${library.deck}`].deck).toMatchObject({
-      total: 2,
-      new: 2,
-      suspended: 0,
-    });
-  });
-
-  it('schedules each review from that person’s last one', async () => {
-    const card = await reviewed();
-    await review(asOther, card, 'good');
-    await review(asOther, card, 'good');
-    const rows = await ctx.sql<{ user_id: string; state_before: number; reps: number }[]>`
-      select user_id, state_before, (prev->>'reps')::int as reps from card_reviews
-      where card_id = ${card}::uuid order by id`;
-    expect(rows).toEqual([
-      { user_id: ids.owner, state_before: 0, reps: 0 },
-      { user_id: ids.other, state_before: 0, reps: 0 },
-      { user_id: ids.other, state_before: 2, reps: 1 },
-    ]);
-    expect(
-      await ctx.sql`select user_id, reps from card_states where card_id = ${card}::uuid order by reps`,
-    ).toEqual([
-      { user_id: ids.owner, reps: 1 },
-      { user_id: ids.other, reps: 2 },
-    ]);
-  });
-
-  it('counts due cards, and when the next one is, for each', async () => {
-    const card = await reviewed();
-    await review(asOther, card, 'again');
-    const at = (s: string) => ctx.sql`now() + ${s}::interval`;
-    await ctx.sql`update card_states set state = 2, due = ${at('-1 day')} where card_id = ${card}::uuid and user_id = ${ids.owner}::uuid`;
-    const [mine, theirs] = [await studyOf(asOwner, owner), await studyOf(asOther, other)];
-    expect(mine['/study/summary'].due).toBe(2);
-    expect(mine['/review/next'].item.card.id).toBe(card);
-    expect(mine['/study/stats'].forecast[0].count).toBe(1);
-    // Theirs comes back in ten minutes; the other card is new.
-    expect(theirs['/study/summary'].due).toBe(1);
-    expect(theirs['/review/next'].item.card.id).toBe(library.card);
-    expect(theirs[`/decks/${library.deck}`].deck.nextDue).toBe((await cardOf(asOther, card)).due);
-
-    // With nothing left for today: what comes up soon is their own too.
-    await asOther('PATCH', `/cards/${library.card}`, { suspended: true });
-    expect((await asOther('GET', '/study/summary')).soon).toMatchObject({ count: 1 });
-    await ctx.sql`update card_states set due = ${at('5 days')} where user_id = ${ids.owner}::uuid`;
-    await asOwner('PATCH', `/cards/${library.card}`, { suspended: true });
-    expect(await asOwner('GET', '/study/summary')).toMatchObject({ due: 0 });
-    expect((await asOwner('GET', '/study/summary')).soon).toBeUndefined();
-    expect((await asOther('GET', '/study/summary')).soon).toMatchObject({ count: 1 });
-  });
-
-  it('gives each their own number of new cards a day', async () => {
-    for (let i = 0; i < 12; i++)
-      await asOwner('POST', '/cards', { bookId: library.book, question: `Q${i}`, answer: 'A' });
-    const left = async (as: As) => {
-      const all = await as('GET', '/review/next');
-      const { deck } = await as('GET', `/decks/${library.deck}`);
-      expect((await as('GET', '/study/summary')).due).toBe(all.remaining);
-      expect(deck.due).toBe(all.remaining);
-      return all.remaining;
+describe('a first card on a book someone shared', () => {
+  /** What either app asks to make one: the book, the deck it names, and what comes up in it. */
+  const open = async (as: As, bookId: string) => {
+    const { deck } = await as('GET', `/books/${bookId}`);
+    return {
+      id: deck.id as string,
+      counts: deck,
+      deck: await as('GET', `/decks/${deck.id}`),
+      next: await as('GET', `/review/next?deckId=${deck.id}`),
     };
-    await asOther('PATCH', '/settings', { newCardsPerDay: 10 });
-    // Both have 10 a day, and the owner has had one.
-    expect([await left(asOwner), await left(asOther)]).toEqual([9, 10]);
-    for (let i = 0; i < 3; i++) {
-      const { item } = await asOther('GET', '/review/next');
-      await review(asOther, item.card.id, 'easy');
-    }
-    expect([await left(asOwner), await left(asOther)]).toEqual([9, 7]);
-    await asOther('PATCH', '/settings', { newCardsPerDay: 20 });
-    expect([await left(asOwner), await left(asOther)]).toEqual([9, 11]);
-    expect(await left(asThird)).toBe(14);
-  });
+  };
 
-  it('counts each one’s own reviews in the statistics', async () => {
-    const card = await reviewed();
-    await ctx.sql`insert into card_reviews (user_id, card_id, kind, rating, state_before, duration_ms, reviewed_at) values
-      (${ids.owner}::uuid, ${card}::uuid, 'review', 1, 2, 120000, now() - interval '3 days'),
-      (${ids.owner}::uuid, ${card}::uuid, 'review', 3, 2, 120000, now() - interval '4 days')`;
-    const mine = await asOwner('GET', '/study/stats');
-    expect(mine).toMatchObject({ reviews30d: 3, retention30d: 0.5, retentionSamples: 2 });
-    expect(mine.studyDays).toHaveLength(3);
-    await review(asOther, card, 'again', 180_000);
-    const theirs = await asOther('GET', '/study/stats');
-    expect(theirs).toMatchObject({
-      reviewsToday: 1,
-      reviews30d: 1,
-      minutesToday: 3,
-      retentionSamples: 0,
-    });
-    expect(theirs.studyDays).toHaveLength(1);
-    expect((await asOther('GET', '/review/next')).done).toEqual({
-      total: 1,
-      firstTry: 0,
-      again: 1,
-    });
-    expect(await asOwner('GET', '/study/stats')).toEqual(mine);
-  });
-
-  it('undoes one’s own last review, not the last there is', async () => {
-    const card = await reviewed();
-    await refused(asOther('POST', '/review/undo'), 404);
-    await review(asOther, card, 'again');
-    const theirs = await cardOf(asOther, card);
-    // The owner's was before that, and of the same card.
-    const undone = await asOwner('POST', '/review/undo');
-    expect(undone.card).toMatchObject({ id: card, state: 'new' });
-    expect(await cardOf(asOther, card)).toEqual(theirs);
-    await refused(asOwner('POST', '/review/undo'), 404);
-    expect((await asOther('GET', '/study/stats')).reviewsToday).toBe(1);
-    expect((await asOwner('GET', '/study/stats')).reviewsToday).toBe(0);
-
-    expect((await asOther('POST', '/review/undo')).card).toMatchObject({ id: card, state: 'new' });
-    expect((await asOther('GET', '/study/stats')).reviewsToday).toBe(0);
-    await refused(asOther('POST', '/review/undo'), 404);
-    // What takes a review back is its reviewer's, too.
-    expect(
-      await ctx.sql`select 1 from card_reviews v join card_reviews r on r.id = v.voids_id where v.user_id <> r.user_id`,
-    ).toEqual([]);
-  });
-
-  it('is only its maker’s to change: others put a card aside for themselves', async () => {
+  it('can be made from the deck the book leads to, which is empty until then', async () => {
     const all = await everyRow();
-    const agent = await connectAs(other.writeToken);
-    for (const request of [
-      () => asOther('PATCH', `/cards/${library.card}`, { question: 'Mine' }),
-      () => asOther('PATCH', `/cards/${library.card}`, { answer: 'Mine', suspended: true }),
-      () => asOther('DELETE', `/cards/${library.card}`),
-    ])
-      await refused(request(), 403);
-    const no = await use(agent, 'update_card', { card_id: library.card, answer: 'Mine' });
-    expect(no.isError).toBe(true);
-    expect(await everyRow()).toEqual(all);
-
-    await use(agent, 'update_card', { card_id: library.card, suspended: true });
-    expect((await asOther('GET', '/review/next')).remaining).toBe(1);
-    expect((await asOwner('GET', '/review/next')).remaining).toBe(1);
-    const mine = await cardOf(asOther, library.card);
-
-    // New words are for everyone, and leave each schedule as it was.
-    await review(asOther, await reviewed(), 'good');
-    const schedules = await ctx.sql`select * from card_states order by user_id, card_id`;
-    await asOwner('PATCH', `/cards/${library.card}`, { question: 'Better?' });
-    expect(await cardOf(asOther, library.card)).toEqual({
-      ...mine,
-      question: 'Better?',
-      updatedAt: expect.any(String),
-    });
-    expect(await ctx.sql`select * from card_states order by user_id, card_id`).toEqual(schedules);
-  });
-
-  it('has two first reviews at once count one after the other', async () => {
-    await Promise.all([1, 2, 3].map(() => review(asOther, library.card, 'good')));
-    const [s] = await ctx.sql`select reps from card_states
-      where user_id = ${ids.other}::uuid and card_id = ${library.card}::uuid`;
-    expect(s).toEqual({ reps: 3 });
-  });
-});
-
-describe('a deck that isn’t shared, or whose book isn’t', () => {
-  const HIDE: [string, () => Promise<unknown>][] = [
-    [
-      'its deck is private',
-      () => ctx.sql`update decks set shared_at = null where id = ${library.deck}::uuid`,
-    ],
-    [
-      'its book is private',
-      () => ctx.sql`update books set shared_at = null where id = ${library.book}::uuid`,
-    ],
-    ['its book is in the trash', () => asOwner('DELETE', `/books/${library.book}`)],
-  ];
-
-  it.each(HIDE)('is gone for others when %s, with what they did kept', async (_why, hide) => {
-    const card = await reviewed();
-    await review(asOther, card, 'good');
-    const comesUp = (when: Date) =>
-      ctx.sql`update card_states set due = ${when} where user_id = ${ids.other}::uuid`;
-    const longAgo = new Date(Date.UTC(2026, 0, 1));
-    await comesUp(longAgo);
-    const mine = await studyOf(asOther, other);
-    expect(mine['/study/summary'].due).toBe(2);
-    const stats = await asOther('GET', '/study/stats');
-    await hide();
-    // Neither as due, nor as what comes up next.
-    for (const when of [new Date(Date.now() + 3_600_000), longAgo]) {
-      await comesUp(when);
-      expect(await asOther('GET', '/study/summary')).toEqual({ due: 0, minutes: 0, fromBooks: [] });
+    for (const [book, title] of [
+      [library.book, `${MARK} Nights`],
+      [library.other, `${MARK} Days`],
+    ] as const) {
+      const before = await open(asOther, book);
+      expect(before.counts).toEqual({ id: book, total: 0, due: 0, new: 0 });
+      expect(before.deck).toEqual({
+        deck: {
+          id: book,
+          bookId: book,
+          title: `${title} flashcards`,
+          bookTitle: title,
+          total: 0,
+          due: 0,
+          new: 0,
+          suspended: 0,
+        },
+        cards: [],
+      });
+      expect(before.next).toMatchObject({ item: null, remaining: 0, done: { total: 0 } });
+      expect(await agentSays(other, 'get_deck', { book_id: book })).toContain('0 cards');
+      expect(JSON.stringify(before)).not.toContain(library.deck);
     }
-    const all = await everyRow();
     expect((await asOther('GET', '/decks')).items).toEqual([]);
-    for (const next of ['/review/next', `/review/next?deckId=${library.deck}`])
-      expect(await asOther('GET', next)).toMatchObject({ item: null, remaining: 0 });
-    // (What they did today still counts, and gives nothing away.)
-    const now = await asOther('GET', '/study/stats');
-    expect({ ...now, forecast: [] }).toEqual({ ...stats, forecast: [] });
-    expect(now.forecast.every((d: any) => d.count === 0)).toBe(true);
-    for (const request of [
-      () => asOther('GET', `/decks/${library.deck}`),
-      () => asOther('PATCH', `/cards/${card}`, { suspended: true }),
-      () => asOther('PATCH', `/cards/${card}`, { question: 'Mine' }),
-      () => asOther('PATCH', `/cards/${card}`, {}),
-      () => asOther('DELETE', `/cards/${card}`),
-      () => review(asOther, card, 'good'),
-      () => asOther('POST', '/review/undo'),
-    ])
-      await refused(request(), 404);
-    const agent = await connectAs(other.writeToken);
-    for (const [tool, args] of [
-      ['get_deck', { book_id: library.book }],
-      ['update_card', { card_id: card, suspended: true }],
-    ] as const)
-      expect((await use(agent, tool, args)).isError, tool).toBe(true);
-    expect(await agentSays(other, 'list_decks', {})).toBe('No flashcards yet.');
+    // Looking makes nothing.
     expect(await everyRow()).toEqual(all);
-    // Its owner can go on with a card they have open, also from the trash.
-    await review(asOwner, card, 'good');
-    await asOwner('POST', '/review/undo');
 
-    await ctx.sql`update decks set shared_at = now() where id = ${library.deck}::uuid`;
-    await ctx.sql`update books set shared_at = now(), deleted_at = null where id = ${library.book}::uuid`;
-    expect(await studyOf(asOther, other)).toEqual(mine);
+    const card = await make(asOther, 'Pip’s first?');
+    expect([library.deck, library.book]).not.toContain(card.deckId);
+    // The app has the page open by the book's id, and goes on with that.
+    const { deck, cards } = await asOther('GET', `/decks/${library.book}`);
+    expect(deck).toMatchObject({ id: card.deckId, bookId: library.book, total: 1, new: 1 });
+    expect(cards.map((c: any) => c.question)).toEqual(['Pip’s first?']);
+    const next = await asOther('GET', `/review/next?deckId=${library.book}`);
+    expect(next).toMatchObject({ item: { card: { id: card.id } }, remaining: 1 });
+    await make(asOther, 'Pip’s second?');
+    const after = await asOther('POST', `/review/${card.id}`, {
+      rating: 'easy',
+      durationMs: 9,
+      deckId: library.book,
+    });
+    expect(after).toMatchObject({ next: { card: { question: 'Pip’s second?' } }, remaining: 1 });
+    expect((await asOther('GET', `/review/next?deckId=${library.book}`)).done.total).toBe(1);
+    // From then on the book leads to the deck itself.
+    expect(await open(asOther, library.book)).toMatchObject({
+      id: card.deckId,
+      counts: { total: 2 },
+      deck: { deck: { total: 2 } },
+      next: { remaining: 1 },
+    });
   });
-});
 
-describe('what comes up next, and decks without cards', () => {
-  it('leaves out cards of a book one can’t see any more', async () => {
-    const make = { bookId: library.other, question: 'Pip’s?', answer: 'Yes' };
-    await review(asOther, (await asOther('POST', '/cards', make)).id, 'good');
-    await review(asOther, await reviewed(), 'good');
-    await asOther('PATCH', `/cards/${library.card}`, { suspended: true });
-    await ctx.sql`update card_states set due = now() + interval '1 hour' where user_id = ${ids.other}::uuid`;
-    expect((await asOther('GET', '/study/summary')).soon).toMatchObject({ count: 2 });
+  it('leads nowhere for a book one doesn’t see', async () => {
     await ctx.sql`update books set shared_at = null where id = ${library.book}::uuid`;
-    expect((await asOther('GET', '/study/summary')).soon).toMatchObject({ count: 1 });
+    for (const id of [library.book, library.deck, NOBODY]) {
+      await expect(asOther('GET', `/decks/${id}`)).rejects.toThrow(/^404 .*Deck not found/);
+      expect(await asOther('GET', `/review/next?deckId=${id}`)).toMatchObject({ remaining: 0 });
+    }
+    const agent = await connectAs(other.writeToken);
+    expect((await use(agent, 'get_deck', { book_id: library.book })).isError).toBe(true);
+    await refused(make(asOther, 'Mine?'), 404);
   });
 
-  it('gives one’s own book a deck to make a first card in, the same one each time', async () => {
+  it('is there from the start on one’s own book, in the same deck each time', async () => {
     await ctx.sql`delete from decks where book_id = ${library.other}::uuid`;
-    const { deck } = await asOwner('GET', `/books/${library.other}`);
-    expect(deck).toMatchObject({ total: 0 });
-    expect(deck.id).not.toBe(NO_DECK);
-    expect((await asOwner('GET', `/decks/${deck.id}`)).cards).toEqual([]);
-    expect((await asOwner('GET', `/books/${library.other}`)).deck.id).toBe(deck.id);
-  });
-
-  it('says nothing of someone’s shared deck until it has cards', async () => {
-    await asOwner('GET', `/books/${library.other}`);
-    await ctx.sql`update decks set shared_at = now() where book_id = ${library.other}::uuid`;
-    expect((await asOther('GET', '/decks')).items.map((d: any) => d.id)).toEqual([library.deck]);
-    const agent = await connectAs(other.readToken);
-    expect((await use(agent, 'get_deck', { book_id: library.other })).isError).toBe(true);
+    const mine = await open(asOwner, library.other);
+    expect(mine.counts).toMatchObject({ total: 0 });
+    expect(mine.id).not.toBe(library.other);
+    expect((await open(asOwner, library.other)).id).toBe(mine.id);
+    await ctx.sql`delete from decks where book_id = ${library.other}::uuid`;
+    expect((await asOwner('GET', `/decks/${library.other}`)).deck.id).not.toBe(library.other);
   });
 });
 
-describe('cards of one’s own on a book someone shared', () => {
-  it('go into a deck of one’s own, that nobody else sees', async () => {
+describe('cards on a book that several people read', () => {
+  it('are each one’s own, and nobody else’s to see or change', async () => {
     const mine = await studyOf(asOwner, owner);
     const thirds = await studyOf(asThird, third);
     const before = await everything(ids.other);
-    // Opening the book makes no deck; the first card does.
-    const book = (as: As) => as('GET', `/books/${library.book}`);
-    expect((await book(asOther)).deck).toEqual({ id: NO_DECK, total: 0, due: 0, new: 0 });
-    const card = await asOther('POST', '/cards', {
-      bookId: library.book,
-      question: 'Pip’s own?',
-      answer: 'Yes',
-    });
+    const card = await make(asOther, 'Pip’s own?');
     await agentSays(other, 'add_cards', {
       book_id: library.book,
       cards: [
@@ -406,58 +177,118 @@ describe('cards of one’s own on a book someone shared', () => {
         { question: 'Pip’s own?', answer: 'Again' },
       ],
     });
-    expect(card.deckId).not.toBe(library.deck);
-    expect((await book(asOther)).deck).toEqual({ id: card.deckId, total: 2, due: 2, new: 2 });
-    expect((await asOther('GET', `/decks/${card.deckId}`)).cards).toHaveLength(2);
-    expect((await asOther('GET', '/decks')).items.map((d: any) => [d.id, d.total])).toEqual([
-      [card.deckId, 2],
-      [library.deck, 2],
-    ]);
-    // Both decks come up, and each can be studied by itself.
-    expect((await asOther('GET', '/review/next')).remaining).toBe(4);
-    expect((await asOther('GET', `/review/next?deckId=${card.deckId}`)).remaining).toBe(2);
-    const agents = await agentSays(other, 'get_deck', { book_id: library.book });
-    expect(agents).toContain('Pip’s own?');
-    expect(agents).toMatch(new RegExp(`Where is ${MARK}[^]*someone else’s`));
-    await review(asOther, card.id, 'good');
+    const theirs = await studyOf(asOther, other);
+    expect(theirs['/decks'].items.map((d: any) => [d.id, d.total])).toEqual([[card.deckId, 2]]);
+    expect(theirs[`/books/${library.book}`].deck).toMatchObject({ id: card.deckId, total: 2 });
+    expect(theirs[`/decks/${library.book}`].cards).toHaveLength(2);
+    expect(theirs['/review/next'].remaining).toBe(2);
+    expect(theirs.get_deck).toContain('Pip’s own?');
+    expect(theirs.list_decks).toContain('2 cards, 2 due, 2 new');
+    const said = JSON.stringify({ ...theirs, [`/books/${library.book}`]: null });
+    for (const what of [`Where is ${MARK}`, library.deck, library.card])
+      expect(said).not.toContain(what);
 
+    await review(asOther, card.id, 'good');
     expect(await studyOf(asOwner, owner)).toEqual(mine);
     expect(await studyOf(asThird, third)).toEqual(thirds);
     expect(JSON.stringify(thirds) + JSON.stringify(mine)).not.toContain('Pip');
     expect(await everything(ids.other)).toEqual(before);
-    for (const as of [asOwner, asThird]) {
-      await refused(as('GET', `/decks/${card.deckId}`), 404);
-      await refused(review(as, card.id, 'good'), 404);
-      await refused(as('PATCH', `/cards/${card.id}`, { suspended: true }), 404);
-      await refused(as('DELETE', `/cards/${card.id}`), 404);
-      expect((await as('GET', `/review/next?deckId=${card.deckId}`)).remaining).toBe(0);
+    const all = await everyRow();
+    // (The third has no cards. The book's owner has, and sees no more of someone else's than they do.)
+    for (const [as, p, c, deck] of [
+      [asOwner, owner, card.id, card.deckId],
+      [asThird, third, card.id, card.deckId],
+      [asOther, other, library.card, library.deck],
+      [asThird, third, library.card, library.deck],
+    ] as const) {
+      for (const request of [
+        () => as('GET', `/decks/${deck}`),
+        () => review(as, c, 'good'),
+        () => as('PATCH', `/cards/${c}`, { suspended: true }),
+        () => as('PATCH', `/cards/${c}`, { question: 'Mine' }),
+        () => as('PATCH', `/cards/${c}`, {}),
+        () => as('DELETE', `/cards/${c}`),
+      ])
+        await refused(request(), 404);
+      const agent = await connectAs(p.writeToken);
+      expect((await use(agent, 'update_card', { card_id: c, answer: 'Mine' })).isError).toBe(true);
+      expect((await as('GET', `/review/next?deckId=${deck}`)).remaining).toBe(0);
     }
-    // Shared, everyone finds it, the book's owner too, and only its maker can change it.
-    await ctx.sql`update decks set shared_at = now() where id = ${card.deckId}::uuid`;
-    for (const as of [asOwner, asThird]) {
-      expect((await as('GET', `/decks/${card.deckId}`)).cards).toHaveLength(2);
-      expect((await as('GET', '/decks')).items).toHaveLength(2);
-      await refused(as('DELETE', `/cards/${card.id}`), 403);
-    }
-    // The deck the book names is still each one's own.
-    expect((await book(asOwner)).deck.id).toBe(library.deck);
+    expect(await everyRow()).toEqual(all);
     await asOther('DELETE', `/cards/${card.id}`);
+    expect((await asOther('GET', '/decks')).items[0].total).toBe(1);
   });
 
-  it('move along when its owner joins the book with another, as private as they were', async () => {
-    const make = (as: As, bookId: string, question: string) =>
-      as('POST', '/cards', { bookId, question, answer: 'A' });
+  it('stay so if a deck was ever marked as shared', async () => {
+    // (The column is left from an earlier plan. Nothing may read it.)
+    await ctx.sql`update decks set shared_at = now()`;
+    const theirs = JSON.stringify({ ...(await studyOf(asOther, other)) });
+    expect(theirs).not.toContain(library.deck);
+    expect(theirs).not.toContain(library.card);
+    await refused(asOther('GET', `/decks/${library.deck}`), 404);
+  });
+
+  it('come up, and count, for each by their own answers and settings', async () => {
+    for (let i = 0; i < 12; i++) await make(asOther, `Q${i}`);
+    const left = async (as: As) => {
+      const all = await as('GET', '/review/next');
+      const { deck } = await as('GET', `/decks/${library.book}`);
+      expect((await as('GET', '/study/summary')).due).toBe(all.remaining);
+      expect(deck.due).toBe(all.remaining);
+      return all.remaining;
+    };
+    await asOther('PATCH', '/settings', { newCardsPerDay: 10 });
+    // The owner has one new card, and had one of their ten for today.
+    expect([await left(asOwner), await left(asOther)]).toEqual([1, 10]);
+    const mine = await studyOf(asOwner, owner);
+    for (let i = 0; i < 3; i++) {
+      const { item } = await asOther('GET', '/review/next');
+      await review(asOther, item.card.id, 'easy', 60_000);
+    }
+    expect([await left(asOwner), await left(asOther)]).toEqual([1, 7]);
+    const stats = await asOther('GET', '/study/stats');
+    expect(stats).toMatchObject({ reviewsToday: 3, reviews30d: 3, minutesToday: 3 });
+    expect((await asOther('GET', '/review/next')).done).toMatchObject({ total: 3, firstTry: 3 });
+    expect(await studyOf(asOwner, owner)).toEqual(mine);
+    await asOther('PATCH', '/settings', { newCardsPerDay: 20 });
+    expect([await left(asOwner), await left(asOther)]).toEqual([1, 9]);
+    expect(await left(asThird)).toBe(0);
+  });
+
+  it('are taken back one’s own last review first, not the last there is', async () => {
+    const card = await reviewed();
+    await refused(asOther('POST', '/review/undo'), 404);
+    const pips = await make(asOther, 'Pip’s?');
+    await review(asOther, pips.id, 'again');
+    const undone = await asOwner('POST', '/review/undo');
+    expect(undone.card).toMatchObject({ id: card, state: 'new' });
+    await refused(asOwner('POST', '/review/undo'), 404);
+    expect((await asOther('GET', '/study/stats')).reviewsToday).toBe(1);
+    expect((await asOther('POST', '/review/undo')).card).toMatchObject({ id: pips.id });
+    await refused(asOther('POST', '/review/undo'), 404);
+    // What takes a review back is its reviewer's, too.
+    expect(
+      await ctx.sql`select 1 from card_reviews v join card_reviews r on r.id = v.voids_id where v.user_id <> r.user_id`,
+    ).toEqual([]);
+  });
+
+  it('count one after the other when two first reviews come at once', async () => {
+    const card = await make(asOther, 'Pip’s?');
+    await Promise.all([1, 2, 3].map(() => review(asOther, card.id, 'good')));
+    expect(
+      await ctx.sql`select user_id, reps from card_states where card_id = ${card.id}::uuid`,
+    ).toEqual([{ user_id: ids.other, reps: 3 }]);
+  });
+
+  it('move along when its owner joins the book with another, each into their maker’s deck', async () => {
     const [a, b] = [
-      await make(asOther, library.other, 'Pip, days?'),
-      await make(asOther, library.book, 'Pip, nights?'),
+      await make(asOther, 'Pip, days?', library.other),
+      await make(asOther, 'Pip, nights?'),
     ];
-    await make(asOwner, library.other, 'Private?');
+    await make(asOwner, 'Private?', library.other);
     await review(asOther, a.id, 'good');
     const was = await cardOf(asOther, a.id, a.deckId);
-    // Pip shares one of the two decks. The owner's shared one takes in a private one.
-    await ctx.sql`update decks set shared_at = now() where id = ${a.deckId}::uuid`;
     await asOwner('POST', `/books/${library.book}/merge`, { bookIds: [library.other] });
-
     const deck = await asOther('GET', `/decks/${b.deckId}`);
     expect(deck.cards.map((c: any) => c.question).sort()).toEqual(['Pip, days?', 'Pip, nights?']);
     expect(await cardOf(asOther, a.id, b.deckId)).toEqual({
@@ -466,27 +297,10 @@ describe('cards of one’s own on a book someone shared', () => {
       bookId: library.book,
     });
     expect((await asOwner('GET', `/decks/${library.deck}`)).cards).toHaveLength(3);
-    expect(await ctx.sql`select id from decks where shared_at is not null`).toEqual([]);
-    await refused(asThird('GET', `/decks/${library.deck}`), 404);
     await refused(asOwner('GET', `/decks/${b.deckId}`), 404);
   });
 
-  it('stay shared when the deck they join is empty, and take in an empty one without a change', async () => {
-    const [empty] = await ctx.sql<{ id: string }[]>`
-      insert into decks (book_id, owner_id) values (${library.other}::uuid, ${ids.owner}::uuid) returning id`;
-    await asOwner('POST', `/books/${library.other}/merge`, { bookIds: [library.book] });
-    expect((await asThird('GET', `/decks/${empty!.id}`)).cards).toHaveLength(2);
-    await reset();
-    await ctx.sql`update books set shared_at = now() where owner_id = ${ids.owner}::uuid`;
-    await ctx.sql`update decks set shared_at = now() where id = ${library.deck}::uuid`;
-    await asOwner('GET', `/books/${library.other}`);
-    await asOwner('POST', `/books/${library.book}/merge`, { bookIds: [library.other] });
-    expect((await asThird('GET', `/decks/${library.deck}`)).cards).toHaveLength(2);
-  });
-});
-
-describe('live updates about cards', () => {
-  it('go to whoever sees what changed', async () => {
+  it('send live updates to nobody else', async () => {
     const heard: Record<string, LiveEvent[]> = { owner: [], other: [], third: [] };
     const people = { owner, other, third };
     const stops = Object.entries(people).map(([name, p]) =>
@@ -504,17 +318,84 @@ describe('live updates about cards', () => {
       agentSays(p, 'add_cards', { book_id: library.book, cards: [{ question: q, answer: 'A' }] });
     const update = (p: TestPerson, args: object) => () =>
       agentSays(p, 'update_card', { card_id: library.card, ...args });
-    expect(await hears(update(owner, { answer: 'New' }))).toEqual(['owner', 'other', 'third']);
+    expect(await hears(update(owner, { answer: 'New' }))).toEqual(['owner']);
     expect(await hears(update(owner, { suspended: true }))).toEqual(['owner']);
-    expect(await hears(update(other, { suspended: true }))).toEqual(['other']);
-    expect(await hears(add(owner, 'One more?'))).toEqual(['owner', 'other', 'third']);
+    expect(await hears(add(owner, 'One more?'))).toEqual(['owner']);
     expect(await hears(add(other, 'Pip’s?'))).toEqual(['other']);
-    await ctx.sql`update decks set shared_at = null where id = ${library.deck}::uuid`;
-    expect(await hears(update(owner, { answer: 'Newer' }))).toEqual(['owner']);
     for (const stop of stops) stop();
-    await ctx.sql`update decks set shared_at = now() where id = ${library.deck}::uuid`;
-    await ctx.sql`update books set shared_at = null where id = ${library.book}::uuid`;
-    expect(await audienceOfDeck(system(ctx), library.deck)).toEqual({ people: [ids.owner] });
+  });
+});
+
+describe('cards on a book that one can’t see any more', () => {
+  const HIDE: [string, () => Promise<unknown>][] = [
+    [
+      'it is private',
+      () => ctx.sql`update books set shared_at = null where id = ${library.book}::uuid`,
+    ],
+    ['it is in the trash', () => asOwner('DELETE', `/books/${library.book}`)],
+  ];
+
+  it.each(HIDE)('are gone while %s, with what was done kept', async (_why, hide) => {
+    const [card, elsewhere] = [
+      await make(asOther, 'Pip, nights?'),
+      await make(asOther, 'Pip, days?', library.other),
+    ];
+    await make(asOther, 'Never answered?');
+    for (const c of [elsewhere, card]) await review(asOther, c.id, 'good');
+    const comesUp = (when: Date) =>
+      ctx.sql`update card_states set due = ${when} where user_id = ${ids.other}::uuid`;
+    const longAgo = new Date(Date.UTC(2026, 0, 1));
+    const soon = new Date(Date.now() + 3_600_000);
+    await comesUp(longAgo);
+    const mine = await studyOf(asOther, other);
+    expect(mine['/study/summary'].due).toBe(3);
+    const stats = await asOther('GET', '/study/stats');
+    await hide();
+    // Neither as due, nor as what comes up next.
+    await comesUp(soon);
+    expect((await asOther('GET', '/study/summary')).soon).toMatchObject({ count: 1 });
+    await comesUp(longAgo);
+    expect(await asOther('GET', '/study/summary')).toMatchObject({
+      due: 1,
+      fromBooks: [`${MARK} Days`],
+    });
+    const all = await everyRow();
+    expect((await asOther('GET', '/decks')).items.map((d: any) => d.id)).toEqual([
+      elsewhere.deckId,
+    ]);
+    for (const deck of [card.deckId, library.book])
+      expect(await asOther('GET', `/review/next?deckId=${deck}`)).toMatchObject({
+        item: null,
+        remaining: 0,
+      });
+    // (What they did today still counts, and gives nothing away.)
+    const now = await asOther('GET', '/study/stats');
+    expect({ ...now, forecast: [] }).toEqual({ ...stats, forecast: [] });
+    expect(now.forecast[0].count).toBe(1);
+    for (const request of [
+      () => asOther('GET', `/decks/${card.deckId}`),
+      () => asOther('PATCH', `/cards/${card.id}`, { suspended: true }),
+      () => asOther('PATCH', `/cards/${card.id}`, { question: 'Mine' }),
+      () => asOther('PATCH', `/cards/${card.id}`, {}),
+      () => asOther('DELETE', `/cards/${card.id}`),
+      () => review(asOther, card.id, 'good'),
+      // (The last thing they reviewed.)
+      () => asOther('POST', '/review/undo'),
+    ])
+      await refused(request(), 404);
+    const agent = await connectAs(other.writeToken);
+    for (const [tool, args] of [
+      ['get_deck', { book_id: library.book }],
+      ['update_card', { card_id: card.id, suspended: true }],
+    ] as const)
+      expect((await use(agent, tool, args)).isError, tool).toBe(true);
+    expect(await everyRow()).toEqual(all);
+    // Its owner can go on with a card they have open, also from the trash.
+    await review(asOwner, library.card, 'good');
+    await asOwner('POST', '/review/undo');
+
+    await ctx.sql`update books set shared_at = now(), deleted_at = null where id = ${library.book}::uuid`;
+    expect(await studyOf(asOther, other)).toEqual(mine);
   });
 });
 
@@ -618,40 +499,42 @@ describe('notes on a book someone shared', () => {
       sources: [library.ebook, added.edition],
       scope: { editionId: added.edition, chapter: 'One', start: at(0), end: at(9) },
     });
-    const card = await asOther('POST', '/cards', {
-      bookId: library.book,
-      question: 'Heard where?',
-      answer: 'Here',
-      source: { label: 'One', locator: at(5) },
-    });
     await ctx.sql`update derived_items set shared_at = now() where id = ${id}::uuid`;
-    await ctx.sql`update decks set shared_at = now() where id = ${card.deckId}::uuid`;
     const theirs = await asOther('GET', `/derived/${id}`);
     expect(theirs.sources).toEqual([library.ebook, added.edition]);
     expect(theirs.scope).toMatchObject({ chapter: 'One', start: at(0) });
-    expect((await cardOf(asOther, card.id, card.deckId)).source.locator).toEqual(at(5));
     for (const as of [asOwner, asThird]) {
       const seen = [
         await as('GET', `/derived/${id}`),
         await as('GET', `/books/${library.book}`),
-        await as('GET', `/decks/${card.deckId}`),
-        await as('GET', `/review/next?deckId=${card.deckId}`),
-        await as('PATCH', `/cards/${card.id}`, { suspended: false }),
-        await review(as, card.id, 'good'),
-        await as('POST', '/review/undo'),
+        await as('GET', `/books/${library.book}/derived`),
       ];
       expect(JSON.stringify(seen)).not.toContain(added.edition);
       expect(seen[0]).toMatchObject({ sources: [library.ebook], scope: { chapter: 'One' } });
-      expect(seen[2].cards[0].source).toEqual({ label: 'One' });
     }
     // Once they can see it, it's named.
     await ctx.sql`update editions set shared_at = now() where id = ${added.edition}::uuid`;
     expect((await asThird('GET', `/derived/${id}`)).sources).toHaveLength(2);
-    expect((await cardOf(asThird, card.id, card.deckId)).source.locator).toEqual(at(5));
-    // What they made of it themselves goes on naming it.
+    // What they made of it themselves goes on naming it, but a card doesn't lead there any more.
     const thirds = await save(asThird, 'Also heard', { sources: [added.edition] });
+    const card = await make(asThird, 'Heard where?', library.book, {
+      source: { label: 'One', locator: at(5) },
+    });
+    const inBook = await make(asThird, 'Read where?', library.book, {
+      source: { label: 'Two', locator: { editionId: library.ebook, fraction: 0.1 } },
+    });
+    expect(card.source.locator).toEqual(at(5));
     await ctx.sql`update editions set shared_at = null where id = ${added.edition}::uuid`;
     expect((await asThird('GET', `/derived/${thirds}`)).sources).toEqual([added.edition]);
+    const seen = [
+      (await cardOf(asThird, card.id, card.deckId)).source,
+      (await asThird('PATCH', `/cards/${card.id}`, { suspended: false })).source,
+    ];
+    expect(seen).toEqual([{ label: 'One' }, { label: 'One' }]);
+    expect((await cardOf(asThird, inBook.id, card.deckId)).source).toEqual(inBook.source);
+    // Where a file was that is gone, or in another book, it says still.
+    await asOther('DELETE', `/editions/${added.edition}`);
+    expect((await cardOf(asThird, card.id, card.deckId)).source).toEqual(card.source);
   });
 
   it('stay when the book’s owner removes the edition they are about', async () => {

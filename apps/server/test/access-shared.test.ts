@@ -10,7 +10,6 @@ import {
   asOther,
   asOwner,
   asThird,
-  connectAs,
   ctx,
   everyRow,
   everything,
@@ -21,11 +20,8 @@ import {
   reset,
   startWorld,
   stopWorld,
-  use,
 } from './access-world.js';
 import { addNarration } from './full-library.js';
-
-const NO_DECK = '00000000-0000-0000-0000-000000000000';
 
 beforeAll(() => startWorld('shared'));
 afterAll(stopWorld);
@@ -172,29 +168,6 @@ describe('a shared book that someone else reads', () => {
     expect(mine.fraction / theirs.fraction).toBeCloseTo(2, 5);
   });
 
-  it('has no deck for them, and opening it makes none', async () => {
-    // One of the two has the owner's deck and cards; the other has none yet.
-    expect(await ctx.sql`select id from decks where book_id = ${library.other}::uuid`).toEqual([]);
-    const all = await everyRow();
-    const agent = await connectAs(other.writeToken);
-    for (const book of [library.book, library.other]) {
-      const b = await asOther('GET', `/books/${book}`);
-      expect(b.deck).toEqual({ id: NO_DECK, total: 0, due: 0, new: 0 });
-      const deck = await use(agent, 'get_deck', { book_id: book });
-      expect(deck.isError, deck.text).toBe(true);
-      expect(deck.text).toContain('Deck not found');
-      expect(JSON.stringify(b) + deck.text).not.toContain(library.deck);
-    }
-    await expect(asOther('GET', `/decks/${NO_DECK}`)).rejects.toThrow(/^404 /);
-    expect((await asOther('GET', '/decks')).items).toEqual([]);
-    expect(await everyRow()).toEqual(all);
-    // Its owner does have one.
-    expect((await asOwner('GET', `/books/${library.book}`)).deck).toMatchObject({
-      id: library.deck,
-      total: 2,
-    });
-  });
-
   it('keeps the last edition that came with it, whatever others added', async () => {
     const [only] = await ctx.sql<{ id: string }[]>`
       select id from editions where book_id = ${library.other}::uuid`;
@@ -240,7 +213,7 @@ describe('a read-along', () => {
       spans: [{ href: 'c1.xhtml', para: 0, startMs: 0, endMs: 900 }],
       provenance: { madeBy: 'owner' },
     });
-    const whoSees = async () => {
+    const whoSees = async ({ inBook = true } = {}) => {
       const out: string[] = [];
       for (const [name, as] of [
         ['owner', asOwner],
@@ -262,7 +235,7 @@ describe('a read-along', () => {
         expect(
           b.readAlongs.some((r: any) => r.ebookEditionId === e!.id),
           name,
-        ).toBe(sees);
+        ).toBe(sees && (inBook || name !== 'owner'));
         expect(
           b.derived.some((d: any) => d.id === made.id),
           name,
@@ -277,7 +250,8 @@ describe('a read-along', () => {
     };
     expect(await whoSees()).toEqual(['owner', 'adder', 'third']);
     await ctx.sql`update editions set hidden_at = now() where id = ${e!.id}::uuid`;
-    expect(await whoSees()).toEqual(['adder']);
+    // (Its owner still can, but the book doesn't offer it: see access-added.test.ts.)
+    expect(await whoSees({ inBook: false })).toEqual(['owner', 'adder']);
     await ctx.sql`update editions set hidden_at = null, shared_at = null where id = ${e!.id}::uuid`;
     expect(await whoSees()).toEqual(['adder']);
   });

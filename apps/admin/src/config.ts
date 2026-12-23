@@ -20,7 +20,7 @@ export interface AdminConfig {
   configDir: string;
   /** Deploy webhook of the hosting platform (`deploy`); it only starts a deploy of this app. */
   deployWebhook?: string;
-  /** Branch the platform deploys (default main). */
+  /** Branch the platform deploys (default live, which `mise run release:live` moves). */
   deployBranch?: string;
 }
 

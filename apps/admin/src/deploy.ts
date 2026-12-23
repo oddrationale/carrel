@@ -12,8 +12,6 @@ import type { Job, StatusResponse } from '@carrel/client';
 export interface Commit {
   sha: string;
   subject: string;
-  /** Local commits on the current branch that aren't on the remote branch (not deployed). */
-  unpushed: number;
 }
 
 export interface DeployDeps {
@@ -54,15 +52,14 @@ export function webhookHost(url: string): string {
   }
 }
 
-/** The tip of origin/<branch> after a fetch, and how many local commits aren't pushed. */
+/** The tip of origin/<branch> after a fetch. */
 export function gitCommit(branch: string): Commit | null {
   const git = (...args: string[]) =>
     execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   try {
     git('fetch', '--quiet', 'origin', branch);
     const [sha, subject] = git('log', '-1', '--format=%H%x00%s', `origin/${branch}`).split('\0');
-    const unpushed = Number(git('rev-list', '--count', `origin/${branch}..HEAD`)) || 0;
-    return sha ? { sha, subject: subject ?? '', unpushed } : null;
+    return sha ? { sha, subject: subject ?? '' } : null;
   } catch {
     return null;
   }
@@ -78,15 +75,15 @@ export async function deploy(opts: DeployOptions, deps: DeployDeps): Promise<Dep
   const commit = deps.commit(opts.branch);
   if (commit) {
     deps.progress(`Deploying ${opts.branch} at ${commit.sha.slice(0, 7)} "${commit.subject}"`);
-    if (commit.unpushed)
-      deps.progress(
-        `Note: ${commit.unpushed} local commit${commit.unpushed === 1 ? ' is' : 's are'} not on GitHub and won't be deployed.`,
-      );
   } else {
     deps.progress(`Deploying ${opts.branch} as it is on GitHub (couldn't read it with git).`);
   }
 
-  const jobs = await deps.activeJobs();
+  // With --force also when the server is down and can't say.
+  const jobs = await deps.activeJobs().catch((e: unknown) => {
+    if (opts.force) return [];
+    throw e;
+  });
   if (jobs.length && !opts.force) {
     throw new DeployError(
       `${jobs.length} job${jobs.length === 1 ? ' is' : 's are'} running (${jobs

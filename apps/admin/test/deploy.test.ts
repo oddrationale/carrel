@@ -34,7 +34,7 @@ function fakes(opts: {
       return next;
     },
     activeJobs: async () => opts.jobs ?? [],
-    commit: () => ({ sha: 'abc1234def5678', subject: 'Fix the player', unpushed: 2 }),
+    commit: () => ({ sha: 'abc1234def5678', subject: 'Fix the player' }),
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       called = true;
       posts.push({
@@ -78,7 +78,6 @@ describe('deploy', () => {
     expect(r.waitedMs).toBe(3000);
     expect(f.lines).toEqual([
       'Deploying main at abc1234 "Fix the player"',
-      "Note: 2 local commits are not on GitHub and won't be deployed.",
       'Deploy started: Deployment queued.',
       'Waiting for the server to restart…',
       'The server is restarting…',

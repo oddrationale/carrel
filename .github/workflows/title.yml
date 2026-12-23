@@ -1,0 +1,26 @@
+# The title of a pull request becomes a line in the release notes, and decides the next version's number.
+# A workflow of its own, so that a better title doesn't run all of CI again.
+name: Title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: title-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node apps/admin/src/release/title.ts
+        env:
+          TITLE: ${{ github.event.pull_request.title }}

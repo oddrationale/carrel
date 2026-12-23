@@ -12,7 +12,7 @@
 export const DEPENDABOT_ID = 49699333;
 
 /** The jobs in ci.yml that must have run and passed. */
-export const REQUIRED_JOBS = ['check', 'test', 'image', 'android'];
+export const REQUIRED_JOBS = ['check', 'test', 'image', 'android', 'fingerprint'];
 
 /** Packages that always wait, by name (`*` stands for anything), and why. */
 export const WAITING: { why: string; names: string[] }[] = [
@@ -86,6 +86,8 @@ export interface Update {
   /** The version it goes to, if Dependabot says. */
   version: string;
   level: 'major' | 'minor' | 'patch' | 'unknown';
+  /** Whether it is only a tool for working on Carrel, and not part of what people run. */
+  tool: boolean;
 }
 
 const matches = (pattern: string, name: string) =>
@@ -150,7 +152,12 @@ export function readUpdates(message: string): Update[] | null {
         ? higher(said, seen)
         : said
       : (seen ?? 'unknown');
-    updates.push({ name, version: entry['dependency-version'] ?? '', level });
+    updates.push({
+      name,
+      version: entry['dependency-version'] ?? '',
+      level,
+      tool: entry['dependency-type'] === 'direct:development',
+    });
   }
   return updates.length ? updates : null;
 }
@@ -250,6 +257,26 @@ export function reasonsToWait(pr: PullRequest): string[] {
       reasons.push(`\`${name}\` is a 0.x version, where a minor update may break things`);
   }
   return [...new Set(reasons)];
+}
+
+/**
+ * The title of the commit on main. What becomes part of Carrel gets a plain line in the release notes, and so
+ * a release; for tools and actions Dependabot's own title stays, which makes neither.
+ */
+export function commitTitle(pr: PullRequest, number: number): string | undefined {
+  const kind = BRANCHES.find(([branch]) => branch.test(pr.branch))?.[1];
+  if (kind === 'docker')
+    return `deps: The server image has the newest Node of its version (#${number})`;
+  if (kind !== 'npm') return undefined;
+  const names = [
+    ...new Set(
+      (readUpdates(pr.commits[0]?.message ?? '') ?? []).filter((u) => !u.tool).map((u) => u.name),
+    ),
+  ];
+  if (!names.length) return undefined;
+  const what =
+    names.length > 3 ? `${names.length} libraries that Carrel is built from` : names.join(', ');
+  return `deps: Updated ${what} (#${number})`;
 }
 
 /** What CI says about exactly this commit, from its newest run. */

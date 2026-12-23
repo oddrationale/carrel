@@ -50,7 +50,8 @@ Commands:
                     (--latest: download the newest finished one; --out=<dir>, default <config dir>/backups)
   storage           Where the book files are (disk or bucket), and the space they take
   trash             Books in the trash
-  deploy            Deploy the server through the hosting platform's deploy webhook and wait for it
+  deploy            Have the hosting platform deploy the branch \`live\` again, through its deploy webhook, and wait
+                    (a new version goes live with \`mise run release:live\`, which moves that branch)
                     (refuses while jobs run unless --force; --no-wait returns once it has started)
   sign-in [code]    Sign in without a password: sends an email and asks for its 6-digit code, or takes a
                     one-time code or link (\`sign-in-link\` on the server makes one)
@@ -68,7 +69,7 @@ Login: CARREL_URL, CARREL_EMAIL and CARREL_PASSWORD from the environment, or KEY
 admin.env in CARREL_CONFIG_DIR (default ~/.config/carrel). Leave the password out when the server
 doesn't take any, and use sign-in once. The CLI keeps its session token in admin-session.json in the
 same folder; it ends after 90 days without use. \`deploy\` also needs CARREL_DEPLOY_WEBHOOK
-(and CARREL_DEPLOY_BRANCH if it isn't main), from the environment, admin.env or dokploy.env.`;
+(and CARREL_DEPLOY_BRANCH if it isn't live), from the environment, admin.env or dokploy.env.`;
 
 export interface Io {
   env: Env;
@@ -300,7 +301,7 @@ const COMMANDS: Record<string, Command> = {
       const r = await deploy(
         {
           webhook: config.deployWebhook,
-          branch: config.deployBranch ?? 'main',
+          branch: config.deployBranch ?? 'live',
           force: args.force,
           wait: args.wait,
         },

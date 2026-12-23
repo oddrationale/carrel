@@ -3,8 +3,9 @@
 # Tools come from mise.toml, like on a developer's machine. The API test starts its own Postgres
 # container with the runner's Docker.
 #
-# Dependency updates merge themselves on the strength of these jobs: REQUIRED_JOBS in
-# apps/admin/src/updates/policy.ts names them, and a test keeps the two in step.
+# Pull requests merge themselves on the strength of these jobs: .github/rulesets/main.json names the ones
+# every pull request needs, and REQUIRED_JOBS in apps/admin/src/updates/policy.ts the ones a dependency
+# update needs to merge without anybody looking. A test keeps the three in step.
 name: CI
 
 on:
@@ -13,12 +14,17 @@ on:
     branches: [main]
   # After it merges updates, updates.yml starts CI on main: merges made with a workflow's token don't.
   workflow_dispatch:
+  # A release runs it once more on exactly the commit it publishes (release.yml).
+  workflow_call:
+    inputs:
+      ref: { type: string, required: true }
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # (A release's own run is left alone by what is merged meanwhile.)
+  group: ci-${{ inputs.ref && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,6 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       # Only what these steps need: no Java or Android SDK.
       - uses: ./.github/actions/setup
@@ -43,6 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -59,6 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/build-image
         with:
@@ -66,24 +75,36 @@ jobs:
           tags: carrel:ci
       - run: scripts/ci/try-image.sh carrel:ci
 
-  # The app's JavaScript bundles, and a dependency update doesn't change the app's fingerprint: that would
-  # cut installed apps off from over-the-air updates until there is a new APK.
+  # The app's JavaScript bundles.
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
-          fetch-depth: 2 # a pull request's merge commit and main, its first parent
       - uses: ./.github/actions/setup
       - run: pnpm run build:packages
       - run: pnpm exec expo export --platform android --output-dir "$RUNNER_TEMP/export"
         working-directory: apps/mobile
         env:
           EXPO_NO_TELEMETRY: '1'
-      - if: github.event_name == 'pull_request'
-        run: scripts/ci/android-fingerprint.sh HEAD^1
+
+  # Whether the app's fingerprint stays the same: a new one cuts installed apps off from over-the-air updates
+  # until they have the new APK. Not required by the ruleset, so that somebody can take on an update that
+  # changes it on purpose; an update never merges itself with it red.
+  fingerprint:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the pull request's merge commit and main, its first parent
+      - uses: ./.github/actions/setup
+      - run: scripts/ci/android-fingerprint.sh HEAD^1
         env:
           # Others may change it on purpose (and are told); an update never may.
           FAIL_ON_CHANGE: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && '1' || '0' }}

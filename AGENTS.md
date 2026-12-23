@@ -8,45 +8,74 @@ for what it does for users.
 
 ## Look things up in the wiki
 
-Design docs, decisions and how-tos live in the **GitHub wiki**, not in this repo:
-https://github.com/oddrationale/carrel/wiki
-
-Read the relevant page before you change behaviour, copy or the API. To read it locally, clone it next
-to this repo (`git clone https://github.com/oddrationale/carrel.wiki.git`). To read a single page, use
-`https://raw.githubusercontent.com/wiki/oddrationale/carrel/<Page-name>.md`.
+Design docs, decisions and how-tos live in the [GitHub wiki](https://github.com/oddrationale/carrel/wiki), not in this repo. Read the relevant page
+before you change behaviour, copy or the API: clone `https://github.com/oddrationale/carrel.wiki.git` next to
+this repo, or fetch `https://raw.githubusercontent.com/wiki/oddrationale/carrel/<Page-name>.md`.
 
 | Page | Read it when you… |
 | --- | --- |
-| [Home](https://github.com/oddrationale/carrel/wiki) | want the index of every page |
 | [Product-overview](https://github.com/oddrationale/carrel/wiki/Product-overview) | need what a feature is meant to do, and for whom |
 | [Technical-design](https://github.com/oddrationale/carrel/wiki/Technical-design) | touch architecture, data model, jobs, auth or storage |
 | [First-build-plan](https://github.com/oddrationale/carrel/wiki/First-build-plan) | need the original API contract and module boundaries |
-| [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) | change the API: every addition since the first build is listed there |
+| [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) | change the API: every addition is listed there |
 | [AI-agent](https://github.com/oddrationale/carrel/wiki/AI-agent) | work on the MCP server, skills, agents or the AI plan |
-| [Narration-and-read-along](https://github.com/oddrationale/carrel/wiki/Narration-and-read-along) | work on narration (now a job for agents) or read-along |
+| [Narration-and-read-along](https://github.com/oddrationale/carrel/wiki/Narration-and-read-along) | work on narration or read-along |
 | [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions) | write UI or copy: screens, wording, tokens, behaviour |
-| [Design-assets](https://github.com/oddrationale/carrel/wiki/Design-assets) | need the clickable prototype, the screenshots or the design-system files |
-| [Deploying](https://github.com/oddrationale/carrel/wiki/Deploying) | change the Docker image, compose file or environment variables |
+| [Design-assets](https://github.com/oddrationale/carrel/wiki/Design-assets) | need the prototype, screenshots or design-system files |
+| [Deploying](https://github.com/oddrationale/carrel/wiki/Deploying) | change the Docker image, compose file or settings, or go back a version |
 | [Development](https://github.com/oddrationale/carrel/wiki/Development) | set up, run, test or release |
 
-When your change makes a wiki page wrong, update the page in the same piece of work (clone the wiki
-repo, edit, commit and push). Keep the wiki free of private data: no server addresses, hostnames,
-account IDs, emails or secrets.
+When your change makes a page wrong, update it in the same piece of work (edit, commit and push the wiki
+repo). Keep the wiki free of private data: no server addresses, hostnames, account IDs, emails or secrets.
 
 ## Feature requests, bugs and the roadmap
 
 These live in **GitHub Issues**, not in files: https://github.com/oddrationale/carrel/issues.
 Milestones group them by phase, and big features are parent issues with sub-issues. Check for an
-existing issue before starting work, reference it in commits (`Closes #12`), and open a new issue for
+existing issue before starting work, name it in the pull request (`Closes #12`), and open a new issue for
 follow-up work you find instead of leaving TODO lists in the repo.
+
+## From a change to a release
+
+Every change reaches `main` through a pull request that merges itself. The owner approves nothing by hand.
+
+1. **Branch** from the newest `origin/main`; keep it small and short-lived.
+2. **Check**: `mise run check`, `mise run typecheck` and `mise run test` pass.
+3. **Open the pull request.** Its title becomes the commit and a line in the release notes, written for the
+   people who use Carrel: `feat: Shelves can be sorted by hand`, `fix(android): …`. What they don't notice is
+   `docs`, `refactor`, `test`, `build`, `ci` or `chore`, and isn't in the notes.
+4. **Wait for Codex**, which reviews it by itself within minutes. Fix what matters; answer every comment
+   with what you did or why not, then resolve it.
+5. **Sensitive changes** (signing in, access, moving or deleting files, the database, workflows and release
+   code) also need another agent to review the final commit closely. Put the outcome in a comment that starts with
+   `Deep review of <commit>:`.
+6. **`mise run pr:check -- <number> --merge`** says what is missing, or lets GitHub merge it when CI is green. If
+   Codex is down, it goes on without it after two hours and labels the pull request `review: later`.
+7. **Look once more.** If `main` turns red, an issue labelled `main: red` opens: whoever merged last fixes it or
+   takes the change back, before anything else is merged.
+
+**Releasing.** release-please keeps a pull request ready with the next version and its notes. Release a
+finished feature or fix once it is merged, and routine updates about once a week, without asking the owner:
+
+```sh
+mise run release                               # merges that pull request; GitHub builds image, APK and notes
+git fetch --tags && git switch --detach v0.5.0
+mise run release:live -- --dry-run             # what will happen
+mise run release:live                          # backup, server, checks, Android update
+```
+
+- When a command stops, read what it says and do that; then run it again. Never work around it, by deploying or
+  publishing another way. `-- --accept=…` is for when you have looked at exactly what it named.
+- Going back: `mise run release:live -- --back`. If the database changed, read
+  [Deploying](https://github.com/oddrationale/carrel/wiki/Deploying#going-back) first.
+- The branch `live` is what the owner's server runs. Only `release:live` moves it.
+- An EAS **build** always needs the owner's yes (15 a month). Releases don't need one: GitHub builds the APK.
 
 ## Tooling
 
-The only prerequisites are [mise](https://mise.jdx.dev) and Docker or Podman. mise installs Node, pnpm,
-Vite+ (`vp`), Java, the Android SDK, ffmpeg and Python from `mise.toml`. Don't install tools globally
-or add new system prerequisites. Add them to `mise.toml` instead.
-pnpm refuses package versions published less than one week ago (`minimumReleaseAge` in `pnpm-workspace.yaml`,
-which also says how to except an urgent security fix): don't work around it.
+The only prerequisites are [mise](https://mise.jdx.dev) and Docker or Podman; every other tool comes from
+`mise.toml`. Don't install tools globally or add system prerequisites. pnpm refuses package versions younger
+than a week (`minimumReleaseAge` in `pnpm-workspace.yaml`): don't work around it.
 
 ```sh
 mise trust && mise install && mise run setup   # once
@@ -59,24 +88,20 @@ mise run test                                  # needs Docker/Podman for a throw
 mise run test:fresh                            # the same, without reusing remembered browser-test passes
 mise run admin -- check                        # a running server's settings, tokens and jobs (--help)
 mise run check:live                            # look at the live server in a browser, changing nothing
-mise run deploy                                # deploy the server through its deploy webhook and wait
 mise run emulator:ui -- texts                  # read or tap the Android app on the emulator over adb
 ```
 
 `mise run admin` reads the server address and owner login from `CARREL_URL`, `CARREL_EMAIL` and
-`CARREL_PASSWORD`, or from `~/.config/carrel/admin.env`; `mise run deploy` also needs
+`CARREL_PASSWORD`, or from `~/.config/carrel/admin.env`; `mise run release:live` also needs
 `CARREL_DEPLOY_WEBHOOK` (there or in `~/.config/carrel/dokploy.env`). Never put those values in the repo.
 On a server with passwords turned off, the owner runs `mise run admin -- sign-in` once instead; it asks for the
 code from an email, and `check:live` then uses the session it saves.
-Deploying restarts the owner's server: only deploy when the owner asks.
 
-**Check the live server in a browser only with `mise run check:live`**, after each release for example. Never
-open it with Playwright, a browser tool or a script of your own: the web app saves the reading place when a
-tab closes, and Playwright's request blocking doesn't catch that. `check:live` puts a proxy between the
-browser and the server that refuses everything but reading, signing in and signing out, and compares the
-saved places before and after. If it needs to look at something else, add that to `apps/admin/src/live`.
-It uses the same login as `mise run admin`. Its screenshots in `data/live-check/` show the owner's library, so
-don't share them; `-- --titles` prints titles, which don't belong in issues or reports either.
+**Check the live server in a browser only with `mise run check:live`.** Never open it with Playwright, a browser
+tool or a script of your own: the web app saves the reading place when a tab closes, and Playwright's request
+blocking doesn't catch that. `check:live` refuses everything but reading, and compares the saved places before
+and after. To look at something else, add it to `apps/admin/src/live`. Its screenshots (`data/live-check/`) and
+`-- --titles` show the owner's library: they don't belong in issues or reports.
 
 ### Several worktrees at once
 
@@ -94,17 +119,11 @@ mise run emulator:release                      # when you are done with the emul
 - Use the ports `mise run dev` prints; never assume 3000. Cookies ignore ports, so signing in on one
   `localhost` server signs a browser out of another: open `http://<any-name>.localhost:<port>` instead.
 - There is one emulator. `mise run emulator` and `emulator:ui` reserve it for your checkout until 20 minutes
-  after the last use, and fail while another checkout has it: do other work and try again. Before using
-  `adb` directly, run `mise run emulator:take`, and don't get around it. Run one local APK build at a time,
-  while you hold the emulator.
-- In T3 Code, the Carrel project's setup script runs `mise trust && mise run worktree` in each new worktree
-  and sweeps up after deleted ones; run it by hand in worktrees made any other way. Remove one with the
-  "Clean up worktree" action (`mise run worktree:clean`) first.
-- That setup runs the branch's own install and build scripts. Before opening a thread on an outside
-  contributor's branch or PR, read its changes to `mise.toml`, the `package.json` files and `scripts/`, or
-  use the main checkout.
-
-Before you finish, run `mise run check`, `mise run typecheck` and `mise run test`, and make sure they pass.
+  after the last use, and fail while another has it: do other work and try again. Run `mise run emulator:take`
+  before using `adb` directly or building an APK locally, and don't get around it.
+- T3 Code runs the setup in each new worktree by itself. That runs the branch's own scripts: before opening a
+  thread on an outside contributor's branch or PR, read its changes to `mise.toml`, the `package.json` files and
+  `scripts/`.
 
 ## Layout
 
@@ -112,8 +131,8 @@ Before you finish, run `mise run check`, `mise run typecheck` and `mise run test
 apps/server       Hono + zod-openapi API, MCP server (src/mcp), Drizzle (Postgres), pg-boss worker
 apps/web          React 19 web app (Vite, Tailwind v4)
 apps/mobile       Expo Android app (expo-router, NativeWind), OTA updates via EAS Update
-apps/admin        owner CLI (`mise run admin`), the live check (`mise run check:live`) and the emulator UI
-                  helper (`mise run emulator:ui`)
+apps/admin        owner CLI, the live check, the emulator UI helper, and what merges and releases (src/updates,
+                  src/release)
 packages/shared   zod schemas: the API contract shared by server and clients
 packages/client   typed API client
 packages/reader   foliate-js reader bundle used by web and mobile
@@ -130,9 +149,9 @@ scripts/          dev helpers and the sample-library fetcher
   to that app's level. Raise `API_LEVEL` by one with every API change. Apps below the lowest level are
   shown "Please update Carrel". List each change on the
   [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) page.
-- **The Android app updates over the air** only while its native fingerprint is unchanged. Adding a
-  native module or changing `app.config.ts` needs a new APK (`mise run apk:eas`). JS-only changes can
-  ship with `mise run update -- "message"`.
+- **The Android app updates over the air** only while its native fingerprint is unchanged. Adding a native
+  module or changing `app.config.ts` changes it (CI's `fingerprint` job turns red, which doesn't stop the merge):
+  then people have to install the new APK by hand, so save such changes up and say so in the pull request.
 - **Copy and UI** follow [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions):
   plain, calm wording; no streaks or nagging; heavy or paid work always asks first and shows the cost.
 - **AI work is done by agents, through the MCP server at `/mcp`**: outside agents (Claude, ChatGPT, Claude Code,
@@ -143,9 +162,8 @@ scripts/          dev helpers and the sample-library fetcher
   The built-in librarian was taken out; the last version with it is tagged `librarian-parked`.
 - **Book files may be on disk or in a bucket** (`files.object_key`). Read them through
   `apps/server/src/services/storage.ts`, and only move or delete local files whose `object_key` is null.
-- **Dependency updates merge themselves.** Dependabot opens them weekly, and routine ones are merged when CI
-  passes (`.github/workflows/updates.yml`). Which ones wait, and get the label `updates: waiting`, is in
-  `apps/admin/src/updates/policy.ts`; keep it and `.github/dependabot.yml` in step, also when you add a 0.x
+- **Dependency updates merge themselves** when CI passes, except those labelled `updates: waiting`. The rules are
+  in `apps/admin/src/updates/policy.ts`; keep them and `.github/dependabot.yml` in step, also when you add a 0.x
   package or a CI job. Pin actions to a commit, and use them through `.github/actions/` where you can.
   Taking on a waiting one: [Development](https://github.com/oddrationale/carrel/wiki/Development#dependency-updates).
 - **Never commit secrets** (`.env`, keystores, tokens, `deploy.env`). Tests use fake keys.

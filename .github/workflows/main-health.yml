@@ -1,0 +1,48 @@
+# Opens an issue when something fails on main, and closes it when it passes again. Agents look for the
+# label `main: red` before they merge or release (`mise run pr:check` and `mise run release` do).
+name: Main health
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] only looks at main's own runs, and runs nothing from them
+    workflows: [CI, Release PR]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: main-health
+  cancel-in-progress: false
+
+jobs:
+  tell:
+    if: >-
+      contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event) &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["success", "failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      WORKFLOW: ${{ github.event.workflow_run.name }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      URL: ${{ github.event.workflow_run.html_url }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - run: |
+          title="$WORKFLOW fails on main"
+          open="$(gh issue list --state open --label 'main: red' --json number,title \
+            | jq -r --arg title "$title" 'map(select(.title == $title))[0].number // empty')"
+          if [ "$CONCLUSION" = success ]; then
+            [ -z "$open" ] || gh issue close "$open" --comment "It passes again: $URL"
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" --body "Still failing at $COMMIT: $URL"
+          else
+            gh label create 'main: red' --color b60205 --description 'Something fails on main: fix it first' --force
+            gh issue create --title "$title" --label 'main: red' --body "At $COMMIT: $URL
+
+          Nothing else is merged or released until this passes. Whoever merged last fixes it or takes the change back. This issue closes itself."
+          fi

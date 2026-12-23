@@ -1,9 +1,14 @@
-# Releases. Pushing a tag like v0.4.0:
-#   - builds the server image for amd64 and arm64 and pushes it to ghcr.io/oddrationale/carrel
-#     (tags 0.4.0, 0.4 and latest),
+# Builds and publishes a release. release-please.yml calls it when the release pull request was merged:
+#   - runs CI once more on exactly the released commit,
+#   - builds the server image for amd64 and arm64, pushes it to ghcr.io/oddrationale/carrel as <version>, and
+#     starts a server and a worker from the pushed image on both,
 #   - builds the Android APK signed with the release key, and
-#   - creates a GitHub release for the tag with generated notes and the APK attached.
-# Run it by hand (Actions → Release → Run workflow) for a dry run: it builds both, keeps the APK as a
+#   - when all of that passed, publishes the draft release, with the APK and release.json (which image, by
+#     its digest, and which over-the-air updates the app takes), and moves the `latest` and `0.4` tags.
+# Nothing here reaches anybody's server or phone: that is `mise run release:live`.
+#
+# If something fails, the release stays a draft. Run the failed jobs again, or fix it in the next release.
+# Started by hand (Actions → Release → Run workflow) it is a dry run: it builds both, keeps the APK as a
 # workflow artifact, and publishes nothing.
 #
 # Secrets (the same key as ~/.config/carrel/carrel-release.keystore, so these APKs update installed apps):
@@ -11,51 +16,94 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*.*.*']
+  workflow_call:
+    inputs:
+      version: { type: string, required: true }
+      ref: { type: string, required: true }
+    secrets:
+      ANDROID_KEYSTORE_BASE64: { required: true }
+      ANDROID_KEYSTORE_PASSWORD: { required: true }
+      ANDROID_KEY_ALIAS: { required: true }
+      ANDROID_KEY_PASSWORD: { required: true }
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  VERSION: ${{ inputs.version }}
 
 jobs:
+  ci:
+    if: inputs.version != ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.ref }}
+
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=sha,enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
-      - if: startsWith(github.ref, 'refs/tags/v')
+      - if: inputs.version != ''
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: ./.github/actions/build-image
+      - name: A released image is never replaced
+        if: inputs.version != ''
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "::error::$IMAGE:$VERSION exists already. Release the next version instead."
+            exit 1
+          fi
+      - id: build
+        uses: ./.github/actions/build-image
         with:
           platforms: linux/amd64,linux/arm64
-          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          version: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.0.0-dev' }}
+          push: ${{ inputs.version != '' }}
+          tags: ${{ format('ghcr.io/{0}:{1}', github.repository, inputs.version || 'dry-run') }}
+          labels: |
+            org.opencontainers.image.version=${{ inputs.version || '0.0.0-dev' }}
+            org.opencontainers.image.revision=${{ inputs.ref || github.sha }}
+          version: ${{ inputs.version || '0.0.0-dev' }}
+
+  # What was pushed starts, on both kinds of processor.
+  try:
+    if: inputs.version != ''
+    needs: image
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DIGEST: ${{ needs.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: scripts/ci/try-image.sh "$IMAGE@$DIGEST"
 
   apk:
     runs-on: ubuntu-24.04
@@ -63,6 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -94,27 +143,48 @@ jobs:
       - name: Remove the key
         if: always()
         run: rm -rf "$RUNNER_TEMP/carrel-config"
+      # That it takes the over-the-air updates of its release: the same fingerprint, and the right channel.
+      - name: Look into the APK
+        run: scripts/ci/look-into-apk.sh dist-apk/*.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk
-          path: dist-apk/*.apk
+          path: |
+            dist-apk/*.apk
+            dist-apk/android.json
           if-no-files-found: error
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [image, apk]
+  publish:
+    needs: [ci, image, try, apk]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+      COMMIT: ${{ inputs.ref }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0 # the notes say what changed since the last release
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: apk
           path: dist-apk
-      - name: Create the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Notes and release.json
         run: |
-          gh release create "$GITHUB_REF_NAME" dist-apk/*.apk \
-            --repo "$GITHUB_REPOSITORY" --title "Carrel $GITHUB_REF_NAME" --generate-notes \
-            --notes "Server image: \`ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}\`. Android: install the APK below (it updates an installed Carrel app)."
+          gh release view "v$VERSION" --json body --jq .body > notes-in.md
+          node apps/admin/src/release/publish.ts notes-in.md
+      - run: gh release upload "v$VERSION" dist-apk/*.apk release.json --clobber
+      - run: docker buildx imagetools create -t "$IMAGE:${VERSION%.*}" -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+      - run: gh release edit "v$VERSION" --title "Carrel $VERSION" --notes-file notes.md --draft=false --latest

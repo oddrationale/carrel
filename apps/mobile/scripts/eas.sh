@@ -7,6 +7,8 @@
 #                             release; nobody gets it until it is rolled out in Play Console
 #   eas.sh update <message>   Publish the current JS/assets as an over-the-air update to the
 #                             production channel (CHANNEL=preview to target preview builds)
+#   eas.sh republish <group> <message>
+#                             Publish an earlier update again, as the newest (`mise run release:live -- --back`)
 #
 # Run them as `mise run apk:eas`, `aab:eas`, `play:submit` and `mise run update -- "message"`; eas-cli comes from mise.toml.
 # Auth: EXPO_TOKEN if set, else ~/.config/carrel/expo.token (chmod 600), else an `eas login` session.
@@ -121,9 +123,17 @@ cmd_update() {
     --message "$message" --non-interactive
 }
 
+cmd_republish() {
+  local group="${1:-}" message="${2:-}"
+  [ -n "$group" ] && [ -n "$message" ] || die 'usage: eas.sh republish <update group> "why"'
+  log "Publishing update group $group again"
+  eas update:republish --group "$group" --platform android --message "$message" --non-interactive
+}
+
 case "${1:-}" in
   build) shift; cmd_build "$@" ;;
   submit) shift; cmd_submit "$@" ;;
   update) shift; cmd_update "$*" ;;
-  *) die "usage: eas.sh build [profile] | eas.sh submit <file.aab> | eas.sh update <message>" ;;
+  republish) shift; cmd_republish "$@" ;;
+  *) die "usage: eas.sh build [profile] | submit <file.aab> | update <message> | republish <group> <message>" ;;
 esac

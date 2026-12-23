@@ -5,7 +5,14 @@
  *   GH_TOKEN=$(gh auth token) node apps/admin/src/updates/merge.ts --dry-run
  */
 import { appendFileSync } from 'node:fs';
-import { ciState, notDependabots, reasonsToWait, type CiRun, type PullRequest } from './policy.ts';
+import {
+  ciState,
+  commitTitle,
+  notDependabots,
+  reasonsToWait,
+  type CiRun,
+  type PullRequest,
+} from './policy.ts';
 
 const REPO = process.env.GITHUB_REPOSITORY || 'oddrationale/carrel';
 const LABEL = 'updates: waiting';
@@ -187,7 +194,11 @@ async function handle(p: ApiPull): Promise<boolean> {
   }
   try {
     // `sha`: GitHub refuses if the branch has moved on from the commit that was tested.
-    await api('PUT', `/pulls/${p.number}/merge`, { sha: p.head.sha, merge_method: 'squash' });
+    await api('PUT', `/pulls/${p.number}/merge`, {
+      sha: p.head.sha,
+      merge_method: 'squash',
+      commit_title: commitTitle(pr, p.number),
+    });
   } catch (e) {
     // 405: it conflicts with main now (Dependabot rebases it, and CI runs again). 409: the branch moved.
     if (!(e instanceof HttpError) || (e.status !== 405 && e.status !== 409)) throw e;
@@ -227,8 +238,10 @@ for (const p of await all<ApiPull>('/pulls?state=open&base=main&sort=created&dir
     say(`#${p.number}: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
-// A merge with a workflow's own token starts no workflows, so ask for CI on main.
-if (merged) await api('POST', '/actions/workflows/ci.yml/dispatches', { ref: 'main' });
+// A merge with a workflow's own token starts no workflows, so ask for CI on main and for the release notes.
+if (merged)
+  for (const workflow of ['ci.yml', 'release-please.yml'])
+    await api('POST', `/actions/workflows/${workflow}/dispatches`, { ref: 'main' });
 if (!summary.length) say('No open updates.');
 if (process.env.GITHUB_STEP_SUMMARY)
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`);

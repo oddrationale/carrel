@@ -243,11 +243,19 @@ async function compareStudy(before: postgres.Sql, after: postgres.Sql, me: strin
   };
   const schedule = (sql: postgres.Sql) => sql`state, due::text, stability, difficulty, reps, lapses,
     scheduled_days, learning_steps, last_review::text, suspended`;
+  const perPerson = (sql: postgres.Sql) =>
+    sql`select card_id as id, ${schedule(sql)} from card_states where user_id = ${me}::uuid order by card_id`;
+  // (A version from before migration 0015 keeps the schedule with the card.)
+  const [had] = await before<
+    { own: boolean }[]
+  >`select to_regclass('card_states') is not null as own`;
   await same(
     'Cards, with their state, due date, stability, difficulty, reps and lapses',
-    before`select id, ${schedule(before)} from cards c
+    had!.own
+      ? perPerson(before)
+      : before`select id, ${schedule(before)} from cards c
       where exists (select 1 from books b where b.id = c.book_id and b.owner_id = ${me}::uuid) order by id`,
-    after`select card_id as id, ${schedule(after)} from card_states where user_id = ${me}::uuid order by card_id`,
+    perPerson(after),
   );
   for (const s of await after<{ what: string; n: number }[]>`
     select case when suspended then 'put aside' else (array['new', 'learning', 'in review', 'relearning'])[state + 1] end as what,

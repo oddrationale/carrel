@@ -133,7 +133,10 @@ describe('every route', () => {
     expect(lists.length).toBeGreaterThan(25);
     const all = async () => {
       const out: Record<string, string> = {};
-      for (const { r, s } of lists) out[s.path] = (await ask(r, s, { bearer: other.session })).text;
+      for (const { r, s } of lists)
+        out[s.path] = (await ask(r, s, { bearer: other.session })).text
+          // When this session was last used is written a moment after its first use, whatever the library holds.
+          .replace(/"lastUsedAt":"[^"]+"/g, '"lastUsedAt":"…"');
       return out;
     };
     const withLibrary = await all();

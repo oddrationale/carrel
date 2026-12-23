@@ -21,7 +21,7 @@ import {
 } from './import.js';
 import { repairAudioDetails } from './repair-details.js';
 import { splitLongNarrations } from './audiobook-parts.js';
-import { BACKUP_QUEUE, runBackup, scheduledBackup } from '../services/backups.js';
+import { BACKUP_QUEUE, failInterrupted, runBackup, scheduledBackup } from '../services/backups.js';
 import { emptyOldTrash } from '../services/trash.js';
 import { cleanupUploads } from '../services/uploads.js';
 import {
@@ -360,7 +360,13 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
       await pruneSignIn(asSystem(app, 'clean-up'));
     },
   );
-  // Backups left "running" or "queued" by a stopped worker.
+  // Backups left "running" by a stopped worker: now, and later when one stops that is still busy now.
+  const endInterrupted = () =>
+    failInterrupted(app).catch((e) =>
+      log.warn('looking for interrupted backups failed', { error: String(e) }),
+    );
+  await endInterrupted();
+  // Whatever else was left behind.
   await app.sql`update backups set status = 'failed', error = 'Interrupted', finished_at = now()
     where status in ('queued', 'running') and created_at < now() - interval '6 hours'`;
 
@@ -383,7 +389,10 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
   const stopMover = startBucketMover(asSystem(app, 'storage'));
   const watcher = new SourceWatcher(asSystem(app, 'scan'));
   await watcher.sync();
-  const syncTimer = setInterval(() => void watcher.sync().catch(() => {}), 60_000);
+  const syncTimer = setInterval(() => {
+    void watcher.sync().catch(() => {});
+    void endInterrupted();
+  }, 60_000);
   // Start watching a new source right away (the server announces source changes over NOTIFY).
   const hub = app.hub ?? new EventHub(app.sql);
   if (!app.hub) await hub.start();

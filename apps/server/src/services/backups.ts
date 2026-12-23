@@ -19,6 +19,8 @@ export const BACKUP_QUEUE = 'backup';
 /** Backups made with "Back up now" that are kept. */
 export const KEEP_MANUAL = 3;
 const API = '/api/v1';
+/** With a backup's id: held by the worker for as long as it makes that backup. */
+const MAKING = 727_008;
 
 interface BackupRow {
   id: string;
@@ -70,6 +72,7 @@ export async function listBackups(ctx: PersonCtx): Promise<BackupsResponse> {
 export async function requestBackup(ctx: PersonCtx): Promise<Backup> {
   checkRunsServer(ctx);
   const { sql } = ctx;
+  await failInterrupted(ctx);
   const [pending] = await sql<BackupRow[]>`
     select * from backups where status in ('queued', 'running') and created_at > now() - interval '6 hours'
     order by created_at desc limit 1`;
@@ -224,37 +227,38 @@ function fileNameFor(id: string, kind: BackupKind, at: Date): string {
   return `carrel-${stamp}-${kind}-${id.slice(0, 8)}.dump`;
 }
 
+/**
+ * Marks backups whose worker stopped or crashed as failed, so that they don't stand in the way of new ones.
+ * Such a worker's connection is gone, and the lock with it; one that is still busy has it, also when a new
+ * worker has started already. (Versions from before this lock don't take it, but their pg_dump is connected.)
+ * After restoring a backup its own row is here too: it was running when it was saved. Files stay as they are.
+ */
+export async function failInterrupted(app: AppCtx): Promise<number> {
+  const { count } = await app.sql`
+    update backups set status = 'failed', error = 'Interrupted', finished_at = now()
+    where status = 'running' and pg_try_advisory_xact_lock(${MAKING}, hashtext(id::text))
+      and not exists (select 1 from pg_stat_activity
+        where datname = current_database() and application_name = 'pg_dump')`;
+  if (count) log.warn('a backup was interrupted', { count });
+  return count;
+}
+
 /** Make the backup for a queued row: dump, upload the off-server copy, then prune old backups. */
 export async function runBackup(ctx: SystemCtx, id: string): Promise<Backup> {
   const { sql, config } = ctx;
   const row = await getBackup(ctx, id);
   if (!row) throw new Error(`No backup ${id}`);
   if (row.status === 'done') return backupFromRow(row);
-  await sql`update backups set status = 'running', error = null where id = ${id}::uuid`;
-  const name = fileNameFor(row.id, row.kind, new Date());
-  const abs = path.join(config.backupDir, name);
-  const partial = `${abs}.partial`;
-  const t0 = Date.now();
-  try {
-    await mkdir(config.backupDir, { recursive: true });
-    await dumpDatabase(config, partial);
-    await rename(partial, abs);
-    const { size } = await stat(abs);
-    await sql`update backups set status = 'done', file_name = ${name}, size_bytes = ${size}, finished_at = now()
-      where id = ${id}::uuid`;
-    log.info('backup made', { kind: row.kind, file: name, bytes: size, ms: Date.now() - t0 });
-  } catch (e) {
-    await rm(partial, { force: true }).catch(() => {});
-    const msg = e instanceof Error ? e.message : String(e);
-    await sql`update backups set status = 'failed', error = ${msg}, finished_at = now() where id = ${id}::uuid`;
-    log.error('backup failed', { kind: row.kind, error: msg });
-    return backupFromRow((await getBackup(ctx, id))!);
-  }
-  if (config.backupS3) {
+  // The lock's transaction does nothing else, and ends with this worker if not before.
+  const name = await sql.begin(async (lock) => {
+    await lock`select pg_advisory_xact_lock(${MAKING}, hashtext(${row.id}))`;
+    return makeDump(ctx, row);
+  });
+  if (name && config.backupS3) {
     const bucket = new Bucket(config.backupS3);
     const key = bucket.key(name);
     try {
-      await bucket.upload(key, abs);
+      await bucket.upload(key, path.join(config.backupDir, name));
       await sql`update backups set remote_key = ${key}, remote_error = null where id = ${id}::uuid`;
       log.info('backup copied to the bucket', { key });
     } catch (e) {
@@ -263,8 +267,36 @@ export async function runBackup(ctx: SystemCtx, id: string): Promise<Backup> {
       log.error('backup upload failed', { key, error: msg });
     }
   }
-  await pruneBackups(ctx).catch((e) => log.warn('pruning backups failed', { error: String(e) }));
+  if (name)
+    await pruneBackups(ctx).catch((e) => log.warn('pruning backups failed', { error: String(e) }));
   return backupFromRow((await getBackup(ctx, id))!);
+}
+
+/** The dump's file name; null when it failed. */
+async function makeDump(ctx: SystemCtx, { id, kind }: BackupRow): Promise<string | null> {
+  const { sql, config } = ctx;
+  await sql`update backups set status = 'running', error = null where id = ${id}::uuid`;
+  const name = fileNameFor(id, kind, new Date());
+  const abs = path.join(config.backupDir, name);
+  const partial = `${abs}.partial`;
+  const t0 = Date.now();
+  try {
+    await mkdir(config.backupDir, { recursive: true });
+    await dumpDatabase(config, partial);
+    await rename(partial, abs);
+    const { size } = await stat(abs);
+    await sql`update backups set status = 'done', error = null, file_name = ${name}, size_bytes = ${size},
+      finished_at = now()
+      where id = ${id}::uuid`;
+    log.info('backup made', { kind, file: name, bytes: size, ms: Date.now() - t0 });
+    return name;
+  } catch (e) {
+    await rm(partial, { force: true }).catch(() => {});
+    const msg = e instanceof Error ? e.message : String(e);
+    await sql`update backups set status = 'failed', error = ${msg}, finished_at = now() where id = ${id}::uuid`;
+    log.error('backup failed', { kind, error: msg });
+    return null;
+  }
 }
 
 /**
@@ -273,6 +305,7 @@ export async function runBackup(ctx: SystemCtx, id: string): Promise<Backup> {
  */
 export async function scheduledBackup(ctx: SystemCtx, now = new Date()): Promise<Backup | null> {
   const { sql } = ctx;
+  await failInterrupted(ctx);
   const [busy] = await sql`
     select 1 from backups where status = 'running' and created_at > now() - interval '6 hours'`;
   if (busy) return null;

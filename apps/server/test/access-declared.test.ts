@@ -209,6 +209,7 @@ describe('the viewer', () => {
         'sources.announceJob',
         'uploads.discardUpload',
         // About the server's settings and folders, not anyone's books.
+        'backups.failInterrupted',
         'oauth.issuerOf',
         'oauth.mcpUrlOf',
         'oauth.oauthAvailable',

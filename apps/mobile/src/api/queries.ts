@@ -1,6 +1,14 @@
-import { ApiError } from '@carrel/client';
-import type { BooksQuery, BookSummary, Job, PatchSettingsRequest, Settings } from '@carrel/client';
+import {
+  ApiError,
+  deviceTimeZone,
+  type BooksQuery,
+  type BookSummary,
+  type Job,
+  type PatchSettingsRequest,
+  type Settings,
+} from '@carrel/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 
 import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
@@ -36,6 +44,7 @@ export function useUpdateSettings() {
   const { client } = useSession();
   const key = useKey();
   const qc = useQueryClient();
+  const invalidateStudy = useInvalidateStudy();
   return useMutation({
     mutationFn: (body: PatchSettingsRequest) => client.updateSettings(body),
     onMutate: async (body) => {
@@ -47,8 +56,34 @@ export function useUpdateSettings() {
     onError: (_e, _b, ctx) => {
       if (ctx?.prev) qc.setQueryData([key, 'settings'], ctx.prev);
     },
-    onSuccess: (data) => qc.setQueryData([key, 'settings'], data),
+    onSuccess: (data, body) => {
+      qc.setQueryData([key, 'settings'], data);
+      if (body.newCardsPerDay || body.timeZone) void invalidateStudy();
+    },
   });
+}
+
+/** Someone's first device says in which time zone their study days are. After that only Settings changes it. */
+export function useFirstTimeZone() {
+  const { client } = useSession();
+  const key = useKey();
+  const qc = useQueryClient();
+  const invalidateStudy = useInvalidateStudy();
+  const settings = useSettings();
+  const missing = !!settings.data && !settings.data.timeZone;
+  useEffect(() => {
+    const zone = missing && deviceTimeZone();
+    if (!zone) return;
+    client.updateSettings({ deviceTimeZone: zone }).then(
+      (data) => {
+        qc.setQueryData([key, 'settings'], data);
+        void invalidateStudy();
+      },
+      () => {
+        // The next start tries again.
+      },
+    );
+  }, [missing, client, key, qc]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export function useLibraryHome() {

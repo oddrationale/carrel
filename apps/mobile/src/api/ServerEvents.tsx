@@ -7,7 +7,7 @@ import { openEventStream } from '@/lib/sse';
 import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
 
-import { isActiveJob, useInvalidateLibrary } from './queries';
+import { isActiveJob, useFirstTimeZone, useInvalidateLibrary } from './queries';
 
 /**
  * Listens to the server's SSE stream (GET /events) while signed in and the app is in the
@@ -20,6 +20,7 @@ export function ServerEvents() {
   const key = session?.serverUrl ?? 'signed-out';
   const invalidateLibrary = useInvalidateLibrary();
   const active = useForeground();
+  useFirstTimeZone();
 
   useEffect(() => {
     if (!session || !active) return;

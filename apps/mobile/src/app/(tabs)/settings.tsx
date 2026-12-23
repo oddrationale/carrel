@@ -1,7 +1,8 @@
+import { otherTimeZone, timeZoneLabel } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, View } from 'react-native';
 
 import {
@@ -59,6 +60,8 @@ export default function SettingsScreen() {
   const needs = home.data?.needsLookCount ?? 0;
   const folderCount = sources.data?.length;
   const s = settings.data;
+  const zone = s?.timeZone;
+  const here = useMemo(() => (zone ? otherTimeZone(zone) : undefined), [zone]);
   const version = Constants.expoConfig?.version ?? '0.3.0';
   const tokenList = tokens.data?.items;
   const lastUsed = tokenList
@@ -188,6 +191,20 @@ export default function SettingsScreen() {
           disabled={!s}
           onPress={() => setSheet('newCards')}
         />
+        {zone ? (
+          <ListRow
+            title="Time zone"
+            caption={`Your study day starts at midnight in ${timeZoneLabel(zone)}.${
+              here ? ` This phone is set to ${timeZoneLabel(here)}.` : ''
+            }`}
+          />
+        ) : null}
+        {here ? (
+          <ListRow
+            title="Use this phone’s time zone"
+            onPress={() => update.mutate({ timeZone: here })}
+          />
+        ) : null}
         <ListRow title="Export to Anki" caption="Coming soon" disabled />
 
         <GroupLabel>Agents</GroupLabel>

@@ -1,4 +1,4 @@
-import { hasRetention, type DeckSummary, type StudyStats } from '@carrel/client';
+import { calendarWeeks, hasRetention, type DeckSummary, type StudyStats } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -82,11 +82,6 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
-const DAY = 86400000;
-function isoDay(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 /** Calm stats: reviews, retention, a 12-week study-days calendar and the 14-day forecast. No streaks. */
 function StatsBlock({ stats }: { stats: StudyStats }) {
   const { colors } = useTheme();
@@ -95,19 +90,9 @@ function StatsBlock({ stats }: { stats: StudyStats }) {
     () => new Set(stats.studyDays.map((d) => d.slice(0, 10))),
     [stats.studyDays],
   );
-  // Columns are weeks (oldest first), rows Monday..Sunday.
-  const today = new Date();
-  const dow = (today.getDay() + 6) % 7;
-  const start = new Date(
-    today.getFullYear(),
-    today.getMonth(),
-    today.getDate() - dow - (weeks - 1) * 7,
-  );
-  const cols = Array.from({ length: weeks }, (_, w) =>
-    Array.from({ length: 7 }, (_, r) => {
-      const d = new Date(start.getTime() + (w * 7 + r) * DAY);
-      return { key: isoDay(d), future: d.getTime() > today.getTime(), on: days.has(isoDay(d)) };
-    }),
+  // Columns are weeks (oldest first), rows Monday..Sunday. Which day it is comes from the server.
+  const cols = calendarWeeks(stats.forecast[0]!.date, weeks).map((week) =>
+    week.map(({ day, future }) => ({ key: day, future, on: days.has(day) })),
   );
   const inWindow = cols.flat().filter((c) => c.on).length;
   const max = Math.max(1, ...stats.forecast.map((f) => f.count));

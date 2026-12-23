@@ -85,6 +85,12 @@ mise run emulator:release                      # when you are done with the emul
   after the last use, and fail while another checkout has it: do other work and try again. Before using
   `adb` directly, run `mise run emulator:take`, and don't get around it. Run one local APK build at a time,
   while you hold the emulator.
+- In T3 Code, the Carrel project's setup script runs `mise trust && mise run worktree` in each new worktree
+  and sweeps up after deleted ones; run it by hand in worktrees made any other way. Remove one with the
+  "Clean up worktree" action (`mise run worktree:clean`) first.
+- That setup runs the branch's own install and build scripts. Before opening a thread on an outside
+  contributor's branch or PR, read its changes to `mise.toml`, the `package.json` files and `scripts/`, or
+  use the main checkout.
 
 Before you finish, run `mise run check`, `mise run typecheck` and `mise run test`, and make sure they pass.
 

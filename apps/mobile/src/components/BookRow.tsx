@@ -1,4 +1,4 @@
-import type { BookSummary } from '@carrel/client';
+import { sharedLine, type BookSummary } from '@carrel/client';
 import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
 
@@ -43,7 +43,7 @@ export function BookRow({
           {book.title}
         </Text>
         <Text variant="caption" muted numberOfLines={1}>
-          {caption ?? authorLine(book.authors)}
+          {caption ?? [authorLine(book.authors), sharedLine(book)].filter(Boolean).join(' · ')}
         </Text>
       </View>
     </Pressable>

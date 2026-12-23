@@ -1,10 +1,17 @@
-import type { BookSort, BookSummary } from '@carrel/client';
+import type { BookSort, BooksQuery, BookSummary } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, View, useWindowDimensions } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  ScrollView,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAllBooks, useInvalidateLibrary } from '@/api/queries';
+import { useAllBooks, useInvalidateLibrary, useSharing } from '@/api/queries';
 import { BookRow } from '@/components/BookRow';
 import { BookTile, tileHeight } from '@/components/BookTile';
 import { Button, IconButton } from '@/components/Button';
@@ -70,23 +77,43 @@ function letterOf(book: BookSummary, sort: BookSort) {
   return /[A-Z]/.test(c) ? c : '#';
 }
 
-/** Every book, or an author's or a shelf's: as a gallery of covers or a list. */
+/** Every book, one's own, the shared ones, or an author's or a shelf's: as a gallery of covers or a list. */
 export default function BooksScreen() {
-  const { title, author, shelf } = useLocalSearchParams<{
+  const { title, author, shelf, whose } = useLocalSearchParams<{
     title?: string;
     author?: string;
     shelf?: string;
+    whose?: BooksQuery['whose'];
   }>();
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
   const prefs = useBooksPrefs();
   const { view, sort } = prefs;
-  const books = useAllBooks({ sort, author, shelf }, prefs.loaded);
+  const { client, session } = useSession();
+  const sharing = useSharing();
+  // Of the shared books: everyone's, or one person's, when several people share.
+  const [by, setBy] = useState<string>();
+  const me = session?.user.id;
+  const sharers = whose === 'shared' ? (sharing?.sharing ?? []) : [];
+  const people = [
+    ...sharers.filter((p) => p.id !== me),
+    ...sharers.filter((p) => p.id === me).map((p) => ({ ...p, name: 'You' })),
+  ];
+  const one = people.find((p) => p.id === by)?.id;
+  const books = useAllBooks(
+    { sort, author, shelf, ...(one ? { sharedBy: one } : { whose }) },
+    prefs.loaded,
+  );
   const [sorting, setSorting] = useState(false);
-  const { client } = useSession();
   const snack = useSnackbar();
   const invalidate = useInvalidateLibrary();
   const [shelfSheet, setShelfSheet] = useState<null | 'menu' | 'rename'>(null);
+  // Nobody without books of their own has any to share.
+  const canShare = !!sharing?.ownCount;
+  const select = () => {
+    setShelfSheet(null);
+    router.push({ pathname: '/select', params: { author, shelf } });
+  };
   const addBooks = () =>
     router.push({ pathname: '/pick', params: { for: 'shelf', id: shelf!, name: title } });
   const deleteShelf = () => {
@@ -130,11 +157,15 @@ export default function BooksScreen() {
   const row =
     view === 'list'
       ? Math.max(76, 16 + Math.ceil(68 * fontScale))
-      : tileHeight(tile, fontScale) + 16;
+      : tileHeight(
+          tile,
+          fontScale,
+          items.some((b) => b.sharedBy),
+        ) + 16;
 
   useEffect(() => {
     list.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [sort, view]);
+  }, [sort, view, one]);
 
   return (
     <View className="flex-1 bg-bg">
@@ -148,10 +179,10 @@ export default function BooksScreen() {
               label={view === 'gallery' ? 'Show as a list' : 'Show as a gallery'}
               onPress={() => prefs.setView(view === 'gallery' ? 'list' : 'gallery')}
             />
-            {shelf ? (
+            {shelf || canShare ? (
               <IconButton
                 icon="more"
-                label="More for this shelf"
+                label={shelf ? 'More for this shelf' : 'More for these books'}
                 onPress={() => setShelfSheet('menu')}
               />
             ) : null}
@@ -168,6 +199,23 @@ export default function BooksScreen() {
           onPress={() => setSorting(true)}
         />
       </View>
+      {people.length > 1 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ flexGrow: 0 }}
+          contentContainerClassName="gap-2 px-4 pb-3"
+        >
+          {[{ id: undefined, name: 'Everyone' }, ...people].map((p) => (
+            <Chip
+              key={p.id ?? ''}
+              label={p.name}
+              selected={one === p.id}
+              onPress={() => setBy(p.id)}
+            />
+          ))}
+        </ScrollView>
+      ) : null}
       {books.isError && !books.data ? (
         <View className="gap-3 px-4 pt-6">
           <Text variant="heading">Couldn’t load your books</Text>
@@ -200,8 +248,20 @@ export default function BooksScreen() {
             initialNumToRender={8}
             ListEmptyComponent={
               <View className="gap-4 px-4 pt-6">
-                <Text muted>No books here yet.</Text>
-                {shelf ? <Button label="Add books" icon="plus" onPress={addBooks} /> : null}
+                <Text muted>
+                  {whose === 'mine'
+                    ? 'No books of your own yet. Only you see the books that you add, until you share them.'
+                    : whose === 'shared'
+                      ? 'Nothing is shared here now.'
+                      : 'No books here yet.'}
+                </Text>
+                {shelf || whose === 'mine' ? (
+                  <Button
+                    label="Add books"
+                    icon="plus"
+                    onPress={shelf ? addBooks : () => router.push('/sources')}
+                  />
+                ) : null}
               </View>
             }
           />
@@ -226,6 +286,15 @@ export default function BooksScreen() {
         value={sort}
         onChange={prefs.setSort}
       />
+      {shelf ? null : (
+        <Sheet
+          visible={shelfSheet === 'menu'}
+          onClose={() => setShelfSheet(null)}
+          title={title ?? 'All books'}
+        >
+          <SheetAction icon="people" label="Select books to share…" onPress={select} />
+        </Sheet>
+      )}
       {shelf ? (
         <>
           <Sheet
@@ -242,6 +311,9 @@ export default function BooksScreen() {
               }}
             />
             <SheetAction icon="pencil" label="Rename" onPress={() => setShelfSheet('rename')} />
+            {canShare ? (
+              <SheetAction icon="people" label="Select books to share…" onPress={select} />
+            ) : null}
             <View className="mx-6 border-t border-border" />
             <SheetAction icon="trash" label="Delete shelf" danger onPress={deleteShelf} />
           </Sheet>

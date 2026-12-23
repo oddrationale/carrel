@@ -55,7 +55,7 @@ export default function PeopleScreen() {
     const until = day(new Date(Date.now() + 30 * 86_400_000).toISOString());
     Alert.alert(
       `Remove ${p.name}?`,
-      `They’re signed out and their agents are disconnected now. Waiting imports are cancelled. Downloads stay on their devices.\n\nYou have 30 days to bring them back, until ${until}. They’ll need to sign in and connect their agents again.\n\nAfter that, their account, private books, places, notes and cards are deleted for good. Files in source folders and copies in backups stay where they are.`,
+      `They’re signed out and their agents are disconnected now. Waiting imports are cancelled. Downloads stay on their devices.\n\nYou have 30 days to bring them back, until ${until}. They’ll need to sign in and connect their agents again.\n\nAfter that, their account, private books, places, notes and cards are deleted for good. Books they shared stay shared and become yours. Files in source folders and copies in backups stay where they are.`,
       [
         { text: 'Keep them', style: 'cancel' },
         {
@@ -109,7 +109,8 @@ export default function PeopleScreen() {
           <>
             <GroupLabel>On this server</GroupLabel>
             <Text variant="caption" muted className="px-4 pb-2">
-              Everyone has a library of their own, and sees only that.
+              Everyone has a library of their own. They see that, and the books that people here
+              share.
             </Text>
             {here.map((p) => {
               const you = p.role === 'owner';
@@ -350,8 +351,8 @@ function InviteSheet({
         contentContainerClassName="gap-4"
       >
         <Text className="px-6">
-          They get a library of their own. You don’t see their books, places or cards in Carrel, and
-          they don’t see yours.
+          They get a library of their own, with the books that people here share in it. Nobody sees
+          each other’s other books, and never each other’s places, notes or cards in Carrel.
         </Text>
         <View className="px-6">
           <TextField

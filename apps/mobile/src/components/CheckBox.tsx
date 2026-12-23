@@ -5,7 +5,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { Icon } from './Icon';
 
 /** The box of a row that can be ticked. The row itself carries the role and the state. */
-export function CheckBox({ on }: { on: boolean }) {
+export function CheckBox({ on }: { on: boolean | 'mixed' }) {
   const { colors } = useTheme();
   return (
     <View
@@ -18,7 +18,12 @@ export function CheckBox({ on }: { on: boolean }) {
       }}
     >
       {on ? (
-        <Icon name="check" size={16} color={colors['on-primary-fill']} strokeWidth={3} />
+        <Icon
+          name={on === 'mixed' ? 'minus' : 'check'}
+          size={16}
+          color={colors['on-primary-fill']}
+          strokeWidth={3}
+        />
       ) : null}
     </View>
   );

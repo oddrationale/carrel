@@ -10,6 +10,7 @@ import {
   useQueryKey,
   useRunsServer,
   useSearch,
+  useSharing,
 } from '@/api/queries';
 import { BookRow } from '@/components/BookRow';
 import { BookTile } from '@/components/BookTile';
@@ -287,6 +288,7 @@ export default function LibraryScreen() {
   const { width } = useWindowDimensions();
   const home = useLibraryHome();
   const runsServer = useRunsServer();
+  const sharing = useSharing();
   const qc = useQueryClient();
   const key = useQueryKey();
   const [query, setQuery] = useState('');
@@ -323,6 +325,26 @@ export default function LibraryScreen() {
           label="All books"
           onPress={() => router.push({ pathname: '/books', params: { title: 'All books' } })}
         />
+        {/* Once anything is shared, one can look at only that or only one's own. */}
+        {sharing?.sharing.length ? (
+          <>
+            <Chip
+              label="Mine"
+              onPress={() =>
+                router.push({ pathname: '/books', params: { title: 'Your books', whose: 'mine' } })
+              }
+            />
+            <Chip
+              label="Shared"
+              onPress={() =>
+                router.push({
+                  pathname: '/books',
+                  params: { title: 'Shared books', whose: 'shared' },
+                })
+              }
+            />
+          </>
+        ) : null}
         <Chip label="Shelves" onPress={() => router.push('/shelves')} />
         <Chip label="Authors" onPress={() => router.push('/authors')} />
       </View>
@@ -378,6 +400,12 @@ export default function LibraryScreen() {
               />
               <Shelf books={data.recentlyAdded} width={shelfWidth} />
             </>
+          ) : null}
+          {sharing?.ownCount === 0 ? (
+            <Text variant="caption" muted className="px-4 pt-6">
+              Books that people here share show up in your library. You can add your own too, under
+              Settings → Add books. Only you see those, until you share them.
+            </Text>
           ) : null}
         </>
       ) : null}

@@ -37,6 +37,7 @@ import {
   extentLabel,
   isAiMade,
   isReadableDerived,
+  movedSharing,
   othersKeep,
   sharedLine,
   splitEditions,
@@ -1128,16 +1129,12 @@ function StudySection({ book }: { book: BookDetail }) {
 
 /** That moving books into another changes who sees them, when it does. */
 function MovedSharing({ from, into }: { from: BookSummary[]; into: BookSummary }) {
-  const changed = from.filter((b) => !!b.shared !== !!into.shared);
-  if (!changed.length) return null;
-  const it = changed.length === 1 ? `“${changed[0].title}”` : `${changed.length} of these`;
-  return (
+  const words = movedSharing(from, into);
+  return words ? (
     <span className="mt-2 block text-text" role="status" data-testid="moved-sharing">
-      {into.shared
-        ? `Everyone here sees “${into.title}”, so they will see ${it} too.`
-        : `Only you see “${into.title}”, so ${it} won’t be shared any more. ${othersKeep(changed.length)}`}
+      {words}
     </span>
-  );
+  ) : null;
 }
 
 /** Move this book into another one: as something that goes with it, or as another copy of the same book. */

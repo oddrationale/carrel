@@ -1,4 +1,4 @@
-import { matchesBook, type BookSummary } from '@carrel/client';
+import { matchesBook, movedSharing, type BookSummary } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
@@ -46,7 +46,11 @@ export default function PickScreen() {
   const invalidate = useInvalidateLibrary();
   const np = useNowPlaying();
   const book = useBook(what === 'shelf' ? undefined : params.id).data;
-  const all = useAllBooks({ sort: 'title' });
+  // Nobody can move other people's books. (Shelves are one's own, for any book.)
+  const all = useAllBooks({
+    sort: 'title',
+    ...(what === 'shelf' ? {} : { whose: 'mine' as const }),
+  });
   const onShelf = useAllBooks({ sort: 'title', shelf: params.id }, what === 'shelf');
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<BookSummary[]>([]);
@@ -126,6 +130,7 @@ export default function PickScreen() {
     setPicked((p) => (p.some((x) => x.id === b.id) ? p.filter((x) => x.id !== b.id) : [...p, b]));
   };
 
+  const moved = what === 'study' && book ? movedSharing(picked, book) : undefined;
   const note =
     what === 'study'
       ? 'Workbooks, guides and other books that go with this one. They move here and leave the list of books. You can make each a book of its own again.'
@@ -223,9 +228,10 @@ export default function PickScreen() {
         )}
         {picked.length ? (
           <View
-            className="border-t border-border bg-bg px-4 pt-3"
+            className="gap-3 border-t border-border bg-bg px-4 pt-3"
             style={{ paddingBottom: 12 + insets.bottom }}
           >
+            {moved ? <Text variant="caption">{moved}</Text> : null}
             <Button
               label={`Add ${plural(picked.length, 'book')}`}
               variant="primary"
@@ -257,6 +263,11 @@ export default function PickScreen() {
           disabled={busy}
           onPress={() => target && void moveInto(target, 'full')}
         />
+        {target && book && movedSharing([book], target) ? (
+          <Text variant="caption" className="px-6 pt-3">
+            {movedSharing([book], target)}
+          </Text>
+        ) : null}
         {busy ? <ActivityIndicator className="pt-2" /> : null}
       </Sheet>
     </View>

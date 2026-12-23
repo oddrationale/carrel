@@ -47,6 +47,19 @@ export const EDITION_SHARING: Record<EditionSharing, { label: string; done: stri
 export const othersKeep = (books: number): string =>
   `What other people added to ${books === 1 ? 'it' : 'them'}, such as files, notes and cards, stays theirs, in ${books === 1 ? 'a book' : 'books'} of their own.`;
 
+/** That moving books into another changes who sees them, when it does. */
+export function movedSharing(
+  from: (SharedBook & { title: string })[],
+  into: SharedBook & { title: string },
+): string | undefined {
+  const changed = from.filter((b) => !!b.shared !== !!into.shared);
+  if (!changed.length) return undefined;
+  const it = changed.length === 1 ? `“${changed[0]!.title}”` : `${changed.length} of these`;
+  return into.shared
+    ? `Everyone here sees “${into.title}”, so they will see ${it} too.`
+    : `Only you see “${into.title}”, so ${it} won’t be shared any more. ${othersKeep(changed.length)}`;
+}
+
 /** What to say before sharing books, or before stopping. One paragraph each. */
 export function sharingWords(books: { title: string }[], share: boolean) {
   const one = books.length === 1;
@@ -78,6 +91,23 @@ export function sharingWords(books: { title: string }[], share: boolean) {
 
 /** So many go in one request: few enough to say how far it is, and to stop in between. */
 export const SHARE_AT_ONCE = 100;
+/** A request takes about a second. After this long the connection is gone, and nobody should have to wait for it. */
+const GIVE_UP_MS = 30_000;
+
+// Browsers, Node and React Native all have these; this package has no types of any of them.
+declare function setTimeout(run: () => void, ms: number): unknown;
+declare function clearTimeout(timer: unknown): void;
+
+function inTime<T>(answer: Promise<T>, ms: number): Promise<T> {
+  let timer: unknown;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('Your server didn’t answer. Check the connection, then try again.')),
+      ms,
+    );
+  });
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+}
 
 export interface ManyShared {
   done: string[];
@@ -89,7 +119,7 @@ export interface ManyShared {
 
 /**
  * Share many books, or stop sharing them, a hundred at a time. It ends early when `stopped` says so or when the
- * server can't be reached. Books that aren't there any more (`isGone`) don't hold up the others and aren't counted.
+ * server can't be reached or doesn't answer. Books that aren't there any more (`isGone`) don't hold up the others and aren't counted.
  */
 export async function shareMany(
   bookIds: string[],
@@ -98,11 +128,14 @@ export async function shareMany(
     isGone,
     onProgress,
     stopped = () => false,
+    giveUpAfter = GIVE_UP_MS,
   }: {
     send: (bookIds: string[]) => Promise<{ failed: string[] }>;
     isGone: (error: unknown) => boolean;
     onProgress?: (done: number) => void;
     stopped?: () => boolean;
+    /** Milliseconds, for one request */
+    giveUpAfter?: number;
   },
 ): Promise<ManyShared> {
   const done: string[] = [];
@@ -114,7 +147,7 @@ export async function shareMany(
   while (queue.length && !stopped()) {
     const ids = queue[0]!;
     try {
-      const failed = new Set((await send(ids)).failed);
+      const failed = new Set((await inTime(send(ids), giveUpAfter)).failed);
       for (const id of ids) (failed.has(id) ? left : done).push(id);
       queue.shift();
     } catch (e) {

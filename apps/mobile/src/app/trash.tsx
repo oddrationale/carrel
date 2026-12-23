@@ -1,4 +1,4 @@
-import type { TrashItem } from '@carrel/client';
+import { othersKeep, type TrashItem } from '@carrel/client';
 import { router } from 'expo-router';
 import { ActivityIndicator, Alert, FlatList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,6 +25,7 @@ export default function TrashScreen() {
   const invalidate = useInvalidateLibrary();
   const snack = useSnackbar();
   const items = trash.data?.items ?? [];
+  const shared = items.filter((b) => b.shared).length;
   const days = trash.data?.days ?? 0;
 
   const act = async (fn: () => Promise<unknown>, done: string) => {
@@ -46,7 +47,7 @@ export default function TrashScreen() {
         onPress: () =>
           Alert.alert(
             'Delete for good?',
-            `“${b.title}” and its places and flashcards are deleted, with Carrel’s copy on your server. This can’t be undone.`,
+            `“${b.title}” and its places and flashcards are deleted, with Carrel’s copy on your server. This can’t be undone.${b.shared ? `\n\nYou shared it. ${othersKeep(1)}` : ''}`,
             [
               { text: 'Keep it', style: 'cancel' },
               {
@@ -68,7 +69,11 @@ export default function TrashScreen() {
   const emptyAll = () =>
     Alert.alert(
       'Empty the trash?',
-      `${plural(items.length, 'book')} and their places and flashcards are deleted for good. This can’t be undone.`,
+      `${plural(items.length, 'book')} and their places and flashcards are deleted for good. This can’t be undone.${
+        shared
+          ? `\n\n${shared === items.length ? 'You shared' : `You shared ${shared} of`} them. ${othersKeep(2)}`
+          : ''
+      }`,
       [
         { text: 'Keep them', style: 'cancel' },
         {

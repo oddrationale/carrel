@@ -270,6 +270,34 @@ function failingAt(n: number): postgres.Sql {
 describe('the thirty days', () => {
   beforeEach(() => prepare('on disk'));
 
+  it('checks the deadline after waiting for the person’s lock', async () => {
+    await removedFor(29);
+    await ctx.sql`update users set removed_at = clock_timestamp() - interval '720 hours' + interval '1 second' where id = ${other.id}`;
+    let result!: Promise<unknown>;
+    await ctx.sql.begin(async (tx) => {
+      await tx`select 1 from users where id = ${other.id} for update`;
+      result = bringBack(owner.ctx, other.id).catch((error: unknown) => error);
+      await vi.waitFor(
+        async () => {
+          expect(
+            await tx`select 1 from pg_stat_activity a where pg_backend_pid() = any(pg_blocking_pids(a.pid))`,
+          ).toHaveLength(1);
+        },
+        { timeout: 10000 },
+      );
+      await tx`select pg_sleep(1.05)`;
+    });
+    expect(await result).toMatchObject({ code: 'too_late' });
+  });
+
+  it('leaves a file that another edition still names on disk', async () => {
+    await ctx.sql`update files set rel_path=(select rel_path from files where edition_id=${library.ebook} limit 1)
+      where edition_id=${added.draft}`;
+    await removedFor(31);
+    expect(await run()).toBe(1);
+    await filesAreRight({ s3, strays: true });
+  });
+
   it('wait for a restore that is still committing when cleanup sees the old row', async () => {
     await removedFor(31);
     let work!: Promise<number>;
@@ -417,7 +445,7 @@ describe('folders', () => {
   it('are left alone when a book has them now', async () => {
     const [b] = await ctx.sql<{ folder: string }[]>`select folder from books where id = ${own}`;
     const author = path.dirname(b!.folder);
-    await ctx.sql`insert into removed_folders (folder) values (${b!.folder}), (${author}), ('Nobody/Here')`;
+    await ctx.sql`insert into removed_folders (folder) values (${b!.folder}), (${author}), (${b!.folder + '/.'}), ('Nobody/Here')`;
     await sweepFolders(system(ctx));
     expect(existsSync(ownFolder)).toBe(true);
     expect(await ctx.sql`select 1 from removed_folders`).toHaveLength(0);

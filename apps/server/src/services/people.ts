@@ -90,8 +90,8 @@ async function signOutEverywhere(tx: postgres.TransactionSql, id: string) {
 
 /** Their row, kept to this transaction: nobody signs in as them, or brings them back, until it's over. */
 async function lockPerson(tx: postgres.TransactionSql, id: string) {
-  const [u] = await tx<{ role: Role; removed_at: Date | null; kept: boolean }[]>`
-    select role, removed_at, deleting_at is null and removed_at > clock_timestamp() - ${retention(tx)} as kept
+  const [u] = await tx<{ role: Role; removed_at: Date | null }[]>`
+    select role, removed_at
     from users where id = ${id}::uuid for update`;
   if (!u) throw notFound('Nobody here has that id.');
   return u;
@@ -125,7 +125,10 @@ export async function bringBack(ctx: PersonCtx, id: string): Promise<void> {
   await ctx.sql.begin(async (tx) => {
     const u = await lockPerson(tx, id);
     if (!u.removed_at) return;
-    if (!u.kept)
+    // A SELECT's expressions may run before FOR UPDATE has finished waiting.
+    const [kept] = await tx`select 1 from users where id=${id}::uuid and deleting_at is null
+      and removed_at > clock_timestamp() - ${retention(tx)}`;
+    if (!kept)
       throw conflict(`That was more than ${KEPT_DAYS} days ago, so it’s too late.`, 'too_late');
     // (Nothing can have been added since. If something was, it doesn't come to life now.)
     await signOutEverywhere(tx, id);

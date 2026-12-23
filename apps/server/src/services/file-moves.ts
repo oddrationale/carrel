@@ -154,7 +154,34 @@ export class FileMoves {
   }
 
   undo = (): Promise<void> => this.clear(this.made, 1);
-  finish = (): Promise<void> => this.clear(this.old, 3);
+  async finish(app?: AppCtx): Promise<void> {
+    if (!app || !this.old.length) return this.clear(this.old, 3);
+    // Even after a successful commit an older import may have given two rows the same name.
+    // If the check itself fails, keep the extra copies.
+    const folders = new Set<string>();
+    for (const file of this.old) {
+      for (
+        let dir = path.dirname(path.relative(this.root, file));
+        dir !== '.';
+        dir = path.dirname(dir)
+      )
+        folders.add(dir);
+    }
+    const rows = await app.sql<{ folder: string; rel: string }[]>`
+      with touched as (select id,folder,cover_path,cover_sm_path from books where folder=any(${[...folders]}::text[]))
+      select folder, f.rel_path as rel from touched b join editions e on b.id=e.book_id
+        join files f on e.id=f.edition_id where f.object_key is null
+      union all select folder,v.rel_path from touched b join derived_items i on b.id=i.book_id
+        join derived_versions v on i.id=v.item_id where v.rel_path is not null
+      union all select folder, unnest(array[cover_path,cover_sm_path,'book.json']) from touched`;
+    const named = new Set(
+      rows.filter((r) => r.rel).map((r) => path.resolve(this.root, r.folder, r.rel).toLowerCase()),
+    );
+    await this.clear(
+      this.old.filter((file) => !named.has(file.toLowerCase())),
+      3,
+    );
+  }
 }
 
 /** Change where files are, on disk and in the database together. */
@@ -176,7 +203,11 @@ export async function movingFiles<T>(
     if (!worked) await moves.undo();
     throw e;
   }
-  await moves.finish();
+  await moves
+    .finish(app)
+    .catch((error: unknown) =>
+      log.warn('could not check old file names after a move', { error: String(error) }),
+    );
   return out;
 }
 

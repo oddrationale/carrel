@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, rm, rmdir, writeFile, stat } from 'node:fs/promises';
+import { mkdir, realpath, rename, rm, rmdir, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
 import type { AppCtx, SystemCtx } from './context.js';
@@ -263,7 +263,12 @@ export async function finishFolderMoves(ctx: SystemCtx): Promise<number> {
 
 export async function removeBookFolder(app: AppCtx, folder: string): Promise<void> {
   const dir = absInLibrary(app.config.libraryDir, folder);
-  if (dir === path.resolve(app.config.libraryDir)) return;
+  if (!folder || path.relative(app.config.libraryDir, dir) !== folder) return;
+  const real = await realpath(dir).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  });
+  if (!real || real !== path.join(await realpath(app.config.libraryDir), folder)) return;
   await rm(dir, { recursive: true, force: true });
   await rmdir(path.dirname(dir)).catch(() => {});
 }
@@ -271,7 +276,7 @@ export async function removeBookFolder(app: AppCtx, folder: string): Promise<voi
 /** Clear the folder of a book that was deleted for good, unless a book has it, and note that it's done. */
 export async function clearRemovedFolder(app: AppCtx, folder: string): Promise<void> {
   const [named] = await app.sql`
-    select 1 from books where folder = ${folder} or starts_with(folder, ${folder + '/'}) limit 1`;
+    select 1 from books where folder = ${folder} or starts_with(folder, ${folder + '/'}) or starts_with(${folder}, folder || '/') limit 1`;
   if (!named) await removeBookFolder(app, folder);
   await app.sql`delete from removed_folders where folder = ${folder}`;
 }

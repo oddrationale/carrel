@@ -691,7 +691,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
       const src = unit.files[0]!;
       const ext = path.extname(src.path).toLowerCase();
       const dest = await uniquePath(path.join(folderAbs, `${safeSegment(title, 80)}${ext}`));
-      await copyFile(src.path, dest, fsc.COPYFILE_FICLONE);
+      await copyFile(src.path, dest, fsc.COPYFILE_FICLONE | fsc.COPYFILE_EXCL);
       copied.push({ abs: dest, rel: path.relative(folderAbs, dest), src, sha: shas[0]!, index: 0 });
     } else {
       let dirAbs = path.join(folderAbs, 'audio');
@@ -704,11 +704,11 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
         i++
       )
         dirAbs = path.join(folderAbs, `audio-${i}`);
-      await mkdir(dirAbs, { recursive: true });
+      await mkdir(dirAbs);
       for (let i = 0; i < unit.files.length; i++) {
         const src = unit.files[i]!;
         const dest = path.join(dirAbs, path.basename(src.path));
-        await copyFile(src.path, dest, fsc.COPYFILE_FICLONE);
+        await copyFile(src.path, dest, fsc.COPYFILE_FICLONE | fsc.COPYFILE_EXCL);
         copied.push({
           abs: dest,
           rel: path.relative(folderAbs, dest),

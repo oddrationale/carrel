@@ -15,6 +15,7 @@ import { personById } from '../src/services/people.js';
 import {
   getDeck,
   listDecks,
+  patchCard,
   reviewCard,
   reviewNext,
   studyStats,
@@ -212,13 +213,32 @@ describe('migration 0015', () => {
     await runMigrations(url, config.migrationsDir);
     const first = await personOf(OLD.first);
     await reviewCard(first, uuid(60), 'good', 900);
+    await patchCard(first, uuid(60), { suspended: true });
     const after = (await sql`select * from card_states where card_id = ${uuid(60)}`)[0]!;
-    // Not while the older version would mix up two people's.
-    await sql`insert into card_states (user_id, card_id, due) values (${OLD.later}, ${uuid(61)}, now())`;
-    const all = await allRows(sql);
-    await expect(undo()).rejects.toThrow('would mix them up');
-    expect(await allRows(sql)).toEqual(all);
-    await sql`delete from card_states where user_id = ${OLD.later} and card_id = ${uuid(61)}`;
+    expect(after.suspended).toBe(true);
+    // Not while the older version would mix up two people's: a schedule, a review, notes or a deck on the other's book.
+    const hers = (
+      table: string,
+    ) => sql`${sql(table)} where ${sql(table === 'decks' || table === 'derived_items' ? 'owner_id' : 'user_id')} = ${OLD.later}
+      and ${table === 'decks' || table === 'derived_items' ? sql`book_id = ${OLD.whale}` : sql`card_id = ${uuid(61)}`}`;
+    for (const [table, mix] of [
+      ['card_states', sql`(user_id, card_id, due) values (${OLD.later}, ${uuid(61)}, now())`],
+      [
+        'card_reviews',
+        sql`(user_id, card_id, kind, rating) values (${OLD.later}, ${uuid(61)}, 'review', 3)`,
+      ],
+      [
+        'derived_items',
+        sql`(book_id, owner_id, kind, title, sources) values (${OLD.whale}, ${OLD.later}, 'summary', 'Hers', '{}')`,
+      ],
+      ['decks', sql`(book_id, owner_id) values (${OLD.whale}, ${OLD.later})`],
+    ] as const) {
+      await sql`insert into ${sql(table)} ${mix}`;
+      const all = await allRows(sql);
+      await expect(undo(), table).rejects.toThrow('would mix them up');
+      expect(await allRows(sql), table).toEqual(all);
+      await sql`delete from ${hers(table)}`;
+    }
 
     await undo();
     const now = await allRows(sql);

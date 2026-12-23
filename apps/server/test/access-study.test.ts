@@ -247,6 +247,10 @@ describe('a deck two people study', () => {
     expect((await asOther('POST', '/review/undo')).card).toMatchObject({ id: card, state: 'new' });
     expect((await asOther('GET', '/study/stats')).reviewsToday).toBe(0);
     await refused(asOther('POST', '/review/undo'), 404);
+    // What takes a review back is its reviewer's, too.
+    expect(
+      await ctx.sql`select 1 from card_reviews v join card_reviews r on r.id = v.voids_id where v.user_id <> r.user_id`,
+    ).toEqual([]);
   });
 
   it('is only its maker’s to change: others put a card aside for themselves', async () => {
@@ -362,6 +366,15 @@ describe('what comes up next, and decks without cards', () => {
     expect((await asOther('GET', '/study/summary')).soon).toMatchObject({ count: 2 });
     await ctx.sql`update books set shared_at = null where id = ${library.book}::uuid`;
     expect((await asOther('GET', '/study/summary')).soon).toMatchObject({ count: 1 });
+  });
+
+  it('gives one’s own book a deck to make a first card in, the same one each time', async () => {
+    await ctx.sql`delete from decks where book_id = ${library.other}::uuid`;
+    const { deck } = await asOwner('GET', `/books/${library.other}`);
+    expect(deck).toMatchObject({ total: 0 });
+    expect(deck.id).not.toBe(NO_DECK);
+    expect((await asOwner('GET', `/decks/${deck.id}`)).cards).toEqual([]);
+    expect((await asOwner('GET', `/books/${library.other}`)).deck.id).toBe(deck.id);
   });
 
   it('says nothing of someone’s shared deck until it has cards', async () => {

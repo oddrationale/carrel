@@ -423,6 +423,11 @@ describe('a one-time code', () => {
     expect((await code({ code: await codeFor() })).status).toBe(200);
   });
 
+  it('that works doesn’t count as a wrong try', async () => {
+    // A household signing in one after another, from one address.
+    for (let i = 0; i < 12; i++) expect((await code({ code: await codeFor() })).status).toBe(200);
+  });
+
   it('isn’t used up by opening its link, and the link doesn’t tell the server', async () => {
     const made = await codeFor();
     const link = codeLink('https://books.example.com/', made);
@@ -595,6 +600,13 @@ describe('a link to one file', () => {
     const ask = (id: string, bearer = owner.session) =>
       call('POST', `editions/${id}/audio/link`, { bearer });
     const token = await device();
+    // A second part, as most audiobooks have.
+    const [part] = await ctx.sql<{ folder: string }[]>`
+      select b.folder from editions e join books b on b.id = e.book_id where e.id = ${library.audiobook}`;
+    writeFileSync(path.join(ctx.config.libraryDir, part!.folder, 'Part 2.mp3'), 'the second part');
+    await ctx.sql`
+      insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, duration_ms, start_ms)
+      values (${library.audiobook}::uuid, 'Part 2.mp3', 'Part 2.mp3', 15, 'audio/mpeg', 'part-2', 60000, 60000)`;
     const { json } = await ask(library.audiobook, token);
     const plain = (await call('GET', `editions/${library.audiobook}/audio`, { bearer: token }))
       .json;
@@ -606,19 +618,33 @@ describe('a link to one file', () => {
     expect(hours).toBeGreaterThan(11.9);
     expect(hours).toBeLessThanOrEqual(12);
 
+    // Each track's link opens that track, and not the other one.
+    expect(audio.tracks).toHaveLength(2);
+    const keyOf = (u: string) => new URL(u, ORIGIN).searchParams.get('k')!;
+    for (const [i, t] of (audio.tracks as { url: string }[]).entries()) {
+      const signedIn = await call('GET', plain.tracks[i].url, { bearer: token });
+      expect(await call('GET', t.url)).toMatchObject({ status: 200, text: signedIn.text });
+      const others = plain.tracks[1 - i].url as string;
+      expect(await status('GET', `${others}?k=${keyOf(t.url)}`)).toBe(401);
+    }
     const url = audio.tracks[0].url as string;
     expect(await status('GET', url)).toBe(200);
-    const key = new URL(url, ORIGIN).searchParams.get('k')!;
+    const key = keyOf(url);
     expect(await status('GET', `files/${library.ebookFile}?k=${key}`)).toBe(401);
     expect((await ask(otherLibrary.audiobook)).status).toBe(404);
     expect((await ask(library.audiobook, owner.writeToken)).status).toBe(403);
 
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 12 * 3600_000 + 2000 });
-    try {
-      expect(await status('GET', url)).toBe(401);
-    } finally {
-      vi.useRealTimers();
-    }
+    // Near the end of a day's listening it still plays; after it, no more.
+    const later = async (ms: number) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms });
+      try {
+        return await status('GET', url);
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    expect(await later(12 * 3600_000 - 60_000)).toBe(200);
+    expect(await later(12 * 3600_000 + 2000)).toBe(401);
     await call('POST', 'auth/logout', { bearer: token });
     expect(await status('GET', url)).toBe(401);
   });
@@ -688,13 +714,17 @@ describe('when a sign-in ends', () => {
   });
 
   it('a file link’s download stops too', async () => {
-    const { on, check } = own();
+    const { on, check, c } = own();
     const token = await device();
     const { json } = await call('POST', `files/${library.ebookFile}/link`, { bearer: token });
     const res = await on.request(json.url);
+    // While the session lasts, so does the download.
+    await check();
+    expect(c.streams!.size).toBe(1);
     await call('POST', 'auth/logout', { bearer: token });
     await check();
     await ends(res.arrayBuffer());
+    expect(c.streams!.size).toBe(0);
   });
 
   it('an upload stops, and nothing of it stays', async () => {

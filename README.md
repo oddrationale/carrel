@@ -25,8 +25,9 @@ itself.
 ## What you can do
 
 - **Bring your books as they are.** Carrel watches folders you choose (a Calibre library, audiobook
-  downloads, a network share) and imports new books by itself. Anything it can't make sense of lands in a
-  short *Needs a look* list instead of cluttering your library.
+  downloads, a network share) and imports new books by itself. You can also choose or drop files in your
+  browser. Anything it can't make sense of lands in a short *Needs a look* list instead of cluttering your
+  library.
 - **Read in a calm, focused reader.** EPUB with light, sepia and dark themes, adjustable type, search
   inside the book, and saved places that follow you between devices.
 - **Listen anywhere.** A proper audiobook player for M4B, M4A and MP3 (single files or folders), with

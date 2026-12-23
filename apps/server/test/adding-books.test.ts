@@ -1,0 +1,142 @@
+/**
+ * Adding books by sending files, from start to finish, for whoever runs the server and for a member: each
+ * kind of file, the same file again, an audiobook joining its ebook, and large work done by a job.
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { PDFDocument } from 'pdf-lib';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { runLibraryJob } from '../src/services/library-jobs.js';
+import { uploadDirOf } from '../src/services/uploads.js';
+import { asOther, asOwner, ctx, reset, startWorld, stopWorld } from './access-world.js';
+import { epub } from './make-epub.js';
+import { system } from './people.js';
+
+let made: string;
+beforeAll(async () => {
+  made = mkdtempSync(path.join(tmpdir(), 'carrel-adding-'));
+  await startWorld('adding_books');
+});
+afterAll(async () => {
+  await stopWorld();
+  rmSync(made, { recursive: true, force: true });
+});
+beforeEach(async () => {
+  await reset();
+  rmSync(uploadDirOf(ctx), { recursive: true, force: true });
+});
+
+/** Audio with a title and author in its tags, as audiobooks have them. */
+function audio(file: string, book: string, track: string, pitch: number): Buffer {
+  const at = path.join(made, file);
+  if (!existsSync(at))
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      `sine=frequency=${pitch}:duration=1`,
+      '-ac',
+      '1',
+      '-b:a',
+      '32k',
+      '-metadata',
+      `album=${book}`,
+      '-metadata',
+      'artist=Ada Quill',
+      '-metadata',
+      `title=${track}`,
+      at,
+    ]);
+  return readFileSync(at);
+}
+
+async function pdf(title: string): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  doc.addPage();
+  doc.setTitle(title);
+  doc.setAuthor('Ada Quill');
+  return Buffer.from(await doc.save());
+}
+
+describe.each([
+  ['whoever runs the server', () => asOwner],
+  ['a member', () => asOther],
+])('%s adds books', (_who, as) => {
+  const send = async (files: [name: string, bytes: Buffer][]) => {
+    const ids: string[] = [];
+    for (const [name, bytes] of files)
+      ids.push((await as()('POST', `/uploads?name=${encodeURIComponent(name)}`, bytes)).id);
+    return ids;
+  };
+  const add = async (...files: [string, Buffer][]) =>
+    as()('POST', '/books', { files: await send(files) });
+  const editions = async (bookId: string) =>
+    (await as()('GET', `/books/${bookId}`)).editions as {
+      kind: string;
+      format: string;
+      files: { name: string }[];
+    }[];
+  const waiting = () => (existsSync(uploadDirOf(ctx)) ? readdirSync(uploadDirOf(ctx)) : []);
+
+  it('an EPUB, and not the same one again', async () => {
+    const file: [string, Buffer] = ['tides.epub', epub('Tide Tables', 'Ada Quill', ['High.'])];
+    const { book } = await add(file);
+    expect(book).toMatchObject({ title: 'Tide Tables', joined: false });
+    expect(await editions(book.id)).toMatchObject([{ kind: 'ebook', format: 'epub' }]);
+    expect(waiting()).toEqual([]);
+    await expect(add(file)).rejects.toThrow(/409 .*"duplicate"/);
+  });
+
+  it('a PDF', async () => {
+    const { book } = await add(['charts.pdf', await pdf('Sea Charts')]);
+    expect(book).toMatchObject({ title: 'Sea Charts', joined: false });
+    expect(await editions(book.id)).toMatchObject([{ kind: 'ebook', format: 'pdf' }]);
+  });
+
+  it('an audiobook in one M4B', async () => {
+    const { book } = await add(['bells.m4b', audio('bells.m4b', 'Harbour Bells', 'All', 300)]);
+    expect(book).toMatchObject({ title: 'Harbour Bells', joined: false });
+    expect(await editions(book.id)).toMatchObject([{ kind: 'audiobook', format: 'm4b' }]);
+  });
+
+  it('an audiobook in several files, as one book with its parts in order', async () => {
+    const { book } = await add(
+      ['1.mp3', audio('g1.mp3', 'Gull Songs', 'One', 310)],
+      ['2.mp3', audio('g2.mp3', 'Gull Songs', 'Two', 320)],
+      ['3.mp3', audio('g3.mp3', 'Gull Songs', 'Three', 330)],
+    );
+    expect(book).toMatchObject({ title: 'Gull Songs', joined: false });
+    const [made] = await editions(book.id);
+    expect(made!.files.map((f) => f.name)).toEqual(['1.mp3', '2.mp3', '3.mp3']);
+  });
+
+  it('an audiobook of a book whose ebook is there already: it joins that book', async () => {
+    const { book } = await add([
+      'keeper.epub',
+      epub('The Lamp Keeper', 'Ada Quill', ['A lamp burned.']),
+    ]);
+    const heard = await add(['keeper.m4b', audio('keeper.m4b', 'The Lamp Keeper', 'All', 340)]);
+    expect(heard.book).toEqual({ id: book.id, title: 'The Lamp Keeper', joined: true });
+    expect((await editions(book.id)).map((e) => e.kind).sort()).toEqual(['audiobook', 'ebook']);
+  });
+
+  it('many files, which a job adds', async () => {
+    const parts: [string, Buffer][] = [];
+    for (let i = 1; i <= 11; i++)
+      parts.push([`${i}.mp3`, audio(`l${i}.mp3`, 'Long Watch', `Part ${i}`, 400 + i)]);
+    const { job, book } = await add(...parts);
+    expect(book).toBeUndefined();
+    await runLibraryJob(system(ctx), job.id);
+    const { items } = await as()('GET', '/jobs');
+    const done = (items as { id: string; bookId?: string }[]).find((j) => j.id === job.id)!;
+    expect(done).toMatchObject({ status: 'done', bookId: expect.any(String) });
+    const [made] = await editions(done.bookId!);
+    expect(made).toMatchObject({ kind: 'audiobook' });
+    expect(made!.files).toHaveLength(11);
+    expect(waiting()).toEqual([]);
+  });
+});

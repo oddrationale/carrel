@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Two jobs side by side: the tests take longest, and the checks don't need a browser or a database.
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -23,12 +24,34 @@ jobs:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
         with:
-          # Only what the checks and tests need: no Java or Android SDK.
-          install_args: node pnpm vp ffmpeg postgres
+          # Only what these steps need: no Java or Android SDK.
+          install_args: node pnpm vp
       - run: pnpm install --frozen-lockfile
       # Same as `mise run setup:js`: type-aware lint reads the shared packages' built types.
       - run: pnpm run build:packages
-      - run: pnpm exec playwright-core install --with-deps chromium
       - run: mise run check
       - run: mise run typecheck
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: node pnpm vp ffmpeg postgres
+      # Chromium, for the playwright-core version that the root package.json pins.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-${{ runner.os }}-${{ hashFiles('package.json') }}
+      # The public-domain books the reader's tests open; harness.mjs downloads any that are missing.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/carrel/test-books
+          key: test-books-${{ hashFiles('packages/reader/test/harness.mjs') }}
+          restore-keys: test-books-
+      - run: pnpm install --frozen-lockfile
+      # The runner's image already has the libraries Chromium needs, so no --with-deps.
+      - run: pnpm exec playwright-core install --no-shell chromium
       - run: mise run test

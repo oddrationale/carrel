@@ -724,6 +724,14 @@ describe('someone who is removed', () => {
     const t = await connection();
     const waiting = await code();
     expect((await ping(t.access_token)).status).toBe(200);
+    // It's who they are that counts, not only that these are deleted.
+    const spare = await code();
+    await ctx.sql`update users set removed_at = now() where id = ${me!.id}`;
+    expect((await ping(t.access_token)).status).toBe(401);
+    expect((await exchange(spare)).json.error).toBe('invalid_grant');
+    await ctx.sql`update users set removed_at = null where id = ${me!.id}`;
+    expect((await ping(t.access_token)).status).toBe(200);
+
     await removePerson(runs, me!.id);
     await nothing();
     const gone = async () => {

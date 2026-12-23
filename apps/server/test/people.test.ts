@@ -456,7 +456,14 @@ describe('bringing someone back', () => {
   it('nothing that got in while they were away comes to life', async () => {
     const p = await withAccess(c, other.id);
     const code = await makeRecoveryCode(system(c), other.id);
+    const { key } = signLink(c, await tokenOf(other), 'file', otherLibrary.ebookFile);
+    const url = `/api/v1/files/${otherLibrary.ebookFile}?k=${key}`;
+    expect((await call('GET', url)).status).toBe(200);
     await removedFor(1);
+    // Nor does it work until then.
+    for (const bearer of [p.session, p.readToken, p.writeToken])
+      expect((await call('GET', 'books', undefined, bearer)).status).toBe(401);
+    expect((await call('GET', url)).status).toBe(401);
     expect((await useCode(code)).status).toBe(400);
     expect((await back(other)).status).toBe(200);
     for (const key of [p.session, p.writeToken])

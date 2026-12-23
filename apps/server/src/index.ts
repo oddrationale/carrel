@@ -1,7 +1,6 @@
 /**
  * Carrel entry point. Role by argv: `server` (HTTP API + static files), `worker` (imports, watcher,
- * scheduled scans and backups), `agent` (the librarian's agent service) or `all` (everything in one
- * process, for local development).
+ * scheduled scans and backups) or `all` (everything in one process, for local development).
  * `restore <file|latest> [--force]` replaces the database with a backup (stop the server and worker first).
  */
 import { mkdir, readdir, stat } from 'node:fs/promises';
@@ -19,7 +18,7 @@ import { restoreDatabase } from './services/backups.js';
 import { IMPORT_QUEUE } from './services/library-jobs.js';
 import { moveToDisk } from './services/storage.js';
 
-type Role = 'server' | 'worker' | 'agent' | 'all';
+type Role = 'server' | 'worker' | 'all';
 
 /** `restore <file|latest> [--force]`: replace the database with a backup. */
 async function restore(args: string[]) {
@@ -55,8 +54,8 @@ async function restore(args: string[]) {
       where datname = current_database() and pid <> pg_backend_pid() and application_name like 'carrel%'`;
     if (busy && busy.n > 0 && !force) {
       console.error(
-        'The server, worker or agent is still connected to the database. Stop them first ' +
-          '(docker compose stop server worker agent), or add --force.',
+        'The server or worker is still connected to the database. Stop them first ' +
+          '(docker compose stop server worker), or add --force.',
       );
       process.exit(1);
     }
@@ -65,7 +64,7 @@ async function restore(args: string[]) {
   }
   log.info('restoring the database', { file });
   await restoreDatabase(config, file);
-  log.info('database restored; start the server, worker and agent again', { file });
+  log.info('database restored; start the server and worker again', { file });
 }
 
 /** Bring the library's files back from the bucket to this disk. Stop the worker first, or it moves them again. */
@@ -80,33 +79,12 @@ async function storageToDisk() {
   }
 }
 
-/** The librarian's agent service. Its libraries are large, so only this role loads them. */
-async function startAgent(port: number, hostname?: string) {
-  const { selfHostedProfile, startService } = await import('@carrel/agent');
-  const profile = await selfHostedProfile(config.databaseUrl);
-  const service = await startService({
-    profile,
-    sessionSecret: config.sessionSecret,
-    port,
-    ...(hostname ? { hostname } : {}),
-  });
-  return {
-    port: service.port,
-    async stop() {
-      await service.close();
-      await profile.close();
-    },
-  };
-}
-
 async function main() {
   if (process.argv[2] === 'restore') return restore(process.argv.slice(3));
   if (process.argv[2] === 'storage-to-disk') return storageToDisk();
   const role = (process.argv[2] ?? 'server') as Role;
-  if (!['server', 'worker', 'agent', 'all'].includes(role)) {
-    console.error(
-      `Unknown role "${role}". Use: server | worker | agent | all | restore | storage-to-disk`,
-    );
+  if (!['server', 'worker', 'all'].includes(role)) {
+    console.error(`Unknown role "${role}". Use: server | worker | all | restore | storage-to-disk`);
     process.exit(2);
   }
   log.setRole(role);
@@ -136,20 +114,6 @@ async function main() {
       if (i === 0) log.info('waiting for Postgres…');
       await new Promise((r) => setTimeout(r, 1000));
     }
-  }
-
-  if (role === 'agent') {
-    await waitForMigrations(database, config.migrationsDir);
-    await database.close();
-    const agent = await startAgent(config.agentPort ?? 3100);
-    log.info(`the librarian’s service listens on port ${agent.port}`);
-    const stop = () => {
-      setTimeout(() => process.exit(1), 10_000).unref();
-      void agent.stop().finally(() => process.exit(0));
-    };
-    process.on('SIGINT', stop);
-    process.on('SIGTERM', stop);
-    return;
   }
 
   if (role === 'worker') await waitForMigrations(database, config.migrationsDir);
@@ -186,14 +150,7 @@ async function main() {
     const hub = new EventHub(database.sql);
     await hub.start();
     ctx.hub = hub;
-    if (role === 'all' && config.librarian && !config.agentUrl) {
-      const agent = await startAgent(0, '127.0.0.1');
-      config.agentUrl = `http://127.0.0.1:${agent.port}`;
-      stops.push(() => agent.stop());
-    }
     const app = createApp(ctx);
-    await ctx.librarian?.recover();
-    stops.push(async () => ctx.librarian?.close());
     const server = serve(
       { fetch: app.fetch, port: config.port, hostname: process.env.HOST ?? '0.0.0.0' },
       (info) => {

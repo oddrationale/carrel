@@ -1,4 +1,4 @@
-# Carrel: server, worker and Postgres, plus the librarian's agent service if you want it. Settings come from .env (see .env.example).
+# Carrel: server, worker and Postgres. Settings come from .env (see .env.example).
 #   cp .env.example .env   # then edit
 #   docker compose up -d --build
 # Dokploy's Traefik routes to the server container on port 3000, so no host port is published here.
@@ -37,11 +37,6 @@ x-carrel-env: &carrel-env
   LIBRARY_S3_REGION: ${LIBRARY_S3_REGION:-auto}
   LIBRARY_S3_PREFIX: ${LIBRARY_S3_PREFIX:-library/}
   LIBRARY_S3_PATH_STYLE: ${LIBRARY_S3_PATH_STYLE:-true}
-  # The built-in librarian: LIBRARIAN=true and COMPOSE_PROFILES=librarian in .env (see .env.example).
-  LIBRARIAN: ${LIBRARIAN:-false}
-  AGENT_URL: ${AGENT_URL-http://agent:3100}
-  INTERNAL_URL: http://server:3000
-  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
 
 services:
   postgres:
@@ -105,27 +100,6 @@ services:
         condition: service_healthy
       server:
         condition: service_started
-
-  # The librarian's agent, only started with COMPOSE_PROFILES=librarian. It has no access to the library's files: it reads books through the server.
-  agent:
-    profiles: ['librarian']
-    build: .
-    image: carrel:latest
-    command: ['node', 'apps/server/dist/index.js', 'agent']
-    restart: unless-stopped
-    init: true
-    environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-carrel}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-carrel}
-      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
-      TZ: ${TZ:-UTC}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      server:
-        condition: service_started
-    expose:
-      - '3100'
 
 volumes:
   carrel-db:

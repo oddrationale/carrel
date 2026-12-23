@@ -71,7 +71,6 @@ function io(fetch: typeof globalThis.fetch, extra: Partial<Io> = {}, store = mem
 }
 
 const settings = {
-  librarianName: 'Carrel',
   aiEnabled: true,
   newCardsPerDay: 20,
   theme: 'system',

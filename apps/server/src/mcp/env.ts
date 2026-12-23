@@ -110,9 +110,7 @@ export interface ProvenanceArgs {
 
 export function provenanceFrom(env: ToolEnv, a: ProvenanceArgs): Provenance {
   const p: Provenance = { madeBy: 'librarian', agent: env.agent };
-  // The librarian's own model is known; what a model says about itself is often wrong.
-  const model = env.who.librarian && !a.service ? env.who.librarian.model : a.model;
-  if (model) p.model = model;
+  if (a.model) p.model = a.model;
   if (a.service) p.service = a.service;
   if (a.provider) p.provider = a.provider;
   if (a.voice) p.voice = a.voice;

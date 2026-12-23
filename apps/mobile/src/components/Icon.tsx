@@ -123,10 +123,6 @@ const ICONS = {
     { d: 'M4 20v-4.5h4.5' },
   ],
   stop: [{ rect: [6, 6, 12, 12, 2] }],
-  sparkle: [
-    { d: 'M10.5 3.5l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10l4.8-1.7z' },
-    { d: 'M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z' },
-  ],
 } satisfies Record<string, Shape[]>;
 
 export type IconName = keyof typeof ICONS;

@@ -2,7 +2,7 @@
 #
 # The main checkout (and any plain clone) keeps server 3000, web 5173 and its own Postgres container,
 # carrel-dev-pg on 55432. A linked git worktree gets a slot from 1 to 99, picked from its path, so its
-# ports are 4000 + 10 x slot (server), +1 (web), +2 (librarian) and +3 (Metro), and a database of its own
+# ports are 4000 + 10 x slot (server), +1 (web) and +2 (Metro), and a database of its own
 # in a second container that all worktrees share, carrel-worktrees-pg on 55431.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/carrel" # per machine: port slots, the emulator's lease, test books
@@ -38,12 +38,12 @@ if is_worktree; then
   HASH="$(printf %s "$ROOT" | cksum | cut -d' ' -f1)"
   claim_slot "$HASH"
   SERVER_PORT=$((4000 + SLOT * 10))
-  WEB_PORT=$((SERVER_PORT + 1)) AGENT_PORT=$((SERVER_PORT + 2)) METRO_PORT=$((SERVER_PORT + 3))
+  WEB_PORT=$((SERVER_PORT + 1)) METRO_PORT=$((SERVER_PORT + 2))
   DB_CONTAINER=carrel-worktrees-pg DB_PORT=55431
   DB_NAME="carrel_wt_$(basename "$ROOT" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' _ | cut -c1-40)_$HASH"
 else
   IS_WORKTREE=
-  SERVER_PORT=3000 WEB_PORT=5173 AGENT_PORT="${AGENT_PORT:-3100}" METRO_PORT=8081
+  SERVER_PORT=3000 WEB_PORT=5173 METRO_PORT=8081
   DB_CONTAINER=carrel-dev-pg DB_PORT="${CARREL_DB_PORT:-55432}" DB_NAME=carrel
 fi
 DB_URL="postgres://carrel:carrel@localhost:$DB_PORT/$DB_NAME"

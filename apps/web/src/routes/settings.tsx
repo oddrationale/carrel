@@ -19,7 +19,6 @@ import { Segmented, PageLoading } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
 import { audio } from '../audio/engine';
 import { plural } from '../lib/format';
-import { LibrarianSection } from '../librarian/SettingsSection';
 import { backupLine } from './backups';
 import { connectionsLine } from './connections';
 
@@ -210,8 +209,6 @@ export function SettingsPage() {
           <span className="tag">Coming soon</span>
         </div>
       </Section>
-
-      <LibrarianSection settings={s} />
 
       <Section title="Agents">
         <Link

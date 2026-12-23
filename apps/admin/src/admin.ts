@@ -38,7 +38,7 @@ export const USAGE = `Usage: mise run admin -- <command> [options]
 
 Commands:
   check             Server version, settings, access tokens and active jobs
-  settings          Study and librarian settings
+  settings          Study settings
   spending          What Carrel's own narration cost this month (history)
   tokens            Access tokens for agents, and what they changed lately
   jobs [--all]      Active jobs (--all: the 50 most recent)

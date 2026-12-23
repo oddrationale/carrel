@@ -1,31 +1,15 @@
-import { createContext, useContext, useMemo } from 'react';
-import { BookOpen } from 'lucide-react';
-import {
-  CITE_SCHEME,
-  inlineText,
-  parseMarkdown,
-  quotesIn,
-  type MdBlock,
-  type MdInline,
-} from '@carrel/shared';
-
-type OnCite = (code: string, quotes: string[]) => void;
-/** Opens a citation; without it (outside the librarian) a citation is plain words. */
-const Cite = createContext<OnCite | undefined>(undefined);
-/** The paragraph a citation is in: what it quotes gets underlined in the book. */
-const Around = createContext('');
+import { useMemo } from 'react';
+import { parseMarkdown, type MdBlock, type MdInline } from '@carrel/shared';
 
 /** Renders summaries and notes. The parser returns data, not HTML, so nothing in the text runs as markup. */
-export function Markdown({ text, onCite }: { text: string; onCite?: OnCite }) {
+export function Markdown({ text }: { text: string }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return (
-    <Cite.Provider value={onCite}>
-      <div className="flex max-w-[68ch] flex-col gap-4" data-testid="markdown">
-        {blocks.map((b, i) => (
-          <Block key={i} b={b} />
-        ))}
-      </div>
-    </Cite.Provider>
+    <div className="flex max-w-[68ch] flex-col gap-4" data-testid="markdown">
+      {blocks.map((b, i) => (
+        <Block key={i} b={b} />
+      ))}
+    </div>
   );
 }
 
@@ -48,11 +32,9 @@ function Block({ b }: { b: MdBlock }) {
     }
     case 'p':
       return (
-        <Around.Provider value={inlineText(b.c)}>
-          <p className="text-body break-words">
-            <Inline c={b.c} />
-          </p>
-        </Around.Provider>
+        <p className="text-body break-words">
+          <Inline c={b.c} />
+        </p>
       );
     case 'list': {
       const items = b.items.map((it, i) => (
@@ -115,10 +97,6 @@ function Inline({ c }: { c: MdInline[] }) {
               </code>
             );
           case 'link':
-            if (x.href.startsWith(CITE_SCHEME))
-              return (
-                <Citation key={i} code={x.href.slice(CITE_SCHEME.length)} label={inlineText(x.c)} />
-              );
             return (
               <a
                 key={i}
@@ -135,23 +113,5 @@ function Inline({ c }: { c: MdInline[] }) {
         }
       })}
     </>
-  );
-}
-
-function Citation({ code, label }: { code: string; label: string }) {
-  const onCite = useContext(Cite);
-  const around = useContext(Around);
-  if (!onCite) return <span>{label}</span>;
-  return (
-    <button
-      type="button"
-      className="mx-0.5 inline-flex max-w-full items-center gap-1 rounded-full bg-tonal px-2.5 align-baseline text-caption text-text hover:brightness-95 dark:hover:brightness-125"
-      title={`Open the book at ${label}`}
-      onClick={() => onCite(code, quotesIn(around))}
-      data-testid="citation"
-    >
-      <BookOpen size={14} strokeWidth={2} className="flex-none text-primary" aria-hidden />
-      <span className="truncate">{label}</span>
-    </button>
   );
 }

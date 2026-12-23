@@ -1,10 +1,9 @@
 /**
  * The MCP server at /mcp (Streamable HTTP): how outside agents such as Claude Code and Codex use the
- * library. It never calls an AI provider and isn't behind the AI setting; access needs an access
- * token (services/tokens.ts) or an app the user signed in with OAuth (services/oauth.ts). A server is built for each request, for the token that sent it, so a
- * read-only token never sees the write tools. Carrel's own librarian (apps/agent) comes in here too,
- * with a token made for each reply; for it, the read tools hide what is past the reader's place. One address serves clients on the 2025 protocol
- * versions (stateless) and on 2026-07-28.
+ * library. It never calls an AI provider; access needs an access token (services/tokens.ts) or an app
+ * the user signed in with OAuth (services/oauth.ts). A server is built for each request, for the token
+ * that sent it, so a read-only token never sees the write tools. One address serves clients on the 2025
+ * protocol versions (stateless) and on 2026-07-28.
  */
 import type { Context } from 'hono';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
@@ -13,7 +12,6 @@ import { VERSION } from '../config.js';
 import { RateLimiter } from '../lib/auth.js';
 import { log } from '../lib/log.js';
 import { checkAccessToken, rememberClient, type TokenIdentity } from '../services/tokens.js';
-import { checkRunToken } from '../services/librarian/run-tokens.js';
 import { checkOAuthToken, issuerOf, oauthAvailable } from '../services/oauth.js';
 import { skillCatalog } from '../services/skills.js';
 import { callerKey } from '../api/auth.js';
@@ -129,9 +127,7 @@ export function mcpEndpoint(ctx: Ctx): (c: Context<AppEnv>) => Promise<Response>
     const authz = c.req.header('authorization') ?? '';
     const token = /^bearer\s+(.+)$/i.exec(authz)?.[1]?.trim();
     const who = token
-      ? (checkRunToken(token) ??
-        (await checkOAuthToken(ctx, token)) ??
-        (await checkAccessToken(ctx, token)))
+      ? ((await checkOAuthToken(ctx, token)) ?? (await checkAccessToken(ctx, token)))
       : null;
     if (!who) {
       if (token && !badTokens.hit(callerKey(ctx, c)))
@@ -167,7 +163,7 @@ export function mcpEndpoint(ctx: Ctx): (c: Context<AppEnv>) => Promise<Response>
         );
       }
       const client = clientOf(parsedBody);
-      if (client && client !== who.lastClient && !who.librarian) {
+      if (client && client !== who.lastClient) {
         who.lastClient = client;
         await rememberClient(ctx, who.tokenId, client);
       }

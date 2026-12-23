@@ -45,7 +45,6 @@ import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } from '@/lib/format';
 import { openReader, readEdition } from '@/lib/navigation';
-import { AskFab, useLibrarian } from '@/librarian/entry';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
@@ -336,8 +335,6 @@ export default function BookScreen() {
   const [acting, setActing] = useState<Edition | null>(null);
   const [, force] = useState(0);
   const [starting, setStarting] = useState(false);
-  const librarian = useLibrarian();
-  const [scrolled, setScrolled] = useState(false);
   const [edits, setEdits] = useState(0);
   const mini = np.book && !st.idle ? MINI_PLAYER_SPACE + 8 : 0;
   useSnackbarInset(mini);
@@ -608,9 +605,8 @@ export default function BookScreen() {
       />
       <ScrollView
         // Room under the last row for the button that floats over it.
-        contentContainerStyle={{ paddingBottom: insets.bottom + (librarian.on ? 96 : 32) + mini }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 32 + mini }}
         scrollEventThrottle={32}
-        onScroll={(e) => setScrolled(e.nativeEvent.contentOffset.y > 24)}
       >
         <View className="flex-row gap-4 px-4 pt-1">
           <Cover
@@ -820,9 +816,6 @@ export default function BookScreen() {
           </>
         ) : null}
       </ScrollView>
-      {librarian.on ? (
-        <AskFab name={librarian.name} book={book} collapsed={scrolled} lift={mini} />
-      ) : null}
       {mini ? (
         <View
           className="absolute bottom-0 left-0 right-0 bg-bg pt-2"

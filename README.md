@@ -96,8 +96,7 @@ New native features come as a new APK in Releases.
 ## Your data and AI
 
 - Your books, reading positions and flashcards stay on your server.
-- Carrel itself calls no AI service. (A built-in AI librarian is in the code as an experiment, and left out unless you
-  [turn it on](https://github.com/oddrationale/carrel/wiki/Deploying#the-librarian-optional).) If you connect an agent, the text it reads goes to that agent's
+- Carrel itself calls no AI service. If you connect an agent, the text it reads goes to that agent's
   provider, under your own account with them.
 - You connect each agent yourself in Settings → Connections, by signing in or with an access token: read
   only, or read and write. You can see what it changed and disconnect it at any time. It can't delete books

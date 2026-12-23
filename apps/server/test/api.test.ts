@@ -345,24 +345,13 @@ describe('API smoke test', () => {
   });
 
   it('respects the new-cards-a-day limit and settings rules', async () => {
-    const s = await call('PATCH', '/api/v1/settings', {
-      newCardsPerDay: 10,
-      librarianName: 'Marian',
-    });
+    const s = await call('PATCH', '/api/v1/settings', { newCardsPerDay: 10 });
     expect(s.json).toEqual({
-      librarianName: 'Marian',
       aiEnabled: false,
       newCardsPerDay: 10,
       theme: 'system',
       monthlyLimitUsd: 10,
       openrouterKeySet: false,
-      librarian: {
-        available: false,
-        on: false,
-        keySet: false,
-        model: 'anthropic/claude-sonnet-5.6',
-        monthUsd: 0,
-      },
     });
     for (let i = 0; i < 12; i++)
       await call('POST', '/api/v1/cards', { bookId, question: `Q${i}`, answer: `A${i}` });

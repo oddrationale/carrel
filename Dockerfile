@@ -3,7 +3,6 @@
 #   docker build -t carrel .
 #   docker run ... carrel                       -> server (port 3000)
 #   docker run ... carrel node apps/server/dist/index.js worker
-#   docker run ... carrel node apps/server/dist/index.js agent   -> the librarian's service (port 3100)
 
 ARG NODE_IMAGE=node:24-bookworm-slim
 

@@ -88,8 +88,6 @@ export interface TokenIdentity {
   scope: TokenScope;
   lastClient: string | null;
   user: { id: string; name: string; email: string };
-  /** Set for the built-in librarian (services/librarian/run-tokens.ts), with the model it runs on */
-  librarian?: { model: string };
 }
 
 export interface IdentityRow {

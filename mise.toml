@@ -78,7 +78,7 @@ run = "scripts/fetch-samples.sh data/sources"
 # Ports, database and folders per checkout come from scripts/dev/env.sh: 3000 and 55432 in the main
 # checkout, others in each git worktree (`mise run worktree:info` prints them).
 [tasks.dev]
-description = "Run the server, worker and librarian against the dev database, on http://localhost:3000 (a worktree has its own port)"
+description = "Run the server and worker against the dev database, on http://localhost:3000 (a worktree has its own port)"
 depends = ["db"]
 run = "scripts/dev/dev.sh server"
 

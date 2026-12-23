@@ -170,3 +170,9 @@ export function matchesBook(
   const text = fold([book.title, ...book.authors.map((a) => a.name)].join(' '));
   return words.every((w) => text.includes(w));
 }
+
+/**
+ * Opening the book at a search hit or a linked passage is a visit: the reading place stays where it
+ * was until the reader has read on from there for a few pages (a hundredth of the book).
+ */
+export const readOnFrom = (visited: number, now: number) => Math.abs(now - visited) >= 0.01;

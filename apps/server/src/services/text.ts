@@ -76,21 +76,6 @@ export async function textChapters(ctx: Ctx, editionId: string): Promise<TextCha
   });
 }
 
-/** The last paragraph of a chapter that starts at or before `at` (0..1 of the edition's text); 0 = none. */
-export async function lastParagraphBy(
-  ctx: Ctx,
-  editionId: string,
-  chapter: number,
-  at: number,
-): Promise<number> {
-  const [r] = await ctx.sql<{ n: number | null }[]>`
-    with p as (${numbered(ctx, editionId)}),
-    c as (select chapter, n, (sum(len) over (order by spine_index, para) - len)::float8 / greatest(sum(len) over (), 1) as at
-          from p)
-    select max(n) as n from c where chapter = ${chapter} and at <= ${at}`;
-  return r?.n ?? 0;
-}
-
 /** Paragraphs of one chapter from number `from`, up to `maxChars` (always at least one). */
 export async function chapterText(
   ctx: Ctx,

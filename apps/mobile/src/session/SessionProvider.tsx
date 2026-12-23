@@ -1,6 +1,5 @@
 import { ApiError, createClient, type User } from '@carrel/client';
 import * as Device from 'expo-device';
-import { fetch as expoFetch } from 'expo/fetch';
 import {
   createContext,
   useCallback,
@@ -65,8 +64,6 @@ export function clientFor(
     getToken,
     credentials: 'omit',
     fetch: timeoutFetch,
-    // React Native's own fetch gives the body only when it is complete.
-    streamFetch: expoFetch as unknown as typeof fetch,
     onUnauthorized: onUnauthorized ? () => onUnauthorized() : undefined,
   });
 }

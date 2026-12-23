@@ -9,7 +9,6 @@ case "${1:-}" in
     mkdir -p "$ROOT/data/library" "$ROOT/data/sources"
     export DATABASE_URL="$DB_URL" PUBLIC_URL="http://localhost:$SERVER_PORT" PORT="$SERVER_PORT"
     export SESSION_SECRET=dev-only-not-secret LIBRARY_DIR="$ROOT/data/library" SOURCES_DIR="$ROOT/data/sources"
-    [ -z "$IS_WORKTREE" ] || export AGENT_PORT
     cd "$ROOT/apps/server"
     exec pnpm dev
     ;;

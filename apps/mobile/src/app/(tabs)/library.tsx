@@ -18,7 +18,6 @@ import { Snippet } from '@/components/Snippet';
 import { Text } from '@/components/Text';
 import { playBook } from '@/audio/nowPlaying';
 import { clock } from '@/lib/format';
-import { LibrarianButton, useLibrarian } from '@/librarian/entry';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -281,7 +280,6 @@ function SearchResults({ q }: { q: string }) {
 export default function LibraryScreen() {
   const { width } = useWindowDimensions();
   const home = useLibraryHome();
-  const librarian = useLibrarian();
   const qc = useQueryClient();
   const key = useQueryKey();
   const [query, setQuery] = useState('');
@@ -301,7 +299,6 @@ export default function LibraryScreen() {
   return (
     <LargeTitleScreen
       title="Library"
-      actions={librarian.on ? <LibrarianButton name={librarian.name} /> : undefined}
       refreshing={refreshing}
       onRefresh={refresh}
       sticky={

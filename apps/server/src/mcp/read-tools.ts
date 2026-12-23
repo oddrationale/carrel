@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BookSort, citeCode, CITE_SCHEME } from '@carrel/shared';
+import { BookSort } from '@carrel/shared';
 import {
   bookDetail,
   countsAsBook,
@@ -13,11 +13,9 @@ import { getDerived } from '../services/derived.js';
 import { search } from '../services/search.js';
 import { ensureDeck, getDeck, listDecks, studySummary } from '../services/study.js';
 import { signLink } from '../services/tokens.js';
-import { spoilerProtection } from '../services/librarian/spoilers.js';
 import {
   appLink,
   chapterText,
-  lastParagraphBy,
   locateHits,
   readableEdition,
   textChapters,
@@ -72,37 +70,8 @@ const placeNote = (furthest: number) =>
 const MARGIN = 0.005;
 const past = (at: number, furthest: number) => furthest < 0.98 && at > furthest + MARGIN;
 
-/**
- * Carrel's own librarian keeps to what the user has read: its tools leave the rest out, unless the
- * book isn't protected or the user asked for more (past_place). Outside agents see everything, with
- * a note about the place.
- */
-async function protectedBooks(
-  env: ToolEnv,
-  ids: string[],
-  pastPlace: boolean | undefined,
-): Promise<Set<string>> {
-  if (!env.who.librarian || pastPlace) return new Set();
-  const all = await spoilerProtection(env.ctx, ids);
-  return new Set([...all].filter(([, on]) => on).map(([id]) => id));
-}
-
-const pastPlace = z
-  .boolean()
-  .optional()
-  .describe(
-    'true shows text past the place the user has reached. Only when they asked for spoilers, said yes to them, or look for a passage they remember',
-  );
-/** Only the librarian has the parameter: for other agents nothing is left out. */
-const pastPlaceArg = (env: ToolEnv): { past_place: typeof pastPlace } =>
-  env.who.librarian ? { past_place: pastPlace } : ({} as never);
-
-/** The librarian's citations are links with a code, which the apps show as a chip. */
-const citation = (label: string, editionId: string, chapter: number, n: number) =>
-  `[${label.replace(/[[\]]/g, '')}, paragraph ${n}](${CITE_SCHEME}${citeCode(editionId, chapter, n)})`;
-
-/** A link into the app, for agents outside it. */
-const inApp = (env: ToolEnv, link: string) => (env.who.librarian ? '' : `In the app: ${link}`);
+/** A link into the app. */
+const inApp = (link: string) => `In the app: ${link}`;
 
 export function registerReadTools(env: ToolEnv) {
   const { ctx } = env;
@@ -203,7 +172,7 @@ export function registerReadTools(env: ToolEnv) {
         b.series
           ? `Series: ${b.series.name}${b.series.index != null ? ` #${b.series.index}` : ''}`
           : '',
-        [`book_id: ${b.id}`, inApp(env, appLink.book(ctx, b.id))].filter(Boolean).join('\n'),
+        [`book_id: ${b.id}`, inApp(appLink.book(ctx, b.id))].join('\n'),
         placeNote(b.furthest ?? 0),
         b.description ? `\nDescription: ${b.description.slice(0, 1500)}` : '',
         `\nEditions:\n${b.editions
@@ -303,7 +272,6 @@ export function registerReadTools(env: ToolEnv) {
         from_paragraph: z.number().int().min(1).default(1),
         max_characters: z.number().int().min(500).max(40_000).default(20_000),
         edition_id: uuid.optional().describe('Defaults to the ebook the user reads'),
-        ...pastPlaceArg(env),
       }),
     },
     async (a) => {
@@ -315,24 +283,7 @@ export function registerReadTools(env: ToolEnv) {
         throw badRequest(`This chapter has ${count(c.paragraphs, 'paragraph')}.`);
       const furthest = await furthestOf(env, a.book_id);
       const apart = (await apartFromBook(env, [e.id])).get(e.id);
-      let { paragraphs, next } = page;
-      let cut = false;
-      if (
-        furthest < 0.98 &&
-        !apart &&
-        (await protectedBooks(env, [a.book_id], a.past_place)).has(a.book_id)
-      ) {
-        const last = await lastParagraphBy(ctx, e.id, c.index, furthest + MARGIN);
-        const read = paragraphs.filter((p) => p.n <= last);
-        if (!read.length)
-          return (
-            `${c.label || `Section ${c.index}`}${a.from_paragraph > 1 ? ` from paragraph ${a.from_paragraph}` : ''} is past the place the user has reached, so its text is left out. ` +
-            `${placeNote(furthest)} If they want it anyway, ask them, then call again with past_place: true.`
-          );
-        cut = read.length < paragraphs.length;
-        paragraphs = read;
-        if (cut) next = null;
-      }
+      const { paragraphs, next } = page;
       const first = paragraphs[0]!;
       const last = paragraphs[paragraphs.length - 1]!;
       const [b] = await ctx.sql<
@@ -340,12 +291,7 @@ export function registerReadTools(env: ToolEnv) {
       >`select title from books where id = ${a.book_id}::uuid`;
       return [
         `“${b?.title}”, ${c.label || `section ${c.index}`} (chapter ${c.index} of ${chapters.length}), paragraphs ${first.n}–${last.n} of ${c.paragraphs}`,
-        [`edition_id: ${e.id}`, inApp(env, appLink.passage(ctx, e.id, first))]
-          .filter(Boolean)
-          .join(' · '),
-        env.who.librarian
-          ? `To cite paragraph ${first.n}, write ${citation(c.label || `Section ${c.index}`, e.id, c.index, first.n)}. For another paragraph, change the number in both places.`
-          : '',
+        `edition_id: ${e.id} · ${inApp(appLink.passage(ctx, e.id, first))}`,
         apart
           ? apartNote(apart)
           : past(c.start, furthest) && furthest > 0
@@ -359,13 +305,11 @@ export function registerReadTools(env: ToolEnv) {
           )
           .join('\n\n'),
         '',
-        cut
-          ? `The user has read to here. The rest of the chapter is left out; it needs their yes and past_place: true.`
-          : next
-            ? `This chapter goes on: call read_text with chapter=${c.index}, from_paragraph=${next}.`
-            : c.index < chapters.length
-              ? `End of the chapter. Next: chapter=${c.index + 1} (${chapters[c.index]!.label || 'untitled'}).`
-              : 'End of the book.',
+        next
+          ? `This chapter goes on: call read_text with chapter=${c.index}, from_paragraph=${next}.`
+          : c.index < chapters.length
+            ? `End of the chapter. Next: chapter=${c.index + 1} (${chapters[c.index]!.label || 'untitled'}).`
+            : 'End of the book.',
       ]
         .filter((l, i) => l !== '' || i > 2)
         .join('\n');
@@ -385,7 +329,6 @@ export function registerReadTools(env: ToolEnv) {
         book_id: uuid.optional().describe('Search inside one book'),
         limit: z.number().int().min(1).max(50).default(10),
         offset,
-        ...pastPlaceArg(env),
       }),
     },
     async (a) => {
@@ -407,17 +350,6 @@ export function registerReadTools(env: ToolEnv) {
       const furthest = new Map<string, number>();
       for (const id of new Set(r.passages.map((p) => p.bookId)))
         furthest.set(id, await furthestOf(env, id));
-      const hidden = await protectedBooks(env, [...furthest.keys()], a.past_place);
-      const leftOut = new Map<string, number>();
-      const shown = r.passages.filter((p) => {
-        const w = where.get(`${p.editionId} ${p.href} ${p.para}`);
-        const show =
-          !hidden.has(p.bookId) ||
-          apart.has(p.editionId) ||
-          (w !== undefined && !past(w.at, furthest.get(p.bookId) ?? 0));
-        if (!show) leftOut.set(p.bookTitle, (leftOut.get(p.bookTitle) ?? 0) + 1);
-        return show;
-      });
       const total = r.passageTotalsByBook.reduce((n, t) => n + t.total, 0);
       const out: string[] = [];
       if (r.books.length && !a.offset)
@@ -428,25 +360,16 @@ export function registerReadTools(env: ToolEnv) {
         out.push(
           `Passages (${a.offset + 1}–${a.offset + r.passages.length} of ${total}${a.book_id ? ', in book order' : ', best first'}):`,
         );
-        for (const p of shown) {
+        for (const p of r.passages) {
           const w = where.get(`${p.editionId} ${p.href} ${p.para}`);
           const f = furthest.get(p.bookId) ?? 0;
           out.push(
             `- “${p.bookTitle}”, ${p.chapterLabel || 'untitled section'}${w ? ` (chapter ${w.chapter}, paragraph ${w.n})` : ''}${p.audioMs !== undefined ? ` at ${clock(p.audioMs)}` : ''}` +
               `${apart.has(p.editionId) ? ` · from an ${apart.get(p.editionId)}` : w && f > 0 && past(w.at, f) ? ' · past the reader’s place' : ''}\n  ${plainSnippet(p.snippet)}\n` +
-              (env.who.librarian
-                ? w
-                  ? `  Cite: ${citation(p.chapterLabel || `Section ${w.chapter}`, p.editionId, w.chapter, w.n)}\n`
-                  : ''
-                : `  ${appLink.passage(ctx, p.editionId, { href: p.href, ...(w ? { text: w.text } : {}), ...(p.audioMs !== undefined ? { startMs: p.audioMs } : {}) })}\n`) +
+              `  ${appLink.passage(ctx, p.editionId, { href: p.href, ...(w ? { text: w.text } : {}), ...(p.audioMs !== undefined ? { startMs: p.audioMs } : {}) })}\n` +
               `  book_id: ${p.bookId} · edition_id: ${p.editionId}`,
           );
         }
-        if (leftOut.size)
-          out.push(
-            `Left out, past the place the user has reached: ${[...leftOut].map(([t, n]) => `${n} in “${t}”`).join(', ')}. ` +
-              'If they matter to the answer, say so and ask before searching again with past_place: true.',
-          );
         const end = a.offset + r.passages.length;
         if (end < total) out.push(`More: call again with offset=${end}.`);
       }
@@ -464,29 +387,18 @@ export function registerReadTools(env: ToolEnv) {
       input: z.object({
         item_id: uuid.describe('An item_id from get_book'),
         version: z.number().int().min(1).optional().describe('An older version'),
-        ...pastPlaceArg(env),
       }),
     },
     async (a) => {
       const d = await getDerived(ctx, a.item_id, a.version);
-      if (
-        d.reaches !== undefined &&
-        past(d.reaches, await furthestOf(env, d.bookId)) &&
-        (await protectedBooks(env, [d.bookId], a.past_place)).has(d.bookId)
-      )
-        return `“${d.title}” covers parts of the book the user hasn’t reached, so its text is left out. If they want it anyway, ask them, then call again with past_place: true.`;
       return [
         `${kindLabel(d.kind)}: “${d.title}” · version ${d.shown} of ${d.history.length} · ${madeLine(d.history.find((h) => h.version === d.shown)?.provenance)}`,
-        [`book_id: ${d.bookId}`, inApp(env, appLink.item(ctx, d.bookId, d.id))]
-          .filter(Boolean)
-          .join(' · '),
+        `book_id: ${d.bookId} · ${inApp(appLink.item(ctx, d.bookId, d.id))}`,
         '',
         d.body === undefined
-          ? env.who.librarian
-            ? `This item is a ${d.format} file, which can’t be read here.`
-            : `This item is a ${d.format} file. Download it: ${contentLink(env, d.id)}`
+          ? `This item is a ${d.format} file. Download it: ${contentLink(env, d.id)}`
           : d.body.length > 60_000
-            ? `${d.body.slice(0, 60_000)}\n\n(Shortened.${env.who.librarian ? '' : ` All of it: ${contentLink(env, d.id)}`})`
+            ? `${d.body.slice(0, 60_000)}\n\n(Shortened. All of it: ${contentLink(env, d.id)})`
             : d.body,
       ].join('\n');
     },
@@ -541,7 +453,7 @@ export function registerReadTools(env: ToolEnv) {
       const page = cards.slice(a.offset, a.offset + a.limit);
       const end = a.offset + page.length;
       return [
-        `${deck.bookTitle}: ${count(deck.total, 'card')}, ${deck.due} due today. ${env.who.librarian ? '' : appLink.deck(ctx, deck.id)}`.trimEnd(),
+        `${deck.bookTitle}: ${count(deck.total, 'card')}, ${deck.due} due today. ${appLink.deck(ctx, deck.id)}`,
         ...page.map(
           (c) =>
             `- Q: ${c.question}\n  A: ${c.answer}\n  ${[c.source?.label, c.state, c.suspended ? 'suspended' : ''].filter(Boolean).join(' · ')} · card_id: ${c.id}`,

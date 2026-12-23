@@ -59,10 +59,6 @@ export const qk = {
   connections: ['connections'] as const,
   tokens: ['connections', 'tokens'] as const,
   tokenActivity: ['connections', 'activity'] as const,
-  allChats: ['chats'] as const,
-  chats: (q: string) => ['chats', q] as const,
-  models: ['librarian', 'models'] as const,
-  memory: ['librarian', 'memory'] as const,
   alignment: (audioEditionId: string, ebookEditionId?: string) =>
     ['edition', audioEditionId, 'alignment', ebookEditionId ?? ''] as const,
   studySummary: ['study', 'summary'] as const,

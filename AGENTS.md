@@ -3,8 +3,7 @@
 Notes for AI coding agents (and humans) working in this repository.
 
 Carrel is a self-hosted ebook and audiobook library: a Hono API server (with an MCP server for AI agents)
-and pg-boss worker on Postgres, an optional AI librarian,
-a React web app, an Expo Android app, and a foliate-js reader shared by both. See [README.md](README.md)
+and pg-boss worker on Postgres, a React web app, an Expo Android app, and a foliate-js reader shared by both. See [README.md](README.md)
 for what it does for users.
 
 ## Look things up in the wiki
@@ -100,7 +99,6 @@ Before you finish, run `mise run check`, `mise run typecheck` and `mise run test
 apps/server       Hono + zod-openapi API, MCP server (src/mcp), Drizzle (Postgres), pg-boss worker
 apps/web          React 19 web app (Vite, Tailwind v4)
 apps/mobile       Expo Android app (expo-router, NativeWind), OTA updates via EAS Update
-apps/agent        the built-in librarian: a Deep Agents service that uses the library over MCP
 apps/admin        owner CLI (`mise run admin`) and the emulator UI helper (`mise run emulator:ui`)
 packages/shared   zod schemas: the API contract shared by server and clients
 packages/client   typed API client
@@ -122,11 +120,10 @@ scripts/          dev helpers and the sample-library fetcher
   plain, calm wording; no streaks or nagging; heavy or paid work always asks first and shows the cost.
 - **AI work is done by agents, through the MCP server at `/mcp`**: outside agents (Claude, ChatGPT, Claude Code,
   Codex) with their own models and keys and an access token the owner made or an OAuth connection the owner
-  approved, and the built-in librarian (`apps/agent`), which is on hold: it is left out unless the server has `LIBRARIAN=true`, and then off until the owner adds an OpenRouter key and turns
-  it on. Nothing else in Carrel calls an AI provider. MCP is not behind an AI setting. Tools never delete books, change settings or make tokens; whatever an agent adds
-  records its provenance and shows in the owner's recent changes. Carrel's skills ask before paid work
-  and record its cost. A new MCP tool that changes existing data must ask first in the librarian (`ASKS_FIRST` in
-  `apps/agent/src/tools.ts`), and one that returns book text must respect spoiler protection.
+  approved. Carrel itself never calls an AI provider. Tools never delete books, change settings or make
+  tokens; whatever an agent adds records its provenance and shows in the owner's recent changes. Carrel's
+  skills ask before paid work and record its cost. A tool that returns book text says how far the reader has got.
+  The built-in librarian was taken out; the last version with it is tagged `librarian-parked`.
 - **Book files may be on disk or in a bucket** (`files.object_key`). Read them through
   `apps/server/src/services/storage.ts`, and only move or delete local files whose `object_key` is null.
 - **Never commit secrets** (`.env`, keystores, tokens, `deploy.env`). Tests use fake keys.

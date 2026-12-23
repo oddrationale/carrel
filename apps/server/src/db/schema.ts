@@ -185,7 +185,7 @@ export const books = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow(),
     /** Set while the book is in the trash; the worker deletes it for good TRASH_DAYS later. */
     deletedAt: ts('deleted_at'),
-    /** Whether the librarian keeps to what the owner has read (null = by the kind of book) */
+    /** Unused: the parked librarian's setting (tag `librarian-parked`). */
     spoilerProtection: boolean('spoiler_protection'),
     /** The owner's pick of which ebook and audiobook open (null = Carrel chooses). */
     preferredEbookId: uuid('preferred_ebook_id').references((): AnyPgColumn => editions.id, {
@@ -709,7 +709,8 @@ export const derivedVersions = pgTable(
 );
 
 // ---------------------------------------------------------------------------
-// The librarian: chats. What the agent itself remembers of them is in its own schema (`agent`).
+// Unused: chats with the built-in librarian, which was taken out (tag `librarian-parked`). Kept until
+// the owner decides about the chats; so is what its agent remembered, in the schema `agent`.
 // ---------------------------------------------------------------------------
 
 export interface StoredChatStep {

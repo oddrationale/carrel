@@ -5,7 +5,7 @@
   "license": "MIT",
   "scripts": {
     "build": "vp run -r --cache build",
-    "build:packages": "vp run --cache --filter './packages/*' --filter @carrel/agent build",
+    "build:packages": "vp run --cache --filter './packages/*' build",
     "dev": "vp run -r --parallel dev",
     "test": "vp run build:packages && vp run -r --no-bail --concurrency-limit 8 test",
     "typecheck": "vp run build:packages && vp run -r --cache typecheck"

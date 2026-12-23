@@ -1,6 +1,5 @@
 export * from './schemas.js';
 export * as schemas from './schemas.js';
-export * from './librarian.js';
 export {
   formatInterval,
   formatDurationLabel,
@@ -13,6 +12,7 @@ export {
   splitEditions,
   derivedKindLabel,
   isReadableDerived,
+  readOnFrom,
 } from './format.js';
 export { connectedBy, connectHint, scopeDetail, scopeLabel } from './connect.js';
 export { parseMarkdown, parseInline, inlineText } from './markdown.js';

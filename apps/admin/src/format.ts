@@ -72,7 +72,6 @@ export function formatSettings(s: Settings): string {
   const key = `saved earlier${s.openrouterKeyHint ? ` (${s.openrouterKeyHint})` : ''}, not used`;
   return [
     `New cards a day:  ${s.newCardsPerDay}`,
-    `Librarian name:   ${s.librarianName}`,
     ...(s.openrouterKeySet ? [`OpenRouter key:   ${key}`] : []),
   ].join('\n');
 }

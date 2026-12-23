@@ -219,7 +219,8 @@ export class FixedLayout extends HTMLElement {
                 return spread
             }
             if (pageSpread === 'center') {
-                const spread = last.left || last.right ? newSpread() : last
+                // [carrel] `last.center`: a second centred page in a row took the place of the first
+                const spread = last.center || last.left || last.right ? newSpread() : last
                 spread.center = section
             }
             else if (pageSpread === 'left') {
@@ -265,7 +266,9 @@ export class FixedLayout extends HTMLElement {
     async goToSpread(index, side, reason) {
         if (index < 0 || index > this.#spreads.length - 1) return
         if (index === this.#index) {
-            this.#render(side)
+            // [carrel] keep the side, or the next resize goes back to the other page
+            this.#side = side
+            this.#render()
             return
         }
         this.#index = index

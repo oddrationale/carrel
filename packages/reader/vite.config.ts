@@ -7,7 +7,15 @@ import { defineConfig } from 'vite-plus';
 // The tests are tasks here rather than package.json scripts so that they run at the same time and a pass
 // is remembered until something they use changes: every file a test reads (tracked by vp), the built
 // reader, and the versions of Node, playwright-core and its Chromium. `mise run test:fresh` ignores that.
-const tests = ['render', 'read-along', 'pages', 'pages-selection', 'pages-voice', 'hostile'];
+const tests = [
+  'render',
+  'read-along',
+  'pages',
+  'pages-selection',
+  'pages-voice',
+  'fixed',
+  'hostile',
+];
 const testTasks = Object.fromEntries(
   tests.map((name) => [
     `test:${name}`,

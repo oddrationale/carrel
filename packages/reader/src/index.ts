@@ -10,6 +10,7 @@ import { collapse } from '../vendor/foliate-js/epubcfi.js';
 import { searchMatcher } from '../vendor/foliate-js/search.js';
 import { textWalker } from '../vendor/foliate-js/text-walker.js';
 import { cleanBook } from './clean.js';
+import { type FixedPages, adaptFixed, isFixed, prepareFixed } from './fixed.js';
 import { prettyLabel } from './labels.js';
 import { drawHit, drawPlace, sentenceRangeAt, textLeftOf } from './marks.js';
 import { createReadAlong } from './read-along.js';
@@ -43,6 +44,8 @@ export { palettes } from './theme.js';
 const WORDS_PER_MINUTE = 250;
 const PLACE_KEY = 'carrel-place';
 const HIT_KEY = 'carrel-hit';
+/** Fixed layout: a finger that moves this far sideways turns the page. */
+const SWIPE = 40;
 const CFI_RE = /^epubcfi\(.*\)$/;
 
 interface Mark {
@@ -105,7 +108,9 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   let theme: ReaderTheme = opts.theme ?? 'light';
   let fontSize = clampFont(opts.fontSize ?? DEFAULT_FONT_SIZE);
   let flow: ReaderFlow = opts.flow === 'paginated' ? 'paginated' : 'scrolled';
-  const paged = () => flow === 'paginated';
+  /** Set for a book with a fixed layout, which is always shown page by page. */
+  let fixed: FixedPages | null = null;
+  const paged = () => !!fixed || flow === 'paginated';
   let destroyed = false;
   let book: FoliateBook | null = null;
   let location: RelocateEvent | null = null;
@@ -162,7 +167,9 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   const renderer = () => host.renderer;
   const palette = () => palettes[theme];
   const lineHeight = () => lineHeightFor(fontSize);
-  const current = () => renderer()?.getContents()[0];
+  /** The sections on screen: one, or the two pages of a fixed-layout spread. */
+  const contents = () => renderer()?.getContents() ?? [];
+  const current = () => contents()[0];
   const atEnd = () => {
     const r = renderer();
     return !!r && r.viewSize - r.end <= 2;
@@ -226,8 +233,8 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   };
 
   const addMark = (key: string, m: Mark) => {
-    const c = current();
-    if (!c?.overlayer || c.index !== m.index) return;
+    const c = contents().find((x) => x.index === m.index);
+    if (!c?.overlayer) return;
     if (key === PLACE_KEY) {
       c.overlayer.add(key, m.range, drawPlace, {
         palette: palette(),
@@ -245,7 +252,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   };
   const clearHit = () => {
     hit = null;
-    current()?.overlayer?.remove(HIT_KEY);
+    for (const c of contents()) c.overlayer?.remove(HIT_KEY);
   };
   const redrawMarks = () => {
     if (place) addMark(PLACE_KEY, place);
@@ -266,6 +273,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     return null;
   };
   const markPlace = (cfi: string) => {
+    if (fixed) return; // the place is the page
     const resolved = host.resolveNavigation(cfi);
     const range = anchorRange(resolved);
     if (!range || !resolved) return;
@@ -287,12 +295,13 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
 
   const applyLayout = () => {
     const r = renderer();
-    if (!r) return;
+    if (!r || fixed) return;
     r.setAttribute('margin', `${paged() ? PAGE_MARGIN : lineHeight()}px`);
     r.setAttribute('max-inline-size', `${maxInlineSizeFor(fontSize)}px`);
   };
   const applyStyles = () => {
     wrapper.style.background = palette().bg;
+    if (fixed) return; // the pages keep their own look
     const r = renderer();
     const height = paged() ? host.clientHeight - PAGE_MARGIN * 2 : r?.size || host.clientHeight;
     r?.setStyles(bookCss(theme, fontSize, height, paged()));
@@ -335,21 +344,22 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     if (!book) return;
     const d = (e as CustomEvent<FoliateRelocateDetail>).detail;
     const c = current();
-    const index = d.section?.current ?? c?.index ?? 0;
-    let cfi = d.cfi;
+    const index = fixed ? fixed.page() : (d.section?.current ?? c?.index ?? 0);
+    let cfi = fixed ? host.getCFI(index) : d.cfi;
     try {
-      cfi = collapse(d.cfi);
+      cfi = collapse(cfi);
     } catch {
       /* keep the range CFI */
     }
-    if (pinnedCfi) cfi = pinnedCfi;
+    if (pinnedCfi && !fixed) cfi = pinnedCfi;
     const r = renderer();
     if (r) {
       lastStart = r.start;
       setFade(r.start > 1);
     }
-    const raw = d.tocItem?.label?.replace(/\s+/g, ' ').trim() ?? '';
-    const fraction = Math.min(1, Math.max(0, d.fraction ?? 0));
+    const tocItem = fixed ? host.getProgressOf(index).tocItem : d.tocItem;
+    const raw = tocItem?.label?.replace(/\s+/g, ' ').trim() ?? '';
+    const fraction = Math.min(1, Math.max(0, (fixed ? fixed.fraction() : d.fraction) ?? 0));
     location = {
       locator: { cfi, href: book.sections[index]?.id ?? '', fraction },
       fraction,
@@ -378,6 +388,8 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     turning = true;
     try {
       await (dir > 0 ? renderer()?.next() : renderer()?.prev());
+    } catch (err) {
+      console.warn('[reader] could not turn the page', err);
     } finally {
       turning = false;
     }
@@ -394,6 +406,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   let wheelLast = 0;
   let wheelStartedAtEdge: 1 | -1 | 0 = 0;
   const onWheel = (e: WheelEvent) => {
+    if (e.ctrlKey) return; // zooming
     clearPlace();
     userMoved();
     const now = e.timeStamp || performance.now();
@@ -424,15 +437,25 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     }
   };
 
-  let touch: { y: number; end: boolean; start: boolean } | null = null;
+  let touch: { x: number; y: number; end: boolean; start: boolean } | null = null;
   let touchMoved = false;
   const onTouchStart = (e: TouchEvent) => {
     touchMoved = false;
     const t = e.changedTouches[0];
-    if (t) touch = { y: t.screenY, end: atEnd(), start: atStart() };
+    // (A second finger is a pinch, not a swipe.)
+    touch =
+      t && e.touches.length < 2
+        ? { x: t.screenX, y: t.screenY, end: atEnd(), start: atStart() }
+        : null;
   };
-  const onTouchMove = () => {
+  /** Pinched larger: a finger moves the page about then. */
+  const zoomed = () => (window.visualViewport?.scale ?? 1) > 1.05;
+  const onTouchMove = (e: TouchEvent) => {
     touchMoved = true;
+    const t = e.changedTouches[0];
+    // A swipe turns the page here; the browser mustn't also take it for its own "back".
+    if (fixed && touch && t && e.cancelable && !zoomed())
+      if (Math.abs(touch.x - t.screenX) > Math.abs(touch.y - t.screenY)) e.preventDefault();
     clearPlace();
     userMoved();
   };
@@ -447,7 +470,15 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     const t = e.changedTouches[0];
     const s = touch;
     touch = null;
-    if (!t || !s || paged()) return; // the paginator turns pages on a swipe itself
+    if (!t || !s) return;
+    if (fixed) {
+      const dx = s.x - t.screenX;
+      if (zoomed() || hasSelection()) return;
+      if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(s.y - t.screenY))
+        void turnPage(towards(dx > 0 ? 'right' : 'left'));
+      return;
+    }
+    if (paged()) return; // the paginator turns pages on a swipe itself
     const dy = s.y - t.screenY;
     const threshold = 110;
     if (dy > threshold && s.end && atEnd()) void renderer()?.next();
@@ -522,10 +553,15 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     emitTap(clientX, clientY);
   };
 
+  const hasSelection = () =>
+    contents().some(({ doc }) => {
+      const sel = doc.getSelection();
+      return !!sel && !sel.isCollapsed && !!sel.toString().trim();
+    });
   let selected = false;
   let selectionTimer: ReturnType<typeof setTimeout> | undefined;
   const reportSelection = (doc: Document, index: number) => {
-    if (destroyed || current()?.doc !== doc) return;
+    if (destroyed || !contents().some((c) => c.doc === doc)) return;
     const sel = doc.getSelection();
     const text = sel && !sel.isCollapsed ? sel.toString().replace(/\s+/g, ' ').trim() : '';
     if (!text || !sel?.rangeCount || !book) {
@@ -553,7 +589,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     const win = doc.defaultView;
     doc.addEventListener('wheel', onWheel, { passive: true });
     doc.addEventListener('touchstart', onTouchStart, { passive: true });
-    doc.addEventListener('touchmove', onTouchMove, { passive: true });
+    doc.addEventListener('touchmove', onTouchMove, { passive: !fixed });
     doc.addEventListener('touchend', onTouchEndFirst, { capture: true, passive: true });
     doc.addEventListener('touchend', onTouchEnd, { passive: true });
     doc.addEventListener('keydown', onKey);
@@ -561,10 +597,6 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       selected = false;
       opts.onSelect?.(null);
     }
-    const hasSelection = () => {
-      const sel = doc.getSelection();
-      return !!sel && !sel.isCollapsed && !!sel.toString().trim();
-    };
     doc.addEventListener('selectionchange', () => {
       clearTimeout(selectionTimer);
       selectionTimer = setTimeout(() => reportSelection(doc, index), 200);
@@ -576,13 +608,18 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       const dismissed = hadSelection;
       hadSelection = false;
       if (isInteractive(ev.target) || dismissed || hasSelection()) return;
-      const frame = win?.frameElement?.getBoundingClientRect();
-      onPlainTap((frame?.left ?? 0) + ev.clientX, (frame?.top ?? 0) + ev.clientY, () =>
+      const frame = win?.frameElement as HTMLElement | null | undefined;
+      const box = frame?.getBoundingClientRect();
+      // A fixed-layout page is scaled to fit the screen.
+      const scale = box && frame?.offsetWidth ? box.width / frame.offsetWidth : 1;
+      const x = (box?.left ?? 0) + ev.clientX * scale;
+      const y = (box?.top ?? 0) + ev.clientY * scale;
+      onPlainTap(x, y, () =>
         readAlong.active ? readAlong.onClick(doc, index, ev.clientX, ev.clientY, ev.target) : false,
       );
     });
     // "Continue" control at the end of the section (appended last so no CFI changes).
-    if (book && doc.body) {
+    if (book && doc.body && !fixed) {
       let next = -1;
       for (let i = index + 1; i < book.sections.length; i++) {
         if (book.sections[i]?.linear !== 'no') {
@@ -620,7 +657,8 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   const openAt = async (start: ReaderLocator | null | undefined) => {
     if (start?.cfi && CFI_RE.test(start.cfi)) {
       try {
-        if (host.resolveNavigation(start.cfi)) {
+        const at = host.resolveNavigation(start.cfi);
+        if (at && (!fixed || book?.sections[at.index])) {
           pinnedCfi = start.cfi;
           await host.init({ lastLocation: start.cfi });
           markPlace(start.cfi);
@@ -635,7 +673,12 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       if (await host.goTo(target)) return;
     }
     if (typeof start?.fraction === 'number' && start.fraction > 0) {
-      await host.init({ lastLocation: { fraction: start.fraction } });
+      if (fixed) await host.goTo(fixed.pageAt(start.fraction));
+      else await host.init({ lastLocation: { fraction: start.fraction } });
+      return;
+    }
+    if (fixed) {
+      await host.goTo(0); // the cover is part of a picture book
       return;
     }
     // Start of the text: the bodymatter landmark, else skip a cover-only first section.
@@ -658,11 +701,17 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     book = await makeBook(file);
     if (destroyed) return;
     cleanBook(book);
+    if (isFixed(book)) await prepareFixed(book);
     await host.open(book);
     const r = renderer();
-    r.setAttribute('flow', flow);
-    r.setAttribute('gap', '0%');
-    r.setAttribute('animated', '');
+    if (isFixed(book)) {
+      fixed = adaptFixed(r, book);
+      setFade(false);
+    } else {
+      r.setAttribute('flow', flow);
+      r.setAttribute('gap', '0%');
+      r.setAttribute('animated', '');
+    }
     applyLayout();
     applyStyles();
 
@@ -705,6 +754,11 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     listen(host, 'touchstart', () => (touchMoved = false), { capture: true, passive: true });
     listen(host, 'touchmove', () => (touchMoved = true), { capture: true, passive: true });
     listen(host, 'touchend', onTouchEndFirst, { capture: true, passive: true });
+    if (fixed) {
+      listen(host, 'touchstart', onTouchStart, { passive: true });
+      listen(host, 'touchmove', onTouchMove, { passive: false });
+      listen(host, 'touchend', onTouchEnd, { passive: true });
+    }
     let lastHeight = host.clientHeight;
     const ro = new ResizeObserver(() => {
       if (Math.abs(host.clientHeight - lastHeight) < 40) return;
@@ -723,6 +777,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     opts.onReady?.({
       title: formatTitle(book.metadata?.title),
       sectionCount: book.sections.length,
+      layout: fixed ? 'fixed' : 'reflowable',
     });
   })();
   ready.catch((err: unknown) => {
@@ -813,7 +868,8 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     if (typeof target === 'string') nav = CFI_RE.test(target) ? target : normalizeHref(target);
     else if (target.cfi) nav = target.cfi;
     else if (target.href) nav = normalizeHref(target.href);
-    else if (typeof target.fraction === 'number') nav = { fraction: target.fraction };
+    else if (typeof target.fraction === 'number')
+      nav = fixed ? fixed.pageAt(target.fraction) : { fraction: target.fraction };
     if (nav == null) return;
     if (!goOpts?.highlight && typeof nav === 'string' && CFI_RE.test(nav)) pinnedCfi = nav;
     const resolved = await host.goTo(nav);
@@ -922,12 +978,13 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       setTimeout(redrawMarks, 50);
     },
     get flow() {
-      return flow;
+      return paged() ? 'paginated' : 'scrolled';
     },
     setFlow(next) {
       if (next !== 'scrolled' && next !== 'paginated') return;
       if (next === flow) return;
       flow = next;
+      if (fixed) return;
       applyLayout();
       applyStyles();
       const r = renderer();
@@ -936,7 +993,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       setTimeout(redrawMarks, 50);
     },
     clearSelection() {
-      current()?.doc.getSelection()?.removeAllRanges();
+      for (const { doc } of contents()) doc.getSelection()?.removeAllRanges();
     },
     async nextSection() {
       await ready;
@@ -953,6 +1010,9 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     scroll(dir, unit = 'page') {
       return scrollBy(dir, unit);
     },
+    turn(side) {
+      return turnPage(towards(side));
+    },
     get location() {
       return location;
     },
@@ -965,6 +1025,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       destroyed = true;
       clearTimeout(selectionTimer);
       readAlong.clear();
+      fixed?.close();
       for (const fn of cleanups.splice(0)) fn();
       try {
         host.close();

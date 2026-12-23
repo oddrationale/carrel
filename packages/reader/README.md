@@ -18,6 +18,17 @@ accent underline. Themes are light, sepia and dark, with colours from `packages/
 Read-along (with an aligned audiobook) gives the spoken phrase or paragraph the calm `spoken` tint
 and a 3px accent rule in the left margin beside its lines, and the page follows the voice.
 
+Books with a **fixed layout** (picture books, comics, some textbooks: `rendition:layout` is
+`pre-paginated`) bring their own pages, which are shown whole, fitted to the screen: one at a time on a
+screen taller than it is wide, and two side by side on a wide one, unless the book says `spread: none`, or
+leaves it open and has pages wider than tall. They always go page by page, with the same taps, keys, swipes
+and wheel as pages of text (pinch to zoom; a swipe then moves the page about). Text size and layout don't
+apply, and the theme only colours what is around the pages. Progress counts pages, the saved place is a page
+(so there is no saved-place mark), a book opens at its cover, and there are no minutes left in the chapter.
+Search hits, selections and read-along work on pages that have text. `src/fixed.ts` makes foliate-js's
+fixed-layout renderer answer to what the rest of the reader expects of the paginator, and keeps the two
+pages before and after the screen loaded.
+
 ## Build, dev, test
 
 ```sh
@@ -27,11 +38,11 @@ pnpm exec vp run --filter @carrel/reader test   # headless Chromium e2e; add --n
 pnpm --filter @carrel/reader dev        # vite dev server; open /reader.html?src=/@fs/<abs path to an .epub>
 ```
 
-The tests write screenshots (390×844 @2x) to `data/reader-shots/` (`ra-*.png` for read-along, `pg-*.png` for pages). They
+The tests write screenshots (390×844 @2x) to `data/reader-shots/` (`ra-*.png` for read-along, `pg-*.png` for pages, `fx-*.png` for a fixed layout). They
 need `playwright-core` (`PLAYWRIGHT_CORE=/path/to/playwright-core`) and Chromium
 (`CHROMIUM=/path/to/chrome`, or the default `~/.cache/ms-playwright/chromium-*`; `mise run setup:browser`).
 `render.test.mjs` uses Moby-Dick (Gutenberg), `read-along` and `pages*` Standard Ebooks' *Alice's Adventures in
-Wonderland*; both are downloaded once into `~/.cache/carrel/test-books/`. `hostile.test.mjs` makes its own books.
+Wonderland*; both are downloaded once into `~/.cache/carrel/test-books/`. `fixed.test.mjs` and `hostile.test.mjs` make their own books.
 The pages are served with the server's own content policy (`apps/server/src/api/csp.ts`). `read-along.test.mjs`
 imports the server's `apps/server/src/worker/epub.ts` directly (Node 24 strips the types) to check
 that every paragraph the server extracts is found with the same text at the same index here.
@@ -53,7 +64,7 @@ const reader = createReader(containerEl, {
     // e.minutesLeftInChapter (~250 wpm), e.sectionIndex, e.sectionCount
   },
   onToc(items) {},                          // [{ label, href, level }]
-  onReady({ title, sectionCount }) {},
+  onReady({ title, sectionCount, layout }) {},       // layout: 'reflowable' | 'fixed' (see above)
   onError(err) {},
   onTap({ x, y }) {},                       // tap on text (not a link or a selection), 0..1 coordinates.
                                             // In pages, a tap near an edge turns the page instead
@@ -75,6 +86,7 @@ reader.setFlow('paginated')                           // keeps the place
 reader.clearSelection()
 await reader.nextSection(); await reader.prevSection()
 await reader.scroll(1, 'page')                        // or 'line'; keyboard: wire PageDown/Space/arrows to this
+await reader.turn('right')                            // paginated: to the page on that side; for left and right arrow keys
 reader.location; reader.toc
 reader.destroy()
 ```
@@ -167,9 +179,9 @@ also go out as `window.parent.postMessage(msg, '*')`.
 
 | `type` | fields |
 |---|---|
-| `ready` | `title`, `sectionCount` |
+| `ready` | `title`, `sectionCount`, `layout` (`reflowable`, or `fixed`: hide the settings for text; absent from an older server) |
 | `toc` | `items: { label, href, level }[]` |
-| `relocate` | `locator: { editionId?, cfi, href, fraction }`, `fraction`, `chapterLabel`, `chapterTitle`, `minutesLeftInChapter`, `sectionIndex`, `sectionCount` |
+| `relocate` | `locator: { editionId?, cfi, href, fraction }`, `fraction`, `chapterLabel`, `chapterTitle`, `minutesLeftInChapter` (absent when unknown, as in a fixed layout), `sectionIndex`, `sectionCount` |
 | `searchResults` | `query`, `hits: { cfi, excerpt, pre, match, post, chapterLabel, href }[]` (first 300), `total`, `done: true` |
 | `matchResult` | `href`, `found` (after `goToFirstMatch` or `q`/`href`) |
 | `tap` | `x`, `y` (0..1). A tap on the text. Use it to toggle the app's chrome. In pages, taps near the edges turn the page instead |

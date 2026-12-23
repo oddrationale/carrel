@@ -4,6 +4,12 @@ export type ReaderTheme = 'light' | 'sepia' | 'dark';
 export type ReaderFlow = 'scrolled' | 'paginated';
 
 /**
+ * reflowable: text laid out by the reader. fixed: the book's own pages (picture books, comics), shown whole;
+ * text size and flow don't apply.
+ */
+export type ReaderLayout = 'reflowable' | 'fixed';
+
+/**
  * A place in the book. Mirrors `Locator` in packages/shared (minus `editionId`, which the
  * reader does not know; the caller adds it before saving).
  */
@@ -141,7 +147,7 @@ export interface ReaderOptions {
   flow?: ReaderFlow;
   onRelocate?(e: RelocateEvent): void;
   onToc?(items: ReaderTocItem[]): void;
-  onReady?(info: { title: string; sectionCount: number }): void;
+  onReady?(info: { title: string; sectionCount: number; layout: ReaderLayout }): void;
   onError?(error: Error): void;
   /**
    * A tap on the text that wasn't a link or a selection (apps use it to toggle their chrome). In the
@@ -178,14 +184,17 @@ export interface ReaderHandle {
   clearHighlights(): void;
   setTheme(theme: ReaderTheme): void;
   setFontSize(px: number): void;
+  /** Always `paginated` for a book with a fixed layout. */
   readonly flow: ReaderFlow;
-  /** Switch between scrolling and pages; the place stays. */
+  /** Switch between scrolling and pages; the place stays. Does nothing for a fixed layout. */
   setFlow(flow: ReaderFlow): void;
   clearSelection(): void;
   nextSection(): Promise<void>;
   prevSection(): Promise<void>;
   /** Scroll by a page or three lines (always a page when paginated); continues into the next/previous section at the edges. */
   scroll(direction: 1 | -1, unit?: 'page' | 'line'): Promise<void>;
+  /** Paginated: turn to the page on this side (in a right-to-left book the next one is on the left). */
+  turn(side: 'left' | 'right'): Promise<void>;
   /** The last reported place, if any. */
   readonly location: RelocateEvent | null;
   readonly toc: ReaderTocItem[];

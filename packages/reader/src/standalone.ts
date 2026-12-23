@@ -8,13 +8,14 @@ import type {
   ReadAlongGranularity,
   ReadAlongSpan,
   ReaderFlow,
+  ReaderLayout,
   ReaderLocator,
   ReaderTheme,
   SearchHit,
 } from './types.js';
 
 type OutMessage =
-  | { type: 'ready'; title: string; sectionCount: number }
+  | { type: 'ready'; title: string; sectionCount: number; layout: ReaderLayout }
   | { type: 'relocate'; [k: string]: unknown }
   | { type: 'toc'; items: unknown[] }
   | { type: 'searchResults'; query: string; hits: SearchHit[]; total: number; done: boolean }
@@ -322,13 +323,17 @@ if (srcParam && !src) {
 
   document.addEventListener('keydown', (e) => {
     if (e.target !== document.body && e.target !== document.documentElement) return;
+    if (reader.flow === 'paginated' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      void reader.turn(e.key === 'ArrowRight' ? 'right' : 'left');
+      return;
+    }
     const keys: Record<string, [1 | -1, 'page' | 'line']> = {
       ArrowDown: [1, 'line'],
       ArrowUp: [-1, 'line'],
       PageDown: [1, 'page'],
       PageUp: [-1, 'page'],
       ' ': [e.shiftKey ? -1 : 1, 'page'],
-      ...(reader.flow === 'paginated' ? { ArrowRight: [1, 'page'], ArrowLeft: [-1, 'page'] } : {}),
     };
     const k = keys[e.key];
     if (!k) return;

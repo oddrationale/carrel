@@ -55,7 +55,8 @@ interface Relocate {
   fraction: number;
   chapterLabel: string;
   chapterTitle: string;
-  minutesLeftInChapter: number;
+  /** Unknown in a book with a fixed layout. */
+  minutesLeftInChapter?: number;
 }
 
 function paletteFor(t: ReaderTheme): Palette {
@@ -142,6 +143,8 @@ export default function ReaderScreen() {
   const [toc, setToc] = useState<TocItem[]>([]);
   const [loc, setLoc] = useState<Relocate | null>(null);
   const [ready, setReady] = useState(false);
+  /** The book has pages of its own (a picture book, a comic): settings for text don't apply. */
+  const [fixed, setFixed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sheet, setSheet] = useState<null | 'chapters' | 'text' | 'search' | 'speed'>(null);
   const [searchText, setSearchText] = useState(params.q ? '' : '');
@@ -230,7 +233,7 @@ export default function ReaderScreen() {
     if (ra.error) snack.show(ra.error);
   }, [ra.error, snack]);
   const showChrome = chrome || ra.on;
-  const paged = prefs.flow === 'paginated';
+  const paged = fixed || prefs.flow === 'paginated';
   // Pages mustn't be laid out again each time the bars come and go, so there the bars lie over the page.
   const overlay = paged && !ra.on;
   // Once the book is open the bars get out of the way of the page they cover.
@@ -300,6 +303,8 @@ export default function ReaderScreen() {
     switch (msg.type) {
       case 'ready':
         setReady(true);
+        // (A server from before fixed layouts doesn't say.)
+        setFixed(msg.layout === 'fixed');
         // The first relocates only echo where we opened; don't write them back (another device may
         // have moved on since). Opening at a search hit is a visit, not a new reading place.
         quietUntil.current = Date.now() + (hasHit ? 2500 : 1500);
@@ -521,7 +526,7 @@ export default function ReaderScreen() {
               tone="none"
               style={{ color: pal['text-muted'], fontWeight: '400' }}
             >
-              {loc
+              {loc?.minutesLeftInChapter != null
                 ? loc.minutesLeftInChapter < 1
                   ? 'Less than a minute left in chapter'
                   : `About ${Math.round(loc.minutesLeftInChapter)} min left in chapter`
@@ -577,77 +582,85 @@ export default function ReaderScreen() {
         </ScrollView>
       </Sheet>
 
-      <Sheet visible={sheet === 'text'} onClose={() => setSheet(null)} title="Text">
+      <Sheet
+        visible={sheet === 'text'}
+        onClose={() => setSheet(null)}
+        title={fixed ? 'Page' : 'Text'}
+      >
         <View className="gap-5 px-6">
-          <View className="gap-2">
-            <Text variant="caption" style={{ fontWeight: '500' }}>
-              Size
-            </Text>
-            <View className="flex-row items-center gap-3">
-              <Button
-                label="Smaller"
-                size="sm"
-                disabled={prefs.size <= SIZES[0]!}
-                onPress={() => {
-                  const n = SIZES[Math.max(0, SIZES.indexOf(prefs.size) - 1)]!;
-                  prefs.setSize(n);
-                  send({ type: 'setFontSize', size: n });
-                }}
-              />
-              <Text variant="body-strong" className="w-14 text-center">
-                {`${prefs.size} px`}
-              </Text>
-              <Button
-                label="Larger"
-                size="sm"
-                disabled={prefs.size >= SIZES[SIZES.length - 1]!}
-                onPress={() => {
-                  const n = SIZES[Math.min(SIZES.length - 1, SIZES.indexOf(prefs.size) + 1)]!;
-                  prefs.setSize(n);
-                  send({ type: 'setFontSize', size: n });
-                }}
-              />
-            </View>
-          </View>
-          <View className="gap-2">
-            <Text variant="caption" style={{ fontWeight: '500' }}>
-              Layout
-            </Text>
-            <View className="flex-row gap-3" accessibilityRole="radiogroup">
-              {(['scrolled', 'paginated'] as const).map((f) => {
-                const on = prefs.flow === f;
-                return (
-                  <Pressable
-                    key={f}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: on }}
+          {fixed ? null : (
+            <>
+              <View className="gap-2">
+                <Text variant="caption" style={{ fontWeight: '500' }}>
+                  Size
+                </Text>
+                <View className="flex-row items-center gap-3">
+                  <Button
+                    label="Smaller"
+                    size="sm"
+                    disabled={prefs.size <= SIZES[0]!}
                     onPress={() => {
-                      if (on) return;
-                      prefs.setFlow(f);
-                      send({ type: 'setFlow', flow: f });
+                      const n = SIZES[Math.max(0, SIZES.indexOf(prefs.size) - 1)]!;
+                      prefs.setSize(n);
+                      send({ type: 'setFontSize', size: n });
                     }}
-                    className="h-12 flex-1 items-center justify-center rounded-md"
-                    style={{
-                      borderWidth: on ? 2 : 1,
-                      borderColor: on ? colors.primary : colors.border,
+                  />
+                  <Text variant="body-strong" className="w-14 text-center">
+                    {`${prefs.size} px`}
+                  </Text>
+                  <Button
+                    label="Larger"
+                    size="sm"
+                    disabled={prefs.size >= SIZES[SIZES.length - 1]!}
+                    onPress={() => {
+                      const n = SIZES[Math.min(SIZES.length - 1, SIZES.indexOf(prefs.size) + 1)]!;
+                      prefs.setSize(n);
+                      send({ type: 'setFontSize', size: n });
                     }}
-                  >
-                    <Text variant={on ? 'body-strong' : 'body'}>
-                      {f === 'scrolled' ? 'Scroll' : 'Pages'}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <Text variant="caption" muted>
-              {paged
-                ? 'Tap the sides or swipe to turn the page. Tap the middle for the menus.'
-                : 'Scroll through each chapter. Tap the page to show or hide the menus.'}
-            </Text>
-          </View>
+                  />
+                </View>
+              </View>
+              <View className="gap-2">
+                <Text variant="caption" style={{ fontWeight: '500' }}>
+                  Layout
+                </Text>
+                <View className="flex-row gap-3" accessibilityRole="radiogroup">
+                  {(['scrolled', 'paginated'] as const).map((f) => {
+                    const on = prefs.flow === f;
+                    return (
+                      <Pressable
+                        key={f}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: on }}
+                        onPress={() => {
+                          if (on) return;
+                          prefs.setFlow(f);
+                          send({ type: 'setFlow', flow: f });
+                        }}
+                        className="h-12 flex-1 items-center justify-center rounded-md"
+                        style={{
+                          borderWidth: on ? 2 : 1,
+                          borderColor: on ? colors.primary : colors.border,
+                        }}
+                      >
+                        <Text variant={on ? 'body-strong' : 'body'}>
+                          {f === 'scrolled' ? 'Scroll' : 'Pages'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text variant="caption" muted>
+                  {paged
+                    ? 'Tap the sides or swipe to turn the page. Tap the middle for the menus.'
+                    : 'Scroll through each chapter. Tap the page to show or hide the menus.'}
+                </Text>
+              </View>
+            </>
+          )}
           <View className="gap-2">
             <Text variant="caption" style={{ fontWeight: '500' }}>
-              Page colour
+              {fixed ? 'Colour around the page' : 'Page colour'}
             </Text>
             <View className="flex-row gap-3" accessibilityRole="radiogroup">
               {(['light', 'sepia', 'dark'] as const).map((t) => {

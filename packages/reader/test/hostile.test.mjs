@@ -76,7 +76,7 @@ const PICTURE =
   '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>';
 
 /** A book that asks another server for everything a page can, beside what it brings itself. */
-const curiousBook = (out) =>
+const curiousBook = (out, fixed) =>
   makeBook(
     [
       {
@@ -94,6 +94,7 @@ const curiousBook = (out) =>
       },
     ],
     {
+      fixed,
       extra: {
         'own.css': `@font-face { font-family: Own; src: url(own.woff2) }
 @font-face { font-family: Remote; src: url(${out}/font.woff2) }
@@ -109,14 +110,17 @@ const curiousBook = (out) =>
 /** The content policy: a book shows what it brings, and reaches nothing else. */
 async function checkCuriousBooks(browser) {
   const elsewhere = await serve({ headers: { 'access-control-allow-origin': '*' }, policy: null });
-  const files = { '/curious.epub': curiousBook(elsewhere.base) };
+  const files = {
+    '/curious.epub': curiousBook(elsewhere.base),
+    '/curious-fixed.epub': curiousBook(elsewhere.base, true),
+  };
   const guarded = await serve({ files });
   const open = await serve({ files, policy: null });
   const failures = [];
   const { page, msgs, waitFor, settle } = await openPage(browser, failures);
-  const read = async (server, flow) => {
+  const read = async (server, flow, book = 'curious') => {
     elsewhere.requests.length = 0;
-    await page.goto(`${server.base}/reader/reader.html?src=/curious.epub&flow=${flow}`);
+    await page.goto(`${server.base}/reader/reader.html?src=/${book}.epub&flow=${flow}`);
     await waitFor(async () => (await msgs('ready')).length, 'ready');
     await settle(1000);
     return page.evaluate(async () => {
@@ -138,7 +142,15 @@ async function checkCuriousBooks(browser) {
       assert.deepEqual(await read(guarded, flow), { ...brought, script: null });
       assert.deepEqual(elsewhere.requests, []);
     }
+    step('nor does one with a fixed layout');
+    assert.deepEqual(await read(guarded, 'scrolled', 'curious-fixed'), {
+      ...brought,
+      script: null,
+    });
+    assert.deepEqual(elsewhere.requests, []);
     step('(and without the policy it would)');
+    assert.ok((await read(open, 'scrolled', 'curious-fixed')).script, 'its scripts run');
+    assert.ok(elsewhere.requests.includes('/picture.png'), 'and it reaches the other server');
     const { script } = await read(open, 'scrolled');
     assert.ok(script, 'its scripts run');
     for (const f of [
@@ -225,6 +237,7 @@ async function checkHostileBooks(browser) {
     for (const [name, flow] of [
       ['refresh', 'scrolled'],
       ['refresh', 'paginated'],
+      ['refresh-fixed', 'scrolled'],
     ]) {
       step(`a page refresh in a book does nothing (${name}, ${flow})`);
       await open(`/${name}.epub`, `&flow=${flow}`);
@@ -237,22 +250,6 @@ async function checkHostileBooks(browser) {
         assert.ok(f.text.includes(text), `${name} ${flow}: ${JSON.stringify(f)}`);
       }
     }
-    // The fixed layout shows the documents the book hands it, so look at those.
-    step('nor in a book with a fixed layout');
-    await open('/refresh-fixed.epub');
-    const documents = await waitFor(
-      () =>
-        page.evaluate(async () => {
-          const { book } = document.querySelector('foliate-view') ?? {};
-          if (book?.rendition?.layout !== 'pre-paginated') return null;
-          const urls = await Promise.all(book.sections.map((s) => s.load()));
-          return Promise.all(urls.map(async (u) => (await fetch(u)).text()));
-        }),
-      'the fixed-layout book',
-    );
-    assert.equal(documents.length, 2);
-    assert.match(documents[0], /page\.html/, 'the element is still there');
-    for (const d of documents) assert.doesNotMatch(d, /http-equiv/i);
     assert.deepEqual(elsewhere.requests, [], 'the other server saw nothing');
   } finally {
     await page.close();

@@ -11,6 +11,8 @@ export interface FoliateSection {
   id: string
   linear?: string
   size: number
+  /** Which side of a spread a fixed-layout page asks for. */
+  pageSpread?: 'left' | 'right' | 'center'
   cfi?: string
   load(): Promise<string>
   unload?(): void
@@ -29,7 +31,7 @@ export interface FoliateBook {
   landmarks?: { type: string[]; href: string }[]
   metadata?: { title?: unknown; language?: string | string[] } & Record<string, unknown>
   dir?: string
-  rendition?: { layout?: string }
+  rendition?: { layout?: string; spread?: string; viewport?: string | { width: number; height: number } }
   /** Fires `data` ({ data, type }, both replaceable) for each document and resource before it is shown */
   transformTarget?: EventTarget
   resolveHref(href: string): FoliateResolved | null

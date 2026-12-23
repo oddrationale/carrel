@@ -154,6 +154,8 @@ function ReaderView({
   const host = useRef<HTMLDivElement>(null);
   const readerRef = useRef<ReaderHandle | null>(null);
   const [ready, setReady] = useState(false);
+  /** The book has pages of its own (a picture book, a comic): settings for text don't apply. */
+  const [fixed, setFixed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loc, setLoc] = useState<RelocateEvent | null>(null);
   const [toc, setToc] = useState<ReaderTocItem[]>([]);
@@ -294,7 +296,10 @@ function ReaderView({
       },
       onToc: (items) => setToc(items),
       onReadAlongSeek: ({ spanIndex }) => seekRef.current(spanIndex),
-      onReady: () => setReady(true),
+      onReady: ({ layout }) => {
+        setFixed(layout === 'fixed');
+        setReady(true);
+      },
       onError: (err) => setError(err.message || 'The book couldn’t be opened.'),
     });
     readerRef.current = r;
@@ -354,9 +359,9 @@ function ReaderView({
         e.preventDefault();
         void r.scroll(-1, 'line');
       } else if (e.key === 'ArrowRight')
-        void (r.flow === 'paginated' ? r.scroll(1, 'page') : r.nextSection());
+        void (r.flow === 'paginated' ? r.turn('right') : r.nextSection());
       else if (e.key === 'ArrowLeft')
-        void (r.flow === 'paginated' ? r.scroll(-1, 'page') : r.prevSection());
+        void (r.flow === 'paginated' ? r.turn('left') : r.prevSection());
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -522,6 +527,7 @@ function ReaderView({
             theme={theme}
             fontSize={fontSize}
             flow={flow}
+            fixed={fixed}
             onFlow={(f) => setFlow(f)}
             onTheme={(t) => setThemePref(t)}
             onSize={(s) => setFontSize(s)}
@@ -823,6 +829,7 @@ function TextPanel({
   theme,
   fontSize,
   flow,
+  fixed,
   onTheme,
   onSize,
   onFlow,
@@ -832,6 +839,7 @@ function TextPanel({
   theme: ReaderTheme;
   fontSize: number;
   flow: ReaderFlow;
+  fixed: boolean;
   onFlow: (f: ReaderFlow) => void;
   onTheme: (t: ReaderTheme) => void;
   onSize: (n: number) => void;
@@ -851,6 +859,7 @@ function TextPanel({
     return () => document.removeEventListener('mousedown', onDoc);
   }, [onClose]);
   const i = Math.max(0, SIZES.indexOf(fontSize));
+  const colourLabel = fixed ? 'Colour around the page' : 'Page colour';
   return (
     <div
       ref={ref}
@@ -859,62 +868,66 @@ function TextPanel({
       role="dialog"
       aria-label="Text size and page colour"
     >
-      <p className="text-group-label" style={{ color: pal.muted }}>
-        Text size
+      {!fixed && (
+        <>
+          <p className="text-group-label" style={{ color: pal.muted }}>
+            Text size
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="button"
+              className="iconbtn"
+              style={{ color: pal.ink, border: `1px solid ${pal.border}` }}
+              aria-label="Smaller text"
+              disabled={i <= 0}
+              onClick={() => onSize(SIZES[i - 1])}
+            >
+              <Minus size={20} />
+            </button>
+            <div className="flex-1 text-center font-reader" aria-live="polite">
+              <span style={{ fontSize }}>Aa</span>
+              <span className="ml-2 text-caption tabular" style={{ color: pal.muted }}>
+                {fontSize}px
+              </span>
+            </div>
+            <button
+              type="button"
+              className="iconbtn"
+              style={{ color: pal.ink, border: `1px solid ${pal.border}` }}
+              aria-label="Larger text"
+              disabled={i >= SIZES.length - 1}
+              onClick={() => onSize(SIZES[i + 1])}
+            >
+              <Plus size={20} />
+            </button>
+          </div>
+          <p className="mt-5 text-group-label" style={{ color: pal.muted }}>
+            Layout
+          </p>
+          <div className="mt-2 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Layout">
+            {(['scrolled', 'paginated'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                role="radio"
+                aria-checked={flow === f}
+                onClick={() => onFlow(f)}
+                className="h-11 rounded-[12px] text-caption font-medium"
+                style={{
+                  boxShadow:
+                    flow === f ? '0 0 0 2px var(--color-primary)' : `inset 0 0 0 1px ${pal.border}`,
+                }}
+              >
+                {f === 'scrolled' ? 'Scroll' : 'Pages'}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <p className={`${fixed ? '' : 'mt-5 '}text-group-label`} style={{ color: pal.muted }}>
+        {colourLabel}
       </p>
-      <div className="mt-2 flex items-center gap-2">
-        <button
-          type="button"
-          className="iconbtn"
-          style={{ color: pal.ink, border: `1px solid ${pal.border}` }}
-          aria-label="Smaller text"
-          disabled={i <= 0}
-          onClick={() => onSize(SIZES[i - 1])}
-        >
-          <Minus size={20} />
-        </button>
-        <div className="flex-1 text-center font-reader" aria-live="polite">
-          <span style={{ fontSize }}>Aa</span>
-          <span className="ml-2 text-caption tabular" style={{ color: pal.muted }}>
-            {fontSize}px
-          </span>
-        </div>
-        <button
-          type="button"
-          className="iconbtn"
-          style={{ color: pal.ink, border: `1px solid ${pal.border}` }}
-          aria-label="Larger text"
-          disabled={i >= SIZES.length - 1}
-          onClick={() => onSize(SIZES[i + 1])}
-        >
-          <Plus size={20} />
-        </button>
-      </div>
-      <p className="mt-5 text-group-label" style={{ color: pal.muted }}>
-        Layout
-      </p>
-      <div className="mt-2 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Layout">
-        {(['scrolled', 'paginated'] as const).map((f) => (
-          <button
-            key={f}
-            type="button"
-            role="radio"
-            aria-checked={flow === f}
-            onClick={() => onFlow(f)}
-            className="h-11 rounded-[12px] text-caption font-medium"
-            style={{
-              boxShadow:
-                flow === f ? '0 0 0 2px var(--color-primary)' : `inset 0 0 0 1px ${pal.border}`,
-            }}
-          >
-            {f === 'scrolled' ? 'Scroll' : 'Pages'}
-          </button>
-        ))}
-      </div>
-      <p className="mt-5 text-group-label" style={{ color: pal.muted }}>
-        Page colour
-      </p>
-      <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Page colour">
+      <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label={colourLabel}>
         {(['light', 'sepia', 'dark'] as const).map((t) => (
           <button
             key={t}

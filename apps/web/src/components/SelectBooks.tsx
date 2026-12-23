@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Check, Minus, X } from 'lucide-react';
 import { matchesBook, type BooksQuery, type BookSummary } from '@carrel/shared';
-import { errorMessage, qk } from '../lib/api';
+import { api, errorMessage, qk } from '../lib/api';
 import { everyBook } from '../lib/every-book';
 import { authorLine } from '../lib/format';
 import { Cover } from './Cover';
@@ -96,7 +96,16 @@ export function SelectBooks({
       }),
     [],
   );
-  const found = useMemo(() => (books.data ?? []).filter((b) => matchesBook(b, q)), [books.data, q]);
+  // The library's search also finds what is nearly spelled like this, so those are here too.
+  const near = useQuery({
+    queryKey: qk.search(q),
+    queryFn: () => api.search({ q, limit: 30, transcripts: 'true' }),
+    enabled: !!q,
+  }).data?.books;
+  const found = useMemo(() => {
+    const ids = new Set(near?.map((b) => b.id));
+    return (books.data ?? []).filter((b) => matchesBook(b, q) || ids.has(b.id));
+  }, [books.data, q, near]);
   const listed = found.filter((b) => show === 'all' || (show === 'shared') === !!b.shared);
 
   if (books.isPending) return <PageLoading />;

@@ -69,6 +69,11 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
       );
     }
     let how = book.sharedBy ? 'Added. Only you see it.' : 'Added.';
+    if (closed.current) {
+      // Cancelled too late to stop it being added, but in time not to share it.
+      void queryClient.invalidateQueries({ queryKey: ['library'] });
+      return say(`The file was added already.${book.sharedBy ? ' Only you see it.' : ''}`);
+    }
     if (share)
       how = await api.shareEdition(made.id, true).then(
         () => 'Added. Everyone here sees it.',

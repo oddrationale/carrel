@@ -33,6 +33,7 @@ import {
 } from './access-world.js';
 import { FakeS3 } from './fake-s3.js';
 import { MARK } from './full-library.js';
+import { RealS3 } from './real-s3.js';
 
 export let added: Added;
 export let s3: FakeS3;
@@ -40,7 +41,9 @@ export let s3: FakeS3;
 export function useWorld(name: string) {
   beforeAll(async () => {
     await startWorld(name);
-    s3 = new FakeS3();
+    // (With CARREL_TEST_S3, a real S3-compatible server on this computer: real-s3.ts.)
+    const real = process.env.CARREL_TEST_S3;
+    s3 = real ? (new RealS3(real) as unknown as FakeS3) : new FakeS3();
     await s3.start();
   });
   afterAll(async () => {

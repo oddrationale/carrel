@@ -19,6 +19,9 @@ on:
     inputs:
       ref: { type: string, required: true }
 
+env:
+  CI_CACHE: ${{ inputs.ref == '' }}
+
 permissions:
   contents: read
 
@@ -35,8 +38,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          fetch-depth: ${{ inputs.ref && '0' || '1' }}
           persist-credentials: false
+      - if: inputs.ref != ''
+        uses: ./.github/actions/released-commit
+        with:
+          commit: ${{ inputs.ref }}
       # Only what these steps need: no Java or Android SDK.
       - uses: ./.github/actions/setup
       # Same as `mise run setup:js`: type-aware lint reads the shared packages' built types.
@@ -50,12 +57,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          fetch-depth: ${{ inputs.ref && '0' || '1' }}
           persist-credentials: false
+      - if: inputs.ref != ''
+        uses: ./.github/actions/released-commit
+        with:
+          commit: ${{ inputs.ref }}
       - uses: ./.github/actions/setup
         with:
           tools: node pnpm vp ffmpeg postgres
-      - uses: ./.github/actions/test-caches
+      - if: inputs.ref == ''
+        uses: ./.github/actions/test-caches
       # The runner's image already has the libraries Chromium needs, so no --with-deps.
       - run: pnpm exec playwright-core install --no-shell chromium
       - run: mise run test
@@ -67,8 +79,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          fetch-depth: ${{ inputs.ref && '0' || '1' }}
           persist-credentials: false
+      - if: inputs.ref != ''
+        uses: ./.github/actions/released-commit
+        with:
+          commit: ${{ inputs.ref }}
       - uses: ./.github/actions/build-image
         with:
           load: 'true'
@@ -82,8 +98,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          fetch-depth: ${{ inputs.ref && '0' || '1' }}
           persist-credentials: false
+      - if: inputs.ref != ''
+        uses: ./.github/actions/released-commit
+        with:
+          commit: ${{ inputs.ref }}
       - uses: ./.github/actions/setup
       - run: pnpm run build:packages
       - run: pnpm exec expo export --platform android --output-dir "$RUNNER_TEMP/export"

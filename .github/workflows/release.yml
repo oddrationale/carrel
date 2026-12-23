@@ -8,7 +8,7 @@
 # Nothing here reaches anybody's server or phone: that is `mise run release:live`.
 #
 # If something fails, the release stays a draft. Run the failed jobs again, or fix it in the next release.
-# Started by hand (Actions → Release → Run workflow) it is a dry run: it builds both, keeps the APK as a
+# Started by hand (Actions → Release → Run workflow) it is a dry run: it uses a disposable signing key, keeps the APK as a
 # workflow artifact, and publishes nothing.
 #
 # Secrets (the same key as ~/.config/carrel/carrel-release.keystore, so these APKs update installed apps):
@@ -20,11 +20,6 @@ on:
     inputs:
       version: { type: string, required: true }
       ref: { type: string, required: true }
-    secrets:
-      ANDROID_KEYSTORE_BASE64: { required: true }
-      ANDROID_KEYSTORE_PASSWORD: { required: true }
-      ANDROID_KEY_ALIAS: { required: true }
-      ANDROID_KEY_PASSWORD: { required: true }
   workflow_dispatch:
 
 permissions:
@@ -55,6 +50,8 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          cache-image: false
       - if: inputs.version != ''
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -120,32 +117,52 @@ jobs:
         run: mise run setup:android
         env:
           WITH_EMULATOR: '0'
-      - name: Release key
+      # This job runs the build tools and dependencies with a disposable key.
+      - run: mise run apk
+        env:
+          CARREL_CONFIG_DIR: ${{ runner.temp }}/temporary-key
+      # That it takes the over-the-air updates of its release: the same fingerprint, and the right channel.
+      - name: Look into the APK
+        run: scripts/ci/look-into-apk.sh dist-apk/*.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build
+          path: |
+            dist-apk/*.apk
+            dist-apk/android.json
+          if-no-files-found: error
+
+  # A fresh runner, no checkout, dependencies or caches. Only this step receives the key.
+  sign:
+    if: github.ref == 'refs/heads/main' && inputs.version != ''
+    needs: [ci, image, try, apk]
+    environment: signing
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+          path: dist-apk
+      - name: Sign and verify
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          dir="$RUNNER_TEMP/carrel-config"
-          mkdir -m 700 -p "$dir"
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$dir/carrel-release.keystore"
+          set -euo pipefail
           umask 077
-          {
-            echo "CARREL_KEYSTORE=$dir/carrel-release.keystore"
-            echo "CARREL_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
-            echo "CARREL_KEY_ALIAS=$KEY_ALIAS"
-            echo "CARREL_KEY_PASSWORD=$KEY_PASSWORD"
-          } > "$dir/keystore.env"
-          echo "CARREL_CONFIG_DIR=$dir" >> "$GITHUB_ENV"
-      - name: Build the signed APK
-        run: mise run apk
-      - name: Remove the key
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/carrel-config"
-      # That it takes the over-the-air updates of its release: the same fingerprint, and the right channel.
-      - name: Look into the APK
-        run: scripts/ci/look-into-apk.sh dist-apk/*.apk
+          key="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$key"
+          unset KEYSTORE_BASE64
+          signer="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          apk="dist-apk/carrel-$VERSION.apk"
+          "$signer" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD "$apk"
+          want="$(keytool -exportcert -keystore "$key" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)"
+          "$signer" verify --print-certs "$apk" | grep -F "certificate SHA-256 digest: $want"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk
@@ -155,7 +172,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [ci, image, try, apk]
+    needs: [image, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -174,7 +191,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: apk
+          name: build
           path: dist-apk
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -183,6 +200,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Notes and release.json
         run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test "$(git rev-parse "refs/tags/v$VERSION^{commit}")" = "$COMMIT"
+          test "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true
           gh release view "v$VERSION" --json body --jq .body > notes-in.md
           node apps/admin/src/release/publish.ts notes-in.md
       - run: gh release upload "v$VERSION" dist-apk/*.apk release.json --clobber

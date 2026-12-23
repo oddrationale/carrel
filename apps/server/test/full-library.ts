@@ -55,16 +55,49 @@ function sound(dir: string): Buffer {
   return mp3;
 }
 
-/** Empty the server of everything but its people. */
-export async function emptyServer(app: AppCtx): Promise<void> {
+/** Empty these tables, and those that hang on them. */
+async function truncate(app: AppCtx, tables: string[]): Promise<void> {
   // A request may still be writing down when a token was last used, after its answer. Let it finish.
   await vi.waitFor(async () => {
     const [busy] = await app.sql`select 1 from pg_stat_activity
       where datname = current_database() and pid <> pg_backend_pid() and state <> 'idle'`;
     expect(busy).toBeUndefined();
   });
-  await app.sql`truncate books, authors, shelves, settings, needs_look, sources, source_files, jobs, backups,
-    sessions, access_tokens, token_activity cascade`;
+  // What a request leaves running after its answer (writing book.json, say) reads several tables one
+  // query at a time, and can still cross this. Postgres then stops one of the two: when it's this, try again.
+  for (let tries = 1; ; tries++) {
+    try {
+      await app.sql`truncate ${app.sql(tables)} cascade`;
+      return;
+    } catch (e) {
+      if ((e as { code?: string }).code !== '40P01' || tries >= 10) throw e;
+    }
+  }
+}
+
+const LIBRARY = [
+  'books',
+  'authors',
+  'shelves',
+  'settings',
+  'needs_look',
+  'sources',
+  'source_files',
+  'jobs',
+  'backups',
+  'token_activity',
+];
+
+/** Empty the library and all that goes with it. People stay, signed in and with their agents. */
+export async function emptyLibrary(app: AppCtx): Promise<void> {
+  await truncate(app, LIBRARY);
+  for (const dir of [app.config.libraryDir, app.config.backupDir, uploadDirOf(app)])
+    rmSync(dir, { recursive: true, force: true });
+}
+
+/** Empty the server of everything but its people. */
+export async function emptyServer(app: AppCtx): Promise<void> {
+  await truncate(app, [...LIBRARY, 'sessions', 'access_tokens']);
   for (const dir of [app.config.libraryDir, app.config.backupDir, uploadDirOf(app)])
     rmSync(dir, { recursive: true, force: true });
 }

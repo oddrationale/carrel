@@ -15,11 +15,13 @@ import { EventHub, type LiveEvent } from '../src/lib/events.js';
 import { toolNeeds } from '../src/mcp/env.js';
 import { mayHear } from '../src/services/access.js';
 import type { AppCtx } from '../src/services/context.js';
+import { runLibraryJob } from '../src/services/library-jobs.js';
 import { listAccessTokens, signLink } from '../src/services/tokens.js';
+import { getUpload } from '../src/services/uploads.js';
 import { ROUTES, TOOLS, type RouteSample } from './access-samples.js';
-import { emptyServer, fillLibrary, MARK, type FullLibrary } from './full-library.js';
+import { emptyLibrary, emptyServer, fillLibrary, MARK, type FullLibrary } from './full-library.js';
 import { NOT_YET } from './not-yet.js';
-import { addAccount, withAccess, type TestPerson } from './people.js';
+import { addAccount, system, withAccess, type TestPerson } from './people.js';
 import { routesOf, type Declared } from './routes-of.js';
 
 const DB = `carrel_access_${process.pid}`;
@@ -206,6 +208,24 @@ describe('every route', () => {
     }
   });
 
+  it('answers someone else as if the owner had no library: counts and settings too', async () => {
+    // A number or a setting gives something away without naming it, so compare whole answers.
+    const lists = routes
+      .filter((r) => r.method === 'GET' && !['GET /events', 'GET /skills.zip'].includes(r.key))
+      .map((r) => ({ r, s: sampleOf(r) }))
+      .filter(({ s }) => s.other === 200)
+      .flatMap(({ r, s }) => [s.path, ...(s.also ?? [])].map((path) => ({ r, s: { ...s, path } })));
+    expect(lists.length).toBeGreaterThan(25);
+    const answers = async () => {
+      const out: Record<string, string> = {};
+      for (const { r, s } of lists) out[s.path] = (await ask(r, s, { bearer: other.session })).text;
+      return out;
+    };
+    const withLibrary = await answers();
+    await emptyLibrary(ctx);
+    expect(withLibrary).toEqual(await answers());
+  });
+
   it('is the same for their agents, where tokens may go at all', async () => {
     const before = await everything();
     for (const r of routes) {
@@ -238,6 +258,10 @@ describe('every route', () => {
       expect((await ask(r, s, { url: link(ownerToken) })).status, r.key).toBeLessThan(300);
       const wrong = r.needs!.link === 'file' ? 'content' : 'file';
       expect((await ask(r, s, { url: link(ownerToken, wrong) })).status, r.key).toBe(401);
+      // One made for something else of the same kind.
+      if (r.needs!.link === 'upload') continue;
+      const elsewhere = `/api/v1${s.path}${plus}k=${signLink(ctx, ownerToken, r.needs!.link, library.other).key}`;
+      expect((await ask(r, s, { url: elsewhere })).status, r.key).toBe(401);
     }
     expect(await everything()).toEqual(before);
   });
@@ -328,6 +352,24 @@ describe('every agent tool', () => {
     }
   });
 
+  it('answers someone else as if the owner had no library: counts too', async () => {
+    // (An upload link is new each time.)
+    const reads = (await tools())
+      .filter((t) => t.needs.token === 'read' || TOOLS[t.name]!(library).other === 'nothing')
+      .filter((t) => t.name !== 'create_upload_link')
+      .map((t) => ({ name: t.name, args: TOOLS[t.name]!(library).args }));
+    expect(reads.length).toBeGreaterThan(10);
+    const client = await connectAs(other.writeToken);
+    const answers = async () => {
+      const out: Record<string, string> = {};
+      for (const t of reads) out[t.name] = (await use(client, t.name, t.args)).text;
+      return out;
+    };
+    const withLibrary = await answers();
+    await emptyLibrary(ctx);
+    expect(withLibrary).toEqual(await answers());
+  });
+
   it('works for the owner, and nobody else hears of it', async () => {
     const heard: LiveEvent[] = [];
     const own: LiveEvent[] = [];
@@ -345,6 +387,49 @@ describe('every agent tool', () => {
     for (const stop of stops) stop();
     expect(heard).toEqual([]);
     expect(own.length).toBeGreaterThan(10);
+  });
+});
+
+// ---------------------------------------------------------------------------- behind other checks
+
+/**
+ * Rules that the walk above can't reach, because today another one refuses someone else first (they can't
+ * add anything yet). Asked directly, so they hold when that one goes.
+ */
+describe('what another check hides today', () => {
+  beforeEach(reset);
+
+  it('a file someone sent is only theirs to use', async () => {
+    await expect(getUpload(owner.ctx, library.audio)).resolves.toMatchObject({ id: library.audio });
+    await expect(getUpload(system(ctx), library.audio)).resolves.toMatchObject({
+      id: library.audio,
+    });
+    await expect(getUpload(other.ctx, library.audio)).rejects.toThrow('wasn’t found');
+  });
+
+  it('a job runs as whoever started it, not as whoever runs the server', async () => {
+    const before = await everything();
+    const work = {
+      op: 'add_book',
+      req: { files: [library.audio], provenance: { madeBy: 'owner' }, label: 'Theirs' },
+    };
+    const [job] = await ctx.sql<{ id: string }[]>`
+      insert into jobs (kind, status, label, payload, user_id)
+      values ('import', 'queued', 'Adding theirs', ${ctx.sql.json({ work } as never)}, ${ids.other}::uuid)
+      returning id`;
+    await runLibraryJob(system(ctx), job!.id);
+    const [done] = await ctx.sql<{ status: string; error: string }[]>`
+      select status, error from jobs where id = ${job!.id}::uuid`;
+    expect(done).toMatchObject({ status: 'failed' });
+    expect(done!.error).toContain('can’t keep a library for more than one person yet');
+    expect(await everything()).toEqual(before);
+    // The owner doesn't see it among their jobs, and its own person does.
+    const jobsOf = async (p: TestPerson) =>
+      (
+        await app.request('/api/v1/jobs', { headers: { authorization: `Bearer ${p.session}` } })
+      ).text();
+    expect(await jobsOf(owner)).not.toContain(job!.id);
+    expect(await jobsOf(other)).toContain(job!.id);
   });
 });
 

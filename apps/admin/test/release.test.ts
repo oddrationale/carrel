@@ -324,6 +324,14 @@ describe('making a release', () => {
       approve?: boolean;
       stranger?: boolean;
       noReview?: boolean;
+      /** Codex reviews once it is asked */
+      reviewsWhenAsked?: boolean;
+      /** What was said on the pull request before */
+      said?: { author: { login: string }; body: string }[];
+      branch?: string;
+      fork?: boolean;
+      /** The workflow that makes the pull request hasn't run for the newest commit */
+      unprepared?: boolean;
       foreignRun?: boolean;
       moved?: boolean;
       skipped?: boolean;
@@ -331,9 +339,17 @@ describe('making a release', () => {
   ) {
     const calls: string[] = [];
     let [started, merged, built, clock] = [false, false, 0, 0];
+    const comments = [...(options.said ?? [])];
+    let reviewed = !options.noReview && !options.reviewsWhenAsked;
     const lines: string[] = [];
-    const api = async (method: string, path: string): Promise<unknown> => {
+    const api = async (method: string, path: string, body?: unknown): Promise<unknown> => {
       if (method !== 'GET') calls.push(`${method} ${path}`);
+      if (path.endsWith('/dispatches')) return undefined;
+      if (path === '/issues/5/comments') {
+        comments.push({ author: { login: 'oddrationale' }, ...(body as { body: string }) });
+        reviewed ||= !!options.reviewsWhenAsked;
+        return undefined;
+      }
       if (path.startsWith('/issues?')) return options.red ? [{}] : [];
       if (path === '/commits/main') return { sha: merged ? 'm' : 'tip' };
       if (path.includes('release-please.yml/runs'))
@@ -346,7 +362,9 @@ describe('making a release', () => {
               conclusion: options.fail === 'build' ? 'failure' : 'success',
               html_url: 'run-url',
             },
-            { id: 8, head_sha: 'tip', status: 'completed', conclusion: 'success' },
+            ...(options.unprepared && !calls.some((c) => c.endsWith('/dispatches'))
+              ? []
+              : [{ id: 8, head_sha: 'tip', status: 'completed', conclusion: 'success' }]),
           ],
         };
       if (path.startsWith('/pulls?'))
@@ -360,8 +378,8 @@ describe('making a release', () => {
                 user: { login: options.stranger ? 'somebody' : 'github-actions[bot]' },
                 head: {
                   sha: HEAD,
-                  ref: RELEASE_BRANCH,
-                  repo: { full_name: 'oddrationale/carrel' },
+                  ref: options.branch ?? RELEASE_BRANCH,
+                  repo: { full_name: options.fork ? 'other/carrel' : 'oddrationale/carrel' },
                 },
                 labels: [{ name: 'autorelease: pending' }],
               },
@@ -436,11 +454,11 @@ describe('making a release', () => {
                 state: 'OPEN',
                 baseRefName: 'main',
                 changedFiles: 1,
-                comments: { nodes: [] },
+                comments: { nodes: comments },
                 timelineItems: { nodes: [] },
                 reviewThreads: { nodes: [], totalCount: 0 },
                 reviews: {
-                  nodes: options.noReview
+                  nodes: !reviewed
                     ? []
                     : [
                         {
@@ -491,12 +509,58 @@ describe('making a release', () => {
     for (const [options, dry] of [
       [{}, true],
       [{ pull: false }, false],
-      [{ stranger: true }, false],
+      [{ fork: true, stranger: true }, false],
     ] as const) {
       const { deps, calls } = github(options);
       await cut(deps, dry);
       expect(calls).toEqual([]);
     }
+  });
+  it('has the pull request made up to date when nothing did', async () => {
+    const w = github({ unprepared: true });
+    await cut(w.deps, false);
+    expect(w.calls.filter((c) => c.endsWith('/dispatches'))).toHaveLength(1);
+    expect(w.calls.at(-1)).toBe('PUT /pulls/5/merge');
+  });
+  const ASK = 'POST /issues/5/comments';
+  it('asks Codex once when it hasn’t looked, and waits for it', async () => {
+    const w = github({ reviewsWhenAsked: true });
+    await cut(w.deps, false);
+    expect(w.calls).toEqual([ASK, 'POST /actions/runs/1/approve', 'PUT /pulls/5/merge']);
+
+    const silent = github({ noReview: true });
+    await expect(cut(silent.deps, false)).rejects.toThrow('Codex hasn');
+    await expect(cut(silent.deps, false)).rejects.toThrow('Codex hasn');
+    expect(silent.calls.filter((c) => c === ASK)).toHaveLength(1);
+  });
+  it('goes by what Codex says about this commit, not about one before', async () => {
+    const codex = (body: string) => ({ author: { login: 'chatgpt-codex-connector' }, body });
+    const limits = codex('You have reached your Codex usage limits.');
+    const old = github({ reviewsWhenAsked: true, said: [limits] });
+    await cut(old.deps, false);
+    expect(old.calls).toContain(ASK);
+    // Its one summary comment is older than the question, and changes afterwards.
+    const facts = { headSha: HEAD, reviewers: [] as string[] } as PullFacts;
+    const asked = { author: 'oddrationale', body: `@codex review\n\n<!-- for ${HEAD} -->` };
+    const summary = (sha: string) => ({
+      author: 'chatgpt-codex-connector',
+      body: `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${sha}","status":"completed"}} -->`,
+    });
+    const limited = { author: 'chatgpt-codex-connector', body: limits.body };
+    expect(codexState({ ...facts, comments: [summary(HEAD), asked] })).toBe('done');
+    expect(codexState({ ...facts, comments: [summary('b'), limited, asked] })).toBe('waiting');
+    expect(codexState({ ...facts, comments: [summary('b'), asked, limited] })).toBe('failed');
+  });
+  it('says so when the release pull request looks different', async () => {
+    for (const [options, why] of [
+      [{ branch: 'release-please--branches--main' }, 'its branch is'],
+      [{ stranger: true }, 'by somebody'],
+    ] as const)
+      for (const dry of [true, false]) {
+        const w = github(options);
+        await expect(cut(w.deps, dry)).rejects.toThrow(why);
+        expect(w.calls).toEqual([]);
+      }
   });
   it('stops when main is red, a check fails or the build does', async () => {
     const red = github({ red: true });

@@ -108,22 +108,37 @@ export interface PullFacts {
 
 export type Codex = 'done' | 'failed' | 'waiting';
 
+const owner = REPO.split('/')[0]!;
+const request = (sha: string) => `@codex review\n\n<!-- for ${sha} -->`;
+
+const isRequest = (pr: PullFacts, c: PullFacts['comments'][number]) =>
+  c.author === owner && c.body.trim() === request(pr.headSha);
+
+/** Whether `askCodex` was used for this commit. */
+export const askedCodex = (pr: PullFacts) => pr.comments.some((c) => isRequest(pr, c));
+
+export async function askCodex(gh: GitHub, n: number, sha: string) {
+  await gh.api('POST', `/issues/${n}/comments`, { body: request(sha) });
+}
+
 /** Only a review tied to this commit counts. Reactions can survive a push. */
 export function codexState(pr: PullFacts): Codex {
   if (pr.reviewers.some((r) => CODEX.test(r))) return 'done';
+  let asked = false;
   for (const c of pr.comments.toReversed()) {
+    asked ||= isRequest(pr, c);
     if (!CODEX.test(c.author)) continue;
     const review = /codex-review-state:v1 .*?"code_review":(\{[^}]*\})/.exec(c.body)?.[1];
     if (review?.includes(`"commit_sha":"${pr.headSha}"`)) {
       if (review.includes('"status":"completed"')) return 'done';
       if (review.includes('"status":"failed"')) return 'failed';
     }
-    if (/usage limits/i.test(c.body)) return 'failed';
+    // From before it was asked about this commit: that was about another one. (Its summary, above, is one
+    // comment that it keeps changing, so that may well be older.)
+    if (!asked && /usage limits/i.test(c.body)) return 'failed';
   }
   return 'waiting';
 }
-
-const owner = REPO.split('/')[0]!;
 
 export interface Readiness {
   /** What has to happen first */

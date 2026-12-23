@@ -7,6 +7,7 @@ import { log } from '../lib/log.js';
 import { summaryFromRow, summaryQuery } from './books.js';
 import { deleteBook } from './catalog.js';
 import { assertNoActiveJob } from './editions.js';
+import { isHere } from './people.js';
 
 const DAY_MS = 86_400_000;
 
@@ -65,7 +66,8 @@ export async function deleteFromTrash(ctx: PersonCtx, id: string): Promise<void>
 /** Delete every book in the viewer's trash for good, or only those trashed before `before`. Returns how many. */
 export async function emptyTrash(ctx: Ctx, before?: Date): Promise<number> {
   const rows = await ctx.sql<{ id: string }[]>`
-    select b.id from books b where b.deleted_at is not null and ${ownBook(ctx, 'b')}
+    select b.id from books b join users u on u.id = b.owner_id
+    where b.deleted_at is not null and ${ownBook(ctx, 'b')} and ${isHere(ctx, 'u')}
       ${before ? ctx.sql`and b.deleted_at < ${before}` : ctx.sql``}
     order by b.deleted_at`;
   let n = 0;
@@ -80,7 +82,10 @@ export async function emptyTrash(ctx: Ctx, before?: Date): Promise<number> {
   return n;
 }
 
-/** Worker: delete books that have been in the trash for longer than TRASH_DAYS. */
+/**
+ * Worker: delete books that have been in the trash for longer than TRASH_DAYS. The trash of someone who was removed
+ * waits, for when they are brought back.
+ */
 export async function emptyOldTrash(ctx: SystemCtx, now = new Date()): Promise<number> {
   if (ctx.config.trashDays <= 0) return 0;
   const n = await emptyTrash(ctx, new Date(now.getTime() - ctx.config.trashDays * DAY_MS));

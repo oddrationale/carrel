@@ -4,8 +4,9 @@ import { PgBoss } from 'pg-boss';
 import { forPerson, type AppCtx, type SystemCtx } from '../services/context.js';
 import { asSystem } from '../services/system-viewer.js';
 import { whoRunsServer } from '../services/access.js';
-import { personById } from '../services/people.js';
-import { absSourcePath, announceJob, requestScan } from '../services/sources.js';
+import { deleteLeftPeople, sweepFolders } from '../services/leaving.js';
+import { isHere, personById } from '../services/people.js';
+import { absSourcePath, announceJob, overlapping, requestScan } from '../services/sources.js';
 import { EventHub, publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { walkUnits } from './scan.js';
@@ -97,8 +98,8 @@ export async function runScan(
   const result: ScanResult = { added: [], addedCount: 0, copies: 0, unreadable: 0, forOthers: 0 };
   const isFor = jobId ? await scanIsFor(ctx, jobId) : undefined;
   const sources = await sql<{ id: string; path: string; label: string; user_id: string }[]>`
-    select id, path, label, user_id from sources
-    ${sourceId ? sql`where id = ${sourceId}::uuid` : sql``} order by created_at`;
+    select s.id, s.path, s.label, s.user_id from sources s join users u on u.id = s.user_id
+    where ${isHere(ctx, 'u')} ${sourceId ? sql`and s.id = ${sourceId}::uuid` : sql``} order by s.created_at`;
   const note = (whose: string, r: ImportResult) => {
     const theirs = whose !== isFor;
     if (r.outcome === 'imported') {
@@ -119,16 +120,24 @@ export async function runScan(
       await sql`update sources set status = 'scanning', error = null where id = ${src.id}::uuid`;
       void publish(sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);
       try {
-        // What's in it is for whoever added the folder, as if they had sent the files themselves.
-        const person = forPerson(ctx, (await personById(ctx, src.user_id))!);
         const root = await absSourcePath(config.sourcesDir, src.path);
         if (!existsSync(root)) throw new Error('This folder is missing.');
+        // (Checked when it was added too, but folders and links can have changed since.)
+        const other = await overlapping(ctx, root, src.user_id);
+        if (other)
+          throw new Error(
+            `This folder overlaps with “${other.label}”, whose books go to ${other.person}. Nothing is added from it until it doesn’t.`,
+          );
         const units = await walkUnits(root);
         let last = 0;
         for (let i = 0; i < units.length; i++) {
           const u = units[i]!;
+          // What's in it is for the folder's person, as if they had sent the files themselves. Once they are
+          // removed, the rest waits.
+          const person = await personById(ctx, src.user_id);
+          if (!person) break;
           try {
-            const r = await importUnit(person, u, { id: src.id, label: src.label });
+            const r = await importUnit(forPerson(ctx, person), u, { id: src.id, label: src.label });
             counts[r.outcome]++;
             note(src.user_id, r);
           } catch (e) {
@@ -192,7 +201,8 @@ class SourceWatcher {
   }
 
   private async doSync(): Promise<void> {
-    const rows = await this.ctx.sql<{ id: string; path: string }[]>`select id, path from sources`;
+    const rows = await this.ctx.sql<{ id: string; path: string }[]>`
+      select s.id, s.path from sources s join users u on u.id = s.user_id where ${isHere(this.ctx, 'u')}`;
     const want = new Map<string, string>();
     for (const r of rows) {
       try {
@@ -314,6 +324,8 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
     { localConcurrency: 1, pollingIntervalSeconds: 60 },
     async () => {
       await emptyOldTrash(asSystem(app, 'clean-up'));
+      await deleteLeftPeople(asSystem(app, 'clean-up'));
+      await sweepFolders(asSystem(app, 'clean-up'));
       // Uploads that were never added to a book.
       await cleanupUploads(asSystem(app, 'clean-up'));
       await pruneActivity(asSystem(app, 'clean-up'));

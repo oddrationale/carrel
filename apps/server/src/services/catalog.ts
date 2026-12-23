@@ -27,12 +27,13 @@ import { movingFiles } from './file-moves.js';
 import { keepOwn } from './keep-own.js';
 import {
   absInLibrary,
+  clearRemovedFolder,
   lockBooks,
   moveBookFolder,
-  removeBookFolder,
   writeBookJson,
 } from './library.js';
 import { publish } from '../lib/events.js';
+import { log } from '../lib/log.js';
 import { mergeBooks } from './move-editions.js';
 import type postgres from 'postgres';
 
@@ -112,13 +113,17 @@ export async function deleteBook(app: AppCtx, id: string): Promise<void> {
     if (!book?.deleted_at) throw notFound('That book isn’t in the trash.');
     const kept = await keepOwn(tx, moves, book);
     // Keep the source-file records so the next scan doesn't import the book again.
-    await tx`update source_files set status = 'removed', edition_id = null
+    await tx`update source_files set status = 'removed', edition_id = null, removed_for = ${book.owner_id}::uuid
       where edition_id in (select id from editions where book_id = ${id}::uuid)`;
+    await tx`insert into removed_folders (folder) values (${book.folder}) on conflict do nothing`;
     await tx`delete from books where id = ${id}::uuid`;
     await tx`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
     return [book, kept] as const;
   });
-  await removeBookFolder(app, book.folder).catch(() => {});
+  // (What can't be cleared now is tried again each day: leaving.ts.)
+  await clearRemovedFolder(app, book.folder).catch((e) =>
+    log.warn('could not clear the folder of a deleted book', { bookId: id, error: String(e) }),
+  );
   for (const k of kept) await writeBookJson(app, k.bookId).catch(() => {});
   void publish(
     sql,

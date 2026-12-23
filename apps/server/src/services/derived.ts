@@ -471,6 +471,16 @@ export async function forgetEdition(ctx: PersonCtx, q: Sql, editionId: string): 
   return files;
 }
 
+/** Delete the viewer's own notes and summaries of a book. Returns files to delete. */
+export async function forgetNotes(ctx: PersonCtx, q: Sql, bookId: string): Promise<string[]> {
+  const sql = asSql(q);
+  const where = sql`i.book_id = ${bookId}::uuid and i.kind not in (${READ_ALONG}, ${TRANSCRIPT})
+    and ${ownDerived(ctx, 'i')}`;
+  const files = await versionFiles(q, where, ctx.config.libraryDir);
+  await sql`delete from derived_items i where ${where}`;
+  return files;
+}
+
 /** Add something for an edition the viewer may change, while the book it's in stays where it is. */
 const inBookOf = (
   ctx: PersonCtx,

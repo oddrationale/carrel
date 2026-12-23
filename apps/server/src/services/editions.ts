@@ -552,16 +552,22 @@ export async function isOnlyEdition(ctx: Ctx, editionId: string): Promise<boolea
 }
 
 /** Take an edition out of its book, with its files and what was made for it. Returns the book. */
-export async function dropEdition(ctx: PersonCtx, editionId: string): Promise<string> {
+export async function dropEdition(
+  ctx: PersonCtx,
+  editionId: string,
+  /** The book it's in; fails when the viewer may not remove it */
+  bookOf = async (now: PersonCtx) => (await changeEdition(now, editionId)).book_id,
+): Promise<string> {
   const bookId = await movingFiles(ctx, async (q, moves) => {
     const now = { ...ctx, sql: q };
-    const book = await holdBookOf(q, async () => (await changeEdition(now, editionId)).book_id);
+    const book = await holdBookOf(q, () => bookOf(now));
     const files = await q<{ rel_path: string }[]>`
       select rel_path from files where edition_id = ${editionId}::uuid and object_key is null for update`;
     for (const f of files)
       moves.drop(absInLibrary(ctx.config.libraryDir, path.join(book.folder, f.rel_path)));
     // Keep the source-file records so the next scan doesn't import this edition again.
-    await q`update source_files set status = 'removed', edition_id = null where edition_id = ${editionId}::uuid`;
+    await q`update source_files set status = 'removed', edition_id = null, removed_for = ${ctx.viewer.userId}::uuid
+      where edition_id = ${editionId}::uuid`;
     for (const f of await forgetEdition(ctx, q, editionId)) moves.drop(f);
     await q`delete from editions where id = ${editionId}::uuid`;
     return book.id;

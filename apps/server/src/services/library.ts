@@ -267,3 +267,11 @@ export async function removeBookFolder(app: AppCtx, folder: string): Promise<voi
   await rm(dir, { recursive: true, force: true });
   await rmdir(path.dirname(dir)).catch(() => {});
 }
+
+/** Clear the folder of a book that was deleted for good, unless a book has it, and note that it's done. */
+export async function clearRemovedFolder(app: AppCtx, folder: string): Promise<void> {
+  const [named] = await app.sql`
+    select 1 from books where folder = ${folder} or starts_with(folder, ${folder + '/'}) limit 1`;
+  if (!named) await removeBookFolder(app, folder);
+  await app.sql`delete from removed_folders where folder = ${folder}`;
+}

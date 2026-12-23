@@ -154,7 +154,10 @@ describe('comparing the backups', () => {
   });
   it('lets reading go on, and refuses losses', () => {
     expect(judge(c(row('jobs', 9, 3, 7, 1))).problems).toEqual([]);
-    expect(judge(c(row('progress', 9, 9, 1, 1))).problems).toEqual([]);
+    const changed = row('progress', 9, 9, 1, 1);
+    expect(judge(c({ ...changed, missingKeys: 0 })).problems).toEqual([]);
+    expect(judge(c({ ...changed, missingKeys: 1 })).problems).toHaveLength(1);
+    expect(judge(c(row('cards', 9, 9, 1, 1))).problems).toHaveLength(1);
     expect(judge(c(row('progress', 9, 8, 1, 0))).problems).toHaveLength(1);
     expect(judge(c(row('books', 9, 10, 0, 1))).problems).toEqual([]);
     expect(judge(c(row('books', 9, 9, 1, 1))).problems).toHaveLength(1);

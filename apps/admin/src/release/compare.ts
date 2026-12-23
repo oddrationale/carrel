@@ -4,7 +4,7 @@
  * touches the server. It says how many rows of which table, never what is in them.
  */
 import { execFileSync } from 'node:child_process';
-import { openSync } from 'node:fs';
+import { closeSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** Carrel's own bookkeeping, which moves all the time. */
@@ -22,21 +22,14 @@ const BOOKKEEPING = [
   'sources',
   'token_activity',
 ];
-/** What people change by reading, listening and studying: rows may change and come, but not go. */
-const USED = [
-  'card_reviews',
-  'card_states',
-  'cards',
-  'decks',
-  'derived_items',
-  'derived_versions',
-  'progress',
-  'settings',
-  'shelf_books',
-  'shelves',
-  'user_books',
-  'user_settings',
-];
+/** These can change while people read. The original keys must all survive. */
+const KEYS: Record<string, string[]> = {
+  card_states: ['user_id', 'card_id'],
+  progress: ['user_id', 'edition_id'],
+  user_books: ['user_id', 'book_id'],
+  user_settings: ['user_id', 'key'],
+  settings: ['key'],
+};
 
 export interface TableDifference {
   table: string;
@@ -47,6 +40,7 @@ export interface TableDifference {
   gone: number;
   /** Rows that weren't there before as they are: changed, or new */
   fresh: number;
+  missingKeys?: number;
 }
 
 export interface Comparison {
@@ -72,8 +66,7 @@ export function judge(c: Comparison, accepted: string[] = []): Verdict {
       d.after === null
         ? `${d.table}: the table is gone (it had ${d.before} rows)`
         : `${d.table}: ${d.before} rows before, ${d.after} after; ${d.gone} changed or gone, ${d.fresh} changed or new`;
-    const fine =
-      d.after !== null && (USED.includes(d.table) ? lost <= 0 : d.gone === 0 && lost <= 0);
+    const fine = d.after !== null && lost <= 0 && (d.missingKeys ?? d.gone) === 0;
     if (fine || accepted.includes(d.table)) notes.push(text);
     else problems.push(text);
   }
@@ -115,13 +108,18 @@ export function compareBackups(before: string, after: string, root: string): Com
       ['after', after],
     ] as const) {
       inside(['createdb', '-U', 'carrel', database]);
-      inside(
-        // Tables and rows only: making the search indexes takes most of the time, and nothing here needs them.
-        // prettier-ignore
-        ['pg_restore', '-U', 'carrel', '-d', database, '--no-owner', '--no-privileges', '--exit-on-error',
+      const fd = openSync(file, 'r');
+      try {
+        inside(
+          // Tables and rows only: making the search indexes takes most of the time, and nothing here needs them.
+          // prettier-ignore
+          ['pg_restore', '-U', 'carrel', '-d', database, '--no-owner', '--no-privileges', '--exit-on-error',
          '--section=pre-data', '--section=data'],
-        openSync(file, 'r'),
-      );
+          fd,
+        );
+      } finally {
+        closeSync(fd);
+      }
     }
     const migrations = (database: string) =>
       Number(query(database, 'select count(*) from drizzle.__drizzle_migrations')[0]![0]);
@@ -159,18 +157,35 @@ export function compareBackups(before: string, after: string, root: string): Com
       const [a, b] = [facts('before'), facts('after')];
       rows += Number(a[0]);
       if (a.join() === b.join()) continue;
+      const keys = KEYS[table];
+      const checkKeys = keys?.every((k) => kept.includes(k));
       const each = (database: string) =>
-        query(database, `select ${hash(kept)} from "${table}" t`).map((r) => r[0]!);
+        query(
+          database,
+          `select ${hash(kept)}${checkKeys ? ', ' + hash(keys!) : ''} from "${table}" t`,
+        );
       const left = new Map<string, number>();
-      for (const h of each('before')) left.set(h, (left.get(h) ?? 0) + 1);
+      const missing = new Set<string>();
+      for (const [h, key] of each('before')) {
+        left.set(h!, (left.get(h!) ?? 0) + 1);
+        if (key) missing.add(key);
+      }
       let fresh = 0;
-      for (const h of each('after')) {
-        const n = left.get(h) ?? 0;
-        if (n) left.set(h, n - 1);
+      for (const [h, key] of each('after')) {
+        if (key) missing.delete(key);
+        const n = left.get(h!) ?? 0;
+        if (n) left.set(h!, n - 1);
         else fresh++;
       }
       const gone = [...left.values()].reduce((sum, n) => sum + n, 0);
-      differences.push({ table, before: Number(a[0]), after: Number(b[0]), gone, fresh });
+      differences.push({
+        table,
+        before: Number(a[0]),
+        after: Number(b[0]),
+        gone,
+        fresh,
+        ...(checkKeys ? { missingKeys: missing.size } : {}),
+      });
     }
     return {
       migrations: { before: migrations('before'), after: migrations('after') },

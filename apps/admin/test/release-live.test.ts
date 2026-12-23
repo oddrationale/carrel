@@ -35,6 +35,12 @@ interface World {
   previousDigest?: string;
   served?: string | null;
   jobs?: number;
+  /** A scan that runs while the nth backup is made */
+  scanDuringBackup?: number[];
+  /** A scan that starts right before the nth deploy */
+  scanBeforeDeploy?: number[];
+  /** The server is making a backup by itself for this many looks */
+  ownBackup?: number;
   /** The server doesn't answer */
   down?: boolean;
 }
@@ -46,10 +52,18 @@ function world(w: World = {}) {
   let served = w.served === undefined ? '0.4.0' : w.served;
   let clock = Date.parse('2026-12-23T10:05:00Z');
   let jobs = w.jobs ?? 0;
+  let ownBackup = w.ownBackup ?? 0;
+  let [backups, deploys] = [0, 0];
+  const scans: { kind: string; finishedAt?: string }[] = [
+    { kind: 'import', finishedAt: '2026-12-23T10:04:00.000Z' },
+  ];
+  const time = () => new Date(clock).toISOString();
   const files = w.changed ?? ['apps/mobile/src/a.tsx'];
   const did: string[] = [];
   const lines: string[] = [];
   const states = new Map<string, State>();
+  /** The first backup of each comparison */
+  const compared: string[] = [];
   const version = (ref: string) =>
     ref.startsWith(OLD) || ref.startsWith('v0.4.0') ? '0.4.0' : '0.5.0';
   const git = (...args: string[]): string => {
@@ -97,12 +111,31 @@ function world(w: World = {}) {
         return {
           status: { version: running, setupNeeded: w.unhealthy && did.includes('check:live') },
         };
-      if (name === 'backups') return { items: [] };
+      if (name === 'backups')
+        return {
+          items: [
+            { status: 'running', createdAt: '2026-12-20T03:00:00.000Z' },
+            { status: ownBackup-- > 0 ? 'running' : 'done', createdAt: time() },
+          ],
+        };
+      if (options.includes('--all')) return scans;
       if (name === 'jobs')
         return Array.from({ length: jobs > 0 ? jobs-- : 0 }, () => ({ kind: 'scan' }));
       did.push(name);
-      if (name === 'backup') return { backup: {}, file: `/private/${did.length}.dump` };
+      if (name === 'backup') {
+        clock += 1000;
+        const createdAt = time();
+        clock += 5000;
+        if (w.scanDuringBackup?.includes(++backups))
+          scans.push({ kind: 'scan', finishedAt: time() });
+        return { backup: { createdAt }, file: `/private/${did.length}.dump` };
+      }
       if (name !== 'deploy') throw new Error(name);
+      clock += 40_000;
+      if (w.scanBeforeDeploy?.includes(++deploys)) {
+        scans.push({ kind: 'scan', finishedAt: time() });
+        throw new Error('1 job is running (scan)');
+      }
       w.down = false;
       running = w.wrongVersion ? running : version(live);
       return { status: { version: running } };
@@ -143,12 +176,15 @@ function world(w: World = {}) {
         `--b\r\ncontent-disposition: form-data; name="manifest"\r\ncontent-type: application/json\r\n\r\n${JSON.stringify(manifest)}\r\n--b--\r\n`,
       );
     }) as typeof fetch,
-    compare: () => ({
-      migrations: { before: 1, after: w.wrongMigrations ? 0 : git('ls-tree').split('\n').length },
-      tables: 3,
-      rows: 100,
-      differences: w.differences ?? [],
-    }),
+    compare: (before) => {
+      compared.push(before);
+      return {
+        migrations: { before: 1, after: w.wrongMigrations ? 0 : git('ls-tree').split('\n').length },
+        tables: 3,
+        rows: 100,
+        differences: w.differences ?? [],
+      };
+    },
     state: { read: (v) => states.get(v) ?? null, write: (v, s) => void states.set(v, { ...s }) },
     say: (l) => lines.push(l),
     sleep: async (ms) => {
@@ -167,6 +203,7 @@ function world(w: World = {}) {
     fail: (what?: string) => (w.fails = what),
     down: (is: boolean) => (w.down = is),
     served: () => served,
+    compared,
   };
 }
 
@@ -209,6 +246,39 @@ describe('going live', () => {
     await go();
     expect(lines.some((l) => l.includes('to finish (scan)'))).toBe(true);
     expect(did).toContain('deploy');
+  });
+  it('starts at any time of the day, once nothing runs', async () => {
+    const { go, did, lines } = world({ ownBackup: 1 });
+    await go();
+    expect(lines.filter((l) => l.startsWith('Waiting'))).toEqual([
+      'Waiting for a job to finish (backup)…',
+    ]);
+    expect(did).toEqual([...ALL, 'update']);
+  });
+  it('makes the first backup again when a job ran meanwhile, and gives up in the end', async () => {
+    const { go, did, compared } = world({ scanDuringBackup: [1] });
+    await go();
+    expect(did).toEqual(['backup', ...ALL, 'update']);
+    expect(compared).toEqual(['/private/2.dump']);
+    const busy = world({ scanDuringBackup: [1, 2, 3, 4, 5] });
+    await expect(busy.go()).rejects.toThrow('keeps being busy (scan). Nothing has changed');
+    expect(new Set(busy.did)).toEqual(new Set(['backup']));
+  });
+  it('compares with a new backup when a job stopped the deploy', async () => {
+    const { go, did, compared } = world({ scanBeforeDeploy: [1] });
+    await expect(go()).rejects.toThrow('a job was in the way, run this again');
+    did.length = 0;
+    await go();
+    expect(did).toEqual(['backup', 'deploy', 'backup', 'check:live', 'update']);
+    expect(compared).toEqual(['/private/1.dump']);
+  });
+  it('stops at what a scan changed during the release, and names the scan', async () => {
+    const differences = [{ table: 'books', before: 9, after: 9, gone: 1, fresh: 1 }];
+    const { go, did } = world({ differences, scanDuringBackup: [2] });
+    await expect(go()).rejects.toThrow(/books: 9 rows.*\n.*worked on something meanwhile \(scan\)/);
+    expect(did).not.toContain('update');
+    // Without one, it doesn't guess. What ran before the release isn't mentioned either.
+    await expect(world({ differences }).go()).rejects.toThrow(/^(?!.*meanwhile)/s);
   });
   it('rehearses a change of the database first, and stops if that goes wrong', async () => {
     const w = world({ changed: DATABASE, fails: 'rehearse' });

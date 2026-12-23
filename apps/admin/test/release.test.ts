@@ -16,7 +16,6 @@ import {
   type PullFacts,
 } from '../src/release/pr.js';
 import { readableNotes, type ReleaseFacts } from '../src/release/publish.js';
-import { waitFor } from '../src/release/timing.js';
 import { titleProblem } from '../src/release/title.js';
 
 const root = join(import.meta.dirname, '../../..');
@@ -124,19 +123,6 @@ describe('release notes', () => {
     expect(notes).toContain('`NEW_THING`');
     expect(notes).toContain('needs a new app');
   });
-});
-
-it('waits for a moment clear of scans and the daily backup', () => {
-  const at = (time: string) => new Date(`2026-12-23T${time}:00Z`);
-  const minutes = (time: string, ...daily: string[]) => waitFor(at(time), daily.map(at)) / 60_000;
-  expect(minutes('10:05')).toBe(0);
-  expect(minutes('10:00')).toBe(3);
-  expect(minutes('10:21')).toBe(12);
-  expect(minutes('10:55')).toBe(8);
-  expect(minutes('10:05', '03:00')).toBe(0);
-  // A backup at 10:10 blocks from 9:58 to 10:25; from 10:21 on the next scan is too near.
-  expect(minutes('10:05', '10:10')).toBe(28);
-  expect(minutes('23:55', '00:10')).toBe(38);
 });
 
 describe('comparing the backups', () => {

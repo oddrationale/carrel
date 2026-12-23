@@ -275,10 +275,19 @@ class SourceWatcher {
   }
 }
 
+/** Also changes the schedule a server has stored, which outlives its settings. */
+export async function scheduleScans(
+  boss: PgBoss,
+  { scanCron, timezone: tz }: Pick<AppCtx['config'], 'scanCron' | 'timezone'>,
+): Promise<void> {
+  await boss.createQueue(QUEUES.scanAll, { retryLimit: 0 });
+  // Once a day is too rare to leave one out because the server was off just then.
+  await boss.schedule(QUEUES.scanAll, scanCron, {}, { tz, missed: 'once' });
+}
+
 export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Promise<void>> {
   await boss.createQueue(QUEUES.scan, { retryLimit: 1, expireInSeconds: 6 * 3600 });
-  await boss.createQueue(QUEUES.scanAll, { retryLimit: 0 });
-  await boss.schedule(QUEUES.scanAll, app.config.scanCron, {});
+  await scheduleScans(boss, app.config);
 
   await boss.work<{ jobId: string | null; sourceId: string | null }>(
     QUEUES.scan,

@@ -25,7 +25,6 @@ import { changesBetween, git, versionAt, type Changes, type Git } from './change
 import { compareBackups, judge, type Comparison } from './compare.js';
 import { REPO } from './github.js';
 import { APP_BEFORE, type ReleaseFacts } from './publish.js';
-import { waitFor } from './timing.js';
 
 const MINUTE = 60_000;
 const BRANCH = 'live';
@@ -52,8 +51,9 @@ export interface State {
   back?: 'started' | 'done';
   runtime?: string;
   publishing?: boolean;
-  /** The backup from just before */
+  /** The backup from just before, and when it was made (the server's clock) */
   backup?: string;
+  backupAt?: string;
   compared?: boolean;
   /** What phones got before */
   update?: ServedUpdate | null;
@@ -167,34 +167,64 @@ const settingsNeeded = (text: string) =>
 
 // ------------------------------------------------------------------------------ the steps
 
-/** Waits for a moment without jobs, scans and the daily backup. */
+/** Waits until nothing runs that the restart would cut off. */
 async function quiet(deps: LiveDeps) {
-  const { items } = await deps.admin<BackupsResponse>('backups');
-  const daily = items.filter((b) => b.kind !== 'manual').map((b) => new Date(b.createdAt));
   const end = deps.now() + 90 * MINUTE;
   let told = '';
   for (;;) {
-    const jobs = await deps.admin<Job[]>('jobs');
-    const wait = waitFor(new Date(deps.now()), daily);
-    if (!jobs.length && !wait) return;
+    const kinds = (await deps.admin<Job[]>('jobs')).map((j) => j.kind as string);
+    const { items } = await deps.admin<BackupsResponse>('backups');
+    // One that was cut off can say so forever: the server doesn't count it after 6 hours either.
+    const recent = deps.now() - 6 * 60 * MINUTE;
+    if (
+      items.some(
+        (b) => ['queued', 'running'].includes(b.status) && Date.parse(b.createdAt) > recent,
+      )
+    )
+      kinds.push('backup');
+    if (!kinds.length) return;
+    const what = `${kinds.length === 1 ? 'a job' : `${kinds.length} jobs`} to finish (${[...new Set(kinds)].join(', ')})`;
     if (deps.now() > end)
       throw new Stop(
-        `Gave up after 90 minutes: ${jobs.length ? `${jobs.length} jobs are running (\`mise run admin -- jobs\`)` : 'no quiet moment'}. Nothing has changed. Run this again later.`,
+        `Gave up after 90 minutes of waiting for ${what}. Nothing has changed. Run this again later.`,
       );
-    const why = jobs.length
-      ? `Waiting for ${jobs.length === 1 ? 'a job' : `${jobs.length} jobs`} to finish (${[...new Set(jobs.map((j) => j.kind))].join(', ')})…`
-      : `Waiting ${Math.ceil(wait / MINUTE)} minutes, clear of the next scan or backup…`;
-    if (told !== why) deps.say(why);
-    told = why;
-    await deps.sleep(jobs.length ? 20_000 : Math.min(wait, MINUTE));
+    if (told !== what) deps.say(`Waiting for ${what}…`);
+    told = what;
+    await deps.sleep(20_000);
   }
 }
 
-async function backUp(deps: LiveDeps): Promise<string> {
+/** What the server worked on since then, for example "scan". Those done before the time don't count. */
+async function workSince(deps: LiveDeps, time: string): Promise<string[]> {
+  const jobs = await deps.admin<Job[]>('jobs', '--all');
+  const since = jobs.filter((j) => !j.finishedAt || j.finishedAt >= time);
+  return [...new Set(since.map((j) => j.kind))];
+}
+
+async function backUp(deps: LiveDeps): Promise<{ file: string; at: string }> {
   const { backup, file } = await deps.admin<{ backup: Backup; file: string }>('backup');
   if (backup.uploadError)
     deps.say(`Note: the backup is on this computer and the server, but not in the bucket.`);
-  return file;
+  return { file, at: backup.createdAt };
+}
+
+/**
+ * The backup that everything is compared with afterwards. When a job ran while it was made, what that job
+ * did would look like something the update did: then it is made again.
+ */
+async function backUpQuietly(deps: LiveDeps): Promise<{ file: string; at: string }> {
+  for (let tries = 1; ; tries++) {
+    await quiet(deps);
+    deps.say('Making a backup…');
+    const made = await backUp(deps);
+    const work = await workSince(deps, made.at);
+    if (!work.length) return made;
+    if (tries === 5)
+      throw new Stop(
+        `The server keeps being busy (${work.join(', ')}). Nothing has changed. Run this again later.`,
+      );
+    deps.say(`The server started something meanwhile (${work.join(', ')}), so once more.`);
+  }
 }
 
 function requireBranch(deps: LiveDeps, commit: string) {
@@ -371,12 +401,14 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
   say(APP[app]);
   if (options.dryRun) {
     say(
-      `This was a dry run. Without it: ${changes.migrations.length ? 'rehearse the database update on the newest backup, ' : ''}wait for a quiet moment, back up, deploy, back up again and compare, look at the server${app === 'publish' ? ', update the apps' : ''}.`,
+      `This was a dry run. Without it: ${changes.migrations.length ? 'rehearse the database update on the newest backup, ' : ''}wait until no job runs, back up, deploy, back up again and compare, look at the server${app === 'publish' ? ', update the apps' : ''}.`,
     );
     return;
   }
 
-  if (live !== commit) {
+  // Also when an earlier try got no further than moving the branch: a job was in the way, and has changed
+  // rows since the backup of that time.
+  if (live !== commit || now.status.version === before) {
     if (changes.migrations.length) {
       say('Rehearsing the database update on a copy of the newest backup…');
       const { file } = await deps.admin<{ file: string }>('backup', '--latest');
@@ -385,9 +417,10 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
           `The rehearsal failed. Nothing has changed on the server. Run the rehearsal privately to see why before releasing a fix.`,
         );
     }
-    await quiet(deps);
-    say('Making a backup…');
-    save({ backup: await backUp(deps) });
+    const { file, at } = await backUpQuietly(deps);
+    // A deploy that took very long may have ended just now: then this isn't from before it, the other one is.
+    const { status } = await deps.admin<{ status: StatusResponse }>('check');
+    if (!state.backup || status.version === before) save({ backup: file, backupAt: at });
   }
   if (!state.backup) throw new Stop('The first backup is missing, so nothing can be compared.');
   try {
@@ -402,7 +435,7 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
   if (!state.compared) {
     // Made by the worker, so this also shows that the worker runs.
     say('Making a second backup, and comparing every row with the first…');
-    const after = await backUp(deps);
+    const { file: after } = await backUp(deps);
     if (after === state.backup) throw new Stop('The two backups must be different.');
     const c = deps.compare(state.backup, after);
     const { notes, problems } = judge(c, options.accept);
@@ -414,10 +447,12 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
       .filter((f) => f.endsWith('.sql')).length;
     if (c.migrations.after !== all)
       problems.push(`the database has had ${c.migrations.after} updates; ${version} has ${all}`);
-    if (problems.length)
+    if (problems.length) {
+      const work = state.backupAt ? await workSince(deps, state.backupAt) : [];
       throw new Stop(
-        `Rows changed that shouldn't have:\n${problems.map((p) => `  ${p}`).join('\n')}\nBoth backups are kept (${basename(state.backup)}, ${basename(after)}). If the change is meant to be, or somebody just did that by hand, run this again with --accept=<table>. Otherwise: ${HOW_BACK(changes)}`,
+        `Rows changed that shouldn't have:\n${problems.map((p) => `  ${p}`).join('\n')}\nBoth backups are kept (${basename(state.backup)}, ${basename(after)}).${work.length ? ` The server also worked on something meanwhile (${work.join(', ')}), which may be all it is: look at what that did.` : ''} If the change is meant to be, or somebody just did that by hand, run this again with --accept=<table>. Otherwise: ${HOW_BACK(changes)}`,
       );
+    }
     say(`  Compared ${c.rows.toLocaleString('en-US')} rows in ${c.tables} tables.`);
     save({ compared: true });
   }
@@ -505,7 +540,7 @@ export async function goBack(deps: LiveDeps, options: Options): Promise<void> {
     say('This was a dry run. Without it: back up, deploy the older version, look at the server.');
     return;
   }
-  // No waiting for a quiet moment here, except for jobs: the deploy refuses while they run.
+  // No waiting here: the deploy refuses while jobs run.
   const down = options.accept.includes('no_backup');
   if (!down && !state.back) {
     say('Making a backup…');

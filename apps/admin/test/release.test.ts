@@ -4,12 +4,13 @@ import { describe, expect, it } from 'vite-plus/test';
 import { changesBetween, versionAt, type Git } from '../src/release/changes.js';
 import { judge, type Comparison } from '../src/release/compare.js';
 import { cut, type CutDeps } from '../src/release/cut.js';
-import { GitHubError } from '../src/release/github.js';
+import { GitHubError, type GitHub } from '../src/release/github.js';
 import {
   codexState,
   REQUIRED,
   versionOnly,
   readiness,
+  readPull,
   SENSITIVE,
   sensitiveIn,
   type PullFacts,
@@ -238,6 +239,54 @@ describe('whether a pull request may merge itself', () => {
     expect(readiness(pr(), soon, true).missing).toHaveLength(1);
     expect(readiness(pr({ checks: [] }), soon, false).missing).toHaveLength(REQUIRED.length);
   });
+  it('goes by the newest run of a check that ran again on the same commit', async () => {
+    const run = (id: number, name: string, conclusion: string | null, app = 15368) => ({
+      id,
+      name,
+      app: { id: app },
+      started_at: null,
+      status: conclusion ? 'completed' : 'in_progress',
+      conclusion,
+    });
+    const missing = async (...titles: ReturnType<typeof run>[]) => {
+      const check_runs = [
+        ...REQUIRED.filter((n) => n !== 'title').map((n, i) => run(i + 1, n, 'success')),
+        ...titles,
+      ];
+      const gh = {
+        api: async (_: string, path: string) =>
+          path.includes('/check-runs')
+            ? { total_count: check_runs.length, check_runs }
+            : [{ filename: 'apps/web/src/shelves.tsx' }],
+        graphql: async () => ({
+          repository: {
+            pullRequest: {
+              title: 'feat: Shelves can be sorted by hand',
+              isDraft: false,
+              createdAt: '2026-12-23T10:00:00Z',
+              headRefOid: HEAD,
+              state: 'OPEN',
+              baseRefName: 'main',
+              changedFiles: 1,
+              comments: { nodes: [{ author: { login: CODEX }, body: state('completed').body }] },
+              reviews: { nodes: [] },
+              timelineItems: { nodes: [] },
+              reviewThreads: { nodes: [], totalCount: 0 },
+            },
+          },
+        }),
+      } as unknown as GitHub;
+      return readiness(await readPull(gh, 5), soon, false).missing;
+    };
+    const waits = ['Waiting for "title" to pass.'];
+    expect(await missing(run(20, 'title', 'success'), run(10, 'title', 'success'))).toEqual([]);
+    expect(await missing(run(10, 'title', 'failure'), run(20, 'title', 'success'))).toEqual([]);
+    expect(await missing(run(20, 'title', 'failure'), run(10, 'title', 'success'))).toEqual(waits);
+    expect(await missing(run(20, 'title', null), run(10, 'title', 'success'))).toEqual(waits);
+    expect(await missing(run(10, 'title', 'failure'), run(20, 'title', 'success', 1))).toEqual(
+      waits,
+    );
+  });
   it('only exempts release notes and version bumps', () => {
     const bump = (patch: string) => versionOnly({ filename: 'Dockerfile', patch }, '0.4.0');
     expect(bump('-ARG CARREL_VERSION=0.3.0\n+ARG CARREL_VERSION=0.4.0')).toBe(true);
@@ -348,7 +397,8 @@ describe('making a release', () => {
       if (path.includes('/check-runs'))
         return {
           check_runs: started
-            ? REQUIRED.map((name) => ({
+            ? REQUIRED.map((name, id) => ({
+                id,
                 name,
                 app: { id: 15368 },
                 started_at: new Date(0).toISOString(),

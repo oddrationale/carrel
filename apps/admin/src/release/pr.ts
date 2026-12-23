@@ -276,9 +276,10 @@ export async function readPull(gh: GitHub, n: number, releaseVersion?: string): 
     }
     count += more.length;
   }
-  const { check_runs: runs, total_count } = await gh.api<{
+  const { check_runs: all, total_count } = await gh.api<{
     total_count: number;
     check_runs: {
+      id: number;
       name: string;
       status: string;
       conclusion: string | null;
@@ -286,8 +287,15 @@ export async function readPull(gh: GitHub, n: number, releaseVersion?: string): 
       app: { id: number };
     }[];
   }>('GET', `/commits/${pr.headRefOid}/check-runs?filter=latest&per_page=100`);
-  if (total_count > runs.length) throw new Error('Too many checks to verify.');
-  const started = runs
+  if (total_count > all.length) throw new Error('Too many checks to verify.');
+  // Editing the title or reopening the pull request runs a required check again on the same commit. Like
+  // on GitHub, the newest run counts, also while it is still going.
+  const runs = all.filter(
+    (r) =>
+      !REQUIRED.includes(r.name) ||
+      !all.some((n) => n.name === r.name && n.app.id === r.app.id && n.id > r.id),
+  );
+  const started = all
     .filter((r) => r.app.id === 15368 && REQUIRED.includes(r.name) && r.started_at)
     .map((r) => Date.parse(r.started_at!));
   const ready = Date.parse(pr.timelineItems.nodes[0]?.createdAt ?? pr.createdAt);

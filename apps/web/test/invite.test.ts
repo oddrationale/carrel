@@ -24,7 +24,9 @@ beforeAll(async () => {
   const address = server.httpServer!.address();
   if (!address || typeof address === 'string') throw new Error('The test server did not start');
   url = `http://127.0.0.1:${address.port}/invite`;
-  browser = await chromium.launch({ args: ['--no-sandbox'] });
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || chromium.executablePath(),
+  });
 }, 30_000);
 
 afterAll(async () => {

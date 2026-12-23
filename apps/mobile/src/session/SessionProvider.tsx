@@ -40,6 +40,8 @@ interface SessionContextValue {
   signIn: (baseUrl: string, email: string, password: string) => Promise<User>;
   /** With a one-time code, and with a new password if one is given. */
   signInWithCode: (baseUrl: string, code: string, newPassword?: string) => Promise<User>;
+  /** With the 6 digits from an email, and what asking for it returned. */
+  signInWithEmailCode: (baseUrl: string, request: string, code: string) => Promise<User>;
   signOut: () => Promise<void>;
   /**
    * Point this phone at a new address for the same server (a new domain, say).
@@ -178,6 +180,19 @@ export function SessionProvider({
       ),
     [signedIn],
   );
+  const signInWithEmailCode = useCallback(
+    async (baseUrl: string, request: string, code: string) =>
+      signedIn(
+        baseUrl,
+        await clientFor(baseUrl).signInWithEmailCode({
+          request,
+          code,
+          kind: 'device',
+          deviceName: deviceName(),
+        }),
+      ),
+    [signedIn],
+  );
 
   const signOut = useCallback(async () => {
     if (session) {
@@ -222,6 +237,7 @@ export function SessionProvider({
       clientFor: (u) => clientFor(u),
       signIn,
       signInWithCode,
+      signInWithEmailCode,
       signOut,
       moveServer,
     }),
@@ -234,6 +250,7 @@ export function SessionProvider({
       client,
       signIn,
       signInWithCode,
+      signInWithEmailCode,
       signOut,
       moveServer,
     ],

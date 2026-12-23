@@ -21,6 +21,8 @@ export const KEYS = {
   serverUrl: 'carrel.serverUrl',
   token: 'carrel.token',
   user: 'carrel.user',
+  /** A code by email that was asked for: PendingEmail in app/sign-in.tsx */
+  pendingEmail: 'carrel.pendingEmail',
   theme: 'carrel.theme',
   readerTheme: 'carrel.readerTheme',
   readerFontSize: 'carrel.readerFontSize',

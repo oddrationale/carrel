@@ -1,3 +1,4 @@
+import { ApiError } from '@carrel/client';
 import type { BooksQuery, BookSummary, Job, PatchSettingsRequest, Settings } from '@carrel/client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -171,6 +172,20 @@ export function useDevices() {
   const { client } = useSession();
   const key = useKey();
   return useQuery({ queryKey: [key, 'devices'], queryFn: () => client.devices() });
+}
+
+/** One's email address, and whether passwords are on. Servers from before level 3 don't have it. */
+export function useSignInSettings() {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'sign-in'],
+    queryFn: () =>
+      client.signInSettings().catch((e: unknown) => {
+        if (e instanceof ApiError && e.isNotFound) return null;
+        throw e;
+      }),
+  });
 }
 
 /** What agents changed with a token, newest first. */

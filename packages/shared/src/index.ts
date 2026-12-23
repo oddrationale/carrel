@@ -19,3 +19,4 @@ export { parseMarkdown, parseInline, inlineText } from './markdown.js';
 export type { MdBlock, MdInline } from './markdown.js';
 
 export * from './version.js';
+export * from './time-zone.js';

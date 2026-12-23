@@ -10,7 +10,7 @@ import type {
   StudyStats,
   StudySummary,
 } from '@carrel/shared';
-import { formatDurationLabel } from '@carrel/shared';
+import { addDays, formatDurationLabel, startOfDay } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { publish } from '../lib/events.js';
 import {
@@ -36,14 +36,7 @@ import {
   type Schedule,
 } from '../lib/fsrs.js';
 import { getSettings } from './settings.js';
-
-const TZ = process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-
-export function startOfDay(now = new Date()): Date {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
+import { studyDay, type StudyDay } from './study-day.js';
 
 /** A card, and how it goes for the viewer. */
 interface CardRow {
@@ -194,9 +187,10 @@ export function cardsChanged(ctx: PersonCtx, c: { bookId: string }) {
 export async function newAllowance(ctx: PersonCtx, now = new Date()): Promise<number> {
   const { sql } = ctx;
   const settings = await getSettings(ctx);
+  const { start } = await studyDay(ctx, now);
   const [row] = await sql<{ n: number }[]>`
     select count(distinct lr.card_id)::int as n from ${live(ctx)} lr
-    where lr.state_before = 0 and lr.reviewed_at >= ${startOfDay(now)}`;
+    where lr.state_before = 0 and lr.reviewed_at >= ${start}`;
   return Math.max(0, settings.newCardsPerDay - (row?.n ?? 0));
 }
 
@@ -377,13 +371,14 @@ async function queue(ctx: PersonCtx, deckId: string | undefined, now: Date) {
 async function doneToday(ctx: PersonCtx, deckId: string | undefined, now: Date) {
   const { sql } = ctx;
   const deckFilter = inDeck(ctx, deckId);
+  const { start } = await studyDay(ctx, now);
   const [row] = await sql<{ total: number; first_try: number; again: number }[]>`
     with today as (
       select lr.card_id, lr.rating, lr.id,
         row_number() over (partition by lr.card_id order by lr.id) as first_rank,
         row_number() over (partition by lr.card_id order by lr.id desc) as last_rank
       from ${live(ctx)} lr join cards c on c.id = lr.card_id
-      where lr.reviewed_at >= ${startOfDay(now)} ${deckFilter}
+      where lr.reviewed_at >= ${start} ${deckFilter}
     )
     select count(distinct card_id)::int as total,
       count(*) filter (where first_rank = 1 and rating > 1)::int as first_try,
@@ -493,48 +488,38 @@ export async function studySummary(ctx: PersonCtx, now = new Date()): Promise<St
   return out;
 }
 
-function localDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+/** Days from `from` to `to`, counted from today, and when each starts. */
+function daysAround(day: StudyDay, from: number, to: number) {
+  const days = Array.from({ length: to - from + 1 }, (_, i) => addDays(day.today, from + i));
+  return { days, starts: days.map((d) => startOfDay(day.zone, d).toISOString()) };
 }
 
 export async function studyStats(ctx: PersonCtx, now = new Date()): Promise<StudyStats> {
   const { sql } = ctx;
-  const today = startOfDay(now);
-  const d30 = new Date(today.getTime() - 29 * 86400_000);
-  const d120 = new Date(today.getTime() - 119 * 86400_000);
+  const day = await studyDay(ctx, now);
+  const past = daysAround(day, -119, 0);
+  const ahead = daysAround(day, 0, 14);
+  const d30 = past.starts.at(-30)!;
   const [agg] = await sql<
     { today: number; d30: number; ms_today: number; ret_n: number; ret_ok: number }[]
   >`
     select
-      count(*) filter (where reviewed_at >= ${today})::int as today,
+      count(*) filter (where reviewed_at >= ${day.start})::int as today,
       count(*) filter (where reviewed_at >= ${d30})::int as d30,
-      coalesce(sum(duration_ms) filter (where reviewed_at >= ${today}), 0)::float8 as ms_today,
+      coalesce(sum(duration_ms) filter (where reviewed_at >= ${day.start}), 0)::float8 as ms_today,
       count(*) filter (where reviewed_at >= ${d30} and state_before = 2)::int as ret_n,
       count(*) filter (where reviewed_at >= ${d30} and state_before = 2 and rating > 1)::int as ret_ok
     from ${live(ctx)} lr`;
-  const days = await sql<{ d: string }[]>`
-    select distinct to_char((reviewed_at at time zone ${TZ})::date, 'YYYY-MM-DD') as d
-    from ${live(ctx)} lr where reviewed_at >= ${d120} order by d`;
-  const dueRows = await sql<{ due: Date }[]>`
-    select c.due from ${cardsOf(ctx)} c join books b on b.id = c.book_id and ${inLibrary(ctx, 'b')}
-    where not c.suspended and c.state > 0 and c.due < ${new Date(today.getTime() + 14 * 86400_000)}`;
-  const forecast: { date: string; count: number }[] = [];
-  const index = new Map<string, number>();
-  for (let i = 0; i < 14; i++) {
-    const d = new Date(today);
-    d.setDate(d.getDate() + i);
-    const key = localDate(d);
-    index.set(key, i);
-    forecast.push({ date: key, count: 0 });
-  }
-  for (const r of dueRows) {
-    const key = r.due < today ? localDate(today) : localDate(r.due);
-    const i = index.get(key);
-    if (i !== undefined) forecast[i]!.count++;
-  }
+  // width_bucket: how many of these days had started by then.
+  const studied = await sql<{ n: number }[]>`
+    select distinct width_bucket(reviewed_at, ${past.starts}::timestamptz[]) as n
+    from ${live(ctx)} lr where reviewed_at >= ${past.starts[0]!} order by n`;
+  // Today's count has what was due earlier too.
+  const due = await sql<{ n: number; count: number }[]>`
+    select width_bucket(c.due, ${ahead.starts.slice(1)}::timestamptz[]) as n, count(*)::int as count
+    from ${cardsOf(ctx)} c join books b on b.id = c.book_id and ${inLibrary(ctx, 'b')}
+    where not c.suspended and c.state > 0 and c.due < ${ahead.starts[14]!} group by n`;
+  const counts = new Map(due.map((r) => [r.n, r.count]));
   const retN = agg?.ret_n ?? 0;
   return {
     reviewsToday: agg?.today ?? 0,
@@ -542,7 +527,7 @@ export async function studyStats(ctx: PersonCtx, now = new Date()): Promise<Stud
     retention30d: retN ? (agg?.ret_ok ?? 0) / retN : 0,
     retentionSamples: retN,
     minutesToday: Math.round((agg?.ms_today ?? 0) / 60000),
-    studyDays: days.map((r) => r.d),
-    forecast,
+    studyDays: studied.map((r) => past.days[r.n - 1]!),
+    forecast: ahead.days.slice(0, 14).map((date, i) => ({ date, count: counts.get(i) ?? 0 })),
   };
 }

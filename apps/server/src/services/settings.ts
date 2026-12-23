@@ -1,6 +1,7 @@
 import type { Settings, PatchSettingsRequest } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { ownSetting } from './access.js';
+import { setTimeZone, timeZoneOf } from './study-day.js';
 
 export const DEFAULT_SETTINGS: Settings = { newCardsPerDay: 20, theme: 'system' };
 
@@ -14,6 +15,8 @@ export async function getSettings(ctx: PersonCtx): Promise<Settings> {
     if (r.key === 'theme' && (r.value === 'system' || r.value === 'light' || r.value === 'dark'))
       s.theme = r.value;
   }
+  const timeZone = await timeZoneOf(ctx);
+  if (timeZone) s.timeZone = timeZone;
   return s;
 }
 
@@ -29,5 +32,7 @@ export async function patchSettings(
       insert into user_settings (user_id, key, value, updated_at)
       values (${ctx.viewer.userId}::uuid, ${key}, ${ctx.sql.json(value as never)}, now())
       on conflict (user_id, key) do update set value = excluded.value, updated_at = now()`;
+  if (patch.timeZone) await setTimeZone(ctx, patch.timeZone);
+  if (patch.deviceTimeZone) await setTimeZone(ctx, patch.deviceTimeZone, { first: true });
   return getSettings(ctx);
 }

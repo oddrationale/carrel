@@ -6,6 +6,7 @@
  * Framework-free: only depends on zod, so it works in Node, Vite and React Native.
  */
 import { z } from 'zod';
+import { knownTimeZone } from './time-zone.js';
 
 export const API_PREFIX = '/api/v1';
 
@@ -483,9 +484,16 @@ export const StudyStats = z.object({
 export const Theme = z.enum(['system', 'light', 'dark']);
 export const NewCardsPerDay = z.union([z.literal(10), z.literal(20), z.literal(30)]);
 
+const TimeZone = z
+  .string()
+  .max(64)
+  .refine((name) => knownTimeZone(name) !== undefined, 'This server doesn’t know that time zone.');
+
 export const Settings = z.object({
   newCardsPerDay: NewCardsPerDay,
   theme: Theme,
+  /** Whose midnight starts this person's study day ("Europe/Paris"). Missing until an app said so: the server's. */
+  timeZone: z.string().optional(),
 });
 
 export const User = z.object({ id, name: z.string(), email: z.string() });
@@ -794,6 +802,10 @@ export const JobsResponse = z.object({ items: z.array(Job) });
 export const PatchSettingsRequest = z.object({
   newCardsPerDay: NewCardsPerDay.optional(),
   theme: Theme.optional(),
+  /** Change it. */
+  timeZone: TimeZone.optional(),
+  /** The zone of the device that asks. Only counts for someone who has none yet. */
+  deviceTimeZone: TimeZone.optional(),
 });
 
 export const DecksResponse = z.object({ items: z.array(DeckSummary) });

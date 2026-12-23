@@ -67,19 +67,10 @@ const over = () =>
 const wrong = () =>
   badRequest('That isn’t the code from the email. Check it and try again.', 'wrong_code');
 
-/** The address a code was asked for, for counting tries; it says nothing about whether there's an account. */
-export async function askedFor(
-  app: AppCtx,
-  request: string,
-): Promise<{ email: string; userId: string | null }> {
-  const [r] = await app.sql<{ email: string; user_id: string | null }[]>`
-    select email, user_id from sign_in_codes
-    where request_hash = ${hashToken(request)} and kind = 'email' and expires_at > now() limit 1`;
-  if (!r) throw over();
-  return { email: r.email, userId: r.user_id };
-}
-
-/** Try a 6-digit code. Counted before it's compared, so many tries at once don't get more of them. */
+/**
+ * Try a 6-digit code. Counted before it's compared, so many tries at once don't get more of them. The count is
+ * the code's own: a guess costs whoever asked for that email one of its five tries and nobody else anything.
+ */
 async function tryShort(app: AppCtx, kind: Kind, request: string, code: string) {
   const rows = await app.sql<{ id: string; user_id: string | null; short_hash: string }[]>`
     update sign_in_codes set tries = tries + 1

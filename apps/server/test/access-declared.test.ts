@@ -162,7 +162,6 @@ describe('the viewer', () => {
         'oauth.tokenRequest',
         'people.personById',
         'email-codes.anyoneByEmail',
-        'email-codes.askedFor',
         'email-codes.makeEmailCode',
         'email-codes.personByEmail',
         'email-codes.signInWithEmailCode',

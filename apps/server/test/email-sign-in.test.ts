@@ -235,6 +235,8 @@ describe('an email to sign in with', () => {
       expect(rows).not.toContain(secret);
       expect(logged).not.toContain(secret);
     }
+    // Nor anything the six digits could be worked out from by trying each of a million.
+    expect(rows).not.toContain(hashToken(code));
     await enter(request, code);
     expect(logged).toContain('signed in with a code from an email');
     expect(logged).not.toContain(owner.email);
@@ -362,6 +364,23 @@ describe('from outside', () => {
     expect(new Set(mail.received.flatMap((m) => m.to))).toEqual(new Set([owner.email]));
   });
 
+  it('a code for an address without an account answers like a wrong one, even when it is right', async () => {
+    const made = await makeEmailCode(ctx, {
+      kind: 'email',
+      email: 'nobody@example.test',
+      userId: null,
+    });
+    const see = ({ status, code, message }: Awaited<ReturnType<typeof call>>) => [
+      status,
+      code,
+      message,
+    ];
+    const wrong = see(await enter(made.request, otherThan(made.short)));
+    expect(wrong.slice(0, 2)).toEqual([400, 'wrong_code']);
+    expect(see(await enter(made.request, made.short))).toEqual(wrong);
+    expect((await useCode(made.long)).code).toBe('bad_code');
+  });
+
   it('the answer doesn’t wait for the mail server, whatever that does', async () => {
     for (const mode of [{ silent: true }, { delayMs: 200 }, { answer: { 'RCPT TO': '550 No' } }]) {
       mail.reset(mode);
@@ -460,15 +479,21 @@ describe('asking again and again', () => {
     expect(mail.received).toHaveLength(13);
   });
 
-  it('strangers can send no more than ten a day', async () => {
+  it('strangers can send no more than six a day, and a place where Carrel is in use ten', async () => {
+    await call('GET', 'me', undefined, { ...as(), from: '192.0.2.1' });
     let sent = 0;
+    let home = 0;
     for (let quarter = 0; quarter < 12; quarter++) {
       sent += await many(4, (i) => stranger(quarter * 4 + i));
+      home += await many(6, () => ({ from: '192.0.2.1' }));
+      // The clock moves on once they have all come: the mail library looks at it too, for how long it waits.
       vi.mocked(Date.now).mockRestore?.();
+      await mail.next(sent + home);
       later((quarter + 1) * 15 * 60_000 + 1000);
     }
-    expect(sent).toBe(10);
-    await mail.next(10);
+    expect([sent, home]).toEqual([6, 10]);
+    expect(logged).toContain('enough to this address for now');
+    expect(logged).not.toContain(owner.email);
   });
 
   it('one caller can’t ask for many addresses', async () => {
@@ -519,43 +544,64 @@ describe('asking again and again', () => {
     }
   });
 
-  it('strangers can’t guess code after code, and the link still works', async () => {
+  it('a stranger’s wrong codes use up the stranger’s own emails, and stop nobody else’s code', async () => {
+    // Someone on a new device in a new place, and a stranger who knows their address and has many of their own.
+    const mine = await asked(stranger(1));
     let wrong = 0;
-    const tryAll = async (i: number) => {
-      const from = stranger(i);
-      const { json } = await askFor(owner.email, from);
-      for (let n = 0; n < 5; n++) {
-        const res = await enter(json.request, 'x', from);
+    for (let i = 2; i < 8; i++) {
+      const { status, json } = await askFor(owner.email, stranger(i));
+      if (status !== 200) continue;
+      for (let n = 0; n < 12; n++) {
+        const res = await enter(json.request, otherThan(mine.code), stranger(100 + i * 12 + n));
         if (res.code === 'wrong_code') wrong++;
-        else return res;
+        else expect(res).toMatchObject({ status: 400, code: 'code_over' });
       }
-      return null;
-    };
-    for (let i = 0; i < 3; i++) await tryAll(i);
-    vi.mocked(Date.now).mockRestore?.();
-    later(16 * 60_000);
-    await tryAll(3);
-    const stopped = await tryAll(4);
-    expect(wrong).toBe(20);
-    expect(stopped).toMatchObject({ status: 429, code: 'too_many_failures' });
-    expect(stopped!.message).toContain('Open the link');
-    await mail.next(5);
-    const { request, code, link } = await asked(stranger(5));
-    expect((await enter(request, code, stranger(5))).status).toBe(429);
-    expect((await useCode(link, stranger(5))).status).toBe(200);
-    // Not where Carrel is in use.
-    await call('GET', 'me', undefined, { ...as(), from: '192.0.2.1' });
-    const home = await asked({ from: '192.0.2.1' });
-    expect((await enter(home.request, home.code, { from: '192.0.2.1' })).status).toBe(200);
+    }
+    // Two more emails could be asked for, with five tries each.
+    expect(wrong).toBe(10);
+    expect(logged).toContain('wrong code from an email');
+    expect((await enter(mine.request, mine.code, stranger(1))).status).toBe(200);
   });
 
-  it('is refused when it is large', async () => {
-    const res = await app.request('/api/v1/auth/login/email', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'content-length': '20000' },
-      body: JSON.stringify({ email: owner.email, x: 'x'.repeat(20_000) }),
-    });
-    expect(res.status).toBe(413);
+  it('strangers get thirty guesses a day at an address: five for each of six emails', async () => {
+    let wrong = 0;
+    for (let quarter = 0; quarter < 12; quarter++) {
+      for (let i = 0; i < 4; i++) {
+        const from = stranger(quarter * 4 + i);
+        const { status, json } = await askFor(owner.email, from);
+        for (let n = 0; status === 200 && n < 7; n++)
+          if ((await enter(json.request, 'x', from)).code === 'wrong_code') wrong++;
+      }
+      vi.mocked(Date.now).mockRestore?.();
+      later((quarter + 1) * 15 * 60_000 + 1000);
+    }
+    expect(wrong).toBe(30);
+  });
+
+  it('asking again on the same screen gives another code, not more tries for each', async () => {
+    const first = await asked();
+    const again = await asked({ request: first.request });
+    const third = await asked({ request: first.request });
+    const other = [first.code, again.code, third.code];
+    const never = ['000000', '111111', '222222', '333333', '444444', '555555'].filter(
+      (c) => !other.includes(c),
+    );
+    for (let n = 0; n < 5; n++)
+      expect((await enter(first.request, never[n]!)).code).toBe('wrong_code');
+    for (const code of other) expect((await enter(first.request, code)).code).toBe('code_over');
+    // The links can't be guessed, so they still work.
+    expect((await useCode(third.link)).status).toBe(200);
+  });
+
+  it('is refused when it is large, and so is a large code', async () => {
+    for (const to of ['auth/login/email', 'auth/login/email/code']) {
+      const res = await app.request(`/api/v1/${to}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': '20000' },
+        body: JSON.stringify({ email: owner.email, x: 'x'.repeat(20_000) }),
+      });
+      expect(res.status, to).toBe(413);
+    }
   });
 });
 
@@ -587,6 +633,30 @@ describe('one’s own address', () => {
     await quiet();
     expect(mail.received).toHaveLength(1);
     await asked();
+  });
+
+  it('isn’t confirmed with a code that is over', async () => {
+    await ctx.sql`update users set email_confirmed_at = null`;
+    const { json } = await send(owner.email);
+    const code = codeOf(await mail.next());
+    await ctx.sql`update sign_in_codes set expires_at = now() - interval '1 second'`;
+    expect((await confirm(json.request, code)).code).toBe('code_over');
+    expect(await settings()).toMatchObject({ emailConfirmed: false });
+  });
+
+  it('kept with capitals from before is still the same address: no new sign-in, nobody told', async () => {
+    const kept = owner.email.replace(/^./, (c) => c.toUpperCase());
+    expect(kept).not.toBe(owner.email);
+    await ctx.sql`update users set email = ${kept}, email_confirmed_at = null where id = ${owner.id}`;
+    await ctx.sql`update sessions set created_at = now() - interval '61 minutes'`;
+    const { status, json } = await send(owner.email);
+    expect(status).toBe(200);
+    expect((await confirm(json.request, codeOf(await mail.next()))).status).toBe(200);
+    expect(await settings()).toMatchObject({ email: kept, emailConfirmed: true });
+    await quiet();
+    expect(mail.received).toHaveLength(1);
+    // And it gets the emails to sign in with.
+    await asked({}, 2);
   });
 
   it('changes when the new one is confirmed; the old one is told, and is no way in any more', async () => {
@@ -623,6 +693,9 @@ describe('one’s own address', () => {
     const link = await makeRecoveryCode(system(ctx), owner.id);
     const { json } = await useCode(link);
     expect((await send('new@example.test', { bearer: json.token })).status).toBe(200);
+    // It is the device asking that counts, not that someone signed in somewhere.
+    expect((await send('newer@example.test')).code).toBe('sign_in_again');
+    expect((await send('newer@example.test', as(other))).code).toBe('sign_in_again');
   });
 
   it('can’t become one that someone else has, and only their mailbox learns that', async () => {
@@ -677,6 +750,19 @@ describe('one’s own address', () => {
     expect(await test()).toMatchObject({ status: 429, code: 'too_many_emails' });
   });
 
+  it('tells the old address of a change only while the server has emails left for the day', async () => {
+    const config = { ...ctx.config, publicUrl: ORIGIN, mail: mail.config() };
+    const mailer = new Mailer(config.mail);
+    for (let i = 1; i < MOST_A_DAY; i++) mailer.take('known');
+    const on = { ...as(), on: createApp({ ...ctx, config, mailer }) };
+    const { json } = await send('new@example.test', on);
+    expect((await confirm(json.request, codeOf(await mail.next()), on)).status).toBe(200);
+    expect((await settings()).email).toBe('new@example.test');
+    await quiet();
+    expect(mail.received).toHaveLength(1);
+    expect(logged).toContain('enough for 24 hours');
+  });
+
   it('has a limit, for each person', async () => {
     const all = [];
     for (let i = 0; i < 7; i++) all.push((await send(`new-${i}@example.test`)).status);
@@ -705,6 +791,9 @@ describe('turning passwords off', () => {
   };
 
   it('needs an address that is confirmed and has been signed in with, and the owner', async () => {
+    // A link made on the server signs in, but shows nothing about email.
+    expect((await useCode(await makeRecoveryCode(system(ctx), owner.id))).status).toBe(200);
+    expect(await settings()).toMatchObject({ emailUsed: false });
     expect(await turn(false)).toMatchObject({ status: 409, code: 'email_not_tried' });
     await ctx.sql`update users set email_used_at = now(), email_confirmed_at = null`;
     expect((await turn(false)).code).toBe('email_not_tried');
@@ -716,6 +805,18 @@ describe('turning passwords off', () => {
     expect((await turn(false)).status).toBe(200);
     expect(await settings()).toMatchObject({ passwords: false, passwordsOff: true });
     expect((await turn(true, as(other))).status).toBe(403);
+  });
+
+  it('can be done after signing in with the code from an email, or with its link', async () => {
+    for (const how of ['code', 'link']) {
+      await ctx.sql`update users set email_used_at = null`;
+      const mine = await asked();
+      const res = how === 'code' ? await enter(mine.request, mine.code) : await useCode(mine.link);
+      expect(res.status, how).toBe(200);
+      expect(await settings()).toMatchObject({ emailUsed: true });
+      expect((await turn(false)).status, how).toBe(200);
+      expect((await turn(true)).status).toBe(200);
+    }
   });
 
   it('refuses them everywhere, and leaves who is signed in, agents and email', async () => {

@@ -4,6 +4,10 @@
  * Anyone can ask for an email here, so there are limits: on asking from one place, on what one address gets, and
  * on what strangers can use of the server's emails for a day (services/mail.ts). Browsers an account has signed in
  * with and places where Carrel is in use are counted apart, so that a stranger can't keep its owner out.
+ *
+ * Wrong 6-digit codes are counted on the code they were tried for and nowhere else (five each), so nobody's
+ * wrong ones stop someone else's code from working. How many can be guessed at is how many emails an address
+ * can be sent: see `asksByStrangers` below.
  */
 import type { Context } from 'hono';
 import { getCookie } from 'hono/cookie';
@@ -27,7 +31,6 @@ import { log } from '../lib/log.js';
 import type { RecentAddresses } from '../lib/recent-addresses.js';
 import type { AppCtx } from '../services/context.js';
 import {
-  askedFor,
   confirmEmail,
   EMAIL_CODE_MINUTES,
   makeEmailCode,
@@ -75,14 +78,14 @@ export function emailRoutes(
 ) {
   const r = newRouter();
   const asksFrom = limits(10, 15 * MINUTES, 40);
-  const asksByStrangers = limits(3, 15 * MINUTES, 10);
-  const asksByKnown = limits(5, 15 * MINUTES, 20);
+  // These are also what limits guessing: every email's 6-digit code takes five tries, so strangers get
+  // 6 × 5 = 30 guesses a day at one address, each one in a million. A year of that, with six emails to the
+  // address every day, finds a code about once in a hundred times.
+  const asksByStrangers = limits(3, 15 * MINUTES, 6);
+  const asksByKnown = limits(5, 15 * MINUTES, 10);
   const asksInApp = limits(5, 60 * MINUTES, 10);
-  // Each email's 6-digit code takes five tries. This is for whoever asks for one email after the other.
-  const wrongByStrangers = new RateLimiter(20, 7 * DAY);
-  const wrongByKnown = new RateLimiter(50, DAY);
 
-  const tooMany = (message: string, code = 'too_many_emails') => new HttpError(429, code, message);
+  const tooMany = (message: string) => new HttpError(429, 'too_many_emails', message);
   const mailer = () => {
     if (!app.mailer)
       throw badRequest('This server can’t send email. Sign in another way.', 'no_email');
@@ -160,26 +163,15 @@ export function emailRoutes(
       onlyOwnPages(app, c);
       const tried = tryCode(c);
       const body = c.req.valid('json');
-      const asked = await askedFor(app, body.request);
-      const by = askedBy(c, asked.email, asked.userId);
-      const wrong = by.known ? wrongByKnown : wrongByStrangers;
-      // Counted before it's compared, so many tries at once don't slip through.
-      if (!wrong.hit(by.key)) {
-        log.warn('code from an email refused: too many wrong ones for this account', {
-          address: clientAddress(c, app.config.trustedProxies),
-        });
-        throw tooMany(
-          'Too many wrong codes for this address. Open the link in the email instead.',
-          'too_many_failures',
-        );
-      }
       const device = deviceOf(c, body);
-      const { token, user } = await signInWithEmailCode(app, body, device);
-      wrong.undo(by.key);
-      tried.right();
-      log.info('signed in with a code from an email', {
-        address: clientAddress(c, app.config.trustedProxies),
+      const address = clientAddress(c, app.config.trustedProxies);
+      const { token, user } = await signInWithEmailCode(app, body, device).catch((e: unknown) => {
+        if (e instanceof HttpError && e.code === 'wrong_code')
+          log.warn('wrong code from an email', { address });
+        throw e;
       });
+      tried.right();
+      log.info('signed in with a code from an email', { address });
       return c.json(signedIn(c, device, token, user), 200);
     },
   );

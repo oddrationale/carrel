@@ -102,6 +102,16 @@ describe('an email', () => {
     );
     expect(mail.html).not.toMatch(/<b>|<i>/);
     expect(mail.text).toContain('<i>');
+    // Also where a link goes.
+    const linked = compose(config, {
+      about: 'x',
+      subject: 'x',
+      intro: 'x',
+      link: { label: '<u>', url: 'https://books.example.com/code#"><u>' },
+      notes: [],
+    });
+    expect(linked.html).not.toMatch(/<u>|#">/);
+    expect(linked.html.match(/<a /g)).toHaveLength(1);
   });
 });
 

@@ -29,7 +29,7 @@ import { bringBack, listPeople, removePerson } from '../src/services/people.js';
 import { getProgress } from '../src/services/progress.js';
 import { search } from '../src/services/search.js';
 import { DEFAULT_SETTINGS, getSettings } from '../src/services/settings.js';
-import { makeHelpCode } from '../src/services/sign-in.js';
+import { makeHelpCode, turnPasswordsOff } from '../src/services/sign-in.js';
 import {
   addSource,
   browse,
@@ -287,6 +287,18 @@ const FOR_THE_SERVER: Record<string, (c: PersonCtx, l: FullLibrary) => Promise<u
   'people.listPeople': (c) => listPeople(c),
   'people.removePerson': (c) => removePerson(c, ids.third),
   'people.bringBack': (c) => bringBack(c, ids.third),
+  'sign-in.turnPasswordsOff': (c) =>
+    turnPasswordsOff({
+      ...c,
+      config: {
+        ...c.config,
+        mail: {
+          host: 'example.com',
+          port: 465,
+          from: { name: 'Carrel', address: 'books@example.com' },
+        },
+      },
+    }),
   'sign-in.makeHelpCode': (c) => makeHelpCode(c, ids.third),
   'invitations.listInvitations': (c) => listInvitations(c),
   'invitations.invite': (c) => invite(c, { name: 'Queequeg', email: 'queequeg@example.test' }),
@@ -313,12 +325,16 @@ describe('what only the person who runs the server may do', () => {
     );
     expect(checking.sort()).toEqual(Object.keys(FOR_THE_SERVER).sort());
 
+    // Everyone has tried email, so only the role decides whether passwords may be turned off.
+    await ctx.sql`update users set email_confirmed_at=now(), email_used_at=now()`;
     const before = await everything();
     for (const [name, use] of Object.entries(FOR_THE_SERVER))
       await expect(use(other.ctx, library), name).rejects.toThrow(ONLY);
     expect(await backupStatus(other.ctx, library.backup)).toBeNull();
     expect(await everything()).toEqual(before);
     for (const [name, use] of Object.entries(FOR_THE_SERVER)) {
+      if (name === 'sign-in.turnPasswordsOff')
+        await ctx.sql`update users set email_confirmed_at=now(), email_used_at=now()`;
       // For the owner each one works, so that the refusals above are about the person.
       await use(owner.ctx, library).catch((e: unknown) => {
         throw new Error(`${name} for the owner: ${String(e)}`);

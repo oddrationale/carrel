@@ -98,6 +98,11 @@ description = "Deploy the server through the hosting platform's deploy webhook (
 dir = "{{config_root}}/apps/admin"
 run = "node --import vite-plus/register src/admin.ts deploy"
 
+[tasks."check:live"]
+description = "Look at the live server in a headless browser without changing anything on it, and prove it; -- --titles names the books"
+dir = "{{config_root}}/apps/admin"
+run = "node --import vite-plus/register src/live/check.ts"
+
 [tasks."emulator:ui"]
 description = "Drive the app on the emulator over adb: mise run emulator:ui -- texts | tap <text> | type <text> | clear | shot <file>"
 dir = "{{config_root}}/apps/admin"

@@ -1,0 +1,231 @@
+/** The pages a live check opens, each in a tab of its own. Everything goes through `base`. */
+import type { Browser, ConsoleMessage, Page } from 'playwright-core';
+import { REFUSED } from './guard.js';
+
+export interface TabResult {
+  name: string;
+  ok: boolean;
+  detail: string;
+  ms: number;
+}
+
+export interface WalkOptions {
+  browser: Browser;
+  /** The server as the browser sees it: the guard's address. */
+  base: string;
+  /** Saves a screenshot under this name. */
+  shot: (page: Page, name: string) => Promise<void>;
+}
+
+/** Console and page errors by tab, without the ones that come from the guard's own refusals. */
+export class Problems {
+  readonly all: { tab: string; text: string }[] = [];
+
+  watch(page: Page, tab: string, expected: (m: ConsoleMessage) => boolean = () => false) {
+    page.on('pageerror', (e) => this.all.push({ tab, text: `page error: ${e.message}` }));
+    page.on('console', (m) => {
+      if (m.type() !== 'error' || isRefusal(m.text()) || expected(m)) return;
+      this.all.push({ tab, text: `console: ${m.text()}` });
+    });
+  }
+}
+
+/** "Failed to load resource: the server responded with a status of 423 (Locked)" */
+export const isRefusal = (text: string) =>
+  new RegExp(`^Failed to load resource: .*\\bstatus of ${REFUSED}\\b`).test(text);
+
+/** Opens a tab, does something in it, takes a screenshot, and always closes it. */
+export async function inTab(
+  { browser, shot }: WalkOptions,
+  problems: Problems,
+  name: string,
+  fn: (page: Page) => Promise<string>,
+  expected?: (m: ConsoleMessage) => boolean,
+): Promise<TabResult> {
+  const started = Date.now();
+  const done = (ok: boolean, detail: string) => ({ name, ok, detail, ms: Date.now() - started });
+  // A context each: the tabs don't share audio, settings or the browser's connections per address.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(15_000);
+    problems.watch(page, name, expected);
+    try {
+      const detail = await fn(page);
+      await shot(page, name);
+      return done(true, detail);
+    } catch (e) {
+      await shot(page, name).catch(() => {});
+      return done(false, firstLine(e));
+    } finally {
+      // Closing is part of the check: this is when the web app saves the place.
+      await page.close();
+    }
+  } catch (e) {
+    return done(false, firstLine(e));
+  } finally {
+    await context.close().catch(() => {});
+  }
+}
+
+export const firstLine = (e: unknown) =>
+  (e instanceof Error ? e.message : String(e)).split('\n')[0]!.slice(0, 300);
+
+function must(ok: unknown, message: string): asserts ok {
+  if (!ok) throw new Error(message);
+}
+
+export async function signInAndLibrary(
+  page: Page,
+  base: string,
+  login: { email: string; password: string },
+): Promise<string> {
+  await page.goto(`${base}/`);
+  await page.fill('#email', login.email);
+  await page.fill('#password', login.password);
+  await page.click('button[type=submit]');
+  const alert = page.getByRole('alert').first();
+  await Promise.race([
+    page.waitForURL((u) => u.pathname === '/'),
+    alert.waitFor().then(async () => {
+      throw new Error(`Signing in failed: ${await alert.innerText()}`);
+    }),
+  ]);
+  const tiles = page.locator('.cv-slot');
+  await tiles.first().waitFor();
+  const covers = () =>
+    page.evaluate(() => {
+      const images = Array.from(document.querySelectorAll<HTMLImageElement>('.cv-slot img')).filter(
+        (i) => {
+          const b = i.getBoundingClientRect();
+          return b.width > 0 && b.top < innerHeight && b.bottom > 0 && b.left < innerWidth;
+        },
+      );
+      return {
+        images: images.length,
+        loaded: images.filter((i) => i.complete && i.naturalWidth > 0).length,
+      };
+    });
+  let seen = await covers();
+  for (let i = 0; i < 75 && (!seen.images || seen.loaded < seen.images); i++) {
+    await page.waitForTimeout(200);
+    seen = await covers();
+  }
+  must(seen.images > 0, 'No covers on the screen.');
+  must(
+    seen.loaded === seen.images,
+    `${seen.images - seen.loaded} of ${seen.images} covers didn’t load.`,
+  );
+  return `${seen.loaded} covers on the screen`;
+}
+
+export async function bookPage(page: Page, base: string, bookId: string, title: string) {
+  await page.goto(`${base}/books/${bookId}`);
+  await page.getByRole('heading', { level: 1, name: title, exact: true }).waitFor();
+  await page.getByTestId('read-btn').or(page.getByTestId('listen-btn')).first().waitFor();
+  return 'title and buttons show';
+}
+
+/** Opens a page of the app and waits for its heading and for one thing on it. */
+export async function plainPage(
+  page: Page,
+  base: string,
+  path: string,
+  h1: string,
+  testId: string,
+) {
+  await page.goto(`${base}${path}`);
+  await page.getByRole('heading', { level: 1, name: h1, exact: true }).waitFor();
+  await page.getByTestId(testId).first().waitFor();
+  return 'shows';
+}
+
+async function openReader(page: Page, base: string, editionId: string, query = '') {
+  await page.goto(`${base}/read/${editionId}${query}`);
+  const place = page.getByTestId('reader-footer').filter({ hasText: /% of book/ });
+  const failed = page.getByText('This book couldn’t be opened');
+  await place.or(failed).first().waitFor({ timeout: 40_000 });
+  must(!(await failed.isVisible()), 'The reader says the book couldn’t be opened.');
+}
+
+/** What is on the page of the book: read from the reader itself, as the text is in frames. */
+const inReader = (page: Page) =>
+  page.evaluate(() => {
+    interface Renderer extends Element {
+      getContents(): { doc?: Document }[];
+    }
+    const view = document.querySelector('foliate-view') as
+      | (Element & { renderer?: Renderer })
+      | null;
+    const docs = view?.renderer?.getContents().map((c) => c.doc) ?? [];
+    return {
+      fixed: view?.renderer?.localName === 'foliate-fxl',
+      letters: docs.reduce((n, d) => n + (d?.body?.textContent?.trim().length ?? 0), 0),
+      pictures: docs.reduce((n, d) => n + (d?.querySelectorAll('img, svg, image').length ?? 0), 0),
+    };
+  });
+
+export async function ebook(
+  page: Page,
+  base: string,
+  editionId: string,
+  fixed: boolean,
+): Promise<string> {
+  await openReader(page, base, editionId);
+  // Reading on makes the app save the place, first on a timer and again when the tab closes.
+  await page.keyboard.press('PageDown');
+  await page.waitForTimeout(1000);
+  await page.keyboard.press('PageDown');
+  await page.waitForTimeout(2000);
+  const seen = await inReader(page);
+  must(seen.fixed === fixed, `Opened as ${seen.fixed ? 'a fixed-layout' : 'an ordinary'} book.`);
+  must(seen.letters + seen.pictures > 0, 'The page of the book is empty.');
+  return 'opens and turns pages';
+}
+
+/** Waits until the sound has moved on by `seconds` from wherever it starts. */
+async function plays(page: Page, seconds: number): Promise<string> {
+  const now = () =>
+    page.evaluate(() => {
+      const e = (window as unknown as { __carrelAudio?: { element: HTMLAudioElement } })
+        .__carrelAudio?.element;
+      return {
+        at: e?.currentTime ?? 0,
+        on: !!e && !e.paused && e.readyState >= 3,
+        error: e?.error?.code,
+      };
+    });
+  // Sound that has moved in ten small steps really plays: a jump to a saved place is one big step.
+  let last = await now();
+  let played = 0;
+  for (let i = 0; i < 150 && played < seconds; i++) {
+    await page.waitForTimeout(200);
+    const t = await now();
+    must(!t.error, `The browser couldn’t play the sound (error ${t.error}).`);
+    if (t.on && t.at > last.at && t.at - last.at < 1.5) played += t.at - last.at;
+    last = t;
+  }
+  must(played >= seconds, `The sound didn’t play (${played.toFixed(1)} s in 30 s).`);
+  return `played ${played.toFixed(1)} s`;
+}
+
+export async function audiobook(page: Page, base: string, editionId: string): Promise<string> {
+  await page.goto(`${base}/listen/${editionId}`);
+  await page.getByTestId('player-toggle').click();
+  return plays(page, 2.5);
+}
+
+/** `href` is a chapter with synced text, wherever the owner's own place is. */
+export async function readAlong(
+  page: Page,
+  base: string,
+  ebookEditionId: string,
+  href: string,
+): Promise<string> {
+  await openReader(page, base, ebookEditionId, `?href=${encodeURIComponent(href)}`);
+  await page.getByTestId('along-button').click();
+  await page.getByTestId('read-along-bar').waitFor();
+  const detail = await plays(page, 2.5);
+  await page.getByTestId('along-title').filter({ hasText: 'Reading along' }).waitFor();
+  return `${detail}, following the text`;
+}

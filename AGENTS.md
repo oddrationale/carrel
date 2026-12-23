@@ -56,6 +56,7 @@ mise run typecheck
 mise run test                                  # needs Docker/Podman for a throwaway Postgres; about 20 s
 mise run test:fresh                            # the same, without reusing remembered browser-test passes
 mise run admin -- check                        # a running server's settings, tokens and jobs (--help)
+mise run check:live                            # look at the live server in a browser, changing nothing
 mise run deploy                                # deploy the server through its deploy webhook and wait
 mise run emulator:ui -- texts                  # read or tap the Android app on the emulator over adb
 ```
@@ -64,6 +65,14 @@ mise run emulator:ui -- texts                  # read or tap the Android app on 
 `CARREL_PASSWORD`, or from `~/.config/carrel/admin.env`; `mise run deploy` also needs
 `CARREL_DEPLOY_WEBHOOK` (there or in `~/.config/carrel/dokploy.env`). Never put those values in the repo.
 Deploying restarts the owner's server: only deploy when the owner asks.
+
+**Check the live server in a browser only with `mise run check:live`**, after each release for example. Never
+open it with Playwright, a browser tool or a script of your own: the web app saves the reading place when a
+tab closes, and Playwright's request blocking doesn't catch that. `check:live` puts a proxy between the
+browser and the server that refuses everything but reading, signing in and signing out, and compares the
+saved places before and after. If it needs to look at something else, add that to `apps/admin/src/live`.
+It uses the same login as `mise run admin`. Its screenshots in `data/live-check/` show the owner's library, so
+don't share them; `-- --titles` prints titles, which don't belong in issues or reports either.
 
 ### Several worktrees at once
 
@@ -99,7 +108,8 @@ Before you finish, run `mise run check`, `mise run typecheck` and `mise run test
 apps/server       Hono + zod-openapi API, MCP server (src/mcp), Drizzle (Postgres), pg-boss worker
 apps/web          React 19 web app (Vite, Tailwind v4)
 apps/mobile       Expo Android app (expo-router, NativeWind), OTA updates via EAS Update
-apps/admin        owner CLI (`mise run admin`) and the emulator UI helper (`mise run emulator:ui`)
+apps/admin        owner CLI (`mise run admin`), the live check (`mise run check:live`) and the emulator UI
+                  helper (`mise run emulator:ui`)
 packages/shared   zod schemas: the API contract shared by server and clients
 packages/client   typed API client
 packages/reader   foliate-js reader bundle used by web and mobile

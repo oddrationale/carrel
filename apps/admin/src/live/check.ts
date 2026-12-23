@@ -1,0 +1,365 @@
+/**
+ * Looks at a running server in a headless browser after a release, without changing anything on it.
+ *
+ *   mise run check:live [-- --titles]
+ *
+ * The only way we check a live server. The browser reaches it through the guard (guard.ts), which
+ * refuses everything that could change something; the check then compares the saved places from before
+ * and after, and fails if one of the books it opened differs. Server and login as in config.ts. It never
+ * prints them, and book titles only when asked. Screenshots go to data/live-check/ and do show titles.
+ *
+ * Don't use Playwright's own requests (page.request, context.request) here: Node sends those, not the
+ * browser. The API is read through the guard as well.
+ */
+import { mkdirSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createClient, type BookDetail, type CarrelClient } from '@carrel/client';
+import { chromium, type Browser } from 'playwright-core';
+import { ConfigError, loadConfig, type AdminConfig } from '../config.js';
+import { epubs, findLayouts, isRecent, pickAudiobook, pickReadAlong } from './choose.js';
+import { DEVICE_NAME, LOGIN, LOGOUT, startGuard, type Guard } from './guard.js';
+import { comparePlaces, formatChange, placesOf, type Places } from './places.js';
+import {
+  audiobook,
+  bookPage,
+  ebook,
+  firstLine,
+  inTab,
+  plainPage,
+  Problems,
+  readAlong,
+  signInAndLibrary,
+  type TabResult,
+  type WalkOptions,
+} from './walk.js';
+
+const USAGE = `Usage: mise run check:live [-- --titles]
+
+Looks at the live server in a headless browser without changing anything, in about a minute.
+  --titles   Say which books were opened (by default only the start of their ids)
+
+Server and login: CARREL_URL, CARREL_EMAIL and CARREL_PASSWORD, or admin.env (see mise run admin -- --help).
+Screenshots: data/live-check/ (they show the library).`;
+
+/** After this the check stops, signs out and fails. */
+const LIMIT_MS = 4 * 60_000;
+const root = process.env.CARREL_ROOT ?? resolve(fileURLToPath(import.meta.url), '../../../../..');
+const OUT = join(root, 'data/live-check');
+
+type Mark = 'pass' | 'FAIL' | 'skip';
+
+export interface CheckOptions {
+  titles: boolean;
+  out: (text: string) => void;
+  /** Rejects when the check should stop early. */
+  stopped: Promise<never>;
+}
+
+/** Returns whether everything passed. */
+export async function checkLive(config: AdminConfig, opts: CheckOptions): Promise<boolean> {
+  const started = Date.now();
+  const lines: { mark: Mark; name: string; detail: string }[] = [];
+  const secrets: [string, string][] = [
+    [config.password, '<password>'],
+    [config.email, '<email>'],
+    [new URL(config.url).origin, '<server>'],
+    [new URL(config.url).host, '<server>'],
+    [new URL(config.url).hostname, '<server>'],
+  ];
+  const titles = new Set<string>();
+  const hide = (text: string) => {
+    for (const [from, to] of secrets) text = text.replaceAll(from, to);
+    if (!opts.titles) for (const t of titles) text = text.replaceAll(t, '<title>');
+    return text;
+  };
+  const add = (mark: Mark, name: string, detail = '') => {
+    const line = { mark, name, detail: hide(detail) };
+    lines.push(line);
+    opts.out(`${line.mark}  ${line.name}${line.detail ? `: ${line.detail}` : ''}`);
+  };
+  const report = (r: TabResult) =>
+    add(r.ok ? 'pass' : 'FAIL', r.name, `${r.detail} (${(r.ms / 1000).toFixed(1)} s)`);
+  /** One thing to check; a failure is noted and the rest goes on. */
+  const step = async (name: string, fn: () => Promise<string>) => {
+    try {
+      add('pass', name, await fn());
+      return true;
+    } catch (e) {
+      add('FAIL', name, firstLine(e));
+      return false;
+    }
+  };
+
+  const problems = new Problems();
+  const openedIds = new Set<string>();
+  const open = (book: BookDetail) => book.editions.forEach((e) => openedIds.add(e.id));
+  let before: Places | null = null;
+  let browser: Browser | null = null;
+  let guard: Guard | null = null;
+  let api: CarrelClient | null = null;
+
+  const walk = async () => {
+    guard = await startGuard(config.url);
+    const base = guard.url;
+    const client = (api = createClient({ baseUrl: base }));
+    await step('healthz', async () => {
+      await client.healthz();
+      return 'ok';
+    });
+    await step('mcp without a token', () => mcpRefuses(config.url));
+
+    browser = await chromium.launch({
+      ...guard.browserOptions,
+      executablePath: process.env.CHROMIUM || undefined,
+      // A signal ends the check through `stopped`, which signs out first.
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    });
+    const tab: WalkOptions = {
+      browser,
+      base,
+      shot: async (page, name) => {
+        await page.screenshot({ path: join(OUT, `${name.replaceAll(' ', '-')}.png`) });
+      },
+    };
+    const signedIn = await inTab(
+      tab,
+      problems,
+      'library',
+      (page) => signInAndLibrary(page, base, config),
+      // The app asks who is signed in before anyone is.
+      (m) => /status of 401/.test(m.text()) && m.location().url.endsWith('/api/v1/me'),
+    );
+    report(signedIn);
+    if (!guard.signedIn()) throw new Error('not signed in');
+
+    // Before any book is opened. Without this there is no proof afterwards, so nothing gets opened.
+    const books = await allBooks(client);
+    for (const b of books) if (b.title.length > 2) titles.add(b.title);
+    before = placesOf(books);
+
+    const which = (b: BookDetail) =>
+      `${opts.titles ? `“${b.title}”` : b.id.slice(0, 8)}${isRecent(b) ? ', read lately' : ''}`;
+    const jobs: (() => Promise<void>)[] = [];
+    const job = (name: string, fn: Parameters<typeof inTab>[3], book?: BookDetail) =>
+      jobs.push(async () => {
+        const r = await inTab(tab, problems, name, fn);
+        report(book ? { ...r, detail: `${r.detail} [${which(book)}]` } : r);
+      });
+
+    const pair = pickReadAlong(books);
+    const audio = pickAudiobook(books.filter((b) => b !== pair?.book)) ?? pickAudiobook(books);
+    const layouts = findLayouts(epubs(books), (url, from, to) => bytes(base + url, from, to));
+
+    if (pair) {
+      open(pair.book);
+      const { audioEditionId, ebookEditionId } = pair.pair;
+      job(
+        'read-along',
+        async (page) => {
+          const { spans } = await client.alignment(audioEditionId, ebookEditionId);
+          const span = spans[Math.floor(spans.length / 3)];
+          if (!span) throw new Error('The read-along has no synced text.');
+          return readAlong(page, base, ebookEditionId, span.href);
+        },
+        pair.book,
+      );
+    } else add('skip', 'read-along', 'no book has it');
+    if (audio) {
+      open(audio.book);
+      job('audiobook', (page) => audiobook(page, base, audio.edition.id), audio.book);
+    } else add('skip', 'audiobook', 'none in the library');
+    const shown = pair?.book ?? audio?.book ?? books[0];
+    if (shown) job('book page', (page) => bookPage(page, base, shown.id, shown.title), shown);
+    else add('skip', 'book page', 'the library is empty');
+    job('study', (page) => plainPage(page, base, '/study', 'Study', 'study-summary'));
+    job('settings', (page) => plainPage(page, base, '/settings', 'Settings', 'connections-row'));
+    job('connections', (page) =>
+      plainPage(page, base, '/settings/connections', 'Connections', 'mcp-address'),
+    );
+    job('backups', (page) => plainPage(page, base, '/settings/backups', 'Backups', 'backup-now'));
+
+    const lane = async () => {
+      for (let next; (next = jobs.shift());) await next();
+    };
+    const lanes = [lane(), lane()];
+    // The third looks for the ebooks first.
+    lanes.push(
+      (async () => {
+        const { ordinary, fixed, looked, total, unreadable } = await layouts;
+        const searched = `looked into ${looked} of ${total} EPUBs${unreadable ? `, ${unreadable} unreadable` : ''}`;
+        for (const [name, choice] of [
+          ['ebook', ordinary],
+          ['fixed-layout ebook', fixed],
+        ] as const) {
+          if (!choice) {
+            add('skip', name, `none found (${searched})`);
+            continue;
+          }
+          open(choice.book);
+          job(name, (page) => ebook(page, base, choice.edition.id, choice === fixed), choice.book);
+        }
+        await lane();
+      })(),
+    );
+    await Promise.all(lanes);
+  };
+
+  try {
+    const walking = walk();
+    walking.catch(() => {}); // when `stopped` won, what it still throws doesn't matter
+    await Promise.race([walking, opts.stopped]);
+  } catch (e) {
+    add('FAIL', 'the check itself', `stopped early: ${firstLine(e)}`);
+  }
+
+  // From here on everything runs, whatever happened above. The assertions keep TypeScript from
+  // believing that these are still null: they are set inside walk().
+  const g = guard as Guard | null;
+  const client = api as CarrelClient | null;
+  const saved = before as Places | null;
+  await (browser as Browser | null)?.close().catch(() => {});
+  if (g && client) {
+    await g.quiet();
+    if (problems.all.length) for (const p of problems.all) add('FAIL', `error in ${p.tab}`, p.text);
+    else add('pass', 'console and page errors', 'none');
+
+    if (saved)
+      await step('saved places', async () => {
+        const { opened, others } = comparePlaces(
+          saved,
+          placesOf(await allBooks(client)),
+          openedIds,
+        );
+        for (const o of others)
+          opts.out(`note  another book’s place changed meanwhile, ${formatChange(o)}`);
+        if (opened.length)
+          throw new Error(
+            `!!! THE PLACE CHANGED IN A BOOK THIS CHECK OPENED !!! ${opened.map(formatChange).join('; ')}`,
+          );
+        return `the same as before in all ${openedIds.size} editions of the books opened`;
+      });
+    else add('FAIL', 'saved places', 'not read before the check, so no book was opened');
+
+    const wrote = g.changes.filter((c) => c !== `POST ${LOGIN}` && c !== `POST ${LOGOUT}`);
+    const stops = [...g.refused].filter(([what]) => !/another address/.test(what));
+    add(
+      wrote.length ? 'FAIL' : 'pass',
+      'nothing sent that changes anything',
+      wrote.join(', ') ||
+        `refused ${stops.map(([what, n]) => `${what} ×${n}`).join(', ') || 'nothing, as nothing tried'}`,
+    );
+    if (g.signedIn()) await step('sign out', () => signOut(client));
+  }
+  await g?.close();
+
+  const failed = lines.filter((l) => l.mark === 'FAIL').length;
+  const skipped = lines.filter((l) => l.mark === 'skip').length;
+  opts.out(
+    `\n${failed ? `FAILED: ${failed} of ${lines.length}` : `PASSED: all ${lines.length - skipped}`}` +
+      `${skipped ? `, ${skipped} skipped` : ''}, in ${Math.round((Date.now() - started) / 1000)} s. ` +
+      `Screenshots: ${OUT}`,
+  );
+  return failed === 0;
+}
+
+/** Every book with its editions and their places. */
+async function allBooks(client: CarrelClient): Promise<BookDetail[]> {
+  const ids: string[] = [];
+  for (let total = 1; ids.length < total;) {
+    const page = await client.books({ limit: 500, offset: ids.length });
+    if (!page.items.length) break;
+    ids.push(...page.items.map((b) => b.id));
+    total = page.total;
+  }
+  const books: BookDetail[] = [];
+  await Promise.all(
+    Array.from({ length: 6 }, async () => {
+      for (let id; (id = ids.shift());) books.push(await client.book(id));
+    }),
+  );
+  return books.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+async function bytes(url: string, start: number, end: number): Promise<Buffer> {
+  const res = await fetch(url, { headers: { range: `bytes=${start}-${end - 1}` } });
+  if (res.status !== 206) {
+    await res.body?.cancel();
+    throw new Error(`no part of the file (${res.status})`);
+  }
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/** Asked directly, as the guard refuses it: without a token this can't change anything. */
+async function mcpRefuses(url: string): Promise<string> {
+  const res = await fetch(new URL('/mcp', url), {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  });
+  await res.body?.cancel();
+  if (res.status !== 401) throw new Error(`answered ${res.status} instead of 401`);
+  return 'refused (401)';
+}
+
+async function signOut(client: CarrelClient): Promise<string> {
+  for (let tries = 1; ; tries++) {
+    try {
+      await client.logout();
+      break;
+    } catch (e) {
+      if (tries === 3)
+        throw new Error(`Not signed out: end the “${DEVICE_NAME}” session. ${firstLine(e)}`);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  const me = await client.me().then(
+    () => 200,
+    (e: { status?: number }) => e.status,
+  );
+  if (me !== 401) throw new Error(`The session still answers (${me}).`);
+  return 'the session is gone';
+}
+
+async function main(argv: string[]): Promise<number> {
+  if (argv.includes('--help') || argv.includes('-h')) {
+    console.log(USAGE);
+    return 0;
+  }
+  const unknown = argv.find((a) => a !== '--titles');
+  if (unknown) {
+    console.error(`Unknown option ${unknown}\n\n${USAGE}`);
+    return 2;
+  }
+  let config: AdminConfig;
+  try {
+    config = loadConfig(process.env);
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    console.error(e.message.replace(/ \(got ".*"\)/, ''));
+    return 2;
+  }
+  rmSync(OUT, { recursive: true, force: true });
+  mkdirSync(OUT, { recursive: true, mode: 0o700 });
+  const stopped = new Promise<never>((_, stop) => {
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
+      process.on(signal, () => stop(new Error(signal)));
+    setTimeout(() => stop(new Error('it took too long')), LIMIT_MS).unref();
+  });
+  stopped.catch(() => {});
+  const ok = await checkLive(config, {
+    titles: argv.includes('--titles'),
+    out: (t) => console.log(t),
+    stopped,
+  });
+  return ok ? 0 : 1;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href)
+  process.exit(await main(process.argv.slice(2)));

@@ -2,10 +2,11 @@
   "name": "@carrel/admin",
   "version": "0.1.0",
   "private": true,
-  "description": "Command-line tools for a Carrel owner: check a server and its jobs; drive the Android emulator",
+  "description": "Command-line tools for a Carrel owner: check a server and its jobs, look at a live server without changing it, drive the Android emulator",
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "check:live": "node --import vite-plus/register src/live/check.ts",
     "admin": "node --import vite-plus/register src/admin.ts",
     "emulator:ui": "node --import vite-plus/register src/emulator-ui.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",

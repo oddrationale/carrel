@@ -142,8 +142,8 @@ export function PeoplePage() {
                   <p className="truncate text-body">{p.name}</p>
                   <p className="text-caption text-text-muted">
                     {new Date(p.keptUntil!) > new Date()
-                      ? `Everything of theirs is kept until ${day(p.keptUntil!)}, and then deleted for good.`
-                      : 'Everything of theirs is being deleted for good.'}
+                      ? `You can bring them back until ${day(p.keptUntil!)}. After that, their private data is deleted for good.`
+                      : 'It’s too late to bring them back. Their private data will be deleted for good.'}
                   </p>
                 </div>
                 {new Date(p.keptUntil!) > new Date() && (
@@ -294,8 +294,8 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
         </p>
         <CodeToPassOn made={made.code} />
         <p className="mt-4 text-caption text-text-muted">
-          It works once, until {day(made.code.expiresAt)}. Whoever opens it first gets the account,
-          so send it to them alone.
+          It works once, until {day(made.code.expiresAt)}. Whoever accepts it first gets the
+          account, so send it to them alone.
         </p>
       </Dialog>
     );
@@ -438,16 +438,16 @@ function RemoveDialog({ person, onClose }: { person: PersonOnServer | null; onCl
     >
       <div className="flex flex-col gap-3 text-body">
         <p>
-          They are signed out everywhere at once, and so are the agents they connected. What they
-          are listening to or sending stops.
+          They’re signed out and their agents are disconnected now. Waiting imports are cancelled.
+          Downloads stay on their devices.
         </p>
         <p>
-          Everything of theirs is kept for 30 days, until {until}. Until then you can bring them
-          back here, and they find it all as it was.
+          You have 30 days to bring them back, until {until}. They’ll need to sign in and connect
+          their agents again.
         </p>
         <p>
-          After that their books, places, notes, cards and account are deleted for good. Backups
-          made before then still have them, until newer ones take their place.
+          After that, their account, private books, places, notes and cards are deleted for good.
+          Files in source folders and copies in backups stay where they are.
         </p>
       </div>
     </Dialog>

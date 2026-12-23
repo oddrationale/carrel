@@ -55,9 +55,7 @@ export default function PeopleScreen() {
     const until = day(new Date(Date.now() + 30 * 86_400_000).toISOString());
     Alert.alert(
       `Remove ${p.name}?`,
-      'They are signed out everywhere at once, and so are the agents they connected. What they are listening to or sending stops.\n\n' +
-        `Everything of theirs is kept for 30 days, until ${until}. Until then you can bring them back here, and they find it all as it was.\n\n` +
-        'After that their books, places, notes, cards and account are deleted for good. Backups made before then still have them, until newer ones take their place.',
+      `They’re signed out and their agents are disconnected now. Waiting imports are cancelled. Downloads stay on their devices.\n\nYou have 30 days to bring them back, until ${until}. They’ll need to sign in and connect their agents again.\n\nAfter that, their account, private books, places, notes and cards are deleted for good. Files in source folders and copies in backups stay where they are.`,
       [
         { text: 'Keep them', style: 'cancel' },
         {
@@ -175,8 +173,8 @@ export default function PeopleScreen() {
                   title={p.name}
                   caption={
                     kept
-                      ? `Everything of theirs is kept until ${day(p.keptUntil!)}, and then deleted for good.`
-                      : 'Everything of theirs is being deleted for good.'
+                      ? `You can bring them back until ${day(p.keptUntil!)}. After that, their private data is deleted for good.`
+                      : 'It’s too late to bring them back. Their private data will be deleted for good.'
                   }
                   leading={<Icon name="person" size={22} color={colors['text-muted']} />}
                   trailing={
@@ -321,8 +319,8 @@ function InviteSheet({
           </Text>
           <CodeToPassOn made={made} />
           <Text variant="caption" muted>
-            It works once, until {day(made.expiresAt)}. Whoever opens it first gets the account, so
-            send it to them alone.
+            It works once, until {day(made.expiresAt)}. Whoever accepts it first gets the account,
+            so send it to them alone.
           </Text>
         </View>
       </Sheet>

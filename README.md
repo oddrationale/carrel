@@ -79,8 +79,9 @@ cp docker-compose.override.example.yml docker-compose.override.yml
 docker compose up -d --build
 ```
 
-Open `http://<your-server>:3000`, create your account, and your books start appearing. The first
-scan of a big library can take a while.
+Open `http://<your-server>:3000`, create your account with the setup code from the server's log
+(`docker compose logs server`), and your books start appearing. The first scan of a big library can
+take a while.
 
 **Going online?** Put Carrel behind HTTPS (Caddy, Traefik, Nginx, or a platform like
 [Dokploy](https://dokploy.com)) before exposing it to the internet. The wiki's

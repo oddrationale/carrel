@@ -543,6 +543,15 @@ it('only publishes the verified APK from the signing job', () => {
   const [build, rest] = release.split('\n  sign:\n');
   const [sign, publish] = rest!.split('\n  publish:\n');
   expect(build + publish!).not.toContain('secrets.ANDROID_');
+  // A called workflow only gets the environment's secrets which its caller names.
+  const keys = [...sign!.matchAll(/secrets\.(ANDROID_\w+)/g)].map((m) => m[1]!);
+  expect(keys).toHaveLength(4);
+  for (const key of keys) {
+    expect(release).toContain(`      ${key}: { required: true }\n`);
+    expect(read('.github/workflows/release-please.yml')).toContain(
+      `      ${key}: \${{ secrets.${key} }}\n`,
+    );
+  }
   expect(sign).not.toContain('actions/checkout');
   expect(sign).toContain('environment: signing');
   const artifact = (job: string, action: string) =>

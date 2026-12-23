@@ -62,3 +62,10 @@ jobs:
     with:
       version: ${{ needs.release-please.outputs.version }}
       ref: ${{ needs.release-please.outputs.sha }}
+    # They are only in the environment `signing`, so they are empty here and in every job but `sign`. Without
+    # these lines they would be empty there too.
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}

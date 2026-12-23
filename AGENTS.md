@@ -53,7 +53,7 @@ mise run dev                                   # server + worker on :3000 agains
 mise run dev:web                               # web app dev server (with `mise run dev`)
 mise run check                                 # format, lint and type-check (vp check); --fix to fix
 mise run typecheck
-mise run test                                  # needs Docker/Podman for a throwaway Postgres; about 20 s
+mise run test                                  # needs Docker/Podman for a throwaway Postgres; about a minute
 mise run test:fresh                            # the same, without reusing remembered browser-test passes
 mise run admin -- check                        # a running server's settings, tokens and jobs (--help)
 mise run check:live                            # look at the live server in a browser, changing nothing

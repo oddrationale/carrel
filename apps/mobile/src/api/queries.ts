@@ -124,7 +124,7 @@ export function useQueryKey() {
   return useKey();
 }
 
-/** A job that is still going: queued, running or paused. */
+/** A job that is still going: queued or running. */
 export function isActiveJob(j: Job) {
   return j.status === 'queued' || j.status === 'running';
 }

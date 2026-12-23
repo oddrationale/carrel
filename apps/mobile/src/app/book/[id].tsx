@@ -603,11 +603,7 @@ export default function BookScreen() {
         onBack={() => router.back()}
         actions={<IconButton icon="more" label="More options" onPress={() => setSheet('menu')} />}
       />
-      <ScrollView
-        // Room under the last row for the button that floats over it.
-        contentContainerStyle={{ paddingBottom: insets.bottom + 32 + mini }}
-        scrollEventThrottle={32}
-      >
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 + mini }}>
         <View className="flex-row gap-4 px-4 pt-1">
           <Cover
             title={book.title}

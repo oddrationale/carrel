@@ -37,7 +37,6 @@ interface SnackbarContextValue {
 }
 
 const SnackbarContext = createContext<SnackbarContextValue | null>(null);
-/** Apart from the other context, so showing one doesn't redraw every screen that can show one. */
 
 export function SnackbarProvider({ children }: { children: ReactNode }) {
   const [snack, setSnack] = useState<Snack | null>(null);

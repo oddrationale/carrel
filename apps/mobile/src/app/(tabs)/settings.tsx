@@ -178,15 +178,11 @@ export default function SettingsScreen() {
 
         <GroupLabel>Library</GroupLabel>
         <ListRow
-          title={runsServer ? 'Sources' : 'Add books'}
+          title="Add books"
           caption={
-            !runsServer
-              ? 'In a browser'
-              : folderCount === undefined
-                ? ' '
-                : folderCount === 0
-                  ? 'No folders yet'
-                  : `${plural(folderCount, 'watched folder')}`
+            runsServer && folderCount
+              ? `In a browser · ${plural(folderCount, 'watched folder')}`
+              : 'In a browser'
           }
           trailing={
             needs > 0 ? (

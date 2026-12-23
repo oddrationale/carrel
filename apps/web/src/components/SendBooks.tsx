@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Check, CircleAlert, FileUp } from 'lucide-react';
 import type { Job } from '@carrel/shared';
@@ -6,17 +6,43 @@ import { BOOK_FILES, clearSending, sendBooks, stopSending, useSending } from '..
 import { isIOS } from '../lib/ios';
 import { ProgressBar, Spinner } from './ui';
 
-/** Choosing books on this device, and how sending them goes. */
+/** Choosing books on this device (or dropping them on the page), and how sending them goes. */
 export function SendBooks({ jobs }: { jobs: Job[] }) {
   const input = useRef<HTMLInputElement>(null);
   const sending = useSending();
   const [others, setOthers] = useState<string[]>([]);
   const busy = sending.some((s) => ['waiting', 'sending', 'adding'].includes(s.state));
-  const done = sending.some((s) => s.state === 'added' || s.state === 'failed');
+  const overJobs = new Set(
+    jobs.filter((j) => j.status !== 'queued' && j.status !== 'running').map((j) => j.id),
+  );
+  const done = sending.some(
+    (s) => s.state === 'added' || s.state === 'failed' || (s.jobId && overJobs.has(s.jobId)),
+  );
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = 'copy';
+    };
+    // (Without this the browser opens a dropped book instead of adding it.)
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setOthers(sendBooks([...e.dataTransfer!.files]));
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('drop', drop);
+    };
+  }, []);
   return (
     <section aria-label="From this device" className="mt-4 flex flex-col gap-4">
       <p className="text-body">
         Choose EPUBs, PDFs or audiobooks. Your files stay where they are; Carrel keeps a copy.
+        <span className="hidden pointer-fine:inline"> You can also drop them on this page.</span>
       </p>
       <p className="text-caption text-text-muted">
         Audiobooks in several files: choose all the files of one book together, one book at a time.
@@ -61,7 +87,11 @@ export function SendBooks({ jobs }: { jobs: Job[] }) {
               </button>
             )}
             {done && (
-              <button type="button" className="btn btn-sm btn-text" onClick={clearSending}>
+              <button
+                type="button"
+                className="btn btn-sm btn-text"
+                onClick={() => clearSending(overJobs)}
+              >
                 Clear the list
               </button>
             )}

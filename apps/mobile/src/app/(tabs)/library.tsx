@@ -348,18 +348,17 @@ export default function LibraryScreen() {
                 <Button label="Open the trash" onPress={() => router.push('/trash')} />
               </View>
             </>
-          ) : !runsServer ? (
+          ) : (
             <>
-              <Text muted>Add EPUBs, PDFs or audiobooks that you have.</Text>
+              <Text muted>
+                {runsServer
+                  ? 'Add EPUBs, PDFs or audiobooks that you have, or put them in a watched folder on your server.'
+                  : 'Add EPUBs, PDFs or audiobooks that you have.'}
+              </Text>
               <View className="pt-3">
                 <Button label="Add books" onPress={() => router.push('/sources')} />
               </View>
             </>
-          ) : (
-            <Text muted>
-              Put ebooks or audiobooks in a watched folder on your server. They show up here on
-              their own.
-            </Text>
           )}
         </View>
       ) : data ? (

@@ -68,8 +68,9 @@ export function sendBooks(files: File[]): string[] {
   void run();
   return others.map((f) => f.name);
 }
-/** Forget the ones that are done. */
-export const clearSending = () => set(list.filter((s) => isBusy(s) || s.state === 'job'));
+/** Forget the ones that are done. A job's item is done when the job is: `overJobs` says which are. */
+export const clearSending = (overJobs: ReadonlySet<string> = new Set()) =>
+  set(list.filter((s) => isBusy(s) || (s.state === 'job' && !overJobs.has(s.jobId!))));
 export function stopSending() {
   set(list.filter((s) => !isBusy(s)));
   now?.abort();

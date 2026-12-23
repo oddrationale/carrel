@@ -112,7 +112,7 @@ export default function SourcesScreen() {
 
   return (
     <View className="flex-1 bg-bg">
-      <TopBar title={runsServer ? 'Sources' : 'Add books'} onBack={() => router.back()} />
+      <TopBar title="Add books" onBack={() => router.back()} />
       <ScrollView
         contentContainerStyle={{
           paddingBottom: insets.bottom + 24 + (hasMini ? MINI_PLAYER_SPACE : 0),
@@ -127,10 +127,10 @@ export default function SourcesScreen() {
           />
         }
       >
-        {!runsServer && session ? (
+        {session ? (
           <View className="gap-4 px-4 pt-2">
             <Text>
-              Books are added in a browser, on this phone or on a computer. Open{' '}
+              You can add books in a browser, on this phone or on a computer. Open{' '}
               {displayHost(session.serverUrl)} there, sign in, and choose Add books in Settings.
             </Text>
             <Button
@@ -198,7 +198,7 @@ export default function SourcesScreen() {
 
         {runsServer ? (
           <>
-            <GroupLabel>Folders</GroupLabel>
+            <GroupLabel>Folders on your server</GroupLabel>
             <Text variant="caption" muted className="px-4 pb-2">
               {`New books in these folders show up on their own. Last checked ${ago(lastScan)}.`}
             </Text>

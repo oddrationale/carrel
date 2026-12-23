@@ -21,7 +21,6 @@ import {
   User,
   X,
   Library as LibraryIcon,
-  FolderOpen,
   Headphones,
 } from 'lucide-react';
 import type { BookSort, BookSummary, Passage } from '@carrel/shared';
@@ -95,6 +94,9 @@ export function LibraryPage() {
 
   const q = search.q ?? '';
   const view = search.view;
+  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
+  // (An empty library has a button of its own, and a shelf's "Add books" is about books already here.)
+  const canAdd = !!home.data?.total && !q && !search.shelf;
 
   return (
     <div className="flex flex-col gap-6">
@@ -161,6 +163,11 @@ export function LibraryPage() {
               </Link>
             </div>
           )}
+          {canAdd && (
+            <Link to="/settings/sources" className="btn btn-sm btn-tonal ml-auto">
+              <Plus size={18} /> Add books
+            </Link>
+          )}
         </div>
       </header>
 
@@ -197,27 +204,17 @@ function Home() {
         icon={<LibraryIcon size={28} />}
         title="Your library is empty"
         action={
-          <Link to="/settings/trash" className="btn btn-primary">
-            Open the trash
-          </Link>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link to="/settings/sources" className="btn btn-primary">
+              Add books
+            </Link>
+            <Link to="/settings/trash" className="btn">
+              Open the trash
+            </Link>
+          </div>
         }
       >
         {plural(h.trashCount ?? 0, 'book is', 'books are')} in the trash.
-      </EmptyState>
-    );
-  }
-  if (h.total === 0 && runs === false) {
-    return (
-      <EmptyState
-        icon={<LibraryIcon size={28} />}
-        title="No books yet"
-        action={
-          <Link to="/settings/sources" className="btn btn-primary">
-            Add books
-          </Link>
-        }
-      >
-        Add EPUBs, PDFs or audiobooks that you have on this device.
       </EmptyState>
     );
   }
@@ -228,12 +225,13 @@ function Home() {
         title="No books yet"
         action={
           <Link to="/settings/sources" className="btn btn-primary">
-            <FolderOpen size={20} /> Go to Sources
+            Add books
           </Link>
         }
       >
-        Put EPUBs, audiobooks or PDFs in a watched folder on your server. New books show up on their
-        own.
+        {runs === false
+          ? 'Add EPUBs, PDFs or audiobooks that you have on this device.'
+          : 'Add EPUBs, PDFs or audiobooks from this device, or put them in a watched folder on your server.'}
       </EmptyState>
     );
   }

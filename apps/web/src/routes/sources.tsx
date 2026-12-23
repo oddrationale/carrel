@@ -24,7 +24,7 @@ import { PageLoading, ProgressBar, Spinner } from '../components/ui';
 import { ago, authorLine, plural } from '../lib/format';
 import { useRunsServer } from '../lib/me';
 
-/** Settings → Sources, for whoever runs the server. For everyone else the same page is how books are added. */
+/** Settings → Add books: files from this device, and for whoever runs the server, the folders it watches. */
 export function SourcesPage() {
   const runs = useRunsServer() ?? false;
   const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources, enabled: runs });
@@ -89,6 +89,8 @@ export function SourcesPage() {
 
   if ((runs && sources.isPending) || needs.isPending) return <PageLoading />;
   const list = sources.data ?? [];
+  // (Adding what was sent from here is a job too, and doesn't keep anyone from scanning.)
+  const scanning = active.some((j) => j.kind === 'scan');
   const items = needs.data?.items ?? [];
   const lastScan = list
     .map((s) => s.lastScanAt)
@@ -107,9 +109,9 @@ export function SourcesPage() {
           <ChevronLeft size={24} />
         </Link>
       </div>
-      <h1 className="text-display">{runs ? 'Sources' : 'Add books'}</h1>
+      <h1 className="text-display">Add books</h1>
 
-      {!runs && <SendBooks jobs={jobs.data?.items ?? []} />}
+      <SendBooks jobs={jobs.data?.items ?? []} />
 
       {active.length > 0 && (
         <div
@@ -157,7 +159,7 @@ export function SourcesPage() {
       {runs && (
         <section aria-labelledby="folders-h">
           <h2 id="folders-h" className="group-label">
-            Folders
+            Folders on your server
           </h2>
           <p className="-mt-1 mb-3 text-caption text-text-muted">
             New books in these folders show up on their own.
@@ -165,9 +167,7 @@ export function SourcesPage() {
           </p>
           <div className="card divide-y divide-border">
             {list.length === 0 && (
-              <p className="px-4 py-6 text-caption text-text-muted">
-                No folders yet. Add one to start your library.
-              </p>
+              <p className="px-4 py-6 text-caption text-text-muted">No folders yet.</p>
             )}
             {list.map((s) => (
               <div
@@ -232,16 +232,16 @@ export function SourcesPage() {
               onClick={() => setAdding(true)}
               data-testid="add-source"
             >
-              <Plus size={18} /> Add a source
+              <Plus size={18} /> Add a folder
             </button>
             <button
               type="button"
               className="btn btn-sm btn-text"
               onClick={() => scan.mutate(undefined)}
-              disabled={scan.isPending || active.length > 0}
+              disabled={scan.isPending || scanning}
               data-testid="scan-now"
             >
-              {active.length > 0 ? 'Scanning…' : 'Scan now'}
+              {scanning ? 'Scanning…' : 'Scan now'}
             </button>
           </div>
         </section>
@@ -463,7 +463,7 @@ function AddSourceDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Add a source"
+      title="Add a folder"
       width={560}
       footer={
         <>

@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronRight,
   Clock,
-  FolderOpen,
   KeyRound,
   LogOut,
   Server,
@@ -197,16 +196,12 @@ export function SettingsPage() {
           data-testid="sources-row"
         >
           <span className="flex w-6 flex-none justify-center text-text-muted">
-            {runs === false ? (
-              <BookUp size={22} strokeWidth={1.75} />
-            ) : (
-              <FolderOpen size={22} strokeWidth={1.75} />
-            )}
+            <BookUp size={22} strokeWidth={1.75} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-body">{runs === false ? 'Add books' : 'Sources'}</span>
+            <span className="block text-body">Add books</span>
             <span className="block text-caption text-text-muted">
-              {runs === false ? 'From this device' : plural(folderCount, 'watched folder')}
+              From this device{folderCount > 0 && ` · ${plural(folderCount, 'watched folder')}`}
             </span>
           </span>
           {needCount > 0 && (

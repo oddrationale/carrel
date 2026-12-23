@@ -243,7 +243,13 @@ describe('making a release', () => {
   const HEAD = 'a'.repeat(40);
   /** GitHub with a release pull request whose CI waits to be started. */
   function github(
-    options: { red?: boolean; fail?: string; pull?: boolean; approve?: boolean } = {},
+    options: {
+      red?: boolean;
+      fail?: string;
+      pull?: boolean;
+      approve?: boolean;
+      stranger?: boolean;
+    } = {},
   ) {
     const calls: string[] = [];
     let [started, merged, built, clock] = [false, false, 0, 0];
@@ -273,7 +279,12 @@ describe('making a release', () => {
                 number: 5,
                 title: 'chore(main): release 0.4.0',
                 html_url: 'pr',
-                head: { sha: HEAD, ref: 'release-please--branches--main' },
+                user: { login: options.stranger ? 'somebody' : 'github-actions[bot]' },
+                head: {
+                  sha: HEAD,
+                  ref: 'release-please--branches--main',
+                  repo: { full_name: 'oddrationale/carrel' },
+                },
                 labels: [{ name: 'autorelease: pending' }],
               },
             ];
@@ -340,6 +351,7 @@ describe('making a release', () => {
     for (const [options, dry] of [
       [{}, true],
       [{ pull: false }, false],
+      [{ stranger: true }, false],
     ] as const) {
       const { deps, calls } = github(options);
       await cut(deps, dry);

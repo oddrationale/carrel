@@ -8,7 +8,7 @@
  * run again at any point. Nothing reaches the server or a phone: that is `mise run release:live`.
  */
 import { pathToFileURL } from 'node:url';
-import { gitHub, GitHubError, type GitHub } from './github.ts';
+import { gitHub, GitHubError, REPO, type GitHub } from './github.ts';
 import { mainRed, RED } from './pr.ts';
 
 const PENDING = 'autorelease: pending';
@@ -28,7 +28,8 @@ interface Pull {
   number: number;
   title: string;
   html_url: string;
-  head: { sha: string; ref: string };
+  user: { login: string } | null;
+  head: { sha: string; ref: string; repo: { full_name: string } | null };
   labels: { name: string }[];
 }
 interface Run {
@@ -94,7 +95,11 @@ async function releasePull(deps: CutDeps): Promise<Pull | undefined> {
   });
   const pulls = await deps.gh.api<Pull[]>('GET', '/pulls?state=open&base=main&per_page=100');
   return pulls.find(
-    (p) => p.head.ref.startsWith('release-please--') && p.labels.some((l) => l.name === PENDING),
+    (p) =>
+      p.user?.login === 'github-actions[bot]' &&
+      p.head.repo?.full_name === REPO &&
+      p.head.ref.startsWith('release-please--') &&
+      p.labels.some((l) => l.name === PENDING),
   );
 }
 

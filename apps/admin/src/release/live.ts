@@ -629,10 +629,12 @@ export function realDeps(config: AdminConfig): LiveDeps {
 }
 
 export async function withReleaseLock(configDir: string, run: () => Promise<void>) {
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
   const lock = join(configDir, 'release.lock');
   try {
     mkdirSync(lock, { mode: 0o700 });
-  } catch {
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
     throw new Stop(
       'Another release may be running. Only after checking it stopped, remove the empty release.lock directory in the config folder.',
     );

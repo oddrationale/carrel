@@ -195,6 +195,13 @@ describe('whether a pull request may merge itself', () => {
     expect(codexState(pr({ headSha: 'b'.repeat(40) }))).toBe('waiting');
     expect(codexState(pr({ comments: [], reviewers: [CODEX] }))).toBe('done');
   });
+  it('allows a reviewed fingerprint change, but still waits on other failures', () => {
+    const pull = pr();
+    pull.checks.push({ name: 'fingerprint', state: 'failed' });
+    expect(readiness(pull, soon, false).missing).toEqual([]);
+    pull.checks.push({ name: 'CodeQL', state: 'failed' });
+    expect(readiness(pull, soon, false).missing).toHaveLength(1);
+  });
   it('waits two hours for Codex, then goes on and says so', () => {
     for (const comments of [
       [],

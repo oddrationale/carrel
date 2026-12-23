@@ -147,7 +147,10 @@ export function readiness(pr: PullFacts, now: Date, mainIsRed: boolean): Readine
       !pr.checks.some((c) => c.name === name && c.state === 'passed')
     )
       missing.push(`Waiting for "${name}" to pass.`);
-  for (const c of pr.checks.filter((c) => !REQUIRED.includes(c.name) && c.state !== 'passed'))
+  // Only unattended updates require a stable fingerprint (updates/policy.ts).
+  for (const c of pr.checks.filter(
+    (c) => c.name !== 'fingerprint' && !REQUIRED.includes(c.name) && c.state !== 'passed',
+  ))
     missing.push(`The check "${c.name}" is ${c.state}.`);
   const open = pr.threads.filter((t) => !t.resolved);
   if (open.length)

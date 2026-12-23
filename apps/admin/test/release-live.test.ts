@@ -346,6 +346,7 @@ it('keeps other checkouts out and releases the lock on failure', async () => {
       }),
     ).rejects.toThrow('interrupted');
     await withReleaseLock(dir, async () => {});
+    await withReleaseLock(join(dir, 'fresh', 'config'), async () => {});
   } finally {
     rmSync(dir, { recursive: true });
   }

@@ -268,6 +268,13 @@ describe('a person’s study day', () => {
     expect(await left('2026-06-11T07:00:00', other.ctx)).toBe(20);
   });
 
+  it('counts what was done today in one deck for that deck', async () => {
+    const now = at('2026-06-10T12:00:00');
+    await learn(me, 2, now);
+    expect((await reviewNext(me, library.book, now)).done.total).toBe(2);
+    expect((await reviewNext(me, library.other, now)).done.total).toBe(0);
+  });
+
   describe('when the zone changes', () => {
     const LA = 'America/Los_Angeles';
     const set = (zone: string, now: string) => setTimeZone(me, zone, { now: at(now) });

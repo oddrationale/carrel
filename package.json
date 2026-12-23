@@ -11,7 +11,7 @@
     "typecheck": "vp run build:packages && vp run -r --cache typecheck"
   },
   "devDependencies": {
-    "playwright-core": "1.60.0",
+    "playwright-core": "1.66.0",
     "typescript": "^5.9",
     "vite-plus": "catalog:"
   },

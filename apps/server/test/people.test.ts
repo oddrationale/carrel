@@ -162,7 +162,16 @@ describe('someone who is removed', () => {
     expect(change.status).toBe(200);
     expect((await call('GET', fileLink.replace(ORIGIN, ''))).status).toBe(200);
 
+    await ctx.sql`insert into oauth_codes
+      (code_hash, user_id, client_id, client_name, redirect_uri, code_challenge, scope, expires_at) values
+      ('theirs', ${other.id}, 'https://agent.example', 'Agent', 'https://agent.example/back', 'x', 'read', now() + interval '5 minutes')`;
+
     await remove(other);
+    for (const t of ['sessions', 'access_tokens', 'oauth_codes', 'sign_in_codes'])
+      expect(
+        [...(await ctx.sql`select 1 from ${ctx.sql(t)} where user_id = ${other.id}`)],
+        t,
+      ).toEqual([]);
     const before = await everyRow();
     for (const r of routes) {
       const s = sampleOf(r, otherLibrary, token);
@@ -253,6 +262,7 @@ describe('someone who is removed', () => {
     const next = expect(events.read()).rejects.toThrow('has ended');
     // Without waiting for the next look, which is every five seconds.
     await remove(other);
+    expect(c.streams!.size).toBe(1);
     await next;
     for (const r of [listening, agent]) await expect(r.arrayBuffer()).rejects.toThrow('has ended');
     expect((await sent).status).toBe(400);
@@ -429,6 +439,26 @@ describe('bringing someone back', () => {
       200,
     );
     expect((await call('GET', 'trash', undefined, r.json.token)).json.items).toHaveLength(1);
+  });
+
+  it('asked twice at once, the trash moves on once', async () => {
+    const deleted = async () =>
+      (
+        await ctx.sql`select deleted_at from books where id = ${otherLibrary.trashed}`
+      )[0]!.deleted_at.getTime();
+    const was = await deleted();
+    await removedFor(10);
+    const all = await Promise.all([1, 2, 3, 4].map(() => back(other)));
+    expect(all.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    expect(Math.round(((await deleted()) - was) / 86_400_000)).toBe(10);
+  });
+
+  it('nothing that got in while they were away comes to life', async () => {
+    const p = await withAccess(c, other.id);
+    await removedFor(1);
+    expect((await back(other)).status).toBe(200);
+    for (const key of [p.session, p.writeToken])
+      expect((await call('GET', 'me', undefined, key)).status).toBe(401);
   });
 
   it('after thirty days it’s too late', async () => {

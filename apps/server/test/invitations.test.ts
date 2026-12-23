@@ -257,6 +257,10 @@ describe('an invitation that doesn’t work', () => {
     expect((await people()).invitations).toEqual([]);
     // (A code of another kind isn't one either.)
     const device = (await call('POST', 'auth/device-code', undefined, as())).json;
+    // (Nor can it be taken back like one.)
+    const [d] = await ctx.sql`select id from sign_in_codes where kind = 'device'`;
+    expect((await call('DELETE', `invitations/${d!.id}`, undefined, as())).status).toBe(404);
+    expect((await ctx.sql`select 1 from sign_in_codes where id = ${d!.id}`).count).toBe(1);
     const n = await count();
     const answers = new Set<string>();
     for (const code of [used.code, back.code, old.code, device.code, 'ABCD-EFGH-JKMN', 'x', '#'])
@@ -275,6 +279,20 @@ describe('an invitation that doesn’t work', () => {
     expect(all.filter((r) => r.status === 200)).toHaveLength(1);
     for (const r of all.filter((x) => x.status !== 200)) expect(r).toMatchObject(USELESS);
     expect(await count()).toBe(4);
+  });
+
+  it('used at once for several addresses, makes one account too', async () => {
+    const { code } = await invited();
+    const n = await count();
+    const all: [string, Awaited<ReturnType<typeof proof>>][] = [];
+    for (const email of ['a@example.test', 'b@example.test', 'c@example.test'])
+      all.push([email, await proof(code, email)]);
+    const answers = await Promise.all(
+      all.map(([email, emailCode]) => accept(code, { email, emailCode })),
+    );
+    expect(answers.map((r) => r.status).toSorted()).toEqual([200, 400, 400]);
+    for (const r of answers) if (r.status !== 200) expect(r).toMatchObject(USELESS);
+    expect(await count()).toBe(n + 1);
   });
 
   it('forwarded, is whoever’s comes first, and then nobody’s', async () => {

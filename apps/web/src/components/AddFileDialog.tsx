@@ -43,6 +43,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
 
   const add = async () => {
     setError(null);
+    setWaiting(false);
     setFraction(0);
     const total = files.reduce((n, f) => n + f.size, 0) || 1;
     let before = 0;

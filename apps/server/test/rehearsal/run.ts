@@ -493,13 +493,24 @@ try {
 
     say('\nWhat the owner is answered, by the version before and by this one');
     const q = await questions(before.sql, me.id, Number(opts.books));
-    const lost =
-      await before.sql`select 1 from derived_items i where kind in ('transcript', 'read_along')
-      and exists (select 1 from unnest(i.sources) s where not exists (select 1 from editions e where e.id = s and e.book_id = i.book_id))`;
-    if (lost.length)
+    // A transcript or read-along now shows only with every edition it is for, in the same book.
+    const lost = await before.sql<{ kind: string; why: string; trashed: boolean; n: number }[]>`
+      select i.kind, b.deleted_at is not null as trashed, count(*)::int as n,
+        case when cardinality(i.sources) = 0 then 'names no edition'
+          when exists (select 1 from unnest(i.sources) s where not exists (select 1 from editions e where e.id = s))
+            then 'is for an edition that is gone'
+          else 'is for an edition that is in another book now' end as why
+      from derived_items i join books b on b.id = i.book_id
+      where i.kind in ('transcript', 'read_along') and (cardinality(i.sources) = 0 or exists (
+        select 1 from unnest(i.sources) s where not exists (
+          select 1 from editions e where e.id = s and e.book_id = i.book_id)))
+      group by 1, 2, 4 order by 1, 4, 2`;
+    for (const l of lost)
       say(
-        `  note    ${n(lost.length)} transcripts or read-alongs are for an edition that is gone. This version leaves them out, so those differ.`,
+        `  note    ${n(l.n)} × a ${l.kind.replace('_', '-')} that ${l.why}${l.trashed ? ' (its book is in the trash)' : ''}. This version leaves it out, so answers about it differ.`,
       );
+    if (!lost.length)
+      say('  (No transcript or read-along is without its editions: none will be left out.)');
     const about = { session, token, now: Date.now(), urls: q.urls, tools: q.tools };
     t0 = performance.now();
     const [was, is] = await Promise.all([

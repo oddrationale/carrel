@@ -2,7 +2,7 @@
  * Migration 0014, which gives the library its owners: on a library as it was before, on an empty server, and
  * on one where nobody can be given anything.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
@@ -155,6 +155,35 @@ describe('migration 0014', () => {
     expect(await listShelves(later)).toEqual([]);
     expect(await getSettings(later)).toEqual(DEFAULT_SETTINGS);
     await expect(bookDetail(later, OLD.whale)).rejects.toThrow('not found');
+  });
+
+  it('changes nothing when it stops halfway, and goes through the next time', async () => {
+    const { sql } = db;
+    await fillOldLibrary(sql);
+    const before = await allRows(sql);
+    // The same migration, with something that fails once everything has been given to the first account.
+    const broken = path.join(root, `broken ${n++}`);
+    cpSync(config.migrationsDir, broken, { recursive: true });
+    const file = path.join(broken, '0014_owners.sql');
+    const [start, end, ...more] = readFileSync(file, 'utf8').split('-- 6. ');
+    expect(more).toEqual([]);
+    writeFileSync(file, `${start}SELECT 1 / 0;--> statement-breakpoint\n-- 6. ${end}`);
+    await expect(runMigrations(url, broken)).rejects.toThrow();
+
+    expect(await allRows(sql)).toEqual(before);
+    expect(
+      await sql`select table_name, column_name from information_schema.columns where table_schema = 'public'
+        and (table_name in ('user_books', 'user_settings') or column_name in ('role', 'owner_id', 'added_by'))`,
+    ).toEqual([]);
+    expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([
+      { n: 14 },
+    ]);
+
+    await runMigrations(url, config.migrationsDir);
+    expect(await sql`select distinct owner_id from books`).toEqual([{ owner_id: OLD.first }]);
+    expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([
+      { n: 15 },
+    ]);
   });
 
   it('works on a new server, and on one with an account and no books', async () => {

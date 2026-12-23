@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 class FakeAudio extends EventTarget {
   static all: FakeAudio[] = [];
   static refuse = new Set<FakeAudio>();
+  /** Say that it paused a moment later, after one more `timeupdate`, as browsers do. */
+  static latePause = false;
   src = '';
   preload = '';
   paused = true;
@@ -39,7 +41,11 @@ class FakeAudio extends EventTarget {
   pause() {
     if (this.paused) return;
     this.paused = true;
-    this.dispatchEvent(new Event('pause'));
+    if (!FakeAudio.latePause) return void this.dispatchEvent(new Event('pause'));
+    setTimeout(() => {
+      this.dispatchEvent(new Event('timeupdate'));
+      this.dispatchEvent(new Event('pause'));
+    });
   }
   /** The clock gets to `sec`. */
   at(sec: number) {
@@ -91,6 +97,7 @@ async function start(userAgent: string) {
   vi.resetModules();
   FakeAudio.all = [];
   FakeAudio.refuse.clear();
+  FakeAudio.latePause = false;
   putProgress.mockClear();
   beacon.mockClear();
   const store = new Map<string, string>();
@@ -247,6 +254,25 @@ describe('the player on an iPhone', () => {
     first.at(99.8);
     expect(audio.getSnapshot().playing).toBe(false);
     expect(second.paused).toBe(true);
+  });
+
+  it('stays silent after a pause in the last moment of a file, though the browser says so later', async () => {
+    for (const by of ['chapter', 'pause'] as const) {
+      const audio = await start(IPHONE);
+      const [first, second] = FakeAudio.all;
+      FakeAudio.latePause = true;
+      if (by === 'chapter') audio.setSleep('chapter');
+      lock();
+      first.at(50);
+      if (by === 'pause') {
+        first.currentTime = 99.7;
+        audio.pause();
+      } else first.at(99.8);
+      await vi.waitFor(() => expect(audio.getSnapshot().playing).toBe(false));
+      expect(first.paused).toBe(true);
+      expect(second.paused).toBe(true);
+      expect(current(audio)).toBe(first);
+    }
   });
 
   it('ends a timed sleep by the clock, as timers stand still with the screen locked', async () => {

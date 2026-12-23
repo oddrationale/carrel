@@ -564,6 +564,8 @@ class AudioEngine {
     }
     if (this.snap.playing && Date.now() - this.lastSavedAt > SAVE_EVERY_MS) void this.save(false);
     this.updatePositionState(false);
+    // (A pause, by the sleep timer just above for example, shows in `snap.playing` only a moment later.)
+    if (!this.wantsToPlay || this.el.paused) return;
     this.prepareNext();
     if (
       document.hidden &&

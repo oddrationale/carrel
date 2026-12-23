@@ -542,7 +542,8 @@ function ReaderView({
             // Pressing it mustn't take the selection away first.
             onPointerDown={(e) => {
               e.preventDefault();
-              pressing.current = true;
+              // (A mouse can let go somewhere else, and we would never hear of it.)
+              pressing.current = isIOS && e.pointerType !== 'mouse';
             }}
             onPointerUp={() => window.setTimeout(released, 400)}
             onPointerCancel={released}

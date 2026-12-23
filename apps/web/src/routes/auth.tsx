@@ -2,8 +2,11 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { CircleAlert } from 'lucide-react';
+import type { User } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk, queryClient } from '../lib/api';
 import { ownPath } from '../lib/redirect';
+import type { PendingEmail } from '../lib/pending-email';
+import { EmailCodeField, usePendingEmail } from '../components/EmailCode';
 import { LogoMark } from '../components/icons';
 
 export function AuthFrame({
@@ -77,19 +80,30 @@ export function LoginPage() {
   const search = useSearch({ from: '/login' });
   const navigate = useNavigate();
   const status = useQuery({ queryKey: qk.status, queryFn: api.status });
-  const [email, setEmail] = useState('');
+  const [pending, setPending] = usePendingEmail('sign-in');
+  const [email, setEmail] = useState(pending?.email ?? '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'password' | 'email' | null>(null);
+  // (Servers from before level 3 don't say.)
+  const { password: byPassword, email: byEmail } = status.data?.signIn ?? {
+    password: true,
+    email: false,
+  };
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function signedIn(user: User) {
+    setPending(null);
+    queryClient.setQueryData(qk.me, { user });
+    await navigate({ to: ownPath(search.redirect), replace: true });
+  }
+
+  async function withPassword() {
     setError(null);
     if (!email.trim() || !password) {
       setError('Enter your email and password.');
       return;
     }
-    setBusy(true);
+    setBusy('password');
     try {
       const res = await api.login({
         email: email.trim(),
@@ -97,23 +111,57 @@ export function LoginPage() {
         kind: 'web',
         deviceName: deviceName(),
       });
-      queryClient.setQueryData(qk.me, { user: res.user });
-      await navigate({ to: ownPath(search.redirect), replace: true });
+      await signedIn(res.user);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.code === 'invalid_credentials'))
         setError('That email and password don’t match.');
       else setError(errorMessage(err));
+      // (They may have been turned off since this page was opened.)
+      if (err instanceof ApiError && err.code === 'passwords_off') void status.refetch();
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
+  async function withEmail() {
+    setError(null);
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
+      setError('Enter your email address, like you@example.com.');
+      return;
+    }
+    setBusy('email');
+    try {
+      const { request } = await api.askForEmail({ email: email.trim() });
+      setPending({ email: email.trim(), request, at: Date.now() });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (pending)
+    return (
+      <CheckEmail
+        pending={pending}
+        onPending={setPending}
+        onSignedIn={signedIn}
+        codeSearch={search}
+      />
+    );
   return (
     <AuthFrame
       title="Sign in to Carrel"
       sub={status.data?.serverName ? `${status.data.serverName} · ${location.host}` : location.host}
     >
-      <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
+      <form
+        className="flex flex-col gap-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void (byPassword ? withPassword() : withEmail());
+        }}
+        noValidate
+      >
         <div className="field">
           <label htmlFor="email">Email</label>
           <input
@@ -126,24 +174,143 @@ export function LoginPage() {
             autoFocus
           />
         </div>
-        <div className="field">
-          <label htmlFor="password">Password</label>
-          <input
-            id="password"
-            className="input"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </div>
+        {byPassword && (
+          <div className="field">
+            <label htmlFor="password">Password</label>
+            <input
+              id="password"
+              className="input"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
+        )}
         {error && <FormError>{error}</FormError>}
-        <button type="submit" className="btn btn-primary btn-block mt-1" disabled={busy}>
-          {busy ? 'Signing in…' : 'Sign in'}
+        <button type="submit" className="btn btn-primary btn-block mt-1" disabled={!!busy}>
+          {byPassword
+            ? busy === 'password'
+              ? 'Signing in…'
+              : 'Sign in'
+            : busy
+              ? 'Asking for it…'
+              : 'Email me a code'}
         </button>
-        <Link to="/code" search={search} className="btn btn-text -my-2 self-center">
-          Use a one-time code
-        </Link>
+        <div className="-my-2 flex flex-col items-center">
+          {byPassword && byEmail && (
+            <button
+              type="button"
+              className="btn btn-text"
+              onClick={() => void withEmail()}
+              disabled={!!busy}
+              data-testid="email-me"
+            >
+              {busy === 'email' ? 'Asking for it…' : 'Email me a code instead'}
+            </button>
+          )}
+          <Link to="/code" search={search} className="btn btn-text">
+            Use a one-time code
+          </Link>
+        </div>
+      </form>
+    </AuthFrame>
+  );
+}
+
+/** Waiting for the email: its 6-digit code goes here. */
+function CheckEmail({
+  pending,
+  onPending,
+  onSignedIn,
+  codeSearch,
+}: {
+  pending: PendingEmail;
+  onPending: (p: PendingEmail | null) => void;
+  onSignedIn: (user: User) => Promise<void>;
+  codeSearch: { redirect?: string | undefined };
+}) {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'code' | 'email' | null>(null);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setNote(null);
+    if (code.replace(/\D/g, '').length !== 6) {
+      setError('Enter the 6 digits from the email.');
+      return;
+    }
+    setError(null);
+    setBusy('code');
+    try {
+      const res = await api.signInWithEmailCode({
+        request: pending.request,
+        code,
+        kind: 'web',
+        deviceName: deviceName(),
+      });
+      await onSignedIn(res.user);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function again() {
+    setError(null);
+    setNote(null);
+    setBusy('email');
+    try {
+      const { email, request: before } = pending;
+      const { request } = await api.askForEmail({ email, request: before });
+      onPending({ email, request, at: Date.now() });
+      setNote('Another email is on its way.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <AuthFrame
+      title="Check your email"
+      sub={
+        <>
+          A code is on its way to <span className="break-words text-text">{pending.email}</span>, if
+          that’s the address you use here.
+        </>
+      }
+    >
+      <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
+        <EmailCodeField value={code} onChange={setCode} error={error} />
+        <p className="text-caption text-text-muted" role="status">
+          {note ?? 'It works for 15 minutes. If nothing arrives, look in your spam folder.'}
+        </p>
+        <button type="submit" className="btn btn-primary btn-block mt-1" disabled={!!busy}>
+          {busy === 'code' ? 'Signing in…' : 'Sign in'}
+        </button>
+        <div className="-my-2 flex flex-col items-center">
+          <button
+            type="button"
+            className="btn btn-text"
+            onClick={() => void again()}
+            disabled={!!busy}
+          >
+            {busy === 'email' ? 'Asking for it…' : 'Send another email'}
+          </button>
+          <Link
+            to="/login"
+            search={{ redirect: codeSearch.redirect }}
+            className="btn btn-text"
+            onClick={() => onPending(null)}
+          >
+            Go back
+          </Link>
+        </div>
       </form>
     </AuthFrame>
   );
@@ -164,7 +331,10 @@ export function CodePage() {
   const search = useSearch({ from: '/code' });
   const { hash } = useLocation();
   const navigate = useNavigate();
+  const status = useQuery({ queryKey: qk.status, queryFn: api.status });
+  const byPassword = status.data?.signIn?.password ?? true;
   const [code, setCode] = useState(hash);
+  const [fromLink, setFromLink] = useState(!!hash);
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<{ code?: string; password?: string }>({});
   const [busy, setBusy] = useState(false);
@@ -173,6 +343,7 @@ export function CodePage() {
   useEffect(() => {
     if (!hash) return;
     setCode(hash);
+    setFromLink(true);
     // (What was said about the code before this one.)
     setErrors({});
     void navigate({ to: '/code', search, hash: '', replace: true });
@@ -189,7 +360,7 @@ export function CodePage() {
     try {
       const res = await api.signInWithCode({
         code,
-        ...(password ? { newPassword: password } : {}),
+        ...(byPassword && password ? { newPassword: password } : {}),
         kind: 'web',
         deviceName: deviceName(),
       });
@@ -206,8 +377,12 @@ export function CodePage() {
 
   return (
     <AuthFrame
-      title="Use a one-time code"
-      sub="For when you can’t sign in with your password. Whoever runs this server can make one for you."
+      title={fromLink ? 'Sign in to Carrel' : 'Use a one-time code'}
+      sub={
+        fromLink
+          ? 'The code from your link works once. To sign in to the app instead, choose “Use a one-time code” there and enter it.'
+          : 'For when you can’t sign in otherwise. Whoever runs this server can make one for you.'
+      }
     >
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
         <div className="field">
@@ -227,25 +402,27 @@ export function CodePage() {
             </p>
           )}
         </div>
-        <div className="field">
-          <label htmlFor="new-password">New password, if you want one</label>
-          <input
-            id="new-password"
-            className="input"
-            type="password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            aria-invalid={!!errors.password}
-            aria-describedby="new-password-note"
-          />
-          <p
-            id="new-password-note"
-            className={errors.password ? 'err' : 'text-caption text-text-muted'}
-          >
-            {errors.password ?? 'At least 10 characters. It signs out your other devices.'}
-          </p>
-        </div>
+        {byPassword && (
+          <div className="field">
+            <label htmlFor="new-password">New password, if you want one</label>
+            <input
+              id="new-password"
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              aria-invalid={!!errors.password}
+              aria-describedby="new-password-note"
+            />
+            <p
+              id="new-password-note"
+              className={errors.password ? 'err' : 'text-caption text-text-muted'}
+            >
+              {errors.password ?? 'At least 10 characters. It signs out your other devices.'}
+            </p>
+          </div>
+        )}
         <button type="submit" className="btn btn-primary btn-block mt-1" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
@@ -254,7 +431,7 @@ export function CodePage() {
           search={{ redirect: search.redirect }}
           className="btn btn-text -my-2 self-center"
         >
-          Use your password
+          Sign in another way
         </Link>
       </form>
     </AuthFrame>

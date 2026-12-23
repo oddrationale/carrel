@@ -4,7 +4,15 @@
  * opens, derived content with versions, transcript search, and removing editions.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
@@ -16,6 +24,7 @@ import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { Ctx } from '../src/services/context.js';
 import { runScan } from '../src/worker/index.js';
+import { writeBookJson } from '../src/services/library.js';
 import { cleanupUploads } from '../src/services/uploads.js';
 import { splitLongNarrations } from '../src/worker/audiobook-parts.js';
 
@@ -586,6 +595,28 @@ describe('library model', () => {
     expect(list.map((d: any) => d.id)).toEqual([summaryId]);
     const bj = JSON.parse(readFileSync(path.join(folder, 'book.json'), 'utf8'));
     expect(bj.derived.map((d: any) => d.kind)).toContain('summary');
+  });
+
+  it('keeps book.json whole and current while it is rewritten many times', async () => {
+    const file = path.join(folder, 'book.json');
+    const { json: before } = await call('GET', `/api/v1/books/${bookId}`);
+    let busy = true;
+    const writes = Promise.all(
+      Array.from({ length: 30 }, async (_, i) => {
+        await ctx.sql`update books set description = ${`Take ${i}`} where id = ${bookId}::uuid`;
+        await writeBookJson(ctx, bookId);
+      }),
+    ).finally(() => (busy = false));
+    while (busy) {
+      expect(JSON.parse(readFileSync(file, 'utf8')).id).toBe(bookId);
+      await new Promise((r) => setTimeout(r, 1));
+    }
+    await writes;
+    const [row] = await ctx.sql<{ description: string }[]>`
+      select description from books where id = ${bookId}::uuid`;
+    expect(JSON.parse(readFileSync(file, 'utf8')).description).toBe(row!.description);
+    expect(readdirSync(folder).filter((n) => n.startsWith('.book'))).toEqual([]);
+    await ctx.sql`update books set description = ${before.description ?? null} where id = ${bookId}::uuid`;
   });
 
   it('splits a narration saved earlier as one long file, and only once', async () => {

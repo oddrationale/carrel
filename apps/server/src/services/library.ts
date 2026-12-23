@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm, rmdir, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Ctx } from './context.js';
@@ -20,8 +21,24 @@ export function absInLibrary(libraryDir: string, rel: string): string {
   return abs;
 }
 
-/** Rewrite book.json (metadata, editions, links) so the library could be rebuilt from files. */
-export async function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
+const writing = new Map<string, Promise<void>>();
+
+/**
+ * Rewrite book.json (metadata, editions, links) so the library could be rebuilt from files. One write
+ * at a time for each book: an earlier one that finishes later would leave old details behind.
+ */
+export function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
+  const turn: Promise<void> = (writing.get(bookId) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => rewriteBookJson(ctx, bookId))
+    .finally(() => {
+      if (writing.get(bookId) === turn) writing.delete(bookId);
+    });
+  writing.set(bookId, turn);
+  return turn;
+}
+
+async function rewriteBookJson(ctx: Ctx, bookId: string): Promise<void> {
   const { sql, config } = ctx;
   const [b] = await sql<
     {
@@ -118,7 +135,15 @@ export async function writeBookJson(ctx: Ctx, bookId: string): Promise<void> {
   };
   const dir = absInLibrary(config.libraryDir, b.folder);
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, 'book.json'), JSON.stringify(doc, null, 2) + '\n');
+  // Put in place whole, so nobody reads half of it.
+  const temp = path.join(dir, `.book.json.${randomUUID()}`);
+  try {
+    await writeFile(temp, JSON.stringify(doc, null, 2) + '\n');
+    await rename(temp, path.join(dir, 'book.json'));
+  } catch (e) {
+    await rm(temp, { force: true });
+    throw e;
+  }
 }
 
 /** Move a book's folder after a title/author change. */

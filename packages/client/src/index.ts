@@ -109,7 +109,7 @@ export {
   API_LEVEL_HEADER,
   appIsTooOld,
   calendarWeeks,
-  deviceTimeZone,
+  firstTimeZone,
   otherTimeZone,
   timeZoneLabel,
 } from '@carrel/shared';

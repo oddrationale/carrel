@@ -1,6 +1,6 @@
 import {
   ApiError,
-  deviceTimeZone,
+  firstTimeZone,
   type BooksQuery,
   type BookSummary,
   type Job,
@@ -70,9 +70,8 @@ export function useFirstTimeZone() {
   const qc = useQueryClient();
   const invalidateStudy = useInvalidateStudy();
   const settings = useSettings();
-  const missing = !!settings.data && !settings.data.timeZone;
+  const zone = firstTimeZone(settings.data);
   useEffect(() => {
-    const zone = missing && deviceTimeZone();
     if (!zone) return;
     client.updateSettings({ deviceTimeZone: zone }).then(
       (data) => {
@@ -83,7 +82,7 @@ export function useFirstTimeZone() {
         // The next start tries again.
       },
     );
-  }, [missing, client, key, qc]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [zone, client, key, qc]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export function useLibraryHome() {

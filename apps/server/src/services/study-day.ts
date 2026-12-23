@@ -27,10 +27,10 @@ export interface StudyDay {
 }
 
 async function chosen(ctx: PersonCtx): Promise<Chosen | undefined> {
-  const [row] = await ctx.sql<{ value: Chosen }[]>`
+  const [row] = await ctx.sql<{ value: Chosen | null }[]>`
     select st.value from user_settings st where st.key = ${KEY} and ${ownSetting(ctx, 'st')}`;
   // (An older Node may not know a zone that a newer one took.)
-  return knownTimeZone(row?.value.zone) ? row!.value : undefined;
+  return knownTimeZone(row?.value?.zone) ? row!.value! : undefined;
 }
 
 /** The viewer's time zone, if one of their devices said so. */

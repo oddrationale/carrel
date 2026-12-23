@@ -89,21 +89,37 @@ export function otherTimeZone(kept: string, device = deviceTimeZone()): string |
   return knownTimeZone(kept) && sameDays(kept, device) ? undefined : device;
 }
 
-/** Browsers still use some names that the places themselves don't. */
+/**
+ * The zone a device reports as `deviceTimeZone` in `PATCH /settings`: its own, and only for someone whose settings
+ * have no zone yet. (Never as `timeZone`, which changes the zone of someone who has one.)
+ */
+export function firstTimeZone(
+  settings: { timeZone?: string } | undefined,
+  device = deviceTimeZone(),
+): string | undefined {
+  return settings && !settings.timeZone ? device : undefined;
+}
+
+/** Browsers and servers still use some names that the places themselves don't. */
 const RENAMED: Record<string, string> = {
+  Asmera: 'Asmara',
   Calcutta: 'Kolkata',
+  Coral_Harbour: 'Atikokan',
+  Enderbury: 'Kanton',
   Faeroe: 'Faroe',
   Godthab: 'Nuuk',
   Katmandu: 'Kathmandu',
   Kiev: 'Kyiv',
+  Ponape: 'Pohnpei',
   Rangoon: 'Yangon',
   Saigon: 'Ho Chi Minh City',
+  Truk: 'Chuuk',
 };
 
 /** "America/New_York" is "New York". */
 export function timeZoneLabel(zone: string): string {
-  const place = zone.split('/').at(-1)!.replaceAll('_', ' ');
-  return RENAMED[place] ?? place;
+  const place = zone.split('/').at(-1)!;
+  return RENAMED[place] ?? place.replaceAll('_', ' ');
 }
 
 /** The weeks up to today, Monday first, for a calendar of study days. */

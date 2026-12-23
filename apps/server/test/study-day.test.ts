@@ -6,6 +6,7 @@ import {
   addDays,
   calendarWeeks,
   dayIn,
+  firstTimeZone,
   knownTimeZone,
   otherTimeZone,
   sameDays,
@@ -106,10 +107,28 @@ describe('days in a time zone', () => {
     expect(otherTimeZone('Mars/Olympus', 'Asia/Tokyo')).toBe('Asia/Tokyo');
   });
 
+  it('are reported by a device only for someone who has no zone yet', () => {
+    expect(firstTimeZone({}, 'Asia/Tokyo')).toBe('Asia/Tokyo');
+    expect(firstTimeZone({ timeZone: 'Europe/Paris' }, 'Asia/Tokyo')).toBeUndefined();
+    // Before the settings have loaded.
+    expect(firstTimeZone(undefined, 'Asia/Tokyo')).toBeUndefined();
+  });
+
   it('have names people know', () => {
     expect(timeZoneLabel('America/Argentina/Buenos_Aires')).toBe('Buenos Aires');
     expect(timeZoneLabel('Asia/Calcutta')).toBe('Kolkata');
     expect(timeZoneLabel('UTC')).toBe('UTC');
+    // As the server writes them, whatever the device called the place.
+    for (const [zone, label] of [
+      ['Europe/Kyiv', 'Kyiv'],
+      ['America/Nuuk', 'Nuuk'],
+      ['Asia/Ho_Chi_Minh', 'Ho Chi Minh City'],
+      ['Pacific/Chuuk', 'Chuuk'],
+      ['Pacific/Kanton', 'Kanton'],
+      ['America/Atikokan', 'Atikokan'],
+      ['America/Port-au-Prince', 'Port-au-Prince'],
+    ])
+      expect(timeZoneLabel(knownTimeZone(zone)!)).toBe(label);
   });
 
   it('make a calendar from Monday to Sunday that ends with this week', () => {
@@ -409,6 +428,16 @@ describe('a person’s study day', () => {
         zone: 'UTC',
         today: '2026-06-10',
       });
+    });
+
+    it('is the server’s again when what is kept isn’t a setting at all', async () => {
+      await setTimeZone(me, 'Asia/Tokyo', { now: at('2026-06-01T12:00:00') });
+      for (const broken of ['null', '"Asia/Tokyo"', '{}', '{"zone": 5}', '[]']) {
+        await ctx.sql`update user_settings set value = ${broken}::jsonb where key = 'timeZone'`;
+        expect(await getSettings(me)).not.toHaveProperty('timeZone');
+        expect((await studyDay(me, at('2026-06-10T18:00:00'))).zone).toBe('UTC');
+        expect(await newAllowance(me, at('2026-06-10T18:00:00'))).toBe(20);
+      }
     });
 
     it('is UTC when the server’s own TZ makes no sense', async () => {

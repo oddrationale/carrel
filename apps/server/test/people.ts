@@ -25,15 +25,16 @@ export interface TestPerson {
 
 /** The context of the person who set the server up. */
 export async function owner(app: AppCtx): Promise<PersonCtx> {
-  const [u] = await app.sql<{ id: string }[]>`select id from users order by created_at limit 1`;
+  const [u] = await app.sql<{ id: string }[]>`select id from users where role = 'owner'`;
   return forPerson(app, (await personById(app, u!.id))!);
 }
 
-/** An account. The first one runs the server. */
+/** An account. The first one runs the server, as it does after setting it up. */
 export async function addAccount(app: AppCtx, name: string): Promise<string> {
   const id = randomUUID();
-  await app.sql`insert into users (id, name, email, password_hash)
-    values (${id}::uuid, ${name}, ${`${name.toLowerCase()}@example.test`}, ${await hashPassword(randomUUID())})`;
+  await app.sql`insert into users (id, name, email, password_hash, role)
+    values (${id}::uuid, ${name}, ${`${name.toLowerCase()}@example.test`}, ${await hashPassword(randomUUID())},
+      case when exists (select 1 from users) then 'member' else 'owner' end)`;
   return id;
 }
 

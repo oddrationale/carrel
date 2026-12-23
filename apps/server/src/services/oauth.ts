@@ -11,7 +11,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { OAuthRequestResponse, TokenScope } from '@carrel/shared';
 import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
-import { roleOf } from './people.js';
 import { hashToken } from '../lib/auth.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { isLoopback, oauthClient, redirectAllowed, type OAuthClient } from './oauth-clients.js';
@@ -309,8 +308,7 @@ export async function tokenRequest(app: AppCtx, f: URLSearchParams): Promise<Tok
 export async function checkOAuthToken(app: AppCtx, token: string): Promise<TokenIdentity | null> {
   if (!token.startsWith(ACCESS_PREFIX)) return null;
   const [r] = await app.sql<IdentityRow[]>`
-    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email,
-      ${roleOf(app.sql)} as role
+    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email, u.role
     from oauth_tokens o join access_tokens t on t.id = o.connection_id join users u on u.id = t.user_id
     where o.token_hash = ${hashToken(token)} and o.kind = 'access' and o.expires_at > now()`;
   if (!r) return null;

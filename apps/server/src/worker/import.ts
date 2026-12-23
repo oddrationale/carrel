@@ -7,8 +7,8 @@ import { constants as fsc } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
-import type { AppCtx, Ctx, SystemCtx } from '../services/context.js';
-import { audienceOfBook, canSeeEdition, ownBook } from '../services/access.js';
+import type { AppCtx, Ctx, PersonCtx, SystemCtx } from '../services/context.js';
+import { audienceOfBook, canSeeEdition, ownBook, ownNeedsLook } from '../services/access.js';
 import { absInLibrary, bookFolderFor, writeBookJson } from '../services/library.js';
 import { setBookAuthors } from '../services/catalog.js';
 import { ensureDeck } from '../services/study.js';
@@ -414,7 +414,7 @@ export async function insertSegments(sql: postgres.Sql, editionId: string, segs:
 }
 
 async function addNeedsLook(
-  sql: postgres.Sql,
+  ctx: PersonCtx,
   n: {
     kind: 'duplicate' | 'uncertain_match' | 'unreadable' | 'missing_details';
     title: string;
@@ -428,15 +428,17 @@ async function addNeedsLook(
     sourcePath?: string;
   },
 ) {
+  const { sql } = ctx;
   // Don't repeat an open item for the same file and kind.
   if (n.sourcePath) {
     const [dup] =
-      await sql`select 1 from needs_look where source_path = ${n.sourcePath} and kind = ${n.kind} and status = 'open'`;
+      await sql`select 1 from needs_look n where n.source_path = ${n.sourcePath} and n.kind = ${n.kind} and n.status = 'open'
+        and ${ownNeedsLook(ctx, 'n')}`;
     if (dup) return;
   }
   await sql`
-    insert into needs_look (book_id, candidate_book_id, edition_id, kind, title, reason, caption, source_label, source_path, action)
-    values (${n.bookId ?? null}, ${n.candidateBookId ?? null}, ${n.editionId ?? null}, ${n.kind}, ${n.title}, ${n.reason},
+    insert into needs_look (user_id, book_id, candidate_book_id, edition_id, kind, title, reason, caption, source_label, source_path, action)
+    values (${ctx.viewer.userId}::uuid, ${n.bookId ?? null}, ${n.candidateBookId ?? null}, ${n.editionId ?? null}, ${n.kind}, ${n.title}, ${n.reason},
       ${n.caption ?? null}, ${n.sourceLabel}, ${n.sourcePath ?? null}, ${n.action ?? null})`;
 }
 
@@ -458,7 +460,12 @@ async function recordSourceFiles(
   }
 }
 
-export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Promise<ImportResult> {
+/** Import a file, or a folder of audio, from a source into the viewer's library: the source's person. */
+export async function importUnit(
+  ctx: PersonCtx,
+  unit: Unit,
+  source: SourceInfo,
+): Promise<ImportResult> {
   const { sql } = ctx;
   const caption = `${FORMAT_LABEL[unit.format] ?? 'File'}, from ${source.label}`;
   const displayName = path.basename(unit.path);
@@ -496,7 +503,7 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
   if (existing) {
     const samePath = unit.files.every((f, i) => knownMap.get(f.path)?.sha256 === shas[i]);
     if (!samePath && !existing.trashed) {
-      await addNeedsLook(sql, {
+      await addNeedsLook(ctx, {
         kind: 'duplicate',
         title: existing.title,
         reason: `Two copies of this ${unit.kind === 'ebook' ? 'ebook' : 'audiobook'}`,
@@ -519,7 +526,7 @@ export async function importUnit(ctx: Ctx, unit: Unit, source: SourceInfo): Prom
   }
 
   const giveUp = async (reason: string): Promise<ImportResult> => {
-    await addNeedsLook(sql, {
+    await addNeedsLook(ctx, {
       kind: 'unreadable',
       title: displayName,
       reason,
@@ -604,10 +611,10 @@ export interface NewUnit {
 }
 
 /**
- * Put a parsed file (or folder of audio) in the library: join the book it belongs to or make a new
+ * Put a parsed file (or folder of audio) in the viewer's library: join the book it belongs to or make a new
  * one, copy the files, and list anything doubtful under Needs a look. The originals stay as they are.
  */
-export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
+export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
   const { sql, config } = ctx;
   const { unit, parsed, shas, contentHash } = n;
   const caption = `${FORMAT_LABEL[unit.format] ?? 'File'}, from ${n.label}`;
@@ -711,9 +718,9 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
       const q = tx as unknown as postgres.Sql;
       if (isNewBook) {
         await q`
-          insert into books (id, title, sort_title, norm_title, norm_author, year, description, series_name, series_index, language,
+          insert into books (id, owner_id, title, sort_title, norm_title, norm_author, year, description, series_name, series_index, language,
             identifiers, tags, folder, cover_color, cover_ink)
-          values (${bookId}::uuid, ${title}, ${sortTitle(title)}, ${normalizeTitle(title)}, ${authorSurname(firstAuthor)},
+          values (${bookId}::uuid, ${ctx.viewer.userId}::uuid, ${title}, ${sortTitle(title)}, ${normalizeTitle(title)}, ${authorSurname(firstAuthor)},
             ${meta.year ?? null}, ${meta.description ?? null}, ${meta.series?.name ?? null}, ${meta.series?.index ?? null},
             ${meta.language ?? null}, ${q.json((meta.identifiers ?? {}) as never)}, ${meta.tags ?? []}, ${folderRel},
             ${colors.color}, ${colors.ink})`;
@@ -779,7 +786,7 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
         and extent = 'full' and id <> ${editionId}::uuid`;
     if (twin) {
       secondCopy = true;
-      await addNeedsLook(sql, {
+      await addNeedsLook(ctx, {
         ...look,
         kind: 'duplicate',
         title,
@@ -793,7 +800,7 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
     const [cand] = await sql<
       { title: string }[]
     >`select title from books where id = ${decision.candidateBookId}::uuid`;
-    await addNeedsLook(sql, {
+    await addNeedsLook(ctx, {
       ...look,
       kind: 'uncertain_match',
       title,
@@ -804,7 +811,7 @@ export async function addUnit(ctx: Ctx, n: NewUnit): Promise<AddedUnit> {
     });
   }
   if (parsed.titleMissing) {
-    await addNeedsLook(sql, {
+    await addNeedsLook(ctx, {
       ...look,
       kind: 'missing_details',
       title: n.name,

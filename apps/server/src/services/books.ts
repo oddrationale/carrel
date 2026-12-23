@@ -16,6 +16,7 @@ import {
   inLibrary,
   openEdition,
   ownBook,
+  ownChoice,
   ownNeedsLook,
   ownPlace,
   ownShelf,
@@ -329,13 +330,14 @@ export function editionFromRow(r: EditionRow): Edition {
   return e;
 }
 
-/** Editions with the viewer's place in each. `where` says which, and that the viewer may see them. */
+/** Editions with the viewer's place in each, and which they chose. `where` says which, and that the viewer may see them. */
 async function editionRows(ctx: PersonCtx, where: Condition): Promise<EditionRow[]> {
   const { sql } = ctx;
   return sql<EditionRow[]>`
     select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters,
       e.provenance, e.source_edition_id, e.version, e.extent, e.was_book is not null as was_book, e.created_at,
-      (e.id in (b.preferred_ebook_id, b.preferred_audiobook_id)) as preferred,
+      exists (select 1 from user_books ub where ub.book_id = b.id and ${ownChoice(ctx, 'ub')}
+        and e.id in (ub.preferred_ebook_id, ub.preferred_audiobook_id)) as preferred,
       exists (select 1 from derived_items d where d.kind = 'transcript' and d.scope->>'editionId' = e.id::text) as has_transcript,
       coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime,
                   'title', f.title, 'start_ms', f.start_ms, 'duration_ms', f.duration_ms, 'provenance', f.provenance,
@@ -399,9 +401,9 @@ export async function editionToc(ctx: PersonCtx, id: string): Promise<TocRespons
 }
 
 /**
- * The edition of each kind that Read and Listen open: the owner's pick, else the one with the most
+ * The edition of each kind that Read and Listen open: the viewer's pick, else the one with the most
  * recent place, else the first. Only editions the apps can open count (EPUB ebooks, audiobooks with audio);
- * recorded audiobooks come before AI narrations. Excerpts and adaptations open only when the owner
+ * recorded audiobooks come before AI narrations. Excerpts and adaptations open only when the viewer
  * picked one or there's nothing else of that kind.
  */
 export function choosePreferred(editions: Edition[]): { ebook?: string; audiobook?: string } {
@@ -431,6 +433,12 @@ export function choosePreferred(editions: Edition[]): { ebook?: string; audioboo
   return out;
 }
 
+/**
+ * Every book in the API has a deck. Someone else's book has theirs, which isn't the viewer's to see, so this
+ * stands for an empty one that can't be opened, until each person has their own.
+ */
+const NO_DECK = '00000000-0000-0000-0000-000000000000';
+
 export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail> {
   const { sql } = ctx;
   const [summary] = await summariesByIds(ctx, [id]);
@@ -441,14 +449,16 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
       series_name: string | null;
       series_index: number | null;
       tags: string[];
+      own: boolean;
     }[]
   >`
-    select description, series_name, series_index, tags from books where id = ${id}::uuid`;
+    select b.description, b.series_name, b.series_index, b.tags, ${ownBook(ctx, 'b')} as own
+    from books b where b.id = ${id}::uuid`;
   const eds = await editionsOfBook(ctx, id);
   const editions = eds.map(editionFromRow);
   const shelves = await sql<{ id: string; name: string }[]>`
     select s.id, s.name from shelf_books sb join shelves s on s.id = sb.shelf_id where sb.book_id = ${id}::uuid and ${ownShelf(ctx, 's')} order by s.name`;
-  const deckId = await ensureDeck(ctx, id);
+  const deckId = b?.own ? await ensureDeck(ctx, id) : NO_DECK;
   const counts = (await deckCountsForBooks(ctx, [id])).get(id) ?? {
     total: 0,
     due: 0,

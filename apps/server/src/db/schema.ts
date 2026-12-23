@@ -4,6 +4,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  check,
   customType,
   doublePrecision,
   index,
@@ -36,9 +37,18 @@ export const users = pgTable(
     name: text('name').notNull(),
     email: text('email').notNull(),
     passwordHash: text('password_hash').notNull(),
+    /** owner: runs the server. It says nothing about whose books they see. */
+    role: text('role').$type<'owner' | 'member'>().notNull().default('member'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
-  (t) => [uniqueIndex('users_email_idx').on(sql`lower(${t.email})`)],
+  (t) => [
+    uniqueIndex('users_email_idx').on(sql`lower(${t.email})`),
+    // One person runs the server.
+    uniqueIndex('users_owner_idx')
+      .on(t.role)
+      .where(sql`${t.role} = 'owner'`),
+    check('users_role_check', sql`${t.role} in ('owner', 'member')`),
+  ],
 );
 
 export const sessions = pgTable('sessions', {
@@ -134,11 +144,29 @@ export const tokenActivity = pgTable(
   (t) => [index('token_activity_created_idx').on(t.createdAt)],
 );
 
+/**
+ * What the server remembers about itself. (`newCardsPerDay` and `theme` here are from before each person had
+ * their own, in user_settings. Nothing reads them.)
+ */
 export const settings = pgTable('settings', {
   key: text('key').primaryKey(),
   value: jsonb('value').notNull(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
+
+/** Each person's own settings. What isn't here is as in DEFAULT_SETTINGS. */
+export const userSettings = pgTable(
+  'user_settings',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    value: jsonb('value').notNull(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.key] })],
+);
 
 export const authors = pgTable(
   'authors',
@@ -156,6 +184,12 @@ export const books = pgTable(
   'books',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    /** Whoever added it. An account with books can't be deleted before something is done about them. */
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    /** Set while everyone on the server can see it; null = only its owner. */
+    sharedAt: ts('shared_at'),
     title: text('title').notNull(),
     sortTitle: text('sort_title').notNull(),
     normTitle: text('norm_title').notNull(),
@@ -185,7 +219,7 @@ export const books = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow(),
     /** Set while the book is in the trash; the worker deletes it for good TRASH_DAYS later. */
     deletedAt: ts('deleted_at'),
-    /** The owner's pick of which ebook and audiobook open (null = Carrel chooses). */
+    /** From before each person had their own pick (user_books). Nothing reads or writes these. */
     preferredEbookId: uuid('preferred_ebook_id').references((): AnyPgColumn => editions.id, {
       onDelete: 'set null',
     }),
@@ -202,6 +236,10 @@ export const books = pgTable(
     index('books_title_trgm').using('gin', sql`${t.title} gin_trgm_ops`),
     index('books_norm_title_trgm').using('gin', sql`${t.normTitle} gin_trgm_ops`),
     index('books_created_idx').on(t.createdAt),
+    index('books_owner_idx').on(t.ownerId),
+    index('books_shared_idx')
+      .on(t.sharedAt)
+      .where(sql`${t.sharedAt} is not null`),
   ],
 );
 
@@ -309,9 +347,45 @@ export const editions = pgTable(
     wasBook: jsonb('was_book').$type<StoredWasBook>(),
     /** identity of the imported unit (hash of file hashes) */
     contentHash: text('content_hash').notNull(),
+    /**
+     * Who added it to someone else's book. Null = it goes with the book: its owner's, and seen by whoever
+     * sees the book. Never the book's own owner.
+     */
+    addedBy: uuid('added_by').references(() => users.id, { onDelete: 'restrict' }),
+    /** For one someone added to another's book: when they shared it; null = only they see it. */
+    sharedAt: ts('shared_at'),
+    /** Set while the book's owner keeps a shared one out of everyone else's way. */
+    hiddenAt: ts('hidden_at'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
-  (t) => [index('editions_book_idx').on(t.bookId), index('editions_hash_idx').on(t.contentHash)],
+  (t) => [
+    index('editions_book_idx').on(t.bookId),
+    index('editions_hash_idx').on(t.contentHash),
+    index('editions_added_by_idx')
+      .on(t.addedBy)
+      .where(sql`${t.addedBy} is not null`),
+  ],
+);
+
+/** What someone chose for a book, their own or a shared one: which ebook and audiobook open for them. */
+export const userBooks = pgTable(
+  'user_books',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    bookId: uuid('book_id')
+      .notNull()
+      .references(() => books.id, { onDelete: 'cascade' }),
+    /** Null = Carrel chooses. */
+    preferredEbookId: uuid('preferred_ebook_id').references(() => editions.id, {
+      onDelete: 'set null',
+    }),
+    preferredAudiobookId: uuid('preferred_audiobook_id').references(() => editions.id, {
+      onDelete: 'set null',
+    }),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.bookId] }), index('user_books_book_idx').on(t.bookId)],
 );
 
 export const files = pgTable(
@@ -398,11 +472,18 @@ export const textSegments = pgTable(
   ],
 );
 
-export const shelves = pgTable('shelves', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  name: text('name').notNull(),
-  createdAt: ts('created_at').notNull().defaultNow(),
-});
+export const shelves = pgTable(
+  'shelves',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('shelves_user_idx').on(t.userId)],
+);
 
 export const shelfBooks = pgTable(
   'shelf_books',
@@ -427,18 +508,30 @@ export interface StoredLocator {
   para?: number;
 }
 
-export const progress = pgTable('progress', {
-  editionId: uuid('edition_id')
-    .primaryKey()
-    .references(() => editions.id, { onDelete: 'cascade' }),
-  locator: jsonb('locator').$type<StoredLocator>().notNull(),
-  fraction: doublePrecision('fraction').notNull(),
-  label: text('label').notNull(),
-  /** client clock (last writer wins by this) */
-  updatedAt: ts('updated_at').notNull(),
-  serverUpdatedAt: ts('server_updated_at').notNull().defaultNow(),
-  device: text('device'),
-});
+/** Where each person is in an edition. */
+export const progress = pgTable(
+  'progress',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    editionId: uuid('edition_id')
+      .notNull()
+      .references(() => editions.id, { onDelete: 'cascade' }),
+    locator: jsonb('locator').$type<StoredLocator>().notNull(),
+    fraction: doublePrecision('fraction').notNull(),
+    label: text('label').notNull(),
+    /** client clock (last writer wins by this) */
+    updatedAt: ts('updated_at').notNull(),
+    serverUpdatedAt: ts('server_updated_at').notNull().defaultNow(),
+    device: text('device'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.editionId] }),
+    index('progress_edition_idx').on(t.editionId),
+    index('progress_recent_idx').on(t.userId, t.updatedAt.desc()),
+  ],
+);
 
 export const decks = pgTable('decks', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -519,6 +612,10 @@ export const needsLook = pgTable(
   'needs_look',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    /** Whose files it is about */
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
     bookId: uuid('book_id').references(() => books.id, { onDelete: 'cascade' }),
     candidateBookId: uuid('candidate_book_id').references(() => books.id, { onDelete: 'set null' }),
     editionId: uuid('edition_id').references(() => editions.id, { onDelete: 'cascade' }),
@@ -536,11 +633,20 @@ export const needsLook = pgTable(
     createdAt: ts('created_at').notNull().defaultNow(),
     resolvedAt: ts('resolved_at'),
   },
-  (t) => [index('needs_look_status_idx').on(t.status)],
+  (t) => [
+    index('needs_look_status_idx').on(t.status),
+    index('needs_look_user_idx')
+      .on(t.userId)
+      .where(sql`${t.status} = 'open'`),
+  ],
 );
 
 export const sources = pgTable('sources', {
   id: uuid('id').primaryKey().defaultRandom(),
+  /** Whose library its books go to */
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'restrict' }),
   /** relative to SOURCES_DIR ("." = SOURCES_DIR) */
   path: text('path').notNull().unique(),
   kind: text('kind').$type<'folder' | 'calibre' | 'libation'>().notNull().default('folder'),

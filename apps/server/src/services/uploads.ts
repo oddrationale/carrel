@@ -12,7 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { Upload } from '@carrel/shared';
 import type { AppCtx, Ctx, PersonCtx, SystemCtx } from './context.js';
-import { checkCanAdd, ownUpload } from './access.js';
+import { ownUpload } from './access.js';
 import { badRequest, HttpError, notFound } from '../lib/http.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,7 +46,6 @@ export async function receiveUpload(
   rawName: string,
   body: ReadableStream<Uint8Array> | null,
 ): Promise<Upload> {
-  checkCanAdd(ctx);
   const name = cleanUploadName(rawName);
   if (!body) throw badRequest('Send the file as the request body.');
   const max = ctx.config.maxUploadBytes ?? 4096 * 1024 * 1024;

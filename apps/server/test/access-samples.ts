@@ -214,10 +214,10 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'DELETE /trash': () => ({ path: '/trash', other: 200 }),
   'DELETE /access-tokens/:id': (_l, token) => ({ path: `/access-tokens/${token}`, other: 404 }),
 
-  // Things of one's own. Those that say 403 are what not-yet.ts is about.
-  'POST /shelves': () => ({ path: '/shelves', body: { name: 'Mine' }, other: 403 }),
-  'PATCH /settings': () => ({ path: '/settings', body: { newCardsPerDay: 20 }, other: 403 }),
-  'POST /uploads': () => ({ path: '/uploads?name=mine.txt', body: 'Mine', other: 403 }),
+  // Things of one's own.
+  'POST /shelves': () => ({ path: '/shelves', body: { name: 'Mine' }, other: 200 }),
+  'PATCH /settings': () => ({ path: '/settings', body: { newCardsPerDay: 20 }, other: 200 }),
+  'POST /uploads': () => ({ path: '/uploads?name=mine.txt', body: 'Mine', other: 200 }),
   'POST /access-tokens': () => ({
     path: '/access-tokens',
     body: { name: 'Mine', scope: 'read' },
@@ -274,7 +274,7 @@ export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
     other: 'error',
   }),
   update_card: (l) => ({ args: { card_id: l.card, answer: 'Mine' }, other: 'error' }),
-  create_shelf: () => ({ args: { name: 'Mine' }, other: 'error' }),
+  create_shelf: () => ({ args: { name: 'Mine' }, other: 'nothing' }),
   add_to_shelf: (l) => ({ args: { shelf_id: l.shelf, book_ids: [l.other] }, other: 'error' }),
   remove_from_shelf: (l) => ({ args: { shelf_id: l.shelf, book_ids: [l.book] }, other: 'error' }),
   save_notes: (l) => ({

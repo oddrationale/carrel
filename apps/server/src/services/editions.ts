@@ -17,10 +17,13 @@ import type {
 import type { AppCtx, Ctx, PersonCtx } from './context.js';
 import {
   audienceOfEdition,
-  changeBook,
   changeEdition,
-  checkCanAdd,
+  checkCanAddTo,
+  followsBook,
+  onlyMe,
+  ownChoice,
   seeBook,
+  seeEdition,
   showsEdition,
   type EditionRef,
 } from './access.js';
@@ -165,7 +168,7 @@ async function cleanup(paths: string[]) {
 
 // ---------------------------------------------------------------------------- create
 
-/** Add files to a book as an edition. Anyone who sees the book can: what they add is their own. */
+/** Add files to a book of the viewer's as an edition. */
 export async function createEdition(
   ctx: PersonCtx,
   bookId: string,
@@ -175,9 +178,7 @@ export async function createEdition(
 ): Promise<Edition> {
   const { sql, config } = ctx;
   const book = await seeBook(ctx, bookId);
-  checkCanAdd(ctx);
-  // Which one opens is still kept with the book.
-  if (req.preferred) await changeBook(ctx, bookId);
+  checkCanAddTo(book);
   const ups: StoredUpload[] = [];
   for (const f of req.files) ups.push(await getUpload(ctx, f.upload));
   if (new Set(ups.map((u) => u.id)).size !== ups.length)
@@ -295,8 +296,7 @@ export async function createEdition(
       }
       if (req.chapterAudio) await recomputeAudio(q, editionId);
       if (req.preferred)
-        await q`update books set ${q(kind === 'ebook' ? 'preferred_ebook_id' : 'preferred_audiobook_id')} = ${editionId}::uuid
-          where id = ${bookId}::uuid`;
+        await chooseEdition(ctx, q, { id: editionId, book_id: bookId, kind }, true);
     });
   } catch (e) {
     await cleanup(dests);
@@ -308,7 +308,7 @@ export async function createEdition(
   const [had] = await sql<{ cover_path: string | null; cover_from: string | null }[]>`
     select cover_path, cover_from from books where id = ${bookId}::uuid`;
   const replaceArt = kind === 'ebook' && had?.cover_from === 'audiobook';
-  if (book.own && (!had?.cover_path || replaceArt) && parsed.cover) {
+  if ((!had?.cover_path || replaceArt) && parsed.cover) {
     try {
       const names = await writeCovers(ctx, folderAbs, parsed.cover);
       if (names)
@@ -426,7 +426,7 @@ export async function addSegments(
       await recomputeAudio(q, editionId);
       await q`update editions set version = ${version} where id = ${editionId}::uuid`;
 
-      // Move read-along, transcripts and the listening place to the new timeline.
+      // Move read-along, transcripts and everyone's listening place to the new timeline.
       const now = await q<{ id: string; start_ms: number; duration_ms: number }[]>`
         select id, start_ms, duration_ms from files where edition_id = ${editionId}::uuid and replaced_at is null`;
       const newStart = new Map(now.map((f) => [f.id, Number(f.start_ms)]));
@@ -441,20 +441,20 @@ export async function addSegments(
         return newStart.get(f.id)! + (ms - oldStart.get(f.id)!);
       };
       await remapAudioDerived(ctx, q, editionId, map);
-      const [prog] = await q<
-        { locator: StoredLocator }[]
-      >`select locator from progress where edition_id = ${editionId}::uuid`;
-      if (prog?.locator.audioMs !== undefined) {
-        const f = owner(prog.locator.audioMs);
+      const [d] = await q<
+        { duration_ms: number }[]
+      >`select duration_ms from editions where id = ${editionId}::uuid`;
+      const total = Number(d?.duration_ms ?? 0);
+      const places = await q<{ user_id: string; locator: StoredLocator }[]>`
+        select user_id, locator from progress where edition_id = ${editionId}::uuid for update`;
+      for (const p of places) {
+        if (p.locator.audioMs === undefined) continue;
+        const f = owner(p.locator.audioMs);
         const k = f ? replaced.get(f.id) : undefined;
-        const ms = map(prog.locator.audioMs) ?? (k !== undefined ? newStart.get(newIds[k]!)! : 0);
-        const [d] = await q<
-          { duration_ms: number }[]
-        >`select duration_ms from editions where id = ${editionId}::uuid`;
-        const total = Number(d?.duration_ms ?? 0);
-        await q`update progress set locator = ${q.json({ ...prog.locator, audioMs: ms } as never)},
+        const ms = map(p.locator.audioMs) ?? (k !== undefined ? newStart.get(newIds[k]!)! : 0);
+        await q`update progress set locator = ${q.json({ ...p.locator, audioMs: ms } as never)},
             fraction = ${total ? Math.min(1, ms / total) : 0}
-          where edition_id = ${editionId}::uuid`;
+          where edition_id = ${editionId}::uuid and user_id = ${p.user_id}::uuid`;
       }
     });
   } catch (err) {
@@ -497,25 +497,52 @@ export async function removeReplacedAudio(ctx: PersonCtx, editionId: string): Pr
 
 // ---------------------------------------------------------------------------- patch, remove
 
+/** Which edition of its kind opens, for the viewer: this one, or (false) Carrel's choice again. */
+async function chooseEdition(
+  ctx: PersonCtx,
+  q: Sql,
+  e: Pick<EditionRef, 'id' | 'book_id' | 'kind'>,
+  chosen: boolean,
+): Promise<void> {
+  const sql = asSql(q);
+  const col = sql(e.kind === 'ebook' ? 'preferred_ebook_id' : 'preferred_audiobook_id');
+  if (chosen)
+    await sql`insert into user_books (user_id, book_id, ${col})
+      values (${ctx.viewer.userId}::uuid, ${e.book_id}::uuid, ${e.id}::uuid)
+      on conflict (user_id, book_id) do update set ${col} = excluded.${col}`;
+  else
+    await sql`update user_books ub set ${col} = null
+      where ub.book_id = ${e.book_id}::uuid and ub.${col} = ${e.id}::uuid and ${ownChoice(ctx, 'ub')}`;
+}
+
+/** Change an edition, which takes having added it, or choose it, which takes only seeing it. */
 export async function patchEdition(
   ctx: PersonCtx,
   editionId: string,
-  req: PatchEditionRequest,
+  { preferred, ...details }: PatchEditionRequest,
 ): Promise<Edition> {
-  await updateEdition(ctx, editionId, req);
+  const e = await seeEdition(ctx, editionId);
+  const changes = Object.values(details).some((v) => v !== undefined);
+  if (changes) await updateEdition(ctx, editionId, details);
+  if (preferred !== undefined) {
+    await chooseEdition(ctx, ctx.sql, e, preferred);
+    if (!changes)
+      void publish(
+        ctx.sql,
+        { type: 'library', data: { reason: 'edition_changed', bookId: e.book_id } },
+        onlyMe(ctx),
+      );
+  }
   return getEdition(ctx, editionId);
 }
 
 export async function updateEdition(
   ctx: Ctx,
   editionId: string,
-  req: PatchEditionRequest,
+  req: Omit<PatchEditionRequest, 'preferred'>,
 ): Promise<void> {
   const e = await changeEdition(ctx, editionId);
-  // Which one opens is still kept with the book.
-  if (req.preferred !== undefined) await changeBook(ctx, e.book_id);
   const { sql } = ctx;
-  const col = e.kind === 'ebook' ? 'preferred_ebook_id' : 'preferred_audiobook_id';
   await sql.begin(async (tx) => {
     const q = tx as unknown as postgres.Sql;
     if (req.title !== undefined)
@@ -524,18 +551,24 @@ export async function updateEdition(
       await q`update editions set narrators = ${req.narrators} where id = ${editionId}::uuid`;
     if (req.extent !== undefined)
       await q`update editions set extent = ${req.extent} where id = ${editionId}::uuid`;
-    if (req.preferred === true)
-      await q`update books set ${q(col)} = ${editionId}::uuid where id = ${e.book_id}::uuid`;
-    if (req.preferred === false)
-      await q`update books set ${q(col)} = null where id = ${e.book_id}::uuid and ${q(col)} = ${editionId}::uuid`;
   });
-  if (req.title !== undefined || req.narrators !== undefined || req.extent !== undefined)
-    await writeBookJson(ctx, e.book_id).catch(() => {});
+  await writeBookJson(ctx, e.book_id).catch(() => {});
   void publish(
     sql,
     { type: 'library', data: { reason: 'edition_changed', bookId: e.book_id } },
     audienceOfEdition(ctx, editionId),
   );
+}
+
+/**
+ * Whether the book would be left with nothing of its own without this edition. What others added to it
+ * doesn't count: they can take that away again.
+ */
+export async function isOnlyEdition(ctx: Ctx, editionId: string): Promise<boolean> {
+  const [only] = await ctx.sql`
+    select 1 from editions e where e.id = ${editionId}::uuid and ${followsBook(ctx, 'e')} and not exists (
+      select 1 from editions o where o.book_id = e.book_id and o.id <> e.id and ${followsBook(ctx, 'o')})`;
+  return !!only;
 }
 
 /** Delete files of an edition from the book folder (the worker deletes those in the bucket), and folders that end up empty. */
@@ -558,10 +591,7 @@ async function removeFiles(ctx: AppCtx, folder: string, relPaths: string[]) {
 export async function removeEdition(ctx: PersonCtx, editionId: string): Promise<void> {
   const e = await changeEdition(ctx, editionId);
   const { sql } = ctx;
-  const [count] = await sql<
-    { n: number }[]
-  >`select count(*)::int as n from editions where book_id = ${e.book_id}::uuid`;
-  if ((count?.n ?? 0) <= 1)
+  if (await isOnlyEdition(ctx, editionId))
     throw conflict(
       'This is the book’s only edition. Move the book to the trash instead.',
       'last_edition',

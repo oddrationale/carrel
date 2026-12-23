@@ -80,8 +80,8 @@ async function add(s: Spec) {
   if (s.tags) m4b(abs, s.tags);
   else writeFileSync(abs, id);
   if (s.cover) writeFileSync(path.join(path.dirname(abs), 'cover.jpg'), `cover of ${s.title}`);
-  await sql`insert into books (id, title, sort_title, norm_title, norm_author, folder, cover_color, cover_ink, year, cover_path, cover_sm_path, cover_aspect)
-    values (${id}::uuid, ${s.title}, ${s.title}, ${s.title.toLowerCase()}, 'x', ${folder}, '#000', '#fff', 2010,
+  await sql`insert into books (id, owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, cover_ink, year, cover_path, cover_sm_path, cover_aspect)
+    values (${id}::uuid, (select id from users where role = 'owner'), ${s.title}, ${s.title}, ${s.title.toLowerCase()}, 'x', ${folder}, '#000', '#fff', 2010,
       ${s.cover ? 'cover.jpg' : null}, ${s.cover ? 'cover.jpg' : null}, ${s.cover ? 0.7 : null})`;
   // Names go in as the old import wrote them, which today's import wouldn't.
   await setBookAuthors(sql, id, s.authors);

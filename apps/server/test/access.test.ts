@@ -43,6 +43,7 @@ import { listAccessTokens, signLink } from '../src/services/tokens.js';
 import { getUpload } from '../src/services/uploads.js';
 import { ROUTES, TOOLS, type RouteSample } from './access-samples.js';
 import { emptyLibrary, emptyServer, fillLibrary, MARK, type FullLibrary } from './full-library.js';
+import { epub } from './make-epub.js';
 import { NOT_YET } from './not-yet.js';
 import { addAccount, system, withAccess, type TestPerson } from './people.js';
 import { routesOf, type Declared } from './routes-of.js';
@@ -134,47 +135,69 @@ async function ask(r: Declared, s: RouteSample, how: { bearer?: string; url?: st
   return { status: res.status, text: Buffer.from(first.value!).toString() };
 }
 
+/** A success is 200 or, for something new, 201. */
+const answers = (status: number) => (status === 200 ? [200, 201] : [status]);
+
 const sampleOf = (r: Declared) => {
   const make = ROUTES[r.key];
   if (!make) throw new Error(`${r.key} has no sample in access-samples.ts.`);
   return make(library, ownerToken);
 };
 
-/** All that is the owner's or the server's, as it is now. */
-async function everything(): Promise<Record<string, string>> {
+/**
+ * Whose a row `t` of each table is. (Everything that hangs on a book is its owner's, but for an edition
+ * someone else added.) Null = the server's.
+ */
+const byBook = 'select b.owner_id from books b where b.id = t.book_id';
+const byEdition = `select coalesce(e.added_by, b.owner_id) from editions e join books b on b.id = e.book_id where e.id = t.edition_id`;
+const WHOSE: Record<string, string> = {
+  users: 't.id',
+  sessions: 't.user_id',
+  access_tokens: 't.user_id',
+  books: 't.owner_id',
+  // (One author can have books of several people. Then it's anyone's but the one left out.)
+  authors: `select b.owner_id from book_authors ba join books b on b.id = ba.book_id where ba.author_id = t.id
+    order by b.owner_id = $1::uuid limit 1`,
+  book_authors: byBook,
+  editions: `coalesce(t.added_by, (${byBook}))`,
+  files: byEdition,
+  text_segments: byEdition,
+  user_settings: 't.user_id',
+  user_books: 't.user_id',
+  derived_items: byBook,
+  derived_versions:
+    'select b.owner_id from derived_items i join books b on b.id = i.book_id where i.id = t.item_id',
+  shelves: 't.user_id',
+  shelf_books: 'select s.user_id from shelves s where s.id = t.shelf_id',
+  progress: 't.user_id',
+  decks: byBook,
+  cards: byBook,
+  card_reviews:
+    'select b.owner_id from cards c join books b on b.id = c.book_id where c.id = t.card_id',
+  needs_look: 't.user_id',
+  sources: 't.user_id',
+  source_files: 'select s.user_id from sources s where s.id = t.source_id',
+  jobs: 't.user_id',
+  backups: 't.user_id',
+  token_activity: 't.user_id',
+  settings: 'null',
+  removed_objects: 'null',
+  oauth_codes: 't.user_id',
+  oauth_tokens: 'select a.user_id from access_tokens a where a.id = t.connection_id',
+};
+
+/** All there is that isn't this person's: everyone else's, and the server's. */
+async function everything(but = ids.other): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  for (const t of [
-    'users',
-    'books',
-    'authors',
-    'book_authors',
-    'editions',
-    'files',
-    'text_segments',
-    'settings',
-    'derived_items',
-    'derived_versions',
-    'shelves',
-    'shelf_books',
-    'progress',
-    'decks',
-    'cards',
-    'card_reviews',
-    'needs_look',
-    'sources',
-    'source_files',
-    'removed_objects',
-  ])
-    out[t] = JSON.stringify(await ctx.sql`select t.* from ${ctx.sql(t)} t order by t::text`);
-  for (const t of ['jobs', 'backups', 'token_activity'])
-    out[t] = JSON.stringify(
-      await ctx.sql`select t.* from ${ctx.sql(t)} t where user_id is distinct from ${ids.other}::uuid order by t::text`,
+  for (const [t, whose] of Object.entries(WHOSE)) {
+    // (When someone last used something isn't theirs to keep.)
+    const row = ['access_tokens', 'sessions'].includes(t) ? 'select t.id' : 'select t.*';
+    const rows = await ctx.sql.unsafe(
+      `${row} from ${t} t where (${whose}) is distinct from $1::uuid order by t::text`,
+      [but],
     );
-  // (When one was last used isn't theirs to keep.)
-  for (const t of ['access_tokens', 'sessions'])
-    out[t] = JSON.stringify(
-      await ctx.sql`select id from ${ctx.sql(t)} where user_id is distinct from ${ids.other}::uuid order by id`,
-    );
+    out[t] = JSON.stringify(rows);
+  }
   return out;
 }
 
@@ -195,6 +218,12 @@ const settle = () => new Promise((r) => setTimeout(r, 150));
 
 describe('every route', () => {
   beforeEach(reset);
+
+  it('is checked against every table', async () => {
+    const tables = await ctx.sql<{ name: string }[]>`
+      select table_name as name from information_schema.tables where table_schema = 'public' order by 1`;
+    expect(tables.map((t) => t.name)).toEqual(Object.keys(WHOSE).sort());
+  });
 
   it('has a sample, and every sample has a route', () => {
     expect(routes.length).toBeGreaterThan(80);
@@ -219,8 +248,7 @@ describe('every route', () => {
       const s = sampleOf(r);
       const { session } = r.key === 'POST /auth/logout' ? await withAccess(ctx, ids.other) : other;
       const a = await ask(r, s, { bearer: session });
-      const status = s.other === 200 ? [200, 201] : [s.other];
-      expect(status, `${r.key}: ${a.status} ${a.text}`).toContain(a.status);
+      expect(answers(s.other), `${r.key}: ${a.status} ${a.text}`).toContain(a.status);
       expectNothingOf(before, a.text, r.key);
       for (const path of s.also ?? []) {
         const more = await ask(r, { ...s, path }, { bearer: session });
@@ -239,14 +267,14 @@ describe('every route', () => {
       .filter(({ s }) => s.other === 200)
       .flatMap(({ r, s }) => [s.path, ...(s.also ?? [])].map((path) => ({ r, s: { ...s, path } })));
     expect(lists.length).toBeGreaterThan(25);
-    const answers = async () => {
+    const all = async () => {
       const out: Record<string, string> = {};
       for (const { r, s } of lists) out[s.path] = (await ask(r, s, { bearer: other.session })).text;
       return out;
     };
-    const withLibrary = await answers();
+    const withLibrary = await all();
     await emptyLibrary(ctx);
-    expect(withLibrary).toEqual(await answers());
+    expect(withLibrary).toEqual(await all());
   });
 
   it('is the same for their agents, where tokens may go at all', async () => {
@@ -256,8 +284,8 @@ describe('every route', () => {
       const write = await ask(r, s, { bearer: other.writeToken });
       const read = await ask(r, s, { bearer: other.readToken });
       const expected = r.needs!.token === 'never' ? 403 : s.other;
-      expect(write.status, `${r.key}: ${write.text}`).toBe(expected);
-      expect(read.status, r.key).toBe(r.needs!.token === 'read' ? expected : 403);
+      expect(answers(expected), `${r.key}: ${write.text}`).toContain(write.status);
+      expect(answers(r.needs!.token === 'read' ? expected : 403), r.key).toContain(read.status);
       expectNothingOf(before, write.text + read.text, r.key);
     }
     expect(await everything()).toEqual(before);
@@ -270,12 +298,12 @@ describe('every route', () => {
       const s = sampleOf(r);
       const plus = s.path.includes('?') ? '&' : '?';
       const inUrl = await ask(r, s, { url: `/api/v1${s.path}${plus}t=${other.session}` });
-      expect(inUrl.status, r.key).toBe(r.needs!.sessionInUrl ? s.other : 401);
+      expect(answers(r.needs!.sessionInUrl ? s.other : 401), r.key).toContain(inUrl.status);
       const resource = s.path.split(/[/?]/)[2]!;
       const link = (token: string, purpose = r.needs!.link ?? 'file') =>
         `/api/v1${s.path}${plus}k=${signLink(ctx, token, purpose, purpose === 'upload' ? '*' : resource).key}`;
       const theirs = await ask(r, s, { url: link(mine.id) });
-      expect(theirs.status, r.key).toBe(r.needs!.link ? s.other : 401);
+      expect(answers(r.needs!.link ? s.other : 401), r.key).toContain(theirs.status);
       expectNothingOf(before, inUrl.text + theirs.text, r.key);
       if (!r.needs!.link) continue;
       expect((await ask(r, s, { url: link(ownerToken) })).status, r.key).toBeLessThan(300);
@@ -376,10 +404,10 @@ describe('every agent tool', () => {
   });
 
   it('answers someone else as if the owner had no library: counts too', async () => {
-    // (An upload link is new each time.)
+    // (An upload link and a shelf are new each time.)
     const reads = (await tools())
       .filter((t) => t.needs.token === 'read' || TOOLS[t.name]!(library).other === 'nothing')
-      .filter((t) => t.name !== 'create_upload_link')
+      .filter((t) => !['create_upload_link', 'create_shelf'].includes(t.name))
       .map((t) => ({ name: t.name, args: TOOLS[t.name]!(library).args }));
     expect(reads.length).toBeGreaterThan(10);
     const client = await connectAs(other.writeToken);
@@ -505,11 +533,8 @@ describe('whose the library is', () => {
 
 // ---------------------------------------------------------------------------- behind other checks
 
-/**
- * Rules that the walk above can't reach, because today another one refuses someone else first (they can't
- * add anything yet). Asked directly, so they hold when that one goes.
- */
-describe('what another check hides today', () => {
+/** Rules that the walk above doesn't reach, because another one refuses someone else first. Asked directly. */
+describe('what another check comes before', () => {
   beforeEach(reset);
 
   it('a file someone sent is only theirs to use', async () => {
@@ -534,7 +559,7 @@ describe('what another check hides today', () => {
     const [done] = await ctx.sql<{ status: string; error: string }[]>`
       select status, error from jobs where id = ${job!.id}::uuid`;
     expect(done).toMatchObject({ status: 'failed' });
-    expect(done!.error).toContain('can’t keep a library for more than one person yet');
+    expect(done!.error).toContain('upload wasn’t found');
     expect(await everything()).toEqual(before);
     // The owner doesn't see it among their jobs, and its own person does.
     const jobsOf = async (p: TestPerson) =>
@@ -546,40 +571,144 @@ describe('what another check hides today', () => {
   });
 });
 
+// ---------------------------------------------------------------------------- everyone has a library
+
+/** Requests as someone; throws the answer when it isn't a success. */
+const requestsOf =
+  (p: () => TestPerson) =>
+  async (method: string, url: string, body?: unknown): Promise<any> => {
+    const file = Buffer.isBuffer(body);
+    const res = await app.request(`/api/v1${url}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${p().session}`,
+        ...(file ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body !== undefined ? { body: file ? new Uint8Array(body) : JSON.stringify(body) } : {}),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`${res.status} ${text}`);
+    return text ? JSON.parse(text) : undefined;
+  };
+const asOwner = requestsOf(() => owner);
+const asOther = requestsOf(() => other);
+
+/** What someone's agent is told; throws it when it's an error. */
+async function agentSays(p: TestPerson, name: string, args: Record<string, unknown>) {
+  const client = new Client({ name: 'test-agent', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${p.writeToken}` } },
+      fetch: (async (url: string | URL, init?: RequestInit) =>
+        app.request(String(url), init)) as typeof fetch,
+    }),
+  );
+  const r: any = await client.callTool({ name, arguments: args });
+  await client.close();
+  if (r.isError) throw new Error(r.content[0].text);
+  return r.content[0].text as string;
+}
+
+const sendEpub = async (as: typeof asOther, title: string) =>
+  (
+    await as(
+      'POST',
+      `/uploads?name=${encodeURIComponent(`${title}.epub`)}`,
+      epub(title, 'Pip', ['Mine.']),
+    )
+  ).id as string;
+
+/** The other person's agent adds a book for them. */
+async function theirBook(title = 'Mine'): Promise<string> {
+  const text = await agentSays(other, 'add_book', { upload_ids: [await sendEpub(asOther, title)] });
+  return /book_id: ([0-9a-f-]+)/.exec(text)![1]!;
+}
+
+describe('everyone has a library of their own', () => {
+  beforeEach(reset);
+
+  /** Whatever they do, nothing of the owner's changes, and the owner doesn't see it. */
+  async function apart(work: () => Promise<void>, urls: string[]) {
+    const before = await everything();
+    const seen = async () => Promise.all(urls.map((u) => asOwner('GET', u)));
+    const saw = await seen();
+    await work();
+    expect(await everything()).toEqual(before);
+    expect(await seen()).toEqual(saw);
+  }
+
+  it('has shelves', () =>
+    apart(async () => {
+      const s = await asOther('POST', '/shelves', { name: 'Mine' });
+      await asOther('PATCH', `/shelves/${s.id}`, { name: 'Still mine' });
+      await agentSays(other, 'create_shelf', { name: 'My agent’s' });
+      const { items } = await asOther('GET', '/shelves');
+      expect(items.map((i: any) => i.name)).toEqual(['My agent’s', 'Still mine']);
+    }, ['/shelves']));
+
+  it('has settings', () =>
+    apart(async () => {
+      await asOther('PATCH', '/settings', { newCardsPerDay: 30 });
+      expect(await asOther('GET', '/settings')).toEqual({ newCardsPerDay: 30, theme: 'system' });
+    }, ['/settings']));
+
+  it('has books, which not even whoever runs the server sees', () =>
+    apart(async () => {
+      const book = await theirBook();
+      expect((await asOther('GET', `/books/${book}`)).title).toBe('Mine');
+      expect((await asOther('GET', '/library/home')).total).toBe(1);
+      await expect(asOwner('GET', `/books/${book}`)).rejects.toThrow('404');
+    }, ['/books', '/library/home', '/authors', '/search?q=mine', '/jobs']));
+
+  it('reads, chooses what opens, makes cards and notes', () =>
+    apart(async () => {
+      const book = await theirBook();
+      const [e] = (await asOther('GET', `/books/${book}`)).editions;
+      await asOther('PUT', `/progress/${e.id}`, {
+        locator: { editionId: e.id, fraction: 0.5 },
+        fraction: 0.5,
+        label: 'Half',
+        clientUpdatedAt: new Date().toISOString(),
+      });
+      await asOther('PATCH', `/editions/${e.id}`, { preferred: true });
+      const card = await asOther('POST', '/cards', { bookId: book, question: 'Q', answer: 'A' });
+      await asOther('POST', `/review/${card.id}`, { rating: 'good', durationMs: 900 });
+      await asOther('POST', `/books/${book}/derived`, {
+        kind: 'summary',
+        title: 'Mine',
+        format: 'markdown',
+        body: 'Mine',
+        provenance: { madeBy: 'owner' },
+      });
+      const b = await asOther('GET', `/books/${book}`);
+      expect(b).toMatchObject({ reading: { fraction: 0.5 }, deck: { total: 1 } });
+      expect(b.derived).toHaveLength(1);
+      expect(b.editions[0].preferred).toBe(true);
+      expect((await asOther('GET', '/study/stats')).reviewsToday).toBe(1);
+    }, ['/library/home', '/decks', '/study/stats', '/study/summary', '/review/next']));
+
+  it('puts a book in the trash and takes it out again', () =>
+    apart(async () => {
+      const book = await theirBook();
+      await asOther('DELETE', `/books/${book}`);
+      expect((await asOther('GET', '/trash')).items).toHaveLength(1);
+      await asOther('POST', `/trash/${book}/restore`);
+      await asOther('DELETE', `/books/${book}`);
+      await asOther('DELETE', '/trash');
+      expect((await asOther('GET', '/library/home')).total).toBe(0);
+    }, ['/trash', '/library/home']));
+});
+
 // ---------------------------------------------------------------------------- what comes next
 
-describe('not yet: a library for everyone', () => {
+describe('not yet: on a book someone shared', () => {
   beforeEach(reset);
   // This test fails for whatever works by now: take it off the list, and make it a test of its own.
   it.each(NOT_YET)('$what', async ({ attempt }) => {
-    const call = async (method: string, url: string, body?: unknown, bearer = other.session) => {
-      const res = await app.request(`/api/v1${url}`, {
-        method,
-        headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
-        ...(body !== undefined
-          ? { body: typeof body === 'string' ? body : JSON.stringify(body) }
-          : {}),
-      });
-      const text = await res.text();
-      if (!res.ok) throw new Error(text);
-      return text ? JSON.parse(text) : undefined;
-    };
-    const mcp = async (name: string, args: Record<string, unknown>) => {
-      const client = new Client({ name: 'test-agent', version: '1.0.0' });
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
-          requestInit: { headers: { Authorization: `Bearer ${other.writeToken}` } },
-          fetch: (async (url: string | URL, init?: RequestInit) =>
-            app.request(String(url), init)) as typeof fetch,
-        }),
-      );
-      const r: any = await client.callTool({ name, arguments: args });
-      await client.close();
-      if (r.isError) throw new Error(r.content[0].text);
-      return r.content[0].text as string;
-    };
-    await expect(attempt({ call, mcp, owner, library })).rejects.toThrow(
-      'can’t keep a library for more than one person yet',
-    );
+    await ctx.sql`update books set shared_at = now() where id = ${library.book}::uuid`;
+    const before = await everything();
+    const world = { call: asOther, file: () => sendEpub(asOther, 'Mine'), shared: library.book };
+    await expect(attempt(world)).rejects.toThrow(/^403 .*For now, only they can add to it/);
+    expect(await everything()).toEqual(before);
   });
 });

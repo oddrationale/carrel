@@ -54,9 +54,9 @@ export async function putProgress(
       return;
     }
     const [row] = await tx<Row[]>`
-      insert into progress (edition_id, locator, fraction, label, updated_at, server_updated_at, device)
-      values (${editionId}::uuid, ${tx.json(locator as never)}, ${req.fraction}, ${req.label}, ${at}, now(), ${req.device ?? device ?? null})
-      on conflict (edition_id) do update set locator = excluded.locator, fraction = excluded.fraction,
+      insert into progress (user_id, edition_id, locator, fraction, label, updated_at, server_updated_at, device)
+      values (${ctx.viewer.userId}::uuid, ${editionId}::uuid, ${tx.json(locator as never)}, ${req.fraction}, ${req.label}, ${at}, now(), ${req.device ?? device ?? null})
+      on conflict (user_id, edition_id) do update set locator = excluded.locator, fraction = excluded.fraction,
         label = excluded.label, updated_at = excluded.updated_at, server_updated_at = now(), device = excluded.device
       returning *`;
     result = row;

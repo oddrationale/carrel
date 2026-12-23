@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/tes
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import type { AppCtx } from '../src/services/context.js';
-import { system } from './people.js';
+import { addAccount, system } from './people.js';
 import { measureCovers } from '../src/worker/import.js';
 import { runScan } from '../src/worker/index.js';
 
@@ -62,7 +62,7 @@ beforeAll(async () => {
   await runMigrations(config.databaseUrl, config.migrationsDir);
   db = connect(config.databaseUrl, { max: 2 });
   ctx = { sql: db.sql, config };
-  await ctx.sql`insert into sources (path, label) values ('.', 'Books')`;
+  await ctx.sql`insert into sources (user_id, path, label) values (${await addAccount(ctx, 'Ishmael')}::uuid, '.', 'Books')`;
 });
 
 afterAll(async () => {

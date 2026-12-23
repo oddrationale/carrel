@@ -5,7 +5,7 @@
  */
 import type { AddSegmentsRequest, CreateEditionRequest, Job } from '@carrel/shared';
 import { forPerson, type AppCtx, type PersonCtx, type SystemCtx } from './context.js';
-import { changeEdition, checkCanAdd, seeBook } from './access.js';
+import { changeEdition, checkCanAddTo, seeBook } from './access.js';
 import { personById } from './people.js';
 import { addBook, type AddBookRequest } from './add-book.js';
 import { addSegments, createEdition } from './editions.js';
@@ -66,7 +66,6 @@ export async function doLibraryWork(
 }
 
 export async function startLibraryJob(ctx: PersonCtx, w: LibraryWork): Promise<Job> {
-  checkCanAdd(ctx);
   if (w.op === 'add_book') {
     const name = (await getUpload(ctx, w.req.files[0]!)).name;
     return queueJob(ctx, w, `Adding ${name}`, null);
@@ -75,6 +74,7 @@ export async function startLibraryJob(ctx: PersonCtx, w: LibraryWork): Promise<J
     ctx,
     w.op === 'add_edition' ? w.bookId : (await changeEdition(ctx, w.editionId)).book_id,
   );
+  if (w.op === 'add_edition') checkCanAddTo(book);
   const label = `Adding ${w.op === 'add_edition' ? 'an edition of' : 'chapter audio to'} ${book.title}`;
   return queueJob(ctx, w, label, book.id);
 }

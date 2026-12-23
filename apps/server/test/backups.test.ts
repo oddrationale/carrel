@@ -3,22 +3,14 @@
  * back up, change the data, restore; a broken file changes nothing; daily/weekly retention; and the
  * off-server copy through a fake S3 bucket (one PUT and a multipart upload).
  */
-import {
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
-import type { AppCtx } from '../src/services/context.js';
+import { forPerson, type AppCtx } from '../src/services/context.js';
 import { addAccount, owner, system } from './people.js';
 import {
   pgConnection,
@@ -29,9 +21,11 @@ import {
   scheduledBackup,
 } from '../src/services/backups.js';
 import { bookDetail } from '../src/services/books.js';
+import { getSettings } from '../src/services/settings.js';
 import { Bucket } from '../src/lib/s3.js';
 import { AGENT_SCHEMA_SQL } from './agent-schema.js';
 import { FakeS3 } from './fake-s3.js';
+import { fillOldLibrary, migrateUpTo, OLD } from './old-library.js';
 
 const DB = 'carrel_backup_test';
 
@@ -83,7 +77,7 @@ describe('backups', () => {
   });
 
   it('backs up, then restores the database as it was', async () => {
-    await ctx.sql`insert into shelves (name) values ('Sea stories')`;
+    await ctx.sql`insert into shelves (user_id, name) values (${(await owner(ctx)).viewer.userId}::uuid, 'Sea stories')`;
     const queued = await requestBackup(await owner(ctx));
     const done = await runBackup(system(ctx), queued.id);
     expect(done.status).toBe('done');
@@ -98,7 +92,7 @@ describe('backups', () => {
 
     // Change things after the backup, including a table the backup doesn't know.
     await ctx.sql`delete from shelves`;
-    await ctx.sql`insert into shelves (name) values ('Later')`;
+    await ctx.sql`insert into shelves (user_id, name) values (${(await owner(ctx)).viewer.userId}::uuid, 'Later')`;
     await ctx.sql`create table leftover (x int)`;
     await db.close();
 
@@ -115,25 +109,19 @@ describe('backups', () => {
     await runMigrations(ctx.config.databaseUrl, ctx.config.migrationsDir);
   });
 
-  it('restores a backup from before narration and the librarian were removed, and brings it up to date', async () => {
+  it('restores a backup from before narration and the librarian were removed and books had owners, and brings it up to date', async () => {
     // The database as version 0011 left it.
-    const old = path.join(root, 'migrations-0011');
-    cpSync(ctx.config.migrationsDir, old, { recursive: true });
-    const journalFile = path.join(old, 'meta', '_journal.json');
-    const journal = JSON.parse(readFileSync(journalFile, 'utf8'));
-    journal.entries = journal.entries.filter((e: { idx: number }) => e.idx <= 11);
-    writeFileSync(journalFile, JSON.stringify(journal));
     const url = new URL(ctx.config.databaseUrl);
     url.pathname = `/${DB}_old`;
     await admin.unsafe(`drop database if exists ${DB}_old with (force)`);
     await admin.unsafe(`create database ${DB}_old`);
-    await runMigrations(url.toString(), old);
+    await migrateUpTo(url.toString(), ctx.config.migrationsDir, 11, path.join(root, 'to-0011'));
     const oldDb = connect(url.toString(), { max: 2 });
     const oldCtx: AppCtx = {
       sql: oldDb.sql,
       config: { ...ctx.config, databaseUrl: url.toString() },
     };
-    await addAccount(oldCtx, 'Ishmael');
+    await fillOldLibrary(oldDb.sql);
     // Installs from then have the extension, though nothing used it.
     await oldDb.sql`create extension if not exists vector`;
     const [book] = await oldDb.sql<{ id: string }[]>`
@@ -150,7 +138,10 @@ describe('backups', () => {
         c as (insert into chats (user_id, book_id) select id, ${book!.id} from u returning id)
       insert into chat_messages (chat_id, role, text) select id, 'user', 'Hello' from c`;
     await oldDb.sql.unsafe(AGENT_SCHEMA_SQL);
-    const made = await runBackup(system(oldCtx), (await requestBackup(await owner(oldCtx))).id);
+    const made = await runBackup(
+      system(oldCtx),
+      (await requestBackup(forPerson(oldCtx, { id: OLD.first, role: 'owner' }))).id,
+    );
     expect(made.status).toBe('done');
     const [row] = await oldDb.sql<{ file_name: string }[]>`
       select file_name from backups where id = ${made.id}::uuid`;
@@ -168,7 +159,14 @@ describe('backups', () => {
     await runMigrations(ctx.config.databaseUrl, ctx.config.migrationsDir);
     db = connect(ctx.config.databaseUrl, { max: 2 });
     ctx = { ...ctx, sql: db.sql };
-    const [detail] = (await bookDetail(await owner(ctx), book!.id)).editions;
+    const me = await owner(ctx);
+    expect(me.viewer.userId).toBe(OLD.first);
+    const whale = await bookDetail(me, OLD.whale);
+    expect(whale.reading).toMatchObject({ fraction: 0.31 });
+    expect(whale.preferred).toEqual({ ebook: OLD.ebook, audiobook: OLD.narrated });
+    expect(whale.deck).toMatchObject({ id: OLD.deck, total: 5 });
+    expect(await getSettings(me)).toEqual({ newCardsPerDay: 30, theme: 'dark' });
+    const [detail] = (await bookDetail(me, book!.id)).editions;
     expect(detail).toMatchObject({
       narration: voice,
       provenance: { madeBy: 'librarian', costUsd: 2.5, ...voice },

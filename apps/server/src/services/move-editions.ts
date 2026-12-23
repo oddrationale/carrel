@@ -16,7 +16,7 @@ import { log } from '../lib/log.js';
 import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/normalize.js';
 import { bookDetail } from './books.js';
 import { setBookAuthors } from './catalog.js';
-import { assertNoActiveJob } from './editions.js';
+import { assertNoActiveJob, isOnlyEdition } from './editions.js';
 import { absInLibrary, bookFolderFor, removeBookFolder, writeBookJson } from './library.js';
 import { ensureDeck } from './study.js';
 
@@ -229,11 +229,9 @@ export async function separateEdition(ctx: PersonCtx, editionId: string): Promis
   const { sql, config } = ctx;
   const e = await changeEdition(ctx, editionId);
   const book = await bookToMove(ctx, e.book_id);
-  const [row] = await sql<{ title: string; was_book: StoredWasBook | null; others: number }[]>`
-    select e.title, e.was_book,
-      (select count(*)::int from editions o where o.book_id = e.book_id and o.id <> e.id) as others
-    from editions e where e.id = ${editionId}::uuid`;
-  if (!row?.others)
+  const [row] = await sql<{ title: string; was_book: StoredWasBook | null }[]>`
+    select title, was_book from editions where id = ${editionId}::uuid`;
+  if (!row || (await isOnlyEdition(ctx, editionId)))
     throw conflict('This is the book’s only edition, so it’s a book already.', 'last_edition');
   await assertNoActiveJob(ctx, e.book_id);
   const was = row.was_book;
@@ -265,9 +263,9 @@ export async function separateEdition(ctx: PersonCtx, editionId: string): Promis
   await sql.begin(async (tx) => {
     const q = tx as unknown as postgres.Sql;
     await q`
-      insert into books (id, title, sort_title, norm_title, norm_author, year, description, series_name, series_index,
+      insert into books (id, owner_id, title, sort_title, norm_title, norm_author, year, description, series_name, series_index,
         language, identifiers, tags, folder, cover_color, cover_ink, cover_path, cover_sm_path, cover_aspect, cover_from)
-      values (${id}::uuid, ${title}, ${sortTitle(title)}, ${normalizeTitle(title)}, ${authorSurname(authors[0])},
+      values (${id}::uuid, ${ctx.viewer.userId}::uuid, ${title}, ${sortTitle(title)}, ${normalizeTitle(title)}, ${authorSurname(authors[0])},
         ${was?.year ?? null}, ${was?.description ?? null}, ${was?.seriesName ?? null}, ${was?.seriesIndex ?? null},
         ${was?.language ?? null}, ${q.json((was?.identifiers ?? {}) as never)}, ${was?.tags ?? []}, ${folder},
         ${colors.color}, ${colors.ink}, ${cover?.lg ?? null}, ${cover?.sm ?? null},
@@ -279,10 +277,11 @@ export async function separateEdition(ctx: PersonCtx, editionId: string): Promis
     await q`update editions set source_edition_id = null where source_edition_id = ${editionId}::uuid`;
     await q`update editions set book_id = ${id}::uuid, extent = 'full', was_book = null, source_edition_id = null
       where id = ${editionId}::uuid`;
-    await q`update books set
+    await q`update user_books set
         preferred_ebook_id = nullif(preferred_ebook_id, ${editionId}::uuid),
-        preferred_audiobook_id = nullif(preferred_audiobook_id, ${editionId}::uuid), updated_at = now()
-      where id = ${e.book_id}::uuid`;
+        preferred_audiobook_id = nullif(preferred_audiobook_id, ${editionId}::uuid)
+      where book_id = ${e.book_id}::uuid`;
+    await q`update books set updated_at = now() where id = ${e.book_id}::uuid`;
     await q`update needs_look set status = 'resolved', resolved_at = now()
       where status = 'open' and edition_id = ${editionId}::uuid`;
   });

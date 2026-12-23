@@ -215,7 +215,7 @@ describe('adding ebooks', () => {
     token = (await post('/api/v1/auth/login', { ...login, kind: 'device', deviceName: 'test' }))
       .token;
     expect(token).toBeTruthy();
-    await ctx.sql`insert into sources (path, label) values ('.', 'Books') on conflict do nothing`;
+    await ctx.sql`insert into sources (user_id, path, label) values ((select id from users where role = 'owner'), '.', 'Books') on conflict do nothing`;
   });
 
   afterAll(async () => {

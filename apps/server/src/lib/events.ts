@@ -4,8 +4,8 @@ import { log } from './log.js';
 
 export const EVENTS_CHANNEL = 'carrel_events';
 
-/** Who an event is for: these people, or whoever runs the server. services/access.ts decides. */
-export type Audience = { people: string[] } | { role: 'owner' };
+/** Who an event is for: these people, everyone here, or whoever runs the server. services/access.ts decides. */
+export type Audience = { people: string[] } | { everyone: true } | { role: 'owner' };
 
 export type LiveEvent = { type: 'job'; data: Job } | { type: 'library'; data: LibraryEvent };
 type EventMessage = LiveEvent & { to?: Audience };

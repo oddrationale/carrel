@@ -14,7 +14,7 @@ import { formatDurationLabel } from '@carrel/shared';
 import type { Ctx, PersonCtx } from './context.js';
 import { publish } from '../lib/events.js';
 import {
-  checkCanAdd,
+  checkCanAddTo,
   inLibrary,
   onlyMe,
   ownCard,
@@ -112,7 +112,7 @@ const live = (ctx: PersonCtx): Condition => ctx.sql`
   (select r.* from card_reviews r where r.kind = 'review' and ${ownReview(ctx, 'r')}
      and not exists (select 1 from card_reviews v where v.kind = 'void' and v.voids_id = r.id))`;
 
-/** The deck of a book the caller has checked; every book has one. */
+/** The deck of a book of the viewer's, which the caller has checked; every book has one. */
 export async function ensureDeck(ctx: Ctx, bookId: string): Promise<string> {
   const { sql } = ctx;
   const ins = await sql<{ id: string }[]>`
@@ -132,9 +132,10 @@ export function cardsChanged(ctx: PersonCtx, bookId: string): void {
   );
 }
 
-/** The deck of a book in the library. */
+/** The deck of a book of the viewer's. (On someone else's, the deck is theirs.) */
 export async function deckOfBook(ctx: PersonCtx, bookId: string): Promise<string> {
-  await seeBook(ctx, bookId);
+  const book = await seeBook(ctx, bookId);
+  if (!book.own) throw notFound('Deck not found.');
   return ensureDeck(ctx, bookId);
 }
 
@@ -239,8 +240,7 @@ export async function getDeck(
 
 export async function createCard(ctx: PersonCtx, req: CreateCardRequest): Promise<Card> {
   const { sql } = ctx;
-  await seeBook(ctx, req.bookId);
-  checkCanAdd(ctx);
+  checkCanAddTo(await seeBook(ctx, req.bookId));
   const deckId = await ensureDeck(ctx, req.bookId);
   const s = newSchedule();
   const [row] = await sql<CardRow[]>`

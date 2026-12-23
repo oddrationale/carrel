@@ -300,8 +300,8 @@ describe('API smoke test', () => {
 
   it('lists the books opened last first', async () => {
     const [o] = await ctx.sql<{ id: string }[]>`
-      insert into books (title, sort_title, norm_title, folder, cover_color)
-      values ('Newer, never opened', 'Newer, never opened', 'newer never opened', 'x', '#123456') returning id`;
+      insert into books (owner_id, title, sort_title, norm_title, folder, cover_color)
+      values ((select id from users where role = 'owner'), 'Newer, never opened', 'Newer, never opened', 'newer never opened', 'x', '#123456') returning id`;
     const ids = async (sort: string) =>
       (await call('GET', `/api/v1/books?sort=${sort}`)).json.items.map((b: any) => b.id);
     expect((await ids('added'))[0]).toBe(o!.id);
@@ -504,8 +504,8 @@ describe('API smoke test', () => {
     // A book of its own, trashed 31 days ago, and one trashed today.
     const mk = async (title: string, daysAgo: number) => {
       const [row] = await ctx.sql<{ id: string }[]>`
-        insert into books (title, sort_title, norm_title, folder, cover_color, deleted_at)
-        values (${title}, ${title}, ${title.toLowerCase()}, ${'Test/' + title}, '#333',
+        insert into books (owner_id, title, sort_title, norm_title, folder, cover_color, deleted_at)
+        values ((select id from users where role = 'owner'), ${title}, ${title}, ${title.toLowerCase()}, ${'Test/' + title}, '#333',
           now() - make_interval(days => ${daysAgo})) returning id`;
       return row!.id;
     };

@@ -80,6 +80,8 @@ const LIBRARY = [
   'authors',
   'shelves',
   'settings',
+  'user_settings',
+  'user_books',
   'needs_look',
   'sources',
   'source_files',
@@ -107,14 +109,15 @@ export async function fillLibrary(
   agent: { tokenId: string; tokenName: string },
 ): Promise<FullLibrary> {
   const { sql, config } = ctx;
+  const me = ctx.viewer.userId;
   const one = async (q: PromiseLike<readonly { id: string }[]>) => (await q)[0]!.id;
   const insertBook = async (title: string, deleted = false) => {
     const folder = `${MARK} Author/${title}`;
     mkdirSync(path.join(config.libraryDir, folder), { recursive: true });
     writeFileSync(path.join(config.libraryDir, folder, 'cover.jpg'), `${MARK} cover`);
     return one(sql`
-      insert into books (title, sort_title, norm_title, norm_author, folder, cover_color, cover_path, description, deleted_at)
-      values (${title}, ${title}, ${title.toLowerCase()}, 'author', ${folder}, '#333', 'cover.jpg', ${`${MARK} is far`},
+      insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, cover_path, description, deleted_at)
+      values (${me}::uuid, ${title}, ${title}, ${title.toLowerCase()}, 'author', ${folder}, '#333', 'cover.jpg', ${`${MARK} is far`},
         ${deleted ? new Date() : null}) returning id`);
   };
   const insertEdition = async (bookId: string, title: string, kind: 'ebook' | 'audiobook') => {
@@ -181,7 +184,9 @@ export async function fillLibrary(
       label: `${MARK} 1`,
       clientUpdatedAt: new Date().toISOString(),
     });
-  const shelf = await one(sql`insert into shelves (name) values (${`${MARK} shelf`}) returning id`);
+  const shelf = await one(
+    sql`insert into shelves (user_id, name) values (${me}::uuid, ${`${MARK} shelf`}) returning id`,
+  );
   await sql`insert into shelf_books (shelf_id, book_id) values (${shelf}::uuid, ${book}::uuid)`;
   const card = await createCard(ctx, {
     bookId: book,
@@ -194,7 +199,7 @@ export async function fillLibrary(
   await patchSettings(ctx, { newCardsPerDay: 10, theme: 'dark' });
 
   const source = await one(sql`
-    insert into sources (path, label) values (${`${MARK} folder`}, ${`${MARK} folder`}) returning id`);
+    insert into sources (user_id, path, label) values (${me}::uuid, ${`${MARK} folder`}, ${`${MARK} folder`}) returning id`);
   mkdirSync(path.join(config.sourcesDir, `${MARK} new`), { recursive: true });
   const job = await one(sql`
     insert into jobs (kind, status, label, user_id) values ('import', 'queued', ${`Adding ${MARK}`},
@@ -202,8 +207,8 @@ export async function fillLibrary(
   // (One the server started itself, for nobody.)
   await sql`insert into jobs (kind, status, label) values ('scan', 'done', ${`Scanning ${MARK}`})`;
   const look = await one(sql`
-    insert into needs_look (book_id, kind, title, reason, source_label, action)
-    values (${other}::uuid, 'duplicate', ${`${MARK} Days`}, 'Looks like a second copy', ${`${MARK} folder`}, 'merge')
+    insert into needs_look (user_id, book_id, kind, title, reason, source_label, action)
+    values (${me}::uuid, ${other}::uuid, 'duplicate', ${`${MARK} Days`}, 'Looks like a second copy', ${`${MARK} folder`}, 'merge')
     returning id`);
   mkdirSync(config.backupDir, { recursive: true });
   writeFileSync(path.join(config.backupDir, 'made.dump'), `${MARK} dump`);

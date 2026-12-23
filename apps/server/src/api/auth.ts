@@ -11,7 +11,6 @@ import {
   StatusResponse,
 } from '@carrel/shared';
 import { forPerson, type AppCtx, type Role } from '../services/context.js';
-import { roleOf } from '../services/people.js';
 import { ANYONE, IN_APP, neededFor, route } from './needs.js';
 import { hashPassword, hashToken, newToken, RateLimiter, verifyPassword } from '../lib/auth.js';
 import { addressKey, clientAddress } from '../lib/client-address.js';
@@ -102,7 +101,7 @@ export function authMiddleware(app: AppCtx): MiddlewareHandler<AppEnv> {
       return go(who.user);
     }
     const rows = await app.sql<(AuthUser & { session_id: string; role: Role })[]>`
-      select s.id as session_id, u.id, u.name, u.email, ${roleOf(app.sql)} as role from sessions s join users u on u.id = s.user_id
+      select s.id as session_id, u.id, u.name, u.email, u.role from sessions s join users u on u.id = s.user_id
       where s.token_hash = ${hashToken(token)}`;
     const row = rows[0];
     if (!row) throw unauthorized('Your session has ended. Sign in again.');
@@ -193,8 +192,8 @@ export function authRoutes(app: AppCtx) {
         const [n] = await tx<{ n: number }[]>`select count(*)::int as n from users`;
         if ((n?.n ?? 0) > 0)
           throw new HttpError(409, 'already_set_up', 'This server already has an owner.');
-        const [u] = await tx<AuthUser[]>`insert into users (name, email, password_hash)
-          values (${body.name}, ${body.email.toLowerCase()}, ${hash}) returning id, name, email`;
+        const [u] = await tx<AuthUser[]>`insert into users (name, email, password_hash, role)
+          values (${body.name}, ${body.email.toLowerCase()}, ${hash}, 'owner') returning id, name, email`;
         user = u;
       });
       const token = await createSession(app, user!.id, 'web', 'Setup');

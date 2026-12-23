@@ -7,7 +7,7 @@ import { copyFile, link, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Provenance } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
-import { canSeeEdition, checkCanAdd } from './access.js';
+import { canSeeEdition } from './access.js';
 import { discardUpload, getUpload, uploadDirOf, type StoredUpload } from './uploads.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { log } from '../lib/log.js';
@@ -49,7 +49,6 @@ export async function addBook(
   /** The new edition's id (a job uses its own, so a resumed job can tell it already finished) */
   editionId: string = randomUUID(),
 ): Promise<AddedUnit> {
-  checkCanAdd(ctx);
   const { sql } = ctx;
   const ups: StoredUpload[] = [];
   for (const id of req.files) ups.push(await getUpload(ctx, id));

@@ -35,7 +35,7 @@ export async function listSources(ctx: PersonCtx): Promise<Source[]> {
   checkRunsServer(ctx);
   const rows = await ctx.sql<SourceRow[]>`
     select s.*, (select count(distinct e.book_id)::int from editions e join books b on b.id = e.book_id
-      where e.source_id = s.id and b.deleted_at is null) as book_count
+      where e.source_id = s.id and b.owner_id = s.user_id and b.deleted_at is null) as book_count
     from sources s order by s.created_at`;
   return rows.map(sourceFromRow);
 }
@@ -44,7 +44,7 @@ export async function getSource(ctx: Ctx, id: string): Promise<Source> {
   checkRunsServer(ctx);
   const rows = await ctx.sql<SourceRow[]>`
     select s.*, (select count(distinct e.book_id)::int from editions e join books b on b.id = e.book_id
-      where e.source_id = s.id and b.deleted_at is null) as book_count
+      where e.source_id = s.id and b.owner_id = s.user_id and b.deleted_at is null) as book_count
     from sources s where s.id = ${id}::uuid`;
   if (!rows[0]) throw notFound('Source not found.');
   return sourceFromRow(rows[0]);
@@ -97,13 +97,14 @@ export async function browse(
   return { dirs, path: r };
 }
 
+/** Watch a folder. What's in it is added to the library of whoever adds it. */
 export async function addSource(ctx: PersonCtx, req: CreateSourceRequest): Promise<Source> {
   checkRunsServer(ctx);
   const { rel } = await resolveSourcePath(ctx.config.sourcesDir, req.path);
   const label = req.label?.trim() || (rel === '.' ? 'Sources' : path.basename(rel));
   const kind = req.kind ?? 'folder';
   const ins = await ctx.sql<{ id: string }[]>`
-    insert into sources (path, kind, label) values (${rel}, ${kind}, ${label})
+    insert into sources (user_id, path, kind, label) values (${ctx.viewer.userId}::uuid, ${rel}, ${kind}, ${label})
     on conflict (path) do nothing returning id`;
   if (!ins[0]) throw conflict('That folder is already a source.', 'already_exists');
   void publish(ctx.sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);

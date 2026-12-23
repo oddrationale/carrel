@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { PgBoss } from 'pg-boss';
-import type { AppCtx, SystemCtx } from '../services/context.js';
+import { forPerson, type AppCtx, type SystemCtx } from '../services/context.js';
 import { asSystem } from '../services/system-viewer.js';
 import { whoRunsServer } from '../services/access.js';
+import { personById } from '../services/people.js';
 import { absSourcePath, announceJob, requestScan } from '../services/sources.js';
 import { EventHub, publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
@@ -81,13 +82,9 @@ export async function runScan(
     unreadable: 0,
   };
   const added: AddedUnit[] = [];
-  const sources = sourceId
-    ? await sql<
-        { id: string; path: string; label: string }[]
-      >`select id, path, label from sources where id = ${sourceId}::uuid`
-    : await sql<
-        { id: string; path: string; label: string }[]
-      >`select id, path, label from sources order by created_at`;
+  const sources = await sql<{ id: string; path: string; label: string; user_id: string }[]>`
+    select id, path, label, user_id from sources
+    ${sourceId ? sql`where id = ${sourceId}::uuid` : sql``} order by created_at`;
   if (jobId) await setJob(ctx, jobId, { status: 'running', progress: 0 });
   let failed: string | null = null;
   try {
@@ -95,6 +92,8 @@ export async function runScan(
       await sql`update sources set status = 'scanning', error = null where id = ${src.id}::uuid`;
       void publish(sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);
       try {
+        // What's in it is for whoever added the folder, as if they had sent the files themselves.
+        const person = forPerson(ctx, (await personById(ctx, src.user_id))!);
         const root = await absSourcePath(config.sourcesDir, src.path);
         if (!existsSync(root)) throw new Error('This folder is missing.');
         const units = await walkUnits(root);
@@ -102,7 +101,7 @@ export async function runScan(
         for (let i = 0; i < units.length; i++) {
           const u = units[i]!;
           try {
-            const r = await importUnit(ctx, u, { id: src.id, label: src.label });
+            const r = await importUnit(person, u, { id: src.id, label: src.label });
             counts[r.outcome]++;
             if (r.outcome === 'imported') added.push(r.added);
           } catch (e) {

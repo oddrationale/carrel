@@ -8,7 +8,7 @@ import {
   type CreateCardRequest,
   type DerivedScope,
 } from '@carrel/shared';
-import { seeBook, seeEdition } from '../services/access.js';
+import { checkCanAddTo, seeBook, seeEdition } from '../services/access.js';
 import { bookDetail, getEdition } from '../services/books.js';
 import {
   addToShelf,
@@ -132,6 +132,7 @@ export function registerWriteTools(env: ToolEnv) {
     },
     async (a) => {
       const book = await liveTitle(env, a.book_id);
+      checkCanAddTo(await seeBook(ctx, a.book_id));
       const sources: CreateCardRequest['source'][] = [];
       if (a.cards.some((c) => c.chapter)) {
         const e = await readableEdition(ctx, a.book_id, a.edition_id);

@@ -44,6 +44,11 @@ export async function runMigrations(url: string, migrationsDir: string): Promise
     await sql`create extension if not exists pg_trgm`;
     await sql`create extension if not exists unaccent`;
     await migrate(db, { migrationsFolder: migrationsDir });
+  } catch (e) {
+    // A migration that stops says why (RAISE EXCEPTION). Drizzle would show its whole text instead.
+    const why = (e as { cause?: { code?: string; message?: string } }).cause;
+    if (why?.code === 'P0001') throw new Error(why.message, { cause: e });
+    throw e;
   } finally {
     await sql`select pg_advisory_unlock(${MIGRATION_LOCK})`.catch(() => {});
     await sql.end({ timeout: 5 });

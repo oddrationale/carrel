@@ -7,7 +7,6 @@ import {
   canSeeBook,
   changeBook,
   changeEdition,
-  checkCanAdd,
   inLibrary,
   onlyMe,
   ownNeedsLook,
@@ -151,10 +150,9 @@ export async function listShelves(ctx: PersonCtx): Promise<Shelf[]> {
 }
 
 export async function createShelf(ctx: PersonCtx, name: string): Promise<Shelf> {
-  checkCanAdd(ctx);
   const [row] = await ctx.sql<
     { id: string; name: string }[]
-  >`insert into shelves (name) values (${name.trim()}) returning id, name`;
+  >`insert into shelves (user_id, name) values (${ctx.viewer.userId}::uuid, ${name.trim()}) returning id, name`;
   return { id: row!.id, name: row!.name, bookCount: 0 };
 }
 

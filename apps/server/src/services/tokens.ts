@@ -17,7 +17,6 @@ import type {
 } from '@carrel/shared';
 import type { AppCtx, PersonCtx, Role, SystemCtx } from './context.js';
 import { canSeeBook, inLibrary } from './access.js';
-import { roleOf } from './people.js';
 import { hashToken } from '../lib/auth.js';
 import { conflict, notFound } from '../lib/http.js';
 
@@ -124,8 +123,7 @@ export function touch(app: AppCtx, tokenId: string) {
 export async function checkAccessToken(app: AppCtx, token: string): Promise<TokenIdentity | null> {
   if (!token.startsWith(TOKEN_PREFIX)) return null;
   const [r] = await app.sql<IdentityRow[]>`
-    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email,
-      ${roleOf(app.sql)} as role
+    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email, u.role
     from access_tokens t join users u on u.id = t.user_id where t.token_hash = ${hashToken(token)}`;
   if (!r) return null;
   touch(app, r.token_id);
@@ -193,8 +191,7 @@ export async function checkLink(
   }
   if (p.p !== purpose || p.r !== resource || p.e * 1000 < now) return null;
   const [r] = await app.sql<IdentityRow[]>`
-    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email,
-      ${roleOf(app.sql)} as role
+    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email, u.role
     from access_tokens t join users u on u.id = t.user_id where t.id = ${p.t}::uuid`;
   if (!r || (purpose === 'upload' && r.scope !== 'write')) return null;
   return identity(r);

@@ -52,8 +52,8 @@ async function addFile(title: string, name: string, size = 5000): Promise<Added>
   mkdirSync(path.dirname(abs), { recursive: true });
   writeFileSync(abs, bytes);
   const { sql } = ctx;
-  await sql`insert into books (id, title, sort_title, norm_title, norm_author, folder, cover_color, cover_ink)
-    values (${bookId}::uuid, ${title}, ${title}, ${title}, 'angel', ${folder}, '#000', '#fff')`;
+  await sql`insert into books (id, owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, cover_ink)
+    values (${bookId}::uuid, (select id from users where role = 'owner'), ${title}, ${title}, ${title}, 'angel', ${folder}, '#000', '#fff')`;
   const [e] = await sql<{ id: string }[]>`
     insert into editions (book_id, kind, format, title, content_hash)
     values (${bookId}::uuid, 'audiobook', 'm4b', ${title}, ${randomUUID()}) returning id`;

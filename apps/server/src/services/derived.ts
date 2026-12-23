@@ -28,7 +28,7 @@ import {
   canSeeEdition,
   changeDerived,
   changeEdition,
-  checkCanAdd,
+  checkCanAddTo,
   inLibrary,
   seeBook,
   seeEdition,
@@ -301,7 +301,7 @@ export async function createDerived(
 ): Promise<DerivedItemDetail> {
   guardKind(req.kind);
   const book = await seeBook(ctx, bookId);
-  checkCanAdd(ctx);
+  checkCanAddTo(book);
   const sources = [...new Set(req.sources ?? [])];
   const scope = req.scope ?? {};
   await checkEditions(ctx, bookId, [...sources, ...(scope.editionId ? [scope.editionId] : [])]);

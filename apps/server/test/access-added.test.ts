@@ -471,6 +471,8 @@ describe('when its owner puts the book in the trash', () => {
       audienceOfEdition(owner.ctx, added.audio),
     ])
       expect(await to).toEqual({ people: [ids.owner] });
+    // And nobody of what someone kept to themselves on it: they don't see the book either.
+    expect(await audienceOfEdition(owner.ctx, added.draft)).toEqual({ people: [] });
     const { books: _a, ...now } = await everyRow();
     expect(now).toEqual(rows);
     await filesAreRight();
@@ -1187,6 +1189,41 @@ describe('two at once', () => {
       await inOnePiece();
       added = await gather();
     }
+  });
+
+  it('an edition taken out twice, or both of a book’s at once, moves once and leaves the book one', async () => {
+    const split = (id: string) => () => asOwner('POST', `/editions/${id}/separate`, {});
+    const own = async () =>
+      (
+        await ctx.sql<{ id: string }[]>`
+          select id from editions where book_id = ${library.book}::uuid and added_by is null order by id`
+      ).map((e) => e.id);
+    const all = await own();
+    expect(all.length).toBeGreaterThan(2);
+    const [once, again] = await inTurn(split(all[0]!), split(all[0]!));
+    expect(once).toMatchObject({ id: expect.any(String) });
+    expect(String(again)).toMatch(/409 .*just moved/);
+    for (const id of all.slice(1, -2)) await split(id)();
+    const [a, b] = all.slice(-2) as [string, string];
+    expect(await own()).toEqual([a, b]);
+    // Each of the two was not the last when it was asked for. The second one is when its turn comes.
+    const [first, last] = await inTurn(split(a), split(b));
+    expect(first).toMatchObject({ id: expect.any(String) });
+    expect(String(last)).toMatch(/409 .*only edition/);
+    expect(await own()).toEqual([b]);
+    await inOnePiece();
+  });
+
+  it('a file made from one that leaves the book just then is added without that link', async () => {
+    const from = await addTo(asOwner, library.book, 's.epub', 'Source');
+    const [, aloud] = await inTurn(
+      () => asOwner('POST', `/editions/${from}/separate`, {}),
+      () => addTo(asOwner, library.book, 'n.mp3', 'Source aloud', { sourceEditionId: from }),
+    );
+    const [e] = await ctx.sql<{ book_id: string; source_edition_id: string | null }[]>`
+      select book_id, source_edition_id from editions where id = ${aloud as string}::uuid`;
+    expect(e).toEqual({ book_id: library.book, source_edition_id: null });
+    await inOnePiece();
   });
 
   it('a book restored just before it would be deleted for good stays', async () => {

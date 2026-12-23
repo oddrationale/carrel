@@ -16,7 +16,7 @@ import {
 import path from 'node:path';
 import type postgres from 'postgres';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { removeEdition } from '../src/services/editions.js';
+import { removeEdition, removeReplacedAudio } from '../src/services/editions.js';
 import { FileMoves, placeNew } from '../src/services/file-moves.js';
 import { finishFolderMoves, moveBookFolder } from '../src/services/library.js';
 import { mergeBooks, separateEdition } from '../src/services/move-editions.js';
@@ -193,6 +193,23 @@ describe('a disk', () => {
     expect(readFileSync(path.join(root, 'Author', 'To', 'part', 'One.mp3'), 'utf8')).toBe(
       'Daggoo read this.',
     );
+  });
+
+  it('clears replaced audio that is in the bucket without touching a file that has its name on disk', async () => {
+    const [f] = await ctx.sql<{ id: string; at: string }[]>`
+      select f.id, b.folder || '/' || f.rel_path as at from files f join editions e on e.id = f.edition_id
+        join books b on b.id = e.book_id where e.id = ${library.audiobook}::uuid order by f.id limit 1`;
+    // (The replaced one went to the bucket, and a newer file got its name.)
+    await ctx.sql`
+      insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, track_index, replaced_at, object_key)
+      select edition_id, name, rel_path, size_bytes, mime, sha256, track_index, now(), 'library/replaced-before'
+      from files where id = ${f!.id}::uuid`;
+    await removeReplacedAudio(owner.ctx, library.audiobook);
+    expect(
+      await ctx.sql`select 1 from files where edition_id = ${library.audiobook}::uuid and replaced_at is not null`,
+    ).toHaveLength(0);
+    expect(existsSync(path.join(ctx.config.libraryDir, f!.at))).toBe(true);
+    await inOnePiece();
   });
 
   it('gives someone who is just reading a file all of it, though it moves', async () => {

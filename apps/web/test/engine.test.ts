@@ -9,6 +9,7 @@ class FakeAudio extends EventTarget {
   paused = true;
   ended = false;
   error: unknown = null;
+  seeking = false;
   duration = Number.NaN;
   currentTime = 0;
   playbackRate = 1;
@@ -288,6 +289,16 @@ describe('the player on an iPhone', () => {
     handlers.get('seekforward')!({ action: 'seekforward', seekOffset: 15 });
     expect(session.position?.position).toBe(57);
   });
+});
+
+it('stops saying Loading when the sound moves on, also if WebKit says nothing', async () => {
+  const audio = await start(IPHONE);
+  current(audio).at(30);
+  current(audio).dispatchEvent(new Event('waiting'));
+  current(audio).at(30);
+  expect(audio.getSnapshot().loading).toBe(true);
+  current(audio).at(30.25);
+  expect(audio.getSnapshot().loading).toBe(false);
 });
 
 describe('the place', () => {

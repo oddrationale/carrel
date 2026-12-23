@@ -546,8 +546,12 @@ class AudioEngine {
   private onTime() {
     if (this.trackIndex < 0) return;
     const ms = this.currentMs();
-    if (Math.abs(ms - this.snap.positionMs) >= 1) this.movedAt = Date.now();
+    const moved = ms - this.snap.positionMs;
+    if (Math.abs(moved) >= 1) this.movedAt = Date.now();
     this.set({ positionMs: ms });
+    // WebKit doesn't always say that the wait is over; the clock does.
+    if (this.snap.loading && this.snap.playing && !this.el.seeking && moved > 0 && moved < 2000)
+      this.set({ loading: false });
     const sl = this.snap.sleep;
     // (Timers run late, or not at all, while the screen is locked.)
     if (sl.kind === 'time' && this.snap.playing && Date.now() >= sl.endsAt) {

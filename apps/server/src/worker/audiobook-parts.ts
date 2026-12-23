@@ -14,7 +14,7 @@ import type { SystemCtx } from '../services/context.js';
 import { absInLibrary, writeBookJson } from '../services/library.js';
 import { log } from '../lib/log.js';
 import { runFfmpeg } from './audio.js';
-import { ffprobe } from './media-tools.js';
+import { audioInput, ffprobe } from './media-tools.js';
 
 /** Longest part: about 40 MB of player memory, well inside an Android app's heap. */
 export const MAX_PART_MS = 8 * 3600_000;
@@ -92,7 +92,7 @@ export async function splitM4b(opts: {
   baseName: string;
 }): Promise<PartFile[]> {
   await mkdir(opts.outDir, { recursive: true });
-  const { hasCover } = await ffprobe(opts.file);
+  const { cover } = await ffprobe(opts.file);
   const out: PartFile[] = [];
   for (const [k, part] of opts.plan.entries()) {
     const meta = path.join(opts.outDir, `part-${k + 1}.txt`);
@@ -110,6 +110,7 @@ export async function splitM4b(opts: {
     const args = ['-v', 'error', '-y', '-ss', String(part.startMs / 1000)];
     if (!last) args.push('-t', String((part.endMs - part.startMs) / 1000));
     args.push(
+      ...audioInput(opts.file),
       '-i',
       opts.file,
       '-i',
@@ -121,7 +122,7 @@ export async function splitM4b(opts: {
       '-map_chapters',
       '1',
     );
-    if (hasCover) args.push('-map', '0:v:0', '-disposition:v:0', 'attached_pic');
+    if (cover !== undefined) args.push('-map', `0:${cover}`, '-disposition:v:0', 'attached_pic');
     args.push('-metadata', `track=${k + 1}/${opts.plan.length}`);
     args.push('-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', file);
     await runFfmpeg(args, { timeoutMs: 3600_000 });

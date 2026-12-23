@@ -120,7 +120,12 @@ export interface Parsed {
   segments: EpubSegment[];
   chapters: { index: number; title: string; startMs: number; endMs: number }[];
   tracks: { durationMs: number; startMs: number; title: string }[];
-  cover?: { data?: Uint8Array; file?: string; embeddedFrom?: string; ext: string };
+  cover?: {
+    data?: Uint8Array;
+    file?: string;
+    embeddedFrom?: { file: string; stream: number };
+    ext: string;
+  };
 }
 
 /** Audible's own tags, which list people with commas and never write "Last, First". */
@@ -265,11 +270,14 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
       }));
     }
     if (unit.folderCover) base.cover = folderCoverOf(unit);
-    else if (probes.some((p) => p.hasCover))
-      base.cover = {
-        embeddedFrom: unit.files[probes.findIndex((p) => p.hasCover)]!.path,
-        ext: 'jpg',
-      };
+    else {
+      const i = probes.findIndex((p) => p.cover !== undefined);
+      if (i >= 0)
+        base.cover = {
+          embeddedFrom: { file: unit.files[i]!.path, stream: probes[i]!.cover! },
+          ext: 'jpg',
+        };
+    }
   }
 
   if (unit.kind === 'ebook' && !base.cover) base.cover = folderCoverOf(unit);
@@ -387,18 +395,20 @@ export async function writeCovers(
   if (cover.data) await writeFile(orig, cover.data);
   else if (cover.file) await copyFile(cover.file, orig);
   else if (cover.embeddedFrom) {
-    if (!(await extractCover(cover.embeddedFrom, orig))) return null;
+    if (!(await extractCover(cover.embeddedFrom.file, cover.embeddedFrom.stream, orig)))
+      return null;
   } else return null;
   const lg = path.join(bookFolderAbs, 'cover.jpg');
   const sm = path.join(bookFolderAbs, 'cover-sm.jpg');
   const okLg = await resizeImage(orig, lg, 1200);
-  const okSm = await resizeImage(orig, sm, 320);
-  if (okLg) await rm(orig, { force: true });
-  const lgName = okLg ? 'cover.jpg' : path.basename(orig);
+  await rm(orig, { force: true });
+  // An image that can't be made smaller isn't one that every screen with this book should open.
+  if (!okLg) return null;
+  const okSm = await resizeImage(lg, sm, 320);
   return {
-    lg: lgName,
-    sm: okSm ? 'cover-sm.jpg' : lgName,
-    aspect: await imageAspect(path.join(bookFolderAbs, lgName)),
+    lg: 'cover.jpg',
+    sm: okSm ? 'cover-sm.jpg' : 'cover.jpg',
+    aspect: await imageAspect(lg),
   };
 }
 

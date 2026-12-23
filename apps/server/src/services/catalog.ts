@@ -1,4 +1,3 @@
-import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { BookDetail, NeedsLook, PatchBookRequest, Shelf } from '@carrel/shared';
 import type { AppCtx, Ctx, PersonCtx } from './context.js';
@@ -6,7 +5,6 @@ import {
   audienceOfBook,
   canSeeBook,
   changeBook,
-  changeEdition,
   inLibrary,
   onlyMe,
   ownNeedsLook,
@@ -24,9 +22,17 @@ import {
   sortTitle,
 } from '../lib/normalize.js';
 import { bookDetail, notAboutTrashed } from './books.js';
-import { absInLibrary, moveBookFolder, removeBookFolder, writeBookJson } from './library.js';
-import { publish, type Audience } from '../lib/events.js';
-import { forgetEdition } from './derived.js';
+import { dropEdition } from './editions.js';
+import { movingFiles } from './file-moves.js';
+import { keepOwn } from './keep-own.js';
+import {
+  absInLibrary,
+  lockBooks,
+  moveBookFolder,
+  removeBookFolder,
+  writeBookJson,
+} from './library.js';
+import { publish } from '../lib/events.js';
 import { mergeBooks } from './move-editions.js';
 import type postgres from 'postgres';
 
@@ -95,22 +101,30 @@ export async function updateBook(ctx: Ctx, id: string, req: PatchBookRequest): P
 }
 
 /**
- * Delete a book for good: its database rows and its folder in the library. (The API trashes first.)
- * The caller has checked that it may go; `audience` is who could see it.
+ * Delete a book in the trash for good: its database rows and its folder in the library. What others added to it goes
+ * on in books of their own. The caller has checked whose it is.
  */
-export async function deleteBook(app: AppCtx, id: string, audience: Audience): Promise<void> {
+export async function deleteBook(app: AppCtx, id: string): Promise<void> {
   const { sql } = app;
-  const [b] = await sql<{ folder: string }[]>`select folder from books where id = ${id}::uuid`;
-  if (!b) throw notFound('Book not found.');
-  await sql.begin(async (tx) => {
+  const [book, kept] = await movingFiles(app, async (tx, moves) => {
+    const book = (await lockBooks(tx, id)).get(id);
+    // (It may have been restored just now.)
+    if (!book?.deleted_at) throw notFound('That book isn’t in the trash.');
+    const kept = await keepOwn(tx, moves, book);
     // Keep the source-file records so the next scan doesn't import the book again.
     await tx`update source_files set status = 'removed', edition_id = null
       where edition_id in (select id from editions where book_id = ${id}::uuid)`;
     await tx`delete from books where id = ${id}::uuid`;
     await tx`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
+    return [book, kept] as const;
   });
-  await removeBookFolder(app, b.folder).catch(() => {});
-  void publish(sql, { type: 'library', data: { reason: 'book_deleted', bookId: id } }, audience);
+  await removeBookFolder(app, book.folder).catch(() => {});
+  for (const k of kept) await writeBookJson(app, k.bookId).catch(() => {});
+  void publish(
+    sql,
+    { type: 'library', data: { reason: 'book_deleted', bookId: id } },
+    { people: [book.owner_id, ...kept.map((k) => k.person)] },
+  );
 }
 
 /** The authors of the books the viewer sees. */
@@ -223,28 +237,6 @@ export async function listNeedsLook(ctx: PersonCtx): Promise<NeedsLook[]> {
   });
 }
 
-/** Remove a second copy that the import noticed. */
-export async function deleteEdition(ctx: PersonCtx, editionId: string): Promise<void> {
-  const { sql, config } = ctx;
-  const e = await changeEdition(ctx, editionId);
-  const files = await sql<
-    { rel_path: string }[]
-  >`select rel_path from files where edition_id = ${editionId}::uuid and object_key is null`;
-  await sql`update source_files set status = 'removed', edition_id = null where edition_id = ${editionId}::uuid`;
-  // Its transcript and read-along go with it.
-  const derivedFiles = await sql.begin(async (tx) => {
-    const left = await forgetEdition(ctx, tx, editionId);
-    await tx`delete from editions where id = ${editionId}::uuid`;
-    return left;
-  });
-  for (const f of derivedFiles) await rm(f, { force: true }).catch(() => {});
-  for (const f of files)
-    await rm(absInLibrary(config.libraryDir, path.join(e.folder, f.rel_path)), {
-      force: true,
-    }).catch(() => {});
-  await writeBookJson(ctx, e.book_id).catch(() => {});
-}
-
 export async function resolveNeedsLook(
   ctx: PersonCtx,
   id: string,
@@ -260,9 +252,15 @@ export async function resolveNeedsLook(
   if (action === 'merge') {
     if (n.kind === 'uncertain_match') {
       if (!n.book_id || !n.candidate_book_id) throw badRequest('Nothing to merge.');
+      const audience = await audienceOfBook(ctx, n.book_id, n.candidate_book_id);
       await mergeBooks(ctx, n.book_id, n.candidate_book_id);
+      void publish(
+        sql,
+        { type: 'library', data: { reason: 'books_merged', bookId: n.candidate_book_id } },
+        audience,
+      );
     } else if (n.kind === 'duplicate') {
-      if (n.edition_id) await deleteEdition(ctx, n.edition_id);
+      if (n.edition_id) await dropEdition(ctx, n.edition_id);
     }
     await sql`update needs_look set status = 'resolved', resolved_at = now() where id = ${id}::uuid`;
   } else {

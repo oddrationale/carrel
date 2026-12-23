@@ -1,25 +1,25 @@
 import type { TrashItem, TrashResponse } from '@carrel/shared';
 import type { Ctx, PersonCtx, SystemCtx } from './context.js';
 import { audienceOfBook, changeBook, ownBook } from './access.js';
-import { conflict, notFound } from '../lib/http.js';
+import { notFound } from '../lib/http.js';
 import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { summaryFromRow, summaryQuery } from './books.js';
 import { deleteBook } from './catalog.js';
+import { assertNoActiveJob } from './editions.js';
 
 const DAY_MS = 86_400_000;
 
 /**
  * Move a book to the trash. It disappears from the library, search, shelves and study, but its files,
- * places, cards and shelves stay until the trash is emptied, so restoring brings everything back.
+ * places, cards and shelves stay until the trash is emptied, so restoring brings everything back. The same goes for
+ * what others have on a shared book, which they don't see meanwhile.
  */
 export async function trashBook(ctx: PersonCtx, id: string): Promise<void> {
   const { sql } = ctx;
   if (await inTrash(ctx, id)) return;
   await changeBook(ctx, id);
-  const [job] = await sql<{ id: string }[]>`
-    select id from jobs where book_id = ${id}::uuid and status in ('queued', 'running') limit 1`;
-  if (job) throw conflict('This book has a job in progress. Stop it first.', 'job_in_progress');
+  await assertNoActiveJob(ctx, id);
   const audience = await audienceOfBook(ctx, id);
   await sql`update books set deleted_at = now() where id = ${id}::uuid`;
   void publish(sql, { type: 'library', data: { reason: 'book_trashed', bookId: id } }, audience);
@@ -59,7 +59,7 @@ export async function listTrash(ctx: PersonCtx): Promise<TrashResponse> {
 /** Delete one book in the trash for good. */
 export async function deleteFromTrash(ctx: PersonCtx, id: string): Promise<void> {
   if (!(await inTrash(ctx, id))) throw notFound('That book isn’t in the trash.');
-  await deleteBook(ctx, id, await audienceOfBook(ctx, id));
+  await deleteBook(ctx, id);
 }
 
 /** Delete every book in the viewer's trash for good, or only those trashed before `before`. Returns how many. */
@@ -71,7 +71,7 @@ export async function emptyTrash(ctx: Ctx, before?: Date): Promise<number> {
   let n = 0;
   for (const r of rows) {
     try {
-      await deleteBook(ctx, r.id, await audienceOfBook(ctx, r.id));
+      await deleteBook(ctx, r.id);
       n++;
     } catch (e) {
       log.warn('could not delete a book from the trash', { bookId: r.id, error: String(e) });

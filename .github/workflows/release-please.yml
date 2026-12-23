@@ -1,0 +1,64 @@
+# Keeps the next release ready as a pull request: the version, and notes from the titles of what was merged
+# since the last one (release-please-config.json). When that pull request is merged, it makes a draft
+# release and release.yml builds and publishes it.
+#
+# Its token does not trigger push workflows. A pull request made with it may need approval
+# before CI runs, so
+#   - updates.yml asks for this workflow after it has merged updates,
+#   - the release is built from here, not by the tag, and
+#   - CI on the release pull request waits for somebody to start it: `mise run release` does.
+# Settings → Actions → General has to allow Actions to create pull requests.
+name: Release PR
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the release branch, the tag and the draft release
+      pull-requests: write
+      issues: write # labels
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      version: ${{ steps.release.outputs.version }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      - name: Check the tag and its place on main before building
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.release.outputs.sha }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)" == "$COMMIT" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...main" --jq .merge_base_commit.sha)" == "$COMMIT" ]]
+
+  release:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write
+      packages: write
+    with:
+      version: ${{ needs.release-please.outputs.version }}
+      ref: ${{ needs.release-please.outputs.sha }}

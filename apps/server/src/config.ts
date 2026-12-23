@@ -19,7 +19,7 @@ function bool(v: string | undefined, dflt: boolean): boolean {
   return ['1', 'true', 'yes', 'on'].includes(v.toLowerCase());
 }
 
-export const VERSION = process.env.CARREL_VERSION ?? '0.1.0';
+export const VERSION = process.env.CARREL_VERSION ?? 'dev';
 /** When this server process started (GET /status), so tools can tell that a deploy restarted it. */
 export const STARTED_AT = new Date().toISOString();
 

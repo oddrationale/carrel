@@ -98,8 +98,22 @@ description = "Check a running server: mise run admin -- check | settings | toke
 dir = "{{config_root}}/apps/admin"
 run = "node --import vite-plus/register src/admin.ts"
 
+[tasks."pr:check"]
+description = "What a pull request still needs before it may merge itself: -- <number>; --merge turns that on"
+run = "node apps/admin/src/release/pr.ts"
+
+[tasks.release]
+description = "Make the release that is ready: CI on its pull request, merge, wait for image, APK and notes; -- --dry-run"
+run = "node apps/admin/src/release/cut.ts"
+
+[tasks."release:live"]
+description = "Put the release this checkout is at on the owner's server and phones, with backups and checks; -- --dry-run, -- --back"
+depends = ["setup:browser"]
+dir = "{{config_root}}/apps/admin"
+run = "node --import vite-plus/register src/release/live.ts"
+
 [tasks.deploy]
-description = "Deploy the server through the hosting platform's deploy webhook (CARREL_DEPLOY_WEBHOOK) and wait for it; -- --force while jobs run"
+description = "Have the hosting platform deploy the branch `live` again (CARREL_DEPLOY_WEBHOOK) and wait for it; -- --force while jobs run"
 dir = "{{config_root}}/apps/admin"
 run = "node --import vite-plus/register src/admin.ts deploy"
 

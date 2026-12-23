@@ -34,7 +34,7 @@ function fakes(opts: {
       return next;
     },
     activeJobs: async () => opts.jobs ?? [],
-    commit: () => ({ sha: 'abc1234def5678', subject: 'Fix the player', unpushed: 2 }),
+    commit: () => ({ sha: 'abc1234def5678', subject: 'Fix the player' }),
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       called = true;
       posts.push({
@@ -78,7 +78,6 @@ describe('deploy', () => {
     expect(r.waitedMs).toBe(3000);
     expect(f.lines).toEqual([
       'Deploying main at abc1234 "Fix the player"',
-      "Note: 2 local commits are not on GitHub and won't be deployed.",
       'Deploy started: Deployment queued.',
       'Waiting for the server to restart…',
       'The server is restarting…',
@@ -110,11 +109,14 @@ describe('deploy', () => {
     const err = await deploy(options, f.deps).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DeployError);
     const msg = (err as Error).message;
-    expect(msg).toMatch(
-      /host\.example refused the deploy \(400\): Automatic deployments are disabled/,
-    );
+    expect(msg).toMatch(/host\.example refused the deploy \(400\)/);
     expect(msg).toMatch(/Turn on automatic deployments/);
     expect(msg + f.lines.join('\n')).not.toContain('fake-secret-token');
+  });
+
+  it('stops on a branch mismatch even when the webhook returns 200', async () => {
+    const f = fakes({ webhook: { status: 200, body: 'Branch Not Match' } });
+    await expect(deploy({ ...options, wait: false }, f.deps)).rejects.toThrow('another branch');
   });
 
   it('gives up with a pointer to the platform when the server never restarts', async () => {

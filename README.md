@@ -78,7 +78,7 @@ example override:
 
 ```sh
 cp docker-compose.override.example.yml docker-compose.override.yml
-docker compose up -d --build
+docker compose up -d
 ```
 
 Open `http://<your-server>:3000`, create your account with the setup code from the server's log
@@ -92,10 +92,9 @@ updates, backups and keeping a large library's files in an S3-compatible bucket.
 
 ## The Android app
 
-A new version of the app is coming, so the latest release has no app file right now. When it is out,
-download the APK from the [releases page](https://github.com/oddrationale/carrel/releases/latest),
-install it, and enter your server's address. The app updates itself over the air for small changes.
-New native features come as a new APK in Releases.
+Download the APK from the [releases page](https://github.com/oddrationale/carrel/releases/latest), install
+it, and enter your server's address. The app updates itself over the air for most changes; when one needs a
+new APK, the release notes say so.
 
 ## Your data and AI
 

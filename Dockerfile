@@ -40,8 +40,10 @@ RUN pnpm --filter @carrel/server deploy --prod /out/server \
 
 # ---------------------------------------------------------------- runtime
 FROM ${NODE_IMAGE} AS runtime
-# Set by the release workflow from the git tag; shown by GET /api/v1/status.
-ARG CARREL_VERSION=0.1.0
+# The release this source comes from, or what the release workflow sets; shown by GET /api/v1/status.
+# x-release-please-start-version
+ARG CARREL_VERSION=0.3.0
+# x-release-please-end
 LABEL org.opencontainers.image.source="https://github.com/oddrationale/carrel" \
       org.opencontainers.image.licenses="MIT"
 # Postgres client tools for backups (pg_dump, pg_restore, psql) from the PostgreSQL apt repository:

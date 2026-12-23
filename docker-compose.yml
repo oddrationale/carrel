@@ -1,10 +1,14 @@
 # Carrel: server, worker and Postgres. Settings come from .env (see .env.example).
 #   cp .env.example .env   # then edit
-#   docker compose up -d --build
+#   docker compose up -d
+# It runs the image of the release named below, which GitHub built. To run another one, or one you built
+# yourself (`mise run image`), set CARREL_IMAGE, for example CARREL_IMAGE=carrel:latest.
 # Dokploy's Traefik routes to the server container on port 3000, so no host port is published here.
 # For local testing, copy docker-compose.override.example.yml to docker-compose.override.yml (publishes 3000).
 
 name: carrel
+
+x-carrel-image: &carrel-image ${CARREL_IMAGE:-ghcr.io/oddrationale/carrel:0.3.0} # x-release-please-version
 
 x-carrel-env: &carrel-env
   DATABASE_URL: postgres://${POSTGRES_USER:-carrel}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-carrel}
@@ -56,8 +60,7 @@ services:
       start_period: 10s
 
   server:
-    build: .
-    image: carrel:latest
+    image: *carrel-image
     command: ['node', 'apps/server/dist/index.js', 'server']
     restart: unless-stopped
     init: true
@@ -93,8 +96,7 @@ services:
       start_period: 30s
 
   worker:
-    build: .
-    image: carrel:latest
+    image: *carrel-image
     command: ['node', 'apps/server/dist/index.js', 'worker']
     restart: unless-stopped
     init: true

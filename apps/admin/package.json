@@ -1,6 +1,6 @@
 {
   "name": "@carrel/admin",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Command-line tools for a Carrel owner: check a server and its jobs, look at a live server without changing it, drive the Android emulator",
   "license": "MIT",

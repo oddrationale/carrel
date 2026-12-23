@@ -1,0 +1,16 @@
+name: Check out the released commit
+description: Only go back to a commit that is already on main
+inputs:
+  commit:
+    description: Full commit ID returned by release-please
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        [[ "$GITHUB_REF" == refs/heads/main && "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+        git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main
+        git checkout --quiet --detach "$COMMIT"

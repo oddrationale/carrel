@@ -4,8 +4,12 @@ import pkg from './package.json';
 const fonts = (w: string) => `./assets/fonts/InstrumentSans-${w}.ttf`;
 
 // EAS project @oddrationale/carrel (Expo Build + Expo Update). This file is the source of truth:
-// eas.json uses appVersionSource "local", so `version` (package.json) and `versionCode` come from here.
+// eas.json uses appVersionSource "local", so `version` and `versionCode` come from here. The version is the one
+// of the whole release (package.json, kept by release-please); it isn't part of the fingerprint.
 const EAS_PROJECT_ID = '576c1541-8592-4f1a-9e03-ff12270efeb2';
+
+// Android only installs a higher number over a lower one: 0.4.0 is 400, 1.2.3 is 10203.
+const [major = 0, minor = 0, patch = 0] = pkg.version.split('.').map(Number);
 
 const config: ExpoConfig = {
   name: 'Carrel',
@@ -19,7 +23,7 @@ const config: ExpoConfig = {
   backgroundColor: '#fafaf9',
   android: {
     package: 'org.carrel.app',
-    versionCode: 3,
+    versionCode: major * 10_000 + minor * 100 + patch,
     adaptiveIcon: {
       backgroundColor: '#1d6b57',
       foregroundImage: './assets/images/adaptive-foreground.png',

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import {
   ciState,
+  commitTitle,
   DEPENDABOT_ID,
   levelOf,
   notDependabots,
@@ -90,6 +91,28 @@ Signed-off-by: dependabot[bot] <support@github.com>`;
       '`qs` is a major update',
     ]);
     expect(reasonsToWait(npm(text.replace(/^Bumps .*$/m, 'Bumps qs.')))).toHaveLength(1);
+  });
+});
+
+describe('the line in the release notes', () => {
+  it('names what is part of Carrel, briefly', () => {
+    expect(commitTitle(npm(routine), 7)).toBe('deps: Updated hono, @hono/node-server (#7)');
+    const many = message(
+      ...['a', 'b', 'c', 'd'].map((n): [string, string, string, string] => [
+        n,
+        '1.0.0',
+        '1.0.1',
+        'patch',
+      ]),
+    );
+    expect(commitTitle(npm(many), 7)).toBe(
+      'deps: Updated 4 libraries that Carrel is built from (#7)',
+    );
+  });
+  it('leaves tools and actions out', () => {
+    const tools = routine.replaceAll('direct:production', 'direct:development');
+    expect(commitTitle(npm(tools), 7)).toBeUndefined();
+    expect(commitTitle(npm(routine, { branch: 'dependabot/github_actions/x' }), 7)).toBeUndefined();
   });
 });
 
@@ -328,7 +351,9 @@ describe('the files that go with the policy', () => {
     );
     expect(uses.length).toBeGreaterThan(10);
     expect(
-      uses.filter((u) => !/^\.\/\.github\/actions\/|@[0-9a-f]{40} # v\d+(\.\d+)*$/.test(u)),
+      uses.filter(
+        (u) => !/^\.\/\.github\/(actions|workflows)\/|@[0-9a-f]{40} # v\d+(\.\d+)*$/.test(u),
+      ),
     ).toEqual([]);
   });
 });

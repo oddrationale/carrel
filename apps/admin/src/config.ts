@@ -20,7 +20,7 @@ export interface AdminConfig {
   configDir: string;
   /** Deploy webhook of the hosting platform (`deploy`); it only starts a deploy of this app. */
   deployWebhook?: string;
-  /** Branch the platform deploys (default main). */
+  /** Branch the platform deploys (default live, which `mise run release:live` moves). */
   deployBranch?: string;
 }
 
@@ -95,7 +95,7 @@ export function loadConfig(
     );
   }
   if (!/^https?:\/\//.test(url)) {
-    throw new ConfigError(`CARREL_URL must start with http:// or https:// (got "${url}").`);
+    throw new ConfigError(`CARREL_URL must start with http:// or https://.`);
   }
   const config: AdminConfig = { url, email, ...(password ? { password } : {}), configDir: dir };
   const webhook = pick('CARREL_DEPLOY_WEBHOOK');

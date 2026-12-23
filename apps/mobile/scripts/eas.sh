@@ -7,6 +7,8 @@
 #                             release; nobody gets it until it is rolled out in Play Console
 #   eas.sh update <message>   Publish the current JS/assets as an over-the-air update to the
 #                             production channel (CHANNEL=preview to target preview builds)
+#   eas.sh republish <group> <message>
+#                             Publish an earlier update again, as the newest (`mise run release:live -- --back`)
 #
 # Run them as `mise run apk:eas`, `aab:eas`, `play:submit` and `mise run update -- "message"`; eas-cli comes from mise.toml.
 # Auth: EXPO_TOKEN if set, else ~/.config/carrel/expo.token (chmod 600), else an `eas login` session.
@@ -28,7 +30,7 @@ if [ -z "${EXPO_TOKEN:-}" ] && [ -r "$CONFIG_DIR/expo.token" ]; then
   export EXPO_TOKEN
 fi
 cd "$APP_DIR"
-eas whoami >/dev/null 2>&1 || die "not signed in to Expo: put a token in $CONFIG_DIR/expo.token or run \`eas login\`"
+[ "${1:-}" = verify ] || eas whoami >/dev/null 2>&1 || die "not signed in to Expo: put a token in $CONFIG_DIR/expo.token or run \`eas login\`"
 VERSION="$(node -p "require('./package.json').version")"
 
 build_workspace_deps() {
@@ -111,19 +113,40 @@ cmd_submit() {
   log "Uploaded. Review and roll out the draft in Play Console: Test and release > Testing > Internal testing"
 }
 
+verify_runtime() {
+  local runtime
+  runtime="$(node node_modules/expo-updates/bin/cli.js runtimeversion:resolve --platform android |
+    node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).runtimeVersion')"
+  [[ "$runtime" =~ ^[0-9a-f]{40}$ && "$runtime" = "$1" ]] || die "This checkout differs from the released Android app"
+}
+
 cmd_update() {
   local message="${1:-}"
   [ -n "$message" ] || die 'usage: mise run update -- "what changed"'
   local channel="${CHANNEL:-production}"
   build_workspace_deps
+  if [ -n "${2:-}" ]; then
+    channel=production
+    verify_runtime "$2"
+  fi
   log "Publishing an update to the $channel channel"
   eas update --platform android --channel "$channel" --environment "$channel" \
     --message "$message" --non-interactive
 }
 
+cmd_republish() {
+  local group="${1:-}" message="${2:-}"
+  [ -n "$group" ] && [ -n "$message" ] || die 'usage: eas.sh republish <update group> "why"'
+  log "Publishing update group $group again"
+  eas update:republish --group "$group" --platform android --message "$message" --non-interactive
+}
+
 case "${1:-}" in
   build) shift; cmd_build "$@" ;;
   submit) shift; cmd_submit "$@" ;;
+  verify) verify_runtime "$2" ;;
+  release) cmd_update "$3" "$2" ;;
   update) shift; cmd_update "$*" ;;
-  *) die "usage: eas.sh build [profile] | eas.sh submit <file.aab> | eas.sh update <message>" ;;
+  republish) shift; cmd_republish "$@" ;;
+  *) die "usage: eas.sh build [profile] | submit <file.aab> | update <message> | republish <group> <message>" ;;
 esac

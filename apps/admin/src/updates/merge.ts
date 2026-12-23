@@ -5,38 +5,25 @@
  *   GH_TOKEN=$(gh auth token) node apps/admin/src/updates/merge.ts --dry-run
  */
 import { appendFileSync } from 'node:fs';
-import { ciState, notDependabots, reasonsToWait, type CiRun, type PullRequest } from './policy.ts';
+import {
+  ciState,
+  commitTitle,
+  notDependabots,
+  reasonsToWait,
+  type CiRun,
+  type PullRequest,
+} from './policy.ts';
 
-const REPO = process.env.GITHUB_REPOSITORY || 'oddrationale/carrel';
+import { gitHub, GitHubError } from '../release/github.ts';
+import { mainRed, readPull, readiness, labelLater } from '../release/pr.ts';
+
+const gh = gitHub();
+const { api } = gh;
 const LABEL = 'updates: waiting';
 const MARK = '<!-- carrel-updates -->';
 const RETRY_AFTER_HOURS = 20;
 const MAX_ATTEMPTS = 10;
 const dryRun = process.argv.includes('--dry-run');
-
-class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`https://api.github.com/repos/${REPO}${path}`, {
-    method,
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${process.env.GH_TOKEN}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const text = await res.text();
-  if (!res.ok)
-    throw new HttpError(res.status, `${method} ${path}: ${res.status} ${text.slice(0, 300)}`);
-  return (text ? JSON.parse(text) : undefined) as T;
-}
 
 /** Every page of a list. `key` is where the list is, when the answer is an object. */
 async function all<T>(path: string, key?: string): Promise<T[]> {
@@ -181,25 +168,38 @@ async function handle(p: ApiPull): Promise<boolean> {
     if (retry && !dryRun) await api('POST', `/actions/runs/${run.id}/rerun-failed-jobs`);
     return false;
   }
+  // Only the signed, routine version bumps recognised above get this exception.
+  const review = await readPull(gh, p.number);
+  if (review.headSha !== p.head.sha) return false;
+  const { missing, later } = readiness({ ...review, files: [] }, new Date(), await mainRed(gh));
+  if (missing.length) {
+    say(`${name}: ${missing.join(' ')}`);
+    return false;
+  }
   if (dryRun) {
     say(`${name}: would merge ${p.head.sha}`);
     return false;
   }
+  if (later) await labelLater(gh, p.number);
   try {
     // `sha`: GitHub refuses if the branch has moved on from the commit that was tested.
-    await api('PUT', `/pulls/${p.number}/merge`, { sha: p.head.sha, merge_method: 'squash' });
+    await api('PUT', `/pulls/${p.number}/merge`, {
+      sha: p.head.sha,
+      merge_method: 'squash',
+      commit_title: commitTitle(pr, p.number),
+      commit_message: '',
+    });
   } catch (e) {
     // 405: it conflicts with main now (Dependabot rebases it, and CI runs again). 409: the branch moved.
-    if (!(e instanceof HttpError) || (e.status !== 405 && e.status !== 409)) throw e;
+    if (!(e instanceof GitHubError) || (e.status !== 405 && e.status !== 409)) throw e;
     say(`${name}: not merged this time: ${e.message}`);
     return false;
   }
   say(`${name}: merged ${p.head.sha}`);
   if (p.labels.some((l) => l.name === LABEL))
-    await api('DELETE', `/issues/${p.number}/labels/${encodeURIComponent(LABEL)}`);
-  await api('DELETE', `/git/refs/heads/${p.head.ref}`).catch((e: unknown) =>
-    console.log(String(e)),
-  );
+    await api('DELETE', `/issues/${p.number}/labels/${encodeURIComponent(LABEL)}`).catch(
+      () => undefined,
+    );
   return true;
 }
 
@@ -227,8 +227,13 @@ for (const p of await all<ApiPull>('/pulls?state=open&base=main&sort=created&dir
     say(`#${p.number}: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
-// A merge with a workflow's own token starts no workflows, so ask for CI on main.
-if (merged) await api('POST', '/actions/workflows/ci.yml/dispatches', { ref: 'main' });
+// A merge with a workflow's own token starts no workflows, so ask for CI on main and for the release notes.
+if (merged)
+  await Promise.all(
+    ['ci.yml', 'release-please.yml'].map((workflow) =>
+      api('POST', `/actions/workflows/${workflow}/dispatches`, { ref: 'main' }),
+    ),
+  );
 if (!summary.length) say('No open updates.');
 if (process.env.GITHUB_STEP_SUMMARY)
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`);

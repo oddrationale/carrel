@@ -14,6 +14,7 @@ runs:
   steps:
     - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       with:
+        cache: ${{ env.CI_CACHE == 'true' }}
         install_args: ${{ inputs.tools }}
     - run: pnpm install --frozen-lockfile
       shell: bash

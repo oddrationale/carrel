@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.5.0](https://github.com/oddrationale/carrel/compare/v0.4.0...v0.5.0) (2026-12-23)
+
+
+### New
+
+* **android:** Share books with everyone on your server ([#131](https://github.com/oddrationale/carrel/issues/131)) ([100f2a3](https://github.com/oddrationale/carrel/commit/100f2a3d3d6d7cff92a06c8680ff1f3d524e4ae3))
+* Everyone can add books by choosing files, with an Add books button in the library ([#120](https://github.com/oddrationale/carrel/issues/120)) ([267502c](https://github.com/oddrationale/carrel/commit/267502c6a7968170b2597c3e235a8949d6b0176d))
+* Share books with everyone on your server, in the web app ([#125](https://github.com/oddrationale/carrel/issues/125)) ([447098e](https://github.com/oddrationale/carrel/commit/447098ed07abe253cb55a1d6b25efd7c9f3eb5d6))
+* The scheduled scan runs once a night instead of every half hour ([#123](https://github.com/oddrationale/carrel/issues/123)) ([b5fdd1a](https://github.com/oddrationale/carrel/commit/b5fdd1a20c89144606d810869779ba48abca232c))
+
+
+### Fixed
+
+* A backup that was cut off no longer blocks new ones for hours ([#130](https://github.com/oddrationale/carrel/issues/130)) ([e50732f](https://github.com/oddrationale/carrel/commit/e50732f850feaf53c4fdf40d6fad9552cec06177))
+* **android:** Web links in a book open in your phone's browser ([#132](https://github.com/oddrationale/carrel/issues/132)) ([5590bb1](https://github.com/oddrationale/carrel/commit/5590bb14b47f87207723f5bf4ceefd407ac6afa5))
+* Books with unusual details no longer slow Carrel down ([#133](https://github.com/oddrationale/carrel/issues/133)) ([b071089](https://github.com/oddrationale/carrel/commit/b0710893d74551031e50b887c265993aec7bb18f))
+* Covers and audiobooks are read within safe limits ([#134](https://github.com/oddrationale/carrel/issues/134)) ([58e3dfd](https://github.com/oddrationale/carrel/commit/58e3dfd9f31059684b1836980c927c23e35b4d74))
+* Every kind of chapter in a book is cleaned before it's shown ([#126](https://github.com/oddrationale/carrel/issues/126)) ([dc10d30](https://github.com/oddrationale/carrel/commit/dc10d303f0350a26c02e740f340676d4c781ab7c))
+* Large audiobooks can be sent over slow connections ([#127](https://github.com/oddrationale/carrel/issues/127)) ([36f5f5a](https://github.com/oddrationale/carrel/commit/36f5f5a704dc8a7b5fdcee1562a6964f5d84b7c1))
+* **web:** Explain how to install Carrel on Android ([#122](https://github.com/oddrationale/carrel/issues/122)) ([ac28e4c](https://github.com/oddrationale/carrel/commit/ac28e4cd986afc4dd7079f918e02f27d3bad814a))
+
 ## [0.4.0](https://github.com/oddrationale/carrel/compare/v0.3.0...v0.4.0) (2026-12-23)
 
 

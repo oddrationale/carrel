@@ -5,6 +5,7 @@ import {
   Outlet,
   redirect,
 } from '@tanstack/react-router';
+import type { MeResponse } from '@carrel/shared';
 import { api, ApiError, qk, queryClient } from './lib/api';
 import { AppShell } from './components/AppShell';
 import { AuthedLayout } from './components/AuthedLayout';
@@ -24,6 +25,8 @@ import { ConnectPage } from './routes/connect';
 import { TrashPage } from './routes/trash';
 import { NotesPage } from './routes/notes';
 import { BackupsPage } from './routes/backups';
+import { InvitePage, WelcomePage } from './routes/invite';
+import { PeoplePage } from './routes/people';
 import { NotFound, RouteError } from './components/RouteError';
 
 const str = (v: unknown) => (typeof v === 'string' && v.length ? v : undefined);
@@ -73,6 +76,13 @@ export const codeRoute = createRoute({
   component: CodePage,
 });
 
+/** Where an invitation opens (`/invite#…`), or its code is typed. Here too nothing is used up by opening it. */
+export const inviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'invite',
+  component: InvitePage,
+});
+
 const authedRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'authed',
@@ -104,6 +114,12 @@ const shellRoute = createRoute({
   id: 'shell',
   component: AppShell,
 });
+
+/** (The server refuses these to everyone else. This is so that an old link doesn't open an empty page.) */
+function onlyForWhoRunsIt() {
+  const me = queryClient.getQueryData<MeResponse>(qk.me);
+  if ((me?.user.role ?? 'owner') !== 'owner') throw redirect({ to: '/settings' });
+}
 
 export type LibrarySearch = {
   q?: string;
@@ -172,7 +188,15 @@ export const trashRoute = createRoute({
 export const backupsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'settings/backups',
+  beforeLoad: onlyForWhoRunsIt,
   component: BackupsPage,
+});
+
+export const peopleRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'settings/people',
+  beforeLoad: onlyForWhoRunsIt,
+  component: PeoplePage,
 });
 
 export type ReaderSearch = {
@@ -207,6 +231,13 @@ export const reviewRoute = createRoute({
   component: ReviewPage,
 });
 
+/** For someone who just accepted an invitation: getting Carrel on their own device. */
+export const welcomeRoute = createRoute({
+  getParentRoute: () => authedRoute,
+  path: 'welcome',
+  component: WelcomePage,
+});
+
 /** The approval page for apps that sign in with OAuth; /oauth/authorize sends people here. */
 export const connectRoute = createRoute({
   getParentRoute: () => authedRoute,
@@ -221,6 +252,7 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   setupRoute,
   codeRoute,
+  inviteRoute,
   authedRoute.addChildren([
     shellRoute.addChildren([
       libraryRoute,
@@ -234,11 +266,13 @@ const routeTree = rootRoute.addChildren([
       devicesRoute,
       trashRoute,
       backupsRoute,
+      peopleRoute,
     ]),
     readerRoute,
     listenRoute,
     reviewRoute,
     connectRoute,
+    welcomeRoute,
   ]),
 ]);
 

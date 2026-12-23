@@ -5,6 +5,7 @@ import { CircleAlert } from 'lucide-react';
 import type { User } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk, queryClient } from '../lib/api';
 import { ownPath } from '../lib/redirect';
+import { forgetSending } from '../lib/upload';
 import type { PendingEmail } from '../lib/pending-email';
 import { EmailCodeField, usePendingEmail } from '../components/EmailCode';
 import { LogoMark } from '../components/icons';
@@ -51,7 +52,7 @@ export function FormError({ children }: { children: ReactNode }) {
   );
 }
 
-function deviceName() {
+export function deviceName() {
   const ua = navigator.userAgent;
   const browser = /Firefox\//.test(ua)
     ? 'Firefox'
@@ -317,7 +318,7 @@ function CheckEmail({
 }
 
 /** For codes: letters and digits, so not a numeric keyboard. */
-const CODE_INPUT = {
+export const CODE_INPUT = {
   className: 'input font-mono',
   autoComplete: 'one-time-code',
   autoCapitalize: 'characters',
@@ -365,10 +366,17 @@ export function CodePage() {
         deviceName: deviceName(),
       });
       // (This browser may have been signed in as someone else.)
+      forgetSending();
       queryClient.clear();
       queryClient.setQueryData(qk.me, { user: res.user });
       await navigate({ to: ownPath(search.redirect), replace: true });
+      // (It may say that a link was made for them, which isn't in the answer.)
+      void queryClient.invalidateQueries({ queryKey: qk.me });
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'is_invitation') {
+        await navigate({ to: '/invite', hash: code.slice(code.indexOf('#') + 1).trim() });
+        return;
+      }
       setErrors({ code: errorMessage(err) });
     } finally {
       setBusy(false);

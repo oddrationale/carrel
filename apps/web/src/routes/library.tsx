@@ -36,6 +36,7 @@ import { InstallHint } from '../components/InstallHint';
 import { MenuButton } from '../components/Menu';
 import { useSnack } from '../components/Snackbar';
 import { isIOS } from '../lib/ios';
+import { useRunsServer } from '../lib/me';
 import { usePref } from '../lib/prefs';
 import { authorLine, clock, plural } from '../lib/format';
 import { audio } from '../audio/engine';
@@ -182,6 +183,7 @@ export function LibraryPage() {
 
 // ---------------------------------------------------------------------------------------------
 function Home() {
+  const runs = useRunsServer();
   const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
   if (home.isPending) return <PageLoading />;
   if (home.isError)
@@ -201,6 +203,21 @@ function Home() {
         }
       >
         {plural(h.trashCount ?? 0, 'book is', 'books are')} in the trash.
+      </EmptyState>
+    );
+  }
+  if (h.total === 0 && runs === false) {
+    return (
+      <EmptyState
+        icon={<LibraryIcon size={28} />}
+        title="No books yet"
+        action={
+          <Link to="/settings/sources" className="btn btn-primary">
+            Add books
+          </Link>
+        }
+      >
+        Add EPUBs, PDFs or audiobooks that you have on this device.
       </EmptyState>
     );
   }

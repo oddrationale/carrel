@@ -7,21 +7,29 @@ import { Dialog } from './Dialog';
 /** On an iPhone or iPad, and not opened from the home screen already. */
 export const canInstall = isIOS && !isStandalone;
 
-/** How to put Carrel on the home screen, in the words iOS uses. */
-export function InstallDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** In the words iOS uses. */
+export function InstallSteps() {
   const icon = 'mx-0.5 inline-block align-[-3px]';
   return (
+    <ol className="flex list-decimal flex-col gap-3 pl-5 text-body">
+      <li>
+        Tap <Share size={18} className={icon} aria-hidden /> Share. If you don’t see it, tap{' '}
+        <Ellipsis size={18} className={icon} aria-label="the button with three dots" /> first.
+      </li>
+      <li>Scroll down and tap Add to Home Screen.</li>
+      <li>Leave Open as Web App on, if it’s there, and tap Add.</li>
+    </ol>
+  );
+}
+
+/** How to put Carrel on the home screen. */
+export function InstallDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
     <Dialog open={open} onClose={onClose} title="Add Carrel to your home screen" closeButton>
-      <ol className="flex list-decimal flex-col gap-3 pl-5 text-body">
-        <li>
-          Tap <Share size={18} className={icon} aria-hidden /> Share. If you don’t see it, tap{' '}
-          <Ellipsis size={18} className={icon} aria-label="the button with three dots" /> first.
-        </li>
-        <li>Scroll down and tap Add to Home Screen.</li>
-        <li>Leave Open as Web App on, if it’s there, and tap Add.</li>
-      </ol>
+      <InstallSteps />
       <p className="mt-4 text-caption text-text-muted">
-        Then open Carrel from its new icon. You may have to sign in there once more.
+        Then open Carrel from its new icon. You may have to sign in there once more. A code for that
+        is in Settings, under Devices and password.
         {!isIOSSafari && ' These are the steps in Safari; other browsers may differ.'}
       </p>
     </Dialog>

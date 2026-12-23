@@ -13,17 +13,24 @@ import {
   TriangleAlert,
   Trash2,
 } from 'lucide-react';
-import type { Job, NeedsLook, Source } from '@carrel/shared';
+import type { Job, NeedsLook, PersonOnServer, Source } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
+import { SendBooks } from '../components/SendBooks';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, ProgressBar, Spinner } from '../components/ui';
 import { ago, authorLine, plural } from '../lib/format';
+import { useRunsServer } from '../lib/me';
 
+/** Settings → Sources, for whoever runs the server. For everyone else the same page is how books are added. */
 export function SourcesPage() {
-  const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources });
+  const runs = useRunsServer() ?? false;
+  const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources, enabled: runs });
+  const people = useQuery({ queryKey: qk.people, queryFn: api.people, enabled: runs });
+  // (Whose a folder is only matters when there is someone else.)
+  const others = (people.data?.people.length ?? 1) > 1;
   const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook });
   const jobs = useQuery({
     queryKey: qk.jobs,
@@ -80,7 +87,7 @@ export function SourcesPage() {
     onError: (e) => say(errorMessage(e)),
   });
 
-  if (sources.isPending || needs.isPending) return <PageLoading />;
+  if ((runs && sources.isPending) || needs.isPending) return <PageLoading />;
   const list = sources.data ?? [];
   const items = needs.data?.items ?? [];
   const lastScan = list
@@ -100,7 +107,9 @@ export function SourcesPage() {
           <ChevronLeft size={24} />
         </Link>
       </div>
-      <h1 className="text-display">Sources</h1>
+      <h1 className="text-display">{runs ? 'Sources' : 'Add books'}</h1>
+
+      {!runs && <SendBooks jobs={jobs.data?.items ?? []} />}
 
       {active.length > 0 && (
         <div
@@ -145,88 +154,98 @@ export function SourcesPage() {
         </section>
       )}
 
-      <section aria-labelledby="folders-h">
-        <h2 id="folders-h" className="group-label">
-          Folders
-        </h2>
-        <p className="-mt-1 mb-3 text-caption text-text-muted">
-          New books in these folders show up on their own.
-          {lastScan ? ` Last checked ${ago(lastScan)}.` : ''}
-        </p>
-        <div className="card divide-y divide-border">
-          {list.length === 0 && (
-            <p className="px-4 py-6 text-caption text-text-muted">
-              No folders yet. Add one to start your library.
-            </p>
-          )}
-          {list.map((s) => (
-            <div
-              key={s.id}
-              className="flex min-h-[72px] items-center gap-4 py-3 pr-2 pl-4"
-              data-testid="source-row"
-            >
-              <Folder size={22} strokeWidth={1.75} className="flex-none text-text-muted" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-body">{s.label}</p>
-                <p className="truncate text-caption text-text-muted">
-                  {s.path === '.' ? 'The sources folder' : `/${s.path}`} ·{' '}
-                  {plural(s.bookCount, 'book')}
-                </p>
-                {s.status === 'error' && s.error && (
-                  <p className="flex items-center gap-1.5 text-caption text-warning">
-                    <TriangleAlert size={15} /> {s.error}
+      {runs && (
+        <section aria-labelledby="folders-h">
+          <h2 id="folders-h" className="group-label">
+            Folders
+          </h2>
+          <p className="-mt-1 mb-3 text-caption text-text-muted">
+            New books in these folders show up on their own.
+            {lastScan ? ` Last checked ${ago(lastScan)}.` : ''}
+          </p>
+          <div className="card divide-y divide-border">
+            {list.length === 0 && (
+              <p className="px-4 py-6 text-caption text-text-muted">
+                No folders yet. Add one to start your library.
+              </p>
+            )}
+            {list.map((s) => (
+              <div
+                key={s.id}
+                className="flex min-h-[72px] items-center gap-4 py-3 pr-2 pl-4"
+                data-testid="source-row"
+              >
+                <Folder size={22} strokeWidth={1.75} className="flex-none text-text-muted" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-body">{s.label}</p>
+                  <p className="truncate text-caption text-text-muted">
+                    {s.path === '.' ? 'The sources folder' : `/${s.path}`} ·{' '}
+                    {plural(s.bookCount, 'book')}
+                    {others && s.person && ` for ${s.person.name}`}
                   </p>
+                  {s.person?.removed && (
+                    <p className="text-caption text-text-muted">
+                      Paused, because {s.person.name} was removed.
+                    </p>
+                  )}
+                  {s.status === 'error' && s.error && (
+                    <p className="flex items-start gap-1.5 text-caption text-warning">
+                      <TriangleAlert size={15} className="mt-0.5 flex-none" /> {s.error}
+                    </p>
+                  )}
+                </div>
+                {s.status === 'scanning' && (
+                  <span className="flex items-center gap-2 text-caption text-text-muted">
+                    <Spinner className="!h-4 !w-4" label="" /> Checking…
+                  </span>
                 )}
+                <MenuButton label={`Options for ${s.label}`} icon={<Ellipsis size={22} />}>
+                  {(close) => (
+                    <>
+                      {!s.person?.removed && (
+                        <button
+                          role="menuitem"
+                          type="button"
+                          onClick={() => (close(), scan.mutate(s.id))}
+                        >
+                          <RefreshCw size={20} strokeWidth={1.75} /> Check this folder now
+                        </button>
+                      )}
+                      <button
+                        role="menuitem"
+                        type="button"
+                        className="danger"
+                        onClick={() => (close(), setRemoving(s))}
+                      >
+                        <Trash2 size={20} strokeWidth={1.75} /> Stop watching
+                      </button>
+                    </>
+                  )}
+                </MenuButton>
               </div>
-              {s.status === 'scanning' && (
-                <span className="flex items-center gap-2 text-caption text-text-muted">
-                  <Spinner className="!h-4 !w-4" label="" /> Checking…
-                </span>
-              )}
-              <MenuButton label={`Options for ${s.label}`} icon={<Ellipsis size={22} />}>
-                {(close) => (
-                  <>
-                    <button
-                      role="menuitem"
-                      type="button"
-                      onClick={() => (close(), scan.mutate(s.id))}
-                    >
-                      <RefreshCw size={20} strokeWidth={1.75} /> Check this folder now
-                    </button>
-                    <button
-                      role="menuitem"
-                      type="button"
-                      className="danger"
-                      onClick={() => (close(), setRemoving(s))}
-                    >
-                      <Trash2 size={20} strokeWidth={1.75} /> Stop watching
-                    </button>
-                  </>
-                )}
-              </MenuButton>
-            </div>
-          ))}
-        </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setAdding(true)}
-            data-testid="add-source"
-          >
-            <Plus size={18} /> Add a source
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-text"
-            onClick={() => scan.mutate(undefined)}
-            disabled={scan.isPending || active.length > 0}
-            data-testid="scan-now"
-          >
-            {active.length > 0 ? 'Scanning…' : 'Scan now'}
-          </button>
-        </div>
-      </section>
+            ))}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setAdding(true)}
+              data-testid="add-source"
+            >
+              <Plus size={18} /> Add a source
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-text"
+              onClick={() => scan.mutate(undefined)}
+              disabled={scan.isPending || active.length > 0}
+              data-testid="scan-now"
+            >
+              {active.length > 0 ? 'Scanning…' : 'Scan now'}
+            </button>
+          </div>
+        </section>
+      )}
 
       {recent.length > 0 && (
         <section aria-labelledby="recent-h">
@@ -261,6 +280,7 @@ export function SourcesPage() {
       )}
 
       <AddSourceDialog
+        people={people.data?.people.filter((p) => !p.removedAt) ?? []}
         open={adding}
         onClose={() => setAdding(false)}
         onAdded={(s) => {
@@ -390,10 +410,12 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
 }
 
 function AddSourceDialog({
+  people,
   open,
   onClose,
   onAdded,
 }: {
+  people: PersonOnServer[];
   open: boolean;
   onClose: () => void;
   onAdded: (s: Source) => void;
@@ -401,9 +423,11 @@ function AddSourceDialog({
   const [path, setPath] = useState('');
   const [label, setLabel] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const [person, setPerson] = useState('');
   const qc = useQueryClient();
   useEffect(() => {
     if (open) {
+      setPerson('');
       setPath('');
       setLabel('');
       setErr(null);
@@ -415,7 +439,12 @@ function AddSourceDialog({
     enabled: open,
   });
   const add = useMutation({
-    mutationFn: () => api.addSource({ path: path || '.', label: label.trim() || undefined }),
+    mutationFn: () =>
+      api.addSource({
+        path: path || '.',
+        label: label.trim() || undefined,
+        ...(person ? { personId: person } : {}),
+      }),
     onSuccess: (s) => {
       void qc.invalidateQueries({ queryKey: qk.sources });
       void qc.invalidateQueries({ queryKey: qk.jobs });
@@ -423,7 +452,7 @@ function AddSourceDialog({
     },
     onError: (e) =>
       setErr(
-        e instanceof ApiError && e.status === 409
+        e instanceof ApiError && e.code === 'already_exists'
           ? 'Carrel already watches this folder.'
           : errorMessage(e),
       ),
@@ -517,7 +546,28 @@ function AddSourceDialog({
           onChange={(e) => setLabel(e.target.value)}
         />
       </div>
-      {err && <p className="err mt-3">{err}</p>}
+      {people.length > 1 && (
+        <div className="field mt-4">
+          <label htmlFor="src-person">Whose library its books go to</label>
+          <select
+            id="src-person"
+            className="input"
+            value={person}
+            onChange={(e) => setPerson(e.target.value)}
+          >
+            {people.map((p) => (
+              <option key={p.id} value={p.role === 'owner' ? '' : p.id}>
+                {p.role === 'owner' ? `${p.name} (you)` : p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {err && (
+        <p className="err mt-3" role="alert">
+          {err}
+        </p>
+      )}
     </Dialog>
   );
 }

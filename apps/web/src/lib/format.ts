@@ -59,6 +59,10 @@ export function ago(iso: string | undefined, now = Date.now()): string {
   });
 }
 
+/** "January 22" */
+export const day = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+
 /** Next-due caption for cards and decks: "Due now", "In 10 minutes", "Tomorrow", "In 3 days", "Dec 28". */
 export function dueLabel(iso: string | undefined, now = Date.now()): string {
   if (!iso) return '';

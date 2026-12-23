@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, Monitor, Smartphone } from 'lucide-react';
+import { ChevronLeft, CircleAlert, Monitor, Smartphone } from 'lucide-react';
 import type { Device, SignInSettings } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Dialog } from '../components/Dialog';
 import { EmailCodeField, usePendingEmail } from '../components/EmailCode';
+import { DeviceCode } from '../components/OneTimeCode';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, Spinner } from '../components/ui';
 import { ago, plural } from '../lib/format';
+import { leftOut, namesOf } from './people';
 
 /** One line for Settings: "Signed in on 3 devices". */
 export const devicesLine = (devices: Device[] | undefined): string =>
@@ -57,6 +59,22 @@ export function DevicesPage() {
               </button>
             </div>
           )}
+        </div>
+      </section>
+
+      <section aria-labelledby="another-h">
+        <h2 id="another-h" className="group-label">
+          Sign in another device
+        </h2>
+        <div className="card flex flex-col gap-3 px-4 py-4">
+          <p className="text-body">
+            Open Carrel there, choose “Use a one-time code”, and enter one that you make here.
+          </p>
+          <p className="text-caption text-text-muted">
+            It’s at {location.origin}. On an iPhone, the icon on the home screen needs signing in of
+            its own too.
+          </p>
+          <DeviceCode />
         </div>
       </section>
 
@@ -308,13 +326,26 @@ function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
   const qc = useQueryClient();
   const say = useSnack();
   const [asking, setAsking] = useState(false);
+  const people = useQuery({ queryKey: qk.people, queryFn: api.people, enabled: asking });
+  const without = leftOut(people.data?.people);
   const turn = useMutation({
-    mutationFn: (on: boolean) => api.turnPasswords(on),
+    mutationFn: (on: boolean) =>
+      on
+        ? api.turnPasswords(true)
+        : api.turnPasswords(
+            false,
+            without.map((p) => p.id),
+          ),
     onSuccess: (_r, on) => {
       setAsking(false);
       say(on ? 'Passwords work again.' : 'Passwords are turned off.');
     },
-    onError: (e) => say(errorMessage(e)),
+    onError: (e) => {
+      // (Someone more came to be without a confirmed address since this was opened.)
+      void people.refetch();
+      setAsking(false);
+      say(errorMessage(e));
+    },
     onSettled: () =>
       Promise.all([qk.signIn, qk.status].map((queryKey) => qc.invalidateQueries({ queryKey }))),
   });
@@ -368,10 +399,10 @@ function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
               type="button"
               className="btn btn-danger-outline"
               onClick={() => turn.mutate(false)}
-              disabled={turn.isPending}
+              disabled={turn.isPending || !people.data || people.isFetching}
               data-testid="passwords-off-yes"
             >
-              Turn off
+              {without.length ? 'Turn off anyway' : 'Turn off'}
             </button>
           </>
         }
@@ -381,6 +412,27 @@ function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
             Everyone on this server then signs in with a code by email. Devices that are signed in
             stay signed in.
           </p>
+          {people.isError && (
+            <p className="text-danger" role="alert">
+              {errorMessage(people.error)}
+            </p>
+          )}
+          {without.length > 0 && (
+            <div className="rounded-[12px] bg-surface-2 px-4 py-3" data-testid="left-out">
+              <p className="flex items-start gap-2 text-warning">
+                <CircleAlert size={18} className="mt-1 flex-none" />
+                <span>
+                  {namesOf(without)} {without.length === 1 ? 'hasn’t' : 'haven’t'} confirmed an
+                  address, so {without.length === 1 ? 'they' : 'these people'} can’t sign in by
+                  email.
+                </span>
+              </p>
+              <p className="mt-2 text-caption text-text-muted">
+                They can confirm it now, in Settings under Devices and password. Afterwards you can
+                still make them a link in Settings, under People.
+              </p>
+            </div>
+          )}
           <p>
             An Android app that hasn’t been updated yet only knows passwords. If it has to sign in,
             close it and open it again until it offers a code by email.

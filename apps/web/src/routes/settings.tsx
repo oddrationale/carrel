@@ -15,6 +15,8 @@ import {
   Plug,
   Trash2,
   DatabaseBackup,
+  BookUp,
+  Users,
 } from 'lucide-react';
 import {
   otherTimeZone,
@@ -24,7 +26,9 @@ import {
   type Theme,
 } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
+import { useRunsServer } from '../lib/me';
 import { applyTheme } from '../lib/theme';
+import { forgetSending } from '../lib/upload';
 import { Segmented, PageLoading } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
 import { InstallDialog, canInstall } from '../components/InstallHint';
@@ -33,6 +37,7 @@ import { plural } from '../lib/format';
 import { backupLine } from './backups';
 import { connectionsLine } from './connections';
 import { devicesLine } from './devices';
+import { peopleLine } from './people';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -102,12 +107,15 @@ export function SettingsPage() {
   const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings });
   const status = useQuery({ queryKey: qk.status, queryFn: api.status });
   const me = useQuery({ queryKey: qk.me, queryFn: api.me });
-  const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources });
+  // (Sources, backups and people are for whoever runs the server.)
+  const runs = useRunsServer();
+  const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources, enabled: runs === true });
+  const people = useQuery({ queryKey: qk.people, queryFn: api.people, enabled: runs === true });
   const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook });
   const tokens = useQuery({ queryKey: qk.tokens, queryFn: api.accessTokens });
   const devices = useQuery({ queryKey: qk.devices, queryFn: api.devices });
   const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
-  const backups = useQuery({ queryKey: qk.backups, queryFn: api.backups });
+  const backups = useQuery({ queryKey: qk.backups, queryFn: api.backups, enabled: runs === true });
   const qc = useQueryClient();
   const say = useSnack();
   const navigate = useNavigate();
@@ -135,6 +143,7 @@ export function SettingsPage() {
     mutationFn: () => api.logout(),
     onSettled: async () => {
       audio.close();
+      forgetSending();
       qc.clear();
       await navigate({ to: '/login', search: { redirect: undefined } });
     },
@@ -159,10 +168,26 @@ export function SettingsPage() {
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-2 w-2 rounded-full bg-[#2f9e6f]" aria-hidden />{' '}
               Connected · {location.host}
-              {status.data?.version ? ` · version ${status.data.version}` : ''}
+              {runs && status.data?.version ? ` · version ${status.data.version}` : ''}
             </span>
           }
         />
+        {runs && (
+          <Link
+            to="/settings/people"
+            className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
+            data-testid="people-row"
+          >
+            <span className="flex w-6 flex-none justify-center text-text-muted">
+              <Users size={22} strokeWidth={1.75} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-body">People</span>
+              <span className="block text-caption text-text-muted">{peopleLine(people.data)}</span>
+            </span>
+            <ChevronRight size={20} className="text-text-muted" />
+          </Link>
+        )}
       </Section>
 
       <Section title="Library">
@@ -172,12 +197,16 @@ export function SettingsPage() {
           data-testid="sources-row"
         >
           <span className="flex w-6 flex-none justify-center text-text-muted">
-            <FolderOpen size={22} strokeWidth={1.75} />
+            {runs === false ? (
+              <BookUp size={22} strokeWidth={1.75} />
+            ) : (
+              <FolderOpen size={22} strokeWidth={1.75} />
+            )}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-body">Sources</span>
+            <span className="block text-body">{runs === false ? 'Add books' : 'Sources'}</span>
             <span className="block text-caption text-text-muted">
-              {plural(folderCount, 'watched folder')}
+              {runs === false ? 'From this device' : plural(folderCount, 'watched folder')}
             </span>
           </span>
           {needCount > 0 && (
@@ -203,22 +232,24 @@ export function SettingsPage() {
           </span>
           <ChevronRight size={20} className="text-text-muted" />
         </Link>
-        <Link
-          to="/settings/backups"
-          className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
-          data-testid="backups-row"
-        >
-          <span className="flex w-6 flex-none justify-center text-text-muted">
-            <DatabaseBackup size={22} strokeWidth={1.75} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-body">Backups</span>
-            <span className="block text-caption text-text-muted" data-testid="backup-line">
-              {backupLine(backups.data)}
+        {runs && (
+          <Link
+            to="/settings/backups"
+            className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
+            data-testid="backups-row"
+          >
+            <span className="flex w-6 flex-none justify-center text-text-muted">
+              <DatabaseBackup size={22} strokeWidth={1.75} />
             </span>
-          </span>
-          <ChevronRight size={20} className="text-text-muted" />
-        </Link>
+            <span className="min-w-0 flex-1">
+              <span className="block text-body">Backups</span>
+              <span className="block text-caption text-text-muted" data-testid="backup-line">
+                {backupLine(backups.data)}
+              </span>
+            </span>
+            <ChevronRight size={20} className="text-text-muted" />
+          </Link>
+        )}
       </Section>
 
       <Section title="Study">

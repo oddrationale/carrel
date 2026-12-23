@@ -60,6 +60,7 @@ export const qk = {
   me: ['me'] as const,
   devices: ['devices'] as const,
   signIn: ['sign-in'] as const,
+  people: ['people'] as const,
   home: ['library', 'home'] as const,
   books: (q: object) => ['library', 'books', q] as const,
   allBooks: ['library', 'books'] as const,

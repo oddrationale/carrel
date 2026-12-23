@@ -10,8 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'v
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { bookDetail } from '../src/services/books.js';
-import { forPerson } from '../src/services/context.js';
-import { personById } from '../src/services/people.js';
+import { forPerson, type Role } from '../src/services/context.js';
 import {
   getDeck,
   listDecks,
@@ -80,8 +79,11 @@ const toThis = () => migrateUpTo(url, config.migrationsDir, 15, path.join(root, 
 const migrations = async () =>
   (await db.sql`select count(*)::int as n from drizzle.__drizzle_migrations`)[0]!.n as number;
 const personOf = async (id: string) => {
-  const app = { sql: db.sql, config };
-  return forPerson(app, (await personById(app, id))!);
+  // (Straight from the table as it was then: today's code asks for columns that came later.)
+  const [u] = await db.sql<
+    { id: string; role: Role }[]
+  >`select id, role from users where id = ${id}`;
+  return forPerson({ sql: db.sql, config }, u!);
 };
 
 describe('migration 0015', () => {

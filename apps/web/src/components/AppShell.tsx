@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Layers, Settings as SettingsIcon } from 'lucide-react';
 import { api, qk } from '../lib/api';
 import { LibraryGlyph, Wordmark } from './icons';
+import { HelpedNote } from './HelpedNote';
 import { MiniPlayer } from '../audio/MiniPlayer';
 import { useAudio } from '../audio/engine';
 
@@ -166,6 +167,7 @@ export function AppShell() {
           className={`mx-auto w-full max-w-[1200px] px-4 pt-[calc(16px+var(--safe-top))] sm:px-6 lg:px-10 lg:pt-[calc(32px+var(--safe-top))] ${bottomPad}`}
           tabIndex={-1}
         >
+          <HelpedNote />
           <Outlet />
         </main>
         {showMini && <MiniPlayer />}

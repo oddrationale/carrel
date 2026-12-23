@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AppWindow, Check, ChevronLeft, Copy, KeyRound, Plus, Share2 } from 'lucide-react';
+import { AppWindow, ChevronLeft, KeyRound, Plus } from 'lucide-react';
 import {
   connectedBy,
   connectHint,
@@ -13,6 +13,7 @@ import {
   type TokenScope,
 } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
+import { CodeBox } from '../components/CodeBox';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, Spinner } from '../components/ui';
@@ -67,7 +68,7 @@ export function ConnectionsPage() {
           MCP address
         </h2>
         <div className="card flex flex-col gap-3 px-4 py-4" data-testid="mcp-address">
-          <Code code={mcpUrl} label="the MCP address" />
+          <CodeBox code={mcpUrl} label="the MCP address" />
           <p className="text-caption text-text-muted">{connectHint(!!signIn)}</p>
         </div>
       </section>
@@ -188,49 +189,6 @@ function ActivityRow({ item: a }: { item: TokenActivityItem }) {
   );
 }
 
-/** An address or token, with Copy, and Share where the browser has it (phones, mostly). */
-function Code({ code, label }: { code: string; label: string }) {
-  const say = useSnack();
-  const [copied, setCopied] = useState(false);
-  const ref = useRef<HTMLElement>(null);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // No clipboard over plain http: select it instead.
-      if (ref.current) window.getSelection()?.selectAllChildren(ref.current);
-      say('Selected. Press Ctrl+C to copy.');
-    }
-  };
-  return (
-    <div className="flex items-start gap-1 rounded-[12px] bg-surface-2 py-1 pr-1 pl-4">
-      <code ref={ref} className="min-w-0 flex-1 py-2.5 font-mono text-[14px] leading-6 break-all">
-        {code}
-      </code>
-      {'share' in navigator && (
-        <button
-          type="button"
-          className="iconbtn flex-none"
-          onClick={() => void navigator.share({ text: code }).catch(() => {})}
-          aria-label={`Share ${label}`}
-        >
-          <Share2 size={20} />
-        </button>
-      )}
-      <button
-        type="button"
-        className="iconbtn flex-none"
-        onClick={() => void copy()}
-        aria-label={copied ? 'Copied' : `Copy ${label}`}
-      >
-        {copied ? <Check size={20} className="text-primary" /> : <Copy size={20} />}
-      </button>
-    </div>
-  );
-}
-
 /** Read and write, or read only. */
 export function ScopeChoice({
   scopes,
@@ -309,7 +267,7 @@ function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void 
         <div className="flex flex-col gap-3">
           <p className="text-body">Copy the token now. Carrel can’t show it again.</p>
           <div data-testid="token-secret">
-            <Code code={made.token} label="the token" />
+            <CodeBox code={made.token} label="the token" />
           </div>
           <p className="text-caption text-text-muted">
             Use it as a bearer token with the MCP address.

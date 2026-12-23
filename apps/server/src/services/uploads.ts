@@ -336,6 +336,21 @@ async function alone<T>(id: string, work: (stopped: AbortSignal) => Promise<T>):
 const hashes = new Map<string, { hash: Hash; at: number }>();
 const MOST_HASHES = 200;
 
+/** Nobody else counts on an upload staying, or deletes it, during this: not in another process either. */
+const holding = <T>(app: AppCtx, id: string, work: () => Promise<T>) =>
+  app.sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(727007, hashtext(${id}))`;
+    return work();
+  }) as Promise<T>;
+
+/** From here on it's kept for another day, or it's gone already. Before anything is taken in for it. */
+const keep = (ctx: PersonCtx, id: string) =>
+  holding(ctx, id, () =>
+    utimes(path.join(uploadDirOf(ctx), `${id}.json`), new Date(), new Date()).catch(() => {
+      throw notFound(NOT_FOUND);
+    }),
+  );
+
 /** The same file from the same person, sent before and not added yet: whole, or as far as it got. */
 async function sentBefore(
   ctx: PersonCtx,
@@ -346,15 +361,14 @@ async function sentBefore(
     if (u.key !== key || u.sizeBytes !== sizeBytes || u.name !== name) continue;
     if (u.userId !== ctx.viewer.userId) continue;
     const id = path.basename(file, '.json');
-    const now = await uploadProgress(ctx, id).catch(() => null);
-    if (!now) continue;
     // One that waits to be added will be gone after that.
     const [taken] = await ctx.sql`select 1 from jobs j where j.kind = 'import'
       and j.status in ('queued', 'running') and ${ownJob(ctx, 'j')} and position(${id}::text in j.payload::text) > 0`;
     if (taken) continue;
-    // (For another day.)
-    await utimes(path.join(uploadDirOf(ctx), file), new Date(), new Date()).catch(() => {});
-    return now;
+    const now = await keep(ctx, id)
+      .then(() => uploadProgress(ctx, id))
+      .catch(() => null);
+    if (now) return now;
   }
 }
 
@@ -416,7 +430,10 @@ export async function receivePiece(
   await recordOf(ctx, id);
   if (!body) throw badRequest('Send the piece as the request body.');
   return alone(id, async (stopped) => {
+    await keep(ctx, id);
     const now = await uploadProgress(ctx, id);
+    // (It may have been lowered since this file was started.)
+    if (now.sizeBytes > mostBytes(ctx)) throw tooLarge(ctx);
     if (now.finished || at !== now.receivedBytes)
       throw conflict(
         `The server has ${now.receivedBytes} bytes of this file. Go on from there.`,
@@ -424,11 +441,11 @@ export async function receivePiece(
       );
     const dir = uploadDirOf(ctx);
     const room = ctx.viewer.role === 'owner' ? null : diskRoom(dir);
+    const file = await open(path.join(dir, `${id}.partial`), 'r+');
     const from = body.getReader();
     const stop = () => void from.cancel().catch(() => {});
     if (stopped.aborted) stop();
     stopped.addEventListener('abort', stop);
-    const file = await open(path.join(dir, `${id}.partial`), 'r+');
     const known = hashes.get(id);
     hashes.delete(id);
     let hash = at === 0 ? createHash('sha256') : known?.at === at ? known.hash : undefined;
@@ -470,12 +487,14 @@ export async function receivePiece(
 export async function finishUpload(ctx: PersonCtx, id: string): Promise<Upload> {
   await recordOf(ctx, id);
   return alone(id, async () => {
+    await keep(ctx, id);
     const meta = await recordOf(ctx, id);
     const { name, sizeBytes } = meta;
     const now = await uploadProgress(ctx, id);
     const file = path.join(uploadDirOf(ctx), id);
     let { sha256 } = meta;
     if (!now.finished) {
+      if (sizeBytes > mostBytes(ctx)) throw tooLarge(ctx);
       if (now.receivedBytes !== sizeBytes)
         throw conflict(
           `Only ${now.receivedBytes} of ${sizeBytes} bytes of this file are here.`,
@@ -539,7 +558,8 @@ export async function discardUpload(app: AppCtx, id: string): Promise<void> {
 
 /**
  * Delete uploads that nothing came in of for a day, whole or not. What belongs to one goes together: a file that takes
- * long to arrive keeps its record.
+ * long to arrive keeps its record. The worker does this while the server takes files in, so it looks again once nobody
+ * can go on with one (`keep`).
  */
 export async function cleanupUploads(ctx: SystemCtx, now = Date.now()): Promise<number> {
   const dir = uploadDirOf(ctx);
@@ -549,21 +569,21 @@ export async function cleanupUploads(ctx: SystemCtx, now = Date.now()): Promise<
   } catch {
     return 0;
   }
-  const uploads = new Map<string, { paths: string[]; last: number }>();
-  for (const n of names) {
-    const p = path.join(dir, n);
-    const s = await stat(p).catch(() => null);
-    if (!s) continue;
-    // (a folder is a book that was being added when the server stopped)
-    const of = n.replace(/\.(json|partial|tmp)$/, '');
-    const u = uploads.get(of) ?? { paths: [], last: 0 };
-    uploads.set(of, { paths: [...u.paths, p], last: Math.max(u.last, s.mtimeMs) });
-  }
+  const isOld = async (paths: string[]) => {
+    const all = await Promise.all(paths.map((p) => stat(p).catch(() => null)));
+    const last = Math.max(0, ...all.map((s) => s?.mtimeMs ?? 0));
+    return last > 0 && now - last >= DAY_MS;
+  };
   let removed = 0;
-  for (const u of uploads.values()) {
-    if (now - u.last < DAY_MS) continue;
-    for (const p of u.paths) await rm(p, { recursive: true, force: true });
-    removed++;
+  // (A folder is a book that was being added when the server stopped.)
+  for (const id of new Set(names.map((n) => n.replace(/\.(json|partial|tmp)$/, '')))) {
+    const paths = ['.json', '.tmp', '.partial', ''].map((end) => path.join(dir, `${id}${end}`));
+    if (!(await isOld(paths))) continue;
+    await holding(ctx, id, async () => {
+      if (!(await isOld(paths))) return;
+      for (const p of paths) await rm(p, { recursive: true, force: true });
+      removed++;
+    });
   }
   return removed;
 }

@@ -204,18 +204,20 @@ export function createClient(opts: ClientOptions) {
     const token = opts.getToken?.();
     if (token) headers.Authorization = `Bearer ${token}`;
     let res: Response;
+    let text: string;
     try {
       res = await doFetch(`${base}${API_PREFIX}${path}`, {
         ...init,
         headers,
         credentials: opts.credentials ?? 'include',
       });
+      // (The connection can also go while the answer comes in.)
+      text = await res.text();
     } catch (e) {
       throw new ApiError(0, 'network_error', e instanceof Error ? e.message : 'Network error', e);
     }
     const serverLevel = parseApiLevel(res.headers.get(API_LEVEL_HEADER));
     if (serverLevel !== undefined) opts.onServerLevel?.(serverLevel);
-    const text = await res.text();
     let data: unknown = undefined;
     if (text) {
       try {

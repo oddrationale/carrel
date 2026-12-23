@@ -2,11 +2,13 @@
  * Files that come in pieces (services/uploads.ts): what arrives is kept, whatever happens in between, and what comes out
  * is exactly the file that went in.
  */
+import { serve } from '@hono/node-server';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   existsSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -70,7 +72,12 @@ const progress = (id: string, who = other) => call('GET', `/uploads/${id}`, unde
 function slowly() {
   let to!: ReadableStreamDefaultController<Uint8Array>;
   const body = new ReadableStream<Uint8Array>({ start: (c) => void (to = c) });
-  return { body, send: (b: Buffer) => to.enqueue(b), cut: () => to.error(new Error('cut')) };
+  return {
+    body,
+    send: (b: Buffer) => to.enqueue(b),
+    end: () => to.close(),
+    cut: () => to.error(new Error('cut')),
+  };
 }
 const arrived = (id: string, bytes: number) =>
   vi.waitFor(() => expect(statSync(inDir(`${id}.partial`)).size).toBe(bytes));
@@ -268,6 +275,18 @@ describe('the limits', () => {
     expect((await start(1900)).status).toBe(200);
   });
 
+  it('on size hold for a file that was started when it was higher', async () => {
+    const { id } = await start(5000, { key: 'k' });
+    await put(id, 0, randomBytes(4000));
+    ctx.config.maxUploadBytes = 4500;
+    expect((await start(5000, { key: 'k' })).code).toBe('too_large');
+    expect((await put(id, 4000, randomBytes(1000))).code).toBe('too_large');
+    ctx.config.maxUploadBytes = max;
+    await put(id, 4000, randomBytes(1000));
+    ctx.config.maxUploadBytes = 4500;
+    expect((await finish(id)).code).toBe('too_large');
+  });
+
   it('hold for files that start at the same moment', async () => {
     LIMITS.waitingBytes = 5000;
     const all = await Promise.all([1, 2, 3, 4].map(() => start(2000)));
@@ -313,5 +332,113 @@ describe('the daily clean-up', () => {
     expect((await put(left.id, 500, file.subarray(500))).status).toBe(404);
     await put(slow.id, 500, file.subarray(500));
     expect((await finish(slow.id)).sha256).toBe(sha(file));
+  });
+
+  /** Another process has its hands on this upload, until it's told to let go. */
+  async function held(id: string) {
+    let release!: () => void;
+    const over = new Promise<void>((r) => (release = r));
+    let done!: Promise<unknown>;
+    await new Promise<void>((has) => {
+      done = ctx.sql.begin(async (tx) => {
+        await tx`select pg_advisory_xact_lock(727007, hashtext(${id}))`;
+        has();
+        await over;
+      });
+    });
+    return () => (release(), done);
+  }
+  const waits = () =>
+    vi.waitFor(async () => {
+      const [r] = await ctx.sql`select count(*)::int as n from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`;
+      expect(r!.n).toBe(1);
+    });
+  const halfAndOld = async (file: Buffer) => {
+    const { id } = await start(file.length);
+    await put(id, 0, file.subarray(0, 500));
+    const old = new Date(Date.now() - 30 * 60 * 60 * 1000);
+    for (const end of ['json', 'partial']) utimesSync(inDir(`${id}.${end}`), old, old);
+    return id;
+  };
+
+  it('leaves one that is being gone on with after a day', async () => {
+    const file = randomBytes(1000);
+    const id = await halfAndOld(file);
+    const slow = slowly();
+    const piece = put(id, 500, slow.body);
+    // (It has begun, and nothing has come yet.)
+    await vi.waitFor(() =>
+      expect(Date.now() - statSync(inDir(`${id}.json`)).mtimeMs).toBeLessThan(60_000),
+    );
+    expect(await cleanupUploads(system(ctx))).toBe(0);
+    slow.send(file.subarray(500));
+    slow.end();
+    expect((await piece).receivedBytes).toBe(1000);
+    expect((await finish(id)).sha256).toBe(sha(file));
+  });
+
+  it('looks again before it deletes, when another process was first', async () => {
+    const file = randomBytes(1000);
+    const id = await halfAndOld(file);
+    const letGo = await held(id);
+    const cleaning = cleanupUploads(system(ctx));
+    await waits();
+    utimesSync(inDir(`${id}.json`), new Date(), new Date());
+    await letGo();
+    expect(await cleaning).toBe(0);
+    await put(id, 500, file.subarray(500));
+    expect((await finish(id)).sha256).toBe(sha(file));
+  });
+
+  it('is waited for, and then nothing is taken in for what is gone', async () => {
+    const file = randomBytes(1000);
+    const id = await halfAndOld(file);
+    const letGo = await held(id);
+    const piece = put(id, 500, file.subarray(500));
+    await waits();
+    for (const end of ['json', 'partial']) rmSync(inDir(`${id}.${end}`));
+    await letGo();
+    expect((await piece).code).toBe('not_found');
+  });
+});
+
+describe('a piece that is refused', () => {
+  it('is let go of, whatever the reason', async () => {
+    const { id } = await start(1000);
+    const open = () => ctx.streams!.size;
+    const before = open();
+    const nobody = '00000000-0000-4000-8000-000000000000';
+    for (const [path, code] of [
+      [`/uploads/${id}?at=5`, 'wrong_offset'],
+      [`/uploads/${nobody}?at=0`, 'not_found'],
+    ]) {
+      expect((await call('PUT', path!, slowly().body)).code).toBe(code);
+      expect(open(), code).toBe(before);
+    }
+    expect((await call('POST', '/uploads?name=..', slowly().body)).status).toBe(400);
+    expect(open()).toBe(before);
+    ctx.config.maxUploadBytes = 999;
+    expect((await put(id, 0, slowly().body)).code).toBe('too_large');
+    expect(open()).toBe(before);
+  });
+
+  it('still gets its answer over a real connection', async () => {
+    const { id } = await start(8 * KB * KB);
+    let server!: ReturnType<typeof serve>;
+    const port = await new Promise<number>((r) => {
+      server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, (i) => r(i.port));
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/uploads/${id}?at=5`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${other.session}` },
+        body: Buffer.alloc(8 * KB * KB, 1),
+      });
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as any).error.code).toBe('wrong_offset');
+    } finally {
+      server.close();
+    }
   });
 });

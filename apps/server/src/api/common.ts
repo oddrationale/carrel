@@ -72,6 +72,23 @@ export function ctxOf(c: Context<AppEnv>): PersonCtx {
   return ctx;
 }
 
+/**
+ * A file in the request, for as long as whoever sends it is still signed in. When the work refuses it without reading,
+ * it's let go of here.
+ */
+export async function withFile<T>(
+  c: Context<any>,
+  work: (body: ReadableStream<Uint8Array> | null) => Promise<T>,
+): Promise<T> {
+  const body = c.req.raw.body && whileSignedIn(c, c.req.raw.body);
+  try {
+    return await work(body);
+  } finally {
+    // (Once someone reads it, it's theirs to stop.)
+    if (body && !body.locked) await body.cancel().catch(() => {});
+  }
+}
+
 /** What is sent or received for as long as whoever asked is still signed in (services/open-streams.ts). */
 export function whileSignedIn(
   c: Context<any>,

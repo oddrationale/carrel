@@ -76,7 +76,9 @@ import type {
   PutAlignmentRequest,
   PutTranscriptRequest,
   TranscriptResponse,
+  StartUploadRequest,
   Upload,
+  UploadProgress,
   AccessTokensResponse,
   ConnectionsResponse,
   CreateAccessTokenRequest,
@@ -404,6 +406,14 @@ export function createClient(opts: ClientOptions) {
     upload: uploadFile,
     /** Where to send a file with something else than this client, which can't say how far it is */
     uploadUrl: (name: string) => mediaUrl(`${API_PREFIX}/uploads${qs({ name })}`),
+    /** A file in pieces: start it, or go on with it, … */
+    startUpload: (body: StartUploadRequest) => post<UploadProgress>('/uploads/start', body),
+    /** … send each piece here (PUT), from where the server is, … */
+    uploadPieceUrl: (id: string, at: number) =>
+      mediaUrl(`${API_PREFIX}/uploads/${enc(id)}${qs({ at })}`),
+    uploadProgress: (id: string) => get<UploadProgress>(`/uploads/${enc(id)}`),
+    /** … and finish it. From then on it's like one that was sent whole. */
+    finishUpload: (id: string) => post<Upload>(`/uploads/${enc(id)}/finish`),
     /** Add uploaded files as a book */
     addBook: (body: NewBookRequest) => post<NewBookResponse>('/books', body),
     addEdition: (bookId: string, body: CreateEditionRequest) =>

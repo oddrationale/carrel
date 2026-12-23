@@ -2,7 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Check, CircleAlert, FileUp } from 'lucide-react';
 import type { Job } from '@carrel/shared';
-import { BOOK_FILES, clearSending, sendBooks, stopSending, useSending } from '../lib/upload';
+import {
+  BOOK_FILES,
+  clearSending,
+  sendAgain,
+  sendBooks,
+  stopSending,
+  useSending,
+} from '../lib/upload';
 import { isIOS } from '../lib/ios';
 import { ProgressBar, Spinner } from './ui';
 
@@ -98,7 +105,9 @@ export function SendBooks({ jobs }: { jobs: Job[] }) {
           </div>
           {busy && (
             <p className="text-caption text-text-muted">
-              Keep this page open until they’re sent. You can go on using Carrel meanwhile.
+              {isIOS
+                ? 'Keep Carrel open until they’re sent. Sending pauses when the screen locks or you open another app, and goes on when you come back.'
+                : 'Keep this page open until they’re sent. You can go on using Carrel meanwhile.'}
             </p>
           )}
         </>
@@ -124,7 +133,7 @@ function SendingRow({
       : s.state === 'waiting'
         ? 'Waiting'
         : s.state === 'sending'
-          ? `Sending · ${Math.round((s.fraction ?? 0) * 100)}%`
+          ? `${s.offline ? 'Waiting for the connection' : 'Sending'} · ${Math.floor((s.fraction ?? 0) * 100)}%`
           : (s.text ?? 'Adding it to your library…');
   return (
     <li className="flex min-h-[72px] items-center gap-4 px-4 py-3">
@@ -144,6 +153,15 @@ function SendingRow({
           <ProgressBar className="mt-2" fraction={s.fraction ?? 0} label={`Sending ${s.name}`} />
         )}
       </div>
+      {s.again && (
+        <button
+          type="button"
+          className="btn btn-sm btn-text flex-none"
+          onClick={() => sendAgain(s.id)}
+        >
+          Try again
+        </button>
+      )}
       {added && bookId && (
         <Link to="/books/$bookId" params={{ bookId }} className="btn btn-sm btn-text flex-none">
           Open

@@ -86,7 +86,11 @@ describe('routes', () => {
       'GET /derived/:id/content content',
       'GET /editions/:id/work-file work',
       'GET /files/:id file',
+      'GET /uploads/:upload upload',
       'POST /uploads upload',
+      'POST /uploads/:upload/finish upload',
+      'POST /uploads/start upload',
+      'PUT /uploads/:upload upload',
     ]);
   });
 

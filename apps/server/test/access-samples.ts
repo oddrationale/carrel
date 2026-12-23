@@ -246,6 +246,20 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'POST /shelves': () => ({ path: '/shelves', body: { name: 'Mine' }, other: 200 }),
   'PATCH /settings': () => ({ path: '/settings', body: { newCardsPerDay: 20 }, other: 200 }),
   'POST /uploads': () => ({ path: '/uploads?name=mine.txt', body: 'Mine', other: 200 }),
+  'POST /uploads/start': () => ({
+    path: '/uploads/start',
+    body: { name: 'mine.m4b', sizeBytes: 5 },
+    other: 200,
+  }),
+  'GET /uploads/:upload': (l) => ({ path: `/uploads/${l.audio}`, other: 404 }),
+  // (It's here already.)
+  'PUT /uploads/:upload': (l) => ({
+    path: `/uploads/${l.audio}?at=0`,
+    body: 'Mine',
+    other: 404,
+    owner: 409,
+  }),
+  'POST /uploads/:upload/finish': (l) => ({ path: `/uploads/${l.audio}/finish`, other: 404 }),
   'POST /access-tokens': () => ({
     path: '/access-tokens',
     body: { name: 'Mine', scope: 'read' },

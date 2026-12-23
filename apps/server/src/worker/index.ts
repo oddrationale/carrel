@@ -1,6 +1,4 @@
 import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { PgBoss } from 'pg-boss';
 import type { Ctx } from '../services/context.js';
@@ -316,10 +314,6 @@ export async function startWorker(ctx: Ctx, boss: PgBoss): Promise<() => Promise
   void repairAudioDetails(ctx).catch((e) =>
     log.warn('correcting audiobook details failed', { error: String(e) }),
   );
-
-  // Work files of the narration job earlier versions had.
-  for (const dir of ['narration', 'previews'])
-    await rm(path.join(ctx.config.workDir, dir), { recursive: true, force: true }).catch(() => {});
 
   const stopMover = startBucketMover(ctx);
   const watcher = new SourceWatcher(ctx);

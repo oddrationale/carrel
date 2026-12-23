@@ -2,7 +2,6 @@
  * Typed fetch client for the Carrel API. Works in browsers and React Native (uses global fetch only).
  */
 import type {
-  AiSpending,
   AlignmentResponse,
   Job,
   AudioResponse,
@@ -384,10 +383,6 @@ export function createClient(opts: ClientOptions) {
       post<OAuthDecisionResponse>('/oauth/request', body),
     /** A zip of the skill folders, for agents that load skills from disk. */
     skillsUrl: () => mediaUrl(`${API_PREFIX}/skills.zip`),
-
-    // Left from Carrel's own narration: what it cost, and removing a saved key
-    spending: () => get<AiSpending>('/ai/spending'),
-    deleteAiKey: () => del<OkResponse>('/ai/key'),
 
     cancelJob: (jobId: string) => post<Job>(`/jobs/${enc(jobId)}/cancel`),
     alignment: (audioEditionId: string, ebookEditionId?: string) =>

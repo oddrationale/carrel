@@ -162,8 +162,8 @@ export async function moveInto(src: string, folderAbs: string, name: string): Pr
 }
 
 /**
- * Split narrated audiobooks made before parts existed: those stored as one file longer than
- * `maxMs`. Imported audiobooks are never touched. Safe to run again: a split edition has several
+ * Split audiobooks Carrel narrated itself (AI-made, and not by an agent) before parts existed: those
+ * stored as one file longer than `maxMs`. Imported audiobooks are never touched. Safe to run again: a split edition has several
  * files and is skipped.
  */
 export async function splitLongNarrations(ctx: Ctx, maxMs: number = MAX_PART_MS): Promise<number> {
@@ -181,7 +181,8 @@ export async function splitLongNarrations(ctx: Ctx, maxMs: number = MAX_PART_MS)
   >`
     select e.id, e.book_id, b.folder, e.chapters, f.id as file_id, f.rel_path, f.name
     from editions e join books b on b.id = e.book_id join files f on f.edition_id = e.id
-    where e.kind = 'audiobook' and e.narration is not null and f.object_key is null and e.duration_ms > ${maxMs}
+    where e.kind = 'audiobook' and e.provenance->>'madeBy' = 'librarian' and e.provenance ? 'model'
+      and not e.provenance ? 'agent' and f.object_key is null and e.duration_ms > ${maxMs}
       and (select count(*) from files f2 where f2.edition_id = e.id) = 1`;
   let done = 0;
   for (const r of rows) {

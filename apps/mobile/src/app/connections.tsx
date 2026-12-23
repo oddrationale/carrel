@@ -13,13 +13,7 @@ import { useState } from 'react';
 import { ActivityIndicator, Alert, Clipboard, ScrollView, Share, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-  useAccessTokens,
-  useConnections,
-  useQueryKey,
-  useSettings,
-  useTokenActivity,
-} from '@/api/queries';
+import { useAccessTokens, useConnections, useQueryKey, useTokenActivity } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { GroupLabel, ListRow } from '@/components/ListRow';
@@ -86,7 +80,6 @@ export default function ConnectionsScreen() {
   const info = useConnections();
   const tokens = useAccessTokens();
   const activity = useTokenActivity();
-  const settings = useSettings();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [scope, setScope] = useState<TokenScope>('write');
@@ -144,21 +137,6 @@ export default function ConnectionsScreen() {
       ],
     );
   };
-  const removeOldKey = () =>
-    Alert.alert('Remove the saved OpenRouter key?', 'Nothing uses it now.', [
-      { text: 'Keep it', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () =>
-          void client
-            .deleteAiKey()
-            .then(() => qc.invalidateQueries({ queryKey: [key, 'settings'] }))
-            .then(() => snack.show('Key removed.'))
-            .catch(failed),
-      },
-    ]);
-
   const loadError = info.error ?? tokens.error;
   const signIn = !!info.data?.signIn;
   const changes = activity.data?.items ?? [];
@@ -242,22 +220,6 @@ export default function ConnectionsScreen() {
                 }
               />
             ))}
-
-            {settings.data?.openrouterKeySet ? (
-              <>
-                <GroupLabel>Saved OpenRouter key</GroupLabel>
-                <ListRow
-                  title={settings.data.openrouterKeyHint ?? 'Saved'}
-                  caption="From when Carrel made audiobooks itself. Nothing uses it now."
-                  trailing={
-                    <Text variant="caption" tone="danger">
-                      Remove
-                    </Text>
-                  }
-                  onPress={removeOldKey}
-                />
-              </>
-            ) : null}
           </>
         )}
       </ScrollView>

@@ -1,5 +1,5 @@
 /**
- * Migrations 0003 (library model) and 0005 (no narration job). Migration 0003 on data from before it: narrated editions get provenance (voice,
+ * Migrations 0003 (library model), 0005 (no narration job) and 0012 (nothing left of narration). Migration 0003 on data from before it: narrated editions get provenance (voice,
  * model, cost, the ebook they were read from), imported ones { madeBy: import }, and read-along
  * alignments become read_along derived content with the same spans.
  */
@@ -37,7 +37,7 @@ afterAll(async () => {
   }
 });
 
-describe('migrations 0003 and 0005', () => {
+describe('migrations 0003, 0005 and 0012', () => {
   it('moves alignments into derived content and records provenance', async () => {
     const files = readdirSync(dir)
       .filter((f) => f.endsWith('.sql'))
@@ -136,5 +136,50 @@ describe('migrations 0003 and 0005', () => {
       select to_regclass('cost_estimates') as a, to_regclass('langgraph.checkpoints') as b,
         (select count(*)::int from ai_usage) as usage, (select count(*)::int from derived_items) as items`;
     expect(left).toEqual({ a: null, b: null, usage: 1, items: 1 });
+  });
+
+  it('keeps how narrated audiobooks look when the narration column goes', async () => {
+    const files = readdirSync(dir)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
+    for (const f of files.filter((x) => x >= '0006' && x < '0012')) await apply(f);
+    const narration = { provider: 'fish', model: 'fish/s3', voice: 'v1', voiceName: 'Laura' };
+    const [before] = await sql<{ id: string; book_id: string; provenance: unknown }[]>`
+      select id, book_id, provenance from editions where narration is not null`;
+    const add = async (hash: string, provenance: object | null, voice: object | null) =>
+      (
+        await sql<{ id: string }[]>`
+          insert into editions (book_id, kind, format, title, content_hash, provenance, narration)
+          values (${before!.book_id}, 'audiobook', 'm4b', 'x', ${hash},
+            ${provenance ? sql.json(provenance as never) : null}, ${voice ? sql.json(voice as never) : null})
+          returning id`
+      )[0]!.id;
+    const bare = await add('h3', null, narration);
+    // The voice shown today is the one in `narration`; the cost is only in the provenance.
+    const both = await add(
+      'h4',
+      { madeBy: 'librarian', costUsd: 1.25, voiceName: 'Old' },
+      narration,
+    );
+    const imported = await add('h5', { madeBy: 'import' }, null);
+    await sql`insert into jobs (kind, status, label) values ('scan', 'done', 'Scan')`;
+    await sql`insert into settings (key, value) values
+      ('theme', '"dark"'), ('openrouterKey', '{"hint": "x"}'), ('aiEnabled', 'true'), ('monthlyLimitUsd', '5')`;
+
+    await apply(files.find((f) => f.startsWith('0012'))!);
+
+    const eds = await sql<
+      { id: string; provenance: unknown }[]
+    >`select id, provenance from editions`;
+    const of = (id: string) => eds.find((e) => e.id === id)!.provenance;
+    expect(of(before!.id)).toEqual(before!.provenance);
+    expect(of(bare)).toEqual({ madeBy: 'librarian', ...narration });
+    expect(of(both)).toEqual({ madeBy: 'librarian', costUsd: 1.25, ...narration });
+    expect(of(imported)).toEqual({ madeBy: 'import' });
+    expect((await sql`select kind from jobs`).map((j) => j.kind)).toEqual(['scan']);
+    expect((await sql`select key from settings`).map((x) => x.key)).toEqual(['theme']);
+    const [items] = await sql`
+      select to_regclass('ai_usage') as usage, (select count(*)::int from derived_items) as items`;
+    expect(items).toEqual({ usage: null, items: 1 });
   });
 });

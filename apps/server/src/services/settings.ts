@@ -1,14 +1,7 @@
 import type { Settings, PatchSettingsRequest } from '@carrel/shared';
 import type { Ctx } from './context.js';
-import { DEFAULT_MONTHLY_LIMIT_USD, narrationGone, savedKey } from './ai-leftovers.js';
 
-export const DEFAULT_SETTINGS: Settings = {
-  aiEnabled: false,
-  newCardsPerDay: 20,
-  theme: 'system',
-  monthlyLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,
-  openrouterKeySet: false,
-};
+export const DEFAULT_SETTINGS: Settings = { newCardsPerDay: 20, theme: 'system' };
 
 export async function getSettings(ctx: Ctx): Promise<Settings> {
   const rows = await ctx.sql<{ key: string; value: unknown }[]>`select key, value from settings`;
@@ -18,13 +11,7 @@ export async function getSettings(ctx: Ctx): Promise<Settings> {
       s.newCardsPerDay = r.value;
     if (r.key === 'theme' && (r.value === 'system' || r.value === 'light' || r.value === 'dark'))
       s.theme = r.value;
-    if (r.key === 'monthlyLimitUsd' && typeof r.value === 'number' && r.value >= 0)
-      s.monthlyLimitUsd = r.value;
   }
-  // aiEnabled stays false: older apps hide their narration screens.
-  const key = await savedKey(ctx);
-  s.openrouterKeySet = key.set;
-  if (key.hint) s.openrouterKeyHint = key.hint;
   return s;
 }
 
@@ -32,9 +19,6 @@ export async function patchSettings(ctx: Ctx, patch: PatchSettingsRequest): Prom
   const entries: [string, unknown][] = [];
   if (patch.newCardsPerDay !== undefined) entries.push(['newCardsPerDay', patch.newCardsPerDay]);
   if (patch.theme !== undefined) entries.push(['theme', patch.theme]);
-  if (patch.monthlyLimitUsd !== undefined)
-    entries.push(['monthlyLimitUsd', Math.round(patch.monthlyLimitUsd * 100) / 100]);
-  if (patch.aiEnabled) throw narrationGone();
   for (const [key, value] of entries)
     await ctx.sql`
       insert into settings (key, value, updated_at) values (${key}, ${ctx.sql.json(value as never)}, now())

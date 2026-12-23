@@ -5,7 +5,6 @@ import type {
   StorageStatus,
   TrashResponse,
   AccessToken,
-  AiSpending,
   TokenActivityItem,
   BookDetail,
   BookSummary,
@@ -28,28 +27,7 @@ export function formatStatus(s: StatusResponse, url: string): string {
 export function formatJob(job: Job): string {
   const parts = [shortId(job.id), job.kind, job.status];
   if (job.progress !== undefined) parts.push(`${Math.floor(job.progress * 100)}%`);
-  if (job.spentUsd !== undefined) {
-    parts.push(
-      job.ceilingUsd !== undefined
-        ? `${money(job.spentUsd)} of ${money(job.ceilingUsd)}`
-        : money(job.spentUsd),
-    );
-  }
-  if (job.minutesLeft !== undefined && job.status === 'running') {
-    parts.push(`about ${formatMinutes(job.minutesLeft)} left`);
-  }
   let line = `${parts.join('  ')}  ${job.label}`;
-  if (job.pauseReason) {
-    const why = {
-      ceiling: 'reached its ceiling',
-      credits: 'OpenRouter is out of credit',
-      error: 'the provider failed',
-    }[job.pauseReason];
-    line += `\n          paused: ${why}`;
-    if (job.suggestedCeilingUsd !== undefined) {
-      line += ` (a ceiling of ${money(job.suggestedCeilingUsd)} would let it finish)`;
-    }
-  }
   if (job.error) line += `\n          error: ${job.error}`;
   if (job.finishedAt) line += `\n          finished ${job.finishedAt}`;
   return line;
@@ -69,21 +47,7 @@ export function formatJobs(jobs: Job[], active: boolean): string {
 }
 
 export function formatSettings(s: Settings): string {
-  const key = `saved earlier${s.openrouterKeyHint ? ` (${s.openrouterKeyHint})` : ''}, not used`;
-  return [
-    `New cards a day:  ${s.newCardsPerDay}`,
-    ...(s.openrouterKeySet ? [`OpenRouter key:   ${key}`] : []),
-  ].join('\n');
-}
-
-export function formatSpending(sp: AiSpending): string {
-  const lines = [
-    `This month:  ${money(sp.monthUsd)} of ${money(sp.limitUsd)} (${money(sp.leftUsd)} left)`,
-  ];
-  for (const r of sp.running) {
-    lines.push(`Running job ${shortId(r.jobId)}: ${money(r.spentUsd)} of ${money(r.ceilingUsd)}`);
-  }
-  return lines.join('\n');
+  return `New cards a day:  ${s.newCardsPerDay}`;
 }
 
 export function formatTokens(tokens: AccessToken[]): string {

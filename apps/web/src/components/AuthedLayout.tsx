@@ -6,7 +6,7 @@ import { api, qk, queryClient } from '../lib/api';
 import { useSyncTheme } from '../lib/theme';
 import { audio } from '../audio/engine';
 
-const ACTIVE = new Set(['queued', 'running', 'paused']);
+const ACTIVE = new Set(['queued', 'running']);
 
 /** Keep the book page's job line live: replace the job in the cached book, or drop it once finished. */
 function applyBookJob(job: Job) {

@@ -125,7 +125,7 @@ export function useQueryKey() {
 
 /** A job that is still going: queued, running or paused. */
 export function isActiveJob(j: Job) {
-  return j.status === 'queued' || j.status === 'running' || j.status === 'paused';
+  return j.status === 'queued' || j.status === 'running';
 }
 
 export function useBook(id: string | undefined) {

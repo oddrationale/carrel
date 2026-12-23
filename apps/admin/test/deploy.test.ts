@@ -92,11 +92,9 @@ describe('deploy', () => {
   });
 
   it('refuses while jobs are running, before calling the webhook, unless forced', async () => {
-    const job = { id: 'd827e7ea-0000', kind: 'narration', status: 'running' } as Job;
+    const job = { id: 'd827e7ea-0000', kind: 'import', status: 'running' } as Job;
     const f = fakes({ jobs: [job], timeline: [status('2026-12-20T11:00:00.000Z')] });
-    await expect(deploy(options, f.deps)).rejects.toThrow(
-      /1 job is running \(d827e7ea narration\)/,
-    );
+    await expect(deploy(options, f.deps)).rejects.toThrow(/1 job is running \(d827e7ea import\)/);
     expect(f.posts).toHaveLength(0);
     await deploy({ ...options, force: true }, f.deps);
     expect(f.posts).toHaveLength(1);

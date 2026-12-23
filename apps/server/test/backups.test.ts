@@ -3,7 +3,15 @@
  * back up, change the data, restore; a broken file changes nothing; daily/weekly retention; and the
  * off-server copy through a fake S3 bucket (one PUT and a multipart upload).
  */
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
@@ -19,6 +27,7 @@ import {
   runBackup,
   scheduledBackup,
 } from '../src/services/backups.js';
+import { bookDetail } from '../src/services/books.js';
 import { Bucket } from '../src/lib/s3.js';
 import { FakeS3 } from './fake-s3.js';
 
@@ -101,6 +110,64 @@ describe('backups', () => {
     expect(left!.t).toBeNull();
     // Migrations are recorded, so the next start doesn't re-run them.
     await runMigrations(ctx.config.databaseUrl, ctx.config.migrationsDir);
+  });
+
+  it('restores a backup from before narration was removed, and brings it up to date', async () => {
+    // The database as version 0011 left it.
+    const old = path.join(root, 'migrations-0011');
+    cpSync(ctx.config.migrationsDir, old, { recursive: true });
+    const journalFile = path.join(old, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalFile, 'utf8'));
+    journal.entries = journal.entries.filter((e: { idx: number }) => e.idx <= 11);
+    writeFileSync(journalFile, JSON.stringify(journal));
+    const url = new URL(ctx.config.databaseUrl);
+    url.pathname = `/${DB}_old`;
+    await admin.unsafe(`drop database if exists ${DB}_old with (force)`);
+    await admin.unsafe(`create database ${DB}_old`);
+    await runMigrations(url.toString(), old);
+    const oldDb = connect(url.toString(), { max: 2 });
+    const oldCtx: Ctx = { sql: oldDb.sql, config: { ...ctx.config, databaseUrl: url.toString() } };
+    // Installs from then have the extension, though nothing used it.
+    await oldDb.sql`create extension if not exists vector`;
+    const [book] = await oldDb.sql<{ id: string }[]>`
+      insert into books (title, sort_title, norm_title, folder, cover_color)
+      values ('Alice', 'Alice', 'alice', 'A/Alice', '#333') returning id`;
+    const voice = { provider: 'elevenlabs', model: 'm', voice: 'sarah', voiceName: 'Sarah' };
+    await oldDb.sql`
+      insert into editions (book_id, kind, format, title, content_hash, narration, provenance)
+      values (${book!.id}, 'audiobook', 'm4b', 'x', 'h', ${oldDb.sql.json(voice)}, '{"madeBy": "librarian", "costUsd": 2.5}')`;
+    await oldDb.sql`insert into ai_usage (kind, model, cost_usd) values ('narration', 'm', 2.5)`;
+    const made = await runBackup(oldCtx, (await requestBackup(oldCtx)).id);
+    expect(made.status).toBe('done');
+    const [row] = await oldDb.sql<{ file_name: string }[]>`
+      select file_name from backups where id = ${made.id}::uuid`;
+    await oldDb.close();
+    await admin.unsafe(`drop database ${DB}_old with (force)`);
+
+    // Restored over today's database, then started.
+    const keep = path.join(root, 'today.dump');
+    const now = await runBackup(ctx, (await requestBackup(ctx)).id);
+    const [mine] = await ctx.sql<{ file_name: string }[]>`
+      select file_name from backups where id = ${now.id}::uuid`;
+    cpSync(path.join(ctx.config.backupDir, mine!.file_name), keep);
+    await db.close();
+    await restoreDatabase(ctx.config, path.join(ctx.config.backupDir, row!.file_name));
+    await runMigrations(ctx.config.databaseUrl, ctx.config.migrationsDir);
+    db = connect(ctx.config.databaseUrl, { max: 2 });
+    ctx = { ...ctx, sql: db.sql };
+    const [detail] = (await bookDetail(ctx, book!.id)).editions;
+    expect(detail).toMatchObject({
+      narration: voice,
+      provenance: { madeBy: 'librarian', costUsd: 2.5, ...voice },
+    });
+    const [gone] = await ctx.sql`select to_regclass('ai_usage') as t`;
+    expect(gone!.t).toBeNull();
+
+    // Back to where the other tests expect it.
+    await db.close();
+    await restoreDatabase(ctx.config, keep);
+    db = connect(ctx.config.databaseUrl, { max: 2 });
+    ctx = { ...ctx, sql: db.sql };
   });
 
   it('leaves the database alone when the backup file is broken', async () => {

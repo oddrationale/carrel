@@ -346,13 +346,7 @@ describe('API smoke test', () => {
 
   it('respects the new-cards-a-day limit and settings rules', async () => {
     const s = await call('PATCH', '/api/v1/settings', { newCardsPerDay: 10 });
-    expect(s.json).toEqual({
-      aiEnabled: false,
-      newCardsPerDay: 10,
-      theme: 'system',
-      monthlyLimitUsd: 10,
-      openrouterKeySet: false,
-    });
+    expect(s.json).toEqual({ newCardsPerDay: 10, theme: 'system' });
     for (let i = 0; i < 12; i++)
       await call('POST', '/api/v1/cards', { bookId, question: `Q${i}`, answer: `A${i}` });
     expect((await call('GET', '/api/v1/review/next')).json.remaining).toBe(10);
@@ -434,44 +428,6 @@ describe('API smoke test', () => {
     expect((await call('GET', '/api/v1/review/next')).json.remaining).toBe(dueBefore);
   });
 
-  it('answers the old narration endpoints of installed apps', async () => {
-    await ctx.sql`insert into settings (key, value) values
-      ('openrouterKey', ${ctx.sql.json({ box: {}, hint: 'sk-or-…0123' })}), ('aiEnabled', 'true'::jsonb)`;
-    await ctx.sql`insert into ai_usage (kind, model, cost_usd) values ('narration', 'm', 1.5)`;
-    const s = (await call('GET', '/api/v1/settings')).json;
-    expect(s).toMatchObject({
-      aiEnabled: false,
-      openrouterKeySet: true,
-      openrouterKeyHint: 'sk-or-…0123',
-    });
-    expect((await call('GET', '/api/v1/ai/spending')).json).toEqual({
-      monthUsd: 1.5,
-      limitUsd: 10,
-      leftUsd: 8.5,
-      running: [],
-    });
-    expect((await call('GET', '/api/v1/ai/voices')).json).toEqual({ groups: [] });
-    expect((await call('POST', '/api/v1/ai/key/test')).json.ok).toBe(false);
-    const id = crypto.randomUUID();
-    for (const [method, url, body] of [
-      ['PATCH', '/settings', { aiEnabled: true }],
-      ['PUT', '/ai/key', { key: 'sk-or-v1-0123456789abcdef' }],
-      ['POST', '/ai/voices/preview', { model: 'm', voice: 'v' }],
-      [
-        'POST',
-        `/books/${bookId}/narration/estimate`,
-        { ebookEditionId: id, model: 'm', voice: 'v' },
-      ],
-      ['POST', '/jobs/narration', { estimateId: id }],
-      ['POST', `/jobs/${id}/approve-ceiling`, { ceilingUsd: 5 }],
-    ] as const) {
-      const r = await call(method, `/api/v1${url}`, body);
-      expect([url, r.status, r.json.error.code]).toEqual([url, 410, 'narration_removed']);
-    }
-    expect((await call('DELETE', '/api/v1/ai/key')).status).toBe(200);
-    expect((await call('GET', '/api/v1/settings')).json.openrouterKeySet).toBe(false);
-  });
-
   it('stops an addition that hasn’t started, and nothing else', async () => {
     const add = async (kind: string, status: string) =>
       (
@@ -492,7 +448,7 @@ describe('API smoke test', () => {
 
   it('refuses to trash a book with a job in progress', async () => {
     const [job] = await ctx.sql<{ id: string }[]>`
-      insert into jobs (kind, status, label, book_id) values ('narration', 'paused', 'Narrating', ${bookId}::uuid)
+      insert into jobs (kind, status, label, book_id) values ('import', 'running', 'Adding files', ${bookId}::uuid)
       returning id`;
     const r = await call('DELETE', `/api/v1/books/${bookId}`);
     expect(r.status).toBe(409);

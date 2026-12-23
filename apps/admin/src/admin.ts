@@ -27,7 +27,6 @@ import {
   formatJob,
   formatJobs,
   formatSettings,
-  formatSpending,
   formatStatus,
   formatStorage,
   formatTokens,
@@ -39,7 +38,6 @@ export const USAGE = `Usage: mise run admin -- <command> [options]
 Commands:
   check             Server version, settings, access tokens and active jobs
   settings          Study settings
-  spending          What Carrel's own narration cost this month (history)
   tokens            Access tokens for agents, and what they changed lately
   jobs [--all]      Active jobs (--all: the 50 most recent)
   job <id>          One job (an id prefix is enough)
@@ -254,10 +252,6 @@ const COMMANDS: Record<string, Command> = {
   async settings({ client }) {
     const s = await client.settings();
     return { data: s, text: formatSettings(s) };
-  },
-  async spending({ client }) {
-    const s = await client.spending();
-    return { data: s, text: formatSpending(s) };
   },
   async tokens({ client }) {
     const [t, a] = await Promise.all([client.accessTokens(), client.tokenActivity()]);

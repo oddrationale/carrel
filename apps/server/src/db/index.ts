@@ -43,11 +43,6 @@ export async function runMigrations(url: string, migrationsDir: string): Promise
   try {
     await sql`create extension if not exists pg_trgm`;
     await sql`create extension if not exists unaccent`;
-    try {
-      await sql`create extension if not exists vector`;
-    } catch (e) {
-      log.warn('pgvector extension not available (unused in this build)', { error: String(e) });
-    }
     await migrate(db, { migrationsFolder: migrationsDir });
   } finally {
     await sql`select pg_advisory_unlock(${MIGRATION_LOCK})`.catch(() => {});

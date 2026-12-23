@@ -1,6 +1,8 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import {
   AddSegmentsRequest,
+  AlignmentQuery,
+  AlignmentResponse,
   ApiErrorBody,
   BookDetail,
   CreateDerivedRequest,
@@ -40,6 +42,7 @@ import {
   deleteDerived,
   deleteDerivedVersion,
   derivedContent,
+  getAlignment,
   getDerived,
   getTranscript,
   listDerived,
@@ -193,6 +196,21 @@ export function libraryRoutes(ctx: Ctx) {
     async (c) => c.json(await removeReplacedAudio(ctx, c.req.valid('param').id), 200),
   );
 
+  r.openapi(
+    createRoute({
+      method: 'get',
+      path: '/editions/{id}/alignment',
+      tags: ['editions'],
+      description:
+        'Read-along spans of an audiobook edition against an ebook edition, sorted by time. Accepts ?t=<token>.',
+      request: { params: IdParam, query: AlignmentQuery },
+      responses: { 200: json(AlignmentResponse), ...errors },
+    }),
+    async (c) => {
+      const ebook = c.req.valid('query').ebook;
+      return c.json(await getAlignment(ctx, c.req.valid('param').id, ebook || undefined), 200);
+    },
+  );
   r.openapi(
     createRoute({
       method: 'put',

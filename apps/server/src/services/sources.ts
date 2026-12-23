@@ -124,14 +124,7 @@ interface JobRow {
   created_at: Date;
   finished_at: Date | null;
   book_id: string | null;
-  spent_usd: number | null;
-  ceiling_usd: number | null;
-  minutes_left: number | null;
-  pause_reason: string | null;
-  suggested_ceiling_usd: number | null;
 }
-
-const usd = (n: number) => Math.round(n * 1e4) / 1e4;
 
 export function jobFromRow(r: JobRow): Job {
   const j: Job = {
@@ -145,28 +138,13 @@ export function jobFromRow(r: JobRow): Job {
   if (r.finished_at) j.finishedAt = r.finished_at.toISOString();
   if (r.error) j.error = r.error;
   if (r.book_id) j.bookId = r.book_id;
-  if (r.kind === 'narration') {
-    j.spentUsd = usd(Number(r.spent_usd ?? 0));
-    if (r.ceiling_usd != null) j.ceilingUsd = Number(r.ceiling_usd);
-    if (r.minutes_left != null && ['queued', 'running'].includes(r.status))
-      j.minutesLeft = Math.max(1, Math.round(Number(r.minutes_left)));
-    if (r.status === 'paused' && r.pause_reason === 'ceiling') {
-      j.pauseReason = 'ceiling';
-      if (r.suggested_ceiling_usd != null) j.suggestedCeilingUsd = Number(r.suggested_ceiling_usd);
-    } else if (
-      r.status === 'paused' &&
-      (r.pause_reason === 'credits' || r.pause_reason === 'error')
-    ) {
-      j.pauseReason = r.pause_reason;
-    }
-  }
   return j;
 }
 
 /** Active jobs of one book, oldest first. */
 export async function activeJobsForBook(ctx: Ctx, bookId: string): Promise<Job[]> {
   const rows = await ctx.sql<JobRow[]>`
-    select * from jobs where book_id = ${bookId}::uuid and status in ('queued', 'running', 'paused') order by created_at`;
+    select * from jobs where book_id = ${bookId}::uuid and status in ('queued', 'running') order by created_at`;
   return rows.map(jobFromRow);
 }
 
@@ -174,7 +152,7 @@ export async function listJobs(ctx: Ctx, active: boolean): Promise<Job[]> {
   const rows = active
     ? await ctx.sql<
         JobRow[]
-      >`select * from jobs where status in ('queued','running','paused') order by created_at desc limit 50`
+      >`select * from jobs where status in ('queued', 'running') order by created_at desc limit 50`
     : await ctx.sql<JobRow[]>`select * from jobs order by created_at desc limit 50`;
   return rows.map(jobFromRow);
 }

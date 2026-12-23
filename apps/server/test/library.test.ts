@@ -653,7 +653,8 @@ describe('library model', () => {
       .json;
     // Only audiobooks Carrel narrated itself are split.
     expect(await splitLongNarrations(ctx, 1)).toBe(0);
-    await ctx.sql`update editions set narration = ${ctx.sql.json({
+    await ctx.sql`update editions set provenance = ${ctx.sql.json({
+      madeBy: 'librarian',
       provider: 'elevenlabs',
       model: 'm',
       voice: 'v',
@@ -677,7 +678,7 @@ describe('library model', () => {
   });
 
   it('removes an edition with its read-along and transcript, never the book’s last one', async () => {
-    await ctx.sql`insert into jobs (kind, status, label, book_id) values ('narration', 'running', 'x', ${bookId}::uuid)`;
+    await ctx.sql`insert into jobs (kind, status, label, book_id) values ('import', 'running', 'x', ${bookId}::uuid)`;
     expect((await call('DELETE', `/api/v1/editions/${aiId}`)).json.error.code).toBe(
       'job_in_progress',
     );

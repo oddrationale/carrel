@@ -55,7 +55,7 @@ export async function liveEdition(ctx: Ctx, id: string): Promise<LiveEdition> {
 
 export async function assertNoActiveJob(ctx: Ctx, bookId: string, except?: string) {
   const [busy] = await ctx.sql`
-    select 1 from jobs where book_id = ${bookId}::uuid and status in ('queued', 'running', 'paused')
+    select 1 from jobs where book_id = ${bookId}::uuid and status in ('queued', 'running')
       and id is distinct from ${except ?? null}::uuid limit 1`;
   if (busy) throw conflict('This book has a job in progress. Stop it first.', 'job_in_progress');
 }

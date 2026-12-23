@@ -19,7 +19,7 @@ export async function trashBook(ctx: Ctx, id: string): Promise<void> {
   if (!b) throw notFound('Book not found.');
   if (b.deleted_at) return;
   const [job] = await sql<{ id: string }[]>`
-    select id from jobs where book_id = ${id}::uuid and status in ('queued', 'running', 'paused') limit 1`;
+    select id from jobs where book_id = ${id}::uuid and status in ('queued', 'running') limit 1`;
   if (job) throw conflict('This book has a job in progress. Stop it first.', 'job_in_progress');
   await sql`update books set deleted_at = now() where id = ${id}::uuid`;
   void publish(sql, { type: 'library', data: { reason: 'book_trashed', bookId: id } });

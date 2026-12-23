@@ -17,6 +17,7 @@ import {
   DecksResponse,
   Edition,
   EditionWorkFile,
+  Job,
   JobsQuery,
   JobsResponse,
   LibraryHome,
@@ -65,6 +66,7 @@ import {
 import { getProgress, putProgress } from '../services/progress.js';
 import { audioManifest, workFile } from '../services/work-file.js';
 import { trashBook } from '../services/trash.js';
+import { cancelLibraryJob } from '../services/library-jobs.js';
 import { search } from '../services/search.js';
 import {
   addSource,
@@ -451,6 +453,17 @@ export function apiRoutes(ctx: Ctx) {
       const a = c.req.valid('query').active;
       return c.json({ items: await listJobs(ctx, a === '1' || a === 'true') }, 200);
     },
+  );
+  r.openapi(
+    createRoute({
+      method: 'post',
+      path: '/jobs/{id}/cancel',
+      tags: ['sources'],
+      description: 'Stop a job that is adding files, before it starts.',
+      request: { params: IdParam, ...optionalBodyOf(z.object({})) },
+      responses: { 200: json(Job), 409: json(ApiErrorBody, 'Conflict'), ...errors },
+    }),
+    async (c) => c.json(await cancelLibraryJob(ctx, c.req.valid('param').id), 200),
   );
 
   // ---------------------------------------------------------------- Settings

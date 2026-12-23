@@ -70,14 +70,7 @@ function io(fetch: typeof globalThis.fetch, extra: Partial<Io> = {}, store = mem
   };
 }
 
-const settings = {
-  aiEnabled: true,
-  newCardsPerDay: 20,
-  theme: 'system',
-  monthlyLimitUsd: 1000,
-  openrouterKeySet: true,
-  openrouterKeyHint: 'sk-or-…a1b2',
-};
+const settings = { newCardsPerDay: 20, theme: 'system' };
 
 describe('parseArgs', () => {
   it('splits the command, positionals and flags', () => {
@@ -243,7 +236,6 @@ describe('run', () => {
     });
     expect(server.calls[1]!.auth).toBe('Bearer fake-token');
     expect(t.out[0]).toContain('New cards a day:  20');
-    expect(t.out[0]).toContain('saved earlier (sk-or-…a1b2), not used');
   });
 
   it('prints raw JSON with --json', async () => {
@@ -256,16 +248,16 @@ describe('run', () => {
   it('finds a job by id prefix among recent jobs', async () => {
     const job = {
       id: 'd827e7ea-0000-4000-8000-000000000001',
-      kind: 'narration',
+      kind: 'import',
       status: 'done',
-      label: 'Narrating',
+      label: 'Adding files',
       createdAt: '2026-12-20T20:17:00.000Z',
       finishedAt: '2026-12-21T03:00:00.000Z',
     };
     const server = fakeServer({ 'GET /jobs': { items: [job] } });
     const t = io(server.fetch);
     expect(await run(['job', 'd827'], t.io)).toBe(0);
-    expect(t.out[0]).toContain('d827e7ea  narration  done');
+    expect(t.out[0]).toContain('d827e7ea  import  done');
   });
 
   it('lists access tokens and what agents changed', async () => {
@@ -348,7 +340,7 @@ describe('run', () => {
   it('reports API errors with the status', async () => {
     const server = fakeServer({});
     const t = io(server.fetch);
-    expect(await run(['spending'], t.io)).toBe(1);
+    expect(await run(['settings'], t.io)).toBe(1);
     expect(t.err[0]).toBe('https://carrel.example.com answered 404 (not_found): Not found');
   });
 

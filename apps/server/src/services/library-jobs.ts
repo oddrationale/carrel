@@ -9,7 +9,7 @@ import { addBook, type AddBookRequest } from './add-book.js';
 import { addSegments, createEdition } from './editions.js';
 import { getJob } from './sources.js';
 import { getUpload } from './uploads.js';
-import { conflict, HttpError, notFound } from '../lib/http.js';
+import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 import { publish } from '../lib/events.js';
 import type { AddedUnit } from '../worker/import.js';
 import { log } from '../lib/log.js';
@@ -159,8 +159,12 @@ export async function uncountRunningJobs(ctx: Ctx): Promise<void> {
     where kind = 'import' and status = 'running' and (payload->>'tries')::int > 0`;
 }
 
-/** Stop an import that hasn't started. Once files are being moved it runs to the end. */
+/** Stop a job. Only an import that hasn't started can be stopped: once files are being moved it runs to the end. */
 export async function cancelLibraryJob(ctx: Ctx, jobId: string): Promise<Job> {
+  const before = await getJob(ctx, jobId);
+  if (!before) throw notFound('Job not found.');
+  if (['done', 'failed', 'cancelled'].includes(before.status)) return before;
+  if (before.kind !== 'import') throw badRequest('This job can’t be stopped.', 'not_cancellable');
   const rows = await ctx.sql`
     update jobs set status = 'cancelled', finished_at = now()
     where id = ${jobId}::uuid and kind = 'import' and status = 'queued' returning id`;

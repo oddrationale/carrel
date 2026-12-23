@@ -179,7 +179,7 @@ export async function moveToBucket(
     select f.id, b.id as book_id, b.folder from files f join editions e on e.id = f.edition_id
     join books b on b.id = e.book_id
     where f.object_key is null and f.created_at < ${settled}
-      and not exists (select 1 from jobs j where j.book_id = b.id and j.status in ('queued', 'running', 'paused'))
+      and not exists (select 1 from jobs j where j.book_id = b.id and j.status in ('queued', 'running'))
     order by f.created_at, f.id`;
   let inARow = 0;
   for (const r of rows) {

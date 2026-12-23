@@ -37,7 +37,6 @@ export function ConnectionsPage() {
   const info = useQuery({ queryKey: qk.connections, queryFn: api.connections });
   const tokens = useQuery({ queryKey: qk.tokens, queryFn: api.accessTokens });
   const activity = useQuery({ queryKey: qk.tokenActivity, queryFn: api.tokenActivity });
-  const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings });
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
 
@@ -122,8 +121,6 @@ export function ConnectionsPage() {
           </div>
         </section>
       )}
-
-      {settings.data?.openrouterKeySet && <OldKey hint={settings.data.openrouterKeyHint} />}
 
       <NewTokenDialog open={creating} onClose={() => setCreating(false)} />
       <RevokeDialog token={revoking} onClose={() => setRevoking(null)} />
@@ -416,43 +413,5 @@ function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: 
         stay.
       </p>
     </Dialog>
-  );
-}
-
-/** A key saved for the narration Carrel used to do itself. Nothing uses it; let the owner remove it. */
-function OldKey({ hint }: { hint?: string }) {
-  const qc = useQueryClient();
-  const say = useSnack();
-  const remove = useMutation({
-    mutationFn: () => api.deleteAiKey(),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: qk.settings });
-      say('Key removed.');
-    },
-    onError: (e) => say(errorMessage(e)),
-  });
-  return (
-    <section aria-labelledby="old-h">
-      <h2 id="old-h" className="group-label">
-        Saved OpenRouter key
-      </h2>
-      <div className="card flex min-h-[72px] items-center gap-4 py-3 pr-2 pl-4">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-body">{hint ?? 'Saved'}</p>
-          <p className="text-caption text-text-muted">
-            From when Carrel made audiobooks itself. Nothing uses it now.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="btn btn-sm btn-text !text-danger"
-          onClick={() => remove.mutate()}
-          disabled={remove.isPending}
-          data-testid="old-key-remove"
-        >
-          Remove
-        </button>
-      </div>
-    </section>
   );
 }

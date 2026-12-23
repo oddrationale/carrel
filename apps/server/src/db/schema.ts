@@ -224,12 +224,6 @@ export const bookAuthors = pgTable(
   ],
 );
 
-export interface StoredNarration {
-  provider: 'elevenlabs' | 'fish' | 'microsoft';
-  model: string;
-  voice: string;
-  voiceName: string;
-}
 /**
  * Where an edition, a chapter's audio or a piece of derived content came from. The same structure
  * everywhere, so "AI-made" labels and exports work alike. AI-made = `model` is set.
@@ -303,8 +297,6 @@ export const editions = pgTable(
       .notNull()
       .default([]),
     sourceId: uuid('source_id'),
-    /** Set on audiobooks Carrel narrated: { provider, model, voice, voiceName } */
-    narration: jsonb('narration').$type<StoredNarration>(),
     /** Where this edition came from (null on rows from before provenance = imported). */
     provenance: jsonb('provenance').$type<StoredProvenance>(),
     /** The edition this one was made from (e.g. the ebook a narration was read from). */
@@ -565,28 +557,20 @@ export const jobs = pgTable(
   'jobs',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    kind: text('kind').$type<'scan' | 'import' | 'narration'>().notNull(),
+    kind: text('kind').$type<'scan' | 'import'>().notNull(),
     status: text('status')
-      .$type<'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled'>()
+      .$type<'queued' | 'running' | 'done' | 'failed' | 'cancelled'>()
       .notNull()
       .default('queued'),
     progress: real('progress'),
     label: text('label').notNull(),
     error: text('error'),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
-    /** The book it's about. Old narration jobs also keep their ceiling and what was spent. */
+    /** The book it's about. */
     bookId: uuid('book_id').references(() => books.id, { onDelete: 'cascade' }),
-    spentUsd: doublePrecision('spent_usd').notNull().default(0),
-    ceilingUsd: doublePrecision('ceiling_usd'),
-    minutesLeft: real('minutes_left'),
-    /** 'ceiling' when the next chunk would pass the ceiling */
-    pauseReason: text('pause_reason'),
-    /** Ceiling the owner would need to approve to finish (estimate of the rest + 10%, whole dollars) */
-    suggestedCeilingUsd: doublePrecision('suggested_ceiling_usd'),
     /** Who asked for it (jobs started through MCP), and what it made. */
     userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
     result: jsonb('result').$type<Record<string, unknown>>(),
-    cancelRequested: boolean('cancel_requested').notNull().default(false),
     createdAt: ts('created_at').notNull().defaultNow(),
     startedAt: ts('started_at'),
     finishedAt: ts('finished_at'),
@@ -618,29 +602,6 @@ export const backups = pgTable(
     finishedAt: ts('finished_at'),
   },
   (t) => [index('backups_created_idx').on(t.createdAt)],
-);
-
-// ---------------------------------------------------------------------------
-// AI spending history
-// ---------------------------------------------------------------------------
-
-/** One row per provider request Carrel's own narration paid for (removed; kept as history). */
-export const aiUsage = pgTable(
-  'ai_usage',
-  {
-    id: bigserial('id', { mode: 'number' }).primaryKey(),
-    at: ts('at').notNull().defaultNow(),
-    /** narration | preview | chat | … */
-    kind: text('kind').notNull(),
-    jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'set null' }),
-    model: text('model').notNull(),
-    characters: integer('characters').notNull().default(0),
-    costUsd: doublePrecision('cost_usd').notNull(),
-    /** reported (OpenRouter generation stats) | computed (characters × listed price) */
-    costSource: text('cost_source').$type<'reported' | 'computed'>().notNull().default('computed'),
-    generationId: text('generation_id'),
-  },
-  (t) => [index('ai_usage_at_idx').on(t.at), index('ai_usage_job_idx').on(t.jobId)],
 );
 
 // ---------------------------------------------------------------------------

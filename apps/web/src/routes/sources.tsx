@@ -29,9 +29,7 @@ export function SourcesPage() {
     queryKey: qk.jobs,
     queryFn: () => api.jobs(),
     refetchInterval: (q) =>
-      q.state.data?.items.some(
-        (j) => j.kind !== 'narration' && (j.status === 'running' || j.status === 'queued'),
-      )
+      q.state.data?.items.some((j) => j.status === 'running' || j.status === 'queued')
         ? 4000
         : false,
   });
@@ -43,7 +41,7 @@ export function SourcesPage() {
   const watching = useRef(new Set<string>());
 
   const active = (jobs.data?.items ?? []).filter(
-    (j) => j.kind !== 'narration' && (j.status === 'running' || j.status === 'queued'),
+    (j) => j.status === 'running' || j.status === 'queued',
   );
 
   // Tell the user how a scan they started went, once it finishes (status arrives over SSE).

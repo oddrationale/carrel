@@ -2,7 +2,7 @@
   "name": "@carrel/admin",
   "version": "0.1.0",
   "private": true,
-  "description": "Command-line tools for a Carrel owner: check a server, its jobs and AI spending; drive the Android emulator",
+  "description": "Command-line tools for a Carrel owner: check a server and its jobs; drive the Android emulator",
   "license": "MIT",
   "type": "module",
   "scripts": {

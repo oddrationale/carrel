@@ -14,7 +14,7 @@ import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress
 import { activeJobsForBook } from './sources.js';
 import { deckCountsForBooks, ensureDeck } from './study.js';
 import { derivedForBook, readAlongsForBook } from './derived.js';
-import type { StoredChapter, StoredNarration, StoredProvenance } from '../db/schema.js';
+import type { StoredChapter, StoredProvenance } from '../db/schema.js';
 
 const API = '/api/v1';
 
@@ -209,7 +209,6 @@ interface EditionRow {
   page_count: number | null;
   spine: SpineEntry[];
   chapters: AudioChapter[];
-  narration: StoredNarration | null;
   provenance: StoredProvenance | null;
   source_edition_id: string | null;
   version: number;
@@ -281,9 +280,8 @@ export function editionFromRow(r: EditionRow): Edition {
   if (r.page_count != null) e.pageCount = r.page_count;
   if (r.progress) e.progress = progressFromRow(r.id, r.progress);
   const p = r.provenance;
-  if (r.narration) e.narration = r.narration;
-  else if (p?.model && p.voiceName && p.provider && NARRATION_PROVIDERS.has(p.provider))
-    // Older apps label AI narrations from `narration`.
+  if (p?.model && p.voiceName && p.provider && NARRATION_PROVIDERS.has(p.provider))
+    // Apps from before provenance label AI narrations from `narration`.
     e.narration = {
       provider: p.provider as 'elevenlabs',
       model: p.model,
@@ -316,7 +314,7 @@ export async function editionRows(
 ): Promise<EditionRow[]> {
   const { sql } = ctx;
   return sql<EditionRow[]>`
-    select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters, e.narration,
+    select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters,
       e.provenance, e.source_edition_id, e.version, e.extent, e.was_book is not null as was_book, e.created_at,
       (e.id in (b.preferred_ebook_id, b.preferred_audiobook_id)) as preferred,
       exists (select 1 from derived_items d where d.kind = 'transcript' and d.scope->>'editionId' = e.id::text) as has_transcript,

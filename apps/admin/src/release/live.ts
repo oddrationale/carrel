@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Backup, BackupsResponse, Job, StatusResponse } from '@carrel/client';
 import { run as runAdmin } from '../admin.js';
 import { ConfigError, loadConfig, type AdminConfig } from '../config.js';
-import { formatDuration } from '../deploy.js';
+import { backupRunning, formatDuration } from '../deploy.js';
 import { changesBetween, git, versionAt, type Changes, type Git } from './changes.js';
 import { compareBackups, judge, type Comparison } from './compare.js';
 import { REPO } from './github.js';
@@ -174,14 +174,7 @@ async function quiet(deps: LiveDeps) {
   for (;;) {
     const kinds = (await deps.admin<Job[]>('jobs')).map((j) => j.kind as string);
     const { items } = await deps.admin<BackupsResponse>('backups');
-    // One that was cut off can say so forever: the server doesn't count it after 6 hours either.
-    const recent = deps.now() - 6 * 60 * MINUTE;
-    if (
-      items.some(
-        (b) => ['queued', 'running'].includes(b.status) && Date.parse(b.createdAt) > recent,
-      )
-    )
-      kinds.push('backup');
+    if (backupRunning(items, deps.now())) kinds.push('backup');
     if (!kinds.length) return;
     const what = `${kinds.length === 1 ? 'a job' : `${kinds.length} jobs`} to finish (${[...new Set(kinds)].join(', ')})`;
     if (deps.now() > end)
@@ -199,6 +192,21 @@ async function workSince(deps: LiveDeps, time: string): Promise<string[]> {
   const jobs = await deps.admin<Job[]>('jobs', '--all');
   const since = jobs.filter((j) => !j.finishedAt || j.finishedAt >= time);
   return [...new Set(since.map((j) => j.kind))];
+}
+
+/** The server's own backup may have started since: the deploy would be refused. Usually takes seconds. */
+async function backupDone(deps: LiveDeps) {
+  const end = deps.now() + 10 * MINUTE;
+  for (let told = false; ; told = true) {
+    const { items } = await deps.admin<BackupsResponse>('backups');
+    if (!backupRunning(items, deps.now())) return;
+    if (deps.now() > end)
+      throw new Stop(
+        'The server has been making a backup for 10 minutes, so nothing was deployed. Look with `mise run admin -- backups`, and run this again when it is done.',
+      );
+    if (!told) deps.say('The server is making a backup of its own. Waiting for it…');
+    await deps.sleep(5000);
+  }
 }
 
 async function backUp(deps: LiveDeps): Promise<{ file: string; at: string }> {
@@ -248,6 +256,7 @@ async function moveServer(deps: LiveDeps, from: string, to: string, version: str
     deps.say(`The server runs ${version} already.`);
     return;
   }
+  if (!down) await backupDone(deps);
   if (liveNow !== to)
     deps.git(
       'push',
@@ -428,7 +437,7 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
   } catch (e) {
     throw withAdvice(
       e,
-      `If it only took long or a job was in the way, run this again. If the server is down: ${HOW_BACK(changes)}`,
+      `If it only took long, or a job or backup was in the way, run this again. If the server is down: ${HOW_BACK(changes)}`,
     );
   }
 
@@ -540,7 +549,7 @@ export async function goBack(deps: LiveDeps, options: Options): Promise<void> {
     say('This was a dry run. Without it: back up, deploy the older version, look at the server.');
     return;
   }
-  // No waiting here: the deploy refuses while jobs run.
+  // No waiting for jobs here: the deploy refuses while they run.
   const down = options.accept.includes('no_backup');
   if (!down && !state.back) {
     say('Making a backup…');

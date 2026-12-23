@@ -41,6 +41,8 @@ interface World {
   scanBeforeDeploy?: number[];
   /** The server is making a backup by itself for this many looks */
   ownBackup?: number;
+  /** …which starts right after the first backup */
+  ownBackupLater?: boolean;
   /** The server doesn't answer */
   down?: boolean;
 }
@@ -115,7 +117,10 @@ function world(w: World = {}) {
         return {
           items: [
             { status: 'running', createdAt: '2026-12-20T03:00:00.000Z' },
-            { status: ownBackup-- > 0 ? 'running' : 'done', createdAt: time() },
+            {
+              status: (backups > 0 || !w.ownBackupLater) && ownBackup-- > 0 ? 'running' : 'done',
+              createdAt: time(),
+            },
           ],
         };
       if (options.includes('--all')) return scans;
@@ -126,8 +131,8 @@ function world(w: World = {}) {
         clock += 1000;
         const createdAt = time();
         clock += 5000;
-        if (w.scanDuringBackup?.includes(++backups))
-          scans.push({ kind: 'scan', finishedAt: time() });
+        backups++;
+        if (w.scanDuringBackup?.includes(backups)) scans.push({ kind: 'scan', finishedAt: time() });
         return { backup: { createdAt }, file: `/private/${did.length}.dump` };
       }
       if (name !== 'deploy') throw new Error(name);
@@ -266,11 +271,37 @@ describe('going live', () => {
   });
   it('compares with a new backup when a job stopped the deploy', async () => {
     const { go, did, compared } = world({ scanBeforeDeploy: [1] });
-    await expect(go()).rejects.toThrow('a job was in the way, run this again');
+    await expect(go()).rejects.toThrow('was in the way, run this again');
     did.length = 0;
     await go();
     expect(did).toEqual(['backup', 'deploy', 'backup', 'check:live', 'update']);
     expect(compared).toEqual(['/private/1.dump']);
+  });
+  it('waits for a backup that the server starts after the first one', async () => {
+    const { go, did, lines } = world({ ownBackup: 2, ownBackupLater: true });
+    await go();
+    expect(lines.filter((l) => l.includes('of its own'))).toHaveLength(1);
+    expect(did).toEqual([...ALL, 'update']);
+    const stuck = world({ ownBackup: 1000, ownBackupLater: true });
+    await expect(stuck.go()).rejects.toThrow('nothing was deployed');
+    expect(stuck.did).toEqual(['backup']);
+  });
+  it('goes on when somebody read on and a book was added meanwhile, and says so', async () => {
+    const { go, did, lines } = world({
+      differences: [
+        { table: 'progress', before: 9, after: 9, gone: 1, fresh: 1, missingKeys: 0 },
+        { table: 'books', before: 9, after: 10, gone: 0, fresh: 1 },
+      ],
+      scanDuringBackup: [2],
+    });
+    await go();
+    expect(did).toEqual([...ALL, 'update']);
+    expect(lines).toContain(
+      '  progress: 9 rows before, 9 after; 1 changed or gone, 1 changed or new',
+    );
+    expect(lines).toContain(
+      '  books: 9 rows before, 10 after; 0 changed or gone, 1 changed or new',
+    );
   });
   it('stops at what a scan changed during the release, and names the scan', async () => {
     const differences = [{ table: 'books', before: 9, after: 9, gone: 1, fresh: 1 }];

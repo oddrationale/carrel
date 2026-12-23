@@ -468,3 +468,18 @@ it('the rules on GitHub ask for the jobs that exist', () => {
   for (const name of wanted) expect(jobs).toContain(name);
   expect(rules.bypass_actors).toEqual([]);
 });
+
+it('only publishes the verified APK from the signing job', () => {
+  const release = read('.github/workflows/release.yml');
+  const [build, rest] = release.split('\n  sign:\n');
+  const [sign, publish] = rest!.split('\n  publish:\n');
+  expect(build + publish!).not.toContain('secrets.ANDROID_');
+  expect(sign).not.toContain('actions/checkout');
+  expect(sign).toContain('environment: signing');
+  const artifact = (job: string, action: string) =>
+    new RegExp(`actions/${action}-artifact@[^\\n]+\\n +with:\\n +name: (\\S+)`).exec(job)?.[1];
+  expect(artifact(build!, 'upload')).toBe('build');
+  expect(artifact(sign!, 'download')).toBe('build');
+  expect(artifact(sign!, 'upload')).toBe('apk');
+  expect(artifact(publish!, 'download')).toBe('apk');
+});

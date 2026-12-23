@@ -61,10 +61,11 @@ jobs:
       - name: A released image is never replaced
         if: inputs.version != ''
         run: |
-          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+          if result="$(docker buildx imagetools inspect "$IMAGE:$VERSION" 2>&1)"; then
             echo "::error::$IMAGE:$VERSION exists already. Release the next version instead."
             exit 1
           fi
+          grep -Eqi 'not found|manifest unknown' <<<"$result" || { echo "::error::Cannot check the image tag"; exit 1; }
       - id: build
         uses: ./.github/actions/build-image
         with:
@@ -127,6 +128,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build
+          retention-days: 1
           path: |
             dist-apk/*.apk
             dist-apk/android.json
@@ -191,7 +193,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: build
+          name: apk
           path: dist-apk
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

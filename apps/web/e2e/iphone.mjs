@@ -137,6 +137,7 @@ const reading = (p) =>
 const SCREENS = [
   ['library', '/'],
   ['library-search', '/?q=alice'],
+  ['hint', '/', (p) => p.getByRole('button', { name: 'Show how' }).click()],
   ['book', `/books/${audio?.bookId}`],
   ['study', '/study'],
   ['settings', '/settings'],

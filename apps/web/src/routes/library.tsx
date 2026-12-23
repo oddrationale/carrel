@@ -32,6 +32,7 @@ import { Cover } from '../components/Cover';
 import { EmptyState, PageLoading } from '../components/ui';
 import { BookPicker } from '../components/BookPicker';
 import { Dialog } from '../components/Dialog';
+import { InstallHint } from '../components/InstallHint';
 import { MenuButton } from '../components/Menu';
 import { useSnack } from '../components/Snackbar';
 import { isIOS } from '../lib/ios';
@@ -221,6 +222,7 @@ function Home() {
   }
   return (
     <>
+      <InstallHint />
       {h.continue.length > 0 && (
         <section aria-labelledby="continue-h" className="flex flex-col gap-4">
           <h2 id="continue-h" className="text-title">

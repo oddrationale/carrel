@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -6,6 +7,7 @@ import {
   LogOut,
   Server,
   Share2,
+  Smartphone,
   Palette,
   Layers,
   Plug,
@@ -17,6 +19,7 @@ import { api, errorMessage, qk } from '../lib/api';
 import { applyTheme } from '../lib/theme';
 import { Segmented, PageLoading } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
+import { InstallDialog, canInstall } from '../components/InstallHint';
 import { audio } from '../audio/engine';
 import { plural } from '../lib/format';
 import { backupLine } from './backups';
@@ -59,6 +62,7 @@ function Row({
 }
 
 export function SettingsPage() {
+  const [installing, setInstalling] = useState(false);
   const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings });
   const status = useQuery({ queryKey: qk.status, queryFn: api.status });
   const me = useQuery({ queryKey: qk.me, queryFn: api.me });
@@ -250,6 +254,23 @@ export function SettingsPage() {
             ]}
           />
         </Row>
+        {canInstall && (
+          <Row
+            icon={<Smartphone size={22} strokeWidth={1.75} />}
+            title="Home screen"
+            sub="Give Carrel its own icon"
+          >
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setInstalling(true)}
+              aria-haspopup="dialog"
+            >
+              Show how
+            </button>
+            <InstallDialog open={installing} onClose={() => setInstalling(false)} />
+          </Row>
+        )}
       </Section>
 
       <Section title="Account">

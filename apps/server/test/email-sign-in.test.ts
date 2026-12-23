@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-
 import { API_LEVEL_HEADER } from '@carrel/shared';
 import { createApp } from '../src/api/app.js';
 import { hashPassword, hashToken } from '../src/lib/auth.js';
-import { MOST_FOR_STRANGERS } from '../src/services/mail.js';
+import { Mailer, MOST_A_DAY, MOST_FOR_STRANGERS } from '../src/services/mail.js';
 import { makeRecoveryCode, pruneSignIn } from '../src/services/sign-in.js';
 import { ctx, other, owner, reset, startWorld, stopWorld } from './access-world.js';
 import { codeOf, FakeMail, headerOf, linkOf, textOf } from './fake-mail.js';
@@ -264,6 +264,14 @@ describe('the 6-digit code', () => {
     expect((await useCode(link)).status).toBe(200);
   });
 
+  it('can’t be tried many times from one place, whatever for', async () => {
+    const from = '198.51.100.7';
+    const tries = Array.from({ length: 12 }, (_, i) => enter(`made-up-${i}`, '123456', { from }));
+    const all = await Promise.all(tries);
+    expect(all.filter((r) => r.code === 'code_over')).toHaveLength(10);
+    expect(all.filter((r) => r.code === 'rate_limited')).toHaveLength(2);
+  });
+
   it('is over after a quarter of an hour, like the link', async () => {
     const { request, code, link } = await asked();
     await ctx.sql`update sign_in_codes set expires_at = now() + interval '1 second'
@@ -304,6 +312,25 @@ describe('the 6-digit code', () => {
     expect(res.json.request).not.toBe(mine);
     await mail.next();
     expect((await enter(mine, codeOf(mail.received[0]!))).code).toBe('wrong_code');
+  });
+
+  it('goes on with an earlier `request` only for the same address, person and use', async () => {
+    const send = (email: string, request: string | undefined, p = owner) =>
+      call('POST', 'auth/email', { email, request }, as(p)).then((r) => r.json.request as string);
+    const nobody = (await askFor('nobody@example.test')).json.request;
+    const again = (email: string) => askFor(email, { request: nobody }).then((r) => r.json.request);
+    expect(await again('nobody@example.test')).toBe(nobody);
+    expect(await again('nobody-else@example.test')).not.toBe(nobody);
+
+    const { request, code } = await asked();
+    expect(await send(owner.email, request)).not.toBe(request);
+    const mine = await send('new@example.test', undefined);
+    expect(await send('new@example.test', mine)).toBe(mine);
+    expect(await send('new@example.test', mine, other)).not.toBe(mine);
+    // A code to sign in with confirms nothing.
+    const confirmed = await call('POST', 'auth/email/confirm', { request, code }, as());
+    expect(confirmed.code).toBe('code_over');
+    expect((await enter(request, code)).status).toBe(200);
   });
 });
 
@@ -416,6 +443,14 @@ describe('asking again and again', () => {
     expect((await askFor(owner.email, { ...stranger(51), cookie })).status).toBe(200);
     await call('GET', 'me', undefined, { ...as(), from: '192.0.2.1' });
     expect((await askFor(owner.email, { from: '192.0.2.1' })).status).toBe(200);
+    // A cookie that is made up, or from someone else's browser, changes nothing.
+    const { cookies } = await call('POST', 'auth/login', {
+      email: other.email,
+      password: PASSWORD,
+    });
+    const theirs = cookies.find((c) => c.startsWith('carrel_browser='))!.split(';')[0]!;
+    for (const wrong of ['carrel_browser=x.y', theirs])
+      expect((await askFor(owner.email, { ...stranger(53), cookie: wrong })).status).toBe(429);
     // Those have a limit too.
     expect(await many(9, () => ({ ...stranger(52), cookie }))).toBe(4);
     expect(await many(9, () => ({ from: '192.0.2.1' }))).toBe(4);
@@ -616,6 +651,16 @@ describe('one’s own address', () => {
     const theirs = await send(other.email, as(other));
     expect(theirs.status).toBe(502);
     expect(theirs.message).not.toContain('MAIL_FROM');
+  });
+
+  it('counts towards the server’s emails for the day', async () => {
+    const config = { ...ctx.config, publicUrl: ORIGIN, mail: mail.config() };
+    const mailer = new Mailer(config.mail);
+    for (let i = 1; i < MOST_A_DAY; i++) mailer.take('known');
+    const on = createApp({ ...ctx, config, mailer });
+    const test = () => call('POST', 'auth/email', { email: owner.email }, { ...as(), on });
+    expect((await test()).status).toBe(200);
+    expect(await test()).toMatchObject({ status: 429, code: 'too_many_emails' });
   });
 
   it('has a limit, for each person', async () => {

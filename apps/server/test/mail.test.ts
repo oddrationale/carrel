@@ -238,6 +238,27 @@ describe('sending', () => {
     }
   });
 
+  it('sends nothing to an address that could be read as two different ones', async () => {
+    // Whatever the mail library makes of these, it is never asked: Carrel takes plain addresses only.
+    for (const to of [
+      'a@example.net@example.com',
+      'a@example.net @example.com',
+      '<a@example.net(@example.com',
+      'a@example.net(x)@example.com',
+      'a@example.net\u00a0.example.com',
+      'a . b@example.com',
+      '""@example.net@example.com',
+      '"a@example.net"@example.com',
+      'a@example.net <b@example.com>',
+      'a@example.net;b@example.com',
+      'a@[127.0.0.1]',
+    ]) {
+      server.reset();
+      await expect(send({}, to).sent, to).rejects.toThrow('That isn’t an email address.');
+      expect(server.connections, to).toBe(0);
+    }
+  });
+
   it('stops at a number a day, and lets strangers use only a part of that', () => {
     const mailer = new Mailer(server.config());
     const take = (who: 'known' | 'stranger', n: number) =>

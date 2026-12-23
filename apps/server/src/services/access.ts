@@ -8,11 +8,11 @@
  * - **Audiences** (`audienceOfBook`, …) say who a live update goes to.
  *
  * Every book belongs to someone (`books.owner_id`), and so do places, shelves, settings, sources and what
- * needs a look. A book is private until it's shared with everyone on the server (`shared_at`; nothing sets it
- * yet). Decks and notes belong to whoever made them, on any book they see, and are private until they are shared
- * with whoever sees the book. How a card goes for someone (its schedule, their reviews) is always theirs alone. A
- * transcript or read-along goes with the editions it's for. That someone runs the server (`role`) says nothing
- * about whose books they see.
+ * needs a look. A book is private until it's shared with everyone on the server (`shared_at`; no route or tool
+ * sets it yet: see sharing.ts). Whoever sees a book can add files, notes and cards of their own to it. Files and
+ * notes are private until whoever added them shares them with everyone who sees the book; the book's owner can hide
+ * a file that someone shared. Flashcards, and how they go, are always private. A transcript or read-along goes with
+ * the editions it's for. That someone runs the server (`role`) says nothing about whose books they see.
  */
 import type postgres from 'postgres';
 import type { Ctx, PersonCtx, Viewer } from './context.js';
@@ -73,12 +73,18 @@ const shared = {
   book: ({ sql }, b) => sql`${sql(b)}.shared_at is not null`,
   /** The book's owner can hide one, which leaves it to whoever added it. */
   edition: ({ sql }, e) => sql`(${sql(e)}.shared_at is not null and ${sql(e)}.hidden_at is null)`,
-  deck: ({ sql }, d) => sql`${sql(d)}.shared_at is not null`,
   derived: ({ sql }, i) => sql`${sql(i)}.shared_at is not null`,
 } satisfies Record<string, Rule>;
 
 /** Editions `e` that go with their book: its owner's, and seen by whoever sees the book. The rest someone added. */
 export const followsBook: Rule = ({ sql }, e) => sql`${sql(e)}.added_by is null`;
+
+/**
+ * For `editions.added_by` of a new edition: the viewer, on someone else's book. What someone adds to their own book
+ * comes with it. The one place that says so.
+ */
+export const addedBy = (ctx: PersonCtx, bookId: string): Condition => ctx.sql`
+  (select nullif(${ctx.viewer.userId}::uuid, ab.owner_id) from books ab where ab.id = ${bookId}::uuid)`;
 
 /** Runs the server: sources, scans, storage and backups. It says nothing about whose books someone sees. */
 const runsServer = (v: Viewer) => v.kind === 'system' || v.role === 'owner';
@@ -106,11 +112,26 @@ export const inLibrary = (ctx: Ctx, b: string): Condition =>
   ctx.sql`(${ctx.sql(b)}.deleted_at is null and ${canSeeBook(ctx, b)})`;
 
 /**
+ * Editions `e` that make up a book for the viewer, **once they can see the book**: what opens by itself, what search
+ * finds, and what counts as their place in it. `showsEdition` is wider.
+ */
+export const partOfBook = (ctx: Ctx, e: string): Condition =>
+  ctx.sql`(${followsBook(ctx, e)} or ${mine.edition(ctx, e)} or ${shared.edition(ctx, e)})`;
+
+/**
  * Editions `e` the viewer sees **of a book they can see**. Only for a query that has checked the book;
  * otherwise use `canSeeEdition` or `editionInLibrary`.
  */
 export const showsEdition = (ctx: Ctx, e: string): Condition =>
-  ctx.sql`(${followsBook(ctx, e)} or ${mine.edition(ctx, e)} or ${shared.edition(ctx, e)})`;
+  ctx.sql`(${partOfBook(ctx, e)} or ${hidByViewer(ctx, e)})`;
+
+/**
+ * Editions `e` that someone shared and the viewer hid, because it's their book. They still see them, to change their
+ * mind.
+ */
+export const hidByViewer = (ctx: Ctx, e: string): Condition => ctx.sql`
+  (${ctx.sql(e)}.hidden_at is not null and ${ctx.sql(e)}.shared_at is not null
+    and exists (select 1 from books hb where hb.id = ${ctx.sql(e)}.book_id and ${mine.book(ctx, 'hb')}))`;
 
 /** Editions `e` the viewer can open, by themselves: book and all. */
 export const canSeeEdition = (ctx: Ctx, e: string): Condition => ctx.sql`
@@ -155,21 +176,15 @@ export const mayName = (ctx: Ctx, row: string, ids: Condition): Condition => ctx
     select 1 from editions ne where ne.book_id = ${ctx.sql(row)}.book_id and ne.id::text = named.id
       and ${showsEdition(ctx, 'ne')}))`;
 
-/** Decks `d` the viewer sees **of a book they can see**, to read and to study: their own and shared ones. */
-export const showsDeck = (ctx: Ctx, d: string): Condition =>
-  ctx.sql`(${mine.deck(ctx, d)} or ${shared.deck(ctx, d)})`;
-
-/** Decks `d` whose cards the viewer makes. */
-export const ownDeck = (ctx: Ctx, d: string): Condition => mine.deck(ctx, d);
-
-/** Cards `c` the viewer studies, **of a book they can see**: they come up in their reviews and count as due. */
-export const studiesCard = (ctx: Ctx, c: string): Condition =>
-  ctx.sql`exists (select 1 from decks sd where sd.id = ${ctx.sql(c)}.deck_id and ${showsDeck(ctx, 'sd')})`;
-
 // ---------------------------------------------------------------------------- conditions: always private
 
 /** Places `p`. */
 export const ownPlace = (ctx: Ctx, p: string): Condition => mine.place(ctx, p);
+/** Decks `d`. Everyone has their own of a book, with the cards they made. */
+export const ownDeck = (ctx: Ctx, d: string): Condition => mine.deck(ctx, d);
+/** Cards `c`: those of one's own deck. It says nothing about whether they still see its book. */
+export const ownCard = (ctx: Ctx, c: string): Condition =>
+  ctx.sql`exists (select 1 from decks od where od.id = ${ctx.sql(c)}.deck_id and ${ownDeck(ctx, 'od')})`;
 /** Shelves `s`. */
 export const ownShelf = (ctx: Ctx, s: string): Condition => mine.shelf(ctx, s);
 /** Schedules `cs` (card_states): when a card comes up for the viewer, and whether they put it aside. */
@@ -209,10 +224,10 @@ export interface BookRef {
   own: boolean;
 }
 
-async function bookRef(ctx: Ctx, id: string): Promise<BookRef> {
+async function bookRef(ctx: Ctx, id: string, hold = false): Promise<BookRef> {
   const [b] = await ctx.sql<BookRef[]>`
     select b.id, b.title, b.folder, ${ownBook(ctx, 'b')} as own from books b
-    where b.id = ${id}::uuid and ${inLibrary(ctx, 'b')}`;
+    where b.id = ${id}::uuid and ${inLibrary(ctx, 'b')} ${hold ? ctx.sql`for key share` : ctx.sql``}`;
   if (!b) throw notFound('Book not found.');
   return b;
 }
@@ -220,20 +235,17 @@ async function bookRef(ctx: Ctx, id: string): Promise<BookRef> {
 /** A book in the library, to read or to add something of one's own to. */
 export const seeBook = (ctx: Ctx, id: string): Promise<BookRef> => bookRef(ctx, id);
 
+/**
+ * The same inside a transaction that adds something to the book: until that is over it can't be moved, deleted or
+ * kept from the viewer (`lockBooks` in library.ts waits for this, and this for that).
+ */
+export const holdBook = (ctx: Ctx, id: string): Promise<BookRef> => bookRef(ctx, id, true);
+
 /** A book in the library, to change or remove. */
 export async function changeBook(ctx: Ctx, id: string): Promise<BookRef> {
   const b = await bookRef(ctx, id);
   if (!b.own) throw notYours('book');
   return b;
-}
-
-/**
- * Files can only be added to one's own books for now. Ask before writing anything. (Cards and notes go on any book
- * someone sees.)
- */
-export function checkCanAddFilesTo(book: BookRef): void {
-  if (!book.own)
-    throw forbidden('Someone else added this book. For now, only they can add files to it.');
 }
 
 export interface EditionRef {
@@ -284,18 +296,12 @@ export async function changeDerived(ctx: Ctx, id: string): Promise<void> {
   if (!i) throw forbidden('Only the person who made this can change it.');
 }
 
-/** A card the viewer sees, to study or put aside; also of their own book in the trash (`openEdition` says why). */
-export async function seeCard(ctx: Ctx, id: string): Promise<{ own: boolean }> {
-  const [c] = await ctx.sql<{ own: boolean }[]>`
-    select ${ownDeck(ctx, 'd')} as own from cards c join decks d on d.id = c.deck_id join books b on b.id = d.book_id
-    where c.id = ${id}::uuid and ${canSeeBook(ctx, 'b')} and ${showsDeck(ctx, 'd')}`;
+/** A card of the viewer's, on a book they see; also of their own book in the trash (`openEdition` says why). */
+export async function seeCard(ctx: Ctx, id: string): Promise<void> {
+  const [c] = await ctx.sql`
+    select 1 from cards c join books b on b.id = c.book_id
+    where c.id = ${id}::uuid and ${canSeeBook(ctx, 'b')} and ${ownCard(ctx, 'c')}`;
   if (!c) throw notFound('Card not found.');
-  return c;
-}
-
-/** The same, to reword or delete it. */
-export async function changeCard(ctx: Ctx, id: string): Promise<void> {
-  if (!(await seeCard(ctx, id)).own) throw notYours('card');
 }
 
 /** A shelf, to show or change. */
@@ -324,14 +330,19 @@ export async function audienceOfBook(ctx: Ctx, ...bookIds: string[]): Promise<Au
 
 /** Everyone who can see an edition: fewer people than its book, when someone keeps it to themselves. */
 export async function audienceOfEdition(ctx: Ctx, editionId: string): Promise<Audience> {
-  const [e] = await ctx.sql<{ book_id: string; added_by: string | null; with_book: boolean }[]>`
-    select e.book_id, e.added_by, ${followsBook(ctx, 'e')} or ${shared.edition(ctx, 'e')} as with_book
-    from editions e where e.id = ${editionId}::uuid`;
+  const [e] = await ctx.sql<
+    { book_id: string; added_by: string; owner_id: string; with_book: boolean; offered: boolean }[]
+  >`
+    select e.book_id, e.added_by, b.owner_id, ${followsBook(ctx, 'e')} or ${shared.edition(ctx, 'e')} as with_book,
+      e.shared_at is not null as offered
+    from editions e join books b on b.id = e.book_id where e.id = ${editionId}::uuid`;
   if (!e) return { people: [] };
   const book = await audienceOfBook(ctx, e.book_id);
   if (e.with_book) return book;
-  // Whoever added it sees it for as long as they see the book.
-  return { people: 'everyone' in book ? [e.added_by!] : [] };
+  // Whoever added it sees it for as long as they see the book, and the book's owner if it's them who hid it.
+  return {
+    people: [...('everyone' in book ? [e.added_by] : []), ...(e.offered ? [e.owner_id] : [])],
+  };
 }
 
 /** Who is in both audiences. */
@@ -343,20 +354,6 @@ function both(a: Audience, b: Audience): Audience {
   return { people: a.people.filter((p) => b.people.includes(p)) };
 }
 
-/** Everyone who can see something of a book that its maker shared, or didn't. */
-const audienceOfMade = async (
-  ctx: Ctx,
-  m: { book_id: string; owner_id: string; shared: boolean } | undefined,
-): Promise<Audience> =>
-  m?.shared ? audienceOfBook(ctx, m.book_id) : { people: m ? [m.owner_id] : [] };
-
-/** Everyone who can see a deck. */
-export async function audienceOfDeck(ctx: Ctx, deckId: string): Promise<Audience> {
-  const [d] = await ctx.sql<{ book_id: string; owner_id: string; shared: boolean }[]>`
-    select d.book_id, d.owner_id, ${shared.deck(ctx, 'd')} as shared from decks d where d.id = ${deckId}::uuid`;
-  return audienceOfMade(ctx, d);
-}
-
 /** Everyone who can see a summary or notes, or a transcript or read-along (whoever sees all of its editions). */
 export async function audienceOfDerived(ctx: Ctx, itemId: string): Promise<Audience> {
   const [i] = await ctx.sql<
@@ -365,7 +362,8 @@ export async function audienceOfDerived(ctx: Ctx, itemId: string): Promise<Audie
     select i.book_id, i.owner_id, ${shared.derived(ctx, 'i')} as shared,
       case when ${goesWithEditions(ctx, 'i')} then i.sources end as sources
     from derived_items i where i.id = ${itemId}::uuid`;
-  if (!i?.sources) return audienceOfMade(ctx, i);
+  if (!i) return { people: [] };
+  if (!i.sources) return i.shared ? audienceOfBook(ctx, i.book_id) : { people: [i.owner_id] };
   let to: Audience = i.sources.length ? EVERYONE : { people: [] };
   for (const e of i.sources) to = both(to, await audienceOfEdition(ctx, e));
   return to;

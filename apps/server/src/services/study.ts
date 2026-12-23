@@ -14,21 +14,19 @@ import { formatDurationLabel } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { publish } from '../lib/events.js';
 import {
-  audienceOfDeck,
-  changeCard,
+  holdBook,
   inLibrary,
-  mayName,
   onlyMe,
+  ownCard,
   ownDeck,
   ownReview,
   ownSchedule,
   seeBook,
   seeCard,
-  showsDeck,
-  studiesCard,
+  showsEdition,
   type Condition,
 } from './access.js';
-import { notFound, badRequest } from '../lib/http.js';
+import { badRequest, HttpError, notFound } from '../lib/http.js';
 import {
   previewIntervals,
   schedule,
@@ -112,21 +110,21 @@ function reviewItem(r: CardRow, now: Date): ReviewItem {
 }
 
 /**
- * The cards the viewer studies, each with their own schedule: a card they never answered is new to them. Every query
- * on cards starts here. It says nothing about the trash (ask `inLibrary` of the book), and someone else's card
- * doesn't name a file the viewer can't see.
+ * The viewer's cards, each with its schedule: one they never answered is new to them. Every query on cards starts
+ * here. It says nothing about the trash (ask `inLibrary` of the book), and a card doesn't lead to a file of the book
+ * that someone has taken back.
  */
 const cardsOf = (ctx: PersonCtx): Condition => ctx.sql`
   (select c.id, c.deck_id, c.book_id, c.question, c.answer, c.created_at, c.updated_at,
-      case when c.source->'locator' is null or exists (select 1 from decks d where d.id = c.deck_id and ${ownDeck(ctx, 'd')})
-          or ${mayName(ctx, 'c', ctx.sql`c.source->'locator'->>'editionId'`)}
-        then c.source else c.source - 'locator' end as source,
+      case when exists (select 1 from editions ce where ce.id::text = c.source->'locator'->>'editionId'
+          and ce.book_id = c.book_id and not ${showsEdition(ctx, 'ce')})
+        then c.source - 'locator' else c.source end as source,
       coalesce(cs.suspended, false) as suspended, coalesce(cs.state, 0) as state, coalesce(cs.due, c.created_at) as due,
       coalesce(cs.stability, 0) as stability, coalesce(cs.difficulty, 0) as difficulty,
       coalesce(cs.scheduled_days, 0) as scheduled_days, coalesce(cs.learning_steps, 0) as learning_steps,
       coalesce(cs.reps, 0) as reps, coalesce(cs.lapses, 0) as lapses, cs.last_review
     from cards c left join card_states cs on cs.card_id = c.id and ${ownSchedule(ctx, 'cs')}
-    where ${studiesCard(ctx, 'c')})`;
+    where ${ownCard(ctx, 'c')})`;
 
 /** One card, that the caller has checked. */
 async function cardById(ctx: PersonCtx, id: string): Promise<Card> {
@@ -183,12 +181,12 @@ export async function ownDeckOf(ctx: PersonCtx, bookId: string): Promise<string 
   return row?.id;
 }
 
-/** Tell whoever sees a deck that its cards changed, or, with `mine`, only how one goes for the viewer. */
-export function cardsChanged(ctx: PersonCtx, c: { bookId: string; deckId: string }, mine = false) {
+/** Tell the viewer's other devices that their cards changed. */
+export function cardsChanged(ctx: PersonCtx, c: { bookId: string }) {
   void publish(
     ctx.sql,
     { type: 'library', data: { reason: 'cards_changed', bookId: c.bookId } },
-    mine ? onlyMe(ctx) : audienceOfDeck(ctx, c.deckId),
+    onlyMe(ctx),
   );
 }
 
@@ -248,46 +246,39 @@ export async function deckCounts(
   return out;
 }
 
-/** Decks the viewer sees. Of one book, their own comes first. */
-async function deckSummaries(
-  ctx: PersonCtx,
-  where: Condition,
-): Promise<(DeckSummary & { own: boolean })[]> {
+/** The viewer's decks of books in the library. */
+async function deckSummaries(ctx: PersonCtx, where: Condition): Promise<DeckSummary[]> {
   const { sql } = ctx;
-  const decks = await sql<{ id: string; book_id: string; title: string; own: boolean }[]>`
-    select d.id, d.book_id, b.title, ${ownDeck(ctx, 'd')} as own from decks d join books b on b.id = d.book_id
-    where ${inLibrary(ctx, 'b')} and ${showsDeck(ctx, 'd')} and ${where}
-    order by b.sort_title, b.id, own desc, d.created_at`;
+  const decks = await sql<{ id: string; book_id: string; title: string }[]>`
+    select d.id, d.book_id, b.title from decks d join books b on b.id = d.book_id
+    where ${inLibrary(ctx, 'b')} and ${ownDeck(ctx, 'd')} and ${where}
+    order by b.sort_title, b.id`;
   const counts = await deckCounts(
     ctx,
     decks.map((d) => d.id),
   );
-  return decks.map((d) => {
-    const c = counts.get(d.id) ?? { total: 0, due: 0, new: 0, suspended: 0 };
-    const s: DeckSummary & { own: boolean } = {
-      id: d.id,
-      bookId: d.book_id,
-      title: `${d.title} flashcards`,
-      bookTitle: d.title,
-      total: c.total,
-      due: c.due,
-      new: c.new,
-      suspended: c.suspended,
-      own: d.own,
-    };
-    if (c.nextDue) s.nextDue = c.nextDue.toISOString();
-    return s;
-  });
+  return decks.map((d) => deckSummary({ ...d, bookId: d.book_id }, counts.get(d.id)));
 }
 
-const withCards = ({ sql }: PersonCtx) =>
-  sql`exists (select 1 from cards c where c.deck_id = d.id)`;
-/** (The apps aren't told yet whose a deck is.) */
-const forApps = ({ own: _own, ...deck }: DeckSummary & { own: boolean }): DeckSummary => deck;
+const NO_CARDS: Counts = { total: 0, due: 0, new: 0, suspended: 0 };
 
-export async function listDecks(ctx: PersonCtx): Promise<DeckSummary[]> {
-  return (await deckSummaries(ctx, withCards(ctx))).map(forApps);
+function deckSummary(d: { id: string; bookId: string; title: string }, c = NO_CARDS): DeckSummary {
+  const s: DeckSummary = {
+    id: d.id,
+    bookId: d.bookId,
+    title: `${d.title} flashcards`,
+    bookTitle: d.title,
+    total: c.total,
+    due: c.due,
+    new: c.new,
+    suspended: c.suspended,
+  };
+  if (c.nextDue) s.nextDue = c.nextDue.toISOString();
+  return s;
 }
+
+export const listDecks = (ctx: PersonCtx): Promise<DeckSummary[]> =>
+  deckSummaries(ctx, ctx.sql`exists (select 1 from cards c where c.deck_id = d.id)`);
 
 async function cardsOfDeck(ctx: PersonCtx, deckId: string): Promise<Card[]> {
   const rows = await ctx.sql<CardRow[]>`
@@ -296,30 +287,45 @@ async function cardsOfDeck(ctx: PersonCtx, deckId: string): Promise<Card[]> {
   return rows.map(cardFromRow);
 }
 
-export async function getDeck(
-  ctx: PersonCtx,
-  deckId: string,
-): Promise<{ deck: DeckSummary; cards: Card[] }> {
-  const [deck] = await deckSummaries(ctx, ctx.sql`d.id = ${deckId}::uuid`);
-  if (!deck) throw notFound('Deck not found.');
-  return { deck: forApps(deck), cards: await cardsOfDeck(ctx, deckId) };
+type Deck = { deck: DeckSummary; cards: Card[] };
+
+/** A deck of the viewer's, by its own id or by its book's. */
+export async function getDeck(ctx: PersonCtx, id: string): Promise<Deck> {
+  const [deck] = await deckSummaries(ctx, ctx.sql`d.id = ${id}::uuid`);
+  if (deck) return { deck, cards: await cardsOfDeck(ctx, deck.id) };
+  return deckOfBook(ctx, id).catch((e: unknown) => {
+    throw e instanceof HttpError && e.status === 404 ? notFound('Deck not found.') : e;
+  });
 }
 
-/** What the viewer sees of a book's decks: their own, and shared ones with cards. */
-export async function decksOfBook(ctx: PersonCtx, bookId: string) {
-  const { own } = await seeBook(ctx, bookId);
-  if (own) await ensureDeck(ctx, bookId);
-  const decks = await deckSummaries(
-    ctx,
-    ctx.sql`d.book_id = ${bookId}::uuid and (${ownDeck(ctx, 'd')} or ${withCards(ctx)})`,
-  );
-  if (!decks.length) throw notFound('Deck not found.');
-  return Promise.all(decks.map(async (d) => ({ ...d, cards: await cardsOfDeck(ctx, d.id) })));
+/**
+ * The viewer's deck of a book. On someone else's book they have one from their first card on; until then this
+ * answers an empty one that goes by the book's id, so there is somewhere to make that card.
+ */
+export async function deckOfBook(ctx: PersonCtx, bookId: string): Promise<Deck> {
+  const book = await seeBook(ctx, bookId);
+  if (book.own) await ensureDeck(ctx, bookId);
+  const [deck] = await deckSummaries(ctx, ctx.sql`d.book_id = ${bookId}::uuid`);
+  if (!deck) return { deck: deckSummary({ id: bookId, bookId, title: book.title }), cards: [] };
+  return { deck, cards: await cardsOfDeck(ctx, deck.id) };
 }
+
+/** Cards `c` of a deck, which can go by its book's id as well (`deckOfBook`). */
+const inDeck = ({ sql }: PersonCtx, id: string | undefined): Condition =>
+  id ? sql`and ${id}::uuid in (c.deck_id, c.book_id)` : sql``;
 
 export async function createCard(ctx: PersonCtx, req: CreateCardRequest): Promise<Card> {
+  let card: Card | undefined;
+  await inOne(ctx, async (tx) => {
+    card = await addCard(tx, req);
+  });
+  return card!;
+}
+
+/** The same inside a transaction. */
+export async function addCard(ctx: PersonCtx, req: CreateCardRequest): Promise<Card> {
   const { sql } = ctx;
-  await seeBook(ctx, req.bookId);
+  await holdBook(ctx, req.bookId);
   const deckId = await ensureDeck(ctx, req.bookId);
   // (This clock, not the transaction's: new cards come up in the order they were made.)
   const [row] = await sql<{ id: string }[]>`
@@ -330,10 +336,9 @@ export async function createCard(ctx: PersonCtx, req: CreateCardRequest): Promis
   return cardById(ctx, row!.id);
 }
 
-/** Only its maker can reword a card. Putting it aside is each one's own business. */
 export async function patchCard(ctx: PersonCtx, id: string, req: PatchCardRequest): Promise<Card> {
   const reworded = req.question !== undefined || req.answer !== undefined;
-  await (reworded ? changeCard : seeCard)(ctx, id);
+  await seeCard(ctx, id);
   await inOne(ctx, async (tx) => {
     if (reworded)
       await tx.sql`update cards set question = coalesce(${req.question ?? null}, question),
@@ -347,13 +352,13 @@ export async function patchCard(ctx: PersonCtx, id: string, req: PatchCardReques
 }
 
 export async function deleteCard(ctx: PersonCtx, id: string): Promise<void> {
-  await changeCard(ctx, id);
+  await seeCard(ctx, id);
   await ctx.sql`delete from cards where id = ${id}::uuid`;
 }
 
 async function queue(ctx: PersonCtx, deckId: string | undefined, now: Date) {
   const { sql } = ctx;
-  const deckFilter = deckId ? sql`and c.deck_id = ${deckId}::uuid` : sql``;
+  const deckFilter = inDeck(ctx, deckId);
   const allowance = await newAllowance(ctx, now);
   const due = await sql<CardRow[]>`
     select c.*, b.title as book_title from ${cardsOf(ctx)} c join books b on b.id = c.book_id and ${inLibrary(ctx, 'b')}
@@ -371,7 +376,7 @@ async function queue(ctx: PersonCtx, deckId: string | undefined, now: Date) {
 
 async function doneToday(ctx: PersonCtx, deckId: string | undefined, now: Date) {
   const { sql } = ctx;
-  const deckFilter = deckId ? sql`and c.deck_id = ${deckId}::uuid` : sql``;
+  const deckFilter = inDeck(ctx, deckId);
   const [row] = await sql<{ total: number; first_try: number; again: number }[]>`
     with today as (
       select lr.card_id, lr.rating, lr.id,

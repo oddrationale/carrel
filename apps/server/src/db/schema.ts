@@ -560,7 +560,7 @@ export const decks = pgTable(
     ownerId: uuid('owner_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    /** Set while everyone who sees the book can study it; null = only its owner. */
+    /** Not used: flashcards are always private. It goes with the next clean-up of the tables. */
     sharedAt: ts('shared_at'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },

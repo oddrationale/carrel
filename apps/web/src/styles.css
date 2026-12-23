@@ -1007,3 +1007,16 @@
     line-height: 28px;
   }
 }
+
+/* The slider's thumb is easier to catch with a finger; it looks the same. */
+.ios .seek {
+  height: 44px;
+  touch-action: none;
+}
+.ios .seek::-webkit-slider-thumb {
+  width: 44px;
+  height: 44px;
+  margin: -19px -12px 0;
+  background: radial-gradient(circle, var(--color-primary-fill) 10px, transparent 10.5px);
+  box-shadow: none;
+}

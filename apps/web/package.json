@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json --noEmit && vp build",
     "preview": "vp preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vp test run",
     "shots": "node e2e/shots.mjs"
   },
   "dependencies": {

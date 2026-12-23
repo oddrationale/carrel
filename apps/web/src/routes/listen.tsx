@@ -449,6 +449,10 @@ function Seek({
   const [drag, setDrag] = useState<number | null>(null);
   const v = drag ?? Math.max(0, Math.min(lenMs, posMs));
   const p = lenMs ? (v / lenMs) * 100 : 0;
+  const commit = () => {
+    if (drag != null) onSeek(drag);
+    setDrag(null);
+  };
   return (
     <div>
       <input
@@ -465,18 +469,11 @@ function Seek({
           const ms = Number(e.target.value) * 1000;
           setDrag(ms);
         }}
-        onPointerUp={() => {
-          if (drag != null) onSeek(drag);
-          setDrag(null);
-        }}
-        onKeyUp={() => {
-          if (drag != null) onSeek(drag);
-          setDrag(null);
-        }}
-        onBlur={() => {
-          if (drag != null) onSeek(drag);
-          setDrag(null);
-        }}
+        onPointerUp={commit}
+        // iOS takes the drag over from the pointer, and never focuses a slider.
+        onTouchEnd={commit}
+        onKeyUp={commit}
+        onBlur={commit}
         data-testid="seek"
       />
       <div className="flex justify-between text-time-lg text-text-muted tabular">

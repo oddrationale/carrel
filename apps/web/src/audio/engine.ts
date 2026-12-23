@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { AudioTrack, BookDetail, Chapter } from '@carrel/shared';
 import { api, qk, queryClient } from '../lib/api';
+import { isIOS } from '../lib/ios';
 
 export type SleepTimer =
   | { kind: 'off' }
@@ -37,14 +38,38 @@ export interface AudioSnapshot {
 const LAST_KEY = 'carrel.audio.last';
 const RATE_KEY = 'carrel.audio.rate';
 const SAVE_EVERY_MS = 15_000;
+/** iOS: get the next file ready when this much of the current one is left (in seconds of listening). */
+const PREPARE_SEC = 60;
+/** iOS, with the screen locked: start the next file this long before the current one ends. */
+const OVERLAP_SEC = 0.4;
 
 function readRate(): number {
   const r = Number(localStorage.getItem(RATE_KEY));
   return r >= 0.5 && r <= 3 ? r : 1;
 }
 
+/**
+ * iOS: this is what the user is listening to, not a sound effect. It goes on with the screen locked and
+ * the ringer off, and iOS doesn't let go of it between two files.
+ */
+function claimSound(yes: boolean) {
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  const type = yes ? 'playback' : 'auto';
+  if (isIOS && session && session.type !== type) session.type = type;
+}
+
 class AudioEngine {
   private el: HTMLAudioElement;
+  /**
+   * iOS only: a second element that gets the book's next file ready. With the screen locked, iOS puts
+   * the page to sleep as soon as nothing plays, so the next file has to start before this one is over.
+   * The two swap roles at each file.
+   */
+  private spare: HTMLAudioElement | null = null;
+  /** The track the spare element holds, not played yet. */
+  private spareIndex = -1;
+  /** iOS lets an element play by itself once it was loaded in a tap. */
+  private unlocked = false;
   private listeners = new Set<() => void>();
   private snap: AudioSnapshot = {
     editionId: null,
@@ -64,6 +89,8 @@ class AudioEngine {
   private pendingSeekSec: number | null = null;
   private lastSavedAt = 0;
   private lastSavedMs = -1;
+  /** When the place last changed: a save that comes late mustn't pass for a newer place. */
+  private movedAt = Date.now();
   private sleepTimer: number | undefined;
   private loadToken = 0;
   private lastPositionStateAt = 0;
@@ -73,10 +100,24 @@ class AudioEngine {
   private fetching = false;
 
   constructor() {
-    this.el = new Audio();
-    this.el.preload = 'auto';
-    const el = this.el;
-    el.addEventListener('loadedmetadata', () => {
+    this.el = this.makeElement();
+    if (isIOS) this.spare = this.makeElement();
+    window.addEventListener('pagehide', () => void this.save(true, true));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') void this.save(true, true);
+    });
+    this.setupMediaSession();
+  }
+
+  private makeElement(): HTMLAudioElement {
+    const el = new Audio();
+    el.preload = 'auto';
+    // The spare element's events are nobody's business until it takes over.
+    const on = (type: string, fn: () => void) =>
+      el.addEventListener(type, () => {
+        if (el === this.el) fn();
+      });
+    on('loadedmetadata', () => {
       if (this.pendingSeekSec != null) {
         try {
           el.currentTime = Math.min(
@@ -90,19 +131,30 @@ class AudioEngine {
       }
       el.playbackRate = this.snap.rate;
     });
-    el.addEventListener('timeupdate', () => this.onTime());
-    el.addEventListener('play', () => this.set({ playing: true, error: null }));
-    el.addEventListener('playing', () => this.set({ playing: true, loading: false }));
-    el.addEventListener('pause', () => {
+    on('timeupdate', () => this.onTime());
+    on('play', () => {
+      // After a phone call iOS starts it again by itself.
+      if (!el.paused && !this.fetching) this.wantsToPlay = true;
+      this.set({ playing: true, error: null });
+      this.updatePositionState(true);
+    });
+    on('playing', () => {
+      this.set({ playing: true, loading: false });
+      // iOS forgets handlers that were set before anything played.
+      if (isIOS) this.setupMediaSession();
+      this.updatePositionState(true);
+    });
+    on('pause', () => {
       if (el.ended || this.fetching) return;
       this.wantsToPlay = false;
       this.set({ playing: false });
+      this.updatePositionState(true);
       void this.save(true);
     });
-    el.addEventListener('waiting', () => this.set({ loading: true }));
-    el.addEventListener('canplay', () => this.set({ loading: false }));
-    el.addEventListener('ended', () => this.onEnded());
-    el.addEventListener('error', () => {
+    on('waiting', () => this.set({ loading: true }));
+    on('canplay', () => this.set({ loading: false }));
+    on('ended', () => this.onEnded());
+    on('error', () => {
       if (!el.src) return;
       this.wantsToPlay = false;
       this.set({
@@ -110,12 +162,28 @@ class AudioEngine {
         loading: false,
         error: 'This part of the audiobook couldn’t be played.',
       });
+      this.updatePositionState(true);
     });
-    window.addEventListener('pagehide', () => void this.save(true, true));
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') void this.save(true, true);
-    });
-    this.setupMediaSession();
+    return el;
+  }
+
+  /**
+   * iOS: call it in the tap that starts the sound. Fetching the book comes between that tap and `play()`,
+   * and later files start without any tap; loading an element in a tap allows both.
+   */
+  private unlock() {
+    if (!this.spare || this.unlocked) return;
+    const inTap = navigator.userActivation?.isActive ?? true;
+    if (!inTap) return;
+    this.unlocked = true;
+    // (One that has a file gets its permission from the `play()` that follows.)
+    if (!this.el.src) this.el.load();
+    if (!this.spare.src) this.spare.load();
+  }
+
+  /** The element's last file may still be sounding out after a hand-over. */
+  private quietSpare() {
+    if (this.spare && !this.spare.paused) this.spare.pause();
   }
 
   // ------------------------------------------------------------------ store
@@ -162,6 +230,12 @@ class AudioEngine {
     this.fetching = true;
     this.wantsToPlay = autoplay;
     this.el.pause();
+    this.quietSpare();
+    this.spareIndex = -1;
+    if (isIOS) {
+      this.el.removeAttribute('src');
+      if (autoplay) this.unlock();
+    }
     this.set({ loading: true, error: null, editionId, playing: false, tracks: [] });
     this.trackIndex = -1;
     try {
@@ -243,9 +317,14 @@ class AudioEngine {
     this.loadToken++;
     this.fetching = false;
     this.wantsToPlay = false;
-    this.el.pause();
-    this.el.removeAttribute('src');
-    this.el.load();
+    for (const el of [this.el, this.spare]) {
+      if (!el) continue;
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    }
+    this.spareIndex = -1;
+    claimSound(false);
     this.trackIndex = -1;
     localStorage.removeItem(LAST_KEY);
     window.clearTimeout(this.sleepTimer);
@@ -260,7 +339,10 @@ class AudioEngine {
       loading: false,
       sleep: { kind: 'off' },
     });
-    if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = 'none';
+    }
   }
 
   private trackAt(ms: number): number {
@@ -274,6 +356,8 @@ class AudioEngine {
     const t = this.snap.tracks[i];
     if (!t) return;
     const offset = Math.max(0, (globalMs - t.startMs) / 1000);
+    this.quietSpare();
+    this.movedAt = Date.now();
     if (i !== this.trackIndex) {
       this.trackIndex = i;
       this.pendingSeekSec = offset;
@@ -292,7 +376,68 @@ class AudioEngine {
     if (autoplay) void this.playEl();
   }
 
+  /**
+   * iOS: the next file, ready in the spare element. Called a few times a second while it plays;
+   * `timeupdate` is the one clock that keeps going with the screen locked.
+   */
+  private prepareNext() {
+    const spare = this.spare;
+    const i = this.trackIndex + 1;
+    const next = this.snap.tracks[i];
+    if (!spare || !next || this.spareIndex === i || !this.snap.playing) return;
+    if (!spare.paused || this.leftInTrackSec() > PREPARE_SEC) return;
+    this.spareIndex = i;
+    spare.src = next.url;
+    spare.defaultPlaybackRate = this.snap.rate;
+    spare.playbackRate = this.snap.rate;
+    spare.load();
+  }
+
+  private spareReady(): boolean {
+    return !!this.spare && this.spareIndex === this.trackIndex + 1 && !this.spare.error;
+  }
+
+  /** Go on with the next file in the spare element. The old one plays its last moment out. */
+  private handOver() {
+    const next = this.spare!;
+    const old = this.el;
+    this.el = next;
+    this.spare = old;
+    this.trackIndex = this.spareIndex;
+    this.spareIndex = -1;
+    this.pendingSeekSec = null;
+    next.playbackRate = this.snap.rate;
+    const startMs = this.snap.tracks[this.trackIndex].startMs;
+    this.movedAt = Date.now();
+    this.set({ positionMs: startMs });
+    next.play().catch((err: Error) => {
+      if (err?.name === 'AbortError' || this.el !== next || !this.wantsToPlay) return;
+      // It may not start by itself. The element that was playing may.
+      this.el = old;
+      this.spare = next;
+      this.trackIndex = -1;
+      this.loadAt(startMs, true);
+    });
+  }
+
+  /** Seconds of listening left in the current file, at the current speed. */
+  private leftInTrackSec(): number {
+    const { duration, currentTime } = this.el;
+    const len = Number.isFinite(duration)
+      ? duration
+      : (this.snap.tracks[this.trackIndex]?.durationMs ?? Infinity) / 1000;
+    return (len - currentTime) / this.snap.rate;
+  }
+
+  /** The sleep timer ends with this file, so the next one mustn't start. */
+  private sleepsAtTrackEnd(): boolean {
+    const sl = this.snap.sleep;
+    const next = this.snap.tracks[this.trackIndex + 1];
+    return sl.kind === 'chapter' && !!next && Math.abs(sl.endMs - next.startMs) < 1000;
+  }
+
   private async playEl() {
+    claimSound(true);
     try {
       await this.el.play();
     } catch (err) {
@@ -307,6 +452,7 @@ class AudioEngine {
   play() {
     if (!this.snap.editionId) return;
     this.wantsToPlay = true;
+    this.unlock();
     this.set({});
     if (this.fetching) return; // It starts once the tracks are here.
     if (!this.snap.tracks.length) {
@@ -324,6 +470,7 @@ class AudioEngine {
   pause() {
     this.wantsToPlay = false;
     this.el.pause();
+    this.quietSpare();
     this.set({});
   }
   toggle() {
@@ -333,6 +480,7 @@ class AudioEngine {
   seek(ms: number) {
     const clamped = Math.max(0, Math.min(this.snap.durationMs - 250, ms));
     this.loadAt(clamped, this.snap.playing || this.wantsToPlay);
+    this.updatePositionState(true);
     this.scheduleSave();
   }
   skip(deltaMs: number) {
@@ -364,8 +512,11 @@ class AudioEngine {
     }
   }
   setRate(rate: number) {
-    this.el.playbackRate = rate;
-    this.el.defaultPlaybackRate = rate;
+    for (const el of [this.el, this.spare]) {
+      if (!el) continue;
+      el.playbackRate = rate;
+      el.defaultPlaybackRate = rate;
+    }
     localStorage.setItem(RATE_KEY, String(rate));
     this.set({ rate });
     this.updatePositionState(true);
@@ -395,24 +546,44 @@ class AudioEngine {
   private onTime() {
     if (this.trackIndex < 0) return;
     const ms = this.currentMs();
+    if (Math.abs(ms - this.snap.positionMs) >= 1) this.movedAt = Date.now();
     this.set({ positionMs: ms });
     const sl = this.snap.sleep;
+    // (Timers run late, or not at all, while the screen is locked.)
+    if (sl.kind === 'time' && this.snap.playing && Date.now() >= sl.endsAt) {
+      this.pause();
+      this.setSleep('off');
+    }
     if (sl.kind === 'chapter' && ms >= sl.endMs - 300) {
       this.pause();
       this.set({ sleep: { kind: 'off' } });
     }
     if (this.snap.playing && Date.now() - this.lastSavedAt > SAVE_EVERY_MS) void this.save(false);
     this.updatePositionState(false);
+    this.prepareNext();
+    if (
+      document.hidden &&
+      this.snap.playing &&
+      this.spareReady() &&
+      this.leftInTrackSec() <= OVERLAP_SEC &&
+      !this.sleepsAtTrackEnd()
+    )
+      this.handOver();
   }
 
   private onEnded() {
     const next = this.snap.tracks[this.trackIndex + 1];
+    if (next && this.spareReady()) {
+      this.handOver();
+      return;
+    }
     if (next) {
       this.loadAt(next.startMs, true);
       return;
     }
     this.wantsToPlay = false;
     this.set({ playing: false, positionMs: this.snap.durationMs });
+    this.updatePositionState(true);
     void this.save(true);
   }
 
@@ -435,27 +606,31 @@ class AudioEngine {
       locator: { editionId, audioMs: ms },
       fraction: Math.max(0, Math.min(1, ms / durationMs)),
       label: ch?.title ?? '',
-      clientUpdatedAt: new Date().toISOString(),
+      clientUpdatedAt: new Date(this.movedAt).toISOString(),
       device: 'Web',
     };
     try {
-      if (unloading) {
-        await fetch(`/api/v1/progress/${encodeURIComponent(editionId)}`, {
+      // With the screen locked the page may be put to sleep at any moment: this request outlives it.
+      if (unloading || document.hidden) {
+        const res = await fetch(`/api/v1/progress/${encodeURIComponent(editionId)}`, {
           method: 'PUT',
           credentials: 'include',
           keepalive: true,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         });
-        return;
+        if (!res.ok) throw new Error(String(res.status));
+        if (unloading) return;
+      } else {
+        await api.putProgress(editionId, body);
       }
-      await api.putProgress(editionId, body);
       if (refresh && book?.id) {
         void queryClient.invalidateQueries({ queryKey: qk.book(book.id) });
         void queryClient.invalidateQueries({ queryKey: qk.home });
       }
     } catch {
-      /* offline: the next save will carry the place */
+      // Offline: the next save carries the place.
+      if (this.snap.editionId === editionId && this.lastSavedMs === ms) this.lastSavedMs = -1;
     }
   }
 
@@ -520,10 +695,9 @@ class AudioEngine {
     const now = Date.now();
     if (!force && now - this.lastPositionStateAt < 1000) return;
     this.lastPositionStateAt = now;
+    if (!this.snap.book || !this.snap.tracks.length) return;
     if (this.chapterIndexAt() !== this.lastChapterForMeta) this.updateMediaMetadata();
-    navigator.mediaSession.playbackState = this.snap.playing ? 'playing' : 'paused';
     const d = this.snap.durationMs / 1000;
-    if (!d) return;
     try {
       navigator.mediaSession.setPositionState({
         duration: d,
@@ -533,6 +707,8 @@ class AudioEngine {
     } catch {
       /* ignore */
     }
+    // After the position: iOS works the state out again from that.
+    navigator.mediaSession.playbackState = this.snap.playing ? 'playing' : 'paused';
   }
 }
 

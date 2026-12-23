@@ -6,23 +6,32 @@ import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, ScrollView, View, type TextInput } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useDevices, useQueryKey, useSignInSettings } from '@/api/queries';
+import {
+  useDevices,
+  usePeople,
+  useQueryKey,
+  useServerStatus,
+  useSignInSettings,
+} from '@/api/queries';
 import { Button } from '@/components/Button';
+import { Code } from '@/components/Code';
 import { GroupLabel, ListRow } from '@/components/ListRow';
 import { TopBar } from '@/components/Screen';
 import { Sheet } from '@/components/Sheet';
 import { SwitchVisual } from '@/components/Switch';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
-import { ago } from '@/lib/format';
+import { ago, namesOf } from '@/lib/format';
+import { displayHost } from '@/lib/url';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
 /** Settings → Devices and password: where you're signed in, signing out there, one's email, and passwords. */
 export default function DevicesScreen() {
   const insets = useSafeAreaInsets();
-  const { client } = useSession();
+  const { client, session } = useSession();
   const snack = useSnackbar();
+  const people = usePeople();
   const qc = useQueryClient();
   const key = useQueryKey();
   const devices = useDevices();
@@ -64,18 +73,30 @@ export default function DevicesScreen() {
         return `Signed out ${d.name}.`;
       },
     );
-  const passwordsOff = () =>
+  const passwordsOff = async () => {
+    // (Someone may have confirmed their address, or been invited, since.)
+    const { data, error } = await people.refetch();
+    if (error) return snack.show(messageOf(error));
+    const without = (data?.people ?? []).filter((p) => !p.removedAt && !p.emailConfirmed);
+    const one = without.length === 1;
     confirm(
       'Turn passwords off?',
       'Everyone on this server then signs in with a code by email. Devices that are signed in stay signed in.\n\n' +
+        (without.length
+          ? `${namesOf(without)} ${one ? 'hasn’t' : 'haven’t'} confirmed an address, so ${one ? 'they' : 'these people'} can’t sign in by email. They can confirm it now, in Settings under Devices and password. Afterwards you can still make them a link in Settings, under People.\n\n`
+          : '') +
         'An Android app that hasn’t been updated yet only knows passwords. If it has to sign in, close it and open it again until it offers a code by email.\n\n' +
         'If email ever stops working, turn passwords on again here, or on the server with the command passwords-on. The command sign-in-link makes a link that signs you in.',
-      ['Keep them', 'Turn off'],
+      ['Keep them', without.length ? 'Turn off anyway' : 'Turn off'],
       async () => {
-        await client.turnPasswords(false);
+        await client.turnPasswords(
+          false,
+          without.map((p) => p.id),
+        );
         return 'Passwords are turned off.';
       },
     );
+  };
   const passwordsOn = () =>
     run(async () => {
       await client.turnPasswords(true);
@@ -121,6 +142,8 @@ export default function DevicesScreen() {
               </>
             ) : null}
 
+            {session ? <AnotherDevice host={displayHost(session.serverUrl)} /> : null}
+
             {settings && (settings.canSend || settings.problem) ? (
               <EmailGroup settings={settings} onSend={setEmailing} />
             ) : null}
@@ -138,7 +161,11 @@ export default function DevicesScreen() {
               </Note>
             ) : null}
             {settings ? (
-              <PasswordsNote settings={settings} onOff={passwordsOff} onOn={passwordsOn} />
+              <PasswordsNote
+                settings={settings}
+                onOff={() => void passwordsOff()}
+                onOn={passwordsOn}
+              />
             ) : null}
           </>
         )}
@@ -196,6 +223,58 @@ function Note({ text, children }: { text: string; children?: ReactNode }) {
       </Text>
       {children ? <View className="flex-row flex-wrap gap-3">{children}</View> : null}
     </View>
+  );
+}
+
+/** A code for signing in on another device of one's own, made when it's asked for. */
+function AnotherDevice({ host }: { host: string }) {
+  const { client } = useSession();
+  const status = useServerStatus();
+  const [code, setCode] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if ((status.data?.apiLevel ?? 1) < 6) return null;
+  const make = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setCode((await client.codeForDevice()).code);
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <GroupLabel>Sign in another device</GroupLabel>
+      <View className="gap-3 px-4 pb-4">
+        <Text variant="caption" muted>
+          Open Carrel there, choose “Use a one-time code”, and enter one that you make here. It’s at{' '}
+          {host}.
+        </Text>
+        {code ? (
+          <>
+            <Code label="the code">{code}</Code>
+            <Text variant="caption" muted>
+              It works once, for 15 minutes, while this phone is signed in. Don’t pass it on: it
+              opens your library.
+            </Text>
+          </>
+        ) : null}
+        {error ? (
+          <Text variant="caption" tone="danger" accessibilityLiveRegion="polite">
+            {error}
+          </Text>
+        ) : null}
+        <Button
+          label={code ? 'Make another' : 'Make a code'}
+          size="sm"
+          loading={busy}
+          onPress={() => void make()}
+        />
+      </View>
+    </>
   );
 }
 

@@ -1,5 +1,6 @@
 import { ApiError } from '@carrel/client';
 import { useQuery } from '@tanstack/react-query';
+import * as Linking from 'expo-linking';
 import { Redirect, router } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, ScrollView, View, type TextInput } from 'react-native';
@@ -52,6 +53,8 @@ export default function SignInScreen() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  /** The code typed is an invitation, which is accepted in a browser. */
+  const [invitation, setInvitation] = useState<string | null>(null);
   const [fieldErr, setFieldErr] = useState<{ first?: string; password?: string }>({});
   const [busy, setBusy] = useState<'sign-in' | 'email' | null>(null);
   const pwRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -112,6 +115,7 @@ export default function SignInScreen() {
     if (errs.first || errs.password) return;
     setError(null);
     setNote(null);
+    setInvitation(null);
     setBusy('sign-in');
     try {
       if (mode === 'email' && pending) await signInWithEmailCode(url, pending.request, code);
@@ -123,7 +127,9 @@ export default function SignInScreen() {
       if (router.canDismiss()) router.dismissAll();
       router.replace('/library');
     } catch (e) {
-      setError(signInError(e, host, mode === 'login'));
+      if (e instanceof ApiError && e.code === 'is_invitation')
+        setInvitation(code.slice(code.indexOf('#') + 1).trim());
+      else setError(signInError(e, host, mode === 'login'));
       // (They may have been turned off since this screen was opened.)
       if (e instanceof ApiError && e.code === 'passwords_off') void status.refetch();
     } finally {
@@ -137,6 +143,7 @@ export default function SignInScreen() {
     setPassword('');
     setFieldErr({});
     setError(null);
+    setInvitation(null);
     setNote(null);
   }
 
@@ -229,6 +236,24 @@ export default function SignInScreen() {
               error={fieldErr.password}
               editable={!busy}
             />
+          ) : null}
+          {invitation ? (
+            <View className="gap-1 rounded-lg bg-tonal p-4" accessibilityLiveRegion="polite">
+              <Text variant="heading">This is an invitation</Text>
+              <Text muted>
+                Accept it in the browser, where you make your account. Then come back here: the page
+                gives you a code to sign in with.
+              </Text>
+              <View className="mt-3 flex-row">
+                <Button
+                  label="Open in browser"
+                  variant="primary"
+                  onPress={() =>
+                    void Linking.openURL(`${url}/invite#${encodeURIComponent(invitation)}`)
+                  }
+                />
+              </View>
+            </View>
           ) : null}
           {error ? (
             <View className="rounded-md bg-surface-2 px-4 py-3" accessibilityLiveRegion="polite">

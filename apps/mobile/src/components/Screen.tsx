@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { IconButton } from './Button';
+import { HelpedNote } from './HelpedNote';
 import { Text } from './Text';
 
 const BAR = 64;
@@ -86,7 +87,10 @@ export function LargeTitleScreen({
             {sticky}
           </Animated.View>
         ) : null}
-        <View style={{ zIndex: 0 }}>{children}</View>
+        <View style={{ zIndex: 0 }}>
+          <HelpedNote />
+          {children}
+        </View>
       </Animated.ScrollView>
 
       {/* Top bar: clear until the content scrolls under it. */}

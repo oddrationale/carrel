@@ -124,3 +124,14 @@ export function ago(iso: string, now = Date.now()): string {
     year: 'numeric',
   });
 }
+
+/** "January 5" */
+export const day = (iso: string): string =>
+  new Date(iso).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+
+/** "Pip", "Pip and Ada", "Pip, Ada, and Bo" */
+export const namesOf = (people: { name: string }[]): string => {
+  const names = people.map((p) => p.name);
+  const last = names.pop() ?? '';
+  return names.length ? `${names.join(', ')}${names.length > 1 ? ',' : ''} and ${last}` : last;
+};

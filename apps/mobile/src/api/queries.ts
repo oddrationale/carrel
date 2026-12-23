@@ -122,10 +122,41 @@ export function useAllBooks(query: Omit<BooksQuery, 'limit' | 'offset'>, enabled
   });
 }
 
+/** Whether this person runs the server. The server refuses folders, people and the like to everyone else. */
+export function useRunsServer(): boolean {
+  const { session } = useSession();
+  return (session?.user.role ?? 'owner') === 'owner';
+}
+
+/** The watched folders, for whoever runs the server. */
 export function useSources() {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'sources'], queryFn: () => client.sources() });
+  const enabled = useRunsServer();
+  return useQuery({ queryKey: [key, 'sources'], queryFn: () => client.sources(), enabled });
+}
+
+/** Who has a library here, for whoever runs the server. Servers from before level 6 don't have it: null. */
+export function usePeople() {
+  const { client } = useSession();
+  const key = useKey();
+  const enabled = useRunsServer();
+  return useQuery({
+    queryKey: [key, 'people'],
+    queryFn: () =>
+      client.people().catch((e: unknown) => {
+        if (e instanceof ApiError && e.isNotFound) return null;
+        throw e;
+      }),
+    enabled,
+  });
+}
+
+/** This person, and whether someone made a sign-in link for them. */
+export function useMe() {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'me'], queryFn: () => client.me() });
 }
 
 export function useStudySummary() {

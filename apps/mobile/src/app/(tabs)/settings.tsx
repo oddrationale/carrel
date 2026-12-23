@@ -1,4 +1,4 @@
-import { otherTimeZone, timeZoneLabel } from '@carrel/client';
+import { otherTimeZone, timeZoneLabel, type PeopleResponse } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
@@ -9,6 +9,8 @@ import {
   useAccessTokens,
   useDevices,
   useLibraryHome,
+  usePeople,
+  useRunsServer,
   useServerStatus,
   useSettings,
   useSources,
@@ -38,6 +40,13 @@ function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** "Just you", "3 people, 1 invited" */
+function peopleLine(d: PeopleResponse) {
+  const here = d.people.filter((p) => !p.removedAt).length;
+  const invited = d.invitations.length ? `, ${d.invitations.length} invited` : '';
+  return `${here === 1 ? 'Just you' : `${here} people`}${invited}`;
+}
+
 export default function SettingsScreen() {
   const { session, signOut, moveServer, setServerUrl } = useSession();
   const { preference, setPreference } = useTheme();
@@ -45,7 +54,9 @@ export default function SettingsScreen() {
   const status = useServerStatus();
   const settings = useSettings();
   const update = useUpdateSettings();
+  const runsServer = useRunsServer();
   const sources = useSources();
+  const people = usePeople();
   const home = useLibraryHome();
   const tokens = useAccessTokens();
   const devices = useDevices();
@@ -156,15 +167,26 @@ export default function SettingsScreen() {
           onPress={openServer}
         />
 
+        {people.data ? (
+          <ListRow
+            title="People"
+            caption={peopleLine(people.data)}
+            chevron
+            onPress={() => router.push('/people')}
+          />
+        ) : null}
+
         <GroupLabel>Library</GroupLabel>
         <ListRow
-          title="Sources"
+          title={runsServer ? 'Sources' : 'Add books'}
           caption={
-            folderCount === undefined
-              ? ' '
-              : folderCount === 0
-                ? 'No folders yet'
-                : `${plural(folderCount, 'watched folder')}`
+            !runsServer
+              ? 'In a browser'
+              : folderCount === undefined
+                ? ' '
+                : folderCount === 0
+                  ? 'No folders yet'
+                  : `${plural(folderCount, 'watched folder')}`
           }
           trailing={
             needs > 0 ? (

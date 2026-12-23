@@ -10,11 +10,12 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Clipboard, ScrollView, Share, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAccessTokens, useConnections, useQueryKey, useTokenActivity } from '@/api/queries';
-import { Button, IconButton } from '@/components/Button';
+import { Button } from '@/components/Button';
+import { Code } from '@/components/Code';
 import { Icon } from '@/components/Icon';
 import { GroupLabel, ListRow } from '@/components/ListRow';
 import { TopBar } from '@/components/Screen';
@@ -32,41 +33,6 @@ function usedLine(t: AccessToken): string {
   if (!t.lastUsedAt) return 'not used yet';
   const by = t.kind !== 'app' && t.lastClient ? ` by ${t.lastClient}` : '';
   return `used ${ago(t.lastUsedAt)}${by}`;
-}
-
-/**
- * An address or token, with Copy and Share (the agent is often on another computer). The clipboard is
- * React Native's own: marked for removal, but already in the app, so this needs no new APK.
- */
-function Code({ label, children }: { label: string; children: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    Clipboard.setString(children);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-  return (
-    <View className="flex-row items-center rounded-md bg-surface-2 py-1 pl-4 pr-1">
-      <Text
-        variant="caption"
-        selectable
-        className="flex-1 py-2"
-        style={{ fontFamily: 'monospace' }}
-      >
-        {children}
-      </Text>
-      <IconButton
-        icon="share"
-        label={`Share ${label}`}
-        onPress={() => void Share.share({ message: children }).catch(() => {})}
-      />
-      <IconButton
-        icon={copied ? 'check' : 'copy'}
-        label={copied ? 'Copied' : `Copy ${label}`}
-        onPress={copy}
-      />
-    </View>
-  );
 }
 
 /** Settings → Connections: the MCP address, signed-in apps, access tokens, and what agents changed. */

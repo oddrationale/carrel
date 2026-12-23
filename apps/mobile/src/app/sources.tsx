@@ -1,4 +1,5 @@
 import type { NeedsLook } from '@carrel/client';
+import * as Linking from 'expo-linking';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
@@ -6,7 +7,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { usePlayerState } from '@/audio';
 import { useNowPlaying } from '@/audio/nowPlaying';
-import { useBooks, useInvalidateLibrary, useNeedsALook, useSources } from '@/api/queries';
+import {
+  useBooks,
+  useInvalidateLibrary,
+  useNeedsALook,
+  usePeople,
+  useRunsServer,
+  useSources,
+} from '@/api/queries';
 import { BookRow } from '@/components/BookRow';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
@@ -16,6 +24,7 @@ import { TopBar } from '@/components/Screen';
 import { Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
 import { plural } from '@/lib/format';
+import { displayHost } from '@/lib/url';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
@@ -41,7 +50,9 @@ function kindLabel(b: { hasEbook: boolean; hasAudiobook: boolean }) {
 export default function SourcesScreen() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { client } = useSession();
+  const { client, session } = useSession();
+  const runsServer = useRunsServer();
+  const others = (usePeople().data?.people.length ?? 1) > 1;
   const snack = useSnackbar();
   const invalidate = useInvalidateLibrary();
   const sources = useSources();
@@ -101,7 +112,7 @@ export default function SourcesScreen() {
 
   return (
     <View className="flex-1 bg-bg">
-      <TopBar title="Sources" onBack={() => router.back()} />
+      <TopBar title={runsServer ? 'Sources' : 'Add books'} onBack={() => router.back()} />
       <ScrollView
         contentContainerStyle={{
           paddingBottom: insets.bottom + 24 + (hasMini ? MINI_PLAYER_SPACE : 0),
@@ -116,6 +127,19 @@ export default function SourcesScreen() {
           />
         }
       >
+        {!runsServer && session ? (
+          <View className="gap-4 px-4 pt-2">
+            <Text>
+              Books are added in a browser, on this phone or on a computer. Open{' '}
+              {displayHost(session.serverUrl)} there, sign in, and choose Add books in Settings.
+            </Text>
+            <Button
+              label="Open in browser"
+              variant="primary"
+              onPress={() => void Linking.openURL(`${session.serverUrl}/settings/sources`)}
+            />
+          </View>
+        ) : null}
         {items.length ? (
           <>
             <GroupLabel>{`Needs a look · ${items.length}`}</GroupLabel>
@@ -172,43 +196,52 @@ export default function SourcesScreen() {
           </>
         ) : null}
 
-        <GroupLabel>Folders</GroupLabel>
-        <Text variant="caption" muted className="px-4 pb-2">
-          {`New books in these folders show up on their own. Last checked ${ago(lastScan)}.`}
-        </Text>
-        {sources.isLoading ? <ActivityIndicator className="py-4" /> : null}
-        {(sources.data ?? []).map((s) => (
-          <View key={s.id} className="min-h-18 flex-row items-center gap-4 px-4 py-2">
-            <View className="w-10 items-center">
-              <Icon name="folder" size={22} color={colors.text} />
+        {runsServer ? (
+          <>
+            <GroupLabel>Folders</GroupLabel>
+            <Text variant="caption" muted className="px-4 pb-2">
+              {`New books in these folders show up on their own. Last checked ${ago(lastScan)}.`}
+            </Text>
+            {sources.isLoading ? <ActivityIndicator className="py-4" /> : null}
+            {(sources.data ?? []).map((s) => (
+              <View key={s.id} className="min-h-18 flex-row items-center gap-4 px-4 py-2">
+                <View className="w-10 items-center">
+                  <Icon name="folder" size={22} color={colors.text} />
+                </View>
+                <View className="min-w-0 flex-1">
+                  <Text variant="body-strong" numberOfLines={1}>
+                    {s.label}
+                  </Text>
+                  <Text variant="caption" muted numberOfLines={1}>
+                    {s.status === 'scanning'
+                      ? 'Checking now…'
+                      : `${s.path === '.' ? 'Sources folder' : s.path} · ${plural(s.bookCount, 'book')}${others && s.person ? ` for ${s.person.name}` : ''}`}
+                  </Text>
+                  {s.person?.removed ? (
+                    <Text variant="caption" muted>
+                      Paused, because {s.person.name} was removed.
+                    </Text>
+                  ) : null}
+                  {s.status === 'error' && s.error ? (
+                    <Text variant="caption" tone="warning" numberOfLines={2}>
+                      {s.error}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+            ))}
+            <View className="flex-row gap-2 px-4 pt-2">
+              <Button
+                variant="outlined"
+                size="sm"
+                icon="scan"
+                label="Scan now"
+                loading={scanning}
+                onPress={scan}
+              />
             </View>
-            <View className="min-w-0 flex-1">
-              <Text variant="body-strong" numberOfLines={1}>
-                {s.label}
-              </Text>
-              <Text variant="caption" muted numberOfLines={1}>
-                {s.status === 'scanning'
-                  ? 'Checking now…'
-                  : `${s.path === '.' ? 'Sources folder' : s.path} · ${plural(s.bookCount, 'book')}`}
-              </Text>
-              {s.status === 'error' && s.error ? (
-                <Text variant="caption" tone="warning" numberOfLines={2}>
-                  {s.error}
-                </Text>
-              ) : null}
-            </View>
-          </View>
-        ))}
-        <View className="flex-row gap-2 px-4 pt-2">
-          <Button
-            variant="outlined"
-            size="sm"
-            icon="scan"
-            label="Scan now"
-            loading={scanning}
-            onPress={scan}
-          />
-        </View>
+          </>
+        ) : null}
 
         <GroupLabel>Added this week</GroupLabel>
         {added.length ? (

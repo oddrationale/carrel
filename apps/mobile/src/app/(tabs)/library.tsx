@@ -4,7 +4,13 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 
-import { useCoverSource, useLibraryHome, useQueryKey, useSearch } from '@/api/queries';
+import {
+  useCoverSource,
+  useLibraryHome,
+  useQueryKey,
+  useRunsServer,
+  useSearch,
+} from '@/api/queries';
 import { BookRow } from '@/components/BookRow';
 import { BookTile } from '@/components/BookTile';
 import { Button } from '@/components/Button';
@@ -280,6 +286,7 @@ function SearchResults({ q }: { q: string }) {
 export default function LibraryScreen() {
   const { width } = useWindowDimensions();
   const home = useLibraryHome();
+  const runsServer = useRunsServer();
   const qc = useQueryClient();
   const key = useQueryKey();
   const [query, setQuery] = useState('');
@@ -339,6 +346,13 @@ export default function LibraryScreen() {
               </Text>
               <View className="pt-3">
                 <Button label="Open the trash" onPress={() => router.push('/trash')} />
+              </View>
+            </>
+          ) : !runsServer ? (
+            <>
+              <Text muted>Add EPUBs, PDFs or audiobooks that you have.</Text>
+              <View className="pt-3">
+                <Button label="Add books" onPress={() => router.push('/sources')} />
               </View>
             </>
           ) : (

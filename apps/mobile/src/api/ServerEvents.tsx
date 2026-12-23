@@ -41,6 +41,8 @@ export function ServerEvents() {
     // What an agent (or another device) changed. Places saved here come back too; skip those.
     const onLibrary = (reason: string) => {
       if (reason === 'progress') return;
+      // A sign-in link was made for this person.
+      if (reason === 'helped') return invalidate('me');
       clearTimeout(timer);
       timer = setTimeout(() => {
         void invalidateLibrary();
@@ -60,7 +62,10 @@ export function ServerEvents() {
         // Signed out from elsewhere: asking anything through the client brings the sign-in screen.
         onRefused: () => void client.me().catch(() => {}),
         // After a reconnect, catch up on anything missed.
-        onOpen: () => invalidate('book'),
+        onOpen: () => {
+          invalidate('book');
+          invalidate('me');
+        },
       },
     );
     return () => {

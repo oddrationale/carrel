@@ -115,9 +115,9 @@ export const invitationMail = (config: For, m: { code: string; link: string; day
 export const invitedMail = (config: For, m: { code: string; minutes: number }) =>
   compose(config, {
     about: 'address',
-    subject: 'Confirm your address for Carrel',
+    subject: `Carrel address verification code: ${m.code}`,
     intro:
-      'Someone is making an account at Carrel with this address. This code confirms that it’s you:',
+      'Someone is making an account at Carrel with this address. Your verification code to confirm that it’s you:',
     code: m.code,
     what: 'Enter it on the page with your invitation.',
     notes: [

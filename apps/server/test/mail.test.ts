@@ -2,7 +2,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { loadConfig, mailFromEnv } from '../src/config.js';
 import { Mailer, MOST_A_DAY, MOST_FOR_STRANGERS, FOR_OWNER } from '../src/services/mail.js';
-import { compose, confirmMail, signInMail } from '../src/services/mail-texts.js';
+import {
+  compose,
+  confirmMail,
+  invitationMail,
+  invitedMail,
+  signInMail,
+} from '../src/services/mail-texts.js';
 import { FakeMail, headerOf, htmlOf, textOf, type Mode } from './fake-mail.js';
 
 const good = {
@@ -100,6 +106,7 @@ describe('an email', () => {
     for (const mail of [
       signInMail(config, { code: '012345', link, minutes: 15 }),
       confirmMail(config, { code: '012345', minutes: 15 }),
+      invitedMail(config, { code: '012345', minutes: 15 }),
     ]) {
       expect(mail.subject).toMatch(/verification code: 012345$/);
       expect(mail.subject).not.toMatch(/https?:|#|[A-Z0-9]{4}-[A-Z0-9]{4}/);
@@ -109,6 +116,8 @@ describe('an email', () => {
       ]);
       expect(mail.html).toContain('>012345</p>');
     }
+    const invitation = invitationMail(config, { code: 'ABCD-EFGH-JKMN', link, days: 7 });
+    expect(invitation.subject).not.toMatch(/https?:|#|[A-Z0-9]{4}-[A-Z0-9]{4}/);
   });
   it('shows text as text', () => {
     const mail = compose(

@@ -70,6 +70,11 @@ run = "scripts/dev/db.sh reset"
 [tasks."db:psql"]
 run = "scripts/dev/db.sh psql"
 
+[tasks."rehearse:owners"]
+description = "Rehearse giving books owners (migration 0014) on a copy: -- <backup.dump>, or -- --made-up 400 [--times]; compares all data and answers"
+dir = "{{config_root}}/apps/server"
+run = "node --import vite-plus/register test/rehearsal/run.ts"
+
 [tasks.samples]
 description = "Download a small public-domain sample library into data/sources (SAMPLES_SMALL=0 for all of it)"
 env = { SAMPLES_SMALL = "1" }

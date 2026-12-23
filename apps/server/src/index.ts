@@ -8,7 +8,7 @@ import { mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { PgBoss } from 'pg-boss';
-import { config, VERSION } from './config.js';
+import { config, secretProblem, VERSION } from './config.js';
 import { connect, runMigrations, waitForMigrations } from './db/index.js';
 import { EventHub } from './lib/events.js';
 import { log } from './lib/log.js';
@@ -110,6 +110,12 @@ async function main() {
     process.exit(2);
   }
   log.setRole(role);
+  const problem = secretProblem();
+  if (problem?.refuse) {
+    log.error(problem.message);
+    process.exit(1);
+  }
+  if (problem) log.warn(problem.message);
   log.info(`Carrel ${VERSION} starting`, {
     role,
     libraryDir: config.libraryDir,

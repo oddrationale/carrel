@@ -128,6 +128,34 @@ export function s3FromEnv(
   };
 }
 
+const MAKE_ONE =
+  'Make one with `openssl rand -hex 32`, put it in .env as SESSION_SECRET and start Carrel again. ' +
+  'Your library and sign-ins stay as they are; download links made before stop working, and a saved OpenRouter key has to be added again.';
+
+/**
+ * What is wrong with SESSION_SECRET, which signs download links and encrypts saved keys. Only the
+ * placeholder stops the server: refusing more would break servers that run today.
+ */
+export function secretProblem(
+  env: NodeJS.ProcessEnv = process.env,
+): { refuse: boolean; message: string } | null {
+  const secret = env.SESSION_SECRET?.trim();
+  if (!secret) return null; // a new one each start
+  if (secret === 'change-me' && env.NODE_ENV !== 'development')
+    return {
+      refuse: true,
+      message:
+        'Carrel can’t start: SESSION_SECRET is still the example from .env.example, which everyone can read. ' +
+        MAKE_ONE,
+    };
+  if (secret.length < 32)
+    return {
+      refuse: false,
+      message: `SESSION_SECRET is short, so it may be guessed. ${MAKE_ONE}`,
+    };
+  return null;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const publicUrl = env.PUBLIC_URL ?? `http://localhost:${env.PORT ?? 3000}`;
   const backupS3 = s3FromEnv(env);
@@ -135,7 +163,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     databaseUrl: env.DATABASE_URL ?? 'postgres://carrel:carrel@localhost:55432/carrel',
     publicUrl,
-    sessionSecret: env.SESSION_SECRET ?? randomBytes(32).toString('hex'),
+    sessionSecret: env.SESSION_SECRET || randomBytes(32).toString('hex'),
     libraryDir: path.resolve(env.LIBRARY_DIR ?? '/data/library'),
     sourcesDir: path.resolve(env.SOURCES_DIR ?? '/data/sources'),
     port: Number(env.PORT ?? 3000),

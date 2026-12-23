@@ -229,6 +229,20 @@ describe('the guard', () => {
     expect(guard.signedIn()).toBe(true);
   });
 
+  it('refuses signing in and out too with a borrowed session, which stays the owner’s', async () => {
+    guard.borrow('saved-token');
+    await fetch(`${guard.url}/api/v1/me`);
+    expect(seen[0]!.headers.cookie).toBe('carrel_session=saved-token');
+    const login = JSON.stringify({ email: 'owner@example.com', password: 'pw' });
+    expect(await send('POST', LOGIN, {}, login)).toBe(REFUSED);
+    expect(await send('POST', LOGOUT)).toBe(REFUSED);
+    expect(await send('PUT', PLACE, {}, '{}')).toBe(REFUSED);
+    expect(seen).toHaveLength(1);
+    // So the check doesn't end it.
+    expect(guard.signedIn()).toBe(false);
+    expect(guard.changes).toEqual([]);
+  });
+
   it('keeps redirects within the server behind it', async () => {
     const res = await fetch(`${guard.url}/away`, { redirect: 'manual' });
     expect(res.headers.get('location')).toBe('/here');

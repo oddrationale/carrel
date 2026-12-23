@@ -14,7 +14,8 @@ export interface AdminConfig {
   /** Server address, e.g. "https://carrel.example.com" (no /api/v1). */
   url: string;
   email: string;
-  password: string;
+  /** Not needed when `sign-in` has saved a session, e.g. on a server without passwords. */
+  password?: string;
   /** The Carrel config folder. */
   configDir: string;
   /** Deploy webhook of the hosting platform (`deploy`); it only starts a deploy of this app. */
@@ -84,7 +85,6 @@ export function loadConfig(
   const missing = [
     ['CARREL_URL', url],
     ['CARREL_EMAIL', email],
-    ['CARREL_PASSWORD', password],
   ]
     .filter(([, v]) => !v)
     .map(([k]) => k);
@@ -97,7 +97,7 @@ export function loadConfig(
   if (!/^https?:\/\//.test(url)) {
     throw new ConfigError(`CARREL_URL must start with http:// or https:// (got "${url}").`);
   }
-  const config: AdminConfig = { url, email, password, configDir: dir };
+  const config: AdminConfig = { url, email, ...(password ? { password } : {}), configDir: dir };
   const webhook = pick('CARREL_DEPLOY_WEBHOOK');
   if (webhook) config.deployWebhook = webhook;
   const branch = pick('CARREL_DEPLOY_BRANCH');

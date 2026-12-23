@@ -1,9 +1,14 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
-import type { BookDetail, Edition, Progress } from '@carrel/client';
-import { describe, expect, it } from 'vite-plus/test';
+import type { BookDetail, CarrelClient, Edition, Progress } from '@carrel/client';
+import { afterAll, describe, expect, it } from 'vite-plus/test';
 import { epubs, findLayouts, pickAudiobook, pickReadAlong } from '../src/live/choose.js';
+import { howToSignIn } from '../src/live/check.js';
 import { isFixedLayout } from '../src/live/epub.js';
 import { comparePlaces, formatChange, placesOf } from '../src/live/places.js';
+import { fileSessionStore } from '../src/session.js';
 
 const NOW = Date.parse('2026-06-10T12:00:00Z');
 const place = (
@@ -192,5 +197,30 @@ describe('fixed layouts', () => {
     const found = await findLayouts(epubs(books, NOW), slowFirst);
     expect(found.ordinary?.book.id).toBe('a');
     expect(found.fixed).toBeUndefined();
+  });
+});
+
+describe('signing in for the check', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'carrel-live-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const config = { url: 'https://x.example', email: 'a@example.com', configDir: dir };
+  const server = (signIn?: { password: boolean; email: boolean }) =>
+    ({ status: async () => ({ signIn }) }) as unknown as CarrelClient;
+  const off = { password: false, email: true };
+
+  it('uses the password where there is one and the server takes it', async () => {
+    const login = { email: 'a@example.com', password: 'pw' };
+    const withPassword = { ...config, password: 'pw' };
+    expect(await howToSignIn(server(), withPassword)).toEqual(login);
+    expect(await howToSignIn(server({ ...off, password: true }), withPassword)).toEqual(login);
+  });
+
+  it('otherwise the saved session of the admin CLI, and says how to get one', async () => {
+    const withPassword = { ...config, password: 'pw' };
+    await expect(howToSignIn(server(off), withPassword)).rejects.toThrow('sign-in');
+    await expect(howToSignIn(server(), config)).rejects.toThrow('sign-in');
+    fileSessionStore(config).save('saved-token');
+    expect(await howToSignIn(server(off), withPassword)).toBe('saved-token');
+    expect(await howToSignIn(server(), config)).toBe('saved-token');
   });
 });

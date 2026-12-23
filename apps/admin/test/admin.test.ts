@@ -362,6 +362,65 @@ describe('run', () => {
       env: { CARREL_CONFIG_DIR: '/nonexistent-carrel-config' },
     });
     expect(await run(['settings'], t.io)).toBe(2);
-    expect(t.err[0]).toContain('Missing CARREL_URL, CARREL_EMAIL, CARREL_PASSWORD');
+    expect(t.err[0]).toContain('Missing CARREL_URL, CARREL_EMAIL.');
+  });
+});
+
+describe('without a password', () => {
+  const noPassword = () => ({
+    url: 'https://carrel.example.com',
+    email: 'owner@example.com',
+    configDir: '/cfg',
+  });
+  const signedIn = {
+    token: 'fake-token',
+    user: { id: 'u', name: 'Owner', email: 'o@example.com' },
+  };
+
+  it('says how to sign in, also when the server doesn’t take the one there is', async () => {
+    const none = io(fakeServer({}).fetch, { config: noPassword });
+    expect(await run(['settings'], none.io)).toBe(1);
+    expect(none.err[0]).toContain('mise run admin -- sign-in');
+    const off = io((async () =>
+      Response.json(
+        { error: { code: 'passwords_off', message: 'Off' } },
+        { status: 403 },
+      )) as typeof fetch);
+    expect(await run(['settings'], off.io)).toBe(1);
+    expect(off.err[0]).toMatch(/turned off.*mise run admin -- sign-in/);
+  });
+
+  it('signs in with the code from an email, once, and goes on with that session', async () => {
+    const server = fakeServer({
+      'GET /settings': settings,
+      'POST /auth/login/email': { request: 'the-request' },
+      'POST /auth/login/email/code': signedIn,
+    });
+    const t = io(server.fetch, { config: noPassword, ask: async () => '123 456' });
+    expect(await run(['sign-in'], t.io)).toBe(0);
+    expect(await run(['settings'], t.io)).toBe(0);
+    expect(server.calls.map((c) => c.path)).toEqual([
+      '/auth/login/email',
+      '/auth/login/email/code',
+      '/settings',
+    ]);
+    expect(server.calls[0]!.body).toEqual({ email: 'owner@example.com' });
+    expect(server.calls[1]!.body).toEqual({
+      request: 'the-request',
+      code: '123 456',
+      deviceName: 'Carrel admin CLI',
+      kind: 'device',
+    });
+    expect(server.calls[2]!.auth).toBe('Bearer fake-token');
+    expect(t.out.join()).not.toContain('fake-token');
+  });
+
+  it('signs in with a one-time code from the server, instead of an ended session', async () => {
+    const server = fakeServer({ 'POST /auth/code': signedIn });
+    const t = io(server.fetch, { config: noPassword }, memorySessionStore('old-token'));
+    expect(await run(['sign-in', 'ABCD-EFGH-JKMN'], t.io)).toBe(0);
+    expect(server.calls).toHaveLength(1);
+    expect(server.calls[0]).toMatchObject({ auth: null, body: { code: 'ABCD-EFGH-JKMN' } });
+    expect(t.store.token).toBe('fake-token');
   });
 });

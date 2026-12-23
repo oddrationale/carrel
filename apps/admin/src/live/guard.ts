@@ -12,7 +12,8 @@
  * the cookie on the way to the server, and the browser never gets a cookie or a token it could use.
  *
  * What a check still changes on the server: its own session, which signing in makes and signing out
- * removes. And GET /books/:id gives a book an empty deck if it has none, but adding a book already does.
+ * removes. On a server without passwords it borrows the admin CLI's session instead (`borrow`), and then signing
+ * in and out are refused too. And GET /books/:id gives a book an empty deck if it has none, but adding a book already does.
  */
 import {
   Agent as HttpAgent,
@@ -80,6 +81,8 @@ export interface Guard {
   refused: Map<string, number>;
   /** Everything passed on that wasn't GET or HEAD. */
   changes: string[];
+  /** Use this session, which isn't the check's own: from now on only GET and HEAD pass. */
+  borrow(token: string): void;
   /** Whether a sign-in went through, so that there is a session to end. */
   signedIn(): boolean;
   /** Waits until nothing has come in for `ms` and no sign-in is under way. */
@@ -94,6 +97,7 @@ export async function startGuard(target: string): Promise<Guard> {
   const refused = new Map<string, number>();
   const changes: string[] = [];
   let session: string | null = null;
+  let borrowed = false;
   let own: string[] = [];
   let lastSeen = Date.now();
   let signingIn = 0;
@@ -192,7 +196,8 @@ export async function startGuard(target: string): Promise<Guard> {
     const method = req.method ?? '';
     const path = pathOf(req);
     if (path === null) return refuse(res, `${method} another address`);
-    if (!allowed(method, path)) return refuse(res, shapeOf(method, path));
+    if (!allowed(method, path) || (borrowed && method === 'POST'))
+      return refuse(res, shapeOf(method, path));
     if (method !== 'POST' || path === LOGOUT) return forward(req, res, path);
     void readAll(req, MAX_BODY).then(
       (data) => {
@@ -229,7 +234,11 @@ export async function startGuard(target: string): Promise<Guard> {
     },
     refused,
     changes,
-    signedIn: () => session !== null,
+    borrow(token) {
+      session = token;
+      borrowed = true;
+    },
+    signedIn: () => session !== null && !borrowed,
     async quiet(ms = 500) {
       while (signingIn > 0 || Date.now() - lastSeen < ms)
         await new Promise((r) => setTimeout(r, 50));

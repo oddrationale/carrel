@@ -74,7 +74,15 @@ describe('loadConfig', () => {
   it('names what is missing and where to put it', () => {
     expect(() =>
       loadConfig({ CARREL_CONFIG_DIR: '/cfg', CARREL_URL: 'https://x.example' }, () => null),
-    ).toThrow(/Missing CARREL_EMAIL, CARREL_PASSWORD.*\/cfg\/admin\.env/);
+    ).toThrow(/Missing CARREL_EMAIL\..*\/cfg\/admin\.env/);
+  });
+
+  it('does without a password', () => {
+    const cfg = loadConfig(
+      { CARREL_CONFIG_DIR: '/cfg', CARREL_URL: 'https://x.example', CARREL_EMAIL: 'a@example.com' },
+      () => null,
+    );
+    expect(cfg).toEqual({ url: 'https://x.example', email: 'a@example.com', configDir: '/cfg' });
   });
 
   it('rejects a URL without a scheme', () => {

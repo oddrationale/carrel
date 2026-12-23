@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createClient, type BookDetail, type CarrelClient } from '@carrel/client';
 import { chromium, type Browser } from 'playwright-core';
 import { ConfigError, loadConfig, type AdminConfig } from '../config.js';
+import { fileSessionStore } from '../session.js';
 import { epubs, findLayouts, isRecent, pickAudiobook, pickReadAlong } from './choose.js';
 import { DEVICE_NAME, LOGIN, LOGOUT, startGuard, type Guard } from './guard.js';
 import { comparePlaces, formatChange, placesOf, type Places } from './places.js';
@@ -40,6 +41,7 @@ Looks at the live server in a headless browser without changing anything, in abo
   --titles   Say which books were opened (by default only the start of their ids)
 
 Server and login: CARREL_URL, CARREL_EMAIL and CARREL_PASSWORD, or admin.env (see mise run admin -- --help).
+Without a password, or when the server doesn't take any, it uses the session of \`mise run admin -- sign-in\`.
 Screenshots: data/live-check/ (they show the library).`;
 
 /** After this the check stops, signs out and fails. */
@@ -61,7 +63,7 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
   const started = Date.now();
   const lines: { mark: Mark; name: string; detail: string }[] = [];
   const secrets: [string, string][] = [
-    [config.password, '<password>'],
+    ...(config.password ? [[config.password, '<password>'] as [string, string]] : []),
     [config.email, '<email>'],
     [new URL(config.url).origin, '<server>'],
     [new URL(config.url).host, '<server>'],
@@ -107,6 +109,15 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
       await client.healthz();
       return 'ok';
     });
+    const login = await howToSignIn(client, config);
+    if (typeof login === 'string') {
+      secrets.push([login, '<session>']);
+      guard.borrow(login);
+      // (Said here, or it would only show as a page that never fills.)
+      await client.me().catch(() => {
+        throw new Error('The saved session has ended. Run `mise run admin -- sign-in` first.');
+      });
+    }
     await step('mcp without a token', () => mcpRefuses(config.url));
 
     browser = await chromium.launch({
@@ -128,12 +139,12 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
       tab,
       problems,
       'library',
-      (page) => signInAndLibrary(page, base, config),
+      (page) => signInAndLibrary(page, base, typeof login === 'string' ? null : login),
       // The app asks who is signed in before anyone is.
       (m) => /status of 401/.test(m.text()) && m.location().url.endsWith('/api/v1/me'),
     );
     report(signedIn);
-    if (!guard.signedIn()) throw new Error('not signed in');
+    if (typeof login !== 'string' && !guard.signedIn()) throw new Error('not signed in');
 
     // Before any book is opened. Without this there is no proof afterwards, so nothing gets opened.
     const books = await allBooks(client);
@@ -263,6 +274,20 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
       `Screenshots: ${OUT}`,
   );
   return failed === 0;
+}
+
+/** The login, or the admin CLI's saved session when there is no password or the server doesn't take it. */
+export async function howToSignIn(
+  client: CarrelClient,
+  config: AdminConfig,
+): Promise<{ email: string; password: string } | string> {
+  const { signIn } = await client.status();
+  const { email, password } = config;
+  if (password && signIn?.password !== false) return { email, password };
+  const saved = fileSessionStore(config).load();
+  if (!saved)
+    throw new Error('It takes no password here. Run `mise run admin -- sign-in` once first.');
+  return saved;
 }
 
 /** Every book with its editions and their places. */

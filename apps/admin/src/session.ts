@@ -2,6 +2,7 @@
  * The admin CLI keeps one device session and reuses it, instead of signing in for every command (the
  * server allows 5 sign-ins a minute, and each sign-in adds a device session). The token is saved next
  * to the login in the config folder, readable only by the owner. `mise run admin -- logout` ends it.
+ * On a server without passwords `sign-in` makes it, with a code from an email or from the server.
  */
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

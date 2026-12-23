@@ -5,13 +5,15 @@
  *
  * Signs in as the owner once and reuses that device session (see session.ts). The server URL and
  * login come from CARREL_URL / CARREL_EMAIL / CARREL_PASSWORD or ~/.config/carrel/admin.env (see
- * config.ts). Read-only except `backup` (makes a backup), `deploy` and `logout`.
+ * config.ts); without a password, `sign-in` asks for a code. Read-only except `backup` (makes a backup),
+ * `deploy`, `sign-in` and `logout`.
  */
 import { createWriteStream, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 import { ApiError, createClient, type Backup, type CarrelClient } from '@carrel/client';
 import { ConfigError, DEPLOY_FILE, loadConfig, type AdminConfig, type Env } from './config.js';
@@ -50,6 +52,8 @@ Commands:
   trash             Books in the trash
   deploy            Deploy the server through the hosting platform's deploy webhook and wait for it
                     (refuses while jobs run unless --force; --no-wait returns once it has started)
+  sign-in [code]    Sign in without a password: sends an email and asks for its 6-digit code, or takes a
+                    one-time code or link (\`sign-in-link\` on the server makes one)
   logout            End the CLI's saved session
 
 Options:
@@ -61,8 +65,9 @@ Options:
   --help            Show this help
 
 Login: CARREL_URL, CARREL_EMAIL and CARREL_PASSWORD from the environment, or KEY=value lines in
-admin.env in CARREL_CONFIG_DIR (default ~/.config/carrel). The CLI signs in once and keeps its
-session token in admin-session.json in the same folder. \`deploy\` also needs CARREL_DEPLOY_WEBHOOK
+admin.env in CARREL_CONFIG_DIR (default ~/.config/carrel). Leave the password out when the server
+doesn't take any, and use sign-in once. The CLI keeps its session token in admin-session.json in the
+same folder; it ends after 90 days without use. \`deploy\` also needs CARREL_DEPLOY_WEBHOOK
 (and CARREL_DEPLOY_BRANCH if it isn't main), from the environment, admin.env or dokploy.env.`;
 
 export interface Io {
@@ -70,6 +75,8 @@ export interface Io {
   out: (text: string) => void;
   err: (text: string) => void;
   fetch?: typeof fetch;
+  /** sign-in: asks for the code. */
+  ask?: (question: string) => Promise<string>;
   /** deploy: reads the commit to deploy (default: git), waits and tells time (tests fake these). */
   git?: (branch: string) => Commit | null;
   sleep?: (ms: number) => Promise<void>;
@@ -331,7 +338,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     (args.help ? io.out : io.err)(USAGE);
     return args.help ? 0 : 2;
   }
-  if (!Object.hasOwn(COMMANDS, args.command) && args.command !== 'logout') {
+  if (!Object.hasOwn(COMMANDS, args.command) && !['logout', 'sign-in'].includes(args.command)) {
     io.err(`Unknown command "${args.command}".\n\n${USAGE}`);
     return 2;
   }
@@ -362,15 +369,32 @@ export async function run(argv: string[], io: Io): Promise<number> {
     getToken: () => token,
     fetch: io.fetch,
   });
-  const signIn = async () => {
-    const auth = await client.login({
-      email: config.email,
-      password: config.password,
-      deviceName: 'Carrel admin CLI',
-      kind: 'device',
-    });
+  const device = { deviceName: 'Carrel admin CLI', kind: 'device' } as const;
+  const keep = (auth: { token: string }) => {
     token = auth.token;
     session.save(token);
+  };
+  const signIn = async () => {
+    const { email, password } = config;
+    if (!password) throw new UsageError(`Not signed in. ${HOW_TO_SIGN_IN}`, 1);
+    try {
+      keep(await client.login({ email, password, ...device }));
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'passwords_off')
+        throw new UsageError(`Passwords are turned off on this server. ${HOW_TO_SIGN_IN}`, 1);
+      throw e;
+    }
+  };
+  const signInWithCode = async () => {
+    const given = args.positionals.join(' ');
+    // (Whatever was saved isn't sent along.)
+    token = null;
+    if (given) return keep(await client.signInWithCode({ code: given, ...device }));
+    const { request } = await client.askForEmail({ email: config.email });
+    const code = await (io.ask ?? askInTerminal)(
+      'If CARREL_EMAIL can sign in there, an email is on its way. Its 6-digit code: ',
+    );
+    keep(await client.signInWithEmailCode({ request, code, ...device }));
   };
 
   try {
@@ -378,6 +402,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (token) await client.logout().catch(ignoreUnauthorized);
       session.clear();
       io.out('Signed out.');
+      return 0;
+    }
+    if (args.command === 'sign-in') {
+      await signInWithCode();
+      io.out('Signed in. The session is saved.');
       return 0;
     }
     const command = COMMANDS[args.command]!;
@@ -409,6 +438,17 @@ export async function run(argv: string[], io: Io): Promise<number> {
       return 1;
     }
     throw e;
+  }
+}
+
+const HOW_TO_SIGN_IN = 'Run `mise run admin -- sign-in` once; it asks for a code from an email.';
+
+async function askInTerminal(question: string): Promise<string> {
+  const terminal = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return await terminal.question(question);
+  } finally {
+    terminal.close();
   }
 }
 

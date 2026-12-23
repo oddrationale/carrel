@@ -78,19 +78,22 @@ function must(ok: unknown, message: string): asserts ok {
 export async function signInAndLibrary(
   page: Page,
   base: string,
-  login: { email: string; password: string },
+  /** Null when the guard has a session already. */
+  login: { email: string; password: string } | null,
 ): Promise<string> {
   await page.goto(`${base}/`);
-  await page.fill('#email', login.email);
-  await page.fill('#password', login.password);
-  await page.click('button[type=submit]');
-  const alert = page.getByRole('alert').first();
-  await Promise.race([
-    page.waitForURL((u) => u.pathname === '/'),
-    alert.waitFor().then(async () => {
-      throw new Error(`Signing in failed: ${await alert.innerText()}`);
-    }),
-  ]);
+  if (login) {
+    await page.fill('#email', login.email);
+    await page.fill('#password', login.password);
+    await page.click('button[type=submit]');
+    const alert = page.getByRole('alert').first();
+    await Promise.race([
+      page.waitForURL((u) => u.pathname === '/'),
+      alert.waitFor().then(async () => {
+        throw new Error(`Signing in failed: ${await alert.innerText()}`);
+      }),
+    ]);
+  }
   const tiles = page.locator('.cv-slot');
   await tiles.first().waitFor();
   const covers = () =>

@@ -64,6 +64,8 @@ mise run emulator:ui -- texts                  # read or tap the Android app on 
 `mise run admin` reads the server address and owner login from `CARREL_URL`, `CARREL_EMAIL` and
 `CARREL_PASSWORD`, or from `~/.config/carrel/admin.env`; `mise run deploy` also needs
 `CARREL_DEPLOY_WEBHOOK` (there or in `~/.config/carrel/dokploy.env`). Never put those values in the repo.
+On a server with passwords turned off, the owner runs `mise run admin -- sign-in` once instead; it asks for the
+code from an email, and `check:live` then uses the session it saves.
 Deploying restarts the owner's server: only deploy when the owner asks.
 
 **Check the live server in a browser only with `mise run check:live`**, after each release for example. Never

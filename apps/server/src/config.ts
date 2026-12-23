@@ -2,6 +2,8 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
+import { EmailAddress } from '@carrel/shared';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** apps/server (works from src/ under tsx and from dist/ when built) */
@@ -66,6 +68,20 @@ export interface Config {
   maxUploadBytes?: number;
   /** Skill folders offered to agents over MCP (SKILLS_DIR); default the repo's `skills/` folder. */
   skillsDir?: string;
+  /** How to send email (SMTP_*, MAIL_FROM). Without it nobody can sign in by email. */
+  mail?: MailConfig;
+  /** What is wrong with those settings, for the owner. Then `mail` isn't set. */
+  mailProblem?: string;
+}
+
+export interface MailConfig {
+  host: string;
+  port: number;
+  auth?: { user: string; pass: string };
+  from: { name: string; address: string };
+  /** Tests only: a certificate to trust, and less patience. */
+  ca?: string;
+  timeoutMs?: number;
 }
 
 export interface S3Config {
@@ -110,6 +126,49 @@ export function s3FromEnv(
     secretAccessKey,
     prefix: prefix.replace(/^\/+/, ''),
     pathStyle: bool(env[`${name}_PATH_STYLE`], true),
+  };
+}
+
+/**
+ * Email, from SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD and MAIL_FROM. None of them: no email. Something
+ * missing or wrong: no email either, and `mailProblem` says what. It never holds a value, only names.
+ */
+export function mailFromEnv(env: NodeJS.ProcessEnv): Pick<Config, 'mail' | 'mailProblem'> {
+  const [host, portText, user, pass, fromText] = (
+    ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM'] as const
+  ).map((name) => env[name]?.trim() ?? '') as [string, string, string, string, string];
+  if (!host && !user && !pass && !fromText) return {};
+  const problem = (what: string) => ({
+    mailProblem: `Email is off: ${what} Fix it in the server’s settings and start Carrel again.`,
+  });
+
+  const missing = [
+    ...(host ? [] : ['SMTP_HOST']),
+    ...(fromText ? [] : ['MAIL_FROM']),
+    ...(user && !pass ? ['SMTP_PASSWORD'] : []),
+    ...(pass && !user ? ['SMTP_USER'] : []),
+  ];
+  if (missing.length)
+    return problem(`${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} missing.`);
+  if (!/^[a-z0-9.-]+$/i.test(host) && !isIP(host))
+    return problem('SMTP_HOST isn’t the name of a mail server, such as smtp.example.com.');
+  const port = portText ? Number(portText) : 587;
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    return problem('SMTP_PORT isn’t a port. It’s usually 465 or 587.');
+  // `Carrel <carrel@example.com>`, with or without quotes (some platforms keep those of a .env file).
+  const from = /^(?:"?([^"<>]*?)"?\s*<([^<>]+)>|([^<>\s]+))$/.exec(
+    fromText.replace(/^(["'])(.*)\1$/, '$2').trim(),
+  );
+  const address = EmailAddress.safeParse(from?.[2] ?? from?.[3]);
+  if (!address.success)
+    return problem('MAIL_FROM isn’t a sender, such as Carrel <carrel@example.com>.');
+  return {
+    mail: {
+      host,
+      port,
+      ...(user ? { auth: { user, pass } } : {}),
+      from: { name: from?.[1] || 'Carrel', address: address.data },
+    },
   };
 }
 
@@ -192,6 +251,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       env.UPLOAD_DIR ?? path.join(env.LIBRARY_DIR ?? '/data/library', '.carrel-uploads'),
     ),
     maxUploadBytes: int(env.UPLOAD_MAX_MB, 4096) * 1024 * 1024,
+    ...mailFromEnv(env),
     skillsDir: path.resolve(
       env.SKILLS_DIR ?? firstExisting([path.resolve(SERVER_ROOT, '../../skills'), '/app/skills']),
     ),

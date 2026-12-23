@@ -61,7 +61,14 @@ services:
     command: ['node', 'apps/server/dist/index.js', 'server']
     restart: unless-stopped
     init: true
-    environment: *carrel-env
+    environment:
+      <<: *carrel-env
+      # Sending email, for signing in without a password (optional). The worker doesn't need these.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - carrel-library:/data/library
       - ${SOURCES_PATH:-carrel-sources}:/data/sources

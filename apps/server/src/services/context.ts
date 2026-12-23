@@ -1,6 +1,7 @@
 import type postgres from 'postgres';
 import type { Config } from '../config.js';
 import type { EventHub } from '../lib/events.js';
+import type { Mailer } from './mail.js';
 import type { OpenStreams } from './open-streams.js';
 
 /**
@@ -16,6 +17,8 @@ export interface AppCtx {
   hub?: EventHub;
   /** What is being sent or received now; the server has it. */
   streams?: OpenStreams;
+  /** Sends email; the server has it when that is set up. */
+  mailer?: Mailer;
   /** What setting up a new server asks for. A new one at each start. */
   setupCode?: string;
   /** pg-boss sender (server enqueues scans); set when available */

@@ -507,7 +507,20 @@ export const StatusResponse = z.object({
   apiLevel: z.number().int().optional(),
   /** Addition: the lowest app API level the server accepts. */
   minAppApiLevel: z.number().int().optional(),
+  /** Addition (level 3): how people sign in here. Servers from before it take passwords only. */
+  signIn: z.object({ password: z.boolean(), email: z.boolean() }).optional(),
 });
+
+/**
+ * An email address as Carrel keeps it: plain ASCII, so that no other letter can look or count like one of these
+ * (the Kelvin sign becomes a k in lower case), and in lower case.
+ */
+export const EmailAddress = z
+  .string()
+  .trim()
+  .max(254)
+  .email()
+  .transform((a) => a.toLowerCase());
 
 const newPassword = z.string().min(10).max(1024);
 const deviceName = z.string().max(200);
@@ -551,7 +564,11 @@ export const DevicesResponse = z.object({ items: z.array(Device) });
 export const ChangePasswordRequest = z.object({
   currentPassword: z.string().min(1).max(1024),
   newPassword,
+  /** Addition (level 3): also end every connection of agents and scripts */
+  disconnectAgents: z.boolean().optional(),
 });
+/** Addition (level 3) */
+export const SignOutOthersRequest = z.object({ disconnectAgents: z.boolean().optional() });
 
 /** Sign in with a one-time code, typed or from a link. */
 export const CodeSignInRequest = z.object({
@@ -561,6 +578,50 @@ export const CodeSignInRequest = z.object({
   deviceName: deviceName.optional(),
   kind: SessionKind.optional(),
 });
+
+// ---------------------------------------------------------------- Email (level 3)
+
+/**
+ * The answer to asking for a code by email, the same whether or not one was sent. The 6-digit code in that email
+ * only works together with `request`, so only for whoever asked. Asking again with it keeps codes sent before
+ * working on the same screen.
+ */
+export const EmailCodeResponse = z.object({ request: z.string() });
+const request = z.string().max(100);
+const shortCode = z.string().min(1).max(20);
+
+/** Ask for an email to sign in with. */
+export const EmailSignInRequest = z.object({ email: EmailAddress, request: request.optional() });
+export const EmailCodeSignInRequest = z.object({
+  request,
+  code: shortCode,
+  deviceName: deviceName.optional(),
+  kind: SessionKind.optional(),
+});
+
+/** Send a code to one's own address, as a test, or to a new one, which replaces it once the code comes back. */
+export const ConfirmEmailRequest = z.object({ email: EmailAddress, request: request.optional() });
+export const ConfirmEmailCodeRequest = z.object({ request, code: shortCode });
+
+/** GET /auth/sign-in: one's address, and how signing in works here. */
+export const SignInSettings = z.object({
+  email: z.string(),
+  /** A code sent to it has come back */
+  emailConfirmed: z.boolean(),
+  /** Has signed in with an email to it */
+  emailUsed: z.boolean(),
+  /** Runs this server, and may turn passwords off */
+  owner: z.boolean(),
+  /** The server can send email */
+  canSend: z.boolean(),
+  /** For the owner: what is wrong with the email settings, or with the last email */
+  problem: z.string().optional(),
+  /** Passwords work now */
+  passwords: z.boolean(),
+  /** Set to off. They still work while the server can't send email. */
+  passwordsOff: z.boolean(),
+});
+export const PasswordsRequest = z.object({ on: z.boolean() });
 
 /** An address for one file or cover that works without signing in, for an hour or until this device signs out. */
 export const MediaLink = z.object({ url: z.string(), expiresAt: isoTime });
@@ -1156,6 +1217,14 @@ export type Device = z.infer<typeof Device>;
 export type DevicesResponse = z.infer<typeof DevicesResponse>;
 export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequest>;
 export type CodeSignInRequest = z.infer<typeof CodeSignInRequest>;
+export type SignOutOthersRequest = z.infer<typeof SignOutOthersRequest>;
+export type EmailCodeResponse = z.infer<typeof EmailCodeResponse>;
+export type EmailSignInRequest = z.infer<typeof EmailSignInRequest>;
+export type EmailCodeSignInRequest = z.infer<typeof EmailCodeSignInRequest>;
+export type ConfirmEmailRequest = z.infer<typeof ConfirmEmailRequest>;
+export type ConfirmEmailCodeRequest = z.infer<typeof ConfirmEmailCodeRequest>;
+export type SignInSettings = z.infer<typeof SignInSettings>;
+export type PasswordsRequest = z.infer<typeof PasswordsRequest>;
 export type MediaLink = z.infer<typeof MediaLink>;
 export type LibraryHome = z.infer<typeof LibraryHome>;
 export type TrashItem = z.infer<typeof TrashItem>;

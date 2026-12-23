@@ -369,8 +369,8 @@ importers:
         specifier: ^12.0.0
         version: 12.0.0
       nodemailer:
-        specifier: 10.6.2
-        version: 10.6.2
+        specifier: 10.6.7
+        version: 10.6.7
       pdf-lib:
         specifier: ^1.17.1
         version: 1.17.1
@@ -4051,8 +4051,8 @@ packages:
     resolution: {integrity: sha512-y/7KPRPlbPTIQqq+nXYiP3FPcnKP/9jGrMDENgjy72T2S6XhtnSjry0wbQhi7h/CR5BuR5Q4gN7zURnq9BEWIA==}
     engines: {node: '>=18'}
 
-  nodemailer@10.6.2:
-    resolution: {integrity: sha512-YZFYjE+wUnu1/lCmB/maoHrU2S1WEsHX+1+91CBX4YCEuvr+Gh/ZJ0GWlaaUJ0iMfzKwYEBXfOK4YO5QLEbRMw==}
+  nodemailer@10.6.7:
+    resolution: {integrity: sha512-oM3qCUHeOdWD7Y88IymeI/zl33dbg585hKl49e1inGhb5Z9fSOGSdrXXTCkbw6389t6Dhwf369nyF1z2tGnvLQ==}
     engines: {node: '>=20.0.0'}
 
   non-error@0.1.0:
@@ -8470,7 +8470,7 @@ snapshots:
 
   node-releases@2.0.70: {}
 
-  nodemailer@10.6.2: {}
+  nodemailer@10.6.7: {}
 
   non-error@0.1.0: {}
 

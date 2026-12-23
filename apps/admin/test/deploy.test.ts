@@ -20,6 +20,7 @@ function fakes(opts: {
   timeline?: (StatusResponse | 'down')[];
   jobs?: Job[];
   backups?: Backup[];
+  offsite?: boolean;
   webhook?: { status: number; body: string };
 }) {
   const lines: string[] = [];
@@ -35,7 +36,7 @@ function fakes(opts: {
       return next;
     },
     activeJobs: async () => opts.jobs ?? [],
-    backups: async () => opts.backups ?? [],
+    backups: async () => ({ items: opts.backups ?? [], offsite: opts.offsite ?? false }),
     commit: () => ({ sha: 'abc1234def5678', subject: 'Fix the player' }),
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       called = true;
@@ -103,6 +104,29 @@ describe('deploy', () => {
     const old = fakes({ backups: [backup('running', -7 * 3_600_000), backup('done', 0)] });
     await deploy({ ...options, wait: false }, old.deps);
     expect(old.posts).toHaveLength(1);
+  });
+
+  it('refuses until the copy of a backup is in the bucket, or it is clear that it won’t be', async () => {
+    const made = (minutesAgo: number, change: Partial<Backup> = {}) => {
+      const at = new Date(-minutesAgo * 60_000).toISOString();
+      return {
+        status: 'done',
+        createdAt: at,
+        finishedAt: at,
+        uploaded: false,
+        ...change,
+      } as Backup;
+    };
+    const posts = async (backup: Backup, offsite = true) => {
+      const f = fakes({ backups: [backup], offsite });
+      await deploy({ ...options, wait: false }, f.deps).catch(() => {});
+      return f.posts.length;
+    };
+    expect(await posts(made(1))).toBe(0);
+    expect(await posts(made(1), false)).toBe(1);
+    expect(await posts(made(1, { uploaded: true }))).toBe(1);
+    expect(await posts(made(1, { uploadError: 'no' }))).toBe(1);
+    expect(await posts(made(11))).toBe(1);
   });
 
   it('refuses while jobs are running, before calling the webhook, unless forced', async () => {

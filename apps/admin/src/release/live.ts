@@ -173,8 +173,8 @@ async function quiet(deps: LiveDeps) {
   let told = '';
   for (;;) {
     const kinds = (await deps.admin<Job[]>('jobs')).map((j) => j.kind as string);
-    const { items } = await deps.admin<BackupsResponse>('backups');
-    if (backupRunning(items, deps.now())) kinds.push('backup');
+    const backups = await deps.admin<BackupsResponse>('backups');
+    if (backupRunning(backups, deps.now())) kinds.push('backup');
     if (!kinds.length) return;
     const what = `${kinds.length === 1 ? 'a job' : `${kinds.length} jobs`} to finish (${[...new Set(kinds)].join(', ')})`;
     if (deps.now() > end)
@@ -194,17 +194,16 @@ async function workSince(deps: LiveDeps, time: string): Promise<string[]> {
   return [...new Set(since.map((j) => j.kind))];
 }
 
-/** The server's own backup may have started since: the deploy would be refused. Usually takes seconds. */
+/** The first backup may still be on its way to the bucket, or the server started one of its own. Takes seconds. */
 async function backupDone(deps: LiveDeps) {
   const end = deps.now() + 10 * MINUTE;
   for (let told = false; ; told = true) {
-    const { items } = await deps.admin<BackupsResponse>('backups');
-    if (!backupRunning(items, deps.now())) return;
+    if (!backupRunning(await deps.admin<BackupsResponse>('backups'), deps.now())) return;
     if (deps.now() > end)
       throw new Stop(
-        'The server has been making a backup for 10 minutes, so nothing was deployed. Look with `mise run admin -- backups`, and run this again when it is done.',
+        'The server has been busy with a backup for 10 minutes, so nothing was deployed. Look with `mise run admin -- backups`, and run this again when it is done.',
       );
-    if (!told) deps.say('The server is making a backup of its own. Waiting for it…');
+    if (!told) deps.say('Waiting for the server to finish a backup…');
     await deps.sleep(5000);
   }
 }

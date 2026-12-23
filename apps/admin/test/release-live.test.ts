@@ -280,7 +280,7 @@ describe('going live', () => {
   it('waits for a backup that the server starts after the first one', async () => {
     const { go, did, lines } = world({ ownBackup: 2, ownBackupLater: true });
     await go();
-    expect(lines.filter((l) => l.includes('of its own'))).toHaveLength(1);
+    expect(lines.filter((l) => l.includes('finish a backup'))).toHaveLength(1);
     expect(did).toEqual([...ALL, 'update']);
     const stuck = world({ ownBackup: 1000, ownBackupLater: true });
     await expect(stuck.go()).rejects.toThrow('nothing was deployed');

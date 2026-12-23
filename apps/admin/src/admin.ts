@@ -308,7 +308,7 @@ const COMMANDS: Record<string, Command> = {
         {
           status: () => client.status(),
           activeJobs: async () => (await client.jobs(true)).items,
-          backups: async () => (await client.backups()).items,
+          backups: () => client.backups(),
           commit: io.git ?? gitCommit,
           fetch: io.fetch ?? globalThis.fetch,
           sleep: io.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),

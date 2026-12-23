@@ -7,7 +7,7 @@
  * expects (it checks the branch and shows the commit message in its deployment list).
  */
 import { execFileSync } from 'node:child_process';
-import type { Backup, Job, StatusResponse } from '@carrel/client';
+import type { BackupsResponse, Job, StatusResponse } from '@carrel/client';
 
 export interface Commit {
   sha: string;
@@ -17,7 +17,7 @@ export interface Commit {
 export interface DeployDeps {
   status: () => Promise<StatusResponse>;
   activeJobs: () => Promise<Job[]>;
-  backups: () => Promise<Backup[]>;
+  backups: () => Promise<Pick<BackupsResponse, 'items' | 'offsite'>>;
   commit: (branch: string) => Commit | null;
   fetch: typeof fetch;
   sleep: (ms: number) => Promise<void>;
@@ -71,12 +71,21 @@ export function formatDuration(ms: number): string {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
-/** Whether a backup is being made. One that was cut off says so forever: like the server, not after 6 hours. */
-export const backupRunning = (backups: Backup[], now: number) =>
-  backups.some(
-    (b) =>
-      ['queued', 'running'].includes(b.status) && now - Date.parse(b.createdAt) < 6 * 3_600_000,
+/**
+ * Whether a backup is being made, or copied to the bucket: it is "done" before that. One that was cut off stays
+ * as it is, so after a while it doesn't count: 6 hours for making it, like on the server, 10 minutes for the copy.
+ */
+export function backupRunning(
+  { items, offsite }: Pick<BackupsResponse, 'items' | 'offsite'>,
+  now: number,
+): boolean {
+  const minutesSince = (time: string) => (now - Date.parse(time)) / 60_000;
+  return items.some((b) =>
+    b.status === 'done'
+      ? offsite && !b.uploaded && !b.uploadError && minutesSince(b.finishedAt ?? b.createdAt) < 10
+      : b.status !== 'failed' && minutesSince(b.createdAt) < 6 * 60,
   );
+}
 
 export async function deploy(opts: DeployOptions, deps: DeployDeps): Promise<DeployResult> {
   const host = webhookHost(opts.webhook);
@@ -93,8 +102,8 @@ export async function deploy(opts: DeployOptions, deps: DeployDeps): Promise<Dep
   // gets 5 s to finish, then a scan is done again; a backup isn't, and blocks new ones for up to 6 hours.
   // With --force also when the server is down and can't say.
   const [jobs, backups] = await Promise.all([deps.activeJobs(), deps.backups()]).catch(
-    (e: unknown): [Job[], Backup[]] => {
-      if (opts.force) return [[], []];
+    (e: unknown): [Job[], Pick<BackupsResponse, 'items' | 'offsite'>] => {
+      if (opts.force) return [[], { items: [], offsite: false }];
       throw e;
     },
   );

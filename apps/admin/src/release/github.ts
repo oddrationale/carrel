@@ -13,7 +13,7 @@ export class GitHubError extends Error {
 }
 
 export interface GitHub {
-  api<T>(method: string, path: string, body?: unknown): Promise<T>;
+  api<T>(this: void, method: string, path: string, body?: unknown): Promise<T>;
   graphql<T>(query: string, variables: Record<string, unknown>): Promise<T>;
 }
 

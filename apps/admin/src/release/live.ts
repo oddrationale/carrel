@@ -3,7 +3,7 @@
  *
  *   mise run release:live                     the release this checkout is at (git switch --detach v0.5.0)
  *   mise run release:live -- --dry-run        what it would do; changes nothing
- *   mise run release:live -- --back           the version that ran before (or --back=0.4.0)
+ *   mise run release:live -- --back           the version that ran before
  *   mise run release:live -- --accept=<what>  go on after a stop, when you have looked at what it named
  *
  * The hosting platform follows the branch `live`. This moves that branch to the release's commit, where
@@ -14,9 +14,8 @@
  * Server, login and webhook come from the config folder (config.ts). Everything printed goes through `hide`.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Backup, BackupsResponse, Job, StatusResponse } from '@carrel/client';
 import { run as runAdmin } from '../admin.js';
@@ -37,8 +36,7 @@ export class Stop extends Error {}
 
 export interface Options {
   dryRun: boolean;
-  /** Go back: to this version, or '' for the one before */
-  back?: string;
+  back?: boolean;
   accept: string[];
 }
 
@@ -51,13 +49,12 @@ export interface ServedUpdate {
 export interface State {
   /** The commit that ran before */
   from: string;
-  /** Going back only: the commit it goes to */
-  to?: string;
+  back?: 'started' | 'done';
+  runtime?: string;
+  publishing?: boolean;
   /** The backup from just before */
   backup?: string;
-  rehearsed?: boolean;
   compared?: boolean;
-  looked?: boolean;
   /** What phones got before */
   update?: ServedUpdate | null;
   done?: boolean;
@@ -82,11 +79,9 @@ const short = (sha: string) => sha.slice(0, 7);
 export function parseOptions(argv: string[]): Options | null {
   const options: Options = { dryRun: false, accept: [] };
   for (const a of argv) {
-    const version = /^--back=v?(\d+\.\d+\.\d+)$/.exec(a)?.[1];
     if (a === '--') continue;
     else if (a === '--dry-run') options.dryRun = true;
-    else if (a === '--back') options.back = '';
-    else if (version) options.back = version;
+    else if (a === '--back') options.back = true;
     else if (/^--accept=[a-z_]+(,[a-z_]+)*$/.test(a)) options.accept.push(...a.slice(9).split(','));
     else return null;
   }
@@ -108,6 +103,8 @@ async function readRelease(deps: LiveDeps, version: string): Promise<ReleaseFact
   const facts = (await res.json()) as ReleaseFacts;
   if (facts.version !== version) throw new Stop(`release.json is for ${facts.version}.`);
 
+  if (facts.image !== `ghcr.io/${REPO}` || !/^[a-f0-9]{40}$/.test(facts.android.runtimeVersion))
+    throw new Stop('Unexpected image or app fingerprint in release.json.');
   const path = facts.image.replace(/^ghcr\.io\//, '');
   const auth = await deps.fetch(`https://ghcr.io/token?scope=repository:${path}:pull`);
   const { token } = (auth.ok ? await auth.json() : {}) as { token?: string };
@@ -152,12 +149,15 @@ export async function servedUpdate(
   if (res.status === 204) return null;
   if (!res.ok) throw new Stop(`Expo answered ${res.status}. Try again later.`);
   const part = /name="manifest"[^]*?\r?\n\r?\n(\{.*\})\r?\n/.exec(await res.text())?.[1];
-  if (!part) return null; // Told to go back to what the app came with.
+  if (!part) throw new Stop('Expo sent no release manifest. Check the production channel.');
   const manifest = JSON.parse(part) as {
     metadata: { updateGroup: string };
     extra: { expoClient: { version: string } };
   };
-  return { version: manifest.extra.expoClient.version, group: manifest.metadata.updateGroup };
+  const version = manifest.extra.expoClient.version;
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !manifest.metadata.updateGroup)
+    throw new Stop('The Expo update has no version or group.');
+  return { version, group: manifest.metadata.updateGroup };
 }
 
 const settingsNeeded = (text: string) =>
@@ -195,6 +195,19 @@ async function backUp(deps: LiveDeps): Promise<string> {
   return file;
 }
 
+function requireBranch(deps: LiveDeps, commit: string) {
+  deps.git('fetch', '--quiet', 'origin', BRANCH);
+  if (deps.git('rev-parse', 'origin/live') !== commit)
+    throw new Stop('The live branch moved. Check what is running before continuing.');
+}
+
+async function healthy(deps: LiveDeps, commit: string, version: string) {
+  requireBranch(deps, commit);
+  const { status } = await deps.admin<{ status: StatusResponse }>('check');
+  if (status.version !== version || status.setupNeeded)
+    throw new Stop(`The server isn't ready at ${version}. No app update was sent.`);
+}
+
 /** Has the platform run what `to` says, and makes sure that it does. `down`: the server doesn't answer now. */
 async function moveServer(deps: LiveDeps, from: string, to: string, version: string, down = false) {
   const now = down ? null : await deps.admin<{ status: StatusResponse }>('check');
@@ -211,7 +224,7 @@ async function moveServer(deps: LiveDeps, from: string, to: string, version: str
       'origin',
       `${to}:refs/heads/${BRANCH}`,
     );
-  deps.git('fetch', '--quiet', 'origin', BRANCH);
+  requireBranch(deps, to);
   deps.say(`Deploying ${version}…`);
   const started = deps.now();
   const { status } = await deps.admin<{ status: StatusResponse | null }>(
@@ -249,7 +262,8 @@ async function appPlan(
   let base = served?.version;
   if (!base) {
     // Nothing was ever published for this app: is it the one people have, or a new one?
-    base = versionAt(from, deps.git);
+    base = (JSON.parse(deps.git('show', `${from}:apps/mobile/package.json`)) as { version: string })
+      .version;
     const res = await deps.fetch(
       `https://github.com/${REPO}/releases/download/v${base}/release.json`,
     );
@@ -282,7 +296,7 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
   } catch {
     /* no such tag */
   }
-  if (tagged !== commit)
+  if (tagged !== commit || deps.git('merge-base', commit, 'origin/main') !== commit)
     throw new Stop(
       `This checkout isn't exactly at a release. Take the newest: git switch --detach "$(git tag --list 'v*' --sort=-v:refname | head -1)"`,
     );
@@ -292,19 +306,18 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
     throw new Stop(`docker-compose.yml at v${version} doesn't name the image of ${version}.`);
 
   const live = deps.git('rev-parse', `origin/${BRANCH}`);
-  const state: State = deps.state.read(version) ?? { from: live };
+  const saved = deps.state.read(version);
+  if (saved?.back === 'started') throw new Stop('Finish going back with --back first.');
+  const state: State = (live === commit && saved) || { from: live };
   const save = (change: Partial<State>) => {
     Object.assign(state, change);
-    if (!options.dryRun) deps.state.write(version, state);
+    deps.state.write(version, state);
   };
   if (state.done && live === commit) {
+    await healthy(deps, commit, version);
     say(`Carrel ${version} is live already.`);
     return;
   }
-  // Another version went live since this was last tried (or it was taken back): start over.
-  if (live !== commit && live !== state.from)
-    for (const key of Object.keys(state) as (keyof State)[]) delete state[key];
-  if (live !== commit) state.from = live;
   if (state.from === commit)
     throw new Stop(
       `The branch "${BRANCH}" is at ${version} already, but this computer doesn't know what ran before, so nothing can be compared. Look with \`mise run admin -- check\` and \`mise run check:live\`.`,
@@ -338,6 +351,11 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
   const eas = project(deps);
   const served = await servedUpdate(deps.fetch, eas, facts.android.runtimeVersion);
   if (state.update === undefined) state.update = served;
+  state.runtime = facts.android.runtimeVersion;
+  if (state.publishing && served?.version !== version && !options.accept.includes('retry_update'))
+    throw new Stop(
+      'A previous update may have been sent. Only if Expo has no such update, add --accept=retry_update.',
+    );
   const app = await appPlan(deps, facts, served, state.from);
   const APP = {
     publish: 'Installed apps get an over-the-air update.',
@@ -353,19 +371,19 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
   }
 
   if (live !== commit) {
-    if (changes.migrations.length && !state.rehearsed && !options.accept.includes('rehearsal')) {
+    if (changes.migrations.length) {
       say('Rehearsing the database update on a copy of the newest backup…');
       const { file } = await deps.admin<{ file: string }>('backup', '--latest');
       if (!(await deps.command('mise', 'run', 'rehearse', '--', file, '--old', state.from)))
         throw new Stop(
-          `The rehearsal found differences (above). Nothing has changed on the server. If every one of them is meant to be, says the pull request that made the change, run this again with --accept=rehearsal. Otherwise fix it, and release that.`,
+          `The rehearsal failed. Nothing has changed on the server. Run the rehearsal privately to see why before releasing a fix.`,
         );
-      save({ rehearsed: true });
     }
     await quiet(deps);
     say('Making a backup…');
     save({ backup: await backUp(deps) });
   }
+  if (!state.backup) throw new Stop('The first backup is missing, so nothing can be compared.');
   try {
     await moveServer(deps, state.from, commit, version);
   } catch (e) {
@@ -379,7 +397,7 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
     // Made by the worker, so this also shows that the worker runs.
     say('Making a second backup, and comparing every row with the first…');
     const after = await backUp(deps);
-    if (!state.backup) throw new Stop('The first backup is missing, so nothing can be compared.');
+    if (after === state.backup) throw new Stop('The two backups must be different.');
     const c = deps.compare(state.backup, after);
     const { notes, problems } = judge(c, options.accept);
     for (const n of notes) say(`  ${n}`);
@@ -394,22 +412,32 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
       throw new Stop(
         `Rows changed that shouldn't have:\n${problems.map((p) => `  ${p}`).join('\n')}\nBoth backups are kept (${basename(state.backup)}, ${basename(after)}). If the change is meant to be, or somebody just did that by hand, run this again with --accept=<table>. Otherwise: ${HOW_BACK(changes)}`,
       );
-    say(`  ${c.rows.toLocaleString('en-US')} rows in ${c.tables} tables: nothing is lost.`);
+    say(`  Compared ${c.rows.toLocaleString('en-US')} rows in ${c.tables} tables.`);
     save({ compared: true });
   }
 
-  if (!state.looked) {
-    if (!(await deps.command('mise', 'run', 'check:live')))
-      throw new Stop(
-        `The look at the live server failed (above). Once more may be enough: run this again. Otherwise: ${HOW_BACK(changes)}`,
-      );
-    save({ looked: true });
-  }
-
+  if (!(await deps.command('mise', 'run', 'check:live')))
+    throw new Stop(
+      `The look at the live server failed. Run this again. Otherwise: ${HOW_BACK(changes)}`,
+    );
+  await healthy(deps, commit, version);
   if (app === 'publish') {
+    if (deps.git('rev-parse', 'HEAD') !== commit || deps.git('status', '--porcelain'))
+      throw new Stop('The checkout changed during the release.');
+    if (!(await deps.command('bash', 'apps/mobile/scripts/eas.sh', 'verify', state.runtime)))
+      throw new Stop('The Android fingerprint differs from the released APK. No update was sent.');
     say('Publishing the update of the Android app…');
-    if (!(await deps.command('mise', 'run', 'update', '--', `Carrel ${version}`)))
-      throw new Stop('The app update wasn’t published. The server is fine. Run this again.');
+    save({ publishing: true });
+    if (
+      !(await deps.command(
+        'bash',
+        'apps/mobile/scripts/eas.sh',
+        'release',
+        state.runtime,
+        `Carrel ${version}`,
+      ))
+    )
+      throw new Stop('Check whether the update reached Expo before trying again.');
     for (let i = 0; ; i++) {
       const is = await servedUpdate(deps.fetch, eas, facts.android.runtimeVersion);
       if (is?.version === version) break;
@@ -421,7 +449,7 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
     }
     say('Phones are offered it: they load it at the next start, and use it at the one after.');
   }
-  save({ done: true });
+  save({ done: true, publishing: false });
   say(
     `Carrel ${version} is live.${app === 'new app' ? ` ${APP[app]}` : ''} The way back, should it be needed: ${changes.migrations.length ? 'see the wiki, Deploying → Going back.' : '`mise run release:live -- --back`.'}`,
   );
@@ -430,24 +458,38 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
 export async function goBack(deps: LiveDeps, options: Options): Promise<void> {
   const { say } = deps;
   deps.git('fetch', '--quiet', '--tags', 'origin', 'main', BRANCH);
-  // Interrupted after the server went back? Then finish that, instead of going back one more.
-  const now = deps.git('rev-parse', `origin/${BRANCH}`);
-  const last = deps.state.read('back');
-  const live = last && !last.done && last.to === now ? last.from : now;
+  if (deps.git('status', '--porcelain')) throw new Stop('Use a clean release checkout.');
+  const now = deps.git('rev-parse', 'origin/live');
+  const live = deps.git('rev-parse', 'HEAD');
   const current = versionAt(live, deps.git);
   const state = deps.state.read(current);
-  if (!options.back && !state)
-    throw new Stop(
-      `This computer doesn't know what ran before ${current}. Say which version: --back=<version>.`,
-    );
-  const to = options.back
-    ? deps.git('rev-parse', '--verify', `refs/tags/v${options.back}^{commit}`)
-    : state!.from;
+  if (
+    !state?.backup ||
+    !state.runtime ||
+    deps.git('rev-parse', `refs/tags/v${current}^{commit}`) !== live
+  )
+    throw new Stop('Use the release checkout and computer that put this version live.');
+  const to = state.from;
+  if (state.back === 'done' && now === to) {
+    say('Already back at the previous release.');
+    return;
+  }
+  if (now !== live && !(state.back === 'started' && now === to))
+    throw new Stop('The live branch has moved since this release.');
   const version = versionAt(to, deps.git);
   if (to === live || deps.git('merge-base', to, live) !== to)
     throw new Stop(`${version} (${short(to)}) isn't older than what runs now (${current}).`);
   const changes = changesBetween(to, live, deps.git);
   say(`Going back: Carrel ${current} (${short(live)}) → ${version} (${short(to)})`);
+  if (changes.migrations.includes('0018'))
+    throw new Stop(
+      'Going back across 0018 needs the old worker kept stopped while anyone is removed. Leave 0018 installed. See Deploying → Going back.',
+    );
+  const previous = deps.git('show', `${to}:docker-compose.yml`).includes('ghcr.io/')
+    ? await readRelease(deps, version)
+    : null;
+  if (previous && previous.commit !== to)
+    throw new Stop('The earlier image belongs to another commit.');
   if (changes.migrations.length && !options.accept.includes('database'))
     throw new Stop(
       `The database was changed since (${changes.migrations.join(', ')}), and ${version} may not work with it as it is. Read the wiki, Deploying → Going back: it says which of these an older version can live with, and how to take the others back (apps/server/drizzle/undo) or restore the backup${state?.backup ? ` ${basename(state.backup)}` : ''}. When the database is ready, run this again with --accept=database.`,
@@ -458,7 +500,7 @@ export async function goBack(deps: LiveDeps, options: Options): Promise<void> {
   }
   // No waiting for a quiet moment here, except for jobs: the deploy refuses while they run.
   const down = options.accept.includes('no_backup');
-  if (!down) {
+  if (!down && !state.back) {
     say('Making a backup…');
     await backUp(deps).catch((e: unknown) => {
       throw withAdvice(
@@ -467,30 +509,36 @@ export async function goBack(deps: LiveDeps, options: Options): Promise<void> {
       );
     });
   }
-  deps.state.write('back', { from: live, to });
+  deps.state.write(current, { ...state, back: 'started' });
   await moveServer(deps, live, to, version, down);
   if (!(await deps.command('mise', 'run', 'check:live')))
     throw new Stop(`The server runs ${version}, but the look at it failed (above).`);
 
-  const update = state?.update;
-  if (changes.app && update && update.version !== current) {
-    say('Giving phones the app from before…');
-    if (
-      !(await deps.command(
-        'bash',
-        'apps/mobile/scripts/eas.sh',
-        'republish',
-        update.group,
-        `Back to Carrel ${version}`,
-      ))
-    )
-      throw new Stop('The server is back, but the app isn’t. Run this again.');
-  } else if (changes.app)
-    say(
-      'The Android app changed too, and which update to go back to isn’t known here: `eas update:list --branch production` shows them, `eas update:republish --group <id>` publishes one again.',
-    );
-  if (state) deps.state.write(current, { from: state.from });
-  deps.state.write('back', { from: live, to, done: true });
+  await healthy(deps, to, version);
+  const update = state.update;
+  if (changes.app) {
+    const runtime = previous?.android.runtimeVersion ?? APP_BEFORE['v0.3.0'];
+    const served = await servedUpdate(deps.fetch, project(deps), state.runtime);
+    if (served?.version === current) {
+      if (!update || update.version === current || runtime !== state.runtime)
+        throw new Stop(
+          'The server is back. No matching previous update is recorded. Check Expo before changing phones.',
+        );
+      say('Giving phones the app from before…');
+      if (
+        !(await deps.command(
+          'bash',
+          'apps/mobile/scripts/eas.sh',
+          'republish',
+          update.group,
+          `Back to Carrel ${version}`,
+        )) ||
+        (await servedUpdate(deps.fetch, project(deps), state.runtime))?.version !== update.version
+      )
+        throw new Stop('The server is back, but the app isn’t. Run this again.');
+    }
+  }
+  deps.state.write(current, { ...state, back: 'done' });
   say(`Back at Carrel ${version}. Fix what was wrong on main; the fix becomes the next release.`);
 }
 
@@ -507,13 +555,15 @@ export function hider(config: AdminConfig): (text: string) => string {
   };
   const address = (url: string | undefined, name: string) => {
     if (!url) return;
-    const { origin, host, hostname } = new URL(url);
+    const { origin, host, hostname, pathname } = new URL(url);
+    if (name === '<webhook>') add(pathname.split('/').at(-1), name);
     for (const part of [url, origin, host, hostname]) add(part, name);
   };
   add(config.password, '<password>');
   add(config.email, '<email>');
   address(config.deployWebhook, '<webhook>');
   address(config.url, '<server>');
+  secrets.sort((a, b) => b[0].length - a[0].length);
   return (text) => secrets.reduce((t, [secret, name]) => t.replaceAll(secret, name), text);
 }
 
@@ -525,21 +575,22 @@ export function realDeps(config: AdminConfig): LiveDeps {
   return {
     async admin<T>(...args: string[]) {
       const out: string[] = [];
-      const errors: string[] = [];
       const code = await runAdmin([...args, '--json'], {
         env: process.env,
         out: (t) => out.push(t),
-        err: (t) => errors.push(t),
+        err: () => {},
       });
-      if (code) throw new Stop(`\`mise run admin -- ${args.join(' ')}\`: ${errors.join('\n')}`);
+      if (code)
+        throw new Stop(
+          `\`mise run admin -- ${args.join(' ')}\` failed. Check the command privately.`,
+        );
       return JSON.parse(out.join('\n')) as T;
     },
     git: (...args) => git('-C', root, ...args),
     command: (bin, ...args) =>
       new Promise((done, fail) => {
-        const child = spawn(bin, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
-        for (const stream of [child.stdout, child.stderr])
-          createInterface({ input: stream }).on('line', (l) => console.log(hide(`       ${l}`)));
+        // A failed restore or build can print database contents or credentials.
+        const child = spawn(bin, args, { cwd: root, stdio: 'ignore' });
         child.on('error', fail);
         child.on('close', (code) => done(code === 0));
       }),
@@ -556,9 +607,12 @@ export function realDeps(config: AdminConfig): LiveDeps {
       },
       write(version, state) {
         mkdirSync(folder, { recursive: true, mode: 0o700 });
-        writeFileSync(join(folder, `${version}.json`), `${JSON.stringify(state, null, 2)}\n`, {
+        const file = join(folder, `${version}.json`);
+        writeFileSync(file + '.tmp', `${JSON.stringify(state, null, 2)}\n`, {
           mode: 0o600,
+          flush: true,
         });
+        renameSync(file + '.tmp', file);
       },
     },
     say,
@@ -567,26 +621,46 @@ export function realDeps(config: AdminConfig): LiveDeps {
   };
 }
 
+export async function withReleaseLock(configDir: string, run: () => Promise<void>) {
+  const lock = join(configDir, 'release.lock');
+  try {
+    mkdirSync(lock, { mode: 0o700 });
+  } catch {
+    throw new Stop(
+      'Another release may be running. Only after checking it stopped, remove the empty release.lock directory in the config folder.',
+    );
+  }
+  try {
+    await run();
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const options = parseOptions(process.argv.slice(2));
   let hide = (text: string) => text;
   try {
     if (!options) {
-      console.error(
-        'Usage: mise run release:live [-- --dry-run] [--back[=<version>]] [--accept=<what,…>]',
-      );
+      console.error('Usage: mise run release:live [-- --dry-run] [--back] [--accept=<what,…>]');
       process.exitCode = 2;
     } else {
       const config = loadConfig(process.env);
       hide = hider(config);
       if (!config.deployWebhook) throw new ConfigError('CARREL_DEPLOY_WEBHOOK is missing.');
       const deps = realDeps(config);
-      await (options.back === undefined ? goLive(deps, options) : goBack(deps, options));
+      if (config.deployBranch && config.deployBranch !== BRANCH)
+        throw new Stop('The deploy branch must be live.');
+      await withReleaseLock(config.configDir, () =>
+        options.back ? goBack(deps, options) : goLive(deps, options),
+      );
     }
   } catch (e) {
     const known = e instanceof Stop || e instanceof ConfigError;
     console.error(
-      hide(`\nSTOPPED: ${known ? e.message : e instanceof Error ? e.stack : String(e)}`),
+      hide(
+        `\nSTOPPED: ${known ? e.message : 'Unexpected failure. Check the current step privately.'}`,
+      ),
     );
     process.exitCode = 1;
   }

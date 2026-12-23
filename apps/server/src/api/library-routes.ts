@@ -68,7 +68,10 @@ import {
 
 const ok = { ok: true as const };
 const conflictErr = json(ApiErrorBody, 'Conflict');
-const VersionParam = z.object({ id: z.string().uuid(), version: z.coerce.number().int().min(1) });
+const VersionParam = z.object({
+  id: z.string().uuid().toLowerCase(),
+  version: z.coerce.number().int().min(1),
+});
 
 /**
  * The library model: uploads, adding and removing editions, chapter audio, choosing which edition

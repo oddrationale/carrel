@@ -214,14 +214,12 @@ export async function mergeBooks(
 /** Move other books into a book, by the owner's choice. */
 export async function moveIntoBook(
   ctx: PersonCtx,
-  into: string,
+  intoBookId: string,
   fromBookIds: string[],
   as: EditionExtent,
   how: KeepSharing = {},
 ): Promise<BookDetail> {
-  // (An id may come in capitals. The database gives them without.)
-  const intoBookId = into.toLowerCase();
-  const ids = [...new Set(fromBookIds.map((id) => id.toLowerCase()))];
+  const ids = [...new Set(fromBookIds)];
   if (ids.includes(intoBookId)) throw badRequest('A book can’t be moved into itself.');
   // Check everything first, so either all of them move or none.
   for (const id of [intoBookId, ...ids]) {

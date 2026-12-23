@@ -89,8 +89,7 @@ export async function shareBooks(
   bookIds: string[],
   on: boolean,
 ): Promise<{ failed: string[] }> {
-  // (An id may come in capitals. The database gives them without.)
-  const ids = [...new Set(bookIds.map((id) => id.toLowerCase()))];
+  const ids = [...new Set(bookIds)];
   for (const id of ids) await changeBook(ctx, id);
   const failed: string[] = [];
   let to: Audience = { people: [] };

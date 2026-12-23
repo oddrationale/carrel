@@ -39,7 +39,8 @@ import {
 import { readTool, type ToolEnv } from './env.js';
 import { workStatus } from './tasks.js';
 
-export const uuid = z.string().uuid();
+/** (It may come in capitals. The database gives them without, and they are compared.) */
+export const uuid = z.string().uuid().toLowerCase();
 export const bookId = uuid.describe(
   'A book_id from list_books, search_library or library_overview',
 );

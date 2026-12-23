@@ -840,7 +840,7 @@ export const BooksQuery = z.object({
   shelf: z.string().optional(),
   whose: BooksOf.optional(),
   /** Addition: only the books this person shares. */
-  sharedBy: z.string().uuid().optional(),
+  sharedBy: z.string().uuid().toLowerCase().optional(),
   sort: BookSort.optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
   offset: z.coerce.number().int().min(0).optional(),
@@ -869,7 +869,7 @@ export const CreateShelfRequest = z.object({ name: z.string().trim().min(1).max(
 export const PatchShelfRequest = CreateShelfRequest;
 /** Addition: let everyone on this server see books of one's own, or keep them to oneself again. */
 export const ShareBooksRequest = z.object({
-  bookIds: z.array(z.string().uuid()).min(1).max(500),
+  bookIds: z.array(z.string().uuid().toLowerCase()).min(1).max(500),
   shared: z.boolean(),
 });
 /** Those that couldn't be done just now, and are as they were. */
@@ -880,7 +880,7 @@ export const ShareEditionRequest = z.object({ shared: z.boolean() });
 export const HideEditionRequest = z.object({ hidden: z.boolean() });
 /** Addition: move other books into a book, as something that goes with it or as the same book. */
 export const MoveIntoBookRequest = z.object({
-  bookIds: z.array(z.string().uuid()).min(1).max(100),
+  bookIds: z.array(z.string().uuid().toLowerCase()).min(1).max(100),
   /**
    * What the moved books are to this one. companion (the default), excerpt and adaptation show under
    * Study; full = the same book in another format.
@@ -926,7 +926,7 @@ export const CreateSourceRequest = z.object({
   label: z.string().trim().max(200).optional(),
   kind: SourceKind.optional(),
   /** Addition (level 6): whose library its books go to; the asking person's when left out */
-  personId: z.string().uuid().optional(),
+  personId: z.string().uuid().toLowerCase().optional(),
 });
 export const BrowseQuery = z.object({ path: z.string().optional() });
 export const BrowseResponse = z.object({
@@ -1053,7 +1053,7 @@ export const Upload = z.object({
 
 const uploadRef = z.object({
   /** An upload id from POST /uploads */
-  upload: z.string(),
+  upload: z.string().toLowerCase(),
   /** Track or chapter title; defaults to the file's own */
   title: z.string().trim().min(1).max(500).optional(),
   /** Chapter audio: where this file came from, when it differs from the edition */
@@ -1126,7 +1126,7 @@ export const NewDerivedVersionRequest = z.object({
   format: derivedFormat,
   /** Inline content (up to 2 MB); or `upload` for a file */
   body: z.string().max(2_000_000).optional(),
-  upload: z.string().optional(),
+  upload: z.string().toLowerCase().optional(),
   title: z.string().trim().min(1).max(500).optional(),
   reaches: z.number().min(0).max(1).nullable().optional(),
 });
@@ -1135,7 +1135,7 @@ export const CreateDerivedRequest = NewDerivedVersionRequest.extend({
   kind: derivedKind,
   title: z.string().trim().min(1).max(500),
   scope: DerivedScope.optional(),
-  sources: z.array(z.string()).max(20).optional(),
+  sources: z.array(z.string().toLowerCase()).max(20).optional(),
 });
 
 export const PatchDerivedRequest = z.object({

@@ -533,6 +533,26 @@ describe('agents', () => {
     await inOnePiece();
   });
 
+  it('can give ids in capitals', async () => {
+    const own = await newBook(asOwner, 'The Workbook');
+    const big = (s: string) => s.toUpperCase();
+    await stopSharingBook(owner.ctx, library.book);
+    const moved = await agentSays(owner, 'move_into_book', {
+      book_id: big(library.book),
+      from_book_ids: [big(own)],
+    });
+    expect(moved).toContain('Moved.');
+    const { editions } = await asOwner('GET', `/books/${library.book}`);
+    const workbook = editions.find((e: any) => e.title === 'The Workbook').id;
+    const which = { book_id: big(library.book), edition_id: big(workbook) };
+    expect(await agentSays(owner, 'get_contents', which)).toContain(workbook);
+    expect(await agentSays(owner, 'read_text', { ...which, chapter: 1 })).toContain(workbook);
+    expect(await agentSays(owner, 'separate_edition', { edition_id: big(workbook) })).toContain(
+      'Done.',
+    );
+    await inOnePiece();
+  });
+
   it('can’t take away a file that is shared just then', async () => {
     const [, taken] = await inTurn(
       () => shareEdition(other.ctx, added.draft, true),

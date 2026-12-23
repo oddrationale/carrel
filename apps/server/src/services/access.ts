@@ -8,11 +8,12 @@
  * - **Audiences** (`audienceOfBook`, …) say who a live update goes to.
  *
  * Every book belongs to someone (`books.owner_id`), and so do places, shelves, settings, sources and what
- * needs a look. A book is private until it's shared with everyone on the server (`shared_at`; no route or tool
- * sets it yet: see sharing.ts). Whoever sees a book can add files, notes and cards of their own to it. A file is
- * private until whoever added it shares it with everyone who sees the book; the book's owner can hide a file that
- * someone shared. Notes and flashcards, and how the cards go, are always private. A transcript or read-along goes
- * with the editions it's for. That someone runs the server (`role`) says nothing about whose books they see.
+ * needs a look. A book is private until it's shared with everyone on the server (`shared_at`, which only
+ * sharing.ts sets, and only for someone in the app). Whoever sees a book can add files, notes and cards of their
+ * own to it. A file is private until whoever added it shares it with everyone who sees the book; the book's owner
+ * can hide a file that someone shared. Notes and flashcards, and how the cards go, are always private. A transcript
+ * or read-along goes with the editions it's for. That someone runs the server (`role`) says nothing about whose
+ * books they see.
  */
 import type postgres from 'postgres';
 import type { Ctx, PersonCtx, Viewer } from './context.js';
@@ -102,6 +103,16 @@ const notYours = (what: string) =>
 /** Books `b` the viewer added, in the trash or not. */
 export const ownBook = (ctx: Ctx, b: string): Condition => mine.book(ctx, b);
 
+/** Books `b` that everyone on the server sees, the viewer's own too. (Not in the trash: ask `inLibrary` as well.) */
+export const sharedBook = (ctx: Ctx, b: string): Condition => shared.book(ctx, b);
+
+/**
+ * Books `b` that this person shares. Of someone who shares nothing it finds what it finds of nobody: that they have
+ * books of their own isn't said.
+ */
+export const sharedByPerson = (ctx: Ctx, b: string, person: string): Condition =>
+  ctx.sql`(${shared.book(ctx, b)} and ${ctx.sql(b)}.owner_id = ${person}::uuid)`;
+
 /** Books `b` the viewer can open: their own, also from the trash, and shared ones until they go there. */
 export const canSeeBook = (ctx: Ctx, b: string): Condition =>
   ctx.sql`(${mine.book(ctx, b)} or (${shared.book(ctx, b)} and ${ctx.sql(b)}.deleted_at is null))`;
@@ -140,7 +151,15 @@ export const hidByViewer = (ctx: Ctx, e: string): Condition => ctx.sql`
  * that it's so.
  */
 export const hidByOwner = (ctx: Ctx, e: string): Condition =>
-  ctx.sql`(${ctx.sql(e)}.hidden_at is not null and not ${followsBook(ctx, e)} and ${mine.edition(ctx, e)})`;
+  ctx.sql`(${ctx.sql(e)}.hidden_at is not null and ${addedByViewer(ctx, e)})`;
+
+/** Editions `e` the viewer added to someone else's book. */
+export const addedByViewer = (ctx: Ctx, e: string): Condition =>
+  ctx.sql`(not ${followsBook(ctx, e)} and ${mine.edition(ctx, e)})`;
+
+/** Editions `e` that were added to someone else's book and offered to everyone who sees it, hidden there or not. */
+export const offeredByAdder = (ctx: Ctx, e: string): Condition =>
+  ctx.sql`(not ${followsBook(ctx, e)} and ${ctx.sql(e)}.shared_at is not null)`;
 
 /** Editions `e` the viewer can open, by themselves: book and all. */
 export const canSeeEdition = (ctx: Ctx, e: string): Condition => ctx.sql`
@@ -350,6 +369,14 @@ export async function audienceOfEdition(ctx: Ctx, editionId: string): Promise<Au
   return {
     people: [...('everyone' in book ? [e.added_by] : []), ...(e.offered ? [e.owner_id] : [])],
   };
+}
+
+/** Who is in one of the audiences or both: for what someone sees before a change, or after it. */
+export function either(a: Audience, b: Audience): Audience {
+  if ('role' in a || 'role' in b)
+    throw new Error('A book’s audience is never whoever runs the server.');
+  if ('everyone' in a || 'everyone' in b) return EVERYONE;
+  return { people: [...new Set([...a.people, ...b.people])] };
 }
 
 /** Who is in both audiences. */

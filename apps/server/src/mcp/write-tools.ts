@@ -9,7 +9,7 @@ import {
   type DerivedScope,
 } from '@carrel/shared';
 import { seeBook, seeEdition } from '../services/access.js';
-import { bookDetail, getEdition } from '../services/books.js';
+import { bookDetail, getEdition, summariesByIds } from '../services/books.js';
 import {
   addToShelf,
   createShelf,
@@ -47,7 +47,7 @@ import {
 } from '../services/text.js';
 import { parseCaptions } from '../lib/captions.js';
 import { badRequest, notFound } from '../lib/http.js';
-import { addedText } from './added.js';
+import { addedText, whoSees } from './added.js';
 import { bookLine, count, editionLine, kindLabel } from './format.js';
 import {
   noteChange,
@@ -437,7 +437,8 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Move books into another book',
       description:
         'Move books that are in the library on their own into the book they belong to: a workbook or course handout that goes with a book (companion, shown under Study), or the same book in another format (same_book). ' +
-        'Their files, places, flashcards and notes move along, and they stop being books of their own; separate_edition takes one out again.',
+        'Their files, places, flashcards and notes move along, and they stop being books of their own; separate_edition takes one out again. ' +
+        'Books that others see can’t be joined with books only the user sees: sharing is up to the user, in the app.',
       input: z.object({
         book_id: bookId.describe('The book to move them into'),
         from_book_ids: z.array(uuid).min(1).max(100).describe('The books to move'),
@@ -455,6 +456,7 @@ export function registerWriteTools(env: ToolEnv) {
         a.book_id,
         a.from_book_ids,
         a.as === 'same_book' ? 'full' : a.as,
+        { keepSharing: true },
       );
       await noteChange(
         env,
@@ -472,11 +474,11 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Make an edition its own book',
       description:
-        'Take an edition out of a book and make it a book of its own, with the title, authors and cover it had if it was one before. A book’s only edition can’t be taken out.',
+        'Take an edition out of a book and make it a book of its own, with the title, authors and cover it had if it was one before. A book’s only edition can’t be taken out, nor one that everyone on the server sees: that is up to the user, in the app.',
       input: z.object({ edition_id: uuid }),
     },
     async (a) => {
-      const b = await separateEdition(ctx, a.edition_id);
+      const b = await separateEdition(ctx, a.edition_id, { keepSharing: true });
       await noteChange(env, 'separate_edition', `Made “${b.title}” a book of its own`, b.id);
       return `Done.\n${bookLine(b)}\nIn the app: ${appLink.book(ctx, b.id)}`;
     },
@@ -517,7 +519,11 @@ export function registerWriteTools(env: ToolEnv) {
     }
     const r = await doLibraryWork(ctx, w);
     await noteChange(env, tool, summary, id);
-    return `${summary}.\n${editionLine(await getEdition(ctx, r.editionId))}\nIn the app: ${appLink.book(ctx, id)}`;
+    const e = await getEdition(ctx, r.editionId);
+    const [book] = await summariesByIds(ctx, [id]);
+    return [`${summary}.`, editionLine(e), whoSees(book, e), `In the app: ${appLink.book(ctx, id)}`]
+      .filter(Boolean)
+      .join('\n');
   };
 
   writeTool(
@@ -617,7 +623,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Add an edition',
       description:
         'Add uploaded files to a book as a new edition: one EPUB or PDF, or the audio files of an audiobook in order. ' +
-        'The other editions stay as they are. Large audiobooks are added in the background.',
+        'The other editions stay as they are. On someone else’s book it’s the user’s, and only they see it; on a book the user shares, everyone sees it. Large audiobooks are added in the background.',
       input: z.object({
         book_id: bookId,
         files: z

@@ -118,6 +118,24 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     body: { kind: 'summary', title: 'Mine', format: 'markdown', body: 'Mine', provenance },
     other: 404,
   }),
+  'PUT /books/sharing': (l) => ({
+    path: '/books/sharing',
+    body: { bookIds: [l.other], shared: true },
+    other: 404,
+  }),
+  // (What came with a book goes with it, so the owner can't. sharing.test.ts has what can be.)
+  'PUT /editions/:id/sharing': (l) => ({
+    path: `/editions/${l.ebook}/sharing`,
+    body: { shared: true },
+    other: 404,
+    owner: 400,
+  }),
+  'PUT /editions/:id/hiding': (l) => ({
+    path: `/editions/${l.ebook}/hiding`,
+    body: { hidden: true },
+    other: 404,
+    owner: 400,
+  }),
   'PATCH /editions/:id': (l) => ({
     path: `/editions/${l.ebook}`,
     body: { title: 'Mine', preferred: true },

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BookSort } from '@carrel/shared';
+import { BooksOf, BookSort } from '@carrel/shared';
 import {
   apartFromBook,
   audiobookChapters,
@@ -27,6 +27,7 @@ import { badRequest } from '../lib/http.js';
 import {
   authorsOf,
   bookLine,
+  sharingOf,
   clock,
   count,
   editionLine,
@@ -83,7 +84,7 @@ export function registerReadTools(env: ToolEnv) {
         listShelves(ctx),
       ]);
       return [
-        `${count(home.total, 'book')} in the library.`,
+        `${count(home.total, 'book')} in the library${home.total > home.ownCount! ? `, ${home.total - home.ownCount!} of them shared by other people` : ''}.`,
         home.continue.length
           ? `\nReading or listening now:\n${home.continue.map(bookLine).join('\n')}`
           : '\nNothing in progress.',
@@ -103,11 +104,16 @@ export function registerReadTools(env: ToolEnv) {
     'list_books',
     {
       title: 'List books',
-      description: 'List books, optionally filtered by title or author text, an author or a shelf.',
+      description:
+        'List books, optionally filtered by title or author text, an author, a shelf or whose they are. ' +
+        'The library is the user’s own books and those that people on the server share with everyone.',
       input: z.object({
         query: z.string().max(200).optional().describe('Part of a title or author name'),
         author_id: uuid.optional(),
         shelf_id: uuid.optional(),
+        whose: BooksOf.optional().describe(
+          'mine: only the user’s own books; shared: only those everyone on the server sees',
+        ),
         sort: BookSort.default('title'),
         limit: z.number().int().min(1).max(100).default(50),
         offset,
@@ -118,6 +124,7 @@ export function registerReadTools(env: ToolEnv) {
         q: a.query,
         author: a.author_id,
         shelf: a.shelf_id,
+        whose: a.whose,
         sort: a.sort,
         limit: a.limit,
         offset: a.offset,
@@ -163,6 +170,7 @@ export function registerReadTools(env: ToolEnv) {
         b.series
           ? `Series: ${b.series.name}${b.series.index != null ? ` #${b.series.index}` : ''}`
           : '',
+        sharingOf(b) && `Sharing: ${sharingOf(b)}`,
         [`book_id: ${b.id}`, inApp(appLink.book(ctx, b.id))].join('\n'),
         placeNote(b.furthest ?? 0),
         b.description ? `\nDescription: ${b.description.slice(0, 1500)}` : '',

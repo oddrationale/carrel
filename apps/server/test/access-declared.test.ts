@@ -90,11 +90,16 @@ describe('routes', () => {
     ]);
   });
 
-  it('never let a token remove a book, change settings or make tokens', () => {
+  it('never let a token remove a book, change who sees one, change settings or make tokens', () => {
     const closed =
-      /^(\w+ \/(settings|access-tokens|trash|auth|oauth|people|invitations)\b|DELETE \/(books|editions|derived|sources))/;
+      /^(\w+ \/(settings|access-tokens|trash|auth|oauth|people|invitations)\b|DELETE \/(books|editions|derived|sources)|\w+ \/(books|editions)\/(:id\/)?(sharing|hiding)$)/;
     for (const r of routes.filter((x) => closed.test(x.key) && x.needs?.who !== 'anyone'))
       expect(r.needs!.token, r.key).toBe('never');
+    expect(routes.filter((r) => /shar|hid/.test(r.path)).map((r) => r.key)).toEqual([
+      'PUT /books/sharing',
+      'PUT /editions/:id/sharing',
+      'PUT /editions/:id/hiding',
+    ]);
   });
 });
 
@@ -216,9 +221,9 @@ describe('the viewer', () => {
     );
   });
 
-  it('can’t share anything yet: no route or tool leads there', () => {
+  it('shares only in the app: one file of routes leads there, and no agent tool', () => {
     const users = sources.filter((s) => /\bsharing\.js['"]/.test(s.text)).map((s) => s.file);
-    expect(users).toEqual([]);
+    expect(users).toEqual(['api/library-routes.ts']);
     const setters = sources
       .filter(
         (s) =>

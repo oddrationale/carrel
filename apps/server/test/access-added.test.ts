@@ -7,8 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import type { LiveEvent } from '../src/lib/events.js';
-import { audienceOfBook, audienceOfEdition, mayHear } from '../src/services/access.js';
+import { audienceOfBook, audienceOfEdition } from '../src/services/access.js';
 import { furthestInBook } from '../src/services/books.js';
 import { separateEdition } from '../src/services/move-editions.js';
 import { hideEdition, shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
@@ -20,11 +19,13 @@ import {
   filesAreRight,
   finds,
   gather,
+  inTurn,
   ownBookOf,
   PEOPLE,
   place,
   rowsAreRight,
   shelfOf,
+  whoHears,
   type Added,
 } from './added-world.js';
 import {
@@ -46,7 +47,6 @@ import {
   third,
 } from './access-world.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
-import { lockBooks } from '../src/services/library.js';
 import { MARK, sound } from './full-library.js';
 import { epub } from './make-epub.js';
 import { system } from './people.js';
@@ -77,18 +77,6 @@ const libraries = async () => {
   for (const [name, as] of PEOPLE) out[name] = await shelfOf(as());
   return out;
 };
-
-/** What each of them hears of the library while this runs, but for reasons that say nothing here. */
-async function whoHears(reason: string, work: () => Promise<unknown>) {
-  const heard: [string, LiveEvent][] = [];
-  const stops = Object.entries({ owner, adder: other, reader: third }).map(([name, p]) =>
-    ctx.hub!.subscribe(mayHear(p.ctx), (e) => heard.push([name, e])),
-  );
-  await work();
-  await settle();
-  for (const stop of stops) stop();
-  return heard.filter(([, e]) => (e.data as any).reason === reason).map(([name]) => name);
-}
 
 const inOnePiece = async () => {
   await settle();
@@ -1023,29 +1011,6 @@ const sendSound = async () =>
   (await asOther('POST', '/uploads?name=more.mp3', sound(ctx.config.workDir, 'More'))).id as string;
 const outcome = async (id: string) =>
   (await ctx.sql`select status, error, book_id from jobs where id = ${id}::uuid`)[0];
-
-/** Wait until this many are waiting for a lock. */
-const waiting = (n: number) =>
-  vi.waitFor(
-    async () => {
-      const [r] = await ctx.sql<{ n: number }[]>`
-        select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
-      expect(r!.n).toBe(n);
-    },
-    { timeout: 20_000, interval: 20 },
-  );
-/** Do these at once, with the book held until each of them waits for it, in this order. */
-async function inTurn(...work: (() => Promise<unknown>)[]) {
-  const running: Promise<unknown>[] = [];
-  await ctx.sql.begin(async (tx) => {
-    await lockBooks(tx, library.book);
-    for (const [i, w] of work.entries()) {
-      running.push(w().catch((e: unknown) => e));
-      await waiting(i + 1);
-    }
-  });
-  return Promise.all(running);
-}
 
 describe('a job of someone who is just adding a file', () => {
   it('that hasn’t started goes on in the book of their own', async () => {

@@ -348,6 +348,8 @@ describe('cards on a book that one can’t see any more', () => {
     const soon = new Date(Date.now() + 3_600_000);
     await comesUp(longAgo);
     const mine = await studyOf(asOther, other);
+    const [{ shared_at: since }] =
+      (await ctx.sql`select shared_at from books where id = ${library.book}::uuid`) as any;
     expect(mine['/study/summary'].due).toBe(3);
     const stats = await asOther('GET', '/study/stats');
     await hide();
@@ -394,7 +396,7 @@ describe('cards on a book that one can’t see any more', () => {
     await review(asOwner, library.card, 'good');
     await asOwner('POST', '/review/undo');
 
-    await ctx.sql`update books set shared_at = now(), deleted_at = null where id = ${library.book}::uuid`;
+    await ctx.sql`update books set shared_at = ${since}, deleted_at = null where id = ${library.book}::uuid`;
     expect(await studyOf(asOther, other)).toEqual(mine);
   });
 });

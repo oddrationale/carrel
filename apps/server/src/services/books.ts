@@ -6,16 +6,20 @@ import type {
   EditionExtent,
   LibraryHome,
   Progress,
+  Sharer,
   TocResponse,
   BooksQuery,
 } from '@carrel/shared';
 import type { Ctx, PersonCtx } from './context.js';
 import {
+  addedByViewer,
   canSeeBook,
   editionInLibrary,
   hidByOwner,
   hidByViewer,
+  followsBook,
   inLibrary,
+  offeredByAdder,
   openEdition,
   ownBook,
   ownChoice,
@@ -23,6 +27,8 @@ import {
   ownPlace,
   ownShelf,
   partOfBook,
+  sharedBook,
+  sharedByPerson,
   showsEdition,
   type Condition,
 } from './access.js';
@@ -44,8 +50,10 @@ interface SummaryRow {
   cover_aspect: number | null;
   cover_color: string;
   cover_ink: string;
-  created_at: Date;
+  added_at: Date;
   updated_at: Date;
+  shared: boolean;
+  shared_by: Sharer | null;
   deleted_at: Date | null;
   authors: { id: string; name: string }[];
   has_ebook: boolean;
@@ -71,12 +79,14 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
     coverInk: r.cover_ink,
     hasEbook: r.has_ebook,
     hasAudiobook: r.has_audiobook,
-    addedAt: iso(r.created_at),
+    addedAt: iso(r.added_at),
     needsLook: r.needs_look,
   };
   if (r.year != null) s.year = r.year;
   if (r.cover_path) s.coverUrl = `${API}/books/${r.id}/cover?v=${new Date(r.updated_at).getTime()}`;
   if (r.cover_path && r.cover_aspect) s.coverAspect = Number(r.cover_aspect);
+  if (r.shared) s.shared = true;
+  if (r.shared_by) s.sharedBy = r.shared_by;
   if (r.progress) {
     s.progress = {
       kind: r.progress.kind,
@@ -103,6 +113,14 @@ export function editionsThatCount(editions: Edition[]): Edition[] {
   return full.length ? full : open;
 }
 
+/** When a book `b` came to the viewer's library: when they added it, or when someone else shared it. */
+const addedAt = (ctx: PersonCtx): Condition =>
+  ctx.sql`(case when ${ownBook(ctx, 'b')} then b.created_at else greatest(b.created_at, b.shared_at) end)`;
+
+/** The name of the person `whose` points at. */
+const nameOf = ({ sql }: PersonCtx, whose: Condition): Condition =>
+  sql`(select json_build_object('id', u.id, 'name', u.name) from users u where u.id = ${whose})`;
+
 /**
  * Shared SELECT for BookSummary rows: the books the viewer sees, as they see them. `where`/`order` are sql
  * fragments. Books in the trash are left out unless `trashed` is set, which lists only the viewer's.
@@ -121,7 +139,9 @@ export function summaryQuery(
     : inLibrary(ctx, 'b');
   const counts = sql`${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}`;
   return sql<SummaryRow[]>`
-    select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_aspect, b.cover_color, b.cover_ink, b.created_at, b.updated_at, b.deleted_at,
+    select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_aspect, b.cover_color, b.cover_ink, b.updated_at, b.deleted_at,
+      ${addedAt(ctx)} as added_at, ${sharedBook(ctx, 'b')} as shared,
+      case when not ${ownBook(ctx, 'b')} then ${nameOf(ctx, sql`b.owner_id`)} end as shared_by,
       coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position)
                 from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), '[]'::json) as authors,
       exists(select 1 from editions e where e.book_id = b.id and e.kind = 'ebook' and ${counts}) as has_ebook,
@@ -169,17 +189,19 @@ export async function listBooks(
       sql`exists(select 1 from shelf_books sb join shelves s on s.id = sb.shelf_id
         where sb.book_id = b.id and s.id = ${q.shelf}::uuid and ${ownShelf(ctx, 's')})`,
     );
+  if (q.whose) conds.push(q.whose === 'mine' ? ownBook(ctx, 'b') : sharedBook(ctx, 'b'));
+  if (q.sharedBy) conds.push(sharedByPerson(ctx, 'b', q.sharedBy));
   let where: Condition | null = null;
   for (const c of conds) where = where ? sql`${where} and ${c}` : c;
   const order =
     q.sort === 'added'
-      ? sql`b.created_at desc, b.sort_title`
+      ? sql`${addedAt(ctx)} desc, b.sort_title`
       : q.sort === 'author'
         ? sql`(select a.sort_name from book_authors ba join authors a on a.id = ba.author_id
                where ba.book_id = b.id order by ba.position limit 1) nulls last, lower(b.sort_title)`
         : q.sort === 'opened'
           ? sql`(select max(p.updated_at) from progress p join editions e on e.id = p.edition_id
-                 where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e')}) desc nulls last, b.created_at desc, b.sort_title`
+                 where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e')}) desc nulls last, ${addedAt(ctx)} desc, b.sort_title`
           : sql`lower(b.sort_title)`;
   const limit = Number(q.limit ?? 50);
   const offset = Number(q.offset ?? 0);
@@ -208,10 +230,14 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
     ctx,
     cont.map((r) => r.id),
   );
-  const recent = await summaryQuery(ctx, null, sql`b.created_at desc, b.sort_title`, 20);
-  const [counts] = await sql<{ total: number; trashed: number }[]>`
+  const recent = await summaryQuery(ctx, null, sql`${addedAt(ctx)} desc, b.sort_title`, 20);
+  const [counts] = await sql<{ total: number; own: number; trashed: number }[]>`
     select count(*) filter (where ${inLibrary(ctx, 'b')})::int as total,
+      count(*) filter (where ${inLibrary(ctx, 'b')} and ${ownBook(ctx, 'b')})::int as own,
       count(*) filter (where b.deleted_at is not null and ${ownBook(ctx, 'b')})::int as trashed from books b`;
+  const sharing = await sql<{ id: string; name: string; bookCount: number }[]>`
+    select u.id, u.name, count(*)::int as "bookCount" from books b join users u on u.id = b.owner_id
+    where ${inLibrary(ctx, 'b')} and ${sharedBook(ctx, 'b')} group by u.id order by lower(u.name), u.id`;
   const [needs] = await sql<{ n: number }[]>`
     select count(*)::int as n from needs_look n where n.status = 'open' and ${ownNeedsLook(ctx, 'n')} and ${notAboutTrashed(sql)}`;
   return {
@@ -220,6 +246,8 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
     total: counts?.total ?? 0,
     needsLookCount: needs?.n ?? 0,
     trashCount: counts?.trashed ?? 0,
+    ownCount: counts?.own ?? 0,
+    sharing: [...sharing],
   };
 }
 
@@ -244,6 +272,9 @@ interface EditionRow {
   has_transcript: boolean;
   hidden: boolean;
   hidden_by_owner: boolean;
+  added_by: Sharer | null;
+  yours: boolean;
+  offered: boolean;
   created_at: Date;
   files: {
     id: string;
@@ -324,6 +355,9 @@ export function editionFromRow(r: EditionRow): Edition {
   if (r.has_transcript) e.hasTranscript = true;
   if (r.hidden) e.hidden = true;
   if (r.hidden_by_owner) e.hiddenByOwner = true;
+  if (r.added_by) e.addedBy = r.added_by;
+  if (r.yours) e.yours = true;
+  if (r.offered) e.shared = true;
   if (replaced.length) e.replacedFiles = replaced.map(fileOut);
   if (r.kind === 'audiobook' && current.some((f) => f.provenance)) {
     e.segments = current.map((f, i) => ({
@@ -350,6 +384,8 @@ async function editionRows(ctx: PersonCtx, where: Condition): Promise<EditionRow
         and e.id in (ub.preferred_ebook_id, ub.preferred_audiobook_id)) as preferred,
       exists (select 1 from derived_items d where d.kind = 'transcript' and d.scope->>'editionId' = e.id::text) as has_transcript,
       ${hidByViewer(ctx, 'e')} as hidden, ${hidByOwner(ctx, 'e')} as hidden_by_owner,
+      case when not ${followsBook(ctx, 'e')} and not ${addedByViewer(ctx, 'e')} then ${nameOf(ctx, sql`e.added_by`)} end as added_by,
+      ${addedByViewer(ctx, 'e')} as yours, ${offeredByAdder(ctx, 'e')} as offered,
       coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime,
                   'title', f.title, 'start_ms', f.start_ms, 'duration_ms', f.duration_ms, 'provenance', f.provenance,
                   'chapters', f.chapters, 'replaced', f.replaced_at is not null)

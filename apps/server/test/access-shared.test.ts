@@ -1,6 +1,6 @@
 /**
  * A book that everyone sees, read by two people. What each of them keeps for themselves stays theirs: where
- * they are, which edition opens. (Nothing can be shared in the app yet, so these say so in the database.
+ * they are, which edition opens. (These say so in the database; sharing.test.ts does it by the API.
  * access-study.test.ts has cards and notes, and access.test.ts the narration someone adds to such a book.)
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';

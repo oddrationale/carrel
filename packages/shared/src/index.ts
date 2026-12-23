@@ -13,6 +13,8 @@ export {
   derivedKindLabel,
   isReadableDerived,
   readOnFrom,
+  canChangeBook,
+  canChangeEdition,
 } from './format.js';
 export { connectedBy, connectHint, scopeDetail, scopeLabel } from './connect.js';
 export { parseMarkdown, parseInline, inlineText } from './markdown.js';

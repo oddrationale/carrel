@@ -1,0 +1,487 @@
+/**
+ * Sharing by the API, as the apps do it: books with everyone on the server, and files that people add to someone
+ * else's. What everyone is told about whose things are, who hears of a change, and what an agent can't do.
+ * (What becomes of everyone's things when a book is no longer shared: access-added.test.ts.)
+ */
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { canChangeBook, canChangeEdition } from '@carrel/shared';
+import { hideEdition, shareBook, stopSharingBook } from '../src/services/sharing.js';
+import {
+  filesAreRight,
+  gather,
+  hears,
+  inTurn,
+  ownBookOf,
+  PEOPLE,
+  rowsAreRight,
+  type Added,
+} from './added-world.js';
+import {
+  agentSays,
+  app,
+  asOther,
+  asOwner,
+  asThird,
+  ctx,
+  everyRow,
+  ids,
+  library,
+  other,
+  owner,
+  reset,
+  sendEpub,
+  settle,
+  startWorld,
+  stopWorld,
+  third,
+} from './access-world.js';
+import { MARK } from './full-library.js';
+
+let added: Added;
+beforeAll(() => startWorld('sharing'));
+afterAll(stopWorld);
+
+const NIGHTS = `${MARK} Nights`;
+const DAYS = `${MARK} Days`;
+type As = typeof asOwner;
+const share = (as: As, shared: boolean, ...bookIds: string[]) =>
+  as('PUT', '/books/sharing', { bookIds, shared });
+const refused = (request: Promise<unknown>, what: RegExp) => expect(request).rejects.toThrow(what);
+const titles = async (as: As, query = '') =>
+  (await as('GET', `/books${query}`)).items.map((b: any) => b.title).sort();
+const inOnePiece = async () => {
+  await settle();
+  await filesAreRight();
+  await rowsAreRight();
+};
+const newBook = async (as: As, title: string) =>
+  (await as('POST', '/books', { files: [await sendEpub(as, title)] })).book.id as string;
+
+describe('sharing books', () => {
+  beforeEach(reset);
+
+  it('lets everyone see them, says whose they are, and takes them back', async () => {
+    const heard = await hears(() => share(asOwner, true, library.book, library.other));
+    // About several books it is said once.
+    expect(heard).toEqual(PEOPLE.map(([name]) => [name, { reason: 'book_shared' }]));
+    const sharedBy = { id: ids.owner, name: 'Ishmael' };
+    for (const as of [asOther, asThird]) {
+      expect(await titles(as)).toEqual([DAYS, NIGHTS]);
+      const seen = await as('GET', `/books/${library.book}`);
+      expect(seen).toMatchObject({ shared: true, sharedBy });
+      expect(canChangeBook(seen)).toBe(false);
+      for (const e of seen.editions) expect(canChangeEdition(seen, e)).toBe(false);
+    }
+    const own = await asOwner('GET', `/books/${library.book}`);
+    expect(own.shared).toBe(true);
+    expect(own).not.toHaveProperty('sharedBy');
+    expect(own.editions.every((e: any) => canChangeEdition(own, e))).toBe(true);
+
+    expect(await hears(() => share(asOwner, false, library.book))).toEqual(
+      PEOPLE.map(([name]) => [name, { reason: 'book_unshared', bookId: library.book }]),
+    );
+    expect(await titles(asThird)).toEqual([DAYS]);
+    expect(await asOwner('GET', `/books/${library.book}`)).not.toHaveProperty('shared');
+  });
+
+  it('does nothing, and says nothing, when it is so already', async () => {
+    await share(asOwner, true, library.book);
+    for (const [on, book] of [
+      [true, library.book],
+      [false, library.other],
+    ] as const) {
+      const rows = await everyRow();
+      expect(
+        await hears(async () => expect(await share(asOwner, on, book)).toEqual({ failed: [] })),
+      ).toEqual([]);
+      expect(await everyRow()).toEqual(rows);
+    }
+  });
+
+  it('is for one’s own books only: one that isn’t stops all of it', async () => {
+    const theirs = await newBook(asOther, 'The Gift');
+    const secret = await newBook(asOther, 'The Secret');
+    await share(asOther, true, theirs);
+    const rows = await everyRow();
+    const answers: string[] = [];
+    for (const on of [true, false]) {
+      await refused(share(asOwner, on, library.book, theirs), /^403 .*Only the person/);
+      for (const id of [secret, randomUUID(), library.trashed])
+        await share(asOwner, on, library.book, id).catch((e) => answers.push(String(e)));
+    }
+    // Someone's private book is like one that isn't there.
+    expect(answers).toHaveLength(6);
+    expect(new Set(answers).size).toBe(1);
+    expect(answers[0]).toMatch(/404 .*Book not found/);
+    expect(await everyRow()).toEqual(rows);
+  });
+
+  it('takes one to 500 of them, each once', async () => {
+    for (const bookIds of [[], Array.from({ length: 501 }, () => library.book), ['x']])
+      await refused(share(asOwner, true, ...bookIds), /^400 /);
+    expect(await share(asOwner, true, library.book, library.book)).toEqual({ failed: [] });
+  });
+
+  it('goes on with the others when one can’t be taken back, and says which', async () => {
+    added = await gather();
+    await share(asOwner, true, library.other);
+    // The adder's own copy of the book can't be made.
+    await ctx.sql.unsafe(`
+      create function no_room() returns trigger language plpgsql as
+        $$ begin if new.title = '${NIGHTS}' then raise exception 'no room'; end if; return new; end $$;
+      create trigger no_room before insert on books for each row execute function no_room()`);
+    try {
+      expect(await share(asOwner, false, library.book, library.other)).toEqual({
+        failed: [library.book],
+      });
+      expect(await titles(asThird)).toEqual([NIGHTS]);
+      // Alone, it is an error.
+      await refused(share(asOwner, false, library.book), /^500 /);
+    } finally {
+      await ctx.sql.unsafe('drop function no_room cascade');
+    }
+    await inOnePiece();
+  });
+});
+
+describe('what the owner is told when they stop', () => {
+  it('is the same whether or not someone had added something', async () => {
+    await reset();
+    await share(asOwner, true, library.book);
+    const alone = await share(asOwner, false, library.book);
+    added = await gather();
+    const kept = await share(asOwner, false, library.book);
+    expect(kept).toEqual(alone);
+    expect(kept).toEqual({ failed: [] });
+    expect(await titles(asOther)).toEqual([NIGHTS]);
+    // Nor do they find that the other person has one now.
+    expect(JSON.stringify(await asOwner('GET', '/library/home'))).not.toContain('Pip');
+    expect(await asOwner('GET', `/books?sharedBy=${ids.other}`)).toEqual({ items: [], total: 0 });
+  });
+});
+
+describe('finding what is shared', () => {
+  beforeEach(reset);
+
+  it('by whose they are', async () => {
+    const theirs = await newBook(asOther, 'The Gift');
+    await newBook(asOther, 'The Secret');
+    await share(asOther, true, theirs);
+    await share(asOwner, true, library.book);
+    const found = async (as: As) => ({
+      all: await titles(as),
+      mine: await titles(as, '?whose=mine'),
+      shared: await titles(as, '?whose=shared'),
+      byOwner: await titles(as, `?sharedBy=${ids.owner}`),
+      byOther: await titles(as, `?whose=shared&sharedBy=${ids.other}`),
+    });
+    const common = { shared: ['The Gift', NIGHTS], byOwner: [NIGHTS], byOther: ['The Gift'] };
+    expect(await found(asOwner)).toEqual({
+      all: ['The Gift', DAYS, NIGHTS],
+      mine: [DAYS, NIGHTS],
+      ...common,
+    });
+    expect(await found(asOther)).toEqual({
+      all: ['The Gift', 'The Secret', NIGHTS],
+      mine: ['The Gift', 'The Secret'],
+      ...common,
+    });
+    expect(await found(asThird)).toEqual({ all: ['The Gift', NIGHTS], mine: [], ...common });
+    const { total } = await asThird('GET', '/books?whose=shared&limit=1');
+    expect(total).toBe(2);
+    await refused(asThird('GET', '/books?sharedBy=pip'), /^400 /);
+    await refused(asThird('GET', '/books?whose=theirs'), /^400 /);
+  });
+
+  it('someone who shares nothing is like nobody at all', async () => {
+    await newBook(asOther, 'The Secret');
+    const ask = (id: string) => asThird('GET', `/books?sharedBy=${id}`);
+    expect(await ask(ids.other)).toEqual(await ask(randomUUID()));
+    expect(await asThird('GET', '/library/home')).toMatchObject({
+      total: 0,
+      ownCount: 0,
+      sharing: [],
+    });
+  });
+
+  it('home says who shares, and how many are one’s own', async () => {
+    const theirs = await newBook(asOther, 'The Gift');
+    await share(asOther, true, theirs);
+    await share(asOwner, true, library.book, library.other);
+    const sharing = [
+      { id: ids.owner, name: 'Ishmael', bookCount: 2 },
+      { id: ids.other, name: 'Pip', bookCount: 1 },
+    ];
+    // Someone new, with nothing of their own, finds the shared ones at once.
+    const home = await asThird('GET', '/library/home');
+    expect(home).toMatchObject({ total: 3, ownCount: 0, sharing });
+    expect(home.recentlyAdded).toHaveLength(3);
+    expect(await asOther('GET', '/library/home')).toMatchObject({ total: 3, ownCount: 1, sharing });
+    // What is in the trash doesn't count.
+    await asOwner('DELETE', `/books/${library.other}`);
+    expect((await asThird('GET', '/library/home')).sharing[0]).toMatchObject({ bookCount: 1 });
+    expect(await asOwner('GET', '/library/home')).toMatchObject({ total: 2, ownCount: 1 });
+  });
+
+  it('what was just shared is new to everyone else, also when its owner had it for years', async () => {
+    await ctx.sql`update books set created_at = '2020-01-01' where id = ${library.book}::uuid`;
+    await newBook(asOther, 'The Gift');
+    await share(asOwner, true, library.book);
+    const newest = async (as: As) => (await as('GET', '/books?sort=added')).items[0];
+    const seen = await newest(asOther);
+    expect(seen.title).toBe(NIGHTS);
+    expect(Date.parse(seen.addedAt)).toBeGreaterThan(Date.now() - 60_000);
+    expect((await asOther('GET', '/library/home')).recentlyAdded[0].title).toBe(NIGHTS);
+    expect((await asOther('GET', '/books?sort=opened')).items[0].title).toBe(NIGHTS);
+    expect((await newest(asOwner)).title).toBe(DAYS);
+    expect((await asOwner('GET', `/books/${library.book}`)).addedAt).toMatch(/^2020/);
+  });
+});
+
+describe('a file on someone else’s book', () => {
+  beforeEach(async () => {
+    added = await gather();
+  });
+  const fileFor = async (as: As, id: string) => {
+    const b = await as('GET', `/books/${library.book}`);
+    const e = b.editions.find((x: any) => x.id === id);
+    if (!e) return null;
+    const { addedBy, yours, shared, hidden, hiddenByOwner } = e;
+    return JSON.parse(
+      JSON.stringify({
+        addedBy,
+        yours,
+        shared,
+        hidden,
+        hiddenByOwner,
+        can: canChangeEdition(b, e),
+      }),
+    );
+  };
+  const everyones = async (id: string) => ({
+    owner: await fileFor(asOwner, id),
+    adder: await fileFor(asOther, id),
+    reader: await fileFor(asThird, id),
+  });
+  const addedBy = () => ({ id: ids.other, name: 'Pip' });
+  const everyone = PEOPLE.map(([name]) => name);
+
+  it('says who added it, and is theirs to share or keep', async () => {
+    const mine = await everyones(added.draft);
+    expect(mine).toEqual({ owner: null, adder: { yours: true, can: true }, reader: null });
+    const set = (shared: boolean) =>
+      asOther('PUT', `/editions/${added.draft}/sharing`, { shared }).then((e) =>
+        expect(e).toMatchObject({ id: added.draft, yours: true, ...(shared ? { shared } : {}) }),
+      );
+    const heard = PEOPLE.map(([name]) => [
+      name,
+      { reason: 'edition_changed', bookId: library.book },
+    ]);
+    expect(await hears(() => set(true))).toEqual(heard);
+    const seen = { addedBy: addedBy(), shared: true, can: false };
+    expect(await everyones(added.draft)).toEqual({
+      owner: seen,
+      adder: { yours: true, shared: true, can: true },
+      reader: seen,
+    });
+    // Those who lose it hear of it too.
+    expect(await hears(() => set(false))).toEqual(heard);
+    expect(await everyones(added.draft)).toEqual(mine);
+  });
+
+  it('can be hidden by the book’s owner, and shown again', async () => {
+    const set = (hidden: boolean) => () =>
+      asOwner('PUT', `/editions/${added.audio}/hiding`, { hidden });
+    const before = await everyones(added.audio);
+    expect((await hears(set(true))).map(([name]) => name)).toEqual(everyone);
+    expect(await everyones(added.audio)).toEqual({
+      owner: { addedBy: addedBy(), shared: true, hidden: true, can: false },
+      adder: { yours: true, shared: true, hiddenByOwner: true, can: true },
+      reader: null,
+    });
+    expect((await hears(set(false))).map(([name]) => name)).toEqual(everyone);
+    expect(await everyones(added.audio)).toEqual(before);
+  });
+
+  it('that is hidden and then kept back leaves its owner too, who hears of it', async () => {
+    await hideEdition(owner.ctx, added.audio, true);
+    const set = (shared: boolean) => () =>
+      asOther('PUT', `/editions/${added.audio}/sharing`, { shared });
+    for (const on of [false, true]) {
+      expect((await hears(set(on))).map(([name]) => name)).toEqual(['owner', 'adder']);
+      expect(!!(await fileFor(asOwner, added.audio))).toBe(on);
+    }
+  });
+
+  it('can’t be shared or hidden by anyone else, and a private one doesn’t exist for them', async () => {
+    const rows = await everyRow();
+    const sharing = (as: As, id: string) => as('PUT', `/editions/${id}/sharing`, { shared: true });
+    const hiding = (as: As, id: string) => as('PUT', `/editions/${id}/hiding`, { hidden: true });
+    for (const as of [asOwner, asThird]) {
+      await refused(sharing(as, added.audio), /^403 /);
+      const gone = await sharing(as, randomUUID()).catch(String);
+      expect(gone).toMatch(/404 /);
+      for (const ask of [sharing, hiding])
+        expect(await ask(as, added.draft).catch(String)).toBe(gone);
+    }
+    for (const as of [asOther, asThird]) await refused(hiding(as, added.audio), /^403 /);
+    // What came with the book goes with it.
+    await refused(sharing(asOwner, library.ebook), /^400 .*came with the book/);
+    await refused(hiding(asOwner, library.ebook), /^400 .*came with the book/);
+    expect(await everyRow()).toEqual(rows);
+  });
+
+  it('hidden just as the book stops being shared isn’t hidden in the adder’s own', async () => {
+    const hide = () => hideEdition(owner.ctx, added.audio, true);
+    const stop = () => stopSharingBook(owner.ctx, library.book);
+    const [, late] = await inTurn(stop, hide);
+    expect(String(late)).toMatch(/not found/);
+    const book = await ownBookOf(asOther);
+    expect(await ctx.sql`select 1 from editions where hidden_at is not null`).toHaveLength(0);
+    const { editions } = await asOther('GET', `/books/${book}`);
+    expect(editions.every((e: any) => !e.hidden && !e.yours && !e.shared && !e.addedBy)).toBe(true);
+    await inOnePiece();
+  });
+
+  it('shared just as the book stops being shared is only theirs, in a book of their own', async () => {
+    const file = () => asOther('PUT', `/editions/${added.draft}/sharing`, { shared: true });
+    const stop = () => stopSharingBook(owner.ctx, library.book);
+    for (const [first, work] of [
+      [false, [stop, file]],
+      [true, [file, stop]],
+    ] as const) {
+      const done = await inTurn(...work);
+      if (!first) expect(String(done[1])).toMatch(/400 .*came with the book/);
+      expect(await titles(asThird)).toEqual([]);
+      expect(await ctx.sql`select 1 from editions where shared_at is not null`).toHaveLength(0);
+      await inOnePiece();
+      added = await gather();
+    }
+  });
+});
+
+describe('two at once', () => {
+  it('a book that goes to the trash just before isn’t shared from there', async () => {
+    await reset();
+    const [, late] = await inTurn(
+      () => asOwner('DELETE', `/books/${library.book}`),
+      () => share(asOwner, true, library.book),
+    );
+    expect(String(late)).toMatch(/404 .*Book not found/);
+    expect(await ctx.sql`select 1 from books where shared_at is not null`).toHaveLength(0);
+  });
+
+  it('a book that stops being shared twice does so once', async () => {
+    await reset();
+    await share(asOwner, true, library.book);
+    const stop = () => stopSharingBook(owner.ctx, library.book);
+    const heard = await hears(async () => {
+      expect(await inTurn(stop, stop)).toEqual([[], []]);
+    });
+    expect(heard.map(([name]) => name)).toEqual(PEOPLE.map(([name]) => name));
+  });
+});
+
+describe('agents', () => {
+  beforeEach(async () => {
+    added = await gather();
+  });
+
+  it('can’t share or hide anything, whatever their token', async () => {
+    const rows = await everyRow();
+    for (const p of [owner, other])
+      for (const bearer of [p.readToken, p.writeToken])
+        for (const [url, body] of [
+          ['/books/sharing', { bookIds: [library.book], shared: false }],
+          [`/editions/${added.draft}/sharing`, { shared: true }],
+          [`/editions/${added.audio}/hiding`, { hidden: true }],
+        ] as const) {
+          const res = await app.request(`/api/v1${url}`, {
+            method: 'PUT',
+            headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          expect(res.status, url).toBe(403);
+        }
+    const { access_tokens: _a, ...now } = await everyRow();
+    const { access_tokens: _b, ...was } = rows;
+    expect(now).toEqual(was);
+  });
+
+  it('are told whose a book is, and whose the files on it', async () => {
+    const book = { book_id: library.book };
+    const theirs = await agentSays(other, 'get_book', book);
+    expect(theirs).toContain('Sharing: shared by Ishmael, only they can change it');
+    expect(theirs).toMatch(/“Pip aloud”.*the user added it and shares it with everyone/);
+    expect(theirs).toMatch(/“Pip’s draft”.*the user added it, and only they see it/);
+    const owners = await agentSays(owner, 'get_book', book);
+    expect(owners).toContain('Sharing: the user shares it with everyone on this server');
+    expect(owners).toMatch(/“Pip aloud”.*Pip added it, only they can change it/);
+    expect(owners).not.toContain('draft');
+    await hideEdition(owner.ctx, added.audio, true);
+    expect(await agentSays(owner, 'get_book', book)).toMatch(
+      /“Pip aloud”.*Pip added it and the user hid it/,
+    );
+    expect(await agentSays(other, 'list_books', {})).toContain('shared by Ishmael');
+    expect(await agentSays(owner, 'list_books', { whose: 'shared' })).not.toContain(DAYS);
+    expect(await agentSays(third, 'list_books', { whose: 'mine' })).toBe('No books match.');
+    expect(await agentSays(third, 'library_overview', {})).toContain(
+      '1 book in the library, 1 of them shared by other people.',
+    );
+  });
+
+  it('are told who will see what they add', async () => {
+    let n = 0;
+    const add = async (p: typeof owner, as: As) =>
+      agentSays(p, 'add_edition', {
+        book_id: library.book,
+        files: [{ upload_id: await sendEpub(as, `By an agent ${++n}`) }],
+        title: 'By an agent',
+      });
+    expect(await add(other, asOther)).toContain('Only the user sees it.');
+    expect(await add(owner, asOwner)).toContain('everyone on this server sees what was added');
+    await share(asOwner, false, library.book);
+    expect(await add(owner, asOwner)).not.toMatch(/sees/);
+  });
+
+  it('can’t change who sees something by moving it', async () => {
+    const own = await newBook(asOwner, 'The Workbook');
+    const rows = async () => {
+      const { access_tokens: _a, sessions: _s, ...all } = await everyRow();
+      return all;
+    };
+    const before = await rows();
+    const move = (into: string, ...from: string[]) =>
+      agentSays(owner, 'move_into_book', { book_id: into, from_book_ids: from });
+    await refused(move(library.book, own), /Moving it would share it/);
+    await refused(move(own, library.book), /Moving it would keep it from them/);
+    await refused(move(library.other, own, library.book), /keep it from them/);
+    const split = (p: typeof owner, edition_id: string) =>
+      agentSays(p, 'separate_edition', { edition_id });
+    await refused(split(owner, library.extra), /Everyone on this server sees this edition/);
+    await refused(split(other, added.audio), /Everyone on this server sees this edition/);
+    expect(await rows()).toEqual(before);
+
+    // What only the user sees, they can.
+    expect(await move(library.other, own)).toContain('Moved.');
+    expect(await split(other, added.draft)).toContain('Done.');
+    await shareBook(owner.ctx, library.other);
+    expect(await move(library.book, library.other)).toContain('Moved.');
+    // And the user themselves can do all of it.
+    await asOwner('POST', `/editions/${library.extra}/separate`);
+    await inOnePiece();
+  });
+
+  it('can’t join a book that is shared just then', async () => {
+    const own = await newBook(asOwner, 'The Workbook');
+    await stopSharingBook(owner.ctx, library.book);
+    const [, moved] = await inTurn(
+      () => shareBook(owner.ctx, library.book),
+      () => agentSays(owner, 'move_into_book', { book_id: library.book, from_book_ids: [own] }),
+    );
+    expect(String(moved)).toMatch(/would share it/);
+    expect(await titles(asThird)).toEqual([NIGHTS]);
+    expect(await titles(asOwner)).toContain('The Workbook');
+  });
+});

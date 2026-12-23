@@ -13,6 +13,7 @@ import {
   DerivedListQuery,
   DerivedListResponse,
   Edition,
+  HideEditionRequest,
   MoveIntoBookRequest,
   NewBookRequest,
   NewBookResponse,
@@ -22,6 +23,9 @@ import {
   PatchEditionRequest,
   PutAlignmentRequest,
   PutTranscriptRequest,
+  ShareBooksRequest,
+  ShareBooksResponse,
+  ShareEditionRequest,
   TranscriptResponse,
   Upload,
   UploadQuery,
@@ -44,7 +48,9 @@ import {
   startLibraryJob,
   type LibraryWork,
 } from '../services/library-jobs.js';
+import { getEdition } from '../services/books.js';
 import { moveIntoBook, separateEdition } from '../services/move-editions.js';
+import { hideEdition, shareBooks, shareEdition } from '../services/sharing.js';
 import {
   addDerivedVersion,
   createDerived,
@@ -303,6 +309,63 @@ export function libraryRoutes() {
       responses: { 200: json(TranscriptResponse), ...errors },
     }),
     async (c) => c.json(await getTranscript(ctxOf(c), c.req.valid('param').id), 200),
+  );
+
+  // ---------------------------------------------------------------- Sharing
+  // (Only someone in the app decides who sees what, never an agent.)
+  r.openapi(
+    route(IN_APP, {
+      method: 'put',
+      path: '/books/sharing',
+      tags: ['sharing'],
+      description:
+        'Let everyone on this server see books of yours, or keep them to yourself again. Notes, highlights, ' +
+        'flashcards and places are never shared. When you stop, whoever added files, notes or cards to a book ' +
+        'goes on with those in a book of their own; sharing it again doesn’t bring them back. 404 or 403 when one ' +
+        'of them isn’t yours, and then nothing changes. `failed` has those that couldn’t be changed just now.',
+      request: bodyOf(ShareBooksRequest),
+      responses: { 200: json(ShareBooksResponse), ...errors },
+    }),
+    async (c) => {
+      const { bookIds, shared } = c.req.valid('json');
+      return c.json(await shareBooks(ctxOf(c), bookIds, shared), 200);
+    },
+  );
+
+  r.openapi(
+    route(IN_APP, {
+      method: 'put',
+      path: '/editions/{id}/sharing',
+      tags: ['sharing'],
+      description:
+        'Let everyone who sees the book see a file you added to someone else’s book, or keep it to yourself ' +
+        'again. 400 for what came with the book, which is shared when the book is.',
+      request: { params: IdParam, ...bodyOf(ShareEditionRequest) },
+      responses: { 200: json(Edition), ...errors },
+    }),
+    async (c) => {
+      const { id } = c.req.valid('param');
+      await shareEdition(ctxOf(c), id, c.req.valid('json').shared);
+      return c.json(await getEdition(ctxOf(c), id), 200);
+    },
+  );
+
+  r.openapi(
+    route(IN_APP, {
+      method: 'put',
+      path: '/editions/{id}/hiding',
+      tags: ['sharing'],
+      description:
+        'Hide a file that someone else shared on your book, or show it again. Whoever added it keeps it, and ' +
+        'sees that it’s hidden from others.',
+      request: { params: IdParam, ...bodyOf(HideEditionRequest) },
+      responses: { 200: json(Edition), ...errors },
+    }),
+    async (c) => {
+      const { id } = c.req.valid('param');
+      await hideEdition(ctxOf(c), id, c.req.valid('json').hidden);
+      return c.json(await getEdition(ctxOf(c), id), 200);
+    },
   );
 
   // ---------------------------------------------------------------- Derived content

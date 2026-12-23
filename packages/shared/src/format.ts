@@ -176,3 +176,15 @@ export function matchesBook(
  * was until the reader has read on from there for a few pages (a hundredth of the book).
  */
 export const readOnFrom = (visited: number, now: number) => Math.abs(now - visited) >= 0.01;
+
+/** Whether someone may change or remove a book: only their own. */
+export const canChangeBook = (book: { sharedBy?: unknown }): boolean => !book.sharedBy;
+
+/**
+ * Whether someone may change or remove one of a book's editions: what came with their own book, and what they added
+ * to someone else's. (Which edition opens is everyone's own choice.)
+ */
+export const canChangeEdition = (
+  book: { sharedBy?: unknown },
+  edition: { addedBy?: unknown; yours?: boolean | undefined },
+): boolean => !!edition.yours || (!edition.addedBy && canChangeBook(book));

@@ -62,7 +62,11 @@ import type {
   AddSegmentsRequest,
   CreateDerivedRequest,
   CreateEditionRequest,
+  HideEditionRequest,
   MoveIntoBookRequest,
+  ShareBooksRequest,
+  ShareBooksResponse,
+  ShareEditionRequest,
   DerivedItem,
   DerivedItemDetail,
   DerivedListResponse,
@@ -114,6 +118,8 @@ export {
   scopeDetail,
   scopeLabel,
   readOnFrom,
+  canChangeBook,
+  canChangeEdition,
   API_LEVEL,
   API_LEVEL_HEADER,
   appIsTooOld,
@@ -407,6 +413,15 @@ export function createClient(opts: ClientOptions) {
       post<BookDetail>(`/books/${enc(bookId)}/merge`, body),
     /** Make an edition a book of its own again. Answers with that book. */
     separateEdition: (id: string) => post<BookDetail>(`/editions/${enc(id)}/separate`, {}),
+    /** Let everyone on this server see books of one's own, or keep them to oneself again. */
+    shareBooks: (bookIds: string[], shared: boolean) =>
+      put<ShareBooksResponse>('/books/sharing', { bookIds, shared } satisfies ShareBooksRequest),
+    /** Let everyone who sees the book see a file one added to it, or keep that to oneself again. */
+    shareEdition: (id: string, shared: boolean) =>
+      put<Edition>(`/editions/${enc(id)}/sharing`, { shared } satisfies ShareEditionRequest),
+    /** Hide a file that someone else shared on one's own book, or show it again. */
+    hideEdition: (id: string, hidden: boolean) =>
+      put<Edition>(`/editions/${enc(id)}/hiding`, { hidden } satisfies HideEditionRequest),
     updateEdition: (id: string, body: PatchEditionRequest) =>
       patch<Edition>(`/editions/${enc(id)}`, body),
     removeEdition: (id: string) => del<OkResponse>(`/editions/${enc(id)}`),

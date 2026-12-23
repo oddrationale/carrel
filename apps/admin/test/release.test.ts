@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { changesBetween, versionAt, type Git } from '../src/release/changes.js';
 import { judge, type Comparison } from '../src/release/compare.js';
-import { cut, type CutDeps } from '../src/release/cut.js';
+import { cut, RELEASE_BRANCH, type CutDeps } from '../src/release/cut.js';
 import { GitHubError, type GitHub } from '../src/release/github.js';
 import {
   codexState,
@@ -360,7 +360,7 @@ describe('making a release', () => {
                 user: { login: options.stranger ? 'somebody' : 'github-actions[bot]' },
                 head: {
                   sha: HEAD,
-                  ref: 'release-please--branches--main',
+                  ref: RELEASE_BRANCH,
                   repo: { full_name: 'oddrationale/carrel' },
                 },
                 labels: [{ name: 'autorelease: pending' }],
@@ -376,7 +376,7 @@ describe('making a release', () => {
                   id: 1,
                   name: 'CI',
                   event: 'pull_request',
-                  head_branch: 'release-please--branches--main',
+                  head_branch: RELEASE_BRANCH,
                   head_sha: HEAD,
                   head_repository: {
                     full_name: options.foreignRun ? 'other/carrel' : 'oddrationale/carrel',
@@ -527,6 +527,15 @@ it('the rules on GitHub ask for the jobs that exist', () => {
   );
   for (const name of wanted) expect(jobs).toContain(name);
   expect(rules.bypass_actors).toEqual([]);
+});
+
+it('looks for the release pull request under the name release-please gives it', () => {
+  const { packages } = JSON.parse(read('release-please-config.json')) as {
+    packages: Record<string, { 'package-name': string }>;
+  };
+  expect(RELEASE_BRANCH).toBe(
+    `release-please--branches--main--components--${packages['.']!['package-name']}`,
+  );
 });
 
 it('only publishes the verified APK from the signing job', () => {

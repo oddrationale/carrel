@@ -12,6 +12,8 @@ import { gitHub, GitHubError, REPO, type GitHub } from './github.ts';
 import { mainRed, RED, REQUIRED, readPull, readiness, labelLater } from './pr.ts';
 
 const PENDING = 'autorelease: pending';
+/** What release-please calls its branch, with the package-name of release-please-config.json. */
+export const RELEASE_BRANCH = 'release-please--branches--main--components--carrel';
 export class Stop extends Error {}
 
 export interface CutDeps {
@@ -101,7 +103,7 @@ async function releasePull(deps: CutDeps, dryRun = false): Promise<Pull | undefi
     (p) =>
       p.user?.login === 'github-actions[bot]' &&
       p.head.repo?.full_name === REPO &&
-      p.head.ref === 'release-please--branches--main' &&
+      p.head.ref === RELEASE_BRANCH &&
       p.labels.some((l) => l.name === PENDING),
   );
 }

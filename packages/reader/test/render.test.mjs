@@ -2,7 +2,7 @@
 //
 //   pnpm --filter @carrel/reader build && pnpm --filter @carrel/reader test
 //
-// Downloads (or reuses) Gutenberg's Moby-Dick into <repo>/data/test-books/, serves dist/ and the
+// Downloads (or reuses) Gutenberg's Moby-Dick into ~/.cache/carrel/test-books/, serves dist/ and the
 // book with a tiny static server, opens reader.html?src=… at 390×844 @2x with a fake
 // ReactNativeWebView bridge, and checks: it renders, relocate events carry sensible fractions and
 // chapter labels, search finds "Call me Ishmael", a saved CFI reopens with the place mark, the
@@ -11,110 +11,21 @@
 //
 // Env: PLAYWRIGHT_CORE (path to playwright-core), CHROMIUM (path to chrome).
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  symlinkSync,
-  writeFileSync,
-  statSync,
-} from 'node:fs';
-import { createRequire } from 'node:module';
-import { createServer } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const repo = resolve(pkg, '../..');
-const booksDir = join(repo, 'data/test-books');
-const shotsDir = join(repo, 'data/reader-shots');
-const bookPath = join(booksDir, 'moby-dick.epub');
-const BOOK_URL = 'https://www.gutenberg.org/ebooks/2701.epub3.images';
-
-const require = createRequire(import.meta.url);
-const loadPlaywright = () => {
-  const candidates = [process.env.PLAYWRIGHT_CORE, 'playwright-core'].filter(Boolean);
-  for (const c of candidates) {
-    try {
-      return require(c);
-    } catch {
-      /* next */
-    }
-  }
-  throw new Error('playwright-core not found (set PLAYWRIGHT_CORE)');
-};
-const findChromium = () => {
-  if (process.env.CHROMIUM) return process.env.CHROMIUM;
-  const base = join(homedir(), '.cache/ms-playwright');
-  const dirs = existsSync(base)
-    ? readdirSync(base)
-        .filter((d) => /^chromium-\d+$/.test(d))
-        .sort()
-        .reverse()
-    : [];
-  for (const d of dirs) {
-    const p = join(base, d, 'chrome-linux64/chrome');
-    if (existsSync(p)) return p;
-  }
-  return undefined; // let playwright decide
-};
-
-const freePort = async () => {
-  for (let port = 55600; port < 55700; port++) {
-    const ok = await new Promise((res) => {
-      const s = createServer()
-        .once('error', () => res(false))
-        .once('listening', () => s.close(() => res(true)));
-      s.listen(port, '127.0.0.1');
-    });
-    if (ok) return port;
-  }
-  throw new Error('no free port in 556xx');
-};
-
-const ensureBook = async () => {
-  mkdirSync(booksDir, { recursive: true });
-  if (existsSync(bookPath) && statSync(bookPath).size > 100_000) return;
-  console.log('downloading Moby-Dick…');
-  const res = await fetch(BOOK_URL, { redirect: 'follow' });
-  assert.ok(res.ok, `download failed: ${res.status}`);
-  writeFileSync(bookPath, Buffer.from(await res.arrayBuffer()));
-};
-
-const step = (name) => console.log(`• ${name}`);
+  ensureMobyDick,
+  findChromium,
+  loadPlaywright,
+  serve,
+  settler,
+  shotsDir,
+  step,
+} from './harness.mjs';
 
 async function main() {
-  assert.ok(
-    existsSync(join(pkg, 'dist/reader.html')),
-    'dist/reader.html missing: run `pnpm build` first',
-  );
-  await ensureBook();
-  mkdirSync(shotsDir, { recursive: true });
-
-  // Serve dist/ at /reader/ and the books at /books/.
-  const root = mkdtempSync(join(tmpdir(), 'carrel-reader-'));
-  symlinkSync(join(pkg, 'dist'), join(root, 'reader'));
-  symlinkSync(booksDir, join(root, 'books'));
-  const port = await freePort();
-  const server = spawn(
-    'python3',
-    ['-m', 'http.server', String(port), '--bind', '127.0.0.1', '--directory', root],
-    {
-      stdio: 'ignore',
-    },
-  );
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) {
-    try {
-      if ((await fetch(`${base}/reader/reader.html`)).ok) break;
-    } catch {
-      /* not yet */
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
+  await ensureMobyDick();
+  const server = await serve();
+  const { base } = server;
 
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch({ executablePath: findChromium(), headless: true });
@@ -146,10 +57,7 @@ async function main() {
         await page.waitForTimeout(100);
       }
     };
-    const settle = async () => {
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(700);
-    };
+    const settle = settler(page);
     const send = (cmd) => page.evaluate((c) => window.carrel.handle(c), cmd);
     const relocatesAfter = async (n) =>
       waitFor(async () => {
@@ -329,7 +237,7 @@ async function main() {
     assert.equal(errors.length, 0, `bridge errors: ${JSON.stringify(errors)}`);
   } finally {
     await browser.close();
-    server.kill();
+    server.close();
   }
   if (failures.length) throw new Error(failures.join('\n'));
   console.log(`ok — screenshots in ${shotsDir}`);

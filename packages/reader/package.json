@@ -25,8 +25,7 @@
   "scripts": {
     "build": "vp build && tsc -p tsconfig.lib.json && node scripts/copy-lib-assets.mjs",
     "dev": "vp dev",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node test/render.test.mjs && node test/read-along.test.mjs && node test/pages.test.mjs"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
     "typescript": "^5.9",

@@ -1,25 +1,29 @@
 // Shared bits for the reader's browser tests: playwright-core + Chromium, a static server for
-// dist/ and the test books, and the bridge helpers. (render.test.mjs predates this file.)
+// dist/ and the test books, and the bridge helpers. Each test file is a process of its own and they run
+// at the same time, in several worktrees too, so nothing here may assume it is alone.
 import assert from 'node:assert/strict';
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
+  renameSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { createServer as createHttpServer } from 'node:http';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { createServer } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const repo = resolve(pkg, '../..');
-export const booksDir = join(repo, 'data/test-books');
+// Shared by all worktrees, so each book is downloaded once per machine.
+export const booksDir = join(
+  process.env.XDG_CACHE_HOME || join(homedir(), '.cache'),
+  'carrel/test-books',
+);
 export const shotsDir = join(repo, 'data/reader-shots');
 
 const require = createRequire(import.meta.url);
@@ -36,6 +40,9 @@ export const loadPlaywright = () => {
 
 export const findChromium = () => {
   if (process.env.CHROMIUM) return process.env.CHROMIUM;
+  // The version this playwright-core was made for (`mise run setup:browser`), else the newest there is.
+  const pinned = loadPlaywright().chromium.executablePath();
+  if (existsSync(pinned)) return pinned;
   const base = join(homedir(), '.cache/ms-playwright');
   const dirs = existsSync(base)
     ? readdirSync(base)
@@ -50,53 +57,54 @@ export const findChromium = () => {
   return undefined; // let playwright decide
 };
 
-const freePort = async () => {
-  for (let port = 55700; port < 55800; port++) {
-    const ok = await new Promise((res) => {
-      const s = createServer()
-        .once('error', () => res(false))
-        .once('listening', () => s.close(() => res(true)));
-      s.listen(port, '127.0.0.1');
-    });
-    if (ok) return port;
-  }
-  throw new Error('no free port in 557xx');
-};
-
 const UA = 'carrel-reader-test/0.1';
 
-/**
- * A Standard Ebooks EPUB in data/test-books/: reused from data/sources/ebooks (scripts/fetch-samples.sh)
- * when it is there, else downloaded the way that script does (the download page's meta refresh).
- */
-export async function ensureStandardEbook(path) {
-  const file = `${path.replaceAll('/', '_')}.epub`;
+/** Puts `file` in booksDir: reused from this checkout's data/ when it is there, else from `download`. */
+async function ensureBook(file, download) {
   const out = join(booksDir, file);
+  const ok = (p) => existsSync(p) && statSync(p).size > 100_000;
+  if (ok(out)) return file;
+  const local = ['data/test-books', 'data/sources/ebooks', 'data/narration-e2e/sources/ebooks']
+    .map((dir) => join(repo, dir, file))
+    .find(ok);
+  const buf = local ? readFileSync(local) : await download();
+  assert.equal(buf.subarray(0, 2).toString(), 'PK', `${file} is not an EPUB`);
+  // Written whole or not at all: another test may be looking for the same book right now.
   mkdirSync(booksDir, { recursive: true });
-  if (existsSync(out) && statSync(out).size > 100_000) return file;
-  for (const dir of ['data/sources/ebooks', 'data/narration-e2e/sources/ebooks']) {
-    const p = join(repo, dir, file);
-    if (existsSync(p) && statSync(p).size > 100_000) {
-      copyFileSync(p, out);
-      return file;
-    }
-  }
-  console.log(`downloading ${file} from Standard Ebooks…`);
-  const page = await fetch(`https://standardebooks.org/ebooks/${path}/downloads/${file}`, {
-    headers: { 'user-agent': UA },
-  });
-  assert.ok(page.ok, `download page: HTTP ${page.status}`);
-  const m = /http-equiv="refresh" content="\d+; *url=([^"]+)"/.exec(await page.text());
-  assert.ok(m, 'no download link on the Standard Ebooks page');
-  const res = await fetch(new URL(m[1], 'https://standardebooks.org'), {
-    headers: { 'user-agent': UA },
-  });
-  assert.ok(res.ok, `download: HTTP ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  assert.equal(buf.subarray(0, 2).toString(), 'PK', 'not an EPUB');
-  writeFileSync(out, buf);
+  writeFileSync(`${out}.${process.pid}`, buf);
+  renameSync(`${out}.${process.pid}`, out);
   return file;
 }
+
+const get = async (url) => {
+  const res = await fetch(url, { headers: { 'user-agent': UA } });
+  assert.ok(res.ok, `${url}: HTTP ${res.status}`);
+  return res;
+};
+
+/** Gutenberg's Moby-Dick. */
+export const ensureMobyDick = () =>
+  ensureBook('moby-dick.epub', async () => {
+    console.log('downloading Moby-Dick…');
+    const res = await get('https://www.gutenberg.org/ebooks/2701.epub3.images');
+    return Buffer.from(await res.arrayBuffer());
+  });
+
+/**
+ * A Standard Ebooks EPUB: reused from data/sources/ebooks (scripts/fetch-samples.sh) when it is there,
+ * else downloaded the way that script does (the download page's meta refresh).
+ */
+export const ensureStandardEbook = (path) => {
+  const file = `${path.replaceAll('/', '_')}.epub`;
+  return ensureBook(file, async () => {
+    console.log(`downloading ${file} from Standard Ebooks…`);
+    const page = await get(`https://standardebooks.org/ebooks/${path}/downloads/${file}`);
+    const m = /http-equiv="refresh" content="\d+; *url=([^"]+)"/.exec(await page.text());
+    assert.ok(m, 'no download link on the Standard Ebooks page');
+    const res = await get(new URL(m[1], 'https://standardebooks.org'));
+    return Buffer.from(await res.arrayBuffer());
+  });
+};
 
 /** The paragraphs of a book as the server counts them. */
 export async function readSegments(file) {
@@ -106,52 +114,90 @@ export async function readSegments(file) {
   return parseEpub(file).segments;
 }
 
-const MIME = {
+const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.map': 'application/json',
+  '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2',
+  '.epub': 'application/epub+zip',
 };
 
 const { CSP } = await import(join(repo, 'apps/server/src/api/csp.ts'));
 
 /**
- * Serve dist/ at /reader/, data/test-books at /books/, and `files` (path to body) made by a test, with
- * the server's own content policy (null for none). `requests` lists the path of every request.
+ * Serve dist/ at /reader/, the test books at /books/, and `files` (path to body) made by a test, on a
+ * port the system picks and with the server's own content policy (null for none). `requests` lists the
+ * path of every request.
  */
 export async function serve({ files = {}, headers = {}, policy = CSP } = {}) {
+  const dist = join(pkg, 'dist');
   assert.ok(
-    existsSync(join(pkg, 'dist/reader.html')),
+    existsSync(join(dist, 'reader.html')),
     'dist/reader.html missing: run `pnpm build` first',
   );
   const requests = [];
-  const server = createHttpServer((req, res) => {
+  const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     requests.push(path);
-    const [, top, ...rest] = path.split('/');
-    const dir = { reader: join(pkg, 'dist'), books: booksDir }[top];
-    const file = dir && resolve(dir, rest.join('/'));
+    const [, root, ...rest] = path.split('/');
+    const dir = { reader: dist, books: booksDir }[root];
+    const file = dir && join(dir, ...rest);
     let body = files[path];
-    if (body === undefined && file?.startsWith(dir) && existsSync(file) && statSync(file).isFile())
+    if (
+      body === undefined &&
+      file?.startsWith(dir + sep) &&
+      statSync(file, { throwIfNoEntry: false })?.isFile()
+    )
       body = readFileSync(file);
     res.writeHead(body === undefined ? 404 : 200, {
-      'content-type': MIME[extname(path)] ?? 'application/octet-stream',
+      'content-type': TYPES[extname(path)] ?? 'application/octet-stream',
       ...(policy ? { 'content-security-policy': policy } : {}),
       ...headers,
     });
     res.end(body);
   });
-  const port = await freePort();
-  await new Promise((done) => server.listen(port, '127.0.0.1', done));
+  await new Promise((done, fail) => {
+    server.once('error', fail).listen(0, '127.0.0.1', done);
+  });
   return {
-    base: `http://127.0.0.1:${port}`,
+    base: `http://127.0.0.1:${server.address().port}`,
     requests,
     close: () => {
-      server.closeAllConnections();
       server.close();
+      server.closeAllConnections();
     },
   };
 }
+
+/**
+ * Waits for the fonts, then `ms`, then until the book has stopped moving: on a busy machine a page turn or
+ * a scroll takes longer than any fixed wait. It counts frames, not time, so a stalled page isn't "still".
+ */
+export const settler =
+  (page) =>
+  async (ms = 700) => {
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(ms);
+    await page.evaluate(async () => {
+      const position = () => {
+        const r = document.querySelector('foliate-view')?.renderer;
+        const c = r?.getContents()[0];
+        const box = c?.doc.defaultView?.frameElement?.getBoundingClientRect();
+        return JSON.stringify([c?.index, r?.start, box?.left, box?.top, box?.width, box?.height]);
+      };
+      const deadline = performance.now() + 10_000;
+      let before = position();
+      for (let same = 0; same < 5 && performance.now() < deadline;) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const now = position();
+        same = now === before ? same + 1 : 0;
+        before = now;
+      }
+    });
+  };
 
 /** A 390×844 @2x touch page with a fake ReactNativeWebView bridge collecting messages. */
 export async function openPage(browser, failures) {
@@ -182,11 +228,18 @@ export async function openPage(browser, failures) {
     }
   };
   const send = (cmd) => page.evaluate((c) => window.carrel.handle(c), cmd);
-  const settle = async (ms = 700) => {
-    await page.evaluate(() => document.fonts.ready);
-    await page.waitForTimeout(ms);
+  const settle = settler(page);
+  /** Sends a command that moves the reader, and waits until it says it has moved (slow on a busy machine). */
+  const move = async (cmd, ms) => {
+    const before = (await msgs('relocate')).length;
+    await send(cmd);
+    await waitFor(
+      async () => (await msgs('relocate')).length > before,
+      `relocate after ${JSON.stringify(cmd)}`,
+    );
+    await settle(ms);
   };
-  return { page, msgs, waitFor, send, settle };
+  return { page, msgs, waitFor, send, settle, move };
 }
 
 export const step = (name) => console.log(`• ${name}`);

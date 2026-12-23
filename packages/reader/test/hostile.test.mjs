@@ -1,9 +1,9 @@
-// Books that try to do more than be read, and links to books that aren't the server's. Part of pages.test.mjs.
+// Books that try to do more than be read, and links to books that aren't the server's. Run with `node test/hostile.test.mjs`.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openPage, pkg, repo, serve, step } from './harness.mjs';
+import { findChromium, loadPlaywright, openPage, pkg, repo, serve, step } from './harness.mjs';
 
 const { strToU8, zipSync } = createRequire(join(repo, 'apps/server/package.json'))('fflate');
 
@@ -107,7 +107,7 @@ const curiousBook = (out) =>
   );
 
 /** The content policy: a book shows what it brings, and reaches nothing else. */
-export async function checkCuriousBooks(browser) {
+async function checkCuriousBooks(browser) {
   const elsewhere = await serve({ headers: { 'access-control-allow-origin': '*' }, policy: null });
   const files = { '/curious.epub': curiousBook(elsewhere.base) };
   const guarded = await serve({ files });
@@ -164,7 +164,7 @@ export async function checkCuriousBooks(browser) {
   assert.deepEqual(failures, []);
 }
 
-export async function checkHostileBooks(browser) {
+async function checkHostileBooks(browser) {
   const elsewhere = await serve({
     files: { '/book.epub': makeBook([{ body: PLAIN }]), '/page.html': '<p>Sign in again</p>' },
     headers: { 'access-control-allow-origin': '*' },
@@ -261,3 +261,19 @@ export async function checkHostileBooks(browser) {
   }
   assert.deepEqual(failures, []);
 }
+
+async function main() {
+  const { chromium } = loadPlaywright();
+  const browser = await chromium.launch({ executablePath: findChromium(), headless: true });
+  try {
+    await checkHostileBooks(browser);
+    await checkCuriousBooks(browser);
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

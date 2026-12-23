@@ -3,7 +3,7 @@
 //   pnpm --filter @carrel/reader build && node packages/reader/test/read-along.test.mjs
 //
 // Uses Standard Ebooks' Alice's Adventures in Wonderland (from data/sources via
-// scripts/fetch-samples.sh, or downloaded into data/test-books/). Checks:
+// scripts/fetch-samples.sh, or downloaded into ~/.cache/carrel/test-books/). Checks:
 // - paragraph indexing: for every paragraph the server extracts (apps/server/src/worker/epub.ts,
 //   imported directly), the reader finds the same text at the same (href, para);
 // - a phrase span gets the spoken tint over exactly its text (hit-tested back into the DOM) and the
@@ -242,7 +242,7 @@ async function main() {
     step('next phrase');
     const before = got.start;
     await send({ type: 'highlight', spanIndex: PH[2] });
-    await page.waitForTimeout(400);
+    await settle(400);
     got = await info();
     assertSpoken(got, PH[2], 'next phrase');
     assert.equal(got.start, before, 'no scroll for the next phrase on screen');
@@ -258,15 +258,15 @@ async function main() {
       return xy;
     };
     await send({ type: 'highlight', spanIndex: PH[0] });
-    await page.waitForTimeout(300);
+    await settle(300);
     const phrase0 = await info();
     assertSpoken(phrase0, PH[0], 'first phrase');
     await send({ type: 'highlight', spanIndex: P4 });
-    await page.waitForTimeout(300);
+    await settle(300);
     const para4 = await info();
     assertSpoken(para4, P4, 'paragraph 4');
     await send({ type: 'highlight', spanIndex: PH[2] });
-    await page.waitForTimeout(300);
+    await settle(300);
     const taps = (await msgs('tap')).length;
     await page.mouse.click(...(await centre(phrase0)));
     let seek = await waitFor(async () => (await msgs('readAlongSeek'))[0], 'readAlongSeek');
@@ -334,8 +334,8 @@ async function main() {
     const ch2Section = got.section;
     await page.mouse.move(195, 400);
     await page.mouse.wheel(0, 200);
-    const scrolledAt = Date.now();
-    await page.waitForTimeout(400);
+    await settle(400);
+    const scrolledAt = Date.now(); // the 4 s count from the end of the scroll
     await send({ type: 'highlight', spanIndex: P5 });
     await page.waitForTimeout(800);
     got = await info();
@@ -350,7 +350,7 @@ async function main() {
     // 9. Themes.
     step('dark and sepia');
     await send({ type: 'highlight', spanIndex: PH[1] });
-    await page.waitForTimeout(300);
+    await settle(300);
     await send({ type: 'setTheme', theme: 'dark' });
     await settle(400);
     got = await info();
@@ -377,7 +377,7 @@ async function main() {
     await settle();
     for (const i of [P4, P5, PH[0]]) {
       await send({ type: 'highlight', spanIndex: i });
-      await page.waitForTimeout(500);
+      await settle(500);
       got = await info();
       assert.equal(got.scrolled, false);
       assertSpoken(got, i, `paginated span ${i}`);
@@ -405,11 +405,11 @@ async function main() {
     // 11. clearReadAlong: no highlight, taps are taps.
     step('clearReadAlong');
     await send({ type: 'highlight', spanIndex: P4 });
-    await page.waitForTimeout(500);
+    await settle(500);
     const p4 = await info();
     assertSpoken(p4, P4, 'paragraph 4 again');
     await send({ type: 'clearReadAlong' });
-    await page.waitForTimeout(200);
+    await settle(200);
     assert.ok((await info()).none, 'cleared');
     const seeks = (await msgs('readAlongSeek')).length;
     const tapsBefore = (await msgs('tap')).length;

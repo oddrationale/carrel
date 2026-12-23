@@ -35,9 +35,9 @@ export default function ConnectScreen() {
         setPhase({ kind: 'setupNeeded', url });
         return;
       }
-      await setServerUrl(url);
+      await setServerUrl(url, status.serverName);
       setPhase({ kind: 'idle' });
-      router.push({ pathname: '/sign-in', params: { url, name: status.serverName } });
+      router.push('/sign-in');
     } catch (e) {
       setError(connectError(e, url));
       setPhase({ kind: 'idle' });

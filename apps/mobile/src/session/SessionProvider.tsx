@@ -29,7 +29,9 @@ interface SessionContextValue {
   session: Session | null;
   /** Server chosen on the connect screen (kept after sign-out so the user doesn't retype it). */
   serverUrl: string | null;
-  setServerUrl: (url: string) => Promise<void>;
+  /** What that server calls itself, when it was just looked up. */
+  serverName: string | null;
+  setServerUrl: (url: string, name?: string) => Promise<void>;
   /** Client for the current session (bearer token). Throws if signed out. */
   client: CarrelClient;
   /** A token-less client for an arbitrary server (connect + sign-in screens). */
@@ -82,6 +84,7 @@ export function SessionProvider({
   const [status, setStatus] = useState<SessionContextValue['status']>('loading');
   const [session, setSession] = useState<Session | null>(null);
   const [serverUrl, setServerUrlState] = useState<string | null>(null);
+  const [serverName, setServerName] = useState<string | null>(null);
   const tokenRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -129,8 +132,9 @@ export function SessionProvider({
     );
   }, [session, clearLocal]);
 
-  const setServerUrl = useCallback(async (url: string) => {
+  const setServerUrl = useCallback(async (url: string, name?: string) => {
     setServerUrlState(url);
+    setServerName(name ?? null);
     await storage.set(KEYS.serverUrl, url);
   }, []);
 
@@ -190,6 +194,7 @@ export function SessionProvider({
       status,
       session,
       serverUrl,
+      serverName,
       setServerUrl,
       client,
       clientFor: (u) => clientFor(u),
@@ -197,7 +202,7 @@ export function SessionProvider({
       signOut,
       moveServer,
     }),
-    [status, session, serverUrl, setServerUrl, client, signIn, signOut, moveServer],
+    [status, session, serverUrl, serverName, setServerUrl, client, signIn, signOut, moveServer],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

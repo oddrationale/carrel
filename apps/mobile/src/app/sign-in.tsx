@@ -1,5 +1,5 @@
 import { ApiError } from '@carrel/client';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, ScrollView, View, type TextInput } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,9 +23,9 @@ function signInError(e: unknown, host: string): string {
 
 export default function SignInScreen() {
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ url?: string; name?: string }>();
-  const { serverUrl, signIn } = useSession();
-  const url = params.url ?? serverUrl ?? '';
+  // Only the address from the connect screen: a link from outside can open this screen too.
+  const { serverUrl, serverName, signIn } = useSession();
+  const url = serverUrl ?? '';
   const host = displayHost(url);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -54,6 +54,7 @@ export default function SignInScreen() {
     }
   }
 
+  if (!url) return <Redirect href="/connect" />;
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }} className="bg-bg">
       <TopBar onBack={() => (router.canGoBack() ? router.back() : router.replace('/connect'))} />
@@ -69,7 +70,7 @@ export default function SignInScreen() {
           Sign in
         </Text>
         <Text muted className="mt-2">
-          {params.name && params.name !== host ? `${params.name} · ${host}` : host}
+          {serverName && serverName !== host ? `${serverName} · ${host}` : host}
         </Text>
 
         <View className="mt-8 gap-5">

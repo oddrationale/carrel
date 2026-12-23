@@ -26,7 +26,7 @@ import {
 import { notFound } from '../lib/http.js';
 import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress.js';
 import { activeJobsForBook } from './sources.js';
-import { deckCountsForBooks, ensureDeck } from './study.js';
+import { deckCounts, ensureDeck, ownDeckOf } from './study.js';
 import { derivedForBook, readAlongsForBook } from './derived.js';
 import type { StoredChapter, StoredProvenance } from '../db/schema.js';
 
@@ -434,8 +434,8 @@ export function choosePreferred(editions: Edition[]): { ebook?: string; audioboo
 }
 
 /**
- * Every book in the API has a deck. Someone else's book has theirs, which isn't the viewer's to see, so this
- * stands for an empty one that can't be opened, until each person has their own.
+ * Every book in the API has a deck, and it is the viewer's own. On someone else's book they have one from their
+ * first card on. Until then this stands for an empty one, which can't be opened.
  */
 const NO_DECK = '00000000-0000-0000-0000-000000000000';
 
@@ -458,8 +458,9 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
   const editions = eds.map(editionFromRow);
   const shelves = await sql<{ id: string; name: string }[]>`
     select s.id, s.name from shelf_books sb join shelves s on s.id = sb.shelf_id where sb.book_id = ${id}::uuid and ${ownShelf(ctx, 's')} order by s.name`;
-  const deckId = b?.own ? await ensureDeck(ctx, id) : NO_DECK;
-  const counts = (await deckCountsForBooks(ctx, [id])).get(id) ?? {
+  // (Both apps need a deck they can open to make a first card in, so one's own book gets an empty one here.)
+  const deckId = (b?.own ? await ensureDeck(ctx, id) : await ownDeckOf(ctx, id)) ?? NO_DECK;
+  const counts = (await deckCounts(ctx, [deckId])).get(deckId) ?? {
     total: 0,
     due: 0,
     new: 0,

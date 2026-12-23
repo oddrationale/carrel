@@ -1,7 +1,7 @@
 /**
  * A book that everyone sees, read by two people. What each of them keeps for themselves stays theirs: where
- * they are, which edition opens, the cards. (Nothing can be shared in the app yet, so these say so in the
- * database. access.test.ts has the narration someone adds to such a book.)
+ * they are, which edition opens. (Nothing can be shared in the app yet, so these say so in the database.
+ * access-study.test.ts has cards and notes, and access.test.ts the narration someone adds to such a book.)
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { furthestInBook } from '../src/services/books.js';

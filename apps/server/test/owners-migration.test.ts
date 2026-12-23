@@ -16,7 +16,7 @@ import { personById } from '../src/services/people.js';
 import { getProgress } from '../src/services/progress.js';
 import { DEFAULT_SETTINGS, getSettings } from '../src/services/settings.js';
 import { getDeck, studyStats } from '../src/services/study.js';
-import { allRows, fillOldLibrary, migrateUpTo, OLD } from './old-library.js';
+import { allRows, fillOldLibrary, migrateUpTo, migrationsUpTo, OLD } from './old-library.js';
 
 const DB = 'carrel_owners_test';
 const config = loadConfig({});
@@ -25,10 +25,14 @@ let db: Database;
 let root: string;
 let url: string;
 let n = 0;
+/** This version's migrations up to 0014: what came after has tests of its own. */
+let migrations: string;
 
 beforeAll(() => {
   admin = postgres(inject('dbUrl'), { max: 1, onnotice: () => {} });
   root = mkdtempSync(path.join(tmpdir(), 'carrel-owners-'));
+  migrations = path.join(root, 'to 0014');
+  migrationsUpTo(config.migrationsDir, 14, migrations);
   const u = new URL(inject('dbUrl'));
   u.pathname = `/${DB}`;
   url = u.toString();
@@ -70,7 +74,7 @@ describe('migration 0014', () => {
       if (!['oauth_codes', 'oauth_tokens', 'removed_objects'].includes(table))
         expect(rows.length, `${table} in the old library`).toBeGreaterThan(0);
 
-    await runMigrations(url, config.migrationsDir);
+    await runMigrations(url, migrations);
 
     const {
       user_books: choices,
@@ -163,7 +167,7 @@ describe('migration 0014', () => {
     const before = await allRows(sql);
     // The same migration, with something that fails once everything has been given to the first account.
     const broken = path.join(root, `broken ${n++}`);
-    cpSync(config.migrationsDir, broken, { recursive: true });
+    cpSync(migrations, broken, { recursive: true });
     const file = path.join(broken, '0014_owners.sql');
     const [start, end, ...more] = readFileSync(file, 'utf8').split('-- 6. ');
     expect(more).toEqual([]);
@@ -179,7 +183,7 @@ describe('migration 0014', () => {
       { n: 14 },
     ]);
 
-    await runMigrations(url, config.migrationsDir);
+    await runMigrations(url, migrations);
     expect(await sql`select distinct owner_id from books`).toEqual([{ owner_id: OLD.first }]);
     expect(await sql`select count(*)::int as n from drizzle.__drizzle_migrations`).toEqual([
       { n: 15 },

@@ -8,7 +8,7 @@ import {
   type CreateCardRequest,
   type DerivedScope,
 } from '@carrel/shared';
-import { checkCanAddTo, seeBook, seeEdition } from '../services/access.js';
+import { seeBook, seeEdition } from '../services/access.js';
 import { bookDetail, getEdition } from '../services/books.js';
 import {
   addToShelf,
@@ -34,7 +34,7 @@ import {
 } from '../services/library-jobs.js';
 import { requestBackup } from '../services/backups.js';
 import { requestScan } from '../services/sources.js';
-import { cardsChanged, createCard, deckOfBook, getDeck, patchCard } from '../services/study.js';
+import { cardsChanged, createCard, getDeck, ownDeckOf, patchCard } from '../services/study.js';
 import { signLink } from '../services/tokens.js';
 import { discardUpload, getUpload } from '../services/uploads.js';
 import {
@@ -132,7 +132,6 @@ export function registerWriteTools(env: ToolEnv) {
     },
     async (a) => {
       const book = await liveTitle(env, a.book_id);
-      checkCanAddTo(await seeBook(ctx, a.book_id));
       const sources: CreateCardRequest['source'][] = [];
       if (a.cards.some((c) => c.chapter)) {
         const e = await readableEdition(ctx, a.book_id, a.edition_id);
@@ -143,8 +142,10 @@ export function registerWriteTools(env: ToolEnv) {
           );
       }
       const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-      const deckId = await deckOfBook(ctx, a.book_id);
-      const have = new Set((await getDeck(ctx, deckId)).cards.map((c) => norm(c.question)));
+      const mine = await ownDeckOf(ctx, a.book_id);
+      const have = new Set(
+        mine ? (await getDeck(ctx, mine)).cards.map((c) => norm(c.question)) : [],
+      );
       const ids: string[] = [];
       let skipped = 0;
       await ctx.sql.begin(async (tx) => {
@@ -165,15 +166,15 @@ export function registerWriteTools(env: ToolEnv) {
           ids.push(card.id);
         }
       });
-      const { deck } = await getDeck(ctx, deckId);
+      const { deck } = await getDeck(ctx, (await ownDeckOf(ctx, a.book_id))!);
       if (ids.length) {
-        cardsChanged(ctx, a.book_id);
+        cardsChanged(ctx, { bookId: a.book_id, deckId: deck.id });
         await noteChange(env, 'add_cards', `Added ${count(ids.length, 'card')}`, a.book_id);
       }
       return [
         `Added ${count(ids.length, 'card')} to ${book}.${skipped ? ` Skipped ${skipped} already in the deck.` : ''}`,
         `${count(deck.total, 'card')} in the deck, ${deck.due} due today.`,
-        `View the deck: ${appLink.deck(ctx, deckId)}`,
+        `View the deck: ${appLink.deck(ctx, deck.id)}`,
         ids.length ? `card_ids: ${ids.join(', ')}` : '',
       ]
         .filter(Boolean)
@@ -201,7 +202,7 @@ export function registerWriteTools(env: ToolEnv) {
         ...(a.answer !== undefined ? { answer: a.answer } : {}),
         ...(a.suspended !== undefined ? { suspended: a.suspended } : {}),
       });
-      cardsChanged(ctx, c.bookId);
+      cardsChanged(ctx, c, a.question === undefined && a.answer === undefined);
       await noteChange(env, 'update_card', 'Changed a card', c.bookId);
       return `Saved.\nQ: ${c.question}\nA: ${c.answer}${c.suspended ? '\nSuspended.' : ''}`;
     },

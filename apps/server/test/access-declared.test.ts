@@ -165,7 +165,6 @@ describe('the viewer', () => {
         // On a row the caller has checked.
         'catalog.deleteBook',
         'context.forPerson',
-        'derived.forgetEdition',
         'editions.assertNoActiveJob',
         'import.forgetTries',
         'import.writeCovers',

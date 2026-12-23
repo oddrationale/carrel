@@ -18,7 +18,7 @@ import type { AppCtx, Ctx, PersonCtx } from './context.js';
 import {
   audienceOfEdition,
   changeEdition,
-  checkCanAddTo,
+  checkCanAddFilesTo,
   followsBook,
   onlyMe,
   ownChoice,
@@ -178,7 +178,7 @@ export async function createEdition(
 ): Promise<Edition> {
   const { sql, config } = ctx;
   const book = await seeBook(ctx, bookId);
-  checkCanAddTo(book);
+  checkCanAddFilesTo(book);
   const ups: StoredUpload[] = [];
   for (const f of req.files) ups.push(await getUpload(ctx, f.upload));
   if (new Set(ups.map((u) => u.id)).size !== ups.length)

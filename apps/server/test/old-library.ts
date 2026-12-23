@@ -7,13 +7,18 @@ import path from 'node:path';
 import type postgres from 'postgres';
 import { runMigrations } from '../src/db/index.js';
 
-/** Bring an empty database to where migration `last` left it. `dir` is a new folder to work in. */
-export async function migrateUpTo(url: string, migrationsDir: string, last: number, dir: string) {
+/** Put a copy of the migrations up to number `last` in `dir`, a new folder. */
+export function migrationsUpTo(migrationsDir: string, last: number, dir: string): void {
   cpSync(migrationsDir, dir, { recursive: true });
   const file = path.join(dir, 'meta', '_journal.json');
   const journal = JSON.parse(readFileSync(file, 'utf8')) as { entries: { idx: number }[] };
   journal.entries = journal.entries.filter((e) => e.idx <= last);
   writeFileSync(file, JSON.stringify(journal));
+}
+
+/** Bring an empty database to where migration `last` left it. `dir` is a new folder to work in. */
+export async function migrateUpTo(url: string, migrationsDir: string, last: number, dir: string) {
+  migrationsUpTo(migrationsDir, last, dir);
   await runMigrations(url, dir);
 }
 

@@ -18,7 +18,6 @@ import { bookDetail } from './books.js';
 import { setBookAuthors } from './catalog.js';
 import { assertNoActiveJob, isOnlyEdition } from './editions.js';
 import { absInLibrary, bookFolderFor, removeBookFolder, writeBookJson } from './library.js';
-import { ensureDeck } from './study.js';
 
 const exists = (p: string) =>
   stat(p).then(
@@ -103,6 +102,24 @@ async function moveDerivedFiles(app: AppCtx, itemIds: string[], from: string, to
 }
 
 /**
+ * Move everyone's cards from one book to another, each into its maker's own deck there. A deck that takes in cards
+ * is shared only if both were: nobody's private cards show because someone joined two books.
+ */
+async function moveDecks(tx: postgres.TransactionSql, from: string, into: string) {
+  const hasCards = (deck: string) =>
+    tx`exists (select 1 from cards c where c.deck_id = ${tx(deck)}.id)`;
+  await tx`
+    insert into decks (book_id, owner_id) select ${into}::uuid, owner_id from decks
+    where book_id = ${from}::uuid on conflict (book_id, owner_id) do nothing`;
+  await tx`
+    update decks t set shared_at = case when ${hasCards('t')} and f.shared_at is not null then t.shared_at else f.shared_at end
+    from decks f where t.book_id = ${into}::uuid and f.book_id = ${from}::uuid and f.owner_id = t.owner_id and ${hasCards('f')}`;
+  await tx`
+    update cards c set book_id = t.book_id, deck_id = t.id from decks f join decks t on t.owner_id = f.owner_id
+    where c.deck_id = f.id and f.book_id = ${from}::uuid and t.book_id = ${into}::uuid`;
+}
+
+/**
  * Join one book into another: its editions, flashcards and notes move, and the emptied book goes.
  * `as` says what its editions are to the other book when they aren't the same book ('full').
  */
@@ -172,7 +189,6 @@ export async function mergeBooks(
         cover_aspect = ${from.cover_aspect}, cover_from = 'merged', updated_at = now()
       where id = ${intoBookId}::uuid`;
   }
-  const intoDeck = await ensureDeck(ctx, intoBookId);
   await sql.begin(async (tx) => {
     if (as !== 'full') {
       await tx`update editions set extent = ${as} where book_id = ${fromBookId}::uuid and extent = 'full'`;
@@ -182,7 +198,7 @@ export async function mergeBooks(
     }
     await tx`update editions set book_id = ${intoBookId}::uuid, was_book = coalesce(was_book, ${tx.json(was as never)})
       where book_id = ${fromBookId}::uuid`;
-    await tx`update cards set book_id = ${intoBookId}::uuid, deck_id = ${intoDeck}::uuid where book_id = ${fromBookId}::uuid`;
+    await moveDecks(tx, fromBookId, intoBookId);
     for (const table of ['derived_items', 'jobs', 'token_activity'])
       await tx`update ${tx(table)} set book_id = ${intoBookId}::uuid where book_id = ${fromBookId}::uuid`;
     // A workbook's shelf isn't the book's.
@@ -293,7 +309,6 @@ export async function separateEdition(ctx: PersonCtx, editionId: string): Promis
       and was_book->'cover'->>'lg' = ${was.cover.lg}`;
     if (cover && !used) await rm(abs(book.folder, dir), { recursive: true, force: true });
   }
-  await ensureDeck(ctx, id);
   for (const b of [id, e.book_id])
     await writeBookJson(ctx, b).catch((err) =>
       log.warn('book.json write failed', { error: String(err) }),

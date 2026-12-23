@@ -17,6 +17,7 @@ import {
   smallint,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -533,15 +534,29 @@ export const progress = pgTable(
   ],
 );
 
-export const decks = pgTable('decks', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  bookId: uuid('book_id')
-    .notNull()
-    .unique()
-    .references(() => books.id, { onDelete: 'cascade' }),
-  createdAt: ts('created_at').notNull().defaultNow(),
-});
+/** Someone's cards from a book, their own or a shared one. */
+export const decks = pgTable(
+  'decks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookId: uuid('book_id')
+      .notNull()
+      .references(() => books.id, { onDelete: 'cascade' }),
+    /** Whoever makes its cards */
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Set while everyone who sees the book can study it; null = only its owner. */
+    sharedAt: ts('shared_at'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    unique('decks_book_id_owner_id_unique').on(t.bookId, t.ownerId),
+    index('decks_owner_idx').on(t.ownerId),
+  ],
+);
 
+/** What a card says. How it goes for someone who studies it is in card_states. */
 export const cards = pgTable(
   'cards',
   {
@@ -554,9 +569,11 @@ export const cards = pgTable(
       .references(() => books.id, { onDelete: 'cascade' }),
     question: text('question').notNull(),
     answer: text('answer').notNull(),
-    suspended: boolean('suspended').notNull().default(false),
     source: jsonb('source').$type<{ label: string; locator?: StoredLocator }>(),
-    // FSRS state
+    createdAt: ts('created_at').notNull().defaultNow(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+    // From before each person had their own schedule (card_states). Nothing reads or writes these.
+    suspended: boolean('suspended').notNull().default(false),
     state: smallint('state').notNull().default(0),
     due: ts('due').notNull().defaultNow(),
     stability: doublePrecision('stability').notNull().default(0),
@@ -566,10 +583,39 @@ export const cards = pgTable(
     reps: integer('reps').notNull().default(0),
     lapses: integer('lapses').notNull().default(0),
     lastReview: ts('last_review'),
-    createdAt: ts('created_at').notNull().defaultNow(),
-    updatedAt: ts('updated_at').notNull().defaultNow(),
   },
   (t) => [index('cards_deck_idx').on(t.deckId), index('cards_due_idx').on(t.due)],
+);
+
+/** When a card comes up for someone, and whether they put it aside. Without a row it is new to them. */
+export const cardStates = pgTable(
+  'card_states',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    cardId: uuid('card_id')
+      .notNull()
+      .references(() => cards.id, { onDelete: 'cascade' }),
+    suspended: boolean('suspended').notNull().default(false),
+    // FSRS state
+    state: smallint('state').notNull().default(0),
+    due: ts('due').notNull(),
+    stability: doublePrecision('stability').notNull().default(0),
+    difficulty: doublePrecision('difficulty').notNull().default(0),
+    scheduledDays: integer('scheduled_days').notNull().default(0),
+    learningSteps: integer('learning_steps').notNull().default(0),
+    reps: integer('reps').notNull().default(0),
+    lapses: integer('lapses').notNull().default(0),
+    lastReview: ts('last_review'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.cardId] }),
+    index('card_states_card_idx').on(t.cardId),
+    index('card_states_due_idx')
+      .on(t.userId, t.due)
+      .where(sql`not ${t.suspended}`),
+  ],
 );
 
 export interface CardSchedule {
@@ -584,18 +630,22 @@ export interface CardSchedule {
   lastReview: string | null;
 }
 
-/** Append-only. kind=review rows are grades; kind=void rows void an earlier review (Undo). */
+/** Each person's reviews. Append-only. kind=review rows are grades; kind=void rows void an earlier review (Undo). */
 export const cardReviews = pgTable(
   'card_reviews',
   {
     id: bigserial('id', { mode: 'number' }).primaryKey(),
+    /** Whoever answered it */
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
     cardId: uuid('card_id')
       .notNull()
       .references(() => cards.id, { onDelete: 'cascade' }),
     kind: text('kind').$type<'review' | 'void'>().notNull().default('review'),
     /** 1 again, 2 hard, 3 good, 4 easy */
     rating: smallint('rating'),
-    /** card state before this review (0 new, 1 learning, 2 review, 3 relearning) */
+    /** the card's state for them before this review (0 new, 1 learning, 2 review, 3 relearning) */
     stateBefore: smallint('state_before'),
     prev: jsonb('prev').$type<CardSchedule>(),
     voidsId: big('voids_id'),
@@ -605,6 +655,7 @@ export const cardReviews = pgTable(
   (t) => [
     index('card_reviews_card_idx').on(t.cardId),
     index('card_reviews_at_idx').on(t.reviewedAt),
+    index('card_reviews_user_idx').on(t.userId, t.reviewedAt),
   ],
 );
 
@@ -733,6 +784,12 @@ export const derivedItems = pgTable(
     bookId: uuid('book_id')
       .notNull()
       .references(() => books.id, { onDelete: 'cascade' }),
+    /** Whoever made it. (A transcript or read-along goes with its editions, whatever this and shared_at say.) */
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Set while everyone who sees the book can read it; null = only its owner. */
+    sharedAt: ts('shared_at'),
     /** summary | chapter_notes | study_guide | transcript | read_along | … (open-ended) */
     kind: text('kind').notNull(),
     title: text('title').notNull(),
@@ -750,6 +807,7 @@ export const derivedItems = pgTable(
   (t) => [
     index('derived_items_book_idx').on(t.bookId, t.kind),
     index('derived_items_sources_idx').using('gin', t.sources),
+    index('derived_items_owner_idx').on(t.ownerId),
   ],
 );
 

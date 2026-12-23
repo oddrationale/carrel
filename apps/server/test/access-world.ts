@@ -163,15 +163,14 @@ export function sampleOf(r: Declared, l = library, token = ownerToken): RouteSam
 }
 
 /**
- * Whose a row `t` of each table is. (Everything that hangs on a book is its owner's, but for an edition
- * someone else added.) Null = the server's.
+ * Whose a row `t` of each table is. (An edition is its book's owner's, unless someone else added it.) Null = the server's.
  */
 const byBook = 'select b.owner_id from books b where b.id = t.book_id';
 const byEdition = `select coalesce(e.added_by, b.owner_id) from editions e join books b on b.id = e.book_id where e.id = t.edition_id`;
 /** (A transcript or read-along is of whoever added its audiobook.) */
-const byDerived = (i: string) => `coalesce(
-  (select e.added_by from editions e where e.id = ${i}.sources[1] and ${i}.kind in ('transcript', 'read_along')),
-  (select b.owner_id from books b where b.id = ${i}.book_id))`;
+const byDerived = (i: string) => `case when ${i}.kind in ('transcript', 'read_along') then coalesce(
+  (select e.added_by from editions e where e.id = ${i}.sources[1]),
+  (select b.owner_id from books b where b.id = ${i}.book_id)) else ${i}.owner_id end`;
 export const WHOSE: Record<string, string> = {
   users: 't.id',
   sessions: 't.user_id',
@@ -191,10 +190,10 @@ export const WHOSE: Record<string, string> = {
   shelves: 't.user_id',
   shelf_books: 'select s.user_id from shelves s where s.id = t.shelf_id',
   progress: 't.user_id',
-  decks: byBook,
-  cards: byBook,
-  card_reviews:
-    'select b.owner_id from cards c join books b on b.id = c.book_id where c.id = t.card_id',
+  decks: 't.owner_id',
+  cards: 'select d.owner_id from decks d where d.id = t.deck_id',
+  card_states: 't.user_id',
+  card_reviews: 't.user_id',
   needs_look: 't.user_id',
   sources: 't.user_id',
   source_files: 'select s.user_id from sources s where s.id = t.source_id',

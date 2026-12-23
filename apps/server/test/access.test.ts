@@ -552,7 +552,7 @@ describe('not yet: on a book someone shared', () => {
     await ctx.sql`update books set shared_at = now() where id = ${library.book}::uuid`;
     const before = await everything();
     const world = { call: asOther, file: () => sendEpub(asOther, 'Mine'), shared: library.book };
-    await expect(attempt(world)).rejects.toThrow(/^403 .*For now, only they can add to it/);
+    await expect(attempt(world)).rejects.toThrow(/^403 .*For now, only they can add files to it/);
     expect(await everything()).toEqual(before);
   });
 });

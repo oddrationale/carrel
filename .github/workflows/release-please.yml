@@ -2,8 +2,8 @@
 # since the last one (release-please-config.json). When that pull request is merged, it makes a draft
 # release and release.yml builds and publishes it.
 #
-# It works with the workflow's own token, so there is no key to look after. GitHub starts nothing by itself
-# for what such a token does, which is why
+# Its token does not trigger push workflows. A pull request made with it may need approval
+# before CI runs, so
 #   - updates.yml asks for this workflow after it has merged updates,
 #   - the release is built from here, not by the tag, and
 #   - CI on the release pull request waits for somebody to start it: `mise run release` does.

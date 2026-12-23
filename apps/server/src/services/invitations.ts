@@ -197,6 +197,9 @@ export async function acceptInvitation(
           'Sign-in settings changed. Open the invitation again.',
           'settings_changed',
         );
+      // DELETE can evaluate its WHERE clause before waiting for a lock. Take both
+      // rows first, then check their expiry against the clock when using them.
+      await tx`select id from sign_in_codes where id in (${i.id}::uuid,${proof?.id ?? null}::uuid) order by id for update`;
       const used = await tx`
         delete from sign_in_codes where id = ${i.id}::uuid and kind = 'invitation' and expires_at > clock_timestamp()`;
       if (!used.count) throw useless();

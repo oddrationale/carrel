@@ -394,6 +394,27 @@ describe('the address of an invitation', () => {
     expect(await account()).toBeUndefined();
   });
 
+  it('checks the expiry after waiting for the invitation row itself', async () => {
+    const { code, id } = await invited();
+    await ctx.sql`update sign_in_codes set expires_at=clock_timestamp()+interval '2 seconds' where id=${id}`;
+    let joining!: ReturnType<typeof accept>;
+    await ctx.sql.begin(async (tx) => {
+      await tx`select id from sign_in_codes where id=${id} for update`;
+      joining = accept(code);
+      await vi.waitFor(
+        async () => {
+          expect(
+            await tx`select 1 from pg_stat_activity a where pg_backend_pid() = any(pg_blocking_pids(a.pid))`,
+          ).toHaveLength(1);
+        },
+        { timeout: 10000 },
+      );
+      await tx`select pg_sleep(2.05)`;
+    });
+    expect(await joining).toMatchObject(USELESS);
+    expect(await account()).toBeUndefined();
+  });
+
   it('can be another one, which has to be shown', async () => {
     const { code } = await invited();
     const email = 'q@example.test';

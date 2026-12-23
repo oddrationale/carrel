@@ -31,7 +31,7 @@ export const HELP_TOLD_DAYS = 30;
 
 /** Which rows of `sessions` haven't expired. */
 export const unexpired = (app: AppCtx) =>
-  app.sql`last_seen_at > now() - make_interval(days => ${SESSION_IDLE_DAYS})`;
+  app.sql`last_seen_at > clock_timestamp() - make_interval(days => ${SESSION_IDLE_DAYS})`;
 
 const touched = new Map<string, number>();
 
@@ -325,7 +325,7 @@ export async function makeHelpCode(
       email: u.email,
     };
   });
-  void publish(ctx.sql, { type: 'library', data: { reason: 'helped' } }, onlyThem(userId));
+  await publish(ctx.sql, { type: 'library', data: { reason: 'helped' } }, onlyThem(userId));
   return { made: asOneTimeCode(ctx, made), email };
 }
 
@@ -404,6 +404,7 @@ export async function useCode(
     const [user] = await tx<Person[]>`
       select id, name, email, role from users
       where id = ${found.user_id}::uuid and removed_at is null for update`;
+    await tx`select id from sign_in_codes where id=${found.id}::uuid for update`;
     const [code] = await tx<{ kind: string; session_id: string | null }[]>`
       delete from sign_in_codes c using users u
       where c.id = ${found.id}::uuid and c.user_id = u.id and c.expires_at > clock_timestamp()

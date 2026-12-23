@@ -116,7 +116,7 @@ export async function removePerson(ctx: PersonCtx, id: string): Promise<void> {
   // What is being sent or received ends now, rather than at the next look.
   await ctx.streams?.check();
   log.info('a person was removed', { person: id });
-  void publish(ctx.sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);
+  await publish(ctx.sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);
 }
 
 /** As if they had never been removed, except that they sign in again and connect their agents again. */
@@ -138,5 +138,5 @@ export async function bringBack(ctx: PersonCtx, id: string): Promise<void> {
     await tx`update users set removed_at = null where id = ${id}::uuid`;
   });
   log.info('a person was brought back', { person: id });
-  void publish(ctx.sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);
+  await publish(ctx.sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);
 }

@@ -13,6 +13,7 @@ import type { Ctx } from '../services/context.js';
 import { hashPassword, hashToken, newToken, RateLimiter, verifyPassword } from '../lib/auth.js';
 import { addressKey, clientAddress } from '../lib/client-address.js';
 import { knownBrowser, newBrowserKey } from '../lib/known-browser.js';
+import { fromOwnPages } from '../lib/origin.js';
 import { forbidden, HttpError, unauthorized } from '../lib/http.js';
 import { STARTED_AT, VERSION } from '../config.js';
 import { bodyOf, errors, json, newRouter, type AppEnv, type AuthUser } from './common.js';
@@ -91,7 +92,16 @@ export function authMiddleware(ctx: Ctx): MiddlewareHandler<AppEnv> {
     const authz = c.req.header('authorization');
     if (authz?.toLowerCase().startsWith('bearer ')) token = authz.slice(7).trim();
     const fromHeader = !!token;
-    if (!token) token = getCookie(c, COOKIE_NAME);
+    if (!token) {
+      token = getCookie(c, COOKIE_NAME);
+      const changes = !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method);
+      if (token && changes && !fromOwnPages(c.req.raw.headers, ctx.config))
+        throw new HttpError(
+          403,
+          'other_site',
+          'This came from another website, so Carrel didn’t do it.',
+        );
+    }
     if (!token && allowsQueryToken(c.req.method, path)) token = c.req.query('t') ?? undefined;
     if (!token) throw unauthorized();
     if (token.startsWith(TOKEN_PREFIX)) {

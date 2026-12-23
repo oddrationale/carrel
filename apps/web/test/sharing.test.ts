@@ -129,6 +129,17 @@ describe('sharing many books', () => {
     expect(r.left).toEqual(['b1', ...ids(150, 100)]);
   });
 
+  test('a request that gets no answer doesn’t keep anyone waiting', async () => {
+    let n = 0;
+    const r = await shareMany(ids(250), {
+      send: () => (n++ ? new Promise(() => {}) : Promise.resolve({ failed: [] })),
+      isGone,
+      giveUpAfter: 20,
+    });
+    expect(r).toMatchObject({ done: ids(100), left: ids(150, 100) });
+    expect(String(r.error)).toContain('Your server didn’t answer');
+  });
+
   test('it can be stopped in between', async () => {
     let stop = false;
     const r = await shareMany(ids(250), {

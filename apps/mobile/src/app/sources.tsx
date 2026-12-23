@@ -57,7 +57,7 @@ export default function SourcesScreen() {
   const invalidate = useInvalidateLibrary();
   const sources = useSources();
   const needs = useNeedsALook();
-  const recent = useBooks({ sort: 'added', limit: 30 });
+  const recent = useBooks({ sort: 'added', whose: 'mine', limit: 30 });
   const np = useNowPlaying();
   const { idle } = usePlayerState();
   const hasMini = !!np.book && !idle;

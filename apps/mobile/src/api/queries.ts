@@ -91,6 +91,17 @@ export function useLibraryHome() {
   return useQuery({ queryKey: [key, 'library-home'], queryFn: () => client.libraryHome() });
 }
 
+/**
+ * What the library says about sharing. Nothing on servers from before level 7, which can't do it: then the app
+ * doesn't offer it either.
+ */
+export function useSharing() {
+  const home = useLibraryHome().data;
+  return home?.ownCount === undefined
+    ? undefined
+    : { ownCount: home.ownCount, sharing: home.sharing ?? [] };
+}
+
 export function useBooks(query: BooksQuery) {
   const { client } = useSession();
   const key = useKey();
@@ -404,6 +415,7 @@ export function useInvalidateLibrary() {
         'study-stats',
         'derived',
         'transcript',
+        'alignment',
         'audio',
         'progress',
       ].map((k) => qc.invalidateQueries({ queryKey: [key, k] })),

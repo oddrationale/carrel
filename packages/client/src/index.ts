@@ -120,6 +120,15 @@ export {
   readOnFrom,
   canChangeBook,
   canChangeEdition,
+  editionProvenance,
+  sharedLine,
+  editionSharedLine,
+  editionSharing,
+  EDITION_SHARING,
+  othersKeep,
+  movedSharing,
+  sharingWords,
+  shareMany,
   API_LEVEL,
   API_LEVEL_HEADER,
   appIsTooOld,
@@ -128,7 +137,7 @@ export {
   otherTimeZone,
   timeZoneLabel,
 } from '@carrel/shared';
-export type { MdBlock, MdInline } from '@carrel/shared';
+export type { EditionSharing, ManyShared, MdBlock, MdInline } from '@carrel/shared';
 
 import { API_LEVEL, API_LEVEL_HEADER, APP_TOO_OLD, parseApiLevel } from '@carrel/shared';
 

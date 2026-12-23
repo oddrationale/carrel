@@ -95,6 +95,7 @@ function RootStack() {
         <Stack.Screen name="book/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="books" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="pick" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="select" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="shelves" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="authors" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="reader/[editionId]" options={{ animation: 'slide_from_right' }} />

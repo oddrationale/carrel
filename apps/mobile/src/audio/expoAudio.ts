@@ -28,6 +28,9 @@ const SKIP_SECONDS = 30;
  *
  * The same goes for a player that stopped on an error (a seek while the connection was gone, say): it
  * ignores Play and seeks from then on, so both load the audiobook again at the right place.
+ *
+ * The links in the tracks last for a day's listening. When they have run out, the player gets new ones and
+ * goes on by itself.
  */
 export class ExpoAudioPlayer implements CarrelPlayer {
   private playlist: AudioPlaylist | null = null;
@@ -40,6 +43,10 @@ export class ExpoAudioPlayer implements CarrelPlayer {
   private wantsToPlay = false;
   /** While `load` finds its place: a status then says nothing about Play or Pause. */
   private loading = false;
+  private loadedAt = 0;
+  private renew: LoadOptions['renew'];
+  /** While `reload` gets new links: where to go on. */
+  private resumeAt: number | null = null;
 
   getState() {
     return this.state;
@@ -75,6 +82,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
   }
 
   private onStatus = (s: AudioPlaylistStatus & { error?: { message?: string; code?: number } }) => {
+    if (this.resumeAt !== null) return;
     const t = this.tracks[s.currentIndex];
     const durationMs =
       this.totalMs() || (this.tracks.length === 1 ? Math.round(s.duration * 1000) : 0);
@@ -96,6 +104,10 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       rate: Math.round(s.playbackRate * 100) / 100,
       ended,
     };
+    if (s.error?.code === REFUSED && this.renew && Date.now() - this.loadedAt > 60_000) {
+      this.setState({ positionMs: patch.positionMs, playing: false });
+      return void this.reload(this.state.positionMs, this.wantsToPlay);
+    }
     if (s.error) patch.error = errorText(s.error.code);
     else if (s.isLoaded) patch.error = null;
     const failed = s.error || (this.state.error && !s.isLoaded);
@@ -126,7 +138,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
 
   private createPlaylist(tracks: PlayerTrack[]): AudioPlaylist {
     const pl = createAudioPlaylist({
-      sources: tracks.map((t) => (t.headers ? { uri: t.url, headers: t.headers } : { uri: t.url })),
+      sources: tracks.map((t) => ({ uri: t.url })),
       updateInterval: 500,
       loop: 'none',
     });
@@ -149,6 +161,9 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     this.meta = meta;
     this.wantsToPlay = !!opts.autoplay;
     this.loading = true;
+    this.loadedAt = Date.now();
+    this.renew = opts.renew;
+    this.resumeAt = null;
     let at = 0;
     this.tracks = tracks.map((t) => {
       const startMs = t.startMs ?? at;
@@ -196,13 +211,31 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     return { title: m.title, artist: m.artist, albumTitle: m.album, artworkUrl: m.artworkUrl };
   }
 
-  /** After an error: a new player for the same audiobook. */
-  private reload(startAtMs: number, autoplay: boolean) {
-    if (!this.meta) return Promise.resolve();
-    return this.load(this.tracks, this.meta, { startAtMs, autoplay, rate: this.state.rate });
+  /** After an error: a new player for the same audiobook, with new links if the server has them. */
+  private async reload(startAtMs: number, autoplay: boolean) {
+    const pl = this.playlist;
+    if (!pl) return;
+    this.wantsToPlay = autoplay;
+    this.resumeAt = startAtMs;
+    this.setState({ positionMs: startAtMs, waiting: autoplay, error: null });
+    const renew = this.renew;
+    const fresh = await renew?.().catch(() => null);
+    // Stopped, or something else was loaded in the meantime.
+    if (this.playlist !== pl || !this.meta) return;
+    if (fresh) this.meta = { ...this.meta, artworkUrl: fresh.artworkUrl };
+    await this.load(fresh?.tracks ?? this.tracks, this.meta, {
+      startAtMs: this.resumeAt ?? startAtMs,
+      autoplay: this.wantsToPlay,
+      rate: this.state.rate,
+      renew,
+    });
   }
 
   play() {
+    if (this.resumeAt !== null) {
+      this.wantsToPlay = true;
+      return this.setState({ waiting: true });
+    }
     if (this.state.error) return void this.reload(this.state.positionMs, true);
     // At the end there's nothing left to play: start over. (By place too: a later status clears `ended`.)
     const total = this.totalMs();
@@ -235,6 +268,10 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     if (!pl || this.tracks.length === 0) return;
     const total = this.totalMs();
     const clamped = Math.max(0, total ? Math.min(ms, total - 500) : ms);
+    if (this.resumeAt !== null) {
+      this.resumeAt = clamped;
+      return this.setState({ positionMs: clamped });
+    }
     if (this.state.error) return this.reload(clamped, this.wantsToPlay);
     const [index, seconds] = this.locate(clamped);
     if (index !== pl.currentIndex) pl.skipTo(index);
@@ -260,11 +297,16 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     if (!this.playlist) return;
     this.releasePlaylist();
     this.tracks = [];
+    this.renew = undefined;
+    this.resumeAt = null;
     this.wantsToPlay = false;
     this.loading = false;
     this.setState({ ...IDLE_STATE });
   }
 }
+
+/** Media3's code for an answer that isn't the file: here, that the link has run out. */
+const REFUSED = 2004;
 
 /** Media3's error codes: 2000–2999 are about reading the file; 2001 and 2002 are the connection. */
 function errorText(code: number | undefined): string {

@@ -1,10 +1,16 @@
 import '../global.css';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavThemeProvider } from 'expo-router';
+import {
+  DarkTheme,
+  DefaultTheme,
+  router,
+  Stack,
+  ThemeProvider as NavThemeProvider,
+} from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ServerEvents } from '@/api/ServerEvents';
@@ -35,6 +41,16 @@ function RootStack() {
   useEffect(() => {
     if (ready && status !== 'loading') SplashScreen.hideAsync().catch(() => {});
   }, [ready, status]);
+
+  // Signed out, perhaps from another device: leave whatever page is open.
+  const wasSignedIn = useRef(false);
+  useEffect(() => {
+    if (wasSignedIn.current && status === 'signedOut') {
+      if (router.canDismiss()) router.dismissAll();
+      router.replace('/connect');
+    }
+    wasSignedIn.current = status === 'signedIn';
+  }, [status]);
 
   const navTheme = useMemo(() => {
     const base = scheme === 'dark' ? DarkTheme : DefaultTheme;

@@ -107,8 +107,8 @@ export default function SignInScreen() {
               else setEmail(t);
               setFieldErr((f) => ({ ...f, first: undefined }));
             }}
-            // (The code has letters too, so not a keyboard with only digits.)
-            keyboardType={withCode ? 'default' : 'email-address'}
+            // For a code: letters and digits, and no suggestions, which would change what was typed.
+            keyboardType={withCode ? 'visible-password' : 'email-address'}
             autoCapitalize={withCode ? 'characters' : 'none'}
             autoCorrect={false}
             autoComplete={withCode ? 'one-time-code' : 'email'}

@@ -203,10 +203,14 @@ export async function playBook(
     return;
   }
   if (store.book && !player.getState().idle) await save(player.getState(), false);
-  const [audio, progress, artworkUrl] = await Promise.all([
-    c.audio(edition.id),
+  const links = () =>
+    Promise.all([
+      c.audioLinks(edition.id),
+      book.coverUrl ? c.coverLink(book.id).catch(() => undefined) : undefined,
+    ]);
+  const [[audio, artworkUrl], progress] = await Promise.all([
+    links(),
     opts.startAtMs === undefined ? c.progress(edition.id).catch(() => null) : Promise.resolve(null),
-    book.coverUrl ? c.coverLink(book.id).catch(() => undefined) : undefined,
   ]);
   const startAtMs =
     opts.startAtMs ??
@@ -239,20 +243,24 @@ export async function playBook(
   set({ book: next, sleep: { mode: 'off' } });
   const { chapter } = chapterAt(next.chapters, startAtMs);
   await player.load(
-    audio.tracks.map((t) => ({
-      url: c.mediaUrl(t.url),
-      startMs: t.startMs,
-      durationMs: t.durationMs,
-      title: t.title,
-      headers: c.authHeaders(),
-    })),
+    audio.tracks,
     {
       title: next.title,
       artist: chapter?.title ?? next.author,
       album: next.author,
       artworkUrl,
     },
-    { startAtMs, autoplay, rate: savedRate },
+    {
+      startAtMs,
+      autoplay,
+      rate: savedRate,
+      renew: async () => {
+        const [{ tracks }, cover] = await links();
+        if (store.book?.editionId === edition.id)
+          set({ book: { ...store.book, artworkUrl: cover } });
+        return { tracks, artworkUrl: cover };
+      },
+    },
   );
 }
 

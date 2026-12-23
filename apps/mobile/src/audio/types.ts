@@ -6,13 +6,12 @@
  * AudioTrack.startMs / Chapter.startMs / Locator.audioMs. The wrapper maps them onto tracks.
  */
 export interface PlayerTrack {
-  /** Absolute URL. The sign-in goes in `headers`. */
+  /** A link that works by itself: on Android, expo-audio's playlist sends no headers. */
   url: string;
   /** Offset of this track in the whole book. If omitted, tracks are laid end to end by durationMs. */
   startMs?: number;
   durationMs?: number;
   title?: string;
-  headers?: Record<string, string>;
 }
 
 export interface NowPlaying {
@@ -48,6 +47,8 @@ export interface LoadOptions {
   startAtMs?: number;
   autoplay?: boolean;
   rate?: number;
+  /** New links, for when these have run out. */
+  renew?: () => Promise<{ tracks: PlayerTrack[]; artworkUrl?: string }>;
 }
 
 export type PlayerEvent =

@@ -7,7 +7,7 @@
  */
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, rename, rm, rmdir, stat, statfs } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, stat, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -16,6 +16,7 @@ import type postgres from 'postgres';
 import type { StorageStatus } from '@carrel/shared';
 import type { AppCtx, Ctx, PersonCtx, SystemCtx } from './context.js';
 import { canSeeEdition, checkRunsServer } from './access.js';
+import { FileMoves } from './file-moves.js';
 import { absInLibrary, holdBookOf, lockBooks } from './library.js';
 import { Bucket } from '../lib/s3.js';
 import { HttpError } from '../lib/http.js';
@@ -239,10 +240,10 @@ export async function moveToBucket(
         await sql`insert into removed_objects (key) values (${key}) on conflict do nothing`;
         continue;
       }
-      const abs = absInLibrary(config.libraryDir, path.join(row.folder, row.rel_path));
-      await rm(abs, { force: true });
-      // A folder of tracks goes when its last file has; the book's own folder keeps its cover.
-      if (path.dirname(row.rel_path) !== '.') await rmdir(path.dirname(abs)).catch(() => {});
+      // An earlier import may have given two rows the same disk name. Only the last copy frees it.
+      const moves = new FileMoves(config.libraryDir);
+      moves.drop(absInLibrary(config.libraryDir, path.join(row.folder, row.rel_path)));
+      await moves.finish(ctx);
       out.moved++;
       out.bytes += f.size;
       inARow = 0;

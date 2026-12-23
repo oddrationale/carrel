@@ -127,6 +127,26 @@ afterAll(async () => {
 });
 
 describe('library bucket', () => {
+  it('keeps a disk name or bucket key until the last row using it is gone', async () => {
+    const a = await addFile('Two copies', 'part.m4b');
+    // A second row still reads from disk when only the first is old enough to move.
+    const [other] = await ctx.sql<
+      { id: string }[]
+    >`insert into files (edition_id,name,rel_path,size_bytes,mime,sha256,created_at)
+      select edition_id,name,rel_path,size_bytes,mime,sha256,now()+interval '1 day' from files where id=${a.fileId} returning id`;
+    expect(await move()).toMatchObject({ moved: 1, failed: 0 });
+    expect(existsSync(a.abs)).toBe(true);
+    const key = await keyOf(a.fileId);
+    await ctx.sql`update files set object_key=${key!} where id=${other!.id}`;
+    await ctx.sql`delete from files where id=${a.fileId}`;
+    const bucket = new Bucket(ctx.config.libraryS3!);
+    expect(await sweepBucket(system(ctx), bucket)).toBe(0);
+    expect(s3.objects.get(`/books/${key}`)).toEqual(a.bytes);
+    await ctx.sql`delete from files where id=${other!.id}`;
+    expect(await sweepBucket(system(ctx), bucket)).toBe(1);
+    expect(s3.objects.size).toBe(0);
+  });
+
   it('moves files off the disk and serves them from the bucket', async () => {
     const a = await addFile('What’s “New”? 100% + more', 'audio/Part 1.m4b');
     expect(await move()).toEqual({ moved: 1, bytes: 5000, failed: 0 });

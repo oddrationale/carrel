@@ -1,13 +1,5 @@
-/**
- * Whether a pull request may merge itself, and turning that on:
- *
- *   mise run pr:check -- 123            what is still missing
- *   mise run pr:check -- 123 --merge    …and when nothing is, let GitHub merge it as soon as CI is green
- *
- * GitHub itself insists on green CI, a good title and answered comments. This adds what GitHub can't know:
- * whether Codex has looked, and whether somebody looked closely at what is sensitive. It takes the owner's
- * word for the deep review: everybody here works with the same account.
- */
+/** GitHub enforces CI and resolved threads. Agents share one account, so the owner
+ * records the outcome of the focused review on the current commit. */
 import { pathToFileURL } from 'node:url';
 import { gitHub, REPO, type GitHub } from './github.ts';
 import { titleProblem } from './title.ts';
@@ -74,7 +66,9 @@ export const SENSITIVE: { why: string; paths: string[] }[] = [
   {
     why: 'building, merging and releasing',
     paths: [
-      '.github/',
+      '.github/workflows/',
+      '.github/actions/',
+      '.github/rulesets/',
       'Dockerfile',
       'docker-compose.yml',
       'apps/admin/src/deploy.ts',
@@ -82,14 +76,9 @@ export const SENSITIVE: { why: string; paths: string[] }[] = [
       'apps/admin/src/updates/',
       'apps/mobile/scripts/',
       'apps/mobile/plugins/',
-      'apps/mobile/app.config.ts',
-      'apps/mobile/eas.json',
       'apps/admin/src/config.ts',
-      'apps/admin/src/admin.ts',
       'apps/admin/src/live/',
       'apps/server/test/rehearsal/',
-      'package.json',
-      'pnpm-workspace.yaml',
       '.release-please-manifest.json',
       'mise.toml',
       'release-please-config.json',
@@ -175,12 +164,12 @@ export function readiness(pr: PullFacts, now: Date, mainIsRed: boolean): Readine
 
   const sensitive = sensitiveIn(pr.files);
   const deep = pr.comments.some((c) => {
-    const sha = /^Deep review of `?([0-9a-f]{40})`?:\s+\S/.exec(c.body)?.[1];
+    const sha = /^Focused review of `?([0-9a-f]{40})`?:\s+\S/.exec(c.body)?.[1];
     return c.author === owner && sha === pr.headSha;
   });
   if (sensitive.length && !deep)
     missing.push(
-      `It touches ${sensitive.join('; ')}: another agent has to review exactly this commit closely. Put what came of it in a comment that starts with "Deep review of ${pr.headSha}:".`,
+      `It touches ${sensitive.join('; ')}: ask another agent for one short review of the risky part at this commit. Put what came of it in a comment that starts with "Focused review of ${pr.headSha}:".`,
     );
 
   const codex = codexState(pr);

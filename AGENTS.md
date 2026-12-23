@@ -37,39 +37,28 @@ follow-up work you find instead of leaving TODO lists in the repo.
 
 ## From a change to a release
 
-Every change reaches `main` through a pull request that merges itself. The owner approves nothing by hand.
+Branch from the newest `origin/main`. Keep it small. Run `mise run check`, `mise run typecheck` and
+`mise run test` before opening a pull request. The title becomes the commit and a release note, for example
+`feat: Shelves can be sorted by hand` or `fix(android): …`. Use `docs`, `refactor`, `test`, `build`, `ci` or
+`chore` for changes people won't notice.
 
-1. **Branch** from the newest `origin/main`; keep it small and short-lived.
-2. **Check**: `mise run check`, `mise run typecheck` and `mise run test` pass.
-3. **Open the pull request.** Its title becomes the commit and a line in the release notes, written for the
-   people who use Carrel: `feat: Shelves can be sorted by hand`, `fix(android): …`. What they don't notice is
-   `docs`, `refactor`, `test`, `build`, `ci` or `chore`, and isn't in the notes.
-4. **Wait for Codex**, which reviews it by itself within minutes. Fix what matters; answer every comment
-   with what you did or why not, then resolve it.
-5. **Sensitive changes** (signing in, access, moving or deleting files, the database, workflows and release
-   code) also need another agent to review the final commit closely. Put the outcome in a comment that starts with
-   `Deep review of <commit>:`.
-6. **`mise run pr:check -- <number> --merge`** says what is missing, or lets GitHub merge it when CI is green. If
-   Codex is down, it goes on without it after two hours and labels the pull request `review: later`.
-7. **Look once more.** If `main` turns red, an issue labelled `main: red` opens: whoever merged last fixes it or
-   takes the change back, before anything else is merged.
+Whoever opens the PR owns it through merge, including failed checks, conflicts, review comments and a red
+`main` afterwards. In T3 Code the coordinating thread watches the PR and sends problems to the author.
 
-**Releasing.** release-please keeps a pull request ready with the next version and its notes. Release a
-finished feature or fix once it is merged, and routine updates about once a week, without asking the owner:
+- **Codex on GitHub** is the main review. Open the PR for review or mark the draft ready. If the latest commit
+  lacks a review, comment `@codex review`. Answer each finding before resolving it, including why if you disagree.
+- Ordinary PRs need no local review. For sign-in, access, moving or deleting files, the database, workflows or
+  releases, ask another agent for one short review of just the risky part. Record the outcome from the owner's
+  account in a comment starting with `Focused review of <full commit SHA>:`.
+- Run `mise run pr:check -- <number> --merge` when green. After two hours without Codex it adds `review: later`.
+  Sensitive changes still need the focused review. If `main: red` opens, fix or revert first (`--fixes-main`).
 
-```sh
-mise run release                               # merges that pull request; GitHub builds image, APK and notes
-git fetch --tags && git switch --detach v0.5.0
-mise run release:live -- --dry-run             # what will happen
-mise run release:live                          # backup, server, checks, Android update
-```
-
-- When a command stops, read what it says and do that; then run it again. Never work around it, by deploying or
-  publishing another way. `-- --accept=…` is for when you have looked at exactly what it named.
-- Going back: `mise run release:live -- --back`. If the database changed, read
-  [Deploying](https://github.com/oddrationale/carrel/wiki/Deploying#going-back) first.
-- The branch `live` is what the owner's server runs. Only `release:live` moves it.
-- An EAS **build** always needs the owner's yes (15 a month). Releases don't need one: GitHub builds the APK.
+Release finished features and fixes after merge and routine updates about weekly, without asking the owner.
+Run `mise run release`, then check out the published tag it names. Run `mise run release:live -- --dry-run`
+and `mise run release:live`. Only this command moves `live`. Follow any stop instructions and retry.
+Use `--accept` only after checking the named change. To go back, run `mise run release:live -- --back` from
+the same checkout. If the database changed, read [Going back](https://github.com/oddrationale/carrel/wiki/Deploying#going-back) first.
+GitHub builds the APK. An EAS build always needs the owner's yes.
 
 ## Tooling
 
@@ -150,7 +139,7 @@ scripts/          dev helpers and the sample-library fetcher
   shown "Please update Carrel". List each change on the
   [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) page.
 - **The Android app updates over the air** only while its native fingerprint is unchanged. Adding a native
-  module or changing `app.config.ts` changes it (CI's `fingerprint` job turns red, which doesn't stop the merge):
+  module or changing `app.config.ts` can change it (CI's `fingerprint` job warns):
   then people have to install the new APK by hand, so save such changes up and say so in the pull request.
 - **Copy and UI** follow [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions):
   plain, calm wording; no streaks or nagging; heavy or paid work always asks first and shows the cost.

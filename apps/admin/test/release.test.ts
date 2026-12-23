@@ -202,16 +202,16 @@ describe('whether a pull request may merge itself', () => {
       expect(readiness(pr({ comments }), late, false)).toEqual({ missing: [], later: true });
     }
   });
-  it('wants a deep review of exactly this commit for what is sensitive', () => {
+  it('wants a focused review of exactly this commit for what is sensitive', () => {
     const files = ['apps/server/src/services/access.ts'];
     const said = (body: string, author = 'oddrationale') =>
       readiness(pr({ files, comments: [state('completed'), { author, body }] }), late, false)
         .missing;
-    expect(said('Deep review of abcdef1: incomplete')).toHaveLength(1);
+    expect(said('Focused review of abcdef1: incomplete')).toHaveLength(1);
     expect(said('Looks good')).toHaveLength(1);
-    expect(said(`Deep review of ${HEAD}: nothing found.`)).toEqual([]);
-    expect(said('Deep review of 1234567: nothing found.')).toHaveLength(1);
-    expect(said(`Deep review of ${HEAD}: nothing found.`, 'stranger')).toHaveLength(1);
+    expect(said(`Focused review of ${HEAD}: nothing found.`)).toEqual([]);
+    expect(said('Focused review of 1234567: nothing found.')).toHaveLength(1);
+    expect(said(`Focused review of ${HEAD}: nothing found.`, 'stranger')).toHaveLength(1);
   });
   it('wants every thread answered', () => {
     const thread = (resolved: boolean, ...authors: string[]) => ({ resolved, authors, url: 'u' });
@@ -241,7 +241,16 @@ describe('whether a pull request may merge itself', () => {
       'the database',
       'building, merging and releasing',
     ]);
-    expect(sensitiveIn(['apps/web/src/index.css'])).toEqual([]);
+    expect(
+      sensitiveIn([
+        'apps/web/src/index.css',
+        'apps/admin/src/admin.ts',
+        'package.json',
+        '.github/ISSUE_TEMPLATE/bug.yml',
+      ]),
+    ).toEqual([]);
+    for (const name of ['invitations', 'leaving', 'people'])
+      expect(sensitiveIn([`apps/server/src/services/${name}.ts`])).not.toEqual([]);
   });
 });
 

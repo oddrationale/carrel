@@ -110,14 +110,7 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
       return 'ok';
     });
     const login = await howToSignIn(client, config);
-    if (typeof login === 'string') {
-      secrets.push([login, '<session>']);
-      guard.borrow(login);
-      // (Said here, or it would only show as a page that never fills.)
-      await client.me().catch(() => {
-        throw new Error('The saved session has ended. Run `mise run admin -- sign-in` first.');
-      });
-    }
+    if (typeof login === 'string') await borrowSession(login, client, guard, secrets);
     await step('mcp without a token', () => mcpRefuses(config.url));
 
     browser = await chromium.launch({
@@ -274,6 +267,24 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
       `Screenshots: ${OUT}`,
   );
   return failed === 0;
+}
+
+/**
+ * The check goes on with the admin CLI's saved session: the guard carries it, so the browser never holds it and
+ * can't end it; nothing printed shows it; and one that has ended is said at once.
+ */
+export async function borrowSession(
+  session: string,
+  client: Pick<CarrelClient, 'me'>,
+  guard: Pick<Guard, 'borrow'>,
+  secrets: [string, string][],
+): Promise<void> {
+  secrets.push([session, '<session>']);
+  guard.borrow(session);
+  // (Said here, or it would only show as a page that never fills.)
+  await client.me().catch(() => {
+    throw new Error('The saved session has ended. Run `mise run admin -- sign-in` first.');
+  });
 }
 
 /** The login, or the admin CLI's saved session when there is no password or the server doesn't take it. */

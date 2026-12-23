@@ -5,7 +5,7 @@ import { deflateRawSync } from 'node:zlib';
 import type { BookDetail, CarrelClient, Edition, Progress } from '@carrel/client';
 import { afterAll, describe, expect, it } from 'vite-plus/test';
 import { epubs, findLayouts, pickAudiobook, pickReadAlong } from '../src/live/choose.js';
-import { howToSignIn } from '../src/live/check.js';
+import { borrowSession, howToSignIn } from '../src/live/check.js';
 import { isFixedLayout } from '../src/live/epub.js';
 import { comparePlaces, formatChange, placesOf } from '../src/live/places.js';
 import { fileSessionStore } from '../src/session.js';
@@ -222,5 +222,19 @@ describe('signing in for the check', () => {
     fileSessionStore(config).save('saved-token');
     expect(await howToSignIn(server(off), withPassword)).toBe('saved-token');
     expect(await howToSignIn(server(), config)).toBe('saved-token');
+  });
+
+  it('with the saved session: the guard carries it, nothing printed shows it, and an ended one is said', async () => {
+    const borrowed: string[] = [];
+    const guard = { borrow: (token: string) => void borrowed.push(token) };
+    const secrets: [string, string][] = [];
+    const me = async () => ({}) as Awaited<ReturnType<CarrelClient['me']>>;
+    await borrowSession('saved-token', { me }, guard, secrets);
+    expect(borrowed).toEqual(['saved-token']);
+    expect(secrets).toEqual([['saved-token', '<session>']]);
+    const ended = { me: () => Promise.reject(new Error('401 saved-token')) };
+    const failed = borrowSession('saved-token', ended, guard, []);
+    await expect(failed).rejects.toThrow('The saved session has ended');
+    await expect(failed).rejects.not.toThrow('saved-token');
   });
 });

@@ -103,7 +103,7 @@ import type {
 } from '@carrel/shared';
 
 export type * from '@carrel/shared';
-export { isReaderPage, readerLink } from './reader-links.js';
+export { isFromReader, readerLink } from './reader-links.js';
 export {
   hasRetention,
   isAiMade,

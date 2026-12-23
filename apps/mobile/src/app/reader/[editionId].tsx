@@ -1,4 +1,4 @@
-import { isReaderPage, readerLink, readOnFrom, type Locator } from '@carrel/client';
+import { isFromReader, readerLink, readOnFrom, type Locator } from '@carrel/client';
 import { dark, light, type Palette } from '@carrel/ui-tokens';
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -141,8 +141,6 @@ export default function ReaderScreen() {
   const progress = useProgress(params.start || hasHit ? undefined : editionId);
   const prefs = useReaderPrefs();
   const web = useRef<WebView>(null);
-  /** The address of the reader page, once it's ready: the only page this screen shows or listens to. */
-  const readerPage = useRef<string | null>(null);
 
   const [chrome, setChrome] = useState(true);
   const [toc, setToc] = useState<TocItem[]>([]);
@@ -309,7 +307,7 @@ export default function ReaderScreen() {
   }, [flush]);
 
   const onMessage = (e: WebViewMessageEvent) => {
-    if (!isReaderPage(e.nativeEvent.url, readerPage.current)) return;
+    if (!uri || !isFromReader(e.nativeEvent.url, uri)) return;
     let msg: { type: string; [k: string]: unknown };
     try {
       msg = JSON.parse(e.nativeEvent.data);
@@ -325,7 +323,6 @@ export default function ReaderScreen() {
     if (ra.onMessage(msg)) return;
     switch (msg.type) {
       case 'ready':
-        readerPage.current = e.nativeEvent.url;
         setReady(true);
         // (A server from before fixed layouts doesn't say.)
         setFixed(msg.layout === 'fixed');
@@ -460,13 +457,13 @@ export default function ReaderScreen() {
             onMessage={onMessage}
             originWhitelist={['*']}
             onShouldStartLoadWithRequest={({ url }) => {
-              const to = readerLink(url, readerPage.current);
+              const to = readerLink(url, uri);
               if (to === 'outside') void Linking.openURL(url).catch(() => {});
               return to === 'stay';
             }}
             onNavigationStateChange={({ url }) => {
               // The phone doesn't wait long for the answer above, so a page can still slip through.
-              if (readerLink(url, readerPage.current) !== 'stay') web.current?.goBack();
+              if (readerLink(url, uri) !== 'stay') web.current?.goBack();
             }}
             javaScriptEnabled
             domStorageEnabled

@@ -113,6 +113,13 @@
       "when": 1798020581681,
       "tag": "0015_cards_per_person",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798026570271,
+      "tag": "0016_sign_in_codes",
+      "breakpoints": true
     }
   ]
 }

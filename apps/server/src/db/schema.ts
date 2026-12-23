@@ -52,6 +52,7 @@ export const users = pgTable(
   ],
 );
 
+/** Signed-in devices. One ends when it hasn't been used for 90 days (services/sign-in.ts). */
 export const sessions = pgTable('sessions', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id')
@@ -62,6 +63,19 @@ export const sessions = pgTable('sessions', {
   kind: text('kind').$type<'web' | 'device'>().notNull().default('web'),
   createdAt: ts('created_at').notNull().defaultNow(),
   lastSeenAt: ts('last_seen_at').notNull().defaultNow(),
+});
+
+/**
+ * One-time codes to sign in with, typed or opened as a link (services/sign-in.ts). Only the hash is kept,
+ * and using a code deletes it. `user_id` is null for what is about nobody yet: an invite.
+ */
+export const signInCodes = pgTable('sign_in_codes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  kind: text('kind').$type<'recovery'>().notNull(),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  codeHash: text('code_hash').notNull().unique(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  expiresAt: ts('expires_at').notNull(),
 });
 
 /**

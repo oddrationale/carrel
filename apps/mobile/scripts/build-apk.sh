@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 # Builds a release-signed APK of the Carrel Android app, unattended:
 #   expo prebuild (clean) -> ./gradlew assembleRelease -> dist-apk/carrel-<version>.apk
+# With `aab` as the argument it builds the app bundle for Google Play instead (bundleRelease), from the
+# same source and signed with the same key: dist-apk/carrel-<version>.aab
 #
 # Signing: the keystore lives OUTSIDE the repo at ~/.config/carrel/carrel-release.keystore with its
 # password in ~/.config/carrel/keystore.env (chmod 600). Both are created on the first run if missing.
 # Keep them backed up: Android only installs updates signed with the same key.
 #
-# Run it as `mise run apk`: mise provides ANDROID_HOME (android-sdk tool) and JAVA_HOME (java).
+# Run it as `mise run apk` or `mise run aab`: mise provides ANDROID_HOME (android-sdk tool) and JAVA_HOME (java).
 # Env overrides: ANDROID_HOME, JAVA_HOME,
 # CARREL_CONFIG_DIR (default ~/.config/carrel), SKIP_PREBUILD=1 (reuse android/), SKIP_DEPS=1.
 set -euo pipefail
+
+FORMAT="${1:-apk}"
+case "$FORMAT" in
+  apk) GRADLE_TASK=assembleRelease; OUTPUT="app/build/outputs/apk/release/app-release.apk" ;;
+  aab) GRADLE_TASK=bundleRelease; OUTPUT="app/build/outputs/bundle/release/app-release.aab" ;;
+  *) echo "usage: build-apk.sh [apk|aab]" >&2; exit 1 ;;
+esac
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT_DIR="$(cd "$APP_DIR/../.." && pwd)"
@@ -65,7 +74,7 @@ set +a
 [ -f "$CARREL_KEYSTORE" ] || die "keystore $CARREL_KEYSTORE not found (see $ENV_FILE)"
 
 VERSION="$(node -p "require('$APP_DIR/package.json').version")"
-log "Building Carrel $VERSION"
+log "Building Carrel $VERSION ($FORMAT)"
 
 # --- Workspace packages the app imports (dist/ must exist) ----------------------------------------
 if [ "${SKIP_DEPS:-}" != 1 ]; then
@@ -84,18 +93,22 @@ if [ "${SKIP_PREBUILD:-}" != 1 ] || [ ! -d android ]; then
 fi
 grep -q '@carrel-release-signing' android/app/build.gradle || die "release signing was not injected (plugins/with-carrel-android.js)"
 
-log "gradle assembleRelease"
+log "gradle $GRADLE_TASK"
 cd android
-CI=1 NODE_ENV=production ./gradlew assembleRelease --console=plain -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+CI=1 NODE_ENV=production ./gradlew "$GRADLE_TASK" --console=plain -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
 
-APK="app/build/outputs/apk/release/app-release.apk"
-[ -f "$APK" ] || die "no APK at android/$APK"
+[ -f "$OUTPUT" ] || die "no $FORMAT at android/$OUTPUT"
 
 # --- Verify + publish -------------------------------------------------------------------------
-APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-"$APKSIGNER" verify --print-certs "$APK" | grep -q 'CN=Carrel' || die "APK is not signed with the Carrel release key"
+if [ "$FORMAT" = apk ]; then
+  APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+  CERTS="$("$APKSIGNER" verify --print-certs "$OUTPUT")"
+else
+  CERTS="$(keytool -printcert -jarfile "$OUTPUT")"
+fi
+grep -q 'CN=Carrel' <<<"$CERTS" || die "the $FORMAT is not signed with the Carrel release key"
 
 mkdir -p "$OUT_DIR"
-DEST="$OUT_DIR/carrel-$VERSION.apk"
-cp "$APK" "$DEST"
-log "APK: $DEST ($(du -h "$DEST" | cut -f1))"
+DEST="$OUT_DIR/carrel-$VERSION.$FORMAT"
+cp "$OUTPUT" "$DEST"
+log "${FORMAT^^}: $DEST ($(du -h "$DEST" | cut -f1))"

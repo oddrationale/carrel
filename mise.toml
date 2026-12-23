@@ -131,6 +131,18 @@ run = "bash apps/mobile/scripts/build-apk.sh"
 description = "Build the release APK on Expo Build (EAS) and download it to dist-apk/; `-- preview` for the preview profile"
 run = "bash apps/mobile/scripts/eas.sh build"
 
+[tasks.aab]
+description = "Build the app bundle for Google Play locally into dist-apk/, signed with the same key as the APK"
+run = "bash apps/mobile/scripts/build-apk.sh aab"
+
+[tasks."aab:eas"]
+description = "Build the Google Play app bundle on Expo Build (EAS) and download it to dist-apk/"
+run = "bash apps/mobile/scripts/eas.sh build play"
+
+[tasks."play:submit"]
+description = "Upload an app bundle to Google Play's internal testing track as a draft: mise run play:submit -- dist-apk/carrel-<version>.aab"
+run = "bash apps/mobile/scripts/eas.sh submit"
+
 [tasks.update]
 description = "Publish an over-the-air update (EAS Update) to the production channel: mise run update -- \"message\""
 run = "bash apps/mobile/scripts/eas.sh update"

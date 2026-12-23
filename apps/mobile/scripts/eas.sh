@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Expo Build and Expo Update for the Carrel Android app (EAS project @oddrationale/carrel).
 #   eas.sh build [profile]    Build a signed APK on Expo's servers (profile: production, the default,
-#                             or preview), wait for it and download it to dist-apk/carrel-<version>-eas.apk
+#                             or preview), wait for it and download it to dist-apk/carrel-<version>-eas.apk.
+#                             The play profile builds the app bundle for Google Play (-eas.aab) instead.
+#   eas.sh submit <file.aab>  Upload an app bundle to Google Play's internal testing track as a draft
+#                             release; nobody gets it until it is rolled out in Play Console
 #   eas.sh update <message>   Publish the current JS/assets as an over-the-air update to the
 #                             production channel (CHANNEL=preview to target preview builds)
 #
-# Run them as `mise run apk:eas` and `mise run update -- "message"`; eas-cli comes from mise.toml.
+# Run them as `mise run apk:eas`, `aab:eas`, `play:submit` and `mise run update -- "message"`; eas-cli comes from mise.toml.
 # Auth: EXPO_TOKEN if set, else ~/.config/carrel/expo.token (chmod 600), else an `eas login` session.
 # Signing: EAS signs with the remote Android keystore stored for org.carrel.app, which is the same key
 # as ~/.config/carrel/carrel-release.keystore, so EAS and local (`mise run apk`) APKs update each other.
@@ -47,6 +50,13 @@ keystore_sha256() {
   )
 }
 
+# SHA-256 of the certificate an app bundle is signed with, in the same form as keystore_sha256
+# (empty when the file is not a signed bundle).
+aab_sha256() {
+  { keytool -printcert -jarfile "$1" 2>/dev/null || true; } |
+    sed -n 's/.*SHA256: *//p' | head -1 | tr -d ':[:space:]' | tr 'A-F' 'a-f'
+}
+
 cmd_build() {
   local profile="${1:-production}"
   log "EAS build: Carrel $VERSION, profile $profile (free-plan builds can queue for a while)"
@@ -58,14 +68,22 @@ cmd_build() {
     die "build $id did not finish: https://expo.dev/accounts/oddrationale/projects/carrel/builds/$id"
   mkdir -p "$OUT_DIR"
   local dest="$OUT_DIR/carrel-$VERSION-eas.apk"
-  [ "$profile" = production ] || dest="$OUT_DIR/carrel-$VERSION-$profile-eas.apk"
+  case "$profile" in
+    production) ;;
+    play) dest="$OUT_DIR/carrel-$VERSION-eas.aab" ;;
+    *) dest="$OUT_DIR/carrel-$VERSION-$profile-eas.apk" ;;
+  esac
   log "Downloading build $id"
   curl -fsSL --retry 3 -o "$dest" "$url"
 
   if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/build-tools" ]; then
     local apksigner want got
     apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-    got="$("$apksigner" verify --print-certs "$dest" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)"
+    if [ "$profile" = play ]; then
+      got="$(aab_sha256 "$dest")"
+    else
+      got="$("$apksigner" verify --print-certs "$dest" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)"
+    fi
     want="$(keystore_sha256)"
     if [ -n "$want" ]; then
       [ "$got" = "$want" ] || die "$dest is signed with $got, not the Carrel release key ($want)"
@@ -75,7 +93,22 @@ cmd_build() {
     fi
   fi
   log "Build: https://expo.dev/accounts/oddrationale/projects/carrel/builds/$id"
-  log "APK: $dest ($(du -h "$dest" | cut -f1))"
+  log "File: $dest ($(du -h "$dest" | cut -f1))"
+}
+
+cmd_submit() {
+  local file="${1:-}"
+  [ -n "$file" ] || die 'usage: mise run play:submit -- dist-apk/carrel-<version>.aab'
+  case "$file" in /*) ;; *) file="$ROOT_DIR/$file" ;; esac
+  [ -f "$file" ] || die "$file not found: build it with \`mise run aab\`"
+  local want got
+  want="$(keystore_sha256)"
+  got="$(aab_sha256 "$file")"
+  [ -n "$got" ] || die "$file is not a signed app bundle (.aab)"
+  [ -z "$want" ] || [ "$got" = "$want" ] || die "$file is signed with $got, not the Carrel release key ($want)"
+  log "Uploading $file to Google Play (internal testing, draft release)"
+  eas submit --platform android --profile play --path "$file" --non-interactive --wait
+  log "Uploaded. Review and roll out the draft in Play Console: Test and release > Testing > Internal testing"
 }
 
 cmd_update() {
@@ -90,6 +123,7 @@ cmd_update() {
 
 case "${1:-}" in
   build) shift; cmd_build "$@" ;;
+  submit) shift; cmd_submit "$@" ;;
   update) shift; cmd_update "$*" ;;
-  *) die "usage: eas.sh build [profile] | eas.sh update <message>" ;;
+  *) die "usage: eas.sh build [profile] | eas.sh submit <file.aab> | eas.sh update <message>" ;;
 esac

@@ -22,6 +22,21 @@
       "extends": "base",
       "channel": "preview",
       "environment": "preview"
+    },
+    "play": {
+      "extends": "production",
+      "distribution": "store",
+      "android": {
+        "buildType": "app-bundle"
+      }
+    }
+  },
+  "submit": {
+    "play": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "draft"
+      }
     }
   }
 }

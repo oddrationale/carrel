@@ -166,8 +166,8 @@ describe('a person’s study day', () => {
   const today = async (when: string, who = me) => {
     const stats = await studyStats(who, at(when));
     const { done } = await reviewNext(who, undefined, at(when));
-    // The two places that count today's reviews agree (each card here is answered once a day).
-    expect(done.total).toBe(stats.reviewsToday);
+    // What counts today's reviews agrees: each card here is answered once a day, in a minute.
+    expect([done.total, stats.minutesToday]).toEqual([stats.reviewsToday, stats.reviewsToday]);
     return stats.reviewsToday;
   };
 
@@ -228,6 +228,11 @@ describe('a person’s study day', () => {
     ];
     for (const [i, d] of due.entries())
       await ctx.sql`update card_states set due = ${d} where card_id = ${ids[i]!}::uuid`;
+    // One put aside and one that's new don't come up.
+    const [aside] = await learn(me, 1, at('2026-10-20T16:00:00'));
+    await ctx.sql`update card_states set suspended = true, due = ${now} where card_id = ${aside!}::uuid`;
+    await createCard(me, { bookId: library.book, question: 'New', answer: 'A' });
+    await ctx.sql`update cards set created_at = ${now} where question = 'New'`;
     const counts = (await studyStats(me, now)).forecast.map((f) => f.count);
     expect(counts).toEqual([2, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
   });
@@ -240,8 +245,11 @@ describe('a person’s study day', () => {
     await learn(me, 1, new Date(+day(-29) - 1));
     await learn(me, 1, day(-119));
     await learn(me, 1, new Date(+day(-119) - 1));
+    // As if they had been in review by then, and forgotten before those 30 days.
+    await ctx.sql`update card_reviews set state_before = 2`;
+    await ctx.sql`update card_reviews set rating = 1 where reviewed_at < ${day(-29)}`;
     const stats = await studyStats(me, at('2026-06-30T03:00:00'));
-    expect(stats.reviews30d).toBe(1);
+    expect(stats).toMatchObject({ reviews30d: 1, retentionSamples: 1, retention30d: 1 });
     expect(stats.studyDays).toEqual(['2026-03-03', '2026-05-31', '2026-06-01']);
   });
 
@@ -341,7 +349,7 @@ describe('a person’s study day', () => {
     expect([await left('2026-06-10T18:31:00'), await today('2026-06-10T18:31:00')]).toEqual([
       20, 0,
     ]);
-    await reviewCard(me, card.id, 'good', 1000, undefined, at('2026-06-10T18:32:00'));
+    await reviewCard(me, card.id, 'good', 60_000, undefined, at('2026-06-10T18:32:00'));
     expect([await left('2026-06-10T18:33:00'), await today('2026-06-10T18:33:00')]).toEqual([
       19, 1,
     ]);

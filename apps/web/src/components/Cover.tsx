@@ -120,7 +120,8 @@ const BOOK = 2 / 3;
 
 /**
  * A cover in its own shape, never cropped: most audiobook covers are square. It stands in a 2:3 slot as
- * wide as `className` says, so shelves line up; `hug` drops the slot.
+ * wide as `className` says, so shelves line up; `hug` drops the slot unless the cover is narrower than
+ * 2:3, which would otherwise grow as tall as it likes.
  */
 export function Cover({
   book,
@@ -146,12 +147,13 @@ export function Cover({
   const aspect = (src && (book.coverAspect ?? natural)) || BOOK;
   // Close to 2:3 counts as 2:3, so rows line up.
   const shape = Math.abs(aspect / BOOK - 1) < 0.05 ? BOOK : aspect;
+  const hugs = hug && shape >= BOOK;
   const art = (
     <span
-      className={`cv ${light ? 'light' : ''} ${hug ? className : ''}`}
+      className={`cv ${light ? 'light' : ''} ${hugs ? className : ''}`}
       style={{
         aspectRatio: shape,
-        ...(hug ? {} : shape < BOOK ? { height: '100%' } : { width: '100%' }),
+        ...(hugs ? {} : shape < BOOK ? { height: '100%' } : { width: '100%' }),
       }}
     >
       {src ? (
@@ -172,7 +174,7 @@ export function Cover({
       )}
     </span>
   );
-  if (hug) return art;
+  if (hugs) return art;
   return (
     <span className={`cv-slot ${variant === 'thumb' ? 'items-center' : 'items-end'} ${className}`}>
       {art}

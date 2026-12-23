@@ -570,6 +570,8 @@
     flex: none;
     justify-content: center;
     aspect-ratio: 2 / 3;
+    /* Otherwise the picture's own height stretches the slot when the cover is narrower than 2:3. */
+    min-height: 0;
   }
   .cv {
     position: relative;

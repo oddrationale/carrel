@@ -4,7 +4,7 @@
  */
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { naturalCompare } from '../lib/normalize.js';
+import { clip, LONGEST, naturalCompare } from '../lib/normalize.js';
 
 export type UnitKind = 'ebook' | 'audiobook';
 export type UnitFormat = 'epub' | 'pdf' | 'm4b' | 'mp3' | 'm4a' | 'kfx' | 'other';
@@ -189,7 +189,7 @@ export function chapterTitleFrom(
   index: number,
 ): string {
   const stem = path.basename(fileName).replace(/\.[a-z0-9]{2,5}$/i, '');
-  const t = tagTitle?.trim();
+  const t = tagTitle && clip(tagTitle.trim(), LONGEST.title);
   if (t && /\s/.test(t) && t !== stem) return t;
   const clean = (t || stem)
     .replace(/_?64kb$/i, '')

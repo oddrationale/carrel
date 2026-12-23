@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { clip, LONGEST } from '../lib/normalize.js';
 
 const exec = promisify(execFile);
 
@@ -11,10 +12,23 @@ export interface ProbeResult {
   codec?: string;
 }
 
+/** Tags that hold more than a title: what the book is about, and lists of people. */
+const LONG_TAGS = /^(description|synopsis|comment|lyrics)/;
+const PEOPLE_TAGS = /^(artist|album_artist|author|composer|narrator|performer)$/;
+
+/** A file's tags or a chapter's, by their names in small letters, none longer than the library keeps. */
 function lowerTags(t: Record<string, unknown> | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(t ?? {}))
-    if (typeof v === 'string' && v.trim()) out[k.toLowerCase()] = v.trim();
+    if (typeof v === 'string' && v.trim()) {
+      const name = k.toLowerCase();
+      const max = LONG_TAGS.test(name)
+        ? LONGEST.description
+        : PEOPLE_TAGS.test(name)
+          ? LONGEST.people
+          : LONGEST.title;
+      out[name] = clip(v.trim(), max);
+    }
   return out;
 }
 

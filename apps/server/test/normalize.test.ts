@@ -3,11 +3,13 @@ import {
   authorSurname,
   cleanTitle,
   bookKey,
+  clip,
   coverColors,
   decideLink,
   displayAuthorName,
   normalizeAuthorName,
   normalizeTitle,
+  safeSegment,
   sortTitle,
   splitPeople,
   subtitlesDiffer,
@@ -246,5 +248,52 @@ describe('narratorFromTags', () => {
     expect(narratorFromTags({ artist: 'X', composer: 'Ann Lee', description })).toBe('Ann Lee');
     expect(narratorFromTags({ artist: 'X', description })).toBeUndefined();
     expect(narratorFromTags({ comment: 'Read by the author.' })).toBeUndefined();
+  });
+});
+
+describe('details of any length', () => {
+  const LONG = 1_000_000;
+  // Each of these took minutes, with the whole server waiting.
+  it.each([
+    ['brackets', '('.repeat(LONG)],
+    ['square brackets', '['.repeat(LONG)],
+    ['spaces', `x${' '.repeat(LONG)}y`],
+    ['spaces and dashes', ' - '.repeat(LONG / 4)],
+    ['commas', 'a, '.repeat(LONG / 4)],
+  ])('are dealt with at once: %s', (_, s) => {
+    const start = performance.now();
+    normalizeTitle(s);
+    cleanTitle(s);
+    subtitlesDiffer(s, `${s}: 2`);
+    authorSurname(s);
+    splitPeople(s);
+    splitPeople(s, { listed: true });
+    safeSegment(s);
+    chapterTitleFrom(s, 'track.mp3', 0);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+  it('are cut between characters', () => {
+    expect(clip('ab😀', 3)).toBe('ab');
+    expect(clip('ab😀', 4)).toBe('ab😀');
+  });
+  it('leave ordinary titles as they are', () => {
+    const long = `The ${'very '.repeat(60)}long title`;
+    expect(cleanTitle(`${long} (Unabridged)`)).toBe(long);
+  });
+});
+
+describe('safeSegment', () => {
+  it('is never a way out of the folder', () => {
+    for (const s of ['..', ' ..', '/..', '../..', '. .', '\\..\\', '. /.. '])
+      expect(safeSegment(s)).not.toMatch(/^\./);
+    expect(safeSegment('../../etc')).toBe('etc');
+    expect(safeSegment('...And Then')).toBe('And Then');
+  });
+  it('fits in a file name in any alphabet', () => {
+    for (const s of ['書'.repeat(300), '😀'.repeat(300), 'Я'.repeat(300)])
+      expect(
+        Buffer.byteLength(`${safeSegment(s)} [00000000-0000-0000-0000-000000000000]`),
+      ).toBeLessThan(256);
+    expect(safeSegment('銀河鉄道の夜')).toBe('銀河鉄道の夜'.normalize('NFKD').replace(/[̀-ͯ]/g, ''));
   });
 });

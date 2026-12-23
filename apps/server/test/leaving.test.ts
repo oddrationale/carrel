@@ -253,6 +253,45 @@ function failingAt(n: number): postgres.Sql {
 describe('the thirty days', () => {
   beforeEach(() => prepare('on disk'));
 
+  it('wait for a restore that is still committing when cleanup sees the old row', async () => {
+    await removedFor(31);
+    let work!: Promise<number>;
+    await ctx.sql.begin(async (tx) => {
+      // As at the end of bringBack, which got the lock before the deadline.
+      await tx`update users set removed_at = null where id = ${other.id}`;
+      work = run();
+      await vi.waitFor(
+        async () => {
+          expect(
+            await tx`select 1 from pg_stat_activity a where pg_backend_pid() = any(pg_blocking_pids(a.pid))`,
+          ).toHaveLength(1);
+        },
+        { timeout: 10000 },
+      );
+    });
+    expect(await work).toBe(0);
+    expect(existsSync(ownFolder)).toBe(true);
+    expect(await ctx.sql`select id from books where owner_id = ${other.id}`).toHaveLength(3);
+    await filesAreRight({ s3 });
+  });
+
+  it('let only one cleanup run, and never restore half a library after a clock correction', async () => {
+    await removedFor(31);
+    await ctx.sql
+      .unsafe(`create function pause_delete() returns trigger language plpgsql as $$ begin
+      raise exception 'Not now.'; end $$;
+      create trigger pause_delete before delete on books for each row execute function pause_delete()`);
+    try {
+      expect(await run()).toBe(0);
+      await removedFor(29);
+      await expect(bringBack(owner.ctx, other.id)).rejects.toMatchObject({ code: 'too_late' });
+    } finally {
+      await ctx.sql.unsafe('drop trigger pause_delete on books; drop function pause_delete()');
+    }
+    expect((await Promise.all([run(), run()])).sort()).toEqual([0, 1]);
+    await whatStays();
+  });
+
   it('are thirty whole days, and nothing goes before', async () => {
     await removedFor(29);
     const before = await everyRow();

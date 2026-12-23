@@ -66,7 +66,7 @@ async function signIn() {
     await ctx.sql`delete from users`;
     await addPeople();
   }
-  await ctx.sql`update users set removed_at = null, helped_at = null`;
+  await ctx.sql`update users set removed_at = null, deleting_at = null, helped_at = null`;
   owner = await withAccess(ctx, ids.owner);
   other = await withAccess(ctx, ids.other);
   third = await withAccess(ctx, ids.third);

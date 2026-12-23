@@ -105,12 +105,28 @@ export async function updateBook(ctx: Ctx, id: string, req: PatchBookRequest): P
  * Delete a book in the trash for good: its database rows and its folder in the library. What others added to it goes
  * on in books of their own. The caller has checked whose it is.
  */
-export async function deleteBook(app: AppCtx, id: string): Promise<void> {
+export async function deleteBook(
+  app: AppCtx,
+  id: string,
+  expected?: { ownerId: string; before?: Date },
+): Promise<void> {
   const { sql } = app;
   const [book, kept] = await movingFiles(app, async (tx, moves) => {
     const book = (await lockBooks(tx, id)).get(id);
     // (It may have been restored just now.)
     if (!book?.deleted_at) throw notFound('That book isn’t in the trash.');
+    if (expected) {
+      if (
+        expected.ownerId !== book.owner_id ||
+        (expected.before && book.deleted_at >= expected.before)
+      )
+        throw notFound('That book isn’t in the trash.');
+      if (expected.before) {
+        const [here] =
+          await tx`select 1 from users where id = ${book.owner_id}::uuid and removed_at is null for share`;
+        if (!here) throw notFound('That book isn’t in the trash.');
+      }
+    }
     const kept = await keepOwn(tx, moves, book);
     // Keep the source-file records so the next scan doesn't import the book again.
     await tx`update source_files set status = 'removed', edition_id = null, removed_for = ${book.owner_id}::uuid

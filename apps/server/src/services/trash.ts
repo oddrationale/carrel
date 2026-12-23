@@ -60,20 +60,20 @@ export async function listTrash(ctx: PersonCtx): Promise<TrashResponse> {
 /** Delete one book in the trash for good. */
 export async function deleteFromTrash(ctx: PersonCtx, id: string): Promise<void> {
   if (!(await inTrash(ctx, id))) throw notFound('That book isn’t in the trash.');
-  await deleteBook(ctx, id);
+  await deleteBook(ctx, id, { ownerId: ctx.viewer.userId });
 }
 
 /** Delete every book in the viewer's trash for good, or only those trashed before `before`. Returns how many. */
 export async function emptyTrash(ctx: Ctx, before?: Date): Promise<number> {
-  const rows = await ctx.sql<{ id: string }[]>`
-    select b.id from books b join users u on u.id = b.owner_id
+  const rows = await ctx.sql<{ id: string; owner_id: string }[]>`
+    select b.id, b.owner_id from books b join users u on u.id = b.owner_id
     where b.deleted_at is not null and ${ownBook(ctx, 'b')} and ${isHere(ctx, 'u')}
       ${before ? ctx.sql`and b.deleted_at < ${before}` : ctx.sql``}
     order by b.deleted_at`;
   let n = 0;
   for (const r of rows) {
     try {
-      await deleteBook(ctx, r.id);
+      await deleteBook(ctx, r.id, { ownerId: r.owner_id, ...(before ? { before } : {}) });
       n++;
     } catch (e) {
       log.warn('could not delete a book from the trash', { bookId: r.id, error: String(e) });

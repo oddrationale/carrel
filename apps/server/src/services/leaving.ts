@@ -19,22 +19,37 @@ import { dropEdition } from './editions.js';
 import { movingFiles } from './file-moves.js';
 import { keepUnshared } from './keep-own.js';
 import { clearRemovedFolder, lockBooks, writeBookJson } from './library.js';
-import { KEPT_DAYS } from './people.js';
+import { retention } from './people.js';
 import { READ_ALONG, TRANSCRIPT } from '../db/schema.js';
 import { notFound } from '../lib/http.js';
 import { log } from '../lib/log.js';
 
 /** People `u` who were removed too long ago to be brought back. (The clock is asked at that moment, as when bringing back.) */
 const tooLate = (ctx: SystemCtx) =>
-  ctx.sql`u.removed_at <= clock_timestamp() - make_interval(days => ${KEPT_DAYS})`;
+  ctx.sql`u.role = 'member' and u.removed_at is not null
+    and (u.deleting_at is not null or u.removed_at <= clock_timestamp() - ${retention(ctx.sql)})`;
 
 /** Worker, daily: delete what is left of the people who were removed 30 days ago. Returns how many are gone now. */
 export async function deleteLeftPeople(ctx: SystemCtx): Promise<number> {
+  // One cleanup at a time. Only this lock uses the outer transaction. Each step commits separately.
+  return ctx.sql.begin(async (lock) => {
+    const [r] = await lock`select pg_try_advisory_xact_lock(727006) as held`;
+    return r!.held ? cleanUp(ctx) : 0;
+  });
+}
+
+async function cleanUp(ctx: SystemCtx) {
   const due = await ctx.sql<{ id: string }[]>`
     select u.id from users u where ${tooLate(ctx)} order by u.removed_at`;
   let gone = 0;
   for (const { id } of due) {
     try {
+      // A restore may still be committing. This update waits for it and checks the new row.
+      // Commit the decision before touching a single file. Retries resume even if the clock went back.
+      const claimed =
+        await ctx.sql`update users u set deleting_at = coalesce(deleting_at, clock_timestamp())
+        where u.id = ${id}::uuid and ${tooLate(ctx)}`;
+      if (!claimed.count) continue;
       await deletePerson(ctx, id);
       gone++;
       log.info('deleted what was left of a removed person', { person: id });
@@ -75,9 +90,9 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
 
   const books = await sql<{ id: string }[]>`select id from books where owner_id = ${theirs}`;
   for (const b of books) {
-    await sql`update books set deleted_at = coalesce(deleted_at, now())
+    const marked = await sql`update books set deleted_at = coalesce(deleted_at, now())
       where id = ${b.id}::uuid and owner_id = ${theirs}`;
-    await deleteBook(ctx, b.id);
+    if (marked.count) await deleteBook(ctx, b.id, { ownerId: id });
   }
 
   const gone = await sql`delete from users u where u.id = ${theirs} and ${tooLate(ctx)}`;

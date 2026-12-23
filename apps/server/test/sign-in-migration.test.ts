@@ -186,7 +186,7 @@ describe('0017', () => {
 
 describe('0018', () => {
   const NEW = {
-    users: ['helped_at', 'removed_at'],
+    users: ['deleting_at', 'helped_at', 'removed_at'],
     sessions: ['help_seen_at', 'proven_at'],
     sign_in_codes: ['mailed', 'name', 'session_id'],
     source_files: ['removed_for'],
@@ -241,6 +241,11 @@ describe('0018', () => {
     await db.sql`insert into sign_in_codes (kind, name, code_hash, expires_at)
       values ('invitation', 'Pip', 'y', now() + interval '7 days')`;
     await db.sql`insert into users (name, email, password_hash, removed_at) values ('Pip', 'pip@example.test', 'x', now())`;
+    // The previous image knows nothing about removal and still tries to start a session.
+    await expect(db.sql`insert into sessions (user_id, token_hash)
+      select id, 'old-server' from users where removed_at is not null`).rejects.toMatchObject({
+      code: '23514',
+    });
     await expect(undo('0017.sql')).rejects.toThrow('0018');
     // Not while someone is removed: an older version would let them in.
     await expect(undo('0018.sql')).rejects.toThrow('Bring them back first');

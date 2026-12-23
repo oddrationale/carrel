@@ -50,6 +50,8 @@ export const users = pgTable(
      * days, and then it goes (services/leaving.ts).
      */
     removedAt: ts('removed_at'),
+    /** Once cleanup has started, even a clock correction mustn't bring back a partial library. */
+    deletingAt: ts('deleting_at'),
     /** When whoever runs the server last made a sign-in link for them. They are told on each of their devices. */
     helpedAt: ts('helped_at'),
   },

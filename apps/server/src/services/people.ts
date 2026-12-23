@@ -24,6 +24,9 @@ export interface Person {
 /** How long everything of someone who was removed is kept. */
 export const KEPT_DAYS = 30;
 const DAY_MS = 86_400_000;
+/** Elapsed hours, also across a daylight saving change. */
+export const retention = (sql: postgres.Sql | postgres.TransactionSql) =>
+  sql`make_interval(hours => ${KEPT_DAYS * 24})`;
 
 /** Accounts `u` that aren't removed. */
 export const isHere = (app: AppCtx, u: string) => app.sql`${app.sql(u)}.removed_at is null`;
@@ -88,7 +91,7 @@ async function signOutEverywhere(tx: postgres.TransactionSql, id: string) {
 /** Their row, kept to this transaction: nobody signs in as them, or brings them back, until it's over. */
 async function lockPerson(tx: postgres.TransactionSql, id: string) {
   const [u] = await tx<{ role: Role; removed_at: Date | null; kept: boolean }[]>`
-    select role, removed_at, removed_at > clock_timestamp() - make_interval(days => ${KEPT_DAYS}) as kept
+    select role, removed_at, deleting_at is null and removed_at > clock_timestamp() - ${retention(tx)} as kept
     from users where id = ${id}::uuid for update`;
   if (!u) throw notFound('Nobody here has that id.');
   return u;
@@ -104,7 +107,7 @@ export async function removePerson(ctx: PersonCtx, id: string): Promise<void> {
         'runs_server',
       );
     if (u.removed_at) return;
-    await tx`update users set removed_at = now() where id = ${id}::uuid`;
+    await tx`update users set removed_at = clock_timestamp() where id = ${id}::uuid`;
     await signOutEverywhere(tx, id);
     // What hasn't started doesn't. A job that is running ends as it would have.
     await tx`update jobs set status = 'cancelled', finished_at = now()
@@ -127,7 +130,7 @@ export async function bringBack(ctx: PersonCtx, id: string): Promise<void> {
     // (Nothing can have been added since. If something was, it doesn't come to life now.)
     await signOutEverywhere(tx, id);
     // The trash didn't get older meanwhile: its books have as many days left as they had.
-    await tx`update books b set deleted_at = b.deleted_at + (now() - u.removed_at)
+    await tx`update books b set deleted_at = b.deleted_at + (clock_timestamp() - u.removed_at)
       from users u where u.id = ${id}::uuid and b.owner_id = u.id and b.deleted_at is not null`;
     await tx`update users set removed_at = null where id = ${id}::uuid`;
   });

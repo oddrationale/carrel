@@ -3789,6 +3789,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "deleting_at": {
+          "name": "deleting_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "helped_at": {
           "name": "helped_at",
           "type": "timestamp with time zone",

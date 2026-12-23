@@ -536,6 +536,12 @@ describe('a link to one file', () => {
     const range = await app.request(json.url, { headers: { range: 'bytes=0-3' } });
     expect(range.status).toBe(206);
 
+    // The reader's page sends the key as a header instead.
+    const inHeader = (id: string) =>
+      status('GET', `files/${id}`, { headers: { 'x-carrel-link': key } });
+    expect(await inHeader(library.ebookFile)).toBe(200);
+    expect(await inHeader(otherLibrary.ebookFile)).toBe(401);
+
     const { files } = (await call('GET', `books/${library.book}`, { bearer: owner.session })).json
       .editions[1];
     for (const url of [

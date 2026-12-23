@@ -52,6 +52,8 @@ import { log } from '../lib/log.js';
 import { existsSync } from 'node:fs';
 
 export const COOKIE_NAME = 'carrel_session';
+/** A link's key, from what can send headers (packages/reader/src/standalone.ts): the address stays the same. */
+const LINK_HEADER = 'x-carrel-link';
 const BROWSER_COOKIE = 'carrel_browser';
 const LOGIN_PATH = '/api/v1/auth/login';
 
@@ -98,7 +100,7 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
     let token: string | undefined;
 
     // A signed file link stands on its own.
-    const linkKey = c.req.query('k');
+    const linkKey = c.req.query('k') ?? c.req.header(LINK_HEADER);
     if (linkKey) {
       const who =
         needs.link &&

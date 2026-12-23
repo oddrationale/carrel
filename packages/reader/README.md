@@ -53,7 +53,7 @@ that every paragraph the server extracts is found with the same text at the same
 import { createReader, type RelocateEvent } from '@carrel/reader'
 
 const reader = createReader(containerEl, {
-  bookUrl: edition.files[0].url,            // fetched with fetch(); cookie auth works, or append ?t=<token>
+  bookUrl: edition.files[0].url,            // fetched with fetch(), so the session cookie goes along
   start: progress?.locator,                 // { cfi?, href?, fraction? } (editionId is ignored)
   theme: 'light',                           // 'light' | 'sepia' | 'dark'
   fontSize: 18,                             // px; line height follows 28/18
@@ -153,12 +153,13 @@ button.
 ${server}/reader/?src=<file URL>&edition=<editionId>&start=<JSON locator>&theme=<light|sepia|dark>&fontSize=<px>&flow=<scrolled|paginated>
 ```
 
-- `src` (**required**): the EPUB's URL, already carrying `?t=<token>` if needed. It may be absolute, or
-  relative to `/reader/`, but it must be on the page's own origin: the page needs no sign-in, so it
-  refuses books from anywhere else. Use the edition's file:
-  `src=${encodeURIComponent(`${server}/api/v1/files/${edition.files[0].id}?t=${token}`)}`
-  (or `../api/v1/files/<id>?t=<token>`). If you pass `t` separately and `src` has no `t=`, the page
-  appends it.
+- `src` (**required**): the EPUB's URL. It may be absolute, or relative to `/reader/`, but it must be on
+  the page's own origin: the page needs no sign-in, so it refuses books from anywhere else. In a browser
+  that is signed in, use the edition's file (`../api/v1/files/<id>`). An app without the cookie asks for a
+  link to the file first (`POST /api/v1/files/<id>/link`), which carries a key (`?k=`) for that file and an
+  hour. The page sends the key as a header, so the book's address stays the same and the browser can keep it.
+  Apps from before API level 2 put their session in `src` as `?t=<token>`, or pass `t` separately; that still
+  works.
 - `edition` (optional): echoed back as `locator.editionId` in `relocate` messages.
 - `start` (optional): a JSON-encoded `Locator` (`{"cfi":"epubcfi(…)","href":"…","fraction":0.12}`) or
   a bare CFI. Opens there and shows the saved-place mark.
@@ -167,7 +168,7 @@ ${server}/reader/?src=<file URL>&edition=<editionId>&start=<JSON locator>&theme=
 - `theme` (default: follows `prefers-color-scheme`) `fontSize` (default 18) and `flow`
   (default `scrolled`).
 
-Example: `https://carrel.example/reader/?src=https%3A%2F%2Fcarrel.example%2Fapi%2Fv1%2Ffiles%2F<fileId>%3Ft%3D<token>&edition=<editionId>&theme=dark`
+Example: `https://carrel.example/reader/?src=https%3A%2F%2Fcarrel.example%2Fapi%2Fv1%2Ffiles%2F<fileId>%3Fk%3D<key>&edition=<editionId>&theme=dark`
 
 The page shows only the text. The app draws its own app bar and footer
 ("3% of book · About 6 min left in chapter") from `relocate`.

@@ -136,7 +136,7 @@ export interface ReadAlongHandle {
 }
 
 export interface ReaderOptions {
-  /** URL of the EPUB file. It is fetched with `fetch(bookUrl)`, so it may carry `?t=<token>`. */
+  /** URL of the EPUB file. It is fetched with `fetch(bookUrl)`. */
   bookUrl: string;
   /** Where to open. Omit to open at the start of the text. A saved place shows a margin mark. */
   start?: ReaderLocator | null;

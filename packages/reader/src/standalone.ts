@@ -93,6 +93,7 @@ const MAX_HITS = 300;
 
 const params = new URLSearchParams(location.search);
 const edition = params.get('edition') ?? undefined;
+/** From apps from before API level 2. Now the book's address is a link of its own (`?k=`). */
 const token = params.get('t');
 
 /**
@@ -115,6 +116,18 @@ function ownBook(raw: string): string | null {
 
 const srcParam = params.get('src');
 const src = srcParam && ownBook(srcParam);
+
+/**
+ * Send the link's key as a header. Each time the book is opened it has another one, and an address that
+ * stays the same is what lets the browser keep the book instead of downloading it again.
+ */
+const fetchBook: typeof fetch = (input) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  const key = url.searchParams.get('k');
+  if (!key) return fetch(url);
+  url.searchParams.delete('k');
+  return fetch(url, { headers: { 'X-Carrel-Link': key } });
+};
 
 const parseStart = (raw: string | null): ReaderLocator | null => {
   if (!raw) return null;
@@ -179,6 +192,7 @@ if (srcParam && !src) {
 } else {
   const reader = createReader(root, {
     bookUrl: src,
+    fetch: fetchBook,
     start: searchQ && searchHref ? { href: searchHref } : parseStart(params.get('start')),
     theme,
     fontSize,

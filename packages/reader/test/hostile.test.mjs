@@ -224,7 +224,15 @@ async function checkHostileBooks(browser) {
     }
     assert.deepEqual(elsewhere.requests, [], 'nothing was asked of the other server');
 
-    // As the Android app sends it, and the shorter forms.
+    step('sends a link’s key as a header, so the book’s address stays the same');
+    const asked = page.waitForRequest((r) => r.url().includes('/own.epub'));
+    await open(`${server.base}/own.epub?k=the.key-1&v=2`);
+    const request = await asked;
+    assert.equal(request.url(), `${server.base}/own.epub?v=2`);
+    assert.equal((await request.allHeaders())['x-carrel-link'], 'the.key-1');
+    await isReady();
+
+    // As Android apps from before links send it, and the shorter forms.
     for (const [src, extra] of [
       [`${server.base}/own.epub?t=abc%2B1`, ''],
       ['/own.epub', '&t=abc'],

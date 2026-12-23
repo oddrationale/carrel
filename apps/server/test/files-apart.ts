@@ -1,0 +1,285 @@
+/**
+ * For the tests that no book file is lost when people's files move apart: the ways that happens, a library with its
+ * files on disk or in the bucket, and each way stopped at every step.
+ */
+import type postgres from 'postgres';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vite-plus/test';
+import type { PersonCtx } from '../src/services/context.js';
+import { removeEdition } from '../src/services/editions.js';
+import { FileMoves } from '../src/services/file-moves.js';
+import { mergeBooks, separateEdition } from '../src/services/move-editions.js';
+import { stopSharingBook } from '../src/services/sharing.js';
+import { deleteFromTrash } from '../src/services/trash.js';
+import { filesAreRight, gather, rowsAreRight, sweep, toBucket, type Added } from './added-world.js';
+import {
+  asOwner,
+  ctx,
+  everyRow,
+  library,
+  other,
+  owner,
+  settle,
+  startWorld,
+  stopWorld,
+} from './access-world.js';
+import { FakeS3 } from './fake-s3.js';
+import { MARK } from './full-library.js';
+
+export let added: Added;
+export let s3: FakeS3;
+
+export function useWorld(name: string) {
+  beforeAll(async () => {
+    await startWorld(name);
+    s3 = new FakeS3();
+    await s3.start();
+  });
+  afterAll(async () => {
+    s3?.server.close();
+    await stopWorld();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (ctx.config as { libraryS3?: unknown }).libraryS3;
+  });
+}
+
+type Where = 'on disk' | 'in the bucket';
+/** A fresh library, with its files there. */
+export async function start(where: Where) {
+  delete (ctx.config as { libraryS3?: unknown }).libraryS3;
+  added = await gather();
+  s3.objects.clear();
+  if (where === 'in the bucket') {
+    ctx.config.libraryS3 = { ...s3.config(), prefix: 'library/' };
+    await toBucket();
+  }
+}
+
+interface Change {
+  what: string;
+  /** What comes before it */
+  first?: () => Promise<unknown>;
+  who: () => PersonCtx;
+  run: (as: PersonCtx) => Promise<unknown>;
+  /** The files that are still there, by title, when it's done */
+  left: string[];
+}
+export const OWNERS = [`${MARK} Nights`, `${MARK} Nights again`, `${MARK} Nights by ear`];
+export const THEIRS = ['Pip aloud', 'Pip’s copy', 'Pip’s draft'];
+export const REST = [`${MARK} Days`, `${MARK} Lost`];
+export const CHANGES: Change[] = [
+  {
+    what: 'stopping sharing',
+    who: () => owner.ctx,
+    run: (as) => stopSharingBook(as, library.book),
+    left: [...OWNERS, ...THEIRS, ...REST],
+  },
+  {
+    what: 'deleting for good',
+    first: () => asOwner('DELETE', `/books/${library.book}`),
+    who: () => owner.ctx,
+    run: (as) => deleteFromTrash(as, library.book),
+    left: [...THEIRS, ...REST],
+  },
+  {
+    what: 'joining into a private book',
+    who: () => owner.ctx,
+    run: (as) => mergeBooks(as, library.book, library.other),
+    left: [...OWNERS, ...THEIRS, ...REST],
+  },
+  {
+    what: 'taking one’s own file out',
+    who: () => other.ctx,
+    run: (as) => separateEdition(as, added.audio),
+    left: [...OWNERS, ...THEIRS, ...REST],
+  },
+  {
+    what: 'removing one’s own file',
+    who: () => other.ctx,
+    run: (as) => removeEdition(as, added.copy),
+    left: [...OWNERS, 'Pip aloud', 'Pip’s draft', ...REST],
+  },
+];
+
+export const titles = async () =>
+  (
+    await ctx.sql<{ title: string }[]>`
+      select e.title from editions e join files f on f.edition_id = e.id`
+  )
+    .map((e) => e.title)
+    .sort();
+export const inOnePiece = async (strays = false) => {
+  await settle();
+  await filesAreRight({ strays, s3 });
+  await rowsAreRight();
+};
+
+/** Their context, with a database that fails at the `n`th thing asked in a transaction. */
+function failingAt(as: PersonCtx, n: number, asked: { n: number }): PersonCtx {
+  const sql = new Proxy(ctx.sql, {
+    get(target, key) {
+      if (key !== 'begin') return Reflect.get(target, key);
+      return (work: (tx: unknown) => unknown) =>
+        target.begin((tx) =>
+          work(
+            new Proxy(tx, {
+              apply(t, self, args) {
+                if (++asked.n === n) throw new Error('Stopped here.');
+                return Reflect.apply(t as never, self, args);
+              },
+            }),
+          ),
+        );
+    },
+  });
+  return { ...as, sql: sql as postgres.Sql };
+}
+
+/** A database that fails when all of a transaction is done but the saving. */
+const dyingAtTheEnd = () =>
+  new Proxy(ctx.sql, {
+    get: (target, key) =>
+      key !== 'begin'
+        ? Reflect.get(target, key)
+        : (work: (tx: postgres.TransactionSql) => unknown) =>
+            target.begin(async (tx) => {
+              await work(tx);
+              throw new Error('Stopped here.');
+            }),
+  }) as postgres.Sql;
+
+/** Each change, whole and stopped at every step. */
+export const stoppedAnywhere = (where: Where) =>
+  describe.each(CHANGES)('$what', ({ first, who, run, left }) => {
+    beforeEach(async () => {
+      await start(where);
+      await first?.();
+      await settle();
+    });
+
+    const done = async (strays = false) => {
+      await inOnePiece(strays);
+      expect(await titles()).toEqual([...left].sort());
+      if (where === 'on disk') return;
+      // Once what nobody has any more is cleared, everything else is still there.
+      await sweep();
+      await filesAreRight({ strays, s3 });
+      expect(s3.objects.size).toBe(left.length);
+    };
+    const nothingChanged = async (before: Record<string, string>, strays = false) => {
+      expect(await everyRow()).toEqual(before);
+      await filesAreRight({ strays, s3 });
+    };
+
+    it('leaves every file where the library says it is', async () => {
+      await run(who());
+      await done();
+    });
+
+    it('stopped by the database at any step, changes nothing and works the next time', async () => {
+      const before = await everyRow();
+      let steps = 0;
+      for (let n = 1; ; n++) {
+        const asked = { n: 0 };
+        const stopped = await run(failingAt(who(), n, asked)).then(
+          () => null,
+          (e: Error) => e.message,
+        );
+        if (stopped === null) break;
+        expect(stopped).toBe('Stopped here.');
+        await nothingChanged(before);
+        steps = n;
+      }
+      expect(steps).toBeGreaterThan(5);
+      await done();
+    });
+
+    it('stopped by the disk at any file, changes nothing and works the next time', async () => {
+      const before = await everyRow();
+      for (let n = 1; ; n++) {
+        let at = 0;
+        for (const name of ['place', 'copy'] as const) {
+          const real = FileMoves.prototype[name] as (...args: unknown[]) => Promise<unknown>;
+          vi.spyOn(FileMoves.prototype, name).mockImplementation(async function (
+            this: FileMoves,
+            ...args: unknown[]
+          ) {
+            const out = await Reflect.apply(real, this, args);
+            // (The worst moment: the file is there, and nothing knows yet.)
+            if (++at === n) throw new Error('No space left.');
+            return out as never;
+          } as never);
+        }
+        const stopped = await run(who()).then(
+          () => null,
+          (e: Error) => e.message,
+        );
+        vi.restoreAllMocks();
+        if (stopped === null) break;
+        expect(stopped).toBe('No space left.');
+        await nothingChanged(before);
+      }
+      await done();
+    });
+
+    it('when the server dies before it’s saved, nothing changed, and it works afterwards', async () => {
+      const before = await everyRow();
+      vi.spyOn(FileMoves.prototype as any, 'clear').mockResolvedValue(undefined);
+      const dying = { ...who(), sql: dyingAtTheEnd() };
+      await expect(run(dying)).rejects.toThrow('Stopped here.');
+      vi.restoreAllMocks();
+      await nothingChanged(before, true);
+      await run(who());
+      await done(true);
+    });
+
+    it('when the server dies just after it’s saved, every file is where the library says', async () => {
+      vi.spyOn(FileMoves.prototype as any, 'clear').mockResolvedValue(undefined);
+      await run(who());
+      vi.restoreAllMocks();
+      await done(true);
+    });
+
+    it('when it’s saved but nobody hears so any more, every file is where the library says', async () => {
+      const unheard = new Proxy(ctx.sql, {
+        get: (target, key) =>
+          key !== 'begin'
+            ? Reflect.get(target, key)
+            : async (work: (tx: postgres.TransactionSql) => unknown) => {
+                await target.begin(work);
+                throw new Error('The connection is gone.');
+              },
+      });
+      await expect(run({ ...who(), sql: unheard })).rejects.toThrow('The connection is gone.');
+      await done(true);
+    });
+
+    it('when the last word of the database is missing, both places stay', async () => {
+      await ctx.sql`create or replace function stop_here() returns trigger language plpgsql as
+        $$ begin raise exception 'Not saved.'; end $$`;
+      const tables = ['editions', 'books'];
+      for (const t of tables)
+        await ctx.sql
+          .unsafe(`create constraint trigger stop_here after insert or update or delete on ${t}
+          deferrable initially deferred for each row execute function stop_here()`);
+      const before = await everyRow();
+      try {
+        await expect(run(who())).rejects.toThrow('Not saved.');
+      } finally {
+        for (const t of tables) await ctx.sql.unsafe(`drop trigger stop_here on ${t}`);
+      }
+      await nothingChanged(before, true);
+      await run(who());
+      await done(true);
+    });
+  });

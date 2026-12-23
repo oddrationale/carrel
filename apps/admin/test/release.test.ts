@@ -330,6 +330,8 @@ describe('making a release', () => {
       said?: { author: { login: string }; body: string }[];
       branch?: string;
       fork?: boolean;
+      /** CI has passed already */
+      tested?: boolean;
       /** The workflow that makes the pull request hasn't run for the newest commit */
       unprepared?: boolean;
       foreignRun?: boolean;
@@ -338,7 +340,7 @@ describe('making a release', () => {
     } = {},
   ) {
     const calls: string[] = [];
-    let [started, merged, built, clock] = [false, false, 0, 0];
+    let [started, merged, built, clock] = [!!options.tested, false, 0, 0];
     const comments = [...(options.said ?? [])];
     let reviewed = !options.noReview && !options.reviewsWhenAsked;
     const lines: string[] = [];
@@ -539,6 +541,10 @@ describe('making a release', () => {
     const old = github({ reviewsWhenAsked: true, said: [limits] });
     await cut(old.deps, false);
     expect(old.calls).toContain(ASK);
+    // Also when CI has passed already, so that nothing else makes it look again.
+    const tested = github({ reviewsWhenAsked: true, said: [limits], tested: true });
+    await cut(tested.deps, false);
+    expect(tested.calls).toEqual([ASK, 'PUT /pulls/5/merge']);
     // Its one summary comment is older than the question, and changes afterwards.
     const facts = { headSha: HEAD, reviewers: [] as string[] } as PullFacts;
     const asked = { author: 'oddrationale', body: `@codex review\n\n<!-- for ${HEAD} -->` };

@@ -145,11 +145,14 @@ async function passCi(deps: CutDeps, pull: Pull, version: string) {
     const pr = await readPull(deps.gh, pull.number, version);
     if (pr.headSha !== pull.head.sha) throw new Stop('The release changed. Run this again.');
     // Codex doesn't look at a bot's pull request by itself. Once for each commit, also when run again.
-    if (!looked && codexState(pr) !== 'done' && !askedCodex(pr)) {
+    const ask = !looked && codexState(pr) !== 'done' && !askedCodex(pr);
+    looked = true;
+    if (ask) {
       await askCodex(deps.gh, pull.number, pr.headSha);
       deps.say('Asked Codex to review the release pull request.');
+      // What was read before the question can't be judged any more: an older "usage limits" would count.
+      return undefined;
     }
-    looked = true;
     const runs = await runsOf(deps.gh, `runs?head_sha=${pull.head.sha}&per_page=100`);
     for (const run of runs.filter(
       (r) =>

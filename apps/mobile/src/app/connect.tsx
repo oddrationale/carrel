@@ -1,7 +1,7 @@
 import { appIsTooOld } from '@carrel/client';
 import * as Linking from 'expo-linking';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -12,6 +12,7 @@ import { TextField } from '@/components/TextField';
 import { setAppTooOld } from '@/session/appVersion';
 import { clientFor, useSession } from '@/session/SessionProvider';
 import { connectError } from '@/lib/connectError';
+import { loadPendingEmail } from '@/lib/pendingEmail';
 import { displayHost, normalizeServerUrl } from '@/lib/url';
 
 type Phase = { kind: 'idle' } | { kind: 'checking' } | { kind: 'setupNeeded'; url: string };
@@ -22,6 +23,15 @@ export default function ConnectScreen() {
   const [value, setValue] = useState(serverUrl ?? '');
   const [error, setError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+
+  // Android ended the app while a code was awaited: go on there.
+  const startedWith = useRef(serverUrl).current;
+  useEffect(() => {
+    if (startedWith)
+      void loadPendingEmail(startedWith).then((p) => {
+        if (p) router.push('/sign-in');
+      });
+  }, [startedWith]);
 
   async function check() {
     const url = normalizeServerUrl(value);

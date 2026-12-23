@@ -10,20 +10,11 @@ import { TopBar } from '@/components/Screen';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { useSession } from '@/session/SessionProvider';
-import { KEYS, storage } from '@/lib/storage';
+import { loadPendingEmail, savePendingEmail, type PendingEmail } from '@/lib/pendingEmail';
 import { displayHost } from '@/lib/url';
 
 /** `login`: an address, and a password if the server takes them. `code`: a one-time code. `email`: 6 digits. */
 type Mode = 'login' | 'code' | 'email';
-
-/** An email that was asked for. Kept while its code works, in case Android ends the app meanwhile. */
-interface PendingEmail {
-  url: string;
-  email: string;
-  request: string;
-  at: number;
-}
-const PENDING_MS = 15 * 60_000;
 
 function signInError(e: unknown, host: string, withPassword: boolean): string {
   if (e instanceof ApiError) {
@@ -67,8 +58,8 @@ export default function SignInScreen() {
   const passwordShown = mode === 'email' ? false : byPassword;
 
   useEffect(() => {
-    void storage.getJSON<PendingEmail>(KEYS.pendingEmail).then((p) => {
-      if (!p || p.url !== url || Date.now() - p.at > PENDING_MS) return;
+    void loadPendingEmail(url).then((p) => {
+      if (!p) return;
       setPending(p);
       setEmail(p.email);
       setMode('email');
@@ -77,10 +68,7 @@ export default function SignInScreen() {
 
   async function keepPending(p: PendingEmail | null) {
     setPending(p);
-    // (Without storage it lasts as long as this screen.)
-    await (p ? storage.setJSON(KEYS.pendingEmail, p) : storage.remove(KEYS.pendingEmail)).catch(
-      () => {},
-    );
+    await savePendingEmail(p);
   }
 
   async function askForEmail() {
@@ -174,8 +162,8 @@ export default function SignInScreen() {
 
         {mode === 'code' ? (
           <Text muted className="mt-4">
-            For when you can’t sign in otherwise. Whoever runs this server can make one for you. You
-            can also paste the link from an email here.
+            For when you can’t sign in otherwise. Whoever runs this server can make one for you.
+            {byEmail ? ' You can also paste the link from an email here.' : ''}
           </Text>
         ) : mode === 'email' ? (
           <Text muted className="mt-4">

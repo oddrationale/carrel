@@ -1,7 +1,6 @@
 import { createRoute } from '@hono/zod-openapi';
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
-import { getConnInfo } from '@hono/node-server/conninfo';
 import {
   AuthResponse,
   LoginRequest,
@@ -12,6 +11,8 @@ import {
 } from '@carrel/shared';
 import type { Ctx } from '../services/context.js';
 import { hashPassword, hashToken, newToken, RateLimiter, verifyPassword } from '../lib/auth.js';
+import { addressKey, clientAddress } from '../lib/client-address.js';
+import { knownBrowser, newBrowserKey } from '../lib/known-browser.js';
 import { forbidden, HttpError, unauthorized } from '../lib/http.js';
 import { STARTED_AT, VERSION } from '../config.js';
 import { bodyOf, errors, json, newRouter, type AppEnv, type AuthUser } from './common.js';
@@ -27,7 +28,9 @@ import { log } from '../lib/log.js';
 import { existsSync } from 'node:fs';
 
 export const COOKIE_NAME = 'carrel_session';
-const PUBLIC_PATHS = new Set(['/api/v1/status', '/api/v1/setup', '/api/v1/auth/login']);
+const BROWSER_COOKIE = 'carrel_browser';
+const LOGIN_PATH = '/api/v1/auth/login';
+const PUBLIC_PATHS = new Set(['/api/v1/status', '/api/v1/setup', LOGIN_PATH]);
 
 /** GET paths where ?t=<token> is accepted (media and SSE, which can't send headers). */
 function allowsQueryToken(method: string, path: string): boolean {
@@ -57,17 +60,9 @@ function linkTarget(
   return null;
 }
 
-export function clientIp(c: Parameters<MiddlewareHandler>[0]): string {
-  const xff = c.req.header('x-forwarded-for');
-  if (xff) return xff.split(',')[0]!.trim();
-  const real = c.req.header('x-real-ip');
-  if (real) return real.trim();
-  try {
-    return getConnInfo(c).remote.address ?? 'unknown';
-  } catch {
-    return 'unknown';
-  }
-}
+/** What the limits on tries count by. */
+export const callerKey = (ctx: Ctx, c: Context) =>
+  addressKey(clientAddress(c, ctx.config.trustedProxies));
 
 export function authMiddleware(ctx: Ctx): MiddlewareHandler<AppEnv> {
   const touched = new Map<string, number>();
@@ -104,7 +99,7 @@ export function authMiddleware(ctx: Ctx): MiddlewareHandler<AppEnv> {
       if (!fromHeader) throw unauthorized('Send the access token in the Authorization header.');
       const who = await checkAccessToken(ctx, token);
       if (!who) {
-        if (!badTokens.hit(clientIp(c)))
+        if (!badTokens.hit(callerKey(ctx, c)))
           throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait a minute.');
         throw unauthorized('This access token isn’t valid. It may have been revoked.');
       }
@@ -150,14 +145,21 @@ async function createSession(
 export function authRoutes(ctx: Ctx) {
   const r = newRouter();
   const loginLimiter = new RateLimiter(5, 60_000);
-  const setCookieFor = (c: Parameters<MiddlewareHandler>[0], token: string) =>
-    setCookie(c, COOKIE_NAME, token, {
+  // Failed sign-ins of one account, from anywhere: whoever has many addresses still gets few tries.
+  // A stranger can use these up, but that only affects browsers the account hasn't signed in with
+  // before. Those that it has are counted one by one.
+  const failures = new RateLimiter(10, 15 * 60_000);
+  const cookie = (c: Context, name: string, value: string, path: string) =>
+    setCookie(c, name, value, {
       httpOnly: true,
       secure: ctx.config.cookieSecure,
       sameSite: 'Lax',
-      path: '/',
+      path,
       maxAge: 400 * 24 * 3600,
     });
+  const setCookieFor = (c: Context, token: string) => cookie(c, COOKIE_NAME, token, '/');
+  const rememberBrowser = (c: Context, userId: string) =>
+    cookie(c, BROWSER_COOKIE, newBrowserKey(ctx.config.sessionSecret, userId), LOGIN_PATH);
 
   const setupNeeded = async () => {
     const [row] = await ctx.sql<{ n: number }[]>`select count(*)::int as n from users`;
@@ -206,6 +208,7 @@ export function authRoutes(ctx: Ctx) {
       });
       const token = await createSession(ctx, user!.id, 'web', 'Setup');
       setCookieFor(c, token);
+      rememberBrowser(c, user!.id);
       // First run: watch the whole sources folder so a mounted library imports right away.
       if (ctx.config.autoSource && existsSync(ctx.config.sourcesDir)) {
         try {
@@ -231,8 +234,8 @@ export function authRoutes(ctx: Ctx) {
       responses: { 200: json(AuthResponse), 400: errors[400], 401: errors[401], 429: errors[400] },
     }),
     async (c) => {
-      const ip = clientIp(c);
-      if (!loginLimiter.hit(ip)) {
+      const address = clientAddress(c, ctx.config.trustedProxies);
+      if (!loginLimiter.hit(addressKey(address))) {
         throw new HttpError(
           429,
           'rate_limited',
@@ -240,13 +243,31 @@ export function authRoutes(ctx: Ctx) {
         );
       }
       const body = c.req.valid('json');
+      const email = body.email.toLowerCase();
       const [u] = await ctx.sql<(AuthUser & { password_hash: string })[]>`
-        select id, name, email, password_hash from users where lower(email) = ${body.email.toLowerCase()}`;
+        select id, name, email, password_hash from users where lower(email) = ${email}`;
+      const browser =
+        u && knownBrowser(ctx.config.sessionSecret, u.id, getCookie(c, BROWSER_COOKIE));
+      // The same for an email without an account, so the answer doesn't tell which ones have one.
+      const counter = browser ? `browser:${browser}` : `email:${hashToken(email)}`;
+      // Counted before checking the password, so many tries at once don't slip through.
+      if (!failures.hit(counter)) {
+        log.warn('sign-in refused: too many failed ones for this account', { address });
+        throw new HttpError(
+          429,
+          'too_many_failures',
+          'Too many failed sign-ins for this account. Wait 15 minutes, or use a browser you’ve signed in with before.',
+        );
+      }
       const ok = u
         ? await verifyPassword(body.password, u.password_hash)
         : await verifyPassword(body.password, 'scrypt$16384$8$1$AAAA$AAAA').then(() => false);
-      if (!u || !ok)
+      if (!u || !ok) {
+        // Not the email: people type their password there by mistake.
+        log.warn('failed sign-in', { address });
         throw new HttpError(401, 'invalid_credentials', 'That email and password don’t match.');
+      }
+      failures.undo(counter);
       const kind = body.kind ?? 'web';
       const token = await createSession(
         ctx,
@@ -255,6 +276,7 @@ export function authRoutes(ctx: Ctx) {
         body.deviceName ?? c.req.header('user-agent')?.slice(0, 200),
       );
       if (kind === 'web') setCookieFor(c, token);
+      rememberBrowser(c, u.id);
       return c.json({ token, user: { id: u.id, name: u.name, email: u.email } }, 200);
     },
   );

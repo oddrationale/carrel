@@ -71,7 +71,8 @@ Edit `.env`:
   try on your own network, use `http://<your-server>:3000`. An `https://` address turns on secure
   cookies, and those won't work over plain HTTP.
 
-To reach Carrel on port 3000 without a reverse proxy, also copy the example override:
+To reach Carrel on port 3000 without a reverse proxy, set `TRUSTED_PROXIES=0` in `.env` and copy the
+example override:
 
 ```sh
 cp docker-compose.override.example.yml docker-compose.override.yml

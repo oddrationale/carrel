@@ -69,14 +69,16 @@ async function call(
   return { status: res.status, json, text, headers: res.headers };
 }
 
+/** The connection a request comes from, as the server's adapter gives it. */
+const from = (address: string) => ({ incoming: { socket: { remoteAddress: address } } });
 let ip = 0;
 async function token(form: Record<string, string> | [string, string][]) {
-  const res = await app.request('/oauth/token', {
-    method: 'POST',
+  const res = await app.request(
+    '/oauth/token',
+    { method: 'POST', body: new URLSearchParams(form) },
     // A new address each time, to stay clear of the rate limit.
-    headers: { 'x-forwarded-for': `10.0.${ip >> 8}.${ip++ & 255}` },
-    body: new URLSearchParams(form),
-  });
+    from(`10.0.${ip >> 8}.${ip++ & 255}`),
+  );
   return { status: res.status, json: (await res.json()) as any, headers: res.headers };
 }
 
@@ -609,11 +611,14 @@ describe('tokens', () => {
     for (let i = 0; i < 62; i++)
       statuses.push(
         (
-          await app.request('/oauth/token', {
-            method: 'POST',
-            headers: { 'x-forwarded-for': '10.9.9.9' },
-            body: new URLSearchParams({ grant_type: 'refresh_token', client_id: CLAUDE }),
-          })
+          await app.request(
+            '/oauth/token',
+            {
+              method: 'POST',
+              body: new URLSearchParams({ grant_type: 'refresh_token', client_id: CLAUDE }),
+            },
+            from('10.9.9.9'),
+          )
         ).status,
       );
     expect(statuses[0]).toBe(400);

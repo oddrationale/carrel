@@ -32,6 +32,11 @@ export interface Config {
   readerDir: string;
   migrationsDir: string;
   cookieSecure: boolean;
+  /**
+   * Reverse proxies in front of this server (TRUSTED_PROXIES, default 1; 0 when there is none), which
+   * tells whose address in X-Forwarded-For to believe.
+   */
+  trustedProxies: number;
   corsOrigins: string[];
   watchPolling: boolean;
   scanCron: string;
@@ -143,6 +148,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ),
     migrationsDir: path.resolve(env.MIGRATIONS_DIR ?? path.join(SERVER_ROOT, 'drizzle')),
     cookieSecure: bool(env.COOKIE_SECURE, publicUrl.startsWith('https://')),
+    trustedProxies: int(env.TRUSTED_PROXIES, 1),
     corsOrigins: (env.CORS_ORIGINS ?? '')
       .split(',')
       .map((s) => s.trim())

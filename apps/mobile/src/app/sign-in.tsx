@@ -14,7 +14,7 @@ import { displayHost } from '@/lib/url';
 function signInError(e: unknown, host: string): string {
   if (e instanceof ApiError) {
     if (e.status === 401 || e.status === 400) return 'That email and password don’t match.';
-    if (e.status === 429) return 'Too many tries. Wait a minute, then try again.';
+    if (e.status === 429) return e.message || 'Too many tries. Wait a minute, then try again.';
     if (e.status === 0) return `Can’t reach ${host}. Check your connection and try again.`;
     return e.message || 'Couldn’t sign in. Try again.';
   }

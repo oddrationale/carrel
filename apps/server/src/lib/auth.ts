@@ -61,4 +61,8 @@ export class RateLimiter {
     }
     return true;
   }
+  /** Take back the last hit. */
+  undo(key: string) {
+    this.hits.get(key)?.pop();
+  }
 }

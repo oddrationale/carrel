@@ -10,6 +10,7 @@ x-carrel-env: &carrel-env
   DATABASE_URL: postgres://${POSTGRES_USER:-carrel}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-carrel}
   PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
   SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-1}
   LIBRARY_DIR: /data/library
   SOURCES_DIR: /data/sources
   PORT: '3000'

@@ -17,7 +17,7 @@ import {
   OAuthProblem,
   tokenRequest,
 } from '../services/oauth.js';
-import { clientIp } from './auth.js';
+import { callerKey } from './auth.js';
 import { bodyOf, errors, json, newRouter, type AppEnv } from './common.js';
 
 const MAX_QUERY = 8 * 1024;
@@ -72,7 +72,7 @@ export function oauthRoutes(ctx: Ctx) {
 
   r.post('/oauth/token', async (c) => {
     c.header('Cache-Control', 'no-store');
-    if (!tokenLimiter.hit(clientIp(c))) {
+    if (!tokenLimiter.hit(callerKey(ctx, c))) {
       c.header('Retry-After', '60');
       return c.json(
         { error: 'temporarily_unavailable', error_description: 'Too many tries.' },

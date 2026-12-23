@@ -16,7 +16,7 @@ import { checkAccessToken, rememberClient, type TokenIdentity } from '../service
 import { checkRunToken } from '../services/librarian/run-tokens.js';
 import { checkOAuthToken, issuerOf, oauthAvailable } from '../services/oauth.js';
 import { skillCatalog } from '../services/skills.js';
-import { clientIp } from '../api/auth.js';
+import { callerKey } from '../api/auth.js';
 import type { AppEnv } from '../api/common.js';
 import { clientName } from './format.js';
 import { registerReadTools } from './read-tools.js';
@@ -134,7 +134,7 @@ export function mcpEndpoint(ctx: Ctx): (c: Context<AppEnv>) => Promise<Response>
         (await checkAccessToken(ctx, token)))
       : null;
     if (!who) {
-      if (token && !badTokens.hit(clientIp(c)))
+      if (token && !badTokens.hit(callerKey(ctx, c)))
         return rpcError(429, 'Too many attempts. Wait a minute.', { 'retry-after': '60' });
       return rpcError(
         401,

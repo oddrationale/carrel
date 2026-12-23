@@ -4,7 +4,6 @@ import type postgres from 'postgres';
 import type { Job, Source, CreateSourceRequest } from '@carrel/shared';
 import type { AppCtx, Ctx, PersonCtx } from './context.js';
 import { audienceOfJob, checkRunsServer, ownJob, whoRunsServer } from './access.js';
-import { personById } from './people.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
 import { publish } from '../lib/events.js';
 
@@ -106,6 +105,17 @@ export async function browse(
 const within = (inner: string, outer: string) =>
   inner === outer || inner.startsWith(outer === path.sep ? outer : outer + path.sep);
 
+/** Same directory under a different spelling on a case-insensitive disk, or another mount. */
+async function containsDirectory(outer: string, inner: string) {
+  const wanted = await stat(outer, { bigint: true }).catch(() => null);
+  if (!wanted) return false;
+  for (let dir = inner; ; dir = path.dirname(dir)) {
+    const found = await stat(dir, { bigint: true }).catch(() => null);
+    if (found && found.dev === wanted.dev && found.ino === wanted.ino) return true;
+    if (dir === path.dirname(dir)) return false;
+  }
+}
+
 /**
  * A folder of someone else's that this one is, is inside of or has inside it, whatever links lead there. A file has
  * one row in `source_files`, and goes to one library: which one must not depend on which folder was looked at first.
@@ -122,7 +132,13 @@ export async function overlapping(
   for (const o of others) {
     const abs = await absSourcePath(app.config.sourcesDir, o.path);
     const there = await realpath(abs).catch(() => abs);
-    if (within(here, there) || within(there, here)) return o;
+    if (
+      within(here, there) ||
+      within(there, here) ||
+      (await containsDirectory(here, there)) ||
+      (await containsDirectory(there, here))
+    )
+      return o;
   }
   return null;
 }
@@ -131,13 +147,15 @@ export async function overlapping(
 export async function addSource(ctx: PersonCtx, req: CreateSourceRequest): Promise<Source> {
   checkRunsServer(ctx);
   const person = req.personId ?? ctx.viewer.userId;
-  if (!(await personById(ctx, person))) throw notFound('Nobody here has that id.');
   const { abs, rel } = await resolveSourcePath(ctx.config.sourcesDir, req.path);
   const label = req.label?.trim() || (rel === '.' ? 'Sources' : path.basename(rel));
   const kind = req.kind ?? 'folder';
   const id = await ctx.sql.begin(async (tx) => {
     // (One at a time, so that two at once see each other.)
     await tx`select pg_advisory_xact_lock(727005)`;
+    const [active] =
+      await tx`select 1 from users where id = ${person}::uuid and removed_at is null for share`;
+    if (!active) throw notFound('Nobody here has that id.');
     const [same] = await tx`select 1 from sources where path = ${rel}`;
     if (same) throw conflict('That folder is already a source.', 'already_exists');
     const other = await overlapping({ ...ctx, sql: tx as unknown as postgres.Sql }, abs, person);
@@ -157,10 +175,12 @@ export async function addSource(ctx: PersonCtx, req: CreateSourceRequest): Promi
 
 export async function deleteSource(ctx: PersonCtx, id: string): Promise<void> {
   checkRunsServer(ctx);
-  const res = await ctx.sql`delete from sources where id = ${id}::uuid`;
-  if (res.count === 0) throw notFound('Source not found.');
-  // Imported books stay in the library; forget the seen-file cache so re-adding rescans.
-  await ctx.sql`delete from source_files where source_id = ${id}::uuid and status <> 'removed'`;
+  await ctx.sql.begin(async (tx) => {
+    const res = await tx`delete from sources where id = ${id}::uuid`;
+    if (res.count === 0) throw notFound('Source not found.');
+    // Imported books stay in the library; forget the seen-file cache so re-adding rescans.
+    await tx`delete from source_files where source_id = ${id}::uuid and status <> 'removed'`;
+  });
   void publish(ctx.sql, { type: 'library', data: { reason: 'sources' } }, whoRunsServer);
 }
 

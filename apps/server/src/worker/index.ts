@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { PgBoss } from 'pg-boss';
 import { forPerson, type AppCtx, type SystemCtx } from '../services/context.js';
@@ -128,6 +129,10 @@ export async function runScan(
           throw new Error(
             `This folder overlaps with “${other.label}”, whose books go to ${other.person}. Nothing is added from it until it doesn’t.`,
           );
+        // The saved path was canonical when added. Never follow a replacement link,
+        // even to a folder that no other source currently names.
+        if ((await realpath(root)) !== root)
+          throw new Error('This folder has changed. Add it again.');
         const units = await walkUnits(root);
         let last = 0;
         for (let i = 0; i < units.length; i++) {
@@ -137,7 +142,18 @@ export async function runScan(
           const person = await personById(ctx, src.user_id);
           if (!person) break;
           try {
-            const r = await importUnit(forPerson(ctx, person), u, { id: src.id, label: src.label });
+            // Removing or reassigning this source waits for this one import, never the whole scan.
+            const r = await sql.begin(async (tx) => {
+              const [same] =
+                await tx`select 1 from sources where id=${src.id}::uuid and user_id=${person.id}::uuid and path=${src.path} for share`;
+              if (!same) return null;
+              for (const file of [...u.files.map((f) => f.path), u.calibreOpf, u.folderCover]) {
+                if (file && (await realpath(file)) !== file)
+                  throw new Error('This file has moved. Scan again.');
+              }
+              return importUnit(forPerson(ctx, person), u, { id: src.id, label: src.label });
+            });
+            if (!r) break;
             counts[r.outcome]++;
             note(src.user_id, r);
           } catch (e) {
@@ -206,7 +222,8 @@ class SourceWatcher {
     const want = new Map<string, string>();
     for (const r of rows) {
       try {
-        want.set(r.id, await absSourcePath(this.ctx.config.sourcesDir, r.path));
+        const abs = await absSourcePath(this.ctx.config.sourcesDir, r.path);
+        if ((await realpath(abs)) === abs) want.set(r.id, abs);
       } catch {
         /* missing */
       }
@@ -221,6 +238,7 @@ class SourceWatcher {
       if (this.watchers.has(id) || !existsSync(abs)) continue;
       const w = chokidar.watch(abs, {
         ignoreInitial: true,
+        followSymlinks: false,
         ignored: (p: string) => /(^|[/\\])\.[^/\\]/.test(p) || p.endsWith('.part'),
         awaitWriteFinish: { stabilityThreshold: 4000, pollInterval: 500 },
         usePolling: this.ctx.config.watchPolling,

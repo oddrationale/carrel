@@ -18,6 +18,7 @@ import { listBooks } from '../src/services/books.js';
 import type { PersonCtx } from '../src/services/context.js';
 import { bringBack, removePerson } from '../src/services/people.js';
 import { deleteBook } from '../src/services/catalog.js';
+import * as walking from '../src/worker/scan.js';
 import * as importing from '../src/worker/import.js';
 import { runScan } from '../src/worker/index.js';
 import {
@@ -177,6 +178,35 @@ describe('two people’s folders', () => {
     expect(await titles(third.ctx)).toEqual([]);
   });
 
+  it('leaves a replacement link outside Sources alone, including between listing and importing', async () => {
+    const outside = ctx.config.workDir;
+    const src = await add('pip', other);
+    put('pip/sea.epub', 'Inside');
+    writeFileSync(path.join(outside, 'sea.epub'), epub('Outside', 'A. Sailor', ['Outside.']));
+    const walk = walking.walkUnits;
+    vi.spyOn(walking, 'walkUnits').mockImplementationOnce(async (root) => {
+      const units = await walk(root);
+      renameSync(dir('pip'), dir('was'));
+      symlinkSync(outside, dir('pip'));
+      return units;
+    });
+    await scan(src.id);
+    await scan(src.id);
+    expect(await titles(other.ctx)).toEqual([]);
+    expect((await asOwner('GET', '/sources'))[0].status).toBe('error');
+  });
+
+  it('distinguishes case only on disks where the directories are different', async () => {
+    await add('pip', other);
+    try {
+      mkdirSync(dir('PIP'));
+    } catch {
+      expect(await refused('PIP', third)).not.toBe('added');
+      return;
+    }
+    expect(await refused('PIP', third)).toBe('added');
+  });
+
   it('a link inside a folder isn’t followed', async () => {
     put('pip/sea.epub', 'The Sea');
     symlinkSync(dir('pip'), dir('daggoo/more'));
@@ -188,6 +218,22 @@ describe('two people’s folders', () => {
 });
 
 describe('a source that is removed and added again', () => {
+  it('stops a scan of the old assignment before it reads for the new one', async () => {
+    put('pip/sea.epub', 'The Sea');
+    const src = await add('pip', other);
+    const walk = walking.walkUnits;
+    vi.spyOn(walking, 'walkUnits').mockImplementationOnce(async (root) => {
+      const units = await walk(root);
+      await asOwner('DELETE', `/sources/${src.id}`);
+      await add('pip', third);
+      return units;
+    });
+    await scan(src.id);
+    await scan();
+    expect(await titles(other.ctx)).toEqual([]);
+    expect(await titles(third.ctx)).toEqual(['The Sea']);
+  });
+
   it('finds its books again, without a second copy or a question', async () => {
     put('pip/sea.epub', 'The Sea');
     const s = await add('.', null);

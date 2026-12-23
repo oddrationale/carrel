@@ -81,7 +81,8 @@ export function createApp(ctx: Ctx) {
   app.route('/api/v1', libraryRoutes(ctx));
   app.route('/api/v1', connectionRoutes(ctx));
   app.route('/api/v1', oauthApiRoutes(ctx));
-  app.route('/api/v1', librarianRoutes(ctx));
+  // Left out unless LIBRARIAN is on: then nothing here reaches OpenRouter.
+  if (ctx.config.librarian) app.route('/api/v1', librarianRoutes(ctx));
 
   // MCP for outside agents (its own bearer-token check), and OAuth for the ones that sign in. Other
   // discovery addresses answer a plain 404 instead of the web app's page.

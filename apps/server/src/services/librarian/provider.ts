@@ -52,6 +52,10 @@ export async function providerKey(ctx: Ctx): Promise<string | null> {
 }
 
 export async function librarianSettings(ctx: Ctx): Promise<LibrarianSettings> {
+  // Left out: a key saved earlier stays saved but isn't mentioned, because the apps ask for the list of
+  // models when there is one.
+  if (!ctx.config.librarian)
+    return { available: false, on: false, keySet: false, model: DEFAULT_MODEL, monthUsd: 0 };
   const env = ctx.config.openrouterApiKey;
   const saved = env ? null : await savedKey(ctx);
   const hint = env ? maskKey(env) : saved?.hint;

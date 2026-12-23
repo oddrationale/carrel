@@ -11,7 +11,7 @@ import path from 'node:path';
 import postgres from 'postgres';
 import { serve } from '@hono/node-server';
 import { strToU8, zipSync } from 'fflate';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vite-plus/test';
 import { selfHostedProfile, startService, type RuntimeProfile } from '@carrel/agent';
 import { quotesIn } from '@carrel/shared';
 import { loadConfig } from '../src/config.js';
@@ -229,6 +229,7 @@ beforeAll(async () => {
     webDir: path.join(root, 'no-web'),
     readerDir: path.join(root, 'no-reader'),
     uploadDir: path.join(root, 'uploads'),
+    librarian: true,
     openrouterBaseUrl: provider.url,
   };
   await runMigrations(dbUrl, config.migrationsDir);
@@ -330,6 +331,36 @@ describe('settings', () => {
     const res = await fetch(`${ctx.config.agentUrl}/memory/x`);
     expect(res.status).toBe(401);
   });
+});
+
+it('does nothing on a server that leaves it out, also with a key saved', async () => {
+  const off = createApp({ ...ctx, config: { ...ctx.config, librarian: false } });
+  const ask = (method: string, url: string, body?: unknown) =>
+    off.request(`/api/v1${url}`, {
+      method,
+      headers: { authorization: `Bearer ${session}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const out = vi.spyOn(globalThis, 'fetch');
+  try {
+    for (const [method, url, body] of [
+      ['GET', '/librarian/models'],
+      ['PUT', '/librarian/key', { key: KEY }],
+      ['DELETE', '/librarian/key'],
+      ['GET', '/librarian/memory'],
+      ['GET', '/chats'],
+      ['POST', '/chats', {}],
+    ] as const)
+      expect((await ask(method, url, body)).status, `${method} ${url}`).toBe(404);
+    // The apps then show nothing of it, and don't ask for the models.
+    const settings = (await (await ask('GET', '/settings')).json()) as any;
+    expect(settings.librarian).toMatchObject({ available: false, on: false, keySet: false });
+    expect(out).not.toHaveBeenCalled();
+  } finally {
+    out.mockRestore();
+  }
+  // The key is still there for when it's turned on again.
+  expect((await call('GET', '/settings')).json.librarian.keySet).toBe(true);
 });
 
 describe('a chat about a book', () => {

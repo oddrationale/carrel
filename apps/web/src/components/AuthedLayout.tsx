@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import { Outlet } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import type { BookDetail, Job } from '@carrel/shared';
-import { api, qk, queryClient } from '../lib/api';
+import { deviceTimeZone, type BookDetail, type Job, type Settings } from '@carrel/shared';
+import { api, invalidateStudy, qk, queryClient } from '../lib/api';
 import { useSyncTheme } from '../lib/theme';
 import { audio } from '../audio/engine';
 
@@ -97,10 +97,29 @@ function useServerEvents() {
   }, []);
 }
 
+/** Someone's first device says in which time zone their study days are. After that only Settings changes it. */
+function useFirstTimeZone(settings: Settings | undefined) {
+  const missing = !!settings && !settings.timeZone;
+  useEffect(() => {
+    const zone = missing && deviceTimeZone();
+    if (!zone) return;
+    api.updateSettings({ deviceTimeZone: zone }).then(
+      (s) => {
+        queryClient.setQueryData(qk.settings, s);
+        void invalidateStudy();
+      },
+      () => {
+        /* the next visit tries again */
+      },
+    );
+  }, [missing]);
+}
+
 export function AuthedLayout() {
   useServerEvents();
   const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings });
   useSyncTheme(settings.data?.theme);
+  useFirstTimeZone(settings.data);
   useEffect(() => {
     void audio.restore();
   }, []);

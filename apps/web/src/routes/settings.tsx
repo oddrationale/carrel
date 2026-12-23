@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronRight,
+  Clock,
   FolderOpen,
   KeyRound,
   LogOut,
@@ -15,7 +16,13 @@ import {
   Trash2,
   DatabaseBackup,
 } from 'lucide-react';
-import type { NewCardsPerDay, Settings, Theme } from '@carrel/shared';
+import {
+  otherTimeZone,
+  timeZoneLabel,
+  type NewCardsPerDay,
+  type Settings,
+  type Theme,
+} from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { applyTheme } from '../lib/theme';
 import { Segmented, PageLoading } from '../components/ui';
@@ -63,6 +70,29 @@ function Row({
   );
 }
 
+/** Whose midnight starts the study day, and a way to change it where this device's clock differs. */
+function TimeZoneRow({ zone, onChange }: { zone: string; onChange: (zone: string) => void }) {
+  const here = useMemo(() => otherTimeZone(zone), [zone]);
+  return (
+    <Row
+      icon={<Clock size={22} strokeWidth={1.75} />}
+      title="Time zone"
+      sub={
+        <>
+          Your study day starts at midnight in {timeZoneLabel(zone)}.
+          {here && ` This device is set to ${timeZoneLabel(here)}.`}
+        </>
+      }
+    >
+      {here && (
+        <button type="button" className="btn btn-sm" onClick={() => onChange(here)}>
+          Use this device’s time zone
+        </button>
+      )}
+    </Row>
+  );
+}
+
 export function SettingsPage() {
   const [installing, setInstalling] = useState(false);
   const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings });
@@ -79,7 +109,8 @@ export function SettingsPage() {
   const navigate = useNavigate();
 
   const patch = useMutation({
-    mutationFn: (p: Partial<Pick<Settings, 'newCardsPerDay' | 'theme'>>) => api.updateSettings(p),
+    mutationFn: (p: Partial<Pick<Settings, 'newCardsPerDay' | 'theme' | 'timeZone'>>) =>
+      api.updateSettings(p),
     onMutate: async (p) => {
       await qc.cancelQueries({ queryKey: qk.settings });
       const prev = qc.getQueryData<Settings>(qk.settings);
@@ -92,7 +123,7 @@ export function SettingsPage() {
     },
     onSuccess: (s, p) => {
       qc.setQueryData(qk.settings, s);
-      if (p.newCardsPerDay) void qc.invalidateQueries({ queryKey: ['study'] });
+      if (p.newCardsPerDay || p.timeZone) void qc.invalidateQueries({ queryKey: ['study'] });
     },
   });
 
@@ -205,6 +236,9 @@ export function SettingsPage() {
             ]}
           />
         </Row>
+        {s.timeZone && (
+          <TimeZoneRow zone={s.timeZone} onChange={(timeZone) => patch.mutate({ timeZone })} />
+        )}
         <div className="flex min-h-[72px] items-center gap-4 px-4 py-3" aria-disabled="true">
           <span className="flex w-6 flex-none justify-center text-text-muted opacity-60">
             <Share2 size={22} strokeWidth={1.75} />

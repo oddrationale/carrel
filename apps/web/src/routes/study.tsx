@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Layers } from 'lucide-react';
-import { hasRetention, type DeckSummary, type StudyStats } from '@carrel/shared';
+import { calendarWeeks, hasRetention, type DeckSummary, type StudyStats } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { EmptyState, PageLoading } from '../components/ui';
@@ -158,7 +158,7 @@ function Stats({ stats }: { stats: StudyStats }) {
           />
         </dl>
       </section>
-      <StudyDays days={stats.studyDays} />
+      <StudyDays days={stats.studyDays} today={stats.forecast[0].date} />
       <Forecast data={stats.forecast} />
     </>
   );
@@ -174,32 +174,14 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
   );
 }
 
-function isoDay(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-/** Last ~17 weeks, one square per day; a filled square is a day you reviewed. No streak counting. */
-function StudyDays({ days }: { days: string[] }) {
+/**
+ * Last ~17 weeks, one square per day; a filled square is a day you reviewed. No streak counting.
+ * Which day it is comes from the server, by the time zone in Settings.
+ */
+function StudyDays({ days, today }: { days: string[]; today: string }) {
   const set = useMemo(() => new Set(days.map((d) => d.slice(0, 10))), [days]);
-  const weeks = useMemo(() => {
-    const today = new Date();
-    const end = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const start = new Date(end);
-    start.setDate(end.getDate() - 7 * 17 + 1);
-    start.setDate(start.getDate() - ((start.getDay() + 6) % 7)); // back to Monday
-    const cols: { date: Date; iso: string; future: boolean }[][] = [];
-    const cur = new Date(start);
-    while (cur <= end) {
-      const col: { date: Date; iso: string; future: boolean }[] = [];
-      for (let i = 0; i < 7; i++) {
-        col.push({ date: new Date(cur), iso: isoDay(cur), future: cur > end });
-        cur.setDate(cur.getDate() + 1);
-      }
-      cols.push(col);
-    }
-    return cols;
-  }, []);
-  const count = weeks.flat().filter((d) => set.has(d.iso)).length;
+  const weeks = useMemo(() => calendarWeeks(today, 18), [today]);
+  const count = weeks.flat().filter((d) => set.has(d.day)).length;
   return (
     <section className="card p-5" aria-labelledby="days-h">
       <div className="flex items-baseline justify-between gap-3">
@@ -220,22 +202,22 @@ function StudyDays({ days }: { days: string[] }) {
             <div key={i} className="flex flex-col gap-[3px]">
               {col.map((d) => (
                 <span
-                  key={d.iso}
+                  key={d.day}
                   title={
                     d.future
                       ? undefined
-                      : `${d.date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}${set.has(d.iso) ? ' · studied' : ''}`
+                      : `${new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}${set.has(d.day) ? ' · studied' : ''}`
                   }
                   className="block h-3 w-3 rounded-[3px]"
                   style={{
                     background: d.future
                       ? 'transparent'
-                      : set.has(d.iso)
+                      : set.has(d.day)
                         ? 'var(--color-progress)'
                         : 'var(--color-surface-2)',
                     boxShadow: d.future
                       ? 'none'
-                      : set.has(d.iso)
+                      : set.has(d.day)
                         ? 'none'
                         : 'inset 0 0 0 1px var(--color-border)',
                   }}

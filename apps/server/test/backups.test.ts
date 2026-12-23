@@ -25,7 +25,7 @@ import { getSettings } from '../src/services/settings.js';
 import { Bucket } from '../src/lib/s3.js';
 import { AGENT_SCHEMA_SQL } from './agent-schema.js';
 import { FakeS3 } from './fake-s3.js';
-import { fillOldLibrary, migrateUpTo, OLD } from './old-library.js';
+import { allRows, fillOldLibrary, migrateUpTo, OLD } from './old-library.js';
 
 const DB = 'carrel_backup_test';
 
@@ -107,6 +107,50 @@ describe('backups', () => {
     expect(left!.t).toBeNull();
     // Migrations are recorded, so the next start doesn't re-run them.
     await runMigrations(ctx.config.databaseUrl, ctx.config.migrationsDir);
+  });
+
+  it('keeps whose each deck, schedule, review and note is, and what was shared', async () => {
+    const { sql } = ctx;
+    const me = (await owner(ctx)).viewer.userId;
+    const [pip] = await sql<{ id: string }[]>`
+      insert into users (name, email, password_hash, role) values ('Pip', 'pip@example.test', 'x', 'member') returning id`;
+    const [book] = await sql<{ id: string }[]>`
+      insert into books (title, sort_title, norm_title, folder, cover_color, owner_id, shared_at)
+      values ('Whale', 'Whale', 'whale', 'W', '#333', ${me}::uuid, now()) returning id`;
+    const [deck] = await sql<{ id: string }[]>`
+      insert into decks (book_id, owner_id, shared_at) values (${book!.id}, ${me}, now()) returning id`;
+    await sql`insert into decks (book_id, owner_id) values (${book!.id}, ${pip!.id})`;
+    const [card] = await sql<{ id: string }[]>`
+      insert into cards (deck_id, book_id, question, answer) values (${deck!.id}, ${book!.id}, 'Q', 'A') returning id`;
+    for (const [who, reps] of [
+      [me, 3],
+      [pip!.id, 1],
+    ] as const) {
+      await sql`insert into card_states (user_id, card_id, state, due, stability, reps, suspended)
+        values (${who}, ${card!.id}, 2, now(), ${reps / 7}, ${reps}, ${reps === 1})`;
+      await sql`insert into card_reviews (user_id, card_id, kind, rating, state_before)
+        values (${who}, ${card!.id}, 'review', ${reps}, 2)`;
+      await sql`insert into derived_items (book_id, owner_id, kind, title, sources)
+        values (${book!.id}, ${who}, 'summary', ${`Notes ${reps}`}, '{}')`;
+    }
+    const rows = async () => {
+      const all = await allRows(ctx.sql);
+      return ['decks', 'cards', 'card_states', 'card_reviews', 'derived_items'].map((t) => all[t]);
+    };
+    const before = await rows();
+    expect(before.map((r) => r!.length)).toEqual([2, 1, 2, 2, 2]);
+    const made = await runBackup(system(ctx), (await requestBackup(await owner(ctx))).id);
+    const [row] = await sql<{ file_name: string }[]>`
+      select file_name from backups where id = ${made.id}::uuid`;
+    await sql`delete from users where id = ${pip!.id}`;
+    await sql`update card_states set reps = 9`;
+    await db.close();
+    await restoreDatabase(ctx.config, path.join(ctx.config.backupDir, row!.file_name));
+    db = connect(ctx.config.databaseUrl, { max: 2 });
+    ctx = { ...ctx, sql: db.sql };
+    expect(await rows()).toEqual(before);
+    await ctx.sql`delete from books`;
+    await ctx.sql`delete from users where id = ${pip!.id}`;
   });
 
   it('restores a backup from before narration and the librarian were removed and books had owners, and brings it up to date', async () => {

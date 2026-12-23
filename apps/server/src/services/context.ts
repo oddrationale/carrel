@@ -25,7 +25,8 @@ export interface AppCtx {
   enqueue?: (
     name: string,
     data: object,
-    opts?: { singletonKey?: string },
+    /** `priority`: higher goes first; 0 when left out */
+    opts?: { singletonKey?: string; priority?: number },
   ) => Promise<string | null>;
 }
 

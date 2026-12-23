@@ -5,7 +5,7 @@
  */
 import type { AddSegmentsRequest, CreateEditionRequest, Job } from '@carrel/shared';
 import { forPerson, type AppCtx, type PersonCtx, type SystemCtx } from './context.js';
-import { changeEdition, seeBook } from './access.js';
+import { changeEdition, ownJob, seeBook } from './access.js';
 import { personById } from './people.js';
 import { addBook, type AddBookRequest } from './add-book.js';
 import { addSegments, createEdition } from './editions.js';
@@ -18,6 +18,8 @@ import { log } from '../lib/log.js';
 export const IMPORT_QUEUE = 'library-import';
 const BIG_BYTES = 100 * 1024 * 1024;
 const MANY_FILES = 10;
+/** How many files or books a member can have waiting to be added. */
+export const MOST_WAITING = 50;
 
 export type LibraryWork =
   | { op: 'add_book'; req: AddBookRequest }
@@ -85,13 +87,37 @@ async function queueJob(
   bookId: string | null,
 ): Promise<Job> {
   const { sql } = ctx;
+  if (ctx.viewer.role !== 'owner') {
+    const [n] = await sql<{ waiting: number }[]>`
+      select count(*)::int as waiting from jobs j where j.kind = 'import' and j.status = 'queued' and ${ownJob(ctx, 'j')}`;
+    if (n!.waiting >= MOST_WAITING)
+      throw new HttpError(
+        429,
+        'too_many_jobs',
+        `${MOST_WAITING} of your files are waiting to be added. Wait until some are done.`,
+      );
+  }
   const [row] = await sql<{ id: string }[]>`
     insert into jobs (kind, status, label, payload, book_id, user_id)
     values ('import', 'queued', ${label}, ${sql.json({ work: w } as never)}, ${bookId}::uuid, ${ctx.viewer.userId}::uuid)
     returning id`;
-  if (ctx.enqueue) await ctx.enqueue(IMPORT_QUEUE, { jobId: row!.id });
+  await sendJob(ctx, row!.id);
   void announceJob(ctx, row!.id);
   return (await seeJob(ctx, row!.id))!;
+}
+
+/**
+ * Hand a job to the worker, which does one at a time. Those of whoever runs the server go first. Members take turns:
+ * everyone's first one comes before anyone's second.
+ */
+async function sendJob(app: AppCtx, jobId: string): Promise<void> {
+  if (!app.enqueue) return;
+  const [j] = await app.sql<{ turn: number }[]>`
+    select case when u.role = 'owner' then 0 else (
+      select count(*)::int from jobs o where o.user_id = j.user_id and o.kind = 'import'
+        and o.status in ('queued', 'running') and (o.created_at, o.id) <= (j.created_at, j.id)) end as turn
+    from jobs j join users u on u.id = j.user_id where j.id = ${jobId}::uuid`;
+  await app.enqueue(IMPORT_QUEUE, { jobId }, { priority: -(j?.turn ?? 0) });
 }
 
 /** The person a job runs for: whoever asked, as they are now. */
@@ -164,7 +190,7 @@ export async function resumeLibraryJobs(ctx: SystemCtx): Promise<void> {
     update jobs set status = 'queued' where kind = 'import' and status in ('queued', 'running') returning id`;
   for (const r of rows) {
     log.info('resuming library job', { jobId: r.id });
-    if (ctx.enqueue) await ctx.enqueue(IMPORT_QUEUE, { jobId: r.id });
+    await sendJob(ctx, r.id);
   }
 }
 

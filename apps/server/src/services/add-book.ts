@@ -69,7 +69,7 @@ export async function addBook(
       copy.trashed
         ? `This file is already in the library as “${copy.title}”, which is in the trash. The user can restore it from there in the app.`
         : `This file is already in the library as “${copy.title}” (book_id: ${copy.id}).`,
-      'duplicate',
+      copy.trashed ? 'in_trash' : 'duplicate',
     );
 
   // The parser reads titles from file names, so give the uploads theirs back. The folder's name says

@@ -5,7 +5,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream, existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -18,6 +18,14 @@ import { badRequest, HttpError, notFound } from '../lib/http.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * What a member's files that aren't in the library yet may take together, and what must stay free on the disk for
+ * them to send any. So nobody can fill the disk that everyone's library, and the database, are on. Whoever runs the
+ * server looks after the disk and has no such limits.
+ */
+export const LIMITS = { waitingBytes: 20 * 1024 ** 3, freeBytes: 2 * 1024 ** 3 };
+const LOOK_AT_DISK_EVERY = 64 * 1024 * 1024;
 
 export interface StoredUpload {
   id: string;
@@ -42,6 +50,64 @@ export function cleanUploadName(name: string): string {
   return base.length > 200 ? base.slice(0, 160) + path.extname(base).slice(0, 40) : base;
 }
 
+/** What members are sending right now, in bytes by person: not on record yet. */
+const arriving = new Map<string, number>();
+
+/** Whose the uploads on disk are, by file name. What is on record doesn't change, so each is read once. */
+let seen = new Map<string, { userId?: string; sizeBytes?: number }>();
+
+/** What of someone's uploads is waiting to be added. */
+async function waitingBytes(dir: string, userId: string): Promise<number> {
+  const now: typeof seen = new Map();
+  for (const n of await readdir(dir)) {
+    if (!n.endsWith('.json')) continue;
+    const meta =
+      seen.get(n) ?? (await readFile(path.join(dir, n), 'utf8').then(JSON.parse, () => null));
+    if (meta) now.set(n, { userId: meta.userId, sizeBytes: meta.sizeBytes });
+  }
+  seen = now;
+  return [...now.values()].reduce(
+    (sum, m) => (m.userId === userId ? sum + (m.sizeBytes ?? 0) : sum),
+    0,
+  );
+}
+
+/** For a member's upload: `room` is asked as it grows, and fails when it would take too much. */
+async function memberLimits(ctx: PersonCtx, dir: string) {
+  const { userId } = ctx.viewer;
+  const waiting = await waitingBytes(dir, userId);
+  let counted = 0;
+  let looked = -Infinity;
+  const count = (bytes: number) => {
+    counted += bytes;
+    arriving.set(userId, (arriving.get(userId) ?? 0) + bytes);
+  };
+  return {
+    room: async (bytes: number) => {
+      count(bytes);
+      if (waiting + arriving.get(userId)! > LIMITS.waitingBytes)
+        throw new HttpError(
+          413,
+          'too_much_waiting',
+          'The files you’ve sent but not added yet take too much room. Add some of them first, or wait a day: then they’re cleared.',
+        );
+      if (counted - looked < LOOK_AT_DISK_EVERY) return;
+      looked = counted;
+      const disk = await statfs(dir);
+      if (disk.bavail * disk.bsize < LIMITS.freeBytes)
+        throw new HttpError(
+          507,
+          'disk_full',
+          'The server’s disk is nearly full, so it takes no new files. Tell whoever runs it.',
+        );
+    },
+    done: () => {
+      count(-counted);
+      if (!arriving.get(userId)) arriving.delete(userId);
+    },
+  };
+}
+
 export async function receiveUpload(
   ctx: PersonCtx,
   rawName: string,
@@ -56,6 +122,7 @@ export async function receiveUpload(
   const partial = path.join(dir, `${id}.partial`);
   const hash = createHash('sha256');
   let size = 0;
+  const limits = ctx.viewer.role === 'owner' ? null : await memberLimits(ctx, dir);
   const meter = new Transform({
     transform(chunk: Buffer, _enc, cb) {
       size += chunk.length;
@@ -70,7 +137,8 @@ export async function receiveUpload(
         return;
       }
       hash.update(chunk);
-      cb(null, chunk);
+      if (!limits) return cb(null, chunk);
+      limits.room(chunk.length).then(() => cb(null, chunk), cb);
     },
   });
   try {
@@ -83,6 +151,8 @@ export async function receiveUpload(
     await rm(partial, { force: true });
     if (e instanceof HttpError) throw e;
     throw badRequest('The upload didn’t finish. Try again.', 'upload_failed');
+  } finally {
+    limits?.done();
   }
   if (size === 0) {
     await rm(partial, { force: true });

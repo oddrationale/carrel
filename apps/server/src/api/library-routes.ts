@@ -14,6 +14,8 @@ import {
   DerivedListResponse,
   Edition,
   MoveIntoBookRequest,
+  NewBookRequest,
+  NewBookResponse,
   NewDerivedVersionRequest,
   OkResponse,
   PatchDerivedRequest,
@@ -35,6 +37,13 @@ import {
   removeEdition,
   removeReplacedAudio,
 } from '../services/editions.js';
+import { seeBook } from '../services/access.js';
+import {
+  doLibraryWork,
+  isBigWork,
+  startLibraryJob,
+  type LibraryWork,
+} from '../services/library-jobs.js';
 import { moveIntoBook, separateEdition } from '../services/move-editions.js';
 import {
   addDerivedVersion,
@@ -72,7 +81,7 @@ export function libraryRoutes() {
         tags: ['uploads'],
         description:
           'Upload one file as the raw request body (any content type), named by `?name=`. Returns an id to use ' +
-          'within a day in POST /books/{id}/editions, POST /editions/{id}/segments or POST /books/{id}/derived.',
+          'within a day in POST /books, POST /books/{id}/editions, POST /editions/{id}/segments or POST /books/{id}/derived.',
         request: {
           query: UploadQuery,
           body: {
@@ -84,7 +93,8 @@ export function libraryRoutes() {
         },
         responses: {
           201: json(Upload, 'Uploaded'),
-          413: json(ApiErrorBody, 'Too large'),
+          413: json(ApiErrorBody, 'Too large, or too much waiting to be added'),
+          507: json(ApiErrorBody, 'The server’s disk is nearly full'),
           ...errors,
         },
       },
@@ -92,6 +102,41 @@ export function libraryRoutes() {
     async (c) => {
       const body = c.req.raw.body && whileSignedIn(c, c.req.raw.body);
       return c.json(await receiveUpload(ctxOf(c), c.req.valid('query').name, body), 201);
+    },
+  );
+
+  // ---------------------------------------------------------------- Books
+  r.openapi(
+    route(WRITE, {
+      method: 'post',
+      path: '/books',
+      tags: ['uploads'],
+      description:
+        'Add uploaded files to your library as a book: one ebook file, or the audio files of one audiobook in order. ' +
+        'One that belongs to a book of yours (same title and author) joins it. Many or large files are added by a ' +
+        'job, which the answer has then instead of the book. 409 `duplicate` or `in_trash` when you have it already.',
+      request: bodyOf(NewBookRequest),
+      responses: {
+        201: json(NewBookResponse, 'Added, or being added'),
+        409: conflictErr,
+        429: json(ApiErrorBody, 'Too much is waiting to be added'),
+        ...errors,
+      },
+    }),
+    async (c) => {
+      const ctx = ctxOf(c);
+      const work: LibraryWork = {
+        op: 'add_book',
+        req: {
+          files: c.req.valid('json').files,
+          provenance: { madeBy: 'owner' },
+          label: 'files you added',
+        },
+      };
+      if (await isBigWork(ctx, work)) return c.json({ job: await startLibraryJob(ctx, work) }, 201);
+      const { bookId, newBook } = (await doLibraryWork(ctx, work)).book!;
+      const { title } = await seeBook(ctx, bookId);
+      return c.json({ book: { id: bookId, title, joined: !newBook } }, 201);
     },
   );
 

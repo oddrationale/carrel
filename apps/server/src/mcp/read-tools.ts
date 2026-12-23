@@ -12,7 +12,7 @@ import {
 import { listAuthors, listShelves } from '../services/catalog.js';
 import { getDerived } from '../services/derived.js';
 import { search } from '../services/search.js';
-import { decksOfBook, listDecks, studySummary } from '../services/study.js';
+import { deckOfBook, listDecks, studySummary } from '../services/study.js';
 import { signLink } from '../services/tokens.js';
 import {
   appLink,
@@ -436,18 +436,14 @@ export function registerReadTools(env: ToolEnv) {
       }),
     },
     async (a) => {
-      const decks = await decksOfBook(ctx, a.book_id);
-      const cards = decks.flatMap((d) => d.cards.map((c) => ({ ...c, own: d.own })));
+      const { deck, cards } = await deckOfBook(ctx, a.book_id);
       const page = cards.slice(a.offset, a.offset + a.limit);
       const end = a.offset + page.length;
       return [
-        ...decks.map(
-          (d) =>
-            `${d.bookTitle}: ${count(d.total, 'card')}, ${d.due} due today${d.own ? '' : ' (someone else’s, shared)'}. ${appLink.deck(ctx, d.id)}`,
-        ),
+        `${deck.bookTitle}: ${count(deck.total, 'card')}, ${deck.due} due today. ${appLink.deck(ctx, deck.id)}`,
         ...page.map(
           (c) =>
-            `- Q: ${c.question}\n  A: ${c.answer}\n  ${[c.source?.label, c.state, c.suspended ? 'suspended' : '', c.own ? '' : 'someone else’s'].filter(Boolean).join(' · ')} · card_id: ${c.id}`,
+            `- Q: ${c.question}\n  A: ${c.answer}\n  ${[c.source?.label, c.state, c.suspended ? 'suspended' : ''].filter(Boolean).join(' · ')} · card_id: ${c.id}`,
         ),
         end < cards.length ? `More: call again with offset=${end}.` : '',
       ]

@@ -4,7 +4,6 @@
  * and keeps the old ones until removed. Read-along and transcripts are kinds with their own
  * endpoints, because the apps read them in a known shape.
  */
-import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
 import type {
@@ -28,6 +27,7 @@ import {
   canSeeEdition,
   changeDerived,
   changeEdition,
+  holdBook,
   inLibrary,
   mayName,
   ownDerived,
@@ -35,16 +35,14 @@ import {
   seeEdition,
   showsDerived,
   showsEdition,
-  type BookRef,
   type Condition,
-  type EditionRef,
 } from './access.js';
-import { absInLibrary, writeBookJson } from './library.js';
+import { movingFiles, type FileMoves } from './file-moves.js';
+import { absInLibrary, holdBookOf, writeBookJson } from './library.js';
 import { discardUpload, getUpload } from './uploads.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
 import { READ_ALONG, TRANSCRIPT, type StoredChapter, type StoredProvenance } from '../db/schema.js';
-import { moveInto } from '../worker/audiobook-parts.js';
 
 const API = '/api/v1';
 
@@ -148,6 +146,16 @@ async function itemToChange(ctx: PersonCtx, id: string): Promise<ItemRow> {
   const r = await itemOrThrow(ctx, id);
   await changeDerived(ctx, id);
   return r;
+}
+
+/** The same inside a transaction, with the book it's in, which stays where it is until that is over. */
+async function holdItem(ctx: PersonCtx, q: Sql, id: string) {
+  let item: ItemRow | undefined;
+  const book = await holdBookOf(q, async () => {
+    item = await itemToChange({ ...ctx, sql: asSql(q) }, id);
+    return item.book_id;
+  });
+  return [item!, book] as const;
 }
 
 /** The items the viewer sees of a book the caller has checked. */
@@ -264,36 +272,38 @@ interface NewVersion {
   meta?: Record<string, unknown>;
 }
 
-/** Insert version `version` of an item (inline body, or an upload moved into the book folder). */
+/** Where an upload goes. */
+interface Place {
+  folder: string;
+  moves: FileMoves;
+}
+
+/** Insert version `version` of an item (inline body, or an upload that gets a place in the book's folder). */
 async function insertVersion(
   ctx: PersonCtx,
   q: Sql,
-  item: { id: string; folder: string },
+  itemId: string,
   version: number,
   v: NewVersion,
-): Promise<{ versionId: string; movedTo?: string }> {
+  to: Place | null,
+): Promise<string> {
   const sql = asSql(q);
-  if ((v.body == null) === (v.upload == null))
+  if ((v.body == null) === (v.upload == null) || (v.upload && !to))
     throw badRequest('Send the content as `body` or as an `upload`, not both.', 'bad_content');
   let relPath: string | null = null;
   let size = 0;
-  let movedTo: string | undefined;
   if (v.upload) {
     const up = await getUpload(ctx, v.upload);
-    const folderAbs = absInLibrary(ctx.config.libraryDir, path.join(item.folder, 'derived'));
-    await mkdir(folderAbs, { recursive: true });
     const ext = path.extname(up.name).toLowerCase() || `.${v.format}`;
-    movedTo = await moveInto(up.path, folderAbs, `${item.id}-v${version}${ext}`);
-    await discardUpload(ctx, v.upload);
-    relPath = path.relative(absInLibrary(ctx.config.libraryDir, item.folder), movedTo);
+    relPath = await to!.moves.bring(up.path, to!.folder, 'derived', `${itemId}-v${version}${ext}`);
     size = up.sizeBytes;
   } else size = Buffer.byteLength(v.body!, 'utf8');
   const [row] = await sql<{ id: string }[]>`
     insert into derived_versions (item_id, version, provenance, format, body, rel_path, mime, size_bytes, meta)
-    values (${item.id}::uuid, ${version}, ${sql.json(v.provenance as never)}, ${v.format}, ${v.body ?? null},
+    values (${itemId}::uuid, ${version}, ${sql.json(v.provenance as never)}, ${v.format}, ${v.body ?? null},
       ${relPath}, ${mimeOf(v.format)}, ${size}, ${sql.json((v.meta ?? {}) as never)})
     returning id`;
-  return { versionId: row!.id, ...(movedTo ? { movedTo } : {}) };
+  return row!.id;
 }
 
 function guardKind(kind: string) {
@@ -308,25 +318,33 @@ export async function createDerived(
   req: CreateDerivedRequest,
 ): Promise<DerivedItemDetail> {
   guardKind(req.kind);
-  const book = await seeBook(ctx, bookId);
+  await seeBook(ctx, bookId);
   const sources = [...new Set(req.sources ?? [])];
   const scope = req.scope ?? {};
-  await checkEditions(ctx, bookId, [...sources, ...(scope.editionId ? [scope.editionId] : [])]);
-  const id = await createItem(ctx, book, {
-    kind: req.kind,
-    title: req.title,
-    scope,
-    sources,
-    reaches: req.reaches ?? null,
-    version: req,
+  const id = await movingFiles(ctx, async (tx, moves) => {
+    const inTx = { ...ctx, sql: tx };
+    const { folder } = await holdBook(inTx, bookId);
+    await checkEditions(inTx, bookId, [...sources, ...(scope.editionId ? [scope.editionId] : [])]);
+    return createItem(ctx, tx, bookId, {
+      kind: req.kind,
+      title: req.title,
+      scope,
+      sources,
+      reaches: req.reaches ?? null,
+      version: req,
+      to: { folder, moves },
+    });
   });
+  if (req.upload) await discardUpload(ctx, req.upload);
   changed(ctx, bookId, audienceOfDerived(ctx, id));
   return getDerived(ctx, id);
 }
 
+/** A new item with its first version, in a transaction that holds the book. */
 async function createItem(
   ctx: PersonCtx,
-  book: Pick<BookRef, 'id' | 'folder'>,
+  q: Sql,
+  bookId: string,
   i: {
     kind: string;
     title: string;
@@ -334,47 +352,33 @@ async function createItem(
     sources: string[];
     reaches: number | null;
     version: NewVersion;
+    to?: Place;
   },
-  q: Sql = ctx.sql,
 ): Promise<string> {
-  let moved: string | undefined;
-  const run = async (tx: Sql) => {
-    const sql = asSql(tx);
-    const [row] = await sql<{ id: string }[]>`
-      insert into derived_items (book_id, owner_id, kind, title, scope, sources, reaches)
-      values (${book.id}::uuid, ${ctx.viewer.userId}::uuid, ${i.kind}, ${i.title}, ${sql.json(i.scope as never)}, ${i.sources}::uuid[], ${i.reaches})
-      returning id`;
-    const r = await insertVersion(ctx, tx, { id: row!.id, folder: book.folder }, 1, i.version);
-    moved = r.movedTo;
-    return { itemId: row!.id, versionId: r.versionId };
-  };
-  try {
-    const out = q === ctx.sql ? await ctx.sql.begin((tx) => run(tx)) : await run(q);
-    return out.itemId;
-  } catch (e) {
-    if (moved) await rm(moved, { force: true });
-    throw e;
-  }
+  const sql = asSql(q);
+  const [row] = await sql<{ id: string }[]>`
+    insert into derived_items (book_id, owner_id, kind, title, scope, sources, reaches)
+    values (${bookId}::uuid, ${ctx.viewer.userId}::uuid, ${i.kind}, ${i.title}, ${sql.json(i.scope as never)}, ${i.sources}::uuid[], ${i.reaches})
+    returning id`;
+  await insertVersion(ctx, q, row!.id, 1, i.version, i.to ?? null);
+  return row!.id;
 }
 
-/** Add version n+1 of an item. Returns the new version's id. */
+/** Add version n+1 of an item, in a transaction that holds its book. */
 async function addVersion(
   ctx: PersonCtx,
   q: Sql,
   item: ItemRow,
-  folder: string,
   v: NewVersion,
-  extra?: { title?: string; reaches?: number | null },
-) {
+  extra?: { title?: string; reaches?: number | null; to?: Place },
+): Promise<void> {
   const sql = asSql(q);
-  const next = item.version + 1;
-  const r = await insertVersion(ctx, q, { id: item.id, folder }, next, v);
+  await insertVersion(ctx, q, item.id, item.version + 1, v, extra?.to ?? null);
   await sql`
     update derived_items set updated_at = now(),
       title = coalesce(${extra?.title ?? null}, title),
       reaches = ${extra && 'reaches' in extra ? (extra.reaches ?? null) : sql`reaches`}
     where id = ${item.id}::uuid`;
-  return r;
 }
 
 export async function addDerivedVersion(
@@ -384,23 +388,17 @@ export async function addDerivedVersion(
 ): Promise<DerivedItemDetail> {
   const item = await itemToChange(ctx, id);
   guardKind(item.kind);
-  const [b] = await ctx.sql<
-    { folder: string }[]
-  >`select folder from books where id = ${item.book_id}::uuid`;
-  let moved: string | undefined;
-  try {
-    await ctx.sql.begin(async (tx) => {
-      const r = await addVersion(ctx, tx, item, b!.folder, req, {
-        ...(req.title ? { title: req.title } : {}),
-        ...(req.reaches !== undefined ? { reaches: req.reaches } : {}),
-      });
-      moved = r.movedTo;
+  const bookId = await movingFiles(ctx, async (tx, moves) => {
+    const [now, book] = await holdItem(ctx, tx, id);
+    await addVersion(ctx, tx, now, req, {
+      ...(req.title ? { title: req.title } : {}),
+      ...(req.reaches !== undefined ? { reaches: req.reaches } : {}),
+      to: { folder: book.folder, moves },
     });
-  } catch (e) {
-    if (moved) await rm(moved, { force: true });
-    throw e;
-  }
-  changed(ctx, item.book_id, audienceOfDerived(ctx, id));
+    return book.id;
+  });
+  if (req.upload) await discardUpload(ctx, req.upload);
+  changed(ctx, bookId, audienceOfDerived(ctx, id));
   return getDerived(ctx, id);
 }
 
@@ -429,16 +427,16 @@ async function versionFiles(q: Sql, where: Condition, libraryDir: string) {
 }
 
 export async function deleteDerived(ctx: PersonCtx, id: string): Promise<void> {
-  const item = await itemToChange(ctx, id);
+  await itemToChange(ctx, id);
   const audience = await audienceOfDerived(ctx, id);
-  const files = await versionFiles(
-    ctx.sql,
-    ctx.sql`v.item_id = ${id}::uuid`,
-    ctx.config.libraryDir,
-  );
-  await ctx.sql`delete from derived_items where id = ${id}::uuid`;
-  for (const f of files) await rm(f, { force: true });
-  changed(ctx, item.book_id, audience);
+  const bookId = await movingFiles(ctx, async (tx, moves) => {
+    const [, book] = await holdItem(ctx, tx, id);
+    for (const f of await versionFiles(tx, tx`v.item_id = ${id}::uuid`, ctx.config.libraryDir))
+      moves.drop(f);
+    await tx`delete from derived_items where id = ${id}::uuid`;
+    return book.id;
+  });
+  changed(ctx, bookId, audience);
 }
 
 export async function deleteDerivedVersion(
@@ -446,22 +444,20 @@ export async function deleteDerivedVersion(
   id: string,
   version: number,
 ): Promise<DerivedItemDetail> {
-  const item = await itemToChange(ctx, id);
+  await itemToChange(ctx, id);
   await versionRow(ctx, id, version);
-  if (item.versions <= 1)
-    throw conflict('This is the only version. Remove the item instead.', 'only_version');
-  const files = await versionFiles(
-    ctx.sql,
-    ctx.sql`v.item_id = ${id}::uuid and v.version = ${version}`,
-    ctx.config.libraryDir,
-  );
-  await ctx.sql.begin(async (tx) => {
+  const bookId = await movingFiles(ctx, async (tx, moves) => {
+    const [item, book] = await holdItem(ctx, tx, id);
+    if (item.versions <= 1)
+      throw conflict('This is the only version. Remove the item instead.', 'only_version');
+    const which = tx`v.item_id = ${id}::uuid and v.version = ${version}`;
+    for (const f of await versionFiles(tx, which, ctx.config.libraryDir)) moves.drop(f);
     await tx`delete from derived_versions where item_id = ${id}::uuid and version = ${version}`;
     // A transcript's search lines belong to its newest version.
     if (item.kind === TRANSCRIPT && version === item.version) await reindexTranscript(tx, id);
+    return book.id;
   });
-  for (const f of files) await rm(f, { force: true });
-  changed(ctx, item.book_id, audienceOfDerived(ctx, id));
+  changed(ctx, bookId, audienceOfDerived(ctx, id));
   return getDerived(ctx, id);
 }
 
@@ -482,6 +478,18 @@ export async function forgetEdition(ctx: PersonCtx, q: Sql, editionId: string): 
   return files;
 }
 
+/** Add something for an edition the viewer may change, while the book it's in stays where it is. */
+const inBookOf = (
+  ctx: PersonCtx,
+  editionId: string,
+  work: (ctx: PersonCtx, bookId: string) => Promise<string>,
+): Promise<[id: string, bookId: string]> =>
+  ctx.sql.begin(async (tx) => {
+    const now = { ...ctx, sql: asSql(tx) };
+    const book = await holdBookOf(tx, async () => (await changeEdition(now, editionId)).book_id);
+    return [await work(now, book.id), book.id];
+  }) as Promise<[string, string]>;
+
 // ---------------------------------------------------------------------------- read-along
 
 interface AlignmentDoc {
@@ -497,9 +505,13 @@ export async function putAlignment(
 ): Promise<DerivedItem> {
   const audio = await changeEdition(ctx, audioId);
   if (audio.kind !== 'audiobook') throw badRequest('Read-along belongs to an audiobook edition.');
-  const ebook = await seeEdition(ctx, req.ebookEditionId);
-  if (ebook.kind !== 'ebook' || ebook.book_id !== audio.book_id)
-    throw badRequest('Pair it with an ebook edition of the same book.', 'bad_source');
+  const checkEbook = async (now: PersonCtx, bookId: string) => {
+    const ebook = await seeEdition(now, req.ebookEditionId);
+    if (ebook.kind !== 'ebook' || ebook.book_id !== bookId)
+      throw badRequest('Pair it with an ebook edition of the same book.', 'bad_source');
+    return ebook.id;
+  };
+  await checkEbook(ctx, audio.book_id);
   for (const s of req.spans)
     if (s.endMs < s.startMs) throw badRequest('Each span must end after it starts.');
   const spans = [...req.spans].sort((a, b) => a.startMs - b.startMs);
@@ -510,29 +522,26 @@ export async function putAlignment(
     body: JSON.stringify(doc),
     meta: { granularity: req.granularity, coverage: req.coverage, spans: spans.length },
   };
-  const [existing] = await itemRows(
-    ctx,
-    ctx.sql`i.kind = ${READ_ALONG} and i.sources[1] = ${audioId}::uuid and i.sources[2] = ${ebook.id}::uuid`,
-  );
-  let id: string;
-  if (existing) {
-    await ctx.sql.begin((tx) => addVersion(ctx, tx, existing, audio.folder, version));
-    id = existing.id;
-  } else {
-    id = await createItem(
-      ctx,
-      { id: audio.book_id, folder: audio.folder },
-      {
-        kind: READ_ALONG,
-        title: 'Read-along',
-        scope: { editionId: audioId },
-        sources: [audioId, ebook.id],
-        reaches: null,
-        version,
-      },
+  const [id, bookId] = await inBookOf(ctx, audioId, async (now, book) => {
+    const ebookId = await checkEbook(now, book);
+    const [existing] = await itemRows(
+      now,
+      now.sql`i.kind = ${READ_ALONG} and i.sources[1] = ${audioId}::uuid and i.sources[2] = ${ebookId}::uuid`,
     );
-  }
-  changed(ctx, audio.book_id, audienceOfDerived(ctx, id));
+    if (existing) {
+      await addVersion(now, now.sql, existing, version);
+      return existing.id;
+    }
+    return createItem(now, now.sql, book, {
+      kind: READ_ALONG,
+      title: 'Read-along',
+      scope: { editionId: audioId },
+      sources: [audioId, ebookId],
+      reaches: null,
+      version,
+    });
+  });
+  changed(ctx, bookId, audienceOfDerived(ctx, id));
   return itemFromRow(await itemOrThrow(ctx, id));
 }
 
@@ -647,40 +656,29 @@ export async function putTranscript(
   audioId: string,
   req: PutTranscriptRequest,
 ): Promise<DerivedItem> {
-  const audio: EditionRef = await changeEdition(ctx, audioId);
+  const audio = await changeEdition(ctx, audioId);
   if (audio.kind !== 'audiobook') throw badRequest('Transcripts belong to an audiobook edition.');
   const version = transcriptVersion(req);
-  const [existing] = await itemRows(
-    ctx,
-    ctx.sql`i.kind = ${TRANSCRIPT} and i.scope->>'editionId' = ${audioId}`,
-  );
-  let id: string;
-  if (existing) {
-    await ctx.sql.begin(async (tx) => {
-      await addVersion(ctx, tx, existing, audio.folder, version);
-      await reindexTranscript(tx, existing.id);
-    });
-    id = existing.id;
-  } else {
-    id = await ctx.sql.begin(async (tx) => {
-      const itemId = await createItem(
-        ctx,
-        { id: audio.book_id, folder: audio.folder },
-        {
-          kind: TRANSCRIPT,
-          title: 'Transcript',
-          scope: { editionId: audioId },
-          sources: [audioId],
-          reaches: null,
-          version,
-        },
-        tx,
-      );
-      await reindexTranscript(tx, itemId);
-      return itemId;
-    });
-  }
-  changed(ctx, audio.book_id, audienceOfDerived(ctx, id));
+  const [id, bookId] = await inBookOf(ctx, audioId, async (now, book) => {
+    const [existing] = await itemRows(
+      now,
+      now.sql`i.kind = ${TRANSCRIPT} and i.scope->>'editionId' = ${audioId}`,
+    );
+    if (existing) await addVersion(now, now.sql, existing, version);
+    const itemId =
+      existing?.id ??
+      (await createItem(now, now.sql, book, {
+        kind: TRANSCRIPT,
+        title: 'Transcript',
+        scope: { editionId: audioId },
+        sources: [audioId],
+        reaches: null,
+        version,
+      }));
+    await reindexTranscript(now.sql, itemId);
+    return itemId;
+  });
+  changed(ctx, bookId, audienceOfDerived(ctx, id));
   return itemFromRow(await itemOrThrow(ctx, id));
 }
 
@@ -722,9 +720,6 @@ export async function remapAudioDerived(
   map: (ms: number) => number | null,
 ): Promise<void> {
   const sql = asSql(q);
-  const [b] = await sql<{ folder: string }[]>`
-    select b.folder from editions e join books b on b.id = e.book_id where e.id = ${editionId}::uuid`;
-  if (!b) return;
   const items = await itemRows(
     ctx,
     sql`(i.kind = ${READ_ALONG} and i.sources[1] = ${editionId}::uuid) or (i.kind = ${TRANSCRIPT} and i.scope->>'editionId' = ${editionId})`,
@@ -744,7 +739,7 @@ export async function remapAudioDerived(
       }
       kept.sort((x, y) => x.startMs - y.startMs);
       const coverage = doc.spans.length ? doc.coverage * (kept.length / doc.spans.length) : 0;
-      await addVersion(ctx, q, item, b.folder, {
+      await addVersion(ctx, q, item, {
         provenance: v.provenance,
         format: 'json',
         body: JSON.stringify({ granularity: doc.granularity, coverage, spans: kept }),
@@ -758,7 +753,7 @@ export async function remapAudioDerived(
         if (a == null) continue;
         segments.push({ ...s, startMs: a, endMs: a + Math.max(0, s.endMs - s.startMs) });
       }
-      await addVersion(ctx, q, item, b.folder, {
+      await addVersion(ctx, q, item, {
         provenance: v.provenance,
         format: 'json',
         body: JSON.stringify({ ...doc, segments }),

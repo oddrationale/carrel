@@ -5,7 +5,7 @@
  */
 import type { AddSegmentsRequest, CreateEditionRequest, Job } from '@carrel/shared';
 import { forPerson, type AppCtx, type PersonCtx, type SystemCtx } from './context.js';
-import { changeEdition, checkCanAddFilesTo, seeBook } from './access.js';
+import { changeEdition, seeBook } from './access.js';
 import { personById } from './people.js';
 import { addBook, type AddBookRequest } from './add-book.js';
 import { addSegments, createEdition } from './editions.js';
@@ -74,7 +74,6 @@ export async function startLibraryJob(ctx: PersonCtx, w: LibraryWork): Promise<J
     ctx,
     w.op === 'add_edition' ? w.bookId : (await changeEdition(ctx, w.editionId)).book_id,
   );
-  if (w.op === 'add_edition') checkCanAddFilesTo(book);
   const label = `Adding ${w.op === 'add_edition' ? 'an edition of' : 'chapter audio to'} ${book.title}`;
   return queueJob(ctx, w, label, book.id);
 }
@@ -102,6 +101,25 @@ async function whoAsked(app: AppCtx, userId: string | null): Promise<PersonCtx> 
   return forPerson(app, person);
 }
 
+/** Do a job's work. The book it's for may become another one meanwhile (keep-own.ts): then once more, for that one. */
+async function workWhereverItIs(
+  ctx: SystemCtx,
+  jobId: string,
+  userId: string | null,
+  work: LibraryWork,
+): Promise<LibraryResult> {
+  const person = await whoAsked(ctx, userId);
+  try {
+    return await doLibraryWork(person, work, jobId);
+  } catch (e) {
+    const [now] = await ctx.sql<{ work: LibraryWork }[]>`
+      select payload->'work' as work from jobs where id = ${jobId}::uuid`;
+    const bookOf = (w?: LibraryWork) => (w?.op === 'add_edition' ? w.bookId : undefined);
+    if (!now || bookOf(now.work) === bookOf(work)) throw e;
+    return doLibraryWork(person, now.work, jobId);
+  }
+}
+
 /** Worker: run one import job, as the person who started it. A job that is already running, stopped or done isn't run again. */
 export async function runLibraryJob(ctx: SystemCtx, jobId: string): Promise<void> {
   const { sql } = ctx;
@@ -113,7 +131,7 @@ export async function runLibraryJob(ctx: SystemCtx, jobId: string): Promise<void
   if (!job) return;
   await announceJob(ctx, jobId);
   try {
-    const result = await doLibraryWork(await whoAsked(ctx, job.user_id), job.payload.work, jobId);
+    const result = await workWhereverItIs(ctx, jobId, job.user_id, job.payload.work);
     await sql`update jobs set status = 'done', progress = 1, finished_at = now(),
       result = ${sql.json(result as never)}, book_id = coalesce(book_id, ${result.book?.bookId ?? null}::uuid)
       where id = ${jobId}::uuid`;

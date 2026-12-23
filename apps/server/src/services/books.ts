@@ -13,6 +13,7 @@ import type { Ctx, PersonCtx } from './context.js';
 import {
   canSeeBook,
   editionInLibrary,
+  hidByViewer,
   inLibrary,
   openEdition,
   ownBook,
@@ -20,6 +21,7 @@ import {
   ownNeedsLook,
   ownPlace,
   ownShelf,
+  partOfBook,
   showsEdition,
   type Condition,
 } from './access.js';
@@ -91,12 +93,13 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
  */
 export const countsAsBook = (ctx: Ctx): Condition => ctx.sql`(e.extent = 'full'
   or not exists (select 1 from editions fe where fe.book_id = e.book_id and fe.extent = 'full'
-    and ${showsEdition(ctx, 'fe')}))`;
+    and ${partOfBook(ctx, 'fe')}))`;
 
-/** The same for a book's loaded editions. */
+/** The same for a book's loaded editions. (One the viewer hid isn't part of their book.) */
 export function editionsThatCount(editions: Edition[]): Edition[] {
-  const full = editions.filter((e) => !e.extent);
-  return full.length ? full : editions;
+  const open = editions.filter((e) => !e.hidden);
+  const full = open.filter((e) => !e.extent);
+  return full.length ? full : open;
 }
 
 /**
@@ -115,7 +118,7 @@ export function summaryQuery(
   const which = trashed
     ? sql`b.deleted_at is not null and ${ownBook(ctx, 'b')}`
     : inLibrary(ctx, 'b');
-  const counts = sql`${showsEdition(ctx, 'e')} and ${countsAsBook(ctx)}`;
+  const counts = sql`${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}`;
   return sql<SummaryRow[]>`
     select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_aspect, b.cover_color, b.cover_ink, b.created_at, b.updated_at, b.deleted_at,
       coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position)
@@ -175,7 +178,7 @@ export async function listBooks(
                where ba.book_id = b.id order by ba.position limit 1) nulls last, lower(b.sort_title)`
         : q.sort === 'opened'
           ? sql`(select max(p.updated_at) from progress p join editions e on e.id = p.edition_id
-                 where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${showsEdition(ctx, 'e')}) desc nulls last, b.created_at desc, b.sort_title`
+                 where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e')}) desc nulls last, b.created_at desc, b.sort_title`
           : sql`lower(b.sort_title)`;
   const limit = Number(q.limit ?? 50);
   const offset = Number(q.offset ?? 0);
@@ -196,7 +199,7 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
   const cont = await sql<{ id: string }[]>`
     select b.id from books b
     join lateral (select max(p.updated_at) as at, max(p.fraction) as f from progress p join editions e on e.id = p.edition_id
-                  where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${showsEdition(ctx, 'e')}
+                  where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e')}
                     and ${countsAsBook(ctx)}) lp on lp.at is not null
     where lp.f < 0.995 and ${inLibrary(ctx, 'b')}
     order by lp.at desc limit 10`;
@@ -238,6 +241,7 @@ interface EditionRow {
   was_book: boolean;
   preferred: boolean;
   has_transcript: boolean;
+  hidden: boolean;
   created_at: Date;
   files: {
     id: string;
@@ -316,6 +320,7 @@ export function editionFromRow(r: EditionRow): Edition {
   if (r.was_book) e.wasBook = true;
   if (r.preferred) e.preferred = true;
   if (r.has_transcript) e.hasTranscript = true;
+  if (r.hidden) e.hidden = true;
   if (replaced.length) e.replacedFiles = replaced.map(fileOut);
   if (r.kind === 'audiobook' && current.some((f) => f.provenance)) {
     e.segments = current.map((f, i) => ({
@@ -335,10 +340,13 @@ async function editionRows(ctx: PersonCtx, where: Condition): Promise<EditionRow
   const { sql } = ctx;
   return sql<EditionRow[]>`
     select e.id, e.book_id, e.kind, e.format, e.title, e.narrators, e.duration_ms, e.size_bytes, e.page_count, e.spine, e.chapters,
-      e.provenance, e.source_edition_id, e.version, e.extent, e.was_book is not null as was_book, e.created_at,
+      e.provenance, e.version, e.extent,
+      case when not exists (select 1 from editions se where se.id = e.source_edition_id and se.book_id = e.book_id
+        and not ${showsEdition(ctx, 'se')}) then e.source_edition_id end as source_edition_id, e.was_book is not null as was_book, e.created_at,
       exists (select 1 from user_books ub where ub.book_id = b.id and ${ownChoice(ctx, 'ub')}
         and e.id in (ub.preferred_ebook_id, ub.preferred_audiobook_id)) as preferred,
       exists (select 1 from derived_items d where d.kind = 'transcript' and d.scope->>'editionId' = e.id::text) as has_transcript,
+      ${hidByViewer(ctx, 'e')} as hidden,
       coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime,
                   'title', f.title, 'start_ms', f.start_ms, 'duration_ms', f.duration_ms, 'provenance', f.provenance,
                   'chapters', f.chapters, 'replaced', f.replaced_at is not null)
@@ -409,7 +417,10 @@ export async function editionToc(ctx: PersonCtx, id: string): Promise<TocRespons
 export function choosePreferred(editions: Edition[]): { ebook?: string; audiobook?: string } {
   const pick = (kind: 'ebook' | 'audiobook') => {
     const all = editions.filter(
-      (e) => e.kind === kind && (kind === 'ebook' ? e.format === 'epub' : e.files.length > 0),
+      (e) =>
+        e.kind === kind &&
+        !e.hidden &&
+        (kind === 'ebook' ? e.format === 'epub' : e.files.length > 0),
     );
     const picked = all.find((e) => e.preferred);
     if (picked) return picked.id;
@@ -433,12 +444,6 @@ export function choosePreferred(editions: Edition[]): { ebook?: string; audioboo
   return out;
 }
 
-/**
- * Every book in the API has a deck, and it is the viewer's own. On someone else's book they have one from their
- * first card on. Until then this stands for an empty one, which can't be opened.
- */
-const NO_DECK = '00000000-0000-0000-0000-000000000000';
-
 export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail> {
   const { sql } = ctx;
   const [summary] = await summariesByIds(ctx, [id]);
@@ -458,8 +463,9 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
   const editions = eds.map(editionFromRow);
   const shelves = await sql<{ id: string; name: string }[]>`
     select s.id, s.name from shelf_books sb join shelves s on s.id = sb.shelf_id where sb.book_id = ${id}::uuid and ${ownShelf(ctx, 's')} order by s.name`;
-  // (Both apps need a deck they can open to make a first card in, so one's own book gets an empty one here.)
-  const deckId = (b?.own ? await ensureDeck(ctx, id) : await ownDeckOf(ctx, id)) ?? NO_DECK;
+  // (Both apps open a deck to make a first card in. One's own book gets an empty one here; on someone else's the
+  // book's own id stands for it until there is a card: `getDeck` in study.ts.)
+  const deckId = (b?.own ? await ensureDeck(ctx, id) : await ownDeckOf(ctx, id)) ?? id;
   const counts = (await deckCounts(ctx, [deckId])).get(deckId) ?? {
     total: 0,
     due: 0,
@@ -471,7 +477,10 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
   const placeOf = (id?: string) => editions.find((e) => e.id === id)?.progress;
   const reading = placeOf(preferred.ebook);
   const listening = placeOf(preferred.audiobook);
-  const readAlongs = await readAlongsForBook(ctx, id);
+  const hidden = new Set(editions.filter((e) => e.hidden).map((e) => e.id));
+  const readAlongs = (await readAlongsForBook(ctx, id)).filter(
+    (r) => !hidden.has(r.audioEditionId) && !hidden.has(r.ebookEditionId),
+  );
   const readAlong =
     readAlongs.find(
       (r) => r.audioEditionId === preferred.audiobook && r.ebookEditionId === preferred.ebook,
@@ -530,6 +539,6 @@ export async function furthestInBook(ctx: PersonCtx, id: string): Promise<number
   const [r] = await ctx.sql<{ f: number | null }[]>`
     select max(p.fraction) as f from progress p join editions e on e.id = p.edition_id
     where e.book_id = ${id}::uuid and ${ownPlace(ctx, 'p')} and ${editionInLibrary(ctx, 'e')}
-      and ${countsAsBook(ctx)}`;
+      and ${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}`;
   return Number(r?.f ?? 0);
 }

@@ -141,8 +141,11 @@ export async function readableEdition(
     from.find((e) => e.id === preferred.audiobook && withText.has(e.id)) ??
     from.find((e) => withText.has(e.id));
   // The full book's text comes before an excerpt or adaptation, unless the owner picked one to read.
-  const picked = editions.find((e) => e.kind === 'ebook' && e.preferred && withText.has(e.id));
-  const pick = picked ?? choose(editionsThatCount(editions)) ?? choose(editions);
+  const picked = editions.find(
+    (e) => e.kind === 'ebook' && e.preferred && !e.hidden && withText.has(e.id),
+  );
+  const pick =
+    picked ?? choose(editionsThatCount(editions)) ?? choose(editions.filter((e) => !e.hidden));
   if (!pick)
     throw badRequest(
       'This book has no text to read here: no EPUB, and no transcript of its audiobook. ' +

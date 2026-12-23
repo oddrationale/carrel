@@ -1,6 +1,6 @@
 import type { SearchResult } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
-import { editionInLibrary, inLibrary } from './access.js';
+import { editionInLibrary, inLibrary, partOfBook } from './access.js';
 import { summariesByIds } from './books.js';
 
 const START = '\u0001';
@@ -59,8 +59,8 @@ export async function search(
   }
 
   const bookFilter = opts.bookId ? sql`and e.book_id = ${opts.bookId}::uuid` : sql``;
-  // Only passages the viewer can open.
-  const visible = sql`and ${editionInLibrary(ctx, 'e')}
+  // Only passages the viewer can open, and none of a file they hid.
+  const visible = sql`and ${editionInLibrary(ctx, 'e')} and ${partOfBook(ctx, 'e')}
     ${opts.transcripts ? sql`` : sql`and s.start_ms is null`}`;
   const passages = await sql<
     {

@@ -1,6 +1,6 @@
 import type { Progress, PutProgressRequest } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
-import { onlyMe, openEdition, ownPlace } from './access.js';
+import { canSeeEdition, onlyMe, openEdition, ownPlace } from './access.js';
 import { badRequest } from '../lib/http.js';
 import { shouldAcceptProgress } from '../lib/progress.js';
 import { publish } from '../lib/events.js';
@@ -28,7 +28,8 @@ function fromRow(r: Row): Progress {
 
 export async function getProgress(ctx: PersonCtx, editionId: string): Promise<Progress | null> {
   const [r] = await ctx.sql<Row[]>`
-    select * from progress p where p.edition_id = ${editionId}::uuid and ${ownPlace(ctx, 'p')}`;
+    select * from progress p where p.edition_id = ${editionId}::uuid and ${ownPlace(ctx, 'p')}
+      and exists (select 1 from editions e where e.id = p.edition_id and ${canSeeEdition(ctx, 'e')})`;
   return r ? fromRow(r) : null;
 }
 

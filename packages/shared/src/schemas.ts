@@ -142,6 +142,11 @@ export const Edition = z.object({
   replacedFiles: z.array(EditionFile).optional(),
   /** Addition: true when the audiobook has a transcript (GET /editions/:id/transcript). */
   hasTranscript: z.boolean().optional(),
+  /**
+   * Addition: true when someone else added it to this person's book and this person hid it from everybody but them.
+   * It then doesn't open by itself and isn't searched.
+   */
+  hidden: z.boolean().optional(),
   /** Addition: set when this isn't the full book. It then never counts as the reader's place in it. */
   extent: EditionExtent.optional(),
   /** Addition: true when it was a book of its own before it was moved into this one. */

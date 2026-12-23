@@ -34,7 +34,7 @@ import {
 } from '../services/library-jobs.js';
 import { requestBackup } from '../services/backups.js';
 import { requestScan } from '../services/sources.js';
-import { cardsChanged, createCard, getDeck, ownDeckOf, patchCard } from '../services/study.js';
+import { addCard, cardsChanged, deckOfBook, patchCard } from '../services/study.js';
 import { signLink } from '../services/tokens.js';
 import { discardUpload, getUpload } from '../services/uploads.js';
 import {
@@ -142,10 +142,7 @@ export function registerWriteTools(env: ToolEnv) {
           );
       }
       const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-      const mine = await ownDeckOf(ctx, a.book_id);
-      const have = new Set(
-        mine ? (await getDeck(ctx, mine)).cards.map((c) => norm(c.question)) : [],
-      );
+      const have = new Set((await deckOfBook(ctx, a.book_id)).cards.map((c) => norm(c.question)));
       const ids: string[] = [];
       let skipped = 0;
       await ctx.sql.begin(async (tx) => {
@@ -157,7 +154,7 @@ export function registerWriteTools(env: ToolEnv) {
           }
           have.add(norm(c.question));
           const source = sources[i];
-          const card = await createCard(q, {
+          const card = await addCard(q, {
             bookId: a.book_id,
             question: c.question,
             answer: c.answer,
@@ -166,9 +163,9 @@ export function registerWriteTools(env: ToolEnv) {
           ids.push(card.id);
         }
       });
-      const { deck } = await getDeck(ctx, (await ownDeckOf(ctx, a.book_id))!);
+      const { deck } = await deckOfBook(ctx, a.book_id);
       if (ids.length) {
-        cardsChanged(ctx, { bookId: a.book_id, deckId: deck.id });
+        cardsChanged(ctx, { bookId: a.book_id });
         await noteChange(env, 'add_cards', `Added ${count(ids.length, 'card')}`, a.book_id);
       }
       return [
@@ -202,7 +199,7 @@ export function registerWriteTools(env: ToolEnv) {
         ...(a.answer !== undefined ? { answer: a.answer } : {}),
         ...(a.suspended !== undefined ? { suspended: a.suspended } : {}),
       });
-      cardsChanged(ctx, c, a.question === undefined && a.answer === undefined);
+      cardsChanged(ctx, c);
       await noteChange(env, 'update_card', 'Changed a card', c.bookId);
       return `Saved.\nQ: ${c.question}\nA: ${c.answer}${c.suspended ? '\nSuspended.' : ''}`;
     },
@@ -311,7 +308,8 @@ export function registerWriteTools(env: ToolEnv) {
     if (a.from_chapter === undefined && a.to_chapter === undefined)
       return { scope: {}, reaches: a.spoiler_free ? null : 1, editionId: e.id };
     // A chapter of an excerpt or adaptation says nothing about where it is in the book.
-    const apart = !!e.extent && (await bookDetail(ctx, id)).editions.some((x) => !x.extent);
+    const apart =
+      !!e.extent && (await bookDetail(ctx, id)).editions.some((x) => !x.extent && !x.hidden);
     const from = findChapter(chapters, a.from_chapter ?? 1);
     const to = findChapter(chapters, a.to_chapter ?? from.index);
     if (to.index < from.index) throw badRequest('to_chapter comes before from_chapter.');

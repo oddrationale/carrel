@@ -211,7 +211,13 @@ export async function splitLongNarrations(
       for (const f of moved) shas.push(await sha256File(f));
       await sql.begin(async (tx) => {
         const q = tx as unknown as postgres.Sql;
-        await q`delete from files where id = ${r.file_id}::uuid`;
+        const [now] = await q`
+          select 1 from books where id = ${r.book_id}::uuid and folder = ${r.folder} for key share`;
+        const [gone] = now
+          ? await q`delete from files using editions e where files.id = ${r.file_id}::uuid and files.object_key is null
+              and e.id = files.edition_id and e.book_id = ${r.book_id}::uuid returning files.id`
+          : [];
+        if (!gone) throw new Error('The audiobook was moved or removed.');
         for (const [k, p] of parts.entries())
           await q`
             insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, track_index, duration_ms, start_ms, title)

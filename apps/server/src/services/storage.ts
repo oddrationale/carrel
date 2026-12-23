@@ -12,10 +12,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import type postgres from 'postgres';
 import type { StorageStatus } from '@carrel/shared';
 import type { AppCtx, Ctx, PersonCtx, SystemCtx } from './context.js';
 import { canSeeEdition, checkRunsServer } from './access.js';
-import { absInLibrary } from './library.js';
+import { absInLibrary, lockBooks } from './library.js';
 import { Bucket } from '../lib/s3.js';
 import { HttpError } from '../lib/http.js';
 import { log } from '../lib/log.js';
@@ -118,13 +119,14 @@ export async function withStoredFile<T>(
   use: (file: string) => Promise<T>,
 ): Promise<T> {
   let f = await storedFile(ctx, id);
-  if (f && !f.objectKey) {
+  while (f && !f.objectKey) {
+    const { abs } = f;
     try {
-      return await use(f.abs);
+      return await use(abs);
     } catch (e) {
-      // It may have moved to the bucket since the row was read.
+      // It may have moved since the row was read: to the bucket, or to another book.
       f = await storedFile(ctx, id);
-      if (!f?.objectKey) throw e;
+      if (!f || (!f.objectKey && f.abs === abs)) throw e;
     }
   }
   if (!f) throw new Error('File not found.');
@@ -167,6 +169,14 @@ export interface MoveResult {
   failed: number;
 }
 
+/** Where a file is on disk, or was before it went to the bucket: within its book's folder. */
+async function placeOf(sql: postgres.Sql, fileId: string) {
+  const [r] = await sql<{ rel_path: string; folder: string; book_id: string }[]>`
+    select f.rel_path, b.folder, b.id as book_id from files f join editions e on e.id = f.edition_id
+    join books b on b.id = e.book_id where f.id = ${fileId}::uuid`;
+  return r;
+}
+
 /** Move the library's files from disk to the bucket, oldest first. Safe to stop and run again. */
 export async function moveToBucket(
   ctx: SystemCtx,
@@ -206,19 +216,21 @@ export async function moveToBucket(
         await bucket.remove(key).catch(() => {});
         throw new Error('The copy in the bucket differs from the original.');
       }
-      const [row] = await sql<{ rel_path: string; folder: string }[]>`
-        update files f set object_key = ${key} from editions e, books b
-        where f.id = ${f.id}::uuid and f.object_key is null and e.id = f.edition_id and b.id = e.book_id
-        returning f.rel_path, b.folder`;
-      if (!row) {
+      const [set] = await sql`
+        update files set object_key = ${key} where id = ${f.id}::uuid and object_key is null returning id`;
+      if (!set) {
         // Removed from the library meanwhile (or another worker moved it, which the sweep checks for).
         await sql`insert into removed_objects (key) values (${key}) on conflict do nothing`;
         continue;
       }
-      const abs = absInLibrary(config.libraryDir, path.join(row.folder, row.rel_path));
-      await rm(abs, { force: true });
-      // A folder of tracks goes when its last file has; the book's own folder keeps its cover.
-      if (path.dirname(row.rel_path) !== '.') await rmdir(path.dirname(abs)).catch(() => {});
+      // Where it is by now: it may have moved to another book while it was copied.
+      const row = await placeOf(sql, f.id);
+      if (row) {
+        const abs = absInLibrary(config.libraryDir, path.join(row.folder, row.rel_path));
+        await rm(abs, { force: true });
+        // A folder of tracks goes when its last file has; the book's own folder keeps its cover.
+        if (path.dirname(row.rel_path) !== '.') await rmdir(path.dirname(abs)).catch(() => {});
+      }
       out.moved++;
       out.bytes += f.size;
       inARow = 0;
@@ -247,9 +259,7 @@ export async function moveToDisk(ctx: SystemCtx): Promise<MoveResult> {
   if (!rows.length) return out;
   const bucket = needBucket(ctx);
   for (const { id } of rows) {
-    const [r] = await sql<{ rel_path: string; folder: string }[]>`
-      select f.rel_path, b.folder from files f join editions e on e.id = f.edition_id
-      join books b on b.id = e.book_id where f.id = ${id}::uuid`;
+    const r = await placeOf(sql, id);
     const f = await storedFile(ctx, id);
     if (!r || !f?.objectKey) continue;
     // Another file may have taken its old path while it was away.
@@ -278,9 +288,17 @@ export async function moveToDisk(ctx: SystemCtx): Promise<MoveResult> {
       );
       if (h.digest('hex') !== f.sha256)
         throw new Error('The file from the bucket differs from the original.');
-      await rename(part, abs);
-      await sql`update files set object_key = null, rel_path = ${rel} where id = ${id}::uuid`;
-      await sql`insert into removed_objects (key) values (${f.objectKey}) on conflict do nothing`;
+      const key = f.objectKey;
+      await sql.begin(async (tx) => {
+        // It must still be the same book in the same folder, and stay so until the row says it's here.
+        const book = (await lockBooks(tx, r.book_id)).get(r.book_id);
+        const now = await placeOf(tx as unknown as postgres.Sql, id);
+        if (now?.book_id !== r.book_id || book?.folder !== r.folder)
+          throw new Error('Its book was moved meanwhile. The next run brings it back.');
+        await rename(part, abs);
+        await tx`update files set object_key = null, rel_path = ${rel} where id = ${id}::uuid`;
+        await tx`insert into removed_objects (key) values (${key}) on conflict do nothing`;
+      });
       out.moved++;
       out.bytes += f.size;
     } catch (e) {

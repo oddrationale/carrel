@@ -13,6 +13,7 @@ import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { Upload } from '@carrel/shared';
 import type { AppCtx, Ctx, PersonCtx, SystemCtx } from './context.js';
 import { ownUpload } from './access.js';
+import { placeNew } from './file-moves.js';
 import { badRequest, HttpError, notFound } from '../lib/http.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -116,7 +117,7 @@ export async function getUpload(ctx: Ctx, id: string): Promise<StoredUpload> {
     };
     if (!ownUpload(ctx, meta.userId)) throw new Error('Someone else’s');
     let file = path.join(dir, id);
-    // Work that was interrupted after moving the file into the library picks it up from there.
+    // (Adding a file used to move it first. Work that was interrupted then finds it there.)
     if (!existsSync(file) && meta.movedTo) file = meta.movedTo;
     await stat(file);
     return {
@@ -131,14 +132,31 @@ export async function getUpload(ctx: Ctx, id: string): Promise<StoredUpload> {
   }
 }
 
-/** Remember where an upload's file (from getUpload) went, until the edition it belongs to is saved. */
-export async function noteMoved(app: AppCtx, id: string, movedTo: string): Promise<void> {
-  const file = path.join(uploadDirOf(app), `${id}.json`);
-  const meta = JSON.parse(await readFile(file, 'utf8')) as object;
-  await writeFile(file, JSON.stringify({ ...meta, movedTo }));
+/**
+ * Give uploads their names back in a folder of their own, for work that reads them from there (parsers go by file
+ * names). The uploads themselves stay until the work is saved, so nothing is lost when it fails or is stopped.
+ */
+export async function stageUploads<T>(
+  ctx: PersonCtx,
+  ups: StoredUpload[],
+  /** `name`: the folder's, unique to this work. `inside`: a folder in it. `as`: another name for the only file */
+  { name, inside = '', as }: { name: string; inside?: string; as?: string },
+  work: (files: string[]) => Promise<T>,
+): Promise<T> {
+  const stage = path.join(uploadDirOf(ctx), name);
+  await rm(stage, { recursive: true, force: true });
+  try {
+    const files: string[] = [];
+    for (const u of ups) files.push(await placeNew(u.path, path.join(stage, inside), as ?? u.name));
+    const done = await work(files);
+    for (const u of ups) await discardUpload(ctx, u.id);
+    return done;
+  } finally {
+    await rm(stage, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
-/** Forget an upload (from getUpload) once its file has been moved into the library, or isn't wanted. */
+/** Forget an upload (from getUpload) once its file is in the library, or isn't wanted. */
 export async function discardUpload(app: AppCtx, id: string): Promise<void> {
   if (!ID.test(id)) return;
   const dir = uploadDirOf(app);

@@ -31,6 +31,7 @@ import {
 import { pruneActivity } from '../services/tokens.js';
 import { pruneOAuth } from '../services/oauth.js';
 import { pruneSignIn } from '../services/sign-in.js';
+import { finishFolderMoves } from '../services/library.js';
 import { startBucketMover } from '../services/storage.js';
 
 export const QUEUES = {
@@ -275,6 +276,7 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
 
   // Adding large editions and chapter audio (small ones run in the server).
   await boss.createQueue(IMPORT_QUEUE, { retryLimit: 0, expireInSeconds: 6 * 3600 });
+  await finishFolderMoves(asSystem(app, 'repairs'));
   await resumeLibraryJobs(asSystem(app, 'jobs'));
   await boss.work<{ jobId: string }>(
     IMPORT_QUEUE,

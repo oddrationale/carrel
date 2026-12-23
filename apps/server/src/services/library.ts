@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm, rmdir, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { AppCtx } from './context.js';
+import type postgres from 'postgres';
+import type { AppCtx, SystemCtx } from './context.js';
 import { safeSegment } from '../lib/normalize.js';
 import { log } from '../lib/log.js';
 
@@ -72,9 +73,13 @@ async function rewriteBookJson(app: AppCtx, bookId: string): Promise<void> {
       source_edition_id: string | null;
       version: number;
       extent: string;
+      added_by: string | null;
+      shared_at: Date | null;
+      hidden_at: Date | null;
     }[]
   >`
-    select id, kind, format, title, narrators, duration_ms, content_hash, provenance, source_edition_id, version, extent
+    select id, kind, format, title, narrators, duration_ms, content_hash, provenance, source_edition_id, version, extent,
+      added_by, shared_at, hidden_at
     from editions where book_id = ${bookId}::uuid order by created_at`;
   const fileRows = await sql<
     { edition_id: string; rel_path: string; sha256: string; size_bytes: number }[]
@@ -89,9 +94,12 @@ async function rewriteBookJson(app: AppCtx, bookId: string): Promise<void> {
       version: number;
       format: string;
       rel_path: string | null;
+      made_by: string | null;
     }[]
   >`
-    select i.id, i.kind, i.title, v.version, v.format, v.rel_path from derived_items i
+    select i.id, i.kind, i.title, v.version, v.format, v.rel_path,
+      nullif(i.owner_id, (select b.owner_id from books b where b.id = i.book_id)) as made_by
+    from derived_items i
     join lateral (select * from derived_versions v where v.item_id = i.id order by version desc limit 1) v on true
     where i.book_id = ${bookId}::uuid order by i.created_at`;
   const doc = {
@@ -119,6 +127,10 @@ async function rewriteBookJson(app: AppCtx, bookId: string): Promise<void> {
       sourceEditionId: e.source_edition_id ?? undefined,
       version: e.version,
       ...(e.extent !== 'full' ? { extent: e.extent } : {}),
+      // One that someone else added to this book: whose it is, and who else may see it.
+      ...(e.added_by
+        ? { addedBy: e.added_by, shared: !!e.shared_at, ...(e.hidden_at ? { hidden: true } : {}) }
+        : {}),
       files: fileRows
         .filter((f) => f.edition_id === e.id)
         .map((f) => ({ path: f.rel_path, sha256: f.sha256, sizeBytes: f.size_bytes })),
@@ -131,6 +143,7 @@ async function rewriteBookJson(app: AppCtx, bookId: string): Promise<void> {
       version: d.version,
       format: d.format,
       ...(d.rel_path ? { path: d.rel_path } : {}),
+      ...(d.made_by ? { madeBy: d.made_by } : {}),
     })),
   };
   const dir = absInLibrary(config.libraryDir, b.folder);
@@ -146,29 +159,106 @@ async function rewriteBookJson(app: AppCtx, bookId: string): Promise<void> {
   }
 }
 
+export interface LockedBook {
+  id: string;
+  folder: string;
+  owner_id: string;
+  shared_at: Date | null;
+  deleted_at: Date | null;
+}
+
+/**
+ * Keep these books to this transaction: nothing is added to them, and none of their files moves, until it's over.
+ * Whatever changes which book a file is in, or a book's folder, starts here. A book that is gone isn't in the answer.
+ */
+export const lockBooks = async (
+  tx: postgres.Sql | postgres.TransactionSql,
+  ...ids: string[]
+): Promise<Map<string, LockedBook>> =>
+  new Map(
+    // (Always in the same order, so two of them can't wait for each other.)
+    (
+      await (tx as postgres.Sql)<LockedBook[]>`
+        select id, folder, owner_id, shared_at, deleted_at from books
+        where id = any(${ids}::uuid[]) order by id for update`
+    ).map((b) => [b.id, b]),
+  );
+
+/**
+ * Hold the book something is in, whichever that is by now, while something is added to it: until this transaction is
+ * over it can't be moved or deleted, nor its folder. `bookOf` says which book, and fails when the thing is gone.
+ */
+export async function holdBookOf(
+  tx: postgres.Sql | postgres.TransactionSql,
+  bookOf: () => Promise<string>,
+): Promise<{ id: string; folder: string }> {
+  for (;;) {
+    const id = await bookOf();
+    const [b] = await (tx as postgres.Sql)<{ id: string; folder: string }[]>`
+      select id, folder from books where id = ${id}::uuid for key share`;
+    if (b && (await bookOf()) === id) return b;
+  }
+}
+
+const isThere = (p: string) =>
+  stat(p).then(
+    () => true,
+    () => false,
+  );
+
 /** Move a book's folder after a title/author change. */
 export async function moveBookFolder(app: AppCtx, bookId: string): Promise<void> {
-  const { sql, config } = app;
-  const [b] = await sql<
-    { folder: string; title: string }[]
-  >`select folder, title from books where id = ${bookId}::uuid`;
-  if (!b) return;
-  const [a] = await sql<{ name: string }[]>`
-    select a.name from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = ${bookId}::uuid order by ba.position limit 1`;
-  const next = bookFolderFor(a?.name, b.title, bookId);
-  if (next === b.folder) return;
-  const from = absInLibrary(config.libraryDir, b.folder);
-  const to = absInLibrary(config.libraryDir, next);
+  const abs = (folder: string) => absInLibrary(app.config.libraryDir, folder);
+  let moved: { from: string; to: string } | undefined;
+  let saving = false;
   try {
-    await stat(from);
-    await mkdir(path.dirname(to), { recursive: true });
-    await rename(from, to);
-    await sql`update books set folder = ${next} where id = ${bookId}::uuid`;
+    await app.sql.begin(async (tx) => {
+      const b = (await lockBooks(tx, bookId)).get(bookId);
+      const next = await nextFolder(tx, bookId);
+      if (!b || !next || next === b.folder) return;
+      const [from, to] = [abs(b.folder), abs(next)];
+      // (Without the old folder but with the new one, an earlier move stopped halfway: only the row is left to do.)
+      if ((await isThere(from)) || !(await isThere(to))) {
+        await stat(from);
+        await mkdir(path.dirname(to), { recursive: true });
+        await rename(from, to);
+        moved = { from, to };
+      }
+      await tx`update books set folder = ${next} where id = ${bookId}::uuid`;
+      saving = true;
+    });
     // remove the old author folder if it is now empty
-    await rmdir(path.dirname(from)).catch(() => {});
+    if (moved) await rmdir(path.dirname(moved.from)).catch(() => {});
   } catch (e) {
+    // (If it stopped while saving, it may be saved or not: `finishFolderMoves` finds out.)
+    if (moved && !saving) await rename(moved.to, moved.from).catch(() => {});
     log.warn('could not move book folder', { bookId, error: String(e) });
   }
+}
+
+/** The folder a book should have by its title and author. */
+async function nextFolder(q: postgres.Sql | postgres.TransactionSql, bookId: string) {
+  const [b] = await (q as postgres.Sql)<{ title: string; author: string | null }[]>`
+    select b.title, (select a.name from book_authors ba join authors a on a.id = ba.author_id
+      where ba.book_id = b.id order by ba.position limit 1) as author
+    from books b where b.id = ${bookId}::uuid`;
+  return b && bookFolderFor(b.author ?? undefined, b.title, bookId);
+}
+
+/** Worker start: books whose folder was moved just before the server stopped, and whose row doesn't say so yet. */
+export async function finishFolderMoves(ctx: SystemCtx): Promise<number> {
+  const abs = (folder: string) => absInLibrary(ctx.config.libraryDir, folder);
+  const books = await ctx.sql<{ id: string; folder: string }[]>`select id, folder from books`;
+  let n = 0;
+  for (const b of books) {
+    if (await isThere(abs(b.folder))) continue;
+    const next = await nextFolder(ctx.sql, b.id);
+    if (!next || next === b.folder || !(await isThere(abs(next)))) continue;
+    await moveBookFolder(ctx, b.id);
+    n++;
+  }
+  if (n) log.info('finished moving book folders', { count: n });
+  return n;
 }
 
 export async function removeBookFolder(app: AppCtx, folder: string): Promise<void> {

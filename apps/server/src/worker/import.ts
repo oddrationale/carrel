@@ -731,6 +731,10 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
             ${colors.color}, ${colors.ink})`;
         await setBookAuthors(tx, bookId, parsed.authors);
       } else {
+        // (The files were copied to where it was a moment ago. The next scan tries again.)
+        const [now] = await q`
+          select 1 from books where id = ${bookId}::uuid and folder = ${folderRel} and deleted_at is null for key share`;
+        if (!now) throw new Error('The book this file belongs to was moved or removed.');
         // Fill gaps on the existing book from this edition.
         await q`update books set
             year = coalesce(year, ${meta.year ?? null}),

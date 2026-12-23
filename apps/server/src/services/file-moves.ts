@@ -1,0 +1,210 @@
+/**
+ * Moving book files on disk from one book's folder to another's so that none is ever lost, or missing where the
+ * database says it is, wherever it stops: a file first gets its new place next to the old one, then the rows
+ * change in one transaction, and only when that is saved does the old place go. Stopped before that, the old rows
+ * and places are still right; stopped after, so are the new ones. What can be left behind is a second name for a file.
+ */
+import { constants, type Stats } from 'node:fs';
+import { copyFile, link, mkdir, open, rename, rm, rmdir, stat } from 'node:fs/promises';
+import path from 'node:path';
+import type postgres from 'postgres';
+import type { AppCtx } from './context.js';
+import { absInLibrary } from './library.js';
+import { log } from '../lib/log.js';
+
+const codeOf = (e: unknown) => (e as { code?: string }).code;
+
+const statOf = (file: string): Promise<Stats | null> =>
+  stat(file).catch((e: unknown) => {
+    if (codeOf(e) === 'ENOENT' || codeOf(e) === 'ENOTDIR') return null;
+    throw e;
+  });
+
+/** Copy a file and make sure all of it is on the disk before it has its name. */
+async function copyWhole(from: string, to: string): Promise<void> {
+  const part = `${to}.part`;
+  try {
+    await copyFile(from, part, constants.COPYFILE_FICLONE);
+    const file = await open(part, 'r+');
+    await file.sync().finally(() => file.close());
+    const [a, b] = [await stat(from), await stat(part)];
+    if (a.size !== b.size) throw new Error('The copy of a book file isn’t whole.');
+    await rename(part, to);
+  } catch (e) {
+    await rm(part, { force: true });
+    throw e;
+  }
+}
+
+/** A second name for a file, or on a disk that has no such thing a copy. */
+async function linkOrCopy(from: string, to: string): Promise<void> {
+  await mkdir(path.dirname(to), { recursive: true });
+  try {
+    await link(from, to);
+  } catch (e) {
+    if (codeOf(e) === 'EEXIST' || codeOf(e) === 'ENOENT') throw e;
+    await copyWhole(from, to);
+  }
+}
+
+/** Give a file a second name in a folder: this one, or with " 2", " 3"… before the extension if it's taken. */
+export async function placeNew(src: string, dir: string, name: string): Promise<string> {
+  const ext = path.extname(name);
+  const stem = name.slice(0, name.length - ext.length);
+  for (let n = 1; ; n++) {
+    const dst = path.join(dir, n === 1 ? name : `${stem} ${n}${ext}`);
+    if (await statOf(dst)) continue;
+    try {
+      await linkOrCopy(src, dst);
+      return dst;
+    } catch (e) {
+      if (codeOf(e) !== 'EEXIST') throw e;
+    }
+  }
+}
+
+export class FileMoves {
+  /** New places, to take back when it fails */
+  private made: string[] = [];
+  /** Old places, to clear when it's saved */
+  private old: string[] = [];
+
+  constructor(private readonly root: string) {}
+
+  /**
+   * Move a file to another folder of the library, and return its path there: the one it had, or one in `spare` when
+   * something else is in the way.
+   */
+  async place(from: string, to: string, rel: string, spare: string): Promise<string> {
+    const src = absInLibrary(this.root, path.join(from, rel));
+    const file = await statOf(src);
+    if (!file) {
+      // Without the whole folder it's the disk that is missing, not a file: nothing may change then.
+      if (!(await statOf(absInLibrary(this.root, from))))
+        throw new Error(`The folder of a book is missing: ${from}`);
+      log.warn('a book file was missing before it was moved', { file: rel });
+    }
+    for (let n = 0; ; n++) {
+      const at = n === 0 ? rel : path.join(n === 1 ? spare : `${spare}-${n}`, path.basename(rel));
+      const dst = absInLibrary(this.root, path.join(to, at));
+      const there = await statOf(dst);
+      // (A move that stopped halfway may have put it there already.)
+      const same = there && there.ino === file?.ino && there.dev === file.dev;
+      if (there && !same) continue;
+      if (!file) return at;
+      if (!same) {
+        await linkOrCopy(src, dst);
+        this.made.push(dst);
+      }
+      if (src !== dst) this.old.push(src);
+      return at;
+    }
+  }
+
+  /**
+   * Copy a cover to another book's folder as `as`, where no other file has that name. Answers null when there is no
+   * file to copy: a book can do without. (A real copy, because covers are written over.)
+   */
+  async copy(from: string, to: string, rel: string, as: string): Promise<string | null> {
+    const src = absInLibrary(this.root, path.join(from, rel));
+    if (!(await statOf(src))) {
+      log.warn('a cover was missing before it was copied', { file: rel });
+      return null;
+    }
+    const dst = absInLibrary(this.root, path.join(to, as));
+    await mkdir(path.dirname(dst), { recursive: true });
+    await copyWhole(src, dst);
+    this.made.push(dst);
+    return as;
+  }
+
+  /** Give a new file (an upload) a place in a book's folder, and return its path there. */
+  async bring(src: string, folder: string, dir: string, name: string): Promise<string> {
+    const at = absInLibrary(this.root, folder);
+    const dst = await placeNew(src, path.join(at, dir), name);
+    this.made.push(dst);
+    return path.relative(at, dst);
+  }
+
+  /** Clear this file when it's saved: nothing names it any more. */
+  drop(abs: string): void {
+    this.old.push(abs);
+  }
+
+  /** Folders that end up empty go too, down to those `depth` deep: an author's (1), a book's (2), one inside it (3). */
+  private async clear(files: string[], depth: number): Promise<void> {
+    const root = path.resolve(this.root);
+    const deep = (d: string) => path.relative(root, d).split(path.sep).length;
+    const dirs = new Set<string>();
+    for (const f of files) {
+      await rm(f, { force: true }).catch((e) =>
+        log.warn('could not clear a file', { file: path.basename(f), error: String(e) }),
+      );
+      for (let d = path.dirname(f); d !== root && deep(d) >= depth; d = path.dirname(d))
+        dirs.add(d);
+    }
+    for (const d of [...dirs].sort((a, b) => b.length - a.length)) await rmdir(d).catch(() => {});
+  }
+
+  undo = (): Promise<void> => this.clear(this.made, 1);
+  finish = (): Promise<void> => this.clear(this.old, 3);
+}
+
+/** Change where files are, on disk and in the database together. */
+export async function movingFiles<T>(
+  app: AppCtx,
+  work: (tx: postgres.Sql, moves: FileMoves) => Promise<T>,
+): Promise<T> {
+  const moves = new FileMoves(app.config.libraryDir);
+  let worked = false;
+  let out: T;
+  try {
+    out = (await app.sql.begin(async (tx) => {
+      const done = await work(tx as unknown as postgres.Sql, moves);
+      worked = true;
+      return done;
+    })) as T;
+  } catch (e) {
+    // When only the last word of the database is missing, it may have been saved: then both places stay.
+    if (!worked) await moves.undo();
+    throw e;
+  }
+  await moves.finish();
+  return out;
+}
+
+/** Place an edition's files on disk in another book's folder. Files in the bucket keep their key. */
+export async function moveEditionFiles(
+  tx: postgres.Sql,
+  moves: FileMoves,
+  editionIds: string[],
+  from: string,
+  to: string,
+): Promise<void> {
+  // (Held until the end, so none of them goes to the bucket meanwhile.)
+  const files = await tx<{ id: string; rel_path: string; edition_id: string }[]>`
+    select id, rel_path, edition_id from files
+    where edition_id = any(${editionIds}::uuid[]) and object_key is null order by id for update`;
+  for (const f of files) {
+    const rel = await moves.place(from, to, f.rel_path, f.edition_id.slice(0, 8));
+    if (rel !== f.rel_path) await tx`update files set rel_path = ${rel} where id = ${f.id}::uuid`;
+  }
+}
+
+/** The same for files of summaries and notes, which are named after their item. */
+export async function moveDerivedFiles(
+  tx: postgres.Sql,
+  moves: FileMoves,
+  itemIds: string[],
+  from: string,
+  to: string,
+): Promise<void> {
+  const rows = await tx<{ id: string; item_id: string; rel_path: string }[]>`
+    select id, item_id, rel_path from derived_versions
+    where item_id = any(${itemIds}::uuid[]) and rel_path is not null order by id for update`;
+  for (const r of rows) {
+    const rel = await moves.place(from, to, r.rel_path, r.item_id.slice(0, 8));
+    if (rel !== r.rel_path)
+      await tx`update derived_versions set rel_path = ${rel} where id = ${r.id}::uuid`;
+  }
+}

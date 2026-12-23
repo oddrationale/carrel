@@ -1,6 +1,6 @@
 /**
- * A rehearsal of an update that changes the database, before it runs on a real server. This one: cards, reviews
- * and notes get owners, and everyone their own schedule per card (migration 0015).
+ * A rehearsal of an update before it runs on a real server: what one owner has, is told and can do must be the same
+ * with it as with the version before, whether or not it changes the database.
  *
  *   mise run rehearse -- <backup.dump>        on a copy of a backup
  *   mise run rehearse -- --made-up 400        on a made-up library of that many books
@@ -9,8 +9,8 @@
  * the two: every row, whose everything is, every card's schedule, reviews per card and day. Then it asks the version
  * of the server from before (--old, a git ref or a checkout; the commit this branch started from) and this one for
  * all that the owner can read, by the API and as an agent, and compares the answers; then has the owner review
- * cards, take reviews back and put cards aside in both, and compares again. It prints counts, never titles. The
- * backup is only read, and nothing here talks to a server.
+ * cards, take reviews back and put cards aside in both, and join, split, trash, restore and delete books, and
+ * compares again. It prints counts, never titles. The backup is only read, and nothing here talks to a server.
  *
  *   --old <ref or folder>   the version to compare with
  *   --books <n>             how many books to ask about one by one (default 500, spread over the library)
@@ -102,10 +102,11 @@ function oldCode(): { dir: string; name: string } {
         entries: unknown[];
       }
     ).entries.length;
-  if (count(dir) >= count(SERVER))
+  if (count(dir) > count(SERVER))
     throw new Error(
-      `${name} has the same migrations as this version. Give an earlier one with --old.`,
+      `${name} has more migrations than this version. Give an earlier one with --old.`,
     );
+  if (count(dir) === count(SERVER)) say('(There is no migration between them.)');
   return { dir, name };
 }
 
@@ -306,6 +307,47 @@ async function deeds(sql: postgres.Sql, me: string) {
   });
 }
 
+/** What the owner does with books and editions, in both. (A backup has no book files, so none are added.) */
+async function moves(sql: postgres.Sql, me: string) {
+  const books = await sql<{ id: string }[]>`
+    select b.id from books b where b.owner_id = ${me}::uuid and b.deleted_at is null and exists (
+        select 1 from editions e where e.book_id = b.id)
+      and not exists (select 1 from jobs j where j.book_id = b.id and j.status in ('queued', 'running'))
+      and not exists (select 1 from files f join editions e on e.id = f.edition_id
+        where e.book_id = b.id and f.object_key is null)
+    order by (select count(*) from derived_items i where i.book_id = b.id)
+      + (select count(*) from cards c where c.book_id = b.id) desc, md5(b.id::text) limit 24`;
+  const act = (method: string, url: string, body?: object) => ({ method, url, body });
+  const acts = [];
+  for (let i = 0; i + 5 < books.length; i += 6) {
+    const [a, b, c, d, e, f] = books.slice(i, i + 6).map((x) => x.id) as [string, ...string[]];
+    const [moved] = await sql<{ id: string }[]>`
+      select id from editions where book_id = ${b!}::uuid order by created_at, id limit 1`;
+    const others = await sql<{ id: string }[]>`
+      select id from editions where book_id = ${c!}::uuid order by created_at desc, id limit 1`;
+    acts.push(
+      act('POST', `/books/${a}/merge`, { bookIds: [b] }),
+      act('POST', `/books/${c}/merge`, { bookIds: [d], as: 'companion' }),
+      act('POST', `/editions/${moved!.id}/separate`),
+      act('DELETE', `/editions/${others[0]!.id}`),
+      act('DELETE', `/books/${e}`),
+      act('DELETE', `/books/${f}`),
+      act('POST', `/trash/${e}/restore`),
+      act('DELETE', `/trash/${f}`),
+      act('DELETE', `/books/${c}`),
+      act('POST', `/books/${a}/derived`, {
+        kind: 'summary',
+        title: 'Rehearsed',
+        format: 'markdown',
+        body: 'Short.',
+        provenance: { madeBy: 'owner' },
+      }),
+      act('POST', '/cards', { bookId: a, question: 'Rehearsed?', answer: 'Yes' }),
+    );
+  }
+  return acts;
+}
+
 // ---------------------------------------------------------------------------- the answers
 
 /** Every address and agent tool that only reads, for all there is (or `books` books of it). */
@@ -413,7 +455,12 @@ async function ask(q: Questions, name: string): Promise<Answers> {
     const p = spawn(
       process.execPath,
       ['--import', 'vite-plus/register', path.join(import.meta.dirname, 'ask.ts'), input, output],
-      { cwd: SERVER, stdio: ['ignore', 'ignore', 'inherit'] },
+      {
+        cwd: SERVER,
+        stdio: ['ignore', 'ignore', 'inherit'],
+        // (Warnings name files and books.)
+        env: { ...process.env, LOG_LEVEL: 'error' },
+      },
     );
     p.on('exit', (code) =>
       code === 0 ? resolve() : reject(new Error(`Asking the ${name} version failed.`)),
@@ -456,8 +503,16 @@ function settle(a: { status: number; body: any }) {
   return a;
 }
 
-function compareAnswers(was: Answers, is: Answers, but: string[] = []) {
+function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: Set<string>) {
   const all = Object.keys(was);
+  // (What each version made anew has an id of its own, and a cover's address says when the book was changed.)
+  const sameNew = (a: Answers) =>
+    JSON.parse(
+      JSON.stringify(a)
+        .replace(UUID, (id) => (known!.has(id) ? id : 'a new one'))
+        .replace(/(\/cover\?v=)\d+/g, '$1'),
+    ) as Answers;
+  if (known) [was, is] = [sameNew(was), sameNew(is)];
   let same = 0;
   const errors = new Map<string, number>();
   const found = new Map<string, { count: number; first: string }>();
@@ -469,7 +524,7 @@ function compareAnswers(was: Answers, is: Answers, but: string[] = []) {
     const d = differences(settle(a), settle(b)).filter((x) => !but.some((e) => x.at.endsWith(e)));
     if (!d.length) {
       same++;
-      if (a.status !== 200)
+      if (a.status >= 300)
         errors.set(`${kindOf(q)}: ${a.status}`, (errors.get(`${kindOf(q)}: ${a.status}`) ?? 0) + 1);
       continue;
     }
@@ -575,6 +630,19 @@ try {
       ['.updatedAt'],
     );
     await compareStudy(before.sql, after.sql, me.id);
+
+    const changes = await moves(before.sql, me.id);
+    say(
+      `\nAfter ${n(changes.length)} times joining, splitting, trashing, restoring and deleting books, made with each version`,
+    );
+    const known = new Set(JSON.stringify([was, q, changes]).match(UUID));
+    const [wasThen, isThen] = await both({ acts: changes });
+    const worked = Object.entries(wasThen).filter(
+      ([k, a]) => k.startsWith('act ') && typeof a === 'object' && a.status < 300,
+    );
+    say(`  (${n(worked.length)} of them worked in the version before.)`);
+    const clocks = ['updated', 'created', 'added', 'trashed', 'lastUsed'].map((c) => `.${c}At`);
+    compareAnswers(wasThen, isThen, [...clocks, '.deleteAfter'], known);
 
     if (opts.times) {
       say('\nHow long it takes, in ms (median of 15, one at a time)');

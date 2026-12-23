@@ -2,6 +2,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { cors } from 'hono/cors';
+import { HTTPException } from 'hono/http-exception';
 import {
   API_LEVEL,
   API_LEVEL_HEADER,
@@ -195,7 +196,7 @@ export function createApp(ctx: AppCtx) {
     if (pgCode === '22P02') {
       return c.json({ error: { code: 'invalid_request', message: 'Invalid id.' } }, 400);
     }
-    if (err instanceof SyntaxError) {
+    if (err instanceof SyntaxError || (err instanceof HTTPException && err.status === 400)) {
       return c.json({ error: { code: 'invalid_json', message: 'Malformed JSON body.' } }, 400);
     }
     log.error('unhandled error', {

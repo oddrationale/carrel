@@ -224,3 +224,31 @@ export async function keepOwn(tx: Tx, moves: FileMoves, book: LockedBook): Promi
     });
   return kept;
 }
+
+/**
+ * A book becomes `person`'s own, who had added files to it. Those nobody else sees go on in a book of their own: in
+ * the shared one, everyone would see them now. Their notes and cards stay, since the book does.
+ */
+export async function keepUnshared(
+  tx: Tx,
+  moves: FileMoves,
+  book: LockedBook,
+  person: string,
+): Promise<Kept | null> {
+  const editions = (
+    await tx<{ id: string }[]>`
+      select id from editions where book_id = ${book.id}::uuid and added_by = ${person}::uuid and shared_at is null
+      order by created_at`
+  ).map((e) => e.id);
+  if (!editions.length) return null;
+  const to = await sameBookFor(tx, moves, book, person);
+  await takeEditions(tx, moves, editions, book, to);
+  await tx`
+    update derived_items i set ${leaveOut(tx, editions, false)}
+    where i.book_id = ${book.id}::uuid and i.owner_id = ${person}::uuid`;
+  await tx`
+    update cards c set source = c.source - 'locator' from decks d
+    where d.id = c.deck_id and c.book_id = ${book.id}::uuid and d.owner_id = ${person}::uuid
+      and c.source->'locator'->>'editionId' = any(${editions}::text[])`;
+  return { person, bookId: to.id };
+}

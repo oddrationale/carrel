@@ -205,7 +205,7 @@ describe('0018', () => {
     expect(folders).toEqual([]);
     let added = 0;
     for (const [table, names] of Object.entries(NEW))
-      for (const row of after[table]!)
+      for (const row of after[table] as Record<string, unknown>[])
         for (const name of names) {
           expect(row[name], `${table}.${name}`).toBe(name === 'mailed' ? false : null);
           delete row[name];

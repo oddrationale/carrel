@@ -9,8 +9,10 @@ import { auth, Client, StreamableHTTPClientTransport } from '@modelcontextprotoc
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
-import type { AppCtx } from '../src/services/context.js';
-import { system } from './people.js';
+import { hashToken, newToken } from '../src/lib/auth.js';
+import { forPerson, type AppCtx } from '../src/services/context.js';
+import { bringBack, personById, removePerson } from '../src/services/people.js';
+import { addAccount, system } from './people.js';
 import { pruneOAuth } from '../src/services/oauth.js';
 import { oauthClient, redirectAllowed } from '../src/services/oauth-clients.js';
 
@@ -704,4 +706,46 @@ it('works from start to finish with the MCP SDK’s own client', async () => {
   expect(store.tokens.access_token).not.toBe(first);
   await client.close();
   expect(await connections()).toMatchObject([{ name: 'Claude Code', kind: 'app' }]);
+});
+
+describe('someone who is removed', () => {
+  it('has no connections any more, nor any on their way, also once they are back', async () => {
+    // Whoever is signed in here becomes a member, of a server that someone else runs.
+    const [me] = await ctx.sql<{ id: string }[]>`
+      update users set role = 'member' where role = 'owner' returning id`;
+    const ahab = forPerson(ctx, (await personById(ctx, await addAccount(ctx, 'Ahab')))!);
+    await ctx.sql`update users set role = 'owner' where id = ${ahab.viewer.userId}`;
+    const runs = { ...ahab, viewer: { ...ahab.viewer, role: 'owner' as const } };
+    const nothing = async () => {
+      for (const t of ['access_tokens', 'oauth_codes', 'oauth_tokens'])
+        expect(await ctx.sql`select 1 from ${ctx.sql(t)}`, t).toHaveLength(0);
+    };
+
+    const t = await connection();
+    const waiting = await code();
+    expect((await ping(t.access_token)).status).toBe(200);
+    await removePerson(runs, me!.id);
+    await nothing();
+    const gone = async () => {
+      expect((await ping(t.access_token)).status).toBe(401);
+      expect((await renew(t.refresh_token)).json.error).toBe('invalid_grant');
+      expect((await exchange(waiting)).json.error).toBe('invalid_grant');
+      expect((await decide(params())).status).toBe(401);
+    };
+    await gone();
+    await bringBack(runs, me!.id);
+    await gone();
+
+    // While an app is just being connected.
+    for (let i = 0; i < 6; i++) {
+      session = newToken();
+      await ctx.sql`insert into sessions (user_id, token_hash, kind)
+        values (${me!.id}, ${hashToken(session)}, 'device')`;
+      const c = await code();
+      const later = new Promise((r) => setTimeout(r, i * 2));
+      await Promise.all([exchange(c), later.then(() => removePerson(runs, me!.id))]);
+      await nothing();
+      await bringBack(runs, me!.id);
+    }
+  });
 });

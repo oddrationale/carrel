@@ -50,8 +50,15 @@ export function cleanUploadName(name: string): string {
   return base.length > 200 ? base.slice(0, 160) + path.extname(base).slice(0, 40) : base;
 }
 
-/** What members are sending right now, in bytes by person: not on record yet. */
-const arriving = new Map<string, number>();
+/** What members who are sending something have waiting, by person: `kept` is on disk, `coming` isn't yet. */
+interface Waiting {
+  uploads: number;
+  kept: number;
+  coming: number;
+  /** How many came in since; for noticing one that did while the disk was looked at */
+  came: number;
+}
+const waitingOf = new Map<string, Waiting>();
 
 /** Whose the uploads on disk are, by file name. What is on record doesn't change, so each is read once. */
 let seen = new Map<string, { userId?: string; sizeBytes?: number }>();
@@ -62,7 +69,10 @@ async function waitingBytes(dir: string, userId: string): Promise<number> {
   for (const n of await readdir(dir)) {
     if (!n.endsWith('.json')) continue;
     const meta =
-      seen.get(n) ?? (await readFile(path.join(dir, n), 'utf8').then(JSON.parse, () => null));
+      seen.get(n) ??
+      (await readFile(path.join(dir, n), 'utf8')
+        .then(JSON.parse)
+        .catch(() => null));
     if (meta) now.set(n, { userId: meta.userId, sizeBytes: meta.sizeBytes });
   }
   seen = now;
@@ -73,19 +83,29 @@ async function waitingBytes(dir: string, userId: string): Promise<number> {
 }
 
 /** For a member's upload: `room` is asked as it grows, and fails when it would take too much. */
-async function memberLimits(ctx: PersonCtx, dir: string) {
+function memberLimits(ctx: PersonCtx, dir: string) {
   const { userId } = ctx.viewer;
-  const waiting = await waitingBytes(dir, userId);
+  const w = waitingOf.get(userId) ?? { uploads: 0, kept: 0, coming: 0, came: 0 };
+  waitingOf.set(userId, w);
+  w.uploads++;
   let counted = 0;
   let looked = -Infinity;
-  const count = (bytes: number) => {
-    counted += bytes;
-    arriving.set(userId, (arriving.get(userId) ?? 0) + bytes);
+  const look = async () => {
+    const { came } = w;
+    const kept = await waitingBytes(dir, userId);
+    if (came === w.came) w.kept = kept;
   };
+  const first = look();
+  first.catch(() => {});
+  const full = () => w.kept + w.coming > LIMITS.waitingBytes;
   return {
     room: async (bytes: number) => {
-      count(bytes);
-      if (waiting + arriving.get(userId)! > LIMITS.waitingBytes)
+      counted += bytes;
+      w.coming += bytes;
+      await first;
+      // (Some may have been added to the library since.)
+      if (full()) await look();
+      if (full())
         throw new HttpError(
           413,
           'too_much_waiting',
@@ -101,9 +121,14 @@ async function memberLimits(ctx: PersonCtx, dir: string) {
           'The server’s disk is nearly full, so it takes no new files. Tell whoever runs it.',
         );
     },
-    done: () => {
-      count(-counted);
-      if (!arriving.get(userId)) arriving.delete(userId);
+    /** It's on disk now, or it stopped. */
+    done: (kept: boolean) => {
+      w.coming -= counted;
+      if (kept) {
+        w.kept += counted;
+        w.came++;
+      }
+      if (!--w.uploads) waitingOf.delete(userId);
     },
   };
 }
@@ -122,7 +147,7 @@ export async function receiveUpload(
   const partial = path.join(dir, `${id}.partial`);
   const hash = createHash('sha256');
   let size = 0;
-  const limits = ctx.viewer.role === 'owner' ? null : await memberLimits(ctx, dir);
+  const limits = ctx.viewer.role === 'owner' ? null : memberLimits(ctx, dir);
   const meter = new Transform({
     transform(chunk: Buffer, _enc, cb) {
       size += chunk.length;
@@ -141,36 +166,40 @@ export async function receiveUpload(
       limits.room(chunk.length).then(() => cb(null, chunk), cb);
     },
   });
+  let kept = false;
   try {
-    await pipeline(
-      Readable.fromWeb(body as unknown as WebReadableStream<Uint8Array>),
-      meter,
-      createWriteStream(partial, { mode: 0o600 }),
+    try {
+      await pipeline(
+        Readable.fromWeb(body as unknown as WebReadableStream<Uint8Array>),
+        meter,
+        createWriteStream(partial, { mode: 0o600 }),
+      );
+    } catch (e) {
+      await rm(partial, { force: true });
+      if (e instanceof HttpError) throw e;
+      throw badRequest('The upload didn’t finish. Try again.', 'upload_failed');
+    }
+    if (size === 0) {
+      await rm(partial, { force: true });
+      throw badRequest('That file is empty.');
+    }
+    const sha256 = hash.digest('hex');
+    await rename(partial, path.join(dir, id));
+    await writeFile(
+      path.join(dir, `${id}.json`),
+      JSON.stringify({
+        name,
+        sizeBytes: size,
+        sha256,
+        userId: ctx.viewer.userId,
+        createdAt: new Date().toISOString(),
+      }),
     );
-  } catch (e) {
-    await rm(partial, { force: true });
-    if (e instanceof HttpError) throw e;
-    throw badRequest('The upload didn’t finish. Try again.', 'upload_failed');
+    kept = true;
+    return { id, name, sizeBytes: size, sha256 };
   } finally {
-    limits?.done();
+    limits?.done(kept);
   }
-  if (size === 0) {
-    await rm(partial, { force: true });
-    throw badRequest('That file is empty.');
-  }
-  const sha256 = hash.digest('hex');
-  await rename(partial, path.join(dir, id));
-  await writeFile(
-    path.join(dir, `${id}.json`),
-    JSON.stringify({
-      name,
-      sizeBytes: size,
-      sha256,
-      userId: ctx.viewer.userId,
-      createdAt: new Date().toISOString(),
-    }),
-  );
-  return { id, name, sizeBytes: size, sha256 };
 }
 
 /** A file the viewer sent. */

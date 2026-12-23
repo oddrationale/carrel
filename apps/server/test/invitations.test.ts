@@ -333,7 +333,7 @@ describe('the address of an invitation', () => {
 
   it('gets one invitation at a time, also when two are made at once', async () => {
     const both = await Promise.all([1, 2].map(() => send({ name: 'Q', email: QUEEQUEG })));
-    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(both.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 409]);
     expect(both.find((r) => r.status === 409)!.code).toBe('already_invited');
     expect((await people()).invitations).toHaveLength(1);
   });
@@ -412,7 +412,7 @@ describe('the address of an invitation', () => {
       accept(a.code, { emailCode: pa }),
       accept(b.code, { emailCode: pb }),
     ]);
-    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(both.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 409]);
     expect(await count()).toBe(4);
   });
 });
@@ -512,7 +512,9 @@ describe('without settings for email', () => {
 // ---------------------------------------------------------------------------- passwords off
 
 describe('with passwords turned off', () => {
-  beforeEach(async () => void (await passwordsOff()));
+  beforeEach(async () => {
+    await passwordsOff();
+  });
 
   it('needs an address that is shown to be theirs, and takes no password', async () => {
     const { code } = await invited();

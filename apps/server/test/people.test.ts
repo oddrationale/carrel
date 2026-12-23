@@ -375,7 +375,7 @@ describe('while someone is removed', () => {
 // ---------------------------------------------------------------------------- bringing back
 
 /** Everything of everyone's, without what ending the sign-ins and stopping what waits changes. */
-async function kept() {
+async function kept(): Promise<Record<string, any>> {
   const {
     sessions: _s,
     access_tokens: _a,

@@ -17,6 +17,7 @@ import { deleteBook } from './catalog.js';
 import { forgetNotes } from './derived.js';
 import { dropEdition } from './editions.js';
 import { movingFiles } from './file-moves.js';
+import { keepUnshared } from './keep-own.js';
 import { clearRemovedFolder, lockBooks, writeBookJson } from './library.js';
 import { KEPT_DAYS } from './people.js';
 import { READ_ALONG, TRANSCRIPT } from '../db/schema.js';
@@ -91,18 +92,21 @@ async function passOnBooks(ctx: SystemCtx, id: string): Promise<void> {
   const shared = await ctx.sql<{ id: string }[]>`
     select id from books where owner_id = ${id}::uuid and shared_at is not null and deleted_at is null`;
   for (const { id: book } of shared) {
-    await ctx.sql.begin(async (tx) => {
+    const kept = await movingFiles(ctx, async (tx, moves) => {
       const b = (await lockBooks(tx, book)).get(book);
-      if (!b?.shared_at || b.deleted_at || b.owner_id !== id) return;
+      if (!b?.shared_at || b.deleted_at || b.owner_id !== id) return null;
       const [to] = await tx<{ id: string }[]>`select id from users where role = 'owner'`;
+      const own = await keepUnshared(tx, moves, b, to!.id);
       await tx`update books set owner_id = ${to!.id}::uuid where id = ${book}::uuid`;
-      // What the new owner had added to it comes with their book now.
+      // What the new owner had shared on it comes with their book now.
       await tx`update editions set added_by = null, shared_at = null, hidden_at = null
         where book_id = ${book}::uuid and added_by = ${to!.id}::uuid`;
       await tx`update derived_items set owner_id = ${to!.id}::uuid
         where book_id = ${book}::uuid and owner_id = ${id}::uuid and kind in (${TRANSCRIPT}, ${READ_ALONG})`;
+      return own;
     });
     await noteInFolder(ctx, book);
+    if (kept) await noteInFolder(ctx, kept.bookId);
   }
 }
 

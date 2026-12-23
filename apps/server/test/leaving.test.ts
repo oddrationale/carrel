@@ -1,0 +1,372 @@
+/**
+ * What becomes of everything of someone who was removed 30 days ago: what they shared stays, all else of theirs is
+ * deleted, nothing of anyone else's is touched, and it can stop anywhere and go on later. (Removing someone and
+ * bringing them back: people.test.ts.)
+ */
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type postgres from 'postgres';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { SystemCtx } from '../src/services/context.js';
+import { FileMoves } from '../src/services/file-moves.js';
+import { deleteLeftPeople, sweepFolders } from '../src/services/leaving.js';
+import { bringBack, removePerson } from '../src/services/people.js';
+import { hideEdition, shareBook, shareEdition } from '../src/services/sharing.js';
+import { moveToBucket } from '../src/services/storage.js';
+import { runScan } from '../src/worker/index.js';
+import { addTo, filesAreRight, finds, place, rowsAreRight, shelfOf, sweep } from './added-world.js';
+import {
+  asOther,
+  asOwner,
+  asThird,
+  ctx,
+  everyRow,
+  library,
+  other,
+  owner,
+  sendEpub,
+  settle,
+  third,
+} from './access-world.js';
+import { added, s3, start, useWorld } from './files-apart.js';
+import { MARK } from './full-library.js';
+import { epub } from './make-epub.js';
+import { system } from './people.js';
+
+useWorld('leaving');
+
+/** A book of Pip's that they shared, one that they didn't, and one in the trash that was shared. */
+let gift: string;
+let own: string;
+let trashed: string;
+let ownFolder: string;
+
+const newBook = async (as: typeof asOther, title: string) =>
+  (await as('POST', '/books', { files: [await sendEpub(as, title)] })).book.id as string;
+const folderOf = async (book: string) => {
+  const [b] = await ctx.sql<{ folder: string }[]>`select folder from books where id = ${book}`;
+  return path.join(ctx.config.libraryDir, b!.folder);
+};
+
+/** Everyone's things on the owner's shared book (added-world.ts), and on Pip's. */
+async function prepare(where: 'on disk' | 'in the bucket') {
+  await start(where);
+  gift = await newBook(asOther, 'The Gift');
+  own = await newBook(asOther, 'The Secret');
+  trashed = await newBook(asOther, 'The Regret');
+  await shareBook(other.ctx, gift);
+  await shareBook(other.ctx, trashed);
+  ownFolder = await folderOf(own);
+  const [e] = await ctx.sql<{ id: string }[]>`select id from editions where book_id = ${gift}`;
+  // Pip's own on it.
+  await asOther('PUT', `/progress/${e!.id}`, place(e!.id, 0.4));
+  await asOther('POST', '/cards', { bookId: gift, question: 'Pip asks?', answer: 'Yes' });
+  const notes = (title: string) => ({
+    kind: 'summary',
+    title,
+    format: 'markdown',
+    body: title,
+    provenance: { madeBy: 'owner' },
+  });
+  await asOther('POST', `/books/${gift}/derived`, notes('Pip on the gift'));
+  await asOther('POST', `/books/${own}/derived`, notes('Pip on the secret'));
+  // Someone else's on it: files, one of them shared, a place, a card, notes and a shelf.
+  const shown = await addTo(asThird, gift, 'g.mp3', 'Daggoo aloud');
+  await shareEdition(third.ctx, shown, true);
+  await addTo(asThird, gift, 'h.epub', 'Daggoo’s draft', { extent: 'companion' });
+  await asThird('PUT', `/progress/${e!.id}`, place(e!.id, 0.7));
+  await asThird('POST', '/cards', { bookId: gift, question: 'Daggoo asks?', answer: 'Yes' });
+  await asThird('POST', `/books/${gift}/derived`, notes('Daggoo on the gift'));
+  // The owner's: a file everyone sees, one they kept to themselves with a card and notes about it, and a place.
+  const aloud = await addTo(asOwner, gift, 'i.mp3', 'Ishmael aloud');
+  await shareEdition(owner.ctx, aloud, true);
+  const draft = await addTo(asOwner, gift, 'j.epub', 'Ishmael’s draft', { extent: 'companion' });
+  await asOwner('POST', '/cards', {
+    bookId: gift,
+    question: 'Ishmael asks?',
+    answer: 'Yes',
+    source: { label: 'One', locator: { editionId: draft, fraction: 0.1 } },
+  });
+  await asOwner('POST', `/books/${gift}/derived`, {
+    ...notes('Ishmael on the draft'),
+    sources: [draft],
+    scope: { editionId: draft, chapter: 'One' },
+  });
+  await asOwner('PUT', `/progress/${e!.id}`, place(e!.id, 0.9));
+  // One of Pip's on the owner's book that the owner had hidden from the others.
+  await hideEdition(owner.ctx, added.copy, true);
+  await asOther('DELETE', `/books/${trashed}`);
+  if (where === 'in the bucket') {
+    await moveToBucket(system(ctx), { settleMs: -1000 });
+    await sweep();
+  }
+  await settle();
+}
+
+const removedFor = async (days: number) => {
+  await removePerson(owner.ctx, other.id);
+  await ctx.sql`update users set removed_at = now() - make_interval(days => ${days}) where id = ${other.id}`;
+};
+const run = (sql?: postgres.Sql) =>
+  deleteLeftPeople(sql ? ({ ...system(ctx), sql } as SystemCtx) : system(ctx));
+
+/** What the two who stay find: everything of their own as it was, and Pip's shared things. */
+async function whatStays() {
+  await settle();
+  await filesAreRight({ s3 });
+  await rowsAreRight();
+  const all = await everyRow();
+  for (const [table, rows] of Object.entries(all)) expect(rows, table).not.toContain(other.id);
+  expect(existsSync(ownFolder)).toBe(false);
+  expect((await ctx.sql`select 1 from removed_folders`).length).toBe(0);
+
+  const [nights, theGift] = [
+    await finds(asOwner, library.book),
+    await finds(asOwner, gift),
+  ] as const;
+  // On the owner's book: Pip's shared files, with the transcript and all read-along. Not Pip's draft, notes or cards.
+  expect(nights.files).toEqual(
+    [
+      `${MARK} Nights`,
+      `${MARK} Nights again`,
+      `${MARK} Nights by ear`,
+      'Pip aloud',
+      'Pip’s copy',
+    ].sort(),
+  );
+  expect(nights.made).toContain('About Pip’s reading');
+  expect(nights.made.join()).not.toMatch(/Pip’s (notes|thoughts)/);
+  expect(nights.pairs).toBe(4);
+  expect(nights.cards).toContain('Who reads?');
+  expect(nights.places['Pip aloud']).toBe(0.7);
+  expect(nights.chosen).toContain('Pip’s copy');
+  // Pip's book is the owner's now, with what they had shared on it. Daggoo's private file isn't shown to them.
+  expect(theGift.files).toEqual(['Daggoo aloud', 'Ishmael aloud', 'The Gift']);
+  expect(theGift.places['The Gift']).toBe(0.9);
+  expect(theGift.made).toEqual(['Ishmael on the draft']);
+  expect(theGift.cards).toEqual(['Ishmael asks?']);
+  // What the owner had kept to themselves on it is in a book of their own, and nothing points there from the old one.
+  const [apart] = await ctx.sql<{ book: string; edition: string }[]>`
+    select book_id as book, id as edition from editions where title = 'Ishmael’s draft'`;
+  expect(apart!.book).not.toBe(gift);
+  expect((await finds(asOwner, apart!.book)).files).toEqual(['Ishmael’s draft']);
+  expect(await finds(asThird, apart!.book)).toBe('404');
+  const pointing = await ctx.sql`
+    select c.id from cards c where c.book_id = ${gift} and c.source::text like ${`%${apart!.edition}%`}
+    union all select id from derived_items where book_id = ${gift}
+      and (sources::text like ${`%${apart!.edition}%`} or scope::text like ${`%${apart!.edition}%`})`;
+  expect(pointing).toHaveLength(0);
+  expect(await shelfOf(asOwner)).toMatchObject({
+    books: ['The Gift', 'The Gift', `${MARK} Days`, `${MARK} Nights`],
+    trash: [`${MARK} Lost`],
+  });
+
+  const daggoo = await finds(asThird, gift);
+  expect(daggoo.files).toEqual(['Daggoo aloud', 'Daggoo’s draft', 'Ishmael aloud', 'The Gift']);
+  expect(daggoo.made).toEqual(['Daggoo on the gift']);
+  expect(daggoo.cards).toEqual(['Daggoo asks?']);
+  expect(daggoo.places['The Gift']).toBe(0.7);
+  expect(await finds(asThird, library.book)).toMatchObject({
+    shelves: ['Daggoo’s shelf'],
+    chosen: ['Pip aloud'],
+  });
+  const owners = await ctx.sql<{ title: string; owner_id: string; added_by: string | null }[]>`
+    select e.title, b.owner_id, e.added_by from editions e join books b on b.id = e.book_id
+    where e.title in ('The Gift', 'Ishmael aloud', 'Pip aloud', 'Pip’s copy', 'Daggoo aloud') order by e.title`;
+  expect(owners.every((o) => o.owner_id === owner.id)).toBe(true);
+  expect(owners.filter((o) => o.added_by).map((o) => o.title)).toEqual(['Daggoo aloud']);
+}
+/** Ebooks and audio that stay: five of the owner's, two that were Pip's on them, five on the gift. */
+const FILES = 12;
+
+describe.each(['on disk', 'in the bucket'] as const)(
+  'thirty days after, with files %s',
+  (where) => {
+    beforeEach(() => prepare(where));
+
+    it('what they shared stays, all else of theirs goes, and the others keep everything', async () => {
+      await removedFor(31);
+      expect(await run()).toBe(1);
+      await whatStays();
+      const files = await ctx.sql`select 1 from files`;
+      expect(files).toHaveLength(FILES);
+      if (where === 'in the bucket') {
+        await sweep();
+        expect(s3.objects.size).toBe(FILES);
+        await filesAreRight({ s3 });
+      }
+      // Doing it again finds nothing to do.
+      const before = await everyRow();
+      expect(await run()).toBe(0);
+      expect(await everyRow()).toEqual(before);
+    });
+
+    it('stopped at any question to the database, loses nothing of the others’, and goes on the next day', async () => {
+      await removedFor(31);
+      const others = async () =>
+        ctx.sql`select 'card' as what, c.question as name from cards c join decks d on d.id = c.deck_id where d.owner_id <> ${other.id}
+        union all select 'notes', title from derived_items where owner_id <> ${other.id} and kind = 'summary'
+        union all select 'place', user_id::text || edition_id from progress where user_id <> ${other.id}
+        union all select 'shelf', shelf_id::text || book_id from shelf_books sb join shelves s on s.id = sb.shelf_id where s.user_id <> ${other.id}
+        union all select 'file', e.title from editions e join books b on b.id = e.book_id
+          where coalesce(e.added_by, b.owner_id) <> ${other.id} and e.title not like 'Pip%' and e.title <> 'The Gift' order by 1, 2`;
+      const had = [...(await others())];
+      let stops = 0;
+      for (let n = 1; n < 400; n++) {
+        // Each day it gets one question further than the day before, from where it was.
+        const gone = await run(failingAt(n)).catch(() => 0);
+        await filesAreRight({ strays: true, s3 });
+        await rowsAreRight();
+        expect([...(await others())]).toEqual(had);
+        if (gone) break;
+        stops++;
+        expect((await ctx.sql`select 1 from users where id = ${other.id}`).length).toBe(1);
+      }
+      expect(stops).toBeGreaterThan(15);
+      await sweepFolders(system(ctx));
+      await whatStays();
+    });
+  },
+);
+
+/** A database that fails at the `n`th thing asked, in a transaction or not. */
+function failingAt(n: number): postgres.Sql {
+  let asked = 0;
+  const counting = <T extends object>(on: T): T =>
+    new Proxy(on, {
+      apply(t, self, args) {
+        // (Only whole questions: names and pieces of one are asked for in passing.)
+        const text = Array.isArray(args[0]) && 'raw' in args[0] ? args[0].join('').trim() : '';
+        if (/^(select|update|insert|delete)\b/.test(text) && ++asked === n)
+          return Promise.reject(new Error('Stopped here.'));
+        return Reflect.apply(t as never, self, args);
+      },
+      get: (t, key) =>
+        key === 'begin'
+          ? (work: (tx: object) => unknown) =>
+              (t as unknown as postgres.Sql).begin((tx) => work(counting(tx)))
+          : Reflect.get(t, key),
+    });
+  return counting(ctx.sql);
+}
+
+describe('the thirty days', () => {
+  beforeEach(() => prepare('on disk'));
+
+  it('are thirty whole days, and nothing goes before', async () => {
+    await removedFor(29);
+    const before = await everyRow();
+    expect(await run()).toBe(0);
+    expect(await everyRow()).toEqual(before);
+    await ctx.sql`update users set removed_at = now() - interval '30 days' + interval '1 minute' where id = ${other.id}`;
+    expect(await run()).toBe(0);
+    await ctx.sql`update users set removed_at = now() - interval '30 days' - interval '1 second' where id = ${other.id}`;
+    expect(await run()).toBe(1);
+  });
+
+  it('are nobody’s who is still here, or was brought back', async () => {
+    expect(await run()).toBe(0);
+    await removedFor(29);
+    await bringBack(owner.ctx, other.id);
+    expect(await run()).toBe(0);
+    expect((await ctx.sql`select 1 from users`).length).toBe(3);
+  });
+
+  it('leave their books alone in the trash until then, and out of the way of the server’s', async () => {
+    await removedFor(5);
+    await ctx.sql`update books set deleted_at = now() - interval '20 days' where id = ${trashed}`;
+    expect((await ctx.sql`select 1 from books where id = ${trashed}`).length).toBe(1);
+    expect((await shelfOf(asOwner)).trash).toEqual([`${MARK} Lost`]);
+  });
+
+  it('end for each person apart: one who can’t be deleted yet doesn’t keep the others', async () => {
+    await removedFor(40);
+    await removePerson(owner.ctx, third.id);
+    await ctx.sql`update users set removed_at = now() - interval '31 days' where id = ${third.id}`;
+    // Something of Pip's can't be deleted.
+    await ctx.sql.unsafe(`create function stay() returns trigger language plpgsql as $$ begin
+      if old.id = '${own}' then raise exception 'Not now.'; end if; return old; end $$;
+      create trigger stay before delete on books for each row execute function stay()`);
+    try {
+      expect(await run()).toBe(1);
+      expect(
+        (await ctx.sql`select id from users where id <> ${owner.id}`).map((u) => u.id),
+      ).toEqual([other.id]);
+      await filesAreRight({ strays: true, s3 });
+      expect(existsSync(ownFolder)).toBe(true);
+    } finally {
+      await ctx.sql.unsafe('drop trigger stay on books; drop function stay()');
+    }
+    expect(await run()).toBe(1);
+    await settle();
+    await filesAreRight({ s3 });
+    await rowsAreRight();
+  });
+});
+
+describe('folders', () => {
+  beforeEach(() => prepare('on disk'));
+
+  it('of theirs that can’t be cleared at once are cleared another day', async () => {
+    await removedFor(31);
+    // The disk refuses.
+    chmodSync(ownFolder, 0o500);
+    try {
+      expect(await run()).toBe(1);
+      expect(existsSync(ownFolder)).toBe(true);
+      expect(await ctx.sql`select folder from removed_folders`).toHaveLength(1);
+      await sweepFolders(system(ctx));
+      expect(existsSync(ownFolder)).toBe(true);
+    } finally {
+      chmodSync(ownFolder, 0o700);
+    }
+    await sweepFolders(system(ctx));
+    await whatStays();
+  });
+
+  it('are left alone when a book has them now', async () => {
+    const [b] = await ctx.sql<{ folder: string }[]>`select folder from books where id = ${own}`;
+    const author = path.dirname(b!.folder);
+    await ctx.sql`insert into removed_folders (folder) values (${b!.folder}), (${author}), ('Nobody/Here')`;
+    await sweepFolders(system(ctx));
+    expect(existsSync(ownFolder)).toBe(true);
+    expect(await ctx.sql`select 1 from removed_folders`).toHaveLength(0);
+    await filesAreRight({ s3 });
+  });
+
+  it('they had as sources stay as they are, and can be someone else’s then', async () => {
+    const dir = path.join(ctx.config.sourcesDir, 'pip');
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'sea.epub');
+    const bytes = epub('The Sea', 'A. Sailor', ['Wet.']);
+    writeFileSync(file, bytes);
+    const source = await asOwner('POST', '/sources', { path: 'pip', personId: other.id });
+    expect(source.person).toEqual({ id: other.id, name: other.name, removed: false });
+    await runScan(system(ctx), null, source.id);
+    expect((await shelfOf(asOther)).books).toContain('The Sea');
+    await removedFor(31);
+    expect(await run()).toBe(1);
+    expect(existsSync(file)).toBe(true);
+    expect((await asOwner('GET', '/sources')).map((s: any) => s.id)).not.toContain(source.id);
+    expect(await ctx.sql`select 1 from source_files where path like ${`${dir}%`}`).toHaveLength(0);
+    // The same folder, for the third.
+    const again = await asOwner('POST', '/sources', { path: 'pip', personId: third.id });
+    await runScan(system(ctx), null, again.id);
+    expect((await shelfOf(asThird)).books).toContain('The Sea');
+    expect((await shelfOf(asOwner)).books).not.toContain('The Sea');
+  });
+});
+
+describe('when the server dies before the files are cleared', () => {
+  it('every file is where the library says, and their own folders are cleared later', async () => {
+    await prepare('on disk');
+    await removedFor(31);
+    vi.spyOn(FileMoves.prototype as any, 'clear').mockResolvedValue(undefined);
+    expect(await run()).toBe(1);
+    vi.restoreAllMocks();
+    await sweepFolders(system(ctx));
+    await filesAreRight({ strays: true, s3 });
+    await rowsAreRight();
+    expect(existsSync(ownFolder)).toBe(false);
+  });
+});

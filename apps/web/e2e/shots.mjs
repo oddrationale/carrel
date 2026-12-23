@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_CORE ?? 'playwright-core');
+const { chromium, devices } = require(process.env.PLAYWRIGHT_CORE ?? 'playwright-core');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BASE = process.env.BASE ?? 'http://localhost:5173';
 const EMAIL = process.env.EMAIL ?? 'owner@carrel.local';
@@ -142,6 +142,28 @@ await seed.context().close();
   await shot(setup, '02b-setup-errors');
   await setup.context().close();
 }
+
+await check(
+  'Android welcome explains installation and lets you copy the server address',
+  async () => {
+    const context = await browser.newContext({
+      ...devices['Pixel 7'],
+      storageState: await session(),
+      permissions: ['clipboard-read', 'clipboard-write'],
+    });
+    try {
+      const phone = await context.newPage();
+      await phone.goto(`${BASE}/welcome`);
+      await phone.getByRole('heading', { name: 'Get the Android app' }).waitFor();
+      await phone.getByText(/Allow from this source/).waitFor();
+      await phone.getByRole('button', { name: 'Copy the server address' }).click();
+      const copied = await phone.evaluate(() => navigator.clipboard.readText());
+      assert(copied === new URL(BASE).origin, 'The clipboard does not contain the server address');
+    } finally {
+      await context.close();
+    }
+  },
+);
 
 // ------------------------------------------------------------------------------------- desktop tour
 const page = await newPage();

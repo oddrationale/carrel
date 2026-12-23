@@ -113,11 +113,13 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+const { CSP } = await import(join(repo, 'apps/server/src/api/csp.ts'));
+
 /**
- * Serve dist/ at /reader/, data/test-books at /books/, and `files` (path to body) made by a test.
- * `requests` lists the path of every request.
+ * Serve dist/ at /reader/, data/test-books at /books/, and `files` (path to body) made by a test, with
+ * the server's own content policy (null for none). `requests` lists the path of every request.
  */
-export async function serve({ files = {}, headers = {} } = {}) {
+export async function serve({ files = {}, headers = {}, policy = CSP } = {}) {
   assert.ok(
     existsSync(join(pkg, 'dist/reader.html')),
     'dist/reader.html missing: run `pnpm build` first',
@@ -134,6 +136,7 @@ export async function serve({ files = {}, headers = {} } = {}) {
       body = readFileSync(file);
     res.writeHead(body === undefined ? 404 : 200, {
       'content-type': MIME[extname(path)] ?? 'application/octet-stream',
+      ...(policy ? { 'content-security-policy': policy } : {}),
       ...headers,
     });
     res.end(body);
@@ -164,7 +167,8 @@ export async function openPage(browser, failures) {
   const page = await context.newPage();
   page.on('pageerror', (e) => failures.push(`pageerror: ${e.message}`));
   page.on('console', (m) => {
-    if ((m.type() === 'error' || m.type() === 'warning') && !/its sandboxing/.test(m.text()))
+    const expected = /its sandboxing|Content Security Policy/;
+    if ((m.type() === 'error' || m.type() === 'warning') && !expected.test(m.text()))
       console.log(`  [console.${m.type()}]`, m.text());
   });
   const msgs = (type) => page.evaluate((t) => window.__msgs.filter((m) => m.type === t), type);

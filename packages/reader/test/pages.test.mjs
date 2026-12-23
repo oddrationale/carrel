@@ -20,7 +20,7 @@ import {
   shotsDir,
   step,
 } from './harness.mjs';
-import { checkHostileBooks } from './hostile.mjs';
+import { checkCuriousBooks, checkHostileBooks } from './hostile.mjs';
 
 const QUIET_MS = 4000;
 
@@ -321,6 +321,7 @@ async function main() {
     assert.equal(errors.length, 0, `bridge errors: ${JSON.stringify(errors)}`);
 
     await checkHostileBooks(browser);
+    await checkCuriousBooks(browser);
     console.log(`ok — screenshots in ${shotsDir}`);
   } finally {
     await browser.close();

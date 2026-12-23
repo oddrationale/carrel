@@ -367,11 +367,32 @@ describe('asking', () => {
   });
 });
 
-it('lets no page run scripts that aren’t the server’s own files, books included', async () => {
-  for (const p of ['/', '/reader/', '/connect', '/api/v1/status'])
-    expect((await app.request(p)).headers.get('content-security-policy'), p).toMatch(
-      /^script-src 'self'; worker-src 'self' blob:; object-src 'none'/,
+it('lets every page load only what the server or the book itself has', async () => {
+  // Loosening this lets a book reach other servers: packages/reader/test/hostile.mjs shows how.
+  const policy = {
+    'default-src': "'self'",
+    'script-src': "'self'",
+    'worker-src': "'self' blob:",
+    'style-src': "'self' 'unsafe-inline' blob:",
+    'img-src': "'self' blob: data:",
+    'font-src': "'self' blob: data:",
+    'media-src': "'self' blob:",
+    'connect-src': "'self' blob:",
+    'frame-src': 'blob:',
+    'object-src': "'none'",
+    'form-action': "'none'",
+    'base-uri': "'self'",
+  };
+  for (const p of ['/', '/reader/', '/connect', '/api/v1/status']) {
+    const header = (await app.request(p)).headers.get('content-security-policy') ?? '';
+    const parts = Object.fromEntries(
+      header.split('; ').map((d) => [d.split(' ')[0]!, d.split(' ').slice(1).join(' ')]),
     );
+    // No page may put the approval page in a frame.
+    expect(parts, p).toEqual(
+      p === '/connect' ? { ...policy, 'frame-ancestors': "'none'" } : policy,
+    );
+  }
 });
 
 describe('approving', () => {

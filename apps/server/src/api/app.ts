@@ -16,15 +16,9 @@ import { connectionRoutes } from './connection-routes.js';
 import { oauthApiRoutes, oauthRoutes } from './oauth-routes.js';
 import { mcpEndpoint } from '../mcp/index.js';
 import { mediaRoutes } from './media.js';
+import { CSP } from './csp.js';
 import { serveStaticDir } from './static.js';
 import type { AppEnv } from './common.js';
-
-/**
- * Scripts only run from the server's own files. Books are other people's HTML, shown in frames that
- * share this origin and so the reader's session: without this, a script inside an EPUB could do
- * anything the owner can. (blob: is for the unzip worker, which only our own scripts can start.)
- */
-const CSP = "script-src 'self'; worker-src 'self' blob:; object-src 'none'";
 
 export function createApp(ctx: Ctx) {
   const app = new OpenAPIHono<AppEnv>();

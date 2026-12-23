@@ -32,15 +32,19 @@ afterAll(async () => {
   await server?.close();
 });
 
-async function openInvitation(refused = false) {
+async function openInvitation({
+  link = first,
+  refusedCode,
+}: { link?: string | null; refusedCode?: string } = {}) {
   const page = await browser.newPage();
   const looked: string[] = [];
   const accepted: string[] = [];
   await page.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/auth/invitation')) {
-      looked.push(route.request().postDataJSON().code);
-      return refused
+      const { code } = route.request().postDataJSON();
+      looked.push(code);
+      return code === refusedCode
         ? route.fulfill({
             status: 400,
             json: { error: { code: 'bad_code', message: 'That invitation doesn’t work.' } },
@@ -53,7 +57,7 @@ async function openInvitation(refused = false) {
     }
     return route.fulfill({ status: 401, json: {} });
   });
-  await page.goto(`${url}#${first}`);
+  await page.goto(link ? `${url}#${link}` : url);
   await page.waitForURL(url);
   return { page, looked, accepted };
 }
@@ -84,8 +88,8 @@ test('the invitation is ready after a reload and is used only after confirmation
   }
 }, 30_000);
 
-test('a new link replaces the pending code and a refused code is cleared', async () => {
-  const { page, looked } = await openInvitation(true);
+test('a new link replaces the pending code and a refused code is forgotten on reload', async () => {
+  const { page, looked } = await openInvitation({ refusedCode: second });
   try {
     await page.evaluate((code) => (location.hash = code), second);
     await page.waitForURL(url);
@@ -93,10 +97,36 @@ test('a new link replaces the pending code and a refused code is cleared', async
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await page.getByRole('alert').getByText('That invitation doesn’t work.').waitFor();
     expect(looked).toEqual([second]);
-    expect(await page.getByLabel('Code from your invitation').inputValue()).toBe('');
+    const code = page.getByLabel('Code from your invitation');
+    expect(await code.inputValue()).toBe(second);
     expect(await page.evaluate((k) => sessionStorage.getItem(k), key)).toBeNull();
+    await page.reload();
+    expect(await code.inputValue()).toBe('');
     await page.goBack();
     expect(page.url()).toBe(url);
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test('a mistyped code stays in the field so it can be corrected', async () => {
+  const typo = 'ABCD-EFGH-JKMM';
+  const { page, looked } = await openInvitation({ link: null, refusedCode: typo });
+  try {
+    const code = page.getByLabel('Code from your invitation');
+    const next = page.getByRole('button', { name: 'Continue', exact: true });
+    await code.fill(typo);
+    await next.click();
+    await page.getByRole('alert').getByText('That invitation doesn’t work.').waitFor();
+    expect(await code.inputValue()).toBe(typo);
+    expect(await page.evaluate((k) => sessionStorage.getItem(k), key)).toBeNull();
+
+    await code.press('End');
+    await code.press('Backspace');
+    await code.press('N');
+    await next.click();
+    await page.getByRole('heading', { name: 'Make your library' }).waitFor();
+    expect(looked).toEqual([typo, first]);
   } finally {
     await page.close();
   }

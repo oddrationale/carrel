@@ -35,11 +35,13 @@ export function InvitePage() {
     if (current !== revision.current) return false;
     saveDraft(d);
     setSaved(d);
-    setCode('');
+    if (d) setCode('');
     return true;
   };
   const refused = (message: string) => {
-    if (keep(null)) setError(message);
+    if (!keep(null)) return;
+    if (draft) setCode(draft.code);
+    setError(message);
   };
 
   // Keep the code in this tab before replacing the history entry that brought it here.

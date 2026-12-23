@@ -2,22 +2,15 @@
  * Every route and every agent tool, used by someone else than the owner of the library, and by nobody.
  * They may get nothing of the owner's, change nothing of it, and hear nothing about it.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
-import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { createApp } from '../src/api/app.js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { authMiddleware } from '../src/api/auth.js';
 import type { AppEnv } from '../src/api/common.js';
 import { needs, OWNER, OWNER_WRITE } from '../src/api/needs.js';
-import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
-import { EventHub, type LiveEvent } from '../src/lib/events.js';
+import { type LiveEvent } from '../src/lib/events.js';
 import type { HttpError } from '../src/lib/http.js';
-import { toolNeeds } from '../src/mcp/env.js';
 import {
   audienceOfBook,
   audienceOfDerived,
@@ -27,7 +20,7 @@ import {
 import { backupFile, backupStatus, listBackups, requestBackup } from '../src/services/backups.js';
 import { libraryHome, listBooks } from '../src/services/books.js';
 import { listNeedsLook, listShelves } from '../src/services/catalog.js';
-import { forPerson, type AppCtx, type PersonCtx, type Role } from '../src/services/context.js';
+import { forPerson, type PersonCtx, type Role } from '../src/services/context.js';
 import { getDerived } from '../src/services/derived.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
 import { getProgress } from '../src/services/progress.js';
@@ -44,196 +37,45 @@ import {
 import { storageStatus } from '../src/services/storage.js';
 import { getDeck, patchCard, reviewCard, undoLastReview } from '../src/services/study.js';
 import { emptyTrash, trashBook } from '../src/services/trash.js';
-import { listAccessTokens, signLink } from '../src/services/tokens.js';
+import { signLink } from '../src/services/tokens.js';
 import { getUpload } from '../src/services/uploads.js';
-import { ROUTES, TOOLS, type RouteSample } from './access-samples.js';
+import { ROUTES, TOOLS } from './access-samples.js';
 import {
-  addNarration,
-  emptyLibrary,
-  emptyServer,
-  fillLibrary,
-  MARK,
-  type FullLibrary,
-} from './full-library.js';
-import { epub } from './make-epub.js';
+  agentOf,
+  agentSays,
+  answers,
+  app,
+  ask,
+  asOther,
+  asOwner,
+  asThird,
+  connectAs,
+  ctx,
+  everything,
+  expectNothingOf,
+  ids,
+  library,
+  other,
+  owner,
+  ownerToken,
+  reset,
+  routes,
+  sampleOf,
+  sendEpub,
+  settle,
+  startWorld,
+  stopWorld,
+  third,
+  tools,
+  use,
+  WHOSE,
+} from './access-world.js';
+import { addNarration, emptyLibrary, MARK, type FullLibrary } from './full-library.js';
 import { NOT_YET } from './not-yet.js';
-import { addAccount, system, withAccess, type TestPerson } from './people.js';
-import { routesOf, type Declared } from './routes-of.js';
+import { system, withAccess, type TestPerson } from './people.js';
 
-const DB = `carrel_access_${process.pid}`;
-const ORIGIN = 'http://localhost';
-let admin: postgres.Sql;
-let db: Database;
-let ctx: AppCtx;
-let app: ReturnType<typeof createApp>;
-let root: string;
-let owner: TestPerson;
-let other: TestPerson;
-let third: TestPerson;
-let library: FullLibrary;
-/** The owner's first access token, by id */
-let ownerToken: string;
-let ids: { owner: string; other: string; third: string };
-let routes: Declared[];
-
-async function agentOf(p: TestPerson) {
-  const tokens = await listAccessTokens(p.ctx);
-  return tokens.find((t) => t.scope === 'write')!;
-}
-
-/** Start again: the owner's library as it was, and everyone signed in. */
-async function reset() {
-  await emptyServer(ctx);
-  owner = await withAccess(ctx, ids.owner);
-  other = await withAccess(ctx, ids.other);
-  third = await withAccess(ctx, ids.third);
-  const agent = await agentOf(owner);
-  ownerToken = agent.id;
-  library = await fillLibrary(owner.ctx, { tokenId: agent.id, tokenName: `${MARK} agent` });
-}
-
-beforeAll(async () => {
-  const dbUrl = inject('dbUrl');
-  admin = postgres(dbUrl, { max: 1, onnotice: () => {} });
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
-  const url = new URL(dbUrl);
-  url.pathname = `/${DB}`;
-  root = mkdtempSync(path.join(tmpdir(), 'carrel-access-'));
-  const config = {
-    ...loadConfig({}),
-    databaseUrl: url.toString(),
-    publicUrl: ORIGIN,
-    libraryDir: path.join(root, 'library'),
-    sourcesDir: path.join(root, 'sources'),
-    backupDir: path.join(root, 'backups'),
-    uploadDir: path.join(root, 'uploads'),
-    workDir: path.join(root, 'work'),
-    webDir: path.join(root, 'no-web'),
-    readerDir: path.join(root, 'no-reader'),
-  };
-  mkdirSync(config.workDir);
-  await runMigrations(config.databaseUrl, config.migrationsDir);
-  db = connect(config.databaseUrl, { max: 4 });
-  ctx = { sql: db.sql, config, hub: new EventHub(db.sql) };
-  await ctx.hub!.start();
-  app = createApp(ctx);
-  routes = routesOf(app).filter((r) => r.path.startsWith('/api/v1/') && r.needs?.who !== 'anyone');
-  ids = {
-    owner: await addAccount(ctx, 'Ishmael'),
-    other: await addAccount(ctx, 'Pip'),
-    third: await addAccount(ctx, 'Daggoo'),
-  };
-});
-
-afterAll(async () => {
-  await db?.close();
-  await admin?.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin?.end();
-  if (root) rmSync(root, { recursive: true, force: true });
-});
-
-// ---------------------------------------------------------------------------- asking
-
-async function ask(r: Declared, s: RouteSample, how: { bearer?: string; url?: string } = {}) {
-  const res = await app.request(how.url ?? `/api/v1${s.path}`, {
-    method: r.method,
-    headers: {
-      ...(how.bearer ? { authorization: `Bearer ${how.bearer}` } : {}),
-      ...(s.body !== undefined ? { 'content-type': 'application/json' } : {}),
-    },
-    ...(s.body !== undefined ? { body: JSON.stringify(s.body) } : {}),
-  });
-  if (!res.headers.get('content-type')?.startsWith('text/event-stream'))
-    return { status: res.status, text: await res.text() };
-  // Live updates never end: the first one will do.
-  const reader = res.body!.getReader();
-  const first = await reader.read();
-  await reader.cancel();
-  return { status: res.status, text: Buffer.from(first.value!).toString() };
-}
-
-/** A success is 200 or, for something new, 201. */
-const answers = (status: number) => (status === 200 ? [200, 201] : [status]);
-
-const sampleOf = (r: Declared) => {
-  const make = ROUTES[r.key];
-  if (!make) throw new Error(`${r.key} has no sample in access-samples.ts.`);
-  return make(library, ownerToken);
-};
-
-/**
- * Whose a row `t` of each table is. (Everything that hangs on a book is its owner's, but for an edition
- * someone else added.) Null = the server's.
- */
-const byBook = 'select b.owner_id from books b where b.id = t.book_id';
-const byEdition = `select coalesce(e.added_by, b.owner_id) from editions e join books b on b.id = e.book_id where e.id = t.edition_id`;
-/** (A transcript or read-along is of whoever added its audiobook.) */
-const byDerived = (i: string) => `coalesce(
-  (select e.added_by from editions e where e.id = ${i}.sources[1] and ${i}.kind in ('transcript', 'read_along')),
-  (select b.owner_id from books b where b.id = ${i}.book_id))`;
-const WHOSE: Record<string, string> = {
-  users: 't.id',
-  sessions: 't.user_id',
-  access_tokens: 't.user_id',
-  books: 't.owner_id',
-  // (One author can have books of several people. Then it's anyone's but the one left out.)
-  authors: `select b.owner_id from book_authors ba join books b on b.id = ba.book_id where ba.author_id = t.id
-    order by b.owner_id = $1::uuid limit 1`,
-  book_authors: byBook,
-  editions: `coalesce(t.added_by, (${byBook}))`,
-  files: byEdition,
-  text_segments: byEdition,
-  user_settings: 't.user_id',
-  user_books: 't.user_id',
-  derived_items: byDerived('t'),
-  derived_versions: `select ${byDerived('i')} from derived_items i where i.id = t.item_id`,
-  shelves: 't.user_id',
-  shelf_books: 'select s.user_id from shelves s where s.id = t.shelf_id',
-  progress: 't.user_id',
-  decks: byBook,
-  cards: byBook,
-  card_reviews:
-    'select b.owner_id from cards c join books b on b.id = c.book_id where c.id = t.card_id',
-  needs_look: 't.user_id',
-  sources: 't.user_id',
-  source_files: 'select s.user_id from sources s where s.id = t.source_id',
-  jobs: 't.user_id',
-  backups: 't.user_id',
-  token_activity: 't.user_id',
-  settings: 'null',
-  removed_objects: 'null',
-  oauth_codes: 't.user_id',
-  oauth_tokens: 'select a.user_id from access_tokens a where a.id = t.connection_id',
-};
-
-/** All there is that isn't this person's: everyone else's, and the server's. */
-async function everything(but = ids.other): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
-  for (const [t, whose] of Object.entries(WHOSE)) {
-    // (When someone last used something isn't theirs to keep.)
-    const row = ['access_tokens', 'sessions'].includes(t) ? 'select t.id' : 'select t.*';
-    const rows = await ctx.sql.unsafe(
-      `${row} from ${t} t where (${whose}) is distinct from $1::uuid order by t::text`,
-      [but],
-    );
-    out[t] = JSON.stringify(rows);
-  }
-  return out;
-}
-
-/** Fails when a text has anything of the owner's in it. */
-function expectNothingOf(before: Record<string, string>, text: string, what: string, sent = '') {
-  expect(text, what).not.toContain(MARK);
-  const known = new Set(
-    JSON.stringify(before).match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g),
-  );
-  for (const id of text.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) ?? [])
-    if (id !== ids.other && !sent.includes(id)) expect(known.has(id), `${what}: ${id}`).toBe(false);
-}
-
-/** Live updates go by way of the database. */
-const settle = () => new Promise((r) => setTimeout(r, 150));
+beforeAll(() => startWorld('access'));
+afterAll(stopWorld);
 
 // ---------------------------------------------------------------------------- routes
 
@@ -367,41 +209,7 @@ describe('every route', () => {
 // ---------------------------------------------------------------------------- agent tools
 
 describe('every agent tool', () => {
-  const open: Client[] = [];
   beforeEach(reset);
-  afterAll(async () => {
-    for (const c of open) await c.close().catch(() => {});
-  });
-
-  async function connectAs(token: string): Promise<Client> {
-    const client = new Client({ name: 'test-agent', version: '1.0.0' });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
-        requestInit: { headers: { Authorization: `Bearer ${token}` } },
-        fetch: (async (url: string | URL, init?: RequestInit) =>
-          app.request(String(url), init)) as typeof fetch,
-      }),
-    );
-    open.push(client);
-    return client;
-  }
-  /** (A tool that isn't offered to someone fails like one that doesn't exist.) */
-  async function use(client: Client, name: string, args: Record<string, unknown>) {
-    try {
-      const r: any = await client.callTool({ name, arguments: args });
-      return { text: String(r.content?.[0]?.text), isError: !!r.isError };
-    } catch (e) {
-      return { text: String(e), isError: true };
-    }
-  }
-
-  /** All of them. (They say what they need when an agent of the owner's connects.) */
-  async function tools() {
-    const client = await connectAs(owner.writeToken);
-    const names = (await client.listTools()).tools.map((t) => t.name);
-    expect(names.sort()).toEqual(Object.keys(TOOLS).sort());
-    return names.map((name) => ({ name, needs: toolNeeds.get(name)! }));
-  }
 
   it('needs a token', async () => {
     const res = await app.request('/mcp', { method: 'POST', body: '{}' });
@@ -590,135 +398,6 @@ describe('what another check comes before', () => {
     expect(await jobsOf(owner)).not.toContain(job!.id);
     expect(await jobsOf(other)).toContain(job!.id);
   });
-});
-
-// ---------------------------------------------------------------------------- everyone has a library
-
-/** Requests as someone; throws the answer when it isn't a success. */
-const requestsOf =
-  (p: () => TestPerson) =>
-  async (method: string, url: string, body?: unknown): Promise<any> => {
-    const file = Buffer.isBuffer(body);
-    const res = await app.request(`/api/v1${url}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${p().session}`,
-        ...(file ? {} : { 'content-type': 'application/json' }),
-      },
-      ...(body !== undefined ? { body: file ? new Uint8Array(body) : JSON.stringify(body) } : {}),
-    });
-    const text = await res.text();
-    if (!res.ok) throw new Error(`${res.status} ${text}`);
-    return text ? JSON.parse(text) : undefined;
-  };
-const asOwner = requestsOf(() => owner);
-const asOther = requestsOf(() => other);
-const asThird = requestsOf(() => third);
-
-/** What someone's agent is told; throws it when it's an error. */
-async function agentSays(p: TestPerson, name: string, args: Record<string, unknown>) {
-  const client = new Client({ name: 'test-agent', version: '1.0.0' });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
-      requestInit: { headers: { Authorization: `Bearer ${p.writeToken}` } },
-      fetch: (async (url: string | URL, init?: RequestInit) =>
-        app.request(String(url), init)) as typeof fetch,
-    }),
-  );
-  const r: any = await client.callTool({ name, arguments: args });
-  await client.close();
-  if (r.isError) throw new Error(r.content[0].text);
-  return r.content[0].text as string;
-}
-
-const sendEpub = async (as: typeof asOther, title: string) =>
-  (
-    await as(
-      'POST',
-      `/uploads?name=${encodeURIComponent(`${title}.epub`)}`,
-      epub(title, 'Pip', ['Mine.']),
-    )
-  ).id as string;
-
-/** The other person's agent adds a book for them. */
-async function theirBook(title = 'Mine'): Promise<string> {
-  const text = await agentSays(other, 'add_book', { upload_ids: [await sendEpub(asOther, title)] });
-  return /book_id: ([0-9a-f-]+)/.exec(text)![1]!;
-}
-
-describe('everyone has a library of their own', () => {
-  beforeEach(reset);
-
-  /** Whatever they do, nothing of the owner's changes, and the owner doesn't see it. */
-  async function apart(work: () => Promise<void>, urls: string[]) {
-    const before = await everything();
-    const seen = async () => Promise.all(urls.map((u) => asOwner('GET', u)));
-    const saw = await seen();
-    await work();
-    expect(await everything()).toEqual(before);
-    expect(await seen()).toEqual(saw);
-  }
-
-  it('has shelves', () =>
-    apart(async () => {
-      const s = await asOther('POST', '/shelves', { name: 'Mine' });
-      await asOther('PATCH', `/shelves/${s.id}`, { name: 'Still mine' });
-      await agentSays(other, 'create_shelf', { name: 'My agent’s' });
-      const { items } = await asOther('GET', '/shelves');
-      expect(items.map((i: any) => i.name)).toEqual(['My agent’s', 'Still mine']);
-    }, ['/shelves']));
-
-  it('has settings', () =>
-    apart(async () => {
-      await asOther('PATCH', '/settings', { newCardsPerDay: 30 });
-      expect(await asOther('GET', '/settings')).toEqual({ newCardsPerDay: 30, theme: 'system' });
-    }, ['/settings']));
-
-  it('has books, which not even whoever runs the server sees', () =>
-    apart(async () => {
-      const book = await theirBook();
-      expect((await asOther('GET', `/books/${book}`)).title).toBe('Mine');
-      expect((await asOther('GET', '/library/home')).total).toBe(1);
-      await expect(asOwner('GET', `/books/${book}`)).rejects.toThrow('404');
-    }, ['/books', '/library/home', '/authors', '/search?q=mine', '/jobs']));
-
-  it('reads, chooses what opens, makes cards and notes', () =>
-    apart(async () => {
-      const book = await theirBook();
-      const [e] = (await asOther('GET', `/books/${book}`)).editions;
-      await asOther('PUT', `/progress/${e.id}`, {
-        locator: { editionId: e.id, fraction: 0.5 },
-        fraction: 0.5,
-        label: 'Half',
-        clientUpdatedAt: new Date().toISOString(),
-      });
-      await asOther('PATCH', `/editions/${e.id}`, { preferred: true });
-      const card = await asOther('POST', '/cards', { bookId: book, question: 'Q', answer: 'A' });
-      await asOther('POST', `/review/${card.id}`, { rating: 'good', durationMs: 900 });
-      await asOther('POST', `/books/${book}/derived`, {
-        kind: 'summary',
-        title: 'Mine',
-        format: 'markdown',
-        body: 'Mine',
-        provenance: { madeBy: 'owner' },
-      });
-      const b = await asOther('GET', `/books/${book}`);
-      expect(b).toMatchObject({ reading: { fraction: 0.5 }, deck: { total: 1 } });
-      expect(b.derived).toHaveLength(1);
-      expect(b.editions[0].preferred).toBe(true);
-      expect((await asOther('GET', '/study/stats')).reviewsToday).toBe(1);
-    }, ['/library/home', '/decks', '/study/stats', '/study/summary', '/review/next']));
-
-  it('puts a book in the trash and takes it out again', () =>
-    apart(async () => {
-      const book = await theirBook();
-      await asOther('DELETE', `/books/${book}`);
-      expect((await asOther('GET', '/trash')).items).toHaveLength(1);
-      await asOther('POST', `/trash/${book}/restore`);
-      await asOther('DELETE', `/books/${book}`);
-      await asOther('DELETE', '/trash');
-      expect((await asOther('GET', '/library/home')).total).toBe(0);
-    }, ['/trash', '/library/home']));
 });
 
 // ---------------------------------------------------------------------------- shared books

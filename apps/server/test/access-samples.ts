@@ -1,9 +1,10 @@
 /**
- * For access.test.ts: a request for every route and a call for every agent tool, on the owner's library
- * (full-library.ts), with what someone else gets for it. Everything here works for the owner. A route or
+ * For access.test.ts: a request for every route and a call for every agent tool, on someone's library
+ * (full-library.ts; the server owner's, unless a test says otherwise), with what someone else gets for it.
+ * Everything here works for the owner. A route or
  * tool without a sample fails the test, so add one along with it.
  */
-import { MARK, type FullLibrary } from './full-library.js';
+import type { FullLibrary } from './full-library.js';
 
 export interface RouteSample {
   path: string;
@@ -27,7 +28,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     path: '/books',
     other: 200,
     also: [
-      `/books?q=${MARK}`,
+      `/books?q=${l.mark}`,
       `/books?author=${l.author}`,
       `/books?shelf=${l.shelf}`,
       '/books?sort=opened&limit=1&offset=1',
@@ -38,7 +39,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'GET /authors': () => ({ path: '/authors', other: 200 }),
   'GET /shelves': () => ({ path: '/shelves', other: 200 }),
   'GET /search': (l) => ({
-    path: `/search?q=${MARK}`,
+    path: `/search?q=${l.mark}`,
     other: 200,
     also: [
       `/search?q=road&bookId=${l.book}`,
@@ -236,7 +237,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   // About the server: only for whoever runs it.
   'GET /sources': () => ({ path: '/sources', other: 403 }),
   'GET /sources/browse': () => ({ path: '/sources/browse', other: 403 }),
-  'POST /sources': () => ({ path: '/sources', body: { path: `${MARK} new` }, other: 403 }),
+  'POST /sources': (l) => ({ path: '/sources', body: { path: `${l.mark} new` }, other: 403 }),
   'POST /sources/scan': () => ({ path: '/sources/scan', other: 403 }),
   'DELETE /sources/:id': (l) => ({ path: `/sources/${l.source}`, other: 403 }),
   'GET /storage': () => ({ path: '/storage', other: 403 }),
@@ -253,7 +254,7 @@ export interface ToolSample {
 
 export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
   library_overview: () => ({ args: {}, other: 'nothing' }),
-  list_books: () => ({ args: { query: MARK }, other: 'nothing' }),
+  list_books: (l) => ({ args: { query: l.mark }, other: 'nothing' }),
   list_authors: () => ({ args: {}, other: 'nothing' }),
   search_library: (l) => ({ args: { query: 'road', book_id: l.book }, other: 'nothing' }),
   list_shelves: () => ({ args: {}, other: 'nothing' }),

@@ -1,6 +1,6 @@
 /**
- * For tests of who may do what: a library with one of everything, that belongs to whoever runs the server.
- * Every text in it has MARK in it, so an answer that gives any of it away is easy to find.
+ * For tests of who may do what: a library with one of everything, for whoever it's filled for. Every text in
+ * it has its mark in it, so an answer that gives any of it away is easy to find.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,9 +15,11 @@ import { createCard, reviewCard } from '../src/services/study.js';
 import { recordActivity } from '../src/services/tokens.js';
 import { receiveUpload, uploadDirOf } from '../src/services/uploads.js';
 
+/** In everything of the owner's, unless a test says otherwise. */
 export const MARK = 'Zanzibar';
 
 export interface FullLibrary {
+  mark: string;
   book: string;
   /** Another one, to move or put on a shelf */
   other: string;
@@ -43,14 +45,16 @@ export interface FullLibrary {
   lines: string;
 }
 
-let mp3: Buffer | undefined;
-function sound(dir: string): Buffer {
+const sounds = new Map<string, Buffer>();
+function sound(dir: string, mark: string): Buffer {
+  let mp3 = sounds.get(mark);
   if (!mp3) {
     const file = path.join(dir, 'sound.mp3');
     const tone = 'sine=frequency=440:duration=1';
-    const tags = ['-metadata', `album=${MARK} by ear`, '-metadata', `artist=${MARK} Reader`];
+    const tags = ['-metadata', `album=${mark} by ear`, '-metadata', `artist=${mark} Reader`];
     execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', tone, ...tags, file]);
     mp3 = readFileSync(file);
+    sounds.set(mark, mp3);
   }
   return mp3;
 }
@@ -138,17 +142,19 @@ export async function emptyServer(app: AppCtx): Promise<void> {
 export async function fillLibrary(
   ctx: PersonCtx,
   agent: { tokenId: string; tokenName: string },
+  mark = MARK,
 ): Promise<FullLibrary> {
   const { sql, config } = ctx;
   const me = ctx.viewer.userId;
+  const norm = `${mark.toLowerCase()} author`;
   const one = async (q: PromiseLike<readonly { id: string }[]>) => (await q)[0]!.id;
   const insertBook = async (title: string, deleted = false) => {
-    const folder = `${MARK} Author/${title}`;
+    const folder = `${mark} Author/${title}`;
     mkdirSync(path.join(config.libraryDir, folder), { recursive: true });
-    writeFileSync(path.join(config.libraryDir, folder, 'cover.jpg'), `${MARK} cover`);
+    writeFileSync(path.join(config.libraryDir, folder, 'cover.jpg'), `${mark} cover`);
     return one(sql`
       insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, cover_path, description, deleted_at)
-      values (${me}::uuid, ${title}, ${title}, ${title.toLowerCase()}, 'author', ${folder}, '#333', 'cover.jpg', ${`${MARK} is far`},
+      values (${me}::uuid, ${title}, ${title}, ${title.toLowerCase()}, ${norm}, ${folder}, '#333', 'cover.jpg', ${`${mark} is far`},
         ${deleted ? new Date() : null}) returning id`);
   };
   const insertEdition = async (bookId: string, title: string, kind: 'ebook' | 'audiobook') => {
@@ -156,14 +162,14 @@ export async function fillLibrary(
     const id = await one(sql`
       insert into editions (book_id, kind, format, title, content_hash, duration_ms, toc, chapters, narrators)
       values (${bookId}::uuid, ${kind}, ${audio ? 'mp3' : 'epub'}, ${title}, ${`${bookId} ${title}`}, ${audio ? 60_000 : null},
-        ${sql.json([{ label: `${MARK} 1`, href: 'c1.xhtml', level: 0 }] as never)},
-        ${sql.json((audio ? [{ index: 0, title: `${MARK} 1`, startMs: 0, endMs: 60_000 }] : []) as never)},
-        ${audio ? [`${MARK} Reader`] : []}) returning id`);
+        ${sql.json([{ label: `${mark} 1`, href: 'c1.xhtml', level: 0 }] as never)},
+        ${sql.json((audio ? [{ index: 0, title: `${mark} 1`, startMs: 0, endMs: 60_000 }] : []) as never)},
+        ${audio ? [`${mark} Reader`] : []}) returning id`);
     const name = `${title}.${audio ? 'mp3' : 'epub'}`;
     const [b] = await sql<
       { folder: string }[]
     >`select folder from books where id = ${bookId}::uuid`;
-    const bytes = Buffer.from(`${MARK}: ${name}`);
+    const bytes = Buffer.from(`${mark}: ${name}`);
     writeFileSync(path.join(config.libraryDir, b!.folder, name), bytes);
     const file = await one(sql`
       insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, duration_ms, start_ms)
@@ -171,30 +177,30 @@ export async function fillLibrary(
         ${createHash('sha256').update(bytes).digest('hex')}, ${audio ? 60_000 : null}, 0) returning id`);
     if (!audio)
       await sql`insert into text_segments (edition_id, spine_index, spine_href, para, chapter_label, text)
-        values (${id}::uuid, 0, 'c1.xhtml', 0, ${`${MARK} 1`}, ${`The road to ${MARK} is long.`}),
-          (${id}::uuid, 0, 'c1.xhtml', 1, ${`${MARK} 1`}, ${`The road from ${MARK} is longer.`})`;
+        values (${id}::uuid, 0, 'c1.xhtml', 0, ${`${mark} 1`}, ${`The road to ${mark} is long.`}),
+          (${id}::uuid, 0, 'c1.xhtml', 1, ${`${mark} 1`}, ${`The road from ${mark} is longer.`})`;
     return { id, file };
   };
 
-  const book = await insertBook(`${MARK} Nights`);
-  const other = await insertBook(`${MARK} Days`);
-  const trashed = await insertBook(`${MARK} Lost`, true);
+  const book = await insertBook(`${mark} Nights`);
+  const other = await insertBook(`${mark} Days`);
+  const trashed = await insertBook(`${mark} Lost`, true);
   const author = await one(sql`
-    insert into authors (name, sort_name, norm_name) values (${`${MARK} Author`}, 'Author', 'author') returning id`);
+    insert into authors (name, sort_name, norm_name) values (${`${mark} Author`}, 'Author', ${norm}) returning id`);
   for (const b of [book, other, trashed])
     await sql`insert into book_authors (book_id, author_id) values (${b}::uuid, ${author}::uuid)`;
-  const ebook = await insertEdition(book, `${MARK} Nights`, 'ebook');
-  const audiobook = await insertEdition(book, `${MARK} Nights by ear`, 'audiobook');
-  const extra = await insertEdition(book, `${MARK} Nights again`, 'ebook');
-  await insertEdition(other, `${MARK} Days`, 'ebook');
-  await insertEdition(trashed, `${MARK} Lost`, 'ebook');
+  const ebook = await insertEdition(book, `${mark} Nights`, 'ebook');
+  const audiobook = await insertEdition(book, `${mark} Nights by ear`, 'audiobook');
+  const extra = await insertEdition(book, `${mark} Nights again`, 'ebook');
+  await insertEdition(other, `${mark} Days`, 'ebook');
+  await insertEdition(trashed, `${mark} Lost`, 'ebook');
 
-  const provenance = { madeBy: 'librarian' as const, agent: `${MARK} agent` };
+  const provenance = { madeBy: 'librarian' as const, agent: `${mark} agent` };
   const notes = await createDerived(ctx, book, {
     kind: 'summary',
-    title: `${MARK} in short`,
+    title: `${mark} in short`,
     format: 'markdown',
-    body: `All about ${MARK}.`,
+    body: `All about ${mark}.`,
     provenance,
   });
   await putAlignment(ctx, audiobook.id, {
@@ -205,46 +211,48 @@ export async function fillLibrary(
     provenance,
   });
   await putTranscript(ctx, audiobook.id, {
-    segments: [{ startMs: 0, endMs: 5000, text: `Heard in ${MARK}` }],
+    segments: [{ startMs: 0, endMs: 5000, text: `Heard in ${mark}` }],
     provenance,
   });
   for (const e of [ebook.id, audiobook.id])
     await putProgress(ctx, e, {
       locator: { editionId: e, fraction: 0.4, audioMs: 24_000 },
       fraction: 0.4,
-      label: `${MARK} 1`,
+      label: `${mark} 1`,
       clientUpdatedAt: new Date().toISOString(),
     });
   const shelf = await one(
-    sql`insert into shelves (user_id, name) values (${me}::uuid, ${`${MARK} shelf`}) returning id`,
+    sql`insert into shelves (user_id, name) values (${me}::uuid, ${`${mark} shelf`}) returning id`,
   );
   await sql`insert into shelf_books (shelf_id, book_id) values (${shelf}::uuid, ${book}::uuid)`;
   const card = await createCard(ctx, {
     bookId: book,
-    question: `Where is ${MARK}?`,
-    answer: `In ${MARK}`,
+    question: `Where is ${mark}?`,
+    answer: `In ${mark}`,
   });
-  const reviewed = await createCard(ctx, { bookId: book, question: `${MARK}?`, answer: MARK });
+  const reviewed = await createCard(ctx, { bookId: book, question: `${mark}?`, answer: mark });
   await reviewCard(ctx, reviewed.id, 'good', 1000);
   const [deck] = await sql<{ id: string }[]>`select id from decks where book_id = ${book}::uuid`;
   await patchSettings(ctx, { newCardsPerDay: 10, theme: 'dark' });
 
   const source = await one(sql`
-    insert into sources (user_id, path, label) values (${me}::uuid, ${`${MARK} folder`}, ${`${MARK} folder`}) returning id`);
-  mkdirSync(path.join(config.sourcesDir, `${MARK} new`), { recursive: true });
+    insert into sources (user_id, path, label) values (${me}::uuid, ${`${mark} folder`}, ${`${mark} folder`}) returning id`);
+  mkdirSync(path.join(config.sourcesDir, `${mark} new`), { recursive: true });
   const job = await one(sql`
-    insert into jobs (kind, status, label, user_id) values ('import', 'queued', ${`Adding ${MARK}`},
+    insert into jobs (kind, status, label, user_id) values ('import', 'queued', ${`Adding ${mark}`},
       ${ctx.viewer.userId}::uuid) returning id`);
-  // (One the server started itself, for nobody.)
-  await sql`insert into jobs (kind, status, label) values ('scan', 'done', ${`Scanning ${MARK}`})`;
+  // (One the server started itself, for nobody: for whoever runs it.)
+  if (ctx.viewer.role === 'owner')
+    await sql`insert into jobs (kind, status, label) values ('scan', 'done', ${`Scanning ${mark}`})`;
   const look = await one(sql`
     insert into needs_look (user_id, book_id, kind, title, reason, source_label, action)
-    values (${me}::uuid, ${other}::uuid, 'duplicate', ${`${MARK} Days`}, 'Looks like a second copy', ${`${MARK} folder`}, 'merge')
+    values (${me}::uuid, ${other}::uuid, 'duplicate', ${`${mark} Days`}, 'Looks like a second copy', ${`${mark} folder`}, 'merge')
     returning id`);
   mkdirSync(config.backupDir, { recursive: true });
-  writeFileSync(path.join(config.backupDir, 'made.dump'), `${MARK} dump`);
+  const dump = `${mark}.dump`;
+  writeFileSync(path.join(config.backupDir, dump), `${mark} dump`);
   const backup = await one(sql`
-    insert into backups (kind, status, file_name, size_bytes) values ('daily', 'done', 'made.dump', 13) returning id`);
+    insert into backups (kind, status, file_name, size_bytes) values ('daily', 'done', ${dump}, 13) returning id`);
   await recordActivity(
     ctx,
     {
@@ -253,12 +261,13 @@ export async function fillLibrary(
       lastClient: null,
       user: { id: '', name: '', email: '', role: 'owner' },
     },
-    { tool: 'save_notes', summary: `Saved ${MARK}`, bookId: book },
+    { tool: 'save_notes', summary: `Saved ${mark}`, bookId: book },
   );
 
   const upload = async (name: string, bytes: Buffer | string) =>
     (await receiveUpload(ctx, name, new Blob([new Uint8Array(Buffer.from(bytes))]).stream())).id;
   return {
+    mark,
     book,
     other,
     trashed,
@@ -275,8 +284,8 @@ export async function fillLibrary(
     job,
     look,
     backup,
-    audio: await upload(`${MARK} sung.mp3`, sound(config.workDir)),
-    text: await upload(`${MARK}.md`, `More about ${MARK}`),
+    audio: await upload(`${mark} sung.mp3`, sound(config.workDir, mark)),
+    text: await upload(`${mark}.md`, `More about ${mark}`),
     spans: await upload(
       'spans.json',
       JSON.stringify({
@@ -287,7 +296,7 @@ export async function fillLibrary(
     ),
     lines: await upload(
       'lines.json',
-      JSON.stringify({ segments: [{ startMs: 0, endMs: 900, text: `${MARK} again` }] }),
+      JSON.stringify({ segments: [{ startMs: 0, endMs: 900, text: `${mark} again` }] }),
     ),
   };
 }

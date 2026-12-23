@@ -47,6 +47,10 @@ beforeEach(async () => {
     req.on('data', (d: Buffer) => (body += d.toString()));
     req.on('end', () => {
       seen.push({ method: req.method!, url: req.url!, headers: req.headers, body });
+      if (req.url === '/sw.js')
+        return res
+          .writeHead(200, { 'content-type': 'text/javascript' })
+          .end(`oninstall = (e) => e.waitUntil(fetch('/api/v1/worker', { method: 'PUT' }))`);
       if (req.url === '/away') return res.writeHead(302, { location: `${server}/here` }).end();
       if (req.url === '/') return res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
       if (req.url === LOGIN) {
@@ -287,6 +291,30 @@ describe('a browser behind the guard', () => {
       }, server);
       expect(reached.socket).toBe('failed');
       expect(seen).toEqual([]);
+
+      // Ways that Playwright doesn't see or that aren't a script's request: a service worker, a link's
+      // ping, a form, and a redirect to the server's own address.
+      await page.goto(guard.url);
+      await page.evaluate(async (to) => {
+        await navigator.serviceWorker.register('/sw.js').catch(() => {});
+        const link = document.createElement('a');
+        link.href = '#';
+        link.ping = `/api/v1/ping ${to}/api/v1/ping`;
+        const frame = document.createElement('iframe');
+        frame.name = 'frame';
+        const form = document.createElement('form');
+        Object.assign(form, { method: 'post', action: `${to}/api/v1/form`, target: 'frame' });
+        document.body.append(link, frame, form);
+        link.click();
+        form.submit();
+        await fetch('/away');
+        await new Promise((r) => setTimeout(r, 500));
+      }, server);
+      expect(seen.map((s) => s.url)).toEqual(expect.arrayContaining(['/sw.js', '/away', '/here']));
+      expect(saves()).toEqual([]);
+      expect(guard.refused.get('PUT /api/v1/worker')).toBe(1);
+      expect(guard.refused.get('POST /api/v1/ping')).toBe(1);
+      expect(guard.refused.get('POST another address')).toBeGreaterThanOrEqual(3);
     } finally {
       await guarded.close();
     }

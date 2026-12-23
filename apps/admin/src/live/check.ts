@@ -340,6 +340,8 @@ async function main(argv: string[]): Promise<number> {
   let config: AdminConfig;
   try {
     config = loadConfig(process.env);
+    // Said here, as the error of `new URL` has the address in it.
+    if (!URL.canParse(config.url)) throw new ConfigError('CARREL_URL isn’t a valid address.');
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e;
     console.error(e.message.replace(/ \(got ".*"\)/, ''));

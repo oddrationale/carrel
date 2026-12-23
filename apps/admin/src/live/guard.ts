@@ -10,6 +10,9 @@
  * The browser is started with the guard as its proxy for every address, this computer's too (see
  * `browserOptions`), so there is no way around it. The guard also keeps the session to itself: it adds
  * the cookie on the way to the server, and the browser never gets a cookie or a token it could use.
+ *
+ * What a check still changes on the server: its own session, which signing in makes and signing out
+ * removes. And GET /books/:id gives a book an empty deck if it has none, but adding a book already does.
  */
 import {
   Agent as HttpAgent,

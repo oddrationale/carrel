@@ -118,8 +118,8 @@ export function ListenPage() {
         : 'Sleep';
 
   return (
-    <div className="flex min-h-dvh flex-col bg-bg">
-      <header className="sticky top-0 z-10 flex h-16 items-center gap-1 bg-bg px-1 sm:px-3">
+    <div className="safe-x flex min-h-dvh flex-col bg-bg pb-[var(--safe-bottom)]">
+      <header className="sticky top-0 z-10 flex h-[calc(64px+var(--safe-top))] items-center gap-1 bg-bg px-1 pt-[var(--safe-top)] sm:px-3">
         <button type="button" className="iconbtn" onClick={close} aria-label="Close player">
           <ChevronDown size={26} />
         </button>
@@ -167,7 +167,7 @@ export function ListenPage() {
         </MenuButton>
       </header>
 
-      <main className="mx-auto grid w-full max-w-[980px] flex-1 items-center gap-8 px-6 pt-2 pb-10 md:grid-cols-[minmax(0,380px)_minmax(0,1fr)] md:gap-14 md:pt-6">
+      <main className="player mx-auto grid w-full max-w-[980px] flex-1 items-center gap-8 px-6 pt-2 pb-10 md:grid-cols-[minmax(0,380px)_minmax(0,1fr)] md:gap-14 md:pt-6">
         <Cover
           book={a.book}
           hug

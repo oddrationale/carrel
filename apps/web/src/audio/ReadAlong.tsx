@@ -280,7 +280,7 @@ export function ReadAlongBar({
         : `${left(info.leftInBookMs)} left`;
   return (
     <section
-      className="relative mx-2 mb-2 flex h-16 flex-none items-center gap-1 overflow-hidden rounded-[16px] pr-1 pl-2 sm:mx-auto sm:mb-3 sm:w-[min(640px,calc(100%-32px))]"
+      className="relative mx-2 mb-[max(8px,calc(var(--safe-bottom)-6px))] flex h-16 flex-none items-center gap-1 overflow-hidden rounded-[16px] pr-1 pl-2 sm:mx-auto sm:mb-[max(12px,calc(var(--safe-bottom)-6px))] sm:w-[min(640px,calc(100%-32px))]"
       style={{
         background: pal.surface,
         border: `1px solid ${pal.border}`,

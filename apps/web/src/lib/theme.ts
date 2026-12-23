@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { Theme } from '@carrel/shared';
+import { setStatusBarColor } from './ios';
 
 const mq = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
@@ -23,6 +24,7 @@ export function applyTheme(theme: Theme) {
   }
   const dark = theme === 'dark' || (theme === 'system' && !!mq?.matches);
   document.documentElement.classList.toggle('dark', dark);
+  setStatusBarColor();
   listeners.forEach((l) => l());
 }
 

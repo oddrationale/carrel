@@ -14,6 +14,13 @@
 
 /* ------------------------------------------------------------------ base */
 @layer base {
+  /* The notch, the rounded corners and the home indicator; zero nearly everywhere else. */
+  :root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+  }
   html {
     color-scheme: light;
     background: var(--color-bg);
@@ -83,6 +90,11 @@
     overflow: hidden;
     clip: rect(0 0 0 0);
     white-space: nowrap;
+  }
+
+  .safe-x {
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
   }
 
   .muted {
@@ -764,6 +776,7 @@
     .dialog {
       max-width: none;
       border-radius: 28px 28px 0 0;
+      padding-bottom: var(--safe-bottom);
       max-height: 92dvh;
       animation: sheet-in 200ms ease-out;
     }
@@ -973,5 +986,24 @@
   *::after {
     animation-duration: 1ms !important;
     transition-duration: 1ms !important;
+  }
+}
+
+/* ------------------------------------------------------------------ iPhone and iPad (lib/ios.ts) */
+/* Outside the layers, so that these win over the utilities. */
+
+/* A phone on its side: the player's controls beside a small cover, all on one screen. */
+@media (orientation: landscape) and (max-height: 480px) {
+  .ios .player {
+    grid-template-columns: 180px minmax(0, 1fr);
+    gap: 32px;
+    padding: 0 24px 8px;
+  }
+  .ios .player > section {
+    gap: 8px;
+  }
+  .ios .player h1 {
+    font-size: 22px;
+    line-height: 28px;
   }
 }

@@ -2,6 +2,7 @@
   "name": "Carrel",
   "short_name": "Carrel",
   "description": "Your books and audiobooks, on your own server.",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

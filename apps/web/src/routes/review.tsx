@@ -148,8 +148,8 @@ export function ReviewPage() {
   const position = Math.min(total, reviewed + 1);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-bg">
-      <header className="flex h-16 flex-none items-center gap-1 px-1 sm:px-3">
+    <div className="safe-x flex min-h-dvh flex-col bg-bg pb-[var(--safe-bottom)]">
+      <header className="flex h-[calc(64px+var(--safe-top))] flex-none items-center gap-1 px-1 pt-[var(--safe-top)] sm:px-3">
         <button type="button" className="iconbtn" onClick={exit} aria-label="Close review">
           <X size={24} />
         </button>

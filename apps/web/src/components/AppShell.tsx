@@ -29,7 +29,7 @@ function SideNav() {
   const shelfActive = path === '/' ? (search.shelf as string | undefined) : undefined;
   return (
     <aside
-      className="sticky top-0 hidden h-dvh w-[248px] flex-none flex-col gap-6 overflow-y-auto border-r border-border bg-surface px-4 py-6 lg:flex dark:bg-[#141417]"
+      className="sticky top-0 hidden h-dvh w-[248px] flex-none flex-col gap-6 overflow-y-auto border-r border-border bg-surface px-4 pt-[calc(24px+var(--safe-top))] pb-[calc(24px+var(--safe-bottom))] lg:flex dark:bg-[#141417]"
       aria-label="Main"
     >
       <Link
@@ -109,9 +109,8 @@ function BottomNav() {
   const onBook = path.startsWith('/books/');
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-30 grid h-20 grid-cols-3 border-t border-border bg-surface pt-3 pb-4 lg:hidden"
+      className="safe-x fixed inset-x-0 bottom-0 z-30 grid h-[var(--nav-h)] grid-cols-3 border-t border-border bg-surface pt-3 pb-[max(16px,var(--safe-bottom))] lg:hidden"
       aria-label="Main"
-      style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
     >
       <Link
         to="/"
@@ -147,11 +146,13 @@ export function AppShell() {
   // Mini player: Library, Study, Settings, the deck and Sources. Not on the book page (it has its own row).
   const onBook = path.startsWith('/books/');
   const showMini = !!a.editionId && !onBook;
-  const bottomPad = showMini ? 'pb-[180px] lg:pb-[112px]' : 'pb-[104px] lg:pb-10';
+  const bottomPad = showMini
+    ? 'pb-[calc(var(--nav-h)+100px)] lg:pb-[calc(112px+var(--safe-bottom))]'
+    : 'pb-[calc(var(--nav-h)+24px)] lg:pb-[calc(40px+var(--safe-bottom))]';
   return (
-    <div className="flex min-h-dvh">
+    <div className="safe-x flex min-h-dvh">
       {/* On :root, so the snackbar (rendered outside the shell) sits above the nav bar and the mini player. */}
-      <style>{`:root{--nav-h:80px;--mini-h:76px;--snack-bottom:${showMini ? 'calc(var(--mini-h) + var(--nav-h) + 16px)' : 'calc(var(--nav-h) + 16px)'}}@media (min-width:1024px){:root{--nav-h:0px;--mini-h:84px}}`}</style>
+      <style>{`:root{--nav-h:calc(64px + max(16px, var(--safe-bottom)));--mini-h:76px;--snack-bottom:${showMini ? 'calc(var(--mini-h) + var(--nav-h) + 16px)' : 'calc(var(--nav-h) + 16px)'}}@media (min-width:1024px){:root{--nav-h:0px;--mini-h:calc(84px + var(--safe-bottom))}}`}</style>
       <a
         href="#main"
         className="sr-only-focusable fixed top-2 left-2 z-[70] rounded-md bg-surface px-3 py-2 shadow"
@@ -162,7 +163,7 @@ export function AppShell() {
       <div className="relative min-w-0 flex-1">
         <main
           id="main"
-          className={`mx-auto w-full max-w-[1200px] px-4 pt-4 sm:px-6 lg:px-10 lg:pt-8 ${bottomPad}`}
+          className={`mx-auto w-full max-w-[1200px] px-4 pt-[calc(16px+var(--safe-top))] sm:px-6 lg:px-10 lg:pt-[calc(32px+var(--safe-top))] ${bottomPad}`}
           tabIndex={-1}
         >
           <Outlet />

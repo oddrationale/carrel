@@ -15,7 +15,7 @@ export function AuthFrame({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-bg px-4 py-10">
+    <div className="flex min-h-dvh items-center justify-center bg-bg px-4 pt-[calc(40px+var(--safe-top))] pb-[calc(40px+var(--safe-bottom))]">
       <div className="w-full max-w-[420px]">
         <div className="mb-8 flex flex-col items-center gap-5 text-center">
           <LogoMark size={56} tile />

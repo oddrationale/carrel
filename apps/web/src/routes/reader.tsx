@@ -27,6 +27,7 @@ import { api, errorMessage, qk } from '../lib/api';
 import { readerRoute } from '../router';
 import { usePref } from '../lib/prefs';
 import { useIsDark } from '../lib/theme';
+import { setStatusBarColor } from '../lib/ios';
 import { pct, plural } from '../lib/format';
 import { Spinner } from '../components/ui';
 import { ReadAlongBar, useReadAlong } from '../audio/ReadAlong';
@@ -150,6 +151,10 @@ function ReaderView({
   const [fontSize, setFontSize] = usePref<number>('reader.fontSize', 18);
   const [flow, setFlow] = usePref<ReaderFlow>('reader.flow', 'scrolled');
   const pal = PALETTE[theme];
+  useEffect(() => {
+    setStatusBarColor(pal.bg);
+    return () => setStatusBarColor();
+  }, [pal.bg, isDark]);
 
   const host = useRef<HTMLDivElement>(null);
   const readerRef = useRef<ReaderHandle | null>(null);
@@ -392,7 +397,7 @@ function ReaderView({
 
   return (
     <div
-      className="flex h-dvh flex-col"
+      className="safe-x flex h-dvh flex-col"
       style={
         {
           background: pal.bg,
@@ -403,7 +408,7 @@ function ReaderView({
       data-reader-theme={theme}
     >
       <header
-        className="relative z-10 flex h-16 flex-none items-center gap-1 px-1 sm:px-2"
+        className="relative z-10 flex h-[calc(64px+var(--safe-top))] flex-none items-center gap-1 px-1 pt-[var(--safe-top)] sm:px-2"
         style={{ borderBottom: `1px solid ${pal.border}` }}
       >
         <button
@@ -570,7 +575,7 @@ function ReaderView({
         )}
       </div>
 
-      {along.state.on && <style>{`:root{--snack-bottom:88px}`}</style>}
+      {along.state.on && <style>{`:root{--snack-bottom:calc(88px + var(--safe-bottom))}`}</style>}
       {along.state.on ? (
         <ReadAlongBar
           pal={pal}
@@ -581,7 +586,8 @@ function ReaderView({
         />
       ) : (
         <footer
-          className="flex h-10 flex-none items-center justify-between gap-4 px-4 text-[13px] leading-[18px] tabular sm:px-6"
+          // (The home indicator is a thin line: the text only has to clear that.)
+          className="mb-[max(0px,calc(var(--safe-bottom)-12px))] flex h-10 flex-none items-center justify-between gap-4 px-4 text-[13px] leading-[18px] tabular sm:px-6"
           style={{ color: pal.muted }}
         >
           <span data-testid="reader-footer" aria-live="off">

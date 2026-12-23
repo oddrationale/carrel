@@ -7,6 +7,9 @@ import { queryClient, setUnauthorizedHandler, qk } from './lib/api';
 import { router } from './router';
 import { ReloadBar } from './components/ReloadBar';
 import { SnackbarProvider } from './components/Snackbar';
+import { setUpIOS } from './lib/ios';
+
+setUpIOS();
 
 setUnauthorizedHandler(() => {
   const path = router.state.location.pathname;

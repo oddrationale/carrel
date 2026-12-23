@@ -43,7 +43,7 @@ export async function studyDay(ctx: PersonCtx, now: Date): Promise<StudyDay> {
   const today = dayIn(zone, now);
   const midnight = startOfDay(zone, today);
   const since = c && new Date(c.since);
-  const goesOn = since && midnight < since && since <= now;
+  const goesOn = since && midnight < since;
   return { zone, today, start: goesOn ? new Date(c.dayStart) : midnight };
 }
 

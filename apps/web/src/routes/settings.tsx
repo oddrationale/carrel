@@ -85,7 +85,11 @@ function TimeZoneRow({ zone, onChange }: { zone: string; onChange: (zone: string
       }
     >
       {here && (
-        <button type="button" className="btn btn-sm" onClick={() => onChange(here)}>
+        <button
+          type="button"
+          className="btn btn-sm w-full sm:w-auto"
+          onClick={() => onChange(here)}
+        >
           Use this device’s time zone
         </button>
       )}

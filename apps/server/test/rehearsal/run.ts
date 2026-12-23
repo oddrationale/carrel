@@ -34,6 +34,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import postgres from 'postgres';
 import { connect, runMigrations } from '../../src/db/index.js';
+import { migrateUpTo } from '../old-library.js';
 import { hashToken, newToken } from '../../src/lib/auth.js';
 import { TOKEN_PREFIX } from '../../src/services/tokens.js';
 import { startPostgres, type ThrowawayPostgres } from '../postgres.js';
@@ -562,10 +563,17 @@ try {
   await admin`create database before`;
   let t0 = performance.now();
   if (dump) restore(pg, from(dump), 'before');
+  // The made-up library is one from before cards had owners (0015), so that updates since then run on it too.
+  else
+    await migrateUpTo(at('before'), path.join(old.dir, 'drizzle'), 14, path.join(work, 'until-14'));
+  if (!dump) {
+    const { sql, close } = connect(at('before'), { max: 4 });
+    await makeLibrary(sql, Number(opts['made-up']));
+    await close();
+  }
   // (A backup may be older than the version before, too.)
   await runMigrations(at('before'), path.join(old.dir, 'drizzle'));
   let before = connect(at('before'), { max: 4 });
-  if (!dump) await makeLibrary(before.sql, Number(opts['made-up']));
   say(`${dump ? 'Restored' : 'Made'} in ${seconds(t0)}.`);
 
   const [me] = await before.sql<
@@ -577,7 +585,8 @@ try {
     await before.sql`insert into sessions (user_id, token_hash, kind) values (${me.id}::uuid, ${hashToken(session)}, 'device')`;
     await before.sql`insert into access_tokens (user_id, name, token_hash, hint, scope)
       values (${me.id}::uuid, 'Rehearsal', ${hashToken(token)}, 'xxxx', 'write')`;
-    const decks = await before.sql`insert into decks (book_id) select id from books b
+    const decks =
+      await before.sql`insert into decks (book_id, owner_id) select id, owner_id from books b
       where not exists (select 1 from decks d where d.book_id = b.id) returning id`;
     say(
       `(Added for the rehearsal: a session, an access token, and ${n(decks.length)} empty decks that opening a book would make.)`,

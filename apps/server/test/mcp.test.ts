@@ -185,6 +185,7 @@ beforeAll(async () => {
   };
   app = createApp(ctx);
   await call('POST', '/api/v1/setup', {
+    code: ctx.setupCode,
     name: 'Owner',
     email: 'o@example.com',
     password: 'a-long-password',

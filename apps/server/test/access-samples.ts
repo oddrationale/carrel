@@ -64,6 +64,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'GET /connections': () => ({ path: '/connections', other: 200 }),
   'GET /skills.zip': () => ({ path: '/skills.zip', other: 200 }),
   'GET /me': () => ({ path: '/me', other: 200 }),
+  'GET /auth/devices': () => ({ path: '/auth/devices', other: 200 }),
   'GET /events': () => ({ path: '/events', other: 200 }),
 
   // One thing of the owner's: as if it didn't exist.
@@ -86,6 +87,8 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     other: 404,
   }),
   'GET /files/:id': (l) => ({ path: `/files/${l.ebookFile}`, other: 404 }),
+  'POST /files/:id/link': (l) => ({ path: `/files/${l.ebookFile}/link`, other: 404 }),
+  'POST /books/:id/cover/link': (l) => ({ path: `/books/${l.book}/cover/link`, other: 404 }),
   'GET /derived/:id': (l) => ({ path: `/derived/${l.notes}`, other: 404 }),
   'GET /derived/:id/content': (l) => ({ path: `/derived/${l.notes}/content`, other: 404 }),
   'GET /decks/:id': (l) => ({ path: `/decks/${l.deck}`, other: 404 }),
@@ -213,6 +216,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'POST /trash/:id/restore': (l) => ({ path: `/trash/${l.trashed}/restore`, other: 404 }),
   'DELETE /trash/:id': (l) => ({ path: `/trash/${l.trashed}`, other: 404 }),
   'DELETE /trash': () => ({ path: '/trash', other: 200 }),
+  'DELETE /auth/devices/:id': (l) => ({ path: `/auth/devices/${l.device}`, other: 404 }),
   'DELETE /access-tokens/:id': (_l, token) => ({ path: `/access-tokens/${token}`, other: 404 }),
 
   // Things of one's own.
@@ -223,6 +227,14 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     path: '/access-tokens',
     body: { name: 'Mine', scope: 'read' },
     other: 200,
+  }),
+  'POST /auth/sign-out-others': () => ({ path: '/auth/sign-out-others', other: 200 }),
+  // (Nobody here knows their password.)
+  'POST /auth/password': () => ({
+    path: '/auth/password',
+    body: { currentPassword: 'not this one', newPassword: 'a-new-password' },
+    other: 400,
+    owner: 400,
   }),
   'POST /auth/logout': () => ({ path: '/auth/logout', other: 200 }),
   // (Which app is asking can't be looked up here, so this isn't a valid request for anyone.)

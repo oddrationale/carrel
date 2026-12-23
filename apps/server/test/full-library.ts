@@ -38,6 +38,8 @@ export interface FullLibrary {
   job: string;
   look: string;
   backup: string;
+  /** Another device they are signed in on */
+  device: string;
   /** Uploads: an audio file, and JSON for notes, read-along and a transcript */
   audio: string;
   text: string;
@@ -134,7 +136,7 @@ export async function emptyLibrary(app: AppCtx): Promise<void> {
 
 /** Empty the server of everything but its people. */
 export async function emptyServer(app: AppCtx): Promise<void> {
-  await truncate(app, [...LIBRARY, 'sessions', 'access_tokens']);
+  await truncate(app, [...LIBRARY, 'sessions', 'access_tokens', 'sign_in_codes']);
   for (const dir of [app.config.libraryDir, app.config.backupDir, uploadDirOf(app)])
     rmSync(dir, { recursive: true, force: true });
 }
@@ -253,6 +255,11 @@ export async function fillLibrary(
   writeFileSync(path.join(config.backupDir, dump), `${mark} dump`);
   const backup = await one(sql`
     insert into backups (kind, status, file_name, size_bytes) values ('daily', 'done', ${dump}, 13) returning id`);
+  const device = await one(sql`
+    insert into sessions (user_id, token_hash, kind, device_name)
+    values (${me}::uuid, ${`${mark} token`}, 'device', ${`${mark} phone`}) returning id`);
+  await sql`insert into sign_in_codes (kind, user_id, code_hash, expires_at)
+    values ('recovery', ${me}::uuid, ${`${mark} code`}, now() + interval '1 hour')`;
   await recordActivity(
     ctx,
     {
@@ -284,6 +291,7 @@ export async function fillLibrary(
     job,
     look,
     backup,
+    device,
     audio: await upload(`${mark} sung.mp3`, sound(config.workDir, mark)),
     text: await upload(`${mark}.md`, `More about ${mark}`),
     spans: await upload(

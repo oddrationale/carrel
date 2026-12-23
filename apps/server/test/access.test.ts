@@ -10,6 +10,7 @@ import { authMiddleware } from '../src/api/auth.js';
 import type { AppEnv } from '../src/api/common.js';
 import { needs, OWNER, OWNER_WRITE } from '../src/api/needs.js';
 import { type LiveEvent } from '../src/lib/events.js';
+import { RecentAddresses } from '../src/lib/recent-addresses.js';
 import type { HttpError } from '../src/lib/http.js';
 import {
   audienceOfBook,
@@ -318,7 +319,7 @@ describe('what only the person who runs the server may do', () => {
   it('is refused at the route, whatever the service does', async () => {
     const bare = new Hono<AppEnv>();
     bare.onError((e) => new Response(e.message, { status: (e as HttpError).status }));
-    bare.use(authMiddleware(ctx));
+    bare.use(authMiddleware(ctx, new RecentAddresses()));
     bare.get('/api/v1/server', needs(OWNER), (c) => c.text('in'));
     bare.get('/api/v1/server-by-agent', needs(OWNER_WRITE), (c) => c.text('in'));
     const as = async (url: string, bearer: string) => {

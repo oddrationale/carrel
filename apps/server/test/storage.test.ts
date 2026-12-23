@@ -106,7 +106,7 @@ beforeAll(async () => {
       body: JSON.stringify(body),
     });
   const owner = { email: 'owner@example.com', password: 'a-long-password' };
-  await post('/api/v1/setup', { name: 'Owner', ...owner });
+  await post('/api/v1/setup', { name: 'Owner', code: ctx.setupCode, ...owner });
   const res = await post('/api/v1/auth/login', { ...owner, kind: 'device', deviceName: 'test' });
   token = ((await res.json()) as { token: string }).token;
 });

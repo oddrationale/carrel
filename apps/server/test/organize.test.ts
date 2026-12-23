@@ -119,7 +119,7 @@ beforeAll(async () => {
   ctx = { sql: db.sql, config };
   app = createApp(ctx);
   const owner = { email: 'owner@example.com', password: 'a-long-password' };
-  await call('POST', '/setup', { name: 'Owner', ...owner });
+  await call('POST', '/setup', { name: 'Owner', code: ctx.setupCode, ...owner });
   token = (await call('POST', '/auth/login', { ...owner, kind: 'device', deviceName: 't' })).json
     .token;
 });

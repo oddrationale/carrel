@@ -106,7 +106,8 @@ describe.each(['owner', 'third'] as const)('%s, using their own library', (name)
       for (const { r, s } of urls) {
         const a = await ask(r, s, { bearer: p.session });
         expect(a.status, `${s.path}: ${a.text}`).toBe(200);
-        out[s.path] = a.text;
+        // (This device was used just now.)
+        out[s.path] = a.text.replace(/"lastUsedAt":"[^"]+"/g, '');
       }
       for (const t of reads) {
         const a = await use(client, t.name, t.args);

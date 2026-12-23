@@ -184,6 +184,7 @@ describe('API smoke test', () => {
       name: 'Owner',
       email: 'o@example.com',
       password: 'a-long-password',
+      code: ctx.setupCode,
     });
     expect(r.status).toBe(200);
     expect(r.headers.get('set-cookie')).toContain('carrel_session=');

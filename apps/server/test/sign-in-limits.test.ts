@@ -33,7 +33,7 @@ beforeAll(async () => {
   const res = await createApp(ctx).request('/api/v1/setup', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Owner', email: EMAIL, password: PASSWORD }),
+    body: JSON.stringify({ name: 'Owner', email: EMAIL, password: PASSWORD, code: ctx.setupCode }),
   });
   expect(res.status).toBe(200);
 });

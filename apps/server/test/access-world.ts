@@ -174,6 +174,7 @@ const byDerived = (i: string) => `case when ${i}.kind in ('transcript', 'read_al
 export const WHOSE: Record<string, string> = {
   users: 't.id',
   sessions: 't.user_id',
+  sign_in_codes: 't.user_id',
   access_tokens: 't.user_id',
   books: 't.owner_id',
   // (One author can have books of several people. Then it's anyone's but the one left out.)

@@ -173,6 +173,7 @@ beforeAll(async () => {
     name: 'Owner',
     email: 'o@example.com',
     password: 'a-long-password',
+    code: ctx.setupCode,
   });
   expect(setup.status).toBe(200);
   const login = await call('POST', '/api/v1/auth/login', {

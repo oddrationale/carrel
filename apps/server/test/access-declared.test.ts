@@ -46,6 +46,7 @@ describe('routes', () => {
       'GET /status',
       'POST /setup',
       'POST /auth/login',
+      'POST /auth/code',
       'GET /.well-known/oauth-protected-resource',
       'GET /.well-known/oauth-protected-resource/mcp',
       'GET /.well-known/oauth-authorization-server',
@@ -76,6 +77,7 @@ describe('routes', () => {
     ]);
     const links = routes.filter((r) => r.needs?.link).map((r) => `${r.key} ${r.needs!.link}`);
     expect(links.sort()).toEqual([
+      'GET /books/:id/cover cover',
       'GET /derived/:id/content content',
       'GET /editions/:id/work-file work',
       'GET /files/:id file',
@@ -157,10 +159,14 @@ describe('the viewer', () => {
         'oauth.describeRequest',
         'oauth.tokenRequest',
         'people.personById',
+        'sign-in.checkSession',
+        'sign-in.redeemCode',
+        'sign-in.unexpired',
         'tokens.checkAccessToken',
         'tokens.checkLink',
         'tokens.rememberClient',
         'tokens.signLink',
+        'tokens.signSessionLink',
         'tokens.touch',
         // On a row the caller has checked.
         'catalog.deleteBook',

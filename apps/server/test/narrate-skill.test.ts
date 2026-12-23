@@ -226,7 +226,7 @@ beforeAll(async () => {
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   config.publicUrl = origin;
   const owner = { email: 'o@example.com', password: 'a-long-password' };
-  await call('POST', '/setup', { name: 'Owner', ...owner });
+  await call('POST', '/setup', { name: 'Owner', code: ctx.setupCode, ...owner });
   session = (await call('POST', '/auth/login', { ...owner, kind: 'device' })).json.token;
   await runScan(system(ctx), null, (await call('GET', '/sources')).json[0].id);
   bookId = (await call('GET', '/books')).json.items[0].id;

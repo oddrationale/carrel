@@ -172,7 +172,7 @@ beforeAll(async () => {
     }),
   );
   const owner = { name: 'Owner', email: 'o@example.com', password: 'a-long-password' };
-  await call('POST', '/api/v1/setup', owner, {});
+  await call('POST', '/api/v1/setup', { ...owner, code: ctx.setupCode }, {});
   session = (await call('POST', '/api/v1/auth/login', { ...owner, kind: 'device' }, {})).json.token;
 });
 

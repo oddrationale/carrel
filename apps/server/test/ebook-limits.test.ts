@@ -211,7 +211,7 @@ describe('adding ebooks', () => {
         })
       ).json()) as any;
     const login = { email: 'o@example.com', password: 'a-long-password' };
-    await post('/api/v1/setup', { name: 'Owner', ...login });
+    await post('/api/v1/setup', { name: 'Owner', code: ctx.setupCode, ...login });
     token = (await post('/api/v1/auth/login', { ...login, kind: 'device', deviceName: 'test' }))
       .token;
     expect(token).toBeTruthy();

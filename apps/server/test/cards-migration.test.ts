@@ -75,6 +75,8 @@ const NEW: Record<string, string[]> = {
   card_reviews: ['user_id'],
   derived_items: ['owner_id', 'shared_at'],
 };
+/** Up to this migration, whatever came after it. */
+const toThis = () => migrateUpTo(url, config.migrationsDir, 15, path.join(root, String(n++)));
 const migrations = async () =>
   (await db.sql`select count(*)::int as n from drizzle.__drizzle_migrations`)[0]!.n as number;
 const personOf = async (id: string) => {
@@ -88,7 +90,7 @@ describe('migration 0015', () => {
     const before = await allRows(sql);
     expect(before.cards).toHaveLength(6);
     expect(before.card_reviews).toHaveLength(5);
-    await runMigrations(url, config.migrationsDir);
+    await toThis();
 
     const { card_states: states, ...rest } = await allRows(sql, (t) => NEW[t] ?? []);
     expect(rest).toEqual(before);
@@ -130,7 +132,7 @@ describe('migration 0015', () => {
   });
 
   it('leaves each with the cards, reviews and undo they had', async () => {
-    await runMigrations(url, config.migrationsDir);
+    await toThis();
     const [first, later] = [await personOf(OLD.first), await personOf(OLD.later)];
     const now = new Date(Date.UTC(2026, 9, 14, 12));
 
@@ -195,7 +197,7 @@ describe('migration 0015', () => {
       expect(await columns()).toEqual(had);
       expect(await migrations()).toBe(applied);
 
-      await runMigrations(url, config.migrationsDir);
+      await toThis();
       expect(await migrations()).toBe(applied + 1);
       expect(await sql`select count(*)::int as n from card_states`).toEqual([{ n: 6 }]);
     },
@@ -210,7 +212,7 @@ describe('migration 0015', () => {
     const { sql } = db;
     const before = await allRows(sql);
     const applied = await migrations();
-    await runMigrations(url, config.migrationsDir);
+    await toThis();
     const first = await personOf(OLD.first);
     await reviewCard(first, uuid(60), 'good', 900);
     await patchCard(first, uuid(60), { suspended: true });
@@ -255,7 +257,7 @@ describe('migration 0015', () => {
     expect(await migrations()).toBe(applied);
     await sql`insert into decks (book_id) values (${OLD.whale}) on conflict (book_id) do nothing`;
 
-    await runMigrations(url, config.migrationsDir);
+    await toThis();
     expect((await sql`select * from card_states where card_id = ${uuid(60)}`)[0]).toEqual(after);
   });
 
@@ -264,7 +266,7 @@ describe('migration 0015', () => {
     await admin.unsafe(`drop database if exists ${DB} with (force)`);
     await admin.unsafe(`create database ${DB}`);
     db = connect(url, { max: 2 });
-    await runMigrations(url, config.migrationsDir);
+    await toThis();
     expect(await db.sql`select * from card_states`).toEqual([]);
   });
 });

@@ -41,8 +41,13 @@ beforeAll(async () => {
   app = createApp(ctx);
   const res = await app.request('/api/v1/setup', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'https://apps.example.com' },
-    body: JSON.stringify({ name: 'Owner', email: 'o@example.com', password: 'a-long-password' }),
+    headers: { 'content-type': 'application/json', origin: PUBLIC },
+    body: JSON.stringify({
+      name: 'Owner',
+      email: 'o@example.com',
+      password: 'a-long-password',
+      code: ctx.setupCode,
+    }),
   });
   token = ((await res.json()) as any).token;
 });

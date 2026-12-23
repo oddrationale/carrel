@@ -173,6 +173,8 @@ export function CodePage() {
   useEffect(() => {
     if (!hash) return;
     setCode(hash);
+    // (What was said about the code before this one.)
+    setErrors({});
     void navigate({ to: '/code', search, hash: '', replace: true });
   }, [hash, navigate, search]);
 

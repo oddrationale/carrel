@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-
 import { API_LEVEL_HEADER } from '@carrel/shared';
 import { createApp } from '../src/api/app.js';
 import { hashPassword, hashToken } from '../src/lib/auth.js';
+import { makeEmailCode } from '../src/services/email-codes.js';
 import { Mailer, MOST_A_DAY, MOST_FOR_STRANGERS } from '../src/services/mail.js';
 import { makeRecoveryCode, pruneSignIn } from '../src/services/sign-in.js';
 import { ctx, other, owner, reset, startWorld, stopWorld } from './access-world.js';
@@ -630,6 +631,19 @@ describe('one’s own address', () => {
     const res = await confirm(json.request, codeOf(await mail.next()));
     expect(res).toMatchObject({ status: 409, code: 'email_taken' });
     expect((await settings()).email).toBe(owner.email);
+  });
+
+  it('is no way in with a code from before, also when that was made as the address changed', async () => {
+    for (const change of ["email = 'new@example.test'", 'email_confirmed_at = null']) {
+      const { request, code, link } = await asked();
+      await ctx.sql.unsafe(`update users set ${change} where id = '${owner.id}'`);
+      expect((await enter(request, code)).code).toBe('code_over');
+      expect((await useCode(link)).code).toBe('bad_code');
+      await ctx.sql`update users set email = ${owner.email}, email_confirmed_at = now() where id = ${owner.id}`;
+    }
+    // What confirms an address signs nobody in.
+    const about = { kind: 'address', email: owner.email, userId: owner.id } as const;
+    expect((await useCode((await makeEmailCode(ctx, about)).long)).code).toBe('bad_code');
   });
 
   it('two new ones: the code of the first confirmed counts, and ends the other’s', async () => {

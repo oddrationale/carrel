@@ -41,6 +41,7 @@ export function readableNotes(
   facts: ReleaseFacts,
   changes: Changes,
   previousRuntime: string | undefined,
+  newName = false,
 ): string {
   const kept = body
     // Its own heading repeats the title of the release; the links to commits say nothing to most people.
@@ -60,12 +61,18 @@ export function readableNotes(
           `- **New settings:** ${changes.settings.map((s) => `\`${s}\``).join(', ')}, explained in \`.env.example\`.`,
         ]
       : []),
-    newApp
-      ? '- **Android:** this release needs a new app. Install the file below over the one you have; it doesn’t come by itself.'
-      : `- **Android:** installed apps update by themselves. The file below is for a new phone.${built === facts.version ? '' : ` It is the one from ${built}, and updates itself to this version too.`}`,
+    newName
+      ? '- **Android:** Carrel is a new app from this release on. Open the old one while online, so it can save your changes. Then install the file below, sign in and download your books again. Delete the old app last.'
+      : newApp
+        ? '- **Android:** this release needs a new app. Install the file below over the one you have; it doesn’t come by itself.'
+        : `- **Android:** installed apps update by themselves. The file below is for a new phone.${built === facts.version ? '' : ` It is the one from ${built}, and updates itself to this version too.`}`,
   ];
   return `${kept}\n\n### Updating\n\n${updating.join('\n')}\n`;
 }
+
+/** To Android an app with another package name is another app. */
+const packageAt = (ref: string) =>
+  /package: '([^']+)'/.exec(git('show', `${ref}:apps/mobile/app.config.ts`))?.[1];
 
 async function main(notesFile: string) {
   const need = (name: string) => {
@@ -109,6 +116,7 @@ async function main(notesFile: string) {
       facts,
       changesBetween(previous, facts.commit),
       runtime,
+      packageAt(previous) !== packageAt(facts.commit),
     ),
   );
 }

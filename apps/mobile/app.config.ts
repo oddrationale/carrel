@@ -8,7 +8,7 @@ const fonts = (w: string) => `./assets/fonts/InstrumentSans-${w}.ttf`;
 // of the whole release (package.json, kept by release-please); it isn't part of the fingerprint.
 const EAS_PROJECT_ID = '576c1541-8592-4f1a-9e03-ff12270efeb2';
 
-// Android only installs a higher number over a lower one: 0.4.0 is 400, 1.2.3 is 10203.
+// Android and Google Play only take a higher number than the one before: 0.48.0 is 48000, 1.2.3 is 1002003.
 const [major = 0, minor = 0, patch = 0] = pkg.version.split('.').map(Number);
 
 const config: ExpoConfig = {
@@ -22,8 +22,8 @@ const config: ExpoConfig = {
   userInterfaceStyle: 'automatic',
   backgroundColor: '#fafaf9',
   android: {
-    package: 'org.carrel.app',
-    versionCode: major * 10_000 + minor * 100 + patch,
+    package: 'com.oddrationale.carrel',
+    versionCode: major * 1_000_000 + minor * 1000 + patch,
     adaptiveIcon: {
       backgroundColor: '#63352a',
       foregroundImage: './assets/images/adaptive-foreground.png',
@@ -40,7 +40,7 @@ const config: ExpoConfig = {
     ],
   },
   ios: {
-    bundleIdentifier: 'org.carrel.app',
+    bundleIdentifier: 'com.oddrationale.carrel',
   },
   plugins: [
     'expo-router',

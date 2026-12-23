@@ -35,6 +35,10 @@ const KNOWN: Record<string, { client_name: string; redirect_uris: string[] }> = 
     client_name: 'ChatGPT',
     redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
   },
+  'https://chatgpt.com/oauth/codex/client.json': {
+    client_name: 'Codex',
+    redirect_uris: ['http://127.0.0.1/callback', 'http://localhost/callback'],
+  },
 };
 
 const cache = new Map<string, { at: number; client: OAuthClient }>();
@@ -43,7 +47,7 @@ const cache = new Map<string, { at: number; client: OAuthClient }>();
 export async function oauthClient(id: string): Promise<OAuthClient> {
   if (id.length > 300 || !CLIENT_ID.test(id))
     throw badRequest(
-      'Carrel doesn’t know this app. Claude and ChatGPT can sign in; other agents can use an access token.',
+      'Carrel doesn’t know this app. Claude, ChatGPT, Claude Code and Codex can sign in; other agents can use an access token (Settings, Connections).',
       'unknown_client',
     );
   const hit = cache.get(id);

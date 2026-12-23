@@ -1,15 +1,12 @@
 import { useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AppWindow, Check, ChevronLeft, Copy, Download, KeyRound, Plus } from 'lucide-react';
+import { AppWindow, Check, ChevronLeft, Copy, KeyRound, Plus } from 'lucide-react';
 import {
-  agentSetups,
-  appSetups,
+  connectHint,
   scopeDetail,
   scopeLabel,
   type AccessToken,
-  type AgentId,
-  type AgentSetup,
   type CreateAccessTokenResponse,
   type TokenActivityItem,
   type TokenScope,
@@ -17,7 +14,7 @@ import {
 import { api, errorMessage, qk } from '../lib/api';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
-import { PageLoading, Segmented, Spinner } from '../components/ui';
+import { PageLoading, Spinner } from '../components/ui';
 import { ago, plural } from '../lib/format';
 
 const NBSP = ' ';
@@ -34,7 +31,7 @@ export function connectionsLine(tokens: AccessToken[] | undefined): string {
   return `${plural(tokens.length, 'connection')} · ${last ? `used ${ago(last)}` : 'not used yet'}`;
 }
 
-/** Settings → Connections: signed-in apps, access tokens, the MCP address, what agents changed, and the skills. */
+/** Settings → Connections: the MCP address, signed-in apps, what agents changed, and access tokens. */
 export function ConnectionsPage() {
   const info = useQuery({ queryKey: qk.connections, queryFn: api.connections });
   const tokens = useQuery({ queryKey: qk.tokens, queryFn: api.accessTokens });
@@ -46,9 +43,36 @@ export function ConnectionsPage() {
   if (info.isPending || tokens.isPending) return <PageLoading />;
   if (!info.data || !tokens.data)
     return <p className="text-body text-danger">{errorMessage(info.error ?? tokens.error)}</p>;
-  const { mcpUrl, skills, signIn } = info.data;
+  const { mcpUrl, signIn } = info.data;
   const apps = tokens.data.items.filter((t) => t.kind === 'app');
   const items = tokens.data.items.filter((t) => t.kind !== 'app');
+
+  const changes = activity.data?.items ?? [];
+  const tokenSection = (
+    <section aria-labelledby="tok-h">
+      <h2 id="tok-h" className="group-label">
+        Access tokens
+      </h2>
+      <div className="card divide-y divide-border overflow-hidden" data-testid="token-list">
+        {items.map((t) => (
+          <ConnectionRow key={t.id} item={t} onRevoke={() => setRevoking(t)} />
+        ))}
+        <div className="flex min-h-[72px] items-center gap-4 py-3 pr-3 pl-4">
+          <p className="min-w-0 flex-1 text-caption text-text-muted">
+            For scripts, and for agents that can’t sign in.
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm flex-none"
+            onClick={() => setCreating(true)}
+            data-testid="token-new"
+          >
+            <Plus size={18} /> New token
+          </button>
+        </div>
+      </div>
+    </section>
+  );
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-2">
@@ -59,15 +83,27 @@ export function ConnectionsPage() {
       </div>
       <h1 className="text-display">Connections</h1>
       <p className="max-w-[60ch] text-body text-text-muted">
-        Connect an AI agent you already use, such as Claude, ChatGPT or Codex. It can look things up
-        in your library, make flashcards and write notes. The agent runs on your own account with
-        its maker.
+        Let an AI agent you already use look things up in your library, make flashcards and write
+        notes.
       </p>
+
+      <section aria-labelledby="mcp-h">
+        <h2 id="mcp-h" className="group-label">
+          MCP address
+        </h2>
+        <div className="card flex flex-col gap-3 px-4 py-4" data-testid="mcp-address">
+          <Code code={mcpUrl} label="the MCP address" />
+          <p className="text-caption text-text-muted">{connectHint(!!signIn)}</p>
+        </div>
+      </section>
+
+      {/* Without sign-in, a token is the only way to connect. */}
+      {!signIn && tokenSection}
 
       {apps.length > 0 && (
         <section aria-labelledby="apps-h">
           <h2 id="apps-h" className="group-label">
-            Connected apps
+            Connected
           </h2>
           <div className="card divide-y divide-border overflow-hidden" data-testid="app-list">
             {apps.map((t) => (
@@ -77,104 +113,24 @@ export function ConnectionsPage() {
         </section>
       )}
 
-      <section aria-labelledby="tok-h">
-        <h2 id="tok-h" className="group-label">
-          Access tokens
-        </h2>
-        <div className="card divide-y divide-border overflow-hidden" data-testid="token-list">
-          {items.length === 0 && (
-            <p className="px-4 py-5 text-caption text-text-muted">
-              For agents that run on your computer, and for scripts. Make one for each, so you can
-              revoke it on its own.
-            </p>
-          )}
-          {items.map((t) => (
-            <ConnectionRow key={t.id} item={t} onRevoke={() => setRevoking(t)} />
-          ))}
-        </div>
-        <div className="mt-4">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setCreating(true)}
-            data-testid="token-new"
-          >
-            <Plus size={18} /> New access token
-          </button>
-        </div>
-      </section>
-
-      {signIn && (
-        <section aria-labelledby="app-set-h">
-          <h2 id="app-set-h" className="group-label">
-            Connect Claude or ChatGPT
+      {changes.length > 0 && (
+        <section aria-labelledby="act-h">
+          <h2 id="act-h" className="group-label">
+            Recent changes
           </h2>
-          <div className="card px-4 py-4">
-            <Setup setups={appSetups(mcpUrl)} />
+          <div className="card divide-y divide-border overflow-hidden" data-testid="activity-list">
+            {changes.slice(0, 30).map((a) => (
+              <ActivityRow key={a.id} item={a} />
+            ))}
           </div>
         </section>
       )}
 
-      <section aria-labelledby="set-h">
-        <h2 id="set-h" className="group-label">
-          Set up an agent on your computer
-        </h2>
-        <div className="card flex flex-col gap-5 px-4 py-4">
-          <Setup setups={agentSetups(mcpUrl)} />
-          <div className="flex flex-col gap-2">
-            <p className="text-caption text-text-muted">
-              Any other agent that speaks MCP over HTTP: use this address, with the token as a
-              bearer token.
-            </p>
-            <Code code={mcpUrl} label="the MCP address" />
-          </div>
-        </div>
-      </section>
-
-      <section aria-labelledby="sk-h">
-        <h2 id="sk-h" className="group-label">
-          Skills
-        </h2>
-        <div className="card divide-y divide-border overflow-hidden">
-          {skills.map((s) => (
-            <div key={s.name} className="px-4 py-3" data-testid="skill-row">
-              <p className="text-body">{s.name}</p>
-              <p className="text-caption text-text-muted">{s.description}</p>
-            </div>
-          ))}
-        </div>
-        <p className="px-1 pt-3 text-caption text-text-muted">
-          Skills are instructions for doing a job well. Connected agents get them from this server.
-          To keep your own copy, unzip the download into <code>~/.claude/skills</code> for Claude
-          Code or <code>~/.agents/skills</code> for Codex.
-        </p>
-        <div className="mt-3">
-          <a className="btn btn-sm" href={api.skillsUrl()} download data-testid="skills-download">
-            <Download size={18} /> Download skills
-          </a>
-        </div>
-      </section>
-
-      <section aria-labelledby="act-h">
-        <h2 id="act-h" className="group-label">
-          Recent changes
-        </h2>
-        <div className="card divide-y divide-border overflow-hidden" data-testid="activity-list">
-          {activity.data?.items.length ? (
-            activity.data.items.slice(0, 30).map((a) => <ActivityRow key={a.id} item={a} />)
-          ) : (
-            <p className="px-4 py-5 text-caption text-text-muted">
-              {activity.isError
-                ? errorMessage(activity.error)
-                : 'What agents add or change shows here for 90 days.'}
-            </p>
-          )}
-        </div>
-      </section>
+      {signIn && tokenSection}
 
       {settings.data?.openrouterKeySet && <OldKey hint={settings.data.openrouterKeyHint} />}
 
-      <NewTokenDialog open={creating} mcpUrl={mcpUrl} onClose={() => setCreating(false)} />
+      <NewTokenDialog open={creating} onClose={() => setCreating(false)} />
       <RevokeDialog token={revoking} onClose={() => setRevoking(null)} />
     </div>
   );
@@ -273,31 +229,6 @@ function Code({ code, label }: { code: string; label: string }) {
   );
 }
 
-/** The steps for one agent, with a switch between them. */
-function Setup({ setups }: { setups: AgentSetup[] }) {
-  const [agent, setAgent] = useState<AgentId>(setups[0]!.id);
-  const setup = setups.find((s) => s.id === agent)!;
-  return (
-    <div className="flex flex-col gap-3">
-      <Segmented<AgentId>
-        label="Agent"
-        className="w-full sm:w-[280px]"
-        value={agent}
-        onChange={setAgent}
-        options={setups.map((s) => ({ value: s.id, label: s.name }))}
-      />
-      {setup.steps.map((s) => (
-        <div key={s.text} className="flex flex-col gap-2">
-          <p className="text-caption text-text-muted">{s.text}</p>
-          {s.code && (
-            <Code code={s.code} label={s.code.includes(' ') ? 'the command' : 'the address'} />
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /** Read and write, or read only. */
 export function ScopeChoice({
   scopes,
@@ -330,15 +261,7 @@ export function ScopeChoice({
   );
 }
 
-function NewTokenDialog({
-  open,
-  mcpUrl,
-  onClose,
-}: {
-  open: boolean;
-  mcpUrl: string;
-  onClose: () => void;
-}) {
+function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState('');
   const [scope, setScope] = useState<TokenScope>('write');
@@ -381,16 +304,14 @@ function NewTokenDialog({
           </>
         }
       >
-        <div className="flex flex-col gap-5">
-          <div className="flex flex-col gap-2">
-            <p className="text-body">
-              Copy the token now. Carrel keeps only a fingerprint of it and can’t show it again.
-            </p>
-            <div data-testid="token-secret">
-              <Code code={made.token} label="the token" />
-            </div>
+        <div className="flex flex-col gap-3">
+          <p className="text-body">Copy the token now. Carrel can’t show it again.</p>
+          <div data-testid="token-secret">
+            <Code code={made.token} label="the token" />
           </div>
-          <Setup setups={agentSetups(mcpUrl, made.token)} />
+          <p className="text-caption text-text-muted">
+            Use it as a bearer token with the MCP address.
+          </p>
         </div>
       </Dialog>
     );
@@ -432,7 +353,7 @@ function NewTokenDialog({
           <input
             id="token-name"
             className="input"
-            placeholder="Claude Code on my laptop"
+            placeholder="Script on my laptop"
             value={name}
             maxLength={100}
             autoComplete="off"

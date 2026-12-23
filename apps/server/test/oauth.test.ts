@@ -356,6 +356,9 @@ describe('asking', () => {
     docs[id] = saved;
     expect(c).toMatchObject({ name: 'ChatGPT', host: 'chatgpt.com' });
     expect(redirectAllowed(c, CHATGPT_BACK)).toBe(true);
+    const codex = await oauthClient('https://chatgpt.com/oauth/codex/client.json');
+    expect(codex.name).toBe('Codex');
+    expect(redirectAllowed(codex, 'http://127.0.0.1:37679/callback')).toBe(true);
     await expect(oauthClient('https://chatgpt.com/oauth/abc/client.json')).rejects.toThrow(
       'Try again',
     );

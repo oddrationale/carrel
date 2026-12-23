@@ -66,8 +66,8 @@ export default function SettingsScreen() {
     .sort()
     .at(-1);
   const connectionsCaption = tokenList?.length
-    ? `${plural(tokenList.length, 'access token')} · ${lastUsed ? `used ${ago(lastUsed)}` : 'not used yet'}`
-    : 'Use your library from Claude Code or Codex';
+    ? `${plural(tokenList.length, 'connection')} · ${lastUsed ? `used ${ago(lastUsed)}` : 'not used yet'}`
+    : 'Use your library from Claude, ChatGPT or Codex';
 
   function pickAppearance(p: ThemePreference) {
     setPreference(p);

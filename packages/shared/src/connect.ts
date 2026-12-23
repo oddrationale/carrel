@@ -1,79 +1,10 @@
-/** How to connect an agent to this server, the same words and commands on web and Android. */
+/** The words for connecting an agent to this server, the same on web and Android. */
 
-export type AgentId = 'claude' | 'codex' | 'claude-app' | 'chatgpt';
-
-export interface SetupStep {
-  text: string;
-  code?: string;
-}
-
-export interface AgentSetup {
-  id: AgentId;
-  name: string;
-  steps: SetupStep[];
-}
-
-export const TOKEN_PLACEHOLDER = 'YOUR_TOKEN';
-
-/** Apps that sign in with OAuth: no token, just the address. */
-export function appSetups(mcpUrl: string): AgentSetup[] {
-  const after = 'Sign in to Carrel if asked, then choose what it can do and allow it.';
-  return [
-    {
-      id: 'claude-app',
-      name: 'Claude',
-      steps: [
-        {
-          text: 'On claude.ai, open Customize, Connectors, and add a custom connector with this address:',
-          code: mcpUrl,
-        },
-        { text: `Then choose Connect. ${after} It also works in Claude’s desktop and phone apps.` },
-      ],
-    },
-    {
-      id: 'chatgpt',
-      name: 'ChatGPT',
-      steps: [
-        {
-          text: 'On chatgpt.com, open Plugins, choose the plus, then “Add custom MCP server”, with this address and OAuth as the sign-in:',
-          code: mcpUrl,
-        },
-        { text: `${after} Not every ChatGPT plan offers custom servers.` },
-      ],
-    },
-  ];
-}
-
-/** Agents that run on a computer and use an access token. */
-export function agentSetups(mcpUrl: string, token: string = TOKEN_PLACEHOLDER): AgentSetup[] {
-  return [
-    {
-      id: 'claude',
-      name: 'Claude Code',
-      steps: [
-        {
-          text: 'Run this in a terminal:',
-          code: `claude mcp add --scope user --transport http carrel ${mcpUrl} --header "Authorization: Bearer ${token}"`,
-        },
-        { text: 'Then ask it something, like “Make flashcards for the chapter I just finished.”' },
-      ],
-    },
-    {
-      id: 'codex',
-      name: 'Codex',
-      steps: [
-        {
-          text: 'Codex reads the token from your environment. Add this line to your shell’s startup file, such as ~/.bashrc or ~/.zshrc, and open a new terminal:',
-          code: `export CARREL_TOKEN="${token}"`,
-        },
-        {
-          text: 'Then run this:',
-          code: `codex mcp add carrel --url ${mcpUrl} --bearer-token-env-var CARREL_TOKEN`,
-        },
-      ],
-    },
-  ];
-}
+/** Under the MCP address. `signIn`: agents can sign in with OAuth (needs an https address). */
+export const connectHint = (signIn: boolean) =>
+  signIn
+    ? 'Add this address to Claude, ChatGPT, Claude Code or Codex as an MCP server. You’ll be asked to sign in here and choose what it can do.'
+    : 'Add this address to an agent as an MCP server, with an access token. Signing in instead needs an https address.';
 
 export const scopeLabel = (scope: 'read' | 'write') =>
   scope === 'write' ? 'Read and write' : 'Read only';

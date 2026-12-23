@@ -1,19 +1,15 @@
 import {
-  agentSetups,
-  appSetups,
+  connectHint,
   scopeDetail,
   scopeLabel,
-  TOKEN_PLACEHOLDER,
   type AccessToken,
-  type AgentId,
-  type AgentSetup,
   type CreateAccessTokenResponse,
   type TokenScope,
 } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Share, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, Share, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -58,49 +54,7 @@ function share(message: string) {
   void Share.share({ message }).catch(() => {});
 }
 
-/** The steps for one agent, with a switch between them. */
-function Setup({ setups }: { setups: AgentSetup[] }) {
-  const { colors } = useTheme();
-  const [agent, setAgent] = useState<AgentId>(setups[0]!.id);
-  const setup = setups.find((s) => s.id === agent)!;
-  return (
-    <View className="gap-3">
-      <View className="flex-row rounded-full bg-surface-2 p-1" accessibilityRole="radiogroup">
-        {setups.map((s) => (
-          <Pressable
-            key={s.id}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: s.id === agent }}
-            onPress={() => setAgent(s.id)}
-            className="min-h-11 flex-1 items-center justify-center rounded-full"
-            style={s.id === agent ? { backgroundColor: colors.tonal } : undefined}
-          >
-            <Text variant="caption" tone={s.id === agent ? 'primary' : 'default'}>
-              {s.name}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      {setup.steps.map((s) => (
-        <View key={s.text} className="gap-2">
-          <Text variant="caption" muted>
-            {s.text}
-          </Text>
-          {s.code ? <Code>{s.code}</Code> : null}
-        </View>
-      ))}
-      <View className="flex-row">
-        <Button
-          label="Send to my computer"
-          size="sm"
-          onPress={() => share(setup.steps.map((s) => s.code ?? s.text).join('\n\n'))}
-        />
-      </View>
-    </View>
-  );
-}
-
-/** Settings → Connections: access tokens for agents, how to connect one, and what they changed. */
+/** Settings → Connections: the MCP address, signed-in apps, what agents changed, and access tokens. */
 export default function ConnectionsScreen() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
@@ -185,14 +139,39 @@ export default function ConnectionsScreen() {
     ]);
 
   const loadError = info.error ?? tokens.error;
+  const signIn = !!info.data?.signIn;
+  const changes = activity.data?.items ?? [];
+  const tokenSection = (
+    <>
+      <GroupLabel>Access tokens</GroupLabel>
+      <Text variant="caption" muted className="px-4 pb-1">
+        For scripts, and for agents that can’t sign in.
+      </Text>
+      {items.map((t) => (
+        <ListRow
+          key={t.id}
+          title={t.name}
+          caption={`${scopeLabel(t.scope)} · ${usedLine(t)}`}
+          trailing={
+            <Text variant="caption" tone="danger">
+              Revoke
+            </Text>
+          }
+          onPress={() => revoke(t)}
+        />
+      ))}
+      <View className="flex-row px-4 pt-2">
+        <Button label="New token" icon="plus" size="sm" onPress={openNew} />
+      </View>
+    </>
+  );
   return (
     <View className="flex-1 bg-bg">
       <TopBar title="Connections" onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
         <Text muted className="px-4 pt-2">
-          Connect an AI agent you already use, such as Claude, ChatGPT or Codex. It can look things
-          up in your library, make flashcards and write notes. The agent runs on your own account
-          with its maker.
+          Let an AI agent you already use look things up in your library, make flashcards and write
+          notes.
         </Text>
 
         {loadError ? (
@@ -207,7 +186,21 @@ export default function ConnectionsScreen() {
           <ActivityIndicator className="pt-10" />
         ) : (
           <>
-            {apps.length ? <GroupLabel>Connected apps</GroupLabel> : null}
+            <GroupLabel>MCP address</GroupLabel>
+            <View className="gap-3 px-4">
+              <Code>{mcpUrl}</Code>
+              <Text variant="caption" muted>
+                {connectHint(signIn)}
+              </Text>
+              <View className="flex-row">
+                <Button label="Send to my computer" size="sm" onPress={() => share(mcpUrl)} />
+              </View>
+            </View>
+
+            {/* Without sign-in, a token is the only way to connect. */}
+            {signIn ? null : tokenSection}
+
+            {apps.length ? <GroupLabel>Connected</GroupLabel> : null}
             {apps.map((t) => (
               <ListRow
                 key={t.id}
@@ -222,85 +215,23 @@ export default function ConnectionsScreen() {
               />
             ))}
 
-            <GroupLabel>Access tokens</GroupLabel>
-            {items.length === 0 ? (
-              <Text variant="caption" muted className="px-4 pb-3">
-                For agents that run on your computer, and for scripts. Make one for each, so you can
-                revoke it on its own.
-              </Text>
-            ) : null}
-            {items.map((t) => (
+            {changes.length ? <GroupLabel>Recent changes</GroupLabel> : null}
+            {changes.slice(0, 30).map((a) => (
               <ListRow
-                key={t.id}
-                title={t.name}
-                caption={`${scopeLabel(t.scope)} · ${usedLine(t)}`}
-                trailing={
-                  <Text variant="caption" tone="danger">
-                    Revoke
-                  </Text>
+                key={a.id}
+                title={a.summary}
+                caption={[a.bookTitle, a.client ?? a.tokenName, ago(a.createdAt)]
+                  .filter(Boolean)
+                  .join(' · ')}
+                onPress={
+                  a.bookId && a.bookTitle
+                    ? () => router.push({ pathname: '/book/[id]', params: { id: a.bookId! } })
+                    : undefined
                 }
-                onPress={() => revoke(t)}
               />
             ))}
-            <View className="flex-row px-4 pt-2">
-              <Button label="New access token" icon="plus" size="sm" onPress={openNew} />
-            </View>
 
-            {info.data.signIn ? (
-              <>
-                <GroupLabel>Connect Claude or ChatGPT</GroupLabel>
-                <View className="px-4">
-                  <Setup setups={appSetups(mcpUrl)} />
-                </View>
-              </>
-            ) : null}
-
-            <GroupLabel>Set up an agent on your computer</GroupLabel>
-            <View className="gap-4 px-4">
-              <Setup setups={agentSetups(mcpUrl)} />
-              <Text variant="caption" muted>
-                {`Put your token where it says ${TOKEN_PLACEHOLDER}. Any other agent that speaks MCP over HTTP: use this address, with the token as a bearer token.`}
-              </Text>
-              <Code>{mcpUrl}</Code>
-            </View>
-
-            <GroupLabel>Skills</GroupLabel>
-            <Text variant="caption" muted className="px-4 pb-1">
-              Skills are instructions for doing a job well. Connected agents get them from this
-              server. You can also download them on the web, in Settings → Connections.
-            </Text>
-            {info.data.skills.map((s) => (
-              <View key={s.name} className="px-4 py-2">
-                <Text>{s.name}</Text>
-                <Text variant="caption" muted>
-                  {s.description}
-                </Text>
-              </View>
-            ))}
-
-            <GroupLabel>Recent changes</GroupLabel>
-            {activity.data?.items.length ? (
-              activity.data.items
-                .slice(0, 30)
-                .map((a) => (
-                  <ListRow
-                    key={a.id}
-                    title={a.summary}
-                    caption={[a.bookTitle, a.client ?? a.tokenName, ago(a.createdAt)]
-                      .filter(Boolean)
-                      .join(' · ')}
-                    onPress={
-                      a.bookId && a.bookTitle
-                        ? () => router.push({ pathname: '/book/[id]', params: { id: a.bookId! } })
-                        : undefined
-                    }
-                  />
-                ))
-            ) : (
-              <Text variant="caption" muted className="px-4">
-                What agents add or change shows here for 90 days.
-              </Text>
-            )}
+            {signIn ? tokenSection : null}
 
             {settings.data?.openrouterKeySet ? (
               <>
@@ -327,7 +258,7 @@ export default function ConnectionsScreen() {
         title={made ? `“${made.item.name}” is ready` : 'New access token'}
         note={
           made
-            ? 'Save the token now. Carrel keeps only a fingerprint of it and can’t show it again.'
+            ? 'Save the token now. Carrel can’t show it again. Use it as a bearer token with the MCP address.'
             : undefined
         }
         closeButton={false}
@@ -354,7 +285,9 @@ export default function ConnectionsScreen() {
         {made ? (
           <ScrollView style={{ maxHeight: 420 }} contentContainerClassName="gap-4 px-6">
             <Code>{made.token}</Code>
-            <Setup setups={agentSetups(mcpUrl, made.token)} />
+            <View className="flex-row">
+              <Button label="Send to my computer" size="sm" onPress={() => share(made.token)} />
+            </View>
           </ScrollView>
         ) : (
           <View className="gap-3">
@@ -362,7 +295,7 @@ export default function ConnectionsScreen() {
               <TextField
                 label="Name"
                 value={name}
-                placeholder="Claude Code on my laptop"
+                placeholder="Script on my laptop"
                 onChangeText={(t) => {
                   setName(t);
                   setErr(null);

@@ -4,7 +4,7 @@ Skills tell an AI agent how to do a piece of work with Carrel's MCP tools. Each 
 [Agent Skills](https://agentskills.io) format: a `SKILL.md`, plus `references/` it reads when needed.
 
 The Carrel server offers them to connected agents over MCP. Agents that don't load skills from a server can get
-the same folders from Settings → Connections → Download skills.
+the same folders as a zip from `/api/v1/skills.zip`.
 
 Rules for skills here:
 

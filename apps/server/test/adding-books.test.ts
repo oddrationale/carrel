@@ -3,7 +3,7 @@
  * kind of file, the same file again, an audiobook joining its ebook, and large work done by a job.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
@@ -99,6 +99,50 @@ describe.each([
     const spoken = audio('long.mp3', `Gull${' '.repeat(100_000)}Songs`, '['.repeat(100_000), 350);
     expect((await add(['long.mp3', spoken])).book.title).toBe('Gull');
     expect(performance.now() - start).toBeLessThan(10_000);
+  });
+
+  it('chapter audio whose details are far too long, then and when more is added', async () => {
+    const long = 'Tide '.repeat(240);
+    writeFileSync(
+      path.join(made, 'long.txt'),
+      `;FFMETADATA1\ntitle=${long}\nalbum=${long}\n` +
+        [0, 1]
+          .map(
+            (i) =>
+              `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${i * 500}\nEND=${i * 500 + 500}\ntitle=${long}\n`,
+          )
+          .join(''),
+    );
+    const spoken = (pitch: number) => {
+      const at = path.join(made, `chapter-${pitch}.mp3`);
+      const input = ['-f', 'lavfi', '-i', `sine=frequency=${pitch}:duration=1`];
+      const tags = ['-i', path.join(made, 'long.txt'), '-map_metadata', '1'];
+      if (!existsSync(at)) execFileSync('ffmpeg', ['-v', 'error', ...input, ...tags, at]);
+      return readFileSync(at);
+    };
+    const { book } = await add(['tides.epub', epub('Tide Tables', 'Ada Quill', ['High.'])]);
+    const [first, second] = await send([
+      ['one.mp3', spoken(510)],
+      ['two.mp3', spoken(520)],
+    ]);
+    const edition = await as()('POST', `/books/${book.id}/editions`, {
+      files: [{ upload: first }],
+      chapterAudio: true,
+    });
+    await as()('POST', `/editions/${edition.id}/segments`, { segments: [{ upload: second }] });
+    const [e] = await ctx.sql`select title, chapters from editions where id = ${edition.id}::uuid`;
+    const files =
+      await ctx.sql`select title, chapters from files where edition_id = ${edition.id}::uuid`;
+    const parts = [...files.flatMap((f) => f.chapters), ...e!.chapters] as { title: string }[];
+    const titles = [
+      e!.title,
+      ...files.map((f) => f.title),
+      ...parts.map((c) => c.title),
+    ] as string[];
+    expect(files).toHaveLength(2);
+    expect(titles).toHaveLength(1 + 2 + 4 + 4);
+    for (const t of titles) expect(t.length).toBeLessThanOrEqual(500);
+    expect(titles.every((t) => t.startsWith('Tide Tide'))).toBe(true);
   });
 
   it('a title in any alphabet, and details the database can’t hold', async () => {

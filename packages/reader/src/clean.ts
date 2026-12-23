@@ -6,13 +6,26 @@
  */
 import type { FoliateBook } from '../vendor/foliate-js/view.js';
 
-const DOCUMENT = /^(application\/xhtml\+xml|text\/html|image\/svg\+xml)$/;
+/** Everything a browser shows as a page: XHTML is also XHTML when the book calls it `application/xml`. */
+const DOCUMENT = /^text\/html$|[/+]xml$/i;
+const PARSED = /^(text\/(html|xml)|application\/(xhtml\+)?xml|image\/svg\+xml)$/i;
 const AHEAD = /^(preconnect|dns-prefetch|prefetch|preload|modulepreload|prerender)$/i;
 
 export function cleanDocument(source: string, type: string): string {
-  if (!/http-equiv|\brel\s*=/i.test(source)) return source;
-  const doc = new DOMParser().parseFromString(source, type as DOMParserSupportedType);
+  if (!/http-equiv|\brel\s*=|srcdoc/i.test(source)) return source;
+  const parsed = (
+    PARSED.test(type) ? type.toLowerCase() : 'application/xml'
+  ) as DOMParserSupportedType;
+  const doc = new DOMParser().parseFromString(source, parsed);
   let changed = false;
+  // A page inside the page.
+  for (const el of doc.querySelectorAll('[srcdoc]')) {
+    const inner = el.getAttribute('srcdoc')!;
+    const clean = cleanDocument(inner, 'text/html');
+    if (clean === inner) continue;
+    el.setAttribute('srcdoc', clean);
+    changed = true;
+  }
   for (const el of doc.querySelectorAll('meta, link')) {
     const attr = (name: string) => el.getAttribute(name)?.trim() ?? '';
     // The element stays, so that saved places, which count elements, still fit.

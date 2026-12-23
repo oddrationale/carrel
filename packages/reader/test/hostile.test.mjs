@@ -28,7 +28,7 @@ ${fixed ? '<meta property="rendition:layout">pre-paginated</meta>' : ''}</metada
       .map((f, i) => `<item id="x${i}" href="${f}" media-type="${TYPES[f.split('.').at(-1)]}"/>`)
       .join(
         '',
-      )}${chapters.map((_, i) => `<item id="c${i}" href="c${i}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest>
+      )}${chapters.map((_, i) => `<item id="c${i}" href="c${i}.xhtml" media-type="${chapters[i].type ?? 'application/xhtml+xml'}"/>`).join('')}</manifest>
 <spine>${chapters.map((_, i) => `<itemref idref="c${i}"/>`).join('')}</spine></package>`,
   };
   for (const [i, c] of chapters.entries())
@@ -183,10 +183,18 @@ async function checkHostileBooks(browser) {
     policy: null,
   });
   const refresh = `<META HTTP-EQUIV="Refresh" content="0;url=${elsewhere.base}/page.html"/>`;
+  const escaped = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const chapters = [
     { head: refresh.toLowerCase(), body: PLAIN },
     // Not valid XHTML, so it's read as HTML, where capitals count too.
     { body: `<p>Second.</p><div>${refresh}<br></div>` },
+    // XHTML under its other names, and a page inside the page.
+    { type: 'application/xml', head: refresh.toLowerCase(), body: '<p>Third.</p>' },
+    { type: 'text/xml', head: refresh.toLowerCase(), body: '<p>Fourth.</p>' },
+    { body: `<p>Fifth.</p><iframe srcdoc="${escaped(refresh)}"></iframe>` },
+    {
+      body: `<p>Sixth.</p><iframe srcdoc="${escaped(refresh).replace('HTTP', '&amp;#72;TTP')}"></iframe>`,
+    },
   ];
   // Without the content policy, which would stop these too.
   const server = await serve({
@@ -250,7 +258,8 @@ async function checkHostileBooks(browser) {
       step(`a page refresh in a book does nothing (${name}, ${flow})`);
       await open(`/${name}.epub`, `&flow=${flow}`);
       await isReady();
-      for (const [i, text] of ['Just a chapter.', 'Second.'].entries()) {
+      const texts = ['Just a chapter.', 'Second.', 'Third.', 'Fourth.', 'Fifth.', 'Sixth.'];
+      for (const [i, text] of texts.entries()) {
         await send({ type: 'goTo', href: `c${i}.xhtml` });
         await settle();
         const f = await frameNow(page);

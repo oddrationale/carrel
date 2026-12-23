@@ -16,6 +16,8 @@ export interface NowPlayingBook {
   title: string;
   author: string;
   coverUrl?: string;
+  /** The cover for the lock screen. */
+  artworkUrl?: string;
   coverColor: string;
   coverInk?: string;
   coverAspect?: number;
@@ -128,7 +130,7 @@ player.subscribe((e) => {
       title: b.title,
       artist: chapter.title,
       album: b.author,
-      artworkUrl: artwork(b),
+      artworkUrl: b.artworkUrl,
     });
   }
   if (s.playing && Date.now() - lastSavedAt > 10_000) void save(s, false);
@@ -144,10 +146,6 @@ player.subscribe((e) => {
     set({ sleep: { mode: 'off' } });
   }
 });
-
-function artwork(b: NowPlayingBook) {
-  return b.coverUrl && client ? client.mediaUrl(b.coverUrl) : undefined;
-}
 
 type PlayableBook = Pick<
   BookDetail,
@@ -205,9 +203,10 @@ export async function playBook(
     return;
   }
   if (store.book && !player.getState().idle) await save(player.getState(), false);
-  const [audio, progress] = await Promise.all([
+  const [audio, progress, artworkUrl] = await Promise.all([
     c.audio(edition.id),
     opts.startAtMs === undefined ? c.progress(edition.id).catch(() => null) : Promise.resolve(null),
+    book.coverUrl ? c.coverLink(book.id).catch(() => undefined) : undefined,
   ]);
   const startAtMs =
     opts.startAtMs ??
@@ -220,6 +219,7 @@ export async function playBook(
     title: book.title,
     author: book.authors.map((a) => a.name).join(', '),
     coverUrl: book.coverUrl,
+    artworkUrl,
     coverColor: book.coverColor,
     coverInk: book.coverInk,
     coverAspect: book.coverAspect,
@@ -244,12 +244,13 @@ export async function playBook(
       startMs: t.startMs,
       durationMs: t.durationMs,
       title: t.title,
+      headers: c.authHeaders(),
     })),
     {
       title: next.title,
       artist: chapter?.title ?? next.author,
       album: next.author,
-      artworkUrl: artwork(next),
+      artworkUrl,
     },
     { startAtMs, autoplay, rate: savedRate },
   );

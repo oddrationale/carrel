@@ -55,7 +55,9 @@ export function ServerEvents() {
         if (type === 'library') onLibrary((JSON.parse(data) as LibraryEvent).reason);
       },
       {
-        headers: LEVEL_HEADERS,
+        headers: { ...LEVEL_HEADERS, ...client.authHeaders() },
+        // Signed out from elsewhere: asking anything through the client brings the sign-in screen.
+        onRefused: () => void client.me().catch(() => {}),
         // After a reconnect, catch up on anything missed.
         onOpen: () => invalidate('book'),
       },

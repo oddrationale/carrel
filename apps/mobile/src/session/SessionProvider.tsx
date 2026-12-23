@@ -1,4 +1,4 @@
-import { ApiError, createClient, type User } from '@carrel/client';
+import { ApiError, createClient, type AuthResponse, type User } from '@carrel/client';
 import * as Device from 'expo-device';
 import {
   createContext,
@@ -38,6 +38,8 @@ interface SessionContextValue {
   /** A token-less client for an arbitrary server (connect + sign-in screens). */
   clientFor: (baseUrl: string) => CarrelClient;
   signIn: (baseUrl: string, email: string, password: string) => Promise<User>;
+  /** With a one-time code, and with a new password if one is given. */
+  signInWithCode: (baseUrl: string, code: string, newPassword?: string) => Promise<User>;
   signOut: () => Promise<void>;
   /**
    * Point this phone at a new address for the same server (a new domain, say).
@@ -138,13 +140,7 @@ export function SessionProvider({
     await storage.set(KEYS.serverUrl, url);
   }, []);
 
-  const signIn = useCallback(async (baseUrl: string, email: string, password: string) => {
-    const res = await clientFor(baseUrl).login({
-      email: email.trim(),
-      password,
-      kind: 'device',
-      deviceName: deviceName(),
-    });
+  const signedIn = useCallback(async (baseUrl: string, res: AuthResponse) => {
     await Promise.all([
       storage.set(KEYS.serverUrl, baseUrl),
       storage.set(KEYS.token, res.token),
@@ -156,6 +152,32 @@ export function SessionProvider({
     setStatus('signedIn');
     return res.user;
   }, []);
+  const signIn = useCallback(
+    async (baseUrl: string, email: string, password: string) =>
+      signedIn(
+        baseUrl,
+        await clientFor(baseUrl).login({
+          email: email.trim(),
+          password,
+          kind: 'device',
+          deviceName: deviceName(),
+        }),
+      ),
+    [signedIn],
+  );
+  const signInWithCode = useCallback(
+    async (baseUrl: string, code: string, newPassword?: string) =>
+      signedIn(
+        baseUrl,
+        await clientFor(baseUrl).signInWithCode({
+          code,
+          newPassword,
+          kind: 'device',
+          deviceName: deviceName(),
+        }),
+      ),
+    [signedIn],
+  );
 
   const signOut = useCallback(async () => {
     if (session) {
@@ -199,10 +221,22 @@ export function SessionProvider({
       client,
       clientFor: (u) => clientFor(u),
       signIn,
+      signInWithCode,
       signOut,
       moveServer,
     }),
-    [status, session, serverUrl, serverName, setServerUrl, client, signIn, signOut, moveServer],
+    [
+      status,
+      session,
+      serverUrl,
+      serverName,
+      setServerUrl,
+      client,
+      signIn,
+      signInWithCode,
+      signOut,
+      moveServer,
+    ],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

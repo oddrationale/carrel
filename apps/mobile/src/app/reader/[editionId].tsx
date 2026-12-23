@@ -175,9 +175,20 @@ export default function ReaderScreen() {
     hasHit ||
     (progress.isFetchedAfterMount && !progress.isFetching) ||
     progress.isError;
+  const file = edition?.files[0]?.id;
+  // The page can't send this phone's sign-in, so it gets a link to this book alone.
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file) return;
+    let gone = false;
+    client.fileLink(file).then(
+      (link) => !gone && setSrc(link),
+      (e) => !gone && setError(e instanceof Error ? e.message : 'The book couldn’t be opened.'),
+    );
+    return () => void (gone = true);
+  }, [client, file]);
   const candidate = useMemo(() => {
-    if (!session || !edition?.files[0] || !progressReady || !prefs.loaded) return null;
-    const src = client.fileUrl(edition.files[0].id);
+    if (!session || !src || !progressReady || !prefs.loaded) return null;
     const p = new URLSearchParams({
       src,
       edition: editionId,
@@ -196,7 +207,7 @@ export default function ReaderScreen() {
     }
     return `${session.serverUrl}/reader/?${p.toString()}`;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, edition?.id, progressReady, prefs.loaded]);
+  }, [session, src, progressReady, prefs.loaded]);
   // Latch the first URL: later refetches must not reload the page.
   const [uri, setUri] = useState<string | null>(null);
   useEffect(() => {

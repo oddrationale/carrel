@@ -11,9 +11,10 @@ import { TextField } from '@/components/TextField';
 import { useSession } from '@/session/SessionProvider';
 import { displayHost } from '@/lib/url';
 
-function signInError(e: unknown, host: string): string {
+function signInError(e: unknown, host: string, withCode: boolean): string {
   if (e instanceof ApiError) {
-    if (e.status === 401 || e.status === 400) return 'That email and password don’t match.';
+    if (!withCode && (e.status === 401 || e.status === 400))
+      return 'That email and password don’t match.';
     if (e.status === 429) return e.message || 'Too many tries. Wait a minute, then try again.';
     if (e.status === 0) return `Can’t reach ${host}. Check your connection and try again.`;
     return e.message || 'Couldn’t sign in. Try again.';
@@ -24,34 +25,50 @@ function signInError(e: unknown, host: string): string {
 export default function SignInScreen() {
   const insets = useSafeAreaInsets();
   // Only the address from the connect screen: a link from outside can open this screen too.
-  const { serverUrl, serverName, signIn } = useSession();
+  const { serverUrl, serverName, signIn, signInWithCode } = useSession();
   const url = serverUrl ?? '';
   const host = displayHost(url);
+  const [withCode, setWithCode] = useState(false);
   const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  /** The password, or the new one to choose along with a code. */
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [fieldErr, setFieldErr] = useState<{ email?: string; password?: string }>({});
+  const [fieldErr, setFieldErr] = useState<{ first?: string; password?: string }>({});
   const [busy, setBusy] = useState(false);
   const pwRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   async function submit() {
     const errs: typeof fieldErr = {};
-    if (!email.trim()) errs.email = 'Enter your email.';
-    if (!password) errs.password = 'Enter your password.';
+    if (withCode) {
+      if (!code.trim()) errs.first = 'Enter the code.';
+      if (password && password.length < 10) errs.password = 'Use at least 10 characters.';
+    } else {
+      if (!email.trim()) errs.first = 'Enter your email.';
+      if (!password) errs.password = 'Enter your password.';
+    }
     setFieldErr(errs);
-    if (errs.email || errs.password) return;
+    if (errs.first || errs.password) return;
     setError(null);
     setBusy(true);
     try {
-      await signIn(url, email, password);
+      if (withCode) await signInWithCode(url, code, password || undefined);
+      else await signIn(url, email, password);
       // Drop connect + sign-in from the stack so Back on Library leaves the app.
       if (router.canDismiss()) router.dismissAll();
       router.replace('/library');
     } catch (e) {
-      setError(signInError(e, host));
+      setError(signInError(e, host, withCode));
     } finally {
       setBusy(false);
     }
+  }
+
+  function switchTo(code: boolean) {
+    setWithCode(code);
+    setPassword('');
+    setFieldErr({});
+    setError(null);
   }
 
   if (!url) return <Redirect href="/connect" />;
@@ -67,34 +84,46 @@ export default function SignInScreen() {
         }}
       >
         <Text variant="display" accessibilityRole="header">
-          Sign in
+          {withCode ? 'Use a one-time code' : 'Sign in'}
         </Text>
         <Text muted className="mt-2">
           {serverName && serverName !== host ? `${serverName} · ${host}` : host}
         </Text>
 
+        {withCode ? (
+          <Text muted className="mt-4">
+            For when you can’t sign in with your password. Whoever runs this server can make one for
+            you.
+          </Text>
+        ) : null}
+
         <View className="mt-8 gap-5">
           <TextField
-            label="Email"
-            value={email}
+            key={withCode ? 'code' : 'email'}
+            label={withCode ? 'Code' : 'Email'}
+            value={withCode ? code : email}
             onChangeText={(t) => {
-              setEmail(t);
-              setFieldErr((f) => ({ ...f, email: undefined }));
+              if (withCode) setCode(t);
+              else setEmail(t);
+              setFieldErr((f) => ({ ...f, first: undefined }));
             }}
-            keyboardType="email-address"
-            autoCapitalize="none"
+            // (The code has letters too, so not a keyboard with only digits.)
+            keyboardType={withCode ? 'default' : 'email-address'}
+            autoCapitalize={withCode ? 'characters' : 'none'}
             autoCorrect={false}
-            autoComplete="email"
-            textContentType="username"
+            autoComplete={withCode ? 'one-time-code' : 'email'}
+            textContentType={withCode ? 'oneTimeCode' : 'username'}
             returnKeyType="next"
             onSubmitEditing={() => pwRef.current?.focus()}
             submitBehavior="submit"
-            error={fieldErr.email}
+            error={fieldErr.first}
             editable={!busy}
           />
           <TextField
+            key={withCode ? 'new-password' : 'password'}
             ref={pwRef}
-            label="Password"
+            label={withCode ? 'New password, if you want one' : 'Password'}
+            hint={withCode ? 'At least 10 characters. It signs out your other devices.' : undefined}
             value={password}
             onChangeText={(t) => {
               setPassword(t);
@@ -104,8 +133,8 @@ export default function SignInScreen() {
             revealable
             autoCapitalize="none"
             autoCorrect={false}
-            autoComplete="current-password"
-            textContentType="password"
+            autoComplete={withCode ? 'new-password' : 'current-password'}
+            textContentType={withCode ? 'newPassword' : 'password'}
             returnKeyType="go"
             onSubmitEditing={submit}
             error={fieldErr.password}
@@ -119,6 +148,13 @@ export default function SignInScreen() {
             </View>
           ) : null}
           <Button label="Sign in" variant="primary" block loading={busy} onPress={submit} />
+          <Button
+            label={withCode ? 'Use your password' : 'Use a one-time code'}
+            variant="text"
+            block
+            disabled={busy}
+            onPress={() => switchTo(!withCode)}
+          />
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

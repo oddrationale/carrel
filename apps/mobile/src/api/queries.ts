@@ -166,6 +166,13 @@ export function useAccessTokens() {
   });
 }
 
+/** Where this person is signed in, this phone first. */
+export function useDevices() {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({ queryKey: [key, 'devices'], queryFn: () => client.devices() });
+}
+
 /** What agents changed with a token, newest first. */
 export function useTokenActivity() {
   const { client } = useSession();

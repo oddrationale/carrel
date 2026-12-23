@@ -6,7 +6,7 @@
  * AudioTrack.startMs / Chapter.startMs / Locator.audioMs. The wrapper maps them onto tracks.
  */
 export interface PlayerTrack {
-  /** Absolute URL (add ?t=<token> or pass headers; media URLs accept either). */
+  /** Absolute URL. The sign-in goes in `headers`. */
   url: string;
   /** Offset of this track in the whole book. If omitted, tracks are laid end to end by durationMs. */
   startMs?: number;
@@ -20,6 +20,7 @@ export interface NowPlaying {
   /** Shown under the title on the lock screen (author or chapter). */
   artist?: string;
   album?: string;
+  /** Fetched without headers, so it's a link that works by itself. */
   artworkUrl?: string;
 }
 

@@ -12,7 +12,12 @@ const MAX_TEXT = 512 * 1024;
 export function openEventStream(
   url: string,
   onEvent: (type: string, data: string) => void,
-  opts: { onOpen?: () => void; headers?: Record<string, string> } = {},
+  opts: {
+    onOpen?: () => void;
+    /** The sign-in it was opened with doesn't work (any more). */
+    onRefused?: () => void;
+    headers?: Record<string, string>;
+  } = {},
 ): EventStream {
   let xhr: XMLHttpRequest | null = null;
   let closed = false;
@@ -75,6 +80,7 @@ export function openEventStream(
       }
       if (x.readyState === 4) {
         read();
+        if (x.status === 401) opts.onRefused?.();
         schedule(x.status === 401 ? 60_000 : delay);
         delay = Math.min(delay * 2, 30_000);
       }

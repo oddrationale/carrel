@@ -6,6 +6,7 @@ import { Alert, View } from 'react-native';
 
 import {
   useAccessTokens,
+  useDevices,
   useLibraryHome,
   useServerStatus,
   useSettings,
@@ -46,6 +47,7 @@ export default function SettingsScreen() {
   const sources = useSources();
   const home = useLibraryHome();
   const tokens = useAccessTokens();
+  const devices = useDevices();
   const snack = useSnackbar();
   const [sheet, setSheet] = useState<null | 'appearance' | 'newCards' | 'server'>(null);
   const [address, setAddress] = useState('');
@@ -202,6 +204,14 @@ export default function SettingsScreen() {
           value={APPEARANCE.find((a) => a.value === preference)?.label}
           chevron
           onPress={() => setSheet('appearance')}
+        />
+        <ListRow
+          title="Devices and password"
+          caption={
+            devices.data ? `Signed in on ${plural(devices.data.items.length, 'device')}` : ' '
+          }
+          chevron
+          onPress={() => router.push('/devices')}
         />
         <ListRow title="Sign out" tone="danger" onPress={confirmSignOut} />
 

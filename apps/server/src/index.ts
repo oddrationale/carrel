@@ -2,6 +2,7 @@
  * Carrel entry point. Role by argv: `server` (HTTP API + static files), `worker` (imports, watcher,
  * scheduled scans and backups) or `all` (everything in one process, for local development).
  * `restore <file|latest> [--force]` replaces the database with a backup (stop the server and worker first).
+ * `sign-in-link [email]` prints a link and a code that sign someone in once, for when they can't otherwise.
  */
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -18,6 +19,8 @@ import { startWorker } from './worker/index.js';
 import { restoreDatabase } from './services/backups.js';
 import { IMPORT_QUEUE } from './services/library-jobs.js';
 import { moveToDisk } from './services/storage.js';
+import { findPerson } from './services/people.js';
+import { codeLink, makeRecoveryCode, RECOVERY_MINUTES } from './services/sign-in.js';
 
 type Role = 'server' | 'worker' | 'all';
 
@@ -80,12 +83,53 @@ async function storageToDisk() {
   }
 }
 
+/** A way back in for someone who can't sign in. Whoever can run this can read the whole database anyway. */
+async function signInLink(email: string | undefined) {
+  const database = connect(config.databaseUrl, { max: 1 });
+  try {
+    const ctx = asSystem({ sql: database.sql, config }, 'sign-in');
+    const person = await findPerson(ctx, email);
+    if (!person) {
+      console.error(
+        email
+          ? `No account has the email ${email}.`
+          : `There is no account yet. Set the server up at ${config.publicUrl}/setup.`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const code = await makeRecoveryCode(ctx, person.id);
+    console.log(
+      `\nSigns in ${person.name} (${person.email}), once, in the next ${RECOVERY_MINUTES} minutes:\n\n` +
+        `  ${codeLink(config.publicUrl, code)}\n\n` +
+        `Or choose “Use a one-time code” where you sign in, on the web or in the app, and enter\n\n  ${code}\n\n` +
+        'You can choose a new password at the same time. Don’t share either: they open your library.\n',
+    );
+  } finally {
+    await database.close();
+  }
+}
+
+/** A new server asks for a code from its log, so that whoever finds it first can't make it theirs. */
+async function announceSetup(ctx: AppCtx) {
+  const [someone] = await ctx.sql`select 1 from users limit 1`;
+  if (someone) return;
+  // (Not through `log`, so that it shows at every LOG_LEVEL.)
+  console.log(
+    `\nThis server has no account yet. Open ${config.publicUrl}/setup and enter this setup code:\n\n` +
+      `  ${ctx.setupCode}\n\nIt works once. Starting the server again prints a new one.\n`,
+  );
+}
+
 async function main() {
   if (process.argv[2] === 'restore') return restore(process.argv.slice(3));
   if (process.argv[2] === 'storage-to-disk') return storageToDisk();
+  if (process.argv[2] === 'sign-in-link') return signInLink(process.argv[3]);
   const role = (process.argv[2] ?? 'server') as Role;
   if (!['server', 'worker', 'all'].includes(role)) {
-    console.error(`Unknown role "${role}". Use: server | worker | all | restore | storage-to-disk`);
+    console.error(
+      `Unknown role "${role}". Use: server | worker | all | restore | storage-to-disk | sign-in-link`,
+    );
     process.exit(2);
   }
   log.setRole(role);
@@ -152,6 +196,7 @@ async function main() {
     await hub.start();
     ctx.hub = hub;
     const app = createApp(ctx);
+    await announceSetup(ctx);
     const server = serve(
       { fetch: app.fetch, port: config.port, hostname: process.env.HOST ?? '0.0.0.0' },
       (info) => {

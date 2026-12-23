@@ -183,7 +183,10 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
         extra: { userId: who.user.id, who, agent: who.lastClient ?? who.tokenName },
       },
     });
-    return res;
+    // Tool answers come at once; what an app keeps open to listen ends with its connection.
+    return res.body && res.headers.get('content-type')?.startsWith('text/event-stream')
+      ? new Response(app.streams!.hold({ kind: 'token', id: who.tokenId }, res.body), res)
+      : res;
   };
 }
 

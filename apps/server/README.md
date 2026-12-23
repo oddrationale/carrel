@@ -29,7 +29,7 @@ LIBRARY_DIR=/abs/path/to/carrel/data/library
 SOURCES_DIR=/abs/path/to/carrel/data/sources
 ```
 
-Open http://localhost:3000, create the owner (or `POST /api/v1/setup`); the sources folder is added and scanned
+Open http://localhost:3000, create the owner with the setup code the server prints (or `POST /api/v1/setup`); the sources folder is added and scanned
 automatically. API docs: `GET /api/openapi.json`. The web app (`apps/web/dist`) and reader bundle
 (`packages/reader/dist`) are served when built; missing builds show a placeholder page.
 

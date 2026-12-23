@@ -4,8 +4,8 @@
  * Settings, Connections; it is shown once and only its hash is stored. A token reads the library, or
  * reads and changes it, but never reaches settings, other tokens, backups' contents or removals.
  *
- * File links are short-lived signed URLs made through a token (`?k=`), so an agent's shell can
- * download or upload a file without ever seeing the token.
+ * File links are short-lived signed URLs (`?k=`) for one file, so an agent's shell can download or upload it
+ * without ever seeing the token. The Android app uses them too, for what can't send its session.
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type {
@@ -17,6 +17,8 @@ import type {
 } from '@carrel/shared';
 import type { AppCtx, PersonCtx, Role, SystemCtx } from './context.js';
 import { canSeeBook, inLibrary } from './access.js';
+import type { Person } from './people.js';
+import { unexpired } from './sign-in.js';
 import { hashToken } from '../lib/auth.js';
 import { conflict, notFound } from '../lib/http.js';
 
@@ -87,7 +89,7 @@ export interface TokenIdentity {
   tokenName: string;
   scope: TokenScope;
   lastClient: string | null;
-  user: { id: string; name: string; email: string; role: Role };
+  user: Person;
 }
 
 export interface IdentityRow {
@@ -139,12 +141,14 @@ export async function rememberClient(app: AppCtx, tokenId: string, client: strin
 
 // ---------------------------------------------------------------------------- file links
 
-export type LinkPurpose = 'file' | 'content' | 'work' | 'upload';
+export type LinkPurpose = 'file' | 'content' | 'work' | 'upload' | 'cover';
 interface LinkPayload {
   /** token id */
-  t: string;
+  t?: string;
+  /** or session id */
+  s?: string;
   p: LinkPurpose;
-  /** file, derived item or edition id; '*' for uploads (an upload link takes any number of files) */
+  /** file, derived item, edition or book id; '*' for uploads (an upload link takes any number of files) */
   r: string;
   /** expiry, epoch seconds */
   e: number;
@@ -154,15 +158,15 @@ interface LinkPayload {
 const linkMac = (app: AppCtx, body: string) =>
   createHmac('sha256', `carrel-file-link:${app.config.sessionSecret}`).update(body).digest();
 
-export function signLink(
+function sign(
   app: AppCtx,
-  tokenId: string,
+  who: { t: string } | { s: string },
   purpose: LinkPurpose,
   resource: string,
-  now = Date.now(),
+  now: number,
 ): { key: string; expiresAt: string } {
   const e = Math.floor((now + LINK_TTL_MS) / 1000);
-  const payload: LinkPayload = { t: tokenId, p: purpose, r: resource, e };
+  const payload: LinkPayload = { ...who, p: purpose, r: resource, e };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return {
     key: `${body}.${linkMac(app, body).toString('base64url')}`,
@@ -170,14 +174,39 @@ export function signLink(
   };
 }
 
-/** Who a link key was made for, or null when it's wrong, expired, for something else, or its token is gone. */
+/** A link for an agent, which works as long as its token does. */
+export const signLink = (
+  app: AppCtx,
+  tokenId: string,
+  purpose: LinkPurpose,
+  resource: string,
+  now = Date.now(),
+) => sign(app, { t: tokenId }, purpose, resource, now);
+
+/** A link for what an app shows but can't send its sign-in with, which works as long as the session does. */
+export const signSessionLink = (
+  app: AppCtx,
+  sessionId: string,
+  purpose: 'file' | 'cover',
+  resource: string,
+  now = Date.now(),
+) => sign(app, { s: sessionId }, purpose, resource, now);
+
+export interface LinkIdentity {
+  user: Person;
+  /** The token it was made with, or the session */
+  token?: TokenIdentity;
+  sessionId?: string;
+}
+
+/** Who a link key was made for, or null when it's wrong, expired, for something else, or its sign-in is gone. */
 export async function checkLink(
   app: AppCtx,
   key: string,
   purpose: LinkPurpose,
   resource: string,
   now = Date.now(),
-): Promise<TokenIdentity | null> {
+): Promise<LinkIdentity | null> {
   const [body, mac] = key.split('.');
   if (!body || !mac) return null;
   const given = Buffer.from(mac, 'base64url');
@@ -190,11 +219,18 @@ export async function checkLink(
     return null;
   }
   if (p.p !== purpose || p.r !== resource || p.e * 1000 < now) return null;
+  if (p.s) {
+    const [user] = await app.sql<Person[]>`
+      select id, name, email, role from users where id =
+        (select user_id from sessions where id = ${p.s}::uuid and ${unexpired(app)})`;
+    return user ? { user, sessionId: p.s } : null;
+  }
   const [r] = await app.sql<IdentityRow[]>`
     select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email, u.role
-    from access_tokens t join users u on u.id = t.user_id where t.id = ${p.t}::uuid`;
+    from access_tokens t join users u on u.id = t.user_id where t.id = ${p.t ?? null}::uuid`;
   if (!r || (purpose === 'upload' && r.scope !== 'write')) return null;
-  return identity(r);
+  const token = identity(r);
+  return { user: token.user, token };
 }
 
 // ---------------------------------------------------------------------------- activity

@@ -10,7 +10,10 @@ import {
   parseApiLevel,
 } from '@carrel/shared';
 import type { AppCtx } from '../services/context.js';
+import { OpenStreams } from '../services/open-streams.js';
 import { HttpError } from '../lib/http.js';
+import { newCode } from '../lib/one-time-code.js';
+import { RecentAddresses } from '../lib/recent-addresses.js';
 import { log } from '../lib/log.js';
 import { VERSION } from '../config.js';
 import { ANYONE, needs, READ } from './needs.js';
@@ -28,6 +31,9 @@ import type { AppEnv } from './common.js';
 
 export function createApp(ctx: AppCtx) {
   const app = new OpenAPIHono<AppEnv>();
+  ctx.setupCode ??= newCode();
+  ctx.streams ??= new OpenStreams(ctx);
+  const inUse = new RecentAddresses();
 
   // Runs outside secureHeaders, so these win.
   app.use('*', async (c, next) => {
@@ -83,7 +89,8 @@ export function createApp(ctx: AppCtx) {
     onError: (c) =>
       c.json({ error: { code: 'too_large', message: 'That request is too large.' } }, 413),
   });
-  for (const p of ['/api/v1/setup', '/api/v1/auth/login', '/oauth/token']) app.use(p, small);
+  for (const p of ['/api/v1/setup', '/api/v1/auth/login', '/api/v1/auth/code', '/oauth/token'])
+    app.use(p, small);
 
   // The version check (packages/shared/src/version.ts). An app that sends no level isn't stopped.
   app.use('/api/v1/*', async (c, next) => {
@@ -101,8 +108,8 @@ export function createApp(ctx: AppCtx) {
     else await next();
     c.header(API_LEVEL_HEADER, String(API_LEVEL));
   });
-  app.use('/api/v1/*', authMiddleware(ctx));
-  app.route('/api/v1', authRoutes(ctx));
+  app.use('/api/v1/*', authMiddleware(ctx, inUse));
+  app.route('/api/v1', authRoutes(ctx, inUse));
   app.route('/api/v1', mediaRoutes(ctx));
   app.route('/api/v1', apiRoutes());
   app.route('/api/v1', dataRoutes());
@@ -130,7 +137,7 @@ export function createApp(ctx: AppCtx) {
       version: VERSION,
       description:
         'Self-hosted ebook and audiobook library. Auth: `Authorization: Bearer <token>`, the `carrel_session` cookie, ' +
-        'or `?t=<token>` on media and SSE URLs. Access tokens (`crl_…`) reach the parts that read and add to the library. Errors are `{ error: { code, message } }`.',
+        'or a signed link (`?k=`) for one file. `?t=<token>` on media and SSE URLs is for apps from before level 2. Access tokens (`crl_…`) reach the parts that read and add to the library. Errors are `{ error: { code, message } }`.',
     },
     servers: [{ url: '/' }],
   });

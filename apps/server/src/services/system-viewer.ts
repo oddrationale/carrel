@@ -1,6 +1,13 @@
 import type { AppCtx, SystemCtx, SystemViewer } from './context.js';
 
-export type SystemTask = 'scan' | 'jobs' | 'backups' | 'clean-up' | 'repairs' | 'storage';
+export type SystemTask =
+  | 'scan'
+  | 'jobs'
+  | 'backups'
+  | 'clean-up'
+  | 'repairs'
+  | 'storage'
+  | 'sign-in';
 
 /**
  * A context that sees and may change everything, for work that runs for no person: scans, backups,

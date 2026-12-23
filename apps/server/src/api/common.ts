@@ -2,6 +2,7 @@ import { OpenAPIHono, z } from '@hono/zod-openapi';
 import { ApiErrorBody } from '@carrel/shared';
 import type { Context } from 'hono';
 import type { PersonCtx } from '../services/context.js';
+import type { Credential } from '../services/open-streams.js';
 import type { TokenIdentity } from '../services/tokens.js';
 
 export interface AuthUser {
@@ -15,6 +16,8 @@ export type AppEnv = {
     user: AuthUser;
     /** The process, working for whoever made the request. Read it with `ctxOf`. */
     ctx: PersonCtx;
+    /** What the request came with, for what takes longer than checking it once: see `whileSignedIn`. */
+    credential?: Credential;
     sessionId: string;
     token: string;
     /** Set when the request came with an access token or a file link instead of a session. */
@@ -65,4 +68,14 @@ export function ctxOf(c: Context<AppEnv>): PersonCtx {
   const ctx = c.get('ctx') as PersonCtx | undefined;
   if (!ctx) throw new Error(`${c.req.path} is open to anyone, so it has no viewer.`);
   return ctx;
+}
+
+/** What is sent or received for as long as whoever asked is still signed in (services/open-streams.ts). */
+export function whileSignedIn(
+  c: Context<any>,
+  body: ReadableStream<Uint8Array>,
+): ReadableStream<Uint8Array> {
+  const who = (c as Context<AppEnv>).get('credential');
+  // (The web app's own files are for anyone.)
+  return who ? ctxOf(c).streams!.hold(who, body) : body;
 }

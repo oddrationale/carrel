@@ -1,6 +1,7 @@
 import type postgres from 'postgres';
 import type { Config } from '../config.js';
 import type { EventHub } from '../lib/events.js';
+import type { OpenStreams } from './open-streams.js';
 
 /**
  * What the process has: the database, settings, live updates and the job queue. It says nothing about
@@ -13,6 +14,10 @@ export interface AppCtx {
   sql: postgres.Sql;
   config: Config;
   hub?: EventHub;
+  /** What is being sent or received now; the server has it. */
+  streams?: OpenStreams;
+  /** What setting up a new server asks for. A new one at each start. */
+  setupCode?: string;
   /** pg-boss sender (server enqueues scans); set when available */
   enqueue?: (
     name: string,

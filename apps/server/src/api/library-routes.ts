@@ -25,7 +25,7 @@ import {
   UploadQuery,
 } from '@carrel/shared';
 import { IN_APP, needs, READ, READ_MEDIA, route, WRITE } from './needs.js';
-import { bodyOf, errors, IdParam, json, newRouter, ctxOf } from './common.js';
+import { bodyOf, errors, IdParam, json, newRouter, ctxOf, whileSignedIn } from './common.js';
 import { sendFile } from './send-file.js';
 import { receiveUpload } from '../services/uploads.js';
 import {
@@ -89,8 +89,10 @@ export function libraryRoutes() {
         },
       },
     ),
-    async (c) =>
-      c.json(await receiveUpload(ctxOf(c), c.req.valid('query').name, c.req.raw.body), 201),
+    async (c) => {
+      const body = c.req.raw.body && whileSignedIn(c, c.req.raw.body);
+      return c.json(await receiveUpload(ctxOf(c), c.req.valid('query').name, body), 201);
+    },
   );
 
   // ---------------------------------------------------------------- Editions

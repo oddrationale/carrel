@@ -9,7 +9,7 @@
  *
  * Apps from before the check send no level, and aren't stopped.
  */
-export const API_LEVEL = 1;
+export const API_LEVEL = 2;
 export const MIN_APP_API_LEVEL = 1;
 
 /** Sent both ways: the app's level on requests, the server's on answers. */

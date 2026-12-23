@@ -1,15 +1,16 @@
 import { existsSync } from 'node:fs';
 import { z } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
-import { ApiErrorBody, CoverSize, Job, LibraryEvent } from '@carrel/shared';
+import { ApiErrorBody, CoverSize, Job, LibraryEvent, MediaLink } from '@carrel/shared';
 import type { AppCtx } from '../services/context.js';
-import { IN_APP, needs, READ_MEDIA } from './needs.js';
+import { IN_APP, needs, READ_MEDIA, route } from './needs.js';
 import { mayHear } from '../services/access.js';
-import { ctxOf, newRouter } from './common.js';
+import { ctxOf, errors, IdParam, json, newRouter, whileSignedIn } from './common.js';
 import { sendFile, sendObject } from './send-file.js';
 import { coverFile } from '../services/catalog.js';
 import { needBucket, storedFile } from '../services/storage.js';
-import { HttpError } from '../lib/http.js';
+import { signSessionLink } from '../services/tokens.js';
+import { HttpError, notFound } from '../lib/http.js';
 import { mimeFor } from './static.js';
 import { log } from '../lib/log.js';
 
@@ -25,8 +26,11 @@ export function mediaRoutes(app: AppCtx) {
     path: '/files/{id}',
     tags: ['media'],
     description:
-      'File bytes. Supports Range (206), ETag/If-None-Match (304) and HEAD. Accepts cookie, bearer or ?t=<token>.',
-    request: { params: z.object({ id: uuid }), query: z.object({ t: z.string().optional() }) },
+      'File bytes. Supports Range (206), ETag/If-None-Match (304) and HEAD. Accepts cookie, bearer or a link (?k=). ?t=<token> is for apps from before level 2.',
+    request: {
+      params: z.object({ id: uuid }),
+      query: z.object({ k: z.string().optional(), t: z.string().optional() }),
+    },
     responses: {
       200: {
         description: 'Whole file',
@@ -73,14 +77,18 @@ export function mediaRoutes(app: AppCtx) {
     description: 'Cover image. 404 means: draw the typographic placeholder.',
     request: {
       params: z.object({ id: uuid }),
-      query: z.object({ size: CoverSize.optional(), t: z.string().optional() }),
+      query: z.object({
+        size: CoverSize.optional(),
+        k: z.string().optional(),
+        t: z.string().optional(),
+      }),
     },
     responses: {
       200: { description: 'Image', content: { 'image/jpeg': { schema: z.string() } } },
       404: err,
     },
   });
-  r.get('/books/:id/cover', needs(READ_MEDIA), async (c) => {
+  r.get('/books/:id/cover', needs({ ...READ_MEDIA, link: 'cover' }), async (c) => {
     const id = c.req.param('id');
     if (!uuid.safeParse(id).success)
       return c.json({ error: { code: 'not_found', message: 'No cover.' } }, 404);
@@ -90,12 +98,47 @@ export function mediaRoutes(app: AppCtx) {
     return sendFile(c, file, { mime: mimeFor(file), cacheControl: 'private, max-age=86400' });
   });
 
+  // For what the Android app can't send its sign-in with: the reader's web view, and the lock screen's cover.
+  r.openapi(
+    route(IN_APP, {
+      method: 'post',
+      path: '/files/{id}/link',
+      tags: ['media'],
+      description:
+        'An address for this file alone. It works for an hour, or until this device signs out.',
+      request: { params: IdParam },
+      responses: { 200: json(MediaLink), 401: errors[401], 404: errors[404] },
+    }),
+    async (c) => {
+      const { id } = c.req.valid('param');
+      if (!(await storedFile(ctxOf(c), id))) throw notFound('File not found.');
+      const { key, expiresAt } = signSessionLink(app, c.get('sessionId'), 'file', id);
+      return c.json({ url: `/api/v1/files/${id}?k=${key}`, expiresAt }, 200);
+    },
+  );
+  r.openapi(
+    route(IN_APP, {
+      method: 'post',
+      path: '/books/{id}/cover/link',
+      tags: ['media'],
+      description: 'The same for a book’s cover.',
+      request: { params: IdParam },
+      responses: { 200: json(MediaLink), 401: errors[401], 404: errors[404] },
+    }),
+    async (c) => {
+      const { id } = c.req.valid('param');
+      if (!(await coverFile(ctxOf(c), id, 'lg'))) throw notFound('No cover.');
+      const { key, expiresAt } = signSessionLink(app, c.get('sessionId'), 'cover', id);
+      return c.json({ url: `/api/v1/books/${id}/cover?k=${key}`, expiresAt }, 200);
+    },
+  );
+
   reg.registerPath({
     method: 'get',
     path: '/events',
     tags: ['events'],
     description:
-      'Server-sent events: `job` (Job) and `library` ({ reason, bookId? }) nudges. Accepts cookie, bearer or ?t=<token>.',
+      'Server-sent events: `job` (Job) and `library` ({ reason, bookId? }) nudges. Accepts cookie or bearer. ?t=<token> is for apps from before level 2.',
     request: { query: z.object({ t: z.string().optional() }) },
     responses: {
       200: {
@@ -108,7 +151,7 @@ export function mediaRoutes(app: AppCtx) {
     const hears = mayHear(ctxOf(c));
     c.header('Cache-Control', 'no-cache, no-transform');
     c.header('X-Accel-Buffering', 'no');
-    return streamSSE(c, async (stream) => {
+    const res = streamSSE(c, async (stream) => {
       const queue: { event: string; data: string }[] = [];
       let wake: (() => void) | undefined;
       const unsubscribe = app.hub?.subscribe(hears, (msg) => {
@@ -143,6 +186,7 @@ export function mediaRoutes(app: AppCtx) {
       }
       unsubscribe?.();
     });
+    return new Response(whileSignedIn(c, res.body!), res);
   });
 
   return r;

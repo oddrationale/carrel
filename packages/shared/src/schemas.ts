@@ -499,10 +499,17 @@ export const StatusResponse = z.object({
   minAppApiLevel: z.number().int().optional(),
 });
 
+const newPassword = z.string().min(10).max(1024);
+const deviceName = z.string().max(200);
+
 export const SetupRequest = z.object({
   name: z.string().trim().min(1).max(200),
   email: z.string().trim().email().max(320),
-  password: z.string().min(10).max(1024),
+  password: newPassword,
+  /** Addition: the code from the server's log. Needed since level 2. */
+  code: z.string().max(100).optional(),
+  /** Addition */
+  deviceName: deviceName.optional(),
 });
 
 export const SessionKind = z.enum(['web', 'device']);
@@ -510,12 +517,43 @@ export const SessionKind = z.enum(['web', 'device']);
 export const LoginRequest = z.object({
   email: z.string().trim().min(1).max(320),
   password: z.string().min(1).max(1024),
-  deviceName: z.string().max(200).optional(),
+  deviceName: deviceName.optional(),
   kind: SessionKind.optional(),
 });
 
 export const AuthResponse = z.object({ token: z.string(), user: User });
 export const MeResponse = z.object({ user: User });
+
+// ---------------------------------------------------------------- Devices, password, one-time codes (level 2)
+
+/** A signed-in browser or phone. */
+export const Device = z.object({
+  id,
+  name: z.string(),
+  kind: SessionKind,
+  /** The one that asks */
+  current: z.boolean(),
+  signedInAt: isoTime,
+  lastUsedAt: isoTime,
+});
+export const DevicesResponse = z.object({ items: z.array(Device) });
+
+export const ChangePasswordRequest = z.object({
+  currentPassword: z.string().min(1).max(1024),
+  newPassword,
+});
+
+/** Sign in with a one-time code, typed or from a link. */
+export const CodeSignInRequest = z.object({
+  code: z.string().min(1).max(100),
+  /** Also choose a new password. Signs out the other devices. */
+  newPassword: newPassword.optional(),
+  deviceName: deviceName.optional(),
+  kind: SessionKind.optional(),
+});
+
+/** An address for one file or cover that works without signing in, for an hour or until this device signs out. */
+export const MediaLink = z.object({ url: z.string(), expiresAt: isoTime });
 
 export const LibraryHome = z.object({
   continue: z.array(BookSummary),
@@ -1098,10 +1136,15 @@ export type User = z.infer<typeof User>;
 export type OkResponse = z.infer<typeof OkResponse>;
 export type StatusResponse = z.infer<typeof StatusResponse>;
 export type SetupRequest = z.infer<typeof SetupRequest>;
-export type SessionKind = z.infer<typeof SessionKind>;
 export type LoginRequest = z.infer<typeof LoginRequest>;
 export type AuthResponse = z.infer<typeof AuthResponse>;
 export type MeResponse = z.infer<typeof MeResponse>;
+export type SessionKind = z.infer<typeof SessionKind>;
+export type Device = z.infer<typeof Device>;
+export type DevicesResponse = z.infer<typeof DevicesResponse>;
+export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequest>;
+export type CodeSignInRequest = z.infer<typeof CodeSignInRequest>;
+export type MediaLink = z.infer<typeof MediaLink>;
 export type LibraryHome = z.infer<typeof LibraryHome>;
 export type TrashItem = z.infer<typeof TrashItem>;
 export type TrashResponse = z.infer<typeof TrashResponse>;

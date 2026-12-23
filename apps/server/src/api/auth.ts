@@ -4,22 +4,49 @@ import {
   API_LEVEL,
   MIN_APP_API_LEVEL,
   AuthResponse,
+  ChangePasswordRequest,
+  CodeSignInRequest,
+  DevicesResponse,
   LoginRequest,
   MeResponse,
   OkResponse,
   SetupRequest,
   StatusResponse,
 } from '@carrel/shared';
-import { forPerson, type AppCtx, type Role } from '../services/context.js';
+import { timingSafeEqual } from 'node:crypto';
+import { forPerson, type AppCtx } from '../services/context.js';
 import { ANYONE, IN_APP, neededFor, route } from './needs.js';
-import { hashPassword, hashToken, newToken, RateLimiter, verifyPassword } from '../lib/auth.js';
+import { hashPassword, hashToken, RateLimiter, verifyPassword } from '../lib/auth.js';
 import { addressKey, clientAddress } from '../lib/client-address.js';
 import { knownBrowser, newBrowserKey } from '../lib/known-browser.js';
+import { newCode, readCode } from '../lib/one-time-code.js';
+import type { RecentAddresses } from '../lib/recent-addresses.js';
 import { fromOwnPages } from '../lib/origin.js';
 import { forbidden, HttpError, unauthorized } from '../lib/http.js';
 import { STARTED_AT, VERSION } from '../config.js';
-import { bodyOf, errors, json, newRouter, type AppEnv, type AuthUser } from './common.js';
+import {
+  bodyOf,
+  ctxOf,
+  errors,
+  IdParam,
+  json,
+  newRouter,
+  type AppEnv,
+  type AuthUser,
+} from './common.js';
 import { checkAccessToken, checkLink, TOKEN_PREFIX } from '../services/tokens.js';
+import {
+  changePassword,
+  checkSession,
+  createSession,
+  listDevices,
+  redeemCode,
+  signOutDevice,
+  signOutOthers,
+  type NewDevice,
+} from '../services/sign-in.js';
+import type { Credential } from '../services/open-streams.js';
+import type { Person } from '../services/people.js';
 import { addSource, requestScan } from '../services/sources.js';
 import { log } from '../lib/log.js';
 import { existsSync } from 'node:fs';
@@ -34,21 +61,38 @@ function linkResource(pattern: string, path: string): string {
   return i < 0 ? '*' : (path.split('/')[i] ?? '');
 }
 
+function sameCode(typed: string | undefined, code: string | undefined): boolean {
+  if (!typed || !code) return false;
+  const [a, b] = [typed, code].map((x) => Buffer.from(hashToken(readCode(x))));
+  return timingSafeEqual(a!, b!);
+}
+
 /** What the limits on tries count by. */
 export const callerKey = (app: AppCtx, c: Context) =>
   addressKey(clientAddress(c, app.config.trustedProxies));
 
-export function authMiddleware(app: AppCtx): MiddlewareHandler<AppEnv> {
-  const touched = new Map<string, number>();
+/** Refuse what another website made this browser send. */
+function onlyOwnPages(app: AppCtx, c: Context) {
+  if (!fromOwnPages(c.req.raw.headers, app.config))
+    throw new HttpError(
+      403,
+      'other_site',
+      'This came from another website, so Carrel didn’t do it.',
+    );
+}
+
+/** `inUse` learns where signed-in devices are. */
+export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareHandler<AppEnv> {
   const badTokens = new RateLimiter(30, 60_000);
   return async (c, next) => {
     const { needs, pattern } = neededFor(c);
     if (needs.who === 'anyone') return next();
-    const go = (user: AuthUser & { role: Role }) => {
+    const go = (user: Person, credential: Credential) => {
       if (needs.who === 'owner' && user.role !== 'owner')
         throw forbidden('Only the person who runs this server can do this.');
       c.set('user', { id: user.id, name: user.name, email: user.email });
       c.set('ctx', forPerson(app, user));
+      c.set('credential', credential);
       return next();
     };
     let token: string | undefined;
@@ -65,8 +109,11 @@ export function authMiddleware(app: AppCtx): MiddlewareHandler<AppEnv> {
           'bad_link',
           'This link has expired or isn’t valid. Get a new one.',
         );
-      c.set('accessToken', who);
-      return go(who.user);
+      if (who.token) {
+        c.set('accessToken', who.token);
+        return go(who.user, { kind: 'token', id: who.token.tokenId });
+      }
+      return go(who.user, { kind: 'session', id: who.sessionId! });
     }
 
     const authz = c.req.header('authorization');
@@ -75,12 +122,7 @@ export function authMiddleware(app: AppCtx): MiddlewareHandler<AppEnv> {
     if (!token) {
       token = getCookie(c, COOKIE_NAME);
       const changes = !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method);
-      if (token && changes && !fromOwnPages(c.req.raw.headers, app.config))
-        throw new HttpError(
-          403,
-          'other_site',
-          'This came from another website, so Carrel didn’t do it.',
-        );
+      if (token && changes) onlyOwnPages(app, c);
     }
     if (!token && needs.sessionInUrl) token = c.req.query('t') ?? undefined;
     if (!token) throw unauthorized();
@@ -98,45 +140,40 @@ export function authMiddleware(app: AppCtx): MiddlewareHandler<AppEnv> {
       if (needs.token === 'write' && who.scope !== 'write')
         throw forbidden('This access token can only read. Make one that can also change things.');
       c.set('accessToken', who);
-      return go(who.user);
+      return go(who.user, { kind: 'token', id: who.tokenId });
     }
-    const rows = await app.sql<(AuthUser & { session_id: string; role: Role })[]>`
-      select s.id as session_id, u.id, u.name, u.email, u.role from sessions s join users u on u.id = s.user_id
-      where s.token_hash = ${hashToken(token)}`;
-    const row = rows[0];
-    if (!row) throw unauthorized('Your session has ended. Sign in again.');
-    const now = Date.now();
-    if ((touched.get(row.session_id) ?? 0) < now - 60_000) {
-      touched.set(row.session_id, now);
-      void app.sql`update sessions set last_seen_at = now() where id = ${row.session_id}::uuid`.catch(
-        () => {},
-      );
-    }
-    c.set('sessionId', row.session_id);
+    const session = await checkSession(app, token);
+    if (!session) throw unauthorized('Your session has ended. Sign in again.');
+    inUse.saw(callerKey(app, c));
+    c.set('sessionId', session.sessionId);
     c.set('token', token);
-    await go(row);
+    await go(session.user, { kind: 'session', id: session.sessionId });
   };
 }
 
-async function createSession(
-  app: AppCtx,
-  userId: string,
-  kind: 'web' | 'device',
-  deviceName?: string,
-) {
-  const token = newToken();
-  await app.sql`insert into sessions (user_id, token_hash, kind, device_name)
-    values (${userId}::uuid, ${hashToken(token)}, ${kind}, ${deviceName ?? null})`;
-  return token;
-}
-
-export function authRoutes(app: AppCtx) {
+export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
   const r = newRouter();
   const loginLimiter = new RateLimiter(5, 60_000);
   // Failed sign-ins of one account, from anywhere: whoever has many addresses still gets few tries.
-  // A stranger can use these up, but that only affects browsers the account hasn't signed in with
-  // before. Those that it has are counted one by one.
+  // A stranger can use these up, but that only affects new devices in new places. Browsers the account has
+  // signed in with before are counted one by one, and so are addresses where Carrel is in use.
   const failures = new RateLimiter(10, 15 * 60_000);
+  // Wrong setup and one-time codes, by address. They are too long to guess; this keeps the noise down.
+  const wrongCodes = new RateLimiter(10, 60_000);
+  const wrongPasswords = new RateLimiter(10, 15 * 60_000);
+  const tryCode = (c: Context) => {
+    const key = callerKey(app, c);
+    if (!wrongCodes.hit(key))
+      throw new HttpError(429, 'rate_limited', 'Too many tries. Wait a minute and try again.');
+    return { right: () => wrongCodes.undo(key) };
+  };
+  const deviceOf = (
+    c: Context,
+    body: { deviceName?: string | undefined; kind?: NewDevice['kind'] | undefined },
+  ): NewDevice => ({
+    kind: body.kind ?? 'web',
+    name: body.deviceName ?? c.req.header('user-agent'),
+  });
   const cookie = (c: Context, name: string, value: string, path: string) =>
     setCookie(c, name, value, {
       httpOnly: true,
@@ -181,22 +218,38 @@ export function authRoutes(app: AppCtx) {
       path: '/setup',
       tags: ['auth'],
       request: bodyOf(SetupRequest),
-      responses: { 200: json(AuthResponse), 400: errors[400], 409: errors[400] },
+      responses: { 200: json(AuthResponse), 400: errors[400], 409: errors[400], 429: errors[400] },
     }),
     async (c) => {
+      onlyOwnPages(app, c);
+      const tried = tryCode(c);
+      const alreadySetUp = () =>
+        new HttpError(409, 'already_set_up', 'This server already has an owner.');
+      if (!(await setupNeeded())) throw alreadySetUp();
       const body = c.req.valid('json');
+      if (!sameCode(body.code, app.setupCode))
+        throw new HttpError(
+          400,
+          'bad_setup_code',
+          'That isn’t the setup code. It’s in the server’s log, and starting the server again prints a new one.',
+        );
+      tried.right();
       const hash = await hashPassword(body.password);
       let user: AuthUser | undefined;
       await app.sql.begin(async (tx) => {
         await tx`select pg_advisory_xact_lock(727002)`;
         const [n] = await tx<{ n: number }[]>`select count(*)::int as n from users`;
-        if ((n?.n ?? 0) > 0)
-          throw new HttpError(409, 'already_set_up', 'This server already has an owner.');
+        if ((n?.n ?? 0) > 0) throw alreadySetUp();
         const [u] = await tx<AuthUser[]>`insert into users (name, email, password_hash, role)
           values (${body.name}, ${body.email.toLowerCase()}, ${hash}, 'owner') returning id, name, email`;
         user = u;
       });
-      const token = await createSession(app, user!.id, 'web', 'Setup');
+      app.setupCode = newCode();
+      const token = (await createSession(
+        app.sql,
+        user!.id,
+        deviceOf(c, { ...body, kind: 'web' }),
+      ))!;
       setCookieFor(c, token);
       rememberBrowser(c, user!.id);
       // First run: watch the whole sources folder so a mounted library imports right away.
@@ -225,8 +278,10 @@ export function authRoutes(app: AppCtx) {
       responses: { 200: json(AuthResponse), 400: errors[400], 401: errors[401], 429: errors[400] },
     }),
     async (c) => {
+      onlyOwnPages(app, c);
       const address = clientAddress(c, app.config.trustedProxies);
-      if (!loginLimiter.hit(addressKey(address))) {
+      const place = addressKey(address);
+      if (!loginLimiter.hit(place)) {
         throw new HttpError(
           429,
           'rate_limited',
@@ -240,7 +295,9 @@ export function authRoutes(app: AppCtx) {
       const browser =
         u && knownBrowser(app.config.sessionSecret, u.id, getCookie(c, BROWSER_COOKIE));
       // The same for an email without an account, so the answer doesn't tell which ones have one.
-      const counter = browser ? `browser:${browser}` : `email:${hashToken(email)}`;
+      const counter = browser
+        ? `browser:${browser}`
+        : `email:${hashToken(email)}${inUse.has(place) ? ` from ${place}` : ''}`;
       // Counted before checking the password, so many tries at once don't slip through.
       if (!failures.hit(counter)) {
         log.warn('sign-in refused: too many failed ones for this account', { address });
@@ -253,22 +310,109 @@ export function authRoutes(app: AppCtx) {
       const ok = u
         ? await verifyPassword(body.password, u.password_hash)
         : await verifyPassword(body.password, 'scrypt$16384$8$1$AAAA$AAAA').then(() => false);
-      if (!u || !ok) {
+      const device = deviceOf(c, body);
+      // (No session when the password was changed while it was being checked.)
+      const token = u && ok ? await createSession(app.sql, u.id, device, u.password_hash) : null;
+      if (!u || !token) {
         // Not the email: people type their password there by mistake.
         log.warn('failed sign-in', { address });
         throw new HttpError(401, 'invalid_credentials', 'That email and password don’t match.');
       }
       failures.undo(counter);
-      const kind = body.kind ?? 'web';
-      const token = await createSession(
-        app,
-        u.id,
-        kind,
-        body.deviceName ?? c.req.header('user-agent')?.slice(0, 200),
-      );
-      if (kind === 'web') setCookieFor(c, token);
+      if (device.kind === 'web') setCookieFor(c, token);
       rememberBrowser(c, u.id);
       return c.json({ token, user: { id: u.id, name: u.name, email: u.email } }, 200);
+    },
+  );
+
+  r.openapi(
+    route(ANYONE, {
+      method: 'post',
+      path: '/auth/code',
+      tags: ['auth'],
+      description:
+        'Sign in with a one-time code (the `sign-in-link` command makes one). With `newPassword` it also sets that, ' +
+        'and signs out the other devices. The code works once; opening the link with it doesn’t use it.',
+      request: bodyOf(CodeSignInRequest),
+      responses: { 200: json(AuthResponse), 400: errors[400], 429: errors[400] },
+    }),
+    async (c) => {
+      onlyOwnPages(app, c);
+      const tried = tryCode(c);
+      const body = c.req.valid('json');
+      const device = deviceOf(c, body);
+      const { token, user } = await redeemCode(app, body, device);
+      tried.right();
+      log.info('signed in with a one-time code', {
+        address: clientAddress(c, app.config.trustedProxies),
+      });
+      if (device.kind === 'web') setCookieFor(c, token);
+      rememberBrowser(c, user.id);
+      return c.json({ token, user: { id: user.id, name: user.name, email: user.email } }, 200);
+    },
+  );
+
+  r.openapi(
+    route(IN_APP, {
+      method: 'get',
+      path: '/auth/devices',
+      tags: ['auth'],
+      description: 'Where you are signed in: this device first, then the last used.',
+      responses: { 200: json(DevicesResponse), 401: errors[401] },
+    }),
+    async (c) => c.json({ items: await listDevices(ctxOf(c), c.get('sessionId')) }, 200),
+  );
+
+  r.openapi(
+    route(IN_APP, {
+      method: 'delete',
+      path: '/auth/devices/{id}',
+      tags: ['auth'],
+      description: 'Sign a device out.',
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), 401: errors[401], 404: errors[404] },
+    }),
+    async (c) => {
+      await signOutDevice(ctxOf(c), c.req.valid('param').id);
+      return c.json({ ok: true as const }, 200);
+    },
+  );
+
+  r.openapi(
+    route(IN_APP, {
+      method: 'post',
+      path: '/auth/sign-out-others',
+      tags: ['auth'],
+      description: 'Sign out every device but this one.',
+      responses: { 200: json(OkResponse), 401: errors[401] },
+    }),
+    async (c) => {
+      await signOutOthers(ctxOf(c), c.get('sessionId'));
+      return c.json({ ok: true as const }, 200);
+    },
+  );
+
+  r.openapi(
+    route(IN_APP, {
+      method: 'post',
+      path: '/auth/password',
+      tags: ['auth'],
+      description: 'Change the password. Signs out every other device; agents stay connected.',
+      request: bodyOf(ChangePasswordRequest),
+      responses: { 200: json(OkResponse), 400: errors[400], 401: errors[401], 429: errors[400] },
+    }),
+    async (c) => {
+      const session = c.get('sessionId');
+      if (!wrongPasswords.hit(session))
+        throw new HttpError(
+          429,
+          'too_many_failures',
+          'Too many wrong passwords. Wait 15 minutes and try again.',
+        );
+      await changePassword(ctxOf(c), session, c.req.valid('json'));
+      wrongPasswords.undo(session);
+      log.info('password changed', { address: clientAddress(c, app.config.trustedProxies) });
+      return c.json({ ok: true as const }, 200);
     },
   );
 
@@ -293,7 +437,11 @@ export function authRoutes(app: AppCtx) {
       tags: ['auth'],
       responses: { 200: json(MeResponse), 401: errors[401] },
     }),
-    async (c) => c.json({ user: c.get('user') }, 200),
+    async (c) => {
+      // Browsers drop a cookie after 400 days at most. The web app asks this each time it opens.
+      if (getCookie(c, COOKIE_NAME) === c.get('token')) setCookieFor(c, c.get('token'));
+      return c.json({ user: c.get('user') }, 200);
+    },
   );
 
   return r;

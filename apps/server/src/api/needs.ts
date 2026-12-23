@@ -17,7 +17,10 @@ export interface Needs {
   token: 'read' | 'write' | 'never';
   /** Takes a signed link (`?k=`) made for this. */
   link?: LinkPurpose;
-  /** Takes a session as `?t=`, for media and live updates, which can't send headers. */
+  /**
+   * Takes a session as `?t=`, for media and live updates in Android apps from before API level 2. Newer ones
+   * send a header or use a link; this goes when MIN_APP_API_LEVEL is 2.
+   */
   sessionInUrl?: true;
 }
 

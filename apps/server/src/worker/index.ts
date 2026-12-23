@@ -30,6 +30,7 @@ import {
 } from '../services/library-jobs.js';
 import { pruneActivity } from '../services/tokens.js';
 import { pruneOAuth } from '../services/oauth.js';
+import { pruneSignIn } from '../services/sign-in.js';
 import { startBucketMover } from '../services/storage.js';
 
 export const QUEUES = {
@@ -315,6 +316,7 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
       await cleanupUploads(asSystem(app, 'clean-up'));
       await pruneActivity(asSystem(app, 'clean-up'));
       await pruneOAuth(asSystem(app, 'clean-up'));
+      await pruneSignIn(asSystem(app, 'clean-up'));
     },
   );
   // Backups left "running" or "queued" by a stopped worker.

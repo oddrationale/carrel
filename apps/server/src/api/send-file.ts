@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import type { Context } from 'hono';
 import type { Bucket } from '../lib/s3.js';
+import { whileSignedIn } from './common.js';
 
 export interface SendFileOptions {
   mime: string;
@@ -125,9 +126,9 @@ async function send(
       'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
     };
     if (isHead) return new Response(null, { status: 206, headers: h });
-    return new Response(await open(range), { status: 206, headers: h });
+    return new Response(whileSignedIn(c, await open(range)), { status: 206, headers: h });
   }
   const h = { ...headers, 'Content-Length': String(size) };
   if (isHead) return new Response(null, { status: 200, headers: h });
-  return new Response(await open(), { status: 200, headers: h });
+  return new Response(whileSignedIn(c, await open()), { status: 200, headers: h });
 }

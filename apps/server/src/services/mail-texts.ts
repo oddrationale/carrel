@@ -67,7 +67,7 @@ export const signInMail = (config: For, m: { code: string; link: string; minutes
     link: { label: 'Sign in to Carrel', url: m.link },
     notes: [
       `Either works once, for ${m.minutes} minutes. Don’t pass them on: they open your library.`,
-      'If you didn’t ask for this, you don’t have to do anything. Nobody gets in without this email.',
+      'If you didn’t ask for this, you don’t have to do anything.',
     ],
   });
 

@@ -19,6 +19,7 @@ import {
   type BookSummary,
   type DerivedItem,
   type Edition,
+  type OfBooks,
 } from '@carrel/shared';
 import { audienceOfEdition, changeEdition, onlyMe, within } from '../services/access.js';
 import { bookDetail, stateOfBooks, summariesByIds, whatIsHidden } from '../services/books.js';
@@ -26,6 +27,7 @@ import { shelvesOf } from '../services/catalog.js';
 import type { Check, PersonCtx } from '../services/context.js';
 import { whoAsks } from '../services/effects.js';
 import { itemsWithEdition, syncedWithAdded } from '../services/derived.js';
+import { previewChange } from '../services/preview.js';
 import { conflict, HttpError, notFound } from '../lib/http.js';
 import { cleanNames } from '../lib/names.js';
 import { ASK_FIRST, type ToolEnv } from './env.js';
@@ -81,6 +83,36 @@ export function asQuestion(e: unknown, tool: string, code: string | undefined): 
   const { effects, mark } = e.preview;
   return askFirst(tool, code, effectWords(cleanNames(effects)).paragraphs.join('\n'), mark);
 }
+
+/**
+ * The same change to one or more books, asked about together when any of them has to be. One that can't be done fails
+ * all of it, before anything changes. Answers what it does to each and the mark for it: each is checked again on its own.
+ */
+export async function agreedBooks<K extends OfBooks['operation']>(
+  env: ToolEnv,
+  tool: string,
+  code: string | undefined,
+  operation: K,
+  ids: string[],
+): Promise<{ effects: Extract<OfBooks, { operation: K }>; mark: string }[]> {
+  const all = [];
+  for (const id of new Set(ids))
+    all.push(await previewChange(env.ctx, { operation, input: { id } }));
+  const books = all
+    .map(({ ask, mark, effects }) => ({
+      ask,
+      mark,
+      effects: cleanNames(effects) as Extract<OfBooks, { operation: K }>,
+    }))
+    .sort((a, b) => order(a.effects.book).localeCompare(order(b.effects.book), 'en'));
+  if (books.some((b) => b.ask))
+    mustAgree(env, tool, code, {
+      about: books.map((b) => b.mark),
+      words: effectWords(books.map((b) => b.effects)).paragraphs,
+    });
+  return books;
+}
+const order = (b: { id: string; title: string }) => `${b.title}\n${b.id}`;
 
 /** For one of several books that were asked about together, just before it's changed. */
 export const asAsked =

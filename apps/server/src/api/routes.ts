@@ -27,6 +27,7 @@ import {
   LibraryHome,
   NeedsLookActionRequest,
   NeedsLookResponse,
+  NotAgreedBody,
   OkResponse,
   PatchBookRequest,
   PatchCardRequest,
@@ -54,12 +55,22 @@ import {
   UndoResponse,
   parseApiLevel,
 } from '@carrel/shared';
-import { IN_APP, OWNER, OWNER_WRITE, READ, READ_MEDIA, route, WRITE } from './needs.js';
+import {
+  IN_APP,
+  OWNER,
+  OWNER_WRITE,
+  READ,
+  READ_MEDIA,
+  route,
+  WRITE,
+  WRITE_AGREED,
+} from './needs.js';
 import {
   bodyOf,
   errors,
   IdParam,
   json,
+  markOf,
   newRouter,
   optionalBodyOf,
   ctxOf,
@@ -195,7 +206,7 @@ export function apiRoutes() {
   );
 
   r.openapi(
-    route(IN_APP, {
+    route(WRITE_AGREED, {
       method: 'delete',
       path: '/books/{id}',
       operationId: 'trashBook',
@@ -203,16 +214,16 @@ export function apiRoutes() {
       'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['library'],
       description:
-        'Moves the book to the trash (since data safety; it used to delete at once). Restore it with POST /trash/{id}/restore.',
+        'Moves the book to the trash (since data safety; it used to delete at once). Restore it with POST /trash/{id}/restore. 409 `job_in_progress` while a job runs for the book. 409 `not_agreed` or `changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
       request: { params: IdParam },
       responses: {
         200: json(OkResponse),
-        409: json(ApiErrorBody, 'A job is in progress'),
+        409: json(NotAgreedBody, 'Conflict'),
         ...errors,
       },
     }),
     async (c) => {
-      await trashBook(ctxOf(c), c.req.valid('param').id);
+      await trashBook(ctxOf(c), c.req.valid('param').id, { mark: markOf(c) });
       return c.json(ok, 200);
     },
   );

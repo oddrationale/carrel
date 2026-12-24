@@ -244,25 +244,39 @@ export async function checkLink(
 
 // ---------------------------------------------------------------------------- activity
 
+interface Told {
+  summary: string;
+  /** What it takes to undo it, on the lines after the summary. All of it is kept. */
+  details?: string | undefined;
+}
+/** (Only the details start a new line: the apps show what comes after the first one apart.) */
+const textOf = (a: Told) =>
+  a.summary.replace(/\s+/g, ' ').slice(0, 500) + (a.details ? `\n${a.details}` : '');
+
 export async function recordActivity(
   ctx: PersonCtx,
   who: TokenIdentity,
-  a: {
+  a: Told & {
     tool: string;
-    summary: string;
-    /** What it takes to undo it, on the lines after the summary. All of it is kept. */
-    details?: string | undefined;
     bookId?: string | undefined;
     client?: string | undefined;
   },
-): Promise<void> {
-  // (Only the details start a new line: the apps show what comes after the first one apart.)
-  const text = a.summary.replace(/\s+/g, ' ').slice(0, 500) + (a.details ? `\n${a.details}` : '');
-  await ctx.sql`
+): Promise<number> {
+  const [line] = await ctx.sql<{ id: number }[]>`
     insert into token_activity (user_id, token_id, token_name, client, tool, summary, book_id)
     select ${ctx.viewer.userId}::uuid, (select id from access_tokens where id = ${who.tokenId}::uuid), ${who.tokenName},
-      ${a.client ?? null}, ${a.tool}, ${text},
-      (select b.id from books b where b.id = ${a.bookId ?? null}::uuid and ${canSeeBook(ctx, 'b')})`;
+      ${a.client ?? null}, ${a.tool}, ${textOf(a)},
+      (select b.id from books b where b.id = ${a.bookId ?? null}::uuid and ${canSeeBook(ctx, 'b')})
+    returning id`;
+  return Number(line!.id);
+}
+
+/** Say more in a line from before, which is about several books from then on. False when it isn't there. */
+export async function extendActivity(ctx: PersonCtx, id: number, a: Told): Promise<boolean> {
+  const rows = await ctx.sql`
+    update token_activity set summary = ${textOf(a)}, book_id = null
+    where id = ${id} and user_id = ${ctx.viewer.userId}::uuid returning id`;
+  return rows.length > 0;
 }
 
 export async function listActivity(ctx: PersonCtx, limit = 50): Promise<TokenActivityItem[]> {

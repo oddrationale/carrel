@@ -5,7 +5,7 @@ import { api, errorMessage, invalidateLibrary, qk } from '../lib/api';
 import { everyBook } from '../lib/every-book';
 import { plural } from '../lib/format';
 import { Dialog } from './Dialog';
-import { SharedMark } from './SharedMark';
+import { ShelfChoices } from './ShelfChoices';
 import { useSnack } from './Snackbar';
 
 export function ShelfSelectionDialog({
@@ -66,7 +66,7 @@ export function ShelfSelectionDialog({
     <Dialog
       open
       title={
-        shelf ? (adding ? `Add to ${shelf.name}?` : `Take off ${shelf.name}?`) : 'Add to a shelf'
+        shelf ? (adding ? `Add to ${shelf.name}?` : `Take off ${shelf.name}?`) : 'Add to shelf'
       }
       onClose={() => !running && onClose()}
       footer={
@@ -105,12 +105,13 @@ export function ShelfSelectionDialog({
           <p role="alert">{errorMessage(shelves.error)}</p>
         ) : fitting.length ? (
           <div className="max-h-[50dvh] overflow-auto">
-            {fitting.map((item) => (
-              <button className="row" key={item.id} type="button" onClick={() => setShelf(item)}>
-                <span className="grow truncate">{item.name}</span>
-                {item.shared && <SharedMark />}
-              </button>
-            ))}
+            <ShelfChoices shelves={fitting} headingClass="px-4 pb-1 pt-2">
+              {(item) => (
+                <button className="row" key={item.id} type="button" onClick={() => setShelf(item)}>
+                  <span className="grow truncate">{item.name}</span>
+                </button>
+              )}
+            </ShelfChoices>
             {!!shelves.data.shared?.length && !fitting.some((s) => s.shared) && (
               <p className="px-4 pt-2 text-caption text-text-muted">
                 A shared shelf takes only shared books, and some of these aren’t.

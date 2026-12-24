@@ -91,8 +91,13 @@ export function sharingWords(books: { title: string }[], share: boolean) {
 
 /** The two libraries a shelf can be in, for whoever makes one. */
 export const SHELF_LIBRARIES = {
-  mine: { label: 'Mine', hint: 'Only you see it.' },
-  shared: { label: 'Shared', hint: 'Everyone here sees it and can put shared books on it.' },
+  /** (`label` is what the Android app still says; `name` is what the library is called.) */
+  mine: { label: 'Mine', name: 'My library', hint: 'Only you see it.' },
+  shared: {
+    label: 'Shared',
+    name: 'Shared library',
+    hint: 'Everyone here sees it and can put shared books on it.',
+  },
 } as const;
 export type ShelfLibrary = keyof typeof SHELF_LIBRARIES;
 

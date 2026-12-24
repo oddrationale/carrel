@@ -24,7 +24,7 @@ import { PageLoading, ProgressBar, Spinner } from '../components/ui';
 import { ago, authorLine, plural } from '../lib/format';
 import { useRunsServer } from '../lib/me';
 
-/** Settings → Add books: files from this device, and for whoever runs the server, the folders it watches. */
+/** Settings → Upload books: files from this device, and for whoever runs the server, the folders it watches. */
 export function SourcesPage() {
   const runs = useRunsServer() ?? false;
   const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources, enabled: runs });
@@ -109,7 +109,7 @@ export function SourcesPage() {
           <ChevronLeft size={24} />
         </Link>
       </div>
-      <h1 className="text-display">Add books</h1>
+      <h1 className="text-display">Upload books</h1>
 
       <SendBooks jobs={jobs.data?.items ?? []} />
 

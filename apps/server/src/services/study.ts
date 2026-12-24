@@ -130,12 +130,16 @@ async function cardById(ctx: PersonCtx, id: string): Promise<Card> {
   return cardFromRow(row);
 }
 
-/** Give the viewer a schedule for a card (already checked) if it's new to them, and keep it for this transaction. */
+/**
+ * Give the viewer a schedule for a card (already checked) if it's new to them, and keep it for this transaction. The
+ * card first: whoever deletes it has that before its schedules.
+ */
 async function lockSchedule(ctx: PersonCtx, cardId: string): Promise<Schedule> {
   const { sql, viewer } = ctx;
   await sql`
     insert into card_states (user_id, card_id, due)
-    select ${viewer.userId}::uuid, id, created_at from cards where id = ${cardId}::uuid on conflict do nothing`;
+    select ${viewer.userId}::uuid, id, created_at from cards where id = ${cardId}::uuid for key share
+    on conflict do nothing`;
   const [row] = await sql<CardRow[]>`
     select * from card_states cs where cs.card_id = ${cardId}::uuid and ${ownSchedule(ctx, 'cs')} for update`;
   if (!row) throw notFound('Card not found.');

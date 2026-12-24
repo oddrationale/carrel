@@ -26,6 +26,9 @@ export type AppEnv = {
   };
 };
 
+export const COOKIE_NAME = 'carrel_session';
+export const LINK_HEADER = 'X-Carrel-Link';
+
 export const json = <T extends z.ZodType>(schema: T, description = 'OK') => ({
   content: { 'application/json': { schema } },
   description,

@@ -90,6 +90,13 @@ export function emailRoutes(
     route(ANYONE, {
       method: 'post',
       path: '/auth/login/email',
+      operationId: 'sendSignInEmail',
+      summary: 'Send a sign-in code by email',
+      'x-carrel': {
+        effect: 'add',
+        idempotent: false,
+        peopleOnly: 'Sends a code that lets someone sign in.',
+      },
       tags: ['auth'],
       description:
         'Ask for an email with a 6-digit code and a link to sign in with. The answer is the same when no account ' +
@@ -139,6 +146,9 @@ export function emailRoutes(
     route(ANYONE, {
       method: 'post',
       path: '/auth/login/email/code',
+      operationId: 'signInWithEmailCode',
+      summary: 'Sign in with a code sent by email',
+      'x-carrel': { effect: 'add', idempotent: true, peopleOnly: 'Signs in a device.' },
       tags: ['auth'],
       description:
         'Sign in with the 6-digit code from an email, and the `request` that asking for it returned.',
@@ -166,6 +176,13 @@ export function emailRoutes(
     route(IN_APP, {
       method: 'get',
       path: '/auth/sign-in',
+      operationId: 'getSignInSettings',
+      summary: 'Get the person’s email address and the server’s sign-in settings',
+      'x-carrel': {
+        effect: 'read',
+        idempotent: true,
+        peopleOnly: 'Shows account and server sign-in settings.',
+      },
       tags: ['auth'],
       description: 'Your email address, and how signing in works on this server.',
       responses: { 200: json(SignInSettings), 401: errors[401] },
@@ -177,6 +194,13 @@ export function emailRoutes(
     route(IN_APP, {
       method: 'post',
       path: '/auth/email',
+      operationId: 'sendEmailConfirmation',
+      summary: 'Send a code to confirm an email address',
+      'x-carrel': {
+        effect: 'add',
+        idempotent: false,
+        peopleOnly: 'Can start a change to the person’s sign-in address.',
+      },
       tags: ['auth'],
       description:
         'Send a 6-digit code to your own address, which shows that email from this server arrives, or to a new ' +
@@ -221,6 +245,13 @@ export function emailRoutes(
     route(IN_APP, {
       method: 'post',
       path: '/auth/email/confirm',
+      operationId: 'confirmEmailAddress',
+      summary: 'Confirm an email address or make it the new sign-in address',
+      'x-carrel': {
+        effect: 'change',
+        idempotent: true,
+        peopleOnly: 'Can change the person’s sign-in address.',
+      },
       tags: ['auth'],
       description: 'The code from that email. A new address replaces the old one, which is told.',
       request: bodyOf(ConfirmEmailCodeRequest),
@@ -243,6 +274,13 @@ export function emailRoutes(
     route(OWNER, {
       method: 'put',
       path: '/auth/passwords',
+      operationId: 'setServerPasswords',
+      summary: 'Turn password sign-in on or off for everyone on the server',
+      'x-carrel': {
+        effect: 'delete',
+        idempotent: true,
+        peopleOnly: 'Changes how everyone can sign in.',
+      },
       tags: ['auth'],
       description:
         'Turn passwords off for everyone on this server, or on again. Off needs an address that is confirmed and ' +

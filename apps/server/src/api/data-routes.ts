@@ -7,7 +7,7 @@ import {
   StorageStatus,
   TrashResponse,
 } from '@carrel/shared';
-import { IN_APP, needs, OWNER, OWNER_WRITE, route } from './needs.js';
+import { IN_APP, rawGet, OWNER, OWNER_WRITE, route } from './needs.js';
 import { errors, IdParam, json, newRouter, ctxOf } from './common.js';
 import { sendFile } from './send-file.js';
 import { deleteFromTrash, emptyTrash, listTrash, restoreBook } from '../services/trash.js';
@@ -25,6 +25,9 @@ export function dataRoutes() {
     route(IN_APP, {
       method: 'get',
       path: '/trash',
+      operationId: 'listTrash',
+      summary: 'List books in the trash',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['trash'],
       responses: { 200: json(TrashResponse), ...errors },
     }),
@@ -34,6 +37,9 @@ export function dataRoutes() {
     route(IN_APP, {
       method: 'post',
       path: '/trash/{id}/restore',
+      operationId: 'restoreBook',
+      summary: 'Put a book back in the library',
+      'x-carrel': { effect: 'change', idempotent: true },
       tags: ['trash'],
       description: 'Puts a book back in the library with its places, cards and shelves.',
       request: { params: IdParam },
@@ -48,6 +54,9 @@ export function dataRoutes() {
     route(IN_APP, {
       method: 'delete',
       path: '/trash/{id}',
+      operationId: 'deleteTrashedBook',
+      summary: 'Delete a book in the trash for good',
+      'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['trash'],
       description: 'Deletes a book in the trash for good, with its copy in the library folder.',
       request: { params: IdParam },
@@ -62,6 +71,9 @@ export function dataRoutes() {
     route(IN_APP, {
       method: 'delete',
       path: '/trash',
+      operationId: 'emptyTrash',
+      summary: 'Delete all books in the trash for good',
+      'x-carrel': { effect: 'delete', idempotent: false },
       tags: ['trash'],
       description: 'Empties the trash: deletes every book in it for good.',
       responses: { 200: json(EmptyTrashResponse), ...errors },
@@ -74,6 +86,13 @@ export function dataRoutes() {
     route(OWNER, {
       method: 'get',
       path: '/storage',
+      operationId: 'getStorageStatus',
+      summary: 'Check where the server stores book files and how much space they use',
+      'x-carrel': {
+        effect: 'read',
+        idempotent: true,
+        peopleOnly: 'Shows server storage configuration.',
+      },
       tags: ['storage'],
       description:
         'Where the book files are: on the server’s disk or in a storage bucket, and how much space they take.',
@@ -87,6 +106,13 @@ export function dataRoutes() {
     route(OWNER, {
       method: 'get',
       path: '/backups',
+      operationId: 'listBackups',
+      summary: 'List backups and show the server’s backup settings',
+      'x-carrel': {
+        effect: 'read',
+        idempotent: true,
+        peopleOnly: 'Shows server backup configuration.',
+      },
       tags: ['backups'],
       responses: { 200: json(BackupsResponse), ...errors },
     }),
@@ -96,6 +122,9 @@ export function dataRoutes() {
     route(OWNER_WRITE, {
       method: 'post',
       path: '/backups',
+      operationId: 'createBackup',
+      summary: 'Queue a database backup or get the one already under way',
+      'x-carrel': { effect: 'add', idempotent: false },
       tags: ['backups'],
       description: 'Back up now. Returns the queued backup, or the one already waiting or running.',
       responses: { 200: json(Backup), ...errors },
@@ -103,31 +132,43 @@ export function dataRoutes() {
     async (c) => c.json(await requestBackup(ctxOf(c)), 200),
   );
 
-  r.openAPIRegistry.registerPath({
-    method: 'get',
-    path: '/backups/{id}/download',
-    tags: ['backups'],
-    description: 'The backup file (pg_dump custom format; restore it with the `restore` command).',
-    request: { params: IdParam },
-    responses: {
-      200: {
-        description: 'Backup file',
-        content: { 'application/octet-stream': { schema: z.string() } },
+  rawGet(
+    r,
+    OWNER,
+    {
+      method: 'get',
+      path: '/backups/{id}/download',
+      operationId: 'downloadBackup',
+      summary: 'Download a database backup file',
+      'x-carrel': {
+        effect: 'read',
+        idempotent: true,
+        peopleOnly: 'A backup holds everyone’s data.',
       },
-      ...errors,
+      tags: ['backups'],
+      description:
+        'The backup file (pg_dump custom format; restore it with the `restore` command).',
+      request: { params: IdParam },
+      responses: {
+        200: {
+          description: 'Backup file',
+          content: { 'application/octet-stream': { schema: z.string() } },
+        },
+        ...errors,
+      },
     },
-  });
-  r.get('/backups/:id/download', needs(OWNER), async (c) => {
-    const id = c.req.param('id');
-    if (!IdParam.safeParse({ id }).success)
-      return c.json({ error: { code: 'not_found', message: 'Backup not found.' } }, 404);
-    const f = await backupFile(ctxOf(c), id);
-    return sendFile(c, f.abs, {
-      mime: 'application/octet-stream',
-      cacheControl: 'private, no-store',
-      downloadName: f.name,
-    });
-  });
+    async (c) => {
+      const id = c.req.param('id');
+      if (!IdParam.safeParse({ id }).success)
+        return c.json({ error: { code: 'not_found', message: 'Backup not found.' } }, 404);
+      const f = await backupFile(ctxOf(c), id);
+      return sendFile(c, f.abs, {
+        mime: 'application/octet-stream',
+        cacheControl: 'private, no-store',
+        downloadName: f.name,
+      });
+    },
+  );
 
   return r;
 }

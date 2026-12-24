@@ -8,6 +8,7 @@ import postgres from 'postgres';
 import { afterAll, describe, expect, it } from 'vite-plus/test';
 import { McpServer, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { createApp } from '../src/api/app.js';
+import { API } from '../src/api/needs.js';
 import { loadConfig } from '../src/config.js';
 import { toolNeeds, type ToolEnv } from '../src/mcp/env.js';
 import { registerBookTools } from '../src/mcp/book-tools.js';
@@ -35,11 +36,107 @@ const sources = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
   .map((f) => ({ file: f, text: readFileSync(path.join(SRC, f), 'utf8') }));
 
 describe('routes', () => {
-  const routes = routesOf(createApp(app));
+  const server = createApp(app);
+  const routes = routesOf(server);
 
   it('all say what they need', () => {
     expect(routes.length).toBeGreaterThan(95);
     expect(routes.filter((r) => !r.needs).map((r) => r.key)).toEqual([]);
+  });
+
+  it('publishes what every API operation does and who can call it', async () => {
+    type OpenAPI = ReturnType<typeof server.getOpenAPI31Document>;
+    const response = await server.request('/api/openapi.json');
+    expect(response.status).toBe(200);
+    const spec = (await response.json()) as OpenAPI;
+    const versioned = routes.filter((route) => route.path.startsWith(API));
+    const keys = Object.entries(spec.paths ?? {}).flatMap(([path, item]) =>
+      Object.keys(item).map((method) => `${method.toUpperCase()} ${path}`),
+    );
+    const ids = new Set<string>();
+    const seen = [];
+    for (const { method, path, needs } of versioned) {
+      const template = path.replace(/:([^/]+)/g, '{$1}');
+      const verb = method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
+      const key = `${method} ${template}`;
+      seen.push(key);
+      const operation = spec.paths?.[template]?.[verb];
+      expect(operation, key).toBeDefined();
+      const { operationId, summary, security, responses, 'x-carrel': details } = operation!;
+      expect(operationId, key).toMatch(/^[a-z][a-zA-Z0-9]+$/);
+      expect(ids.has(operationId!), key).toBe(false);
+      ids.add(operationId!);
+      expect(summary, key).toMatch(/^\S[^\r\n]*$/);
+      expect(['read', 'add', 'change', 'delete'], key).toContain(details?.effect);
+      expect(details?.idempotent, key).toBeTypeOf('boolean');
+      expect(needs, key).toBeDefined();
+      expect(details?.access, key).toEqual(needs);
+
+      if (details.effect === 'read') expect(details.idempotent, key).toBe(true);
+      else expect(needs!.token, key).not.toBe('read');
+      if (details.peopleOnly !== false) {
+        expect(details.peopleOnly, key).toMatch(/^\S[^\r\n]*$/);
+        expect(needs!.token, key).toBe('never');
+        expect(needs!.link, key).toBeUndefined();
+      }
+
+      const schemes: string[] = [];
+      if (needs!.who !== 'anyone') {
+        schemes.push('sessionCookie', 'sessionBearer');
+        if (needs!.token !== 'never') schemes.push('accessToken');
+        if (needs!.link) schemes.push('signedLinkQuery', 'signedLinkHeader');
+        if (needs!.sessionInUrl) schemes.push('legacySessionQuery');
+        expect(responses?.[401], key).toBeDefined();
+      }
+      expect(security, key).toEqual(schemes.map((name) => ({ [name]: [] })));
+      if (path !== '/api/v1/status') expect(responses?.[426], key).toBeDefined();
+    }
+    expect(seen.sort()).toEqual(keys.sort());
+    expect(spec.components?.securitySchemes).toEqual({
+      sessionCookie: expect.objectContaining({
+        type: 'apiKey',
+        in: 'cookie',
+        name: 'carrel_session',
+      }),
+      sessionBearer: expect.objectContaining({ type: 'http', scheme: 'bearer' }),
+      accessToken: expect.objectContaining({ type: 'http', scheme: 'bearer' }),
+      signedLinkQuery: expect.objectContaining({ type: 'apiKey', in: 'query', name: 'k' }),
+      signedLinkHeader: expect.objectContaining({
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-Carrel-Link',
+      }),
+      legacySessionQuery: expect.objectContaining({ type: 'apiKey', in: 'query', name: 't' }),
+    });
+
+    const at = (path: string) => spec.paths?.[`/api/v1${path}`];
+    expect(at('/auth/invitation')?.post?.['x-carrel']).toMatchObject({
+      effect: 'read',
+      idempotent: true,
+      peopleOnly: expect.any(String),
+    });
+    expect(at('/backups/{id}/download')?.get?.['x-carrel']).toMatchObject({
+      effect: 'read',
+      peopleOnly: expect.any(String),
+    });
+    expect(at('/books/sharing')?.put?.['x-carrel']).toMatchObject({
+      effect: 'delete',
+      peopleOnly: false,
+    });
+    expect(at('/editions/{id}/transcript')?.put?.['x-carrel']).toMatchObject({
+      effect: 'add',
+      idempotent: false,
+    });
+    expect(at('/uploads/{upload}/finish')?.post?.['x-carrel']).toMatchObject({
+      effect: 'change',
+      idempotent: true,
+    });
+    expect(at('/shelves/{id}/books')?.post?.responses?.[409]).toMatchObject({
+      description: expect.stringContaining('not_shared'),
+    });
+    expect(at('/files/{id}')?.get?.responses?.[502]).toMatchObject({
+      description: expect.stringContaining('storage_error'),
+    });
   });
 
   it('are open to anyone only when listed here', () => {

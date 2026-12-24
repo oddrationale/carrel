@@ -35,6 +35,8 @@ import {
   errors,
   IdParam,
   json,
+  COOKIE_NAME,
+  LINK_HEADER,
   newRouter,
   optionalBodyOf,
   type AppEnv,
@@ -65,9 +67,6 @@ import { addSource, requestScan } from '../services/sources.js';
 import { log } from '../lib/log.js';
 import { existsSync } from 'node:fs';
 
-export const COOKIE_NAME = 'carrel_session';
-/** A link's key, from what can send headers (packages/reader/src/standalone.ts): the address stays the same. */
-const LINK_HEADER = 'x-carrel-link';
 export const BROWSER_COOKIE = 'carrel_browser';
 const LOGIN_PATH = '/api/v1/auth/login';
 
@@ -220,6 +219,9 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(ANYONE, {
       method: 'get',
       path: '/status',
+      operationId: 'getServerStatus',
+      summary: 'Get the server version, API level and sign-in options',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['system'],
       responses: { 200: json(StatusResponse) },
     }),
@@ -245,6 +247,13 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(ANYONE, {
       method: 'post',
       path: '/setup',
+      operationId: 'setUpServer',
+      summary: 'Set up the server and sign in as its first owner',
+      'x-carrel': {
+        effect: 'add',
+        idempotent: true,
+        peopleOnly: 'Creates the account that runs the server.',
+      },
       tags: ['auth'],
       request: bodyOf(SetupRequest),
       responses: { 200: json(AuthResponse), 400: errors[400], 409: errors[400], 429: errors[400] },
@@ -303,6 +312,9 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(ANYONE, {
       method: 'post',
       path: '/auth/login',
+      operationId: 'signInWithPassword',
+      summary: 'Sign in with an email address and password',
+      'x-carrel': { effect: 'add', idempotent: false, peopleOnly: 'Signs in a device.' },
       tags: ['auth'],
       request: bodyOf(LoginRequest),
       responses: {
@@ -368,6 +380,13 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(ANYONE, {
       method: 'post',
       path: '/auth/code',
+      operationId: 'signInWithCode',
+      summary: 'Sign in with a one-time code, with the option to set a new password',
+      'x-carrel': {
+        effect: 'delete',
+        idempotent: true,
+        peopleOnly: 'Signs in a device and can end other sign-ins.',
+      },
       tags: ['auth'],
       description:
         'Sign in with a one-time code (from the `sign-in-link` command, or the link in an email). With `newPassword` it also sets that, ' +
@@ -399,6 +418,9 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(IN_APP, {
       method: 'get',
       path: '/auth/devices',
+      operationId: 'listDevices',
+      summary: 'List the devices signed in to the person’s account',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['auth'],
       description: 'Where you are signed in: this device first, then the last used.',
       responses: { 200: json(DevicesResponse), 401: errors[401] },
@@ -410,6 +432,9 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(IN_APP, {
       method: 'delete',
       path: '/auth/devices/{id}',
+      operationId: 'signOutDevice',
+      summary: 'Sign a device out',
+      'x-carrel': { effect: 'delete', idempotent: true, peopleOnly: 'Ends a device’s sign-in.' },
       tags: ['auth'],
       description: 'Sign a device out.',
       request: { params: IdParam },
@@ -425,6 +450,13 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(IN_APP, {
       method: 'post',
       path: '/auth/device-code',
+      operationId: 'createDeviceCode',
+      summary: 'Make a one-time code for signing in on another device',
+      'x-carrel': {
+        effect: 'add',
+        idempotent: false,
+        peopleOnly: 'Makes a code that lets another device sign in.',
+      },
       tags: ['auth'],
       description:
         'A one-time code for signing in on another device of your own (POST /auth/code). It works for 15 minutes, ' +
@@ -438,6 +470,13 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(IN_APP, {
       method: 'post',
       path: '/auth/help-seen',
+      operationId: 'dismissSignInNotice',
+      summary: 'Dismiss the sign-in link notice on this device',
+      'x-carrel': {
+        effect: 'change',
+        idempotent: true,
+        peopleOnly: 'Changes a notice about the device’s sign-in.',
+      },
       tags: ['auth'],
       description:
         'Stop telling on this device that a sign-in link was made (`helpedAt` in GET /me).',
@@ -453,6 +492,13 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(IN_APP, {
       method: 'post',
       path: '/auth/sign-out-others',
+      operationId: 'signOutOtherDevices',
+      summary: 'Sign out other devices and optionally disconnect agents',
+      'x-carrel': {
+        effect: 'delete',
+        idempotent: false,
+        peopleOnly: 'Ends sign-ins and can disconnect agents.',
+      },
       tags: ['auth'],
       description:
         'Sign out every device but this one. Agents stay connected, unless `disconnectAgents` is true.',
@@ -470,6 +516,13 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(IN_APP, {
       method: 'post',
       path: '/auth/password',
+      operationId: 'changePassword',
+      summary: 'Change the password and sign out other devices',
+      'x-carrel': {
+        effect: 'delete',
+        idempotent: true,
+        peopleOnly: 'Changes how the person signs in and ends other sign-ins.',
+      },
       tags: ['auth'],
       description:
         'Change the password. Signs out every other device; agents stay connected, unless `disconnectAgents` is true.',
@@ -502,6 +555,9 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(IN_APP, {
       method: 'post',
       path: '/auth/logout',
+      operationId: 'signOut',
+      summary: 'Sign out the current device',
+      'x-carrel': { effect: 'delete', idempotent: true, peopleOnly: 'Ends the current sign-in.' },
       tags: ['auth'],
       responses: { 200: json(OkResponse), 401: errors[401] },
     }),
@@ -516,6 +572,13 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     route(IN_APP, {
       method: 'get',
       path: '/me',
+      operationId: 'getCurrentSession',
+      summary: 'Get the signed-in person and any sign-in notice for this device',
+      'x-carrel': {
+        effect: 'read',
+        idempotent: true,
+        peopleOnly: 'Shows details of the current sign-in.',
+      },
       tags: ['auth'],
       responses: { 200: json(MeResponse), 401: errors[401] },
     }),

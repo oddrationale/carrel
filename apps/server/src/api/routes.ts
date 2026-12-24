@@ -128,6 +128,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/library/home',
+      operationId: 'getLibraryHome',
+      summary: 'Get books in progress, recent books and library totals',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['library'],
       responses: { 200: json(LibraryHome), ...errors },
     }),
@@ -138,6 +141,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/books',
+      operationId: 'listBooks',
+      summary: 'List and filter books in the library',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['library'],
       request: { query: BooksQuery },
       responses: { 200: json(BooksResponse), ...errors },
@@ -149,6 +155,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/library/letters',
+      operationId: 'listLibraryLetters',
+      summary: 'Get letter offsets for the book list',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['library'],
       request: { query: BookLettersQuery },
       responses: { 200: json(BookLettersResponse), ...errors },
@@ -160,6 +169,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/books/{id}',
+      operationId: 'getBook',
+      summary: 'Get a book with its editions, reading places and study material',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['library'],
       request: { params: IdParam },
       responses: { 200: json(BookDetail), ...errors },
@@ -171,6 +183,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'patch',
       path: '/books/{id}',
+      operationId: 'updateBook',
+      summary: 'Edit a book’s details',
+      'x-carrel': { effect: 'change', idempotent: true },
       tags: ['library'],
       request: { params: IdParam, ...bodyOf(PatchBookRequest) },
       responses: { 200: json(BookDetail), ...errors },
@@ -183,6 +198,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'delete',
       path: '/books/{id}',
+      operationId: 'trashBook',
+      summary: 'Move a book to the trash',
+      'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['library'],
       description:
         'Moves the book to the trash (since data safety; it used to delete at once). Restore it with POST /trash/{id}/restore.',
@@ -203,6 +221,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/authors',
+      operationId: 'listAuthors',
+      summary: 'List authors and their book counts',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['library'],
       responses: { 200: json(AuthorsResponse), ...errors },
     }),
@@ -215,10 +236,17 @@ export function apiRoutes() {
   const shelvesOfApp = (c: Context<AppEnv>) => ({
     onlyOwn: (parseApiLevel(c.req.header(API_LEVEL_HEADER)) ?? 0) < 12,
   });
+  const cannotChangeShelf = json(
+    ApiErrorBody,
+    'A shared shelf can be changed by its creator or the person who runs the server, at API level 12 or later (`forbidden`).',
+  );
   r.openapi(
     route(READ, {
       method: 'get',
       path: '/shelves',
+      operationId: 'listShelves',
+      summary: 'List personal and shared shelves',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['shelves'],
       description:
         'The person’s own shelves, which only they see (`items`), and those of the shared library, which ' +
@@ -231,6 +259,9 @@ export function apiRoutes() {
     route(WRITE, {
       method: 'post',
       path: '/shelves',
+      operationId: 'createShelf',
+      summary: 'Create a personal or shared shelf',
+      'x-carrel': { effect: 'add', idempotent: false },
       tags: ['shelves'],
       description: 'Make a shelf of one’s own or, with `shared`, one of the shared library.',
       request: bodyOf(CreateShelfRequest),
@@ -245,12 +276,15 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'patch',
       path: '/shelves/{id}',
+      operationId: 'renameShelf',
+      summary: 'Rename a shelf',
+      'x-carrel': { effect: 'change', idempotent: true },
       tags: ['shelves'],
       description:
         'Rename a shelf: one’s own, or a shared one that this person made. Whoever runs the server can rename every ' +
         'shared shelf. For others it’s a 403, and for a shared shelf also from an app below level 12.',
       request: { params: IdParam, ...bodyOf(PatchShelfRequest) },
-      responses: { 200: json(Shelf), ...errors },
+      responses: { 200: json(Shelf), 403: cannotChangeShelf, ...errors },
     }),
     async (c) =>
       c.json(
@@ -267,11 +301,14 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'delete',
       path: '/shelves/{id}',
+      operationId: 'deleteShelf',
+      summary: 'Delete a shelf and leave its books in the library',
+      'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['shelves'],
       description:
         'Delete a shelf. Its books stay. Who may is as for renaming; a shared one is gone for everyone.',
       request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...errors },
+      responses: { 200: json(OkResponse), 403: cannotChangeShelf, ...errors },
     }),
     async (c) => {
       await deleteShelf(ctxOf(c), c.req.valid('param').id, undefined, shelvesOfApp(c));
@@ -282,11 +319,21 @@ export function apiRoutes() {
     route(WRITE, {
       method: 'post',
       path: '/shelves/{id}/books',
+      operationId: 'addBookToShelf',
+      summary: 'Put a book on a shelf',
+      'x-carrel': { effect: 'add', idempotent: true },
       tags: ['shelves'],
       description:
         'Put a book on a shelf. On a shared shelf anyone can, but only a shared book: otherwise it’s a 409, `not_shared`.',
       request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
-      responses: { 200: json(OkResponse), ...errors },
+      responses: {
+        200: json(OkResponse),
+        409: json(
+          ApiErrorBody,
+          'Share the book before putting it on a shared shelf (`not_shared`).',
+        ),
+        ...errors,
+      },
     }),
     async (c) => {
       await addToShelf(ctxOf(c), c.req.valid('param').id, c.req.valid('json').bookId);
@@ -297,6 +344,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'delete',
       path: '/shelves/{id}/books',
+      operationId: 'removeBookFromShelfWithBody',
+      summary: 'Take the book named in the request body off a shelf',
+      'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['shelves'],
       request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
       responses: { 200: json(OkResponse), ...errors },
@@ -310,6 +360,9 @@ export function apiRoutes() {
     route(WRITE, {
       method: 'delete',
       path: '/shelves/{id}/books/{bookId}',
+      operationId: 'removeBookFromShelf',
+      summary: 'Take a book off a shelf',
+      'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['shelves'],
       request: { params: ShelfBookParam },
       responses: { 200: json(OkResponse), ...errors },
@@ -326,6 +379,9 @@ export function apiRoutes() {
     route(READ_MEDIA, {
       method: 'get',
       path: '/editions/{id}',
+      operationId: 'getEdition',
+      summary: 'Get an edition and its files',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['editions'],
       request: { params: IdParam },
       responses: { 200: json(Edition), ...errors },
@@ -337,6 +393,9 @@ export function apiRoutes() {
     route(READ_MEDIA, {
       method: 'get',
       path: '/editions/{id}/toc',
+      operationId: 'getEditionContents',
+      summary: 'Get an edition’s table of contents',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['editions'],
       request: { params: IdParam },
       responses: { 200: json(TocResponse), ...errors },
@@ -350,6 +409,9 @@ export function apiRoutes() {
       {
         method: 'get',
         path: '/editions/{id}/work-file',
+        operationId: 'getEditionWorkFile',
+        summary: 'Get the text or audio timing data for an edition',
+        'x-carrel': { effect: 'read', idempotent: true },
         tags: ['editions'],
         description:
           'What a script needs to work on an edition: an ebook’s paragraphs, or an audiobook’s tracks, chapters and ' +
@@ -368,6 +430,9 @@ export function apiRoutes() {
     route(READ_MEDIA, {
       method: 'get',
       path: '/editions/{id}/audio',
+      operationId: 'getEditionAudio',
+      summary: 'Get the tracks and chapters of an audiobook',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['editions'],
       request: { params: IdParam },
       responses: { 200: json(AudioResponse), ...errors },
@@ -380,6 +445,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/progress/{editionId}',
+      operationId: 'getReadingProgress',
+      summary: 'Get the saved place in an edition',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['progress'],
       request: { params: EditionParam },
       responses: { 200: json(Progress.nullable()), ...errors },
@@ -390,6 +458,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'put',
       path: '/progress/{editionId}',
+      operationId: 'saveReadingProgress',
+      summary: 'Save the reading or listening place in an edition',
+      'x-carrel': { effect: 'change', idempotent: true },
       tags: ['progress'],
       request: { params: EditionParam, ...bodyOf(PutProgressRequest) },
       responses: { 200: json(Progress), ...errors },
@@ -405,6 +476,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/search',
+      operationId: 'searchLibrary',
+      summary: 'Search book details and passages',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['library'],
       request: { query: SearchQuery },
       responses: { 200: json(SearchResult), ...errors },
@@ -428,6 +502,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/library/search-books',
+      operationId: 'searchBooks',
+      summary: 'List books matching a library search',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['library'],
       request: { query: SearchBooksQuery },
       responses: { 200: json(BooksResponse), ...errors },
@@ -440,6 +517,13 @@ export function apiRoutes() {
     route(OWNER, {
       method: 'get',
       path: '/sources',
+      operationId: 'listSourceFolders',
+      summary: 'List the server’s watched folders',
+      'x-carrel': {
+        effect: 'read',
+        idempotent: true,
+        peopleOnly: 'Lists folders watched by the server.',
+      },
       tags: ['sources'],
       responses: { 200: json(SourcesResponse), ...errors },
     }),
@@ -449,6 +533,13 @@ export function apiRoutes() {
     route(OWNER, {
       method: 'post',
       path: '/sources',
+      operationId: 'addSourceFolder',
+      summary: 'Add a folder and queue a scan',
+      'x-carrel': {
+        effect: 'add',
+        idempotent: true,
+        peopleOnly: 'Changes which folders the server watches.',
+      },
       tags: ['sources'],
       request: bodyOf(CreateSourceRequest),
       responses: { 200: json(Source), 409: errors[400], ...errors },
@@ -463,6 +554,13 @@ export function apiRoutes() {
     route(OWNER, {
       method: 'get',
       path: '/sources/browse',
+      operationId: 'browseSourceFolders',
+      summary: 'Browse folders on the server',
+      'x-carrel': {
+        effect: 'read',
+        idempotent: true,
+        peopleOnly: 'Lets the person who runs the server browse its folders.',
+      },
       tags: ['sources'],
       request: { query: BrowseQuery },
       responses: { 200: json(BrowseResponse), ...errors },
@@ -473,9 +571,19 @@ export function apiRoutes() {
     route(OWNER_WRITE, {
       method: 'post',
       path: '/sources/scan',
+      operationId: 'scanLibrary',
+      summary: 'Queue a scan of one source folder or all of them',
+      'x-carrel': { effect: 'add', idempotent: false },
       tags: ['sources'],
       request: optionalBodyOf(ScanRequest),
-      responses: { 200: json(ScanResponse), ...errors },
+      responses: {
+        200: json(ScanResponse),
+        409: json(
+          ApiErrorBody,
+          'The person whose folder this is has been removed (`person_removed`).',
+        ),
+        ...errors,
+      },
     }),
     async (c) =>
       c.json({ job: await requestScan(ctxOf(c), (c.req.valid('json') ?? {}).sourceId) }, 200),
@@ -484,6 +592,13 @@ export function apiRoutes() {
     route(OWNER, {
       method: 'delete',
       path: '/sources/{id}',
+      operationId: 'deleteSourceFolder',
+      summary: 'Stop watching a source folder',
+      'x-carrel': {
+        effect: 'delete',
+        idempotent: true,
+        peopleOnly: 'Changes which folders the server watches.',
+      },
       tags: ['sources'],
       request: { params: IdParam },
       responses: { 200: json(OkResponse), ...errors },
@@ -498,6 +613,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'get',
       path: '/needs-a-look',
+      operationId: 'listImportIssues',
+      summary: 'List imports that need a look',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['sources'],
       responses: { 200: json(NeedsLookResponse), ...errors },
     }),
@@ -507,6 +625,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'post',
       path: '/needs-a-look/{id}',
+      operationId: 'resolveImportIssue',
+      summary: 'Settle an import issue, with the option to merge books or remove a duplicate',
+      'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['sources'],
       request: { params: IdParam, ...bodyOf(NeedsLookActionRequest) },
       responses: { 200: json(OkResponse), ...errors },
@@ -521,6 +642,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/jobs',
+      operationId: 'listJobs',
+      summary: 'List recent or active library jobs',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['sources'],
       request: { query: JobsQuery },
       responses: { 200: json(JobsResponse), ...errors },
@@ -534,10 +658,17 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'post',
       path: '/jobs/{id}/cancel',
+      operationId: 'cancelJob',
+      summary: 'Cancel an import job before it starts',
+      'x-carrel': { effect: 'change', idempotent: true },
       tags: ['sources'],
       description: 'Stop a job that is adding files, before it starts.',
       request: { params: IdParam, ...optionalBodyOf(z.object({})) },
-      responses: { 200: json(Job), 409: json(ApiErrorBody, 'Conflict'), ...errors },
+      responses: {
+        200: json(Job),
+        409: json(ApiErrorBody, 'The import has already started (`too_late`).'),
+        ...errors,
+      },
     }),
     async (c) => c.json(await cancelLibraryJob(ctxOf(c), c.req.valid('param').id), 200),
   );
@@ -547,6 +678,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'get',
       path: '/settings',
+      operationId: 'getPreferences',
+      summary: 'Get personal study and appearance settings',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['settings'],
       responses: { 200: json(Settings), ...errors },
     }),
@@ -556,6 +690,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'patch',
       path: '/settings',
+      operationId: 'updatePreferences',
+      summary: 'Change personal study and appearance settings',
+      'x-carrel': { effect: 'change', idempotent: true },
       tags: ['settings'],
       request: bodyOf(PatchSettingsRequest),
       responses: { 200: json(Settings), ...errors },
@@ -568,6 +705,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/study/summary',
+      operationId: 'getStudySummary',
+      summary: 'Get the books with cards due and time to study them',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['study'],
       responses: { 200: json(StudySummary), ...errors },
     }),
@@ -577,6 +717,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/study/stats',
+      operationId: 'getStudyStats',
+      summary: 'Get flashcard review statistics',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['study'],
       responses: { 200: json(StudyStats), ...errors },
     }),
@@ -586,6 +729,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/decks',
+      operationId: 'listDecks',
+      summary: 'List flashcard decks',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['study'],
       responses: { 200: json(DecksResponse), ...errors },
     }),
@@ -595,6 +741,9 @@ export function apiRoutes() {
     route(READ, {
       method: 'get',
       path: '/decks/{id}',
+      operationId: 'getDeck',
+      summary: 'Get a deck and its flashcards',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['study'],
       request: { params: IdParam },
       responses: { 200: json(DeckResponse), ...errors },
@@ -605,6 +754,9 @@ export function apiRoutes() {
     route(WRITE, {
       method: 'post',
       path: '/cards',
+      operationId: 'createCard',
+      summary: 'Add a flashcard to a deck',
+      'x-carrel': { effect: 'add', idempotent: false },
       tags: ['study'],
       request: bodyOf(CreateCardRequest),
       responses: { 200: json(Card), ...errors },
@@ -615,6 +767,9 @@ export function apiRoutes() {
     route(WRITE, {
       method: 'patch',
       path: '/cards/{id}',
+      operationId: 'updateCard',
+      summary: 'Edit, suspend or resume a flashcard',
+      'x-carrel': { effect: 'change', idempotent: true },
       tags: ['study'],
       request: { params: IdParam, ...bodyOf(PatchCardRequest) },
       responses: { 200: json(Card), ...errors },
@@ -626,6 +781,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'delete',
       path: '/cards/{id}',
+      operationId: 'deleteCard',
+      summary: 'Delete a flashcard for good',
+      'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['study'],
       request: { params: IdParam },
       responses: { 200: json(OkResponse), ...errors },
@@ -639,6 +797,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'get',
       path: '/review/next',
+      operationId: 'getNextReviewCard',
+      summary: 'Get the next flashcard to review',
+      'x-carrel': { effect: 'read', idempotent: true },
       tags: ['study'],
       request: { query: ReviewNextQuery },
       responses: { 200: json(ReviewNextResponse), ...errors },
@@ -650,6 +811,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'post',
       path: '/review/undo',
+      operationId: 'undoReview',
+      summary: 'Undo the most recent flashcard review',
+      'x-carrel': { effect: 'change', idempotent: false },
       tags: ['study'],
       responses: { 200: json(UndoResponse), ...errors },
     }),
@@ -659,6 +823,9 @@ export function apiRoutes() {
     route(IN_APP, {
       method: 'post',
       path: '/review/{cardId}',
+      operationId: 'reviewCard',
+      summary: 'Record a flashcard review and set its next due date',
+      'x-carrel': { effect: 'change', idempotent: false },
       tags: ['study'],
       request: { params: CardParam, ...bodyOf(ReviewRequest) },
       responses: { 200: json(ReviewResponse), ...errors },

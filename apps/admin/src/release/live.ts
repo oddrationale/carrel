@@ -291,14 +291,24 @@ const HOW_BACK = (c: Changes) =>
     ? 'The way back needs the database taken back too: see the wiki, Deploying → Going back.'
     : 'The way back: `mise run release:live -- --back`.';
 
-/** Whether installed apps need an over-the-air update, or can't have one. */
+const older = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true }) < 0;
+
+/**
+ * Whether installed apps need an over-the-air update, and whether they can have one. The file of the release may
+ * be from an earlier one (reuse.ts), so that somebody who installs it now can need the update too.
+ */
 async function appPlan(
   deps: LiveDeps,
   facts: ReleaseFacts,
   served: ServedUpdate | null,
   from: string,
-): Promise<'publish' | 'nothing' | 'new app'> {
-  if (served?.version === facts.version) return 'nothing';
+): Promise<{ publish: boolean; newApp: boolean }> {
+  if (served?.version === facts.version) return { publish: false, newApp: false };
+  const changed = (version: string) => changesBetween(`v${version}`, facts.commit, deps.git).app;
+  const { version: built = facts.version } = facts.android;
+  // An app leaves updates alone that are older than itself.
+  const file = built !== facts.version && (!served || older(served.version, built));
+  const fileNeeds = file && changed(built);
   let base = served?.version;
   if (!base) {
     // Nothing was ever published for this app: is it the one people have, or a new one?
@@ -310,9 +320,9 @@ async function appPlan(
     const runtime = res.ok
       ? ((await res.json()) as ReleaseFacts).android.runtimeVersion
       : APP_BEFORE[`v${base}`];
-    if (runtime !== facts.android.runtimeVersion) return 'new app';
+    if (runtime !== facts.android.runtimeVersion) return { publish: fileNeeds, newApp: true };
   }
-  return changesBetween(`v${base}`, facts.commit, deps.git).app ? 'publish' : 'nothing';
+  return { publish: fileNeeds || changed(base), newApp: false };
 }
 
 const project = (deps: LiveDeps) => {
@@ -401,15 +411,14 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
       'A previous update may have been sent. Only if Expo has no such update, add --accept=retry_update.',
     );
   const app = await appPlan(deps, facts, served, state.from);
-  const APP = {
-    publish: 'Installed apps get an over-the-air update.',
-    nothing: 'Installed apps need no update.',
-    'new app': `Installed apps can't be updated over the air: people install the new APK from the release (${facts.android.apk}).`,
-  };
-  say(APP[app]);
+  const NEW_APP = `Installed apps can't be updated over the air: people install the new APK from the release (${facts.android.apk}).`;
+  if (app.newApp) say(NEW_APP);
+  if (app.publish)
+    say(`${app.newApp ? 'That app gets' : 'Installed apps get'} an over-the-air update.`);
+  else if (!app.newApp) say('Installed apps need no update.');
   if (options.dryRun) {
     say(
-      `This was a dry run. Without it: ${changes.migrations.length ? 'rehearse the database update on the newest backup, ' : ''}wait until no job runs, back up, deploy, back up again and compare, look at the server${app === 'publish' ? ', update the apps' : ''}.`,
+      `This was a dry run. Without it: ${changes.migrations.length ? 'rehearse the database update on the newest backup, ' : ''}wait until no job runs, back up, deploy, back up again and compare, look at the server${app.publish ? ', update the apps' : ''}.`,
     );
     return;
   }
@@ -470,7 +479,7 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
       `The look at the live server failed. Run this again. Otherwise: ${HOW_BACK(changes)}`,
     );
   await healthy(deps, commit, version);
-  if (app === 'publish') {
+  if (app.publish) {
     if (deps.git('rev-parse', 'HEAD') !== commit || deps.git('status', '--porcelain'))
       throw new Stop('The checkout changed during the release.');
     if (!(await deps.command('bash', 'apps/mobile/scripts/eas.sh', 'verify', state.runtime)))
@@ -500,7 +509,7 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
   }
   save({ done: true, publishing: false });
   say(
-    `Carrel ${version} is live.${app === 'new app' ? ` ${APP[app]}` : ''} The way back, should it be needed: ${changes.migrations.length ? 'see the wiki, Deploying → Going back.' : '`mise run release:live -- --back`.'}`,
+    `Carrel ${version} is live.${app.newApp ? ` ${NEW_APP}` : ''} The way back, should it be needed: ${changes.migrations.length ? 'see the wiki, Deploying → Going back.' : '`mise run release:live -- --back`.'}`,
   );
 }
 

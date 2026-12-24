@@ -21,6 +21,10 @@ const RUNTIME = 'a'.repeat(40);
 interface World {
   /** Files that differ between the two versions */
   changed?: string[];
+  /** The same for another version than the one that is live */
+  changedSince?: Record<string, string[]>;
+  /** The version that the release's APK was built for, when it isn't its own */
+  built?: string;
   /** What happens to rows meanwhile */
   differences?: Comparison['differences'];
   /** Commands that fail, by a word in them */
@@ -80,7 +84,12 @@ function world(w: World = {}) {
       did.push(`live → ${version(live)}`);
       return '';
     }
-    if (command === 'diff') return files.join('\n');
+    if (command === 'diff') {
+      const since = Object.entries(w.changedSince ?? {}).find(([v]) =>
+        args.join(' ').includes(`v${v}`),
+      );
+      return (since?.[1] ?? files).join('\n');
+    }
     if (command === 'ls-tree')
       return ['0000_a.sql', ...files].filter((f) => f.endsWith('.sql')).join('\n');
     if (command === 'show') {
@@ -103,6 +112,7 @@ function world(w: World = {}) {
       versionCode: 1,
       apk: `carrel-${v}.apk`,
       sha256: 'x',
+      ...(w.built && v === '0.5.0' ? { version: w.built, apk: `carrel-${w.built}.apk` } : {}),
     },
   });
   const deps: LiveDeps = {
@@ -245,6 +255,48 @@ describe('going live', () => {
     const { go, did } = world({ served: null });
     await go();
     expect(did).toContain('update');
+  });
+  describe('with the APK of an earlier release', () => {
+    const app = ['apps/mobile/src/a.tsx'];
+    it.each<[string, boolean, World]>([
+      ['the update from before is this app', false, { changed: ['README.md'] }],
+      ['the app changed since the last update', true, {}],
+      // Whoever installs the file gets nothing older than itself, and there is nothing newer yet.
+      [
+        'the last update is older than the file',
+        true,
+        { served: '0.3.0', changedSince: { '0.3.0': [], '0.4.0': app } },
+      ],
+      [
+        'the last update is older than the file, and nothing changed',
+        false,
+        { served: '0.3.0', changedSince: { '0.3.0': [], '0.4.0': [] } },
+      ],
+      [
+        'there was never an update, and the app changed after the file',
+        true,
+        { built: '0.3.9', served: null, changed: ['README.md'], changedSince: { '0.3.9': app } },
+      ],
+      [
+        'there was never an update, and nothing changed',
+        false,
+        { built: '0.3.9', served: null, changed: ['README.md'] },
+      ],
+    ])('%s: update %j', async (_, updates, w) => {
+      const { go, did } = world({ built: '0.4.0', ...w });
+      await go();
+      expect(did.includes('update')).toBe(updates);
+    });
+    it('updates the new app that people have to install, when it is older than the release', async () => {
+      const w = { runtime: 'b'.repeat(40), served: null, built: '0.4.9' };
+      const changed = world({ ...w, changedSince: { '0.4.9': app } });
+      await changed.go();
+      expect(changed.did).toContain('update');
+      expect(changed.lines.at(-1)).toContain('carrel-0.4.9.apk');
+      const same = world({ ...w, changedSince: { '0.4.9': [] } });
+      await same.go();
+      expect(same.did).not.toContain('update');
+    });
   });
   it('waits for jobs', async () => {
     const { go, did, lines } = world({ jobs: 2 });

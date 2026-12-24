@@ -3,7 +3,8 @@
 #     release pull request (apps/admin/src/release/proven.ts),
 #   - builds the server image for amd64 and arm64, pushes it to ghcr.io/oddrationale/carrel as <version>, and
 #     starts a server and a worker from the pushed image on both,
-#   - builds the Android APK signed with the release key, and
+#   - builds the Android APK signed with the release key, or takes the one of the release before when nothing
+#     native changed since (apps/admin/src/release/reuse.ts), and
 #   - when all of that passed, publishes the draft release, with the APK and release.json (which image, by
 #     its digest, and which over-the-air updates the app takes), and moves the `latest` and `0.4` tags.
 # Nothing here reaches anybody's server or phone: that is `mise run release:live`.
@@ -151,7 +152,50 @@ jobs:
       - *login
       - run: scripts/ci/try-image.sh "$IMAGE@$DIGEST"
 
+  # What is native in the app at this commit, as one number.
+  fingerprint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      android: ${{ steps.look.outputs.android }}
+    steps:
+      - *checkout
+      - *released
+      - uses: ./.github/actions/setup
+      - id: look
+        working-directory: apps/mobile
+        run: |
+          set -o pipefail
+          node node_modules/expo-updates/bin/cli.js runtimeversion:resolve --platform android |
+            jq -er '"android=" + .runtimeVersion' | tee -a "$GITHUB_OUTPUT"
+
+  # Whether the app of the release before is this one too. Whenever that isn't certain, a new one is built. A
+  # dry run only says what it found. Without dependencies, like every job that touches a signed app.
+  reuse:
+    needs: fingerprint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      from: ${{ steps.look.outputs.from }}
+    steps:
+      - *checkout
+      - *released
+      - id: look
+        run: node apps/admin/src/release/reuse.ts "$FINGERPRINT"
+        env:
+          FINGERPRINT: ${{ needs.fingerprint.outputs.android }}
+          COMMIT: ${{ inputs.ref || github.sha }}
+          VERSION: ${{ inputs.version || '999.0.0' }}
+          GH_TOKEN: ${{ github.token }}
+
   apk:
+    needs: reuse
+    if: >-
+      !cancelled() &&
+      (inputs.version == '' || needs.reuse.result != 'success' || needs.reuse.outputs.from == '')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -225,14 +269,23 @@ jobs:
             dist-apk/android.json
           if-no-files-found: error
 
+  # With the app that was signed just now, or with the earlier one when both jobs were left out on purpose.
   publish:
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.sign.result == 'success' }}
-    needs: [image, sign]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && inputs.version != '' &&
+      needs.image.result == 'success' && needs.try.result == 'success' &&
+      (needs.ci.result == 'success' || (needs.ci.result == 'skipped' &&
+      needs.proven.result == 'success' && needs.proven.outputs.passed == 'true')) &&
+      ((needs.apk.result == 'success' && needs.sign.result == 'success') ||
+      (needs.apk.result == 'skipped' && needs.sign.result == 'skipped' &&
+      needs.reuse.result == 'success' && needs.reuse.outputs.from != ''))
+    needs: [proven, ci, image, try, fingerprint, reuse, apk, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
       packages: write
+      pull-requests: read
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
@@ -241,10 +294,17 @@ jobs:
     steps:
       - *checkout
       - *released
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: needs.sign.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: apk
           path: dist-apk
+      # From that release itself, and looked at once more.
+      - if: needs.sign.result == 'skipped'
+        run: node apps/admin/src/release/reuse.ts "$FINGERPRINT" "$FROM"
+        env:
+          FINGERPRINT: ${{ needs.fingerprint.outputs.android }}
+          FROM: ${{ needs.reuse.outputs.from }}
       - *login
       - name: Notes and release.json
         run: |
@@ -253,6 +313,8 @@ jobs:
           test "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true
           gh release view "v$VERSION" --json body --jq .body > notes-in.md
           node apps/admin/src/release/publish.ts notes-in.md
+        env:
+          REUSED: ${{ needs.sign.result == 'skipped' && 'yes' || '' }}
       - run: gh release upload "v$VERSION" dist-apk/*.apk release.json --clobber
       - run: docker buildx imagetools create -t "$IMAGE:${VERSION%.*}" -t "$IMAGE:latest" "$IMAGE@$DIGEST"
       - run: gh release edit "v$VERSION" --title "Carrel $VERSION" --notes-file notes.md --draft=false --latest

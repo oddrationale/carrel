@@ -17,6 +17,7 @@ grep -q '"expo-channel-name":"production"' <<<"$manifest" || fail "the APK doesn
 [ -n "$code" ] || fail "the APK has no version code"
 node -e '
   const [file, runtimeVersion, versionCode] = process.argv.slice(1);
-  require("node:fs").writeFileSync(file, JSON.stringify({ runtimeVersion, versionCode: Number(versionCode) }) + "\n");
+  const { version } = require("./package.json");
+  require("node:fs").writeFileSync(file, JSON.stringify({ version, runtimeVersion, versionCode: Number(versionCode) }) + "\n");
 ' "$(dirname "$apk")/android.json" "$inside" "$code"
 echo "Fingerprint $inside, channel production, version code $code"

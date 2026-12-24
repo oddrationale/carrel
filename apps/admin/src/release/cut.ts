@@ -1,12 +1,14 @@
 /**
  * Makes the release that release-please has ready:
  *
- *   mise run release [-- --dry-run]
+ *   mise run release [-- --dry-run] [--new-app]
  *
  * It starts CI on the release pull request (GitHub leaves that to somebody, because a workflow made the pull
  * request), asks Codex to review it if it hasn't, waits for both, merges, and waits until the image, the APK
  * and the notes are published. It can be run again at any point. Nothing reaches the server or a phone:
  * that is `mise run release:live`.
+ *
+ * With --new-app the Android app is built again even if nothing native changed (see reuse.ts).
  */
 import { pathToFileURL } from 'node:url';
 import { gitHub, GitHubError, REPO, type GitHub } from './github.ts';
@@ -21,6 +23,7 @@ import {
   readiness,
   labelLater,
 } from './pr.ts';
+import { NEW_APP } from './reuse.ts';
 
 const PENDING = 'autorelease: pending';
 /** What release-please calls its branch, with the package-name of release-please-config.json. */
@@ -205,7 +208,7 @@ async function passCi(deps: CutDeps, pull: Pull, version: string) {
   });
 }
 
-export async function cut(deps: CutDeps, dryRun: boolean): Promise<void> {
+export async function cut(deps: CutDeps, dryRun: boolean, newApp = false): Promise<void> {
   const { gh, say } = deps;
   if (await mainRed(gh))
     throw new Stop(`Something fails on main (see the issue labelled "${RED}"). Fix that first.`);
@@ -220,6 +223,7 @@ export async function cut(deps: CutDeps, dryRun: boolean): Promise<void> {
       say('This was a dry run: without it, CI is started on it, and it is merged and built.');
       return;
     }
+    if (newApp) await gh.api('POST', `/issues/${pull.number}/labels`, { labels: [NEW_APP] });
     await passCi(deps, pull, version);
     // Whatever was merged meanwhile belongs in the notes.
     if ((await releasePull(deps))?.head.sha !== pull.head.sha || (await mainRed(gh)))
@@ -238,8 +242,12 @@ export async function cut(deps: CutDeps, dryRun: boolean): Promise<void> {
         `GitHub didn't merge it: ${e.message}\nLook at ${pull.html_url}, and run this again.`,
       );
     }
-    say('Merged. GitHub now builds the image and the APK, about 20 minutes.');
+    say(
+      'Merged. GitHub now builds it: a few minutes, or about 20 when the Android app has to be built too.',
+    );
   } else {
+    if (newApp && !dryRun)
+      throw new Stop('It is merged already, so --new-app comes too late. Run this without it.');
     // Merged already, by this command before it was interrupted?
     const manifest = await gh.api<{ content: string }>(
       'GET',
@@ -287,8 +295,8 @@ export async function cut(deps: CutDeps, dryRun: boolean): Promise<void> {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2).filter((a) => a !== '--');
-  if (args.some((a) => a !== '--dry-run')) {
-    console.error('Usage: mise run release [-- --dry-run]');
+  if (args.some((a) => a !== '--dry-run' && a !== '--new-app')) {
+    console.error('Usage: mise run release [-- --dry-run] [--new-app]');
     process.exitCode = 2;
   } else
     await cut(
@@ -298,7 +306,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
         now: Date.now,
       },
-      args.length > 0,
+      args.includes('--dry-run'),
+      args.includes('--new-app'),
     ).catch((e: unknown) => {
       console.error(e instanceof Error ? e.message : String(e));
       process.exitCode = 1;

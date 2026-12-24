@@ -339,7 +339,7 @@ describe('at the same time', () => {
     expect(code(gone)).toBe('job_in_progress');
     await noJobs();
     const [trashed, late] = await inTurn(trash, await queue());
-    expect(trashed).toBeUndefined();
+    expect(trashed).toBe(true);
     expect(code(late)).toBe('not_found');
     expect(await listJobs(owner.ctx, true)).toEqual([]);
   });
@@ -350,7 +350,7 @@ describe('at the same time', () => {
     await noJobs();
     const [settled, gone] = await inTurn(() => join(item), trash);
     expect(settled).not.toBeInstanceOf(Error);
-    expect(gone).toBeUndefined();
+    expect(gone).toBe(true);
     expect(await editionsOf(library.book)).toHaveLength(4);
 
     await resetWithThree();

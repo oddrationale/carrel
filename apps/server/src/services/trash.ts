@@ -31,10 +31,11 @@ const DAY_MS = 86_400_000;
  * Move a book to the trash. It disappears from the library, search, shelves and study, but its files,
  * places, cards and shelves stay until the trash is emptied, so restoring brings everything back. The same goes for
  * what others have on a shared book, which they don't see meanwhile. An agent's person has to agree to it first.
+ * False when it was there already, so that nobody takes it for their own doing.
  */
-export async function trashBook(ctx: PersonCtx, id: string, how: How = {}): Promise<void> {
+export async function trashBook(ctx: PersonCtx, id: string, how: How = {}): Promise<boolean> {
   // (Again, there is nothing to agree to any more.)
-  if (!how.preview && (await inTrash(ctx, id))) return;
+  if (!how.preview && (await inTrash(ctx, id))) return false;
   await seen(ctx, id);
   const audience = await alone(ctx, id, how, async (now) => {
     const b = await seen(now, id);
@@ -44,7 +45,9 @@ export async function trashBook(ctx: PersonCtx, id: string, how: How = {}): Prom
       book: namedBook(b),
       seenBy: b.shared ? 'everyone' : 'you',
       already: b.already,
-      undo: { how: 'restore', days: ctx.config.trashDays },
+      undo: b.already
+        ? { how: 'restore', ...(b.deleteAfter ? { deleteAfter: b.deleteAfter } : {}) }
+        : { how: 'restore', days: ctx.config.trashDays },
     };
     mustBeAgreed(now, how, {
       effects,
@@ -59,16 +62,20 @@ export async function trashBook(ctx: PersonCtx, id: string, how: How = {}): Prom
     await noteDone(now, { tool: 'move_to_trash', effects, bookId: id }, how);
     return to;
   });
-  if (audience)
-    void publish(
-      ctx.sql,
-      { type: 'library', data: { reason: 'book_trashed', bookId: id } },
-      audience,
-    );
+  if (!audience) return false;
+  void publish(
+    ctx.sql,
+    { type: 'library', data: { reason: 'book_trashed', bookId: id } },
+    audience,
+  );
+  return true;
 }
 
 /** The viewer's own book, in the library or already in their trash. */
-async function seen(ctx: PersonCtx, id: string): Promise<BookSummary & { already: boolean }> {
+async function seen(
+  ctx: PersonCtx,
+  id: string,
+): Promise<BookSummary & { already: boolean; deleteAfter?: string | undefined }> {
   const [trashed] = await trashedByIds(ctx, [id]);
   if (trashed) return { ...trashed, already: true };
   await changeBook(ctx, id);
@@ -138,25 +145,25 @@ export async function restoreBook(ctx: PersonCtx, id: string, how: How = {}): Pr
 }
 
 export async function listTrash(ctx: PersonCtx): Promise<TrashResponse> {
-  const { sql, config } = ctx;
-  const rows = await summaryQuery(ctx, null, sql`b.deleted_at desc`, 1000, 0, true);
-  const items = rows.map((r): TrashItem => {
-    const at = r.deleted_at ?? new Date();
-    const item: TrashItem = { ...summaryFromRow(r), trashedAt: at.toISOString() };
-    if (config.trashDays > 0)
-      item.deleteAfter = new Date(at.getTime() + config.trashDays * DAY_MS).toISOString();
-    return item;
-  });
-  return { items, days: config.trashDays };
+  const rows = await summaryQuery(ctx, null, ctx.sql`b.deleted_at desc`, 1000, 0, true);
+  return { items: rows.map((r) => trashItem(ctx, r)), days: ctx.config.trashDays };
+}
+
+function trashItem({ config }: Ctx, r: Parameters<typeof summaryFromRow>[0]): TrashItem {
+  const at = r.deleted_at ?? new Date();
+  const item: TrashItem = { ...summaryFromRow(r), trashedAt: at.toISOString() };
+  if (config.trashDays > 0)
+    item.deleteAfter = new Date(at.getTime() + config.trashDays * DAY_MS).toISOString();
+  return item;
 }
 
 /** Those of these books that are in the viewer's trash. */
-export async function trashedByIds(ctx: PersonCtx, ids: string[]): Promise<BookSummary[]> {
+export async function trashedByIds(ctx: PersonCtx, ids: string[]): Promise<TrashItem[]> {
   if (!ids.length) return [];
   const { sql } = ctx;
   const which = sql`b.id = any(${ids}::uuid[])`;
-  return (await summaryQuery(ctx, which, sql`b.sort_title`, ids.length, 0, true)).map(
-    summaryFromRow,
+  return (await summaryQuery(ctx, which, sql`b.sort_title`, ids.length, 0, true)).map((r) =>
+    trashItem(ctx, r),
   );
 }
 

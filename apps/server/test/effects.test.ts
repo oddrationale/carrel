@@ -3,6 +3,9 @@
  * the line in Recent changes, which is saved with the change or not at all. (The same through the agent tools:
  * agent-books.test.ts and agent-told.test.ts.)
  */
+import { existsSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import { API_LEVEL, API_LEVEL_HEADER, effectWords, type DerivedScope } from '@carrel/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { forPerson } from '../src/services/context.js';
@@ -29,7 +32,7 @@ import {
   startWorld,
   stopWorld,
 } from './access-world.js';
-import { addTo, filesAreRight, inTurn, place, waiting } from './added-world.js';
+import { addTo, filesAreRight, inTurn, place, waiting, whoHears } from './added-world.js';
 import { MARK } from './full-library.js';
 import { withAccess, type TestPerson } from './people.js';
 
@@ -383,11 +386,41 @@ describe('when there is nothing to agree to', () => {
     });
   });
 
-  it('no older audio is no failure, and keeps no line', async () => {
-    const kept = (await lines()).length;
+  it('what is in the trash already goes when it would have, however it’s asked', async () => {
+    const [moved, there] = [library.book, library.trashed];
+    await ctx.sql`update books set deleted_at = '2026-01-02T12:00:00Z' where id = ${there}::uuid`;
+    const [now, then] = [
+      (await previewOf('trashBook', moved)).body.effects,
+      (await previewOf('trashBook', there)).body.effects,
+    ];
+    expect(now.undo).toEqual({ how: 'restore', days: 30 });
+    expect(then.undo).toEqual({ how: 'restore', deleteAfter: '2026-02-01T12:00:00.000Z' });
+    const left = `“${MARK} Lost by ${MARK} Author” is in the trash already. You can put it back until it’s deleted for good, which is after February 1, 2026.`;
+    expect(effectWords(then)).toEqual({
+      title: 'It’s in the trash already',
+      paragraphs: [left],
+      done: `“${MARK} Lost by ${MARK} Author” is in the trash already`,
+      which: [],
+    });
+    const words = effectWords([then, now]);
+    expect(words).toMatchObject({ ...effectWords(now), paragraphs: expect.any(Array) });
+    expect(words.paragraphs).toEqual([...effectWords(now).paragraphs, left]);
+  });
+
+  it('no older audio is no failure, keeps no line and changes nothing', async () => {
     const url = `/editions/${library.audiobook}/replaced`;
-    expect((await ask(owner.writeToken, 'DELETE', url)).status).toBe(200);
-    expect(await lines()).toHaveLength(kept);
+    // (Also not to the same: the version of the row says so.)
+    const row = () => ctx.sql`
+      select e.xmin::text, b.folder from editions e join books b on b.id = e.book_id where e.id = ${library.audiobook}::uuid`;
+    const before = [await rows(), await row()] as const;
+    const about = path.join(ctx.config.libraryDir, before[1][0]!.folder, 'book.json');
+    await rm(about, { force: true });
+    const heard = await whoHears('edition_changed', async () => {
+      expect((await ask(owner.writeToken, 'DELETE', url)).status).toBe(200);
+    });
+    expect(heard).toEqual([]);
+    expect([await rows(), await row()]).toEqual(before);
+    expect(existsSync(about)).toBe(false);
   });
 });
 

@@ -494,9 +494,12 @@ export async function removeReplacedAudio(
     await q`select 1 from editions where id = ${editionId}::uuid for update`;
     await q`select 1 from files where edition_id = ${editionId}::uuid order by id for update`;
     const effects = await effectsOfRemovingReplaced(now, editionId, book.id);
+    const none = !effects.files.length;
+    // (Again, there is nothing to agree to any more, and nothing to change.)
+    if (none && !how.preview) return [null, await getEdition(now, editionId), effects] as const;
     mustBeAgreed(now, how, {
       effects,
-      ask: effects.files.length > 0,
+      ask: !none,
       input: { id: editionId },
       state: [...(await stateOfBooks(now, [book.id]))],
     });
@@ -510,10 +513,10 @@ export async function removeReplacedAudio(
       where id = ${editionId}::uuid`;
     // (Looked up in here: once it's done, that the book just went to the trash is no failure.)
     const left = await getEdition(now, editionId);
-    if (effects.files.length)
-      await noteDone(now, { tool: 'remove_replaced_audio', effects, bookId: book.id });
+    await noteDone(now, { tool: 'remove_replaced_audio', effects, bookId: book.id });
     return [book.id, left, effects] as const;
   });
+  if (!bookId) return { edition, effects };
   await writeBookJson(ctx, bookId).catch(() => {});
   void publish(
     ctx.sql,

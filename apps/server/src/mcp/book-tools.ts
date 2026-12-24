@@ -39,11 +39,11 @@ const editionId = uuid.describe('An edition_id from get_book');
 
 /**
  * One by one, so that a book that can't be done just now doesn't hold up the others. In Recent changes it's one line,
- * with the books that were done.
+ * with the books that were done. `work` says false when there was nothing to do any more: someone else did that.
  */
 async function each<B extends { effects: OfBooks; mark: string }>(
   books: B[],
-  work: (id: string, how: How) => Promise<void>,
+  work: (id: string, how: How) => Promise<boolean | void>,
 ) {
   const done: B['effects'][] = [];
   const left: string[] = [];
@@ -51,8 +51,9 @@ async function each<B extends { effects: OfBooks; mark: string }>(
   let error: unknown;
   for (const { effects, mark } of books)
     try {
-      await work(effects.book.id, { mark, together });
-      done.push(effects);
+      if ((await work(effects.book.id, { mark, together })) === false)
+        left.push(`${bookName(effects.book)}: it was like that already.`);
+      else done.push(effects);
     } catch (e) {
       error ??= e;
       const known = e instanceof HttpError;
@@ -64,7 +65,7 @@ async function each<B extends { effects: OfBooks; mark: string }>(
           : e.message;
       left.push(`${bookName(effects.book)}: ${why}`);
     }
-  if (!done.length) throw error;
+  if (!done.length && error) throw error;
   return { done, left: left.length ? ['Not done:', ...left] : [] };
 }
 
@@ -124,6 +125,7 @@ export function registerBookTools(env: ToolEnv) {
       if (!here.length) return 'Already in the trash.';
       const books = await agreedBooks(env, 'move_to_trash', a.code, 'trashBook', here);
       const { done, left } = await each(books, (id, how) => trashBook(ctx, id, how));
+      if (!done.length) return 'Already in the trash.';
       return [
         `${effectWords(done).done}.`,
         `To put ${done.length === 1 ? 'it' : 'them'} back: restore_from_trash with book_ids: ${done.map((e) => e.book.id).join(', ')}`,

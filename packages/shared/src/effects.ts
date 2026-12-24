@@ -48,8 +48,13 @@ export const TrashBookEffects = z.object({
   seenBy: bookSeenBy,
   /** It's there already: nothing changes */
   already: z.boolean(),
-  /** For how long it can be put back; 0: until the person empties the trash */
-  undo: z.object({ how: z.literal('restore'), days: z.number() }),
+  undo: z.object({
+    how: z.literal('restore'),
+    /** For how long it can be put back once it's moved; 0: until the person empties the trash. Not when it's there. */
+    days: z.number().optional(),
+    /** When it's there already: from when on it's deleted for good. Not when that never happens by itself. */
+    deleteAfter: z.string().datetime().optional(),
+  }),
 });
 
 export const RestoreBookEffects = z.object({
@@ -150,8 +155,8 @@ type OfOne = DeleteEditionEffects | DeleteReplacedAudioEffects;
 export function effectWords(e: OfOne | OfBooks | OfBooks[]): EffectWords {
   const words = Array.isArray(e) ? booksWords(e) : wordsOf(e);
   const paragraphs = words.paragraphs.filter((p) => typeof p === 'string');
-  const which = Array.isArray(e) && e.length > 1 ? e.map((x) => bookName(x.book)) : [];
-  return { ...words, paragraphs, which };
+  const which = Array.isArray(e) ? e.filter((x) => !isThere(x)).map((x) => bookName(x.book)) : [];
+  return { ...words, paragraphs, which: which.length > 1 ? which : [] };
 }
 
 type Draft = Omit<EffectWords, 'paragraphs' | 'which'> & { paragraphs: (string | false)[] };
@@ -204,7 +209,29 @@ function replacedWords({ book, edition, files }: DeleteReplacedAudioEffects): Dr
   };
 }
 
-function booksWords(all: OfBooks[]): Draft {
+/** In the trash already, so nothing happens to it */
+const isThere = (e: OfBooks): e is TrashBookEffects => e.operation === 'trashBook' && e.already;
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+
+/** About moving books to the trash that are there already. When they go stays as it was. */
+function thereWords(there: TrashBookEffects[]): Draft {
+  const what = there.length === 1 ? bookName(there[0]!.book) : `${there.length} books`;
+  const already = `${what} ${there.length === 1 ? 'is' : 'are'} in the trash already`;
+  return {
+    title: there.length === 1 ? 'It’s in the trash already' : 'They’re in the trash already',
+    paragraphs: there.map(
+      ({ book, undo }) =>
+        `${bookName(book)} is in the trash already. You can put it back${undo.deleteAfter ? ` until it’s deleted for good, which is after ${day(undo.deleteAfter)}` : ''}.`,
+    ),
+    done: already,
+  };
+}
+
+function booksWords(books: OfBooks[]): Draft {
+  const there = books.filter(isThere);
+  if (there.length === books.length) return thereWords(there);
+  const all: OfBooks[] = books.filter((e): boolean => !isThere(e));
   const one = all.length === 1;
   const shared = all.filter((e) => e.seenBy === 'everyone');
   const named = (some: OfBooks[]) =>
@@ -220,7 +247,7 @@ function booksWords(all: OfBooks[]): Draft {
 
   const first = all[0]!;
   if (first.operation === 'trashBook') {
-    const { days } = first.undo;
+    const { days = 0 } = first.undo;
     return {
       title: `Move ${named(all)} to the trash?`,
       paragraphs: [
@@ -229,6 +256,7 @@ function booksWords(all: OfBooks[]): Draft {
         `${one ? 'It waits' : 'They wait'} in the trash with ${its} places, flashcards and shelves, so you can put ${it} back${days > 0 ? ` for ${days} days. Then ${one ? 'it’s' : 'they’re'} deleted for good` : ''}.`,
         shared.length > 0 &&
           `You share ${share}. Nobody else here sees ${shared.length === 1 ? 'it' : 'those'} in the trash. Once deleted for good: ${othersKeep(shared.length).replace(/^W/, 'w')}`,
+        ...thereWords(there).paragraphs,
       ],
       done: `Moved ${named(all)} to the trash`,
     };

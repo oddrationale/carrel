@@ -504,9 +504,8 @@ export function libraryRoutes() {
   );
 
   // ---------------------------------------------------------------- Sharing
-  // (Only someone in the app decides who sees what, never an agent.)
   r.openapi(
-    route(IN_APP, {
+    route(WRITE_AGREED, {
       method: 'put',
       path: '/books/sharing',
       operationId: 'setBookSharing',
@@ -517,18 +516,21 @@ export function libraryRoutes() {
         'Let everyone on this server see books of yours, or keep them to yourself again. Notes, highlights, ' +
         'flashcards and places are never shared. When you stop, whoever added files, notes or cards to a book ' +
         'goes on with those in a book of their own; sharing it again doesn’t bring them back. 404 or 403 when one ' +
-        'of them isn’t yours, and then nothing changes. `failed` has those that couldn’t be changed just now.',
+        'of them isn’t yours, and then nothing changes. `failed` has those that couldn’t be changed just now. ' +
+        '409 `not_agreed` or `changed` when the person has to agree first, ' +
+        'with what it does now and its mark in `error.preview`. One mark is for all of these books.',
       request: bodyOf(ShareBooksRequest),
-      responses: { 200: json(ShareBooksResponse), ...errors },
+      responses: { 200: json(ShareBooksResponse), 409: json(NotAgreedBody, 'Conflict'), ...errors },
     }),
     async (c) => {
       const { bookIds, shared } = c.req.valid('json');
-      return c.json(await shareBooks(ctxOf(c), bookIds, shared), 200);
+      const { failed } = await shareBooks(ctxOf(c), bookIds, shared, { mark: markOf(c) });
+      return c.json({ failed }, 200);
     },
   );
 
   r.openapi(
-    route(IN_APP, {
+    route(WRITE_AGREED, {
       method: 'put',
       path: '/editions/{id}/sharing',
       operationId: 'setEditionSharing',
@@ -537,19 +539,21 @@ export function libraryRoutes() {
       tags: ['sharing'],
       description:
         'Let everyone who sees the book see a file you added to someone else’s book, or keep it to yourself ' +
-        'again. 400 for what came with the book, which is shared when the book is.',
+        'again. 400 for what came with the book, which is shared when the book is. ' +
+        '409 `not_agreed` or `changed` when the person has to agree first, ' +
+        'with what it does now and its mark in `error.preview`.',
       request: { params: IdParam, ...bodyOf(ShareEditionRequest) },
-      responses: { 200: json(Edition), ...errors },
+      responses: { 200: json(Edition), 409: json(NotAgreedBody, 'Conflict'), ...errors },
     }),
     async (c) => {
       const { id } = c.req.valid('param');
-      await shareEdition(ctxOf(c), id, c.req.valid('json').shared);
+      await shareEdition(ctxOf(c), id, c.req.valid('json').shared, { mark: markOf(c) });
       return c.json(await getEdition(ctxOf(c), id), 200);
     },
   );
 
   r.openapi(
-    route(IN_APP, {
+    route(WRITE_AGREED, {
       method: 'put',
       path: '/editions/{id}/hiding',
       operationId: 'setEditionHidden',
@@ -558,13 +562,15 @@ export function libraryRoutes() {
       tags: ['sharing'],
       description:
         'Hide a file that someone else shared on your book, or show it again. Whoever added it keeps it, and ' +
-        'sees that it’s hidden from others.',
+        'sees that it’s hidden from others. ' +
+        '409 `not_agreed` or `changed` when the person has to agree first, ' +
+        'with what it does now and its mark in `error.preview`.',
       request: { params: IdParam, ...bodyOf(HideEditionRequest) },
-      responses: { 200: json(Edition), ...errors },
+      responses: { 200: json(Edition), 409: json(NotAgreedBody, 'Conflict'), ...errors },
     }),
     async (c) => {
       const { id } = c.req.valid('param');
-      await hideEdition(ctxOf(c), id, c.req.valid('json').hidden);
+      await hideEdition(ctxOf(c), id, c.req.valid('json').hidden, { mark: markOf(c) });
       return c.json(await getEdition(ctxOf(c), id), 200);
     },
   );

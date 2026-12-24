@@ -350,7 +350,7 @@ describe('a yes', () => {
   it('doesn’t count any more when a book is shared or not since', async () => {
     await shareBook(owner.ctx, library.other);
     const words = await asksFirst('set_book_sharing', both());
-    expect(words).toContain(`Share “${MARK} Nights”?`);
+    expect(words).toContain(`Share ${NIGHTS}?`);
     expect(words).not.toContain('Days');
     await stopSharingBook(owner.ctx, library.other);
     const again = await use(await connect(), 'set_book_sharing', {
@@ -358,7 +358,7 @@ describe('a yes', () => {
       code: codeIn(words),
     });
     expect(again.text).toMatch(/^Nothing was changed: this code is for something else/);
-    expect(again.text).toContain(`Share 2 books?\n${NIGHTS}\n${DAYS}`);
+    expect(again.text).toContain(`Share 2 books?\n${DAYS}\n${NIGHTS}`);
     expect(await titles(asOther)).toEqual([]);
     await says('set_book_sharing', { ...both(), code: codeIn(again.text) });
     expect(await titles(asOther)).toHaveLength(2);

@@ -24,11 +24,11 @@ import {
 import { audienceOfEdition, changeEdition, onlyMe, within } from '../services/access.js';
 import { bookDetail, stateOfBooks, summariesByIds, whatIsHidden } from '../services/books.js';
 import { shelvesOf } from '../services/catalog.js';
-import type { Check, PersonCtx } from '../services/context.js';
+import type { PersonCtx } from '../services/context.js';
 import { whoAsks } from '../services/effects.js';
 import { itemsWithEdition, syncedWithAdded } from '../services/derived.js';
 import { previewChange } from '../services/preview.js';
-import { conflict, HttpError, notFound } from '../lib/http.js';
+import { HttpError, notFound } from '../lib/http.js';
 import { cleanNames } from '../lib/names.js';
 import { ASK_FIRST, type ToolEnv } from './env.js';
 import { authorsOf, count, inQuotes, quoted } from './format.js';
@@ -81,7 +81,8 @@ const askFirst = (tool: string, code: string | undefined, words: string, now: st
 export function asQuestion(e: unknown, tool: string, code: string | undefined): unknown {
   if (!(e instanceof HttpError && e.preview)) return e;
   const { effects, mark } = e.preview;
-  return askFirst(tool, code, effectWords(cleanNames(effects)).paragraphs.join('\n'), mark);
+  const words = effectWords(cleanNames(effects));
+  return askFirst(tool, code, [words.title, ...words.paragraphs].join('\n'), mark);
 }
 
 /**
@@ -113,15 +114,6 @@ export async function agreedBooks<K extends OfBooks['operation']>(
   return books;
 }
 const order = (b: { id: string; title: string }) => `${b.title}\n${b.id}`;
-
-/** For one of several books that were asked about together, just before it's changed. */
-export const asAsked =
-  (asked: Map<string, string>) =>
-  (id: string): Check =>
-  async (now) => {
-    if ((await stateOfBooks(now, [id])).get(id) !== asked.get(id))
-      throw conflict('This book changed just now. Ask again about it, without a code.', 'changed');
-  };
 
 // ---------------------------------------------------------------- what things are called
 

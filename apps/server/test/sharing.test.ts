@@ -445,22 +445,28 @@ describe('agents', () => {
     added = await gather();
   });
 
-  it('can’t share or hide anything around the tools that ask first, whatever their token', async () => {
+  it('can’t share or hide anything without a yes, whatever their token', async () => {
     const rows = await everyRow();
-    for (const p of [owner, other])
-      for (const bearer of [p.readToken, p.writeToken])
-        for (const [url, body] of [
-          ['/books/sharing', { bookIds: [library.book], shared: false }],
-          [`/editions/${added.draft}/sharing`, { shared: true }],
-          [`/editions/${added.audio}/hiding`, { hidden: true }],
-        ] as const) {
-          const res = await app.request(`/api/v1${url}`, {
-            method: 'PUT',
-            headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          });
-          expect(res.status, url).toBe(403);
-        }
+    const sharing = ['/books/sharing', { bookIds: [library.book], shared: false }] as const;
+    const draft = [`/editions/${added.draft}/sharing`, { shared: true }] as const;
+    const hiding = [`/editions/${added.audio}/hiding`, { hidden: true }] as const;
+    const put = async (bearer: string, [url, body]: readonly [string, object]) =>
+      (
+        await app.request(`/api/v1${url}`, {
+          method: 'PUT',
+          headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      ).status;
+    for (const [what, owners, others] of [
+      [sharing, 409, 403],
+      [draft, 404, 409],
+      [hiding, 409, 403],
+    ] as const) {
+      for (const p of [owner, other]) expect(await put(p.readToken, what), what[0]).toBe(403);
+      expect(await put(owner.writeToken, what), what[0]).toBe(owners);
+      expect(await put(other.writeToken, what), what[0]).toBe(others);
+    }
     const { access_tokens: _a, ...now } = await everyRow();
     const { access_tokens: _b, ...was } = rows;
     expect(now).toEqual(was);
@@ -472,8 +478,11 @@ describe('agents', () => {
     const ask = async (shared: boolean) =>
       agentSays(owner, 'set_book_sharing', { book_ids, shared }).catch(String);
     expect(await ask(true)).toContain(
-      `Nothing was changed. Tell the user this first, and wait for their yes:\n\nShare “${DAYS}”?\n` +
-        [...sharingWords([{ title: DAYS }], true).text, STAYS_WITH_THEM].join('\n'),
+      `Nothing was changed. Tell the user this first, and wait for their yes:\n\nShare “${DAYS} by ${MARK} Author”?\n` +
+        [
+          ...sharingWords([{ title: `${DAYS} by ${MARK} Author` }], true).text,
+          STAYS_WITH_THEM,
+        ].join('\n'),
     );
     const { access_tokens: _a, ...now } = await everyRow();
     const { access_tokens: _b, ...was } = rows;
@@ -482,7 +491,7 @@ describe('agents', () => {
 
     const yes = { book_ids };
     expect(await agentAgrees(owner, 'set_book_sharing', { ...yes, shared: true })).toBe(
-      `Everyone here sees “${DAYS}” now.`,
+      `Shared “${DAYS} by ${MARK} Author” with everyone here.`,
     );
     expect(await titles(asThird)).toContain(DAYS);
     expect(await agentAgrees(owner, 'set_book_sharing', { ...yes, shared: true })).toContain(
@@ -693,6 +702,40 @@ describe('agents', () => {
     expect((await asThird('GET', `/books/${library.book}`)).editions).toContainEqual(
       expect.objectContaining({ id: added.draft }),
     );
+  });
+
+  it('don’t say they did what the user did just then', async () => {
+    const lastLine = async (as: As) =>
+      (await as('GET', '/access-tokens/activity')).items[0]?.summary ?? '';
+    const share = { edition_id: added.draft, to: 'share' };
+    const code = async (p: typeof owner, tool: string, args: object) =>
+      /code: (\w+)/.exec(await agentSays(p, tool, { ...args }).catch(String))![1];
+    const yes = await code(other, 'set_edition_sharing', share);
+    const [, said] = await inTurn(
+      () => shareEdition(other.ctx, added.draft, true),
+      () => agentSays(other, 'set_edition_sharing', { ...share, code: yes }),
+    );
+    expect(said).toBe('It’s like that already.');
+    expect(await lastLine(asOther)).not.toContain('Shared');
+
+    const own = await newBook(asOwner, 'The Workbook');
+    const both = { book_ids: [library.other, own], shared: true };
+    const agreed = await code(owner, 'set_book_sharing', both);
+    // They share the second one themselves, right after the first is done.
+    await ctx.sql.unsafe(`
+      create function meanwhile() returns trigger language plpgsql as $$ begin
+        update books set shared_at = now() where id = '${library.other}'; return new; end $$;
+      create trigger meanwhile after insert on token_activity for each row execute function meanwhile()`);
+    try {
+      const done = await agentSays(owner, 'set_book_sharing', { ...both, code: agreed });
+      expect(done).toMatch(
+        /^Shared “The Workbook by .*” with everyone here\.\nLike that already, so not done here:\n“/,
+      );
+      expect(done.split('here:')[1]).toContain(DAYS);
+    } finally {
+      await ctx.sql.unsafe('drop function meanwhile cascade');
+    }
+    expect(await lastLine(asOwner)).toMatch(/^Shared “The Workbook by .*” with everyone here$/);
   });
 
   it('can’t join a book that is shared just then', async () => {

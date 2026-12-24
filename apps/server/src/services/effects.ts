@@ -36,8 +36,8 @@ export interface How {
 
 /** One line for all of these in Recent changes, about those that are done. */
 export interface Together {
-  /** Those that are done and saved by now. Whoever does them one by one keeps this. */
-  done: OfBooks[];
+  /** Those that are done and saved by now, when each says only its own. Whoever does them one by one keeps this. */
+  done?: OfBooks[];
   /** The line, once there is one */
   line?: number;
 }
@@ -133,7 +133,9 @@ export async function noteDone(
 ): Promise<void> {
   const { by } = now.viewer;
   if (by.kind !== 'token') return;
-  const said = effectWords(cleanNames(together ? [...together.done, effects as OfBooks] : effects));
+  const said = effectWords(
+    cleanNames(together?.done ? [...together.done, effects as OfBooks] : effects),
+  );
   const told = { summary: said.done, details: said.which.join('\n') };
   if (together?.line && (await extendActivity(now, together.line, told))) return;
   const line = await recordActivity(now, by.token, { ...told, tool, bookId, client: by.client });

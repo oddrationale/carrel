@@ -5,7 +5,8 @@
  */
 import { z } from 'zod';
 import { derivedKindLabel, fileSize } from './format.js';
-import { othersKeep } from './sharing.js';
+import { HideEditionRequest, ShareBooksRequest, ShareEditionRequest } from './schemas.js';
+import { othersKeep, sharingWords } from './sharing.js';
 
 /** The request header with the mark of what the person agreed to. */
 export const AGREED_HEADER = 'Carrel-Agreed';
@@ -84,6 +85,51 @@ export const DeleteReplacedAudioEffects = z.object({
   undo: z.object({ how: z.literal('none') }),
 });
 
+/** Several books in one request: one question, one mark. */
+export const SetBookSharingEffects = z.object({
+  operation: z.literal('setBookSharing'),
+  /** true: everyone here sees them then; false: only this person */
+  shared: z.boolean(),
+  books: z.array(
+    NamedBook.extend({
+      /** It's like that already: nothing changes */
+      already: z.boolean(),
+      /** When it's shared: what is in it that others don't see then either */
+      hidden: z.array(Named),
+      /** When it stops: files of this person whose read-along with a file that someone added is deleted */
+      readAlongs: z.array(Named),
+    }),
+  ),
+  /** What others added doesn't come back by it */
+  undo: z.object({ how: z.literal('opposite') }),
+});
+
+/** A file this person added to someone else's book */
+export const SetEditionSharingEffects = z.object({
+  operation: z.literal('setEditionSharing'),
+  book: NamedBook,
+  edition: Named,
+  /** true: everyone who sees the book sees it then; false: only this person */
+  shared: z.boolean(),
+  already: z.boolean(),
+  /** Who has hidden it, by name: whose book it is. Then only they see it besides this person. */
+  hiddenBy: z.string().optional(),
+  undo: z.object({ how: z.literal('opposite') }),
+});
+
+/** A file in this person's own book */
+export const SetEditionHiddenEffects = z.object({
+  operation: z.literal('setEditionHidden'),
+  book: NamedBook,
+  edition: Named,
+  hidden: z.boolean(),
+  already: z.boolean(),
+  /** Who sees the book. With `you`, nothing changes for others until it's shared. */
+  seenBy: bookSeenBy,
+  /** `none`: nobody else added it, so once it's shown it's part of the book, and can't be hidden by itself again */
+  undo: z.object({ how: z.enum(['opposite', 'none']) }),
+});
+
 /** One of these for each operation that can be looked at first. More are added. */
 export const Effects = z.discriminatedUnion('operation', [
   DeleteEditionEffects,
@@ -91,6 +137,9 @@ export const Effects = z.discriminatedUnion('operation', [
   RestoreBookEffects,
   DeleteTrashedBookEffects,
   DeleteReplacedAudioEffects,
+  SetBookSharingEffects,
+  SetEditionSharingEffects,
+  SetEditionHiddenEffects,
 ]);
 
 const input = z.object({ id: z.string().uuid().toLowerCase() });
@@ -102,6 +151,15 @@ export const PreviewRequest = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('restoreBook'), input }),
   z.object({ operation: z.literal('deleteTrashedBook'), input }),
   z.object({ operation: z.literal('deleteReplacedAudio'), input }),
+  z.object({ operation: z.literal('setBookSharing'), input: ShareBooksRequest }),
+  z.object({
+    operation: z.literal('setEditionSharing'),
+    input: input.extend(ShareEditionRequest.shape),
+  }),
+  z.object({
+    operation: z.literal('setEditionHidden'),
+    input: input.extend(HideEditionRequest.shape),
+  }),
 ]);
 
 export const PreviewResponse = z.object({
@@ -123,6 +181,9 @@ export type TrashBookEffects = z.infer<typeof TrashBookEffects>;
 export type RestoreBookEffects = z.infer<typeof RestoreBookEffects>;
 export type DeleteTrashedBookEffects = z.infer<typeof DeleteTrashedBookEffects>;
 export type DeleteReplacedAudioEffects = z.infer<typeof DeleteReplacedAudioEffects>;
+export type SetBookSharingEffects = z.infer<typeof SetBookSharingEffects>;
+export type SetEditionSharingEffects = z.infer<typeof SetEditionSharingEffects>;
+export type SetEditionHiddenEffects = z.infer<typeof SetEditionHiddenEffects>;
 export type PreviewRequest = z.infer<typeof PreviewRequest>;
 export type PreviewResponse = z.infer<typeof PreviewResponse>;
 export type NotAgreedBody = z.infer<typeof NotAgreedBody>;
@@ -146,17 +207,20 @@ const quoted = (some: { title: string }[]) => some.map((x) => `“${x.title}”`
 
 /** What can be asked about for several books together */
 export type OfBooks = TrashBookEffects | RestoreBookEffects | DeleteTrashedBookEffects;
-type OfOne = DeleteEditionEffects | DeleteReplacedAudioEffects;
 
 /**
  * For one change, or for the same one to several books that are asked about together (at least one).
  * (Names are as people wrote them. Clean them first where they could be taken for the server's own words.)
  */
-export function effectWords(e: OfOne | OfBooks | OfBooks[]): EffectWords {
+export function effectWords(e: Effects | OfBooks[]): EffectWords {
   const words = Array.isArray(e) ? booksWords(e) : wordsOf(e);
   const paragraphs = words.paragraphs.filter((p) => typeof p === 'string');
-  const which = Array.isArray(e) ? e.filter((x) => !isThere(x)).map((x) => bookName(x.book)) : [];
-  return { ...words, paragraphs, which: which.length > 1 ? which : [] };
+  const books = Array.isArray(e)
+    ? e.filter((x) => !isThere(x)).map((x) => x.book)
+    : e.operation === 'setBookSharing'
+      ? toChange(e)
+      : [];
+  return { ...words, paragraphs, which: books.length > 1 ? books.map(bookName) : [] };
 }
 
 type Draft = Omit<EffectWords, 'paragraphs' | 'which'> & { paragraphs: (string | false)[] };
@@ -164,6 +228,9 @@ type Draft = Omit<EffectWords, 'paragraphs' | 'which'> & { paragraphs: (string |
 function wordsOf(e: Effects): Draft {
   if (e.operation === 'deleteEdition') return editionWords(e);
   if (e.operation === 'deleteReplacedAudio') return replacedWords(e);
+  if (e.operation === 'setBookSharing') return bookSharingWords(e);
+  if (e.operation === 'setEditionSharing') return editionSharingWords(e);
+  if (e.operation === 'setEditionHidden') return editionHiddenWords(e);
   return booksWords([e]);
 }
 
@@ -208,6 +275,109 @@ function replacedWords({ book, edition, files }: DeleteReplacedAudioEffects): Dr
     done: files.length ? `Removed ${what}` : `“${edition.title}” has no older audio`,
   };
 }
+
+const toChange = (e: SetBookSharingEffects) => e.books.filter((b) => !b.already);
+/** “A”, “B” in “Emma by Jane Austen” stay hidden … */
+const staysHidden = (hidden: { title: string }[], book: Book) => {
+  const one = hidden.length === 1;
+  return `${quoted(hidden)} in ${bookName(book)} ${one ? 'stays' : 'stay'} hidden from others until you show ${one ? 'it' : 'them'}.`;
+};
+
+function bookSharingWords(e: SetBookSharingEffects): Draft {
+  const books = toChange(e);
+  if (!books.length) {
+    const done = e.shared ? 'Everyone here sees that already' : 'Only you see that already';
+    return { title: done, paragraphs: [`${done}.`], done };
+  }
+  const words = sharingWords(
+    books.map((b) => ({ title: bookName(b).slice(1, -1) })),
+    e.shared,
+  );
+  const named = books.length === 1 ? bookName(books[0]!) : `${books.length} books`;
+  return {
+    title: words.title,
+    paragraphs: [
+      ...(books.length > 1 ? books.map(bookName) : []),
+      ...words.text,
+      ...books.filter((b) => b.hidden.length).map((b) => staysHidden(b.hidden, b)),
+      !e.shared &&
+        'If a file of yours is synced for read-along with one that someone else added, that read-along is deleted for good. Notes and cards of yours about such a file stay, but don’t lead to it any more.',
+      ...books.flatMap((b) =>
+        b.readAlongs.map((x) => `That goes for “${x.title}” in ${bookName(b)}.`),
+      ),
+      STAYS_WITH_THEM,
+    ],
+    done: e.shared ? `Shared ${named} with everyone here` : `Stopped sharing ${named}`,
+  };
+}
+
+const USE = 'can read, listen to and download it';
+
+function editionSharingWords(e: SetEditionSharingEffects): Draft {
+  const file = `“${e.edition.title}” in ${bookName(e.book)}`;
+  const what = `the edition “${e.edition.title}” of ${bookName(e.book)}`;
+  const done = e.shared ? `Shared ${what}` : `Stopped sharing ${what}`;
+  if (e.already) return alreadySo(done);
+  if (!e.shared)
+    return {
+      title: 'Stop sharing this file?',
+      paragraphs: [
+        `Only you will see ${file}. You can share it again at any time.`,
+        STAYS_WITH_THEM,
+      ],
+      done,
+    };
+  return {
+    title: 'Share this file?',
+    paragraphs: [
+      e.hiddenBy === undefined
+        ? `Everyone who sees the book will see ${file}, and ${USE}.`
+        : `“${e.hiddenBy}”, whose book it is, will see ${file} and ${USE}. They hide it from everyone else, who will see it as soon as they show it.`,
+      `You can stop at any time. ${STAYS_WITH_THEM}`,
+    ],
+    done,
+  };
+}
+
+function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
+  const file = `“${e.edition.title}” in ${bookName(e.book)}`;
+  const what = `the edition “${e.edition.title}” of ${bookName(e.book)}`;
+  const again = e.undo.how === 'opposite' ? ' again' : '';
+  const seen = e.seenBy === 'everyone';
+  const done = e.hidden
+    ? `Hid ${what} from others`
+    : seen
+      ? `Showed ${what} to everyone${again}`
+      : `Stopped hiding ${what}: others see it when the book is shared`;
+  if (e.already) return alreadySo(done);
+  if (e.hidden)
+    return {
+      title: 'Hide this file?',
+      paragraphs: [
+        `Nobody will see ${file} but you and whoever added it. You can show it again at any time.`,
+        STAYS_WITH_THEM,
+      ],
+      done,
+    };
+  return {
+    title: 'Show this file?',
+    paragraphs: [
+      seen
+        ? `Everyone who sees the book will see ${file}${again}, and ${USE}.`
+        : `Only you see ${bookName(e.book)} now, so nothing changes for others yet. When you share the book, everyone here will see “${e.edition.title}” too, and ${USE}.`,
+      again
+        ? `You can hide it again at any time. ${STAYS_WITH_THEM}`
+        : `You can’t hide it by itself again: it becomes part of your book. After that you can only stop sharing the whole book, make the file a book of its own, or delete it. ${STAYS_WITH_THEM}`,
+    ],
+    done,
+  };
+}
+
+const alreadySo = (done: string): Draft => ({
+  title: 'It’s like that already',
+  paragraphs: ['It’s like that already.'],
+  done,
+});
 
 /** In the trash already, so nothing happens to it */
 const isThere = (e: OfBooks): e is TrashBookEffects => e.operation === 'trashBook' && e.already;
@@ -273,9 +443,7 @@ function booksWords(books: OfBooks[]): Draft {
               `Back in your library, everyone on this server sees ${them} again and can read, listen to and download ${them}.`,
               ...shared.flatMap((e) =>
                 e.operation === 'restoreBook' && e.hidden.length
-                  ? [
-                      `${quoted(e.hidden)} in ${bookName(e.book)} ${e.hidden.length === 1 ? 'stays' : 'stay'} hidden from others until you show ${e.hidden.length === 1 ? 'it' : 'them'}.`,
-                    ]
+                  ? [staysHidden(e.hidden, e.book)]
                   : [],
               ),
             ]

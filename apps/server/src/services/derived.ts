@@ -523,9 +523,9 @@ export const itemsWithEdition = async (ctx: PersonCtx, editionId: string): Promi
  * When that goes on in a book of its own (keep-own.ts), the read-along of the two is deleted.
  */
 export const syncedWithAdded = (ctx: PersonCtx, bookIds: string[]) => ctx.sql<
-  { bookId: string; title: string }[]
+  { bookId: string; id: string; title: string }[]
 >`
-  select e.book_id as "bookId", e.title from editions e
+  select e.book_id as "bookId", e.id, e.title from editions e
   where e.book_id = any(${bookIds}::uuid[]) and e.added_by is null and exists (
     select 1 from derived_items i join editions o on o.id = any(i.sources) and o.added_by is not null
     where i.book_id = e.book_id and i.kind = ${READ_ALONG} and e.id = any(i.sources) and ${showsDerived(ctx, 'i')})

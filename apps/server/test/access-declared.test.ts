@@ -29,7 +29,8 @@ import { routesOf } from './routes-of.js';
 // (Never connects: nothing here asks the database.)
 const app: AppCtx = {
   sql: postgres('postgres://nobody@127.0.0.1:1/none', { max: 1 }),
-  config: { ...loadConfig({}), publicUrl: 'https://carrel.test' },
+  // (With the trial of #209, so that its tools are held to the same.)
+  config: { ...loadConfig({}), agentApiReads: true, publicUrl: 'https://carrel.test' },
 };
 afterAll(() => app.sql.end());
 

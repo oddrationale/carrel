@@ -52,6 +52,14 @@ export function booksToContinue(
     const newer = known && Date.parse(known.updatedAt) > Date.parse(progress.updatedAt);
     places.set(id, { ...(newer ? known : progress), finished: !!known?.finished });
   }
+  return goOnWith(library, places);
+}
+
+/** The same from where they were last in each book, when all of that is known. */
+export function goOnWith(
+  library: readonly CatalogBook[],
+  places: ReadonlyMap<string, PlaceInBook>,
+): BookSummary[] {
   return library
     .flatMap((book): BookSummary[] => {
       const place = places.get(book.id);

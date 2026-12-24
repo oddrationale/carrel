@@ -69,6 +69,7 @@ export function ServerEvents() {
           // The server is there again: what waits on the phone can go, and downloads go on.
           phone.wake();
           invalidate('book');
+          invalidate('places');
           invalidate('me');
           // Pages that say the server can't be reached.
           void qc.refetchQueries({

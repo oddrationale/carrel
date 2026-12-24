@@ -399,6 +399,7 @@ describe('pulling to refresh', () => {
       }).subscribe(() => {});
     const all = [
       ['library-home'],
+      ['places'],
       ['books', 'page'],
       ['books', 'letters'],
       ['shelves'],

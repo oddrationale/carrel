@@ -39,6 +39,15 @@ describe('the short line of a book in a list', () => {
     );
   });
 
+  it('says how far they are, and never 0 once they have begun', () => {
+    const line = (fraction?: number) =>
+      bookFactsLine(book(['ebook'], { shared: true, onlyYou: 1 }), all, fraction);
+    expect(line(0.424)).toBe('Ebook · Everyone · 42% · 1 file: only you see it');
+    expect(line(0.001)).toContain(' · 1% · ');
+    expect(line(0)).toContain(' · 0% · ');
+    expect(line()).toBe('Ebook · Everyone · 1 file: only you see it');
+  });
+
   it('leaves out who sees it where nobody else is, and what isn’t known', () => {
     expect(bookFactsLine(book(['ebook']), { formats: ['ebook'], audience: false })).toBe('Ebook');
     expect(bookFactsLine(book(undefined), { formats: undefined, audience: false })).toBe('');

@@ -1,4 +1,11 @@
-import type { PlaceStore, Progress, UnsavedPlace } from '@carrel/client';
+import {
+  editionsThatCount,
+  type BookDetail,
+  type Edition,
+  type PlaceStore,
+  type Progress,
+  type UnsavedPlace,
+} from '@carrel/client';
 
 import type { Disk } from './disk';
 import { SmallFile } from './small-file';
@@ -19,8 +26,30 @@ interface Places {
    * server's clock. It only counts if nobody was elsewhere on another device since then.
    */
   cut?: Record<string, number>;
+  /** By edition: which book its place is in. For those that this phone has asked for since that is kept. */
+  of?: Record<string, InBook>;
   /** What was kept before everyone had their own file is in here. */
   took?: boolean;
+}
+
+export interface InBook {
+  bookId: string;
+  kind: Edition['kind'];
+  /** Whether a place in it is a place in the book (`editionsThatCount`). */
+  counts: boolean;
+  /** It is the only one of those: whoever finished the book, finished this. */
+  alone: boolean;
+}
+const same = (a: InBook, b: InBook) =>
+  a.bookId === b.bookId && a.counts === b.counts && a.alone === b.alone;
+
+/** Of all editions of a book. */
+export function inBook({ id, editions }: BookDetail): [editionId: string, InBook][] {
+  const count = editionsThatCount(editions);
+  return editions.map((e) => {
+    const counts = count.includes(e);
+    return [e.id, { bookId: id, kind: e.kind, counts, alone: counts && count.length === 1 }];
+  });
 }
 
 const ROOT = 'places';
@@ -43,16 +72,31 @@ export function createPlaceFile(disk: Disk, person: string, onFull?: () => void)
   const file = fileOf(disk, person);
   let places: Places = { version: 2, unsent: [], last: {} };
   let told = false;
+  /** Goes up with every change. */
+  let revision = 0;
+  /** The books that were asked for since the start, or are on the phone. */
+  const books = new Map<string, InBook>();
+  const bookOf = (editionId: string) => books.get(editionId) ?? places.of?.[editionId];
 
   /** With what is in the file. If the phone can't read it now, that is added when it can. */
   const load = (): Places => {
     if (!file.unsure) return places;
-    for (const found of file.look()) places = merge(places, whole(found));
+    for (const found of file.look()) {
+      places = merge(places, whole(found));
+      revision++;
+    }
     return places;
   };
 
   /** At once, not in a moment: Android can end the app as soon as it is in the background. */
   const save = (): boolean => {
+    revision++;
+    const of = Object.keys(places.last).flatMap((id) => {
+      const book = bookOf(id);
+      return book ? [[id, book] as const] : [];
+    });
+    if (of.length) places.of = Object.fromEntries(of);
+    else delete places.of;
     try {
       try {
         file.write(places);
@@ -118,6 +162,26 @@ export function createPlaceFile(disk: Disk, person: string, onFull?: () => void)
       setLast(p, progress);
       save();
     },
+    /** What is known of a book now: that the places in its editions are in it. Kept when its download goes. */
+    know(book: BookDetail) {
+      const p = load();
+      let news = false;
+      for (const [id, now] of inBook(book)) {
+        const was = bookOf(id);
+        books.set(id, now);
+        if (p.last[id] && !(was && same(was, now))) news = true;
+      }
+      if (news) save();
+    },
+    bookOf,
+    /** The last places here, of all editions. */
+    get all(): Progress[] {
+      return Object.values(load().last);
+    },
+    get revision() {
+      load();
+      return revision;
+    },
     cutSince: (editionId: string): number | undefined => load().cut?.[editionId],
     setCut(editionId: string, since: number | undefined) {
       const p = load();
@@ -174,6 +238,7 @@ const whole = (p: Places): Places => ({
   unsent: Array.isArray(p.unsent) ? p.unsent : [],
   last: p.last && typeof p.last === 'object' ? p.last : {},
   ...(p.cut && typeof p.cut === 'object' ? { cut: p.cut } : {}),
+  ...(p.of && typeof p.of === 'object' ? { of: p.of } : {}),
   ...(p.took ? { took: true } : {}),
 });
 
@@ -199,6 +264,7 @@ function merge(a: Places, b: Places): Places {
     unsent: [...unsent.values()],
     last,
     ...(Object.keys(cut).length ? { cut } : {}),
+    ...(a.of || b.of ? { of: { ...a.of, ...b.of } } : {}),
     ...(a.took || b.took ? { took: true } : {}),
   };
 }

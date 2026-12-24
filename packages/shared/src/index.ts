@@ -2,6 +2,7 @@ export * from './schemas.js';
 export * as schemas from './schemas.js';
 export {
   formatInterval,
+  pct,
   formatDurationLabel,
   hasRetention,
   isAiMade,

@@ -440,7 +440,7 @@ export default function ReaderScreen() {
         onScreen.current = false;
         void flush().then(() => {
           if (savedOnce.current) {
-            for (const k of ['book', 'library-home', 'progress'])
+            for (const k of ['book', 'library-home', 'places', 'progress'])
               void qc.invalidateQueries({ queryKey: [key, k] });
           }
         });

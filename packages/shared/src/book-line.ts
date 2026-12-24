@@ -1,4 +1,5 @@
 /** What a list for organizing says of a book: what it has, and who sees it. */
+import { pct } from './format.js';
 import { FORMAT_NAMES, FORMAT_ORDER } from './library-filters.js';
 import type { BookFormat, BookSummary } from './schemas.js';
 import { onlyYouLine } from './sharing.js';
@@ -30,6 +31,10 @@ export const bookFacts = (book: BookSummary, { formats, audience }: BookLineOf):
   ...(audience ? [audienceWord(book)] : []),
 ];
 
-/** The same in one piece, with the files of a shared book that others don't see. */
-export const bookFactsLine = (book: BookSummary, of: BookLineOf): string =>
-  [...bookFacts(book, of), ...(book.onlyYou ? [onlyYouLine(book.onlyYou)] : [])].join(' · ');
+/** The same in one piece, with how far they are (`fraction`) and the files of a shared book that others don't see. */
+export const bookFactsLine = (book: BookSummary, of: BookLineOf, fraction?: number): string =>
+  [
+    ...bookFacts(book, of),
+    ...(fraction === undefined ? [] : [`${pct(fraction)}%`]),
+    ...(book.onlyYou ? [onlyYouLine(book.onlyYou)] : []),
+  ].join(' · ');

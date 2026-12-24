@@ -33,11 +33,7 @@ export function bytes(n: number): string {
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, '')} ${units[i]}`;
 }
 
-export function pct(fraction: number | undefined): number {
-  const f = Math.max(0, Math.min(1, fraction ?? 0));
-  const p = Math.round(f * 100);
-  return f > 0 && p === 0 ? 1 : p;
-}
+export { pct } from '@carrel/shared';
 
 const rtf =
   typeof Intl !== 'undefined' ? new Intl.RelativeTimeFormat('en', { numeric: 'auto' }) : null;

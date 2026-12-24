@@ -18,6 +18,8 @@ export interface CoverProps {
   ink?: string;
   /** Cover image; falls back to the typographic placeholder on error. */
   source?: { uri: string; headers?: Record<string, string> } | null;
+  /** The image couldn't be shown. */
+  onFail?: () => void;
   /** Width over height of the cover (BookSummary.coverAspect); read from the image when absent. */
   aspect?: number;
   /** Width of the 2:3 slot the cover sits in; a narrow cover may be drawn narrower. */
@@ -51,15 +53,18 @@ export function Cover({
   color = '#1f3a4d',
   ink: inkProp,
   source,
+  onFail,
   aspect,
   width: slot,
   fit = 'bottom',
   variant = 'shelf',
 }: CoverProps) {
   const { scheme } = useTheme();
-  const [failed, setFailed] = useState(false);
+  /** (Another one may do, and also the same after it was away: then it was fetched again.) */
+  const [failed, setFailed] = useState<string>();
+  if (failed && !source) setFailed(undefined);
   const [natural, setNatural] = useState<number>();
-  const showImage = !!source?.uri && !failed;
+  const showImage = !!source?.uri && source.uri !== failed;
   const { width, height } = coverSize(slot, showImage ? (aspect ?? natural) : undefined);
   const k = width / 200; // placeholder art is drawn on a 200×300 grid
   const ink = inkProp ?? coverInk(color);
@@ -86,7 +91,10 @@ export function Cover({
           source={source}
           style={{ width, height }}
           contentFit="cover"
-          onError={() => setFailed(true)}
+          onError={() => {
+            setFailed(source.uri);
+            onFail?.();
+          }}
           onLoad={(e) => {
             if (!aspect && e.source.height) setNatural(e.source.width / e.source.height);
           }}

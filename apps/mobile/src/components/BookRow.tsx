@@ -2,7 +2,7 @@ import { sharedLine, type BookSummary } from '@carrel/client';
 import { memo } from 'react';
 import { Pressable, View } from 'react-native';
 
-import { useCoverSource } from '@/api/queries';
+import { useListCover } from '@/api/queries';
 import { authorLine } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -24,7 +24,7 @@ export const BookRow = memo(function BookRow({
   onPress?: () => void;
   selectable?: boolean;
 }) {
-  const cover = useCoverSource();
+  const cover = useListCover(book);
   const { colors } = useTheme();
   const { active, checked, here, props } = useBookPress(book, selectable, onPress);
   // (With a line of its own it is about something else.)
@@ -44,7 +44,7 @@ export const BookRow = memo(function BookRow({
           title={book.title}
           color={book.coverColor}
           ink={book.coverInk}
-          source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)}
+          {...cover}
           aspect={book.coverAspect}
           width={40}
           fit="center"

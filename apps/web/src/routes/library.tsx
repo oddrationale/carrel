@@ -997,9 +997,14 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
   const list = useListSort();
   // A series has an order of its own.
   const sort = kind === 'series' ? undefined : list.sort;
+  // All that the address narrows to, not only what the page is named after: a saved view may have several at once,
+  // and what is shown, counted and selected has to be the same books.
   const query: BooksQuery = {
-    ...(kind === 'author' ? { author: id } : kind === 'series' ? { series: id } : { shelf: id }),
-    ...filterQuery(search, me),
+    ...(search.series !== undefined ? { series: search.series } : {}),
+    ...(search.author ? { author: search.author.toLowerCase() } : {}),
+    ...(search.shelf ? { shelf: search.shelf.toLowerCase() } : {}),
+    ...(search.whose ? { whose: search.whose } : {}),
+    ...filterQuery(search, me, search.whose),
   };
   const books = useInfiniteQuery({
     ...libraryPagesOptions(sort, query),

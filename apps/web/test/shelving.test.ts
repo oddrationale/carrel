@@ -108,7 +108,9 @@ async function open(
       searched.push(at);
       const from = Number(searchParams.get('passageBooksOffset') ?? 0);
       return json({
-        books: [],
+        series: [{ name: 'Tides', bookCount: 2 }],
+        // (A series that is found has its books among those found.)
+        books: searchParams.get('q') === 'tides' ? books.slice(0, 2) : [],
         passages: hits.map((b) => ({
           bookId: b.id,
           bookTitle: b.title,
@@ -122,6 +124,7 @@ async function open(
         passageBooks: hits.slice(from, from + 20),
       });
     }
+    if (pathname.endsWith('/series')) return json({ items: [{ name: 'Tides', bookCount: 2 }] });
     if (pathname.endsWith('/books')) {
       const shelf = searchParams.get('shelf');
       const items = shelf ? books.filter((b) => onShelf.get(shelf)?.includes(b.id)) : books;
@@ -202,6 +205,28 @@ test('choosing goes along to other views, and Cancel goes back to the shelf', as
     expect(where(page).get('add')).toBeNull();
     expect(await page.getByTestId('selection-bar').count()).toBe(0);
     expect(sent).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('choosing goes on through a series found by searching, and through the lists', async () => {
+  const { page, close } = await open(`/?shelf=${MINE}`);
+  try {
+    await chooseFor(page, 'At sea');
+    await tick(page, 'Breakers');
+    await page.getByTestId('library-search').fill('tides');
+    await page.getByRole('link', { name: 'Tides 2 books' }).click();
+    await page.getByRole('heading', { name: /^Tides/ }).waitFor();
+    await page.getByRole('heading', { name: 'Choose books for At sea' }).waitFor();
+    expect(where(page).get('add')).toBe(MINE);
+    expect(await page.getByTestId('selected-count').textContent()).toBe('1 selected');
+    for (const name of ['Series', 'Authors', 'Shelves']) {
+      await page.getByRole('main').getByRole('link', { name, exact: true }).first().click();
+      await expect.poll(() => where(page).get('view')).toBe(name.toLowerCase());
+      expect(where(page).get('add')).toBe(MINE);
+      expect(await page.getByTestId('selected-count').textContent()).toBe('1 selected');
+    }
   } finally {
     await close();
   }

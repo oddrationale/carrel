@@ -157,12 +157,15 @@ async function open(
     if (pathname.endsWith('/search-books')) return json({ items: BOOKS.slice(0, 2), total: 2 });
     if (pathname.endsWith('/books')) {
       asked.push(searchParams);
+      // (The shelf of this id has only the first of them.)
+      const shelf = searchParams.get('shelf');
       const has = searchParams.get('has')?.split(',') ?? [];
       const lacks = searchParams.get('lacks')?.split(',') ?? [];
       const series = searchParams.get('series');
       const items = BOOKS.filter(
         (b: (typeof BOOKS)[number] & { series?: { name: string; index: number } }) =>
           (!series || b.series?.name === series) &&
+          (shelf !== MINE || !series || b === BOOKS[0]) &&
           has.every((f) => b.formats.includes(f as BookFormat)) &&
           !lacks.some((f) => b.formats.includes(f as BookFormat)),
       );
@@ -445,6 +448,28 @@ test('a series is listed, opens in its own order and can be selected as a whole'
     expect(await page.getByTestId('selected-count').textContent()).toBe('2 selected');
   } finally {
     await close();
+  }
+}, 30_000);
+
+test('a saved view that narrows in several ways shows, counts and selects only those books', async () => {
+  // (The app doesn't make such a view itself, but the API takes one.)
+  const filters = { series: 'Tides', shelf: MINE, author: id(20), whose: 'mine' as const };
+  const whole = await open(
+    `/?series=Tides&shelf=${MINE}&author=${id(20)}&whose=mine&saved=${id(41)}`,
+    { saved: [view(1, 'Tides at sea', filters)] },
+  );
+  try {
+    await rows(whole.page, 1);
+    const last = whole.asked.at(-1)!;
+    expect(
+      Object.fromEntries(['series', 'shelf', 'author', 'whose'].map((k) => [k, last.get(k)])),
+    ).toEqual(filters);
+    await whole.page.getByRole('heading', { name: 'Tides · 1' }).waitFor();
+    await whole.page.getByRole('button', { name: 'Select', exact: true }).click();
+    await whole.page.getByRole('button', { name: 'Select all 1' }).click();
+    expect(await whole.page.getByTestId('selected-count').textContent()).toBe('1 selected');
+  } finally {
+    await whole.close();
   }
 }, 30_000);
 

@@ -1,6 +1,6 @@
 ---
 name: flashcards
-description: Make flashcards from a book in the user's Carrel library and add them to the book's deck. Use when the user asks for flashcards, study cards or spaced-repetition cards from a book or chapter, wants to remember something they read, or wants existing cards improved.
+description: Make flashcards from a book in the user's Carrel library and add them to the book's deck. Use when the user asks for flashcards, study cards or spaced-repetition cards from a book or chapter, wants to remember something they read, wants existing cards improved, or wants to be quizzed on their cards.
 ---
 
 # Flashcards from a book
@@ -37,6 +37,10 @@ Write cards the user will still be glad to see in a year: few, small, clear, and
 
 ## Improving existing cards
 
-When the user says a card is confusing or keeps failing, read it with `get_deck`, reword it with `update_card` (the schedule is kept), and split it by adding new cards if it holds more than one fact. Suspend a card with `update_card` when it isn't worth keeping.
+When the user says a card is confusing or keeps failing, read it with `get_deck`, reword it with `update_card` (the schedule is kept), and split it by adding new cards if it holds more than one fact. Suspend a card with `update_card` when it isn't worth keeping. Delete cards with `delete_cards` only when the user asks for that: it can't be undone.
+
+## Reviewing with the user
+
+When the user wants to be quizzed, get a card with `review_next` and ask only its question. After they answer, show the card's answer, say briefly what was right or missing, and suggest a grade: again (they didn't know it), hard, good or easy. Record the grade they choose with `grade_card`, which answers with the next card. Never grade a card they haven't answered. If a grade was wrong, `undo_last_review` takes it back. Stop when they want to stop.
 
 If the write tools are missing, the connection can only read. Show the cards in your answer and say that adding them needs a “Full access” connection: disconnect in Carrel (Settings, Connections) and connect again.

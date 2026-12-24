@@ -32,4 +32,8 @@ export const scopeDetail = (scope: 'read' | 'write', runsServer: boolean) =>
 
 /** Over the lines that some of the Recent changes keep after the first (TokenActivityItem.summary): what they list. */
 export const detailsLabel = (tool: string) =>
-  tool === 'delete_shelf' ? 'What was on it' : 'Which books';
+  tool === 'delete_shelf'
+    ? 'What was on it'
+    : tool === 'delete_cards'
+      ? 'What was on them'
+      : 'Which books';

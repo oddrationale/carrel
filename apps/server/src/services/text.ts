@@ -3,7 +3,7 @@
  * time. Works on the text index (`text_segments`): an ebook's paragraphs, or the lines of an
  * audiobook's transcript. A chapter is a run of paragraphs with the same chapter label, in book order.
  */
-import type { CardSource, Edition } from '@carrel/shared';
+import type { CardSource, Edition, Locator } from '@carrel/shared';
 import type { AppCtx, PersonCtx } from './context.js';
 import { editionInLibrary } from './access.js';
 import { badRequest, notFound } from '../lib/http.js';
@@ -200,6 +200,33 @@ export async function cardSource(
         ? { editionId, audioMs: p.startMs }
         : { editionId, href: p.href, para: p.para },
   };
+}
+
+export interface Place {
+  locator: Locator;
+  fraction: number;
+  label: string;
+}
+
+/** A chapter's start, or a paragraph in it, as a place to go on from. */
+export async function textPlace(
+  ctx: PersonCtx,
+  editionId: string,
+  chapter: number,
+  paragraph = 1,
+): Promise<Place> {
+  const chapters = await textChapters(ctx, editionId);
+  if (!chapters.length)
+    throw badRequest('Carrel can’t read the text of this edition, so it has no chapters here.');
+  const c = findChapter(chapters, chapter);
+  const { label, locator } = await cardSource(ctx, editionId, chapters, chapter, paragraph);
+  const [r] = await ctx.sql<{ before: number }[]>`
+    with p as (${numbered(ctx, editionId)})
+    select coalesce(sum(len), 0)::float8 as before from p where chapter = ${chapter} and n < ${paragraph}`;
+  const fraction = c.start + (r!.before / (c.characters || 1)) * (c.end - c.start);
+  // The reader opens an href at the top of that document, and a place inside it by the fraction alone.
+  const { para, href, ...at } = locator!;
+  return { label, fraction, locator: { ...at, fraction, ...(para === 0 && href ? { href } : {}) } };
 }
 
 // ---------------------------------------------------------------------------- links into the app

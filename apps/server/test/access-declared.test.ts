@@ -13,6 +13,7 @@ import { toolNeeds, type ToolEnv } from '../src/mcp/env.js';
 import { registerBookTools } from '../src/mcp/book-tools.js';
 import { registerReadTools } from '../src/mcp/read-tools.js';
 import { registerSharingTools } from '../src/mcp/sharing-tools.js';
+import { registerStudyTools } from '../src/mcp/study-tools.js';
 import { registerWriteTools } from '../src/mcp/write-tools.js';
 import { libraryHome } from '../src/services/books.js';
 import { checkRunsServer, inLibrary } from '../src/services/access.js';
@@ -120,6 +121,7 @@ describe('agent tools', () => {
     registerWriteTools(env);
     registerBookTools(env);
     registerSharingTools(env);
+    registerStudyTools(env);
     return seen;
   };
   const names = (role: 'owner' | 'member', scope: 'read' | 'write') =>
@@ -170,13 +172,16 @@ describe('agent tools', () => {
       'add_transcript',
       'create_shelf',
       'create_upload_link',
+      'grade_card',
       'save_notes',
       'scan_library',
       'update_notes',
     ]);
     expect(kinds.replaces.sort()).toEqual([
       'back_up',
+      'delete_cards',
       'delete_for_good',
+      'delete_notes',
       'delete_shelf',
       'move_into_book',
       'move_to_trash',
@@ -188,8 +193,10 @@ describe('agent tools', () => {
       'separate_edition',
       'set_book_sharing',
       'set_edition_sharing',
+      'set_place',
       'settle_needs_a_look',
       'stop_job',
+      'undo_last_review',
       'update_book',
       'update_card',
       'update_edition',
@@ -213,11 +220,14 @@ describe('agent tools that can’t be undone or that others notice', () => {
       registerWriteTools,
       registerBookTools,
       registerSharingTools,
+      registerStudyTools,
     ])
       register(env(seen));
     const asks = [...seen].filter(([, s]) => s._meta?.['anthropic/requiresUserInteraction']);
     expect(asks.map(([name]) => name).sort()).toEqual([
+      'delete_cards',
       'delete_for_good',
+      'delete_notes',
       'remove_edition',
       'remove_replaced_audio',
       'set_book_sharing',

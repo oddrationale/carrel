@@ -24,6 +24,7 @@ import {
   addDerivedVersion,
   createDerived,
   getDerived,
+  patchDerived,
   putAlignment,
   putTranscript,
 } from '../services/derived.js';
@@ -37,7 +38,7 @@ import {
 } from '../services/library-jobs.js';
 import { KEEP_MANUAL, requestBackup } from '../services/backups.js';
 import { requestScan } from '../services/sources.js';
-import { addCard, cardsChanged, deckOfBook, patchCard } from '../services/study.js';
+import { addNewCards, cardsChanged, patchCard } from '../services/study.js';
 import { recordActivity, signLink } from '../services/tokens.js';
 import { discardUpload, getUpload } from '../services/uploads.js';
 import {
@@ -160,29 +161,15 @@ export function registerWriteTools(env: ToolEnv) {
             c.chapter ? await cardSource(ctx, e.id, chapters, c.chapter, c.paragraph) : undefined,
           );
       }
-      const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-      const have = new Set((await deckOfBook(ctx, a.book_id)).cards.map((c) => norm(c.question)));
-      const ids: string[] = [];
-      let skipped = 0;
-      await ctx.sql.begin(async (tx) => {
-        const q = { ...ctx, sql: tx as unknown as typeof ctx.sql };
-        for (const [i, c] of a.cards.entries()) {
-          if (have.has(norm(c.question))) {
-            skipped++;
-            continue;
-          }
-          have.add(norm(c.question));
+      const { ids, deck } = await addNewCards(
+        ctx,
+        a.book_id,
+        a.cards.map(({ question, answer }, i) => {
           const source = sources[i];
-          const card = await addCard(q, {
-            bookId: a.book_id,
-            question: c.question,
-            answer: c.answer,
-            ...(source ? { source } : {}),
-          });
-          ids.push(card.id);
-        }
-      });
-      const { deck } = await deckOfBook(ctx, a.book_id);
+          return { question, answer, ...(source ? { source } : {}) };
+        }),
+      );
+      const skipped = a.cards.length - ids.length;
       if (ids.length) {
         cardsChanged(ctx, { bookId: a.book_id });
         await noteChange(env, 'add_cards', `Added ${count(ids.length, 'card')}`, a.book_id);
@@ -504,10 +491,15 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Update a summary or notes',
       description:
-        'Save a new version of a summary or notes. The old version is kept, and the user can go back to it.',
+        'Save a new version of a summary or notes, give it another title, or both. The old version is kept, and the user can go back to it.',
       input: z.object({
         item_id: uuid.describe('An item_id from get_book'),
-        markdown: z.string().min(1).max(500_000),
+        markdown: z
+          .string()
+          .min(1)
+          .max(500_000)
+          .optional()
+          .describe('The whole new text. Leave it out to change only the title'),
         title: z.string().trim().min(1).max(500).optional(),
         model,
         cost_usd: cost,
@@ -519,6 +511,18 @@ export function registerWriteTools(env: ToolEnv) {
       const before = await getDerived(ctx, a.item_id);
       if (!/^(markdown|md|text)$/.test(before.format))
         throw badRequest('That item isn’t text that can be rewritten.');
+      if (a.markdown === undefined) {
+        if (!a.title) throw badRequest('Give the new text, the new title, or both.');
+        const d = await patchDerived(ctx, a.item_id, { title: a.title });
+        if (d.title !== before.title)
+          await noteChange(
+            env,
+            'update_notes',
+            `Renamed ${quoted(before.title)} to ${quoted(d.title)}`,
+            d.bookId,
+          );
+        return `It’s called ${quoted(d.title)} now; it was ${quoted(before.title)}.`;
+      }
       const d = await addDerivedVersion(ctx, a.item_id, {
         format: 'markdown',
         body: a.markdown,

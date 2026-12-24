@@ -420,6 +420,16 @@ export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
   list_needs_a_look: () => ({ args: {}, other: 'nothing' }),
   settle_needs_a_look: (l) => ({ args: { item_id: l.look, as: 'leave_as_is' }, other: 'error' }),
   stop_job: (l) => ({ args: { job_id: l.job }, other: 'error' }),
+  review_next: () => ({ args: {}, other: 'nothing' }),
+  grade_card: (l) => ({ args: { card_id: l.card, rating: 'good' }, other: 'error' }),
+  // (Nobody reviewed it just now. agent-study.test.ts does.)
+  undo_last_review: (l) => ({ args: { card_id: l.card }, other: 'error', own: 'error' }),
+  delete_cards: (l) => ({ args: { card_ids: [l.card] }, other: 'error' }),
+  delete_notes: (l) => ({
+    args: { item_id: l.notes, version: 'all' },
+    other: 'error',
+  }),
+  set_place: (l) => ({ args: { edition_id: l.ebook, percent: 50 }, other: 'error' }),
   scan_library: () => ({ args: {}, other: 'error' }),
   back_up: () => ({ args: {}, other: 'error' }),
 };

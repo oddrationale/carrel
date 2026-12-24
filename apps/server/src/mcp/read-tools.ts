@@ -12,7 +12,7 @@ import {
 import { listAuthors, listShelves } from '../services/catalog.js';
 import { getDerived } from '../services/derived.js';
 import { search } from '../services/search.js';
-import { deckOfBook, listDecks, studySummary } from '../services/study.js';
+import { deckOfBook, listDecks, studyStats, studySummary } from '../services/study.js';
 import { signLink } from '../services/tokens.js';
 import {
   appLink,
@@ -424,16 +424,26 @@ export function registerReadTools(env: ToolEnv) {
     'list_decks',
     {
       title: 'List flashcard decks',
-      description: 'Every book with flashcards: how many, how many are due today and new.',
+      description:
+        'Every book with flashcards: how many, how many are due today and new. And how the reviews go.',
       input: z.object({}),
     },
-    async () =>
-      (await listDecks(ctx))
-        .map(
+    async () => {
+      const decks = await listDecks(ctx);
+      if (!decks.length) return 'No flashcards yet.';
+      const s = await studyStats(ctx);
+      return [
+        ...decks.map(
           (d) =>
             `- ${quoted(d.bookTitle ?? d.title)}: ${count(d.total, 'card')}, ${d.due} due, ${d.new} new · deck_id: ${d.id} · book_id: ${d.bookId}`,
-        )
-        .join('\n') || 'No flashcards yet.',
+        ),
+        `Reviews: ${s.reviewsToday} today, ${s.reviews30d} in 30 days${s.retentionSamples ? `, ${percent(s.retention30d)} of the cards learned before were remembered` : ''}.`,
+        `Learned cards due on the next 7 days: ${s.forecast
+          .slice(0, 7)
+          .map((f) => f.count)
+          .join(', ')} (today first).`,
+      ].join('\n');
+    },
   );
 
   readTool(

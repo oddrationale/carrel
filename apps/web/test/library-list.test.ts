@@ -94,6 +94,8 @@ async function open(
     const { pathname, searchParams } = new URL(request.url());
     const method = request.method();
     const json = (body: unknown, status = 200) => answer(route, { status, json: body });
+    // (The live updates: nothing happens.)
+    if (pathname.endsWith('/events')) return;
     const oneView = pathname.match(/\/views\/([^/]+)$/);
     if (oneView) {
       const at = views.findIndex((v) => v.id === oneView[1]);
@@ -526,5 +528,58 @@ test('a shared book with files that only its owner sees says so in the list', as
     }
   } finally {
     delete (BOOKS[2] as { onlyYou?: number }).onlyYou;
+  }
+}, 30_000);
+
+test('after books are shared, the list says nothing of who sees them until the server does', async () => {
+  const { page, close } = await open('/?whose=mine');
+  try {
+    const row = (title: string) => page.getByTestId('book-row').filter({ hasText: title });
+    await row('Anchors').getByText('Only you').waitFor();
+    await page.route('**/api/v1/preview', (r) =>
+      answer(r, {
+        json: {
+          ask: true,
+          mark: 'mark-1',
+          effects: {
+            operation: 'setBookSharing',
+            shared: true,
+            undo: { how: 'opposite' },
+            books: [
+              {
+                id: BOOKS[0]!.id,
+                title: 'Anchors',
+                authors: [],
+                already: false,
+                hidden: [],
+                readAlongs: [],
+                files: [{ id: id(5), title: 'Anchors', label: 'EPUB', kind: 'ebook', opens: true }],
+              },
+            ],
+          },
+        },
+      }),
+    );
+    await page.route('**/api/v1/books/sharing', (r) => answer(r, { json: { failed: [] } }));
+    let reached!: () => void;
+    const again = new Promise<void>((done) => (reached = done));
+    await page.route('**/api/v1/books?**', async (r) => {
+      await again;
+      return answer(r, {
+        json: { items: [{ ...BOOKS[0], shared: true }, ...BOOKS.slice(1)], total: BOOKS.length },
+      });
+    });
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await row('Anchors').click();
+    await page.getByRole('button', { name: 'Share with everyone here…' }).click();
+    await page.getByTestId('sharing-yes').click();
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    await expect.poll(() => row('Anchors').innerText()).not.toMatch(/Only you|Everyone/);
+    // Nothing was changed about the others.
+    expect(await row('Breakers').innerText()).toContain('Only you');
+    reached();
+    await row('Anchors').getByText('Everyone').waitFor();
+  } finally {
+    await close();
   }
 }, 30_000);

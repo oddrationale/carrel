@@ -854,6 +854,10 @@
     background: var(--color-surface-2);
     outline: none;
   }
+  .menu [role='menuitem']:disabled {
+    background: none;
+    opacity: 0.5;
+  }
   .menu .danger {
     color: var(--color-danger);
   }

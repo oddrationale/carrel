@@ -1,5 +1,12 @@
-import { API_LEVEL, ApiError, createClient, createServerClock } from '@carrel/client';
+import {
+  askOvertakenAgain,
+  API_LEVEL,
+  ApiError,
+  createClient,
+  createServerClock,
+} from '@carrel/client';
 import { QueryClient } from '@tanstack/react-query';
+import { dated } from './how-sure';
 
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: () => void) {
@@ -39,10 +46,12 @@ const sameOrigin = {
 };
 
 /** Same-origin client; the httpOnly `carrel_session` cookie carries auth. */
-export const api = createClient({
-  ...sameOrigin,
-  onUnauthorized: () => onUnauthorized?.(),
-});
+export const api = dated(
+  createClient({
+    ...sameOrigin,
+    onUnauthorized: () => onUnauthorized?.(),
+  }),
+);
 
 /** The same, with something added to each request. */
 export const apiWith = (init: () => RequestInit) =>
@@ -53,7 +62,7 @@ export const apiWith = (init: () => RequestInit) =>
   });
 
 /** A route checking a session or warming data decides for itself what a failure means. */
-export const routeApi = createClient(sameOrigin);
+export const routeApi = dated(createClient(sameOrigin));
 
 export { ApiError };
 
@@ -73,6 +82,8 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+askOvertakenAgain(queryClient);
 
 /** Query keys in one place so invalidation stays honest. */
 export const qk = {

@@ -18,6 +18,7 @@ import { BookControl } from './BookControl';
 import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
 import { authorLine, pct } from '../lib/format';
+import { useListSays } from '../lib/how-sure';
 import { libraryHomeOptions } from '../lib/library-queries';
 import { useLibraries } from '../lib/libraries';
 import { useMedia } from '../lib/use-media';
@@ -65,7 +66,9 @@ export function BookList({ items, series }: { items: BookSummary[]; series?: boo
 
 /** That a shared book has files that nobody else sees yet, such as ones a scan added. */
 const OnlyYou = ({ book }: { book: BookSummary }) =>
-  book.onlyYou ? <span className="text-caption text-text">{onlyYouLine(book.onlyYou)}</span> : null;
+  useListSays()(book) && book.onlyYou ? (
+    <span className="text-caption text-text">{onlyYouLine(book.onlyYou)}</span>
+  ) : null;
 
 type Columns = ReturnType<typeof useColumns>;
 
@@ -140,6 +143,7 @@ function Row({
   series?: boolean;
 }) {
   const taken = useTaken(book);
+  const says = useListSays()(book);
   const p = book.progress;
   return (
     <BookControl
@@ -175,8 +179,9 @@ function Row({
         </span>
       ))}
       {columns.audience && (
-        <span className="truncate text-caption" title={audienceWord(book)}>
-          {audienceWord(book)}
+        // (Nothing while it isn't sure.)
+        <span className="truncate text-caption" title={says ? audienceWord(book) : undefined}>
+          {says && audienceWord(book)}
         </span>
       )}
       {columns.progress && (
@@ -203,8 +208,12 @@ function ShortRow({
   series?: boolean;
 }) {
   const taken = useTaken(book);
+  const says = useListSays()(book);
   const p = book.progress;
-  const facts = [...bookFacts(book, columns), ...(p ? [`${pct(p.fraction)}%`] : [])];
+  const facts = [
+    ...bookFacts(book, { ...columns, audience: columns.audience && says }),
+    ...(p ? [`${pct(p.fraction)}%`] : []),
+  ];
   return (
     <BookControl book={book} className="row row-tall" testId="book-row" row>
       <Cover book={book} variant="thumb" size="sm" className="w-10" />

@@ -1,9 +1,9 @@
+import type { Answer, Sure } from '@carrel/client';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 
 import { useSession } from '../session/SessionProvider';
 import { onPhone } from '.';
-import type { Answer, Sure } from './heard';
 
 /** The downloads of whoever is signed in. Renders again whenever something about them changes. */
 export function useOffline() {
@@ -32,7 +32,7 @@ export function useOpensHere(bookId: string | undefined): boolean | undefined {
   });
 }
 
-/** How sure it is who sees something of a book, by the answers that say so (heard.ts). Renders again when that changes. */
+/** How sure it is who sees something of a book, by the answers that say so (`createHowSure`). Renders again when that changes. */
 export function useHowSure(): (bookId: string, answers: readonly Answer[]) => Sure {
   const { catalog, howSure } = useSession().phone;
   const reachable = useSyncExternalStore(catalog.subscribe, () => catalog.reachable);

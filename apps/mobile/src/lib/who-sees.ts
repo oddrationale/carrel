@@ -7,15 +7,15 @@ import {
   isLastShared,
   LAST_SHARED,
   nobodyElseSees,
+  NOT_KNOWN,
   wasRefused,
   type BookDetail,
   type CarrelClient,
   type EditionSharing,
+  type HowSure,
   type OneShared,
   type PreviewResponse,
 } from '@carrel/client';
-
-import type { HowSure } from '../offline/heard';
 
 /** Something of this book is to be seen by others, and the person is asked first. */
 export interface Asked {
@@ -40,7 +40,7 @@ export interface WhoSeesOptions {
     | 'shareDerived'
     | 'hideDerived'
   >;
-  /** Until the server is asked again after it, nobody can say who sees the book (heard.ts). */
+  /** Until the server is asked again after it, nobody can say who sees the book (`createHowSure`). */
   change: HowSure['change'];
   /** It is the only file others can open in the book, and `note` says what can be done instead. */
   onLastShared: (note: string) => void;
@@ -50,8 +50,6 @@ export interface WhoSeesOptions {
 }
 
 export const STILL_BUSY = 'The last change is still on its way. Try again in a moment.';
-export const NOT_KNOWN =
-  'Your server didn’t answer, so it isn’t known whether this was done. The book’s page says it once there is an answer.';
 
 const message = (e: unknown) =>
   e instanceof ApiError

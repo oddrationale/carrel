@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { isGone } from '@carrel/client';
-import { shareMany, sharingWords, type ManyShared } from '@carrel/shared';
-import { api, errorMessage, queryClient } from '../lib/api';
+import { BOOKS_NOT_KNOWN, type BooksShared } from '@carrel/client';
+import { sharingWords } from '@carrel/shared';
+import { errorMessage, queryClient } from '../lib/api';
 import { plural } from '../lib/format';
 import {
   CHANGED_SINCE,
@@ -10,7 +10,7 @@ import {
   LOOK_AGAIN,
   lookAtSharing,
   PREVIEW_QUERY,
-  shareAsShown,
+  shareBooks,
   useReadDifferently,
   type SharingBook,
 } from '../lib/share-preview';
@@ -47,7 +47,7 @@ export function SharingDialog({
   const [running, setRunning] = useState(false);
   const [done, setDone] = useState<string[]>([]);
   const [now, setNow] = useState(0);
-  const [result, setResult] = useState<ManyShared | null>(null);
+  const [result, setResult] = useState<BooksShared | null>(null);
   const [problem, setProblem] = useState<string>();
   /** What was on screen when the person said yes: only that is shared. */
   const agreed = useRef(new Map<string, SharingBook>());
@@ -82,10 +82,7 @@ export function SharingDialog({
     setStopping(false);
     setRunning(true);
     setNow(done.length);
-    const r = await shareMany(ids, {
-      send: (some, givenUp) =>
-        share ? shareAsShown(some, agreed.current, givenUp) : api.shareBooks(some, false),
-      isGone,
+    const r = await shareBooks(ids, share ? agreed.current : undefined, {
       onProgress: (n) => setNow(done.length + n),
       stopped: () => stop.current,
     });
@@ -138,6 +135,12 @@ export function SharingDialog({
       </Dialog>
     );
 
+  const failed = result?.error !== undefined && (
+    <p className="text-danger" role="alert">
+      {result.unknown ? BOOKS_NOT_KNOWN : errorMessage(result.error)}
+    </p>
+  );
+
   if (result?.left.length && total > 1) {
     const left = titled(all.filter((b) => result.left.includes(b.id)));
     const what = share ? 'shared' : 'private again';
@@ -145,7 +148,11 @@ export function SharingDialog({
       <Dialog
         open
         onClose={onClose}
-        title={`${done.length} of ${plural(total, 'book')} ${done.length === 1 ? 'is' : 'are'} ${what}`}
+        title={
+          result.unknown
+            ? `It isn’t known whether all are ${what}`
+            : `${done.length} of ${plural(total, 'book')} ${done.length === 1 ? 'is' : 'are'} ${what}`
+        }
         footer={
           <>
             <span className="flex-1" />
@@ -164,12 +171,14 @@ export function SharingDialog({
         }
       >
         <div className="flex flex-col gap-3 text-body" data-testid="sharing-result">
-          {result.error !== undefined && (
-            <p className="text-danger" role="alert">
-              {errorMessage(result.error)}
-            </p>
-          )}
-          <p>{left.length === 1 ? 'This one is as it was:' : 'These are as they were:'}</p>
+          {failed}
+          <p>
+            {result.unknown
+              ? `${left.length === 1 ? 'This one' : 'These'} may not be done yet:`
+              : left.length === 1
+                ? 'This one is as it was:'
+                : 'These are as they were:'}
+          </p>
           <ul className="text-text-muted">
             {left.slice(0, 5).map((b) => (
               <li key={b.id} className="truncate">
@@ -254,11 +263,7 @@ export function SharingDialog({
           ) : (
             <EveryoneWillSee books={seen} />
           ))}
-        {result?.error !== undefined && (
-          <p className="text-danger" role="alert">
-            {errorMessage(result.error)}
-          </p>
-        )}
+        {failed}
       </div>
     </Dialog>
   );

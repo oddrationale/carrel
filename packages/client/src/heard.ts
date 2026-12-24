@@ -1,8 +1,8 @@
 /**
  * How sure it is who sees something. A kept copy never proves that: it can have been changed here since, on another
- * device, or by an agent while this phone was away. So "Only you" is only said plainly from an answer that Carrel gave
- * in this run of the app, asked for after the last change made here, and while the server can be reached. This is the
- * one place that says whether it is so.
+ * device, or by an agent while this one was away. So "Only you" is only said plainly from an answer that Carrel gave
+ * in this run of the app, asked for after the last change made here or heard of, and while the server can be reached.
+ * This is the one place that says whether it is so, for the web app and the Android app.
  */
 
 /** With an answer: when it was asked for. (It can be kept with the answer: in the next run it counts for nothing.) */
@@ -30,6 +30,10 @@ export const inWords = (label: string, sure: Sure): string =>
       ? `${label}, when last checked`
       : 'Not known until your server answers';
 
+/** After a change to one file of a book, or to one thing about it, that got no answer from Carrel. */
+export const NOT_KNOWN =
+  'Your server didn’t answer, so it isn’t known whether this was done. The book’s page says it once there is an answer.';
+
 export type HowSure = ReturnType<typeof createHowSure>;
 
 export function createHowSure({ isReached }: { isReached: () => boolean }) {
@@ -39,6 +43,9 @@ export function createHowSure({ isReached }: { isReached: () => boolean }) {
   const changed = new Map<string, number>();
   /** By book: how many changes are under way. */
   const changing = new Map<string, number>();
+  /** By book: when it was last heard that it was changed somewhere. */
+  const outdated = new Map<string, number>();
+  let allOutdated = 0;
   /** By what was asked about: the last time that no answer came. */
   const missed = new Map<string, number>();
   let revision = 0;
@@ -52,7 +59,10 @@ export function createHowSure({ isReached }: { isReached: () => boolean }) {
     /** Before something is asked, for the answer to carry. */
     ask: (): Heard => ({ run, at: ++at }),
     /** Asks about one thing. The answer says when it was asked for. */
-    about: async <T extends { id: string }>(id: string, ask: () => Promise<T>): Promise<T> => {
+    about: async <T extends object>(
+      id: string,
+      ask: () => Promise<T>,
+    ): Promise<T & { heard: Heard }> => {
       const heard: Heard = { run, at: ++at };
       try {
         return { ...(await ask()), heard };
@@ -78,13 +88,24 @@ export function createHowSure({ isReached }: { isReached: () => boolean }) {
         tell();
       }
     },
+    /**
+     * This book, or any, was changed somewhere, or can have been: what the server says of that was missed. Until it is
+     * asked again its answers are from before. (So whoever says this also asks.)
+     */
+    outdate(bookId?: string) {
+      at++;
+      if (bookId === undefined) allOutdated = at;
+      else outdated.set(bookId, at);
+      tell();
+    },
     /** Of something of this book that is said by these answers together. */
     sure(bookId: string, answers: readonly Answer[]): Sure {
       const times = answers.map(({ heard }) => (heard?.run === run ? heard.at : 0));
       const oldest = Math.min(...times);
       if (changing.get(bookId) || oldest < (changed.get(bookId) ?? 0)) return 'unknown';
       const unanswered = answers.some(({ id }, i) => (missed.get(id) ?? 0) > times[i]!);
-      return !oldest || unanswered || !isReached() ? 'kept' : 'now';
+      const before = oldest < Math.max(allOutdated, outdated.get(bookId) ?? 0);
+      return !oldest || before || unanswered || !isReached() ? 'kept' : 'now';
     },
     subscribe: (listener: () => void) => {
       listeners.add(listener);

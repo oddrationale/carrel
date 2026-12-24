@@ -1,6 +1,6 @@
-import { chromium, type Browser, type BrowserContextOptions } from 'playwright-core';
+import { chromium, type Browser, type BrowserContextOptions, type Locator } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite-plus';
-import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
+import { afterAll, beforeAll, expect, test, vi } from 'vite-plus/test';
 import { answer } from './answer';
 
 // Made-up data: Jo's shared book, with a file Sam added, one Lee added and Jo hid, and Jo's own notes.
@@ -16,7 +16,13 @@ const edition = (n: number, over: Record<string, unknown> = {}) => ({
   narrators: [],
   sizeBytes: 2_000_000,
   files: [
-    { id: id(n + 500), name: `voyage-${n}.epub`, sizeBytes: 2_000_000, mime: 'application/zip' },
+    {
+      id: id(n + 500),
+      name: `voyage-${n}.epub`,
+      sizeBytes: 2_000_000,
+      mime: 'application/zip',
+      url: '/none',
+    },
   ],
   bookId: id(10),
   ...over,
@@ -145,6 +151,8 @@ async function open(
     const request = route.request();
     const { pathname } = new URL(request.url());
     const json = (body: unknown, status = 200) => answer(route, { status, json: body });
+    // (The live updates: nothing happens.)
+    if (pathname.endsWith('/events')) return;
     // (A file is sent as it is, not as JSON.)
     if (pathname.endsWith('/uploads')) return json({ id: id(90), name: 'a.epub', sizeBytes: 4 });
     if (request.method() !== 'GET') {
@@ -1008,6 +1016,246 @@ test('an old link to a guide that has moved goes by the book it is in now', asyn
     await page.getByRole('button', { name: 'More actions' }).click();
     // Of the book it is in, which is shared: so it can be.
     await page.getByRole('menuitem', { name: 'Share with everyone here' }).waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+/** Where it says that, and nothing more. */
+const saying = (seen: Locator, who: string) =>
+  seen.filter({ hasText: new RegExp(`^\\s*Seen by:\\s*${who}\\s*$`) });
+/** One's own shared book with two files, one of them hidden. */
+const oneHidden = (hidden = true) => ({
+  ...book,
+  editions: [edition(40), edition(41, { format: 'pdf', title: 'Made-up maps', hidden })],
+  derived: [],
+});
+/** Answers when told to. */
+const later = () => {
+  let go!: () => void;
+  const told = new Promise<void>((done) => (go = done));
+  return { told, go };
+};
+
+test('after a change whose answer got lost, nothing says who sees the book until the server does', async () => {
+  const shown: Record<string, unknown> = oneHidden();
+  const { page, close } = await open(`/books/${id(10)}`, { shown });
+  try {
+    const row = page.getByTestId('edition-row').last();
+    const seen = row.getByTestId('seen-by');
+    await saying(seen, 'Only you').waitFor();
+    const reached = later();
+    // It is shown to everyone, and the connection goes before the answer is here.
+    await page.route('**/api/v1/preview', (r) => answer(r, { json: showingOf('everyone') }));
+    await page.route('**/api/v1/editions/*/hiding', (r) => {
+      Object.assign(shown, oneHidden(false));
+      return r.abort();
+    });
+    await page.route(`**/api/v1/books/${id(10)}`, async (r) => {
+      await reached.told;
+      return answer(r, { json: shown });
+    });
+    const more = row.getByRole('button', { name: /^More for/ });
+    const change = page.getByTestId('change-who-sees');
+    await more.click();
+    await change.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Show to everyone here' }).click();
+    await page.getByText(/it isn’t known whether this was done/).waitFor();
+    await saying(seen, 'Not known until your server answers').waitFor();
+    await page.getByText('Who sees this isn’t known until your server answers').waitFor();
+    const text = await page.getByRole('region', { name: 'Files' }).innerText();
+    expect(text).not.toMatch(/Only you|Everyone/);
+    // What nobody else can ever see is still said.
+    await saying(page.getByTestId('flashcards-row').getByTestId('seen-by'), 'Only you').waitFor();
+    // There is nothing to change while it isn't known how it is.
+    await more.click();
+    expect(await change.isDisabled()).toBe(true);
+    await page.keyboard.press('Escape');
+    reached.go();
+    await saying(seen, 'Everyone').waitFor();
+    await page.getByText('You share this with everyone here').waitFor();
+    await more.click();
+    expect(await change.isEnabled()).toBe(true);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('without a connection it says that it is from when it was last checked', async () => {
+  const { page, close } = await open(`/books/${id(10)}`, { shown: oneHidden() });
+  try {
+    const seen = page.getByTestId('edition-row').last().getByTestId('seen-by');
+    await saying(seen, 'Only you').waitFor();
+    await page.context().setOffline(true);
+    await saying(seen, 'Only you, when last checked').waitFor();
+    await page.getByText('Shared with everyone here, when last checked').waitFor();
+    await page.context().setOffline(false);
+    await saying(seen, 'Only you').waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('what is changed elsewhere, or can have been, is asked again, and until then it is from before', async () => {
+  const shown: Record<string, unknown> = oneHidden();
+  const { page, close } = await open(`/books/${id(10)}`, { shown });
+  try {
+    await page.addInitScript(() => {
+      class Stream extends EventTarget {
+        onopen?: () => void;
+        onerror?: () => void;
+        constructor() {
+          super();
+          Object.assign(window, { stream: this });
+        }
+        close() {}
+      }
+      Object.assign(window, { EventSource: Stream });
+    });
+    await page.reload();
+    const seen = page.getByTestId('edition-row').last().getByTestId('seen-by');
+    await saying(seen, 'Only you').waitFor();
+    let reached = later();
+    await page.route(`**/api/v1/books/${id(10)}`, async (r) => {
+      await reached.told;
+      return answer(r, { json: shown });
+    });
+
+    // On another device it is shown to everyone.
+    Object.assign(shown, oneHidden(false));
+    await page.evaluate((bookId) => {
+      const data = JSON.stringify({ reason: 'edition_changed', bookId });
+      (window as any).stream.dispatchEvent(new MessageEvent('library', { data }));
+    }, id(10));
+    await saying(seen, 'Only you, when last checked').waitFor();
+    reached.go();
+    await saying(seen, 'Everyone').waitFor();
+
+    // It is hidden again, and nothing is heard of that.
+    reached = later();
+    Object.assign(shown, oneHidden());
+    await page.evaluate(() => {
+      const { stream } = window as any;
+      stream.onerror();
+      Object.assign(window, { stream: null });
+    });
+    await saying(seen, 'Everyone, when last checked').waitFor();
+    await page.waitForFunction(() => (window as any).stream);
+    await page.evaluate(() => (window as any).stream.onopen());
+    reached.go();
+    await saying(seen, 'Only you').waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('what is changed elsewhere while the page is first loaded is asked for once more', async () => {
+  const shown: Record<string, unknown> = oneHidden();
+  const { page, close } = await open('/', { shown });
+  try {
+    await page.addInitScript(() => {
+      class Stream extends EventTarget {
+        constructor() {
+          super();
+          Object.assign(window, { stream: this });
+        }
+        close() {}
+      }
+      Object.assign(window, { EventSource: Stream });
+    });
+    const answers = [later(), later()];
+    let asked = 0;
+    await page.route(`**/api/v1/books/${id(10)}`, async (r) => {
+      const before = { ...shown };
+      await answers[asked++]?.told;
+      return answer(r, { json: before });
+    });
+    await page.goto(`${url}/books/${id(10)}`);
+    await page.waitForFunction(() => (window as any).stream);
+    await vi.waitFor(() => expect(asked).toBe(1));
+    // It is shown to everyone, and there is more news about it, before there was any answer.
+    Object.assign(shown, oneHidden(false));
+    await page.evaluate((bookId) => {
+      for (const reason of ['edition_changed', 'derived_changed', 'imported']) {
+        const data = JSON.stringify({ reason, bookId });
+        (window as any).stream.dispatchEvent(new MessageEvent('library', { data }));
+      }
+    }, id(10));
+    expect(asked).toBe(1);
+    answers[0]!.go();
+    const seen = page.getByTestId('edition-row').last().getByTestId('seen-by');
+    await saying(seen, 'Only you, when last checked').waitFor();
+    await vi.waitFor(() => expect(asked).toBe(2));
+    answers[1]!.go();
+    await saying(seen, 'Everyone').waitFor();
+    await page.getByTestId('edition-row').last().getByRole('button', { name: /^More/ }).click();
+    expect(await page.getByTestId('change-who-sees').isEnabled()).toBe(true);
+    await page.waitForLoadState('networkidle');
+    expect(asked).toBe(2);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('while who sees one file is being changed, no other file can be asked about', async () => {
+  const { page, close } = await open(`/books/${id(10)}`, { shown: oneHidden() });
+  try {
+    const answered = later();
+    await page.route('**/api/v1/editions/*/hiding', async (r) => {
+      await answered.told;
+      return answer(r, { status: 409, json: { error: { code: 'last_shared', message: 'No.' } } });
+    });
+    const change = page.getByTestId('change-who-sees');
+    const more = page.getByTestId('edition-row').getByRole('button', { name: /^More for/ });
+    // While the question about one is on its way, the other can't be changed either.
+    const looked = later();
+    await page.route('**/api/v1/preview', async (r) => {
+      await looked.told;
+      return answer(r, { json: showingOf('everyone') });
+    });
+    await more.last().click();
+    await change.click();
+    await more.first().click();
+    expect(await change.isDisabled()).toBe(true);
+    await page.keyboard.press('Escape');
+    looked.go();
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+
+    await more.first().click();
+    await change.click();
+    await more.last().click();
+    await page.getByRole('menuitem', { name: 'Show to everyone here' }).waitFor();
+    expect(await change.isDisabled()).toBe(true);
+    // (The arrows go past it.)
+    await page.getByRole('menuitem', { name: 'Download' }).focus();
+    await page.keyboard.press('ArrowDown');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toContain(
+      'Move to Study',
+    );
+    await page.keyboard.press('Escape');
+    answered.go();
+    await page.getByRole('dialog', { name: 'Stop sharing “A Made-up Voyage”?' }).waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('stopping to share a book is only done when Carrel says so', async () => {
+  const { page, close } = await open(`/books/${id(10)}`);
+  try {
+    // Something between the browser and Carrel answers instead, even with the same words.
+    let carrels = false;
+    await page.route('**/api/v1/books/sharing', (r) =>
+      carrels ? answer(r, { json: { failed: [] } }) : r.fulfill({ json: { failed: [] } }),
+    );
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByTestId('share-book').click();
+    const dialog = page.getByRole('dialog', { name: 'Stop sharing “A Made-up Voyage”?' });
+    await dialog.getByTestId('sharing-yes').click();
+    await dialog.getByText(/it isn’t known whether this was done/).waitFor();
+    carrels = true;
+    await dialog.getByTestId('sharing-yes').click();
+    await dialog.waitFor({ state: 'detached' });
   } finally {
     await close();
   }

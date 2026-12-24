@@ -1,13 +1,18 @@
-import { ApiError, editionSeenBy, type BookDetail, type OneShared } from '@carrel/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { shareBooks } from '../../mobile/src/lib/share-books';
 import {
-  createWhoSees,
+  ApiError,
+  createHowSure,
+  editionSeenBy,
+  inWords,
   NOT_KNOWN,
-  STILL_BUSY,
-  type WhoSeesOptions,
-} from '../../mobile/src/lib/who-sees';
-import { createHowSure, inWords, type Answer } from '../../mobile/src/offline/heard';
+  shareBooks,
+  type Answer,
+  type BookDetail,
+  type OneShared,
+} from '@carrel/client';
+import { QueryObserver } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { queryClient } from '../../mobile/src/api/query-client';
+import { createWhoSees, STILL_BUSY, type WhoSeesOptions } from '../../mobile/src/lib/who-sees';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk } from './folder-disk';
 import { makeServer, offline } from './phone-server';
@@ -212,6 +217,40 @@ describe('who sees a file, by what the phone has heard', () => {
     expect(said()).toBe('Everyone');
   });
 
+  it('is asked for once more when it was changed elsewhere before the first answer came', async () => {
+    // (As on the page of a book that isn't on the phone, and as `ServerEvents` says that there is news.)
+    const answers: ((book: BookDetail) => void)[] = [];
+    const slow = { book: () => new Promise<BookDetail>((resolve) => answers.push(resolve)) };
+    const queryKey = ['me', 'book', 'moby'];
+    const news = () => {
+      phone.howSure.outdate('moby');
+      void queryClient.invalidateQueries({ queryKey: ['me', 'book'] });
+    };
+    const stop = new QueryObserver(queryClient, {
+      queryKey,
+      queryFn: () => phone.book(slow, 'moby'),
+    }).subscribe(({ data }) => data && (page = data));
+    try {
+      const before = server.books.get('moby')!;
+      const after = book(false);
+      for (let i = 0; i < 5; i++) news();
+      await soon();
+      expect(answers).toHaveLength(1);
+      answers[0]!(before);
+      await soon();
+      expect(said()).toBe(LAST_CHECKED);
+      expect(answers).toHaveLength(2);
+      answers[1]!(after);
+      await soon();
+      expect(said()).toBe('Everyone');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(answers).toHaveLength(2);
+    } finally {
+      stop();
+      queryClient.clear();
+    }
+  });
+
   it('keeps nothing of this with the book', async () => {
     await look();
     expect(page.heard).toBeDefined();
@@ -231,10 +270,19 @@ it('is as sure as the oldest of the answers that say it together, and about that
     async () => ({ id: 'moby' }),
   );
   expect(howSure.sure('moby', [{ ...book, heard: { ...heard!, at: 1000 } }])).toBe('kept');
+  // Somewhere else something was changed: about one book, or it isn't known what.
+  howSure.outdate('emma');
+  expect(howSure.sure('emma', [book])).toBe('kept');
+  expect(howSure.sure('moby', [book, item])).toBe('now');
+  howSure.outdate();
+  expect(howSure.sure('moby', [book, item])).toBe('kept');
+  expect(howSure.sure('moby', [await about('moby'), item])).toBe('kept');
+  const again = await about('summary');
+  expect(howSure.sure('moby', [await about('moby'), again])).toBe('now');
   await howSure.change(['moby', 'emma'], async () => {});
-  expect(howSure.sure('moby', [await about('moby'), item])).toBe('unknown');
+  expect(howSure.sure('moby', [await about('moby'), again])).toBe('unknown');
   expect(howSure.sure('emma', [{ id: 'emma' }])).toBe('unknown');
-  expect(howSure.sure('other', [book])).toBe('now');
+  expect(howSure.sure('other', [again])).toBe('now');
   expect(howSure.sure('moby', [await about('moby'), await about('summary')])).toBe('now');
   // Two at once: it isn't known until both have ended.
   let end!: () => void;
@@ -253,6 +301,10 @@ describe('sharing whole books', () => {
     const before = howSure.ask();
     const sureOf = (id: string) => howSure.sure(id, [{ id: 'library', heard: before }]);
     const during: string[] = [];
+    const onLate = vi.fn(() => void sure.push(howSure.sure(ids[0]!, [answer()])));
+    /** What an answer that is asked for then says. */
+    const sure: string[] = [];
+    const answer = () => ({ id: 'library', heard: howSure.ask() });
     const result = await shareBooks(
       {
         previewChange: () => Promise.reject(new Error('not asked')),
@@ -263,9 +315,9 @@ describe('sharing whole books', () => {
       },
       ids,
       true,
-      { shown: null, change: howSure.change, onProgress: () => {}, stopped: () => false },
+      { shown: null, change: howSure.change, onLate, onProgress: () => {}, stopped: () => false },
     );
-    return { during, result, after: ids.map(sureOf) };
+    return { during, result, after: ids.map(sureOf), late: () => sure };
   };
   const refuse = (status: number, code: string) => () =>
     Promise.reject(new ApiError(status, code, ''));
@@ -294,6 +346,24 @@ describe('sharing whole books', () => {
       const { result, after } = await waiting;
       expect(result).toMatchObject({ left: ['b0'], unknown: true });
       expect(after).toEqual(['unknown']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says so when an answer comes after all, and then the server can be asked how it is', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer!: () => void;
+      const waiting = run(() => new Promise((r) => (answer = () => r({ failed: [] }))));
+      await vi.advanceTimersByTimeAsync(60_000);
+      const { late } = await waiting;
+      expect(late()).toEqual([]);
+      answer();
+      await soon();
+      expect(late()).toEqual(['now']);
+      // One that is in time is asked about by whoever shares.
+      expect((await run(async () => ({ failed: [] }))).late()).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

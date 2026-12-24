@@ -5,6 +5,7 @@ import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
 import { ProgressBar } from './ui';
 import { authorLine, pct } from '../lib/format';
+import { useListSays } from '../lib/how-sure';
 
 export function Formats({
   book,
@@ -23,17 +24,12 @@ export function Formats({
 
 /**
  * After the author: that everyone here sees this book. Others' books say whose they are; one's own only have the
- * sign, unless there's room (`full`), since they can be many.
+ * sign, unless there's room (`full`), since they can be many. Nothing while it isn't sure.
  */
-export function SharedMark({
-  book,
-  full = false,
-}: {
-  book: Pick<BookSummary, 'shared' | 'sharedBy'>;
-  full?: boolean;
-}) {
+export function SharedMark({ book, full = false }: { book: BookSummary; full?: boolean }) {
+  const says = useListSays()(book);
   const line = sharedLine(book);
-  if (!line) return null;
+  if (!line || !says) return null;
   return (
     <span
       className="relative ml-2 inline-flex max-w-[60%] flex-none items-center gap-1"

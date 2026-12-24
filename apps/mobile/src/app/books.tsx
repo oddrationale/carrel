@@ -99,8 +99,8 @@ export default function BooksScreen() {
     whose?: BooksQuery['whose'];
   }>();
   const { title, author, whose } = params;
-  // (A link may have it in capitals. The server's ids have none, and they are compared.)
-  const shelf = params.shelf?.toLowerCase();
+  // (A link may have it in capitals, and the server's ids, which it's compared with, have none. Or twice: a list.)
+  const shelf = typeof params.shelf === 'string' ? params.shelf.toLowerCase() : undefined;
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
   const prefs = useBooksPrefs();

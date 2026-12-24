@@ -55,6 +55,7 @@ import {
 } from '@carrel/shared';
 import { ShelfChoices } from '../components/ShelfChoices';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
+import { useShareChoice } from '../lib/share-choice';
 import { Cover } from '../components/Cover';
 import { AddFileDialog } from '../components/AddFileDialog';
 import { BookPicker } from '../components/BookPicker';
@@ -1157,14 +1158,17 @@ function StudySection({ book }: { book: BookDetail }) {
   const { companions } = splitEditions(book.editions);
   const items = (book.derived ?? []).filter(isReadableDerived);
   const [adding, setAdding] = useState(false);
-  const [share, setShare] = useState(false);
-  const closeAdding = () => (setAdding(false), setShare(false));
+  const tick = useShareChoice();
+  const closeAdding = () => (setAdding(false), tick.clear());
   const [removing, setRemoving] = useState<Edition | null>(null);
   const qc = useQueryClient();
   const say = useSnack();
   const add = useMutation({
-    mutationFn: (picked: BookSummary[]) =>
-      api.moveIntoBook(book.id, { bookIds: picked.map((b) => b.id), ...(share ? { share } : {}) }),
+    mutationFn: (picked: BookSummary[]) => {
+      const bookIds = picked.map((b) => b.id);
+      const share = !!book.shared && tick.isFor(bookIds, book.id);
+      return api.moveIntoBook(book.id, { bookIds, ...(share ? { share } : {}) });
+    },
     onSuccess: (_b, picked) => {
       if (picked.some((b) => b.id === audio.getSnapshot().book?.id)) audio.close();
       closeAdding();
@@ -1251,7 +1255,21 @@ function StudySection({ book }: { book: BookDetail }) {
             Workbooks, guides and other books that go with this one. They move here and leave the
             list of books. You can make each a book of its own again.
             {picked.length > 0 && (
-              <MovedSharing from={picked} into={book} share={share} onShare={setShare} />
+              <MovedSharing
+                from={picked}
+                into={book}
+                share={tick.isFor(
+                  picked.map((b) => b.id),
+                  book.id,
+                )}
+                onShare={(on) =>
+                  tick.set(
+                    on,
+                    picked.map((b) => b.id),
+                    book.id,
+                  )
+                }
+              />
             )}
           </>
         )}
@@ -1261,7 +1279,6 @@ function StudySection({ book }: { book: BookDetail }) {
         multiple
         busy={add.isPending}
         onPick={(picked) => add.mutate(picked)}
-        onPickedChange={() => setShare(false)}
       />
     </section>
   );
@@ -1279,17 +1296,17 @@ function MoveIntoDialog({
 }) {
   const [into, setInto] = useState<BookSummary | null>(null);
   const [as, setAs] = useState<'companion' | 'full'>('companion');
-  const [share, setShare] = useState(false);
+  const tick = useShareChoice();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const say = useSnack();
-  const close = () => (setInto(null), setShare(false), onClose());
+  const close = () => (setInto(null), tick.clear(), onClose());
   const move = useMutation({
     mutationFn: (target: BookSummary) =>
       api.moveIntoBook(target.id, {
         bookIds: [book.id],
         as,
-        ...(share && target.shared ? { share } : {}),
+        ...(target.shared && tick.isFor([book.id], target.id) ? { share: true } : {}),
       }),
     onSuccess: async (_b, target) => {
       if (audio.getSnapshot().book?.id === book.id) audio.close();
@@ -1321,11 +1338,7 @@ function MoveIntoDialog({
         title={into ? `Move into “${into.title}”?` : ''}
         footer={
           <>
-            <button
-              type="button"
-              className="btn btn-text"
-              onClick={() => (setInto(null), setShare(false))}
-            >
+            <button type="button" className="btn btn-text" onClick={() => setInto(null)}>
               Choose another
             </button>
             <span className="flex-1" />
@@ -1373,7 +1386,12 @@ function MoveIntoDialog({
         </fieldset>
         {into && (
           <p className="mt-4 text-caption empty:hidden">
-            <MovedSharing from={[book]} into={into} share={share} onShare={setShare} />
+            <MovedSharing
+              from={[book]}
+              into={into}
+              share={tick.isFor([book.id], into.id)}
+              onShare={(on) => tick.set(on, [book.id], into.id)}
+            />
           </p>
         )}
       </Dialog>

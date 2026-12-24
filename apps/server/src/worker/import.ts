@@ -12,12 +12,11 @@ import {
   audienceOfEdition,
   fillsBook,
   followsBook,
-  mayFillBook,
   hiddenAtFirst,
   ownBook,
   ownNeedsLook,
 } from '../services/access.js';
-import { absInLibrary, bookFolderFor, writeBookJson } from '../services/library.js';
+import { absInLibrary, bookFolderFor, lockBooks, writeBookJson } from '../services/library.js';
 import { setBookAuthors } from '../services/catalog.js';
 import { ensureDeck } from '../services/study.js';
 import { publish } from '../lib/events.js';
@@ -170,22 +169,24 @@ const folderCoverOf = (unit: Unit): Parsed['cover'] =>
       }
     : undefined;
 
-/** A cover image that turned up beside a book of the viewer's that was imported without one. */
+/**
+ * A cover image that turned up beside a book of the viewer's that was imported without one. The folder's picture is of
+ * all its files, so every one of them has to be in one and the same edition, which may fill its book.
+ */
 async function addMissingCover(ctx: PersonCtx, unit: Unit): Promise<void> {
   const cover = folderCoverOf(unit);
   if (!cover) return;
-  const [b] = await ctx.sql<{ id: string; folder: string }[]>`
-    select b.id, b.folder from source_files s join editions e on e.id = s.edition_id
+  const paths = unit.files.map((f) => f.path);
+  const [b] = await ctx.sql<{ id: string; edition_id: string }[]>`
+    select b.id, e.id as edition_id from source_files s join editions e on e.id = s.edition_id
     join books b on b.id = e.book_id
-    where s.path = ${unit.files[0]!.path} and b.cover_path is null and b.deleted_at is null
-      and ${ownBook(ctx, 'b')} and ${fillsBook(ctx, 'e')}`;
+    where s.path = any(${paths}) and s.status = 'imported' and b.cover_path is null and b.deleted_at is null
+      and ${ownBook(ctx, 'b')} and ${fillsBook(ctx, 'e')}
+    group by b.id, e.id having count(*) = ${paths.length}`;
   if (!b) return;
   try {
-    const names = await writeCovers(ctx, absInLibrary(ctx.config.libraryDir, b.folder), cover);
-    if (!names) return;
-    await ctx.sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_aspect = ${names.aspect}, cover_from = ${unit.kind},
-      updated_at = now() where id = ${b.id}::uuid`;
-    await writeBookJson(ctx, b.id);
+    if (await coverFromEdition(ctx, b.id, b.edition_id, cover, unit.kind))
+      await writeBookJson(ctx, b.id);
   } catch (e) {
     log.warn('could not add a cover', { bookId: b.id, error: String(e) });
   }
@@ -303,6 +304,8 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
   } else {
     const probes: ProbeResult[] = [];
     for (const f of unit.files) probes.push(await ffprobe(f.path));
+    // (A video alone, say, under an audiobook's name.)
+    if (probes.some((p) => p.noAudio)) throw new Error('There is no audio in it');
     const t = probes[0]?.tags ?? {};
     const folderName = path.basename(unit.dir);
     const multi = unit.files.length > 1;
@@ -458,6 +461,36 @@ export async function measureCovers(ctx: SystemCtx): Promise<number> {
   return n;
 }
 
+/**
+ * Give a book the cover that came with one of its editions, in one step with the book held: the edition is still on
+ * it and may fill it. Reading a file takes a while, and it can have been split off or hidden meanwhile. An ebook's
+ * cover takes the place of an audiobook's when `replaces` says so. Whether the book has it now.
+ */
+export async function coverFromEdition(
+  ctx: Pick<PersonCtx, 'sql' | 'config'>,
+  bookId: string,
+  editionId: string,
+  cover: NonNullable<Parsed['cover']>,
+  kind: 'ebook' | 'audiobook',
+  replaces = false,
+): Promise<boolean> {
+  return (await ctx.sql.begin(async (q) => {
+    const tx = q as unknown as postgres.Sql;
+    await lockBooks(tx, bookId);
+    const [b] = await tx<{ folder: string }[]>`
+      select b.folder from books b join editions e on e.book_id = b.id
+      where b.id = ${bookId}::uuid and e.id = ${editionId}::uuid and ${fillsBook({ sql: tx }, 'e')}
+        and (b.cover_path is null or (${replaces && kind === 'ebook'} and b.cover_from = 'audiobook'))`;
+    if (!b) return false;
+    // (The files have the same names every time, so they're written only when the book will take them.)
+    const names = await writeCovers(ctx, absInLibrary(ctx.config.libraryDir, b.folder), cover);
+    if (!names) return false;
+    await tx`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_aspect = ${names.aspect},
+      cover_from = ${kind}, updated_at = now() where id = ${bookId}::uuid`;
+    return true;
+  })) as boolean;
+}
+
 export async function writeCovers(
   app: AppCtx,
   bookFolderAbs: string,
@@ -550,10 +583,7 @@ async function recordSourceFiles(
       insert into source_files (path, source_id, size_bytes, mtime_ms, sha256, status, edition_id, updated_at)
       values (${f.path}, ${sourceId}::uuid, ${f.size}, ${f.mtimeMs}, ${shas[i] ?? null}, ${status}, ${editionId}, now())
       on conflict (path) do update set source_id = excluded.source_id, size_bytes = excluded.size_bytes, mtime_ms = excluded.mtime_ms,
-        sha256 = excluded.sha256, status = excluded.status, updated_at = now(),
-        -- A file being tried, or one that can't be read just now, keeps what it was: see "follows" below.
-        edition_id = case when excluded.status in ('trying', 'trying_again', 'unreadable')
-          then source_files.edition_id else excluded.edition_id end`;
+        sha256 = excluded.sha256, status = excluded.status, edition_id = excluded.edition_id, updated_at = now()`;
   }
 }
 
@@ -737,7 +767,6 @@ export async function importUnit(
       sourcePath: unit.path,
       name: displayName,
       provenance: { madeBy: 'import' },
-      follows: unit.files.map((f) => knownMap.get(f.path)?.edition_id ?? null),
     });
     await recordSourceFiles(sql, unit, source.id, 'imported', shas, added.editionId);
     return { outcome: 'imported', added };
@@ -770,8 +799,6 @@ export interface NewUnit {
   name: string;
   provenance: StoredProvenance;
   editionId?: string;
-  /** What each of these files was in before, as a file in a source folder: see `hiddenAtFirst` in access.ts */
-  follows?: (string | null)[];
 }
 
 /**
@@ -906,7 +933,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
         values (${editionId}::uuid, ${bookId}::uuid, ${unit.kind}, ${unit.format}, ${parsed.editionTitle}, ${parsed.narrators},
           ${parsed.durationMs ?? null}, ${sizeBytes}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
           ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${n.sourceId ?? null}, ${contentHash},
-          ${q.json(n.provenance as never)}, ${hiddenAtFirst({ ...ctx, sql: q }, bookId, false, n.follows)})`;
+          ${q.json(n.provenance as never)}, ${hiddenAtFirst({ ...ctx, sql: q }, bookId, false)})`;
       // Fill gaps on the book it joins from this edition, unless others don't see it.
       if (!isNewBook)
         await q`update books set
@@ -933,21 +960,10 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
 
   // 9. Text for search, cover, book.json, deck.
   if (parsed.segments.length) await insertSegments(sql, editionId, parsed.segments);
-  const [b] = await sql<{ cover_path: string | null; cover_from: string | null }[]>`
-    select cover_path, cover_from from books where id = ${bookId}::uuid`;
-  const replaceArt = unit.kind === 'ebook' && b?.cover_from === 'audiobook';
-  if ((!b?.cover_path || replaceArt) && parsed.cover && (await mayFillBook(ctx, editionId))) {
-    try {
-      const names = await writeCovers(ctx, folderAbs, parsed.cover);
-      if (names) {
-        await sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_aspect = ${names.aspect},
-          cover_from = ${unit.kind}, updated_at = now()
-          where id = ${bookId}::uuid`;
-      }
-    } catch (e) {
-      log.warn('cover extraction failed', { bookId, error: String(e) });
-    }
-  }
+  if (parsed.cover)
+    await coverFromEdition(ctx, bookId, editionId, parsed.cover, unit.kind, true).catch((e) =>
+      log.warn('cover extraction failed', { bookId, error: String(e) }),
+    );
   await ensureDeck(ctx, bookId);
   await writeBookJson(ctx, bookId).catch((e) =>
     log.warn('book.json write failed', { error: String(e) }),

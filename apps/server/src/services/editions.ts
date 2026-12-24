@@ -24,7 +24,6 @@ import {
   fillsBook,
   followsBook,
   hiddenAtFirst,
-  mayFillBook,
   holdBook,
   onlyMe,
   ownChoice,
@@ -55,7 +54,13 @@ import type {
   StoredWasBook,
 } from '../db/schema.js';
 import { contentHashOf } from '../worker/audiobook-parts.js';
-import { insertSegments, MIME, parseUnit, writeCovers, type Parsed } from '../worker/import.js';
+import {
+  coverFromEdition,
+  insertSegments,
+  MIME,
+  parseUnit,
+  type Parsed,
+} from '../worker/import.js';
 import { ffprobe, type ProbeResult } from '../worker/media-tools.js';
 import { unreadable } from '../worker/parse.js';
 import { AUDIO_EXT, audioFormat, EBOOK_EXT, type UnitFormat } from '../worker/scan.js';
@@ -84,7 +89,7 @@ async function probeAudio(file: string, name: string): Promise<ProbeResult> {
   } catch {
     throw badRequest(`Carrel couldn’t read “${inQuotes(name)}” as audio.`, 'unreadable');
   }
-  if (!p.durationMs)
+  if (!p.durationMs || p.noAudio)
     throw badRequest(`“${inQuotes(name)}” has no audio Carrel can play.`, 'unreadable');
   return p;
 }
@@ -194,7 +199,7 @@ export async function createEdition(
   /** The new edition's id (a job uses its own, so a resumed job can tell it already finished) */
   editionId: string = randomUUID(),
 ): Promise<Edition> {
-  const { sql, config } = ctx;
+  const { sql } = ctx;
   const seen = await seeBook(ctx, bookId);
   const ups: StoredUpload[] = [];
   for (const f of req.files) ups.push(await getUpload(ctx, f.upload));
@@ -266,7 +271,7 @@ export async function createEdition(
     const title =
       req.title ??
       (kind === 'ebook' ? parsed.editionTitle : probes[0]?.tags.album?.trim() || seen.title);
-    const book = await movingFiles(ctx, async (q, moves) => {
+    await movingFiles(ctx, async (q, moves) => {
       const now = { ...ctx, sql: q };
       // The book as it is now: reading the files took a while.
       const book = await holdBook(now, bookId);
@@ -300,25 +305,11 @@ export async function createEdition(
     });
 
     if (parsed.segments.length) await insertSegments(sql, editionId, parsed.segments);
-    const [had] = await sql<{ cover_path: string | null; cover_from: string | null }[]>`
-    select cover_path, cover_from from books where id = ${bookId}::uuid`;
-    const replaceArt = kind === 'ebook' && had?.cover_from === 'audiobook';
     // (The cover is the book's, so a file that someone else adds doesn't change it, nor one that others don't see.)
-    if ((!had?.cover_path || replaceArt) && parsed.cover && (await mayFillBook(ctx, editionId))) {
-      try {
-        const names = await writeCovers(
-          ctx,
-          absInLibrary(config.libraryDir, book.folder),
-          parsed.cover,
-        );
-        if (names)
-          await sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_aspect = ${names.aspect},
-          cover_from = ${kind}, updated_at = now()
-          where id = ${bookId}::uuid`;
-      } catch (e) {
-        log.warn('cover extraction failed', { bookId, error: String(e) });
-      }
-    }
+    if (parsed.cover)
+      await coverFromEdition(ctx, bookId, editionId, parsed.cover, kind, true).catch((e) =>
+        log.warn('cover extraction failed', { bookId, error: String(e) }),
+      );
     await writeBookJson(ctx, bookId).catch((e) =>
       log.warn('book.json write failed', { error: String(e) }),
     );
@@ -646,19 +637,18 @@ export async function coverFromShown(ctx: PersonCtx, editionId: string): Promise
     const [e] = await ctx.sql<
       {
         book_id: string;
-        folder: string;
         kind: 'ebook' | 'audiobook';
         format: UnitFormat;
         file: string | null;
       }[]
     >`
-      select e.book_id, b.folder, e.kind, e.format,
+      select e.book_id, e.kind, e.format,
         (select f.id from files f where f.edition_id = e.id and f.replaced_at is null
           order by f.track_index, f.name limit 1) as file
       from editions e join books b on b.id = e.book_id
       where e.id = ${editionId}::uuid and b.cover_path is null and ${fillsBook(ctx, 'e')}`;
     if (!e?.file) return;
-    const names = await withStoredFile(ctx, e.file, async (file) => {
+    const added = await withStoredFile(ctx, e.file, async (file) => {
       const { cover } = await parseUnit({
         kind: e.kind,
         format: e.format,
@@ -666,12 +656,9 @@ export async function coverFromShown(ctx: PersonCtx, editionId: string): Promise
         dir: path.dirname(file),
         files: [{ path: file, size: 0, mtimeMs: 0 }],
       });
-      return cover && writeCovers(ctx, absInLibrary(ctx.config.libraryDir, e.folder), cover);
+      return !!cover && coverFromEdition(ctx, e.book_id, editionId, cover, e.kind);
     });
-    if (!names) return;
-    await ctx.sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_aspect = ${names.aspect},
-      cover_from = ${e.kind}, updated_at = now()
-      where id = ${e.book_id}::uuid and cover_path is null`;
+    if (!added) return;
     await writeBookJson(ctx, e.book_id);
     void publish(
       ctx.sql,

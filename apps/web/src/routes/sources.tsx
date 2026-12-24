@@ -23,6 +23,7 @@ import {
   type Source,
   type Edition,
 } from '@carrel/shared';
+import { useShareChoice } from '../lib/share-choice';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
@@ -367,11 +368,9 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
     staleTime: 60_000,
   });
   const [asking, setAsking] = useState<'merge' | 'remove' | null>(null);
-  /** When merging: let everyone see what joins a shared book. It was chosen for these two books and no others. */
-  const [sharedFor, setSharedFor] = useState<string>();
-  const pair = `${item.bookId} ${item.candidateBookId}`;
-  const share = sharedFor === pair;
-  const setShare = (on: boolean) => setSharedFor(on ? pair : undefined);
+  /** When merging: let everyone see what joins a shared book */
+  const tick = useShareChoice();
+  const share = tick.isFor([item.bookId], item.candidateBookId);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: qk.needs });
     void qc.invalidateQueries({ queryKey: ['library'] });
@@ -451,7 +450,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
           <button
             type="button"
             className="btn btn-sm btn-text"
-            onClick={() => (setShare(false), setAsking('merge'))}
+            onClick={() => (tick.clear(), setAsking('merge'))}
             disabled={act.isPending}
           >
             Merge…
@@ -495,11 +494,11 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
           busy={act.isPending}
           problem={act.error && act.variables === 'merge' ? errorMessage(act.error) : undefined}
           share={share}
-          onShare={setShare}
+          onShare={(on) => tick.set(on, [item.bookId], item.candidateBookId)}
           onMerge={() => act.mutate('merge')}
           onClose={() => {
             act.reset();
-            setShare(false);
+            tick.clear();
             setAsking(null);
           }}
         />

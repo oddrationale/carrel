@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { partOfBook } from '../src/services/access.js';
 import {
   bookDetail,
@@ -336,6 +336,50 @@ describe('showing a file of a book that isn’t shared any more', () => {
   });
 });
 
+describe('showing a full file next to a companion', () => {
+  it('promises no undo that would be refused', async () => {
+    await shareBook(owner.ctx, library.other);
+    const [old] = await files(asOwner, library.other);
+    await asOwner('PATCH', `/editions/${old}`, { extent: 'companion' });
+    const full = await addTo(asOwner, library.other, 'new.epub', 'New full');
+    const look = await asOwner('POST', '/preview', {
+      operation: 'setEditionHidden',
+      input: { id: full, hidden: false },
+    });
+    expect(look.effects.undo).toEqual({ how: 'none' });
+    const said = await agentAgrees(owner, 'set_edition_sharing', { edition_id: full, to: 'show' });
+    expect(said).not.toContain('to: hide');
+    await refused(hide(full), /last_shared/);
+  });
+});
+
+describe('a video without any sound under an audiobook’s name', () => {
+  it('is refused as an upload', async () => {
+    const file = path.join(ctx.config.workDir, 'silent.m4b');
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=red:s=20x20',
+      '-frames:v',
+      '1',
+      '-c:v',
+      'mjpeg',
+      '-f',
+      'mp4',
+      file,
+    ]);
+    const upload = (await asOwner('POST', '/uploads?name=silent.m4b', readFileSync(file))).id;
+    await refused(
+      asOwner('POST', `/books/${library.book}/editions`, { files: [{ upload }] }),
+      /unreadable/,
+    );
+  });
+});
+
 describe('the cover of a file added to a shared book', () => {
   const cover = async () => (await asOther('GET', `/books/${library.book}`)).coverUrl;
 
@@ -361,5 +405,44 @@ describe('the cover of a file added to a shared book', () => {
     expect(await cover()).toBeUndefined();
     await hide(id, false);
     expect(await cover()).toBeDefined();
+  });
+
+  it('stays with that file when it leaves the book while its text is read', async () => {
+    await ctx.sql`update books set cover_path = null, cover_sm_path = null where id = ${library.book}::uuid`;
+    const file = path.join(ctx.config.workDir, 'split.jpg');
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=blue:s=300x450',
+      '-frames:v',
+      '1',
+      file,
+    ]);
+    const book = epub('D', 'Pip', ['Two.'], readFileSync(file));
+    const upload = (await asOwner('POST', '/uploads?name=d.epub', book)).id;
+    let adding: Promise<unknown> | undefined;
+    await ctx.sql.begin(async (tx) => {
+      // Holds the add at the step between the new edition and its cover.
+      await tx`lock table text_segments in share mode`;
+      adding = asOwner('POST', `/books/${library.book}/editions`, {
+        files: [{ upload }],
+        title: 'On its way out',
+      });
+      const added = await vi.waitFor(
+        async () => {
+          const [e] = await ctx.sql`select id from editions where title = 'On its way out'`;
+          expect(e).toBeDefined();
+          return e!.id as string;
+        },
+        { timeout: 4000, interval: 20 },
+      );
+      await asOwner('POST', `/editions/${added}/separate`);
+    });
+    await adding;
+    expect(await cover()).toBeUndefined();
   });
 });

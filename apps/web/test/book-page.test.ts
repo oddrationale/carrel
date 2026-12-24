@@ -531,3 +531,66 @@ test('taking the last file others can open out of a shared book offers to stop s
     await close();
   }
 }, 30_000);
+
+test('the choice to share doesn’t follow the dialog to the page one goes back to', async () => {
+  const { page, sent, close } = await open(`/books/${id(10)}`, {
+    shown: { ...book, shared: false, editions: book.editions.slice(0, 2) },
+  });
+  try {
+    const made = {
+      ...book,
+      id: id(11),
+      title: 'Private maps',
+      shared: false,
+      editions: [edition(41)],
+    };
+    const target = { ...book, id: id(12), title: 'Shared atlas', shared: true };
+    await page.route('**/api/v1/books?*', (r) =>
+      r.fulfill({ json: { items: [target], total: 1 } }),
+    );
+    await page.route(`**/api/v1/books/${id(11)}`, (r) => r.fulfill({ json: made }));
+    await page.route(`**/api/v1/books/${id(12)}`, (r) => r.fulfill({ json: target }));
+    await page.route('**/api/v1/editions/*/separate', (r) => r.fulfill({ json: made }));
+    await page.getByRole('button', { name: 'More for Made-up maps' }).click();
+    await page.getByRole('menuitem', { name: 'Make it its own book…' }).click();
+    await page.getByRole('button', { name: 'Make it its own book', exact: true }).click();
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+    await page.getByRole('heading', { name: 'Private maps', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: /Move into another book/ }).click();
+    await page.getByTestId('book-picker').getByText('Shared atlas').click();
+    const box = page.getByRole('checkbox', { name: /Share it with everyone/ });
+    await box.check();
+    // The dialog is still open, now about the book one came from: nothing was ticked for that one.
+    await page.goBack();
+    await page.getByRole('dialog').getByText(`What is “${book.title}” to it?`).waitFor();
+    expect(await box.isChecked()).toBe(false);
+    await page.getByRole('button', { name: 'Move', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    expect(sent.at(-1)!.body).toEqual({ bookIds: [id(10)], as: 'companion' });
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('the choice to share is dropped when other files are chosen', async () => {
+  const { page, sent, close } = await open(`/books/${id(10)}`);
+  try {
+    await page.getByRole('button', { name: 'Add a file' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add a file' });
+    const choose = (name: string) =>
+      dialog
+        .getByTestId('edition-files')
+        .setInputFiles({ name, mimeType: 'application/zip', buffer: Buffer.from('made') });
+    await choose('a.epub');
+    const box = dialog.getByRole('checkbox');
+    await box.check();
+    await choose('b.epub');
+    expect(await box.isChecked()).toBe(false);
+    await dialog.getByTestId('add-file-yes').click();
+    await dialog.waitFor({ state: 'detached' });
+    expect(sent.at(-1)!.body).toEqual({ files: [{ upload: id(90) }] });
+  } finally {
+    await close();
+  }
+}, 30_000);

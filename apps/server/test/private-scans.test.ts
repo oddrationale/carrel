@@ -3,7 +3,15 @@
  * something they saw already, its cover included.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
@@ -13,6 +21,7 @@ import { connect, type Database } from '../src/db/index.js';
 import { bookDetail, listBooks } from '../src/services/books.js';
 import type { AppCtx, PersonCtx } from '../src/services/context.js';
 import { hideEdition, shareBook } from '../src/services/sharing.js';
+import { forgetTries } from '../src/worker/import.js';
 import { runScan } from '../src/worker/index.js';
 import { emptyLibrary, sound } from './full-library.js';
 import { epub } from './make-epub.js';
@@ -154,44 +163,91 @@ describe('a file a scan adds to a shared book', () => {
     expect((await seen(reader, id)).map((e) => e.id)).toEqual([first!.id]);
   });
 
-  it('is seen by others when it is a newer version of one they see', async () => {
+  it('stays private also when it is a newer version of one they see', async () => {
     const id = await shared();
+    const first = (await seen(owner, id))[0]!;
     put('sea.epub', seaAgain);
     expect(await scan()).toMatchObject({ imported: 1 });
+    // They keep the one they have, and the list tells its owner that there is something to share.
+    expect((await seen(reader, id)).map((e) => e.id)).toEqual([first.id]);
+    expect((await listBooks(owner, {})).items[0]).toMatchObject({ id, onlyYou: 1 });
+    await hideEdition(owner, (await added(id, [first.id])).id, false);
     expect(await seen(reader, id)).toHaveLength(2);
   });
 
-  it('is still seen by others after a broken copy in between', async () => {
+  it('stays private after a broken copy or a stopped worker in between', async () => {
     const id = await shared();
     put('sea.epub', 'incomplete');
     expect(await scan()).toMatchObject({ unreadable: 1 });
     put('sea.epub', seaAgain);
-    expect(await scan()).toMatchObject({ imported: 1 });
-    expect(await seen(reader, id)).toHaveLength(2);
-  });
-
-  // (Renaming loses the link to what it was, so the newer version waits to be shown. The list says so.)
-  it('waits to be shown after a rename and a change', async () => {
-    const id = await shared();
-    remove('sea.epub');
-    put('sea2.epub', sea);
-    await scan();
-    put('sea2.epub', seaAgain);
+    // As a worker that stopped while reading it would leave things.
+    await app.sql`update source_files set status = 'trying' where path = ${folder('sea.epub')}`;
+    await forgetTries(app);
     expect(await scan()).toMatchObject({ imported: 1 });
     expect(await seen(reader, id)).toHaveLength(1);
-    expect((await listBooks(owner, {})).items[0]).toMatchObject({ id, onlyYou: 1 });
+    expect(await seen(owner, id)).toHaveLength(2);
   });
 
-  it('stays hidden when it is a newer version of a hidden one', async () => {
-    const id = await shared();
-    const first = (await seen(owner, id))[0]!;
-    put('other.epub', seaAgain);
+  it('stays private under the name of a track that others saw', async () => {
+    const one = sound(root, 'Ocean');
+    const two = Buffer.concat([one, Buffer.from('two')]);
+    put('a.mp3', one);
+    const id = await shared('b.mp3', two);
+    remove('a.mp3');
+    remove('b.mp3');
+    put('c.mp3', Buffer.concat([one, Buffer.from('private')]));
+    put('d.mp3', two);
     await scan();
-    const second = await added(id, [first.id]);
-    await hideEdition(owner, second.id, false);
-    await hideEdition(owner, first.id, true);
-    put('sea.epub', epub('The Grey Northern Ocean', 'A. Sailor', ['Third time on the water.']));
+    remove('d.mp3');
+    put('a.mp3', one);
+    renameSync(folder('c.mp3'), folder('b.mp3'));
     await scan();
-    expect((await seen(reader, id)).map((e) => e.id)).toEqual([second.id]);
+    expect(await seen(reader, id)).toHaveLength(1);
+  });
+});
+
+describe('a picture in an audiobook’s folder', () => {
+  it('is no cover while the folder’s files are not all in one edition that others see', async () => {
+    const one = sound(root, 'Ocean');
+    const id = await shared('a.mp3', one);
+    renameSync(folder('a.mp3'), path.join(root, 'aside'));
+    put('b.mp3', Buffer.concat([one, Buffer.from('private')]));
+    picture(folder('cover.jpg'));
+    await scan();
+    renameSync(path.join(root, 'aside'), folder('a.mp3'));
+    await scan();
+    await scan();
+    expect((await bookDetail(reader, id)).coverUrl).toBeUndefined();
+  });
+
+  it('is no cover when one of the files can’t be read', async () => {
+    const id = await shared('a.mp3', sound(root, 'Ocean'));
+    put('b.mp3', 'unfinished');
+    picture(folder('cover.jpg'));
+    expect(await scan()).toMatchObject({ unreadable: 1 });
+    await scan();
+    expect((await bookDetail(reader, id)).coverUrl).toBeUndefined();
+  });
+});
+
+describe('a video without any sound under an audiobook’s name', () => {
+  it('is no audiobook', async () => {
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=red:s=20x20',
+      '-frames:v',
+      '1',
+      '-c:v',
+      'mjpeg',
+      '-f',
+      'mp4',
+      folder('empty.m4b'),
+    ]);
+    expect(await scan()).toMatchObject({ unreadable: 1, imported: 0 });
+    expect((await listBooks(owner, {})).items).toEqual([]);
   });
 });

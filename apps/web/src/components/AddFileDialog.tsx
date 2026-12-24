@@ -5,6 +5,7 @@ import { api, ApiError, errorMessage, queryClient } from '../lib/api';
 import { bytes } from '../lib/format';
 import { isIOS } from '../lib/ios';
 import { sendFile } from '../lib/send-file';
+import { useShareChoice } from '../lib/share-choice';
 import { BOOK_FILES, booksOf } from '../lib/upload';
 import { Dialog } from './Dialog';
 import { useSnack } from './Snackbar';
@@ -15,7 +16,9 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
   const input = useRef<HTMLInputElement>(null);
   const sending = useRef<AbortController | null>(null);
   const [files, setFiles] = useState<File[]>([]);
-  const [share, setShare] = useState(false);
+  // (Kept with the book it was made for, and dropped when other files are chosen.)
+  const tick = useShareChoice();
+  const share = tick.isFor([], book.id);
   const [fraction, setFraction] = useState<number | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +37,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     if (!chosen.length) return;
     const { books, others } = booksOf(chosen);
     // (A tick made for other files isn't for these.)
-    if (files.length) setShare(false);
+    if (files.length) tick.clear();
     setFiles([]);
     if (others.length) return setError(`Not a kind of file Carrel knows: ${others[0].name}.`);
     if (books.length > 1)
@@ -176,7 +179,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
               className="mt-1.5"
               checked={share}
               disabled={busy}
-              onChange={(e) => setShare(e.target.checked)}
+              onChange={(e) => tick.set(e.target.checked, [], book.id)}
             />
             <span>
               <span className="block text-body">Share it with everyone here</span>

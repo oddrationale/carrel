@@ -129,8 +129,8 @@ export const SetEditionHiddenEffects = z.object({
   /** Addition (level 22): it's this person's own file, which nobody else added */
   yours: z.boolean().optional(),
   /**
-   * `none`: a file of one's own that was shown on a book that isn't shared can't be hidden again until it is. (Servers
-   * before level 22 also said it of hiding one, which couldn't be undone there.)
+   * `none`: what is shown can't be hidden again by itself: a file of one's own on a book that isn't shared, or one that
+   * others would then miss. (Servers before level 22 also said it of hiding one, which couldn't be undone there.)
    */
   undo: z.object({ how: z.enum(['opposite', 'none']) }),
 });
@@ -374,7 +374,13 @@ function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
       seen
         ? `Everyone who sees the book will see ${file}, and ${USE}.`
         : `Only you see ${bookName(e.book)} now, so nothing changes for others yet. When you share the book, everyone here will see “${e.edition.title}” too, and ${USE}.`,
-      `${seen || !e.yours ? 'You can hide it again at any time.' : 'Once the book is shared, you can hide it again.'} ${STAYS_WITH_THEM}`,
+      `${
+        seen && e.undo.how === 'none'
+          ? 'Afterwards it can’t be hidden by itself: others would be left without the book itself. You can stop sharing the book instead.'
+          : seen || !e.yours
+            ? 'You can hide it again at any time.'
+            : 'Once the book is shared, you can hide it again.'
+      } ${STAYS_WITH_THEM}`,
     ],
     done,
   };

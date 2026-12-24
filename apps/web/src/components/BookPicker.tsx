@@ -27,8 +27,6 @@ type Pick = Props & {
   /** Pick several and add them together, or press one. */
   multiple: boolean;
   onPick: (books: BookSummary[]) => void;
-  /** The picked books changed, when several can be: a choice made about them was for those. */
-  onPickedChange?: () => void;
 };
 
 /** Pick books from the library. */
@@ -36,8 +34,7 @@ export function BookPicker(props: Pick) {
   return props.open ? <Picker {...props} /> : null;
 }
 
-function Picker(props: Pick) {
-  const { onClose, title, note, without, own, authors, busy, multiple, onPick } = props;
+function Picker({ onClose, title, note, without, own, authors, busy, multiple, onPick }: Pick) {
   const whose = own ? 'mine' : undefined;
   const all = useQuery({
     queryKey: qk.books({ whose, every: true }),
@@ -69,11 +66,11 @@ function Picker(props: Pick) {
         // Hundreds of rows: only those in view are drawn.
         style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 64px' }}
         disabled={busy}
-        onClick={() => {
-          if (!multiple) return onPick([b]);
-          setPicked((p) => (on ? p.filter((x) => x.id !== b.id) : [...p, b]));
-          props.onPickedChange?.();
-        }}
+        onClick={() =>
+          multiple
+            ? setPicked((p) => (on ? p.filter((x) => x.id !== b.id) : [...p, b]))
+            : onPick([b])
+        }
       >
         <Cover book={b} variant="thumb" size="sm" className="w-9 flex-none" />
         <span className="grow">

@@ -381,6 +381,8 @@ export async function hideEdition(
   on: boolean,
   how: How = {},
 ): Promise<SetEditionHiddenEffects> {
+  // Shown, it may be what others can't be left without.
+  let stays = false;
   const done = await changeWhoSees<SetEditionHiddenEffects>(ctx, id, how, {
     may: async (now, bookId) => {
       await changeBook(now, bookId);
@@ -390,6 +392,7 @@ export async function hideEdition(
           'This is the only file others can open in this book. Stop sharing the book instead, or show another file first.',
           'last_shared',
         );
+      stays = !on && (await takesFromOthers(now, id, 'hidden_again'));
     },
     input: { hidden: on },
     effects: (book, e) => ({
@@ -399,8 +402,10 @@ export async function hideEdition(
       already: !!e.hidden === on,
       seenBy: book.shared || book.sharedBy ? 'everyone' : 'you',
       ...(e.addedBy || e.yours ? {} : { yours: true }),
-      // (A file of one's own can only be hidden while the book is shared.)
-      undo: { how: !on && !(e.addedBy || e.yours) && !book.shared ? 'none' : 'opposite' },
+      // (A file of one's own can only be hidden while the book is shared, and not if others are then without it.)
+      undo: {
+        how: !on && (stays || (!(e.addedBy || e.yours) && !book.shared)) ? 'none' : 'opposite',
+      },
     }),
     set: (tx) => tx`
       update editions set hidden_at = ${on ? tx`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`,

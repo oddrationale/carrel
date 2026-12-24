@@ -84,6 +84,8 @@ export interface ProbeResult {
   /** The stream that holds the cover, if there's one Carrel takes */
   cover?: number;
   codec?: string;
+  /** It has no audio at all */
+  noAudio?: boolean;
 }
 
 /** Tags that hold more than a title: what the book is about, and lists of people. */
@@ -215,6 +217,7 @@ export async function ffprobe(file: string): Promise<ProbeResult> {
     pictures.find((s) => s.codec_name === 'mjpeg' || s.codec_name === 'png');
   if (cover) res.cover = cover.index;
   if (audio?.codec_name) res.codec = audio.codec_name;
+  if (!audio) res.noAudio = true;
   return res;
 }
 

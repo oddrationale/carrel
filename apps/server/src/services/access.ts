@@ -105,27 +105,12 @@ export const addedBy = (ctx: PersonCtx, bookId: string): Condition => ctx.sql`
 
 /**
  * For `editions.hidden_at` of a new edition: on a book the viewer shares it's hidden from others until they show it,
- * unless they said to share it (`share`). A newer version of a file that others see is seen too. `follows` says it of a
- * scan: for each file of the new edition, the edition that the same file in a source folder was in before. All of them
- * have to be ones others see: a file they never saw, new or kept from them, keeps the whole edition private. Ask with
- * the book held: it may have been shared a moment ago.
+ * unless they said to share it (`share`). Also a newer version that a scan brings of a file others see: they keep the
+ * one they have. Ask with the book held: it may have been shared a moment ago.
  */
-export const hiddenAtFirst = (
-  ctx: PersonCtx,
-  bookId: string,
-  share: boolean,
-  follows: (string | null)[] = [],
-): Condition => {
-  const known = follows.filter((id) => id !== null);
-  const newer = known.length > 0 && known.length === follows.length;
-  return ctx.sql`
-    (select case when ${!share} and ${mine.book(ctx, 'hb')} and ${shared.book(ctx, 'hb')}
-        and not (${newer} and not exists (
-          select 1 from unnest(${known}::uuid[]) as before (id) where not exists (
-            select 1 from editions was where was.id = before.id and was.book_id = hb.id
-              and ${fillsBook(ctx, 'was')}))) then now() end
-      from books hb where hb.id = ${bookId}::uuid)`;
-};
+export const hiddenAtFirst = (ctx: PersonCtx, bookId: string, share: boolean): Condition => ctx.sql`
+  (select case when ${!share} and ${mine.book(ctx, 'hb')} and ${shared.book(ctx, 'hb')} then now() end
+    from books hb where hb.id = ${bookId}::uuid)`;
 
 /**
  * Editions `e` whose cover and details may go on their book: the book's own, that nothing keeps from others. Every
@@ -133,13 +118,6 @@ export const hiddenAtFirst = (
  */
 export const fillsBook = ({ sql }: Pick<Ctx, 'sql'>, e: string): Condition =>
   sql`(${sql(e)}.added_by is null and ${sql(e)}.hidden_at is null)`;
-
-/** The same, of one edition that is there. */
-export async function mayFillBook(ctx: Pick<Ctx, 'sql'>, editionId: string): Promise<boolean> {
-  const [e] =
-    await ctx.sql`select 1 from editions e where e.id = ${editionId}::uuid and ${fillsBook(ctx, 'e')}`;
-  return !!e;
-}
 
 // ---------------------------------------------------------------------------- what can be opened
 
@@ -407,8 +385,11 @@ export async function changeEdition(ctx: Ctx, id: string): Promise<EditionRef> {
   return e;
 }
 
-/** What is about to happen to an edition: it leaves its book, gets hidden, or gets another extent. */
-export type Change = 'gone' | 'hidden' | { extent: string };
+/**
+ * What is about to happen to an edition: it leaves its book, gets hidden, or gets another extent. With `hidden_again`
+ * it is hidden after being shown, to know whether showing it could be taken back.
+ */
+export type Change = 'gone' | 'hidden' | 'hidden_again' | { extent: string };
 
 /**
  * Whether a change to an edition would take from others what they have of a shared book: the last of its own files
@@ -424,17 +405,21 @@ export async function takesFromOthers(
   const { sql } = ctx;
   const changed = sql`e.id = ${editionId}::uuid`;
   const stays = change === 'gone' ? sql`not (${changed})` : sql`true`;
-  const shown =
-    change === 'hidden'
-      ? sql`(e.hidden_at is null and not (${changed}))`
+  const hides = change === 'hidden' || change === 'hidden_again';
+  const before =
+    change === 'hidden_again'
+      ? sql`(e.hidden_at is null or ${changed})`
       : sql`(e.hidden_at is null)`;
+  const shown = hides
+    ? sql`(e.hidden_at is null and not (${changed}))`
+    : sql`(e.hidden_at is null)`;
   const extent =
     typeof change === 'object'
       ? sql`(case when ${changed} then ${change.extent} else e.extent end)`
       : sql`e.extent`;
   const [b] = await sql<{ takes: boolean }[]>`
     with own as (
-      select ${openable(ctx, 'e')} as can, e.hidden_at is null as was_shown, e.extent = 'full' as was_full,
+      select ${openable(ctx, 'e')} as can, ${before} as was_shown, e.extent = 'full' as was_full,
         ${stays} as stays, ${shown} as shown, ${extent} = 'full' as is_full
       from editions x join books b on b.id = x.book_id and ${shared.book(ctx, 'b')}
       join editions e on e.book_id = x.book_id and ${followsBook(ctx, 'e')}

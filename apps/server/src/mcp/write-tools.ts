@@ -292,7 +292,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Rename a shelf',
       description: 'Give one of the user’s shelves another name. Its books stay on it.',
       input: z.object({ shelf_id: shelfId, name: z.string().trim().min(1).max(200) }),
-      annotations: { idempotentHint: true },
+      annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
       const was = await shelfName(a.shelf_id);
@@ -313,7 +313,7 @@ export function registerWriteTools(env: ToolEnv) {
         'First tell the user the shelf’s name and how many books are on it (list_shelves has both), and wait for their yes. ' +
         'To take some books off and keep the shelf, use remove_from_shelf.',
       input: z.object({ shelf_id: shelfId }),
-      annotations: { destructiveHint: true },
+      annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
       const { name, books } = await deleteShelf(ctx, a.shelf_id, (now, was) =>

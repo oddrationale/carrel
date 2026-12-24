@@ -167,8 +167,10 @@ describe('agent tools', () => {
     ]);
     expect(kinds.replaces.sort()).toEqual([
       'back_up',
+      'delete_shelf',
       'move_into_book',
       'remove_from_shelf',
+      'rename_shelf',
       'separate_edition',
       'update_book',
       'update_card',

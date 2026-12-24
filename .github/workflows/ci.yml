@@ -50,10 +50,24 @@ jobs:
       - uses: ./.github/actions/setup
       # Same as `mise run setup:js`: type-aware lint reads the shared packages' built types.
       - run: pnpm run build:packages
-      - run: mise run check
-      - run: mise run typecheck
+      # At the same time. This is `mise run typecheck` without building the packages again, which would replace
+      # the types that the check is reading.
+      - name: mise run check, and tsc in every package and app
+        run: |
+          vp run --cache --no-bail --filter './apps/*' --filter './packages/*' typecheck \
+            > "$RUNNER_TEMP/types.log" 2>&1 & types=$!
+          failed=0
+          mise run check || failed=1
+          wait "$types" || failed=1
+          echo "::group::tsc"; cat "$RUNNER_TEMP/types.log"; echo "::endgroup::"
+          exit "$failed"
 
-  test:
+  # `mise run test` in parts: the server's test files over several runners, and everything else on one.
+  test-server:
+    strategy:
+      fail-fast: false # show everything that fails, not only what fails first
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -61,12 +75,45 @@ jobs:
       - *released
       - uses: ./.github/actions/setup
         with:
-          tools: node pnpm vp ffmpeg postgres
+          tools: node pnpm vp ffmpeg postgres python
+      - run: pnpm run build:packages
+      # Vitest gives every file to exactly one part.
+      - run: pnpm --filter @carrel/server test --shard="$PART/$PARTS"
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
+
+  test-others:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *released
+      - uses: ./.github/actions/setup
       - if: inputs.ref == ''
         uses: ./.github/actions/test-caches
       # The runner's image already has the libraries Chromium needs, so no --with-deps.
       - run: pnpm exec playwright-core install --no-shell chromium
-      - run: mise run test
+      - run: pnpm run build:packages
+      # Everything but the server, so that a new package is tested without a change here.
+      - run: >-
+          vp run --no-bail --concurrency-limit 8
+          --filter './apps/*' --filter './packages/*' --filter '!@carrel/server' test
+
+  # The one check that main asks for. It has to run whatever happens to the parts: GitHub takes a required
+  # check that was skipped for one that passed.
+  test:
+    if: always()
+    needs: [test-server, test-others]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "server: $SERVER, everything else: $OTHERS"
+          [ "$SERVER" = success ] && [ "$OTHERS" = success ]
+        env:
+          SERVER: ${{ needs.test-server.result }}
+          OTHERS: ${{ needs.test-others.result }}
 
   # The image builds, and a server and worker started from it come up against an empty database.
   image:

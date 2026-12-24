@@ -41,4 +41,6 @@ runs:
         labels: ${{ inputs.labels }}
         build-args: CARREL_VERSION=${{ inputs.version }}
         cache-from: ${{ env.CI_CACHE == 'true' && 'type=gha' || '' }}
-        cache-to: ${{ env.CI_CACHE == 'true' && 'type=gha,mode=max' || '' }}
+        # Only main's is any use to others: a pull request can't read another one's, and writing it takes
+        # longer than it saves the next push.
+        cache-to: ${{ env.CI_CACHE == 'true' && github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}

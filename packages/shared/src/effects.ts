@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { derivedKindLabel, fileSize } from './format.js';
 import { HideEditionRequest, ShareBooksRequest, ShareEditionRequest } from './schemas.js';
-import { othersKeep, sharingWords } from './sharing.js';
+import { NOTHING_TO_SHARE, othersKeep, sharingWords } from './sharing.js';
 
 /** The request header with the mark of what the person agreed to. */
 export const AGREED_HEADER = 'Carrel-Agreed';
@@ -86,6 +86,15 @@ export const DeleteReplacedAudioEffects = z.object({
 });
 
 /** Several books in one request: one question, one mark. */
+/** A file of a book that is being shared, as everyone here will see it */
+export const SeenFile = Named.extend({
+  /** "EPUB", "Read by Jim Dale" */
+  label: z.string(),
+  kind: z.enum(['ebook', 'audiobook']),
+  /** The apps can open it. Otherwise it can only be downloaded. */
+  opens: z.boolean(),
+});
+
 export const SetBookSharingEffects = z.object({
   operation: z.literal('setBookSharing'),
   /** true: everyone here sees them then; false: only this person */
@@ -98,6 +107,10 @@ export const SetBookSharingEffects = z.object({
       hidden: z.array(Named),
       /** When it stops: files of this person whose read-along with a file that someone added is deleted */
       readAlongs: z.array(Named),
+      /** Addition (level 23), when it's shared: the files others see then */
+      files: z.array(SeenFile).optional(),
+      /** Addition (level 23), when it's shared: why it can't be. Others would find nothing to open in it. */
+      cannot: z.enum(['no_files', 'all_hidden', 'cannot_open']).optional(),
     }),
   ),
   /** What others added doesn't come back by it */
@@ -190,6 +203,7 @@ export type RestoreBookEffects = z.infer<typeof RestoreBookEffects>;
 export type DeleteTrashedBookEffects = z.infer<typeof DeleteTrashedBookEffects>;
 export type DeleteReplacedAudioEffects = z.infer<typeof DeleteReplacedAudioEffects>;
 export type SetBookSharingEffects = z.infer<typeof SetBookSharingEffects>;
+export type SeenFile = z.infer<typeof SeenFile>;
 export type SetEditionSharingEffects = z.infer<typeof SetEditionSharingEffects>;
 export type SetEditionHiddenEffects = z.infer<typeof SetEditionHiddenEffects>;
 export type PreviewRequest = z.infer<typeof PreviewRequest>;
@@ -286,13 +300,21 @@ function replacedWords({ book, edition, files }: DeleteReplacedAudioEffects): Dr
 
 const toChange = (e: SetBookSharingEffects) => e.books.filter((b) => !b.already);
 /** “A”, “B” in “Emma by Jane Austen” stay hidden … */
-const staysHidden = (hidden: { title: string }[], book: Book) => {
+export const staysHidden = (hidden: { title: string }[], book: Book) => {
   const one = hidden.length === 1;
   return `${quoted(hidden)} in ${bookName(book)} ${one ? 'stays' : 'stay'} hidden from others until you show ${one ? 'it' : 'them'}.`;
 };
 
+/** A file in a list of what others will see: its kind, and its title where that isn't the book's. */
+export const seenFileLine = (f: SeenFile, bookTitle: string): string =>
+  `${f.title && f.title !== bookTitle ? `“${f.title}” (${f.label})` : f.label}${f.opens ? '' : ', to download only'}`;
+
 function bookSharingWords(e: SetBookSharingEffects): Draft {
-  const books = toChange(e);
+  const books = toChange(e).filter((b) => !b.cannot);
+  const stuck = toChange(e).filter((b) => b.cannot);
+  const cannot = stuck.map((b) => `${bookName(b)} can’t be shared. ${NOTHING_TO_SHARE[b.cannot!]}`);
+  if (!books.length && stuck.length)
+    return { title: 'Nothing to share', paragraphs: cannot, done: 'Nothing was shared' };
   if (!books.length) {
     const done = e.shared ? 'Everyone here sees that already' : 'Only you see that already';
     return { title: done, paragraphs: [`${done}.`], done };
@@ -307,7 +329,14 @@ function bookSharingWords(e: SetBookSharingEffects): Draft {
     paragraphs: [
       ...(books.length > 1 ? books.map(bookName) : []),
       ...words.text,
+      ...books
+        .filter((b) => b.files?.length)
+        .map(
+          (b) =>
+            `Everyone will see in ${bookName(b)}: ${b.files!.map((f) => seenFileLine(f, b.title)).join('; ')}.`,
+        ),
       ...books.filter((b) => b.hidden.length).map((b) => staysHidden(b.hidden, b)),
+      ...cannot,
       !e.shared &&
         'If a file of yours is synced for read-along with one that someone else added, that read-along is deleted for good. Notes and cards of yours about such a file stay, but don’t lead to it any more.',
       ...books.flatMap((b) =>

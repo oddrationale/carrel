@@ -65,6 +65,8 @@ async function open(
   books = BOOKS,
   /** Books with one passage each in what any search finds */
   hits: typeof BOOKS = [],
+  /** What the server says others would see of a book, where it isn't just its EPUB */
+  seen: (id: string) => Record<string, unknown> = () => ({}),
 ) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
@@ -75,6 +77,8 @@ async function open(
   ]);
   /** What the page changed, in order */
   const sent: { to: string; body: any }[] = [];
+  /** The marks that came with what was shared */
+  const agreed: (string | undefined)[] = [];
   /** What it searched */
   const searched: URL[] = [];
   await page.route('**/api/v1/**', async (route) => {
@@ -91,7 +95,33 @@ async function open(
     }
     if (pathname.endsWith('/books/sharing')) {
       sent.push({ to: 'sharing', body: request.postDataJSON() });
+      agreed.push(request.headers()['carrel-agreed']);
       return json({ failed: [] });
+    }
+    if (pathname.endsWith('/preview')) {
+      const { bookIds } = (request.postDataJSON() as { input: { bookIds: string[] } }).input;
+      return json({
+        ask: true,
+        mark: 'mark-1',
+        effects: {
+          operation: 'setBookSharing',
+          shared: true,
+          undo: { how: 'opposite' },
+          books: bookIds.map((bookId) => {
+            const { title } = books.find((b) => b.id === bookId)!;
+            return {
+              id: bookId,
+              title,
+              authors: [],
+              already: false,
+              hidden: [],
+              readAlongs: [],
+              files: [{ id: bookId, title, label: 'EPUB', kind: 'ebook', opens: true }],
+              ...seen(bookId),
+            };
+          }),
+        },
+      });
     }
     if (pathname.endsWith('/me'))
       return json({ user: { id: id(1), name: 'Jo', email: 'jo@example.test', role: 'member' } });
@@ -136,7 +166,7 @@ async function open(
     return route.fulfill({ status: 404, json: {} });
   });
   await page.goto(url + path);
-  return { page, sent, searched, close: () => context.close() };
+  return { page, sent, agreed, searched, close: () => context.close() };
 }
 
 const tick = (page: Page, title: string) =>
@@ -233,7 +263,7 @@ test('choosing goes on through a series found by searching, and through the list
 }, 30_000);
 
 test('a shared shelf gets only the shared ones, unless one’s own are ticked to be shared', async () => {
-  const { page, sent, close } = await open(`/?shelf=${OURS}`, PHONE);
+  const { page, sent, agreed, close } = await open(`/?shelf=${OURS}`, PHONE);
   try {
     await chooseFor(page, 'Family reads');
     await tick(page, 'Anchors');
@@ -250,6 +280,8 @@ test('a shared shelf gets only the shared ones, unless one’s own are ticked to
     // Nothing is ticked to begin with, and nothing can happen.
     expect(await review.getByRole('checkbox', { checked: true }).count()).toBe(0);
     expect(await review.getByRole('button', { name: 'Share and add' }).isDisabled()).toBe(true);
+    // Under each book, what everyone will see of it.
+    await review.getByRole('list', { name: 'Files of Currents' }).getByText('EPUB').waitFor();
     await review.getByRole('checkbox', { name: 'Currents' }).check();
     await review.getByRole('button', { name: 'Share 1 and add 2' }).click();
     await page.getByText('Added 2 books to Family reads. Everyone here sees 1 more.').waitFor();
@@ -257,6 +289,26 @@ test('a shared shelf gets only the shared ones, unless one’s own are ticked to
       { to: 'sharing', body: { bookIds: [currents!.id], shared: true } },
       { to: OURS, body: { bookIds: [driftwood!.id, currents!.id] } },
     ]);
+    expect(agreed).toEqual(['mark-1']);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('one that can’t be shared says why, and can’t be ticked', async () => {
+  const { page, close } = await open(`/?add=${OURS}`, DESKTOP, BOOKS, [], (bookId) =>
+    bookId === currents!.id ? { files: [], cannot: 'no_files' } : {},
+  );
+  try {
+    await tick(page, 'Anchors');
+    await tick(page, 'Currents');
+    await page.getByRole('button', { name: 'Add to Family reads' }).click();
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    const review = page.getByRole('dialog', { name: 'Share and add to the shelf?' });
+    await review.getByText('Can’t be shared. There are no files in this book').waitFor();
+    expect(await review.getByRole('checkbox', { name: 'Currents' }).isDisabled()).toBe(true);
+    await review.getByRole('button', { name: 'Tick all 1' }).click();
+    await review.getByRole('button', { name: 'Share 1 and add 1' }).waitFor();
   } finally {
     await close();
   }

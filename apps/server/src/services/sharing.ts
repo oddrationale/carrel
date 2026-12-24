@@ -9,12 +9,13 @@
  * What others kept when a book is no longer shared isn't told to its owner: it would say who has something private.
  */
 import type postgres from 'postgres';
-import type {
-  BookDetail,
-  Edition,
-  SetBookSharingEffects,
-  SetEditionHiddenEffects,
-  SetEditionSharingEffects,
+import {
+  NOTHING_TO_SHARE,
+  type BookDetail,
+  type Edition,
+  type SetBookSharingEffects,
+  type SetEditionHiddenEffects,
+  type SetEditionSharingEffects,
 } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import {
@@ -32,7 +33,7 @@ import { coverFromShown } from './editions.js';
 import { badRequest, conflict, HttpError } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
 import { log } from '../lib/log.js';
-import { bookDetail, stateOfBooks, summariesByIds, whatIsHidden } from './books.js';
+import { bookDetail, filesForOthers, stateOfBooks, summariesByIds, whatIsHidden } from './books.js';
 import { syncedWithAdded } from './derived.js';
 import {
   begins,
@@ -78,6 +79,11 @@ async function whatSharingDoes(now: PersonCtx, ids: string[], shared: boolean): 
   const inside = shared ? await whatIsHidden(now, ids) : undefined;
   const synced = shared ? [] : await syncedWithAdded(now, ids);
   const named = ({ id, title }: { id: string; title: string }) => ({ id, title });
+  // What others see of those that become shared, and which of them have nothing for others.
+  const toShare = shared ? books.filter((b) => !b.shared).map((b) => b.id) : [];
+  const files = await filesForOthers(now, toShare);
+  const cannot = new Map<string, Awaited<ReturnType<typeof nothingToShare>>>();
+  for (const id of toShare) cannot.set(id, await nothingToShare(now, id));
   return {
     effects: {
       operation: 'setBookSharing',
@@ -88,6 +94,8 @@ async function whatSharingDoes(now: PersonCtx, ids: string[], shared: boolean): 
           already: !!b.shared === shared,
           hidden: (inside?.get(b.id) ?? []).filter((e) => e.hidden).map(named),
           readAlongs: synced.filter((e) => e.bookId === b.id).map(named),
+          ...(toShare.includes(b.id) ? { files: files.get(b.id) ?? [] } : {}),
+          ...(cannot.get(b.id) ? { cannot: cannot.get(b.id)! } : {}),
         }))
         .sort((a, b) => order(a).localeCompare(order(b), 'en')),
       undo: { how: 'opposite' },
@@ -106,7 +114,14 @@ const askAbout = (ctx: PersonCtx, ids: string[], shared: boolean, how: How): Pro
     await holdAsker(now);
     for (const id of ids) await changeBook(now, id);
     const asked = await whatSharingDoes(now, ids, shared);
-    const ask = asked.effects.books.some((b) => !b.already);
+    const changes = asked.effects.books.filter((b) => !b.already);
+    const ask = changes.length > 0;
+    // (No use asking about what can't be done. Someone looking at it first is told why.)
+    const none = ask && changes.every((b) => b.cannot);
+    if (none && !how.preview) {
+      const why = changes[0]!.cannot!;
+      throw conflict(NOTHING_TO_SHARE[why], why);
+    }
     // (Again, there is nothing to agree to any more.)
     if (!ask && !how.preview) return asked;
     mustBeAgreed(now, how, {
@@ -134,14 +149,6 @@ async function stillAsAsked(now: PersonCtx, id: string, asked: Asked): Promise<S
   if (of(is) !== of(asked)) throw new ChangedSince();
   return is.effects.books[0]!;
 }
-
-const NOTHING_TO_SHARE = {
-  no_files: 'There are no files in this book, so others would find nothing in it.',
-  all_hidden:
-    'Every file of this book is hidden from others, so they would find nothing in it. Show one first.',
-  cannot_open:
-    'Carrel can’t open any file of this book, so others would find nothing in it. Add an EPUB, PDF or audiobook first.',
-};
 
 /** One of them, inside a transaction. Who hears of it, or null when it's like that already; and who goes on with something. */
 async function setOne(

@@ -1,5 +1,5 @@
 import type postgres from 'postgres';
-import { BookFormat, bookListLetter } from '@carrel/shared';
+import { BookFormat, bookListLetter, editionName } from '@carrel/shared';
 import type {
   BookDetail,
   BookSummary,
@@ -12,11 +12,13 @@ import type {
   BooksQuery,
   BookLettersQuery,
   BookLettersResponse,
+  SeenFile,
 } from '@carrel/shared';
 import type { Ctx, PersonCtx } from './context.js';
 import {
   addedByViewer,
   canBeOpened,
+  fillsBook,
   canSeeBook,
   canSeeShelf,
   editionInLibrary,
@@ -556,6 +558,40 @@ async function editionRows(ctx: PersonCtx, where: Condition): Promise<EditionRow
         from progress p where p.edition_id = e.id and ${ownPlace(ctx, 'p')}) x) as progress
     from editions e join books b on b.id = e.book_id where ${where}
     order by case e.kind when 'ebook' then 0 else 1 end, e.created_at`;
+}
+
+/** For whoever shares books: the files of their own in each that others see then, and whether the apps open them. */
+export async function filesForOthers(
+  ctx: PersonCtx,
+  bookIds: string[],
+): Promise<Map<string, SeenFile[]>> {
+  const out = new Map<string, SeenFile[]>();
+  if (!bookIds.length) return out;
+  const rows = await editionRows(
+    ctx,
+    ctx.sql`e.book_id = any(${bookIds}::uuid[]) and ${inLibrary(ctx, 'b')} and ${fillsBook(ctx, 'e')}`,
+  );
+  // (Files added in one go have one time: by id then, so that the same books always have the same list and mark.)
+  rows.sort(
+    (a, b) =>
+      Number(a.kind !== 'ebook') - Number(b.kind !== 'ebook') ||
+      a.created_at.getTime() - b.created_at.getTime() ||
+      a.id.localeCompare(b.id),
+  );
+  for (const row of rows) {
+    const e = editionFromRow(row);
+    const files = out.get(row.book_id) ?? [];
+    files.push({
+      id: e.id,
+      title: e.title,
+      // (What kind of file it is, also for an excerpt, which otherwise goes by its title.)
+      label: editionName({ ...e, extent: 'full' }),
+      kind: e.kind,
+      opens: canBeOpened(e),
+    });
+    out.set(row.book_id, files);
+  }
+  return out;
 }
 
 /** The editions of a book in the library. */

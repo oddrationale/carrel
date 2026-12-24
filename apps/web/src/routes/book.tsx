@@ -60,6 +60,7 @@ import { Cover } from '../components/Cover';
 import { AddFileDialog } from '../components/AddFileDialog';
 import { BookPicker } from '../components/BookPicker';
 import { SharingDialog } from '../components/SharingDialog';
+import { ShowFileDialog } from '../components/ShowFileDialog';
 import { MenuButton } from '../components/Menu';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
@@ -751,20 +752,41 @@ function EditionFormat({
     : !!book.shared && !(edition.hidden && !edition.addedBy);
   /** Why the file can't be taken from the others by itself, when the server says so: stopping is then the offer */
   const [onlyOne, setOnlyOne] = useState<string | null>(null);
+  /** Before others get to see the file, they are asked, with what the others will see. */
+  const [showing, setShowing] = useState<'share' | 'show' | null>(null);
+  const [changed, setChanged] = useState(false);
   const changeWhoSees = useMutation({
-    mutationFn: (what: EditionSharing) =>
+    mutationFn: ({ what, mark }: { what: EditionSharing; mark?: string }) =>
       what === 'share' || what === 'keep'
-        ? api.shareEdition(edition.id, what === 'share')
-        : api.hideEdition(edition.id, what === 'hide'),
-    onSuccess: (_e, what) => say(EDITION_SHARING[what].done),
-    onError: (e) =>
-      isLastShared(e)
-        ? setOnlyOne(
-            'This is the only file others can open in this book, so it can’t be hidden by itself. You can stop sharing the book instead.',
-          )
-        : say(errorMessage(e)),
+        ? api.shareEdition(edition.id, what === 'share', mark)
+        : api.hideEdition(edition.id, what === 'hide', mark),
+    onSuccess: (_e, { what }) => {
+      setShowing(null);
+      say(EDITION_SHARING[what].done);
+    },
+    onError: (e) => {
+      // It's something else by now: the question stays, and is asked again as things are.
+      if (e instanceof ApiError && e.code === 'changed') {
+        setChanged(true);
+        return void qc.invalidateQueries({ queryKey: ['preview'] });
+      }
+      // (Closed first: a snackbar isn't drawn over a dialog.)
+      setShowing(null);
+      if (isLastShared(e))
+        setOnlyOne(
+          'This is the only file others can open in this book, so it can’t be hidden by itself. You can stop sharing the book instead.',
+        );
+      else say(errorMessage(e));
+    },
     onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
   });
+  const chooseWhoSees = (what: EditionSharing) => {
+    // (Nobody else sees a book that isn't shared, so there is nothing to ask about.)
+    if ((what === 'share' || what === 'show') && (book.shared || book.sharedBy)) {
+      setChanged(false);
+      setShowing(what);
+    } else changeWhoSees.mutate({ what });
+  };
   const setExtent = useMutation({
     mutationFn: (extent: 'full' | 'companion') =>
       api.updateEdition(edition.id, {
@@ -946,7 +968,7 @@ function EditionFormat({
                 <button
                   role="menuitem"
                   type="button"
-                  onClick={() => (close(), changeWhoSees.mutate(sharing))}
+                  onClick={() => (close(), chooseWhoSees(sharing))}
                   data-testid="change-who-sees"
                 >
                   {sharing === 'hide' ? (
@@ -1011,6 +1033,16 @@ function EditionFormat({
           share={false}
           note={onlyOne}
           onClose={() => setOnlyOne(null)}
+        />
+      )}
+      {showing && (
+        <ShowFileDialog
+          editionId={edition.id}
+          what={showing}
+          problem={changed ? 'It changed while you were looking. Look again.' : undefined}
+          busy={changeWhoSees.isPending}
+          onYes={(mark) => changeWhoSees.mutate({ what: showing, mark })}
+          onClose={() => setShowing(null)}
         />
       )}
       {asking && (

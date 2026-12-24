@@ -86,6 +86,15 @@ export const EDITION_SHARING: Record<EditionSharing, { label: string; done: stri
   show: { label: 'Show to everyone here', done: 'Everyone here sees it now.' },
 };
 
+/** Why a book can't be shared: others would find nothing of its own to open in it. */
+export const NOTHING_TO_SHARE = {
+  no_files: 'There are no files in this book, so others would find nothing in it.',
+  all_hidden:
+    'Every file of this book is hidden from others, so they would find nothing in it. Show one first.',
+  cannot_open:
+    'Carrel can’t open any file of this book, so others would find nothing in it. Add an EPUB, PDF or audiobook first.',
+} as const;
+
 /** In a list, of a shared book: that some of the files added to it aren't shared yet. */
 export const onlyYouLine = (files: number): string =>
   files === 1 ? '1 file: only you see it' : `${files} files: only you see them`;

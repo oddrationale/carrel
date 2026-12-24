@@ -482,6 +482,7 @@ describe('agents', () => {
       `Nothing was changed. Stop here: show the user this, and wait for their answer.\n\nShare “${DAYS} by ${MARK} Author”?\n` +
         [
           ...sharingWords([{ title: `${DAYS} by ${MARK} Author` }], true).text,
+          `Everyone will see in “${DAYS} by ${MARK} Author”: EPUB.`,
           STAYS_WITH_THEM,
         ].join('\n'),
     );

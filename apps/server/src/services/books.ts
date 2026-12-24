@@ -6,6 +6,7 @@ import type {
   Edition,
   EditionExtent,
   LibraryHome,
+  LibraryPlace,
   Progress,
   Sharer,
   TocResponse,
@@ -372,6 +373,36 @@ export function notAboutTrashed(sql: postgres.Sql) {
   return sql`not exists (select 1 from books tb where tb.id in (n.book_id, n.candidate_book_id) and tb.deleted_at is not null)`;
 }
 
+/** From here on a book counts as finished. */
+const FINISHED = 0.995;
+
+/**
+ * The viewer's place in each book they see and have opened, the last opened first. It's the one that `summaryQuery`
+ * gives with a book, and `finished` is what keeps a book out of those to continue.
+ */
+export async function libraryPlaces(ctx: PersonCtx): Promise<LibraryPlace[]> {
+  const { sql } = ctx;
+  const rows = await sql<
+    { id: string; kind: Edition['kind']; label: string; at: Date; fraction: number; f: number }[]
+  >`
+    select * from (
+      select distinct on (b.id) b.id, e.kind, p.fraction, p.label, p.updated_at as at,
+        max(p.fraction) over (partition by b.id) as f
+      from progress p join editions e on e.id = p.edition_id join books b on b.id = e.book_id
+      where ${ownPlace(ctx, 'p')} and ${inLibrary(ctx, 'b')} and ${partOfBook(ctx, 'e', 'b')}
+        and ${countsAsBook(ctx, 'b')}
+      order by b.id, p.updated_at desc) x
+    order by at desc, id`;
+  return rows.map((r) => ({
+    bookId: r.id,
+    kind: r.kind,
+    fraction: Number(r.fraction),
+    label: r.label,
+    updatedAt: iso(r.at),
+    finished: r.f >= FINISHED,
+  }));
+}
+
 export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
   const { sql } = ctx;
   const cont = await sql<{ id: string }[]>`
@@ -379,7 +410,7 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
     join lateral (select max(p.updated_at) as at, max(p.fraction) as f from progress p join editions e on e.id = p.edition_id
                   where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e', 'b')}
                     and ${countsAsBook(ctx, 'b')}) lp on lp.at is not null
-    where lp.f < 0.995 and ${inLibrary(ctx, 'b')}
+    where lp.f < ${FINISHED} and ${inLibrary(ctx, 'b')}
     order by lp.at desc limit 10`;
   const continueBooks = await summariesByIds(
     ctx,

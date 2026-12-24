@@ -25,6 +25,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   // Lists: someone else's are empty.
   'GET /library/home': () => ({ path: '/library/home', other: 200 }),
   'GET /library/catalog': () => ({ path: '/library/catalog', other: 200 }),
+  'GET /library/places': () => ({ path: '/library/places', other: 200 }),
   'GET /books': (l) => ({
     path: '/books',
     other: 200,

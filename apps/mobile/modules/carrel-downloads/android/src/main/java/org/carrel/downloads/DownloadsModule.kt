@@ -37,6 +37,7 @@ class DownloadsModule : Module() {
       }
       Function("remove") { id: String -> carrier.remove(id) }
       Function("clear") { carrier.clear() }
+      Function("forget") { person: String -> carrier.forget(person) }
       Function("wake") { carrier.wake() }
       Function("heard") { id: String -> carrier.queue.heard(id) }
       /** `ids`: the first is the one it is at, while it `isRunning`. */
@@ -49,6 +50,7 @@ class DownloadsModule : Module() {
         )
       }
       Function("isOnWifi") { appContext.reactContext?.let { Carrier.isOnWifi(it) } ?: false }
+      Function("isMixed") { appContext.reactContext?.let { Carrier.isMixed(it) } ?: false }
       Property("wifiOnly").get { carrier.wifiOnly }.set { value: Boolean -> carrier.wifiOnly = value }
     }
   }

@@ -219,6 +219,72 @@ class DownloadsTest {
     assertEquals(emptyMap<String, String>(), Queue(listFile()).results())
   }
 
+  private fun cancelledFile() = File("${listFile().path}.cancelled")
+
+  @Test
+  fun `a cancel is told once they are back, also after the sign-in ended and at another address`() {
+    add("moby", item("moby"))
+    queue.cancel("moby")
+    queue.end(queue.begin())
+    queue.clear()
+    queue = Queue(listFile())
+    assertEquals(emptyMap<String, String>(), queue.results())
+    queue.open("ahab", "https://a")
+    assertEquals(emptyMap<String, String>(), queue.results())
+    queue.open("ishmael", "https://b")
+    assertEquals(mapOf("moby" to "cancelled"), queue.results())
+    queue.heard("moby")
+    assertFalse(cancelledFile().exists())
+  }
+
+  @Test
+  fun `a cancel on a full phone is written once there is room`() {
+    add("moby", item("moby"))
+    // (Nothing can be written there.)
+    val full = File("${cancelledFile().path}.new").apply { mkdir() }
+    queue.cancel("moby")
+    assertFalse(cancelledFile().exists())
+    assertEquals(mapOf("moby" to "cancelled"), queue.results())
+    full.delete()
+    queue.results()
+    queue = Queue(listFile())
+    queue.open("ishmael", "https://a")
+    assertEquals(mapOf("moby" to "cancelled"), queue.results())
+  }
+
+  @Test
+  fun `a cancel is forgotten when they want it after all, or sign out`() {
+    add("moby", item("moby"))
+    add("pip", item("pip"))
+    queue.cancel("moby")
+    queue.cancel("pip")
+    add("moby", item("moby"))
+    assertEquals(setOf("pip"), queue.results().keys)
+    queue.forget("ishmael")
+    assertEquals(emptyMap<String, String>(), queue.results())
+    assertFalse(cancelledFile().exists())
+  }
+
+  @Test
+  fun `a VPN with mobile data under it isn't Wi-Fi`() {
+    fun of(vararg kinds: Int) = kinds::contains
+    val (mobile, wifi, cable, vpn) = listOf(0, 1, 3, 4)
+    for (yes in listOf(of(wifi), of(cable), of(vpn, wifi))) assertTrue(Wifi.isOnly(yes))
+    for (no in listOf(of(mobile), of(vpn), of(vpn, mobile), of(vpn, wifi, mobile))) assertFalse(Wifi.isOnly(no))
+    assertTrue(Wifi.isMixed(of(vpn, wifi, mobile)))
+    assertFalse(Wifi.isMixed(of(vpn, wifi)))
+    assertFalse(Wifi.isMixed(of(vpn, mobile)))
+  }
+
+  @Test
+  fun `checking a file ends when the job was stopped`() {
+    val moby = add("moby", item("moby"))
+    part(moby.items[0], whale.size)
+    fetcher.close()
+    assertEquals(Outcome.LATER, get(moby))
+    assertTrue(File(moby.items[0].part).exists())
+  }
+
   @Test
   fun `the queue is there after a restart, for the same person and server`() {
     val moby = add("moby", item("moby-1"), item("moby-2"))

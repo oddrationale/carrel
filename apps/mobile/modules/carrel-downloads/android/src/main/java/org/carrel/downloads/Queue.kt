@@ -1,7 +1,6 @@
 package org.carrel.downloads
 
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,6 +28,7 @@ data class Next(val entry: Entry, val item: Item)
  * going on before is written any more.
  */
 class Queue(private val file: File) {
+  private val cancelled = Cancelled(File("${file.path}.cancelled"))
   /** Whose books these are, and which server they come from. */
   private var owner: String? = null
   private var server: String? = null
@@ -64,6 +64,7 @@ class Queue(private val file: File) {
     val old = results.remove(entry.id)
     try {
       write()
+      owner?.let { cancelled.remove(it, entry.id) }
       return true
     } catch (_: IOException) {
       entries.clear()
@@ -76,6 +77,7 @@ class Queue(private val file: File) {
   @Synchronized
   fun remove(id: String) {
     val had = entries.removeAll { it.id == id }
+    owner?.let { cancelled.remove(it, id) }
     if (results.remove(id) != null || had) writeAnyhow()
   }
 
@@ -84,12 +86,18 @@ class Queue(private val file: File) {
   fun cancel(id: String): Boolean {
     val entry = entries.find { it.id == id } ?: return false
     entries.remove(entry)
-    results[id] = "cancelled"
-    writeAnyhow()
+    owner?.let { cancelled.add(it, id) }
     for (item in entry.items) File(item.part).delete()
+    // (On a full phone there can be room for it only now.)
+    cancelled.save()
+    writeAnyhow()
     return true
   }
 
+  /** They have signed out, and nothing of theirs stays. */
+  @Synchronized fun forget(person: String) = cancelled.forget(person)
+
+  /** (What was cancelled stays until the app has heard it, also when the sign-in has ended by then.) */
   @Synchronized
   fun clear() {
     entries.clear()
@@ -102,10 +110,15 @@ class Queue(private val file: File) {
   }
 
   /** Why these stopped. Told until `heard`. */
-  @Synchronized fun results(): Map<String, String> = results.toMap()
+  @Synchronized
+  fun results(): Map<String, String> {
+    cancelled.save()
+    return results + cancelled.of(owner).associateWith { "cancelled" }
+  }
 
   @Synchronized
   fun heard(id: String) {
+    owner?.let { cancelled.remove(it, id) }
     if (results.remove(id) != null) writeAnyhow()
   }
 
@@ -229,12 +242,7 @@ class Queue(private val file: File) {
         .put("server", server)
         .put("entries", JSONArray(entries.map(::jsonOf)))
         .put("results", JSONObject(results.toMap()))
-    val next = File("${file.path}.new")
-    FileOutputStream(next).use {
-      it.write(all.toString().toByteArray())
-      it.fd.sync()
-    }
-    if (!next.renameTo(file)) throw IOException("The list of downloads can't be written.")
+    writeWhole(file, all.toString())
   }
 
   /**

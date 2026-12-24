@@ -11,6 +11,8 @@ export interface Carrier {
   remove(editionId: string): void;
   /** The same for everything. The sign-in it had goes too. */
   clear(): void;
+  /** Someone's books were removed from this phone: what it still had to tell them goes too. */
+  forget(person: string): void;
   /** What waits tries again now. */
   wake(): void;
   state(): Carried;
@@ -18,8 +20,10 @@ export interface Carrier {
   heard(editionId: string): void;
   /** Not on mobile data. */
   wifiOnly: boolean;
-  /** Whether the phone is on Wi-Fi now (or on a cable), for what the app fetches itself. */
+  /** Whether the phone is on Wi-Fi now (or on a cable) and nothing else, for what the app fetches itself. */
   isOnWifi(): boolean;
+  /** Whether there is a VPN that uses Wi-Fi and mobile data. */
+  isMixed(): boolean;
   subscribe(tell: () => void): () => void;
 }
 
@@ -39,6 +43,9 @@ export interface Carried {
   isRunning: boolean;
   /** Between two tries. */
   isWaiting: boolean;
-  /** Why these aren't in `ids` any more, by edition. Whole ones are seen by their files. */
+  /**
+   * Why these aren't in `ids` any more, by edition. Whole ones are seen by their files. `cancelled` is also there
+   * after `clear`, once the same person is back.
+   */
   results: Record<string, string>;
 }

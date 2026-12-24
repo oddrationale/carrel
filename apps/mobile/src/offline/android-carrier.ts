@@ -10,9 +10,11 @@ interface Native {
   add(entry: string, headers: Record<string, string>): boolean;
   remove(id: string): void;
   clear(): void;
+  forget(person: string): void;
   wake(): void;
   state(): Carried;
   isOnWifi(): boolean;
+  isMixed(): boolean;
   heard(id: string): void;
   addListener(event: 'change', tell: () => void): { remove(): void };
 }
@@ -45,10 +47,12 @@ export const androidCarrier: Carrier | null = native?.isAvailable
       },
       remove: (id) => safely(() => native.remove(id), undefined),
       clear: () => safely(() => native.clear(), undefined),
+      forget: (person) => safely(() => native.forget(person), undefined),
       wake: () => safely(() => native.wake(), undefined),
       state: () =>
         safely(() => native.state(), { ids: [], isRunning: false, isWaiting: false, results: {} }),
       isOnWifi: () => safely(() => native.isOnWifi(), false),
+      isMixed: () => safely(() => native.isMixed(), false),
       heard: (id) => safely(() => native.heard(id), undefined),
       get wifiOnly() {
         return safely(() => native.wifiOnly, false);

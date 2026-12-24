@@ -3,6 +3,7 @@
     <string name="carrel_downloads_channel">Downloads</string>
     <string name="carrel_downloads_running">Downloading · %1$d%%</string>
     <string name="carrel_downloads_waiting">Waiting for a connection · %1$d%%</string>
+    <string name="carrel_downloads_waiting_wifi">Waiting for Wi-Fi · %1$d%%</string>
     <string name="carrel_downloads_getting_ready">Getting ready to download</string>
     <string name="carrel_downloads_cancel">Cancel</string>
     <plurals name="carrel_downloads_next">

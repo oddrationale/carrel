@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
@@ -97,6 +98,8 @@ class Carrier private constructor(private val context: Context) {
     onChange?.invoke()
   }
 
+  @Synchronized fun forget(person: String) = queue.forget(person)
+
   /** The same for everything, and the sign-in goes. */
   @Synchronized
   fun clear() {
@@ -136,6 +139,16 @@ class Carrier private constructor(private val context: Context) {
     if (queue.isEmpty()) drop() else job?.breakOffUnwanted()
   }
 
+  /**
+   * Whether the job may use this one. Android only knows that Wi-Fi has to be there, not that nothing else may. (If
+   * nobody can say what it is, it is gone.)
+   */
+  fun mayUse(network: Network?): Boolean {
+    if (!wifiOnly) return true
+    val networks = context.getSystemService(ConnectivityManager::class.java)
+    return networks.getNetworkCapabilities(network)?.let(Wifi::isOnly) ?: false
+  }
+
   /** Only possible while the app is on the screen. A job that is there already is replaced. */
   private fun schedule(): Boolean {
     // Any network that is meant to reach further: one at home without the internet will do, and so will a VPN,
@@ -144,7 +157,7 @@ class Carrier private constructor(private val context: Context) {
       NetworkRequest.Builder()
         .clearCapabilities()
         .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        .apply { if (wifiOnly) WIFI.forEach(::addTransportType) }
+        .apply { if (wifiOnly) Wifi.KINDS.forEach(::addTransportType) }
         .build()
     val info =
       JobInfo.Builder(JOB, ComponentName(context, DownloadJob::class.java))
@@ -166,17 +179,17 @@ class Carrier private constructor(private val context: Context) {
   companion object {
     const val TAG = "CarrelDownloads"
     private const val JOB = 286_001
-    /** (A cable costs nothing either.) */
-    private val WIFI =
-      listOf(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_ETHERNET)
     private const val WIFI_ONLY = "wifiOnly"
     @Volatile private var only: Carrier? = null
 
-    /** Whether the app itself is on one of these now. */
-    fun isOnWifi(context: Context): Boolean {
+    /** Whether the app itself is on Wi-Fi now, and nothing else. */
+    fun isOnWifi(context: Context) = ofApp(context)?.let(Wifi::isOnly) ?: false
+
+    fun isMixed(context: Context) = ofApp(context)?.let(Wifi::isMixed) ?: false
+
+    private fun ofApp(context: Context): NetworkCapabilities? {
       val networks = context.getSystemService(ConnectivityManager::class.java)
-      val now = networks.getNetworkCapabilities(networks.activeNetwork) ?: return false
-      return WIFI.any(now::hasTransport)
+      return networks.getNetworkCapabilities(networks.activeNetwork)
     }
 
     fun of(context: Context): Carrier =
@@ -191,6 +204,7 @@ class Carrier private constructor(private val context: Context) {
 class CancelReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+    Log.i(Carrier.TAG, "Cancelled in the notification")
     intent.data?.lastPathSegment?.let { Carrier.of(context).cancel(it) }
   }
 }

@@ -22,6 +22,8 @@ export interface FakeCarrier extends Carrier {
   isRunning: boolean;
   isWaiting: boolean;
   onWifi: boolean;
+  /** Its VPN uses mobile data as well. */
+  mixed: boolean;
   /** The sign-in it holds. */
   headers: Record<string, string> | null;
   entries(): Entry[];
@@ -37,6 +39,9 @@ export function fakeCarrier(files: Map<string, string>): FakeCarrier {
   let entries: Entry[] = [];
   let listeners = new Set<() => void>();
   const results: Carried['results'] = {};
+  /** By person: this stays when the sign-in goes. */
+  const cancelled = new Map<string, Set<string>>();
+  const theirs = () => cancelled.get(whose.split(' ')[0]!) ?? new Set<string>();
   const tell = () => listeners.forEach((l) => l());
   const fake: FakeCarrier = {
     log: [],
@@ -45,7 +50,9 @@ export function fakeCarrier(files: Map<string, string>): FakeCarrier {
     isWaiting: false,
     wifiOnly: false,
     onWifi: true,
-    isOnWifi: () => fake.onWifi,
+    isOnWifi: () => fake.onWifi && !fake.mixed,
+    mixed: false,
+    isMixed: () => fake.mixed,
     headers: null,
     entries: () => entries,
     open(person, server, headers) {
@@ -58,6 +65,7 @@ export function fakeCarrier(files: Map<string, string>): FakeCarrier {
       if (fake.answer !== 'yes') return fake.answer;
       entries = [...entries.filter((e) => e.id !== entry.id), entry];
       delete results[entry.id];
+      theirs().delete(entry.id);
       fake.headers = headers;
       return 'yes';
     },
@@ -65,6 +73,7 @@ export function fakeCarrier(files: Map<string, string>): FakeCarrier {
       fake.log.push(`remove ${id}`);
       entries = entries.filter((e) => e.id !== id);
       delete results[id];
+      theirs().delete(id);
       if (!entries.length) fake.headers = null;
     },
     clear() {
@@ -72,16 +81,22 @@ export function fakeCarrier(files: Map<string, string>): FakeCarrier {
       entries = [];
       for (const id of Object.keys(results)) delete results[id];
       fake.headers = null;
+      whose = '';
     },
+    forget: (person) => void cancelled.delete(person),
     wake: () => void fake.log.push('wake'),
     state: () => ({
       ids: entries.map((e) => e.id),
       isRunning: fake.isRunning,
       isWaiting: fake.isWaiting,
-      results: { ...results },
+      results: {
+        ...results,
+        ...Object.fromEntries([...theirs()].map((id) => [id, 'cancelled'])),
+      },
     }),
     heard(id) {
       delete results[id];
+      theirs().delete(id);
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -109,7 +124,10 @@ export function fakeCarrier(files: Map<string, string>): FakeCarrier {
     },
     fail(id: string, why: string) {
       entries = entries.filter((e) => e.id !== id);
-      results[id] = why;
+      if (why === 'cancelled') {
+        const person = whose.split(' ')[0]!;
+        cancelled.set(person, theirs().add(id));
+      } else results[id] = why;
       tell();
     },
   };

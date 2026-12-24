@@ -25,7 +25,7 @@ import {
   Headphones,
 } from 'lucide-react';
 import type { BookSort, BooksQuery, BookSummary, Passage } from '@carrel/shared';
-import { canChangeBook } from '@carrel/shared';
+import { canChangeBook, PASSAGE_BOOK_PAGE_SIZE } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { libraryHomeOptions, libraryPagesOptions } from '../lib/library-queries';
 import { libraryRoute } from '../router';
@@ -845,43 +845,57 @@ export function ShelfNameDialog({
 
 // ---------------------------------------------------------------------------------------------
 function SearchResults({ q }: { q: string }) {
-  const res = useQuery({
-    queryKey: qk.search(q),
-    queryFn: () => api.search({ q, limit: 30, transcripts: 'true' }),
+  const res = useInfiniteQuery({
+    queryKey: [...qk.search(q), 'pages'],
+    queryFn: ({ pageParam }) =>
+      api.search({ q, limit: 30, transcripts: 'true', passageBooksOffset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (_page, pages) => {
+      const next = pages.length * PASSAGE_BOOK_PAGE_SIZE;
+      return next < pages[0].passageTotalsByBook.length ? next : undefined;
+    },
     placeholderData: keepPreviousData,
   });
-  const [expanded, setExpanded] = useState<Record<string, Passage[]>>({});
-  useEffect(() => setExpanded({}), [q]);
+  const pages = res.data?.pages;
+  const data = pages?.[0];
 
   const groups = useMemo(() => {
-    const data = res.data;
-    if (!data) return [];
-    const order: string[] = [];
+    if (!data || !pages) return [];
     const byBook = new Map<string, Passage[]>();
     for (const p of data.passages) {
-      if (!byBook.has(p.bookId)) {
-        byBook.set(p.bookId, []);
-        order.push(p.bookId);
-      }
-      byBook.get(p.bookId)!.push(p);
+      const passages = byBook.get(p.bookId);
+      if (passages) passages.push(p);
+      else byBook.set(p.bookId, [p]);
     }
-    for (const t of data.passageTotalsByBook)
-      if (!byBook.has(t.bookId) && t.total > 0) order.push(t.bookId);
-    return order.map((bookId) => ({
-      bookId,
-      title: byBook.get(bookId)?.[0]?.bookTitle ?? '',
-      passages: expanded[bookId] ?? byBook.get(bookId) ?? [],
-      total:
-        data.passageTotalsByBook.find((t) => t.bookId === bookId)?.total ??
-        byBook.get(bookId)?.length ??
-        0,
-    }));
-  }, [res.data, expanded]);
+    const totals = new Map(data.passageTotalsByBook.map((t) => [t.bookId, t.total]));
+    const summaries = new Map(data.books.map((b) => [b.id, b]));
+    const order = new Set<string>();
+    if (data.passageBooks) {
+      for (const page of pages) {
+        for (const book of page.passageBooks ?? []) {
+          order.add(book.id);
+          summaries.set(book.id, book);
+        }
+      }
+    } else {
+      // Older servers return ids and counts. Fetch details only for the groups on screen.
+      for (const id of byBook.keys()) order.add(id);
+      for (const id of totals.keys()) order.add(id);
+    }
+    return [...order].slice(0, pages.length * PASSAGE_BOOK_PAGE_SIZE).map((bookId) => {
+      const passages = byBook.get(bookId) ?? [];
+      return {
+        bookId,
+        book: summaries.get(bookId),
+        title: passages[0]?.bookTitle ?? '',
+        passages,
+        total: totals.get(bookId) ?? passages.length,
+      };
+    });
+  }, [data, pages]);
 
   if (res.isPending) return <PageLoading />;
-  if (res.isError)
-    return <EmptyState title="Search didn’t work">{errorMessage(res.error)}</EmptyState>;
-  const data = res.data;
+  if (!data) return <EmptyState title="Search didn’t work">{errorMessage(res.error)}</EmptyState>;
   const textTotal = data.passageTotalsByBook.reduce((s, t) => s + t.total, 0);
   if (!data.books.length && !textTotal) {
     return (
@@ -923,13 +937,25 @@ function SearchResults({ q }: { q: string }) {
           <div className="flex flex-col gap-4">
             {groups.map((g) => (
               <PassageGroup
-                key={g.bookId}
+                key={`${q}:${g.bookId}`}
                 q={q}
                 group={g}
-                onExpand={(list) => setExpanded((e) => ({ ...e, [g.bookId]: list }))}
-                book={data.books.find((b) => b.id === g.bookId)}
+                pendingSearch={res.isPlaceholderData}
               />
             ))}
+            {res.isFetchNextPageError && (
+              <p className="text-caption text-text-muted">More books couldn’t be loaded.</p>
+            )}
+            {res.hasNextPage && (
+              <button
+                type="button"
+                className="btn btn-sm btn-text self-start"
+                disabled={res.isFetching || res.isPlaceholderData}
+                onClick={() => void res.fetchNextPage()}
+              >
+                {res.isFetchingNextPage ? 'Loading…' : 'Show more books'}
+              </button>
+            )}
           </div>
         </section>
       )}
@@ -980,23 +1006,25 @@ function AudioPassage({ passage: p, book }: { passage: Passage; book?: BookSumma
 function PassageGroup({
   q,
   group,
-  onExpand,
-  book,
+  pendingSearch,
 }: {
   q: string;
-  group: { bookId: string; title: string; passages: Passage[]; total: number };
-  onExpand: (p: Passage[]) => void;
-  book?: BookSummary;
+  group: { bookId: string; book?: BookSummary; title: string; passages: Passage[]; total: number };
+  pendingSearch: boolean;
 }) {
+  const say = useSnack();
   const [loading, setLoading] = useState(false);
+  const [opened, setOpened] = useState<{ passages: Passage[]; total: number }>();
   const detail = useQuery({
     queryKey: qk.book(group.bookId),
     queryFn: () => api.book(group.bookId),
-    enabled: !book,
+    enabled: !group.book && !pendingSearch,
     staleTime: 60_000,
   });
-  const b = book ?? detail.data;
-  const more = group.total - group.passages.length;
+  const b = group.book ?? detail.data;
+  const passages = opened?.passages ?? group.passages;
+  const total = opened?.total ?? group.total;
+  const more = total - passages.length;
   return (
     <div className="card overflow-hidden">
       <Link
@@ -1017,10 +1045,10 @@ function PassageGroup({
             </span>
           )}
         </span>
-        <span className="text-caption text-text-muted">{plural(group.total, 'passage')}</span>
+        <span className="text-caption text-text-muted">{plural(total, 'passage')}</span>
       </Link>
       <ul className="flex flex-col">
-        {group.passages.map((p, i) => (
+        {passages.map((p, i) => (
           <li key={`${p.editionId}-${p.href}-${p.para}-${i}`}>
             {p.audioMs != null ? (
               <AudioPassage passage={p} book={b} />
@@ -1056,31 +1084,29 @@ function PassageGroup({
         <button
           type="button"
           className="flex w-full items-center gap-2 border-t border-border px-4 py-3 text-left text-[15px] font-medium text-primary hover:bg-surface-2"
-          disabled={loading}
+          disabled={loading || pendingSearch}
           onClick={async () => {
             setLoading(true);
             try {
-              const all: Passage[] = [];
-              let offset = 0;
-              while (all.length < group.total && offset < 1000) {
-                const r = await api.search({
-                  q,
-                  bookId: group.bookId,
-                  limit: 100,
-                  offset,
-                  transcripts: 'true',
-                });
-                if (!r.passages.length) break;
-                all.push(...r.passages);
-                offset += r.passages.length;
-              }
-              onExpand(all);
+              const previous = opened?.passages ?? [];
+              const found = await api.search({
+                q,
+                bookId: group.bookId,
+                limit: opened ? 30 : 30 + passages.length,
+                offset: previous.length,
+                transcripts: 'true',
+              });
+              const items = [...previous, ...found.passages];
+              const count = found.passageTotalsByBook[0]?.total ?? 0;
+              setOpened({ passages: items, total: Math.max(items.length, count) });
+            } catch (err) {
+              say(errorMessage(err, 'The passages couldn’t be loaded.'));
             } finally {
               setLoading(false);
             }
           }}
         >
-          {loading ? 'Loading…' : `Show all ${group.total} passages`}
+          {loading ? 'Loading…' : passages.length ? 'Show more passages' : 'Show passages'}
         </button>
       )}
     </div>

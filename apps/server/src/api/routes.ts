@@ -352,12 +352,16 @@ export function apiRoutes() {
     }),
     async (c) => {
       const q = c.req.valid('query');
-      const opts: { bookId?: string; limit?: number; offset?: number; transcripts?: boolean } = {};
-      if (q.bookId) opts.bookId = q.bookId;
-      if (q.transcripts === 'true') opts.transcripts = true;
-      if (q.limit) opts.limit = q.limit;
-      if (q.offset) opts.offset = q.offset;
-      return c.json(await search(ctxOf(c), q.q, opts), 200);
+      return c.json(
+        await search(ctxOf(c), q.q, {
+          bookId: q.bookId,
+          limit: q.limit,
+          offset: q.offset,
+          passageBooksOffset: q.passageBooksOffset,
+          transcripts: q.transcripts === 'true',
+        }),
+        200,
+      );
     },
   );
 

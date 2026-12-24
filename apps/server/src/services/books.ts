@@ -41,7 +41,7 @@ import type { StoredChapter, StoredProvenance } from '../db/schema.js';
 
 const API = '/api/v1';
 
-interface SummaryRow {
+export interface SummaryRow {
   id: string;
   title: string;
   sort_title: string;

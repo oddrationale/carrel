@@ -15,8 +15,14 @@ import { makeRecoveryCode, pruneSignIn } from '../src/services/sign-in.js';
 import { ctx, other, owner, reset, startWorld, stopWorld, third } from './access-world.js';
 import { codeOf, FakeMail, headerOf, linkOf, textOf } from './fake-mail.js';
 import { system } from './people.js';
+import { allSent } from './sent-later.js';
+
+vi.mock('../src/api/send-mail.js', async (real) =>
+  (await import('./sent-later.js')).tracked(await real()),
+);
 
 const PASSWORD = 'the-old-password';
+const PASSWORD_HASH = hashPassword(PASSWORD);
 const ORIGIN = 'https://books.example.com';
 const mail = new FakeMail();
 let app: ReturnType<typeof createApp>;
@@ -33,10 +39,11 @@ beforeEach(async () => {
   vi.restoreAllMocks();
   await ctx.sql`update users set email = lower(name) || '@example.test'`;
   await reset();
+  await allSent();
   mail.reset();
   await ctx.sql`delete from settings`;
   await ctx.sql`delete from sign_in_codes`;
-  await ctx.sql`update users set password_hash = ${await hashPassword(PASSWORD)}, email_used_at = null,
+  await ctx.sql`update users set password_hash = ${await PASSWORD_HASH}, email_used_at = null,
     email_confirmed_at = case when id = ${owner.id} then now() end`;
   // Emails go at once, instead of a moment later.
   vi.spyOn(Math, 'random').mockReturnValue(0);

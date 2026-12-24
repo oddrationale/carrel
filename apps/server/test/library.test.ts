@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/tes
 import { strToU8, zipSync } from 'fflate';
 import { editionName } from '@carrel/shared';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { connect, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
 import { system } from './people.js';
@@ -123,7 +123,7 @@ beforeAll(async () => {
   dbName = `carrel_library_${process.pid}`;
   admin = postgres(base, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${dbName}`);
-  await admin.unsafe(`create database ${dbName}`);
+  await admin.unsafe(`create database ${dbName} template ${inject('templateDb')}`);
   const dbUrl = base.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`);
 
   root = mkdtempSync(path.join(tmpdir(), 'carrel-library-'));
@@ -164,7 +164,6 @@ beforeAll(async () => {
     maxUploadBytes: 5 * 1024 * 1024,
     autoSource: true,
   };
-  await runMigrations(dbUrl, config.migrationsDir);
   db = connect(dbUrl, { max: 4 });
   ctx = { sql: db.sql, config };
   app = createApp(ctx);

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
 import { strToU8, zipSync } from 'fflate';
+import postgres from 'postgres';
 import {
   API_LEVEL,
   MIN_APP_API_LEVEL,
@@ -19,7 +20,7 @@ import {
   bookListLetter,
 } from '@carrel/shared';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { connect, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
 import { system } from './people.js';
@@ -87,6 +88,8 @@ function makeMp3(file: string, title: string) {
   ]);
 }
 
+const DB = `carrel_api_${process.pid}`;
+let admin: postgres.Sql;
 let db: Database;
 let app: ReturnType<typeof createApp>;
 let ctx: AppCtx;
@@ -119,7 +122,12 @@ async function call(
 }
 
 beforeAll(async () => {
-  const dbUrl = inject('dbUrl');
+  const url = new URL(inject('dbUrl'));
+  admin = postgres(url.toString(), { max: 1, onnotice: () => {} });
+  await admin.unsafe(`drop database if exists ${DB} with (force)`);
+  await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
+  url.pathname = `/${DB}`;
+  const dbUrl = url.toString();
   root = mkdtempSync(path.join(tmpdir(), 'carrel-test-'));
   const sources = path.join(root, 'sources');
   mkdirSync(path.join(sources, 'ebooks'), { recursive: true });
@@ -158,7 +166,6 @@ beforeAll(async () => {
   mkdirSync(path.join(config.webDir, 'assets'), { recursive: true });
   writeFileSync(path.join(config.webDir, 'index.html'), '<title>Test library</title>');
   writeFileSync(path.join(config.webDir, 'assets', 'app.js'), 'console.log("test");\n'.repeat(200));
-  await runMigrations(dbUrl, config.migrationsDir);
   db = connect(dbUrl, { max: 4 });
   ctx = { sql: db.sql, config };
   app = createApp(ctx);
@@ -166,6 +173,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.close();
+  await admin?.unsafe(`drop database if exists ${DB} with (force)`);
+  await admin?.end();
   if (root) rmSync(root, { recursive: true, force: true });
 });
 

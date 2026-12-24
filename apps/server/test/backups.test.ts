@@ -51,7 +51,7 @@ beforeAll(async () => {
   const dbUrl = inject('dbUrl');
   admin = postgres(dbUrl, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
+  await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
   const url = new URL(dbUrl);
   url.pathname = `/${DB}`;
   root = mkdtempSync(path.join(tmpdir(), 'carrel-backup-test-'));
@@ -63,7 +63,6 @@ beforeAll(async () => {
     backupKeepDaily: 2,
     backupKeepWeekly: 1,
   };
-  await runMigrations(config.databaseUrl, config.migrationsDir);
   db = connect(config.databaseUrl, { max: 2 });
   ctx = { sql: db.sql, config };
   await addAccount(ctx, 'Ishmael');

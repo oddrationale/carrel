@@ -9,7 +9,7 @@ import path from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { connect, type Database } from '../src/db/index.js';
 import { workStatus } from '../src/mcp/tasks.js';
 import { addBook } from '../src/services/add-book.js';
 import { listBooks } from '../src/services/books.js';
@@ -35,7 +35,7 @@ beforeAll(async () => {
   const url = new URL(inject('dbUrl'));
   admin = postgres(url.toString(), { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
+  await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
   url.pathname = `/${DB}`;
   root = mkdtempSync(path.join(tmpdir(), 'carrel-scan-people-'));
   const config = {
@@ -46,7 +46,6 @@ beforeAll(async () => {
     backupDir: path.join(root, 'backups'),
     uploadDir: path.join(root, 'uploads'),
   };
-  await runMigrations(config.databaseUrl, config.migrationsDir);
   db = connect(config.databaseUrl, { max: 2 });
   app = { sql: db.sql, config };
   ahab = (await withAccess(app, await addAccount(app, 'Ahab'))).ctx;

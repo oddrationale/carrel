@@ -29,11 +29,16 @@ export async function owner(app: AppCtx): Promise<PersonCtx> {
   return forPerson(app, (await personById(app, u!.id))!);
 }
 
+/** Hashing a password takes a moment on purpose, so each name's is worked out once. */
+const hashes = new Map<string, Promise<string>>();
+
 /** An account. The first one runs the server, as it does after setting it up. */
 export async function addAccount(app: AppCtx, name: string): Promise<string> {
   const id = randomUUID();
+  let hash = hashes.get(name);
+  if (!hash) hashes.set(name, (hash = hashPassword(randomUUID())));
   await app.sql`insert into users (id, name, email, password_hash, role)
-    values (${id}::uuid, ${name}, ${`${name.toLowerCase()}@example.test`}, ${await hashPassword(randomUUID())},
+    values (${id}::uuid, ${name}, ${`${name.toLowerCase()}@example.test`}, ${await hash},
       case when exists (select 1 from users) then 'member' else 'owner' end)`;
   return id;
 }

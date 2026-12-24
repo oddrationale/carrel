@@ -7,7 +7,7 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vite-plus/test';
 import { auth, Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { connect, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import { hashToken, newToken } from '../src/lib/auth.js';
 import { forPerson, type AppCtx } from '../src/services/context.js';
@@ -150,7 +150,7 @@ beforeAll(async () => {
   dbName = `carrel_oauth_${process.pid}`;
   admin = postgres(baseUrl, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${dbName}`);
-  await admin.unsafe(`create database ${dbName}`);
+  await admin.unsafe(`create database ${dbName} template ${inject('templateDb')}`);
   const dbUrl = baseUrl.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`);
   const config = {
     ...loadConfig({}),
@@ -160,7 +160,6 @@ beforeAll(async () => {
     readerDir: '/nonexistent',
     autoSource: false,
   };
-  await runMigrations(dbUrl, config.migrationsDir);
   db = connect(dbUrl, { max: 6 });
   ctx = { sql: db.sql, config };
   app = createApp(ctx);

@@ -13,7 +13,7 @@ import { strToU8, zipSync } from 'fflate';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { connect, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
 import { system } from './people.js';
@@ -208,7 +208,7 @@ beforeAll(async () => {
   dbName = `carrel_skills_${process.pid}`;
   admin = postgres(baseUrl, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${dbName}`);
-  await admin.unsafe(`create database ${dbName}`);
+  await admin.unsafe(`create database ${dbName} template ${inject('templateDb')}`);
   const databaseUrl = baseUrl.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`);
   const config = {
     ...loadConfig({}),
@@ -221,7 +221,6 @@ beforeAll(async () => {
     uploadDir: path.join(root, 'uploads'),
     autoSource: true,
   };
-  await runMigrations(databaseUrl, config.migrationsDir);
   db = connect(databaseUrl, { max: 4 });
   ctx = { sql: db.sql, config, enqueue: async () => 'id' };
   const app = createApp(ctx);

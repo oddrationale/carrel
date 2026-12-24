@@ -9,7 +9,7 @@ import path from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { connect, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
 import { owner, system } from './people.js';
@@ -82,7 +82,7 @@ beforeAll(async () => {
   const dbUrl = inject('dbUrl');
   admin = postgres(dbUrl, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
+  await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
   const url = new URL(dbUrl);
   url.pathname = `/${DB}`;
   root = mkdtempSync(path.join(tmpdir(), 'carrel-storage-test-'));
@@ -96,7 +96,6 @@ beforeAll(async () => {
     libraryS3: { ...s3.config(), prefix: 'library/' },
   };
   mkdirSync(config.sourcesDir, { recursive: true });
-  await runMigrations(config.databaseUrl, config.migrationsDir);
   db = connect(config.databaseUrl, { max: 3 });
   ctx = { sql: db.sql, config };
   app = createApp(ctx);

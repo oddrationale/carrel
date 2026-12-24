@@ -41,11 +41,13 @@ const browser = await loadPlaywright().chromium.launch({ executablePath: findChr
 const failures = [];
 
 /** Opens the book and waits for it, and for anything opening might still report. */
-async function open(flow, start) {
+async function open(flow, start, hit = {}) {
   const opened = await openPage(browser, failures);
   const { page, msgs, waitFor, settle } = opened;
   const from = start ? `&start=${encodeURIComponent(JSON.stringify(start))}` : '';
-  await page.goto(`${server.base}/reader/reader.html?src=/scroll.epub&flow=${flow}${from}`);
+  await page.goto(
+    `${server.base}/reader/reader.html?src=/scroll.epub&flow=${flow}${from}&${new URLSearchParams(hit)}`,
+  );
   await waitFor(async () => (await msgs('ready')).length, 'ready');
   // (Longer than the paginator waits for a scroll to end.)
   await settle(600);
@@ -71,6 +73,7 @@ async function open(flow, start) {
       5000,
     );
     await settle(600);
+    assert.equal(after.moved, true, `${what}: reading is a move`);
     return after;
   };
   /** Runs `go`, and checks that all it reports is one place, at the start of chapter `index`. */
@@ -85,6 +88,10 @@ async function open(flow, start) {
       [`${index} ${places[0].locator.cfi}`],
       `${what} reports only the chapter it opens`,
     );
+    assert.ok(
+      places.some((r) => r.moved),
+      `${what} is a move`,
+    );
     return places[0];
   };
   return { ...opened, count, last, read, arrive };
@@ -96,6 +103,11 @@ try {
     const { page, msgs, send, last, read, arrive } = await open(flow);
     const opening = await msgs('relocate');
     assert.equal(new Set(opening.map((r) => r.locator.cfi)).size, 1, 'opening reports one place');
+    assert.deepEqual(
+      opening.filter((r) => r.moved),
+      [],
+      'opening isn’t reading',
+    );
     const top = await last();
     const first = await read(1, 'opening the book');
     assert.ok(first.fraction > top.fraction, 'and it is further on');
@@ -134,15 +146,55 @@ try {
       const again = await open(flow, place.locator);
       const cfis = (await again.msgs('relocate')).map((r) => r.locator.cfi);
       assert.deepEqual([...new Set(cfis)], [place.locator.cfi], 'opening reports the saved place');
+      assert.equal((await again.last()).moved, false, 'and that isn’t reading');
       await again.read(1, 'opening at a saved place');
       await again.page.context().close();
     }
   }
 
-  step('from pages to scrolling: the first move');
-  const { page, send, settle, read } = await open('paginated');
+  step('a search hit is there to look at; reading on from it is a move');
+  {
+    const { page, msgs, waitFor, settle, last, read } = await open('scrolled', null, {
+      href: 'c2.xhtml',
+      q: 'paragraph 20',
+    });
+    await waitFor(async () => (await msgs('matchResult')).length, 'the hit');
+    await settle(600);
+    assert.equal((await last()).sectionIndex, 2);
+    assert.ok(!(await msgs('relocate')).some((r) => r.moved), 'opening at a hit isn’t reading');
+    await read(1, 'reading on from the hit');
+    await page.context().close();
+  }
+
+  step('a scroll that goes on is reported before it ends, for someone who leaves meanwhile');
+  {
+    const { page, msgs, count } = await open('scrolled');
+    const n = await count();
+    await page.mouse.move(195, 420);
+    const until = Date.now() + 900;
+    while (Date.now() < until) {
+      await page.mouse.wheel(0, 30);
+      await page.waitForTimeout(40);
+    }
+    const meanwhile = (await msgs('relocate')).slice(n);
+    assert.ok(meanwhile.length >= 1 && meanwhile.length <= 4, `${meanwhile.length} reports`);
+    assert.ok(meanwhile.every((r) => r.moved));
+    await page.context().close();
+  }
+
+  step('from pages to scrolling, larger text and a turned phone: no moves, and then the first one');
+  const { page, msgs, count, send, settle, read } = await open('paginated');
+  const n = await count();
+  await send({ type: 'setFontSize', size: 24 });
+  await page.setViewportSize({ width: 840, height: 390 });
+  await settle(400);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await settle(400);
   await send({ type: 'setFlow', flow: 'scrolled' });
   await settle(600);
+  const laidOut = (await msgs('relocate')).slice(n);
+  assert.ok(laidOut.length > 0, 'the new layouts are reported');
+  assert.ok(!laidOut.some((r) => r.moved), 'but not as moves');
   await read(1, 'changing the layout', false);
   await page.context().close();
 

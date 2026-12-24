@@ -23,6 +23,8 @@ export const KEYS = {
   user: 'carrel.user',
   /** A code by email that was asked for: lib/pendingEmail.ts */
   pendingEmail: 'carrel.pendingEmail',
+  /** Reading places the server doesn't have yet: lib/places.ts */
+  unsavedPlaces: 'carrel.unsavedPlaces',
   theme: 'carrel.theme',
   readerTheme: 'carrel.readerTheme',
   readerFontSize: 'carrel.readerFontSize',

@@ -127,6 +127,8 @@ export {
 } from '@carrel/shared';
 export { loadBookPages } from './book-pages.js';
 export { isFromReader, readerLink } from './reader-links.js';
+export { createPlaceKeeper, followReading } from './places.js';
+export type { PlaceKeeper, PlaceStore, UnsavedPlace } from './places.js';
 export {
   hasRetention,
   isAiMade,

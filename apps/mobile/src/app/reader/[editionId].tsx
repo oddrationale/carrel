@@ -1,4 +1,4 @@
-import { isFromReader, readerLink, readOnFrom, type Locator } from '@carrel/client';
+import { followReading, isFromReader, readerLink, type Locator } from '@carrel/client';
 import { dark, light, type Palette } from '@carrel/ui-tokens';
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -40,6 +40,7 @@ import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
 import { percent } from '@/lib/format';
+import { places } from '@/lib/places';
 import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
 import { ReadAlongBar } from '@/readalong/ReadAlongBar';
@@ -190,12 +191,13 @@ export default function ReaderScreen() {
   const [searchQ, setSearchQ] = useState('');
   const search = useSearch(searchQ, params.bookId, 50);
 
-  const pending = useRef<Relocate | null>(null);
+  /** Where they moved to, and when, until it is saved. */
+  const pending = useRef<{ place: Relocate; at: Date } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Only for a server from before API level 14, whose reader doesn't say whether they moved. */
   const quietUntil = useRef(Number.POSITIVE_INFINITY);
   /** Opened at a search hit or citation: the reading place stays put until they read on from there. */
-  const visiting = useRef(linkedPlace);
-  const visited = useRef<number | null>(null);
+  const [isReading] = useState(() => followReading(linkedPlace));
   const savedOnce = useRef(false);
   /** Where the reader is, by its last message. */
   const newest = useRef<Relocate['locator'] | null>(null);
@@ -345,23 +347,22 @@ export default function ReaderScreen() {
   const flush = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    const r = pending.current;
-    pending.current = null;
-    if (!r) return;
-    try {
-      const saved = await client.putProgress(editionId, {
+    if (pending.current) {
+      const { place: r, at } = pending.current;
+      pending.current = null;
+      places.keep({
         locator: { ...r.locator, editionId },
         fraction: r.fraction,
         label: r.page ? `Page ${r.page}` : r.chapterLabel || r.chapterTitle || 'Reading',
-        clientUpdatedAt: new Date().toISOString(),
+        clientUpdatedAt: at.toISOString(),
         device: deviceName(),
       });
-      qc.setQueryData([key, 'progress', editionId], saved);
-      savedOnce.current = true;
-    } catch {
-      // Keep reading offline; the next relocate tries again.
     }
-  }, [client, editionId, qc, key]);
+    const saved = await places.send(editionId);
+    if (!saved) return;
+    qc.setQueryData([key, 'progress', editionId], saved);
+    savedOnce.current = true;
+  }, [editionId, qc, key]);
 
   // Save on blur/unmount and when the app goes to the background.
   useFocusEffect(
@@ -384,16 +385,12 @@ export default function ReaderScreen() {
     return () => sub.remove();
   }, [flush]);
 
+  const hasMoved = (r: Relocate) => r.moved ?? Date.now() > quietUntil.current;
+
   /** They are here now: saved in a moment, or when they leave. */
   const reached = (r: Relocate) => {
-    if (visiting.current) {
-      const settling = !ready || Date.now() < quietUntil.current;
-      if (settling || visited.current === null) visited.current = r.fraction;
-      if (!readOnFrom(visited.current, r.fraction)) return;
-      visiting.current = false;
-    }
-    if (Date.now() < quietUntil.current) return;
-    pending.current = r;
+    if (!isReading({ fraction: r.fraction, moved: hasMoved(r) })) return;
+    pending.current = { place: r, at: new Date() };
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), 2000);
   };
@@ -419,9 +416,7 @@ export default function ReaderScreen() {
         setReady(true);
         // (A server from before fixed layouts doesn't say.)
         setFixed(msg.layout === 'fixed');
-        // The first relocates only echo where we opened; don't write them back (another device may
-        // have moved on since). Opening at a search hit is a visit, not a new reading place.
-        quietUntil.current = pdf ? 0 : Date.now() + (hasHit ? 2500 : 1500);
+        quietUntil.current = Date.now() + (hasHit ? 2500 : 1500);
         break;
       case 'toc':
         setToc((msg.items as PdfTocItem[]) ?? []);
@@ -451,11 +446,7 @@ export default function ReaderScreen() {
       case 'relocate': {
         const r = msg as unknown as Relocate;
         setLoc(r);
-        if (pdf && !r.moved) {
-          visited.current ??= r.fraction;
-          break;
-        }
-        if (overlay && ready && Date.now() > quietUntil.current) setChrome(false);
+        if (overlay && ready && hasMoved(r)) setChrome(false);
         reached(r);
         break;
       }

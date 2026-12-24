@@ -561,11 +561,24 @@ export class Paginator extends HTMLElement {
 
         this.#observer.observe(this.#container)
         this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
-        this.#container.addEventListener('scroll', debounce(() => {
-            // [carrel] upstream skips one scroll after anchoring, to pass over its own. Anchoring where the
-            // view already is (a chapter at its top) scrolls nothing, so that skipped the reader's first.
-            if (this.scrolled && this.start !== this.#reportedStart) this.#afterScroll('scroll')
-        }, 250))
+        // [carrel] upstream skips one scroll after anchoring, to pass over its own. Anchoring where the
+        // view already is (a chapter at its top) scrolls nothing, so that skipped the reader's first.
+        // It also waits for the end of a scroll. Someone who leaves while the text still glides would lose
+        // it all, so a scroll that goes on reports now and then. (Not at once: a new layout scrolls too.)
+        let scrollEnd, scrollingSince
+        this.#container.addEventListener('scroll', () => {
+            const now = performance.now()
+            if (!scrollEnd) scrollingSince = now
+            else clearTimeout(scrollEnd)
+            if (now - scrollingSince > 300) {
+                scrollingSince = now
+                this.reportScroll()
+            }
+            scrollEnd = setTimeout(() => {
+                scrollEnd = null
+                this.reportScroll()
+            }, 250)
+        })
 
         const opts = { passive: false }
         this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
@@ -952,6 +965,11 @@ export class Paginator extends HTMLElement {
         const size = this.#rtl ? -this.size : this.size
         return getVisibleRange(this.#view.document,
             this.start - size, this.end - size, this.#getRectMapper())
+    }
+    // [carrel] also asked before leaving, when the wait above isn't over
+    reportScroll() {
+        if (this.#view?.loaded && this.scrolled && this.size && this.start !== this.#reportedStart)
+            this.#afterScroll('scroll')
     }
     #afterScroll(reason) {
         this.#reportedStart = this.start

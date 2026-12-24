@@ -27,6 +27,7 @@ import {
 import { api, errorMessage, qk } from '../lib/api';
 import { useRunsServer } from '../lib/me';
 import { applyTheme } from '../lib/theme';
+import { places } from '../lib/places';
 import { forgetSending } from '../lib/upload';
 import { Segmented, PageLoading } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
@@ -142,6 +143,7 @@ export function SettingsPage() {
     mutationFn: () => api.logout(),
     onSettled: async () => {
       audio.close(false);
+      places.forget();
       forgetSending();
       qc.clear();
       await navigate({ to: '/login', search: { redirect: undefined } });

@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-router';
 import type { MeResponse } from '@carrel/shared';
 import { api, ApiError, qk, queryClient, routeApi } from './lib/api';
+import { places } from './lib/places';
 import { prepareLibraryHome } from './lib/library-queries';
 import { AppShell } from './components/AppShell';
 import { AuthedLayout } from './components/AuthedLayout';
@@ -103,6 +104,7 @@ const authedRoute = createRoute({
         staleTime: 5 * 60_000,
       });
       if (!me) throw new ApiError(401, 'unauthorized', 'Sign in');
+      places.signedIn(me.user.id);
       if (queryClient.getQueryData(qk.me) === me) warmHome?.();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {

@@ -125,6 +125,16 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   let lastUserMove = -Infinity;
   /** Read-along is moving the page until this time; scrolls before it aren't the reader's. */
   let autoMoveUntil = -Infinity;
+  /** More than 0 while the book opens, or goes to a search hit to look at. Where that leads isn't reading. */
+  let showing = 0;
+  const show = async <T>(move: () => Promise<T>): Promise<T> => {
+    showing++;
+    try {
+      return await move();
+    } finally {
+      showing--;
+    }
+  };
   const userMoved = () => {
     lastUserMove = performance.now();
   };
@@ -368,6 +378,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       minutesLeftInChapter: c ? minutesLeftInChapter(c.doc, index, d.range) : undefined,
       sectionIndex: index,
       sectionCount: book.sections.length,
+      moved: d.reason === 'navigation' || d.reason === undefined ? !showing : d.reason !== 'anchor',
     };
     opts.onRelocate?.(location);
     readAlong.onRelocate();
@@ -779,7 +790,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
 
     opts.onToc?.(toc);
     if (destroyed) return;
-    await openAt(start);
+    await show(() => openAt(start));
     if (destroyed) return;
     opts.onReady?.({
       title: formatTitle(book.metadata?.title),
@@ -868,6 +879,9 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
 
   const goTo = async (target: ReaderLocator | string, goOpts?: GoToOptions) => {
     await ready;
+    await (goOpts?.highlight ? show(() => goToNow(target, goOpts)) : goToNow(target, goOpts));
+  };
+  const goToNow = async (target: ReaderLocator | string, goOpts?: GoToOptions) => {
     if (!book) return;
     clearPlace();
     userMoved();
@@ -944,6 +958,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     ready,
     goTo,
     search,
+    flush: () => renderer()?.reportScroll?.(),
     async goToFirstMatch(href, phrase) {
       await ready;
       if (!book) return false;
@@ -955,7 +970,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
         return true;
       }
       clearPlace();
-      await host.goTo(normalizeHref(href));
+      await show(() => host.goTo(normalizeHref(href)));
       return false;
     },
     async highlightPhrase(text) {

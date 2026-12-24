@@ -27,21 +27,37 @@
      #locked = false // while true, prevent any further navigation
      #styles
      #styleMap = new WeakMap()
-@@ -558,10 +562,9 @@
+@@ -557,12 +561,24 @@
+ 
          this.#observer.observe(this.#container)
          this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
-         this.#container.addEventListener('scroll', debounce(() => {
+-        this.#container.addEventListener('scroll', debounce(() => {
 -            if (this.scrolled) {
 -                if (this.#justAnchored) this.#justAnchored = false
 -                else this.#afterScroll('scroll')
--            }
-+            // [carrel] upstream skips one scroll after anchoring, to pass over its own. Anchoring where the
-+            // view already is (a chapter at its top) scrolls nothing, so that skipped the reader's first.
-+            if (this.scrolled && this.start !== this.#reportedStart) this.#afterScroll('scroll')
-         }, 250))
++        // [carrel] upstream skips one scroll after anchoring, to pass over its own. Anchoring where the
++        // view already is (a chapter at its top) scrolls nothing, so that skipped the reader's first.
++        // It also waits for the end of a scroll. Someone who leaves while the text still glides would lose
++        // it all, so a scroll that goes on reports now and then. (Not at once: a new layout scrolls too.)
++        let scrollEnd, scrollingSince
++        this.#container.addEventListener('scroll', () => {
++            const now = performance.now()
++            if (!scrollEnd) scrollingSince = now
++            else clearTimeout(scrollEnd)
++            if (now - scrollingSince > 300) {
++                scrollingSince = now
++                this.reportScroll()
+             }
+-        }, 250))
++            scrollEnd = setTimeout(() => {
++                scrollEnd = null
++                this.reportScroll()
++            }, 250)
++        })
  
          const opts = { passive: false }
-@@ -752,7 +755,8 @@
+         this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
+@@ -752,7 +768,8 @@
          return { height, width, margin, gap, columnWidth }
      }
      render() {
@@ -51,9 +67,15 @@
          this.#view.render(this.#beforeRender({
              vertical: this.#vertical,
              rtl: this.#rtl,
-@@ -950,12 +954,12 @@
+@@ -949,13 +966,18 @@
+         return getVisibleRange(this.#view.document,
              this.start - size, this.end - size, this.#getRectMapper())
      }
++    // [carrel] also asked before leaving, when the wait above isn't over
++    reportScroll() {
++        if (this.#view?.loaded && this.scrolled && this.size && this.start !== this.#reportedStart)
++            this.#afterScroll('scroll')
++    }
      #afterScroll(reason) {
 +        this.#reportedStart = this.start
          const range = this.#getVisibleRange()

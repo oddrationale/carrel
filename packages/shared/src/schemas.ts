@@ -947,7 +947,12 @@ export const PutProgressRequest = z.object({
   locator: Locator,
   fraction: z.number().min(0).max(1),
   label: z.string().max(500),
+  /** When the person moved there, not when it is sent. The newest place wins. */
   clientUpdatedAt: isoTime,
+  /** Addition: the time on the same clock as it is sent. It tells the server when that clock is wrong. */
+  sentAt: isoTime.optional(),
+  /** Addition: whose place it is. 409 `other_person` when someone else is signed in by now. */
+  userId: z.string().max(100).optional(),
   /** Addition: optional device name for display */
   device: z.string().max(200).optional(),
 });

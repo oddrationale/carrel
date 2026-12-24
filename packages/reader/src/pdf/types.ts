@@ -30,11 +30,6 @@ export interface PdfRelocateEvent extends Omit<RelocateEvent, 'locator'> {
   /** The page being read, from 1. */
   page: number;
   pageCount: number;
-  /**
-   * The person moved here: they scrolled, or went somewhere. False when the book was only opened, or is
-   * shown in another size: that isn't reading, so it is nothing to save.
-   */
-  moved: boolean;
 }
 
 export interface PdfTocItem extends ReaderTocItem {

@@ -39,6 +39,14 @@ export const api = createClient({
   onUnauthorized: () => onUnauthorized?.(),
 });
 
+/** The same, with something added to each request. */
+export const apiWith = (init: () => RequestInit) =>
+  createClient({
+    ...sameOrigin,
+    onUnauthorized: () => onUnauthorized?.(),
+    fetch: (url, given) => fetch(url, { ...given, ...init() }),
+  });
+
 /** A route checking a session or warming data decides for itself what a failure means. */
 export const routeApi = createClient(sameOrigin);
 

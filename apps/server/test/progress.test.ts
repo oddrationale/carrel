@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   computeJump,
   isMatter,
+  placeTime,
   shouldAcceptProgress,
   spineAtFraction,
   chapterAt,
@@ -17,6 +18,28 @@ describe('last writer wins', () => {
     expect(shouldAcceptProgress(existing, t('2026-01-01T10:00:01Z'))).toBe(true);
     expect(shouldAcceptProgress(existing, t('2026-01-01T10:00:00Z'))).toBe(true);
     expect(shouldAcceptProgress(existing, t('2026-01-01T09:59:59Z'))).toBe(false);
+  });
+});
+
+describe('the time of a place, by the server’s clock', () => {
+  const now = t('2026-01-01T12:00:00Z');
+  it('is the time of the move, also when it is sent much later', () => {
+    const moved = t('2025-12-30T08:00:00Z');
+    expect(placeTime(moved, t('2026-01-01T11:59:55Z'), now)).toEqual(moved);
+    expect(placeTime(moved, undefined, now)).toEqual(moved);
+  });
+  it('is put right when the device’s clock is wrong', () => {
+    // An hour fast, and three years slow. Both moved 90 seconds ago.
+    expect(placeTime(t('2026-01-01T12:58:30Z'), t('2026-01-01T13:00:00Z'), now)).toEqual(
+      t('2026-01-01T11:58:30Z'),
+    );
+    expect(placeTime(t('2023-01-01T00:00:00Z'), t('2023-01-01T00:01:30Z'), now)).toEqual(
+      t('2026-01-01T11:58:30Z'),
+    );
+  });
+  it('is never still to come', () => {
+    expect(placeTime(t('2026-01-01T13:00:00Z'), undefined, now)).toEqual(now);
+    expect(placeTime(t('2026-01-01T12:00:03Z'), t('2026-01-01T12:00:02Z'), now)).toEqual(now);
   });
 });
 

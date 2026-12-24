@@ -28,17 +28,19 @@ Not included: `comic-book.js`, `fb2.js`, `mobi.js`, `pdf.js`, `tts.js`, `footnot
 - `view.js`: `makeBook` keeps only the EPUB branches (the CBZ/FB2/MOBI/PDF branches dynamically
   imported files that are not vendored, which breaks bundling), the unused `isPDF/isCBZ/isFB2/isFBZ`
   helpers are removed, and `initTTS` throws instead of importing `tts.js`. EPUB, ZIP and the reflowable
-  paginator load with the view so opening an ebook can begin right away. The exact diff is
+  paginator load with the view so opening an ebook can begin right away. `relocate` says the renderer's
+  `reason`, so that a new layout isn't taken for reading (`test/scroll.test.mjs`). The exact diff is
   `carrel-view.patch`.
 - `fixed-layout.js`: two small fixes, marked `[carrel]`: two centred pages in a row are two spreads (the
   second used to take the place of the first), and going to the other page of the spread on screen lasts
   past the next resize. The exact diff is `carrel-fixed-layout.patch`.
-- `paginator.js`: two small fixes, marked `[carrel]`. A change of size while a chapter is still loading waits
+- `paginator.js`: three small changes, marked `[carrel]`. A change of size while a chapter is still loading waits
   for the chapter, instead of laying out a document without a body (`Cannot destructure property 'style'`);
   `test/loading.test.mjs` covers it. A scroll is skipped when it ends where the last reported place left it,
   instead of skipping one scroll after each anchoring: anchoring where the view already is scrolls nothing,
-  and the reader's first scroll was lost. `test/scroll.test.mjs` covers it. The exact diff is
-  `carrel-paginator.patch`.
+  and the reader's first scroll was lost. A scroll that goes on is reported every 300 ms, not only when it has
+  ended, and `reportScroll` tells it at once: for a reader who leaves while the text still moves.
+  `test/scroll.test.mjs` covers these. The exact diff is `carrel-paginator.patch`.
 - `*.d.ts` files (`view.d.ts`, `epubcfi.d.ts`, `overlayer.d.ts`, `search.d.ts`, `text-walker.d.ts`) are hand-written,
   partial type declarations added by Carrel. They are not part of upstream.
 

@@ -71,27 +71,51 @@ jobs:
           echo "::group::tsc"; cat "$RUNNER_TEMP/types.log"; echo "::endgroup::"
           exit "$failed"
 
-  # `mise run test` in parts: the server's test files over several runners, and everything else on one.
+  # `mise run test` in parts: the server's test files over several runners, the web app's on one, and everything
+  # else on another.
   test-server:
     if: *not-a-release
     strategy:
       fail-fast: false # show everything that fails, not only what fails first
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - *checkout
       - *released
+      # The tests' database (apps/server/test/postgres.ts), on its way while the rest is set up. If it isn't there in
+      # time, or can't be had now, the tests get it themselves.
+      - run: docker pull --quiet docker.io/pgvector/pgvector:pg17 > /dev/null 2>&1 &
       - uses: ./.github/actions/setup
         with:
           tools: node pnpm vp ffmpeg postgres python
       - run: pnpm run build:packages
-      # Vitest gives every file to exactly one part.
+      # Every file goes to exactly one part, and the parts take about as long (apps/server/test/parts.ts).
       - run: pnpm --filter @carrel/server test --shard="$PART/$PARTS"
         env:
           PART: ${{ matrix.part }}
           PARTS: ${{ strategy.job-total }}
+
+  # Many of these open the web app in a browser, and what the Android app keeps offline is tested here too. Apart from
+  # the others, because `vp run` would only start them when the reader's tests are done.
+  test-web:
+    if: *not-a-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *released
+      - &setup-tests
+        uses: ./.github/actions/setup
+      - &test-caches
+        if: env.CI_CACHE == 'true'
+        uses: ./.github/actions/test-caches
+      # The runner's image already has the libraries Chromium needs, so no --with-deps.
+      - &chromium
+        run: pnpm exec playwright-core install --no-shell chromium
+      - run: pnpm run build:packages
+      - run: pnpm --filter @carrel/web test
 
   test-others:
     if: *not-a-release
@@ -100,16 +124,14 @@ jobs:
     steps:
       - *checkout
       - *released
-      - uses: ./.github/actions/setup
-      - if: env.CI_CACHE == 'true'
-        uses: ./.github/actions/test-caches
-      # The runner's image already has the libraries Chromium needs, so no --with-deps.
-      - run: pnpm exec playwright-core install --no-shell chromium
+      - *setup-tests
+      - *test-caches
+      - *chromium
       - run: pnpm run build:packages
-      # Everything but the server, so that a new package is tested without a change here.
+      # Everything but the server and the web app, so that a new package is tested without a change here.
       - run: >-
           vp run --no-bail --concurrency-limit 8
-          --filter './apps/*' --filter './packages/*' --filter '!@carrel/server' test
+          --filter './apps/*' --filter './packages/*' --filter '!@carrel/server' --filter '!@carrel/web' test
 
   # What people and agents are answered: the same as by main, but for what the rehearsal lists as changed on purpose.
   # A release with a database change checks that too, on a real backup, and stops right before going live.
@@ -143,15 +165,16 @@ jobs:
       github.event_name != 'push' || inputs.ref != '' ||
       !startsWith(github.event.head_commit.message, 'chore(main): release ') ||
       github.event.head_commit.author.username != 'github-actions[bot]')
-    needs: [test-server, test-others, test-rehearsal]
+    needs: [test-server, test-web, test-others, test-rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - run: |
-          echo "server: $SERVER, everything else: $OTHERS, rehearsal: $REHEARSAL"
-          [ "$SERVER" = success ] && [ "$OTHERS" = success ] && [ "$REHEARSAL" = success ]
+          echo "server: $SERVER, web app: $WEB, everything else: $OTHERS, rehearsal: $REHEARSAL"
+          [ "$SERVER" = success ] && [ "$WEB" = success ] && [ "$OTHERS" = success ] && [ "$REHEARSAL" = success ]
         env:
           SERVER: ${{ needs.test-server.result }}
+          WEB: ${{ needs.test-web.result }}
           OTHERS: ${{ needs.test-others.result }}
           REHEARSAL: ${{ needs.test-rehearsal.result }}
 

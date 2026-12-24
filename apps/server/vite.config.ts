@@ -1,30 +1,19 @@
+import path from 'node:path';
 import { defineConfig } from 'vite-plus';
 import { BaseSequencer, type TestSpecification } from 'vite-plus/test/node';
+import { inParts, slowestFirst } from './test/parts.js';
 
-// The slowest files, slowest first. They start before the rest, so none of them is left running alone at
-// the end. A file that isn't here, or isn't here any more, only loses its head start.
-const SLOWEST = [
-  'access-added-bucket',
-  'access-added',
-  'access-added-files',
-  'leaving',
-  'access-own',
-  'access-three',
-  'sign-in',
-  'sharing',
-  'email-sign-in',
-  'access',
-  'narrate-skill',
-];
-
-/** Sharding (`--shard`) is as Vitest has it: this only orders the files each run has. */
-class SlowestFirst extends BaseSequencer {
+/** Even parts for `--shard`, and in each the slowest files first (test/parts.ts). */
+class ByTime extends BaseSequencer {
+  override async shard(files: TestSpecification[]) {
+    const { index, count } = this.ctx.config.shard!;
+    // (Not the whole path: that may be another on each runner.)
+    const nameOf = (f: TestSpecification) => path.relative(import.meta.dirname, f.moduleId);
+    const mine = new Set(inParts(files.map(nameOf), count)[index - 1]);
+    return files.filter((f) => mine.has(nameOf(f)));
+  }
   override async sort(files: TestSpecification[]) {
-    const rank = (f: TestSpecification) => {
-      const i = SLOWEST.findIndex((name) => f.moduleId.endsWith(`/${name}.test.ts`));
-      return i === -1 ? SLOWEST.length : i;
-    };
-    return (await super.sort(files)).sort((a, b) => rank(a) - rank(b));
+    return (await super.sort(files)).sort((a, b) => slowestFirst(a.moduleId, b.moduleId));
   }
 }
 
@@ -35,6 +24,6 @@ export default defineConfig({
     testTimeout: 60_000,
     hookTimeout: 180_000,
     pool: 'forks',
-    sequence: { sequencer: SlowestFirst },
+    sequence: { sequencer: ByTime },
   },
 });

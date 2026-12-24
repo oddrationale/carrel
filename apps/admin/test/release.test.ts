@@ -942,7 +942,7 @@ it('no other workflow has a job that could stand in for a check that is asked fo
 it('the check "test" passes only when every part of the tests ran and passed', () => {
   const jobs = jobsOf('ci');
   const parts = [...jobs.keys()].filter((name) => name.startsWith('test-'));
-  expect(parts).toEqual(['test-server', 'test-others', 'test-rehearsal']);
+  expect(parts).toEqual(['test-server', 'test-web', 'test-others', 'test-rehearsal']);
   const gate = jobs.get('test')!;
   // GitHub takes a required check that was skipped for one that passed.
   // So it runs whatever the parts did, unless the whole run is cancelled: then GitHub cancels it as well, and a
@@ -968,10 +968,21 @@ it('the check "test" passes only when every part of the tests ran and passed', (
   expect(numbers).toEqual(numbers.map((_, i) => i + 1));
   expect(server).toContain('--shard="$PART/$PARTS"');
   expect(server).toContain('PARTS: ${{ strategy.job-total }}');
-  // What the server's parts leave to the other job, and nothing else.
+  expect(server).toMatch(/^ {6}- run: pnpm --filter @carrel\/server test /m);
+  expect(jobs.get('test-web')).toMatch(/^ {6}- run: pnpm --filter @carrel\/web test$/m);
+  // (pnpm finds it no error when there is no package of that name.)
+  for (const name of ['server', 'web'])
+    expect(JSON.parse(read(`apps/${name}/package.json`))).toMatchObject({
+      name: `@carrel/${name}`,
+      scripts: { test: 'vp test run' },
+    });
+  // What those leave to the other job, and nothing else.
   expect(jobs.get('test-others')).toContain(
-    "--filter './apps/*' --filter './packages/*' --filter '!@carrel/server' test\n",
+    "--filter './apps/*' --filter './packages/*' --filter '!@carrel/server' --filter '!@carrel/web' test\n",
   );
+  // No step or part of these may be passed over, or its failure.
+  for (const name of ['test-server', 'test-web', 'test-others'])
+    expect(jobs.get(name)).not.toMatch(/continue-on-error|\|\| true/);
 });
 
 it('only a newer commit of the same pull request cancels a run of CI', () => {

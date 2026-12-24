@@ -195,7 +195,7 @@ const inPdf = (page: Page) =>
     seen.top = box.scrollTop;
     seen.room = box.scrollHeight - box.clientHeight;
     const view = box.getBoundingClientRect();
-    for (const p of box.querySelectorAll('.page')) {
+    for (const p of Array.from(box.querySelectorAll('.page'))) {
       const { top, bottom } = p.getBoundingClientRect();
       if (Math.min(bottom, view.bottom) - Math.max(top, view.top) < 40) continue;
       seen.pages++;

@@ -75,7 +75,6 @@ function clientOf(body: unknown): string | null {
 export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Response> {
   const badTokens = new RateLimiter(30, 60_000);
   const calls = new RateLimiter(600, 60_000);
-  const tasks = tasksExtension(app);
   // Points apps that sign in with OAuth at where to start (RFC 9728).
   const challenge = (invalid: boolean) =>
     'Bearer' +
@@ -96,6 +95,8 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
       const who = authInfo!.extra!.who as TokenIdentity;
       const catalog = await skillCatalog(app);
       const canWrite = who.scope === 'write';
+      const agent = String(authInfo!.extra!.agent);
+      const tasks = tasksExtension(app, { who, agent });
       const server = new McpServer(
         { name: 'carrel', title: app.config.serverName, version: VERSION },
         {
@@ -110,7 +111,7 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
       const env = {
         ctx: forPerson(app, who.user),
         who,
-        agent: String(authInfo!.extra!.agent),
+        agent,
         server,
         tasks,
       };

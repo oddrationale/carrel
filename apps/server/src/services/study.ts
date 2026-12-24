@@ -293,12 +293,11 @@ export async function getDeck(ctx: PersonCtx, id: string): Promise<Deck> {
 }
 
 /**
- * The viewer's deck of a book. On someone else's book they have one from their first card on; until then this
- * answers an empty one that goes by the book's id, so there is somewhere to make that card.
+ * The viewer's deck of a book. They have one from their first card on; until then this answers an empty one that goes
+ * by the book's id, so there is somewhere to make that card.
  */
 export async function deckOfBook(ctx: PersonCtx, bookId: string): Promise<Deck> {
   const book = await seeBook(ctx, bookId);
-  if (book.own) await ensureDeck(ctx, bookId);
   const [deck] = await deckSummaries(ctx, ctx.sql`d.book_id = ${bookId}::uuid`);
   if (!deck) return { deck: deckSummary({ id: bookId, bookId, title: book.title }), cards: [] };
   return { deck, cards: await cardsOfDeck(ctx, deck.id) };

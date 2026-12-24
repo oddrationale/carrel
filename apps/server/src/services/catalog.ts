@@ -39,7 +39,7 @@ import {
   sortTitle,
 } from '../lib/normalize.js';
 import { bookDetail, notAboutTrashed } from './books.js';
-import { dropEdition } from './editions.js';
+import { removeEdition } from './editions.js';
 import { movingFiles } from './file-moves.js';
 import { keepOwn } from './keep-own.js';
 import {
@@ -51,7 +51,7 @@ import {
 } from './library.js';
 import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
-import { mergeBooks } from './move-editions.js';
+import { moveIntoBook } from './move-editions.js';
 import type postgres from 'postgres';
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -394,15 +394,9 @@ export async function resolveNeedsLook(
   if (action === 'merge') {
     if (n.kind === 'uncertain_match') {
       if (!n.book_id || !n.candidate_book_id) throw badRequest('Nothing to merge.');
-      const audience = await audienceOfBook(ctx, n.book_id, n.candidate_book_id);
-      await mergeBooks(ctx, n.book_id, n.candidate_book_id);
-      void publish(
-        sql,
-        { type: 'library', data: { reason: 'books_merged', bookId: n.candidate_book_id } },
-        audience,
-      );
+      await moveIntoBook(ctx, n.candidate_book_id, [n.book_id], 'full');
     } else if (n.kind === 'duplicate') {
-      if (n.edition_id) await dropEdition(ctx, n.edition_id);
+      if (n.edition_id) await removeEdition(ctx, n.edition_id);
     }
     await sql`update needs_look set status = 'resolved', resolved_at = now() where id = ${id}::uuid`;
   } else {

@@ -715,8 +715,19 @@ describe('writing over MCP', () => {
       name: 'add_edition',
       arguments: { book_id: bookId, files: files.slice().reverse(), title: 'Again' },
     });
-    await ext.cancel(add.task.taskId);
-    expect((await ext.get(add.task.taskId)).status).toBe('cancelled');
+    const taskId = add.task.taskId;
+    // Stopping one goes by what the connection may do, and shows in Recent changes, once.
+    const looks = new TasksClientExtension();
+    await mcp(readToken, { modern: true, extensions: [looks] });
+    await expect(looks.cancel(taskId)).rejects.toThrow('Read only');
+    expect((await looks.get(taskId)).status).toBe('working');
+    await ext.cancel(taskId);
+    await ext.cancel(taskId);
+    expect((await ext.get(taskId)).status).toBe('cancelled');
+    const stopped = (await call('GET', '/api/v1/access-tokens/activity')).json.items.filter(
+      (a: any) => a.tool === 'stop_job',
+    );
+    expect(stopped).toMatchObject([{ summary: expect.stringMatching(/^Stopped: Adding/), bookId }]);
 
     // Tasks are the user's own.
     const [other] = await ctx.sql<{ id: string }[]>`

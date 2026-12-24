@@ -28,14 +28,15 @@ import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/no
 import { bookDetail } from './books.js';
 import { setBookAuthors } from './catalog.js';
 import { assertNoActiveJob, isOnlyEdition } from './editions.js';
-import { moveEditionFiles, movingFiles } from './file-moves.js';
-import { keepOwn, moveItems, moveJobs, takeEditions } from './keep-own.js';
+import { moveEditionFiles, movingFiles, type FileMoves } from './file-moves.js';
+import { keepOwn, moveItems, moveJobs, takeEditions, type Kept } from './keep-own.js';
 import {
   absInLibrary,
   bookFolderFor,
   lockBooks,
   removeBookFolder,
   writeBookJson,
+  type LockedBook,
 } from './library.js';
 
 interface BookRow {
@@ -79,7 +80,7 @@ async function sameSharing(ctx: PersonCtx, intoBookId: string, fromBookIds: stri
  * Tell everyone who saw what was moved. Which book it's in now is said only when all of them see that book: to anyone
  * else it would say that there is one.
  */
-async function tellMoved(ctx: PersonCtx, reason: string, bookId: string, to: Audience) {
+export async function tellMoved(ctx: PersonCtx, reason: string, bookId: string, to: Audience) {
   const seen = within(to, await audienceOfBook(ctx, bookId));
   await publish(ctx.sql, { type: 'library', data: { reason, ...(seen ? { bookId } : {}) } }, to);
 }
@@ -122,102 +123,141 @@ export async function mergeBooks(
   fromBookId: string,
   intoBookId: string,
   as: EditionExtent = 'full',
-  { keepSharing }: KeepSharing = {},
+  how: KeepSharing = {},
 ): Promise<void> {
-  if (fromBookId === intoBookId) return;
-  const [folder, kept] = await movingFiles(ctx, async (tx, moves) => {
-    const locked = await lockBooks(tx, fromBookId, intoBookId);
+  if (fromBookId !== intoBookId) await mergeAll(ctx, [fromBookId], intoBookId, as, how);
+}
+
+/**
+ * The same with several books: all of them, or none. Everything is checked once nothing else can change the books,
+ * and before anything moves. Answers who saw any of them before.
+ */
+async function mergeAll(
+  ctx: PersonCtx,
+  fromBookIds: string[],
+  intoBookId: string,
+  as: EditionExtent,
+  { keepSharing }: KeepSharing,
+): Promise<Audience> {
+  const done = await movingFiles(ctx, async (tx, moves) => {
     const now = { ...ctx, sql: tx };
-    const from = await bookToMove(now, fromBookId);
-    const into = await bookToMove(now, intoBookId);
-    if (keepSharing) await sameSharing(now, intoBookId, [fromBookId]);
-    const kept =
-      locked.get(fromBookId)!.shared_at && !locked.get(intoBookId)!.shared_at
-        ? await keepOwn(tx, moves, locked.get(fromBookId)!)
-        : [];
-    const editions = await tx<
-      { id: string; own: boolean; was_book: StoredWasBook | null }[]
-    >`select e.id, ${followsBook(ctx, 'e')} as own, e.was_book from editions e where e.book_id = ${fromBookId}::uuid`;
-    const ids = editions.map((e) => e.id);
-    await moveEditionFiles(tx, moves, ids, from.folder, into.folder);
-    const derived = await tx<{ id: string }[]>`
-      select id from derived_items where book_id = ${fromBookId}::uuid`;
-    await moveItems(
-      tx,
-      moves,
-      derived.map((d) => d.id),
-      from,
-      into,
-    );
-
-    // Keep what the book was, cover included, so it can be one again.
-    const was: StoredWasBook = {
-      title: from.title,
-      authors: await authorsOf(now, fromBookId),
-      year: from.year,
-      description: from.description,
-      seriesName: from.series_name,
-      seriesIndex: from.series_index,
-      language: from.language,
-      identifiers: from.identifiers ?? {},
-      tags: from.tags ?? [],
-    };
-    const bring = (rel: string, to = rel) => moves.copy(from.folder, into.folder, rel, to);
-    if (from.cover_path) {
-      const kept = (rel: string) => path.join('was', fromBookId, path.basename(rel));
-      const lg = await bring(from.cover_path, kept(from.cover_path));
-      const small = from.cover_sm_path;
-      const sm = lg && small && small !== from.cover_path ? await bring(small, kept(small)) : lg;
-      if (lg) was.cover = { lg, sm: sm ?? lg, aspect: from.cover_aspect, from: from.cover_from };
+    const all = [intoBookId, ...fromBookIds];
+    const locked = await lockBooks(tx, ...all);
+    for (const id of all) {
+      await bookToMove(now, id);
+      await assertNoActiveJob(now, id);
     }
-    for (const rel of new Set(
-      editions.flatMap((e) =>
-        e.was_book?.cover ? [e.was_book.cover.lg, e.was_book.cover.sm] : [],
-      ),
-    ))
-      await bring(rel);
+    if (keepSharing) await sameSharing(now, intoBookId, fromBookIds);
+    // (Books first, then shelves, each in the order of their ids: so nobody waits for this while it waits for them.)
+    await tx`select 1 from shelves where id in (select shelf_id from shelf_books where book_id = any(${fromBookIds}::uuid[]))
+      order by id for key share`;
+    const audience = await audienceOfBook(now, ...all);
+    const folders: string[] = [];
+    const kept: Kept[] = [];
+    for (const id of fromBookIds) {
+      const one = await mergeOne(now, moves, locked, id, intoBookId, as);
+      folders.push(one.folder);
+      kept.push(...one.kept);
+    }
+    return { audience, folders, kept };
+  });
+  for (const folder of done.folders) await removeBookFolder(ctx, folder).catch(() => {});
+  for (const id of [intoBookId, ...done.kept.map((k) => k.bookId)])
+    await writeBookJson(ctx, id).catch(() => {});
+  return done.audience;
+}
 
-    // Bring the cover along when the target has none.
-    if (!into.cover_path && from.cover_path && (await bring(from.cover_path))) {
-      if (from.cover_sm_path && from.cover_sm_path !== from.cover_path)
-        await bring(from.cover_sm_path);
-      await tx`update books set cover_path = ${from.cover_path}, cover_sm_path = ${from.cover_sm_path},
+/** One of them, inside the transaction that has both books locked. */
+async function mergeOne(
+  ctx: PersonCtx,
+  moves: FileMoves,
+  locked: Map<string, LockedBook>,
+  fromBookId: string,
+  intoBookId: string,
+  as: EditionExtent,
+): Promise<{ folder: string; kept: Kept[] }> {
+  const tx = ctx.sql;
+  const from = await bookToMove(ctx, fromBookId);
+  // (Read for each: the one before may have brought it a cover.)
+  const into = await bookToMove(ctx, intoBookId);
+  const kept =
+    locked.get(fromBookId)!.shared_at && !locked.get(intoBookId)!.shared_at
+      ? await keepOwn(tx, moves, locked.get(fromBookId)!)
+      : [];
+  const editions = await tx<
+    { id: string; own: boolean; was_book: StoredWasBook | null }[]
+  >`select e.id, ${followsBook(ctx, 'e')} as own, e.was_book from editions e where e.book_id = ${fromBookId}::uuid`;
+  const ids = editions.map((e) => e.id);
+  await moveEditionFiles(tx, moves, ids, from.folder, into.folder);
+  const derived = await tx<{ id: string }[]>`
+      select id from derived_items where book_id = ${fromBookId}::uuid`;
+  await moveItems(
+    tx,
+    moves,
+    derived.map((d) => d.id),
+    from,
+    into,
+  );
+
+  // Keep what the book was, cover included, so it can be one again.
+  const was: StoredWasBook = {
+    title: from.title,
+    authors: await authorsOf(ctx, fromBookId),
+    year: from.year,
+    description: from.description,
+    seriesName: from.series_name,
+    seriesIndex: from.series_index,
+    language: from.language,
+    identifiers: from.identifiers ?? {},
+    tags: from.tags ?? [],
+  };
+  const bring = (rel: string, to = rel) => moves.copy(from.folder, into.folder, rel, to);
+  if (from.cover_path) {
+    const kept = (rel: string) => path.join('was', fromBookId, path.basename(rel));
+    const lg = await bring(from.cover_path, kept(from.cover_path));
+    const small = from.cover_sm_path;
+    const sm = lg && small && small !== from.cover_path ? await bring(small, kept(small)) : lg;
+    if (lg) was.cover = { lg, sm: sm ?? lg, aspect: from.cover_aspect, from: from.cover_from };
+  }
+  for (const rel of new Set(
+    editions.flatMap((e) => (e.was_book?.cover ? [e.was_book.cover.lg, e.was_book.cover.sm] : [])),
+  ))
+    await bring(rel);
+
+  // Bring the cover along when the target has none.
+  if (!into.cover_path && from.cover_path && (await bring(from.cover_path))) {
+    if (from.cover_sm_path && from.cover_sm_path !== from.cover_path)
+      await bring(from.cover_sm_path);
+    await tx`update books set cover_path = ${from.cover_path}, cover_sm_path = ${from.cover_sm_path},
           cover_aspect = ${from.cover_aspect}, cover_from = 'merged'
         where id = ${intoBookId}::uuid`;
-    }
-    if (as !== 'full') {
-      await tx`update editions set extent = ${as} where id = any(${ids}::uuid[]) and extent = 'full'`;
-      // Under Study it goes by its own title, so use the one the owner knows it by. (What others added has its own.)
-      const own = editions.filter((e) => e.own);
-      if (own.length === 1)
-        await tx`update editions set title = ${from.title} where id = ${own[0]!.id}::uuid`;
-    }
-    await tx`update editions set book_id = ${intoBookId}::uuid, was_book = coalesce(was_book, ${tx.json(was as never)})
+  }
+  if (as !== 'full') {
+    await tx`update editions set extent = ${as} where id = any(${ids}::uuid[]) and extent = 'full'`;
+    // Under Study it goes by its own title, so use the one the owner knows it by. (What others added has its own.)
+    const own = editions.filter((e) => e.own);
+    if (own.length === 1)
+      await tx`update editions set title = ${from.title} where id = ${own[0]!.id}::uuid`;
+  }
+  await tx`update editions set book_id = ${intoBookId}::uuid, was_book = coalesce(was_book, ${tx.json(was as never)})
       where id = any(${ids}::uuid[])`;
-    await moveDecks(tx, fromBookId, intoBookId);
-    await moveJobs(tx, fromBookId, intoBookId);
-    // A workbook's shelf isn't the book's.
-    if (as === 'full') {
-      // (One that is being deleted is gone after this, with what was on it.)
-      await tx`select 1 from shelves where id in (select shelf_id from shelf_books where book_id = ${fromBookId}::uuid)
-        order by id for key share`;
-      // On a shared one only when both are shared: the version before 0019 leaves a book there that stops being so.
-      const bothShared = [fromBookId, intoBookId].every((id) => locked.get(id)!.shared_at);
-      await tx`insert into shelf_books (shelf_id, book_id) select s.id, ${intoBookId}::uuid
+  await moveDecks(tx, fromBookId, intoBookId);
+  await moveJobs(tx, fromBookId, intoBookId);
+  // A workbook's shelf isn't the book's.
+  if (as === 'full') {
+    // On a shared one only when both are shared: the version before 0019 leaves a book there that stops being so.
+    const bothShared = [fromBookId, intoBookId].every((id) => locked.get(id)!.shared_at);
+    await tx`insert into shelf_books (shelf_id, book_id) select s.id, ${intoBookId}::uuid
         from shelf_books sb join shelves s on s.id = sb.shelf_id
         where sb.book_id = ${fromBookId}::uuid and (${bothShared} or not ${sharedShelf(ctx, 's')})
         on conflict do nothing`;
-    }
-    await tx`update needs_look set status = 'resolved', resolved_at = now()
+  }
+  await tx`update needs_look set status = 'resolved', resolved_at = now()
       where status = 'open' and (book_id = ${fromBookId}::uuid or candidate_book_id = ${fromBookId}::uuid)`;
-    await tx`delete from books where id = ${fromBookId}::uuid`;
-    await tx`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
-    await tx`update books set updated_at = now() where id = ${intoBookId}::uuid`;
-    return [from.folder, kept] as const;
-  });
-  await removeBookFolder(ctx, folder).catch(() => {});
-  for (const id of [intoBookId, ...kept.map((k) => k.bookId)])
-    await writeBookJson(ctx, id).catch(() => {});
+  await tx`delete from books where id = ${fromBookId}::uuid`;
+  await tx`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
+  await tx`update books set updated_at = now() where id = ${intoBookId}::uuid`;
+  return { folder: from.folder, kept };
 }
 
 /** Move other books into a book, by the owner's choice. */
@@ -230,14 +270,7 @@ export async function moveIntoBook(
 ): Promise<BookDetail> {
   const ids = [...new Set(fromBookIds)];
   if (ids.includes(intoBookId)) throw badRequest('A book can’t be moved into itself.');
-  // Check everything first, so either all of them move or none.
-  for (const id of [intoBookId, ...ids]) {
-    await bookToMove(ctx, id);
-    await assertNoActiveJob(ctx, id);
-  }
-  if (how.keepSharing) await sameSharing(ctx, intoBookId, ids);
-  const audience = await audienceOfBook(ctx, intoBookId, ...ids);
-  for (const id of ids) await mergeBooks(ctx, id, intoBookId, as, how);
+  const audience = await mergeAll(ctx, ids, intoBookId, as, how);
   void tellMoved(ctx, 'books_merged', intoBookId, audience);
   log.info('books moved into another', { bookId: intoBookId, books: ids.length, as });
   return bookDetail(ctx, intoBookId);
@@ -252,10 +285,6 @@ export async function separateEdition(
   editionId: string,
   { keepSharing }: KeepSharing = {},
 ): Promise<BookDetail> {
-  const e = await changeEdition(ctx, editionId);
-  if (await isOnlyEdition(ctx, editionId))
-    throw conflict('This is the book’s only edition, so it’s a book already.', 'last_edition');
-  await assertNoActiveJob(ctx, e.book_id);
   const id = randomUUID();
   const [from, audience] = await movingFiles(ctx, async (tx, moves) => {
     const now = { ...ctx, sql: tx };
@@ -266,6 +295,7 @@ export async function separateEdition(
       throw conflict('This edition was just moved. Try again.', 'moved');
     if (await isOnlyEdition(now, editionId))
       throw conflict('This is the book’s only edition, so it’s a book already.', 'last_edition');
+    await assertNoActiveJob(now, book_id);
     const audience = await audienceOfEdition(now, editionId);
     // (A hidden one is still seen by the book's owner.)
     if (keepSharing && !within(audience, onlyMe(ctx)))

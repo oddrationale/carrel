@@ -200,6 +200,18 @@ export async function holdBookOf(
   }
 }
 
+/** The same to take something out of it, as nothing else does at that time: until it's over the book is only for this. */
+export async function lockBookOf(
+  tx: postgres.Sql | postgres.TransactionSql,
+  bookOf: () => Promise<string>,
+): Promise<LockedBook> {
+  for (;;) {
+    const id = await bookOf();
+    const b = (await lockBooks(tx, id)).get(id);
+    if (b && (await bookOf()) === id) return b;
+  }
+}
+
 const isThere = (p: string) =>
   stat(p).then(
     () => true,

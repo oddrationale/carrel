@@ -209,10 +209,18 @@ export async function uncountRunningJobs(ctx: SystemCtx): Promise<void> {
 }
 
 /** Stop a job. Only an import that hasn't started can be stopped: once files are being moved it runs to the end. */
-export async function cancelLibraryJob(ctx: PersonCtx, jobId: string): Promise<Job> {
+export const cancelLibraryJob = async (ctx: PersonCtx, jobId: string): Promise<Job> =>
+  (await stopLibraryJob(ctx, jobId)).job;
+
+/** The same, and whether this is what stopped it: it may have been over already. */
+export async function stopLibraryJob(
+  ctx: PersonCtx,
+  jobId: string,
+): Promise<{ job: Job; stopped: boolean }> {
   const before = await seeJob(ctx, jobId);
   if (!before) throw notFound('Job not found.');
-  if (['done', 'failed', 'cancelled'].includes(before.status)) return before;
+  if (['done', 'failed', 'cancelled'].includes(before.status))
+    return { job: before, stopped: false };
   if (before.kind !== 'import') throw badRequest('This job can’t be stopped.', 'not_cancellable');
   const rows = await ctx.sql`
     update jobs set status = 'cancelled', finished_at = now()
@@ -222,5 +230,5 @@ export async function cancelLibraryJob(ctx: PersonCtx, jobId: string): Promise<J
   if (!rows.length && job.status === 'running')
     throw conflict('This job is already being finished and can’t be stopped.', 'too_late');
   if (rows.length) void announceJob(ctx, jobId);
-  return job;
+  return { job, stopped: rows.length > 0 };
 }

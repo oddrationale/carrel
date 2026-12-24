@@ -111,7 +111,7 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
         },
       );
       const env = {
-        ctx: forPerson(app, who.user),
+        ctx: forPerson(app, who.user, { kind: 'token', token: who, client: agent }),
         who,
         agent,
         server,

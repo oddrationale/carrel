@@ -83,7 +83,7 @@ const personOf = async (id: string) => {
   const [u] = await db.sql<
     { id: string; role: Role }[]
   >`select id, role from users where id = ${id}`;
-  return forPerson({ sql: db.sql, config }, u!);
+  return forPerson({ sql: db.sql, config }, u!, { kind: 'app' });
 };
 
 describe('migration 0015', () => {

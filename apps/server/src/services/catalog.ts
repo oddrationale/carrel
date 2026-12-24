@@ -432,7 +432,14 @@ export async function resolveNeedsLook(
       if (!n.book_id || !n.candidate_book_id) throw badRequest('Nothing to merge.');
       await joinBooks(ctx, n.candidate_book_id, [n.book_id], 'full', check);
     } else if (n.kind === 'duplicate') {
-      if (n.edition_id) await removeEdition(ctx, n.edition_id);
+      // (The item goes with the edition.)
+      if (n.edition_id)
+        await removeEdition(ctx, n.edition_id, {}, async (now) => {
+          const [open] = await now.sql`
+            select 1 from needs_look n where n.id = ${id}::uuid and n.status = 'open'
+              and n.edition_id = ${n.edition_id}::uuid and ${ownNeedsLook(now, 'n')} for update`;
+          if (!open) throw conflict('This was settled already.', 'settled');
+        });
     }
     await sql`update needs_look set status = 'resolved', resolved_at = now() where id = ${id}::uuid`;
   } else {

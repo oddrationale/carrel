@@ -263,7 +263,13 @@ async function tellOfJob(app: AppCtx, id: string): Promise<void> {
   // (A job without a person is about the server, not a book.)
   const [r] = await app.sql<JobRow[]>`select j.*, ${
     whose.user_id
-      ? bookSeen(forPerson(app, { id: whose.user_id, role: 'member' }))
+      ? bookSeen(
+          forPerson(
+            app,
+            { id: whose.user_id, role: 'member' },
+            { kind: 'server', task: 'announce' },
+          ),
+        )
       : app.sql`null::uuid as book_id`
   } from jobs j where j.id = ${id}::uuid`;
   if (r) await publish(app.sql, { type: 'job', data: jobFromRow(r) }, audienceOfJob(r.user_id));

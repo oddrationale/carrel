@@ -3,6 +3,7 @@ import type { Config } from '../config.js';
 import type { EventHub } from '../lib/events.js';
 import type { Mailer } from './mail.js';
 import type { OpenStreams } from './open-streams.js';
+import type { TokenIdentity } from './tokens.js';
 
 /**
  * What the process has: the database, settings, live updates and the job queue. It says nothing about
@@ -33,11 +34,23 @@ export interface AppCtx {
 /** owner: runs the server (sources, scans, backups, people). It says nothing about whose books someone sees. */
 export type Role = 'owner' | 'member';
 
+/**
+ * Who does it for a person. It decides whether they still have to be asked (services/effects.ts):
+ * - app: they do it themselves, signed in. The app asked them.
+ * - token: an agent or a script, with a token or connection of theirs.
+ * - server: Carrel itself, for something they asked for before. It may not start what they have to be asked about.
+ */
+export type By =
+  | { kind: 'app' }
+  | { kind: 'token'; token: TokenIdentity; client?: string | undefined }
+  | { kind: 'server'; task: 'setup' | 'job' | 'announce' | 'scan' | 'leaving' };
+
 /** Somebody signed in, or an agent or link acting for them. */
 export interface PersonViewer {
   kind: 'person';
   userId: string;
   role: Role;
+  by: By;
 }
 
 declare const system: unique symbol;
@@ -64,8 +77,8 @@ export interface SystemCtx extends AppCtx {
   viewer: SystemViewer;
 }
 
-export function forPerson(app: AppCtx, person: { id: string; role: Role }): PersonCtx {
-  return { ...app, viewer: { kind: 'person', userId: person.id, role: person.role } };
+export function forPerson(app: AppCtx, person: { id: string; role: Role }, by: By): PersonCtx {
+  return { ...app, viewer: { kind: 'person', userId: person.id, role: person.role, by } };
 }
 
 /**

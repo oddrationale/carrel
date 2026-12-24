@@ -129,7 +129,8 @@ class JobTaskStore implements TaskStore {
   /** The context of whoever is asking, as they are now. */
   private async asCaller(principal: string | null | undefined): Promise<PersonCtx | null> {
     const person = principal ? await personById(this.app, principal) : null;
-    return person && forPerson(this.app, person);
+    const { who, agent } = this.caller;
+    return person && forPerson(this.app, person, { kind: 'token', token: who, client: agent });
   }
 
   /** The tool has already made the job; a task is a view of it, so it's durable from the start. */

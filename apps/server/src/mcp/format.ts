@@ -5,11 +5,12 @@ import {
   editionName,
   editionProvenance,
   extentLabel,
+  fileSize,
   provenanceLine,
 } from '@carrel/shared';
 import { inQuotes, plain } from '../lib/names.js';
 
-export { inQuotes, plain };
+export { fileSize, inQuotes, plain };
 /** “Emma”, or with something that belongs to it: “Emma by Jane Austen”. */
 export const quoted = (name: string, more = ''): string =>
   `“${[name, more].filter(Boolean).map(inQuotes).join(' ')}”`;
@@ -105,13 +106,6 @@ export function editionLine(e: Edition, book: Pick<BookSummary, 'sharedBy'> = {}
 }
 
 export const kindLabel = (kind: string) => plain(derivedKindLabel(kind));
-
-/** "2.4 MB" */
-export function fileSize(bytes: number): string {
-  const mb = bytes / 1024 / 1024;
-  if (mb < 1) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return mb < 1024 ? `${Math.round(mb * 10) / 10} MB` : `${Math.round((mb / 1024) * 10) / 10} GB`;
-}
 
 /** Search snippets are HTML with <mark>; show the hits as **bold** plain text. */
 export const plainSnippet = (html: string) =>

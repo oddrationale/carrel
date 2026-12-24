@@ -1,5 +1,5 @@
 import { OpenAPIHono, z } from '@hono/zod-openapi';
-import { ApiErrorBody } from '@carrel/shared';
+import { AGREED_HEADER, ApiErrorBody } from '@carrel/shared';
 import type { Context } from 'hono';
 import type { PersonCtx, Role } from '../services/context.js';
 import type { Credential } from '../services/open-streams.js';
@@ -74,6 +74,9 @@ export function ctxOf(c: Context<AppEnv>): PersonCtx {
   if (!ctx) throw new Error(`${c.req.path} is open to anyone, so it has no viewer.`);
   return ctx;
 }
+
+/** The mark of what the person agreed to, for a route that needs one (`WRITE_AGREED`). */
+export const markOf = (c: Context<AppEnv>): string | undefined => c.req.header(AGREED_HEADER);
 
 /** Whether an agent or a script asks, with an access token, and not the person in the app. */
 export const byAgent = (c: Context<AppEnv>): boolean => !!c.get('accessToken');

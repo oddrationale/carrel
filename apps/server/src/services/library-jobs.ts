@@ -158,7 +158,7 @@ async function sendJob(app: AppCtx, jobId: string): Promise<void> {
 async function whoAsked(app: AppCtx, userId: string | null): Promise<PersonCtx> {
   const person = userId && (await personById(app, userId));
   if (!person) throw new HttpError(410, 'gone', 'The person who asked for this is gone.');
-  return forPerson(app, person);
+  return forPerson(app, person, { kind: 'server', task: 'job' });
 }
 
 /** Do a job's work. The book it's for may become another one meanwhile (keep-own.ts): then once more, for that one. */

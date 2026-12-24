@@ -174,7 +174,8 @@ export interface LockedBook {
  * **The order of locks**, so that two transactions don't wait for each other. New code follows it:
  *
  * 1. books, all of them at once in the order of their ids (`lockBooks`; `holdBookOf` when something is only added)
- * 2. people (`users`): also by adding or changing a row that names one
+ * 2. people (`users`): also by adding or changing a row that names one. Then the token that asks (`holdAsker` in
+ *    effects.ts)
  * 3. what Carrel wasn't sure of (`needs_look`), of all these books at once (`lockLooks`)
  * 4. shelves, in the order of their ids, `for key share`
  * 5. what is inside a book: editions, files, notes, decks, cards, jobs. Two transactions that change them in more

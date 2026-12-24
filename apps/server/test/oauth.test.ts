@@ -712,7 +712,9 @@ describe('someone who is removed', () => {
     // Whoever is signed in here becomes a member, of a server that someone else runs.
     const [me] = await ctx.sql<{ id: string }[]>`
       update users set role = 'member' where role = 'owner' returning id`;
-    const ahab = forPerson(ctx, (await personById(ctx, await addAccount(ctx, 'Ahab')))!);
+    const ahab = forPerson(ctx, (await personById(ctx, await addAccount(ctx, 'Ahab')))!, {
+      kind: 'app',
+    });
     await ctx.sql`update users set role = 'owner' where id = ${ahab.viewer.userId}`;
     const runs = { ...ahab, viewer: { ...ahab.viewer, role: 'owner' as const } };
     const nothing = async () => {

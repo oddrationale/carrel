@@ -143,6 +143,11 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     body: { title: 'Mine', preferred: true },
     other: 404,
   }),
+  'POST /preview': (l) => ({
+    path: '/preview',
+    body: { operation: 'deleteEdition', input: { id: l.extra } },
+    other: 404,
+  }),
   'DELETE /editions/:id': (l) => ({ path: `/editions/${l.extra}`, other: 404 }),
   'DELETE /editions/:id/replaced': (l) => ({ path: `/editions/${l.extra}/replaced`, other: 404 }),
   'POST /editions/:id/separate': (l) => ({ path: `/editions/${l.extra}/separate`, other: 404 }),

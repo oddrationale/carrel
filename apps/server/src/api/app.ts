@@ -186,6 +186,7 @@ export function createApp(ctx: AppCtx) {
         'Self-hosted ebook and audiobook library. The security alternatives and `x-carrel.access` give the route’s requirements. ' +
         '`who` is `anyone` (public), `person` (signed in) or `owner` (runs the server). `token` is `read` (Read only or Full access), ' +
         '`write` (Full access) or `never` (no access token). Item permissions still apply. ' +
+        'With `mark`, an access token also has to send what the person agreed to: see `POST /api/v1/preview`. ' +
         '`peopleOnly` gives a reason for reserving an operation for people, or is false. ' +
         'An operation’s `effect` is `read`, `add`, `change` or `delete`. `delete` includes taking something away for good or from other people. ' +
         '`idempotent` means an identical repeat after success has the same intended effect. The response can differ. ' +
@@ -219,7 +220,11 @@ export function createApp(ctx: AppCtx) {
 
   app.onError((err, c) => {
     if (err instanceof HttpError) {
-      return c.json({ error: { code: err.code, message: err.message } }, err.status as 400);
+      const { code, message, preview } = err;
+      return c.json(
+        { error: { code, message, ...(preview ? { preview } : {}) } },
+        err.status as 400,
+      );
     }
     const pgCode = (err as { code?: string }).code;
     if (pgCode === '22P02') {

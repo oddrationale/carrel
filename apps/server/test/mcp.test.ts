@@ -254,7 +254,7 @@ describe('access tokens', () => {
       ['GET', '/backups'],
       ['GET', '/sources'],
       ['DELETE', `/books/${bookId}`],
-      ['DELETE', `/editions/${ebookId}`],
+      ['DELETE', `/editions/${ebookId}/replaced`],
       ['DELETE', '/trash'],
       ['POST', '/auth/logout'],
       ['PUT', '/ai/key'],

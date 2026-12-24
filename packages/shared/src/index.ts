@@ -11,6 +11,7 @@ export {
   matchesBook,
   splitEditions,
   derivedKindLabel,
+  fileSize,
   isReadableDerived,
   readOnFrom,
   canChangeBook,
@@ -21,6 +22,7 @@ export { connectedBy, connectHint, detailsLabel, scopeDetail, scopeLabel } from 
 export { parseMarkdown, parseInline, inlineText } from './markdown.js';
 export type { MdBlock, MdInline } from './markdown.js';
 
+export * from './effects.js';
 export * from './sharing.js';
 export * from './version.js';
 export * from './time-zone.js';

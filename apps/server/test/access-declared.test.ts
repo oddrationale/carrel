@@ -8,6 +8,7 @@ import postgres from 'postgres';
 import { afterAll, describe, expect, it } from 'vite-plus/test';
 import { McpServer, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { createApp } from '../src/api/app.js';
+import { PreviewRequest } from '@carrel/shared';
 import { API } from '../src/api/needs.js';
 import { loadConfig } from '../src/config.js';
 import { toolNeeds, type ToolEnv } from '../src/mcp/env.js';
@@ -193,9 +194,31 @@ describe('routes', () => {
     ]);
   });
 
+  it('take the mark of a preview wherever they say so, and nowhere else', () => {
+    const spec = server.getOpenAPI31Document({
+      openapi: '3.1.0',
+      info: { title: '', version: '' },
+    });
+    const operations: any[] = Object.values(spec.paths ?? {}).flatMap((i) => Object.values(i!));
+    const takes = operations.filter((o) => o['x-carrel'].access.mark);
+    const ids = (some: any[]): string[] => some.map((o) => String(o.operationId)).sort();
+    expect(ids(takes)).toEqual(PreviewRequest.options.map((o) => o.shape.operation.value).sort());
+    const agreed = expect.objectContaining({ name: 'Carrel-Agreed', in: 'header' });
+    for (const o of takes) {
+      expect(o.parameters, o.operationId).toContainEqual(agreed);
+      expect(o.responses[409], o.operationId).toBeDefined();
+      expect(o['x-carrel'].access.token, o.operationId).toBe('write');
+    }
+    // A token removes nothing else for good. (A shelf only lets go of a book: the book stays.)
+    const removes = operations.filter(
+      (o) => o['x-carrel'].effect === 'delete' && o['x-carrel'].access.token !== 'never',
+    );
+    expect(ids(removes)).toEqual(['deleteEdition', 'removeBookFromShelf']);
+  });
+
   it('never let a token remove a book, change who sees one, change settings or make tokens', () => {
     const closed =
-      /^(\w+ \/(settings|access-tokens|trash|auth|oauth|people|invitations)\b|DELETE \/(books|editions|derived|sources)|\w+ \/(books|editions)\/(:id\/)?(sharing|hiding)$)/;
+      /^(\w+ \/(settings|access-tokens|trash|auth|oauth|people|invitations)\b|DELETE \/(books|editions\/:id\/|derived|sources)|\w+ \/(books|editions)\/(:id\/)?(sharing|hiding)$)/;
     for (const r of routes.filter((x) => closed.test(x.key) && x.needs?.who !== 'anyone'))
       expect(r.needs!.token, r.key).toBe('never');
     expect(routes.filter((r) => /shar|hid/.test(r.path)).map((r) => r.key)).toEqual([

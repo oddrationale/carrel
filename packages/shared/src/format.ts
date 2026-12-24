@@ -203,3 +203,10 @@ export const editionProvenance = (
     provenance?: ProvenanceLike | undefined;
   },
 ): string => provenanceLine(edition.provenance, !edition.yours && canChangeEdition(book, edition));
+
+/** "2.4 MB" */
+export function fileSize(bytes: number): string {
+  const mb = bytes / 1024 / 1024;
+  if (mb < 1) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return mb < 1024 ? `${Math.round(mb * 10) / 10} MB` : `${Math.round((mb / 1024) * 10) / 10} GB`;
+}

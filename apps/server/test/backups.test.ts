@@ -196,7 +196,8 @@ describe('backups', () => {
     await oldDb.sql.unsafe(AGENT_SCHEMA_SQL);
     const made = await runBackup(
       system(oldCtx),
-      (await requestBackup(forPerson(oldCtx, { id: OLD.first, role: 'owner' }))).id,
+      (await requestBackup(forPerson(oldCtx, { id: OLD.first, role: 'owner' }, { kind: 'app' })))
+        .id,
     );
     expect(made.status).toBe('done');
     const [row] = await oldDb.sql<{ file_name: string }[]>`

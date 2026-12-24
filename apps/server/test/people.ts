@@ -26,7 +26,7 @@ export interface TestPerson {
 /** The context of the person who set the server up. */
 export async function owner(app: AppCtx): Promise<PersonCtx> {
   const [u] = await app.sql<{ id: string }[]>`select id from users where role = 'owner'`;
-  return forPerson(app, (await personById(app, u!.id))!);
+  return forPerson(app, (await personById(app, u!.id))!, { kind: 'app' });
 }
 
 /** Hashing a password takes a moment on purpose, so each name's is worked out once. */
@@ -46,7 +46,7 @@ export async function addAccount(app: AppCtx, name: string): Promise<string> {
 /** Someone who has an account, signed in, and with an agent of each kind. */
 export async function withAccess(app: AppCtx, id: string): Promise<TestPerson> {
   const person = (await personById(app, id))!;
-  const ctx = forPerson(app, person);
+  const ctx = forPerson(app, person, { kind: 'app' });
   const session = newToken();
   await app.sql`insert into sessions (user_id, token_hash, kind)
     values (${id}::uuid, ${hashToken(session)}, 'device')`;

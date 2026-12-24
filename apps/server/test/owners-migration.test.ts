@@ -131,8 +131,8 @@ describe('migration 0014', () => {
     await fillOldLibrary(db.sql);
     await runMigrations(url, config.migrationsDir);
     const app = { sql: db.sql, config };
-    const first = forPerson(app, (await personById(app, OLD.first))!);
-    const later = forPerson(app, (await personById(app, OLD.later))!);
+    const first = forPerson(app, (await personById(app, OLD.first))!, { kind: 'app' });
+    const later = forPerson(app, (await personById(app, OLD.later))!, { kind: 'app' });
 
     const book = await bookDetail(first, OLD.whale);
     expect(book.editions).toHaveLength(3);

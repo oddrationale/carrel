@@ -119,6 +119,18 @@ export async function makeLibrary(sql: postgres.Sql, books: number): Promise<voi
       select card_id, 'void', id, reviewed_at + interval '5 seconds' from card_reviews where id % 9 = 0 order by id`);
     await q(`insert into needs_look (user_id, book_id, kind, title, reason, source_label, action)
       select ${me}, id, 'duplicate', title, 'Looks like a second copy', 'Ebooks', 'merge' from books order by id limit ${Math.ceil(books / 50)}`);
+    // Two finished scans, since agents are told in words what one found: the first, by itself, nothing, and the second
+    // all that it can say. (A second copy of a book that may be the same as another, a file without a title, and more.)
+    await q(`insert into jobs (id, kind, status, progress, label, user_id, result, created_at, started_at, finished_at)
+      select ${id('job', 'n')}, 'scan', 'done', 1, 'Scanning Ebooks', case when n = 2 then ${me} end, result,
+        now() - n * interval '1 day', now() - n * interval '1 day', now() - n * interval '1 day' + interval '1 minute'
+      from (values (1, '{"added": [], "addedCount": 0, "copies": 0, "unreadable": 0}'::jsonb),
+        (2, jsonb_build_object('added', jsonb_build_array(
+            jsonb_build_object('bookId', ${id('book', "'10'")}, 'editionId', ${id('second', "'10'")}, 'newBook', false,
+              'secondCopy', true, 'maybeSameAs', ${id('book', "'1'")}),
+            jsonb_build_object('bookId', ${id('book', "'1'")}, 'editionId', ${id('ebook', "'1'")}, 'newBook', true,
+              'secondCopy', false, 'noTitle', true)),
+          'addedCount', 5, 'copies', 2, 'unreadable', 1, 'forOthers', 1))) x (n, result)`);
     for (const [kind, format, only, sources] of [
       ['summary', 'markdown', 'n % 6 = 0', id('ebook', 'n')],
       ['transcript', 'json', 'n % 5 = 0', id('audio', 'n')],

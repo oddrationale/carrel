@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { followReading } from '@carrel/client';
+import { followReading, type Moment } from '@carrel/client';
 import { qk } from './api';
 import { places } from './places';
 
@@ -23,31 +23,38 @@ export function useSavePlace(editionId: string, bookId: string | undefined, flus
   const flushRef = useRef(flush);
   flushRef.current = flush;
   /** Where they moved to, and when, until it is saved. */
-  const latest = useRef<{ place: PlaceNow; at: Date } | null>(null);
+  const latest = useRef<{ place: PlaceNow; at: Moment } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const isReading = useRef(followReading(false));
 
+  const keep = useCallback(() => {
+    flushRef.current();
+    window.clearTimeout(timer.current);
+    if (!latest.current) return;
+    const { place, at } = latest.current;
+    latest.current = null;
+    const { cfi, href, fraction } = place.locator;
+    places.keep(
+      {
+        locator: { editionId, ...(cfi ? { cfi } : {}), href, fraction },
+        fraction: Math.max(0, Math.min(1, place.fraction)),
+        label: place.chapterLabel || '',
+        device: 'Web',
+      },
+      at,
+    );
+  }, [editionId]);
+  // The session can end before the moment to save has come.
+  useEffect(() => places.beforeEnd(keep), [keep]);
+
   const saveNow = useCallback(
     async (leaving = false) => {
-      flushRef.current();
-      window.clearTimeout(timer.current);
-      if (latest.current) {
-        const { place, at } = latest.current;
-        latest.current = null;
-        const { cfi, href, fraction } = place.locator;
-        places.keep({
-          locator: { editionId, ...(cfi ? { cfi } : {}), href, fraction },
-          fraction: Math.max(0, Math.min(1, place.fraction)),
-          label: place.chapterLabel || '',
-          clientUpdatedAt: at.toISOString(),
-          device: 'Web',
-        });
-      }
+      keep();
       if (!(await places.send(editionId, leaving)) || leaving) return;
       if (bookId) void qc.invalidateQueries({ queryKey: qk.book(bookId) });
       void qc.invalidateQueries({ queryKey: qk.home });
     },
-    [bookId, editionId, qc],
+    [bookId, editionId, keep, qc],
   );
 
   useEffect(() => {
@@ -71,7 +78,7 @@ export function useSavePlace(editionId: string, bookId: string | undefined, flus
   const placed = useCallback(
     (place: PlaceNow) => {
       if (!isReading.current(place)) return;
-      latest.current = { place, at: new Date() };
+      latest.current = { place, at: places.moved() };
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => void saveNow(false), 1500);
     },

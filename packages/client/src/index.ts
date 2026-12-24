@@ -127,8 +127,10 @@ export {
 } from '@carrel/shared';
 export { loadBookPages } from './book-pages.js';
 export { isFromReader, readerLink } from './reader-links.js';
+export { createServerClock } from './clock.js';
+export type { Moment, ServerClock } from './clock.js';
 export { createPlaceKeeper, followReading } from './places.js';
-export type { PlaceKeeper, PlaceStore, UnsavedPlace } from './places.js';
+export type { PlaceKeeper, PlaceStore, PlaceToKeep, UnsavedPlace } from './places.js';
 export {
   hasRetention,
   isAiMade,
@@ -167,7 +169,13 @@ export {
 } from '@carrel/shared';
 export type { EditionSharing, ManyShared, MdBlock, MdInline } from '@carrel/shared';
 
-import { API_LEVEL, API_LEVEL_HEADER, APP_TOO_OLD, parseApiLevel } from '@carrel/shared';
+import {
+  API_LEVEL,
+  API_LEVEL_HEADER,
+  APP_TOO_OLD,
+  parseApiLevel,
+  SERVER_TIME_HEADER,
+} from '@carrel/shared';
 
 export const API_PREFIX = '/api/v1';
 
@@ -205,6 +213,8 @@ export interface ClientOptions {
   onTooOld?: () => void;
   /** Called with the server's API level on every answer that has it. */
   onServerLevel?: (level: number) => void;
+  /** Called with what the server's clock showed when it answered. */
+  onServerTime?: (time: number) => void;
 }
 
 type Query = Record<string, string | number | boolean | undefined | null>;
@@ -246,6 +256,10 @@ export function createClient(opts: ClientOptions) {
         headers,
         credentials: opts.credentials ?? 'include',
       });
+      // (An older server only has the header of every web server, to the second.)
+      const time =
+        Number(res.headers.get(SERVER_TIME_HEADER)) || Date.parse(res.headers.get('Date') ?? '');
+      if (time) opts.onServerTime?.(time);
       // (The connection can also go while the answer comes in.)
       text = await res.text();
     } catch (e) {

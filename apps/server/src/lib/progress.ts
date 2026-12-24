@@ -48,19 +48,6 @@ export function shouldAcceptProgress(
   return incomingAt.getTime() >= existing.updatedAt.getTime();
 }
 
-/** A clock that is off by less than this is right: the rest is the way here, which can take a while. */
-const CLOCK_OFF_MS = 10_000;
-
-/**
- * When a place was reached, by the server's clock. A device whose clock is wrong would otherwise always win
- * over the others, or never. It also can't have been later than now.
- */
-export function placeTime(clientUpdatedAt: Date, sentAt: Date | undefined, now: Date): Date {
-  const off = sentAt ? now.getTime() - sentAt.getTime() : 0;
-  const at = clientUpdatedAt.getTime() + (Math.abs(off) > CLOCK_OFF_MS ? off : 0);
-  return new Date(Math.min(at, now.getTime()));
-}
-
 export interface SpineEntry {
   href: string;
   chars: number;

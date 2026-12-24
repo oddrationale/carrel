@@ -2,7 +2,7 @@ import type { Progress, PutProgressRequest } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { canSeeEdition, onlyMe, openEdition, ownPlace } from './access.js';
 import { badRequest, conflict } from '../lib/http.js';
-import { placeTime, shouldAcceptProgress } from '../lib/progress.js';
+import { shouldAcceptProgress } from '../lib/progress.js';
 import { publish } from '../lib/events.js';
 
 interface Row {
@@ -51,7 +51,8 @@ export async function putProgress(
   // An app keeps what it couldn't send, and by then someone else can have signed in there.
   if (req.userId && req.userId !== ctx.viewer.userId)
     throw conflict('This place belongs to someone else.', 'other_person');
-  const at = placeTime(moved, req.sentAt ? new Date(req.sentAt) : undefined, new Date());
+  // Nobody has moved later than now. (A clock that is fast would win over every other device.)
+  const at = new Date(Math.min(moved.getTime(), Date.now()));
   // Also in the trash: an app that was offline sends its last place later.
   const ed = await openEdition(ctx, editionId);
   const locator = { ...req.locator, editionId };

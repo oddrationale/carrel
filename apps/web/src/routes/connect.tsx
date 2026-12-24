@@ -4,7 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import type { TokenScope } from '@carrel/shared';
 import { api, errorMessage, qk, queryClient } from '../lib/api';
 import { PageLoading } from '../components/ui';
-import { places } from '../lib/places';
+import { signedOut } from '../lib/places';
 import { audio } from '../audio/engine';
 import { AuthFrame, FormError } from './auth';
 import { ScopeChoice } from './connections';
@@ -35,7 +35,7 @@ export function ConnectPage() {
     mutationFn: () => api.logout(),
     onSettled: async () => {
       audio.close(false);
-      places.forget();
+      signedOut();
       queryClient.clear();
       await navigate({
         to: '/login',

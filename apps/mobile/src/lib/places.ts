@@ -1,5 +1,6 @@
 import {
   createPlaceKeeper,
+  createServerClock,
   type CarrelClient,
   type PlaceStore,
   type UnsavedPlace,
@@ -32,21 +33,26 @@ const idOf = (place: UnsavedPlace) => place.body.locator.editionId;
 
 const store: PlaceStore = {
   all: read,
+  // (There is only one window here, and it keeps nothing older than what it has.)
   set: (place) => write([...read().filter((p) => idOf(p) !== idOf(place)), place]),
   remove(place) {
     const list = read();
     const rest = list.filter(
-      (p) => idOf(p) !== idOf(place) || p.body.clientUpdatedAt !== place.body.clientUpdatedAt,
+      (p) => idOf(p) !== idOf(place) || p.body.clientUpdatedAt > place.body.clientUpdatedAt,
     );
     if (rest.length < list.length) write(rest);
   },
 };
 
 let client: CarrelClient | null = null;
+let server: string | null = null;
+
+export const clock = createServerClock();
 
 /** The reading places of ebooks. (The audio player has its own.) */
 export const places = createPlaceKeeper({
   store,
+  clock,
   put: async (editionId, body) => {
     if (!client) throw new Error('Not signed in');
     return client.putProgress(editionId, body);
@@ -54,8 +60,10 @@ export const places = createPlaceKeeper({
 });
 
 /** Before anything asks for a place: what was kept has to be sent, or known, by then. */
-export function placesSignedIn(userId: string, using: CarrelClient) {
+export function placesSignedIn(userId: string, using: CarrelClient, serverUrl: string) {
   client = using;
+  if (server !== serverUrl) clock.reset();
+  server = serverUrl;
   places.signedIn(userId);
 }
 

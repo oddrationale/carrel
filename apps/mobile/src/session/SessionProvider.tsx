@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { places, placesSignedIn } from '@/lib/places';
+import { clock, places, placesSignedIn } from '@/lib/places';
 import { KEYS, storage } from '@/lib/storage';
 import { fetchWithTimeout } from '@/lib/url';
 
@@ -72,6 +72,8 @@ export function clientFor(
     credentials: 'omit',
     fetch: timeoutFetch,
     onUnauthorized: onUnauthorized ? () => onUnauthorized() : undefined,
+    // (Only the server they are signed in to: another one can have another time.)
+    onServerTime: onUnauthorized ? (time) => clock.heard(time) : undefined,
     onTooOld: () => setAppTooOld(true),
   });
 }
@@ -112,6 +114,7 @@ export function SessionProvider({
           () => tokenRef.current,
           () => void clearLocal(),
         ),
+        serverUrl,
       );
       setServerUrlState(serverUrl);
       setSession(next);

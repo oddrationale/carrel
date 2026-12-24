@@ -1,4 +1,4 @@
-import { followReading, isFromReader, readerLink, type Locator } from '@carrel/client';
+import { followReading, isFromReader, readerLink, type Locator, type Moment } from '@carrel/client';
 import { dark, light, type Palette } from '@carrel/ui-tokens';
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -192,7 +192,7 @@ export default function ReaderScreen() {
   const search = useSearch(searchQ, params.bookId, 50);
 
   /** Where they moved to, and when, until it is saved. */
-  const pending = useRef<{ place: Relocate; at: Date } | null>(null);
+  const pending = useRef<{ place: Relocate; at: Moment } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Only for a server from before API level 14, whose reader doesn't say whether they moved. */
   const quietUntil = useRef(Number.POSITIVE_INFINITY);
@@ -344,25 +344,32 @@ export default function ReaderScreen() {
     void ra.start(selection);
   };
 
-  const flush = useCallback(async () => {
+  const keep = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    if (pending.current) {
-      const { place: r, at } = pending.current;
-      pending.current = null;
-      places.keep({
+    if (!pending.current) return;
+    const { place: r, at } = pending.current;
+    pending.current = null;
+    places.keep(
+      {
         locator: { ...r.locator, editionId },
         fraction: r.fraction,
         label: r.page ? `Page ${r.page}` : r.chapterLabel || r.chapterTitle || 'Reading',
-        clientUpdatedAt: at.toISOString(),
         device: deviceName(),
-      });
-    }
+      },
+      at,
+    );
+  }, [editionId]);
+  // The session can end before the moment to save has come.
+  useEffect(() => places.beforeEnd(keep), [keep]);
+
+  const flush = useCallback(async () => {
+    keep();
     const saved = await places.send(editionId);
     if (!saved) return;
     qc.setQueryData([key, 'progress', editionId], saved);
     savedOnce.current = true;
-  }, [editionId, qc, key]);
+  }, [editionId, keep, qc, key]);
 
   // Save on blur/unmount and when the app goes to the background.
   useFocusEffect(
@@ -390,7 +397,7 @@ export default function ReaderScreen() {
   /** They are here now: saved in a moment, or when they leave. */
   const reached = (r: Relocate) => {
     if (!isReading({ fraction: r.fraction, moved: hasMoved(r) })) return;
-    pending.current = { place: r, at: new Date() };
+    pending.current = { place: r, at: places.moved() };
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), 2000);
   };

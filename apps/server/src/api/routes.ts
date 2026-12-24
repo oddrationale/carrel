@@ -392,7 +392,11 @@ export function apiRoutes() {
       path: '/progress/{editionId}',
       tags: ['progress'],
       request: { params: EditionParam, ...bodyOf(PutProgressRequest) },
-      responses: { 200: json(Progress), ...errors },
+      responses: {
+        200: json(Progress),
+        409: json(ApiErrorBody, 'The place is someone else’s (`other_person`)'),
+        ...errors,
+      },
     }),
     async (c) => {
       const p = await putProgress(ctxOf(c), c.req.valid('param').editionId, c.req.valid('json'));

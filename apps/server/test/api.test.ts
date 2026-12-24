@@ -431,16 +431,14 @@ describe('API smoke test', () => {
         ...extra,
       });
     await clean();
-    // One device's clock is an hour fast, and one's a day slow.
-    const [fast, slow] = [3600, -86_400];
-    await put(0.3, { clientUpdatedAt: ago(60, fast), sentAt: ago(0, fast) });
-    expect(
-      (await put(0.4, { clientUpdatedAt: ago(30, slow), sentAt: ago(0, slow) })).json.fraction,
-    ).toBe(0.4);
+    // Every answer tells the time, for places that are sent later and for wrong clocks.
+    const { headers } = await put(0.3, { clientUpdatedAt: ago(30) });
+    expect(Math.abs(Number(headers.get('Carrel-Time')) - Date.now())).toBeLessThan(5000);
+    expect((await put(0.4, { clientUpdatedAt: ago(20) })).json.fraction).toBe(0.4);
     // Reached before that, and sent only now.
-    expect((await put(0.2, { clientUpdatedAt: ago(45), sentAt: ago(0) })).json.fraction).toBe(0.4);
-    // An app that doesn't say what its clock shows can't be ahead of everyone for an hour.
-    expect((await put(0.5, { clientUpdatedAt: ago(0, fast) })).json.fraction).toBe(0.5);
+    expect((await put(0.2, { clientUpdatedAt: ago(25) })).json.fraction).toBe(0.4);
+    // An app with a fast clock that doesn't know can't be ahead of everyone for an hour.
+    expect((await put(0.5, { clientUpdatedAt: ago(0, 3600) })).json.fraction).toBe(0.5);
     expect((await put(0.6, { clientUpdatedAt: ago(0) })).json.fraction).toBe(0.6);
     // Nor can a place from before the server looked at that.
     await ctx.sql`update progress set updated_at = now() + interval '1 day', server_updated_at = now() - interval '1 minute' where edition_id = ${ebookId}::uuid`;

@@ -7,6 +7,7 @@ import { HTTPException } from 'hono/http-exception';
 import {
   API_LEVEL,
   API_LEVEL_HEADER,
+  SERVER_TIME_HEADER,
   APP_TOO_OLD,
   MIN_APP_API_LEVEL,
   parseApiLevel,
@@ -87,7 +88,7 @@ export function createApp(ctx: AppCtx) {
       cors({
         origin: ctx.config.corsOrigins,
         credentials: true,
-        exposeHeaders: [API_LEVEL_HEADER],
+        exposeHeaders: [API_LEVEL_HEADER, SERVER_TIME_HEADER],
       }),
     );
   }
@@ -150,6 +151,7 @@ export function createApp(ctx: AppCtx) {
       );
     else await next();
     c.header(API_LEVEL_HEADER, String(API_LEVEL));
+    c.header(SERVER_TIME_HEADER, String(Date.now()));
   });
   app.use('/api/v1/*', authMiddleware(ctx, inUse));
   app.route('/api/v1', authRoutes(ctx, inUse));

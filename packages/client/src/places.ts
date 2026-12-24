@@ -4,52 +4,71 @@
  * that was sent last. What can't be sent is kept on the device, for the person it belongs to.
  */
 import { readOnFrom, type Progress, type PutProgressRequest } from '@carrel/shared';
+import type { Moment, ServerClock } from './clock.js';
 
 export interface UnsavedPlace {
   userId: string;
-  /** `clientUpdatedAt` is when they moved there. */
+  /** `clientUpdatedAt` is when they moved there, by the server's clock. */
   body: PutProgressRequest;
 }
 
-/** What stays on the device when the app is closed. One place for an edition: the last. */
+/** What the reader knows of a place. The rest is up to the keeper. */
+export type PlaceToKeep = Omit<PutProgressRequest, 'clientUpdatedAt' | 'userId'>;
+
+/**
+ * What stays on the device when the app is closed. Another window can write to it at the same moment, so a
+ * place must never be replaced by one that was reached before it.
+ */
 export interface PlaceStore {
+  /** Two windows can each have left one for the same edition. */
   all(): UnsavedPlace[];
   set(place: UnsavedPlace): void;
-  /** Unless there is a newer one by now. */
+  /** And those from before it. Not a newer one. */
   remove(place: UnsavedPlace): void;
 }
 
 export interface PlaceKeeperOptions {
   store: PlaceStore;
+  clock: ServerClock;
   /** Must give up by itself after a while. `leaving`: the page is about to go, so send it right away. */
   put: (editionId: string, body: PutProgressRequest, leaving: boolean) => Promise<Progress>;
+  /** The server says that someone else is signed in by now. */
+  onOtherPerson?: () => void;
 }
 
 const RETRY_MS = 15_000;
 const RETRY_MAX_MS = 5 * 60_000;
+/** After a long time without the server there can be many places. */
+const AT_ONCE = 3;
+/** A time that is off by less than this is left as it is. */
+const CLOSE_MS = 1000;
+const LONG_AGO = new Date(0).toISOString();
 
 const idOf = (place: UnsavedPlace) => place.body.locator.editionId;
 const timeOf = (place: UnsavedPlace) => Date.parse(place.body.clientUpdatedAt);
 
-/** The server has understood it and won't have it: the book is gone, for example. */
+/** The server has understood it and won't have it: the book is gone, or the place is someone else's. */
 const isRefused = (error: unknown) => {
   const status = (error as { status?: unknown }).status;
   return (
     typeof status === 'number' &&
     status >= 400 &&
     status < 500 &&
-    // Signed out, someone else is signed in, too slow, too old an app, too many: it can still work later.
-    ![401, 408, 409, 425, 426, 429].includes(status)
+    // Signed out, too slow, too old an app, too many: it can still work later.
+    ![401, 408, 425, 426, 429].includes(status)
   );
 };
 
 export type PlaceKeeper = ReturnType<typeof createPlaceKeeper>;
 
-export function createPlaceKeeper({ store, put }: PlaceKeeperOptions) {
+export function createPlaceKeeper({ store, clock, put, onOtherPerson }: PlaceKeeperOptions) {
   const places = new Map<string, UnsavedPlace>();
+  /** When the places of this run were reached. What is known of it can still get better. */
+  const moments = new WeakMap<UnsavedPlace, Moment>();
   const sending = new Map<string, Promise<unknown>>();
   /** On their way with the page closing behind them. */
   const leftWith = new WeakSet<UnsavedPlace>();
+  const readers = new Set<() => void>();
   let person: string | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let pause = RETRY_MS;
@@ -59,25 +78,60 @@ export function createPlaceKeeper({ store, put }: PlaceKeeperOptions) {
     store.remove(place);
   };
 
+  /** Also what other windows have left. The newest of each edition. */
+  const look = () => {
+    for (const place of store.all()) {
+      if (place.userId !== person) continue;
+      const mine = places.get(idOf(place));
+      if (!mine || timeOf(place) > timeOf(mine)) places.set(idOf(place), place);
+    }
+  };
+
+  /** Sets the time right, by what is known of it now. Returns whether that changed it. */
+  const setTime = (place: UnsavedPlace): boolean => {
+    const moment = moments.get(place);
+    if (!moment) return false;
+    const before = timeOf(place);
+    const at = Math.round(clock.timeOf(moment));
+    if (Math.abs(at - before) < CLOSE_MS) return false;
+    const old = { ...place };
+    place.body = { ...place.body, clientUpdatedAt: new Date(at).toISOString() };
+    if (places.get(idOf(place)) === place) {
+      if (at < before) store.remove(old);
+      store.set(place);
+    }
+    return true;
+  };
+
   const retryLater = () => {
     if (retry !== undefined || !person || !places.size) return;
+    // (Not all devices at the same moment, when the server is back.)
+    const wait = pause * (0.75 + Math.random() / 2);
     retry = setTimeout(() => {
       retry = undefined;
       pause = Math.min(pause * 2, RETRY_MAX_MS);
       void sendAll();
-    }, pause);
+    }, wait);
   };
 
   const attempt = async (place: UnsavedPlace, leaving: boolean): Promise<Progress | null> => {
     try {
-      const body = { ...place.body, userId: place.userId, sentAt: new Date().toISOString() };
-      const progress = await put(idOf(place), body, leaving);
+      setTime(place);
+      const offer = (body = place.body) =>
+        put(idOf(place), { ...body, userId: place.userId }, leaving);
+      // Before the first answer the time is only what this device says. That mustn't win over another place.
+      const unsure = !!moments.get(place) && !clock.known;
+      let progress = await offer(unsure ? { ...place.body, clientUpdatedAt: LONG_AGO } : undefined);
+      // The answer had the server's time. At the start, or after a sleep, that is news.
+      if ((setTime(place) || unsure) && person === place.userId) progress = await offer();
       settle(place);
       pause = RETRY_MS;
       return person === place.userId ? progress : null;
     } catch (error) {
       if (isRefused(error)) settle(place);
       else retryLater();
+      if ((error as { code?: unknown }).code === 'other_person' && person === place.userId)
+        onOtherPerson?.();
       return null;
     }
   };
@@ -86,6 +140,7 @@ export function createPlaceKeeper({ store, put }: PlaceKeeperOptions) {
   const send = async (editionId: string, leaving = false): Promise<Progress | null> => {
     // One at a time. But a page that is closing can't wait for the one before.
     if (!leaving) while (sending.has(editionId)) await sending.get(editionId);
+    look();
     const place = places.get(editionId);
     if (!place || place.userId !== person || leftWith.has(place)) return null;
     if (leaving) {
@@ -102,7 +157,16 @@ export function createPlaceKeeper({ store, put }: PlaceKeeperOptions) {
   };
 
   const sendAll = async () => {
-    await Promise.all([...places.keys()].map((id) => send(id)));
+    look();
+    const waiting = [...places.keys()];
+    const some = async () => {
+      for (let id = waiting.shift(); id; id = waiting.shift()) {
+        // (One has failed since: the others would too, and have their turn with it.)
+        if (retry !== undefined) return;
+        await send(id);
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, some));
   };
 
   const stop = () => {
@@ -119,22 +183,45 @@ export function createPlaceKeeper({ store, put }: PlaceKeeperOptions) {
       if (person === userId) return;
       stop();
       person = userId;
-      for (const place of store.all())
-        if (place.userId === userId) places.set(idOf(place), place);
-        else store.remove(place);
+      for (const place of store.all()) if (place.userId !== userId) store.remove(place);
       void sendAll();
     },
-    /** The session has ended by itself. Their places wait until they sign in again. */
-    signedOut: stop,
-    /** They have signed out: nothing of theirs stays here. */
-    forget() {
-      stop();
-      for (const place of store.all()) store.remove(place);
+    get person() {
+      return person;
     },
-    /** They are here now. Kept until the server has it, also when the app is closed; `send` sends it. */
-    keep(body: PutProgressRequest) {
+    /** The session has ended by itself. Their places wait until they sign in again. */
+    signedOut() {
+      for (const tell of readers) tell();
+      stop();
+    },
+    /** They have signed out: nothing of theirs stays here. Someone else (`but`) can have signed in already. */
+    forget(but?: string | null) {
+      stop();
+      for (const place of store.all()) if (place.userId !== but) store.remove(place);
+    },
+    /** For what isn't kept yet: `tell` must do that when the session ends. Returns how to take it back. */
+    beforeEnd(tell: () => void) {
+      readers.add(tell);
+      return () => void readers.delete(tell);
+    },
+    /** They have moved just now. For `keep`. */
+    moved: () => clock.now(),
+    /** Where they were then. Kept until the server has it, also when the app is closed; `send` sends it. */
+    keep(body: PlaceToKeep, moment: Moment) {
       if (!person) return;
-      const place = { userId: person, body };
+      const place = {
+        userId: person,
+        body: { ...body, clientUpdatedAt: new Date(moment.at).toISOString() },
+      };
+      moments.set(place, moment);
+      setTime(place);
+      look();
+      const other = places.get(idOf(place));
+      if (other) {
+        setTime(other);
+        // Another window has a later one.
+        if (timeOf(other) > timeOf(place)) return;
+      }
       places.set(idOf(place), place);
       store.set(place);
     },

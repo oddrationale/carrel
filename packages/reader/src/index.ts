@@ -363,6 +363,8 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     }
     if (pinnedCfi && !fixed) cfi = pinnedCfi;
     const r = renderer();
+    // A swipe or a turn that ends where it began isn't a move.
+    const stayed = !!r && location?.sectionIndex === index && Math.abs(r.start - lastStart) < 1;
     if (r) {
       lastStart = r.start;
       setFade(r.start > 1);
@@ -378,7 +380,9 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       minutesLeftInChapter: c ? minutesLeftInChapter(c.doc, index, d.range) : undefined,
       sectionIndex: index,
       sectionCount: book.sections.length,
-      moved: d.reason === 'navigation' || d.reason === undefined ? !showing : d.reason !== 'anchor',
+      moved:
+        !stayed &&
+        (d.reason === 'navigation' || d.reason === undefined ? !showing : d.reason !== 'anchor'),
     };
     opts.onRelocate?.(location);
     readAlong.onRelocate();

@@ -1,5 +1,5 @@
 import type { Invitation, OneTimeCode, PersonOnServer } from '@carrel/client';
-import { ApiError } from '@carrel/client';
+import { ApiError, onlyTheirsLine } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
@@ -55,7 +55,7 @@ export default function PeopleScreen() {
     const until = day(new Date(Date.now() + 30 * 86_400_000).toISOString());
     Alert.alert(
       `Remove ${p.name}?`,
-      `They’re signed out and their agents are disconnected now. Waiting imports are cancelled. Downloads stay on their devices.\n\nYou have 30 days to bring them back, until ${until}. They’ll need to sign in and connect their agents again.\n\nAfter that, their account, private books, places, notes and cards are deleted for good. Books they shared stay shared and become yours. Files in source folders and copies in backups stay where they are.`,
+      `They’re signed out and their agents are disconnected now. Waiting imports are cancelled. Downloads stay on their devices.\n\nYou have 30 days to bring them back, until ${until}. They’ll need to sign in and connect their agents again.\n\nAfter that, their account, private books, places, notes and cards are deleted for good. Books they shared stay shared and become yours. Files in source folders and copies in backups stay where they are.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
       [
         { text: 'Keep them', style: 'cancel' },
         {

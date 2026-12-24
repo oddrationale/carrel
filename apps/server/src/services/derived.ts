@@ -43,7 +43,7 @@ import {
   type Condition,
 } from './access.js';
 import { stateOfBooks, summariesByIds } from './books.js';
-import { holdAsker, mustBeAgreed, namedBook, noteDone, type How } from './effects.js';
+import { begins, holdAsker, mustBeAgreed, namedBook, noteDone, type How } from './effects.js';
 import { movingFiles, type FileMoves } from './file-moves.js';
 import { absInLibrary, holdBookOf, writeBookJson } from './library.js';
 import { discardUpload, getUpload } from './uploads.js';
@@ -569,9 +569,11 @@ export async function previewItemChange(
 ): Promise<void> {
   await itemToChange(ctx, id);
   await ctx.sql.begin(async (tx) => {
+    const now = { ...ctx, sql: asSql(tx) };
+    await begins(now, how);
     const [item] = await holdItem(ctx, tx, id);
     guardKind(item.kind);
-    await agreeToChange({ ...ctx, sql: asSql(tx) }, item, operation, how, title);
+    await agreeToChange(now, item, operation, how, title);
   });
 }
 
@@ -755,6 +757,32 @@ export async function forgetEdition(ctx: PersonCtx, q: Sql, editionId: string): 
   await sql`update derived_items i set sources = ${sources}, scope = ${scope}
     where ${inItsBook({ ...ctx, sql }, 'i', editionId)} and (${editionId}::uuid = any(i.sources)
       or exists (select 1 from ${namedIn(sql, 'i')} where named.id = ${editionId}))`;
+  return files;
+}
+
+/**
+ * Cut what `from` shared on a book down to what others read of it (`asShared`): the newest version of each, with what
+ * made it. For when it goes on to someone else, who would see every version and all about each as its owner. Returns
+ * files to delete.
+ */
+export async function keepAsRead(
+  q: Sql,
+  libraryDir: string,
+  bookId: string,
+  from: string,
+): Promise<string[]> {
+  const sql = asSql(q);
+  const theirs = sql`i.book_id = ${bookId}::uuid and i.owner_id = ${from}::uuid and i.shared_at is not null
+    and i.kind not in (${READ_ALONG}, ${TRANSCRIPT})`;
+  const earlier = sql`${theirs}
+    and v.version < (select max(n.version) from derived_versions n where n.item_id = v.item_id)`;
+  const files = await versionFiles(q, earlier, libraryDir);
+  await sql`delete from derived_versions v using derived_items i where i.id = v.item_id and ${earlier}`;
+  const kept = await sql<{ id: string; provenance: Provenance }[]>`
+    select v.id, v.provenance from derived_versions v join derived_items i on i.id = v.item_id where ${theirs}`;
+  for (const v of kept)
+    await sql`update derived_versions set provenance = ${sql.json(whatMadeIt(v.provenance) as never)}
+      where id = ${v.id}::uuid`;
   return files;
 }
 

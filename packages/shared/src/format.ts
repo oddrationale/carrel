@@ -214,3 +214,14 @@ export function fileSize(bytes: number): string {
   if (mb < 1) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return mb < 1024 ? `${Math.round(mb * 10) / 10} MB` : `${Math.round((mb / 1024) * 10) / 10} GB`;
 }
+
+/** What else goes with someone's account, said before removing them. (`PersonOnServer.onlyTheirs`) */
+export const onlyTheirsLine = (
+  name: string,
+  only: { files: number; sizeBytes: number },
+): string => {
+  const size = fileSize(only.sizeBytes);
+  return only.files === 1
+    ? `${name} also has 1 file (${size}) that only they can open, in a book that stays. It’s deleted for good too.`
+    : `${name} also has ${only.files} files (${size}) that only they can open, in books that stay. Those are deleted for good too.`;
+};

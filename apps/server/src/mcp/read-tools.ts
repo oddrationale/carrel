@@ -431,7 +431,7 @@ export function registerReadTools(env: ToolEnv) {
             ]
               .filter(Boolean)
               .join(' · ')
-          : `${kindLabel(d.kind)}: ${quoted(d.title)} · version ${d.shown} of ${d.history.length} · ${madeLine(provenance)}`,
+          : `${kindLabel(d.kind)}: ${quoted(d.title)} · version ${d.shown} of ${d.version} · ${madeLine(provenance)}`,
         `book_id: ${d.bookId} · ${inApp(appLink.item(ctx, d.bookId, d.id))}`,
         ...(d.by
           ? [

@@ -11,7 +11,13 @@ import {
   User,
   UserX,
 } from 'lucide-react';
-import type { Invitation, InviteResponse, OneTimeCode, PersonOnServer } from '@carrel/shared';
+import {
+  onlyTheirsLine,
+  type Invitation,
+  type InviteResponse,
+  type OneTimeCode,
+  type PersonOnServer,
+} from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
@@ -451,6 +457,9 @@ function RemoveDialog({ person, onClose }: { person: PersonOnServer | null; onCl
           Books they shared stay shared and become yours. Files in source folders and copies in
           backups stay where they are.
         </p>
+        {person?.onlyTheirs && (
+          <p data-testid="only-theirs">{onlyTheirsLine(person.name, person.onlyTheirs)}</p>
+        )}
       </div>
     </Dialog>
   );

@@ -12,7 +12,7 @@ import path from 'node:path';
 import type postgres from 'postgres';
 import type { AppCtx } from './context.js';
 import { absInLibrary } from './library.js';
-import { log } from '../lib/log.js';
+import { errorKind, log } from '../lib/log.js';
 
 const codeOf = (e: unknown) => (e as { code?: string }).code;
 
@@ -76,6 +76,8 @@ export class FileMoves {
   private made: string[] = [];
   /** Old places, to clear when it's saved */
   private old: string[] = [];
+  /** Those of them that are deleted, not moved: what noting them for later goes by (removed-files.ts) */
+  readonly dropped: string[] = [];
 
   constructor(private readonly root: string) {}
 
@@ -90,7 +92,7 @@ export class FileMoves {
       // Without the whole folder it's the disk that is missing, not a file: nothing may change then.
       if (!(await statOf(absInLibrary(this.root, from))))
         throw new Error(`The folder of a book is missing: ${from}`);
-      log.warn('a book file was missing before it was moved', { file: rel });
+      log.warn('a book file was missing before it was moved');
     }
     for (let n = 0; ; n++) {
       const at = n === 0 ? rel : path.join(n === 1 ? spare : `${spare}-${n}`, path.basename(rel));
@@ -116,7 +118,7 @@ export class FileMoves {
   async copy(from: string, to: string, rel: string, as: string): Promise<string | null> {
     const src = absInLibrary(this.root, path.join(from, rel));
     if (!(await statOf(src))) {
-      log.warn('a cover was missing before it was copied', { file: rel });
+      log.warn('a cover was missing before it was copied');
       return null;
     }
     const dst = absInLibrary(this.root, path.join(to, as));
@@ -137,6 +139,15 @@ export class FileMoves {
   /** Clear this file when it's saved: nothing names it any more. */
   drop(abs: string): void {
     this.old.push(abs);
+    this.dropped.push(abs);
+  }
+
+  /**
+   * Try again to clear files that were deleted, in the caller's transaction. Returns those that are still there, though
+   * nothing names them.
+   */
+  erase(tx: postgres.Sql, files: string[]): Promise<string[]> {
+    return this.clearUnnamedIn(tx, files, 3);
   }
 
   /**
@@ -149,26 +160,32 @@ export class FileMoves {
   }
 
   /** Folders that end up empty go too, down to those `depth` deep: an author's (1), a book's (2), one inside it (3). */
-  private async clear(files: string[], depth: number): Promise<void> {
+  private async clear(files: string[], depth: number): Promise<string[]> {
+    const left: string[] = [];
     const root = path.resolve(this.root);
     const deep = (d: string) => path.relative(root, d).split(path.sep).length;
     const dirs = new Set<string>();
     for (const f of files) {
-      await rm(f, { force: true }).catch((e) =>
-        log.warn('could not clear a file', { file: path.basename(f), error: String(e) }),
-      );
+      await rm(f, { force: true }).catch((e) => {
+        left.push(f);
+        log.warn('could not clear a file', { error: errorKind(e) });
+      });
       for (let d = path.dirname(f); d !== root && deep(d) >= depth; d = path.dirname(d))
         dirs.add(d);
     }
     for (const d of [...dirs].sort((a, b) => b.length - a.length)) await rmdir(d).catch(() => {});
+    return left;
   }
 
   /** It wasn't saved: take back the new places. */
-  undo = (app: AppCtx): Promise<void> => this.clearUnnamed(app, this.made, 1);
+  undo = async (app: AppCtx): Promise<void> => {
+    await this.clearUnnamed(app, this.made, 1);
+  };
 
   /** It's saved: clear the old places. */
-  finish = (app?: AppCtx): Promise<void> =>
-    app ? this.clearUnnamed(app, this.old, 3) : this.clear(this.old, 3);
+  async finish(app?: AppCtx): Promise<void> {
+    await (app ? this.clearUnnamed(app, this.old, 3) : this.clear(this.old, 3));
+  }
 
   /**
    * Clear those of these files that no row names. By now anyone else may have moved something: the same file to the
@@ -176,8 +193,17 @@ export class FileMoves {
    * file that one of them has stays. When that can't be found out, all of them stay: a second name for a file does
    * no harm.
    */
-  private async clearUnnamed(app: AppCtx, files: string[], depth: number): Promise<void> {
-    if (!files.length) return;
+  private async clearUnnamed(app: AppCtx, files: string[], depth: number): Promise<string[]> {
+    if (!files.length) return [];
+    return app.sql.begin((tx) => this.clearUnnamedIn(tx as unknown as postgres.Sql, files, depth));
+  }
+
+  private async clearUnnamedIn(
+    tx: postgres.Sql,
+    files: string[],
+    depth: number,
+  ): Promise<string[]> {
+    if (!files.length) return [];
     const folders = new Set<string>();
     for (const file of files) {
       for (
@@ -188,28 +214,45 @@ export class FileMoves {
         folders.add(dir);
     }
     const inThese = [...folders];
-    await app.sql.begin(async (tx) => {
-      await tx`select 1 from books where folder = any(${inThese}::text[]) order by id for no key update`;
-      const rows = await tx<{ folder: string; rel: string }[]>`
-        with touched as (select id,folder,cover_path,cover_sm_path from books where folder=any(${inThese}::text[]))
-        select folder, f.rel_path as rel from touched b join editions e on b.id=e.book_id
-          join files f on e.id=f.edition_id where f.object_key is null
-        union all select folder,v.rel_path from touched b join derived_items i on b.id=i.book_id
-          join derived_versions v on i.id=v.item_id where v.rel_path is not null
-        union all select folder, unnest(array[e.was_book->'cover'->>'lg', e.was_book->'cover'->>'sm'])
-          from touched b join editions e on b.id=e.book_id
-        union all select folder, unnest(array[cover_path,cover_sm_path,'book.json']) from touched`;
-      const named = new Set(
-        rows
-          .filter((r) => r.rel)
-          .map((r) => path.resolve(this.root, r.folder, r.rel).toLowerCase()),
-      );
-      await this.clear(
-        files.filter((file) => !named.has(file.toLowerCase())),
-        depth,
-      );
-    });
+    await tx`select 1 from books where folder = any(${inThese}::text[]) order by id for no key update`;
+    const rows = await tx<{ folder: string; rel: string }[]>`
+      with touched as (select id,folder,cover_path,cover_sm_path from books where folder=any(${inThese}::text[]))
+      select folder, f.rel_path as rel from touched b join editions e on b.id=e.book_id
+        join files f on e.id=f.edition_id where f.object_key is null
+      union all select folder,v.rel_path from touched b join derived_items i on b.id=i.book_id
+        join derived_versions v on i.id=v.item_id where v.rel_path is not null
+      union all select folder, unnest(array[e.was_book->'cover'->>'lg', e.was_book->'cover'->>'sm'])
+        from touched b join editions e on b.id=e.book_id
+      union all select folder, unnest(array[cover_path,cover_sm_path,'book.json']) from touched`;
+    // By the name without regard to case, which some disks have none for.
+    const named = new Map<string, string[]>();
+    for (const r of rows.filter((r) => r.rel)) {
+      const at = path.resolve(this.root, r.folder, r.rel);
+      named.set(at.toLowerCase(), [...(named.get(at.toLowerCase()) ?? []), at]);
+    }
+    const unnamed: string[] = [];
+    for (const file of files) {
+      const at = path.resolve(file);
+      const alike = named.get(at.toLowerCase());
+      if (alike && (alike.includes(at) || (await isOneOf(at, alike)))) continue;
+      unnamed.push(file);
+    }
+    return this.clear(unnamed, depth);
   }
+}
+
+/**
+ * Whether this file is one of those on the disk itself. Names that differ only in case are one file on a disk that
+ * ignores case, and two on one that doesn't.
+ */
+async function isOneOf(file: string, others: string[]): Promise<boolean> {
+  const here = await statOf(file);
+  if (!here) return false;
+  for (const other of others) {
+    const there = await statOf(other);
+    if (there && there.ino === here.ino && there.dev === here.dev) return true;
+  }
+  return false;
 }
 
 /** Change where files are, on disk and in the database together. */
@@ -231,7 +274,7 @@ export async function movingFiles<T>(
     if (!worked)
       await moves.undo(app).catch((error: unknown) =>
         log.warn('could not check new file names after a move that failed', {
-          error: String(error),
+          error: errorKind(error),
         }),
       );
     throw e;
@@ -239,7 +282,7 @@ export async function movingFiles<T>(
   await moves
     .finish(app)
     .catch((error: unknown) =>
-      log.warn('could not check old file names after a move', { error: String(error) }),
+      log.warn('could not check old file names after a move', { error: errorKind(error) }),
     );
   return out;
 }

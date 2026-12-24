@@ -3,7 +3,16 @@
  * deleted, nothing of anyone else's is touched, and it can stop anywhere and go on later. (Removing someone and
  * bringing them back: people.test.ts.)
  */
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import type postgres from 'postgres';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -11,8 +20,8 @@ import type { SystemCtx } from '../src/services/context.js';
 import { audienceOfEdition } from '../src/services/access.js';
 import { FileMoves } from '../src/services/file-moves.js';
 import { deleteLeftPeople, sweepFolders } from '../src/services/leaving.js';
-import { bringBack, removePerson } from '../src/services/people.js';
-import { hideEdition, shareBook, shareEdition } from '../src/services/sharing.js';
+import { bringBack, listPeople, removePerson } from '../src/services/people.js';
+import { hideEdition, shareBook, shareDerived, shareEdition } from '../src/services/sharing.js';
 import { moveToBucket } from '../src/services/storage.js';
 import { runScan } from '../src/worker/index.js';
 import {
@@ -50,6 +59,8 @@ let gift: string;
 let own: string;
 let trashed: string;
 let ownFolder: string;
+/** A file of Pip's own on The Gift that they hid, so nobody else can open it. */
+let secret: string;
 
 const newBook = async (as: typeof asOther, title: string) =>
   (await as('POST', '/books', { files: [await sendEpub(as, title)] })).book.id as string;
@@ -80,6 +91,15 @@ async function prepare(where: 'on disk' | 'in the bucket') {
   });
   await asOther('POST', `/books/${gift}/derived`, notes('Pip on the gift'));
   await asOther('POST', `/books/${own}/derived`, notes('Pip on the secret'));
+  secret = await addTo(asOther, gift, 'k.mp3', 'Pip’s hidden reading');
+  await asOther('PUT', `/editions/${secret}/alignment`, {
+    ebookEditionId: e!.id,
+    granularity: 'paragraph',
+    coverage: 1,
+    spans: [{ href: 'c1.xhtml', para: 0, startMs: 0, endMs: 900 }],
+    provenance: { madeBy: 'owner' },
+  });
+  await hideEdition(other.ctx, secret, true);
   // Someone else's on it: files, one of them shared, a place, a card, notes and a shelf.
   const shown = await addTo(asThird, gift, 'g.mp3', 'Daggoo aloud');
   await shareEdition(third.ctx, shown, true);
@@ -131,8 +151,12 @@ async function whatStays() {
   await rowsAreRight();
   const all = await everyRow();
   for (const [table, rows] of Object.entries(all)) expect(rows, table).not.toContain(other.id);
+  // What Pip had hidden is gone, with the read-along made for it, and nobody has its name.
+  expect(JSON.stringify(all)).not.toContain('Pip’s hidden reading');
+  expect(await ctx.sql`select 1 from editions where id = ${secret}`).toHaveLength(0);
   expect(existsSync(ownFolder)).toBe(false);
   expect((await ctx.sql`select 1 from removed_folders`).length).toBe(0);
+  expect((await ctx.sql`select 1 from removed_files`).length).toBe(0);
 
   const [nights, theGift] = [
     await finds(asOwner, library.book),
@@ -265,6 +289,11 @@ describe.each(['on disk', 'in the bucket'] as const)(
         await filesAreRight({ strays: true, s3 });
         await rowsAreRight();
         expect([...(await others())]).toEqual(had);
+        // At no moment is what Pip had hidden in a book of someone else's.
+        expect(
+          await ctx.sql`select 1 from editions e join books b on b.id = e.book_id
+            where e.id = ${secret} and b.owner_id <> ${other.id}`,
+        ).toHaveLength(0);
         if (gone) break;
         stops++;
         expect((await ctx.sql`select 1 from users where id = ${other.id}`).length).toBe(1);
@@ -275,6 +304,290 @@ describe.each(['on disk', 'in the bucket'] as const)(
     });
   },
 );
+
+describe('what they had hidden', () => {
+  beforeEach(() => prepare('on disk'));
+
+  const sizeOf = async (...editions: string[]) =>
+    (
+      await ctx.sql<{ size: number }[]>`
+        select sum(size_bytes)::float8 as size from files where edition_id = any(${editions}::uuid[])`
+    )[0]!.size;
+  const editionCalled = async (title: string) =>
+    (await ctx.sql<{ id: string }[]>`select id from editions where title = ${title}`)[0]!.id;
+
+  it('is said before they are removed, as how many files and how big, never which', async () => {
+    const { people } = await asOwner('GET', '/people');
+    const pip = people.find((p: { id: string }) => p.id === other.id);
+    // The one they hid on their own shared book, and the one they kept to themselves on the owner's. Not the file
+    // they shared there that the owner hid: the owner can open that one, and it stays.
+    expect(pip.onlyTheirs).toEqual({
+      files: 2,
+      sizeBytes: await sizeOf(secret, added.draft),
+    });
+    expect(JSON.stringify(people)).not.toMatch(/hidden reading|draft/i);
+    // Nothing to say about someone who keeps nothing in books that stay.
+    await ctx.sql`delete from editions where id = ${await editionCalled('Daggoo’s draft')}`;
+    const after = await listPeople(owner.ctx);
+    expect(after.find((p) => p.id === third.id)).not.toHaveProperty('onlyTheirs');
+  });
+
+  it('goes, but not what others added that they hid, and notes they shared about it stay', async () => {
+    const theirs = [await editionCalled('Daggoo aloud'), await editionCalled('Ishmael aloud')];
+    for (const e of theirs) await hideEdition(other.ctx, e, true);
+    const { id: note } = await asOther('POST', `/books/${gift}/derived`, {
+      kind: 'summary',
+      title: 'Pip on a reading',
+      format: 'markdown',
+      body: 'As heard.',
+      provenance: { madeBy: 'owner' },
+      sources: [secret],
+      scope: { editionId: secret, chapter: 'One' },
+    });
+    await shareDerived(other.ctx, note, true);
+    await removedFor(31);
+    expect(await run()).toBe(1);
+    await settle();
+    await filesAreRight({ s3 });
+    await rowsAreRight();
+    // Someone else's file doesn't go because Pip hid it.
+    expect(await ctx.sql`select 1 from editions where id = any(${theirs}::uuid[])`).toHaveLength(2);
+    const [kept] =
+      await ctx.sql`select owner_id, sources, scope from derived_items where id = ${note}`;
+    expect(kept!.owner_id).toBe(owner.id);
+    expect(JSON.stringify(kept)).not.toContain(secret);
+    const { shared } = await asThird('GET', `/books/${gift}/derived`);
+    expect(shared.map((i: { title: string }) => i.title)).toContain('Pip on a reading');
+  });
+});
+
+/** Where an edition's file is on disk. */
+const onDisk = async (edition: string) => {
+  const [f] = await ctx.sql<{ folder: string; rel: string }[]>`
+    select b.folder, f.rel_path as rel from files f join editions e on e.id = f.edition_id
+    join books b on b.id = e.book_id where e.id = ${edition}`;
+  return path.join(ctx.config.libraryDir, f!.folder, f!.rel);
+};
+const jsonOf = async (book: string) =>
+  readFileSync(path.join(await folderOf(book), 'book.json'), 'utf8');
+const leave = async (who: typeof other) => {
+  await removePerson(owner.ctx, who.id);
+  await ctx.sql`update users set removed_at = now() - interval '31 days' where id = ${who.id}`;
+  expect(await run()).toBe(1);
+  await settle();
+};
+
+describe('deleted files that can’t be cleared at once', () => {
+  beforeEach(() => prepare('on disk'));
+
+  it('stay noted until they are gone and book.json no longer names them, and no warning names them', async () => {
+    const files = [await onDisk(secret), await onDisk(added.draft)];
+    const folders = [...new Set(files.map((f) => path.dirname(f)))];
+    const said: string[] = [];
+    const spies = (['warn', 'error'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args) => void said.push(args.join(' '))),
+    );
+    for (const f of folders) chmodSync(f, 0o500);
+    try {
+      await leave(other);
+      // The account is gone, and the files aren't yet.
+      expect(await ctx.sql`select 1 from users where id = ${other.id}`).toHaveLength(0);
+      for (const f of files) expect(existsSync(f)).toBe(true);
+      await sweepFolders(system(ctx));
+      expect(await ctx.sql`select 1 from removed_files where path is not null`).not.toHaveLength(0);
+    } finally {
+      for (const f of folders) chmodSync(f, 0o700);
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(said.join('\n')).toContain('could not clear a file');
+    expect(said.join('\n')).not.toMatch(/hidden reading|draft|The Gift|Nights|\.mp3|\.epub/i);
+    await sweepFolders(system(ctx));
+    for (const f of files) expect(existsSync(f)).toBe(false);
+    expect(await jsonOf(gift)).not.toContain(secret);
+    expect(await jsonOf(library.book)).not.toContain(added.draft);
+    expect(await ctx.sql`select 1 from removed_files`).toHaveLength(0);
+    // (Moving the owner's own draft out left a second name behind, which does no harm.)
+    await filesAreRight({ s3, strays: true });
+  });
+
+  it('are cleared another day when the server stops as soon as the book is handed on', async () => {
+    const file = await onDisk(secret);
+    const spies = [
+      vi.spyOn(FileMoves.prototype, 'finish').mockResolvedValue(),
+      vi.spyOn(FileMoves.prototype, 'erase').mockRejectedValue(new Error('Stopped here.')),
+    ];
+    try {
+      await leave(other);
+      expect(existsSync(file)).toBe(true);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    await sweepFolders(system(ctx));
+    expect(existsSync(file)).toBe(false);
+    expect(await jsonOf(gift)).not.toContain(secret);
+    expect(await ctx.sql`select 1 from removed_files`).toHaveLength(0);
+  });
+
+  it('are cleared from where they are when the book’s folder is renamed meanwhile', async () => {
+    const file = await onDisk(secret);
+    const spies = [
+      vi.spyOn(FileMoves.prototype, 'finish').mockResolvedValue(),
+      vi.spyOn(FileMoves.prototype, 'erase').mockRejectedValue(new Error('Stopped here.')),
+    ];
+    try {
+      await leave(other);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    const from = await folderOf(gift);
+    let sweeping: Promise<void> | undefined;
+    // As an edit of the title does, while the sweep waits for the book.
+    await ctx.sql.begin(async (tx) => {
+      await tx`select 1 from books where id = ${gift} for update`;
+      sweeping = sweepFolders(system(ctx));
+      await expect
+        .poll(
+          async () =>
+            (
+              await ctx.sql`select 1 from pg_stat_activity
+                where datname = current_database() and wait_event_type = 'Lock'`
+            ).length,
+        )
+        .toBeGreaterThan(0);
+      renameSync(from, `${from} again`);
+      await tx`update books set folder = folder || ' again' where id = ${gift}`;
+    });
+    await sweeping;
+    expect(existsSync(path.join(`${from} again`, path.relative(from, file)))).toBe(false);
+    expect(await jsonOf(gift)).not.toContain(secret);
+    expect(await ctx.sql`select 1 from removed_files`).toHaveLength(0);
+  });
+});
+
+describe('a file that someone else added, when two people leave one after the other', () => {
+  beforeEach(() => prepare('on disk'));
+
+  const daggoos = async () =>
+    (await ctx.sql<{ id: string }[]>`select id from editions where title = 'Daggoo aloud'`)[0]!.id;
+
+  it.each(['the one who added it', 'whose book it is'])(
+    'stays, with the book’s owner hiding it, when %s leaves first',
+    async (first) => {
+      const file = await daggoos();
+      const at = await onDisk(file);
+      await hideEdition(other.ctx, file, true);
+      for (const who of first === 'whose book it is' ? [other, third] : [third, other]) {
+        await leave(who);
+        // Nothing says it goes with whoever has the book now.
+        const still = (await listPeople(owner.ctx)).find((p) => p.id === other.id);
+        if (still && !still.removedAt) expect(still.onlyTheirs?.files).toBe(2);
+      }
+      expect(existsSync(at)).toBe(true);
+      // The next one with the book sees it, still hidden, and nothing that either had kept to themselves.
+      expect((await finds(asOwner, gift)).files).toEqual([
+        'Daggoo aloud (hidden)',
+        'Ishmael aloud',
+        'The Gift',
+      ]);
+      await expect(asOwner('GET', `/editions/${secret}`)).rejects.toThrow('404');
+      expect(
+        await ctx.sql`select title from editions where title in ('Pip’s hidden reading', 'Pip’s draft', 'Daggoo’s draft')`,
+      ).toHaveLength(0);
+      await filesAreRight({ s3 });
+    },
+  );
+});
+
+describe('what others had with a file that is deleted', () => {
+  beforeEach(() => prepare('on disk'));
+
+  it('stays, but for their place in it, which goes as when a file is removed by itself', async () => {
+    const places = async (edition: string) =>
+      (
+        await ctx.sql`select 1 from progress where user_id = ${third.id} and edition_id = ${edition}`
+      ).length;
+    // While both could be opened.
+    await hideEdition(other.ctx, secret, false);
+    const [aloud] = await ctx.sql<
+      { id: string }[]
+    >`select id from editions where title = 'Ishmael aloud'`;
+    for (const e of [secret, aloud!.id]) await asThird('PUT', `/progress/${e}`, place(e, 0.3));
+    await asThird('POST', '/cards', {
+      bookId: gift,
+      question: 'Daggoo heard?',
+      answer: 'Yes',
+      source: { label: 'One', locator: { editionId: secret, fraction: 0.1 } },
+    });
+    const { id: note } = await asThird('POST', `/books/${gift}/derived`, {
+      kind: 'summary',
+      title: 'Daggoo on the reading',
+      format: 'markdown',
+      body: 'As heard.',
+      provenance: { madeBy: 'owner' },
+      sources: [secret],
+      scope: { editionId: secret, chapter: 'One' },
+    });
+    await hideEdition(other.ctx, secret, true);
+    expect(await places(secret)).toBe(1);
+    await leave(other);
+    expect(await places(secret)).toBe(0);
+    expect((await finds(asThird, gift)).cards).toContain('Daggoo heard?');
+    expect((await asThird('GET', `/derived/${note}`)).title).toBe('Daggoo on the reading');
+    // The same as removing a file does today.
+    await asOwner('DELETE', `/editions/${aloud!.id}`);
+    expect(await places(aloud!.id)).toBe(0);
+  });
+});
+
+describe.each(['on disk', 'in the bucket'] as const)(
+  'names that differ only in case, with files %s',
+  (where) => {
+    beforeEach(() => prepare(where));
+
+    it('are two files: the hidden one goes and the other stays', async () => {
+      const hidden = await addTo(asOther, gift, 'Hidden file.mp3', 'Hidden file');
+      const shown = await addTo(asOther, gift, 'HIDDEN FILE.mp3', 'HIDDEN FILE');
+      // (Both start hidden.)
+      await hideEdition(other.ctx, shown, false);
+      const [a, b] = [await onDisk(hidden), await onDisk(shown)];
+      expect(a).not.toBe(b);
+      expect(a.toLowerCase()).toBe(b.toLowerCase());
+      if (where === 'in the bucket') {
+        await moveToBucket(system(ctx), { settleMs: -1000 });
+        await sweep();
+      }
+      await leave(other);
+      expect(existsSync(a)).toBe(false);
+      expect(existsSync(b)).toBe(where === 'on disk');
+      expect(await ctx.sql`select 1 from removed_files`).toHaveLength(0);
+      if (where === 'in the bucket') await sweep();
+      await filesAreRight({ s3 });
+    });
+  },
+);
+
+describe('a name that the database has in other case', () => {
+  beforeEach(() => prepare('on disk'));
+
+  it('is kept when it is the same file, as on a disk that ignores case, and cleared when not', async () => {
+    const named = await onDisk(secret);
+    const other = path.join(path.dirname(named), path.basename(named).toUpperCase());
+    expect(other).not.toBe(named);
+    const clear = async () => {
+      const moves = new FileMoves(ctx.config.libraryDir);
+      moves.drop(other);
+      await moves.finish(ctx);
+    };
+    linkSync(named, other);
+    await clear();
+    expect(existsSync(other)).toBe(true);
+    rmSync(other);
+    writeFileSync(other, 'another');
+    await clear();
+    expect(existsSync(other)).toBe(false);
+    expect(existsSync(named)).toBe(true);
+  });
+});
 
 /** A database that fails at the `n`th thing asked, in a transaction or not. */
 function failingAt(n: number): postgres.Sql {
@@ -381,7 +694,7 @@ describe('the thirty days', () => {
     await removedFor(31);
     await ctx.sql.unsafe(`create function pause_drop() returns trigger language plpgsql as $$ begin
       raise exception 'Not now.'; end $$;
-      create trigger pause_drop before delete on editions for each row execute function pause_drop()`);
+      create trigger pause_drop before delete on editions for each row when (old.id <> '${secret}') execute function pause_drop()`);
     try {
       expect(await run()).toBe(0);
       const maker = async (item: string) =>

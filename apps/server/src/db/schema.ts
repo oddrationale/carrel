@@ -424,6 +424,15 @@ export const editions = pgTable(
     sharedAt: ts('shared_at'),
     /** Set while the book's owner keeps a shared one out of everyone else's way. */
     hiddenAt: ts('hidden_at'),
+    /**
+     * Someone else added it, and it became the book's when their account was deleted. Whoever has the book may hide
+     * it, but it isn't theirs to lose: it doesn't go with their account as their own hidden files do.
+     *
+     * Nothing was handed on unmarked before 22 January 2027: account removal shipped on 23 December 2026 and takes
+     * 30 days. On a server that updates later, such a file counts as the book owner's own hidden one, which the
+     * People page counts before they are removed.
+     */
+    handedDown: boolean('handed_down').notNull().default(false),
     /** As the one of a book: whenever who sees it or whose it is changes, or the book it's in. */
     accessVersion: integer('access_version').notNull().default(0),
     createdAt: ts('created_at').notNull().defaultNow(),
@@ -502,6 +511,19 @@ export const removedObjects = pgTable('removed_objects', {
 /** The same for folders of deleted books in LIBRARY_DIR: a row stays until the folder is gone (library.ts). */
 export const removedFolders = pgTable('removed_folders', {
   folder: text('folder').primaryKey(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+/**
+ * Single files of books that stay, deleted with someone's account: a row stays until the file is gone, and one with no
+ * path until the book's book.json is written again (services/removed-files.ts).
+ */
+export const removedFiles = pgTable('removed_files', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  bookId: uuid('book_id').references(() => books.id, { onDelete: 'set null' }),
+  /** The book's folder then: where to look once the book is gone */
+  folder: text('folder').notNull(),
+  path: text('path'),
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 

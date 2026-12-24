@@ -11,10 +11,12 @@ import {
   separateWords,
   type SetBookSharingEffects,
 } from '@carrel/shared';
+import { chmodSync, existsSync } from 'node:fs';
+import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { mayHear } from '../src/services/access.js';
 import type { PersonCtx } from '../src/services/context.js';
-import { deleteLeftPeople } from '../src/services/leaving.js';
+import { deleteLeftPeople, sweepFolders } from '../src/services/leaving.js';
 import { removePerson } from '../src/services/people.js';
 import { hideEdition, shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
 import {
@@ -30,9 +32,11 @@ import {
   library,
   ORIGIN,
   other,
+  otherLibrary,
   owner,
   reset,
   resetWithThree,
+  settle,
   startWorld,
   stopWorld,
   third,
@@ -393,6 +397,20 @@ describe('an agent', () => {
     expect(await sharedWith(asOther)).toEqual(['Renamed']);
   });
 
+  it.each(['updateDerivedItem', 'addDerivedVersion'])(
+    'doesn’t wait long to be looked at while the book is busy: %s',
+    async (operation) => {
+      const guide = await shared();
+      let answer: Response | undefined;
+      await ctx.sql.begin(async (tx) => {
+        await tx`select 1 from books where id = ${library.book}::uuid for update`;
+        answer = await withToken('POST', '/preview', { operation, input: { id: guide } });
+      });
+      expect(answer!.status).toBe(409);
+      expect(await answer!.json()).toMatchObject({ error: { code: 'busy' } });
+    },
+  );
+
   it('shares and stops sharing with set_edition_sharing, after asking', async () => {
     await shareBook(owner.ctx, library.book);
     const guide = await make(asOwner, 'The guide');
@@ -567,5 +585,73 @@ describe('a book that becomes part of another', () => {
     await shareBook(owner.ctx, library.book);
     await asOwner('POST', `/books/${library.book}/merge`, { bookIds: [library.other] });
     expect(await sharedWith(asOther)).toEqual(both ? ['Comes along'] : []);
+  });
+});
+
+describe('what someone who is removed had shared', () => {
+  beforeEach(resetWithThree);
+
+  it.each([
+    [
+      'on someone else’s book',
+      () => ({ by: asThird, who: third, book: library.book, host: owner }),
+    ],
+    [
+      'on their own book, which goes to whoever runs the server',
+      () => ({ by: asOther, who: other, book: otherLibrary.book, host: other }),
+    ],
+  ])('goes on only as others read it: %s', async (_, where) => {
+    const { by, who, book, host } = where();
+    await shareBook(host.ctx, book);
+    // A first try, kept in a file, from before it was shared.
+    const upload = (await by('POST', '/uploads?name=draft.md', Buffer.from('A first try.'))).id;
+    const guide = (
+      await by('POST', `/books/${book}/derived`, {
+        kind: 'study_guide',
+        title: 'Goes on',
+        format: 'markdown',
+        upload,
+        provenance: { madeBy: 'owner', note: 'For myself' },
+      })
+    ).id as string;
+    const [first] = await ctx.sql<{ folder: string; rel: string }[]>`
+      select b.folder, v.rel_path as rel from derived_versions v
+      join derived_items i on i.id = v.item_id join books b on b.id = i.book_id where i.id = ${guide}`;
+    const file = path.join(ctx.config.libraryDir, first!.folder, first!.rel);
+    await by('POST', `/derived/${guide}/versions`, {
+      format: 'markdown',
+      body: 'As shared.',
+      provenance: { madeBy: 'librarian', agent: 'Secret agent', model: 'a-model', costUsd: 2 },
+    });
+    await setShared(by, guide);
+
+    // The old file can't be deleted just now.
+    chmodSync(path.dirname(file), 0o500);
+    try {
+      await removePerson(owner.ctx, who.id);
+      await ctx.sql`update users set removed_at = now() - make_interval(days => 40) where id = ${who.id}`;
+      expect(await deleteLeftPeople(system(ctx))).toBe(1);
+      await settle();
+      expect(existsSync(file)).toBe(true);
+    } finally {
+      chmodSync(path.dirname(file), 0o700);
+    }
+    await sweepFolders(system(ctx));
+    expect(existsSync(file)).toBe(false);
+    expect(await ctx.sql`select 1 from removed_files`).toHaveLength(0);
+
+    const kept = (await asOwner('GET', `/derived/${guide}`)) as DerivedItemDetail;
+    expect(kept.by).toBeUndefined();
+    expect(kept.body).toBe('As shared.');
+    expect(kept.versions).toBe(1);
+    expect(kept.history.map((h) => [h.version, h.provenance])).toEqual([
+      [2, { madeBy: 'librarian', model: 'a-model' }],
+    ]);
+    await expect(asOwner('GET', `/derived/${guide}?version=1`)).rejects.toThrow('404');
+    const all = JSON.stringify([kept, await asOwner('GET', `/books/${book}`)]);
+    expect(all).not.toMatch(/Secret agent|costUsd|For myself/);
+    // Made again, it counts on from there.
+    expect(((await newVersion(asOwner, guide, 'Again')) as DerivedItemDetail).shown).toBe(3);
+    expect(await agentSays(owner, 'get_notes', { item_id: guide })).toContain('version 3 of 3');
   });
 });

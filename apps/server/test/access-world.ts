@@ -208,6 +208,7 @@ export const WHOSE: Record<string, string> = {
   settings: 'null',
   removed_objects: 'null',
   removed_folders: 'null',
+  removed_files: 'null',
   oauth_codes: 't.user_id',
   oauth_tokens: 'select a.user_id from access_tokens a where a.id = t.connection_id',
 };

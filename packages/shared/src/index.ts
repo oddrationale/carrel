@@ -13,6 +13,7 @@ export {
   splitEditions,
   derivedKindLabel,
   fileSize,
+  onlyTheirsLine,
   isReadableDerived,
   readOnFrom,
   canChangeBook,

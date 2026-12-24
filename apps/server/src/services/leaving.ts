@@ -3,6 +3,10 @@
  *
  * - Books they shared stay shared, and go to whoever runs the server. Files they shared on someone else's book go to
  *   that book's owner. Transcripts and read-along go with those.
+ * - Summaries and notes they shared stay as others read them (`keepAsRead`): the newest version and what made it.
+ * - Files they had hidden on the books they shared are deleted for good: nobody but them could open those, so
+ *   nobody gets them. (The people page says how many there are, before they're removed.) Not those that someone else
+ *   added and left behind (`handed_down`). What is deleted stays noted until it's off the disk (removed-files.ts).
  * - Everything else of theirs is deleted for good: their other books, with places, notes and cards, what they added
  *   to other people's books for themselves, their shelves and settings, and at last their account.
  *
@@ -16,16 +20,17 @@ import type { PersonCtx, SystemCtx } from './context.js';
 import { forPerson } from './context.js';
 import { audienceOfBook } from './access.js';
 import { deleteBook } from './catalog.js';
-import { forgetNotes } from './derived.js';
-import { dropEdition } from './editions.js';
-import { movingFiles } from './file-moves.js';
+import { forgetNotes, keepAsRead } from './derived.js';
+import { dropEdition, eraseEdition } from './editions.js';
+import { movingFiles, type FileMoves } from './file-moves.js';
 import { keepUnshared } from './keep-own.js';
 import { clearRemovedFolder, lockBooks, writeBookJson } from './library.js';
 import { retention } from './people.js';
+import { finishRemoved, noteRemoved } from './removed-files.js';
 import { READ_ALONG, TRANSCRIPT } from '../db/schema.js';
 import { publish } from '../lib/events.js';
 import { notFound } from '../lib/http.js';
-import { log } from '../lib/log.js';
+import { errorKind, log } from '../lib/log.js';
 
 /** People `u` who were removed too long ago to be brought back. (The clock is asked at that moment, as when bringing back.) */
 const tooLate = (ctx: SystemCtx) =>
@@ -57,9 +62,11 @@ async function cleanUp(ctx: SystemCtx) {
       gone++;
       log.info('deleted what was left of a removed person', { person: id });
     } catch (e) {
+      // (Where it failed, and not the words of the error: those may name files.)
       log.error('could not delete all of a removed person yet; tomorrow it goes on', {
         person: id,
-        error: e instanceof Error ? (e.stack ?? e.message) : String(e),
+        error: errorKind(e),
+        at: e instanceof Error ? e.stack?.split('\n').filter((l) => /^ +at /.test(l)) : undefined,
       });
     }
   }
@@ -78,13 +85,14 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
     await tx`delete from sources where user_id = ${id}::uuid`;
   });
 
-  await passOnBooks(ctx, id);
+  await passOnBooks(ctx, person);
   await passOnEditions(ctx, id);
   // (Before their own files go, which takes their notes about those.)
   await passOnShared(ctx, id);
 
-  for (const e of await sql<{ id: string }[]>`select id from editions where added_by = ${theirs}`)
+  for (const e of await sql<{ id: string }[]>`select id from editions where added_by = ${theirs}`) {
     await dropEdition(person, e.id, {
+      last: (now, bookId, moves) => noteRemoved(now.sql, ctx.config.libraryDir, moves, bookId),
       bookOf: async (now) => {
         // (Asked by the row, since the book may be in its owner's trash, where they don't see it.)
         const [r] = await now.sql<{ book_id: string }[]>`
@@ -93,6 +101,8 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
         return r.book_id;
       },
     });
+    await finishRemoved(ctx);
+  }
   await dropNotes(ctx, person);
 
   const books = await sql<{ id: string }[]>`select id from books where owner_id = ${theirs}`;
@@ -107,7 +117,9 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
 }
 
 const noteInFolder = (ctx: SystemCtx, book: string) =>
-  writeBookJson(ctx, book).catch((e) => log.warn('book.json write failed', { error: String(e) }));
+  writeBookJson(ctx, book).catch((e) =>
+    log.warn('book.json write failed', { error: errorKind(e) }),
+  );
 
 /** Everyone who sees the book hears that someone else's name is on it now. */
 const tellReaders = (ctx: SystemCtx, book: string) =>
@@ -118,7 +130,8 @@ const tellReaders = (ctx: SystemCtx, book: string) =>
   );
 
 /** Books they shared go to whoever runs the server, with what was made for them. (Not from their trash: those nobody sees.) */
-async function passOnBooks(ctx: SystemCtx, id: string): Promise<void> {
+async function passOnBooks(ctx: SystemCtx, person: PersonCtx): Promise<void> {
+  const id = person.viewer.userId;
   const shared = await ctx.sql<{ id: string }[]>`
     select id from books where owner_id = ${id}::uuid and shared_at is not null and deleted_at is null`;
   for (const { id: book } of shared) {
@@ -128,19 +141,39 @@ async function passOnBooks(ctx: SystemCtx, id: string): Promise<void> {
       const [to] = await tx<{ id: string }[]>`select id from users where role = 'owner'`;
       const own = await keepUnshared(tx, moves, b, to!.id);
       await tx`update books set owner_id = ${to!.id}::uuid where id = ${book}::uuid`;
-      // What the new owner had shared on it comes with their book now.
-      await tx`update editions set added_by = null, shared_at = null
-        where book_id = ${book}::uuid and added_by = ${to!.id}::uuid`;
+      // (Before they change hands: afterwards they can't be told from the new owner's own.)
+      for (const f of await keepAsRead(tx, ctx.config.libraryDir, book, id)) moves.drop(f);
       await tx`update derived_items set owner_id = ${to!.id}::uuid
         where book_id = ${book}::uuid and owner_id = ${id}::uuid
           and (kind in (${TRANSCRIPT}, ${READ_ALONG}) or shared_at is not null)`;
+      // What they had hidden goes now, in the same step: the new owner could open it otherwise. (After the line
+      // above: summaries and notes they shared stay, also those about such a file.)
+      await eraseHidden({ ...person, sql: tx }, moves, b);
+      // What the new owner had shared on it comes with their book now.
+      await tx`update editions set added_by = null, shared_at = null
+        where book_id = ${book}::uuid and added_by = ${to!.id}::uuid`;
       await settleOwn(tx, book, to!.id);
+      await noteRemoved(tx, ctx.config.libraryDir, moves, book);
       return own;
     });
+    await finishRemoved(ctx);
     await noteInFolder(ctx, book);
     if (kept) await noteInFolder(ctx, kept.bookId);
     await tellReaders(ctx, book);
   }
+}
+
+/** Delete the files of their own book that they had hidden, so that nobody else could open them. */
+async function eraseHidden(
+  now: PersonCtx,
+  moves: FileMoves,
+  book: { id: string; folder: string },
+): Promise<void> {
+  const hidden = await now.sql<{ id: string }[]>`
+    select id from editions
+    where book_id = ${book.id}::uuid and added_by is null and hidden_at is not null and not handed_down
+    order by id`;
+  for (const e of hidden) await eraseEdition(now, moves, e.id, book.folder);
 }
 
 /**
@@ -157,14 +190,16 @@ async function passOnShared(ctx: SystemCtx, id: string): Promise<void> {
     select distinct i.book_id from derived_items i join books b on b.id = i.book_id
     where i.owner_id = ${id}::uuid and b.owner_id <> ${id}::uuid and i.shared_at is not null`;
   for (const { book_id: book } of added) {
-    await ctx.sql.begin(async (q) => {
-      const tx = q as unknown as postgres.Sql;
+    await movingFiles(ctx, async (tx, moves) => {
       const b = (await lockBooks(tx, book)).get(book);
       if (!b?.shared_at || b.owner_id === id) return;
+      for (const f of await keepAsRead(tx, ctx.config.libraryDir, book, id)) moves.drop(f);
+      await noteRemoved(tx, ctx.config.libraryDir, moves, book);
       await tx`update derived_items set owner_id = ${b.owner_id}::uuid
         where book_id = ${book}::uuid and owner_id = ${id}::uuid and shared_at is not null`;
       await settleOwn(tx, book, b.owner_id);
     });
+    await finishRemoved(ctx);
     await noteInFolder(ctx, book);
     await tellReaders(ctx, book);
   }
@@ -179,7 +214,7 @@ async function passOnEditions(ctx: SystemCtx, id: string): Promise<void> {
     await ctx.sql.begin(async (tx) => {
       const b = (await lockBooks(tx, book)).get(book);
       if (!b) return;
-      await tx`update editions set added_by = null, shared_at = null
+      await tx`update editions set added_by = null, shared_at = null, handed_down = true
         where book_id = ${book}::uuid and added_by = ${id}::uuid and shared_at is not null`;
       // A transcript that is for this file only, or for it and others that stay, stays too.
       await tx`
@@ -203,20 +238,22 @@ async function dropNotes(ctx: SystemCtx, person: PersonCtx): Promise<void> {
       const b = (await lockBooks(tx, book)).get(book);
       if (!b) return;
       for (const f of await forgetNotes({ ...person, sql: tx }, tx, book)) moves.drop(f);
+      await noteRemoved(tx, ctx.config.libraryDir, moves, book);
       // What they made for files that aren't theirs goes with those files.
       await tx`update derived_items set owner_id = ${b.owner_id}::uuid
         where book_id = ${book}::uuid and owner_id = ${me}::uuid`;
     });
-    await noteInFolder(ctx, book);
+    await finishRemoved(ctx);
   }
 }
 
-/** Worker, daily: clear folders of deleted books that couldn't be cleared at the time. */
+/** Worker, daily: clear folders of deleted books, and deleted files, that couldn't be cleared at the time. */
 export async function sweepFolders(ctx: SystemCtx): Promise<void> {
+  await finishRemoved(ctx);
   const left = await ctx.sql<{ folder: string }[]>`
     select folder from removed_folders order by created_at limit 1000`;
   for (const { folder } of left)
     await clearRemovedFolder(ctx, folder).catch((e) =>
-      log.warn('could not clear the folder of a deleted book', { error: String(e) }),
+      log.warn('could not clear the folder of a deleted book', { error: errorKind(e) }),
     );
 }

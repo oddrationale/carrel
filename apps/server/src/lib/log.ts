@@ -21,3 +21,10 @@ export const log = {
   warn: (m: string, e?: Record<string, unknown>) => emit('warn', m, e),
   error: (m: string, e?: Record<string, unknown>) => emit('error', m, e),
 };
+
+/**
+ * What went wrong, for a warning that mustn't name anyone's files: the code or the kind of error, never its words,
+ * which often hold a path or a title.
+ */
+export const errorKind = (e: unknown): string =>
+  (e as { code?: string } | null)?.code ?? (e instanceof Error ? e.name : 'unknown');

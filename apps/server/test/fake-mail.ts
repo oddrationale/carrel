@@ -78,7 +78,7 @@ export interface Mode {
   startTls?: boolean;
   /** Accept, and never say a word */
   silent?: boolean;
-  /** Say hello and then hang at this command */
+  /** Say hello and then hang at this command (`TLS`: after agreeing to encrypt) */
   hangAt?: string;
   /** Close the connection at this command */
   dropAt?: string;
@@ -176,6 +176,7 @@ export class FakeMail {
         const answer = this.mode.answer?.STARTTLS;
         socket.write(`${answer ?? '220 Go'}\r\n`);
         if (answer) return this.listen(socket, false);
+        if (this.mode.hangAt === 'TLS') return;
         const tls = new TLSSocket(socket, {
           isServer: true,
           secureContext: createSecureContext({ cert: CERT, key: KEY }),

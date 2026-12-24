@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.10.0](https://github.com/oddrationale/carrel/compare/v0.9.0...v0.10.0) (2026-12-24)
+
+
+### New
+
+* The shared library has shelves of its own ([#168](https://github.com/oddrationale/carrel/issues/168)) ([411ed40](https://github.com/oddrationale/carrel/commit/411ed40faa582d41a62da01418b8f7d14e817344))
+
+
+### Fixed
+
+* Moving and removing editions is safer when two things happen at once ([#173](https://github.com/oddrationale/carrel/issues/173)) ([af62549](https://github.com/oddrationale/carrel/commit/af625492a3e934288bcc1b78c7174e3705a4a3a7))
+* The reader notices the first scroll in a chapter ([#180](https://github.com/oddrationale/carrel/issues/180)) ([a861a27](https://github.com/oddrationale/carrel/commit/a861a27a883fdb1ba831021f1e6836734214ed81))
+
 ## [0.9.0](https://github.com/oddrationale/carrel/compare/v0.8.0...v0.9.0) (2026-12-24)
 
 

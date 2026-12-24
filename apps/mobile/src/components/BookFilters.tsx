@@ -26,7 +26,7 @@ interface Props {
   onChange: (next: LibrarySearch) => void;
 }
 
-/** What narrows the books one is looking at, beyond the place one is in. */
+/** What narrows the books one is looking at, beyond the place one is in. Not for in a list: see `FilterSheet`. */
 export function FilterButton({ search, onChange }: Props) {
   const [open, setOpen] = useState(false);
   return (
@@ -42,7 +42,11 @@ export function FilterButton({ search, onChange }: Props) {
   );
 }
 
-function FilterSheet({
+/**
+ * It can't be in a list itself, also not above the books there: a filter can take away so much of the page that its
+ * place is far off screen, and Android then closes it.
+ */
+export function FilterSheet({
   visible,
   onClose,
   search,

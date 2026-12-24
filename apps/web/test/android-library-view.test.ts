@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { viewSearch } from '@carrel/shared';
 import { renewLibrary } from '../../mobile/src/api/renew';
-import { atOf, offsetInLayout, offsetOf } from '../../mobile/src/offline/library';
+import { atOf, offsetAbove, offsetInLayout, offsetOf } from '../../mobile/src/offline/library';
 import { hasPlaces, isTop, TOP, type LibraryView } from '../../mobile/src/offline/library-view';
 import { openPhone } from '../../mobile/src/offline/phone';
 import { SmallFile } from '../../mobile/src/offline/small-file';
@@ -431,6 +431,15 @@ describe('how far down', () => {
     expect(atOf(0, 0)).toEqual(TOP);
     // (Pulled down past the top.)
     expect(atOf(-30, 300)).toEqual(TOP);
+  });
+
+  it('follows the books when what is above them gets shorter, as when a first filter is chosen', () => {
+    // The line with the filters stays where it is on screen, and doesn't end up far above it.
+    expect(offsetAbove(950, 1100, 200)).toBe(50);
+    expect(offsetAbove(300, 1100, 200)).toBe(0);
+    // At the top nothing moves, and more above them pushes them down.
+    expect(offsetAbove(0, 1100, 200)).toBe(0);
+    expect(offsetAbove(120, 200, 1100)).toBe(120);
   });
 
   it('keeps the same books at the top when the layout changes', () => {

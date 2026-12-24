@@ -49,7 +49,7 @@ import {
 } from '@/api/library';
 import { useQueryKey, useRunsServer } from '@/api/queries';
 import { renewLibrary } from '@/api/renew';
-import { FilterButton, FilterChips, NoneMatch } from '@/components/BookFilters';
+import { FilterChips, FilterSheet, NoneMatch } from '@/components/BookFilters';
 import { BookGrid, useStill } from '@/components/BookGrid';
 import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
 import { BookSelectionBar } from '@/components/BookSelectionBar';
@@ -254,6 +254,7 @@ function Library() {
   // (With only one library left, all of it.)
   const whose = two || saved ? search.whose : undefined;
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [filtering, setFiltering] = useState(false);
 
   // Carrel doesn't open on a shelf that has been deleted since. Nor on a search that has nobody to ask: that is
   // offered again when it can be answered.
@@ -587,7 +588,7 @@ function Library() {
           }
         >
           {lists && (filtered || books.total !== 0) ? (
-            <FilterButton search={search} onChange={change} />
+            <Chip label="Filter" icon="filter" onPress={() => setFiltering(true)} />
           ) : null}
         </BooksToolbar>
         {lists && (filtered || (saved && viewChanged(search, saved, sort))) ? (
@@ -700,6 +701,12 @@ function Library() {
             current,
           );
         }}
+      />
+      <FilterSheet
+        visible={filtering}
+        onClose={() => setFiltering(false)}
+        search={search}
+        onChange={change}
       />
       <LibrariesSheet
         visible={libraryOpen}

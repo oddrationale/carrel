@@ -84,12 +84,16 @@ jobs:
     steps:
       - *checkout
       - *released
+      # The tests' database (apps/server/test/postgres.ts), on its way while the rest is set up. If it isn't there in
+      # time, or can't be had now, the tests get it themselves.
+      - run: docker pull --quiet docker.io/pgvector/pgvector:pg17 > /dev/null 2>&1 &
       - uses: ./.github/actions/setup
         with:
           tools: node pnpm vp ffmpeg postgres python
       - run: pnpm run build:packages
+      # A worker for every processor: they often wait for the database. (Vitest leaves one free.)
       # Every file goes to exactly one part, and the parts take about as long (apps/server/test/parts.ts).
-      - run: pnpm --filter @carrel/server test --shard="$PART/$PARTS"
+      - run: pnpm --filter @carrel/server test --shard="$PART/$PARTS" --maxWorkers=100%
         env:
           PART: ${{ matrix.part }}
           PARTS: ${{ strategy.job-total }}

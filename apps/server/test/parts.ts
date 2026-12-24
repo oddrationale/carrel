@@ -10,7 +10,8 @@
  * does nothing. Only the parts get less even, so it's worth a look when one of them takes much longer than the rest.
  */
 export const SECONDS: Record<string, number> = {
-  leaving: 76,
+  leaving: 40,
+  'leaving-files': 38,
   'access-added-bucket': 63,
   'access-added': 61,
   'access-added-files': 60,

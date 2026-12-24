@@ -425,11 +425,13 @@ describe('bringing someone back', () => {
     const { books: was, ...rest } = before;
     const { books: is, ...restNow } = await kept();
     expect(restNow).toEqual(rest);
-    // Only the trash has moved on, by as long as they were away: it has as many days left as it had.
+    // Only the trash has moved on, by as long as they were away: it has as many days left as it had. (That is another
+    // time in the trash, so it counts as one: `access_version`.)
     const day = (rows: string) =>
       JSON.parse(rows).map((b: any) => ({
         ...b,
         deleted_at: b.deleted_at && b.owner_id !== other.id ? b.deleted_at : !!b.deleted_at,
+        access_version: b.id === otherLibrary.trashed ? null : b.access_version,
       }));
     expect(day(is!)).toEqual(day(was!));
     const at = (rows: string) =>

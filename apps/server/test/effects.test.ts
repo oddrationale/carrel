@@ -125,6 +125,14 @@ describe('a preview', () => {
     expect(await rows()).toEqual(before);
   });
 
+  it('names a place in it only when they have one', async () => {
+    const { effects } = (await preview(library.extra)).body;
+    expect(effects.lost.place).toBe(false);
+    expect(effectWords(effects).paragraphs[0]).not.toContain('reading place');
+    await asOwner('PUT', `/progress/${library.extra}`, place(library.extra, 0.1));
+    expect((await preview(library.extra)).body.effects.lost.place).toBe(true);
+  });
+
   it('fails as the change would', async () => {
     const { editions } = await asOwner('GET', `/books/${library.other}`);
     expect((await preview(editions[0].id)).body.error.code).toBe('last_edition');

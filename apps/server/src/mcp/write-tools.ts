@@ -34,7 +34,7 @@ import {
   startLibraryJob,
   type LibraryWork,
 } from '../services/library-jobs.js';
-import { requestBackup } from '../services/backups.js';
+import { KEEP_MANUAL, requestBackup } from '../services/backups.js';
 import { requestScan } from '../services/sources.js';
 import { addCard, cardsChanged, deckOfBook, patchCard } from '../services/study.js';
 import { recordActivity, signLink } from '../services/tokens.js';
@@ -52,9 +52,11 @@ import { badRequest, notFound } from '../lib/http.js';
 import { addedText, whoSees } from './added.js';
 import { bookLine, count, editionLine, kindLabel } from './format.js';
 import {
+  ADDS,
   noteChange,
   ownerTool,
   provenanceFrom,
+  REPLACES,
   startedWork,
   writeTool,
   type ToolEnv,
@@ -131,6 +133,8 @@ export function registerWriteTools(env: ToolEnv) {
           .min(1)
           .max(100),
       }),
+      // (A question that is in the deck already is skipped.)
+      annotations: { ...ADDS, idempotentHint: true },
     },
     async (a) => {
       const book = await liveTitle(env, a.book_id);
@@ -194,6 +198,7 @@ export function registerWriteTools(env: ToolEnv) {
         answer: z.string().trim().min(1).max(10_000).optional(),
         suspended: z.boolean().optional(),
       }),
+      annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
       const c = await patchCard(ctx, a.card_id, {
@@ -215,6 +220,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Make a shelf',
       description: 'Make a new, empty shelf.',
       input: z.object({ name: z.string().trim().min(1).max(200) }),
+      annotations: { ...ADDS, idempotentHint: false },
     },
     async (a) => {
       const s = await createShelf(ctx, a.name);
@@ -240,7 +246,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Put books on a shelf',
       description: 'Put one or more books on a shelf.',
       input: shelfBooks,
-      annotations: { idempotentHint: true },
+      annotations: { ...ADDS, idempotentHint: true },
     },
     async (a) => {
       const name = await shelfName(a.shelf_id);
@@ -264,7 +270,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Take books off a shelf',
       description: 'Take books off a shelf. The books stay in the library.',
       input: shelfBooks,
-      annotations: { idempotentHint: true },
+      annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
       const name = await shelfName(a.shelf_id);
@@ -421,6 +427,7 @@ export function registerWriteTools(env: ToolEnv) {
         model,
         cost_usd: cost,
       }),
+      annotations: { ...ADDS, idempotentHint: false },
     },
     async (a) => {
       const c = await coverage(a.book_id, a);
@@ -453,6 +460,8 @@ export function registerWriteTools(env: ToolEnv) {
         model,
         cost_usd: cost,
       }),
+      // Adds: the version before stays, and the app opens it. A title it had is in Recent changes.
+      annotations: { ...ADDS, idempotentHint: false },
     },
     async (a) => {
       const before = await getDerived(ctx, a.item_id);
@@ -464,7 +473,12 @@ export function registerWriteTools(env: ToolEnv) {
         provenance: provenanceFrom(env, a),
         ...(a.title ? { title: a.title } : {}),
       });
-      await noteChange(env, 'update_notes', `Saved a new version of “${d.title}”`, d.bookId);
+      await noteChange(
+        env,
+        'update_notes',
+        `Saved a new version of “${d.title}”${d.title === before.title ? '' : `, which was called “${before.title}”`}`,
+        d.bookId,
+      );
       return `Saved version ${d.version} of “${d.title}”.\nRead it: ${appLink.item(ctx, d.bookId, d.id)}`;
     },
   );
@@ -487,7 +501,7 @@ export function registerWriteTools(env: ToolEnv) {
           .describe('true: open this one; false: let Carrel choose again'),
         extent,
       }),
-      annotations: { idempotentHint: true },
+      annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
       const e = await patchEdition(ctx, a.edition_id, {
@@ -518,6 +532,7 @@ export function registerWriteTools(env: ToolEnv) {
           .default('companion')
           .describe('What they are to the book'),
       }),
+      annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
       const names = [];
@@ -547,6 +562,7 @@ export function registerWriteTools(env: ToolEnv) {
       description:
         'Take an edition out of a book and make it a book of its own, with the title, authors and cover it had if it was one before. A book’s only edition can’t be taken out, nor one that everyone on the server sees: that is up to the user, in the app.',
       input: z.object({ edition_id: uuid }),
+      annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
       const b = await separateEdition(ctx, a.edition_id, { keepSharing: true });
@@ -564,6 +580,7 @@ export function registerWriteTools(env: ToolEnv) {
         'A link to send files to the Carrel server with your own HTTP client, such as curl. It works for an hour, for any number of files, and needs no token; keep it private. ' +
         'Each upload answers with an id; pass the ids to add_book, add_edition, add_chapter_audio, add_read_along or add_transcript within a day.',
       input: z.object({}),
+      annotations: { ...ADDS, idempotentHint: true },
     },
     async () => {
       const { key, expiresAt } = signLink(ctx, who.tokenId, 'upload', '*');
@@ -619,6 +636,7 @@ export function registerWriteTools(env: ToolEnv) {
         model,
         cost_usd: cost,
       }),
+      annotations: { ...ADDS, idempotentHint: false },
     },
     async (a, sctx) => {
       const w: LibraryWork = {
@@ -669,7 +687,7 @@ export function registerWriteTools(env: ToolEnv) {
         ),
         description: PatchBookRequest.shape.description.describe('Plain text; null clears it'),
       }),
-      annotations: { idempotentHint: true },
+      annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
       const req: PatchBookRequest = {};
@@ -735,6 +753,7 @@ export function registerWriteTools(env: ToolEnv) {
         preferred: z.boolean().optional().describe('Open this edition from now on'),
         ...audioProvenance,
       }),
+      annotations: { ...ADDS, idempotentHint: false },
     },
     async (a, sctx) => {
       const title = await liveTitle(env, a.book_id);
@@ -797,6 +816,9 @@ export function registerWriteTools(env: ToolEnv) {
           .max(2000),
         ...audioProvenance,
       }),
+      // Adds: a recording it replaces is kept until the user removes it, and get_download_links has it, so it can be put
+      // back. As something that asks every time, a narration would stop at each of its chapters.
+      annotations: { ...ADDS, idempotentHint: false },
     },
     async (a, sctx) => {
       const e = await seeEdition(ctx, a.edition_id);
@@ -840,6 +862,8 @@ export function registerWriteTools(env: ToolEnv) {
         upload_id: uploadId,
         ...audioProvenance,
       }),
+      // Adds: earlier versions are kept.
+      annotations: { ...ADDS, idempotentHint: false },
     },
     async (a) => {
       const doc = check(
@@ -873,6 +897,8 @@ export function registerWriteTools(env: ToolEnv) {
         language: z.string().max(20).optional().describe('e.g. "en"'),
         ...audioProvenance,
       }),
+      // Adds: earlier versions are kept.
+      annotations: { ...ADDS, idempotentHint: false },
     },
     async (a) => {
       const raw = await uploadText(env, a.upload_id);
@@ -901,7 +927,7 @@ export function registerWriteTools(env: ToolEnv) {
       description:
         'Look in the source folders for new books and add them. Runs in the background; the result names what was added. To add a file you have, use add_book.',
       input: z.object({}),
-      annotations: { idempotentHint: true },
+      annotations: { ...ADDS, idempotentHint: true },
     },
     async (_a, sctx) => {
       const job = await requestScan(ctx);
@@ -916,9 +942,11 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Back up now',
       description:
-        'Back up the library’s database (places, flashcards, notes, settings). Runs in the background.',
+        'Back up the library’s database (places, flashcards, notes, settings). Runs in the background. ' +
+        `The newest ${KEEP_MANUAL} backups made this way are kept, and older ones are deleted.`,
       input: z.object({}),
-      annotations: { idempotentHint: true },
+      // Only so many made by hand are kept, so this can delete the oldest.
+      annotations: { ...REPLACES, idempotentHint: false },
     },
     async (_a, sctx) => {
       const b = await requestBackup(ctx);

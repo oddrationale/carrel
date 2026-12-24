@@ -312,7 +312,13 @@ describe.each([
     );
     expect(names).not.toContain('add_cards');
     expect(names).not.toContain('create_upload_link');
-    expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
+    for (const t of tools)
+      expect(t.annotations, t.name).toEqual({
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
     expect(client.getInstructions()).toContain('can only read');
     const refused = await client
       .callTool({ name: 'add_cards', arguments: { book_id: bookId, cards: [] } })
@@ -452,6 +458,10 @@ describe('writing over MCP', () => {
     await ok(client, 'update_notes', { item_id: id, markdown: 'Second.' });
     expect(await ok(client, 'get_notes', { item_id: id })).toContain('Second.');
     expect(await ok(client, 'get_notes', { item_id: id, version: 1 })).toContain('Vanity.');
+    // Text has versions, a title doesn't: Recent changes keeps the one it had.
+    await ok(client, 'update_notes', { item_id: id, markdown: 'Third.', title: 'Vanity' });
+    const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
+    expect(items[0].summary).toBe(`Saved a new version of “Vanity”, which was called “${d.title}”`);
     const whole = await ok(client, 'save_notes', {
       book_id: bookId,
       kind: 'summary',
@@ -589,6 +599,19 @@ describe('writing over MCP', () => {
     const ed = book.editions.find((e: any) => e.id === audioId);
     expect(ed.segments.map((s: any) => s.title)).toEqual(['Chapter 1', 'Chapter 2']);
     expect(ed.provenance).toMatchObject({ agent: 'Codex', costUsd: 0.25 });
+
+    // Recording a chapter again keeps the audio from before, where the agent can get it to put it back.
+    const before = ed.segments[1].fileId;
+    makeMp3(f('two-again.mp3'), 'Chapter 2', 2, 600);
+    await ok(client, 'add_chapter_audio', {
+      edition_id: audioId,
+      chapters: [{ upload_id: await upload(link, f('two-again.mp3')), replace: 2 }],
+    });
+    const links = await ok(client, 'get_download_links', { edition_id: audioId });
+    const old = links.split('\n').findIndex((l) => l.includes('replaced by a newer recording'));
+    const url = links.split('\n')[old + 1]!.trim();
+    expect(url).toContain(`/files/${before}?k=`);
+    expect((await app.request(url)).status).toBe(200);
 
     // No transcript yet: chapters only.
     expect(await ok(client, 'get_contents', { book_id: bookId, edition_id: audioId })).toContain(

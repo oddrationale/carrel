@@ -28,6 +28,7 @@ import { log } from '../lib/log.js';
 import type { ScanResult } from '../worker/index.js';
 import { addedText, scanText } from './added.js';
 import { plain } from './format.js';
+import { withShortIds } from './ids.js';
 
 /** jobs.result: of an import, or of a scan (older rows have neither). */
 type JobResult = Partial<LibraryResult & ScanResult> | null;
@@ -153,7 +154,7 @@ class JobTaskStore implements TaskStore {
   async get(taskId: string, access?: TaskAccess): Promise<DetailedTask | undefined> {
     const ctx = await this.asCaller(access?.principal);
     const w = ctx && (await workStatus(ctx, taskId));
-    if (!w) return undefined;
+    if (!ctx || !w) return undefined;
     const base = {
       taskId: w.id,
       statusMessage: w.message,
@@ -164,7 +165,7 @@ class JobTaskStore implements TaskStore {
     };
     if (w.status === 'completed') {
       const result: CallToolResult = {
-        content: [{ type: 'text', text: w.result!.text }],
+        content: [{ type: 'text', text: await withShortIds(ctx, w.result!.text) }],
         isError: w.result!.isError,
       };
       return { ...base, status: 'completed', result };

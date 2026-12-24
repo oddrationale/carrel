@@ -17,10 +17,14 @@ import { connect, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
 import { system } from './people.js';
+import { idIn } from './id-in.js';
 import { runScan } from '../src/worker/index.js';
 import { resumeLibraryJobs, runLibraryJob } from '../src/services/library-jobs.js';
 import { signLink, checkLink, LINK_TTL_MS } from '../src/services/tokens.js';
 import { parseCaptions } from '../src/lib/captions.js';
+
+/** An id as agents get it. */
+const short = (id: string) => id.slice(0, 8);
 
 const ORIGIN = 'http://carrel.test';
 
@@ -328,10 +332,10 @@ describe.each([
 
   it('finds, lists and reads', async () => {
     expect(await ok(client, 'library_overview')).toContain('Persuasion');
-    expect(await ok(client, 'list_books', { query: 'austen' })).toContain(bookId);
+    expect(await ok(client, 'list_books', { query: 'austen' })).toContain(short(bookId));
     expect(await ok(client, 'list_authors')).toContain('Jane Austen (1 book)');
     const book = await ok(client, 'get_book', { book_id: bookId });
-    expect(book).toContain(ebookId);
+    expect(book).toContain(short(ebookId));
     expect(book).toContain(modern ? 'furthest place is 50%' : 'hasn’t started');
     const contents = await ok(client, 'get_contents', { book_id: bookId });
     expect(contents).toMatch(/1\. Chapter 1 · [\d,]+ characters, 3\d paragraphs/);
@@ -426,7 +430,7 @@ describe('writing over MCP', () => {
       label: 'Chapter 1',
       locator: { editionId: ebookId, para: 1 },
     });
-    expect(await ok(client, 'get_deck', { book_id: bookId })).toContain(card.id);
+    expect(await ok(client, 'get_deck', { book_id: bookId })).toContain(short(card.id));
     await ok(client, 'update_card', { card_id: card.id, answer: 'Only the Baronetage' });
     const bad = await tool(client, 'add_cards', {
       book_id: bookId,
@@ -444,7 +448,7 @@ describe('writing over MCP', () => {
       from_chapter: 1,
       model: 'gpt-test',
     });
-    const id = /item_id: (\S+)/.exec(t)![1]!;
+    const id = await idIn(ctx.sql, 'item', t);
     const d = (await call('GET', `/api/v1/derived/${id}`)).json;
     expect(d).toMatchObject({
       kind: 'chapter_notes',
@@ -467,7 +471,7 @@ describe('writing over MCP', () => {
       title: 'Summary',
       markdown: 'All of it.',
     });
-    const w = (await call('GET', `/api/v1/derived/${/item_id: (\S+)/.exec(whole)![1]}`)).json;
+    const w = (await call('GET', `/api/v1/derived/${await idIn(ctx.sql, 'item', whole)}`)).json;
     expect(w.reaches).toBe(1);
   });
 
@@ -507,7 +511,7 @@ describe('writing over MCP', () => {
     expect(said).toContain(
       'Deleted the shelf “Captains”. The books that were on it are as they were.',
     );
-    expect(said).toContain(`book_ids: ${bookId}`);
+    expect(said).toContain(`book_ids: ${short(bookId)}`);
     expect(await ok(client, 'list_shelves')).not.toContain('Captains');
     expect((await call('GET', `/api/v1/books/${bookId}`)).status).toBe(200);
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
@@ -516,11 +520,13 @@ describe('writing over MCP', () => {
       client: 'Codex',
       summary: 'Deleted the shelf “Captains” with 1 book\n“Persuasion” by Jane Austen',
     });
-    expect((await tool(client, 'delete_shelf', { shelf_id: shelf })).text).toBe('Shelf not found.');
+    expect((await tool(client, 'delete_shelf', { shelf_id: shelf })).text).toMatch(
+      /^There is no shelf/,
+    );
   });
 
   it('keeps every book of a long shelf it deletes', async () => {
-    const shelf = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Long' }))![1]!;
+    const shelf = await idIn(ctx.sql, 'shelf', await ok(client, 'create_shelf', { name: 'Long' }));
     const [me] = await ctx.sql`select owner_id from books where id = ${bookId}`;
     const made = await ctx.sql`
       insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, deleted_at)
@@ -540,11 +546,11 @@ describe('writing over MCP', () => {
     const trashed = made.find((b) => b.deleted_at)!.id;
     const ids = /with book_ids: (.+)/.exec(said)![1]!.split(', ');
     expect(ids).toHaveLength(59);
-    expect(ids).not.toContain(trashed);
+    expect(ids).not.toContain(short(trashed));
     expect(said).toContain(
       'One book on it is in the trash. restore_from_trash has to put it back before',
     );
-    expect(said).toContain(`“A long enough title, number 60” (book_id: ${trashed})`);
+    expect(said).toContain(`“A long enough title, number 60” (book_id: ${short(trashed)})`);
     const again = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Long' }))![1];
     await ok(client, 'add_to_shelf', { shelf_id: again, book_ids: ids });
     await ok(client, 'delete_shelf', { shelf_id: again });
@@ -591,7 +597,7 @@ describe('writing over MCP', () => {
       cost_usd: 0.25,
     });
     expect(t).toContain('AI narration · Sarah');
-    audioId = /edition_id: (\S+)/.exec(t)![1]!;
+    audioId = await idIn(ctx.sql, 'edition', t);
     await ok(client, 'add_chapter_audio', {
       edition_id: audioId,
       chapters: [{ upload_id: await upload(link, f('two.mp3')), title: 'Chapter 2' }],
@@ -755,7 +761,9 @@ describe('writing over MCP', () => {
     const f = (n: string) => path.join(root, 'gen', n);
     const get = async () => (await call('GET', `/api/v1/books/${bookId}`)).json;
     makeEpub(f('notes.epub'), { title: 'Cliff Notes' });
-    const notesId = /edition_id: (\S+)/.exec(
+    const notesId = await idIn(
+      ctx.sql,
+      'edition',
       await ok(client, 'add_edition', {
         book_id: bookId,
         files: [{ upload_id: await upload(link, f('notes.epub')) }],
@@ -763,7 +771,7 @@ describe('writing over MCP', () => {
         made_from_edition_id: ebookId,
         extent: 'adaptation',
       }),
-    )![1]!;
+    );
     makeMp3(f('clip.mp3'), 'Clip', 2, 700);
     const clip = await ok(client, 'add_edition', {
       book_id: bookId,
@@ -775,7 +783,7 @@ describe('writing over MCP', () => {
     });
     // What’s made from an adaptation is one too.
     expect(clip).toContain('AI narration · Adrian · adaptation, not the full book');
-    const clipId = /edition_id: (\S+)/.exec(clip)![1]!;
+    const clipId = await idIn(ctx.sql, 'edition', clip);
     const before = await get();
     const finish = (id: string, secondsAgo: number) =>
       call('PUT', `/api/v1/progress/${id}`, {
@@ -814,7 +822,7 @@ describe('writing over MCP', () => {
       markdown: 'x',
       from_chapter: 1,
     });
-    const d = (await call('GET', `/api/v1/derived/${/item_id: (\S+)/.exec(n)![1]}`)).json;
+    const d = (await call('GET', `/api/v1/derived/${await idIn(ctx.sql, 'item', n)}`)).json;
     expect(d.reaches).toBe(1);
 
     // As the full book, it counts again.
@@ -833,7 +841,7 @@ describe('writing over MCP', () => {
       upload_ids: [await upload(link, f('emma.epub'))],
     });
     expect(t).toContain('Added a new book:\n- “Emma” by Jane Austen · ebook');
-    const emma = /book_id: (\S+)/.exec(t)![1]!;
+    const emma = await idIn(ctx.sql, 'book', t);
     const b = (await call('GET', `/api/v1/books/${emma}`)).json;
     expect(b.year).toBeUndefined(); // Calibre’s "unknown date"
     expect(b.editions[0].provenance).toEqual({ madeBy: 'owner' });
@@ -853,7 +861,7 @@ describe('writing over MCP', () => {
       upload_ids: [await upload(link, f('emma.mp3'))],
     });
     expect(joined).toContain('already in the library, so the file was added to it');
-    expect(joined).toContain(`book_id: ${emma}`);
+    expect(joined).toContain(`book_id: ${short(emma)}`);
     // Another copy of the ebook joins too, and says so.
     makeEpub(f('emma2.epub'), { title: 'Emma', date: '1815' });
     const copy = await ok(client, 'add_book', {
@@ -953,7 +961,7 @@ describe('writing over MCP', () => {
     const f = path.join(root, 'gen', 'workbook.epub');
     makeEpub(f, { title: 'The Persuasion Workbook', date: '1999' });
     const added = await ok(client, 'add_book', { upload_ids: [await upload(link, f)] });
-    const workbook = /book_id: ([0-9a-f-]{36})/.exec(added)![1]!;
+    const workbook = await idIn(ctx.sql, 'book', added);
     expect(workbook).not.toBe(bookId);
 
     const t = await ok(client, 'move_into_book', { book_id: bookId, from_book_ids: [workbook] });

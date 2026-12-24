@@ -33,10 +33,11 @@ import {
 } from './agree.js';
 import { fullReadTool, noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
 import { bookLine, count, editionLine, plain, quoted } from './format.js';
-import { bookId, uuid } from './read-tools.js';
+import { idOf } from './ids.js';
+import { bookId, anId } from './read-tools.js';
 
 const AT_ONCE = 100;
-const editionId = uuid.describe('An edition_id from get_book');
+const editionId = anId.describe('An edition_id from get_book');
 
 /**
  * One by one, so that a book that can't be done just now doesn't hold up the others. In Recent changes it's one line,
@@ -129,7 +130,7 @@ export function registerBookTools(env: ToolEnv) {
       if (!done.length) return 'Already in the trash.';
       return [
         `${effectWords(done).done}.`,
-        `To put ${done.length === 1 ? 'it' : 'them'} back: restore_from_trash with book_ids: ${done.map((e) => e.book.id).join(', ')}`,
+        `To put ${done.length === 1 ? 'it' : 'them'} back: restore_from_trash with book_ids: ${done.map((e) => idOf('book', e.book.id)).join(', ')}`,
         ...left,
       ].join('\n');
     },
@@ -144,7 +145,7 @@ export function registerBookTools(env: ToolEnv) {
         'Put books from the trash back in the library with their places, flashcards, notes and shelves. ' +
         'One that the user shared is shared again, so everyone on the server sees it: then nothing is done until the user agreed to that. To undo it, use move_to_trash.',
       input: z.object({
-        book_ids: z.array(uuid.describe('A book_id from list_trash')).min(1).max(AT_ONCE),
+        book_ids: z.array(anId.describe('A book_id from list_trash')).min(1).max(AT_ONCE),
         code: agreedCode,
       }),
       // (It takes nothing away, but what was shared is seen by everyone again.)
@@ -180,7 +181,7 @@ export function registerBookTools(env: ToolEnv) {
         'Never do it only to tidy up: books leave the trash by themselves' +
         (days > 0 ? ` after ${days} days.` : ' only when the user empties it.'),
       input: z.object({
-        book_ids: z.array(uuid.describe('A book_id from list_trash')).min(1).max(AT_ONCE),
+        book_ids: z.array(anId.describe('A book_id from list_trash')).min(1).max(AT_ONCE),
         code: agreedCode,
       }),
       annotations: { ...REPLACES, idempotentHint: true },
@@ -269,7 +270,7 @@ export function registerBookTools(env: ToolEnv) {
         `${count(items.length, 'thing needs', 'things need')} a look. Ask the user what to do with each.`,
         ...items.map((n) =>
           [
-            `- ${quoted(n.title)}: ${plain(n.reason, 500)} · ${plain(n.caption ?? `from ${n.sourceLabel}`)} · item_id: ${n.id}`,
+            `- ${quoted(n.title)}: ${plain(n.reason, 500)} · ${plain(n.caption ?? `from ${n.sourceLabel}`)} · item_id: ${idOf('look', n.id)}`,
             ...[n.bookId, n.candidateBookId].flatMap((id) => {
               const b = id && books.get(id);
               return b ? [`  ${bookLine(b)}`] : [];
@@ -291,7 +292,7 @@ export function registerBookTools(env: ToolEnv) {
         'leave_as_is: take the item off the list and change nothing else; it doesn’t come back. ' +
         'When joining would change who sees the book, nothing is done until the user agreed to that. To delete a second copy, use remove_edition.',
       input: z.object({
-        item_id: uuid.describe('An item_id from list_needs_a_look'),
+        item_id: anId.describe('An item_id from list_needs_a_look'),
         as: z.enum(['same_book', 'leave_as_is']),
         share_with_everyone: z
           .boolean()
@@ -301,6 +302,7 @@ export function registerBookTools(env: ToolEnv) {
           ),
         code: agreedCode,
       }),
+      takes: { item_id: 'look' },
       // (Again, it says there is no such item.)
       annotations: { ...REPLACES, idempotentHint: true },
     },
@@ -352,7 +354,7 @@ export function registerBookTools(env: ToolEnv) {
       description:
         'Stop a job that is waiting to add files, before it starts. Nothing is added then. One that already runs goes on to the end. To undo it, add the files again; they stay uploaded for a day.',
       input: z.object({
-        job_id: uuid.describe('A job_id that a tool answered with, or from get_book'),
+        job_id: anId.describe('A job_id that a tool answered with, or from get_book'),
       }),
       annotations: { ...REPLACES, idempotentHint: true },
     },
@@ -385,7 +387,7 @@ function toDo(n: OpenLook): string {
   if (n.kind === 'uncertain_match' && n.candidateBookId)
     return `If it’s the same book: settle_needs_a_look with same_book. If not, ${leave}`;
   if (n.kind === 'duplicate' && n.editionId)
-    return `To remove this copy, which deletes it: remove_edition with edition_id ${n.editionId}. The other copy stays. To keep both, ${leave}`;
+    return `To remove this copy, which deletes it: remove_edition with edition_id ${idOf('edition', n.editionId)}. The other copy stays. To keep both, ${leave}`;
   if (n.kind === 'missing_details') return `Correct its details with update_book. Then ${leave}`;
   return `Nothing has to be done: ${leave}`;
 }

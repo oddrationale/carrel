@@ -25,11 +25,13 @@ import {
   startWorld,
   stopWorld,
   use,
+  short,
 } from './access-world.js';
 import { gather, inTurn } from './added-world.js';
 import { MARK, sound } from './full-library.js';
 import { epub } from './make-epub.js';
 import { system, withAccess } from './people.js';
+import { idIn } from './id-in.js';
 
 beforeAll(() => startWorld('agent_told'));
 afterAll(stopWorld);
@@ -86,7 +88,7 @@ describe('a file that an agent adds', () => {
     const e = (await editionsFor(asOwner, book)).find((x) => x.title === title);
     expect(e).toMatchObject({ hidden: true });
     expect(said).toContain('As with every new file there, only they see it.');
-    expect(said).toContain(`set_edition_sharing with edition_id: ${e.id} and to: show`);
+    expect(said).toContain(`set_edition_sharing with edition_id: ${short(e.id)} and to: show`);
     const show = { edition_id: e.id, to: 'show' };
     const words = await asked('set_edition_sharing', show);
     expect(words).toMatch(/Everyone who sees the book will see “.*”, and can read/);
@@ -262,7 +264,7 @@ describe('chapter audio for an audiobook that others see', () => {
     const add = { book_id: library.book, files, title: 'Aloud', chapter_audio: true, ...all };
     const codeOf = (said: string) => /takes the code ([0-9a-f]{12})/.exec(said)![1]!;
     let said = await agreed('add_edition', add);
-    let id = /edition_id: (\S+)/.exec(said)![1]!;
+    let id = await idIn(ctx.sql, 'edition', said);
     await says('add_chapter_audio', { ...(await args(1, id)), code: codeOf(said) });
     expect(await heard(id)).toBe(2);
     // The worker's answer has it too.
@@ -534,7 +536,7 @@ describe('moving books into another', () => {
       `The notes made only from that file go with it. Other notes and the flashcards stay with “${MARK} Nights”, and the book is on no shelf then.`,
     );
     const e = (await editionsFor(asOwner, library.book)).find((x) => x.title === 'Own');
-    const out = /book_id: (\S+)/.exec(await says('separate_edition', { edition_id: e.id }))![1]!;
+    const out = await idIn(ctx.sql, 'book', await says('separate_edition', { edition_id: e.id }));
     const book = await asOwner('GET', `/books/${out}`);
     expect(book.derived.map((d: any) => d.title)).toEqual(['All of it']);
     expect(book.deck.total).toBe(0);

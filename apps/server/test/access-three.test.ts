@@ -39,6 +39,7 @@ import {
   WHOSE,
   world,
 } from './access-world.js';
+import { idIn } from './id-in.js';
 
 beforeAll(() => startWorld('three'));
 afterAll(stopWorld);
@@ -329,7 +330,7 @@ describe('a job someone started', () => {
 /** The other person's agent adds a book for them. */
 async function theirBook(title = 'Mine'): Promise<string> {
   const text = await agentSays(other, 'add_book', { upload_ids: [await sendEpub(asOther, title)] });
-  return /book_id: ([0-9a-f-]+)/.exec(text)![1]!;
+  return idIn(ctx.sql, 'book', text);
 }
 
 describe('everyone has a library of their own', () => {

@@ -31,6 +31,7 @@ import {
   useAgreed,
   world,
   type Name,
+  short,
 } from './access-world.js';
 
 beforeAll(() => startWorld('shelves'));
@@ -309,7 +310,7 @@ it('never shows or counts a private book, whatever is in the table', async () =>
   expect(await shows('other')).toEqual([library.book]);
   const said = await useAgreed(client, 'delete_shelf', { shelf_id: shelf });
   expect(said.text).toContain('create_shelf with shared: true');
-  for (const id of hidden) expect(said.text).not.toContain(id);
+  for (const id of hidden) expect(said.text).not.toContain(short(id));
   expect((await asOwner('GET', '/access-tokens/activity')).items[0].summary).toBe(
     `Deleted the shared shelf “For everyone” with 1 book\n“${library.mark} Nights” by ${library.mark} Author`,
   );

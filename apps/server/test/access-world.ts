@@ -245,7 +245,15 @@ export function expectNothingOf(
   const known = new Set(JSON.stringify(before).match(UUIDS));
   for (const id of text.match(UUIDS) ?? [])
     if (id !== me && !sent.includes(id)) expect(known.has(id), `${what}: ${id}`).toBe(false);
+  // Agents get the beginnings of ids (services/short-ids.ts).
+  const begin = new Set([...known].map((id) => id.slice(0, 8)));
+  for (const id of text.replace(UUIDS, '').match(SHORT_IDS) ?? [])
+    if (!me.startsWith(id) && !sent.includes(id))
+      expect(begin.has(id.slice(0, 8)), `${what}: ${id}`).toBe(false);
 }
+const SHORT_IDS = /(?<![0-9a-f-])[0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?![0-9a-f-])/g;
+/** An id as agents get it. */
+export const short = (id: string) => id.slice(0, 8);
 export const UUIDS = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -10,6 +10,7 @@ import {
   provenanceLine,
 } from '@carrel/shared';
 import { inQuotes, plain } from '../lib/names.js';
+import { idOf } from './ids.js';
 
 export { fileSize, inQuotes, plain };
 /** “Emma”, or with something that belongs to it: “Emma by Jane Austen”. */
@@ -43,7 +44,7 @@ export function bookLine(b: BookSummary): string {
   const place = b.progress
     ? ` · ${b.progress.kind === 'ebook' ? 'reading' : 'listening'}, ${percent(b.progress.fraction)} (${plain(b.progress.label)})`
     : '';
-  return `- ${quoted(b.title)} by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place}${sharingOf(b) ? ` · ${sharingOf(b)}` : ''} · book_id: ${b.id}`;
+  return `- ${quoted(b.title)} by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place}${sharingOf(b) ? ` · ${sharingOf(b)}` : ''} · book_id: ${idOf('book', b.id)}`;
 }
 
 /** Shelves, and which library they are in. */
@@ -53,7 +54,7 @@ export function shelfLines(shelves: Shelf[]): string {
       ? `${title}\n${some
           .map(
             (s) =>
-              `- ${quoted(s.name)} (${count(s.bookCount, 'book')})${s.madeBy ? ` · made by ${plain(s.madeBy.name)}` : ''}${s.canChange ? '' : ' · the user can’t rename or delete it'} · shelf_id: ${s.id}`,
+              `- ${quoted(s.name)} (${count(s.bookCount, 'book')})${s.madeBy ? ` · made by ${plain(s.madeBy.name)}` : ''}${s.canChange ? '' : ' · the user can’t rename or delete it'} · shelf_id: ${idOf('shelf', s.id)}`,
           )
           .join('\n')}`
       : '';
@@ -101,9 +102,9 @@ export function editionLine(e: Edition, book: Pick<BookSummary, 'sharedBy'> = {}
     e.kind === 'audiobook' ? `${clock(e.durationMs ?? 0)} long, ${e.format.toUpperCase()}` : '',
     e.hasTranscript ? 'has a transcript' : '',
     withCost(editionProvenance(book, e), e.provenance),
-    e.sourceEditionId ? `made from edition ${e.sourceEditionId}` : '',
+    e.sourceEditionId ? `made from edition ${idOf('edition', e.sourceEditionId)}` : '',
     e.progress ? `at ${percent(e.progress.fraction)} (${plain(e.progress.label)})` : '',
-    `edition_id: ${e.id}`,
+    `edition_id: ${idOf('edition', e.id)}`,
   ];
   return parts.filter(Boolean).join(' · ');
 }

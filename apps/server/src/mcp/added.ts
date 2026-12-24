@@ -8,6 +8,7 @@ import type { AddedUnit } from '../worker/import.js';
 import type { ScanResult } from '../worker/index.js';
 import { chaptersCode } from './agree.js';
 import { bookLine, count, editionLine, quoted } from './format.js';
+import { idOf } from './ids.js';
 
 async function doubts(ctx: PersonCtx, a: AddedUnit): Promise<string[]> {
   const out: string[] = [];
@@ -23,7 +24,7 @@ async function doubts(ctx: PersonCtx, a: AddedUnit): Promise<string[]> {
     const [other] = await summariesByIds(ctx, [a.maybeSameAs]);
     if (other)
       out.push(
-        `It might be the same book as ${quoted(other.title)} (book_id: ${other.id}). Ask the user, then settle it (list_needs_a_look).`,
+        `It might be the same book as ${quoted(other.title)} (book_id: ${idOf('book', other.id)}). Ask the user, then settle it (list_needs_a_look).`,
       );
   }
   return out;
@@ -35,7 +36,7 @@ export function whoSees(book: BookSummary | undefined, e: Edition): string {
   if (e.hidden)
     return (
       'The user shares this book. As with every new file there, only they see it. ' +
-      `If they want everyone here to see it: set_edition_sharing with edition_id: ${e.id} and to: show.`
+      `If they want everyone here to see it: set_edition_sharing with edition_id: ${idOf('edition', e.id)} and to: show.`
     );
   return e.yours
     ? e.shared
@@ -82,7 +83,7 @@ export async function scanText(ctx: PersonCtx, r: ScanResult): Promise<string> {
     const book = books.get(a.bookId);
     if (!book) continue; // removed since
     lines.push(
-      `${bookLine(book)}${a.newBook ? '' : ' · joined this book as another edition'} · new edition_id: ${a.editionId}`,
+      `${bookLine(book)}${a.newBook ? '' : ' · joined this book as another edition'} · new edition_id: ${idOf('edition', a.editionId)}`,
       ...(await doubts(ctx, a)).map((d) => `  ${d}`),
     );
   }

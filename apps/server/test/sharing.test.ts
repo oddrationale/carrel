@@ -39,6 +39,7 @@ import {
   third,
 } from './access-world.js';
 import { MARK } from './full-library.js';
+import { idIn } from './id-in.js';
 import { STAYS_WITH_THEM } from '../src/mcp/agree.js';
 
 let added: Added;
@@ -692,8 +693,10 @@ describe('agents', () => {
     const { editions } = await asOwner('GET', `/books/${library.book}`);
     const workbook = editions.find((e: any) => e.title === 'The Workbook').id;
     const which = { book_id: big(library.book), edition_id: big(workbook) };
-    expect(await agentSays(owner, 'get_contents', which)).toContain(workbook);
-    expect(await agentSays(owner, 'read_text', { ...which, chapter: 1 })).toContain(workbook);
+    expect(await agentSays(owner, 'get_contents', which)).toContain(workbook.slice(0, 8));
+    expect(await agentSays(owner, 'read_text', { ...which, chapter: 1 })).toContain(
+      workbook.slice(0, 8),
+    );
     expect(await agentSays(owner, 'separate_edition', { edition_id: big(workbook) })).toContain(
       'Done.',
     );
@@ -784,7 +787,7 @@ describe('agents', () => {
 
   it('need another yes to take an edition out once the user put it back', async () => {
     const separate = await withCode('separate_edition', { edition_id: library.extra });
-    const out = /book_id: (\S+)/.exec(await agentSays(owner, 'separate_edition', separate))![1]!;
+    const out = await idIn(ctx.sql, 'book', await agentSays(owner, 'separate_edition', separate));
     await joinBooks(owner.ctx, library.book, [out], { as: 'full', share: true });
     await refused(agentSays(owner, 'separate_edition', separate), /Nothing was changed: this code/);
     expect(await agentAgrees(owner, 'separate_edition', { edition_id: library.extra })).toContain(

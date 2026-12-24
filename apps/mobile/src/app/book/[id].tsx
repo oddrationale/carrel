@@ -1052,7 +1052,7 @@ export default function BookScreen() {
         <View className="mx-6 border-t border-border" />
         <SheetAction
           icon="library"
-          label="Shelves…"
+          label="Add to shelf"
           disabled={away}
           onPress={() => setSheet('shelves')}
         />

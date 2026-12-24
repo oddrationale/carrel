@@ -219,7 +219,7 @@ export default function SettingsScreen() {
 
         <GroupLabel>Library</GroupLabel>
         <ListRow
-          title="Add books"
+          title="Upload books"
           caption={
             runsServer && folderCount
               ? `In a browser · ${plural(folderCount, 'watched folder')}`

@@ -106,6 +106,49 @@ describe('how someone looks at their library', () => {
     });
   });
 
+  it('stays where it was left while books are chosen beside it, also when the app is ended meanwhile', async () => {
+    const first = phoneOf(ada);
+    first.view.go({ shelf, has: 'ebook' });
+    first.view.scrolled({ y: 700, inBooks: true });
+    const left = first.view.now;
+    const beside = first.viewBeside({ whose: 'shared' });
+    expect(beside.now).toMatchObject({ search: { whose: 'shared' }, at: TOP, text: '' });
+    beside.go({ whose: 'mine' });
+    beside.narrow({ whose: 'mine', has: 'pdf' });
+    beside.scrolled({ y: 50, inBooks: true });
+    beside.type('whale');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(beside.now.search).toEqual({ whose: 'mine', has: 'pdf', q: 'whale' });
+    expect(first.view.now).toBe(left);
+    first.close();
+    expect(phoneOf(ada).view.now).toMatchObject({
+      search: { shelf, has: 'ebook' },
+      at: { y: 700, inBooks: true },
+      text: '',
+    });
+  });
+
+  it('looks the same beside it, and keeps how it was changed to look there', () => {
+    const first = phoneOf(ada);
+    first.view.set({ layout: 'list', others: true });
+    const beside = first.viewBeside({});
+    expect(beside.now).toMatchObject({ layout: 'list', others: true });
+    let told = 0;
+    const off = beside.subscribe(() => told++);
+    beside.set({ sort: 'author' });
+    // (From a list of an author's books, on top of it.)
+    first.view.set({ layout: 'gallery' });
+    beside.go({ shelf });
+    expect(told).toBe(3);
+    expect(beside.now).toMatchObject({ layout: 'gallery', sort: 'author', search: { shelf } });
+    off();
+    first.view.set({ layout: 'list' });
+    beside.go({});
+    expect(told).toBe(3);
+    first.close();
+    expect(phoneOf(ada).view.now).toMatchObject({ layout: 'list', sort: 'author', search: {} });
+  });
+
   it('works on without storage', () => {
     disk.full = true;
     const { view, close } = phoneOf(ada);

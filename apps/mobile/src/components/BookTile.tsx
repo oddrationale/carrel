@@ -34,18 +34,19 @@ export const BookTile = memo(function BookTile({
   selectable?: boolean;
 }) {
   const cover = useListCover(book);
-  const { active, checked, here, props } = useBookPress(book, selectable);
+  const { active, checked, not, here, props } = useBookPress(book, selectable);
   const by = [volume && volumeLabel(book), authorLine(book.authors)].filter(Boolean).join(' · ');
+  const pale = here === false || !!not;
   return (
     <Pressable
       {...props}
-      accessibilityLabel={[book.title, by, sharedLine(book), hereLine(here)]
+      accessibilityLabel={[book.title, by, sharedLine(book), not ?? hereLine(here)]
         .filter(Boolean)
         .join(', ')}
       style={{ width }}
       className="gap-2"
     >
-      <View style={{ opacity: here === false ? 0.45 : 1 }}>
+      <View style={{ opacity: pale ? 0.45 : 1 }}>
         <Cover
           title={book.title}
           color={book.coverColor}
@@ -70,7 +71,7 @@ export const BookTile = memo(function BookTile({
       <View>
         <Text
           variant="caption"
-          muted={here === false}
+          muted={pale}
           style={{ fontSize: 15, lineHeight: 20 }}
           numberOfLines={2}
         >
@@ -79,12 +80,13 @@ export const BookTile = memo(function BookTile({
         <View className="flex-row items-center gap-1.5">
           <Text
             variant="caption"
-            muted
+            muted={!not}
             numberOfLines={1}
             className="shrink"
-            style={{ fontSize: 13, lineHeight: 18 }}
+            style={{ fontSize: 13, lineHeight: 18, ...(not ? { fontWeight: '500' } : {}) }}
           >
-            {by}
+            {/* (In place of who wrote it: every tile in a gallery is as tall.) */}
+            {not ?? by}
           </Text>
           {/* One's own only have the sign, since they can be many. */}
           {book.shared && !book.sharedBy ? <SharedSign /> : null}

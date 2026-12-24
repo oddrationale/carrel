@@ -14,6 +14,7 @@ import { Alert, View } from 'react-native';
 
 import { useAway, useLibraryLists } from '@/api/library';
 import { useQueryKey } from '@/api/queries';
+import { useViewKeeper } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
@@ -28,7 +29,8 @@ const message = (e: unknown) =>
 
 /** Hears of the person's saved views. The phone keeps them, so they open without a connection too. */
 export function useKeepViews() {
-  const { client, phone } = useSession();
+  const { client } = useSession();
+  const keeper = useViewKeeper();
   const key = useQueryKey();
   const { lists } = useLibraryLists();
   const { data } = useQuery({
@@ -37,20 +39,20 @@ export function useKeepViews() {
     enabled: !!lists,
   });
   useEffect(() => {
-    if (data) phone.view.hearViews(data.items);
-  }, [data, phone]);
+    if (data) keeper.hearViews(data.items);
+  }, [data, keeper]);
 }
 
 /** After one was changed here: `change` says what of it. An answer that was on its way is older than that. */
 function useChangedViews() {
-  const { phone } = useSession();
+  const keeper = useViewKeeper();
   const qc = useQueryClient();
   const key = useQueryKey();
   return async (change: () => void) => {
     const queryKey = [key, 'views'];
     await qc.cancelQueries({ queryKey });
     change();
-    qc.setQueryData(queryKey, { items: phone.view.now.views });
+    qc.setQueryData(queryKey, { items: keeper.now.views });
     void qc.invalidateQueries({ queryKey });
   };
 }
@@ -66,7 +68,8 @@ export function SaveViewButton({
   view: SavedView | undefined;
   sort: BookSort;
 }) {
-  const { client, phone } = useSession();
+  const { client } = useSession();
+  const keeper = useViewKeeper();
   const away = useAway();
   const snack = useSnackbar();
   const changed = useChangedViews();
@@ -81,7 +84,7 @@ export function SaveViewButton({
       // (Saving over the view one is in needs no second question.)
       ...(replace || same ? { replace: true } : {}),
     });
-    await changed(() => phone.view.isSaved(saved));
+    await changed(() => keeper.isSaved(saved));
     snack.show(`Saved “${saved.name}”.`);
   };
   return (
@@ -182,7 +185,8 @@ function ViewNameSheet({
 
 /** Asks first, and then deletes a view. */
 export function useDeleteView(onDeleted: (view: SavedView) => void) {
-  const { client, phone } = useSession();
+  const { client } = useSession();
+  const keeper = useViewKeeper();
   const snack = useSnackbar();
   const changed = useChangedViews();
   const remove = async (view: SavedView) => {
@@ -193,7 +197,7 @@ export function useDeleteView(onDeleted: (view: SavedView) => void) {
       if (!(e instanceof ApiError && e.status === 404)) return snack.show(message(e));
     }
     onDeleted(view);
-    await changed(() => phone.view.hearViews(phone.view.now.views.filter((v) => v.id !== view.id)));
+    await changed(() => keeper.hearViews(keeper.now.views.filter((v) => v.id !== view.id)));
     snack.show(`Deleted the view “${view.name}”.`);
   };
   return (view: SavedView) =>
@@ -205,7 +209,8 @@ export function useDeleteView(onDeleted: (view: SavedView) => void) {
 
 /** What can be done with a view. */
 export function ViewMenu({ view, onDelete }: { view: SavedView; onDelete: () => void }) {
-  const { client, phone } = useSession();
+  const { client } = useSession();
+  const keeper = useViewKeeper();
   const away = useAway();
   const snack = useSnackbar();
   const changed = useChangedViews();
@@ -246,9 +251,7 @@ export function ViewMenu({ view, onDelete }: { view: SavedView; onDelete: () => 
           onSubmit={async (name) => {
             const renamed = await client.renameView(view.id, name);
             await changed(() =>
-              phone.view.hearViews(
-                phone.view.now.views.map((v) => (v.id === view.id ? renamed : v)),
-              ),
+              keeper.hearViews(keeper.now.views.map((v) => (v.id === view.id ? renamed : v))),
             );
             snack.show(`Renamed to “${renamed.name}”.`);
           }}

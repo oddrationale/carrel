@@ -107,6 +107,16 @@ function whole(kept: Partial<LibraryView> | undefined, before: Partial<LibraryVi
 const clean = (search: LibrarySearch) =>
   Object.fromEntries(Object.entries(search).filter(([, v]) => v !== undefined)) as LibrarySearch;
 
+type Look = Partial<Omit<LibraryView, 'search' | 'text' | 'at' | 'visit' | 'unanswered' | 'views'>>;
+/** What knows how the library looks, wherever in it one is. */
+interface Looks {
+  readonly now: LibraryView;
+  set: (next: Look) => void;
+  hearViews: (views: SavedView[]) => void;
+  isSaved: (view: SavedView) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
 export type LibraryViewKeeper = ReturnType<typeof createLibraryView>;
 
 /**
@@ -117,11 +127,17 @@ export function createLibraryView({
   disk,
   person,
   before,
+  beside,
 }: {
   disk: Disk;
   person: string | null;
   /** What the phone kept for everyone together, before each had their own. */
   before: () => Partial<LibraryView>;
+  /**
+   * Another look at the same library, for as long as it takes to choose books from it. How it looks is that one's,
+   * and where one goes in it stays out of that one, so nothing of it is kept.
+   */
+  beside?: Looks;
 }) {
   const file = new SmallFile<Partial<LibraryView>>(disk, `${folderOf(person ?? '')}/library`);
   const listeners = new Set<() => void>();
@@ -131,8 +147,12 @@ export function createLibraryView({
   /** How far down one was when the search began. */
   let beforeSearch = TOP;
 
-  const read = () =>
-    (view ??= whole(person === null ? undefined : file.look()[0], person === null ? {} : before()));
+  const read = (): LibraryView => {
+    view ??= whole(person === null ? undefined : file.look()[0], person === null ? {} : before());
+    if (!beside) return view;
+    const { search, at, text, visit, unanswered } = view;
+    return { ...beside.now, search, at, text, visit, unanswered };
+  };
 
   const flush = () => {
     if (timer === undefined) return;
@@ -183,9 +203,7 @@ export function createLibraryView({
       return read();
     },
     /** Another order, layout, or whatever else is about the place they are in. */
-    set: (
-      next: Partial<Omit<LibraryView, 'search' | 'text' | 'at' | 'visit' | 'unanswered' | 'views'>>,
-    ) => show(next),
+    set: (next: Look) => (beside ? beside.set(next) : show(next)),
     /** Other filters, or another reach of the search, in the same place. */
     narrow: (search: Omit<LibrarySearch, 'q'>) =>
       show({ search: clean({ ...search, q: read().search.q }) }),
@@ -213,6 +231,7 @@ export function createLibraryView({
     },
     /** Their saved views, from the server. One they are in that isn't there any more is only a place with filters. */
     hearViews: (views: SavedView[]) => {
+      beside?.hearViews(views);
       const { search, views: before } = read();
       const { saved, sort: _sort, ...rest } = search;
       const gone = !!saved && !views.some((v) => v.id === saved);
@@ -221,6 +240,7 @@ export function createLibraryView({
     },
     /** What they look at is this view now, and its order the view's own. (Unless they went elsewhere meanwhile.) */
     isSaved: (view: SavedView) => {
+      beside?.isSaved(view);
       const { search, views } = read();
       show({
         views: [...views.filter((v) => v.id !== view.id), view],
@@ -233,12 +253,27 @@ export function createLibraryView({
     scrolled: (at: At) => change({ at }),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
-      return () => void listeners.delete(listener);
+      const stop = beside?.subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        stop?.();
+      };
     },
     /** The app may be ended from here on. */
     flush,
   };
 }
+
+/** The library to choose books from: from the top of `search`, while the library itself stays where it was left. */
+export const viewBeside = (
+  library: LibraryViewKeeper,
+  disk: Disk,
+  search: LibrarySearch,
+): LibraryViewKeeper => {
+  const view = createLibraryView({ disk, person: null, before: () => ({}), beside: library });
+  view.go(search);
+  return view;
+};
 
 /** Who has this here. It takes next to no room. */
 export const viewsOnPhone = (disk: Disk): { person: string; bytes: number }[] =>

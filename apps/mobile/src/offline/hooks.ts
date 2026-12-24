@@ -1,9 +1,18 @@
 import type { Answer, Sure } from '@carrel/client';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useReducer,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { useSession } from '../session/SessionProvider';
 import { onPhone } from '.';
+import type { LibraryViewKeeper } from './library-view';
 
 /** The downloads of whoever is signed in. Renders again whenever something about them changes. */
 export function useOffline() {
@@ -51,9 +60,18 @@ export function usePlacesHere() {
   useFocusEffect(useCallback(() => again((n) => n + 1), []));
 }
 
+/** Around the library that books are being chosen from (`phone.viewBeside`). */
+export const ViewBeside = createContext<LibraryViewKeeper | null>(null);
+
+/** Where in the library they are, in the library this is in. */
+export function useViewKeeper(): LibraryViewKeeper {
+  const { view } = useSession().phone;
+  return useContext(ViewBeside) ?? view;
+}
+
 /** How they look at their library on this phone, and how to change it. */
 export function useLibraryView() {
-  const { view } = useSession().phone;
+  const view = useViewKeeper();
   // (Not as an external store: that renders before what else changes with it, like the words of a search.)
   const [, again] = useReducer((n: number) => n + 1, 0);
   useEffect(() => view.subscribe(again), [view]);

@@ -47,6 +47,7 @@ import { Text } from '@/components/Text';
 import { playBook } from '@/audio/nowPlaying';
 import { clock } from '@/lib/format';
 import { useOffline } from '@/offline/hooks';
+import type { Phone } from '@/offline/phone';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -114,9 +115,9 @@ function SectionHeader({
 }
 
 /** A transcript hit: play the audiobook from a few seconds before the words. */
-async function playPassage(client: CarrelClient, p: Passage) {
-  const book = await client.book(p.bookId);
-  await playBook(client, book, {
+async function playPassage(on: { client: CarrelClient; phone: Phone }, p: Passage) {
+  const book = await on.client.book(p.bookId);
+  await playBook(on, book, {
     editionId: p.editionId,
     startAtMs: Math.max(0, (p.audioMs ?? 0) - 3000),
     autoplay: true,
@@ -126,7 +127,7 @@ async function playPassage(client: CarrelClient, p: Passage) {
 
 function PassageRow({ p, q }: { p: Passage; q: string }) {
   const { colors } = useTheme();
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const snack = useSnackbar();
   const audio = p.audioMs !== undefined;
   return (
@@ -135,7 +136,7 @@ function PassageRow({ p, q }: { p: Passage; q: string }) {
       accessibilityHint={audio ? 'Plays the audiobook from here' : undefined}
       onPress={() =>
         audio
-          ? void playPassage(client, p).catch((e: unknown) =>
+          ? void playPassage({ client, phone }, p).catch((e: unknown) =>
               snack.show(e instanceof Error ? e.message : 'Couldn’t start the audiobook.'),
             )
           : router.push({

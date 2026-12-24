@@ -60,6 +60,7 @@ export function OnPhoneSheet({
   const editions = book.editions.filter((e) => can.has(e) || offline.state(e.id));
   const states = editions.map((e) => offline.state(e.id));
   const allReady = states.every((s) => s?.ready && !s.coming);
+  const missing = editions.filter((_, i) => !states[i]);
   return (
     <Sheet
       visible={visible}
@@ -126,6 +127,21 @@ export function OnPhoneSheet({
           </View>
         );
       })}
+      {missing.length > 1 && !session?.ended ? (
+        <View className="px-6 pt-2">
+          <Button
+            block
+            variant="tonal"
+            icon="download"
+            label={`Download ${missing.length === 2 ? 'both' : `all ${missing.length}`} · ${bytes(
+              missing.reduce((n, e) => n + e.sizeBytes, 0),
+            )}`}
+            onPress={() => {
+              for (const e of missing) offline.download(book, e.id);
+            }}
+          />
+        </View>
+      ) : null}
     </Sheet>
   );
 }

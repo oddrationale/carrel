@@ -16,7 +16,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ServerEvents } from '@/api/ServerEvents';
 import { configureAudio } from '@/audio';
-import { setOnProgressSaved, stopPlayback } from '@/audio/nowPlaying';
+import { setOnListenedElsewhere, setOnProgressSaved, stopStreaming } from '@/audio/nowPlaying';
 import { BookSelectionProvider } from '@/components/BookSelection';
 import { UpdateNeeded } from '@/components/UpdateNeeded';
 import { setOnPhoneFull } from '@/offline';
@@ -86,6 +86,7 @@ function RootStack() {
       {status === 'signedIn' ? <ServerEvents /> : null}
       <AwakeWhileDownloading />
       <TellWhenFull />
+      <ListenedElsewhere />
       <BookSelectionProvider key={session ? `${session.serverUrl}:${session.user.id}` : status}>
         <Stack
           screenOptions={{
@@ -142,23 +143,35 @@ function TellWhenFull() {
   return null;
 }
 
+/** Offers a later place from another device. The audiobook stays where it is until they say so. */
+function ListenedElsewhere() {
+  const snack = useSnackbar();
+  useEffect(() => {
+    setOnListenedElsewhere(({ device, label }, goThere) =>
+      snack.show(`Last listened on ${device ?? 'another device'}: ${label}`, {
+        action: 'Go there',
+        onAction: goThere,
+      }),
+    );
+    return () => setOnListenedElsewhere(null);
+  }, [snack]);
+  return null;
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
         <ThemeProvider>
           <SessionProvider
-            onSignedOut={() => {
-              void stopPlayback(false);
-              queryClient.clear();
-            }}
+            onSignedOut={() => queryClient.clear()}
             onSessionEnded={() => {
-              void stopPlayback(false);
+              stopStreaming();
               // (Someone else can sign in next. What is on the phone doesn't come from here.)
               queryClient.clear();
             }}
             onServerChanged={() => {
-              void stopPlayback(false);
+              stopStreaming();
               queryClient.clear();
             }}
           >

@@ -405,7 +405,7 @@ export default function BookScreen() {
   const listen = async () => {
     setStarting(true);
     try {
-      await playBook(client, book, { autoplay: true, editionId: audioEd?.id });
+      await playBook({ client, phone }, book, { autoplay: true, editionId: audioEd?.id });
       router.push('/player');
     } catch (e) {
       snack.show(e instanceof Error ? e.message : 'Couldn’t start the audiobook.');
@@ -419,7 +419,10 @@ export default function BookScreen() {
     if (jump.to === 'ebook') {
       openReader(book, { start: JSON.stringify(jump.locator), editionId: jump.locator.editionId });
     } else {
-      await playBook(client, book, { autoplay: true, startAtMs: jump.locator.audioMs ?? 0 });
+      await playBook({ client, phone }, book, {
+        autoplay: true,
+        startAtMs: jump.locator.audioMs ?? 0,
+      });
       router.push('/player');
     }
   };
@@ -497,7 +500,10 @@ export default function BookScreen() {
       async () => {
         await client.updateEdition(e.id, { preferred: true });
         if (e.kind === 'audiobook' && loadedHere) {
-          await playBook(client, book, { editionId: e.id, autoplay: st.playing || st.waiting });
+          await playBook({ client, phone }, book, {
+            editionId: e.id,
+            autoplay: st.playing || st.waiting,
+          });
         }
       },
       e.kind === 'audiobook' ? 'Listen plays this one now.' : 'Read opens this one now.',
@@ -529,7 +535,7 @@ export default function BookScreen() {
   const listenTo = async (e: Edition) => {
     setSheet(null);
     try {
-      await playBook(client, book, { editionId: e.id, autoplay: true });
+      await playBook({ client, phone }, book, { editionId: e.id, autoplay: true });
       router.push('/player');
     } catch (err) {
       snack.show(err instanceof Error ? err.message : 'Couldn’t start the audiobook.');

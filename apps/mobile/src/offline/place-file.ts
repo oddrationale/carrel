@@ -14,6 +14,11 @@ interface Places {
   unsent: UnsavedPlace[];
   /** By edition, the newest last. */
   last: Record<string, Progress>;
+  /**
+   * By edition: an unsent place that was reached after the connection was lost, and when that was, by the
+   * server's clock. It only counts if nobody was elsewhere on another device since then.
+   */
+  cut?: Record<string, number>;
   /** What was kept before everyone had their own file is in here. */
   took?: boolean;
 }
@@ -113,6 +118,15 @@ export function createPlaceFile(disk: Disk, person: string, onFull?: () => void)
       setLast(p, progress);
       save();
     },
+    cutSince: (editionId: string): number | undefined => load().cut?.[editionId],
+    setCut(editionId: string, since: number | undefined) {
+      const p = load();
+      if (p.cut?.[editionId] === since) return;
+      const { [editionId]: _, ...others } = p.cut ?? {};
+      p.cut = since === undefined ? others : { ...others, [editionId]: since };
+      // (Otherwise it is written with the place that comes.)
+      if (p.unsent.some((o) => idOf(o) === editionId)) save();
+    },
     /** How many wait for the server. */
     get unsent() {
       return load().unsent.length;
@@ -157,17 +171,23 @@ const whole = (p: Places): Places => ({
   version: 2,
   unsent: Array.isArray(p.unsent) ? p.unsent : [],
   last: p.last && typeof p.last === 'object' ? p.last : {},
+  ...(p.cut && typeof p.cut === 'object' ? { cut: p.cut } : {}),
   ...(p.took ? { took: true } : {}),
 });
 
 /** The later place of each edition, from both. One that the server already has does no harm: it knows the time. */
 function merge(a: Places, b: Places): Places {
   const unsent = new Map(a.unsent.map((p) => [idOf(p), p]));
+  const cut = { ...a.cut };
   for (const p of b.unsent) {
-    const other = unsent.get(idOf(p));
-    if (!other || timeOf(p.body.clientUpdatedAt) >= timeOf(other.body.clientUpdatedAt))
-      unsent.set(idOf(p), p);
+    const id = idOf(p);
+    const other = unsent.get(id);
+    if (other && timeOf(p.body.clientUpdatedAt) < timeOf(other.body.clientUpdatedAt)) continue;
+    unsent.set(id, p);
+    delete cut[id];
+    if (b.cut?.[id] !== undefined) cut[id] = b.cut[id];
   }
+  for (const id of Object.keys(cut)) if (!unsent.has(id)) delete cut[id];
   const last = { ...a.last };
   for (const [id, p] of Object.entries(b.last))
     if (!last[id] || timeOf(p.updatedAt) >= timeOf(last[id].updatedAt)) last[id] = p;
@@ -176,6 +196,7 @@ function merge(a: Places, b: Places): Places {
     version: 2,
     unsent: [...unsent.values()],
     last,
+    ...(Object.keys(cut).length ? { cut } : {}),
     ...(a.took || b.took ? { took: true } : {}),
   };
 }

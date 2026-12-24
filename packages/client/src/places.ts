@@ -241,6 +241,10 @@ export function createPlaceKeeper({
     get person() {
       return person;
     },
+    /** The server couldn't be reached. What waits is sent again by itself. */
+    get waiting() {
+      return retry !== undefined;
+    },
     /** The session has ended by itself. Their places wait until they sign in again. */
     signedOut() {
       for (const tell of readers) tell();

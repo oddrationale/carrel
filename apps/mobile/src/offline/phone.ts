@@ -4,7 +4,9 @@ import {
   createServerClock,
   type BookDetail,
   type CarrelClient,
+  type Moment,
   type Progress,
+  type PutProgressRequest,
 } from '@carrel/client';
 
 import type { Disk } from './disk';
@@ -23,6 +25,7 @@ import {
   shareOut,
   type PlacesBefore,
 } from './place-file';
+import { msIn, type AudioPlace } from './timeline';
 import { whyItFailed } from './why';
 
 type Asks = Pick<CarrelClient, 'book' | 'progress' | 'putProgress'>;
@@ -76,15 +79,53 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     onBook: heardPlaces,
     ...(now ? { now } : {}),
   });
-  /** Reading places on their way to the server. */
+  /** What the server last took from this phone, by edition: coming from there it isn't news. */
+  const taken = new Map<string, number>();
+  const savedListeners = new Set<(progress: Progress) => void>();
+  /** Whether it was reached after `since` (by the server's clock), and not on this phone. */
+  const isElsewhere = (progress: Progress, since: number) =>
+    Date.parse(progress.updatedAt) > Math.max(since, taken.get(progress.editionId) ?? 0);
+
+  /** A listening place that was reached in an older copy, by the times of the one that is here now. */
+  const asOnServer = (editionId: string, body: PutProgressRequest): PutProgressRequest => {
+    const { inFile, ...locator }: AudioPlace = body.locator;
+    if (!inFile) return body;
+    const audio = downloads.copy(editionId)?.audio;
+    const audioMs = audio ? msIn(audio.tracks, body.locator) : locator.audioMs;
+    if (!audio?.durationMs || audioMs === locator.audioMs) return { ...body, locator };
+    const fraction = Math.min(1, audioMs! / audio.durationMs);
+    return { ...body, locator: { ...locator, audioMs }, fraction };
+  };
+
+  /** Reading and listening places on their way to the server. */
   const places = createPlaceKeeper({
     store: placeFile.store,
     clock,
     put: async (editionId, body) => {
       if (!server) throw new Error('Not signed in');
-      return server.client.putProgress(editionId, body);
+      const { client } = server;
+      const since = placeFile.cutSince(editionId);
+      if (since !== undefined) {
+        const there = await client.progress(editionId);
+        if (access.closed) throw new Error('Someone else can be signed in by now.');
+        if (there && isElsewhere(there, since)) return there;
+      }
+      const sent = asOnServer(editionId, body);
+      const progress = await client.putProgress(editionId, sent);
+      const at = Date.parse(progress.updatedAt);
+      if (
+        at === Date.parse(sent.clientUpdatedAt) &&
+        progress.locator.audioMs === sent.locator.audioMs &&
+        progress.fraction === sent.fraction
+      )
+        taken.set(editionId, Math.max(at, taken.get(editionId) ?? 0));
+      return progress;
     },
-    onSaved: (progress) => placeFile.heard(progress, true),
+    onSaved: (progress) => {
+      placeFile.setCut(progress.editionId, undefined);
+      placeFile.heard(progress, true);
+      if (!access.closed) for (const tell of savedListeners) tell(progress);
+    },
   });
 
   /** They were to be removed, and something couldn't be. */
@@ -127,6 +168,24 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     },
     /** Where they were last, as far as this phone knows. */
     lastPlace: (editionId: string) => placeFile.last(editionId),
+    isElsewhere,
+    /**
+     * Listening that lost its connection: since when, by the server's clock. Where they went meanwhile only counts
+     * if nobody listened on another device since then. `undefined`: it had a connection, or didn't need one.
+     */
+    setInterrupted: (editionId: string, since: number | undefined) =>
+      placeFile.setCut(editionId, since),
+    /** The server has answered a place that was kept here, with what counts now. Returns how to stop that. */
+    onPlaceSaved(tell: (progress: Progress) => void) {
+      savedListeners.add(tell);
+      return () => void savedListeners.delete(tell);
+    },
+    /** A moment that the device's clock has told, just before now. */
+    momentAt(own: number): Moment {
+      const now = clock.now();
+      const ago = Math.max(0, now.own - own);
+      return { ...now, at: now.at - ago, own: now.own - ago, ticks: now.ticks! - ago };
+    },
     /** How many places wait for the server. */
     get unsent() {
       return placeFile.unsent;

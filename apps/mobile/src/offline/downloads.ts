@@ -173,8 +173,8 @@ export function createDownloads({
   const damaged = new Map<string, number>();
   /** By book: how often it is open now. Its files stay until it is closed. */
   const open = new Map<string, number>();
-  /** Books that were removed while they were open, as a whole or one edition. */
-  const leaving = new Set<string>();
+  /** Books that were removed while they were open, as a whole or one edition, with files that are still there. */
+  const leaving = new Map<string, string[]>();
   let refreshedAt = -Infinity;
   let refreshing = false;
   let refreshAgain = false;
@@ -294,7 +294,10 @@ export function createDownloads({
     record.removed = true;
     save(record);
     unsaved.delete(id);
-    if (open.has(id)) return void leaving.add(id);
+    if (open.has(id)) {
+      const files = [...(record.trash ?? []), ...(record.cover ? [record.cover.file] : [])];
+      return void leaving.set(id, files);
+    }
     try {
       clear(id);
     } catch {
@@ -310,15 +313,15 @@ export function createDownloads({
     const files = [...(now?.files ?? []), ...(next?.files ?? [])];
     const listed = record.book.editions.find((e) => e.id === editionId)?.files ?? [];
     delete record.editions[editionId];
-    if (!Object.keys(record.editions).length) return dropBook(record);
     discard(
       record,
       [...files, ...listed].map((f) => f.id),
       files.map(nameOf),
     );
+    if (!Object.keys(record.editions).length) return dropBook(record);
     // On a full phone there is only room for the index once the files have gone.
     const saved = save(record);
-    if (open.has(record.book.id)) return void leaving.add(record.book.id);
+    if (open.has(record.book.id)) return void leaving.set(record.book.id, []);
     emptyTrash(record, true);
     if (!saved) save(record);
   };
@@ -458,7 +461,12 @@ export function createDownloads({
     if (save(record)) emptyTrash(record);
   };
 
-  const plan = async (record: BookRecord, editionId: string, from: Remote): Promise<Copy> => {
+  const plan = async (
+    record: BookRecord,
+    editionId: string,
+    from: Remote,
+    here: () => boolean,
+  ): Promise<Copy> => {
     const edition = record.book.editions.find((e) => e.id === editionId);
     if (!edition) throw new Problem(GONE);
     const copy: Copy = { stamp: stampOf(edition), files: null };
@@ -470,6 +478,11 @@ export function createDownloads({
     };
     if (edition.kind === 'audiobook') {
       copy.audio = withoutAddresses(await from.audio(editionId));
+      // It has got a file since the book was looked up. (This then starts anew, knowing how big it is.)
+      if (copy.audio.tracks.some((t) => !edition.files.some((f) => f.id === t.fileId))) {
+        const book = await from.book(record.book.id);
+        if (here()) follow(record, book);
+      }
       copy.files = [...new Set(copy.audio.tracks.map((t) => t.fileId))].map(fileFor);
     } else {
       copy.files = edition.files.slice(0, 1).map((f) => fileFor(f.id));
@@ -530,7 +543,10 @@ export function createDownloads({
         tag,
         signal: stop.signal,
         onProgress: () => {
-          if (!here() || now() - toldAt < TELL_MS) return;
+          if (!here()) return;
+          // The connection works: after the next drop it doesn't have to wait long.
+          pause = RETRY_MS;
+          if (now() - toldAt < TELL_MS) return;
           toldAt = now();
           changed();
         },
@@ -571,7 +587,7 @@ export function createDownloads({
     try {
       const kept = record.editions[editionId]!;
       if (!kept.next!.files) {
-        const next = await plan(record, editionId, from);
+        const next = await plan(record, editionId, from, here);
         if (!here()) return;
         kept.next = next;
         write(record);
@@ -895,9 +911,13 @@ export function createDownloads({
       if (!kept?.next && !kept?.now)
         record.editions[editionId] = { next: { stamp: stampOf(edition), files: null } };
       lost.delete(book.id);
+      // What it had before, it has again. The files that are still open go when they are closed, unless this needs them.
+      if (!old) {
+        indexOf(book.id).file.look();
+        const files = leaving.get(book.id);
+        if (files?.length) record.trash = files;
+      }
       leaving.delete(book.id);
-      // What it had before, it has again.
-      if (!old) indexOf(book.id).file.look();
       // Not even this fits.
       if (!save(record)) problems.set(editionId, FULL);
       books.set(book.id, record);

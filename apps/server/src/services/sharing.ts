@@ -26,7 +26,7 @@ import {
   seeEdition,
   sharedShelf,
 } from './access.js';
-import { badRequest, conflict } from '../lib/http.js';
+import { badRequest, HttpError } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { bookDetail, stateOfBooks, summariesByIds, whatIsHidden } from './books.js';
@@ -115,14 +115,20 @@ const askAbout = (ctx: PersonCtx, ids: string[], shared: boolean, how: How): Pro
     return asked;
   }) as Promise<Asked>;
 
+/** What they agreed to about one of the books is something else by now. */
+class ChangedSince extends HttpError {
+  constructor() {
+    super(409, 'changed', 'This book changed just now. Ask again about it, without a mark.');
+  }
+}
+
 /** When it was asked about: it's still what they were told, now that nothing else can change it. */
 async function stillAsAsked(now: PersonCtx, id: string, asked: Asked): Promise<SharedBook> {
   await holdAsker(now);
   const is = await whatSharingDoes(now, [id], asked.effects.shared);
   const of = (a: Asked) =>
     JSON.stringify([a.effects.books.find((b) => b.id === id), a.state.get(id)]);
-  if (of(is) !== of(asked))
-    throw conflict('This book changed just now. Ask again about it, without a mark.', 'changed');
+  if (of(is) !== of(asked)) throw new ChangedSince();
   return is.effects.books[0]!;
 }
 
@@ -157,7 +163,9 @@ export interface Shared {
   failed: string[];
   /** Those that they were asked about, but someone else changed in the same way since */
   already: string[];
-  /** What was done, for those that changed here. Only when it was asked about. */
+  /** What they were told about all of them, also about one that nobody sees any more. Only when it was asked about. */
+  asked?: SetBookSharingEffects;
+  /** What was done, for those that changed here. The same. */
   done?: SetBookSharingEffects;
   /** Who goes on with something in a book of their own */
   kept: Kept[];
@@ -228,8 +236,20 @@ export async function shareBooks(
     }
   if (changed)
     tell(ctx, on ? 'book_shared' : 'book_unshared', to, ids.length === 1 ? ids[0] : undefined);
-  if (failed.length === ids.length) throw error;
-  return { failed, already, kept, ...(asked ? { done: { ...asked.effects, books: done } } : {}) };
+  if (failed.length === ids.length) {
+    if (!(error instanceof ChangedSince)) throw error;
+    // Nothing was done: they get to hear what it does now, with a mark for that, like when it had changed before. (No
+    // mark is empty. It only comes back when there is nothing left to do.)
+    await askAbout(ctx, ids, on, { mark: '' });
+    failed.length = 0;
+    already.push(...ids);
+  }
+  return {
+    failed,
+    already,
+    kept,
+    ...(asked ? { asked: asked.effects, done: { ...asked.effects, books: done } } : {}),
+  };
 }
 
 /** The same for one book. */

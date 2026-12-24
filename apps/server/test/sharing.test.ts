@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { canChangeBook, canChangeEdition, othersKeep, sharingWords } from '@carrel/shared';
+import { mergeBooks } from '../src/services/move-editions.js';
 import { hideEdition, shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
 import {
   filesAreRight,
@@ -736,6 +737,54 @@ describe('agents', () => {
       await ctx.sql.unsafe('drop function meanwhile cascade');
     }
     expect(await lastLine(asOwner)).toMatch(/^Shared “The Workbook by .*” with everyone here$/);
+  });
+
+  it('name a book that couldn’t be done, also when it went to the trash just then', async () => {
+    const own = await newBook(asOwner, 'The Workbook');
+    await stopSharingBook(owner.ctx, library.book);
+    const all = { book_ids: [library.other, library.book, own], shared: true };
+    const asked = await agentSays(owner, 'set_book_sharing', all).catch(String);
+    const code = /code: (\w+)/.exec(asked)![1];
+    // The last one goes while the first is being shared.
+    await ctx.sql.unsafe(`
+      create function meanwhile() returns trigger language plpgsql as $$ begin
+        update books set deleted_at = now() where id = '${library.book}'; return new; end $$;
+      create trigger meanwhile after insert on token_activity for each row execute function meanwhile()`);
+    try {
+      const said = await agentSays(owner, 'set_book_sharing', { ...all, code });
+      expect(said).toMatch(/^Shared 2 books with everyone here\./);
+      expect(said.split('Ask again about:\n')[1]).toMatch(
+        new RegExp(`^“${NIGHTS} by .*”, book_id: ${library.book}$`),
+      );
+    } finally {
+      await ctx.sql.unsafe('drop function meanwhile cascade');
+    }
+  });
+
+  const withCode = async <T extends Record<string, unknown>>(tool: string, args: T) => {
+    const said = await agentSays(owner, tool, { ...args }).catch(String);
+    return { ...args, code: /code: (\w+)/.exec(said)![1] };
+  };
+
+  it('need another yes for the trash once the user put the books back', async () => {
+    const trash = await withCode('move_to_trash', { book_ids: [library.other, library.book] });
+    await agentSays(owner, 'move_to_trash', trash);
+    for (const id of trash.book_ids) await asOwner('POST', `/trash/${id}/restore`);
+    await refused(agentSays(owner, 'move_to_trash', trash), /Nothing was changed: this code/);
+    expect(await titles(asOwner)).toEqual(expect.arrayContaining([DAYS, NIGHTS]));
+    const again = { book_ids: trash.book_ids };
+    expect(await agentAgrees(owner, 'move_to_trash', again)).toContain('Moved 2 books');
+  });
+
+  it('need another yes to take an edition out once the user put it back', async () => {
+    const separate = await withCode('separate_edition', { edition_id: library.extra });
+    const out = /book_id: (\S+)/.exec(await agentSays(owner, 'separate_edition', separate))![1]!;
+    await mergeBooks(owner.ctx, out, library.book);
+    await refused(agentSays(owner, 'separate_edition', separate), /Nothing was changed: this code/);
+    expect(await agentAgrees(owner, 'separate_edition', { edition_id: library.extra })).toContain(
+      'Done.',
+    );
+    await inOnePiece();
   });
 
   it('can’t join a book that is shared just then', async () => {

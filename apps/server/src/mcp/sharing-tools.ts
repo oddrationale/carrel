@@ -1,6 +1,7 @@
 /** Who sees the user's books and files. The service asks first (services/sharing.ts), in the words of the apps. */
 import { z } from 'zod';
 import {
+  bookName,
   EDITION_SHARING,
   editionSharing,
   effectWords,
@@ -8,11 +9,11 @@ import {
   type EditionSharing,
 } from '@carrel/shared';
 import { seeEdition } from '../services/access.js';
-import { bookDetail, summariesByIds } from '../services/books.js';
+import { bookDetail } from '../services/books.js';
 import { hideEdition, shareBooks, shareEdition } from '../services/sharing.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { cleanNames } from '../lib/names.js';
-import { agreedCode, asQuestion, byline } from './agree.js';
+import { agreedCode, asQuestion } from './agree.js';
 import { REPLACES, writeTool, type ToolEnv } from './env.js';
 import { quoted } from './format.js';
 import { bookId, uuid } from './read-tools.js';
@@ -48,7 +49,7 @@ export function registerSharingTools(env: ToolEnv) {
     },
     async (a) => {
       const tool = 'set_book_sharing';
-      const { failed, already, done } = await shareBooks(ctx, a.book_ids, a.shared, {
+      const { failed, already, asked, done } = await shareBooks(ctx, a.book_ids, a.shared, {
         mark: a.code,
       }).catch((e: unknown) => {
         throw asQuestion(e, tool, a.code);
@@ -56,14 +57,16 @@ export function registerSharingTools(env: ToolEnv) {
       if (!done!.books.length && !failed.length)
         return a.shared ? 'Everyone here sees that already.' : 'Only the user sees that already.';
       const words = done!.books.length ? [`${effectWords(cleanNames(done!)).done}.`] : [];
-      const names = async (ids: string[]) =>
-        (await summariesByIds(ctx, ids)).map((b) => `${byline(b)}, book_id: ${b.id}`);
-      if (already.length)
-        words.push('Like that already, so not done here:', ...(await names(already)));
+      // (As they were called in the question: one of them may be in the trash by now.)
+      const names = (ids: string[]) =>
+        cleanNames(asked!)
+          .books.filter((b) => ids.includes(b.id))
+          .map((b) => `${bookName(b)}, book_id: ${b.id}`);
+      if (already.length) words.push('Like that already, so not done here:', ...names(already));
       if (failed.length)
         words.push(
           'Not done, since they changed just now or can’t be done at the moment. Ask again about:',
-          ...(await names(failed)),
+          ...names(failed),
         );
       return words.join('\n');
     },

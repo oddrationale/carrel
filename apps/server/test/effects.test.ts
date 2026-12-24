@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { API_LEVEL, API_LEVEL_HEADER, effectWords, type DerivedScope } from '@carrel/shared';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { forPerson } from '../src/services/context.js';
 import {
   addDerivedVersion,
@@ -17,7 +17,15 @@ import {
 } from '../src/services/derived.js';
 import { patchEdition, removeEdition } from '../src/services/editions.js';
 import { mergeBooks, separateEdition } from '../src/services/move-editions.js';
-import { hideEdition, shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
+import { previewChange } from '../src/services/preview.js';
+import {
+  hideEdition,
+  shareBook,
+  shareBooks,
+  shareEdition,
+  stopSharingBook,
+} from '../src/services/sharing.js';
+import { restoreBook, trashBook } from '../src/services/trash.js';
 import {
   app,
   asOther,
@@ -519,6 +527,35 @@ describe('sharing', () => {
     expect(all[0]!.summary).not.toContain('Another name');
   });
 
+  it('says anew what it does when the only book changed just after it was looked at', async () => {
+    const input = { bookIds: [library.book], shared: true };
+    const { mark } = await previewChange(owner.ctx, { operation: 'setBookSharing', input });
+    // It gets another name between looking at all of them and doing this one.
+    let looked = false;
+    const sql = new Proxy(ctx.sql, {
+      get: (of, key) =>
+        key !== 'begin'
+          ? Reflect.get(of, key)
+          : async (work: any) => {
+              const done = await of.begin(work);
+              if (!looked)
+                await ctx.sql`update books set title = 'Another name' where id = ${library.book}::uuid`;
+              looked = true;
+              return done;
+            },
+    });
+    const e = await shareBooks({ ...owner.ctx, sql }, input.bookIds, true, { mark }).catch(
+      (e: unknown) => e as any,
+    );
+    expect(looked).toBe(true);
+    expect(e).toMatchObject({ status: 409, code: 'changed', preview: { ask: true } });
+    expect(e.preview.effects.books).toEqual([expect.objectContaining({ title: 'Another name' })]);
+    expect(await shared()).toEqual([]);
+    expect(await linesOf(owner)).toEqual([]);
+    await shareBooks(owner.ctx, input.bookIds, true, { mark: e.preview.mark });
+    expect(await shared()).toEqual([library.book]);
+  });
+
   it('tells what is hidden in a book, and nothing of what only others know', async () => {
     const id = await theirs();
     await hideEdition(owner.ctx, id, true);
@@ -535,6 +572,147 @@ describe('sharing', () => {
     expect(effectWords(share.effects).paragraphs.join('\n')).toContain(
       `“Theirs” in “${MARK} Nights by ${MARK} Author” stays hidden from others until you show it.`,
     );
+  });
+});
+
+describe('a yes', () => {
+  const books = () => [library.book, library.other];
+  const setBooks = (shared: boolean) => ({
+    operation: 'setBookSharing',
+    input: { bookIds: books(), shared },
+    send: ['PUT', '/books/sharing', { bookIds: books(), shared }] as const,
+  });
+  const setFile = (what: 'shared' | 'hidden', id: string, on: boolean) => ({
+    operation: what === 'shared' ? 'setEditionSharing' : 'setEditionHidden',
+    input: { id, [what]: on },
+    send: [
+      'PUT',
+      `/editions/${id}/${what === 'shared' ? 'sharing' : 'hiding'}`,
+      { [what]: on },
+    ] as const,
+  });
+  const trash = () => ({
+    operation: 'trashBook',
+    input: { id: library.book },
+    send: ['DELETE', `/books/${library.book}`, undefined] as const,
+  });
+  type What = ReturnType<typeof setBooks | typeof setFile | typeof trash>;
+  const looks = async ({ operation, input }: What, p: TestPerson) =>
+    (await ask(p.writeToken, 'POST', '/preview', { body: { operation, input } })).body;
+  const doIt = ({ send: [method, url, body] }: What, p: TestPerson, mark: string) =>
+    ask(p.writeToken, method, url, { body, mark });
+  const theirs = async () => {
+    await shareBook(owner.ctx, library.book);
+    const id = await addTo(asOther, library.book, 'theirs.epub', 'Theirs');
+    await shareEdition(other.ctx, id, true);
+    return id;
+  };
+
+  it.each([
+    [
+      'sharing books',
+      async () => [setBooks(true), owner, () => shareBooks(owner.ctx, books(), false)] as const,
+    ],
+    [
+      'no longer sharing them',
+      async () => {
+        for (const id of books()) await shareBook(owner.ctx, id);
+        return [setBooks(false), owner, () => shareBooks(owner.ctx, books(), true)] as const;
+      },
+    ],
+    [
+      'sharing a file',
+      async () => {
+        const id = await theirs();
+        await shareEdition(other.ctx, id, false);
+        return [
+          setFile('shared', id, true),
+          other,
+          () => shareEdition(other.ctx, id, false),
+        ] as const;
+      },
+    ],
+    [
+      'no longer sharing a file',
+      async () => {
+        const id = await theirs();
+        return [
+          setFile('shared', id, false),
+          other,
+          () => shareEdition(other.ctx, id, true),
+        ] as const;
+      },
+    ],
+    [
+      'hiding a file',
+      async () => {
+        const id = await theirs();
+        return [
+          setFile('hidden', id, true),
+          owner,
+          () => hideEdition(owner.ctx, id, false),
+        ] as const;
+      },
+    ],
+    [
+      'showing a file',
+      async () => {
+        const id = await theirs();
+        await hideEdition(owner.ctx, id, true);
+        return [
+          setFile('hidden', id, false),
+          owner,
+          () => hideEdition(owner.ctx, id, true),
+        ] as const;
+      },
+    ],
+    [
+      'moving a book to the trash',
+      async () => [trash(), owner, () => restoreBook(owner.ctx, library.book)] as const,
+    ],
+    [
+      'restoring a shared one',
+      async () => {
+        await shareBook(owner.ctx, library.book);
+        await trashBook(owner.ctx, library.book);
+        const restore = {
+          operation: 'restoreBook',
+          input: { id: library.book },
+          send: ['POST', `/trash/${library.book}/restore`, undefined] as const,
+        };
+        return [restore, owner, () => trashBook(owner.ctx, library.book)] as const;
+      },
+    ],
+  ])('to %s counts for one change', async (_, prepare) => {
+    const [what, p, undo] = await prepare();
+    const { mark } = await looks(what as What, p);
+    expect((await doIt(what as What, p, mark)).status).toBe(200);
+    await undo();
+    const before = await rows();
+    const again = await doIt(what as What, p, mark);
+    expect(again).toMatchObject({ status: 409, body: { error: { code: 'changed' } } });
+    expect(await rows()).toEqual(before);
+    // Asked again, it can be done again.
+    const next = again.body.error.preview;
+    expect(next).toEqual(await looks(what as What, p));
+    expect((await doIt(what as What, p, next.mark)).status).toBe(200);
+  });
+
+  it('counts for half a day at least, and not for longer than a day', async () => {
+    const { mark } = await looks(trash(), owner);
+    const now = Date.now();
+    const HOUR = 3_600_000;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(now + 24 * HOUR);
+      const late = await doIt(trash(), owner, mark);
+      expect(late).toMatchObject({ status: 409, body: { error: { code: 'changed' } } });
+      expect(late.body.error.preview.mark).not.toBe(mark);
+      vi.setSystemTime(now + 12 * HOUR);
+      expect((await doIt(trash(), owner, mark)).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

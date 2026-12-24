@@ -165,7 +165,10 @@ export const PreviewRequest = z.discriminatedUnion('operation', [
 export const PreviewResponse = z.object({
   /** Whether the person has to say yes first when an agent does it */
   ask: z.boolean(),
-  /** Send this back in `Carrel-Agreed` once they did. It no longer fits when any of this is different by then. */
+  /**
+   * Send this back in `Carrel-Agreed` once they did. It counts for one change and at least half a day, and doesn't fit
+   * any more when any of this is different by then.
+   */
   mark: z.string(),
   effects: Effects,
 });

@@ -30,7 +30,13 @@ const OPERATIONS: {
   setEditionHidden: (ctx, { id, hidden }, how) => hideEdition(ctx, id, hidden, how),
 };
 
-export async function previewChange(ctx: PersonCtx, req: PreviewRequest): Promise<PreviewResponse> {
+export const previewChange = async (
+  ctx: PersonCtx,
+  req: PreviewRequest,
+): Promise<PreviewResponse> => (await previewed(ctx, req)).answer;
+
+/** The same, with what the mark is made from: for a question about several changes together. */
+export async function previewed(ctx: PersonCtx, req: PreviewRequest): Promise<Previewed> {
   try {
     // (Its own input, which the type of all of them together can't say.)
     const run = OPERATIONS[req.operation] as (
@@ -40,7 +46,7 @@ export async function previewChange(ctx: PersonCtx, req: PreviewRequest): Promis
     ) => Promise<unknown>;
     await run(ctx, req.input, { preview: true });
   } catch (e) {
-    if (e instanceof Previewed) return e.answer;
+    if (e instanceof Previewed) return e;
     if ((e as { code?: string }).code === '55P03')
       throw conflict('This is being changed just now. Try again in a moment.', 'busy');
     throw e;

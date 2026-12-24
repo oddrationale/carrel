@@ -4,12 +4,11 @@
  * The first call changes nothing. It answers with what to tell them and a code, made from who they are, the tool and
  * all that the words depend on. The second call sends the code. It is worked out again once nothing else can change
  * the books (`Check`), and when anything is different the answer is the new words with another code. Nothing is kept
- * between the two.
+ * between the two. A code counts for one change and not for long, as the marks in services/effects.ts do.
  *
  * So an agent can't leave out the first call, or do something else than what it was told. It still can't prove that
  * the user said yes: that takes the app it runs in, which is told to ask them too (`asksEveryTime` in env.ts).
  */
-import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import {
   effectWords,
@@ -22,12 +21,18 @@ import {
   type OfBooks,
 } from '@carrel/shared';
 import { audienceOfEdition, changeEdition, onlyMe, within } from '../services/access.js';
-import { bookDetail, stateOfBooks, summariesByIds, whatIsHidden } from '../services/books.js';
+import {
+  accessVersions,
+  bookDetail,
+  stateOfBooks,
+  summariesByIds,
+  whatIsHidden,
+} from '../services/books.js';
 import { shelvesOf } from '../services/catalog.js';
 import type { PersonCtx } from '../services/context.js';
-import { whoAsks } from '../services/effects.js';
+import { markFits, markOf } from '../services/effects.js';
 import { itemsWithEdition, syncedWithAdded } from '../services/derived.js';
-import { previewChange } from '../services/preview.js';
+import { previewed } from '../services/preview.js';
 import { HttpError, notFound } from '../lib/http.js';
 import { cleanNames } from '../lib/names.js';
 import { ASK_FIRST, type ToolEnv } from './env.js';
@@ -48,20 +53,20 @@ export interface Question {
   words: (string | false | undefined)[];
   /** What it is about, as it is now: all that makes it another question when it's different */
   about: unknown;
+  /** The yes is for all that comes later too, for as long as `about` stays the same */
+  lasting?: true;
 }
 
 const wordsOf = (q: Question) => q.words.filter(Boolean).join('\n');
+const allOf = (tool: string, q: Question) => [tool, q.about, wordsOf(q)];
 const codeFor = (ctx: PersonCtx, tool: string, q: Question): string =>
-  createHmac('sha256', `carrel-agreed:${ctx.config.sessionSecret}`)
-    .update(JSON.stringify([whoAsks(ctx), tool, q.about, wordsOf(q)]))
-    .digest('hex')
-    .slice(0, 12);
+  markOf(ctx, allOf(tool, q), q.lasting ? null : undefined);
 
 /** Go on only when this is what the user said yes to. Otherwise nothing was done, and the answer is what to ask. */
 export function mustAgree(env: ToolEnv, tool: string, code: string | undefined, q: Question): void {
-  const words = wordsOf(q);
   const now = codeFor(env.ctx, tool, q);
-  if (code !== now) throw askFirst(tool, code, words, now);
+  if (code === now || (code && !q.lasting && markFits(env.ctx, code, allOf(tool, q)))) return;
+  throw askFirst(tool, code, wordsOf(q), now);
 }
 
 const askFirst = (tool: string, code: string | undefined, words: string, now: string) =>
@@ -97,18 +102,18 @@ export async function agreedBooks<K extends OfBooks['operation']>(
   ids: string[],
 ): Promise<{ effects: Extract<OfBooks, { operation: K }>; mark: string }[]> {
   const all = [];
-  for (const id of new Set(ids))
-    all.push(await previewChange(env.ctx, { operation, input: { id } }));
+  for (const id of new Set(ids)) all.push(await previewed(env.ctx, { operation, input: { id } }));
   const books = all
-    .map(({ ask, mark, effects }) => ({
+    .map(({ answer: { ask, mark, effects }, about }) => ({
       ask,
       mark,
+      about,
       effects: cleanNames(effects) as Extract<OfBooks, { operation: K }>,
     }))
     .sort((a, b) => order(a.effects.book).localeCompare(order(b.effects.book), 'en'));
   if (books.some((b) => b.ask))
     mustAgree(env, tool, code, {
-      about: books.map((b) => b.mark),
+      about: books.map((b) => b.about),
       words: effectWords(books.map((b) => b.effects)).paragraphs,
     });
   return books;
@@ -282,12 +287,15 @@ export async function askAboutChapters(now: PersonCtx, id: string): Promise<Ques
   if (within(to, onlyMe(now))) return null;
   const book = await bookDetail(now, book_id);
   const e = book.editions.find((x) => x.id === id)!;
+  // (When they kept it to themselves meanwhile, sharing it again is no yes to this.)
+  const seen = await accessVersions(now, id);
   const who =
     e.hiddenByOwner && book.sharedBy
       ? `${quoted(book.sharedBy.name)}, whose book it is, sees`
       : 'Everyone on this server sees';
   return {
-    about: [id, to],
+    about: [id, to, seen],
+    lasting: true,
     words: [
       `${who} ${quoted(e.title)} in ${byline(book)}. The audio added to it now is there for them at once, and so are chapters added to it later. They can listen to it and download it.`,
       STAYS_WITH_THEM,

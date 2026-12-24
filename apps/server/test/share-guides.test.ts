@@ -328,6 +328,27 @@ describe('an agent', () => {
     expect(((await looked.json()) as { mark: string }).mark).toBe(first.mark);
   });
 
+  it.each([
+    ['updateDerivedItem', 'PATCH', '', { title: 'Renamed' }],
+    [
+      'addDerivedVersion',
+      'POST',
+      '/versions',
+      { title: 'Renamed', format: 'markdown', body: 'New', provenance: { madeBy: 'owner' } },
+    ],
+  ])('is done with a token once it is looked at: %s', async (operation, method, more, body) => {
+    const guide = await shared();
+    const change = (mark?: string) => withToken(method, `/derived/${guide}${more}`, body, mark);
+    expect((await change()).status).toBe(409);
+    const looked = await withToken('POST', '/preview', {
+      operation,
+      input: { id: guide, title: 'Renamed' },
+    });
+    const { mark } = (await looked.json()) as { mark: string };
+    expect((await change(mark)).status).toBe(200);
+    expect(await sharedWith(asOther)).toEqual(['Renamed']);
+  });
+
   it('shares and stops sharing with set_edition_sharing, after asking', async () => {
     await shareBook(owner.ctx, library.book);
     const guide = await make(asOwner, 'The guide');

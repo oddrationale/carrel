@@ -38,6 +38,27 @@ describe('createClient', () => {
     }
   });
 
+  it('sends the preview’s mark with a change that was agreed to', async () => {
+    const s = server(200, {});
+    const api = createClient({ baseUrl: 'http://carrel.test', fetch: s.fetch });
+    const version = { format: 'markdown', body: 'New', provenance: { madeBy: 'owner' } } as const;
+    for (const [method, path, change] of [
+      [
+        'POST',
+        '/derived/d1/versions',
+        (mark?: string) => api.addDerivedVersion('d1', version, mark),
+      ],
+      ['PATCH', '/derived/d1', (mark?: string) => api.updateDerived('d1', { title: 'New' }, mark)],
+    ] as const) {
+      await change('a-mark');
+      expect(s.calls.at(-1)!.init.method).toBe(method);
+      expect(s.calls.at(-1)!.url).toBe(`http://carrel.test/api/v1${path}`);
+      expect(s.headers()['Carrel-Agreed']).toBe('a-mark');
+      await change();
+      expect(s.headers()).not.toHaveProperty('Carrel-Agreed');
+    }
+  });
+
   it('sends the token and the query', async () => {
     const s = server(200, { items: [] });
     const api = createClient({

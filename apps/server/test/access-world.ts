@@ -69,9 +69,11 @@ async function signIn() {
     await addPeople();
   }
   await ctx.sql`update users set removed_at = null, deleting_at = null, helped_at = null`;
-  owner = await withAccess(ctx, ids.owner);
-  other = await withAccess(ctx, ids.other);
-  third = await withAccess(ctx, ids.third);
+  [owner, other, third] = await Promise.all([
+    withAccess(ctx, ids.owner),
+    withAccess(ctx, ids.other),
+    withAccess(ctx, ids.third),
+  ]);
   ownerToken = (await agentOf(owner)).id;
 }
 
@@ -87,9 +89,12 @@ export async function reset() {
 
 /** The same, with a library for everyone. */
 export async function resetWithThree() {
-  await reset();
-  otherLibrary = await fillFor(other, 'Nantucket');
-  thirdLibrary = await fillFor(third, 'Kokovoko');
+  await signIn();
+  [library, otherLibrary, thirdLibrary] = await Promise.all([
+    fillFor(owner, MARK),
+    fillFor(other, 'Nantucket'),
+    fillFor(third, 'Kokovoko'),
+  ]);
 }
 
 /** `name` goes into the database's: each test file has its own. */

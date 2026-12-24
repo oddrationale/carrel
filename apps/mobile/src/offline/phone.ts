@@ -4,7 +4,9 @@ import {
   createServerClock,
   type BookDetail,
   type CarrelClient,
+  type LibraryPlace,
   type Moment,
+  type PlaceInBook,
   type Progress,
   type PutProgressRequest,
 } from '@carrel/client';
@@ -21,7 +23,13 @@ import {
 } from './downloads';
 import { coversOnPhone, createCovers, finishCovers, removeCovers } from './covers';
 import { closable } from './disk';
-import { createLibraryView, removeView, viewsOnPhone, type LibraryView } from './library-view';
+import {
+  createLibraryView,
+  folderOf,
+  removeView,
+  viewsOnPhone,
+  type LibraryView,
+} from './library-view';
 import {
   createPlaceFile,
   placesOnPhone,
@@ -29,6 +37,7 @@ import {
   shareOut,
   type PlacesBefore,
 } from './place-file';
+import { createToldPlaces, placesInBooks, type PlaceFromHere } from './told-places';
 import { msIn, type AudioPlace } from './timeline';
 import { whyItFailed } from './why';
 
@@ -88,6 +97,7 @@ export function openPhone({
     if (!access.closed) onFull?.();
   });
   const heardPlaces = (book: BookDetail) => {
+    placeFile.know(book);
     for (const { progress } of book.editions) if (progress) placeFile.heard(progress);
   };
   const downloads = createDownloads({
@@ -97,6 +107,11 @@ export function openPhone({
     onBook: heardPlaces,
     ...(now ? { now } : {}),
   });
+  /** Before one of them is removed: places in it stay, and still are in that book then. */
+  const knowDownloads = () => {
+    for (const book of downloads.books()) placeFile.know(book);
+  };
+  knowDownloads();
   const catalog = createCatalog({
     store: createCatalogFile(access.disk, userId ?? ''),
     isClosed: () => access.closed,
@@ -116,6 +131,9 @@ export function openPhone({
   });
   covers.start();
   const view = createLibraryView({ disk: access.disk, person: userId, before: viewBefore });
+  const told = createToldPlaces(access.disk, userId && folderOf(userId));
+  /** The last answer to `placesOfBooks`, and what it went by. */
+  let ofBooks: { by: readonly unknown[]; places: Map<string, PlaceInBook> } | undefined;
   /** What the server last took from this phone, by edition: coming from there it isn't news. */
   const taken = new Map<string, number>();
   const savedListeners = new Set<(progress: Progress) => void>();
@@ -210,6 +228,8 @@ export function openPhone({
       if (access.closed) return;
       places.wake();
       downloads.wake();
+      // (Those that couldn't be read before.)
+      knowDownloads();
       catalog.refresh();
     },
     /** Where they were last, as far as this phone knows. */
@@ -247,6 +267,50 @@ export function openPhone({
       placeFile.waiting().has(editionId) ||
       // (A place has whole milliseconds.)
       Date.parse(updatedAt) >= Math.floor(clock.timeOf(moment)),
+    /** Asks where they were last in each book, and keeps the answer. A server that is too old for it fails so. */
+    async askPlaces(client: Pick<CarrelClient, 'libraryPlaces'>): Promise<void> {
+      const answered = told.asking();
+      const moment = clock.now();
+      const waiting = placeFile.waiting();
+      let items: LibraryPlace[];
+      try {
+        ({ items } = await client.libraryPlaces());
+      } catch (error) {
+        if (!access.closed && (error as { code?: unknown }).code === 'server_too_old')
+          answered(null);
+        throw error;
+      }
+      // (A place has whole milliseconds.)
+      if (!access.closed) answered({ items, at: Math.floor(clock.timeOf(moment)), waiting });
+    },
+    onPlacesTold: (listener: () => void) => told.subscribe(listener),
+    /** That answer, to know when there is another. */
+    get placesTold() {
+      return told.now;
+    },
+    /**
+     * Where they were last in each book, by the server's last answer and what it couldn't know then. Null: it hasn't
+     * told, or is too old to. The same object until something changes.
+     */
+    placesOfBooks(): ReadonlyMap<string, PlaceInBook> | null {
+      const { now: answer } = told;
+      if (!answer) return null;
+      // (Not the downloads: how far one is changes all the time.)
+      const by = [answer, placeFile.revision];
+      if (ofBooks?.by.length === by.length && by.every((x, i) => x === ofBooks!.by[i]))
+        return ofBooks.places;
+      const waiting = placeFile.waiting();
+      const mine = placeFile.all.flatMap((progress): PlaceFromHere[] => {
+        const { editionId } = progress;
+        const book = placeFile.bookOf(editionId);
+        if (!book?.counts) return [];
+        const { bookId, kind, alone } = book;
+        return [{ bookId, kind, alone, progress, unsent: waiting.has(editionId) }];
+      });
+      const places = placesInBooks(answer, mine);
+      ofBooks = { by, places };
+      return places;
+    },
     /** Asks for a book. What is on the phone follows the answer. */
     async book(client: Pick<Asks, 'book'>, id: string): Promise<BookDetail> {
       let book: BookDetail;

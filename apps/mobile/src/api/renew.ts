@@ -6,7 +6,7 @@ import type { QueryClient } from '@tanstack/react-query';
  */
 export const renewLibrary = (qc: QueryClient, key: string) =>
   Promise.all(
-    ['library-home', 'books', 'shelves', 'views', 'search'].map((what) =>
+    ['library-home', 'places', 'books', 'shelves', 'views', 'search'].map((what) =>
       qc.invalidateQueries({ queryKey: [key, what] }),
     ),
   );

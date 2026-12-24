@@ -53,7 +53,8 @@ const ASK_MS = 250;
 /** Not with every move of a finger. */
 const WAIT_MS = 1000;
 const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '');
-const folderOf = (person: string) => `${ROOT}/${safe(person)}`;
+/** Of what goes with how someone looks at their library. */
+export const folderOf = (person: string) => `${ROOT}/${safe(person)}`;
 const names = (list: unknown) =>
   Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
 

@@ -2,6 +2,13 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
+/** How far someone is, in whole percent. Whoever has begun is never at 0. */
+export function pct(fraction: number | undefined): number {
+  const f = Math.max(0, Math.min(1, fraction ?? 0));
+  const p = Math.round(f * 100);
+  return f > 0 && p === 0 ? 1 : p;
+}
+
 /**
  * Compact interval label for grade buttons: "10 min", "5 h", "1 day", "3 days", "2 mo", "1.5 yr".
  */

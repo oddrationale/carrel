@@ -304,9 +304,15 @@ export function useProgress(editionId: string | undefined) {
   const key = useKey();
   return useQuery({
     queryKey: [key, 'progress', editionId],
-    queryFn: () => client.progress(editionId!),
+    queryFn: () =>
+      client.progress(editionId!).catch((err: unknown) => {
+        if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old') return null;
+        throw err;
+      }),
     enabled: !!editionId,
     staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 

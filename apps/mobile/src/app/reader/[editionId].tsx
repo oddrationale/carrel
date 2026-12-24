@@ -33,6 +33,7 @@ import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
 import { percent } from '@/lib/format';
+import { readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
 import { ReadAlongBar } from '@/readalong/ReadAlongBar';
 import { useReadAlong, type ReaderPlace } from '@/readalong/useReadAlong';
@@ -138,7 +139,10 @@ export default function ReaderScreen() {
   const book = useBook(params.bookId);
   const edition = book.data?.editions.find((e) => e.id === editionId);
   const hasHit = !!(params.href && params.q);
-  const progress = useProgress(params.start || hasHit ? undefined : editionId);
+  const linkedPlace = !!(params.start || params.href);
+  // Latch the first URL. Later refetches must not reload the page or stop a book that is open.
+  const [uri, setUri] = useState<string | null>(null);
+  const progress = useProgress(linkedPlace || uri ? undefined : editionId);
   const prefs = useReaderPrefs();
   const web = useRef<WebView>(null);
 
@@ -156,9 +160,9 @@ export default function ReaderScreen() {
 
   const pending = useRef<Relocate | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const quietUntil = useRef(0);
+  const quietUntil = useRef(Number.POSITIVE_INFINITY);
   /** Opened at a search hit or citation: the reading place stays put until they read on from there. */
-  const visiting = useRef(hasHit);
+  const visiting = useRef(linkedPlace);
   const visited = useRef<number | null>(null);
   const savedOnce = useRef(false);
 
@@ -171,25 +175,24 @@ export default function ReaderScreen() {
 
   // Build the URL once (theme and size changes go over the bridge so the page doesn't reload).
   // Wait for a fresh fetch: cached progress from an earlier visit may be behind what was saved since.
-  const progressReady =
-    params.start ||
-    hasHit ||
-    (progress.isFetchedAfterMount && !progress.isFetching) ||
-    progress.isError;
+  const placeState = readerPlaceState(!!uri, linkedPlace, progress);
+  const placeUnavailable = placeState === 'failed';
+  const openingError = error ?? (placeUnavailable ? 'Your saved place couldn’t be loaded.' : null);
   const file = edition?.files[0]?.id;
   // The page can't send this phone's sign-in, so it gets a link to this book alone.
   const [src, setSrc] = useState<string | null>(null);
+  const [linkAttempt, setLinkAttempt] = useState(0);
   useEffect(() => {
-    if (!file) return;
+    if (!file || uri) return;
     let gone = false;
     client.fileLink(file).then(
       (link) => !gone && setSrc(link),
       (e) => !gone && setError(e instanceof Error ? e.message : 'The book couldn’t be opened.'),
     );
     return () => void (gone = true);
-  }, [client, file]);
+  }, [client, file, uri, linkAttempt]);
   const candidate = useMemo(() => {
-    if (!session || !src || !progressReady || !prefs.loaded) return null;
+    if (uri || !session || !src || placeState !== 'ready' || !prefs.loaded) return null;
     const p = new URLSearchParams({
       src,
       edition: editionId,
@@ -202,18 +205,26 @@ export default function ReaderScreen() {
       p.set('q', params.q!);
     } else if (params.start) {
       p.set('start', params.start);
+    } else if (params.href) {
+      p.set('start', JSON.stringify({ href: params.href }));
     } else if (progress.data?.locator) {
       const { editionId: _e, ...l } = progress.data.locator;
       p.set('start', JSON.stringify(l));
     }
     return `${session.serverUrl}/reader/?${p.toString()}`;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, src, progressReady, prefs.loaded]);
-  // Latch the first URL: later refetches must not reload the page.
-  const [uri, setUri] = useState<string | null>(null);
+  }, [uri, session, src, placeState, prefs.loaded]);
   useEffect(() => {
     if (!uri && candidate) setUri(candidate);
   }, [uri, candidate]);
+
+  const retryPlace = () => {
+    if (error) {
+      setError(null);
+      setLinkAttempt((attempt) => attempt + 1);
+    }
+    void progress.refetch();
+  };
 
   const send = useCallback((cmd: Record<string, unknown>) => {
     web.current?.injectJavaScript(
@@ -450,7 +461,7 @@ export default function ReaderScreen() {
       )}
 
       <View key="page" style={{ flex: 1 }}>
-        {uri && !error ? (
+        {uri && !openingError ? (
           <AndroidWebView
             ref={web}
             source={{ uri }}
@@ -472,13 +483,15 @@ export default function ReaderScreen() {
             setSupportMultipleWindows={false}
             style={{ flex: 1, backgroundColor: pal.bg }}
             containerStyle={{ backgroundColor: pal.bg }}
-            onError={(ev) => setError(ev.nativeEvent.description || 'The reader couldn’t load.')}
-            onHttpError={(ev) =>
-              setError(`The reader couldn’t load (HTTP ${ev.nativeEvent.statusCode}).`)
-            }
+            onError={(ev) => {
+              if (!ready) setError(ev.nativeEvent.description || 'The reader couldn’t load.');
+            }}
+            onHttpError={(ev) => {
+              if (!ready) setError(`The reader couldn’t load (HTTP ${ev.nativeEvent.statusCode}).`);
+            }}
           />
         ) : null}
-        {!ready && !error ? (
+        {!ready && !openingError ? (
           <View
             pointerEvents="none"
             style={{
@@ -491,15 +504,19 @@ export default function ReaderScreen() {
             <ActivityIndicator color={pal.primary} />
           </View>
         ) : null}
-        {error ? (
+        {openingError ? (
           <View className="gap-3 px-6 pt-10">
             <Text variant="heading" tone="none" style={{ color: pal.text }}>
               This book couldn’t be opened
             </Text>
             <Text tone="none" style={{ color: pal['text-muted'] }}>
-              {error}
+              {openingError}
             </Text>
-            <Button label="Back to the book" onPress={() => router.back()} />
+            {placeUnavailable ? (
+              <Button label="Try again" onPress={retryPlace} disabled={progress.isFetching} />
+            ) : (
+              <Button label="Back to the book" onPress={() => router.back()} />
+            )}
           </View>
         ) : null}
         {selection && ra.available && !ra.starting ? (

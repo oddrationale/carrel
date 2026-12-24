@@ -250,6 +250,15 @@ class DownloadsTest {
   }
 
   @Test
+  fun `how far it is counts the files that were there before, also after a restart`() {
+    val two = item("moby-2")
+    assertTrue(queue.add(Entry("moby", "moby", listOf(two), had = 3L * whale.size)))
+    part(two, whale.size / 2)
+    assertEquals(87, queue.percent("moby"))
+    assertEquals(87, Queue(listFile()).percent("moby"))
+  }
+
+  @Test
   fun `when the sign-in ends, nothing waits any longer`() {
     add("moby", item("moby"))
     add("pip", item("pip"))

@@ -30,6 +30,10 @@ class Carrier private constructor(private val context: Context) {
   /** JavaScript, while the app is open. */
   @Volatile var onChange: (() -> Unit)? = null
 
+  /** Its screens run, not only the job. */
+  val isAppOpen
+    get() = onChange != null
+
   /** The job, while it is at work. */
   @Volatile var job: DownloadJob? = null
 

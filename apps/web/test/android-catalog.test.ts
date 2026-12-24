@@ -355,6 +355,23 @@ describe('what a screen hears', () => {
     expect(state()).toMatchObject({ reachable: true, behind: false });
   });
 
+  it.each([
+    [new ApiError(500, 'internal', ''), true],
+    [new ApiError(401, 'unauthorized', ''), true],
+    [new ApiError(502, 'http_502', ''), false],
+    [new ApiError(200, 'bad_answer', ''), false],
+    [new TypeError('aborted'), false],
+  ])('tells an answer of Carrel from one of whatever is in between: %o', async (error, reached) => {
+    titled('ishmael', 'moby');
+    w.start('ishmael');
+    await soon();
+    w.of('ishmael').down = () => error;
+    w.phone.catalog.refreshNow();
+    await soon();
+    expect(state()).toMatchObject({ reachable: reached, behind: true, at: START });
+    expect(w.phone.catalog.reachable).toBe(reached);
+  });
+
   it('says of an older server that it has none, not that it can’t be reached', async () => {
     w.of('ishmael').down = () => new ApiError(404, 'server_too_old', '');
     w.start('ishmael');

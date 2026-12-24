@@ -1,6 +1,7 @@
 import type { CarrelClient, LibraryCatalog } from '@carrel/client';
 
 import type { About, CatalogStore } from './catalog-file';
+import { whyItFailed } from './why';
 
 /**
  * Every book and shelf that one person sees, as the server last said, to look through without a connection. (Their
@@ -49,6 +50,11 @@ const PART_OF_TIME = 10;
 const LONGEST_PAUSE_MS = 60_000;
 /** After it couldn't be had, when nothing else asks. */
 const RETRY_MS = 30_000;
+
+/** Whether Carrel itself answered with this error, also when it says that something went wrong there. */
+const answered = (error: unknown) =>
+  whyItFailed(error) !== 'connection' ||
+  ['server_too_old', 'internal'].includes((error as { code?: string }).code ?? '');
 
 export function createCatalog({
   store,
@@ -200,7 +206,7 @@ export function createCatalog({
       quietUntil = now() + PAUSE_MS;
       // (Until the next sign-in or start. An older server says it every time.)
       if ((error as { code?: string }).code === 'server_too_old') mine.tooOld = true;
-      reachable = !!mine.tooOld;
+      reachable = answered(error);
       behind = !mine.tooOld;
       tell();
     } finally {
@@ -272,6 +278,10 @@ export function createCatalog({
     },
     get at(): number | null {
       return at();
+    },
+    /** As in `state`, without reading the library for it. */
+    get reachable(): boolean | null {
+      return reachable;
     },
     state,
     /** Hear of a change of `state`. Returns how to stop that. */

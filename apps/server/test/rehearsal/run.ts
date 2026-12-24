@@ -514,6 +514,10 @@ const NEW_FIELDS = [
   '/books/:id → .body.sharedShelves',
   'act POST /books/:id/merge → .body.sharedShelves',
   'act POST /editions/:id/separate → .body.sharedShelves',
+  // When a file was added, and which one is the second copy (0.13)
+  '/books/:id → .body.editions[].addedAt',
+  '/editions/:id → .body.addedAt',
+  '/needs-a-look → .body.items[].editionId',
 ];
 
 /**

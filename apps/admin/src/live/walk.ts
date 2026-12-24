@@ -186,6 +186,92 @@ export async function ebook(
   return 'opens and turns pages';
 }
 
+/** What the PDF reader shows now: how far it has scrolled, and what is on the pages on the screen. */
+const inPdf = (page: Page) =>
+  page.evaluate(() => {
+    const box = document.querySelector('.carrel-pdf');
+    const seen = { top: 0, room: 0, pages: 0, drawn: 0, ink: false };
+    if (!box) return seen;
+    seen.top = box.scrollTop;
+    seen.room = box.scrollHeight - box.clientHeight;
+    const view = box.getBoundingClientRect();
+    for (const p of Array.from(box.querySelectorAll('.page'))) {
+      const { top, bottom } = p.getBoundingClientRect();
+      if (Math.min(bottom, view.bottom) - Math.max(top, view.top) < 40) continue;
+      seen.pages++;
+      const canvas = p.querySelector('canvas');
+      if (!canvas?.width || !canvas.height) continue;
+      seen.drawn++;
+      // Made small, then looked at: a page with anything on it isn't the same colour everywhere.
+      const small = document.createElement('canvas');
+      small.width = small.height = 300;
+      const paint = small.getContext('2d')!;
+      paint.drawImage(canvas, 0, 0, 300, 300);
+      const { data } = paint.getImageData(0, 0, 300, 300);
+      let [least, most] = [255, 0];
+      for (let i = 0; i < data.length; i += 4) {
+        least = Math.min(least, data[i + 1]!);
+        most = Math.max(most, data[i + 1]!);
+      }
+      seen.ink ||= most - least > 8;
+    }
+    return seen;
+  });
+
+/** Waits until the PDF stands still and every page on the screen is drawn. */
+async function pdfDrawn(page: Page, patience: number) {
+  let last = await inPdf(page);
+  for (let i = 0; i < patience * 5; i++) {
+    await page.waitForTimeout(200);
+    const now = await inPdf(page);
+    if (now.top === last.top && now.pages > 0 && now.drawn === now.pages) return now;
+    last = now;
+  }
+  throw new Error(
+    `Only ${last.drawn} of the ${last.pages} pages on the screen were drawn in ${patience} s.`,
+  );
+}
+
+/**
+ * Opens a PDF at its first page, wherever the owner's own place is, and reads on. `skip` says why this file is
+ * no use for the check, and `broken` whether that can also be the reader's fault: then another has to open.
+ */
+export async function pdf(
+  page: Page,
+  base: string,
+  editionId: string,
+  /** How many seconds the pages on the screen may take. */
+  patience = 15,
+): Promise<{ skip?: string; broken?: boolean }> {
+  await page.goto(`${base}/read/${editionId}?href=${encodeURIComponent('#page=1')}`);
+  const place = page.getByTestId('reader-footer').filter({ hasText: /^Page \d+ of \d+/ });
+  const failed = page.getByText('This book couldn’t be opened');
+  await place.or(failed).first().waitFor({ timeout: 40_000 });
+  if (await failed.isVisible()) {
+    const why = (await failed.locator('..').innerText()).replace(/\s+/g, ' ');
+    if (/locked with a password/.test(why)) return { skip: 'is locked' };
+    if (/damaged|more pages than/.test(why))
+      return { skip: 'is damaged or too long', broken: true };
+    throw new Error(`The reader says: ${why}`);
+  }
+  let now = await pdfDrawn(page, patience);
+  if (now.room < 100) return { skip: 'fits on one screen' };
+  const start = { top: now.top, footer: await place.innerText() };
+  let ink = now.ink;
+  // The first pages of a book can be empty.
+  for (let i = 0; i < 8 && (i < 2 || !ink) && now.top < now.room - 2; i++) {
+    await page.keyboard.press('PageDown');
+    now = await pdfDrawn(page, patience);
+    ink ||= now.ink;
+  }
+  must(now.top > start.top, 'It didn’t scroll.');
+  must(ink, 'The pages are empty.');
+  must((await place.innerText()) !== start.footer, 'The place at the bottom stayed the same.');
+  // Reading on makes the app save the place, first on a timer and again when the tab closes.
+  await page.waitForTimeout(2000);
+  return {};
+}
+
 /** Waits until the sound has moved on by `seconds` from wherever it starts. */
 async function plays(page: Page, seconds: number): Promise<string> {
   const now = () =>

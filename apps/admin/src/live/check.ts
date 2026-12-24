@@ -18,7 +18,7 @@ import { createClient, type BookDetail, type CarrelClient } from '@carrel/client
 import { chromium, type Browser } from 'playwright-core';
 import { ConfigError, loadConfig, type AdminConfig } from '../config.js';
 import { fileSessionStore } from '../session.js';
-import { epubs, findLayouts, isRecent, pickAudiobook, pickReadAlong } from './choose.js';
+import { epubs, findLayouts, isRecent, pickAudiobook, pickPdfs, pickReadAlong } from './choose.js';
 import { DEVICE_NAME, LOGIN, LOGOUT, startGuard, type Guard } from './guard.js';
 import { KEPT, keep, line, type Mark } from './report.js';
 import { comparePlaces, formatChange, placesOf, type Places } from './places.js';
@@ -28,6 +28,7 @@ import {
   ebook,
   firstLine,
   inTab,
+  pdf,
   plainPage,
   Problems,
   readAlong,
@@ -48,6 +49,8 @@ data/live-check-failed/, with everything it said.`;
 
 /** After this the check stops, signs out and fails. */
 const LIMIT_MS = 4 * 60_000;
+/** From here on the web app opens PDFs. After going back, the server can be older than this check. */
+const PDF_API_LEVEL = 13;
 const root = process.env.CARREL_ROOT ?? resolve(fileURLToPath(import.meta.url), '../../../../..');
 const OUT = join(root, 'data/live-check');
 
@@ -174,6 +177,26 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
       open(audio.book);
       job('audiobook', (page) => audiobook(page, base, audio.edition.id), audio.book);
     } else add('skip', 'audiobook', 'none in the library');
+    const pdfs = pickPdfs(books);
+    if (!pdfs.length) add('skip', 'pdf', 'none in the library');
+    else if (((await client.status()).apiLevel ?? 1) < PDF_API_LEVEL)
+      add('skip', 'pdf', 'this version of Carrel doesn’t open them');
+    else {
+      for (const { book } of pdfs) open(book);
+      job('pdf', async (page) => {
+        const passed: string[] = [];
+        let broken = false;
+        for (const { book, edition } of pdfs) {
+          const look = await pdf(page, base, edition.id);
+          if (!look.skip)
+            return `draws its pages and scrolls${passed.length ? `, after ${passed.join(', ')}` : ''} [${which(book)}]`;
+          passed.push(`one that ${look.skip} [${which(book)}]`);
+          broken ||= !!look.broken;
+        }
+        if (broken) throw new Error(`No PDF opened: ${passed.join(', ')}.`);
+        return `nothing to see: ${passed.join(', ')}`;
+      });
+    }
     const shown = pair?.book ?? audio?.book ?? books[0];
     if (shown) job('book page', (page) => bookPage(page, base, shown.id, shown.title), shown);
     else add('skip', 'book page', 'the library is empty');

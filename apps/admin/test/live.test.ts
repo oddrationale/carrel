@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import type { BookDetail, CarrelClient, Edition, Progress } from '@carrel/client';
 import { afterAll, describe, expect, it } from 'vite-plus/test';
-import { epubs, findLayouts, pickAudiobook, pickReadAlong } from '../src/live/choose.js';
+import { epubs, findLayouts, pickAudiobook, pickPdfs, pickReadAlong } from '../src/live/choose.js';
 import { borrowSession, howToSignIn } from '../src/live/check.js';
 import { isFixedLayout } from '../src/live/epub.js';
 import { comparePlaces, formatChange, placesOf } from '../src/live/places.js';
@@ -83,6 +83,25 @@ describe('choosing books', () => {
     expect(epubs([reading, calm], NOW).map((c) => c.book.id)).toEqual(['calm', 'reading']);
     expect(pickAudiobook([reading, calm], NOW)?.book.id).toBe('calm');
     expect(pickAudiobook([reading], NOW)?.book.id).toBe('reading');
+  });
+
+  it('takes a few PDFs, quick ones first and what the owner is reading last', () => {
+    const pdf = (id: string, more: Partial<Edition> = {}, sizeBytes = 1000) => {
+      const e = edition(id, { format: 'pdf', ...more });
+      return book(`${id}-book`, [{ ...e, files: [{ ...e.files[0]!, sizeBytes }] }]);
+    };
+    const books = [
+      book('epub', [edition('e1')]),
+      pdf('now', lately),
+      pdf('large', {}, 200 * 1024 * 1024),
+      pdf('part', { extent: 'excerpt' }),
+      pdf('a'),
+      pdf('b'),
+    ];
+    const ids = (from: BookDetail[]) => pickPdfs(from, NOW).map((c) => c.edition.id);
+    expect(ids(books)).toEqual(['a', 'b', 'large', 'part']);
+    expect(ids(books.slice(0, 2))).toEqual(['now']);
+    expect(ids(books.slice(0, 1))).toEqual([]);
   });
 
   it('prefers a narrated book for read-along, with the most text synced', () => {

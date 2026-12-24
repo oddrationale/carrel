@@ -1,6 +1,7 @@
-import type { CarrelClient, CatalogBook, LibraryCatalog } from '@carrel/client';
+import type { CarrelClient, LibraryCatalog } from '@carrel/client';
 
 import type { About, CatalogStore } from './catalog-file';
+import type { Heard } from './heard';
 import { whyItFailed } from './why';
 
 /**
@@ -28,6 +29,8 @@ export interface CatalogOptions {
   onNew?: (catalog: LibraryCatalog, gone: boolean) => void;
   /** The server answered, also that nothing is new. */
   onAnswer?: () => void;
+  /** Called before the server is asked. */
+  onAsk?: () => Heard;
   now?: () => number;
 }
 
@@ -39,6 +42,8 @@ export interface CatalogState {
   library: LibraryCatalog | null;
   /** When the server last said that it is right. */
   at: number | null;
+  /** When that was asked for, if it was in this run of the app (heard.ts). */
+  heard: Heard | undefined;
   /** Whether the server answered when it was last asked. Null: not asked yet. */
   reachable: boolean | null;
   /** It may have changed since, and the server hasn't answered yet. */
@@ -76,6 +81,7 @@ export function createCatalog({
   check,
   onNew,
   onAnswer,
+  onAsk,
   now = Date.now,
 }: CatalogOptions) {
   /** The server, for one sign-in. Whatever waits for an answer holds the one it began with. */
@@ -86,10 +92,9 @@ export function createCatalog({
   let asking = false;
   /** Whether to ask once more after this answer, and how soon. */
   let again: 'soon' | 'now' | null = null;
-  /** Counts what `change` did: an answer that was asked for before isn't about how things are now. */
-  let changes = 0;
   let quietUntil = 0;
   let reachable: boolean | null = null;
+  let heard: Heard | undefined;
   let behind = false;
   let late = false;
   /** What `late` is about to be, and when. */
@@ -120,6 +125,7 @@ export function createCatalog({
     const now: CatalogState = {
       library,
       at: at(),
+      heard,
       reachable,
       behind,
       late: late && !!library,
@@ -232,14 +238,14 @@ export function createCatalog({
     try {
       if (unwritten) keep(unwritten.catalog, unwritten.about);
       const since = now();
-      const changesThen = changes;
+      const asked = onAsk?.();
       const answer = await mine.client.libraryCatalog(tag());
       if (!isMine()) return;
       const pause = answer ? (now() - since) * PART_OF_TIME : 0;
       quietUntil = now() + Math.min(Math.max(pause, PAUSE_MS), LONGEST_PAUSE_MS);
-      if (changes !== changesThen) again = 'now';
-      else if (answer) take(answer.catalog, answer.tag);
+      if (answer) take(answer.catalog, answer.tag);
       else if (about()) note({ ...about()!, at: now() });
+      heard = asked;
       reachable = true;
       // (Something may have changed while it was on its way.)
       behind = again !== null;
@@ -330,20 +336,6 @@ export function createCatalog({
     refresh: () => ask('soon'),
     /** It was changed here, or the connection was lost: that is to be seen at once. */
     refreshNow: () => ask('now'),
-    /**
-     * One book of it, by what the server said about that book alone. (It has to give the whole of it again after
-     * that, also when nothing else has changed.)
-     */
-    change(bookId: string, by: (book: CatalogBook) => CatalogBook) {
-      const known = isClosed() ? null : catalog();
-      changes++;
-      const book = known?.books.find((b) => b.id === bookId);
-      const next = book && by(book);
-      if (!known || !next || JSON.stringify(next) === JSON.stringify(book)) return;
-      read = { ...known, books: known.books.map((b) => (b === book ? next : b)) };
-      keep(read, { ...about()!, tag: null });
-      tell();
-    },
     /** For good. */
     close() {
       stop();

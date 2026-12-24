@@ -130,8 +130,6 @@ export function makeServer(getDisk: () => FolderDisk) {
           id: b.id,
           title: b.title,
           filesTag: b.editions.map((e) => e.id).join(),
-          ...(b.shared ? { shared: true } : {}),
-          ...(b.onlyYou ? { onlyYou: b.onlyYou } : {}),
         })),
         shelves: [...server.shelves].map(([id, name]) => ({ id, name, bookIds: [] })),
       }) as unknown as LibraryCatalog;

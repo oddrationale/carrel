@@ -1,21 +1,15 @@
 import {
-  bookWithAudience,
   EDITION_SHARING,
   effectWords,
   STAYS_WITH_THEM,
-  withAudience,
-  withOnlyYou,
   type BookDetail,
-  type DerivedItemDetail,
   type EditionSharing,
   type OneShared,
 } from '@carrel/client';
-import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
-import { useInvalidateLibrary, useQueryKey } from '@/api/queries';
-import { inLists } from '@/lib/in-lists';
+import { useInvalidateLibrary } from '@/api/queries';
 import { createWhoSees, type WhoSeesOptions } from '@/lib/who-sees';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -34,30 +28,6 @@ const ownWords = {
   ],
 };
 
-/** Who sees it, in everything the app has of the book, in memory and on the phone. */
-function useSetAudience(): WhoSeesOptions['onAudience'] {
-  const { phone } = useSession();
-  const key = useQueryKey();
-  const qc = useQueryClient();
-  return (book, one, now, sent) => {
-    phone.setAudience(book, one, now);
-    if (sent) return;
-    if (one.type === 'item') {
-      const queryKey = [key, 'derived', one.id];
-      // (What was asked for before can still say how it was.)
-      void qc.cancelQueries({ queryKey });
-      qc.setQueriesData<DerivedItemDetail>({ queryKey }, (d) => d && withAudience(d, now));
-    }
-    qc.setQueryData<BookDetail>([key, 'book', book.id], (b) => b && bookWithAudience(b, one, now));
-    // (Lists that an older server gives, page by page.)
-    const { editions } = bookWithAudience(book, one, now);
-    for (const list of ['books', 'library-home'])
-      qc.setQueriesData({ queryKey: [key, list] }, (data: unknown) =>
-        inLists(data, book.id, (b) => withOnlyYou(b, editions)),
-      );
-  };
-}
-
 /** Changes who sees one thing of a book (lib/who-sees.ts). `sheet` asks first, and belongs at the end of the screen. */
 export function useWhoSees({
   book,
@@ -67,10 +37,9 @@ export function useWhoSees({
   /** It is the only file others can open in the book, and `note` says what can be done instead. */
   onLastShared?: (note: string) => void;
 }): { change: (one: OneShared, what: EditionSharing) => void; sheet: ReactNode } {
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const invalidate = useInvalidateLibrary();
   const snack = useSnackbar();
-  const onAudience = useSetAudience();
   const here = useRef(true);
   useEffect(() => {
     here.current = true;
@@ -82,7 +51,7 @@ export function useWhoSees({
     lastShared.current = onLastShared;
     latest.current = {
       client,
-      onAudience,
+      change: phone.howSure.change,
       say: snack.show,
       onLastShared: (note) =>
         here.current && lastShared.current ? lastShared.current(note) : snack.show(note),

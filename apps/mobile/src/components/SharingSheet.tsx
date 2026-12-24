@@ -1,5 +1,7 @@
 import {
   ApiError,
+  booksAnswer,
+  isGone,
   shareMany,
   sharingWords,
   type BookSummary,
@@ -46,7 +48,7 @@ export function SharingSheet({
   onDone?: () => void;
   onChanged?: (ids: string[]) => void;
 }) {
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const invalidate = useInvalidateLibrary();
   const snack = useSnackbar();
   // The library behind this is read again while it goes on, and this keeps what was asked.
@@ -74,8 +76,11 @@ export function SharingSheet({
     setRunning(true);
     setNow(done.length);
     const r = await shareMany(ids, {
-      send: (some) => client.shareBooks(some, share),
-      isGone: (e) => e instanceof ApiError && (e.status === 404 || e.status === 403),
+      send: (some) =>
+        phone.howSure.change(some, async () =>
+          booksAnswer(await client.shareBooks(some, share), some),
+        ),
+      isGone,
       onProgress: (n) => setNow(done.length + n),
       stopped: () => stop.current,
     });

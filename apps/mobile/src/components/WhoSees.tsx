@@ -1,17 +1,9 @@
-import {
-  derivedSeenBy,
-  editionAddedLine,
-  editionSeenBy,
-  isUnsure,
-  type BookSummary,
-  type DerivedItem,
-  type Edition,
-  type SeenBy,
-} from '@carrel/client';
+import { editionAddedLine, type BookSummary, type Edition, type SeenBy } from '@carrel/client';
 import { View } from 'react-native';
 
 import { useHome } from '@/api/library';
-import { useLibraryView } from '@/offline/hooks';
+import { inWords, type Answer, type Sure } from '@/offline/heard';
+import { useHowSure, useLibraryView } from '@/offline/hooks';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { Icon } from './Icon';
@@ -31,37 +23,54 @@ export function useSaysWhoSees(): (book: Book) => boolean {
 
 type Book = Pick<BookSummary, 'shared' | 'sharedBy'>;
 
-/** A change was sent, and no answer came. It is never said then that only they see it. */
-const NOT_KNOWN = { who: 'unsure', label: 'Not known until your server answers' } as const;
-type Seen = SeenBy | typeof NOT_KNOWN;
-
-export const fileSeenBy = (book: Book, file: Edition): Seen =>
-  isUnsure(file) ? NOT_KNOWN : editionSeenBy(book, file);
-export const itemSeenBy = (book: Book, item: DerivedItem): Seen =>
-  isUnsure(item) ? NOT_KNOWN : derivedSeenBy(book, item);
-
-/** How a file got onto a book. (Who sees it stands under that. And whether it's hidden may not be known.) */
-export const addedLine = (book: Book, file: Edition): string | undefined =>
-  isUnsure(file)
-    ? file.addedBy && `Added by ${file.addedBy.name}`
-    : file.hidden && !file.addedBy
+/**
+ * How a file got onto a book. (Who sees it stands under that. Only when it is sure how it is now does this say that
+ * someone hid it.)
+ */
+export const addedLine = (book: Book, file: Edition, sure: Sure): string | undefined =>
+  sure === 'now'
+    ? file.hidden && !file.addedBy
       ? undefined
-      : editionAddedLine(book, file);
+      : editionAddedLine(book, file)
+    : file.addedBy
+      ? `Added by ${file.addedBy.name}`
+      : file.yours
+        ? 'You added this'
+        : undefined;
 
-/** Who sees one file, or one thing made from a book: "Everyone", "Only you", "You and Sam". */
-export function WhoSees({ book, seen }: { book: Book; seen: Seen }) {
+/** Who sees one file, or one thing made from a book: "Everyone", "Only you", "You and Sam", and how sure that is. */
+export function WhoSees({
+  book,
+  seen,
+  by,
+  always,
+}: {
+  book: Book & Answer;
+  seen: SeenBy;
+  /** What says so together with the book, if that is another answer. */
+  by?: Answer;
+  /** It can't be seen by others, whatever is changed. */
+  always?: boolean;
+}) {
   const { colors } = useTheme();
   const says = useSaysWhoSees();
+  const howSure = useHowSure();
   if (!says(book)) return null;
+  const sure = always ? 'now' : howSure(book.id, by ? [book, by] : [book]);
+  const label = inWords(seen.label, sure);
   return (
     <View
       accessible
-      accessibilityLabel={`Seen by: ${seen.label}`}
+      accessibilityLabel={`Seen by: ${label}`}
       className="flex-row items-center gap-1.5 pt-0.5"
     >
-      <Icon name={seen.who === 'you' ? 'lock' : 'people'} size={15} color={colors['text-muted']} />
+      <Icon
+        name={seen.who === 'you' && sure !== 'unknown' ? 'lock' : 'people'}
+        size={15}
+        color={colors['text-muted']}
+      />
       <Text variant="caption" muted>
-        {seen.label}
+        {label}
       </Text>
     </View>
   );

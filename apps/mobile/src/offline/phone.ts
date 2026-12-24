@@ -1,15 +1,11 @@
 import {
   ApiError,
-  bookWithAudience,
   createPlaceKeeper,
   createServerClock,
-  withOnlyYou,
-  type AudienceNow,
   type BookDetail,
   type CarrelClient,
   type LibraryPlace,
   type Moment,
-  type OneShared,
   type PlaceInBook,
   type Progress,
   type PutProgressRequest,
@@ -27,6 +23,7 @@ import {
 } from './downloads';
 import { coversOnPhone, createCovers, finishCovers, removeCovers } from './covers';
 import { closable } from './disk';
+import { createHowSure, type Answer } from './heard';
 import {
   createLibraryView,
   folderOf,
@@ -116,6 +113,7 @@ export function openPhone({
     for (const book of downloads.books()) placeFile.know(book);
   };
   knowDownloads();
+  const howSure = createHowSure({ isReached: () => catalog.reachable === true });
   const catalog = createCatalog({
     store: createCatalogFile(access.disk, userId ?? ''),
     isClosed: () => access.closed,
@@ -123,6 +121,7 @@ export function openPhone({
     check: (id) => downloads.check(id),
     onNew: (next, gone) => covers.follow(next, gone),
     onAnswer: () => covers.answered(),
+    onAsk: howSure.ask,
     ...(now ? { now } : {}),
   });
   const covers = createCovers({
@@ -187,17 +186,6 @@ export function openPhone({
     },
   });
 
-  /** By book, how often it was changed here who sees something of it. */
-  const changes = new Map<string, number>();
-  /** The book as the server has it now. What was asked for before such a change can still say how it was before. */
-  const bookNow = async (from: Pick<Asks, 'book'>, id: string): Promise<BookDetail> => {
-    for (;;) {
-      const then = changes.get(id);
-      const book = await from.book(id);
-      if (changes.get(id) === then) return book;
-    }
-  };
-
   /** They were to be removed, and something couldn't be. */
   let othersStay = false;
 
@@ -224,6 +212,7 @@ export function openPhone({
     places,
     catalog,
     covers,
+    howSure,
     view,
     /** Without a server when they have to sign in again: what is here still opens. */
     connect(next: { client: Asks; url: string; remote: Remote } | null) {
@@ -232,8 +221,7 @@ export function openPhone({
       if (next && server && server.url !== next.url) clock.reset();
       if (next) server = next;
       else if (server) server = { ...server, client: NOBODY };
-      const remote = next?.remote;
-      downloads.connect(remote ? { ...remote, book: (id) => bookNow(remote, id) } : null);
+      downloads.connect(next?.remote ?? null);
       catalog.connect(next?.client ?? null);
       covers.connect(next?.remote ?? null);
       if (places.person === userId) places.wake();
@@ -331,28 +319,17 @@ export function openPhone({
     async book(client: Pick<Asks, 'book'>, id: string): Promise<BookDetail> {
       let book: BookDetail;
       try {
-        book = await bookNow(client, id);
+        book = await howSure.about(id, () => client.book(id));
       } catch (error) {
         if (!access.closed && whyItFailed(error) === 'gone') downloads.gone(id);
         throw error;
       }
       if (!access.closed) {
         heardPlaces(book);
-        downloads.saw(book);
+        const { heard: _, ...said }: BookDetail & Answer = book;
+        downloads.saw(said);
       }
       return book;
-    },
-    /**
-     * Who sees something of this book, as far as that is known now: in the lists, and in the book on this phone. So it
-     * is right also when there is no connection to look at the book again.
-     */
-    setAudience(book: BookDetail, one: OneShared, now: AudienceNow) {
-      if (access.closed) return;
-      changes.set(book.id, (changes.get(book.id) ?? 0) + 1);
-      const here = downloads.book(book.id);
-      if (here) downloads.saw(bookWithAudience(here, one, now));
-      const { editions } = bookWithAudience(book, one, now);
-      catalog.change(book.id, (b) => withOnlyYou(b, editions));
     },
     /** Where the server says to open it, after it got what was waiting here. Null when it hasn't been opened. */
     lookUpPlace: (client: Pick<Asks, 'progress'>, editionId: string): Promise<Progress | null> =>

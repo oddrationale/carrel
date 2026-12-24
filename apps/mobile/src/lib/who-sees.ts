@@ -8,13 +8,14 @@ import {
   LAST_SHARED,
   nobodyElseSees,
   wasRefused,
-  type AudienceNow,
   type BookDetail,
   type CarrelClient,
   type EditionSharing,
   type OneShared,
   type PreviewResponse,
 } from '@carrel/client';
+
+import type { HowSure } from '../offline/heard';
 
 /** Something of this book is to be seen by others, and the person is asked first. */
 export interface Asked {
@@ -39,11 +40,8 @@ export interface WhoSeesOptions {
     | 'shareDerived'
     | 'hideDerived'
   >;
-  /**
-   * Who sees it now. `sent`: the change is on its way, which only matters if the app ends before the answer. After
-   * that it is what everything here says of it.
-   */
-  onAudience: (book: BookDetail, one: OneShared, now: AudienceNow, sent?: 'sent') => void;
+  /** Until the server is asked again after it, nobody can say who sees the book (heard.ts). */
+  change: HowSure['change'];
   /** It is the only file others can open in the book, and `note` says what can be done instead. */
   onLastShared: (note: string) => void;
   say: (message: string) => void;
@@ -53,7 +51,7 @@ export interface WhoSeesOptions {
 
 export const STILL_BUSY = 'The last change is still on its way. Try again in a moment.';
 export const NOT_KNOWN =
-  'Your server didn’t answer, so it isn’t known whether this was done. Carrel asks again when there is a connection.';
+  'Your server didn’t answer, so it isn’t known whether this was done. The book’s page says it once there is an answer.';
 
 const message = (e: unknown) =>
   e instanceof ApiError
@@ -80,21 +78,15 @@ export function createWhoSees(options: () => WhoSeesOptions) {
     set(null);
   };
 
-  /** Does it, and has everything here say so. Fails when it wasn't done, or that isn't known. */
+  /** Fails when it wasn't done, or that isn't known. */
   const send = async (
-    { client, onAudience, onSettled }: WhoSeesOptions,
+    { client, change, onSettled }: WhoSeesOptions,
     { book, one, answer }: Pick<Asked, 'book' | 'one' | 'answer'>,
     what: EditionSharing,
   ) => {
     sending = true;
-    onAudience(book, one, 'unsure', 'sent');
     try {
-      const now = await changeWhoSees(client, one, what, answer?.mark);
-      onAudience(book, one, now);
-      return now;
-    } catch (e) {
-      onAudience(book, one, wasRefused(e) ? 'asBefore' : 'unsure');
-      throw e;
+      return await change([book.id], () => changeWhoSees(client, one, what, answer?.mark));
     } finally {
       sending = false;
       onSettled();

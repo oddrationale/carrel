@@ -1,14 +1,18 @@
 import type { PreviewRequest } from '@carrel/shared';
 import { expect, test } from 'vite-plus/test';
 import {
+  ApiError,
   askWhoWillSee,
+  booksAnswer,
   canShareOne,
   changedSince,
   changeWhoSees,
   createClient,
+  isGone,
   isLastShared,
   nobodyElseSees,
   showingOne,
+  wasRefused,
   type OneShared,
 } from '../src/index.js';
 
@@ -66,7 +70,11 @@ test('what is asked is the change that lets others see it', () => {
 });
 
 test('what is done is that change, with the mark of the answer that was agreed to', async () => {
-  const { client, sent } = against(() => [200, {}]);
+  // (As the server says it: what isn't so isn't there.)
+  const { client, sent } = against(({ path, body }) => {
+    const it = { id: path.split('/').at(-2) };
+    return [200, Object.values(body as object)[0] ? { ...it, ...(body as object) } : it];
+  });
   await changeWhoSees(client, file, 'share', 'm1');
   await changeWhoSees(client, file, 'show', 'm2');
   await changeWhoSees(client, item, 'share', 'm3');
@@ -139,4 +147,48 @@ test('the server’s refusals are told apart', async () => {
   expect(isLastShared(await says('last_shared'))).toBe(true);
   expect(changedSince(await says('last_shared'))).toBe(false);
   expect(changedSince(await says('changed'))).toBe(true);
+});
+
+test('only what Carrel itself answers says that it was done, or that it wasn’t', async () => {
+  const change = (status: number, body: unknown, what: 'share' | 'keep' | 'hide' = 'share') =>
+    changeWhoSees(against(() => [status, body]).client, file, what, 'm').then(
+      () => 'done',
+      (e: unknown) => (wasRefused(e) ? 'refused' : 'not known'),
+    );
+  expect(await change(200, { id: 'e1', shared: true })).toBe('done');
+  expect(await change(200, { id: 'e1' }, 'keep')).toBe('done');
+  // Something in between, or about something else, or it isn't so.
+  for (const body of [{}, null, 'OK', { status: 'ok' }, { id: 'e2', shared: true }, { id: 'e1' }])
+    expect(await change(200, body), JSON.stringify(body)).toBe('not known');
+  expect(await change(200, { id: 'e1', shared: true }, 'keep')).toBe('not known');
+  expect(await change(200, { id: 'e1' }, 'hide')).toBe('not known');
+
+  const error = (code: string) => ({ error: { code, message: 'No.' } });
+  expect(await change(403, error('forbidden'))).toBe('refused');
+  expect(await change(409, error('last_shared'))).toBe('refused');
+  // (Its own words for what it can't say, and those of others.)
+  for (const [status, code] of [
+    [403, 'access_denied'],
+    [404, 'forbidden'],
+    [429, 'rate_limited'],
+    [500, 'internal'],
+    [502, 'not_found'],
+  ] as const)
+    expect(await change(status, error(code)), code).toBe('not known');
+  expect(await change(403, { message: 'Blocked' })).toBe('not known');
+});
+
+test('a book is gone, or shared, only when Carrel says so', () => {
+  expect(isGone(new ApiError(404, 'not_found', ''))).toBe(true);
+  expect(isGone(new ApiError(403, 'forbidden', ''))).toBe(true);
+  for (const [status, code] of [
+    [404, 'http_404'],
+    [403, 'blocked'],
+    [404, 'server_too_old'],
+    [0, 'network_error'],
+  ] as const)
+    expect(isGone(new ApiError(status, code, '')), code).toBe(false);
+  expect(booksAnswer({ failed: ['b'] }, ['a', 'b'])).toEqual({ failed: ['b'] });
+  for (const answer of [undefined, '', {}, { failed: 'no' }, { failed: ['c'] }])
+    expect(() => booksAnswer(answer, ['a', 'b'])).toThrow('Your server didn’t answer');
 });

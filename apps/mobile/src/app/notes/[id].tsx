@@ -1,9 +1,9 @@
 import {
   canShareOne,
   derivedKindLabel,
+  derivedSeenBy,
   derivedSharing,
   EDITION_SHARING,
-  isUnsure,
   othersProvenanceLine,
   provenanceLine,
 } from '@carrel/client';
@@ -21,8 +21,9 @@ import { TopBar } from '@/components/Screen';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { SheetAction } from '@/components/SheetAction';
 import { Text } from '@/components/Text';
-import { itemSeenBy, WhoSees } from '@/components/WhoSees';
+import { WhoSees } from '@/components/WhoSees';
 import { useWhoSees } from '@/components/WhoSeesSheet';
+import { useHowSure } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
@@ -48,6 +49,8 @@ export default function NotesScreen() {
   const book = useBook(item.data?.bookId);
   const d = item.data;
   const away = useAway();
+  const howSure = useHowSure();
+  const sure = !!d && !!book.data && howSure(d.bookId, [book.data, d]) === 'now';
   const whoSees = useWhoSees({ book: book.data });
   const [menuOpen, setMenuOpen] = useState(false);
   const sharing =
@@ -70,7 +73,7 @@ export default function NotesScreen() {
     Alert.alert(
       `Remove “${d.title}”?`,
       `${d.versions > 1 ? `All ${d.versions} versions are deleted.` : 'It’s deleted.'}${
-        (d.shared || isUnsure(d)) && (book.data?.shared || book.data?.sharedBy)
+        !sure || (d.shared && (book.data?.shared || book.data?.sharedBy))
           ? ' Others here who can read it now lose it too.'
           : ''
       } This can’t be undone.`,
@@ -130,7 +133,9 @@ export default function NotesScreen() {
                 .filter(Boolean)
                 .join(' · ')}
             </Text>
-            {book.data ? <WhoSees book={book.data} seen={itemSeenBy(book.data, d)} /> : null}
+            {book.data ? (
+              <WhoSees book={book.data} seen={derivedSeenBy(book.data, d)} by={d} />
+            ) : null}
             {history.length > 1 ? (
               <View className="flex-row items-center gap-2 pt-1">
                 <Text variant="caption" muted>
@@ -177,7 +182,7 @@ export default function NotesScreen() {
             <SheetAction
               icon={sharing === 'hide' ? 'eyeOff' : sharing === 'show' ? 'eye' : 'people'}
               label={EDITION_SHARING[sharing].label}
-              disabled={away || isUnsure(d)}
+              disabled={away || !sure}
               onPress={() => {
                 setMenuOpen(false);
                 whoSees.change({ type: 'item', id: d.id }, sharing);

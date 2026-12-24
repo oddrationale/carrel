@@ -1,0 +1,96 @@
+/** Part of run.ts: what agents are told in other words than before. */
+
+/** The answer of the version before in the new words, by tool. All the rest of the answer must still be the same. */
+export interface Reworded {
+  old: (text: string) => string;
+  /** For what the old answer didn't say: leaves it out of the new one */
+  now?: (text: string) => string;
+}
+
+const each =
+  (...changes: ((text: string) => string)[]) =>
+  (text: string) =>
+    changes.reduce((t, change) => change(t), text);
+
+// Since 0.16 ids are short, but for those in links and of jobs. (Two books whose ids begin alike would show here.)
+const short = (text: string) =>
+  text.replace(
+    /https?:\S+|job_id: \S+|([0-9a-f]{8})(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g,
+    (all: string, start?: string) => start ?? all,
+  );
+/** Only in the lines above a text of the user's or a book's */
+const shortAbove = (text: string) => {
+  const [head, ...rest] = text.split('\n\n');
+  return [short(head!), ...rest].join('\n\n');
+};
+// A book has its id in front.
+const books = (text: string) =>
+  text.replace(/^( *)- (“[^”]*” by .*) · book_id: ([0-9a-f]{8})/gm, '$1[$3] $2');
+const noDeckId = (text: string) => text.replace(/ · deck_id: \S+/g, '');
+/** It says how many more there are. `total` finds how many there are in all. */
+const more = (total: RegExp) => (text: string) =>
+  text.replace(/^More: call again with offset=(\d+)\.$/m, (_, end: string) => {
+    const all = Number(total.exec(text)![1]!.replaceAll(',', ''));
+    return `${(all - Number(end)).toLocaleString('en-US')} more: call again with offset=${end}.`;
+  });
+/** What is being read isn't among what is new a second time. */
+const onlyOnce = (text: string) => {
+  const [head, list] = text.split('\nRecently added:\n');
+  if (!list) return text;
+  const [added, ...rest] = list.split('\n\n');
+  const fresh = added!.split('\n').filter((l) => !head!.includes(l));
+  return `${head}\nRecently added:\n${[fresh.join('\n') || 'Nothing yet.', ...rest].join('\n\n')}`;
+};
+const IN_REVIEW = 'in review';
+const cards = (text: string) =>
+  text
+    .replace(/due today\. (http\S+)$/m, 'due today. Each has its card_id in front. $1')
+    .replace(
+      /^- Q: ([^]*?)\n  A: ([^]*?)\n  (.*?)(new|learning|review|relearning)( · suspended)? · card_id: ([0-9a-f]{8})$/gm,
+      (_, q, a, from, state, aside, id) =>
+        `[${id}] ${q}\n  → ${a}\n  ${from}${aside ? 'suspended' : state === 'new' ? 'new' : IN_REVIEW}`,
+    );
+
+export const NEW_WORDS: Record<string, Reworded> = {
+  // (Since there are shelves of the shared library, 0.10, it says whose these are.)
+  'tool library_overview': {
+    old: each(
+      (t) => t.replace(/^Shelves:$/m, 'The user’s own shelves, which only they see:'),
+      short,
+      books,
+      onlyOnce,
+    ),
+  },
+  'tool list_shelves': {
+    old: each(
+      (t) => (t.startsWith('- ') ? `The user’s own shelves, which only they see:\n${t}` : t),
+      short,
+    ),
+  },
+  'tool list_authors': { old: short },
+  'tool list_decks': { old: each(noDeckId, short) },
+  'tool list_books': { old: each(short, books, more(/^([\d,]+) books?/)) },
+  'tool search_library': { old: each(short, books, more(/^Passages \(.* of (\d+)/m)) },
+  'tool get_book': {
+    old: each((t) => t.replace(/^Shelves: /m, 'On the user’s own shelves: '), noDeckId, short),
+  },
+  'tool get_contents': {
+    old: each(short, (t) =>
+      t.replace(
+        'These numbers count every section, front matter included. Use them in tool calls; call chapters by their names with the user.',
+        'The numbers are for tool calls and count every section. With the user, call chapters by their names.',
+      ),
+    ),
+  },
+  'tool read_text': { old: shortAbove },
+  'tool get_notes': { old: shortAbove },
+  // It says of each card when it is due.
+  'tool get_deck': {
+    old: each(short, cards, more(/^“[^”]*”: ([\d,]+) cards?/)),
+    now: (t) => t.replace(/(due now|not due until [\d-]+)$/gm, IN_REVIEW),
+  },
+  // The link to a book is left out where nothing is cited.
+  'tool job_status': {
+    old: each(short, books, (t) => t.replace(/\nIn the app: \S+\/books\/\S+$/, '')),
+  },
+};

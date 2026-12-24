@@ -50,6 +50,7 @@ import { runLibraryJob } from '../src/services/library-jobs.js';
 import { MARK, sound } from './full-library.js';
 import { epub } from './make-epub.js';
 import { system } from './people.js';
+import { idIn } from './id-in.js';
 
 let added: Added;
 const NIGHTS = `${MARK} Nights`;
@@ -294,7 +295,7 @@ describe('adding to a book that someone shares', () => {
       title: 'Mine alone',
       preferred: true,
     });
-    const id = /edition_id: ([0-9a-f-]+)/.exec(text)![1]!;
+    const id = await idIn(ctx.sql, 'edition', text);
     expect((await finds(asOther, library.other)).files).toEqual(['Mine alone', DAYS]);
     for (const as of [asOwner, asThird]) {
       expect((await finds(as, library.other)).files).toEqual([DAYS]);

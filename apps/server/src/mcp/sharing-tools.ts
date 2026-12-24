@@ -24,7 +24,7 @@ import { cleanNames } from '../lib/names.js';
 import { agreedCode, asQuestion, callFirst } from './agree.js';
 import { REPLACES, writeTool, type ToolEnv } from './env.js';
 import { quoted } from './format.js';
-import { bookId, uuid } from './read-tools.js';
+import { bookId, anId } from './read-tools.js';
 
 /** What leaves someone's choice the way it was before it. */
 const UNDO: Record<EditionSharing, EditionSharing> = {
@@ -93,8 +93,8 @@ export function registerSharingTools(env: ToolEnv) {
         'Each can be undone with its opposite while the book is shared. To share a book, or stop: set_book_sharing. ' +
         callFirst,
       input: z.object({
-        edition_id: uuid.optional().describe('An edition_id from get_book'),
-        item_id: uuid.optional().describe('An item_id from get_book, for a summary or notes'),
+        edition_id: anId.optional().describe('An edition_id from get_book'),
+        item_id: anId.optional().describe('An item_id from get_book, for a summary or notes'),
         to: z.enum(['share', 'keep', 'hide', 'show']),
         code: agreedCode,
       }),

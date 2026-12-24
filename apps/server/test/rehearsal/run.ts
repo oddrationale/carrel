@@ -42,6 +42,7 @@ import { TOKEN_PREFIX } from '../../src/services/tokens.js';
 import { startPostgres, type ThrowawayPostgres } from '../postgres.js';
 import type { Answers, Questions } from './ask.js';
 import { addOthers, addSomeone, makeLibrary } from './made-up.js';
+import { NEW_WORDS } from './words.js';
 
 const SERVER = path.resolve(import.meta.dirname, '../..');
 const ROOT = path.resolve(SERVER, '../..');
@@ -478,15 +479,18 @@ async function questions(sql: postgres.Sql, me: string, books: number) {
     ...decks.flatMap((d) => [`/decks/${d}`, `/review/next?deckId=${d}`]),
   ];
   const tools: Questions['tools'] = [
-    ...['library_overview', 'list_books', 'list_authors', 'list_shelves', 'list_decks'].map(
-      (name) => ({ name, args: {} }),
-    ),
+    ...['library_overview', 'list_authors', 'list_shelves', 'list_decks'].map((name) => ({
+      name,
+      args: {},
+    })),
+    // (How many they give by themselves differs.)
+    { name: 'list_books', args: { limit: 100 } },
     { name: 'list_books', args: { limit: 100, offset: 100 } },
     ...words.map((query) => ({ name: 'search_library', args: { query } })),
     ...some.slice(0, 100).flatMap((book_id) => [
       { name: 'get_book', args: { book_id } },
       { name: 'get_contents', args: { book_id } },
-      { name: 'get_deck', args: { book_id } },
+      { name: 'get_deck', args: { book_id, limit: 200 } },
       { name: 'read_text', args: { book_id, chapter: 1 } },
     ]),
     ...derived.slice(0, 100).map((d) => ({ name: 'get_notes', args: { item_id: d.id } })),
@@ -604,29 +608,24 @@ const NEW_FIELDS = [
   'act POST /review/:id → .body.review',
 ];
 
-/**
- * What agents are told in other words than before, by tool: the old answer in the new words. All the rest of the
- * answer must still be the same.
- */
-const NEW_WORDS: Record<string, (old: string) => string> = {
-  // Since there are shelves of the shared library (0.10.0), it says whose these are.
-  'tool library_overview': (old) =>
-    old.replace(/^Shelves:$/m, 'The user’s own shelves, which only they see:'),
-  'tool list_shelves': (old) =>
-    old.startsWith('- ') ? `The user’s own shelves, which only they see:\n${old}` : old,
-  'tool get_book': (old) => old.replace(/^Shelves: /m, 'On the user’s own shelves: '),
-};
-
 /** What else this version answers differently on purpose, by question and field: what the old value is now. */
 const NEW_VALUES: Record<string, (old: unknown) => unknown> = {};
+
+/** For what each version made anew */
+const NEW_ID = '00000000-0000-4000-8000-000000000000';
 
 function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: Set<string>) {
   const all = Object.keys(was);
   // (What each version made anew has an id of its own, and a cover's address says when the book was changed.)
+  // (Agents get the start of an id.)
+  const starts = new Set([...(known ?? [])].map((id) => id.slice(0, 8)));
   const sameNew = (a: Answers) =>
     JSON.parse(
       JSON.stringify(a)
-        .replace(UUID, (id) => (known!.has(id) ? id : 'a new one'))
+        .replace(UUID, (id) => (known!.has(id) ? id : NEW_ID))
+        .replace(/(\[|_id: )([0-9a-f]{8})(?![0-9a-f-])/g, (all, before, id) =>
+          starts.has(id) ? all : `${before}${NEW_ID.slice(0, 8)}`,
+        )
         .replace(/(\/cover\?v=)\d+/g, '$1'),
     ) as Answers;
   if (known) [was, is] = [sameNew(was), sameNew(is)];
@@ -635,15 +634,16 @@ function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: S
   const found = new Map<string, { count: number; first: string }>();
   const added = new Set<string>();
   for (const q of all) {
-    const [asked, b] = [was[q], is[q]] as [
+    const [asked, now] = [was[q], is[q]] as [
       { status: number; body: unknown },
       { status: number; body: unknown },
     ];
-    let a = asked;
-    const reword = NEW_WORDS[kindOf(q)];
+    let [a, b] = [asked, now];
+    const words = NEW_WORDS[kindOf(q)];
     // (When the version before says it in the new words already, there is nothing to change.)
-    if (reword && typeof a.body === 'string' && a.body !== b.body) {
-      a = { ...a, body: reword(a.body) };
+    if (words && typeof a.body === 'string' && typeof b.body === 'string' && a.body !== b.body) {
+      a = { ...a, body: words.old(a.body) };
+      if (words.now) b = { ...b, body: words.now(b.body as string) };
       if (a.body !== asked.body) added.add(`${kindOf(q)}, in other words`);
     }
     const d = differences(settle(a), settle(b)).filter((x) => {
@@ -676,7 +676,7 @@ function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: S
   }
   if (found.size)
     say(
-      `          Is this on purpose? Then list it in ${path.relative(ROOT, import.meta.filename)}: a new field in NEW_FIELDS, other words for agents in NEW_WORDS, another value in NEW_VALUES. Otherwise a release with a database change stops right before going live.`,
+      `          Is this on purpose? Then list it in ${path.relative(ROOT, import.meta.filename)}: a new field in NEW_FIELDS, other words for agents in NEW_WORDS (words.ts), another value in NEW_VALUES. Otherwise a release with a database change stops right before going live.`,
     );
 }
 

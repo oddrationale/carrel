@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BooksOf, BookSort, type DerivedItem } from '@carrel/shared';
+import { BooksOf, BookSort, type Card, type DerivedItem } from '@carrel/shared';
 import {
   apartFromBook,
   audiobookChapters,
@@ -35,19 +35,19 @@ import {
   kindLabel,
   madeLine,
   othersMadeLine,
+  moreFrom,
   percent,
   plain,
   plainSnippet,
   quoted,
 } from './format.js';
 import { readTool, type ToolEnv } from './env.js';
+import { idOf } from './ids.js';
 import { workStatus } from './tasks.js';
 
-/** (It may come in capitals. The database gives them without, and they are compared.) */
-export const uuid = z.string().uuid().toLowerCase();
-export const bookId = uuid.describe(
-  'A book_id from list_books, search_library or library_overview',
-);
+/** An id as a tool gave it, nearly always a short one: see ids.ts, which checks it. */
+export const anId = z.string();
+export const bookId = anId.describe('A book’s id: what lists have in [brackets] before its title');
 const offset = z.number().int().min(0).default(0).describe('Skip this many (for the next page)');
 
 /** The furthest place reached in a book, 0..1. Excerpts and adaptations don't count. */
@@ -66,6 +66,16 @@ const placeNote = (furthest: number) =>
 /** A little past the saved place still counts as read: it is where the page or the sentence ends. */
 const MARGIN = 0.005;
 const past = (at: number, furthest: number) => furthest < 0.98 && at > furthest + MARGIN;
+
+/** When a card comes up. (How many new ones a day the user wants is in the count of those due.) */
+const whenDue = (c: Card) =>
+  c.suspended
+    ? 'suspended'
+    : c.state === 'new'
+      ? 'new'
+      : Date.parse(c.due) <= Date.now()
+        ? 'due now'
+        : `not due until ${c.due.slice(0, 10)}`;
 
 /** A link into the app. */
 const inApp = (link: string) => `In the app: ${link}`;
@@ -88,12 +98,14 @@ export function registerReadTools(env: ToolEnv) {
         studySummary(ctx),
         listShelves(ctx),
       ]);
+      const here = new Set(home.continue.map((b) => b.id));
+      const fresh = home.recentlyAdded.slice(0, 8).filter((b) => !here.has(b.id));
       return [
         `${count(home.total, 'book')} in the library${home.total > home.ownCount! ? `, ${home.total - home.ownCount!} of them shared by other people` : ''}.`,
         home.continue.length
           ? `\nReading or listening now:\n${home.continue.map(bookLine).join('\n')}`
           : '\nNothing in progress.',
-        `\nRecently added:\n${home.recentlyAdded.slice(0, 8).map(bookLine).join('\n') || 'Nothing yet.'}`,
+        `\nRecently added:\n${fresh.map(bookLine).join('\n') || 'Nothing yet.'}`,
         `\nFlashcards due today: ${study.due}`,
         shelves.length ? `\n${shelfLines(shelves)}` : '',
       ]
@@ -112,13 +124,13 @@ export function registerReadTools(env: ToolEnv) {
         'The library is the user’s own books and those that people on the server share with everyone.',
       input: z.object({
         query: z.string().max(200).optional().describe('Part of a title or author name'),
-        author_id: uuid.optional(),
-        shelf_id: uuid.optional(),
+        author_id: anId.optional(),
+        shelf_id: anId.optional(),
         whose: BooksOf.optional().describe(
           'mine: only the user’s own books; shared: only those everyone on the server sees',
         ),
         sort: BookSort.default('title'),
-        limit: z.number().int().min(1).max(100).default(50),
+        limit: z.number().int().min(1).max(100).default(25),
         offset,
       }),
     },
@@ -136,7 +148,7 @@ export function registerReadTools(env: ToolEnv) {
       const end = a.offset + r.items.length;
       return `${count(r.total, 'book')}${r.total > r.items.length ? `, showing ${a.offset + 1}–${end}` : ''}:\n${r.items
         .map(bookLine)
-        .join('\n')}${end < r.total ? `\nMore: call again with offset=${end}.` : ''}`;
+        .join('\n')}\n${moreFrom(end, r.total)}`.trim();
     },
   );
 
@@ -150,7 +162,10 @@ export function registerReadTools(env: ToolEnv) {
     },
     async () =>
       (await listAuthors(ctx))
-        .map((a) => `- ${plain(a.name)} (${count(a.bookCount, 'book')}) · author_id: ${a.id}`)
+        .map(
+          (a) =>
+            `- ${plain(a.name)} (${count(a.bookCount, 'book')}) · author_id: ${idOf('author', a.id)}`,
+        )
         .join('\n') || 'No authors yet.',
   );
 
@@ -183,7 +198,7 @@ export function registerReadTools(env: ToolEnv) {
           ? `Series: ${plain(b.series.name)}${b.series.index != null ? ` #${b.series.index}` : ''}`
           : '',
         sharingOf(b) && `Sharing: ${sharingOf(b)}`,
-        [`book_id: ${b.id}`, inApp(appLink.book(ctx, b.id))].join('\n'),
+        [`book_id: ${idOf('book', b.id)}`, inApp(appLink.book(ctx, b.id))].join('\n'),
         placeNote(b.furthest ?? 0),
         b.description ? `\nDescription: ${plain(b.description, 1500)}` : '',
         `\nEditions:\n${b.editions
@@ -196,7 +211,7 @@ export function registerReadTools(env: ToolEnv) {
           ? `\nRead-along pairs:\n${b.readAlongs
               .map(
                 (r) =>
-                  `- audiobook ${r.audioEditionId} with ebook ${r.ebookEditionId} (by ${r.granularity}, ${percent(r.coverage)} synced)`,
+                  `- audiobook ${idOf('edition', r.audioEditionId)} with ebook ${idOf('edition', r.ebookEditionId)} (by ${r.granularity}, ${percent(r.coverage)} synced)`,
               )
               .join('\n')}`
           : '',
@@ -204,7 +219,7 @@ export function registerReadTools(env: ToolEnv) {
           ? `\nSummaries and notes:\n${notes
               .map(
                 (d) =>
-                  `${noteLine(d)} · version ${d.version} · ${madeLine(d.provenance)}${readBy(d)} · item_id: ${d.id}`,
+                  `${noteLine(d)} · version ${d.version} · ${madeLine(d.provenance)}${readBy(d)} · item_id: ${idOf('note', d.id)}`,
               )
               .join('\n')}`
           : others.length
@@ -218,14 +233,14 @@ export function registerReadTools(env: ToolEnv) {
                   `shared by ${quoted(d.by.name)}`,
                   othersMadeLine(d.provenance),
                   d.hidden ? 'the user hid it from others' : '',
-                  `item_id: ${d.id}`,
+                  `item_id: ${idOf('note', d.id)}`,
                 ]
                   .filter(Boolean)
                   .join(' · '),
               )
               .join('\n')}`
           : '',
-        `\nFlashcards: ${b.deck.total} (${b.deck.due} due) · deck_id: ${b.deck.id}`,
+        `\nFlashcards: ${b.deck.total} (${b.deck.due} due)`,
         b.shelves.length
           ? `On the user’s own shelves: ${b.shelves.map((s) => quoted(s.name)).join(', ')}`
           : '',
@@ -250,7 +265,7 @@ export function registerReadTools(env: ToolEnv) {
         'Works on the ebook’s text, an audiobook’s transcript, or an audiobook’s own chapter list.',
       input: z.object({
         book_id: bookId,
-        edition_id: uuid.optional().describe('Defaults to the ebook the user reads'),
+        edition_id: anId.optional().describe('Defaults to the ebook the user reads'),
       }),
     },
     async (a) => {
@@ -279,7 +294,7 @@ export function registerReadTools(env: ToolEnv) {
         `Chapters of ${editionLine(e)}`,
         placeNote(furthest),
         ...(apart ? [apartNote(apart)] : []),
-        'These numbers count every section, front matter included. Use them in tool calls; call chapters by their names with the user.\n',
+        'The numbers are for tool calls and count every section. With the user, call chapters by their names.\n',
         ...chapters.map(
           (c) =>
             `${c.index}. ${plain(c.label) || '(untitled section)'} · ${count(c.characters, 'character')}, ${count(c.paragraphs, 'paragraph')}` +
@@ -302,7 +317,7 @@ export function registerReadTools(env: ToolEnv) {
         chapter: z.number().int().min(1).describe('Chapter number from get_contents'),
         from_paragraph: z.number().int().min(1).default(1),
         max_characters: z.number().int().min(500).max(40_000).default(20_000),
-        edition_id: uuid.optional().describe('Defaults to the ebook the user reads'),
+        edition_id: anId.optional().describe('Defaults to the ebook the user reads'),
       }),
     },
     async (a) => {
@@ -320,7 +335,7 @@ export function registerReadTools(env: ToolEnv) {
       const b = await seeBook(ctx, a.book_id);
       return [
         `${quoted(b.title)}, ${plain(c.label) || `section ${c.index}`} (chapter ${c.index} of ${chapters.length}), paragraphs ${first.n}–${last.n} of ${c.paragraphs}`,
-        `edition_id: ${e.id} · ${inApp(appLink.passage(ctx, e.id, first))}`,
+        `edition_id: ${idOf('edition', e.id)} · ${inApp(appLink.passage(ctx, e.id, first))}`,
         apart
           ? apartNote(apart)
           : past(c.start, furthest) && furthest > 0
@@ -355,7 +370,7 @@ export function registerReadTools(env: ToolEnv) {
         'use "quotes" for a phrase, OR, and -word to exclude. Each passage has a chapter and paragraph number to read around it with read_text, and a link that opens the app there.',
       input: z.object({
         query: z.string().trim().min(1).max(500),
-        book_id: uuid.optional().describe('Search inside one book'),
+        book_id: anId.optional().describe('Search inside one book'),
         limit: z.number().int().min(1).max(50).default(10),
         offset,
       }),
@@ -396,11 +411,11 @@ export function registerReadTools(env: ToolEnv) {
             `- ${quoted(p.bookTitle)}, ${plain(p.chapterLabel ?? '') || 'untitled section'}${w ? ` (chapter ${w.chapter}, paragraph ${w.n})` : ''}${p.audioMs !== undefined ? ` at ${clock(p.audioMs)}` : ''}` +
               `${apart.has(p.editionId) ? ` · from an ${apart.get(p.editionId)}` : w && f > 0 && past(w.at, f) ? ' · past the reader’s place' : ''}\n  ${plain(plainSnippet(p.snippet), 2000)}\n` +
               `  ${appLink.passage(ctx, p.editionId, { href: p.href, ...(w ? { text: w.text } : {}), ...(p.audioMs !== undefined ? { startMs: p.audioMs } : {}) })}\n` +
-              `  book_id: ${p.bookId} · edition_id: ${p.editionId}`,
+              `  book_id: ${idOf('book', p.bookId)} · edition_id: ${idOf('edition', p.editionId)}`,
           );
         }
         const end = a.offset + r.passages.length;
-        if (end < total) out.push(`More: call again with offset=${end}.`);
+        if (end < total) out.push(moreFrom(end, total));
       }
       return out.join('\n');
     },
@@ -414,7 +429,7 @@ export function registerReadTools(env: ToolEnv) {
       description:
         'The text of a summary, chapter notes, study guide or other item saved with a book.',
       input: z.object({
-        item_id: uuid.describe('An item_id from get_book'),
+        item_id: anId.describe('An item_id from get_book'),
         version: z.number().int().min(1).optional().describe('An older version'),
       }),
     },
@@ -432,7 +447,7 @@ export function registerReadTools(env: ToolEnv) {
               .filter(Boolean)
               .join(' · ')
           : `${kindLabel(d.kind)}: ${quoted(d.title)} · version ${d.shown} of ${d.version} · ${madeLine(provenance)}`,
-        `book_id: ${d.bookId} · ${inApp(appLink.item(ctx, d.bookId, d.id))}`,
+        `book_id: ${idOf('book', d.bookId)} · ${inApp(appLink.item(ctx, d.bookId, d.id))}`,
         ...(d.by
           ? [
               placeNote(await furthestOf(env, d.bookId)),
@@ -477,7 +492,7 @@ export function registerReadTools(env: ToolEnv) {
       (await listDecks(ctx))
         .map(
           (d) =>
-            `- ${quoted(d.bookTitle ?? d.title)}: ${count(d.total, 'card')}, ${d.due} due, ${d.new} new · deck_id: ${d.id} · book_id: ${d.bookId}`,
+            `- ${quoted(d.bookTitle ?? d.title)}: ${count(d.total, 'card')}, ${d.due} due, ${d.new} new · book_id: ${idOf('book', d.bookId)}`,
         )
         .join('\n') || 'No flashcards yet.',
   );
@@ -491,7 +506,7 @@ export function registerReadTools(env: ToolEnv) {
         'The flashcards of one book, so new cards don’t repeat them and existing ones can be improved.',
       input: z.object({
         book_id: bookId,
-        limit: z.number().int().min(1).max(200).default(100),
+        limit: z.number().int().min(1).max(200).default(25),
         offset,
       }),
     },
@@ -500,12 +515,12 @@ export function registerReadTools(env: ToolEnv) {
       const page = cards.slice(a.offset, a.offset + a.limit);
       const end = a.offset + page.length;
       return [
-        `${quoted(deck.bookTitle ?? deck.title)}: ${count(deck.total, 'card')}, ${deck.due} due today. ${appLink.deck(ctx, deck.id)}`,
+        `${quoted(deck.bookTitle ?? deck.title)}: ${count(deck.total, 'card')}, ${deck.due} due today. Each has its card_id in front. ${appLink.deck(ctx, deck.id)}`,
         ...page.map(
           (c) =>
-            `- Q: ${c.question}\n  A: ${c.answer}\n  ${[c.source && plain(c.source.label), c.state, c.suspended ? 'suspended' : ''].filter(Boolean).join(' · ')} · card_id: ${c.id}`,
+            `[${idOf('card', c.id)}] ${c.question}\n  → ${c.answer}\n  ${[c.source && plain(c.source.label), whenDue(c)].filter(Boolean).join(' · ')}`,
         ),
-        end < cards.length ? `More: call again with offset=${end}.` : '',
+        moreFrom(end, cards.length),
       ]
         .filter(Boolean)
         .join('\n');
@@ -523,7 +538,7 @@ export function registerReadTools(env: ToolEnv) {
         'Audio that a newer recording replaced comes last, as long as it’s kept. ' +
         'Also a work file for scripts, as JSON: an ebook’s numbered paragraphs, or an audiobook’s tracks, chapters and transcript.',
       input: z.object({
-        edition_id: uuid,
+        edition_id: anId,
         limit: z.number().int().min(1).max(100).default(25),
         offset,
       }),
@@ -556,7 +571,7 @@ export function registerReadTools(env: ToolEnv) {
       title: 'Check a job',
       description:
         'How a job started by another tool is going (adding a large book or audiobook, a library scan, a backup), and its result. A finished scan names the books it added.',
-      input: z.object({ job_id: uuid }),
+      input: z.object({ job_id: anId }),
     },
     async (a) => {
       const w = await workStatus(ctx, a.job_id);

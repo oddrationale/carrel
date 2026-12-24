@@ -25,6 +25,7 @@ import {
   startWorld,
   stopWorld,
   use,
+  short,
 } from './access-world.js';
 import { inTurn } from './added-world.js';
 import { MARK } from './full-library.js';
@@ -77,7 +78,7 @@ describe('the trash', () => {
     expect(words).not.toContain('share');
 
     const said = await agreed('move_to_trash', { book_ids: [library.book] });
-    expect(said).toContain(`restore_from_trash with book_ids: ${library.book}`);
+    expect(said).toContain(`restore_from_trash with book_ids: ${short(library.book)}`);
     expect(await titles()).toEqual([`${MARK} Days`]);
     expect(await lastChange()).toMatchObject({
       tool: 'move_to_trash',
@@ -165,7 +166,7 @@ describe('the trash', () => {
     }
     expect(said).toMatch(summary);
     expect(said).toMatch(new RegExp(left.source.replace('Lost', `${MARK} Lost`)));
-    expect(said.split('Not done:')[0]).not.toContain(library.trashed);
+    expect(said.split('Not done:')[0]).not.toContain(short(library.trashed));
     const change = JSON.stringify(await lastChange());
     expect(change).toMatch(summary);
     expect(change).toContain('Days');
@@ -233,8 +234,8 @@ describe('editions', () => {
     expect(words).not.toContain('Everyone else');
 
     const said = await agreed('remove_edition', { edition_id: library.ebook });
-    expect(said).not.toContain(`edition_id: ${library.ebook}`);
-    expect(said).toContain(`edition_id: ${library.audiobook}`);
+    expect(said).not.toContain(`edition_id: ${short(library.ebook)}`);
+    expect(said).toContain(`edition_id: ${short(library.audiobook)}`);
     const book = await asOwner('GET', `/books/${library.book}`);
     expect(book.derived.map((d: any) => d.title)).not.toContain('The first chapter');
     expect(await lastChange()).toMatchObject({ tool: 'remove_edition', bookId: library.book });
@@ -280,7 +281,7 @@ describe('what needs a look', () => {
     await look('unreadable', {});
     const said = await says('list_needs_a_look');
     expect(said).toMatch(/^5 things need a look/);
-    expect(said).toContain(`remove_edition with edition_id ${library.extra}`);
+    expect(said).toContain(`remove_edition with edition_id ${short(library.extra)}`);
     expect(said).toContain('settle_needs_a_look with same_book');
     expect(said).toContain('update_book');
     // The apps are told which copy too, and only for a copy.
@@ -318,7 +319,7 @@ describe('what needs a look', () => {
     const item_id = await look('duplicate', copy);
     const before = await rows();
     await expect(agreed('settle_needs_a_look', { item_id, as: 'same_book' })).rejects.toThrow(
-      `remove_edition with edition_id ${library.extra}`,
+      `remove_edition with edition_id ${short(library.extra)}`,
     );
     expect(await rows()).toEqual(before);
     await says('settle_needs_a_look', { item_id, as: 'leave_as_is' });

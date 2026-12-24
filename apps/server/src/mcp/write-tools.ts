@@ -64,10 +64,11 @@ import {
   mustAgree,
   named,
   STAYS_WITH_THEM,
-  takenOutAgain,
+  toUndoJoining,
   which,
 } from './agree.js';
 import { bookLine, count, editionLine, kindLabel, plain, quoted } from './format.js';
+import { idOf } from './ids.js';
 import {
   ADDS,
   noteChange,
@@ -78,7 +79,7 @@ import {
   writeTool,
   type ToolEnv,
 } from './env.js';
-import { base, bookId, uuid } from './read-tools.js';
+import { base, bookId, anId } from './read-tools.js';
 import type { ServerContext } from '@modelcontextprotocol/server';
 
 const model = z
@@ -119,7 +120,7 @@ const extent = z
       'companion: something that goes with the book, such as a workbook. ' +
       'Only places in the full book count as the reader’s place, and the others don’t open by default',
   );
-const uploadId = uuid.describe('The id an upload answered with (see create_upload_link)');
+const uploadId = anId.describe('The id an upload answered with (see create_upload_link)');
 
 export function registerWriteTools(env: ToolEnv) {
   const { ctx, who } = env;
@@ -135,7 +136,7 @@ export function registerWriteTools(env: ToolEnv) {
         'Cards are plain text, without Markdown. Cards whose question is already in the deck are skipped.',
       input: z.object({
         book_id: bookId,
-        edition_id: uuid
+        edition_id: anId
           .optional()
           .describe('The edition the chapter numbers refer to; defaults to the one read_text uses'),
         cards: z
@@ -195,7 +196,7 @@ export function registerWriteTools(env: ToolEnv) {
         `Added ${count(ids.length, 'card')} to ${book}.${skipped ? ` Skipped ${skipped} already in the deck.` : ''}`,
         `${count(deck.total, 'card')} in the deck, ${deck.due} due today.`,
         `View the deck: ${appLink.deck(ctx, deck.id)}`,
-        ids.length ? `card_ids: ${ids.join(', ')}` : '',
+        ids.length ? `card_ids: ${ids.map((id) => idOf('card', id)).join(', ')}` : '',
       ]
         .filter(Boolean)
         .join('\n');
@@ -210,7 +211,7 @@ export function registerWriteTools(env: ToolEnv) {
       description:
         'Reword a flashcard, or suspend it so it stops coming up. The review schedule is kept.',
       input: z.object({
-        card_id: uuid.describe('A card_id from get_deck'),
+        card_id: anId.describe('A card_id from get_deck'),
         question: z.string().trim().min(1).max(10_000).optional(),
         answer: z.string().trim().min(1).max(10_000).optional(),
         suspended: z.boolean().optional(),
@@ -251,7 +252,7 @@ export function registerWriteTools(env: ToolEnv) {
       const s = await createShelf(ctx, a.name, a.shared);
       await noteChange(env, 'create_shelf', `Made ${theShelf(s)}`);
       return [
-        `Made ${theShelf(s)}. shelf_id: ${s.id}`,
+        `Made ${theShelf(s)}. shelf_id: ${idOf('shelf', s.id)}`,
         s.shared
           ? 'Everyone on this server sees it, and can put shared books on it and take them off. Only the user and whoever runs the server can rename or delete it.'
           : 'Only the user sees it.',
@@ -266,10 +267,10 @@ export function registerWriteTools(env: ToolEnv) {
     if (!s) throw notFound('Shelf not found.');
     return s;
   };
-  const shelfId = uuid.describe('A shelf_id from list_shelves');
+  const shelfId = anId.describe('A shelf_id from list_shelves');
   const shelfBooks = z.object({
     shelf_id: shelfId,
-    book_ids: z.array(uuid).min(1).max(SHELF_ADD_MAX),
+    book_ids: z.array(anId).min(1).max(SHELF_ADD_MAX),
   });
 
   writeTool(
@@ -392,10 +393,10 @@ export function registerWriteTools(env: ToolEnv) {
         `Deleted ${theShelf(shelf)}.${books.length ? ' The books that were on it are as they were.' : ''}`,
         'Recent changes in the app (Settings, Connections) says what was on it.',
         calls.length
-          ? `To make it again: create_shelf${shelf.shared ? ' with shared: true' : ''}, then add_to_shelf with book_ids: ${calls.map((ids) => ids.join(', ')).join('\nand once more with book_ids: ')}`
+          ? `To make it again: create_shelf${shelf.shared ? ' with shared: true' : ''}, then add_to_shelf with book_ids: ${calls.map((ids) => ids.map((id) => idOf('book', id)).join(', ')).join('\nand once more with book_ids: ')}`
           : '',
         trashed.length
-          ? `${trashed.length === 1 ? 'One book on it is' : `${trashed.length} books on it are`} in the trash. restore_from_trash has to put ${trashed.length === 1 ? 'it' : 'them'} back before add_to_shelf takes ${trashed.length === 1 ? 'it' : 'them'}:\n${trashed.map((b) => `${quoted(b.title)} (book_id: ${b.id})`).join('\n')}`
+          ? `${trashed.length === 1 ? 'One book on it is' : `${trashed.length} books on it are`} in the trash. restore_from_trash has to put ${trashed.length === 1 ? 'it' : 'them'} back before add_to_shelf takes ${trashed.length === 1 ? 'it' : 'them'}:\n${trashed.map((b) => `${quoted(b.title)} (book_id: ${idOf('book', b.id)})`).join('\n')}`
           : '',
       ]
         .filter(Boolean)
@@ -474,7 +475,7 @@ export function registerWriteTools(env: ToolEnv) {
         ),
         title: z.string().trim().min(1).max(500).describe('e.g. "Chapter 3: notes"'),
         markdown: z.string().min(1).max(500_000),
-        edition_id: uuid.optional().describe('The edition you read; defaults to the ebook'),
+        edition_id: anId.optional().describe('The edition you read; defaults to the ebook'),
         ...chaptersOf,
         model,
         cost_usd: cost,
@@ -499,7 +500,7 @@ export function registerWriteTools(env: ToolEnv) {
         `Saved ${kindLabel(d.kind)}: ${quoted(d.title)}`,
         a.book_id,
       );
-      return `Saved ${quoted(d.title)}.\nRead it: ${appLink.item(ctx, a.book_id, d.id)}\nitem_id: ${d.id}`;
+      return `Saved ${quoted(d.title)}.\nRead it: ${appLink.item(ctx, a.book_id, d.id)}\nitem_id: ${idOf('note', d.id)}`;
     },
   );
 
@@ -512,7 +513,7 @@ export function registerWriteTools(env: ToolEnv) {
         'Save a new version of a summary or notes. The old version is kept, and the user can go back to it. ' +
         'When the user shares it with others, they get the new version, so then nothing is saved at first: call it without a code before you ask the user, and the answer is what to show them.',
       input: z.object({
-        item_id: uuid.describe('An item_id from get_book'),
+        item_id: anId.describe('An item_id from get_book'),
         markdown: z.string().min(1).max(500_000),
         title: z.string().trim().min(1).max(500).optional(),
         model,
@@ -562,7 +563,7 @@ export function registerWriteTools(env: ToolEnv) {
       description:
         'Rename an edition, set its narrators, say that it’s only an excerpt, an adaptation or a companion of the book, or choose it as the one that opens when the user reads or listens.',
       input: z.object({
-        edition_id: uuid,
+        edition_id: anId,
         title: z.string().trim().min(1).max(500).optional(),
         narrators: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
         preferred: z
@@ -597,7 +598,7 @@ export function registerWriteTools(env: ToolEnv) {
         'When joining would change who sees a book, nothing is done until the user agreed to that.',
       input: z.object({
         book_id: bookId.describe('The book to move them into'),
-        from_book_ids: z.array(uuid).min(1).max(100).describe('The books to move'),
+        from_book_ids: z.array(anId).min(1).max(100).describe('The books to move'),
         as: z
           .enum(['companion', 'excerpt', 'adaptation', 'same_book'])
           .default('companion')
@@ -629,9 +630,8 @@ export function registerWriteTools(env: ToolEnv) {
         'Moved.',
         ...keptFromOthers(b),
         ...shelves,
-        takenOutAgain(b),
+        toUndoJoining,
         ...b.editions.map((e) => editionLine(e, b)),
-        `In the app: ${appLink.book(ctx, b.id)}`,
       ].join('\n');
     },
   );
@@ -644,7 +644,7 @@ export function registerWriteTools(env: ToolEnv) {
       description:
         'Take an edition out of a book and make it a book of its own, with the title, authors and cover it had if it was one before. A book’s only edition can’t be taken out. ' +
         'Its read-along with an edition that stays is deleted for good, and when someone else sees it too, they won’t any more: then nothing is done until the user agreed to that. To undo it, use move_into_book, which doesn’t bring those back.',
-      input: z.object({ edition_id: uuid, code: agreedCode }),
+      input: z.object({ edition_id: anId, code: agreedCode }),
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
@@ -653,7 +653,7 @@ export function registerWriteTools(env: ToolEnv) {
         if (q) mustAgree(env, 'separate_edition', a.code, q);
       });
       await noteChange(env, 'separate_edition', `Made ${byline(b)} a book of its own`, b.id);
-      return `Done.\n${bookLine(b)}\nIn the app: ${appLink.book(ctx, b.id)}`;
+      return `Done.\n${bookLine(b)}`;
     },
   );
 
@@ -699,13 +699,7 @@ export function registerWriteTools(env: ToolEnv) {
     await noteChange(env, tool, summary, id);
     const e = await getEdition(ctx, r.editionId);
     const [book] = await summariesByIds(ctx, [id]);
-    return [
-      `${summary}.`,
-      editionLine(e),
-      whoSees(book, e),
-      await laterChapters(ctx, r, e),
-      `In the app: ${appLink.book(ctx, id)}`,
-    ]
+    return [`${summary}.`, editionLine(e), whoSees(book, e), await laterChapters(ctx, r, e)]
       .filter(Boolean)
       .join('\n');
   };
@@ -834,7 +828,7 @@ export function registerWriteTools(env: ToolEnv) {
           .describe(
             'Each audio file is one chapter, so a chapter can later be replaced on its own',
           ),
-        made_from_edition_id: uuid
+        made_from_edition_id: anId
           .optional()
           .describe('The edition it was made from, e.g. the ebook a narration reads'),
         origin: z
@@ -889,7 +883,7 @@ export function registerWriteTools(env: ToolEnv) {
         'Read-along, the transcript and the listening place move to the new times. ' +
         'When others see the audiobook, nothing is added until the user agreed to that, once for each audiobook: send the same code with its later chapters.',
       input: z.object({
-        edition_id: uuid.describe('An audiobook edition'),
+        edition_id: anId.describe('An audiobook edition'),
         chapters: z
           .array(
             z.object({
@@ -959,8 +953,8 @@ export function registerWriteTools(env: ToolEnv) {
         '{"granularity": "phrase" or "paragraph", "coverage": 0–1 (share of the text synced), "spans": [{"href", "para", "start"?, "end"?, "startMs", "endMs"}]}. ' +
         'href and para are the ebook’s document and paragraph index (from 0) in it; start and end are character offsets for phrases; times are whole-audiobook.',
       input: z.object({
-        audiobook_edition_id: uuid,
-        ebook_edition_id: uuid,
+        audiobook_edition_id: anId,
+        ebook_edition_id: anId,
         upload_id: uploadId,
         ...audioProvenance,
       }),
@@ -979,7 +973,7 @@ export function registerWriteTools(env: ToolEnv) {
       });
       await discardUpload(ctx, a.upload_id);
       await noteChange(env, 'add_read_along', 'Added read-along', d.bookId);
-      return `Added read-along with ${count(doc.spans.length, 'span')} (version ${d.version}).\nIn the app: ${appLink.book(ctx, d.bookId)}`;
+      return `Added read-along with ${count(doc.spans.length, 'span')} (version ${d.version}).`;
     },
   );
 
@@ -994,7 +988,7 @@ export function registerWriteTools(env: ToolEnv) {
         'wordsMs is when each whitespace-separated word of text starts, in ms from the line’s start (it makes read-along exact). ' +
         'It replaces a transcript that’s already there, so include every line.',
       input: z.object({
-        audiobook_edition_id: uuid,
+        audiobook_edition_id: anId,
         upload_id: uploadId,
         language: z.string().max(20).optional().describe('e.g. "en"'),
         ...audioProvenance,

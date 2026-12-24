@@ -17,6 +17,7 @@ import { recordActivity, type TokenIdentity } from '../services/tokens.js';
 import { HttpError } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { plain } from './format.js';
+import { withShortIds, withWholeIds, type TakesIds } from './ids.js';
 
 export interface ToolEnv {
   /** Works for the person whose token it is */
@@ -43,6 +44,8 @@ interface ToolSpec<I extends z.ZodObject> {
    * where they told it not to ask for this server (https://code.claude.com/docs/en/mcp). Other apps go by the labels.
    */
   asksEveryTime?: true;
+  /** For an argument whose id is of something else than its name says (ids.ts) */
+  takes?: TakesIds;
 }
 
 /**
@@ -77,6 +80,15 @@ type Handler<I extends z.ZodObject> = (
 /** What each tool needs, as it said when it was registered (test/access-declared.test.ts looks). */
 export const toolNeeds = new Map<string, Needs>();
 
+/** An answer as it goes out. (That a task was made is one too, which has to stay the very same: it has no text.) */
+async function sent(ctx: PersonCtx, r: CallToolResult): Promise<CallToolResult> {
+  if (!r.content?.length) return r;
+  const content = [];
+  for (const c of r.content)
+    content.push(c.type === 'text' ? { ...c, text: await withShortIds(ctx, c.text) } : c);
+  return { ...r, content };
+}
+
 /** Registers a tool if this token may use it: one that can't be used isn't listed. */
 function register<I extends z.ZodObject>(
   env: ToolEnv,
@@ -101,12 +113,14 @@ function register<I extends z.ZodObject>(
     // The SDK types callbacks by the schema's inferred output, which TypeScript can't follow through a generic.
     (async (args: z.output<I>, sctx: ServerContext) => {
       try {
-        const out = await handler(args, sctx);
-        return typeof out === 'string' ? text(out) : out;
+        const out = await handler(await withWholeIds(env.ctx, args, spec.takes), sctx);
+        return await sent(env.ctx, typeof out === 'string' ? text(out) : out);
       } catch (e) {
         // (Their words may have names in them. Only a question has lines of its own, with names that are clean: agree.ts.)
-        if (e instanceof HttpError)
-          return failed(e.code === ASK_FIRST ? e.message : plain(e.message, 2000));
+        if (e instanceof HttpError) {
+          const said = await withShortIds(env.ctx, e.message);
+          return failed(e.code === ASK_FIRST ? said : plain(said, 2000));
+        }
         if ((e as { code?: string }).code === '22P02') return failed('That id isn’t valid.');
         log.error('mcp tool failed', {
           tool: name,

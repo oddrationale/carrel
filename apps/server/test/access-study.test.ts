@@ -28,6 +28,7 @@ import {
 import { addTo } from './added-world.js';
 import { addNarration, MARK } from './full-library.js';
 import { system, type TestPerson } from './people.js';
+import { idIn } from './id-in.js';
 
 const NOBODY = '00000000-0000-0000-0000-000000000000';
 type As = typeof asOwner;
@@ -460,7 +461,7 @@ describe('notes on a book someone shared', () => {
       markdown: 'Short.',
       from_chapter: 1,
     });
-    const agents = /item_id: ([0-9a-f-]+)/.exec(saved)![1]!;
+    const agents = await idIn(ctx.sql, 'item', saved);
     expect(await everything(ids.other)).toEqual(before);
     expect(await whoSees(pips, 'Pip’s view')).toEqual(['other']);
     expect(await whoSees(agents, 'Pip’s agent’s view')).toEqual(['other']);

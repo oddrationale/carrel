@@ -168,6 +168,8 @@ export async function noteChange(
   bookId?: string,
   /** What it takes to undo it, or which ones they were, a line each */
   details?: string[],
+  /** One line for several of these in a row (`recordActivity`) */
+  together?: (before: string) => string | undefined,
 ) {
   await recordActivity(env.ctx, env.who, {
     tool,
@@ -175,6 +177,7 @@ export async function noteChange(
     bookId,
     client: env.agent,
     details: details?.map((d) => plain(d, 1000)).join('\n'),
+    together,
   }).catch((e) => log.warn('could not record token activity', { tool, error: String(e) }));
 }
 

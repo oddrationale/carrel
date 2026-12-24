@@ -21,7 +21,7 @@ import type {
   TranscriptResponse,
   TranscriptSegment,
 } from '@carrel/shared';
-import type { AppCtx, PersonCtx } from './context.js';
+import type { AppCtx, Check, PersonCtx } from './context.js';
 import {
   audienceOfDerived,
   canSeeEdition,
@@ -149,6 +149,14 @@ async function holdItem(ctx: PersonCtx, q: Sql, id: string) {
     return item.book_id;
   });
   return [item!, book] as const;
+}
+
+/** The same to take something of it away, as nothing else does at that time. */
+async function lockItem(ctx: PersonCtx, q: Sql, id: string) {
+  const [, book] = await holdItem(ctx, q, id);
+  await asSql(q)`select 1 from derived_items where id = ${id}::uuid for update`;
+  // (Again: it may be another by now, or gone.)
+  return [await itemToChange({ ...ctx, sql: asSql(q) }, id), book] as const;
 }
 
 /** The items the viewer sees of a book the caller has checked. */
@@ -419,11 +427,12 @@ async function versionFiles(q: Sql, where: Condition, libraryDir: string) {
   return rows.map((r) => absInLibrary(libraryDir, path.join(r.folder, r.rel_path)));
 }
 
-export async function deleteDerived(ctx: PersonCtx, id: string): Promise<void> {
+export async function deleteDerived(ctx: PersonCtx, id: string, check?: Check): Promise<void> {
   await itemToChange(ctx, id);
   const audience = await audienceOfDerived(ctx, id);
   const bookId = await movingFiles(ctx, async (tx, moves) => {
-    const [, book] = await holdItem(ctx, tx, id);
+    const [, book] = await lockItem(ctx, tx, id);
+    await check?.({ ...ctx, sql: tx });
     for (const f of await versionFiles(tx, tx`v.item_id = ${id}::uuid`, ctx.config.libraryDir))
       moves.drop(f);
     await tx`delete from derived_items where id = ${id}::uuid`;
@@ -436,13 +445,16 @@ export async function deleteDerivedVersion(
   ctx: PersonCtx,
   id: string,
   version: number,
+  check?: Check,
 ): Promise<DerivedItemDetail> {
   await itemToChange(ctx, id);
   await versionRow(ctx, id, version);
   const bookId = await movingFiles(ctx, async (tx, moves) => {
-    const [item, book] = await holdItem(ctx, tx, id);
+    const [item, book] = await lockItem(ctx, tx, id);
+    await versionRow({ ...ctx, sql: tx }, id, version);
     if (item.versions <= 1)
       throw conflict('This is the only version. Remove the item instead.', 'only_version');
+    await check?.({ ...ctx, sql: tx });
     const which = tx`v.item_id = ${id}::uuid and v.version = ${version}`;
     for (const f of await versionFiles(tx, which, ctx.config.libraryDir)) moves.drop(f);
     await tx`delete from derived_versions where item_id = ${id}::uuid and version = ${version}`;

@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, expect, it } from 'vite-plus/test';
 import { shareBook } from '../src/services/sharing.js';
+import { reviewCard } from '../src/services/study.js';
 import {
   asOther,
   asOwner,
@@ -122,6 +123,10 @@ const NASTY_SAMPLES: Record<string, () => Promise<Record<string, unknown>>> = {
     await ctx.sql`update editions set hidden_at = now() where id = ${library.extra}::uuid`;
     return { edition_id: library.extra, to: 'show' };
   },
+  undo_last_review: async () => {
+    await reviewCard(owner.ctx, library.card, 'good', 0);
+    return { card_id: library.card };
+  },
 };
 /** Done, their answers name nothing. (set_edition_sharing does in its question and in Recent changes.) */
 const NAMELESS = [
@@ -129,8 +134,12 @@ const NAMELESS = [
   'add_transcript',
   'back_up',
   'create_upload_link',
+  // (Of cards they have what is on them. Which book the next one is from, review_next says the same way.)
+  'delete_cards',
+  'grade_card',
   'scan_library',
   'set_edition_sharing',
+  'undo_last_review',
   'update_card',
 ];
 

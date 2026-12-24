@@ -11,7 +11,7 @@ import type {
   StudySummary,
 } from '@carrel/shared';
 import { addDays, formatDurationLabel, startOfDay } from '@carrel/shared';
-import type { PersonCtx } from './context.js';
+import type { Check, PersonCtx } from './context.js';
 import { publish } from '../lib/events.js';
 import {
   holdBook,
@@ -26,7 +26,7 @@ import {
   showsEdition,
   type Condition,
 } from './access.js';
-import { badRequest, HttpError, notFound } from '../lib/http.js';
+import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 import {
   previewIntervals,
   schedule,
@@ -118,6 +118,15 @@ const cardsOf = (ctx: PersonCtx): Condition => ctx.sql`
       coalesce(cs.reps, 0) as reps, coalesce(cs.lapses, 0) as lapses, cs.last_review
     from cards c left join card_states cs on cs.card_id = c.id and ${ownSchedule(ctx, 'cs')}
     where ${ownCard(ctx, 'c')})`;
+
+/** Those of these cards that are the viewer's, on books in the library, in the order asked for. */
+export async function cardsByIds(ctx: PersonCtx, ids: string[]): Promise<Card[]> {
+  const rows = await ctx.sql<CardRow[]>`
+    select c.* from ${cardsOf(ctx)} c join books b on b.id = c.book_id and ${inLibrary(ctx, 'b')}
+    where c.id = any(${ids}::uuid[])`;
+  const map = new Map(rows.map((r) => [r.id, cardFromRow(r)]));
+  return ids.flatMap((id) => map.get(id) ?? []);
+}
 
 /** One card, that the caller has checked. */
 async function cardById(ctx: PersonCtx, id: string): Promise<Card> {
@@ -329,6 +338,35 @@ export async function addCard(ctx: PersonCtx, req: CreateCardRequest): Promise<C
   return cardById(ctx, row!.id);
 }
 
+const sameQuestion = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+
+/**
+ * Several at once, all of them or none, without those whose question is in the deck already: also when the same cards
+ * are sent twice at once. Answers with the deck they are in then.
+ */
+export async function addNewCards(
+  ctx: PersonCtx,
+  bookId: string,
+  cards: Omit<CreateCardRequest, 'bookId'>[],
+): Promise<{ ids: string[]; deck: DeckSummary }> {
+  const ids: string[] = [];
+  let deck: DeckSummary | undefined;
+  await inOne(ctx, async (tx) => {
+    await holdBook(tx, bookId);
+    const deckId = await ensureDeck(tx, bookId);
+    await tx.sql`select 1 from decks where id = ${deckId}::uuid for no key update`;
+    const have = new Set((await cardsOfDeck(tx, deckId)).map((c) => sameQuestion(c.question)));
+    for (const c of cards) {
+      const question = sameQuestion(c.question);
+      if (have.has(question)) continue;
+      have.add(question);
+      ids.push((await addCard(tx, { ...c, bookId })).id);
+    }
+    deck = (await deckOfBook(tx, bookId)).deck;
+  });
+  return { ids, deck: deck! };
+}
+
 export async function patchCard(ctx: PersonCtx, id: string, req: PatchCardRequest): Promise<Card> {
   const reworded = req.question !== undefined || req.answer !== undefined;
   await seeCard(ctx, id);
@@ -345,8 +383,21 @@ export async function patchCard(ctx: PersonCtx, id: string, req: PatchCardReques
 }
 
 export async function deleteCard(ctx: PersonCtx, id: string): Promise<void> {
-  await seeCard(ctx, id);
-  await ctx.sql`delete from cards where id = ${id}::uuid`;
+  await deleteCards(ctx, [id]);
+}
+
+/** Several at once: all of them, or none when one isn't there. */
+export async function deleteCards(ctx: PersonCtx, ids: string[], check?: Check): Promise<void> {
+  await inOne(ctx, async (tx) => {
+    // (In the order of `lockBooks` in library.ts, and the schedule before the card, as a review has them.)
+    await tx.sql`select 1 from books where id in (select book_id from cards where id = any(${ids}::uuid[]))
+      order by id for key share`;
+    await tx.sql`select 1 from card_states where card_id = any(${ids}::uuid[]) order by card_id for update`;
+    await tx.sql`select 1 from cards where id = any(${ids}::uuid[]) order by id for update`;
+    for (const id of ids) await seeCard(tx, id);
+    await check?.(tx);
+    await tx.sql`delete from cards where id = any(${ids}::uuid[])`;
+  });
 }
 
 async function queue(ctx: PersonCtx, deckId: string | undefined, now: Date) {
@@ -427,8 +478,11 @@ export async function reviewCard(
   return { next: n.item, remaining: n.remaining };
 }
 
-/** Take back the viewer's last review, of whichever card. (Of one they can't see any more, not until they can.) */
-export async function undoLastReview(ctx: PersonCtx): Promise<Card> {
+/**
+ * Take back the viewer's last review, of whichever card, or only when it's of the card named. (Of one they can't see
+ * any more, not until they can.)
+ */
+export async function undoLastReview(ctx: PersonCtx, onlyOf?: string): Promise<Card> {
   let cardId = '';
   await inOne(ctx, async (tx) => {
     const [last] = await tx.sql<
@@ -442,6 +496,8 @@ export async function undoLastReview(ctx: PersonCtx): Promise<Card> {
     >`
       select lr.id, lr.card_id, lr.prev from ${live(ctx)} lr order by lr.id desc limit 1`;
     if (!last || !last.prev) throw notFound('Nothing to undo.');
+    if (onlyOf && last.card_id !== onlyOf)
+      throw conflict('The last review was of another card, so nothing was changed.');
     cardId = last.card_id;
     await seeCard(tx, cardId);
     await tx.sql`insert into card_reviews (user_id, card_id, kind, voids_id)

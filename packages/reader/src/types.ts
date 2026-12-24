@@ -20,7 +20,7 @@ export interface ReaderLocator {
   href?: string;
   /** 0..1 through the whole book (by text size). */
   fraction?: number;
-  /** Paragraph index in `href`, numbered as the server's `text_segments.para`. Only `readAlong.spanAt` reads it. */
+  /** Paragraph index in `href`, numbered as the server's `text_segments.para`. */
   para?: number;
 }
 

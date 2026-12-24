@@ -253,10 +253,29 @@ export async function recordActivity(
     details?: string | undefined;
     bookId?: string | undefined;
     client?: string | undefined;
+    /**
+     * For what an agent does many times in a row: given the last change's text, if the same tool made that within the
+     * hour, the text for both together. Nothing: they stay apart.
+     */
+    together?: ((before: string) => string | undefined) | undefined;
   },
 ): Promise<void> {
   // (Only the details start a new line: the apps show what comes after the first one apart.)
   const text = a.summary.replace(/\s+/g, ' ').slice(0, 500) + (a.details ? `\n${a.details}` : '');
+  if (a.together) {
+    const [last] = await ctx.sql<{ id: number; summary: string }[]>`
+      select * from (select id, tool, token_id, summary, created_at from token_activity
+        where user_id = ${ctx.viewer.userId}::uuid order by id desc limit 1) l
+      where tool = ${a.tool} and token_id = ${who.tokenId}::uuid and created_at > now() - interval '1 hour'`;
+    const both = last && a.together(last.summary);
+    if (both) {
+      const done = await ctx.sql`
+        update token_activity set summary = ${both}, created_at = now(),
+          book_id = case when book_id = ${a.bookId ?? null}::uuid then book_id end
+        where id = ${last.id} and summary = ${last.summary} and user_id = ${ctx.viewer.userId}::uuid returning 1`;
+      if (done.length) return;
+    }
+  }
   await ctx.sql`
     insert into token_activity (user_id, token_id, token_name, client, tool, summary, book_id)
     select ${ctx.viewer.userId}::uuid, (select id from access_tokens where id = ${who.tokenId}::uuid), ${who.tokenName},

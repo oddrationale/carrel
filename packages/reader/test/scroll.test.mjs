@@ -90,8 +90,39 @@ async function open(flow, start) {
   return { ...opened, count, last, read, arrive };
 }
 
+/** Whether the start of a paragraph is on the screen. */
+const onScreen = (page, words) =>
+  page.evaluate((words) => {
+    const c = document.querySelector('foliate-view').renderer.getContents()[0];
+    const p = [...c.doc.querySelectorAll('p')].find((x) => x.textContent.startsWith(words));
+    if (!p) return false;
+    const frame = c.doc.defaultView.frameElement.getBoundingClientRect();
+    const first = p.getClientRects()[0];
+    const [x, y] = [frame.left + first.left, frame.top + first.top];
+    return x >= 0 && x < innerWidth && y >= 0 && y < innerHeight;
+  }, words);
+
 try {
   for (const flow of ['scrolled', 'paginated']) {
+    step(`${flow}: opens at a paragraph the server counted`);
+    {
+      // (The heading and the link come first. The fraction is another chapter's: only the paragraph counts.)
+      const at = { href: 'c2.xhtml', para: 12, fraction: 0.01 };
+      const { page, send, last, arrive } = await open(flow, at);
+      assert.equal((await last()).sectionIndex, 2);
+      assert.ok(await onScreen(page, 'Chapter 2, paragraph 10.'), 'at the paragraph');
+      await arrive(() => send({ type: 'goTo', target: { href: 'c1.xhtml', para: 22 } }), 1, 'goTo');
+      assert.ok(await onScreen(page, 'Chapter 1, paragraph 20.'), 'goes to one too');
+      // One that isn't there: the top of its chapter.
+      await arrive(
+        () => send({ type: 'goTo', target: { href: 'c2.xhtml', para: 999 } }),
+        2,
+        'none',
+      );
+      assert.ok(await onScreen(page, 'On to the next chapter'), 'else at the top');
+      await page.close();
+    }
+
     step(`${flow}: the first move in a book just opened`);
     const { page, msgs, send, last, read, arrive } = await open(flow);
     const opening = await msgs('relocate');

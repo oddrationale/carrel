@@ -2,14 +2,14 @@
  * Sharing books, and the files people add to them, with everyone on this server. Notes and flashcards are never
  * shared.
  *
- * Only someone in the app does this: api/library-routes.ts leads here, and no access token or agent tool does
- * (test/access-declared.test.ts). Tools that would change who sees something refuse (`keepSharing` in
- * move-editions.ts).
+ * Someone in the app does this (api/library-routes.ts, closed to access tokens), or their agent with Full access, which
+ * has to ask them first (mcp/sharing-tools.ts). Nothing else leads here (test/access-declared.test.ts). Tools that
+ * would change who sees something in passing ask first too (mcp/agree.ts).
  *
  * What others kept when a book is no longer shared isn't told to its owner: it would say who has something private.
  */
 import type postgres from 'postgres';
-import type { PersonCtx } from './context.js';
+import type { Check, PersonCtx } from './context.js';
 import {
   audienceOfBook,
   audienceOfEdition,
@@ -43,12 +43,13 @@ const offSharedShelves = (now: PersonCtx, id: string) => now.sql`
   where s.id = sb.shelf_id and sb.book_id = ${id}::uuid and ${sharedShelf(now, 's')}`;
 
 /** Who hears of it, or null when it was shared already. */
-const share = (ctx: PersonCtx, id: string): Promise<Audience | null> =>
+const share = (ctx: PersonCtx, id: string, check?: Check): Promise<Audience | null> =>
   ctx.sql.begin(async (q) => {
     const tx = q as unknown as postgres.Sql;
     const now = { ...ctx, sql: tx };
     const book = await lockOwn(now, id);
     if (book.shared_at) return null;
+    await check?.(now);
     // (It was on none, unless the version before 0019 stopped sharing it.)
     await offSharedShelves(now, id);
     await tx`update books set shared_at = now() where id = ${id}::uuid`;
@@ -59,11 +60,13 @@ const share = (ctx: PersonCtx, id: string): Promise<Audience | null> =>
 async function stopSharing(
   ctx: PersonCtx,
   id: string,
+  check?: Check,
 ): Promise<{ to: Audience | null; kept: Kept[] }> {
   const done = await movingFiles(ctx, async (tx, moves) => {
     const now = { ...ctx, sql: tx };
     const book = await lockOwn(now, id);
     if (!book.shared_at) return { to: null, kept: [] };
+    await check?.(now);
     const to = await audienceOfBook(now, id);
     await tx`update books set shared_at = null where id = ${id}::uuid`;
     // (Also those that whoever owns the book put it on. Sharing it again doesn't put it back.)
@@ -97,6 +100,8 @@ export async function shareBooks(
   ctx: PersonCtx,
   bookIds: string[],
   on: boolean,
+  /** For each of them */
+  check?: (id: string) => Check,
 ): Promise<{ failed: string[] }> {
   const ids = [...new Set(bookIds)];
   for (const id of ids) await changeBook(ctx, id);
@@ -106,7 +111,9 @@ export async function shareBooks(
   let error: unknown;
   for (const id of ids)
     try {
-      const heard = on ? await share(ctx, id) : (await stopSharing(ctx, id)).to;
+      const heard = on
+        ? await share(ctx, id, check?.(id))
+        : (await stopSharing(ctx, id, check?.(id))).to;
       if (!heard) continue;
       to = either(to, heard);
       changed++;
@@ -155,26 +162,38 @@ async function checkAdded(ctx: PersonCtx, id: string, showing = false): Promise<
 }
 
 /** Let everyone who sees the book see a file the viewer added to it, or take that back. It doesn't undo hiding. */
-export const shareEdition = (ctx: PersonCtx, id: string, on: boolean): Promise<void> =>
+export const shareEdition = (
+  ctx: PersonCtx,
+  id: string,
+  on: boolean,
+  check?: Check,
+): Promise<void> =>
   changeWhoSees(
     ctx,
     id,
     async (now) => {
       await checkAdded(now, id);
       await changeEdition(now, id);
+      await check?.(now);
     },
     (tx) => tx`
       update editions set shared_at = ${on ? tx`coalesce(shared_at, now())` : null} where id = ${id}::uuid`,
   );
 
 /** Keep a file that someone shared on the viewer's book from everyone but them and whoever added it, or undo that. */
-export const hideEdition = (ctx: PersonCtx, id: string, on: boolean): Promise<void> =>
+export const hideEdition = (
+  ctx: PersonCtx,
+  id: string,
+  on: boolean,
+  check?: Check,
+): Promise<void> =>
   changeWhoSees(
     ctx,
     id,
     async (now, bookId) => {
       await checkAdded(now, id, !on);
       await changeBook(now, bookId);
+      await check?.(now);
     },
     (tx) => tx`
       update editions set hidden_at = ${on ? tx`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`,

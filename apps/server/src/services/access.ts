@@ -94,6 +94,19 @@ export const followsBook: Rule = ({ sql }, e) => sql`${sql(e)}.added_by is null`
 export const addedBy = (ctx: PersonCtx, bookId: string): Condition => ctx.sql`
   (select nullif(${ctx.viewer.userId}::uuid, ab.owner_id) from books ab where ab.id = ${bookId}::uuid)`;
 
+/**
+ * For `editions.hidden_at` of a new edition. One that comes with the viewer's own book is there for everyone who sees
+ * the book at once. When an agent adds it and they weren't asked about that (`unasked`), it's hidden until they show
+ * it. Ask with the book held: it may have been shared a moment ago.
+ */
+export const hiddenAtFirst = (
+  ctx: PersonCtx,
+  bookId: string,
+  unasked: boolean,
+): Condition => ctx.sql`
+  (select case when ${unasked} and ${mine.book(ctx, 'hb')} and ${shared.book(ctx, 'hb')} then now() end
+    from books hb where hb.id = ${bookId}::uuid)`;
+
 /** Runs the server: sources, scans, storage and backups. It says nothing about whose books someone sees. */
 const runsServer = (v: Viewer) => v.kind === 'system' || v.role === 'owner';
 

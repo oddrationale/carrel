@@ -69,9 +69,13 @@ describe('moving several books', () => {
   it('moves none when one of them changes just before', async () => {
     const [, late] = await inTurn(
       () => shareBook(owner.ctx, library.book),
-      () => moveIntoBook(owner.ctx, library.other, both(), 'full', { keepSharing: true }),
+      () =>
+        moveIntoBook(owner.ctx, library.other, both(), 'full', async (now) => {
+          const [b] = await now.sql`select shared_at from books where id = ${library.book}::uuid`;
+          if (b!.shared_at) throw new Error('Shared by now.');
+        }),
     );
-    expect(code(late)).toBe('forbidden');
+    expect(String(late)).toContain('Shared by now.');
     expect(await editionsOf(library.trashed)).toHaveLength(1);
     expect(await editionsOf(library.book)).toHaveLength(3);
     expect(await editionsOf(library.other)).toHaveLength(1);

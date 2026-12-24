@@ -5,10 +5,11 @@ import {
   PatchBookRequest,
   PutAlignmentRequest,
   PutTranscriptRequest,
+  deleteShelfText,
   type CreateCardRequest,
   type DerivedScope,
 } from '@carrel/shared';
-import { seeEdition } from '../services/access.js';
+import { seeBook, seeEdition } from '../services/access.js';
 import { bookDetail, getEdition, summariesByIds } from '../services/books.js';
 import {
   addToShelf,
@@ -49,8 +50,20 @@ import {
 } from '../services/text.js';
 import { parseCaptions } from '../lib/captions.js';
 import { badRequest, notFound } from '../lib/http.js';
-import { addedText, whoSees } from './added.js';
-import { bookLine, count, editionLine, kindLabel } from './format.js';
+import { addedText, laterChapters, whoSees } from './added.js';
+import {
+  agreedCode,
+  askAboutChapters,
+  askAboutJoining,
+  askAboutSeparating,
+  byline,
+  mustAgree,
+  named,
+  STAYS_WITH_THEM,
+  takenOutAgain,
+  which,
+} from './agree.js';
+import { bookLine, count, editionLine, kindLabel, plain, quoted } from './format.js';
 import {
   ADDS,
   noteChange,
@@ -243,7 +256,7 @@ export function registerWriteTools(env: ToolEnv) {
   );
 
   const theShelf = (s: { name: string; shared?: boolean | undefined }) =>
-    `the ${s.shared ? 'shared ' : ''}shelf “${s.name}”`;
+    `the ${s.shared ? 'shared ' : ''}shelf ${quoted(s.name)}`;
   const findShelf = async (id: string) => {
     const s = (await listShelves(ctx)).find((x) => x.id === id);
     if (!s) throw notFound('Shelf not found.');
@@ -261,7 +274,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Put books on a shelf',
       description:
         'Put one or more books on a shelf. A shelf of the shared library takes only books that are shared, ' +
-        'and only the user can share a book, in the app.',
+        'and set_book_sharing shares one, which asks the user first.',
       input: shelfBooks,
       annotations: { ...ADDS, idempotentHint: true },
     },
@@ -322,8 +335,8 @@ export function registerWriteTools(env: ToolEnv) {
     async (a) => {
       const was = await findShelf(a.shelf_id);
       const s = await renameShelf(ctx, a.shelf_id, a.name);
-      if (s.name === was.name) return `The shelf is already called “${s.name}”.`;
-      const renamed = `Renamed ${theShelf(was)} to “${s.name}”`;
+      if (s.name === was.name) return `The shelf is already called ${quoted(s.name)}.`;
+      const renamed = `Renamed ${theShelf(was)} to ${quoted(s.name)}`;
       await noteChange(env, 'rename_shelf', renamed);
       return `${renamed}.`;
     },
@@ -337,27 +350,34 @@ export function registerWriteTools(env: ToolEnv) {
       description:
         'Delete a shelf. The books on it stay in the library. ' +
         'First tell the user the shelf’s name and how many books are on it (list_shelves has both), and wait for their yes. ' +
-        'A shelf of the shared library is gone for everyone on the server, so say that too; it takes that the user made it or runs the server. ' +
+        'A shelf of the shared library is gone for everyone on the server, so then nothing is done until the user agreed to that; it takes that the user made it or runs the server. ' +
         'To take some books off and keep the shelf, use remove_from_shelf.',
-      input: z.object({ shelf_id: shelfId }),
+      input: z.object({ shelf_id: shelfId, code: agreedCode }),
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
-      const { books, ...shelf } = await deleteShelf(ctx, a.shelf_id, (now, was) =>
-        recordActivity(now, who, {
+      const { books, ...shelf } = await deleteShelf(ctx, a.shelf_id, async (now, was) => {
+        const what = `${theShelf(was)} with ${count(was.books.filter((b) => !b.trashed).length, 'book')}`;
+        if (was.shared)
+          mustAgree(env, 'delete_shelf', a.code, {
+            about: [a.shelf_id, was.books.map((b) => b.id)],
+            words: [
+              `${what.replace(/^t/, 'T')} is deleted. ${deleteShelfText(was)}`,
+              'You can make it again, with the same books, as long as they are shared.',
+            ],
+          });
+        await recordActivity(now, who, {
           tool: 'delete_shelf',
           client: env.agent,
-          summary: `Deleted ${theShelf(was)} with ${count(was.books.filter((b) => !b.trashed).length, 'book')}`,
+          summary: `Deleted ${what}`,
           details: was.books
-            .map((b) =>
-              `“${b.title}”${b.authors ? ` by ${b.authors}` : ''}${b.trashed ? ' (in the trash)' : ''}`.replace(
-                /\s+/g,
-                ' ',
-              ),
+            .map(
+              (b) =>
+                `${quoted(b.title)}${b.authors ? ` by ${plain(b.authors)}` : ''}${b.trashed ? ' (in the trash)' : ''}`,
             )
             .join('\n'),
-        }),
-      );
+        });
+      });
       // A book in the trash can't be put on a shelf, and one that can't be put there stops the others.
       const [here, trashed] = [books.filter((b) => !b.trashed), books.filter((b) => b.trashed)];
       const calls = Array.from({ length: Math.ceil(here.length / AT_ONCE) }, (_, i) =>
@@ -370,7 +390,7 @@ export function registerWriteTools(env: ToolEnv) {
           ? `To make it again: create_shelf${shelf.shared ? ' with shared: true' : ''}, then add_to_shelf with book_ids: ${calls.map((ids) => ids.join(', ')).join('\nand once more with book_ids: ')}`
           : '',
         trashed.length
-          ? `${trashed.length === 1 ? 'One book on it is' : `${trashed.length} books on it are`} in the trash. The user has to restore ${trashed.length === 1 ? 'it' : 'them'} in the app before add_to_shelf takes ${trashed.length === 1 ? 'it' : 'them'}:\n${trashed.map((b) => `“${b.title}” (book_id: ${b.id})`).join('\n')}`
+          ? `${trashed.length === 1 ? 'One book on it is' : `${trashed.length} books on it are`} in the trash. restore_from_trash has to put ${trashed.length === 1 ? 'it' : 'them'} back before add_to_shelf takes ${trashed.length === 1 ? 'it' : 'them'}:\n${trashed.map((b) => `${quoted(b.title)} (book_id: ${b.id})`).join('\n')}`
           : '',
       ]
         .filter(Boolean)
@@ -468,8 +488,13 @@ export function registerWriteTools(env: ToolEnv) {
         sources: [c.editionId],
         provenance: provenanceFrom(env, a),
       });
-      await noteChange(env, 'save_notes', `Saved ${kindLabel(d.kind)}: “${d.title}”`, a.book_id);
-      return `Saved “${d.title}”.\nRead it: ${appLink.item(ctx, a.book_id, d.id)}\nitem_id: ${d.id}`;
+      await noteChange(
+        env,
+        'save_notes',
+        `Saved ${kindLabel(d.kind)}: ${quoted(d.title)}`,
+        a.book_id,
+      );
+      return `Saved ${quoted(d.title)}.\nRead it: ${appLink.item(ctx, a.book_id, d.id)}\nitem_id: ${d.id}`;
     },
   );
 
@@ -503,10 +528,10 @@ export function registerWriteTools(env: ToolEnv) {
       await noteChange(
         env,
         'update_notes',
-        `Saved a new version of “${d.title}”${d.title === before.title ? '' : `, which was called “${before.title}”`}`,
+        `Saved a new version of ${quoted(d.title)}${d.title === before.title ? '' : `, which was called ${quoted(before.title)}`}`,
         d.bookId,
       );
-      return `Saved version ${d.version} of “${d.title}”.\nRead it: ${appLink.item(ctx, d.bookId, d.id)}`;
+      return `Saved version ${d.version} of ${quoted(d.title)}.\nRead it: ${appLink.item(ctx, d.bookId, d.id)}`;
     },
   );
 
@@ -537,7 +562,7 @@ export function registerWriteTools(env: ToolEnv) {
         ...(a.preferred !== undefined ? { preferred: a.preferred } : {}),
         ...(a.extent ? { extent: a.extent } : {}),
       });
-      await noteChange(env, 'update_edition', `Changed the edition “${e.title}”`, e.bookId);
+      await noteChange(env, 'update_edition', `Changed the edition ${quoted(e.title)}`, e.bookId);
       return `Saved. ${editionLine(e)}`;
     },
   );
@@ -549,8 +574,8 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Move books into another book',
       description:
         'Move books that are in the library on their own into the book they belong to: a workbook or course handout that goes with a book (companion, shown under Study), or the same book in another format (same_book). ' +
-        'Their files, places, flashcards and notes move along, and they stop being books of their own; separate_edition takes one out again. ' +
-        'Books that others see can’t be joined with books only the user sees: sharing is up to the user, in the app.',
+        'Their files, places, flashcards and notes move along, and they stop being books of their own. With same_book the book also takes their places on shelves; otherwise those are lost, and the answer says which they were. separate_edition takes a file out again with the notes made only from it, but the flashcards and other notes stay, and it’s on no shelf then. ' +
+        'When joining would change who sees a book (one is shared and the other isn’t), nothing is done until the user agreed to that.',
       input: z.object({
         book_id: bookId.describe('The book to move them into'),
         from_book_ids: z.array(uuid).min(1).max(100).describe('The books to move'),
@@ -558,26 +583,37 @@ export function registerWriteTools(env: ToolEnv) {
           .enum(['companion', 'excerpt', 'adaptation', 'same_book'])
           .default('companion')
           .describe('What they are to the book'),
+        code: agreedCode,
       }),
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
-      const names = [];
-      for (const id of a.from_book_ids) names.push(await liveTitle(env, id));
+      const ids = [...new Set(a.from_book_ids)];
+      for (const id of [a.book_id, ...ids]) await seeBook(ctx, id);
+      const from = await summariesByIds(ctx, ids);
+      let shelves: string[] = [];
       const b = await moveIntoBook(
         ctx,
         a.book_id,
-        a.from_book_ids,
+        ids,
         a.as === 'same_book' ? 'full' : a.as,
-        { keepSharing: true },
+        async (now) => {
+          const j = await askAboutJoining(now, ids, a.book_id, a.as);
+          shelves = j.shelves;
+          if (j.question) mustAgree(env, 'move_into_book', a.code, j.question);
+        },
       );
-      await noteChange(
-        env,
-        'move_into_book',
-        `Moved ${names.length > 3 ? count(names.length, 'book') : names.join(', ')} into “${b.title}”`,
-        b.id,
-      );
-      return `Moved.\n${b.editions.map((e) => editionLine(e, b)).join('\n')}\nIn the app: ${appLink.book(ctx, b.id)}`;
+      await noteChange(env, 'move_into_book', `Moved ${named(from)} into ${byline(b)}`, b.id, [
+        ...which(from),
+        ...shelves,
+      ]);
+      return [
+        'Moved.',
+        ...shelves,
+        takenOutAgain(b),
+        ...b.editions.map((e) => editionLine(e, b)),
+        `In the app: ${appLink.book(ctx, b.id)}`,
+      ].join('\n');
     },
   );
 
@@ -587,13 +623,17 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Make an edition its own book',
       description:
-        'Take an edition out of a book and make it a book of its own, with the title, authors and cover it had if it was one before. A book’s only edition can’t be taken out, nor one that everyone on the server sees: that is up to the user, in the app.',
-      input: z.object({ edition_id: uuid }),
+        'Take an edition out of a book and make it a book of its own, with the title, authors and cover it had if it was one before. A book’s only edition can’t be taken out. ' +
+        'Its read-along with an edition that stays is deleted for good, and when someone else sees it too, they won’t any more: then nothing is done until the user agreed to that. To undo it, use move_into_book, which doesn’t bring those back.',
+      input: z.object({ edition_id: uuid, code: agreedCode }),
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
-      const b = await separateEdition(ctx, a.edition_id, { keepSharing: true });
-      await noteChange(env, 'separate_edition', `Made “${b.title}” a book of its own`, b.id);
+      const b = await separateEdition(ctx, a.edition_id, async (now) => {
+        const q = await askAboutSeparating(now, a.edition_id);
+        if (q) mustAgree(env, 'separate_edition', a.code, q);
+      });
+      await noteChange(env, 'separate_edition', `Made ${byline(b)} a book of its own`, b.id);
       return `Done.\n${bookLine(b)}\nIn the app: ${appLink.book(ctx, b.id)}`;
     },
   );
@@ -640,7 +680,13 @@ export function registerWriteTools(env: ToolEnv) {
     await noteChange(env, tool, summary, id);
     const e = await getEdition(ctx, r.editionId);
     const [book] = await summariesByIds(ctx, [id]);
-    return [`${summary}.`, editionLine(e), whoSees(book, e), `In the app: ${appLink.book(ctx, id)}`]
+    return [
+      `${summary}.`,
+      editionLine(e),
+      whoSees(book, e),
+      await laterChapters(ctx, r, e),
+      `In the app: ${appLink.book(ctx, id)}`,
+    ]
       .filter(Boolean)
       .join('\n');
   };
@@ -652,7 +698,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Add a book',
       description:
         'Add an uploaded file to the library as a book: one EPUB or PDF, or the audio files of one audiobook in order. ' +
-        'Its title, author and cover come from the file. A file that’s already in the library is refused; one that belongs to a book already there (same title and author) joins it as an edition. ' +
+        'Its title, author and cover come from the file. A file that’s already in the library is refused; one that belongs to a book already there (same title and author) joins it as an edition. When the user shares that book, the edition is hidden from others at first, and the answer says how to show it. ' +
         'To add something made from a book in the library, such as a narration or a rewrite, use add_edition. Large files are added in the background.',
       input: z.object({
         upload_ids: z.array(uploadId).min(1).max(2000),
@@ -672,6 +718,8 @@ export function registerWriteTools(env: ToolEnv) {
           files: a.upload_ids,
           provenance: a.origin === 'made' ? provenanceFrom(env, a) : { madeBy: 'owner' },
           label: env.agent,
+          // (Which book it joins, and who sees that, shows only when it's added.)
+          agreed: false,
         },
       };
       if (await isBigWork(ctx, w)) {
@@ -729,10 +777,10 @@ export function registerWriteTools(env: ToolEnv) {
       await noteChange(
         env,
         'update_book',
-        `Changed the ${fields.join(', ').replace(/, (\w+)$/, ' and $1')} of “${b.title}”`,
+        `Changed the ${fields.join(', ').replace(/, (\w+)$/, ' and $1')} of ${quoted(b.title)}`,
         b.id,
       );
-      return `Saved.\n${bookLine(b)}${b.description ? `\nDescription: ${b.description.slice(0, 500)}` : ''}`;
+      return `Saved.\n${bookLine(b)}${b.description ? `\nDescription: ${plain(b.description, 500)}` : ''}`;
     },
   );
 
@@ -743,7 +791,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Add an edition',
       description:
         'Add uploaded files to a book as a new edition: one EPUB or PDF, or the audio files of an audiobook in order. ' +
-        'The other editions stay as they are. On someone else’s book it’s the user’s, and only they see it; on a book the user shares, everyone sees it. Large audiobooks are added in the background.',
+        'The other editions stay as they are. On someone else’s book it’s the user’s, and only they see it; on a book the user shares, everyone sees it, so then nothing is added until the user agreed to that. If they start sharing the book before it’s added, it’s hidden from others at first. Large audiobooks are added in the background.',
       input: z.object({
         book_id: bookId,
         files: z
@@ -778,16 +826,19 @@ export function registerWriteTools(env: ToolEnv) {
           .describe('made: you made it; user_file: it’s the user’s own file, e.g. one they bought'),
         extent,
         preferred: z.boolean().optional().describe('Open this edition from now on'),
+        code: agreedCode,
         ...audioProvenance,
       }),
       annotations: { ...ADDS, idempotentHint: false },
     },
     async (a, sctx) => {
       const title = await liveTitle(env, a.book_id);
+      const agreed = await askToShareNew(env, a);
       return work(
         {
           op: 'add_edition',
           bookId: a.book_id,
+          agreed,
           req: {
             files: a.files.map((f) => ({
               upload: f.upload_id,
@@ -817,7 +868,8 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Add or replace chapter audio',
       description:
         'Add chapters to an audiobook, or replace one chapter’s audio (the old audio is kept until the user removes it). ' +
-        'Read-along, the transcript and the listening place move to the new times.',
+        'Read-along, the transcript and the listening place move to the new times. ' +
+        'When others see the audiobook, nothing is added until the user agreed to that, once for each audiobook: send the same code with its later chapters.',
       input: z.object({
         edition_id: uuid.describe('An audiobook edition'),
         chapters: z
@@ -841,6 +893,7 @@ export function registerWriteTools(env: ToolEnv) {
           )
           .min(1)
           .max(2000),
+        code: agreedCode,
         ...audioProvenance,
       }),
       // Adds: a recording it replaces is kept until the user removes it, and get_download_links has it, so it can be put
@@ -849,6 +902,8 @@ export function registerWriteTools(env: ToolEnv) {
     },
     async (a, sctx) => {
       const e = await seeEdition(ctx, a.edition_id);
+      const q = await askAboutChapters(ctx, a.edition_id);
+      if (q) mustAgree(env, 'add_chapter_audio', a.code, q);
       const provenance = provenanceFrom(env, a);
       // The cost is for all of them together, and each chapter keeps its own.
       if (provenance.costUsd) provenance.costUsd /= a.chapters.length;
@@ -856,6 +911,8 @@ export function registerWriteTools(env: ToolEnv) {
         {
           op: 'add_chapter_audio',
           editionId: a.edition_id,
+          // (If others see it only by the time it's added, it isn't: `addSegments`.)
+          agreed: !!q,
           req: {
             segments: a.chapters.map((c) => ({
               upload: c.upload_id,
@@ -986,7 +1043,35 @@ export function registerWriteTools(env: ToolEnv) {
 /** “Persuasion”; refuses books that don't exist or are in the trash. */
 async function liveTitle(env: ToolEnv, id: string): Promise<string> {
   const b = await bookDetail(env.ctx, id);
-  return `“${b.title}”`;
+  return quoted(b.title);
+}
+
+/**
+ * A new edition of a book that the user shares is there for everyone at once. Answers whether they agreed to that; if
+ * there was nothing to ask, and they share the book before it's added, it's hidden (`hiddenAtFirst` in access.ts).
+ * That is asked for each edition, and counts for the chapters it gets later too (`laterChapters`).
+ */
+async function askToShareNew(
+  env: ToolEnv,
+  a: { book_id: string; title?: string; files: { upload_id: string }[]; code?: string },
+): Promise<boolean> {
+  const [book] = await summariesByIds(env.ctx, [a.book_id]);
+  if (!book?.shared || book.sharedBy) return false;
+  const uploads = a.files.map((f) => f.upload_id);
+  const name =
+    a.title ?? (uploads.length === 1 ? (await getUpload(env.ctx, uploads[0]!)).name : '');
+  const what = [
+    name ? quoted(name) : 'A new edition',
+    uploads.length > 1 ? `(${count(uploads.length, 'file')})` : '',
+  ].filter(Boolean);
+  mustAgree(env, 'add_edition', a.code, {
+    about: [book.id, uploads],
+    words: [
+      `You share ${byline(book)}. ${what.join(' ')} is added to it, so everyone on this server will see that too, and can read, listen to and download it, with what is added to it later.`,
+      `You can remove it again. ${STAYS_WITH_THEM}`,
+    ],
+  });
+  return true;
 }
 
 const MAX_DATA_FILE = 100 * 1024 * 1024;

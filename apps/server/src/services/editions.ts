@@ -13,12 +13,13 @@ import type {
   EditionExtent,
   PatchEditionRequest,
 } from '@carrel/shared';
-import type { Ctx, PersonCtx } from './context.js';
+import type { Check, Ctx, PersonCtx } from './context.js';
 import {
   addedBy,
   audienceOfEdition,
   changeEdition,
   followsBook,
+  hiddenAtFirst,
   holdBook,
   onlyMe,
   ownChoice,
@@ -26,6 +27,7 @@ import {
   seeBook,
   seeEdition,
   showsEdition,
+  within,
   type EditionRef,
 } from './access.js';
 import { movingFiles } from './file-moves.js';
@@ -36,6 +38,7 @@ import { getEdition } from './books.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
 import { log } from '../lib/log.js';
+import { inQuotes } from '../lib/names.js';
 import { safeSegment } from '../lib/normalize.js';
 import type { StoredChapter, StoredLocator, StoredProvenance } from '../db/schema.js';
 import { contentHashOf } from '../worker/audiobook-parts.js';
@@ -66,9 +69,10 @@ async function probeAudio(file: string, name: string): Promise<ProbeResult> {
   try {
     p = await ffprobe(file);
   } catch {
-    throw badRequest(`Carrel couldn’t read “${name}” as audio.`, 'unreadable');
+    throw badRequest(`Carrel couldn’t read “${inQuotes(name)}” as audio.`, 'unreadable');
   }
-  if (!p.durationMs) throw badRequest(`“${name}” has no audio Carrel can play.`, 'unreadable');
+  if (!p.durationMs)
+    throw badRequest(`“${inQuotes(name)}” has no audio Carrel can play.`, 'unreadable');
   return p;
 }
 
@@ -176,6 +180,8 @@ export async function createEdition(
   req: CreateEditionRequest,
   /** The new edition's id (a job uses its own, so a resumed job can tell it already finished) */
   editionId: string = randomUUID(),
+  /** An agent adds it, and the person wasn't asked whether others may see it: see `hiddenAtFirst` */
+  unasked = false,
 ): Promise<Edition> {
   const { sql, config } = ctx;
   const seen = await seeBook(ctx, bookId);
@@ -193,7 +199,7 @@ export async function createEdition(
   } else if (AUDIO_EXT.has(exts[0]!)) {
     kind = 'audiobook';
     const bad = ups.find((u) => !AUDIO_EXT.has(extOf(u.name)));
-    if (bad) throw badRequest(`“${bad.name}” isn’t an audio file.`, 'unsupported_format');
+    if (bad) throw badRequest(`“${inQuotes(bad.name)}” isn’t an audio file.`, 'unsupported_format');
     format = audioFormat(exts);
   } else {
     throw badRequest(
@@ -250,15 +256,17 @@ export async function createEdition(
       req.title ??
       (kind === 'ebook' ? parsed.editionTitle : probes[0]?.tags.album?.trim() || seen.title);
     const book = await movingFiles(ctx, async (q, moves) => {
+      const now = { ...ctx, sql: q };
       // The book as it is now: reading the files took a while.
-      const book = await holdBook({ ...ctx, sql: q }, bookId);
-      await q`
-        insert into editions (id, book_id, added_by, kind, format, title, narrators, duration_ms, size_bytes, page_count, toc, chapters, spine,
+      const book = await holdBook(now, bookId);
+      const [made] = await q<{ hidden: boolean }[]>`
+        insert into editions (id, book_id, added_by, hidden_at, kind, format, title, narrators, duration_ms, size_bytes, page_count, toc, chapters, spine,
           content_hash, provenance, source_edition_id, extent)
-        values (${editionId}::uuid, ${bookId}::uuid, ${addedBy({ ...ctx, sql: q }, bookId)}, ${kind}, ${format}, ${title}, ${narrators}, ${parsed.durationMs ?? null},
+        values (${editionId}::uuid, ${bookId}::uuid, ${addedBy(now, bookId)}, ${hiddenAtFirst(now, bookId, unasked)}, ${kind}, ${format}, ${title}, ${narrators}, ${parsed.durationMs ?? null},
           ${ups.reduce((n, u) => n + u.sizeBytes, 0)}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
           ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${contentHash}, ${q.json(provenance as never)},
-          (select e.id from editions e where e.id = ${req.sourceEditionId ?? null}::uuid and e.book_id = ${bookId}::uuid), ${extent})`;
+          (select e.id from editions e where e.id = ${req.sourceEditionId ?? null}::uuid and e.book_id = ${bookId}::uuid), ${extent})
+        returning hidden_at is not null as hidden`;
       for (const [i, file] of staged.entries()) {
         const rel = await moves.bring(file, book.folder, several, path.basename(file));
         const spec = req.files[i]!;
@@ -278,15 +286,15 @@ export async function createEdition(
       if (req.chapterAudio) await recomputeAudio(q, editionId);
       if (req.preferred)
         await chooseEdition(ctx, q, { id: editionId, book_id: bookId, kind }, true);
-      return book;
+      return { ...book, hidden: made!.hidden };
     });
 
     if (parsed.segments.length) await insertSegments(sql, editionId, parsed.segments);
     const [had] = await sql<{ cover_path: string | null; cover_from: string | null }[]>`
     select cover_path, cover_from from books where id = ${bookId}::uuid`;
     const replaceArt = kind === 'ebook' && had?.cover_from === 'audiobook';
-    // (The cover is the book's, so a file that someone else adds doesn't change it.)
-    if (book.own && (!had?.cover_path || replaceArt) && parsed.cover) {
+    // (The cover is the book's, so a file that someone else adds doesn't change it, nor one that others don't see.)
+    if (book.own && !book.hidden && (!had?.cover_path || replaceArt) && parsed.cover) {
       try {
         const names = await writeCovers(
           ctx,
@@ -329,6 +337,8 @@ export async function addSegments(
   req: AddSegmentsRequest,
   /** The job doing this, when it runs in the worker */
   jobId?: string,
+  /** An agent adds it, and the person wasn't asked: then nothing is added to what others see */
+  unasked = false,
 ): Promise<Edition> {
   const { sql } = ctx;
   const e = await changeEdition(ctx, editionId);
@@ -340,7 +350,7 @@ export async function addSegments(
     throw badRequest('Each upload can be used once.');
   for (const u of ups)
     if (!AUDIO_EXT.has(extOf(u.name)))
-      throw badRequest(`“${u.name}” isn’t an audio file.`, 'unsupported_format');
+      throw badRequest(`“${inQuotes(u.name)}” isn’t an audio file.`, 'unsupported_format');
 
   const current = await sql<{ id: string; start_ms: number | null; duration_ms: number | null }[]>`
     select id, start_ms, duration_ms from files where edition_id = ${editionId}::uuid and replaced_at is null
@@ -377,6 +387,15 @@ export async function addSegments(
         q,
         async () => (await changeEdition(asBefore, editionId)).book_id,
       );
+      // (With the edition held as well: showing or sharing it alone takes only that.)
+      const [held] = await q<{ title: string }[]>`
+        select title from editions where id = ${editionId}::uuid for update`;
+      if (unasked && !within(await audienceOfEdition(asBefore, editionId), onlyMe(ctx)))
+        throw conflict(
+          `Others see “${inQuotes(held!.title)}”, and nobody was asked whether they may have this audio too. So nothing was added. ` +
+            'It can be added again within a day without sending the files again: add_chapter_audio asks first.',
+          'not_agreed',
+        );
       await prepareForSegments(q, e);
       if (replaced.size)
         await q`update files set replaced_at = now() where id = any(${[...replaced.keys()]}::uuid[])`;
@@ -452,10 +471,15 @@ export async function addSegments(
 }
 
 /** Delete audio that newer chapter audio replaced. */
-export async function removeReplacedAudio(ctx: PersonCtx, editionId: string): Promise<Edition> {
-  const bookId = await movingFiles(ctx, async (q, moves) => {
+export async function removeReplacedAudio(
+  ctx: PersonCtx,
+  editionId: string,
+  check?: Check,
+): Promise<Edition> {
+  const [bookId, left] = await movingFiles(ctx, async (q, moves) => {
     const now = { ...ctx, sql: q };
-    const book = await holdBookOf(q, async () => (await changeEdition(now, editionId)).book_id);
+    const book = await lockBookOf(q, async () => (await changeEdition(now, editionId)).book_id);
+    await check?.(now);
     const rows = await q<{ rel_path: string; object_key: string | null }[]>`
       delete from files where edition_id = ${editionId}::uuid and replaced_at is not null returning rel_path, object_key`;
     for (const r of rows)
@@ -464,7 +488,8 @@ export async function removeReplacedAudio(ctx: PersonCtx, editionId: string): Pr
     await q`
       update editions set size_bytes = (select coalesce(sum(size_bytes), 0) from files where edition_id = ${editionId}::uuid)
       where id = ${editionId}::uuid`;
-    return book.id;
+    // (Looked up in here: once it's done, that the book just went to the trash is no failure.)
+    return [book.id, await getEdition(now, editionId)] as const;
   });
   await writeBookJson(ctx, bookId).catch(() => {});
   void publish(
@@ -472,7 +497,7 @@ export async function removeReplacedAudio(ctx: PersonCtx, editionId: string): Pr
     { type: 'library', data: { reason: 'edition_changed', bookId } },
     audienceOfEdition(ctx, editionId),
   );
-  return getEdition(ctx, editionId);
+  return left;
 }
 
 // ---------------------------------------------------------------------------- patch, remove
@@ -587,7 +612,11 @@ export async function dropEdition(
  * it. The book's only edition can't be removed (move the book to the trash instead). Imported
  * files in the sources stay untouched and aren't imported again.
  */
-export async function removeEdition(ctx: PersonCtx, editionId: string): Promise<void> {
+export async function removeEdition(
+  ctx: PersonCtx,
+  editionId: string,
+  check?: Check,
+): Promise<void> {
   let audience: Audience = { people: [] };
   const bookId = await dropEdition(ctx, editionId, undefined, async (now, book) => {
     if (await isOnlyEdition(now, editionId))
@@ -596,6 +625,7 @@ export async function removeEdition(ctx: PersonCtx, editionId: string): Promise<
         'last_edition',
       );
     await assertNoActiveJob(now, book);
+    await check?.(now);
     audience = await audienceOfEdition(now, editionId);
   });
   void publish(ctx.sql, { type: 'library', data: { reason: 'edition_removed', bookId } }, audience);

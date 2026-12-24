@@ -7,6 +7,12 @@ import {
   extentLabel,
   provenanceLine,
 } from '@carrel/shared';
+import { inQuotes, plain } from '../lib/names.js';
+
+export { inQuotes, plain };
+/** “Emma”, or with something that belongs to it: “Emma by Jane Austen”. */
+export const quoted = (name: string, more = ''): string =>
+  `“${[name, more].filter(Boolean).map(inQuotes).join(' ')}”`;
 
 export const percent = (f: number) => `${Math.round(f * 100)}%`;
 
@@ -20,12 +26,12 @@ export function clock(ms: number): string {
 }
 
 export const authorsOf = (b: { authors: { name: string }[] }) =>
-  b.authors.map((a) => a.name).join(', ') || 'Unknown author';
+  plain(b.authors.map((a) => a.name).join(', ')) || 'Unknown author';
 
 /** Who else sees a book, when anyone does. */
 export const sharingOf = (b: BookSummary): string =>
   b.sharedBy
-    ? `shared by ${b.sharedBy.name}, only they can change it`
+    ? `shared by ${plain(b.sharedBy.name)}, only they can change it`
     : b.shared
       ? 'the user shares it with everyone on this server'
       : '';
@@ -33,9 +39,9 @@ export const sharingOf = (b: BookSummary): string =>
 export function bookLine(b: BookSummary): string {
   const kinds = [b.hasEbook && 'ebook', b.hasAudiobook && 'audiobook'].filter(Boolean).join(' + ');
   const place = b.progress
-    ? ` · ${b.progress.kind === 'ebook' ? 'reading' : 'listening'}, ${percent(b.progress.fraction)} (${b.progress.label})`
+    ? ` · ${b.progress.kind === 'ebook' ? 'reading' : 'listening'}, ${percent(b.progress.fraction)} (${plain(b.progress.label)})`
     : '';
-  return `- “${b.title}” by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place}${sharingOf(b) ? ` · ${sharingOf(b)}` : ''} · book_id: ${b.id}`;
+  return `- ${quoted(b.title)} by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place}${sharingOf(b) ? ` · ${sharingOf(b)}` : ''} · book_id: ${b.id}`;
 }
 
 /** Shelves, and which library they are in. */
@@ -45,7 +51,7 @@ export function shelfLines(shelves: Shelf[]): string {
       ? `${title}\n${some
           .map(
             (s) =>
-              `- ${s.name} (${count(s.bookCount, 'book')})${s.madeBy ? ` · made by ${s.madeBy.name}` : ''}${s.canChange ? '' : ' · the user can’t rename or delete it'} · shelf_id: ${s.id}`,
+              `- ${quoted(s.name)} (${count(s.bookCount, 'book')})${s.madeBy ? ` · made by ${plain(s.madeBy.name)}` : ''}${s.canChange ? '' : ' · the user can’t rename or delete it'} · shelf_id: ${s.id}`,
           )
           .join('\n')}`
       : '';
@@ -64,7 +70,7 @@ export function shelfLines(shelves: Shelf[]): string {
 }
 
 const withCost = (s: string, p: Provenance | undefined): string =>
-  p?.costUsd ? `${s}, cost $${p.costUsd.toFixed(2)}` : s;
+  p?.costUsd ? `${plain(s)}, cost $${p.costUsd.toFixed(2)}` : plain(s);
 export const madeLine = (p: Provenance | undefined): string => withCost(provenanceLine(p), p);
 
 /** Whose file it is, when it isn't the book's own, and who else sees it. */
@@ -74,16 +80,17 @@ function addedOf(e: Edition): string {
     return e.shared
       ? 'the user added it and shares it with everyone who sees the book'
       : 'the user added it, and only they see it';
-  const who = e.addedBy ? `${e.addedBy.name} added it` : '';
-  if (e.hidden) return `${who || 'someone else added it'} and the user hid it`;
+  const who = e.addedBy ? `${plain(e.addedBy.name)} added it` : '';
+  if (e.hidden)
+    return who ? `${who} and the user hid it` : 'hidden from others until the user shows it';
   return who && `${who}, only they can change it`;
 }
 
 /** `book` when it's at hand: then nothing on someone else's book says that the user added it. */
 export function editionLine(e: Edition, book: Pick<BookSummary, 'sharedBy'> = {}): string {
   const parts = [
-    `“${e.title}”`,
-    editionName({ ...e, extent: 'full' }),
+    quoted(e.title),
+    plain(editionName({ ...e, extent: 'full' })),
     extentLabel(e) ? `${extentLabel(e).toLowerCase()}, not the full book` : '',
     addedOf(e),
     e.kind === 'ebook' ? (e.pageCount ? `${e.pageCount} pages` : '') : '',
@@ -91,13 +98,20 @@ export function editionLine(e: Edition, book: Pick<BookSummary, 'sharedBy'> = {}
     e.hasTranscript ? 'has a transcript' : '',
     withCost(editionProvenance(book, e), e.provenance),
     e.sourceEditionId ? `made from edition ${e.sourceEditionId}` : '',
-    e.progress ? `at ${percent(e.progress.fraction)} (${e.progress.label})` : '',
+    e.progress ? `at ${percent(e.progress.fraction)} (${plain(e.progress.label)})` : '',
     `edition_id: ${e.id}`,
   ];
   return parts.filter(Boolean).join(' · ');
 }
 
-export const kindLabel = derivedKindLabel;
+export const kindLabel = (kind: string) => plain(derivedKindLabel(kind));
+
+/** "2.4 MB" */
+export function fileSize(bytes: number): string {
+  const mb = bytes / 1024 / 1024;
+  if (mb < 1) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return mb < 1024 ? `${Math.round(mb * 10) / 10} MB` : `${Math.round((mb / 1024) * 10) / 10} GB`;
+}
 
 /** Search snippets are HTML with <mark>; show the hits as **bold** plain text. */
 export const plainSnippet = (html: string) =>

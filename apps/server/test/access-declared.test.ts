@@ -10,7 +10,9 @@ import { McpServer, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { toolNeeds, type ToolEnv } from '../src/mcp/env.js';
+import { registerBookTools } from '../src/mcp/book-tools.js';
 import { registerReadTools } from '../src/mcp/read-tools.js';
+import { registerSharingTools } from '../src/mcp/sharing-tools.js';
 import { registerWriteTools } from '../src/mcp/write-tools.js';
 import { libraryHome } from '../src/services/books.js';
 import { checkRunsServer, inLibrary } from '../src/services/access.js';
@@ -116,6 +118,8 @@ describe('agent tools', () => {
     const env = { ctx: { ...app, viewer }, who: { scope }, agent: 'test', server } as ToolEnv;
     registerReadTools(env);
     registerWriteTools(env);
+    registerBookTools(env);
+    registerSharingTools(env);
     return seen;
   };
   const names = (role: 'owner' | 'member', scope: 'read' | 'write') =>
@@ -144,11 +148,16 @@ describe('agent tools', () => {
     };
     for (const [name, { annotations: a }] of tools('owner', 'write')) {
       for (const h of HINTS) expect(a?.[h], `${name} doesn’t say its ${h}`).toBeTypeOf('boolean');
-      expect(a!.readOnlyHint, name).toBe(toolNeeds.get(name)!.token === 'read');
+      if (!a!.readOnlyHint) expect(toolNeeds.get(name)!.token, name).toBe('write');
       kinds[a!.readOnlyHint ? 'looks' : a!.destructiveHint ? 'replaces' : 'adds'].push(name);
       // Something that only looks is never both.
       if (a!.readOnlyHint) expect([a!.destructiveHint, a!.idempotentHint]).toEqual([false, true]);
     }
+    // Read only says “your books, notes, shelves and cards”. What else there is to look at takes Full access.
+    expect(kinds.looks.filter((n) => toolNeeds.get(n)!.token === 'write').sort()).toEqual([
+      'list_needs_a_look',
+      'list_trash',
+    ]);
     // By the specification, “not destructive” means that it only adds. A tool that changes, moves or takes away
     // what was there belongs in `replaces`, and one that keeps what was there says so where it's registered.
     expect(kinds.adds.sort()).toEqual([
@@ -167,15 +176,59 @@ describe('agent tools', () => {
     ]);
     expect(kinds.replaces.sort()).toEqual([
       'back_up',
+      'delete_for_good',
       'delete_shelf',
       'move_into_book',
+      'move_to_trash',
+      'remove_edition',
       'remove_from_shelf',
+      'remove_replaced_audio',
       'rename_shelf',
+      'restore_from_trash',
       'separate_edition',
+      'set_book_sharing',
+      'set_edition_sharing',
+      'settle_needs_a_look',
+      'stop_job',
       'update_book',
       'update_card',
       'update_edition',
     ]);
+  });
+});
+
+describe('agent tools that can’t be undone or that others notice', () => {
+  const env = (seen: Map<string, any>) =>
+    ({
+      ctx: { ...app, viewer: { kind: 'person', userId: 'someone', role: 'owner' } },
+      who: { scope: 'write' },
+      agent: 'test',
+      server: { registerTool: (name: string, spec: object) => void seen.set(name, spec) },
+    }) as unknown as ToolEnv;
+
+  it('say what to tell the user and wait for a yes, also where the user turned asking off', () => {
+    const seen = new Map<string, any>();
+    for (const register of [
+      registerReadTools,
+      registerWriteTools,
+      registerBookTools,
+      registerSharingTools,
+    ])
+      register(env(seen));
+    const asks = [...seen].filter(([, s]) => s._meta?.['anthropic/requiresUserInteraction']);
+    expect(asks.map(([name]) => name).sort()).toEqual([
+      'delete_for_good',
+      'remove_edition',
+      'remove_replaced_audio',
+      'set_book_sharing',
+      'set_edition_sharing',
+    ]);
+    for (const [name, s] of asks) {
+      expect(s.description, name).toMatch(/[Ff]irst tell the user .*wait for their yes/);
+      expect(s.description, name).toMatch(/undo|undone/);
+      expect(Object.keys(s.inputSchema.shape), name).toContain('code');
+      expect(s.annotations.destructiveHint, name).toBe(true);
+    }
   });
 });
 
@@ -271,9 +324,9 @@ describe('the viewer', () => {
     );
   });
 
-  it('shares only in the app: one file of routes leads there, and no agent tool', () => {
+  it('shares only in the app, or by the tools that ask first', () => {
     const users = sources.filter((s) => /\bsharing\.js['"]/.test(s.text)).map((s) => s.file);
-    expect(users).toEqual(['api/library-routes.ts']);
+    expect(users.sort()).toEqual(['api/library-routes.ts', 'mcp/sharing-tools.ts']);
     const setters = sources
       .filter(
         (s) =>

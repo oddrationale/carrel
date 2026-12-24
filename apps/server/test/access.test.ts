@@ -71,6 +71,7 @@ import {
   third,
   tools,
   use,
+  useAgreed,
   WHOSE,
 } from './access-world.js';
 import { addNarration, emptyLibrary, MARK, type FullLibrary } from './full-library.js';
@@ -264,14 +265,16 @@ describe('every agent tool', () => {
       ctx.hub!.subscribe(mayHear(owner.ctx), (e) => own.push(e)),
     ];
     for (const { name, needs } of await tools()) {
-      const a = await use(await connectAs(owner.writeToken), name, TOOLS[name]!(library).args);
-      expect(a.isError, `${name}: ${a.text}`).toBe(false);
+      const s = TOOLS[name]!(library);
+      const a = await useAgreed(await connectAs(owner.writeToken), name, s.args);
+      expect(a.isError, `${name}: ${a.text}`).toBe(s.own === 'error');
       if (needs.token === 'read') continue;
       await reset();
     }
     await settle();
     for (const stop of stops) stop();
-    expect(heard).toEqual([]);
+    // (But for the one time a book is shared with them.)
+    expect(heard.map((e) => (e.data as any).reason)).toEqual(['book_shared']);
     expect(own.length).toBeGreaterThan(10);
   });
 });

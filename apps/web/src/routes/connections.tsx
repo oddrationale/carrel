@@ -5,6 +5,7 @@ import { AppWindow, ChevronLeft, KeyRound, Plus } from 'lucide-react';
 import {
   connectedBy,
   connectHint,
+  detailsLabel,
   scopeDetail,
   scopeLabel,
   type AccessToken,
@@ -166,7 +167,7 @@ function usedLine(t: AccessToken): string {
 }
 
 function ActivityRow({ item: a }: { item: TokenActivityItem }) {
-  // The lines after the first are what it takes to undo it: the books of a deleted shelf.
+  // The lines after the first are what it takes to undo it: the books of a deleted shelf, or which went to the trash.
   const [summary, ...books] = a.summary.split('\n');
   const body = (
     <>
@@ -190,7 +191,7 @@ function ActivityRow({ item: a }: { item: TokenActivityItem }) {
       {body}
       {books.length ? (
         <details className="mt-1 text-caption">
-          <summary className="cursor-pointer text-text-muted">What was on it</summary>
+          <summary className="cursor-pointer text-text-muted">{detailsLabel(a.tool)}</summary>
           <ul className="mt-1">
             {books.map((b, i) => (
               <li key={i}>{b}</li>

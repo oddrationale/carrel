@@ -34,6 +34,7 @@ import {
   sharedByPerson,
   sharedShelf,
   showsOnShelf,
+  showsDerived,
   showsEdition,
   type Condition,
 } from './access.js';
@@ -637,4 +638,34 @@ export async function furthestInBook(ctx: PersonCtx, id: string): Promise<number
     where e.book_id = ${id}::uuid and ${ownPlace(ctx, 'p')} and ${editionInLibrary(ctx, 'e')}
       and ${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}`;
   return Number(r?.f ?? 0);
+}
+
+/** What is in these books, for whoever shares them: every edition the viewer sees, and whether it's hidden from others. */
+export async function whatIsHidden(
+  ctx: PersonCtx,
+  bookIds: string[],
+): Promise<Map<string, { title: string; hidden: boolean }[]>> {
+  const rows = await ctx.sql<{ book_id: string; title: string; hidden: boolean }[]>`
+    select e.book_id, e.title, e.hidden_at is not null as hidden from editions e
+    where e.book_id = any(${bookIds}::uuid[]) and ${showsEdition(ctx, 'e')} order by e.created_at, e.id`;
+  const out = new Map<string, { title: string; hidden: boolean }[]>();
+  for (const { book_id, ...e } of rows) out.set(book_id, [...(out.get(book_id) ?? []), e]);
+  return out;
+}
+
+/**
+ * What a question about these books was about: when any of it is different later, the answer to it doesn't count any
+ * more (mcp/agree.ts). It has only what the viewer sees, also in their trash, so that it says nothing of the rest.
+ */
+export async function stateOfBooks(ctx: PersonCtx, ids: string[]): Promise<Map<string, string>> {
+  const rows = await ctx.sql<{ id: string }[]>`
+    select b.id, b.title, b.owner_id, b.shared_at is not null as shared, b.deleted_at::text as trashed,
+      array(select concat_ws(' ', e.id, e.shared_at is not null, e.hidden_at is not null,
+          (select md5(string_agg(concat_ws(' ', f.id, f.replaced_at is not null), ',' order by f.id))
+            from files f where f.edition_id = e.id))
+        from editions e where e.book_id = b.id and ${showsEdition(ctx, 'e')} order by e.id) as editions,
+      array(select concat_ws(' ', i.id, (select string_agg(v.id::text, ' ' order by v.version) from derived_versions v where v.item_id = i.id))
+        from derived_items i where i.book_id = b.id and ${showsDerived(ctx, 'i')} order by i.id) as items
+    from books b where b.id = any(${ids}::uuid[]) and ${canSeeBook(ctx, 'b')} order by b.id`;
+  return new Map(rows.map((r) => [r.id, JSON.stringify(r)]));
 }

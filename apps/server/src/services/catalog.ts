@@ -7,7 +7,7 @@ import type {
   Shelf,
   ShelvesResponse,
 } from '@carrel/shared';
-import type { AppCtx, Ctx, PersonCtx } from './context.js';
+import type { AppCtx, Check, Ctx, PersonCtx } from './context.js';
 import {
   audienceOfBook,
   audienceOfShelf,
@@ -52,6 +52,7 @@ import {
 } from './library.js';
 import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
+import { inQuotes } from '../lib/names.js';
 import { joinBooks } from './move-editions.js';
 import type postgres from 'postgres';
 
@@ -133,7 +134,7 @@ export async function updateBook(ctx: Ctx, id: string, req: PatchBookRequest): P
 export async function deleteBook(
   app: AppCtx,
   id: string,
-  expected?: { ownerId: string; before?: Date },
+  expected?: { ownerId: string; before?: Date; check?: (tx: postgres.Sql) => Promise<void> },
 ): Promise<void> {
   const { sql } = app;
   const [book, kept] = await movingFiles(app, async (tx, moves) => {
@@ -151,6 +152,7 @@ export async function deleteBook(
           await tx`select 1 from users where id = ${book.owner_id}::uuid and removed_at is null for share`;
         if (!here) throw notFound('That book isn’t in the trash.');
       }
+      await expected.check?.(tx);
     }
     await lockLooks(tx, [id]);
     const kept = await keepOwn(tx, moves, book);
@@ -224,6 +226,15 @@ export async function listShelves(ctx: PersonCtx): Promise<Shelf[]> {
     ...(s.by ? { madeBy: s.by } : {}),
   }));
 }
+
+/** Which of the shelves the viewer sees these books are on. */
+export const shelvesOf = (ctx: PersonCtx, bookIds: string[]) => ctx.sql<
+  { bookId: string; name: string; shared: boolean }[]
+>`
+  select b.id as "bookId", s.name, ${sharedShelf(ctx, 's')} as shared
+  from shelf_books sb join shelves s on s.id = sb.shelf_id join books b on b.id = sb.book_id
+  where b.id = any(${bookIds}::uuid[]) and ${canSeeShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')}
+  order by shared, lower(s.name), s.id`;
 
 /** The same for the apps. Those that don't know shared shelves only look at `items`. */
 export async function shelvesForApp(ctx: PersonCtx): Promise<ShelvesResponse> {
@@ -316,7 +327,7 @@ export async function addToShelf(
       const book = await holdBook(now, id);
       if (shelf.shared && !book.shared)
         throw conflict(
-          `“${book.title}” isn’t shared, so it can’t go on a shelf that everyone sees. Share the book first, or put it on a shelf of your own.`,
+          `“${inQuotes(book.title)}” isn’t shared, so it can’t go on a shelf that everyone sees. Share the book first, or put it on a shelf of your own.`,
           'not_shared',
         );
     }
@@ -370,13 +381,23 @@ interface NeedsRow {
   created_at: Date;
 }
 
+/** `editionId`: the second copy that merging would delete. */
+export type OpenLook = NeedsLook & { editionId?: string };
+
 export async function listNeedsLook(ctx: PersonCtx): Promise<NeedsLook[]> {
+  return (await openLooks(ctx)).map((look) => {
+    const { editionId: _editionId, ...n } = look;
+    return n;
+  });
+}
+
+export async function openLooks(ctx: PersonCtx): Promise<OpenLook[]> {
   const rows = await ctx.sql<
     NeedsRow[]
   >`select * from needs_look n where n.status = 'open' and ${ownNeedsLook(ctx, 'n')}
     and ${notAboutTrashed(ctx.sql)} order by n.created_at desc`;
   return rows.map((r) => {
-    const n: NeedsLook = {
+    const n: OpenLook = {
       id: r.id,
       title: r.title,
       reason: r.reason,
@@ -385,6 +406,7 @@ export async function listNeedsLook(ctx: PersonCtx): Promise<NeedsLook[]> {
       createdAt: r.created_at.toISOString(),
     };
     if (r.book_id) n.bookId = r.book_id;
+    if (r.edition_id) n.editionId = r.edition_id;
     if (r.candidate_book_id) n.candidateBookId = r.candidate_book_id;
     if (r.action) n.action = r.action;
     if (r.caption) n.caption = r.caption;
@@ -396,6 +418,7 @@ export async function resolveNeedsLook(
   ctx: PersonCtx,
   id: string,
   action: 'merge' | 'dismiss' | 'keep_separate',
+  check?: Check,
 ): Promise<void> {
   const { sql } = ctx;
   const [n] = await sql<NeedsRow[]>`
@@ -407,7 +430,7 @@ export async function resolveNeedsLook(
   if (action === 'merge') {
     if (n.kind === 'uncertain_match') {
       if (!n.book_id || !n.candidate_book_id) throw badRequest('Nothing to merge.');
-      await joinBooks(ctx, n.candidate_book_id, [n.book_id], 'full');
+      await joinBooks(ctx, n.candidate_book_id, [n.book_id], 'full', check);
     } else if (n.kind === 'duplicate') {
       if (n.edition_id) await removeEdition(ctx, n.edition_id);
     }

@@ -35,7 +35,7 @@ import {
   stopWorld,
   tokenOf,
   tools,
-  use,
+  useAgreed,
   WHOSE,
   world,
 } from './access-world.js';
@@ -82,7 +82,7 @@ describe.each(NAMES)('%s, asking for what the others have', (name) => {
       for (const { name: tool, needs } of every) {
         const s = TOOLS[tool]!(l);
         const all = needs.token === 'write' ? await everyRow() : null;
-        const a = await use(client, tool, s.args);
+        const a = await useAgreed(client, tool, s.args);
         expect(a.isError, `${tool}: ${a.text}`).toBe(s.other === 'error');
         expect(a.text, tool).not.toContain('Something went wrong');
         expectNothingOf(before, a.text, tool, { marks, me: p.id });
@@ -174,6 +174,13 @@ describe('someone else’s id inside a request about one’s own things', () => 
   > = {
     move_into_book: (l, x) => ({ book_id: l.book, from_book_ids: [x.other] }),
     add_to_shelf: (l, x) => ({ shelf_id: l.shelf, book_ids: [l.other, x.other] }),
+    move_to_trash: (l, x) => ({ book_ids: [l.other, x.other] }),
+    restore_from_trash: (l, x) => ({ book_ids: [l.trashed, x.trashed] }),
+    delete_for_good: (l, x) => ({ book_ids: [l.trashed, x.trashed] }),
+    set_book_sharing: (l, x) => ({
+      book_ids: [l.other, x.other],
+      shared: true,
+    }),
     add_book: (_l, x) => ({ upload_ids: [x.audio] }),
     // (Opening a book without a deck makes it an empty one, refused or not; this one has a deck.)
     add_edition: (l, x) => ({ book_id: l.book, files: [{ upload_id: x.audio }] }),
@@ -199,12 +206,12 @@ describe('someone else’s id inside a request about one’s own things', () => 
     const { p, l, marks } = world('other');
     const client = await connectAs(p.writeToken);
     const [before, all] = [await everything(p.id), await everyRow()];
-    const a = await use(client, tool, make(l, library));
+    const a = await useAgreed(client, tool, make(l, library));
     if (tool !== 'search_library') expect(a.isError, a.text).toBe(true);
     expect(a.text).not.toContain('Something went wrong');
     expectNothingOf(before, a.text, tool, { marks, me: p.id });
     expect(await everyRow()).toEqual(all);
-    const own = await use(client, tool, make(l, l));
+    const own = await useAgreed(client, tool, make(l, l));
     expect(own.isError, own.text).toBe(false);
   });
 

@@ -116,25 +116,94 @@ describe('the library on the phone', () => {
     expect(w.phone.catalog.at).toBe(START + 1);
   });
 
-  it('is asked for once when several things ask, and after a pause when it keeps changing', async () => {
+  it('is asked for once when several things ask', async () => {
     titled('ishmael', 'moby');
     w.start('ishmael');
     w.phone.wake();
     w.phone.catalog.refresh();
+    w.phone.catalog.refreshNow();
     await soon();
     expect(w.times('ishmael')).toBe(1);
+  });
+
+  it.each([
+    // [an answer takes, a book is there within, asked at most so often in ten minutes]
+    [50, 6_000, 125],
+    [1_500, 18_000, 40],
+    [20_000, 100_000, 9],
+  ])('is asked for less often when an answer takes %i ms', async (takes, within, most) => {
+    titled('ishmael', 'moby');
+    const server = w.of('ishmael');
+    const real = server.libraryCatalog.bind(server);
+    vi.spyOn(server, 'libraryCatalog').mockImplementation(async (tag) => {
+      const answer = real(tag);
+      await new Promise((r) => setTimeout(r, takes));
+      return answer;
+    });
+    w.start('ishmael');
+    await vi.advanceTimersByTimeAsync(takes + 1);
     // A book every second for ten minutes, each of which the server tells.
+    let late = 0;
     for (let i = 0; i < 600; i++) {
       titled('ishmael', `b${i}`);
       w.phone.catalog.refresh();
       await vi.advanceTimersByTimeAsync(1000);
+      late = Math.max(late, i + 2 - w.here!.length);
+      if (w.here!.length < i + 2) expect(w.phone.catalog.state().behind).toBe(true);
     }
-    expect(w.times('ishmael')).toBeLessThanOrEqual(12);
-    await later();
+    expect(late * 1000).toBeLessThanOrEqual(within);
+    expect(w.times('ishmael')).toBeLessThanOrEqual(most);
+    await vi.advanceTimersByTimeAsync(within);
     expect(w.here).toHaveLength(601);
+    expect(w.phone.catalog.state().behind).toBe(false);
     const times = w.times('ishmael');
     await vi.advanceTimersByTimeAsync(3_600_000);
     expect(w.times('ishmael')).toBe(times);
+  });
+
+  it('shows at once what was changed here, also while an answer is on its way', async () => {
+    titled('ishmael', 'moby');
+    w.start('ishmael');
+    await soon();
+    titled('ishmael', 'typee');
+    w.phone.catalog.refreshNow();
+    await soon();
+    expect(w.here).toHaveLength(2);
+    const server = w.of('ishmael');
+    const real = server.libraryCatalog.bind(server);
+    let go!: () => void;
+    const old = real();
+    vi.spyOn(server, 'libraryCatalog').mockImplementationOnce(async () => {
+      await new Promise<void>((r) => (go = r));
+      return old;
+    });
+    w.phone.catalog.refreshNow();
+    await soon();
+    titled('ishmael', 'omoo');
+    w.phone.catalog.refreshNow();
+    w.phone.catalog.refresh();
+    go();
+    await soon();
+    await soon();
+    expect(w.here).toHaveLength(3);
+    // (And one that would have waited isn't waited for.)
+    titled('ishmael', 'mardi');
+    w.phone.catalog.refresh();
+    w.phone.catalog.refreshNow();
+    await soon();
+    expect(w.here).toHaveLength(4);
+  });
+
+  it('is asked for again by itself after it couldn’t be had, and no more after that', async () => {
+    titled('ishmael', 'moby');
+    w.of('ishmael').down = offline;
+    w.start('ishmael');
+    await soon();
+    w.of('ishmael').down = null;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(w.here).toEqual([line('moby')]);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(w.times('ishmael')).toBe(2);
   });
 
   it('still asks when the phone’s clock is set back', async () => {
@@ -231,6 +300,78 @@ describe('the library on the phone', () => {
       w.start('ishmael', false);
       expect(w.here).toBeNull();
     }
+  });
+});
+
+describe('what a screen hears', () => {
+  const state = () => w.phone.catalog.state();
+
+  it('is the same thing until something changes', async () => {
+    titled('ishmael', 'moby');
+    w.start('ishmael');
+    const heard = vi.fn<() => void>();
+    const stop = w.phone.catalog.subscribe(heard);
+    expect(state()).toEqual({
+      library: null,
+      at: null,
+      reachable: null,
+      behind: true,
+      tooOld: false,
+    });
+    expect(state()).toBe(state());
+    await soon();
+    expect(heard).toHaveBeenCalled();
+    const first = state();
+    expect(first).toMatchObject({ at: START, reachable: true, behind: false });
+    expect(first.library!.books).toHaveLength(1);
+    // Asked again: there is nothing new, and the books are the same object.
+    w.phone.wake();
+    expect(state()).toMatchObject({ behind: true, reachable: true });
+    expect(state().library).toBe(first.library);
+    await later();
+    expect(state().library).toBe(first.library);
+    expect(state().behind).toBe(false);
+    expect(state().at).toBeGreaterThan(START);
+    heard.mockClear();
+    stop();
+    w.phone.catalog.refreshNow();
+    await soon();
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it('says when the server can’t be reached, and of when the library is', async () => {
+    titled('ishmael', 'moby');
+    w.start('ishmael');
+    await soon();
+    w.of('ishmael').down = offline;
+    w.phone.catalog.refreshNow();
+    await soon();
+    expect(state()).toMatchObject({ reachable: false, behind: true, at: START });
+    await later();
+    expect(state()).toMatchObject({ reachable: false, at: START });
+    w.of('ishmael').down = null;
+    w.phone.wake();
+    await later();
+    expect(state()).toMatchObject({ reachable: true, behind: false });
+  });
+
+  it('says of an older server that it has none, not that it can’t be reached', async () => {
+    w.of('ishmael').down = () => new ApiError(404, 'server_too_old', '');
+    w.start('ishmael');
+    await soon();
+    expect(state()).toMatchObject({ library: null, tooOld: true, reachable: true, behind: false });
+  });
+
+  it('doesn’t open a damaged file again and again', async () => {
+    titled('ishmael', 'moby');
+    w.start('ishmael');
+    await soon();
+    const file = w.disk.all().find((f) => f.startsWith('catalog/ishmael/all-'))!;
+    w.disk.put(file, '\0'.repeat(w.disk.text(file)!.length));
+    const read = vi.spyOn(w.disk, 'read');
+    w.start('ishmael', false);
+    for (let i = 0; i < 5; i++) expect(state().library).toBeNull();
+    expect(read.mock.calls.filter(([f]) => f === file)).toHaveLength(1);
   });
 });
 

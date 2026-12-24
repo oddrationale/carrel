@@ -25,10 +25,30 @@ export interface CatalogOptions {
 
 type Asks = Pick<CarrelClient, 'libraryCatalog'>;
 
-/** After one that was new. While books are being added, the whole of it is new every time. */
-const PAUSE_MS = 60_000;
-/** After any other. Several things ask at once when the app comes back. */
-const SHORT_PAUSE_MS = 5_000;
+/** What a screen has to know of it. It is the same object until something of it changes. */
+export interface CatalogState {
+  /** Null: there is none here. */
+  library: LibraryCatalog | null;
+  /** When the server last said that it is right. */
+  at: number | null;
+  /** Whether the server answered when it was last asked. Null: not asked yet. */
+  reachable: boolean | null;
+  /** It may have changed since, and the server hasn't answered yet. */
+  behind: boolean;
+  /** The server is too old to have a catalog. */
+  tooOld: boolean;
+}
+
+/** After each answer. Several things ask at once when the app comes back. */
+const PAUSE_MS = 5_000;
+/**
+ * While books are being added, the whole of it is new every time. So a large library on a slow connection is asked
+ * for less often: it takes no more than this part of the time.
+ */
+const PART_OF_TIME = 10;
+const LONGEST_PAUSE_MS = 60_000;
+/** After it couldn't be had, when nothing else asks. */
+const RETRY_MS = 30_000;
 
 export function createCatalog({
   store,
@@ -40,9 +60,14 @@ export function createCatalog({
   /** The server, for one sign-in. Whatever waits for an answer holds the one it began with. */
   let link: { client: Asks; tooOld?: boolean } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** When it goes off. */
+  let due = 0;
   let asking = false;
-  let again = false;
+  /** Whether to ask once more after this answer, and how soon. */
+  let again: 'soon' | 'now' | null = null;
   let quietUntil = 0;
+  let reachable: boolean | null = null;
+  let behind = false;
   /** What couldn't be written. It counts all the same, until the app is closed. */
   let unwritten: { catalog: LibraryCatalog; about: About } | null = null;
   /** What was read, to look through. */
@@ -56,7 +81,29 @@ export function createCatalog({
     readable = !!found;
     return found;
   };
-  const catalog = () => (read ??= unwritten?.catalog ?? open());
+  const catalog = () => (read ??= unwritten?.catalog ?? (readable === false ? null : open()));
+  /** (Nothing is said of one that turned out to be damaged.) */
+  const at = () => (unwritten || readable !== false ? (about()?.at ?? null) : null);
+
+  let shown: CatalogState | null = null;
+  const listeners = new Set<() => void>();
+  const state = (): CatalogState => {
+    // (Read first: that tells whether it can be.)
+    const library = catalog();
+    const now: CatalogState = {
+      library,
+      at: at(),
+      reachable,
+      behind,
+      tooOld: link?.tooOld ?? false,
+    };
+    const same =
+      shown && (Object.keys(now) as (keyof CatalogState)[]).every((k) => shown![k] === now[k]);
+    return same ? shown! : (shown = now);
+  };
+  const tell = () => {
+    for (const listener of listeners) listener();
+  };
 
   /**
    * What to ask with. The server only says that nothing has changed then, so what is here has to be readable: a
@@ -118,7 +165,8 @@ export function createCatalog({
       // (One that is new here was just fetched from the server.)
       if (old === undefined ? mark === null : old !== mark) ask.add(id);
     }
-    if (read) read = next;
+    // (Unless nobody looks at it: it is large.)
+    if (read || listeners.size) read = next;
     keep(next, { tag, at: now(), seen, ask: [...ask] });
   };
 
@@ -126,15 +174,21 @@ export function createCatalog({
     const mine = link;
     if (!mine) return;
     asking = true;
-    again = false;
+    again = null;
     const isMine = () => link === mine && !isClosed();
     try {
       if (unwritten) keep(unwritten.catalog, unwritten.about);
+      const since = now();
       const answer = await mine.client.libraryCatalog(tag());
       if (!isMine()) return;
-      quietUntil = now() + (answer ? PAUSE_MS : SHORT_PAUSE_MS);
+      const pause = answer ? (now() - since) * PART_OF_TIME : 0;
+      quietUntil = now() + Math.min(Math.max(pause, PAUSE_MS), LONGEST_PAUSE_MS);
       if (answer) take(answer.catalog, answer.tag);
       else if (about()) note({ ...about()!, at: now() });
+      reachable = true;
+      // (Something may have changed while it was on its way.)
+      behind = again !== null;
+      tell();
       for (const id of about()?.ask ?? []) {
         if (!(await check(id))) return;
         if (!isMine()) return;
@@ -142,28 +196,45 @@ export function createCatalog({
         if (left) note({ ...left, ask: left.ask.filter((other) => other !== id) });
       }
     } catch (error) {
-      if (link !== mine) return;
-      quietUntil = now() + SHORT_PAUSE_MS;
+      if (!isMine()) return;
+      quietUntil = now() + PAUSE_MS;
       // (Until the next sign-in or start. An older server says it every time.)
       if ((error as { code?: string }).code === 'server_too_old') mine.tooOld = true;
+      reachable = !!mine.tooOld;
+      behind = !mine.tooOld;
+      tell();
     } finally {
       if (link === mine) {
         asking = false;
-        if (again) soon();
+        if (again) ask(again);
+        else if (behind) askIn(RETRY_MS);
       }
     }
   };
 
-  /** Ask again: at once, or a little later when that was just done. */
-  const soon = () => {
-    if (!link || link.tooOld || isClosed() || timer !== undefined) return;
-    if (asking) return void (again = true);
+  /** Unless it is asked for sooner anyway. */
+  const askIn = (wait: number) => {
+    if (!link || link.tooOld || isClosed()) return;
     // (The phone's clock can be set back.)
-    const wait = Math.min(Math.max(quietUntil - now(), 0), PAUSE_MS);
+    const next = now() + wait;
+    if (timer !== undefined && due <= next && due - now() <= LONGEST_PAUSE_MS) return;
+    clearTimeout(timer);
+    due = next;
     timer = setTimeout(() => {
       timer = undefined;
       void refresh();
     }, wait);
+  };
+
+  /** Ask again: now, or a little later when that was just done. */
+  const ask = (when: 'soon' | 'now') => {
+    if (!link || link.tooOld || isClosed()) return;
+    if (!behind) {
+      behind = true;
+      tell();
+    }
+    if (asking) again = again === 'now' ? again : when;
+    else askIn(when === 'now' ? 0 : Math.min(Math.max(quietUntil - now(), 0), LONGEST_PAUSE_MS));
   };
 
   const stop = () => {
@@ -171,30 +242,42 @@ export function createCatalog({
     clearTimeout(timer);
     timer = undefined;
     asking = false;
-    again = false;
+    again = null;
     quietUntil = 0;
+    reachable = null;
+    behind = false;
   };
 
   return {
     /** The server can be asked from here on, or not any more: what is here can still be looked through. */
     connect(client: Asks | null) {
       stop();
-      if (isClosed() || !client) return;
-      link = { client };
-      readable = null;
-      soon();
+      if (!isClosed() && client) {
+        link = { client };
+        readable = null;
+        ask('now');
+      }
+      tell();
     },
-    /** Something may have changed: the app is on screen again, the server says so, or it was changed here. */
-    refresh: soon,
+    /** Something may have changed: the app is on screen again, or the server says so. */
+    refresh: () => ask('soon'),
+    /** It was changed here, or the connection was lost: that is to be seen at once. */
+    refreshNow: () => ask('now'),
     /** For good. */
     close() {
       stop();
       unwritten = null;
       read = null;
+      listeners.clear();
     },
-    /** When the server last said that it is right. Null: there is none here. */
     get at(): number | null {
-      return unwritten || readable !== false ? (about()?.at ?? null) : null;
+      return at();
+    },
+    state,
+    /** Hear of a change of `state`. Returns how to stop that. */
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
     },
     /** By title, as the server has them. Null: there is no catalog here. */
     books: () => catalog()?.books ?? null,

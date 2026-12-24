@@ -62,7 +62,8 @@ export function startPdf(page: {
   const reader = createPdfReader(page.root, {
     bookUrl: page.src,
     assetsUrl: new URL('./', location.href).href,
-    ...(page.assets ? { assets: page.assets } : {}),
+    // (Both come from the app then.)
+    ...(page.assets ? { assets: page.assets, local: true } : {}),
     fetch: page.fetch,
     start: page.start,
     theme: page.theme,

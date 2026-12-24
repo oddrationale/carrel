@@ -34,7 +34,11 @@ const before = {
   clear: () => void SecureStore.deleteItemAsync(KEYS.unsavedPlaces).catch(() => {}),
 };
 
-export const placeFile = createPlaceFile(phoneDisk, before);
+let onFull: (() => void) | null = null;
+/** Where a person is told that their place can't be kept. */
+export const setOnPhoneFull = (tell: (() => void) | null) => void (onFull = tell);
+
+export const placeFile = createPlaceFile(phoneDisk, { before, onFull: () => onFull?.() });
 export const offline = createDownloads({ disk: phoneDisk, why: whyItFailed, onBook: heardPlaces });
 
 /** What the server says about a book has its places too. */
@@ -70,7 +74,7 @@ export function phoneSignedIn(
   server: { client: CarrelClient; url: string; headers: () => Record<string, string> } | null,
 ) {
   person = userId;
-  placeFile.forget(userId);
+  placeFile.signedIn(userId);
   offline.signedIn(userId, server && remoteOf(server.client, server.url, server.headers));
 }
 
@@ -79,6 +83,17 @@ export function phoneSignedOut() {
   person = null;
   placeFile.forget();
   offline.forget();
+}
+
+/** What others who have signed in on this phone left here, in bytes. It waits for them. Null: nothing. */
+export function leftByOthers(): number | null {
+  const size = offline.others();
+  return size === null && placeFile.hasOthers ? 0 : size;
+}
+
+export function removeWhatOthersLeft() {
+  offline.removeOthers();
+  placeFile.removeOthers();
 }
 
 /** Also those on their way. */

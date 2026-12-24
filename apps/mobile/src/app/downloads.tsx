@@ -1,13 +1,15 @@
 import { router } from 'expo-router';
-import { ScrollView, View } from 'react-native';
+import { useState } from 'react';
+import { Alert, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { IconButton } from '@/components/Button';
 import { KEEP_OPEN } from '@/components/OnPhoneSheet';
 import { PhoneBooks } from '@/components/PhoneBooks';
 import { TopBar } from '@/components/Screen';
 import { Text } from '@/components/Text';
 import { bytes, plural } from '@/lib/format';
-import { offline, onPhone, useOffline } from '@/offline';
+import { leftByOthers, offline, onPhone, removeWhatOthersLeft, useOffline } from '@/offline';
 
 /** What is on this phone, and how much room it takes. */
 export default function DownloadsScreen() {
@@ -38,7 +40,45 @@ export default function DownloadsScreen() {
             </Text>
           </View>
         )}
+        <OthersThings />
       </ScrollView>
+    </View>
+  );
+}
+
+/** What someone else left here waits until they sign in again. Nothing of it is shown but the room it takes. */
+function OthersThings() {
+  const [, again] = useState(0);
+  const size = leftByOthers();
+  if (size === null) return null;
+  const room = size ? `, ${bytes(size)}` : '';
+  const ask = () =>
+    Alert.alert(
+      'Remove what someone else left here?',
+      `Their books${room} go from this phone. Places they read to that haven’t reached the server yet are lost. Their library on the server stays.`,
+      [
+        { text: 'Keep it', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => {
+            removeWhatOthersLeft();
+            again((n) => n + 1);
+          },
+        },
+      ],
+    );
+  return (
+    <View className="flex-row items-center pr-1 pt-6">
+      <Text variant="caption" muted className="flex-1 pl-4">
+        {`Someone else’s${room}. It’s kept for when they sign in here again.`}
+      </Text>
+      <IconButton
+        icon="trash"
+        size={20}
+        label="Remove what someone else left on this phone"
+        onPress={ask}
+      />
     </View>
   );
 }

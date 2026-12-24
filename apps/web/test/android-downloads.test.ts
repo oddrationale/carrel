@@ -29,7 +29,7 @@ function makeServer() {
     /** Waits here in the middle of a file. */
     hold: null as null | Promise<void>,
     asked: [] as string[],
-    ebook(id: string, text: string, extra: Partial<BookDetail> = {}) {
+    ebook(id: string, text: string, extra: Partial<BookDetail> = {}, ext = 'txt') {
       files.set(`${id}-f`, text);
       const old = books.get(id);
       const edition = {
@@ -38,7 +38,7 @@ function makeServer() {
         format: 'epub',
         title: id,
         sizeBytes: text.length,
-        files: [{ id: `${id}-f`, name: `${id}.epub`, sizeBytes: text.length, mime: '', url: '' }],
+        files: [{ id: `${id}-f`, name: `${id}.${ext}`, sizeBytes: text.length, mime: '', url: '' }],
       };
       const others = old?.editions.filter((e) => e.id !== edition.id) ?? [];
       const book = { id, title: id, editions: [edition, ...others], ...extra };
@@ -125,7 +125,7 @@ function makeServer() {
 let disk: ReturnType<typeof folderDisk>;
 let server: ReturnType<typeof makeServer>;
 let phone: Downloads;
-const starts = () => createDownloads({ disk, why: whyItFailed });
+const starts = () => createDownloads({ disk, why: whyItFailed, now: () => Date.now() });
 /** The app is ended, whatever it was doing, and started again. */
 const restart = (connected = true) => {
   phone.ended();
@@ -275,6 +275,28 @@ describe('a download', () => {
     await settled('moby-e');
   });
 
+  it('starts and can be removed while the phone is full', async () => {
+    const book = server.audiobook('moby', ['one', 'two']);
+    phone.download(book, 'moby-e');
+    phone.download(book, 'moby-a');
+    await settled('moby-e');
+    await settled('moby-a');
+    // It was complete, but the app was ended before it could say so.
+    const record = JSON.parse(disk.read('books/ishmael/moby/book.json')!);
+    record.editions['moby-a'] = { next: record.editions['moby-a'].now };
+    disk.write('books/ishmael/moby/book.json', JSON.stringify(record));
+    disk.full = true;
+    restart(false);
+    expect(textOf('moby-e')).toEqual(['text of moby']);
+    expect(textOf('moby-a')).toEqual(['one', 'two']);
+    disk.makesRoom = disk.files().find((f) => f.includes('moby-a0'))!;
+    phone.remove('moby-a');
+    expect(disk.files()).toHaveLength(2);
+    restart(false);
+    expect(phone.state('moby-a')).toBeNull();
+    expect(phone.state('moby-e')?.ready).toBe(true);
+  });
+
   it('stays stopped after a restart, and leaves nothing', async () => {
     const book = server.ebook('moby', 'Call me Ishmael.');
     server.hold = new Promise(() => {});
@@ -290,10 +312,66 @@ describe('a download', () => {
     phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
     await settled('moby-e');
     disk.diesAt = 'books/ishmael/moby/book.json';
-    expect(() => phone.saw(server.ebook('moby', 'Call me Ishmael.', { title: 'New' }))).toThrow();
+    phone.saw(server.ebook('moby', 'Call me Ishmael.', { title: 'New' }));
     disk.diesAt = null;
     restart(false);
     expect(phone.state('moby-e')?.ready).toBe(true);
+  });
+
+  it('is there whenever Android ends the app while the list is put in place', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await settled('moby-e');
+    phone.saw(server.ebook('moby', 'Call me Ishmael.', { title: 'Two' }));
+    for (let steps = 0; steps < 6; steps++) {
+      disk.stepsLeft = steps;
+      phone.saw(server.ebook('moby', 'Call me Ishmael.', { title: `After ${steps}` }));
+      disk.stepsLeft = Infinity;
+      // (More than once: what one start reads, it can take away for the next.)
+      for (let start = 0; start < 3; start++) {
+        restart(false);
+        expect(textOf('moby-e'), `${steps} steps, start ${start}`).toEqual(['Call me Ishmael.']);
+      }
+    }
+  });
+
+  it('is left alone when its list can’t be read, and found again with the server', async () => {
+    phone.download(server.audiobook('moby', ['one', 'two']), 'moby-a');
+    await settled('moby-a');
+    for (const f of ['', '.old', '.new']) disk.write(`books/ishmael/moby/book.json${f}`, '{"ver');
+    const files = disk.files().filter((f) => f.endsWith('.mp3'));
+    restart(false);
+    restart(false);
+    expect(phone.books()).toEqual([]);
+    expect(disk.files().filter((f) => f.endsWith('.mp3'))).toEqual(files);
+    server.asked = [];
+    restart();
+    await settled('moby-a');
+    expect(textOf('moby-a')).toEqual(['one', 'two']);
+    expect(server.asked.some((a) => a.startsWith('get'))).toBe(false);
+  });
+
+  it('isn’t taken for lost when its list can’t be read for a moment', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await settled('moby-e');
+    disk.unreadable = 'books/ishmael/moby';
+    restart(false);
+    disk.unreadable = null;
+    restart(false);
+    expect(textOf('moby-e')).toEqual(['Call me Ishmael.']);
+  });
+
+  it('doesn’t come back after it was removed, whenever Android ends the app', async () => {
+    for (let steps = 1; steps < 4; steps++) {
+      phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+      await settled('moby-e');
+      disk.stepsLeft = steps;
+      phone.remove('moby-e');
+      disk.stepsLeft = Infinity;
+      restart();
+      await phone.refresh(true);
+      expect(phone.books()).toEqual([]);
+      expect(disk.files()).toEqual([]);
+    }
   });
 });
 
@@ -309,6 +387,67 @@ describe('the server’s side', () => {
     await phone.refresh(true);
     expect(phone.books()).toEqual([]);
     expect(disk.files()).toEqual([]);
+  });
+
+  it('takes no edition away because the server can’t find one of its files', async () => {
+    const book = server.audiobook('moby', ['one', 'two']);
+    phone.download(book, 'moby-e');
+    phone.download(book, 'moby-a');
+    await settled('moby-e');
+    await settled('moby-a');
+    server.files.delete('moby-f');
+    await phone.refresh(true);
+    server.audio.delete('moby-a');
+    await phone.refresh(true);
+    restart();
+    await vi.waitFor(() => expect(server.asked.at(-1)).toBe('audio moby-a'));
+    expect(textOf('moby-e')).toEqual(['text of moby']);
+    expect(textOf('moby-a')).toEqual(['one', 'two']);
+    // This one it doesn't list any more.
+    server.books.set('moby', {
+      ...book,
+      editions: book.editions.filter((e) => e.id !== 'moby-a'),
+    });
+    await phone.refresh(true);
+    await vi.waitFor(() => expect(phone.state('moby-a')).toBeNull());
+    expect(textOf('moby-e')).toEqual(['text of moby']);
+  });
+
+  it.each([
+    ['another size than it lists', 'PK, but only a part of it'],
+    ['a page of the same size', '<html>Welcome!</html>'],
+    ['something else of the same size', 'Welcome to our hotel!'],
+  ])('never replaces a copy by %s', async (_, wrong) => {
+    const text = 'PK Call me Ishmael. x';
+    phone.download(server.ebook('moby', text, {}, 'epub'), 'moby-e');
+    await settled('moby-e');
+    server.files.set('moby-f', wrong);
+    // (Two times: once can be bad luck.)
+    for (let i = 0; i < 2; i++) {
+      await phone.refresh(true);
+      await vi.waitFor(() => expect(phone.busy).toBe(false));
+      expect(textOf('moby-e')).toEqual([text]);
+    }
+    restart(false);
+    expect(textOf('moby-e')).toEqual([text]);
+  });
+
+  it('is asked again later when it was asked just before', async () => {
+    await kept();
+    await phone.refresh(true);
+    vi.useFakeTimers({ now: Date.now() });
+    try {
+      server.ebook('moby', 'Call me Ishmael, please.');
+      // The connection was gone for a moment.
+      phone.ended();
+      phone.signedIn('ishmael', server.remote);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(phone.state('moby-e')?.coming).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 1000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(textOf('moby-e')).toEqual(['Call me Ishmael, please.']));
   });
 
   it.each([
@@ -380,13 +519,36 @@ describe('the server’s side', () => {
 });
 
 describe('whose books they are', () => {
-  it('shows nobody else’s, and takes them away when someone else signs in', async () => {
+  it('shows nobody else’s, and keeps them for when they sign in again', async () => {
     phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
     await settled('moby-e');
+    expect(phone.others()).toBeNull();
+    phone.ended();
     phone.signedIn('ahab', server.remote);
     expect(phone.books()).toEqual([]);
     expect(phone.copy('moby-e')).toBeNull();
-    expect(disk.files()).toEqual([]);
+    expect(phone.others()).toBeGreaterThan(16);
+    phone.download(server.ebook('whale', 'Thar she blows'), 'whale-e');
+    await settled('whale-e');
+    // Signing out is only about one's own.
+    phone.forget();
+    server.down = offline;
+    phone.signedIn('ishmael', server.remote);
+    expect(textOf('moby-e')).toEqual(['Call me Ishmael.']);
+    expect(phone.books()).toHaveLength(1);
+    expect(phone.others()).toBeNull();
+  });
+
+  it('takes away what others left when it is asked to', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await settled('moby-e');
+    phone.signedIn('ahab', server.remote);
+    phone.download(server.ebook('whale', 'Thar she blows'), 'whale-e');
+    await settled('whale-e');
+    phone.removeOthers();
+    expect(phone.others()).toBeNull();
+    expect(disk.files().every((f) => f.startsWith('books/ahab/'))).toBe(true);
+    expect(phone.state('whale-e')?.ready).toBe(true);
   });
 
   it('keeps them when the session has ended by itself, and goes on after signing in again', async () => {

@@ -1,9 +1,11 @@
 // The reader page that is part of the Android app, for books on the phone: it gets the bytes from the app and
 // can't reach anything else. Run with `node test/phone.test.mjs`.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import {
   booksDir,
   ensureStandardEbook,
@@ -139,6 +141,42 @@ try {
     assert.ok(read.every(({ begin, end }) => begin >= 0 && begin < end && end <= pdf.length));
     const total = read.reduce((n, { begin, end }) => n + end - begin, 0);
     assert.ok(total < pdf.length, `${total} of ${pdf.length} bytes`);
+    await page.close();
+  }
+
+  step('a long scan gives its memory back while the phone has no connection');
+  {
+    // (Pictures that can't be made smaller: 3 MB a page.)
+    const width = 1000;
+    const height = 1000;
+    const pages = Array.from({ length: 12 }, () => ({
+      lines: [],
+      image: {
+        width,
+        height,
+        filter: 'FlateDecode',
+        data: deflateSync(randomBytes(width * height * 3), { level: 1 }),
+      },
+    }));
+    const { page, msgs, waitFor, send, asked } = await openOnPhone(
+      browser,
+      failures,
+      makePdf({ pages }),
+      { edition: 'e5', format: 'pdf' },
+    );
+    await waitFor(async () => (await msgs('ready')).length, 'ready');
+    await page.context().setOffline(true);
+    assert.equal(await page.evaluate(() => navigator.onLine), false);
+    // It reads the start of the file each time it opens it.
+    const opened = () => asked.filter(({ file, begin }) => file === 'book' && begin === 0).length;
+    const before = opened();
+    for (let n = 2; n <= pages.length; n++) {
+      await send({ type: 'goToPage', page: n });
+      await page.waitForSelector(`.page[data-page="${n}"] canvas`, { state: 'attached' });
+    }
+    await waitFor(() => opened() > before, 'the file to be opened again');
+    await send({ type: 'goToPage', page: 1 });
+    await waitFor(async () => (await msgs('relocate')).at(-1)?.page === 1, 'page 1');
     await page.close();
   }
 

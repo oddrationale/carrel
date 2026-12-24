@@ -6,6 +6,7 @@ import { AppState } from 'react-native';
 import { openEventStream } from '@/lib/sse';
 import { offline } from '@/offline';
 import { places } from '@/lib/places';
+import { queryKeyOf } from '@/lib/query-key';
 import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
 
@@ -19,7 +20,7 @@ import { isActiveJob, useFirstTimeZone, useInvalidateLibrary } from './queries';
 export function ServerEvents() {
   const { session, client } = useSession();
   const qc = useQueryClient();
-  const key = session?.serverUrl ?? 'signed-out';
+  const key = queryKeyOf(session);
   const invalidateLibrary = useInvalidateLibrary();
   const active = useForeground();
   useFirstTimeZone();

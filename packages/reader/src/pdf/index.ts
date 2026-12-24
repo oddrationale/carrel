@@ -256,7 +256,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
    * closed first, so that there are never two. What is drawn stays on screen.
    */
   const reopenWhenHeavy = (idle: boolean) => {
-    if (!open || gone || !navigator.onLine) return;
+    if (!open || gone || !(opts.local || navigator.onLine)) return;
     const most = (small ? 24 : 256) * MB * (idle ? 1 : 2);
     if (open.source.given - givenAtFirst < most) return;
     const old = open;

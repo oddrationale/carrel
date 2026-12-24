@@ -22,6 +22,7 @@ import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { GroupLabel, ListRow, Tag } from '@/components/ListRow';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
+import { queryKeyOf } from '@/lib/query-key';
 import { offline, onPhone, placeFile, useOffline } from '@/offline';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme, type ThemePreference } from '@/theme/ThemeProvider';
@@ -169,7 +170,7 @@ export default function SettingsScreen() {
       <LargeTitleScreen
         title="Settings"
         refreshing={settings.isRefetching}
-        onRefresh={() => qc.invalidateQueries({ queryKey: [session?.serverUrl] })}
+        onRefresh={() => qc.invalidateQueries({ queryKey: [queryKeyOf(session)] })}
       >
         <ListRow
           tall

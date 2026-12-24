@@ -52,10 +52,17 @@ const LONG_AGO = new Date(0).toISOString();
 const idOf = (place: UnsavedPlace) => place.body.locator.editionId;
 const timeOf = (place: UnsavedPlace) => Date.parse(place.body.clientUpdatedAt);
 
-/** The server has understood it and won't have it: the book is gone, or the place is someone else's. */
+/**
+ * The server has understood it and won't have it: the book is gone, or the place is someone else's. Only Carrel
+ * itself can say so: a proxy, or the page of a hotel, answers with the same numbers, but not with its codes.
+ */
 const isRefused = (error: unknown) => {
-  const status = (error as { status?: unknown }).status;
+  const { status, code } = error as { status?: unknown; code?: unknown };
   return (
+    typeof code === 'string' &&
+    code !== '' &&
+    !code.startsWith('http_') &&
+    code !== 'server_too_old' &&
     typeof status === 'number' &&
     status >= 400 &&
     status < 500 &&

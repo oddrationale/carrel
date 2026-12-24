@@ -23,9 +23,10 @@ export function remoteOf(
     audio: (editionId) => client.audio(editionId),
     async file(id) {
       const res = await ask(addressOf(id), { method: 'HEAD', headers: plain() });
+      // An answer to HEAD has no body to say who gave it. All of Carrel's have this header. The page of a hotel
+      // has a size and an ETag as well.
+      const carrel = res.headers.get(API_LEVEL_HEADER) !== null;
       if (!res.ok) {
-        // An answer to HEAD has no body to say why. Carrel's own have this header.
-        const carrel = res.headers.get(API_LEVEL_HEADER) !== null;
         if (carrel && res.status === 401) {
           // Asking anything through the client ends the session.
           void client.me().catch(() => {});
@@ -35,7 +36,8 @@ export function remoteOf(
         throw new Error(`The server answered ${res.status}.`);
       }
       const tag = res.headers.get('ETag')?.replace(/^W\//, '').replaceAll('"', '');
-      if (!tag) throw new Error('This isn’t Carrel’s answer.');
+      const isPage = /^text\/html/i.test(res.headers.get('Content-Type') ?? '');
+      if (!carrel || !tag || isPage) throw new Error('This isn’t Carrel’s answer.');
       const length = res.headers.get('Content-Length');
       return { tag, size: length ? Number(length) : null };
     },
@@ -82,7 +84,8 @@ export function remoteOf(
     async cover(url, to) {
       const address = /^https?:\/\//.test(url) ? url : `${serverUrl}${url}`;
       const res = await ask(address, { headers: headers() });
-      if (!res.ok || !res.headers.get('Content-Type')?.startsWith('image/'))
+      const carrel = res.headers.get(API_LEVEL_HEADER) !== null;
+      if (!res.ok || !carrel || !res.headers.get('Content-Type')?.startsWith('image/'))
         throw new Error('No cover.');
       const image = new Uint8Array(await res.arrayBuffer());
       const file = new File(phoneDisk.uri(to));

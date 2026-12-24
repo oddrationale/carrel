@@ -1,4 +1,4 @@
-import { Directory, File, Paths, type FileDigestAlgorithm } from 'expo-file-system';
+import { Directory, File, FileMode, Paths, type FileDigestAlgorithm } from 'expo-file-system';
 
 import type { Disk } from './disk';
 
@@ -31,6 +31,14 @@ export const phoneDisk: Disk = {
   size(path) {
     const f = file(path);
     return f.exists ? f.size : null;
+  },
+  start(path, length) {
+    const handle = file(path).open(FileMode.ReadOnly);
+    try {
+      return String.fromCharCode(...handle.readBytesSync(length));
+    } finally {
+      handle.close();
+    }
   },
   sha256: (path) => file(path).digest('SHA-256' as FileDigestAlgorithm),
   free: () => Paths.availableDiskSpace,

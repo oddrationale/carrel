@@ -9,7 +9,7 @@ import {
 } from '@carrel/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createDownloads, type Remote } from '../../mobile/src/offline/downloads';
-import { createPlaceFile } from '../../mobile/src/offline/place-file';
+import { createPlaceFile, type PlaceFileOptions } from '../../mobile/src/offline/place-file';
 import { whyItFailed } from '../../mobile/src/offline/why';
 import { folderDisk } from './folder-disk';
 
@@ -21,8 +21,9 @@ let saved: Map<string, Progress>;
 let connected: boolean;
 
 /** The app, as it is after a start. */
-function start(person = 'ishmael', before?: Parameters<typeof createPlaceFile>[1]) {
-  const file = createPlaceFile(disk, before);
+function start(person = 'ishmael', options?: PlaceFileOptions) {
+  const file = createPlaceFile(disk, options);
+  file.signedIn(person);
   const began = Date.now();
   const clock = createServerClock(() => Date.now() - began);
   const hear = () => {
@@ -131,7 +132,7 @@ describe('reading places on the phone', () => {
       book: async (id) => books.find((b) => b.id === id)!,
       audio: unreachable,
       file: async () => ({ tag: 'v1', size: 4 }),
-      download: async ({ to }) => disk.write(to, 'text'),
+      download: async ({ to }) => disk.write(to, 'PK..'),
       cover: unreachable,
     });
     for (const b of books) phone.download(b, `${b.id}-e`);
@@ -221,12 +222,12 @@ describe('reading places on the phone', () => {
     let kept = [old];
     const before = { take: () => kept, clear: () => void (kept = []) };
     connected = false;
-    let app = start('ishmael', before);
+    let app = start('ishmael', { before });
     expect(app.at('a')).toBe(0.4);
     expect(app.file.unsent('ishmael')).toBe(1);
     expect(kept).toEqual([]);
     app.kill();
-    app = start('ishmael', before);
+    app = start('ishmael', { before });
     expect(app.file.unsent('ishmael')).toBe(1);
   });
 
@@ -243,20 +244,113 @@ describe('reading places on the phone', () => {
     expect(app.file.unsent('ishmael')).toBe(1);
   });
 
-  it('has nothing for someone else, and nothing after signing out', () => {
+  it('keeps what waits when the file can’t be read for a moment', async () => {
+    connected = false;
+    let app = start();
+    app.read('a', 0.4);
+    app.read('b', 0.5);
+    app.kill();
+    disk.unreadable = 'places.json';
+    app = start();
+    app.read('c', 0.6);
+    disk.unreadable = null;
+    app.read('d', 0.7);
+    app.kill();
+    app = start();
+    expect(['a', 'b', 'c', 'd'].map((id) => app.at(id))).toEqual([0.4, 0.5, 0.6, 0.7]);
+    connected = true;
+    app.places.wake();
+    await minutes(1);
+    expect(saved.size).toBe(4);
+  });
+
+  it('puts a broken file aside, and goes on', () => {
+    connected = false;
+    start().read('a', 0.4);
+    for (const f of ['', '.old']) disk.write(`places.json${f}`, '{"unsent":[{"us');
+    const app = start();
+    app.read('b', 0.5);
+    expect(app.at('b')).toBe(0.5);
+    const aside = disk.files().filter((f) => f.startsWith('places-broken'));
+    expect(aside.map((f) => disk.read(f))).toContain('{"unsent":[{"us');
+  });
+
+  it('has a place whenever Android ends the app while the file is put in place', () => {
+    connected = false;
+    let app = start();
+    app.read('a', 0.1);
+    app.read('a', 0.2);
+    for (let steps = 0; steps < 6; steps++) {
+      disk.stepsLeft = steps;
+      app.read('a', 0.3 + steps / 10);
+      disk.stepsLeft = Infinity;
+      app.kill();
+      app = start();
+      app = start();
+      expect(app.at('a'), `${steps} steps`).toBeGreaterThanOrEqual(0.2);
+      expect(app.file.unsent('ishmael')).toBe(1);
+    }
+  });
+
+  it('can still write a place when the phone is full, and says so when it can’t', () => {
+    connected = false;
+    const onFull = vi.fn();
+    let app = start('ishmael', { onFull });
+    app.read('a', 0.4);
+    disk.full = true;
+    disk.makesRoom = 'reserve';
+    app.read('a', 0.5);
+    app.kill();
+    app = start('ishmael', { onFull });
+    expect(app.at('a')).toBe(0.5);
+    expect(onFull).not.toHaveBeenCalled();
+    disk.full = true;
+    disk.makesRoom = null;
+    app.read('a', 0.6);
+    app.read('a', 0.7);
+    expect(onFull).toHaveBeenCalledTimes(1);
+    expect(app.at('a')).toBe(0.7);
+  });
+
+  it('keeps someone’s places when another person signs in, and sends them only as their own', async () => {
+    connected = false;
+    let app = start();
+    app.read('a', 0.4);
+    // (Their session ends by itself.)
+    app.kill();
+    connected = true;
+    app = start('ahab');
+    expect(app.file.hasOthers).toBe(true);
+    expect(app.at('a')).toBeUndefined();
+    app.read('b', 0.9);
+    app.places.wake();
+    await minutes(20);
+    expect([...saved.keys()]).toEqual(['b']);
+    // Ahab signs out.
+    app.places.forget();
+    app.file.forget();
+    app = start('ishmael');
+    expect(app.at('a')).toBe(0.4);
+    expect(app.file.last('ahab', 'b')).toBeNull();
+    await minutes(1);
+    expect(saved.get('a')?.fraction).toBe(0.4);
+  });
+
+  it('has nothing of someone who signed out, nor of others when that is asked for', () => {
     connected = false;
     let app = start();
     app.read('a', 0.4);
     app.kill();
     app = start('ahab');
-    app.file.forget('ahab');
-    expect(app.at('a')).toBeUndefined();
-    expect(app.file.last('ishmael', 'a')).toBeNull();
     app.read('a', 0.9);
+    app.file.removeOthers();
+    expect(app.file.hasOthers).toBe(false);
+    expect(app.at('a')).toBe(0.9);
     app.places.forget();
     app.file.forget();
     expect(disk.files().map((f) => disk.read(f))).toEqual([
       JSON.stringify({ version: 1, unsent: [], last: {} }),
     ]);
+    expect(disk.read('places.json.old')).toBeNull();
   });
 });

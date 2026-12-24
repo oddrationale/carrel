@@ -13,19 +13,17 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { useEffect } from 'react';
 
 import { places } from '@/lib/places';
+import { queryKeyOf } from '@/lib/query-key';
 import { heardBook, offline, placeFile, useOfflineCovers } from '@/offline';
 import { whyItFailed } from '@/offline/why';
 import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
 
 /**
- * TanStack Query hooks over @carrel/client. Keys start with the server URL so data from
- * different servers never mixes; the cache is cleared on sign-out (see app/_layout.tsx).
+ * TanStack Query hooks over @carrel/client. The cache is cleared when a sign-in ends (see app/_layout.tsx).
  */
 function useKey() {
-  const { session } = useSession();
-  // (Nothing that was loaded with a sign-in shows after it has ended, except what is on the phone.)
-  return session && !session.ended ? session.serverUrl : 'signed-out';
+  return queryKeyOf(useSession().session);
 }
 
 export function useServerStatus() {

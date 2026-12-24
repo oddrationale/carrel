@@ -19,9 +19,9 @@ import { configureAudio } from '@/audio';
 import { setOnProgressSaved, stopPlayback } from '@/audio/nowPlaying';
 import { BookSelectionProvider } from '@/components/BookSelection';
 import { UpdateNeeded } from '@/components/UpdateNeeded';
-import { useOffline } from '@/offline';
+import { setOnPhoneFull, useOffline } from '@/offline';
 import { useAppTooOld } from '@/session/appVersion';
-import { SnackbarProvider } from '@/ui/Snackbar';
+import { SnackbarProvider, useSnackbar } from '@/ui/Snackbar';
 import { SessionProvider, useSession } from '@/session/SessionProvider';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
@@ -84,6 +84,7 @@ function RootStack() {
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       {status === 'signedIn' ? <ServerEvents /> : null}
       <AwakeWhileDownloading />
+      <TellWhenFull />
       <BookSelectionProvider key={session ? `${session.serverUrl}:${session.user.id}` : status}>
         <Stack
           screenOptions={{
@@ -129,6 +130,17 @@ function AwakeWhileDownloading() {
   return null;
 }
 
+function TellWhenFull() {
+  const snack = useSnackbar();
+  useEffect(() => {
+    setOnPhoneFull(() =>
+      snack.show('This phone is full, so your place can’t be kept on it. Make some room.'),
+    );
+    return () => setOnPhoneFull(null);
+  }, [snack]);
+  return null;
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
@@ -139,7 +151,11 @@ export default function RootLayout() {
               void stopPlayback(false);
               queryClient.clear();
             }}
-            onSessionEnded={() => void stopPlayback(false)}
+            onSessionEnded={() => {
+              void stopPlayback(false);
+              // (Someone else can sign in next. What is on the phone doesn't come from here.)
+              queryClient.clear();
+            }}
             onServerChanged={() => {
               void stopPlayback(false);
               queryClient.clear();

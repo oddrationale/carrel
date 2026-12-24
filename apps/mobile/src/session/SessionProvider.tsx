@@ -18,6 +18,7 @@ import {
 } from 'react';
 
 import { KEYS, storage } from '@/lib/storage';
+import { unsureAnswer } from '@/lib/unsureAnswer';
 import { fetchWithTimeout, noWebPages } from '@/lib/url';
 import { closePhone, connectionOf, isOpen, nobodysPhone, phoneOf, type Phone } from '@/offline';
 
@@ -316,6 +317,7 @@ export function SessionProvider({
     // (Someone else can have signed in while that took its time.)
     if (!phone || !isOpen(phone)) return true;
     const gone = phone.signOut();
+    await unsureAnswer.set(null);
     await clearLocal(phone);
     return gone;
   }, [session, revoke, clearLocal]);

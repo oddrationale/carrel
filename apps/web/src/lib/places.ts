@@ -6,6 +6,7 @@ import {
 } from '@carrel/client';
 import type { MeResponse } from '@carrel/shared';
 import { ApiError, api, apiWith, clock, qk } from './api';
+import { unsureAnswer } from './unsure-answer';
 
 const PREFIX = 'carrel.place.';
 /** Whose browser this is now, for the other tabs, and a mark that is new with each time someone signs in. */
@@ -145,6 +146,7 @@ export function signedIn(userId: string) {
 export function signedOut() {
   told = undefined;
   places.forget();
+  void unsureAnswer.set(null);
   try {
     localStorage.removeItem(PERSON);
   } catch {

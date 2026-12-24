@@ -24,6 +24,8 @@ export const KEYS = {
   pendingEmail: 'carrel.pendingEmail',
   /** Reading places the server doesn't have yet: lib/places.ts */
   unsavedPlaces: 'carrel.unsavedPlaces',
+  /** An answer to a card that may not have arrived: lib/unsureAnswer.ts */
+  unsureAnswer: 'carrel.unsureAnswer',
   theme: 'carrel.theme',
   readerTheme: 'carrel.readerTheme',
   readerFontSize: 'carrel.readerFontSize',

@@ -136,6 +136,7 @@ export {
 export { loadBookPages } from './book-pages.js';
 export { isFromReader, readerLink } from './reader-links.js';
 export { createCardAnswers, newAnswerId } from './answers.js';
+export type { AnswerStore, UnsureAnswer } from './answers.js';
 export { createServerClock } from './clock.js';
 export type { Moment, ServerClock } from './clock.js';
 export { createPlaceKeeper, followReading } from './places.js';
@@ -660,7 +661,9 @@ export function createClient(opts: ClientOptions) {
     /** To answer cards, use `createCardAnswers`: it makes the ids and knows what to take back. */
     review: (cardId: string, body: ReviewRequest) =>
       post<ReviewResponse>(`/review/${enc(cardId)}`, body),
-    undoReview: (body: UndoRequest) => post<UndoResponse>('/review/undo', body),
+    /** (With `{}`, the last answer that was sent without an id.) */
+    undoReview: (body: UndoRequest | Record<string, never>) =>
+      post<UndoResponse>('/review/undo', body),
     /** The server's API level, as far as it has said so. */
     serverLevel: () => heardLevel,
   };

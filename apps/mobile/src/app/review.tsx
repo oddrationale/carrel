@@ -13,6 +13,7 @@ import { ProgressBar } from '@/components/ProgressBar';
 import { Text } from '@/components/Text';
 import { plural } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
+import { unsureAnswer } from '@/lib/unsureAnswer';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -40,7 +41,7 @@ export default function ReviewScreen() {
   const { deckId } = useLocalSearchParams<{ deckId?: string }>();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { client, phone } = useSession();
+  const { client, phone, session } = useSession();
   const snack = useSnackbar();
   const invalidate = useInvalidateStudy();
   const [item, setItem] = useState<ReviewItem | null>(null);
@@ -53,15 +54,22 @@ export default function ReviewScreen() {
   const [editing, setEditing] = useState(false);
   const [lastBook, setLastBook] = useState<{ id: string; title?: string } | null>(null);
   const shownAt = useRef(Date.now());
-  const using = useRef({ client, clock: phone.clock, newId: () => uuid.v4() });
+  const userId = session?.user.id ?? '';
+  const using = useRef({
+    client,
+    clock: phone.clock,
+    newId: () => uuid.v4(),
+    userId,
+    store: unsureAnswer,
+  });
   useEffect(() => {
-    Object.assign(using.current, { client, clock: phone.clock });
-  }, [client, phone]);
+    Object.assign(using.current, { client, clock: phone.clock, userId });
+  }, [client, phone, userId]);
   const [answers] = useState(() => createCardAnswers(using.current));
 
   const load = useCallback(async () => {
     try {
-      const r = await client.reviewNext(deckId);
+      const r = await answers.next(deckId);
       setRemaining(r.remaining);
       setDone(r.done);
       setRevealed(false);
@@ -77,7 +85,7 @@ export default function ReviewScreen() {
     } catch {
       setPhase('error');
     }
-  }, [client, deckId]);
+  }, [answers, deckId]);
 
   useEffect(() => {
     void load();

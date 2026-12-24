@@ -4,6 +4,8 @@ import {
   AudioResponse,
   AuthorsResponse,
   BookDetail,
+  BookLettersQuery,
+  BookLettersResponse,
   BooksQuery,
   BooksResponse,
   BrowseQuery,
@@ -50,7 +52,14 @@ import {
 } from '@carrel/shared';
 import { IN_APP, OWNER, OWNER_WRITE, READ, READ_MEDIA, route, WRITE } from './needs.js';
 import { bodyOf, errors, IdParam, json, newRouter, optionalBodyOf, ctxOf } from './common.js';
-import { bookDetail, editionToc, getEdition, libraryHome, listBooks } from '../services/books.js';
+import {
+  bookDetail,
+  bookLetters,
+  editionToc,
+  getEdition,
+  libraryHome,
+  listBooks,
+} from '../services/books.js';
 import {
   addToShelf,
   createShelf,
@@ -121,6 +130,17 @@ export function apiRoutes() {
       responses: { 200: json(BooksResponse), ...errors },
     }),
     async (c) => c.json(await listBooks(ctxOf(c), c.req.valid('query')), 200),
+  );
+
+  r.openapi(
+    route(READ, {
+      method: 'get',
+      path: '/library/letters',
+      tags: ['library'],
+      request: { query: BookLettersQuery },
+      responses: { 200: json(BookLettersResponse), ...errors },
+    }),
+    async (c) => c.json(await bookLetters(ctxOf(c), c.req.valid('query')), 200),
   );
 
   r.openapi(

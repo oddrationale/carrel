@@ -9,7 +9,15 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
 import { strToU8, zipSync } from 'fflate';
-import { API_LEVEL, MIN_APP_API_LEVEL, PASSAGE_BOOK_PAGE_SIZE, SearchResult } from '@carrel/shared';
+import {
+  API_LEVEL,
+  MIN_APP_API_LEVEL,
+  PASSAGE_BOOK_PAGE_SIZE,
+  SearchResult,
+  BookLettersResponse,
+  BooksResponse,
+  bookListLetter,
+} from '@carrel/shared';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
@@ -635,5 +643,49 @@ describe('API smoke test', () => {
     expect(new Set([...first.passageBooks!, ...next.passageBooks!].map((b) => b.id))).toEqual(
       new Set(legacy.passageTotalsByBook.map((b) => b.bookId)),
     );
+  });
+
+  it('indexes letters at the same offsets as the sorted, filtered book list', async () => {
+    await ctx.sql`
+      with made as (
+        insert into books (owner_id, title, sort_title, norm_title, folder, cover_color)
+        select (select id from users where role = 'owner'), title || ' Letter fixture', title,
+               lower(title), 'Test/Letters/' || title, '#333'
+        from (values ('The Épaves'), ('23 Windows'), ('A Window'), ('Ápples')) b(title)
+        returning id, sort_title
+      ), named as (
+        insert into authors (name, sort_name, norm_name)
+        values ('Tess Sparrow', 'Sparrow, Tess', 'test sparrow'),
+               ('Pat Öak', 'Oak, Pat', 'test oak'),
+               ('N. Åström', 'Astrom, N.', 'test astrom')
+        returning id, name
+      )
+      insert into book_authors (book_id, author_id)
+      select made.id, named.id from made join named on named.name = case made.sort_title
+        when 'Ápples' then 'Pat Öak' when 'The Épaves' then 'Tess Sparrow' when 'A Window' then 'N. Åström' end`;
+
+    for (const sort of ['title', 'author', 'added', 'opened'] as const) {
+      const params = new URLSearchParams({ q: 'Letter fixture', sort, whose: 'mine' }).toString();
+      const match = BooksResponse.parse((await call('GET', `/api/v1/books?${params}`)).json);
+      const index = BookLettersResponse.parse(
+        (await call('GET', `/api/v1/library/letters?${params}`)).json,
+      );
+      expect(index.total).toBe(4);
+      expect(index.hasSharedBy).toBe(false);
+      if (sort !== 'author' && sort !== 'title') {
+        expect(index.letters).toEqual([]);
+        continue;
+      }
+      const letters = match.items.map((b) => bookListLetter(sort, b.sortTitle, b.authors[0]?.name));
+      expect(index.letters.map((l) => l.letter)).toEqual([...new Set(letters)]);
+      for (const { letter, offset, count } of index.letters) {
+        expect(offset).toBe(letters.indexOf(letter));
+        expect(count).toBe(letters.filter((l) => l === letter).length);
+        const page = BooksResponse.parse(
+          (await call('GET', `/api/v1/books?${params}&limit=1&offset=${offset}`)).json,
+        );
+        expect(page.items[0]?.id).toBe(match.items[offset]?.id);
+      }
+    }
   });
 });

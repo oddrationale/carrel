@@ -15,6 +15,8 @@ import type {
   BookDetail,
   BooksQuery,
   BooksResponse,
+  BookLettersQuery,
+  BookLettersResponse,
   BrowseResponse,
   Card,
   CreateCardRequest,
@@ -103,6 +105,7 @@ import type {
 } from '@carrel/shared';
 
 export type * from '@carrel/shared';
+export { bookListLetter } from '@carrel/shared';
 export { isFromReader, readerLink } from './reader-links.js';
 export {
   hasRetention,
@@ -393,6 +396,8 @@ export function createClient(opts: ClientOptions) {
     // Library
     libraryHome: () => get<LibraryHome>('/library/home'),
     books: (query?: BooksQuery) => get<BooksResponse>('/books', query as Query),
+    bookLetters: (query?: BookLettersQuery) =>
+      get<BookLettersResponse>('/library/letters', query as Query),
     book: (id: string) => get<BookDetail>(`/books/${enc(id)}`),
     updateBook: (id: string, body: PatchBookRequest) =>
       patch<BookDetail>(`/books/${enc(id)}`, body),

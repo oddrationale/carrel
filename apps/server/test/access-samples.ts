@@ -36,6 +36,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
       '/books?sort=added',
     ],
   }),
+  'GET /library/letters': () => ({ path: '/library/letters', other: 200 }),
   'GET /authors': () => ({ path: '/authors', other: 200 }),
   'GET /shelves': () => ({ path: '/shelves', other: 200 }),
   'GET /search': (l) => ({

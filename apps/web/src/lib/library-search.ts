@@ -1,3 +1,5 @@
+import { BookFormat } from '@carrel/shared';
+
 /** What an address of the library says: which view, searched and narrowed how. */
 export type LibrarySearch = {
   q?: string;
@@ -6,14 +8,27 @@ export type LibrarySearch = {
   view?: 'authors' | 'shelves';
   author?: string;
   shelf?: string;
-  /** Only one's own books, or only shared ones, and then perhaps only one person's */
+  /** Only one's own books, or only shared ones */
   whose?: 'mine' | 'shared';
+  /** Filters: who added the books, the formats they have or haven't, and who sees them */
   by?: string;
+  has?: string;
+  lacks?: string;
+  audience?: 'private' | 'everyone';
+  /** The saved view that is being looked at */
+  saved?: string;
   /** Choosing books from the library for this shelf */
   add?: string;
 };
 
 const str = (v: unknown) => (typeof v === 'string' && v.length ? v : undefined);
+
+/** The formats a part of an address names, in one order, so that the same filters are the same address. */
+export const formatsIn = (v: unknown): BookFormat[] => {
+  const named = str(v)?.split(',') ?? [];
+  return BookFormat.options.filter((f) => named.includes(f));
+};
+const formatList = (v: unknown) => formatsIn(v).join(',') || undefined;
 
 export const librarySearch = (s: Record<string, unknown>): LibrarySearch => ({
   q: str(s.q),
@@ -22,12 +37,28 @@ export const librarySearch = (s: Record<string, unknown>): LibrarySearch => ({
   author: str(s.author),
   shelf: str(s.shelf),
   whose: s.whose === 'mine' || s.whose === 'shared' ? s.whose : undefined,
-  by: s.whose === 'shared' ? str(s.by) : undefined,
+  by: str(s.by),
+  has: formatList(s.has),
+  lacks: formatList(s.lacks),
+  audience: s.audience === 'private' || s.audience === 'everyone' ? s.audience : undefined,
+  saved: str(s.saved),
   // (An address may have it in capitals. The server's ids have none, and they are compared.)
   add: str(s.add)?.toLowerCase(),
 });
 
-const PARTS = ['q', 'in', 'view', 'author', 'shelf', 'whose', 'by'] as const;
+const PARTS = [
+  'q',
+  'in',
+  'view',
+  'author',
+  'shelf',
+  'whose',
+  'by',
+  'has',
+  'lacks',
+  'audience',
+  'saved',
+] as const;
 
 export const sameView = (a: LibrarySearch, b: LibrarySearch) =>
   PARTS.every((part) => a[part] === b[part]);

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { expect, vi } from 'vite-plus/test';
 import type { AppCtx, PersonCtx } from '../src/services/context.js';
 import { putTranscript, createDerived, putAlignment } from '../src/services/derived.js';
+import { saveView } from '../src/services/views.js';
 import { putProgress } from '../src/services/progress.js';
 import { patchSettings } from '../src/services/settings.js';
 import { createCard, reviewCard } from '../src/services/study.js';
@@ -33,6 +34,8 @@ export interface FullLibrary {
   extra: string;
   ebookFile: string;
   shelf: string;
+  /** A saved view of the shelf */
+  view: string;
   deck: string;
   card: string;
   notes: string;
@@ -236,6 +239,7 @@ export async function fillLibrary(
     sql`insert into shelves (user_id, name) values (${me}::uuid, ${`${mark} shelf`}) returning id`,
   );
   await sql`insert into shelf_books (shelf_id, book_id) values (${shelf}::uuid, ${book}::uuid)`;
+  const { id: view } = await saveView(ctx, { name: `${mark} view`, filters: { shelf } });
   const card = await createCard(ctx, {
     bookId: book,
     question: `Where is ${mark}?`,
@@ -297,6 +301,7 @@ export async function fillLibrary(
     extra: extra.id,
     ebookFile: ebook.file,
     shelf,
+    view,
     deck: deck!.id,
     card: card.id,
     notes: notes.id,

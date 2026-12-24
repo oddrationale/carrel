@@ -34,6 +34,8 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
       '/books?sort=opened&limit=1&offset=1',
       '/books?sort=author',
       '/books?sort=added',
+      '/books?has=ebook,audiobook&lacks=pdf&audience=private',
+      '/books?has=readalong',
     ],
   }),
   'GET /library/letters': () => ({ path: '/library/letters', other: 200 }),
@@ -47,6 +49,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   }),
   'GET /authors': () => ({ path: '/authors', other: 200 }),
   'GET /shelves': () => ({ path: '/shelves', other: 200 }),
+  'GET /views': () => ({ path: '/views', other: 200 }),
   'GET /search': (l) => ({
     path: `/search?q=${l.mark}`,
     other: 200,
@@ -56,6 +59,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
       '/search?q=heard&transcripts=true',
       `/search?q=road&shelf=${l.shelf}`,
       '/search?q=road&whose=mine',
+      '/search?q=road&has=audiobook&audience=private',
     ],
   }),
   'GET /decks': () => ({ path: '/decks', other: 200 }),
@@ -260,6 +264,13 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
 
   // Things of one's own.
   'POST /shelves': () => ({ path: '/shelves', body: { name: 'Mine' }, other: 200 }),
+  'PATCH /views/:id': (l) => ({ path: `/views/${l.view}`, body: { name: 'Renamed' }, other: 404 }),
+  'DELETE /views/:id': (l) => ({ path: `/views/${l.view}`, other: 404 }),
+  'POST /views': () => ({
+    path: '/views',
+    body: { name: 'Mine', filters: {}, replace: true },
+    other: 200,
+  }),
   'PATCH /settings': () => ({ path: '/settings', body: { newCardsPerDay: 20 }, other: 200 }),
   'POST /uploads': () => ({ path: '/uploads?name=mine.txt', body: 'Mine', other: 200 }),
   'POST /uploads/start': () => ({

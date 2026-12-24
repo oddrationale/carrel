@@ -6,7 +6,13 @@ import {
 } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { editionInLibrary, inLibrary, partOfBook } from './access.js';
-import { narrowedTo, summaryFromRow, summaryQuery, type SummaryRow } from './books.js';
+import {
+  narrowedTo,
+  summaryFromRow,
+  summaryQuery,
+  type Narrowing,
+  type SummaryRow,
+} from './books.js';
 
 const START = '\u0001';
 const STOP = '\u0002';
@@ -19,10 +25,10 @@ function bookMatch(ctx: PersonCtx, query: string, like: string) {
 }
 
 /**
- * For a search of one shelf, or of one's own or the shared books: those books, found once. Text and transcripts are
+ * For a search of part of the library, such as a shelf or the PDFs: those books, found once. Text and transcripts are
  * matched among them, so that hits, totals and pages are all counted after narrowing.
  */
-function scopeOf(ctx: PersonCtx, q: Pick<SearchBooksQuery, 'shelf' | 'whose'>) {
+function scopeOf(ctx: PersonCtx, q: Narrowing) {
   const { sql } = ctx;
   const narrowed = narrowedTo(ctx, q);
   if (!narrowed) return { books: sql``, book: sql``, edition: sql`` };
@@ -97,7 +103,7 @@ export async function search(
     offset?: number;
     passageBooksOffset?: number;
     transcripts?: boolean;
-  } & Pick<SearchBooksQuery, 'shelf' | 'whose'> = {},
+  } & Narrowing = {},
 ): Promise<SearchResult> {
   const { sql } = ctx;
   const query = q.trim();

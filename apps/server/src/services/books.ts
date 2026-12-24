@@ -1,5 +1,5 @@
 import type postgres from 'postgres';
-import { bookListLetter } from '@carrel/shared';
+import { BookFormat, bookListLetter } from '@carrel/shared';
 import type {
   BookDetail,
   BookSummary,
@@ -44,7 +44,7 @@ import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress
 import { activeJobsForBook } from './sources.js';
 import { deckCounts, ownDeckOf } from './study.js';
 import { derivedForBook, readAlongsForBook } from './derived.js';
-import type { StoredChapter, StoredProvenance } from '../db/schema.js';
+import { READ_ALONG, type StoredChapter, type StoredProvenance } from '../db/schema.js';
 
 const API = '/api/v1';
 
@@ -63,8 +63,9 @@ export interface SummaryRow {
   shared_by: Sharer | null;
   deleted_at: Date | null;
   authors: { id: string; name: string }[];
-  has_ebook: boolean;
-  has_audiobook: boolean;
+  /** Which of ebook, pdf and audiobook it has files of */
+  files: BookFormat[];
+  read_along: boolean;
   needs_look: boolean;
   progress: {
     kind: 'ebook' | 'audiobook';
@@ -84,8 +85,11 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
     authors: r.authors ?? [],
     coverColor: r.cover_color,
     coverInk: r.cover_ink,
-    hasEbook: r.has_ebook,
-    hasAudiobook: r.has_audiobook,
+    hasEbook: r.files.includes('ebook') || r.files.includes('pdf'),
+    hasAudiobook: r.files.includes('audiobook'),
+    formats: BookFormat.options.filter((f) =>
+      f === 'readalong' ? r.read_along : r.files.includes(f),
+    ),
     addedAt: iso(r.added_at),
     needsLook: r.needs_look,
   };
@@ -120,6 +124,29 @@ export function editionsThatCount(editions: Edition[]): Edition[] {
   return full.length ? full : open;
 }
 
+/** For editions (alias e): which format each is. A PDF is told apart from other ebooks. */
+const formatOf = ({ sql }: Ctx): Condition => sql`(case when e.kind = 'audiobook' then 'audiobook'
+  when e.format = 'pdf' then 'pdf' else 'ebook' end)`;
+
+/**
+ * For editions (alias e): those that give a book (`b`) its formats, which are the files that make up the book for
+ * the viewer. So a file that only one person sees is a format of theirs alone.
+ */
+const givesFormat = (ctx: Ctx): Condition =>
+  ctx.sql`e.book_id = b.id and ${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}`;
+
+/** Whether the viewer can read a book (`b`) along: it was made for two files that are both part of it for them. */
+const readsAlong = (ctx: Ctx): Condition => ctx.sql`
+  exists(select 1 from derived_items i where i.book_id = b.id and i.kind = ${READ_ALONG}
+    and cardinality(i.sources) >= 2 and ${showsDerived(ctx, 'i')}
+    and not exists(select 1 from editions e where e.id = any(i.sources) and not ${partOfBook(ctx, 'e')}))`;
+
+/** Whether a book (`b`) has a format: the one rule for what a list says of a book and for what it is filtered by. */
+const hasFormat = (ctx: Ctx, format: BookFormat): Condition =>
+  format === 'readalong'
+    ? readsAlong(ctx)
+    : ctx.sql`exists(select 1 from editions e where ${givesFormat(ctx)} and ${formatOf(ctx)} = ${format})`;
+
 /** When a book `b` came to the viewer's library: when they added it, or when someone else shared it. */
 const addedAt = (ctx: PersonCtx): Condition =>
   ctx.sql`(case when ${ownBook(ctx, 'b')} then b.created_at else greatest(b.created_at, b.shared_at) end)`;
@@ -151,8 +178,8 @@ export function summaryQuery(
       case when not ${ownBook(ctx, 'b')} then ${nameOf(ctx, sql`b.owner_id`)} end as shared_by,
       coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position)
                 from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), '[]'::json) as authors,
-      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'ebook' and ${counts}) as has_ebook,
-      exists(select 1 from editions e where e.book_id = b.id and e.kind = 'audiobook' and ${counts}) as has_audiobook,
+      array(select distinct ${formatOf(ctx)} from editions e where ${givesFormat(ctx)}) as files,
+      ${readsAlong(ctx)} as read_along,
       exists(select 1 from needs_look n where (n.book_id = b.id or n.candidate_book_id = b.id) and n.status = 'open'
         and ${ownNeedsLook(ctx, 'n')}) as needs_look,
       (select row_to_json(x) from (
@@ -176,22 +203,42 @@ export async function summariesByIds(ctx: PersonCtx, ids: string[]): Promise<Boo
   return ids.map((id) => map.get(id)).filter((x): x is BookSummary => !!x);
 }
 
+/** What a list and a search can both be narrowed by. */
+export type Narrowing = Pick<
+  BooksQuery,
+  'shelf' | 'whose' | 'sharedBy' | 'has' | 'lacks' | 'audience'
+>;
+
+/** A part of the address such as `pdf,audiobook`, as the formats it names. */
+const formats = (list: string | undefined): BookFormat[] =>
+  list ? [...new Set(list.split(',') as BookFormat[])] : [];
+
 /**
- * What narrows books (`b`) to one shelf, or to one's own or the shared ones; to both when both are asked for.
- * It only ever narrows what the person can see: a shelf they can't see has no books, like one that doesn't exist.
+ * What narrows books (`b`) to one shelf, to one's own or the shared ones, to one person's, to those with or without
+ * a format, or to those that only the viewer or everyone sees. All that is asked for must hold. It only ever narrows
+ * what the person can see: a shelf they can't see has no books, like one that doesn't exist.
  */
-export function narrowedTo(
-  ctx: PersonCtx,
-  q: Pick<BooksQuery, 'shelf' | 'whose'>,
-): Condition | null {
+export function narrowedTo(ctx: PersonCtx, q: Narrowing): Condition | null {
   const { sql } = ctx;
-  const shelf = q.shelf
-    ? sql`exists(select 1 from shelf_books sb join shelves s on s.id = sb.shelf_id
-        where sb.book_id = b.id and s.id = ${q.shelf}::uuid and ${canSeeShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')})`
-    : null;
-  const whose = q.whose ? (q.whose === 'mine' ? ownBook(ctx, 'b') : sharedBook(ctx, 'b')) : null;
-  return shelf && whose ? sql`${shelf} and ${whose}` : (shelf ?? whose);
+  const conds: Condition[] = [];
+  if (q.shelf)
+    conds.push(sql`exists(select 1 from shelf_books sb join shelves s on s.id = sb.shelf_id
+      where sb.book_id = b.id and s.id = ${q.shelf}::uuid and ${canSeeShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')})`);
+  if (q.whose) conds.push(q.whose === 'mine' ? ownBook(ctx, 'b') : sharedBook(ctx, 'b'));
+  if (q.sharedBy) conds.push(sharedByPerson(ctx, 'b', q.sharedBy));
+  for (const f of formats(q.has)) conds.push(hasFormat(ctx, f));
+  for (const f of formats(q.lacks)) conds.push(sql`not ${hasFormat(ctx, f)}`);
+  if (q.audience === 'everyone') conds.push(sharedBook(ctx, 'b'));
+  // (Someone else's book that isn't shared isn't in the list to begin with.)
+  if (q.audience === 'private') conds.push(sql`not ${sharedBook(ctx, 'b')}`);
+  return allOf(ctx, conds);
 }
+
+const allOf = ({ sql }: Ctx, conds: Condition[]): Condition | null => {
+  let all: Condition | null = null;
+  for (const c of conds) all = all ? sql`${all} and ${c}` : c;
+  return all;
+};
 
 function bookList(ctx: PersonCtx, q: BookLettersQuery) {
   const { sql } = ctx;
@@ -207,9 +254,7 @@ function bookList(ctx: PersonCtx, q: BookLettersQuery) {
     );
   const scope = narrowedTo(ctx, q);
   if (scope) conds.push(scope);
-  if (q.sharedBy) conds.push(sharedByPerson(ctx, 'b', q.sharedBy));
-  let where: Condition | null = null;
-  for (const c of conds) where = where ? sql`${where} and ${c}` : c;
+  const where = allOf(ctx, conds);
   const sort =
     q.sort === 'added'
       ? sql`${addedAt(ctx)} desc, b.sort_title`
@@ -303,6 +348,11 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
   const sharing = await sql<{ id: string; name: string; bookCount: number }[]>`
     select u.id, u.name, count(*)::int as "bookCount" from books b join users u on u.id = b.owner_id
     where ${inLibrary(ctx, 'b')} and ${sharedBook(ctx, 'b')} group by u.id order by lower(u.name), u.id`;
+  const found = await sql<{ format: BookFormat }[]>`
+    select distinct ${formatOf(ctx)} as format from editions e join books b on b.id = e.book_id
+      where ${inLibrary(ctx, 'b')} and ${givesFormat(ctx)}
+    union all
+    select 'readalong' where exists(select 1 from books b where ${inLibrary(ctx, 'b')} and ${readsAlong(ctx)})`;
   const [needs] = await sql<{ n: number }[]>`
     select count(*)::int as n from needs_look n where n.status = 'open' and ${ownNeedsLook(ctx, 'n')} and ${notAboutTrashed(sql)}`;
   return {
@@ -314,6 +364,7 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
     ownCount: counts?.own ?? 0,
     sharing: [...sharing],
     hasOtherPeople: counts?.others ?? false,
+    formats: BookFormat.options.filter((f) => found.some((x) => x.format === f)),
   };
 }
 

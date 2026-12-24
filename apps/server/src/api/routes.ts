@@ -48,6 +48,10 @@ import {
   ShelfBookRequest,
   AddToShelfRequest,
   ShelvesResponse,
+  SavedView,
+  SaveViewRequest,
+  RenameViewRequest,
+  ViewsResponse,
   Source,
   SourcesResponse,
   StudyStats,
@@ -111,6 +115,7 @@ import {
   requestScan,
 } from '../services/sources.js';
 import { getSettings, patchSettings } from '../services/settings.js';
+import { deleteView, listViews, renameView, saveView } from '../services/views.js';
 import {
   createCard,
   deleteCard,
@@ -512,6 +517,10 @@ export function apiRoutes() {
           transcripts: q.transcripts === 'true',
           shelf: q.shelf,
           whose: q.whose,
+          sharedBy: q.sharedBy,
+          has: q.has,
+          lacks: q.lacks,
+          audience: q.audience,
         }),
         200,
       );
@@ -530,6 +539,74 @@ export function apiRoutes() {
       responses: { 200: json(BooksResponse), ...errors },
     }),
     async (c) => c.json(await searchBooks(ctxOf(c), c.req.valid('query')), 200),
+  );
+
+  // ---------------------------------------------------------------- Saved views
+  r.openapi(
+    route(IN_APP, {
+      method: 'get',
+      path: '/views',
+      operationId: 'listViews',
+      summary: 'List one’s saved views',
+      'x-carrel': { effect: 'read', idempotent: true },
+      tags: ['library'],
+      responses: { 200: json(ViewsResponse), ...errors },
+    }),
+    async (c) => c.json(await listViews(ctxOf(c)), 200),
+  );
+  r.openapi(
+    route(IN_APP, {
+      method: 'post',
+      path: '/views',
+      operationId: 'saveView',
+      summary: 'Save a view of the library under a name',
+      'x-carrel': { effect: 'add', idempotent: false },
+      tags: ['library'],
+      description:
+        'A person’s own, up to 50. A name they have used already is a 409, `name_taken`, unless `replace` is sent, ' +
+        'and one more than 50 is a 409, `too_many_views`.',
+      request: bodyOf(SaveViewRequest),
+      responses: {
+        200: json(SavedView),
+        409: json(ApiErrorBody, '`name_taken` or `too_many_views`.'),
+        ...errors,
+      },
+    }),
+    async (c) => c.json(await saveView(ctxOf(c), c.req.valid('json')), 200),
+  );
+  r.openapi(
+    route(IN_APP, {
+      method: 'patch',
+      path: '/views/{id}',
+      operationId: 'renameView',
+      summary: 'Rename a saved view',
+      'x-carrel': { effect: 'change', idempotent: true },
+      tags: ['library'],
+      request: { params: IdParam, ...bodyOf(RenameViewRequest) },
+      responses: {
+        200: json(SavedView),
+        409: json(ApiErrorBody, 'Another view has the name (`name_taken`).'),
+        ...errors,
+      },
+    }),
+    async (c) =>
+      c.json(await renameView(ctxOf(c), c.req.valid('param').id, c.req.valid('json').name), 200),
+  );
+  r.openapi(
+    route(IN_APP, {
+      method: 'delete',
+      path: '/views/{id}',
+      operationId: 'deleteView',
+      summary: 'Delete a saved view',
+      'x-carrel': { effect: 'delete', idempotent: false },
+      tags: ['library'],
+      request: { params: IdParam },
+      responses: { 200: json(OkResponse), ...errors },
+    }),
+    async (c) => {
+      await deleteView(ctxOf(c), c.req.valid('param').id);
+      return c.json(ok, 200);
+    },
   );
 
   // ---------------------------------------------------------------- Sources

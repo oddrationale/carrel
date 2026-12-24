@@ -12,7 +12,10 @@ export const libraryHomeOptions = queryOptions({
 
 export function libraryPagesOptions(
   sort: BookSort,
-  filters: Pick<BooksQuery, 'whose' | 'sharedBy' | 'author' | 'shelf'> = {},
+  filters: Pick<
+    BooksQuery,
+    'whose' | 'sharedBy' | 'author' | 'shelf' | 'has' | 'lacks' | 'audience'
+  > = {},
 ) {
   const query = { sort, ...filters };
   return infiniteQueryOptions({

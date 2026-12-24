@@ -151,6 +151,7 @@ describe('migration 0014', () => {
     expect(await libraryHome(first)).toMatchObject({ total: 2, trashCount: 1, needsLookCount: 2 });
 
     expect(await libraryHome(later)).toEqual({
+      formats: [],
       hasOtherPeople: true,
       continue: [],
       recentlyAdded: [],

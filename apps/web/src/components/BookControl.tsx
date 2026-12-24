@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { Check } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { BookSummary } from '@carrel/shared';
 import { useBookSelection, useBookSelectionOrder } from './BookSelection';
 
@@ -9,10 +9,12 @@ export function BookControl({
   className,
   testId,
   row,
+  style,
   children,
 }: {
   book: BookSummary;
   className: string;
+  style?: CSSProperties;
   testId?: string;
   row?: boolean;
   children: ReactNode;
@@ -36,6 +38,7 @@ export function BookControl({
       to="/books/$bookId"
       params={{ bookId: book.id }}
       className={className}
+      style={style}
       data-testid={testId}
       role={active ? 'checkbox' : undefined}
       aria-checked={active ? checked : undefined}

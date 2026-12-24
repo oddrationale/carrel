@@ -34,17 +34,24 @@ export function useLibraries() {
 
 export type Place =
   | { kind: 'all' | 'mine' | 'shared' }
+  /** A saved view, which has its own row */
+  | { kind: 'view'; library: 'mine' | 'shared' | undefined }
   | { kind: 'shelf'; id: string; library: 'mine' | 'shared' | undefined };
 
 /** Where an address is, among those places. Nothing for a page outside the library. */
 export function placeAt(
   pathname: string,
-  search: { shelf?: unknown; whose?: unknown; view?: unknown },
+  search: { shelf?: unknown; whose?: unknown; view?: unknown; saved?: unknown },
   shelves: { own: Shelf[]; shared: Shelf[] },
 ): Place | undefined {
   // (A book is in the library, whichever one it was opened from.)
   if (pathname.startsWith('/books/')) return { kind: 'all' };
   if (pathname !== '/') return undefined;
+  if (typeof search.saved === 'string')
+    return {
+      kind: 'view',
+      library: search.whose === 'mine' || search.whose === 'shared' ? search.whose : undefined,
+    };
   if (typeof search.shelf === 'string') {
     // (An address may have it in capitals. The server's ids have none.)
     const id = search.shelf.toLowerCase();
@@ -69,7 +76,7 @@ export function usePlace(shelves: { own: Shelf[]; shared: Shelf[] }): Place | un
 /** The library that a place belongs to, as its name. */
 export function placeName(place: Place | undefined, two: boolean): string {
   if (!two) return 'Library';
-  const library = place?.kind === 'shelf' ? place.library : place?.kind;
+  const library = place?.kind === 'shelf' || place?.kind === 'view' ? place.library : place?.kind;
   return LIBRARY_NAMES[library ?? 'all'];
 }
 

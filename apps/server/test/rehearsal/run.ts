@@ -518,6 +518,19 @@ const NEW_FIELDS = [
   '/books/:id → .body.editions[].addedAt',
   '/editions/:id → .body.addedAt',
   '/needs-a-look → .body.items[].editionId',
+  // What there is of each book to read or listen to (API level 20)
+  '/library/home → .body.continue[].formats',
+  '/library/home → .body.recentlyAdded[].formats',
+  '/library/home → .body.formats',
+  '/library/home → .body.hasProgress',
+  '/books → .body.items[].formats',
+  '/search → .body.books[].formats',
+  '/search → .body.passageBooks[].formats',
+  '/library/search-books → .body.items[].formats',
+  '/trash → .body.items[].formats',
+  '/books/:id → .body.formats',
+  'act POST /books/:id/merge → .body.formats',
+  'act POST /editions/:id/separate → .body.formats',
 ];
 
 /**
@@ -564,7 +577,8 @@ function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: S
     }
     const d = differences(settle(a), settle(b)).filter((x) => {
       // (What is done with books is numbered.)
-      const what = `${kindOf(q).replace(/ \(\d+\)$/, '')} → ${x.at}`;
+      // (Whatever a list was asked for with.)
+      const what = `${kindOf(q).replace(/\?.*| \(\d+\)$/, '')} → ${x.at}`;
       if (x.a === undefined && NEW_FIELDS.includes(what)) return !added.add(what);
       const now = NEW_VALUES[what];
       if (now && isDeepStrictEqual(now(x.a), x.b)) return !added.add(`${what}, changed`);

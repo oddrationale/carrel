@@ -48,13 +48,21 @@ export type Condition = postgres.PendingQuery<postgres.Row[]>;
 /** Whether a row of a table, by its alias in the query, is what the rule says. */
 type Rule = (ctx: Ctx, row: string) => Condition;
 
-/** The person in this column is the viewer. Work for nobody in particular counts everything as its own. */
+/**
+ * The person in this column is the viewer. Work for nobody in particular counts everything as its own.
+ *
+ * A rule is always true or false, never unknown: `not` of an unknown is unknown too, so that a row without anyone in
+ * the column would slip past whatever asks for the rule not to hold.
+ */
 const isViewer =
-  (column: { name: string }): Rule =>
-  ({ sql, viewer }, row) =>
-    viewer.kind === 'system'
-      ? sql`true`
-      : sql`(${sql(row)}.${sql(column.name)} = ${viewer.userId}::uuid)`;
+  (column: { name: string; notNull: boolean }): Rule =>
+  ({ sql, viewer }, row) => {
+    if (viewer.kind === 'system') return sql`true`;
+    const is = sql`${sql(row)}.${sql(column.name)} = ${viewer.userId}::uuid`;
+    return column.notNull
+      ? sql`(${is})`
+      : sql`(${sql(row)}.${sql(column.name)} is not null and ${is})`;
+  };
 
 /** Whose a row is, table by table. */
 const mine = {
@@ -228,7 +236,7 @@ export const canSeeShelf = (ctx: Ctx, s: string): Condition =>
   ctx.sql`(${ownShelf(ctx, s)} or ${sharedShelf(ctx, s)})`;
 /** Shelves `s` the viewer can rename and delete. */
 export const canChangeShelf = (ctx: Ctx, s: string): Condition => ctx.sql`
-  (${ownShelf(ctx, s)} or (${sharedShelf(ctx, s)} and (${runsServer(ctx.viewer)} or coalesce(${mine.madeShelf(ctx, s)}, false))))`;
+  (${ownShelf(ctx, s)} or (${sharedShelf(ctx, s)} and (${runsServer(ctx.viewer)} or ${mine.madeShelf(ctx, s)})))`;
 /** Shelves `s` that someone other than the viewer made. */
 export const madeByAnother = (ctx: Ctx, s: string): Condition =>
   ctx.sql`(${ctx.sql(s)}.made_by is not null and not ${mine.madeShelf(ctx, s)})`;

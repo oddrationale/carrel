@@ -54,6 +54,9 @@ import type {
   SetupRequest,
   Shelf,
   ShelvesResponse,
+  SavedView,
+  SaveViewRequest,
+  ViewsResponse,
   Source,
   StorageStatus,
   StatusResponse,
@@ -455,6 +458,10 @@ export function createClient(opts: ClientOptions) {
     deleteFromTrash: (id: string) => del<OkResponse>(`/trash/${enc(id)}`),
     emptyTrash: () => del<EmptyTrashResponse>('/trash'),
     authors: () => get<AuthorsResponse>('/authors'),
+    views: () => get<ViewsResponse>('/views'),
+    saveView: (body: SaveViewRequest) => post<SavedView>('/views', body),
+    renameView: (id: string, name: string) => patch<SavedView>(`/views/${enc(id)}`, { name }),
+    deleteView: (id: string) => del<OkResponse>(`/views/${enc(id)}`),
     shelves: () => get<ShelvesResponse>('/shelves'),
     /** With `shared`, a shelf of the shared library (servers from level 11). */
     createShelf: (name: string, shared = false) =>

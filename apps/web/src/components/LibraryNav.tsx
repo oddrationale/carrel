@@ -5,6 +5,7 @@ import type { Shelf } from '@carrel/shared';
 import { LIBRARY_NAMES, useLibraries, usePlace, type Place } from '../lib/libraries';
 import { usePref } from '../lib/prefs';
 import { plural } from '../lib/format';
+import { ViewsNav } from './SavedViews';
 
 type Group = 'mine' | 'shared' | 'shelves';
 
@@ -31,9 +32,14 @@ export function LibraryNav({ onNavigate }: { onNavigate?: () => void }) {
   });
 
   if (!libraries.two)
-    return libraries.own.length ? (
-      <NavGroup title="Shelves" shelves={libraries.own} {...props('shelves')} />
-    ) : null;
+    return (
+      <>
+        {libraries.own.length > 0 && (
+          <NavGroup title="Shelves" shelves={libraries.own} {...props('shelves')} />
+        )}
+        <ViewsNav onNavigate={onNavigate} />
+      </>
+    );
   return (
     <>
       <NavGroup
@@ -50,6 +56,7 @@ export function LibraryNav({ onNavigate }: { onNavigate?: () => void }) {
         shelves={libraries.shared}
         {...props('shared')}
       />
+      <ViewsNav onNavigate={onNavigate} />
     </>
   );
 }

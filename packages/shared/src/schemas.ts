@@ -34,6 +34,12 @@ export const EditionKind = z.enum(['ebook', 'audiobook']);
 
 export const EditionFormat = z.enum(['epub', 'pdf', 'm4b', 'mp3', 'm4a', 'kfx', 'other']);
 
+/**
+ * Addition (level 20): what there is of a book to read or listen to. `ebook` is one that isn't a PDF. What goes with
+ * a book, such as a guide, counts only when the book has nothing else.
+ */
+export const BookFormat = z.enum(['ebook', 'pdf', 'audiobook', 'readalong']);
+
 export const Locator = z.object({
   editionId: z.string(),
   href: z.string().optional(),
@@ -251,6 +257,8 @@ export const BookSummary = z.object({
   shared: z.boolean().optional(),
   /** Addition: whose it is, when it's someone else's. Only they can change or remove it. */
   sharedBy: Sharer.optional(),
+  /** Addition (level 20): what of the book the person asking can open. */
+  formats: z.array(BookFormat).optional(),
 });
 
 export const Jump = z.object({
@@ -783,6 +791,10 @@ export const LibraryHome = z.object({
   sharing: z.array(Sharer.extend({ bookCount: z.number() })).optional(),
   /** Whether another person has an active account on the server. */
   hasOtherPeople: z.boolean().optional(),
+  /** Addition (level 20): every format that some book the person can open has. */
+  formats: z.array(BookFormat).optional(),
+  /** Addition (level 20): whether the person has a place in any book here, finished ones too. */
+  hasProgress: z.boolean().optional(),
 });
 
 // ---------------------------------------------------------------- Trash (addition)
@@ -848,6 +860,24 @@ export const BookSort = z.enum(['title', 'added', 'author', 'opened']);
 /** mine = the viewer's own books, shared or not; shared = those everyone here sees, the viewer's too (Addition). */
 export const BooksOf = z.enum(['mine', 'shared']);
 
+const formatList = () => {
+  const one = BookFormat.options.join('|');
+  return z
+    .string()
+    .regex(new RegExp(`^(${one})(,(${one}))*$`), `Name one or more of ${one}, with commas between.`)
+    .optional();
+};
+/** Addition (level 20): books only the person asking sees, or books everyone sees. */
+export const BookAudience = z.enum(['private', 'everyone']);
+/** Addition (level 20): narrowing a list or a search by what a book has and who sees it. All of them must hold. */
+const bookFilters = {
+  /** Formats the book has, e.g. `pdf,audiobook` */
+  has: formatList(),
+  /** Formats it doesn't have */
+  lacks: formatList(),
+  audience: BookAudience.optional(),
+};
+
 export const BooksQuery = z.object({
   q: z.string().optional(),
   author: z.string().optional(),
@@ -855,6 +885,7 @@ export const BooksQuery = z.object({
   whose: BooksOf.optional(),
   /** Addition: only the books this person shares. */
   sharedBy: z.string().uuid().toLowerCase().optional(),
+  ...bookFilters,
   sort: BookSort.optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
   offset: z.coerce.number().int().min(0).optional(),
@@ -875,6 +906,38 @@ export const BookLettersResponse = z.object({
     }),
   ),
 });
+
+// ---------------------------------------------------------------- Saved views (addition, level 20)
+
+export const VIEWS_MAX = 50;
+export const VIEW_NAME_MAX = 60;
+
+/** Which books a saved view shows: a place in the library, narrowed. */
+export const ViewFilters = z.object({
+  whose: BooksOf.optional(),
+  shelf: z.string().uuid().toLowerCase().optional(),
+  author: z.string().uuid().toLowerCase().optional(),
+  /** Whose books: the person who added them */
+  addedBy: z.string().uuid().toLowerCase().optional(),
+  ...bookFilters,
+});
+
+const viewName = z.string().trim().min(1).max(VIEW_NAME_MAX);
+export const SavedView = z.object({
+  id: z.string(),
+  name: z.string(),
+  filters: ViewFilters,
+  sort: BookSort.optional(),
+});
+export const ViewsResponse = z.object({ items: z.array(SavedView) });
+export const SaveViewRequest = z.object({
+  name: viewName,
+  filters: ViewFilters,
+  sort: BookSort.optional(),
+  /** Take the place of a view of the same name. Without it that is a 409, `name_taken`. */
+  replace: z.boolean().optional(),
+});
+export const RenameViewRequest = z.object({ name: viewName });
 
 export const PatchBookRequest = z.object({
   title: z.string().trim().min(1).max(1000).optional(),
@@ -986,12 +1049,19 @@ export const SearchQuery = z.object({
   whose: BooksOf.optional(),
   /** Addition (level 19): only the books on this shelf. With `whose` too, only those that are both. */
   shelf: z.string().uuid().toLowerCase().optional(),
+  /** Addition (level 20): as for `GET /books`. */
+  sharedBy: z.string().uuid().toLowerCase().optional(),
+  ...bookFilters,
 });
 export const SearchBooksQuery = SearchQuery.pick({
   q: true,
   transcripts: true,
   whose: true,
   shelf: true,
+  sharedBy: true,
+  has: true,
+  lacks: true,
+  audience: true,
 }).extend(BooksQuery.pick({ limit: true, offset: true }).shape);
 
 export const SourcesResponse = z.array(Source);
@@ -1523,6 +1593,12 @@ export type BackupsResponse = z.infer<typeof BackupsResponse>;
 export type StorageStatus = z.infer<typeof StorageStatus>;
 export type BookSort = z.infer<typeof BookSort>;
 export type BooksOf = z.infer<typeof BooksOf>;
+export type BookFormat = z.infer<typeof BookFormat>;
+export type BookAudience = z.infer<typeof BookAudience>;
+export type ViewFilters = z.infer<typeof ViewFilters>;
+export type SavedView = z.infer<typeof SavedView>;
+export type ViewsResponse = z.infer<typeof ViewsResponse>;
+export type SaveViewRequest = z.infer<typeof SaveViewRequest>;
 export type BooksQuery = z.input<typeof BooksQuery>;
 export type BooksResponse = z.infer<typeof BooksResponse>;
 export type BookLettersQuery = z.input<typeof BookLettersQuery>;

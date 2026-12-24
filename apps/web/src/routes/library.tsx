@@ -52,6 +52,11 @@ import { api, errorMessage, qk } from '../lib/api';
 import { libraryHomeOptions, libraryPagesOptions } from '../lib/library-queries';
 import { libraryRoute } from '../router';
 import { BookListRow, BookTile } from '../components/BookTile';
+import { BookList } from '../components/BookList';
+import { FilterButton, FilterChips, useSetSearch } from '../components/Filters';
+import { SavedViewBar, SaveViewButton } from '../components/SavedViews';
+import { filterQuery, isFiltered, unfiltered } from '../lib/filters';
+import { useListSort, viewsOptions } from '../lib/views';
 import { Cover } from '../components/Cover';
 import { BookControl } from '../components/BookControl';
 import { BookSelectionBar } from '../components/BookSelectionBar';
@@ -242,6 +247,16 @@ function LibraryContent() {
           {q && <SearchReach />}
         </div>
         {target && <ChoosingFor shelf={target} />}
+        {(q || (view !== 'authors' && view !== 'shelves')) && (
+          <>
+            <SavedViewBar />
+            {(isFiltered(search) || search.saved) && (
+              <FilterChips>
+                <SaveViewButton />
+              </FilterChips>
+            )}
+          </>
+        )}
       </header>
 
       {q ? (
@@ -294,9 +309,10 @@ function useShelfGone(opened: Left | undefined, search: LibrarySearch) {
     if (!left || !known) return;
     // (Once: a shelf that is deleted while one looks at it says so.)
     setLeft(undefined);
-    if (!there && search.shelf === left)
+    // (A saved view of it stays, and says that the shelf has gone.)
+    if (!there && search.shelf === left && !search.saved)
       void navigate({ to: '/', search: { add: undefined }, replace: true });
-  }, [left, known, there, search.shelf, navigate]);
+  }, [left, known, there, search.shelf, search.saved, navigate]);
 }
 
 /**
@@ -397,12 +413,18 @@ function useSearchReach() {
     { value: 'all' as const, label: 'Everywhere' },
   ];
   // (A shelf that isn't there any more has no library: then it stays the shelf, with nothing on it.)
-  const narrow: Pick<SearchQuery, 'shelf' | 'whose'> =
+  const me = useQuery(meQuery).data?.user.id;
+  const place: Pick<SearchQuery, 'shelf' | 'whose'> =
     reach === 'library' && library
       ? { whose: library }
       : reach !== 'all' && shelfId
         ? { shelf: shelfId }
         : {};
+  // The filters hold wherever one searches.
+  const narrow: Pick<SearchQuery, 'shelf' | 'whose' | 'sharedBy' | 'has' | 'lacks' | 'audience'> = {
+    ...place,
+    ...filterQuery(search, me, place.whose),
+  };
   // (Which library a shelf is in comes with the shelves.)
   const ready = reach !== 'library' || !!library || !!shelves.data;
   return { reach, here, options, narrow, ready, library };
@@ -442,12 +464,13 @@ function PlaceHeading() {
   const place = usePlace(libraries);
   const [open, setOpen] = useState(false);
   const name = placeName(place, libraries.two);
+  const hasViews = !!useQuery(viewsOptions).data?.items.length;
   const close = () => setOpen(false);
   return (
     <>
       <h1 className="sr-only max-lg:hidden">{name}</h1>
       <h1 className="text-display lg:hidden">
-        {libraries.two || libraries.own.length > 0 ? (
+        {libraries.two || libraries.own.length > 0 || hasViews ? (
           <button
             type="button"
             className="-mx-2 flex min-h-12 max-w-full items-center gap-2 rounded-[12px] px-2 text-left"
@@ -502,7 +525,8 @@ function WithSelectionBar({ children }: { children: ReactNode }) {
 
 function Home() {
   const runs = useRunsServer();
-  const choosing = !!libraryRoute.useSearch().add;
+  const search = libraryRoute.useSearch();
+  const choosing = !!search.add;
   const home = useQuery(libraryHomeOptions);
   if (home.isPending)
     return (
@@ -558,51 +582,56 @@ function Home() {
       </WithSelectionBar>
     );
   }
-  // Only the list to choose from.
-  if (choosing) return <AllBooks two={hasTwoLibraries(h, undefined)} total={h.total} />;
+  // Only the list, to choose from or to see what the filters leave.
+  const listOnly = choosing || isFiltered(search) || !!search.saved;
   return (
     <>
-      <InstallHint />
-      {h.continue.length > 0 && (
-        <section aria-labelledby="continue-h" className="flex flex-col gap-4">
-          <h2 id="continue-h" className="text-title">
-            Continue
-          </h2>
-          <BookSelectionOrder items={h.continue}>
-            <div className="scroller -mx-1 px-1">
-              {h.continue.map((b) => (
-                <div key={b.id} className="w-[148px] flex-none sm:w-[168px]">
-                  <BookTile book={b} showProgress coverVariant="full" />
+      {!listOnly && (
+        <>
+          <InstallHint />
+          {h.continue.length > 0 && (
+            <section aria-labelledby="continue-h" className="flex flex-col gap-4">
+              <h2 id="continue-h" className="text-title">
+                Continue
+              </h2>
+              <BookSelectionOrder items={h.continue}>
+                <div className="scroller -mx-1 px-1">
+                  {h.continue.map((b) => (
+                    <div key={b.id} className="w-[148px] flex-none sm:w-[168px]">
+                      <BookTile book={b} showProgress coverVariant="full" />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </BookSelectionOrder>
-        </section>
-      )}
-      {h.recentlyAdded.length > 0 && (
-        <section aria-labelledby="recent-h" className="flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <h2 id="recent-h" className="text-title">
-              Recently added
-            </h2>
-          </div>
-          <BookSelectionOrder items={h.recentlyAdded}>
-            <div className="scroller -mx-1 px-1">
-              {h.recentlyAdded.map((b) => (
-                <div key={b.id} className="w-[112px] flex-none sm:w-[132px]">
-                  <BookTile book={b} />
+              </BookSelectionOrder>
+            </section>
+          )}
+          {h.recentlyAdded.length > 0 && (
+            <section aria-labelledby="recent-h" className="flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h2 id="recent-h" className="text-title">
+                  Recently added
+                </h2>
+              </div>
+              <BookSelectionOrder items={h.recentlyAdded}>
+                <div className="scroller -mx-1 px-1">
+                  {h.recentlyAdded.map((b) => (
+                    <div key={b.id} className="w-[112px] flex-none sm:w-[132px]">
+                      <BookTile book={b} />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </BookSelectionOrder>
-        </section>
+              </BookSelectionOrder>
+            </section>
+          )}
+          {h.ownCount === 0 && (
+            <p className="max-w-[65ch] text-caption text-text-muted" data-testid="none-of-ones-own">
+              Books that people here share show up here. You can upload your own too. Only you see
+              those, until you share them.
+            </p>
+          )}
+        </>
       )}
-      {h.ownCount === 0 && (
-        <p className="max-w-[65ch] text-caption text-text-muted" data-testid="none-of-ones-own">
-          Books that people here share show up here. You can upload your own too. Only you see
-          those, until you share them.
-        </p>
-      )}
+      {/* (Always in the same place: the filter dialog is its, and stays open while filters come and go.) */}
       <AllBooks two={hasTwoLibraries(h, undefined)} total={h.total} />
     </>
   );
@@ -629,6 +658,56 @@ function SelectButton() {
     >
       <ListChecks size={18} strokeWidth={1.75} aria-hidden /> {active ? 'Done' : 'Select'}
     </button>
+  );
+}
+
+function SortSelect() {
+  const { sort, setSort } = useListSort();
+  return (
+    <>
+      <label className="sr-only" htmlFor="sort">
+        Sort by
+      </label>
+      <span className="relative">
+        <select
+          id="sort"
+          className="h-10 appearance-none rounded-full border border-outline bg-transparent pr-10 pl-4 text-[14px] hover:bg-surface-2 dark:bg-surface"
+          value={sort}
+          onChange={(e) => setSort(e.target.value as BookSort)}
+        >
+          {SORTS.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.value === 'title'
+                ? 'Sorted by title'
+                : s.value === 'author'
+                  ? 'Sorted by author'
+                  : s.value === 'opened'
+                    ? 'Recently opened first'
+                    : 'Recently added first'}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          size={18}
+          className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-text-muted"
+        />
+      </span>
+    </>
+  );
+}
+
+/** When the filters leave nothing: what happened, and the way back. */
+function NothingMatches() {
+  const set = useSetSearch();
+  return (
+    <EmptyState
+      title="No books match these filters"
+      action={
+        <button type="button" className="btn btn-primary" onClick={() => set(unfiltered)}>
+          Clear filters
+        </button>
+      }
+    />
   );
 }
 
@@ -665,11 +744,7 @@ function BooksView({ items, scope }: { items: BookSummary[]; scope: string }) {
   return (
     <BookSelectionOrder items={items} scope={scope}>
       {layout === 'list' ? (
-        <div className="-mx-4 flex flex-col">
-          {items.map((book) => (
-            <BookListRow key={book.id} book={book} />
-          ))}
-        </div>
+        <BookList items={items} />
       ) : (
         <div className="book-grid">
           {items.map((book) => (
@@ -744,6 +819,7 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
     ...sharing.filter((p) => p.id !== mine),
     ...sharing.filter((p) => p.id === mine).map((p) => ({ ...p, name: 'You' })),
   ];
+  // (Someone else may have been chosen among the filters elsewhere, or have stopped sharing.)
   const one = people.find((p) => p.id === by);
   return (
     <>
@@ -756,7 +832,7 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
             <Link
               key={p.id ?? ''}
               to="/"
-              search={{ whose, by: p.id }}
+              search={(s) => ({ ...s, whose, by: p.id, saved: undefined })}
               className="chip"
               // (Otherwise everyone's link counts as the current page for each person's too.)
               activeOptions={{ exact: true, includeSearch: true }}
@@ -771,7 +847,7 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
         title={LIBRARY_NAMES.shared}
         about="Everyone here sees these books."
         total={(one ? [one] : people).reduce((n, p) => n + p.bookCount, 0)}
-        query={one ? { sharedBy: one.id } : { whose }}
+        query={{ whose }}
       />
     </>
   );
@@ -791,13 +867,18 @@ function AllBooks({
   total: number;
   query?: Pick<BooksQuery, 'whose' | 'sharedBy'>;
 }) {
-  const [sort, setSort] = useOwnPref<BookSort>('library.sort', 'title');
+  const { sort, ready } = useListSort();
+  const search = libraryRoute.useSearch();
+  const me = useQuery(meQuery).data?.user.id;
+  const narrowed = { ...query, ...filterQuery(search, me, query.whose) };
   const books = useInfiniteQuery({
-    ...libraryPagesOptions(sort, query),
+    ...libraryPagesOptions(sort, narrowed),
+    enabled: ready,
     placeholderData: keepPreviousData,
   });
   const items = books.data?.pages.flatMap((p) => p.items) ?? [];
-  const count = books.data?.pages[0].total ?? total;
+  // (The place's total says nothing about what the filters leave of it.)
+  const count = books.data?.pages[0].total ?? (isFiltered(search) ? undefined : total);
   return (
     <section aria-labelledby="all-h" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -808,44 +889,24 @@ function AllBooks({
               <>
                 <span className="max-md:sr-only">{title} · </span>
                 <span className="font-normal text-text-muted max-md:text-text">{count}</span>
-                <span className="md:hidden"> {count === 1 ? 'book' : 'books'}</span>
+                {count !== undefined && (
+                  <span className="md:hidden"> {count === 1 ? 'book' : 'books'}</span>
+                )}
               </>
             ) : (
               <>
-                {title} <span className="font-normal text-text-muted">· {count}</span>
+                {title}{' '}
+                {count !== undefined && (
+                  <span className="font-normal text-text-muted">· {count}</span>
+                )}
               </>
             )}
           </h2>
           {about && <p className="text-caption text-text-muted">{about}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="sr-only" htmlFor="sort">
-            Sort by
-          </label>
-          <span className="relative">
-            <select
-              id="sort"
-              className="h-10 appearance-none rounded-full border border-outline bg-transparent pr-10 pl-4 text-[14px] hover:bg-surface-2 dark:bg-surface"
-              value={sort}
-              onChange={(e) => setSort(e.target.value as BookSort)}
-            >
-              {SORTS.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.value === 'title'
-                    ? 'Sorted by title'
-                    : s.value === 'author'
-                      ? 'Sorted by author'
-                      : s.value === 'opened'
-                        ? 'Recently opened first'
-                        : 'Recently added first'}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              size={18}
-              className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-text-muted"
-            />
-          </span>
+          <SortSelect />
+          <FilterButton />
           <span className="flex items-center gap-2">
             <LayoutToggle />
             <SelectButton />
@@ -855,7 +916,11 @@ function AllBooks({
       {books.isPending ? (
         <PageLoading />
       ) : books.data ? (
-        <BooksView items={items} scope={JSON.stringify({ ...query, sort })} />
+        items.length || !isFiltered(search) ? (
+          <BooksView items={items} scope={JSON.stringify({ ...narrowed, sort })} />
+        ) : (
+          <NothingMatches />
+        )
       ) : (
         <EmptyState title="These books couldn’t be loaded">{errorMessage(books.error)}</EmptyState>
       )}
@@ -866,11 +931,11 @@ function AllBooks({
         />
       )}
       <BookSelectionBar
-        total={books.isPlaceholderData ? 0 : count}
+        total={books.isPlaceholderData ? 0 : (count ?? 0)}
         all={(current) =>
           items.length === count && !books.isPlaceholderData
             ? Promise.resolve(items)
-            : everyBook({ ...query, sort }, current)
+            : everyBook({ ...narrowed, sort }, current)
         }
       />
     </section>
@@ -894,8 +959,24 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
     queryFn: api.shelves,
     enabled: kind === 'shelf',
   });
-  const query = kind === 'author' ? { author: id } : { shelf: id };
-  const books = useInfiniteQuery(libraryPagesOptions('title', query));
+  const search = libraryRoute.useSearch();
+  const me = useQuery(meQuery).data?.user.id;
+  const { sort, ready } = useListSort();
+  const query: BooksQuery = {
+    ...(kind === 'author' ? { author: id } : { shelf: id }),
+    ...filterQuery(search, me),
+  };
+  const books = useInfiniteQuery({
+    ...libraryPagesOptions(sort, query),
+    enabled: ready,
+    // While filters or sorting change, the books stay in sight. Never those of another shelf or author.
+    placeholderData: (previous, last) => {
+      const before = last?.queryKey[2] as { shelf?: string; author?: string } | undefined;
+      return before && before.shelf === query.shelf && before.author === query.author
+        ? previous
+        : undefined;
+    },
+  });
   const items = books.data?.pages.flatMap((p) => p.items) ?? [];
   const count = books.data?.pages[0].total ?? 0;
   const shelf = kind === 'shelf' ? allShelves(shelves.data).find((s) => s.id === id) : undefined;
@@ -920,7 +1001,8 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
   });
   // (Deleted meanwhile, or someone else's: an old address or bookmark.)
   if (kind === 'shelf' && shelves.data && !shelves.isFetching && !shelf)
-    return (
+    // A saved view of it has said so above already.
+    return search.saved ? null : (
       <WithSelectionBar>
         <EmptyState
           title="This shelf isn’t here"
@@ -987,6 +1069,8 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
               <Plus size={18} aria-hidden /> Choose from library
             </Link>
           )}
+          <SortSelect />
+          <FilterButton />
           <span className="flex items-center gap-2">
             <LayoutToggle />
             <SelectButton />
@@ -1023,7 +1107,9 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
       ) : books.isError && !books.data ? (
         <EmptyState title="These books couldn’t be loaded">{errorMessage(books.error)}</EmptyState>
       ) : items.length ? (
-        <BooksView items={items} scope={id} />
+        <BooksView items={items} scope={JSON.stringify({ ...query, sort })} />
+      ) : isFiltered(search) ? (
+        <NothingMatches />
       ) : kind === 'author' ? (
         <EmptyState title="No books by this author" />
       ) : (
@@ -1040,9 +1126,11 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
         />
       )}
       <BookSelectionBar
-        total={count}
+        total={books.isPlaceholderData ? 0 : count}
         all={(current) =>
-          items.length === count ? Promise.resolve(items) : everyBook(query, current)
+          items.length === count && !books.isPlaceholderData
+            ? Promise.resolve(items)
+            : everyBook({ ...query, sort }, current)
         }
         shelf={shelf}
       />
@@ -1318,6 +1406,8 @@ export function ShelfNameDialog({
 function SearchResults({ q }: { q: string }) {
   const selection = useBookSelection();
   const { reach, narrow, ready, library } = useSearchReach();
+  const filtered = isFiltered(libraryRoute.useSearch());
+  const setSearch = useSetSearch();
   const navigate = useNavigate({ from: '/' });
   const within = JSON.stringify([q, narrow]);
   const res = useInfiniteQuery({
@@ -1413,19 +1503,26 @@ function SearchResults({ q }: { q: string }) {
       <>
         <EmptyState
           icon={<Search size={26} />}
-          title={`Nothing matches “${q}”${where}`}
+          title={`Nothing matches “${q}”${where}${filtered ? ' with these filters' : ''}`}
           action={
-            reach === 'all' ? undefined : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() =>
-                  void navigate({ search: (s) => ({ ...s, in: 'all' }), replace: true })
-                }
-              >
-                Search everywhere
-              </button>
-            )
+            <div className="flex flex-wrap justify-center gap-2">
+              {filtered && (
+                <button type="button" className="btn" onClick={() => setSearch(unfiltered)}>
+                  Clear filters
+                </button>
+              )}
+              {reach !== 'all' && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() =>
+                    void navigate({ search: (s) => ({ ...s, in: 'all' }), replace: true })
+                  }
+                >
+                  Search everywhere
+                </button>
+              )}
+            </div>
           }
         >
           Try another word, or check the spelling. Search looks in titles, authors and the text of

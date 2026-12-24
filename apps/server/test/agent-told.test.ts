@@ -3,7 +3,7 @@
  * they weren't asked about is never there for others by surprise.
  */
 import { execFileSync } from 'node:child_process';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { removeReplacedAudio } from '../src/services/editions.js';
 import { resumeLibraryJobs, runLibraryJob } from '../src/services/library-jobs.js';
 import { hideEdition, shareBook, stopSharingBook } from '../src/services/sharing.js';
@@ -233,6 +233,21 @@ describe('chapter audio for an audiobook that others see', () => {
     await says('add_chapter_audio', { ...first, code });
     await says('add_chapter_audio', { ...(await args()), code });
     expect(await heard()).toBe(before + 2);
+  });
+
+  it('is asked about again when the user kept it to themselves meanwhile', async () => {
+    await shareBook(owner.ctx, library.book);
+    const code = codeIn(await asked('add_chapter_audio', await args()));
+    // (A narration can take longer than a day.)
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 3 * 86_400_000 });
+    try {
+      expect(codeIn(await asked('add_chapter_audio', await args()))).toBe(code);
+    } finally {
+      vi.useRealTimers();
+    }
+    await stopSharingBook(owner.ctx, library.book);
+    await shareBook(owner.ctx, library.book);
+    expect(await asked('add_chapter_audio', { ...(await args()), code })).toContain('this code');
   });
 
   it('isn’t asked about again after the user agreed to the whole edition', async () => {

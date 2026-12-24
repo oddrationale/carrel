@@ -1,32 +1,20 @@
-/** Who sees the user's books and files. Agents ask first, in the words of the apps (sharing.ts in packages/shared). */
+/** Who sees the user's books and files. The service asks first (services/sharing.ts), in the words of the apps. */
 import { z } from 'zod';
 import {
+  bookName,
   EDITION_SHARING,
   editionSharing,
+  effectWords,
   SHARE_AT_ONCE,
-  sharingWords,
-  type BookSummary,
-  type Edition,
   type EditionSharing,
 } from '@carrel/shared';
-import { changeBook, seeEdition } from '../services/access.js';
-import { bookDetail, stateOfBooks, summariesByIds } from '../services/books.js';
-import type { Check, PersonCtx } from '../services/context.js';
+import { seeEdition } from '../services/access.js';
+import { bookDetail } from '../services/books.js';
 import { hideEdition, shareBooks, shareEdition } from '../services/sharing.js';
 import { badRequest, notFound } from '../lib/http.js';
-import {
-  agreedCode,
-  asAsked,
-  byline,
-  cleanTitles,
-  mustAgree,
-  named,
-  readAlongLost,
-  STAYS_WITH_THEM,
-  staysHidden,
-  which,
-} from './agree.js';
-import { noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
+import { cleanNames } from '../lib/names.js';
+import { agreedCode, asQuestion } from './agree.js';
+import { REPLACES, writeTool, type ToolEnv } from './env.js';
 import { quoted } from './format.js';
 import { bookId, uuid } from './read-tools.js';
 
@@ -60,49 +48,27 @@ export function registerSharingTools(env: ToolEnv) {
       asksEveryTime: true,
     },
     async (a) => {
-      const ids = [...new Set(a.book_ids)];
-      const asked = await stateOfBooks(ctx, ids);
-      for (const id of ids) await changeBook(ctx, id);
-      const books = (await summariesByIds(ctx, ids)).filter((b) => !!b.shared !== a.shared);
-      if (!books.length)
-        return a.shared ? 'Everyone here sees that already.' : 'Only the user sees that already.';
-      const words = sharingWords(cleanTitles(books), a.shared);
-      mustAgree(env, 'set_book_sharing', a.code, {
-        // (Also about those that need nothing now: they might, by the time of the yes.)
-        about: [a.shared, ...asked],
-        words: [
-          words.title,
-          ...which(books),
-          ...words.text,
-          ...(a.shared ? await staysHidden(ctx, books) : await readAlongLost(ctx, books)),
-          STAYS_WITH_THEM,
-        ],
+      const tool = 'set_book_sharing';
+      const { failed, already, asked, done } = await shareBooks(ctx, a.book_ids, a.shared, {
+        mark: a.code,
+      }).catch((e: unknown) => {
+        throw asQuestion(e, tool, a.code);
       });
-      const { failed } = await shareBooks(
-        ctx,
-        books.map((b) => b.id),
-        a.shared,
-        asAsked(asked),
-      );
-      const done = books.filter((b) => !failed.includes(b.id));
-      await noteChange(
-        env,
-        'set_book_sharing',
-        a.shared ? `Shared ${named(done)} with everyone here` : `Stopped sharing ${named(done)}`,
-        done.length === 1 ? done[0]!.id : undefined,
-        which(done),
-      );
-      return [
-        sharingWords(cleanTitles(done), a.shared).done,
-        ...(failed.length
-          ? [
-              'Not done, since they changed just now or can’t be done at the moment. Ask again about:',
-              ...books
-                .filter((b) => failed.includes(b.id))
-                .map((b) => `${byline(b)}, book_id: ${b.id}`),
-            ]
-          : []),
-      ].join('\n');
+      if (!done!.books.length && !failed.length)
+        return a.shared ? 'Everyone here sees that already.' : 'Only the user sees that already.';
+      const words = done!.books.length ? [`${effectWords(cleanNames(done!)).done}.`] : [];
+      // (As they were called in the question: one of them may be in the trash by now.)
+      const names = (ids: string[]) =>
+        cleanNames(asked!)
+          .books.filter((b) => ids.includes(b.id))
+          .map((b) => `${bookName(b)}, book_id: ${b.id}`);
+      if (already.length) words.push('Like that already, so not done here:', ...names(already));
+      if (failed.length)
+        words.push(
+          'Not done, since they changed just now or can’t be done at the moment. Ask again about:',
+          ...names(failed),
+        );
+      return words.join('\n');
     },
   );
 
@@ -125,13 +91,9 @@ export function registerSharingTools(env: ToolEnv) {
     },
     async (a) => {
       const { book_id } = await seeEdition(ctx, a.edition_id);
-      const see = async (now: PersonCtx) => {
-        const book = await bookDetail(now, book_id);
-        const e = book.editions.find((x) => x.id === a.edition_id);
-        if (!e) throw notFound('Edition not found.');
-        return { book, e };
-      };
-      const { book, e } = await see(ctx);
+      const book = await bookDetail(ctx, book_id);
+      const e = book.editions.find((x) => x.id === a.edition_id);
+      if (!e) throw notFound('Edition not found.');
       const can = editionSharing(book, e);
       if (can && UNDO[can] === a.to) return 'It’s like that already.';
       if (can !== a.to)
@@ -140,81 +102,29 @@ export function registerSharingTools(env: ToolEnv) {
             ? `Who sees this file can only be changed with ${can}: ${e.yours ? 'the user added it to someone else’s book' : 'someone else added it to the user’s book'}.`
             : 'The user can’t change who sees this file by itself. It came with the book, or it isn’t theirs on a book that isn’t theirs.',
         );
-      let then = { book, e };
-      const check: Check = async (now) => {
-        const about = [...(await stateOfBooks(now, [book_id]))];
-        then = await see(now);
-        mustAgree(env, 'set_edition_sharing', a.code, {
-          about: [e.id, a.to, about],
-          words: sharingEdition(then.book, then.e, a.to),
-        });
-      };
-      if (a.to === 'share' || a.to === 'keep')
-        await shareEdition(ctx, e.id, a.to === 'share', check);
-      else await hideEdition(ctx, e.id, a.to === 'hide', check);
-      const what = `the edition ${quoted(e.title)} of ${byline(book)}`;
-      const did: Record<EditionSharing, string> = {
-        share: `Shared ${what}`,
-        keep: `Stopped sharing ${what}`,
-        hide: `Hid ${what} from others`,
-        show: seenNow(then.book)
-          ? `Showed ${what} to everyone${partOfIt(e) ? '' : ' again'}`
-          : `Stopped hiding ${what}: others see it when the book is shared`,
-      };
-      await noteChange(env, 'set_edition_sharing', did[a.to], book.id);
+      const how = { mark: a.code };
+      const did = await (
+        a.to === 'share' || a.to === 'keep'
+          ? shareEdition(ctx, e.id, a.to === 'share', how)
+          : hideEdition(ctx, e.id, a.to === 'hide', how)
+      ).catch((x: unknown) => {
+        throw asQuestion(x, 'set_edition_sharing', a.code);
+      });
+      // (Someone else did it since.)
+      if (did.already) return 'It’s like that already.';
+      const again = did.undo.how === 'opposite';
       return [
-        a.to === 'share' && e.hiddenByOwner
-          ? `${ownerOf(book)} sees it now. Nobody else does until they show it.`
-          : a.to === 'show' && !seenNow(then.book)
+        did.operation === 'setEditionSharing' && did.hiddenBy !== undefined
+          ? `${quoted(did.hiddenBy)} sees it now. Nobody else does until they show it.`
+          : did.operation === 'setEditionHidden' && !did.hidden && did.seenBy === 'you'
             ? 'It isn’t hidden any more, but only the user sees it for now: they don’t share the book. When they do, everyone here sees it too.'
-            : a.to === 'show' && partOfIt(e)
-              ? 'Everyone here sees it now.'
-              : EDITION_SHARING[a.to].done,
-        partOfIt(e)
-          ? 'It can’t be hidden by itself again.'
-          : `To undo it: set_edition_sharing with to: ${UNDO[a.to]}.`,
+            : again
+              ? EDITION_SHARING[a.to].done
+              : 'Everyone here sees it now.',
+        again
+          ? `To undo it: set_edition_sharing with to: ${UNDO[a.to]}.`
+          : 'It can’t be hidden by itself again.',
       ].join(' ');
     },
   );
-}
-
-/** Whether what isn't hidden in it is seen by others at once. A file stays hidden when the book stops being shared. */
-const seenNow = (book: BookSummary) => !!(book.shared || book.sharedBy);
-const ownerOf = (book: BookSummary) =>
-  book.sharedBy ? quoted(book.sharedBy.name) : 'The book’s owner';
-/**
- * Hidden, and nobody else's: an agent of the user's added it before they were asked (`hiddenAtFirst` in access.ts), or
- * whoever did is gone. It's part of the book once they show it.
- */
-const partOfIt = (e: Edition) => !!e.hidden && !e.addedBy;
-
-/** What to tell the user before it. */
-function sharingEdition(book: BookSummary, e: Edition, to: EditionSharing): string[] {
-  const file = `${quoted(e.title)} in ${byline(book)}`;
-  const use = 'can read, listen to and download it';
-  if (to === 'keep')
-    return [`Only you will see ${file}. You can share it again at any time.`, STAYS_WITH_THEM];
-  if (to === 'hide')
-    return [
-      `Nobody will see ${file} but you and whoever added it. You can show it again at any time.`,
-      STAYS_WITH_THEM,
-    ];
-  if (to === 'share')
-    return e.hiddenByOwner
-      ? [
-          `${ownerOf(book)}, whose book it is, will see ${file} and ${use}. They hide it from everyone else, who will see it as soon as they show it.`,
-          `You can stop at any time. ${STAYS_WITH_THEM}`,
-        ]
-      : [
-          `Everyone who sees the book will see ${file}, and ${use}.`,
-          `You can stop at any time. ${STAYS_WITH_THEM}`,
-        ];
-  return [
-    seenNow(book)
-      ? `Everyone who sees the book will see ${file}${partOfIt(e) ? '' : ' again'}, and ${use}.`
-      : `Only you see ${byline(book)} now, so nothing changes for others yet. When you share the book, everyone here will see ${quoted(e.title)} too, and ${use}.`,
-    partOfIt(e)
-      ? `You can’t hide it by itself again: it becomes part of your book. After that you can only stop sharing the whole book, make the file a book of its own, or delete it. ${STAYS_WITH_THEM}`
-      : `You can hide it again at any time. ${STAYS_WITH_THEM}`,
-  ];
 }

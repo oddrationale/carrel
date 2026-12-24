@@ -283,24 +283,44 @@ export async function recordActivity(
       (select b.id from books b where b.id = ${a.bookId ?? null}::uuid and ${canSeeBook(ctx, 'b')})`;
 }
 
-export async function listActivity(ctx: PersonCtx, limit = 50): Promise<TokenActivityItem[]> {
-  const rows = await ctx.sql<
-    {
-      id: number;
-      token_id: string | null;
-      token_name: string;
-      client: string | null;
-      tool: string;
-      summary: string;
-      book_id: string | null;
-      book_title: string | null;
-      created_at: Date;
-    }[]
-  >`
+interface ActivityRow {
+  id: number;
+  token_id: string | null;
+  token_name: string;
+  client: string | null;
+  tool: string;
+  summary: string;
+  book_id: string | null;
+  book_title: string | null;
+  created_at: Date;
+}
+
+/** The last changes, or the last ones before a change. */
+export async function listActivity(
+  ctx: PersonCtx,
+  limit = 50,
+  before?: number,
+): Promise<TokenActivityItem[]> {
+  const rows = await ctx.sql<ActivityRow[]>`
     select a.*, b.title as book_title from token_activity a
     left join books b on b.id = a.book_id and ${inLibrary(ctx, 'b')}
-    where a.user_id = ${ctx.viewer.userId}::uuid order by a.id desc limit ${limit}`;
-  return rows.map((r) => ({
+    where a.user_id = ${ctx.viewer.userId}::uuid
+      ${before === undefined ? ctx.sql`` : ctx.sql`and a.id < ${before}`}
+    order by a.id desc limit ${limit}`;
+  return rows.map(activityFromRow);
+}
+
+export async function getActivity(ctx: PersonCtx, id: number): Promise<TokenActivityItem> {
+  const [row] = await ctx.sql<ActivityRow[]>`
+    select a.*, b.title as book_title from token_activity a
+    left join books b on b.id = a.book_id and ${inLibrary(ctx, 'b')}
+    where a.user_id = ${ctx.viewer.userId}::uuid and a.id = ${id}`;
+  if (!row) throw notFound('That change wasn’t found. They are kept for 90 days.');
+  return activityFromRow(row);
+}
+
+function activityFromRow(r: ActivityRow): TokenActivityItem {
+  return {
     id: Number(r.id),
     ...(r.token_id ? { tokenId: r.token_id } : {}),
     tokenName: r.token_name,
@@ -309,7 +329,7 @@ export async function listActivity(ctx: PersonCtx, limit = 50): Promise<TokenAct
     summary: r.summary,
     ...(r.book_id && r.book_title ? { bookId: r.book_id, bookTitle: r.book_title } : {}),
     createdAt: r.created_at.toISOString(),
-  }));
+  };
 }
 
 export async function pruneActivity(ctx: SystemCtx): Promise<void> {

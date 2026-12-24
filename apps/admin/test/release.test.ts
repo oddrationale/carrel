@@ -942,7 +942,7 @@ it('no other workflow has a job that could stand in for a check that is asked fo
 it('the check "test" passes only when every part of the tests ran and passed', () => {
   const jobs = jobsOf('ci');
   const parts = [...jobs.keys()].filter((name) => name.startsWith('test-'));
-  expect(parts).toEqual(['test-server', 'test-others']);
+  expect(parts).toEqual(['test-server', 'test-others', 'test-rehearsal']);
   const gate = jobs.get('test')!;
   // GitHub takes a required check that was skipped for one that passed.
   expect(conditionOf(gate)).toMatch(/^always\(\) && \(/);

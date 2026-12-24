@@ -20,7 +20,7 @@ function gradle(...failures: string[]) {
   chmodSync(file, 0o755);
   const { status } = spawnSync(script, [':app:assembleRelease', '-Dx=a b'], {
     cwd: dir,
-    env: { ...process.env, GRADLE_RETRY_SECONDS: '0' },
+    env: { ...process.env, GRADLE_RETRY_SECONDS: '0 0 0 0' },
   });
   return { status, tries: readFileSync(join(dir, 'tries'), 'utf8').trim().split('\n') };
 }
@@ -37,8 +37,9 @@ it('tries the APK build again when a download failed', () => {
     tries: Array(3).fill(':app:assembleRelease -Dx=a b'),
   });
 });
-it('gives up after the third time', () => {
-  expect(gradle(...DOWNLOADS, DOWNLOADS[0]!)).toMatchObject({ status: 7, tries: { length: 3 } });
+it('gives up after the fifth time', () => {
+  const five = [...DOWNLOADS, ...DOWNLOADS, ...DOWNLOADS].slice(0, 5);
+  expect(gradle(...five)).toMatchObject({ status: 7, tries: { length: 5 } });
 });
 it('doesn’t try anything else again', () => {
   expect(gradle('error: cannot find symbol')).toMatchObject({ status: 7, tries: { length: 1 } });

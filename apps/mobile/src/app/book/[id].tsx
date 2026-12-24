@@ -13,7 +13,9 @@ import {
   editionName,
   extentLabel,
   isAiMade,
+  isLastShared,
   isReadableDerived,
+  LAST_SHARED_LEAVES,
   ONLY_YOU,
   othersKeep,
   separateWords,
@@ -40,6 +42,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useAway } from '@/api/library';
 import { usePlayerState } from '@/audio';
 import {
   chapterAt,
@@ -59,6 +62,7 @@ import { Button, IconButton } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
+import { NEEDS_CONNECTION } from '@/components/LibraryNote';
 import { ListRow } from '@/components/ListRow';
 import { copyLine, OnPhoneSheet } from '@/components/OnPhoneSheet';
 import { ProgressBar } from '@/components/ProgressBar';
@@ -71,6 +75,7 @@ import { BookShelvesSheet } from '@/components/ShelfSheets';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { useSaysWhoSees, WhoSees } from '@/components/WhoSees';
+import { useWhoSees } from '@/components/WhoSeesSheet';
 import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
 import { readEdition } from '@/lib/read-edition';
@@ -384,6 +389,11 @@ export default function BookScreen() {
   >(null);
   const [acting, setActing] = useState<Edition | null>(null);
   const [ask, setAsk] = useState<AskSharing | null>(null);
+  const away = useAway();
+  const whoSees = useWhoSees({
+    book,
+    onLastShared: (note) => book && setAsk({ books: [book], share: false, note }),
+  });
   const [, force] = useState(0);
   const [starting, setStarting] = useState(false);
   const [edits, setEdits] = useState(0);
@@ -536,15 +546,9 @@ export default function BookScreen() {
     );
   };
 
-  const changeWhoSees = (e: Edition, what: EditionSharing) => {
+  const changeSharing = (e: Edition, what: EditionSharing) => {
     setSheet(null);
-    void run(
-      () =>
-        what === 'share' || what === 'keep'
-          ? client.shareEdition(e.id, what === 'share')
-          : client.hideEdition(e.id, what === 'hide'),
-      EDITION_SHARING[what].done,
-    );
+    whoSees.change({ type: 'file', id: e.id }, what);
   };
 
   /** Files are chosen in the browser, as when adding books. */
@@ -671,6 +675,8 @@ export default function BookScreen() {
               },
             );
           } catch (err) {
+            if (isLastShared(err))
+              return setAsk({ books: [book], share: false, note: LAST_SHARED_LEAVES });
             snack.show(err instanceof Error ? err.message : 'Couldn’t do that. Try again.');
           }
         },
@@ -1023,12 +1029,18 @@ export default function BookScreen() {
         visible={sheet === 'menu'}
         onClose={() => setSheet(null)}
         title={book.title}
-        note={authorLine(book.authors)}
+        note={away ? NEEDS_CONNECTION : authorLine(book.authors)}
       >
         <View className="mx-6 border-t border-border" />
-        <SheetAction icon="library" label="Shelves…" onPress={() => setSheet('shelves')} />
+        <SheetAction
+          icon="library"
+          label="Shelves…"
+          disabled={away}
+          onPress={() => setSheet('shelves')}
+        />
         {canShare ? (
           <SheetAction
+            disabled={away}
             icon="plus"
             label="Add a file…"
             caption="Opens this book in your browser, where you can choose one."
@@ -1039,6 +1051,7 @@ export default function BookScreen() {
           <>
             {canShare ? (
               <SheetAction
+                disabled={away}
                 icon="people"
                 label={book.shared ? 'Stop sharing…' : 'Share with everyone here…'}
                 onPress={() => {
@@ -1048,6 +1061,7 @@ export default function BookScreen() {
               />
             ) : null}
             <SheetAction
+              disabled={away}
               icon="book"
               label="Move into another book…"
               caption="For a workbook, or another format of a book you have."
@@ -1057,6 +1071,7 @@ export default function BookScreen() {
               }}
             />
             <SheetAction
+              disabled={away}
               icon="pencil"
               label="Edit details"
               onPress={() => {
@@ -1065,7 +1080,13 @@ export default function BookScreen() {
               }}
             />
             <View className="mx-6 border-t border-border" />
-            <SheetAction icon="trash" label="Move to trash" danger onPress={confirmDelete} />
+            <SheetAction
+              icon="trash"
+              label="Move to trash"
+              danger
+              disabled={away}
+              onPress={confirmDelete}
+            />
           </>
         ) : null}
       </Sheet>
@@ -1103,7 +1124,7 @@ export default function BookScreen() {
         visible={sheet === 'edition' && !!acting}
         onClose={() => setSheet(null)}
         title={acting ? editionLabel(acting, book.editions) : ''}
-        note={acting ? formatDetail(book, acting) : undefined}
+        note={away ? NEEDS_CONNECTION : acting ? formatDetail(book, acting) : undefined}
       >
         {acting ? (
           <>
@@ -1130,6 +1151,7 @@ export default function BookScreen() {
             {acting.preferred ? (
               <SheetAction
                 icon="sync"
+                disabled={away}
                 label="Let Carrel choose"
                 caption={
                   acting.kind === 'audiobook'
@@ -1143,12 +1165,14 @@ export default function BookScreen() {
               <SheetAction
                 icon={acts === 'hide' ? 'eyeOff' : acts === 'show' ? 'eye' : 'people'}
                 label={EDITION_SHARING[acts].label}
-                onPress={() => changeWhoSees(acting, acts)}
+                onPress={() => changeSharing(acting, acts)}
+                disabled={away}
               />
             ) : null}
             {can && acting.replacedFiles?.length ? (
               <SheetAction
                 icon="trash"
+                disabled={away}
                 label={`Remove older audio (${plural(acting.replacedFiles.length, 'file')})`}
                 caption="Audio that newer chapter audio replaced. It isn’t played."
                 onPress={() => removeOlderAudio(acting)}
@@ -1157,6 +1181,7 @@ export default function BookScreen() {
             {!can ? null : companions.includes(acting) ? (
               <SheetAction
                 icon="file"
+                disabled={away}
                 label="Show with the book’s files"
                 caption="For another format or edition of the same book."
                 onPress={() => setExtent(acting, 'full')}
@@ -1164,6 +1189,7 @@ export default function BookScreen() {
             ) : own.length > 1 ? (
               <SheetAction
                 icon="study"
+                disabled={away}
                 label="Move to Study"
                 caption="For a workbook or guide that goes with the book."
                 onPress={() => setExtent(acting, 'companion')}
@@ -1172,6 +1198,7 @@ export default function BookScreen() {
             {can && book.editions.length > 1 ? (
               <SheetAction
                 icon="book"
+                disabled={away}
                 label="Make it its own book…"
                 onPress={() => separate(acting)}
               />
@@ -1181,6 +1208,7 @@ export default function BookScreen() {
                 <View className="mx-6 border-t border-border" />
                 <SheetAction
                   icon="trash"
+                  disabled={away}
                   label="Remove…"
                   danger
                   onPress={() => removeEdition(acting)}
@@ -1194,6 +1222,7 @@ export default function BookScreen() {
       <BookShelvesSheet book={book} visible={sheet === 'shelves'} onClose={() => setSheet(null)} />
 
       <SharingSheet ask={ask} onClose={() => setAsk(null)} />
+      {whoSees.sheet}
 
       <EditDetailsSheet
         key={edits}

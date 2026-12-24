@@ -19,6 +19,8 @@ interface Props {
   without: string[];
   /** Only one's own: nobody can move other people's. */
   own?: boolean;
+  /** Only shared ones: for a shared shelf. */
+  shared?: boolean;
   /** Their other books come first. */
   authors?: { id: string }[];
   busy?: boolean;
@@ -34,10 +36,22 @@ export function BookPicker(props: Pick) {
   return props.open ? <Picker {...props} /> : null;
 }
 
-function Picker({ onClose, title, note, without, own, authors, busy, multiple, onPick }: Pick) {
+function Picker({
+  onClose,
+  title,
+  note,
+  without,
+  own,
+  shared,
+  authors,
+  busy,
+  multiple,
+  onPick,
+}: Pick) {
+  const whose = own ? 'mine' : shared ? 'shared' : undefined;
   const all = useQuery({
-    queryKey: qk.books({ whose: own && 'mine', every: true }),
-    queryFn: () => everyBook(own ? { whose: 'mine' } : {}),
+    queryKey: qk.books({ whose, every: true }),
+    queryFn: () => everyBook(whose ? { whose } : {}),
   });
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<BookSummary[]>([]);

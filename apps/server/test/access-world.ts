@@ -2,6 +2,7 @@
  * For the tests of who may do what: a server with three people on it, and ways to ask it things as each of
  * them. The first one runs the server. Every person and book here is made up.
  */
+import { API_LEVEL, API_LEVEL_HEADER } from '@carrel/shared';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -190,8 +191,9 @@ export const WHOSE: Record<string, string> = {
   user_books: 't.user_id',
   derived_items: byDerived('t'),
   derived_versions: `select ${byDerived('i')} from derived_items i where i.id = t.item_id`,
-  shelves: 't.user_id',
-  shelf_books: 'select s.user_id from shelves s where s.id = t.shelf_id',
+  // (One of the shared library is whoever made it's.)
+  shelves: 'coalesce(t.user_id, t.made_by)',
+  shelf_books: 'select coalesce(s.user_id, s.made_by) from shelves s where s.id = t.shelf_id',
   progress: 't.user_id',
   decks: 't.owner_id',
   cards: 'select d.owner_id from decks d where d.id = t.deck_id',
@@ -285,13 +287,14 @@ export const settle = async () => {
 
 /** Requests as someone; throws the answer when it isn't a success. */
 export const requestsOf =
-  (p: () => TestPerson) =>
+  (p: () => TestPerson, level = API_LEVEL) =>
   async (method: string, url: string, body?: unknown): Promise<any> => {
     const file = Buffer.isBuffer(body);
     const res = await app.request(`/api/v1${url}`, {
       method,
       headers: {
         authorization: `Bearer ${p().session}`,
+        [API_LEVEL_HEADER]: String(level),
         ...(file ? {} : { 'content-type': 'application/json' }),
       },
       ...(body !== undefined ? { body: file ? new Uint8Array(body) : JSON.stringify(body) } : {}),

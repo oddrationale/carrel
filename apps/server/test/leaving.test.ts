@@ -87,6 +87,10 @@ async function prepare(where: 'on disk' | 'in the bucket') {
   await asThird('PUT', `/progress/${e!.id}`, place(e!.id, 0.7));
   await asThird('POST', '/cards', { bookId: gift, question: 'Daggoo asks?', answer: 'Yes' });
   await asThird('POST', `/books/${gift}/derived`, notes('Daggoo on the gift'));
+  // A shelf of the shared library that Pip made, with both shared books on it.
+  const { id: shelf } = await asOther('POST', '/shelves', { name: 'For everyone', shared: true });
+  for (const bookId of [gift, library.book])
+    await asThird('POST', `/shelves/${shelf}/books`, { bookId });
   // The owner's: a file everyone sees, one they kept to themselves with a card and notes about it, and a place.
   const aloud = await addTo(asOwner, gift, 'i.mp3', 'Ishmael aloud');
   await shareEdition(owner.ctx, aloud, true);
@@ -183,6 +187,13 @@ async function whatStays() {
     shelves: ['Daggoo’s shelf'],
     chosen: ['Pip aloud'],
   });
+  for (const [as, canChange] of [
+    [asOwner, true],
+    [asThird, false],
+  ] as const)
+    expect((await as('GET', '/shelves')).shared).toEqual([
+      expect.objectContaining({ name: 'For everyone', bookCount: 2, canChange }),
+    ]);
   const owners = await ctx.sql<{ title: string; owner_id: string; added_by: string | null }[]>`
     select e.title, b.owner_id, e.added_by from editions e join books b on b.id = e.book_id
     where e.title in ('The Gift', 'Ishmael aloud', 'Pip aloud', 'Pip’s copy', 'Daggoo aloud') order by e.title`;
@@ -240,7 +251,8 @@ describe.each(['on disk', 'in the bucket'] as const)(
         ctx.sql`select 'card' as what, c.question as name from cards c join decks d on d.id = c.deck_id where d.owner_id <> ${other.id}
         union all select 'notes', title from derived_items where owner_id <> ${other.id} and kind = 'summary'
         union all select 'place', user_id::text || edition_id from progress where user_id <> ${other.id}
-        union all select 'shelf', shelf_id::text || book_id from shelf_books sb join shelves s on s.id = sb.shelf_id where s.user_id <> ${other.id}
+        union all select 'shelf', shelf_id::text || book_id from shelf_books sb join shelves s on s.id = sb.shelf_id
+          where s.user_id is distinct from ${other.id}
         union all select 'file', e.title from editions e join books b on b.id = e.book_id
           where coalesce(e.added_by, b.owner_id) <> ${other.id} and e.title not like 'Pip%' and e.title <> 'The Gift' order by 1, 2`;
       const had = [...(await others())];

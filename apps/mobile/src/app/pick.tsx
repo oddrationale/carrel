@@ -29,13 +29,14 @@ import { useSnackbar } from '@/ui/Snackbar';
  * Pick books from the library:
  * - `for=study`: books that go with the book `id` (its workbooks), to put under its Study;
  * - `for=move`: the book that `id` belongs in;
- * - `for=shelf`: books to put on the shelf `id`, called `name`.
+ * - `for=shelf`: books to put on the shelf `id`, called `name`; with `whose=shared` only shared ones.
  */
 export default function PickScreen() {
   const params = useLocalSearchParams<{
     for: 'study' | 'move' | 'shelf';
     id: string;
     name?: string;
+    whose?: 'shared';
   }>();
   const what = params.for;
   const insets = useSafeAreaInsets();
@@ -46,10 +47,10 @@ export default function PickScreen() {
   const invalidate = useInvalidateLibrary();
   const np = useNowPlaying();
   const book = useBook(what === 'shelf' ? undefined : params.id).data;
-  // Nobody can move other people's books. (Shelves are one's own, for any book.)
+  // Nobody can move other people's books. (A shelf of one's own is for any book, a shared one for shared books.)
   const all = useAllBooks({
     sort: 'title',
-    ...(what === 'shelf' ? {} : { whose: 'mine' as const }),
+    whose: what === 'shelf' ? params.whose : 'mine',
   });
   const onShelf = useAllBooks({ sort: 'title', shelf: params.id }, what === 'shelf');
   const [q, setQ] = useState('');
@@ -136,7 +137,9 @@ export default function PickScreen() {
       ? 'Workbooks, guides and other books that go with this one. They move here and leave the list of books. You can make each a book of its own again.'
       : what === 'move'
         ? 'Choose the book it belongs in.'
-        : null;
+        : params.whose === 'shared'
+          ? 'A shared shelf takes only shared books.'
+          : null;
 
   return (
     <View className="flex-1 bg-bg">

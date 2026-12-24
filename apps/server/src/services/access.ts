@@ -14,6 +14,10 @@
  * can hide a file that someone shared. Notes and flashcards, and how the cards go, are always private. A transcript
  * or read-along goes with the editions it's for. That someone runs the server (`role`) says nothing about whose
  * books they see.
+ *
+ * A shelf is someone's own, and then only they see it, or the shared library's (without `user_id`). Everyone sees
+ * those and can put shared books on them or take them off; whoever made one, and whoever runs the server, can rename
+ * and delete it. Only books that are shared show and count on them.
  */
 import type postgres from 'postgres';
 import type { Ctx, PersonCtx, Viewer } from './context.js';
@@ -58,6 +62,8 @@ const mine = {
   /** Only of editions that someone added to another's book: see `followsBook`. */
   edition: isViewer(editions.addedBy),
   shelf: isViewer(shelves.userId),
+  /** Of the shared library's shelves. */
+  madeShelf: isViewer(shelves.madeBy),
   place: isViewer(progress.userId),
   setting: isViewer(userSettings.userId),
   choice: isViewer(userBooks.userId),
@@ -74,6 +80,8 @@ const shared = {
   book: ({ sql }, b) => sql`${sql(b)}.shared_at is not null`,
   /** The book's owner can hide one, which leaves it to whoever added it. */
   edition: ({ sql }, e) => sql`(${sql(e)}.shared_at is not null and ${sql(e)}.hidden_at is null)`,
+  /** Nobody's own. */
+  shelf: ({ sql }, s) => sql`(${sql(s)}.user_id is null)`,
 } satisfies Record<string, Rule>;
 
 /** Editions the book owns, including a hidden file inherited from someone who left. */
@@ -195,6 +203,34 @@ export const showsDerived = (ctx: Ctx, i: string): Condition => ctx.sql`
 /** Whether the viewer made it. Summaries and notes `i`. */
 export const ownDerived = (ctx: Ctx, i: string): Condition => mine.derived(ctx, i);
 
+// ---------------------------------------------------------------------------- conditions: shelves
+
+/** Shelves `s` of the viewer's own, which nobody else sees. */
+export const ownShelf = (ctx: Ctx, s: string): Condition =>
+  ctx.sql`(not ${sharedShelf(ctx, s)} and ${mine.shelf(ctx, s)})`;
+/** Shelves `s` of the shared library, whoever made them. */
+export const sharedShelf = (ctx: Ctx, s: string): Condition => shared.shelf(ctx, s);
+/** Shelves `s` the viewer sees, and can put books on. */
+export const canSeeShelf = (ctx: Ctx, s: string): Condition =>
+  ctx.sql`(${ownShelf(ctx, s)} or ${sharedShelf(ctx, s)})`;
+/** Shelves `s` the viewer can rename and delete. */
+export const canChangeShelf = (ctx: Ctx, s: string): Condition => ctx.sql`
+  (${ownShelf(ctx, s)} or (${sharedShelf(ctx, s)} and (${runsServer(ctx.viewer)} or coalesce(${mine.madeShelf(ctx, s)}, false))))`;
+/** Shelves `s` that someone other than the viewer made. */
+export const madeByAnother = (ctx: Ctx, s: string): Condition =>
+  ctx.sql`(${ctx.sql(s)}.made_by is not null and not ${mine.madeShelf(ctx, s)})`;
+/**
+ * Books `b` that show on a shelf `s` **the viewer sees**. For everything that lists or counts what is on a shelf: a
+ * private book is never on a shared one, whatever the table says.
+ */
+export const showsOnShelf = (ctx: Ctx, s: string, b: string): Condition =>
+  ctx.sql`(${inLibrary(ctx, b)} and ${fitsShelf(ctx, s, b)})`;
+/** The same with the viewer's own books in the trash, which are back on it once they are restored. */
+export const staysOnShelf = (ctx: Ctx, s: string, b: string): Condition =>
+  ctx.sql`(${canSeeBook(ctx, b)} and ${fitsShelf(ctx, s, b)})`;
+const fitsShelf = (ctx: Ctx, s: string, b: string): Condition =>
+  ctx.sql`(not ${sharedShelf(ctx, s)} or ${sharedBook(ctx, b)})`;
+
 // ---------------------------------------------------------------------------- conditions: always private
 
 /** Places `p`. */
@@ -204,8 +240,6 @@ export const ownDeck = (ctx: Ctx, d: string): Condition => mine.deck(ctx, d);
 /** Cards `c`: those of one's own deck. It says nothing about whether they still see its book. */
 export const ownCard = (ctx: Ctx, c: string): Condition =>
   ctx.sql`exists (select 1 from decks od where od.id = ${ctx.sql(c)}.deck_id and ${ownDeck(ctx, 'od')})`;
-/** Shelves `s`. */
-export const ownShelf = (ctx: Ctx, s: string): Condition => mine.shelf(ctx, s);
 /** Schedules `cs` (card_states): when a card comes up for the viewer, and whether they put it aside. */
 export const ownSchedule = (ctx: Ctx, cs: string): Condition => mine.schedule(ctx, cs);
 /** Reviews `r` of cards. */
@@ -241,11 +275,13 @@ export interface BookRef {
   folder: string;
   /** Whether the viewer added it. Adding a file to someone else's book leaves the book as it is. */
   own: boolean;
+  /** Whether everyone sees it */
+  shared: boolean;
 }
 
 async function bookRef(ctx: Ctx, id: string, hold = false): Promise<BookRef> {
   const [b] = await ctx.sql<BookRef[]>`
-    select b.id, b.title, b.folder, ${ownBook(ctx, 'b')} as own from books b
+    select b.id, b.title, b.folder, ${ownBook(ctx, 'b')} as own, ${sharedBook(ctx, 'b')} as shared from books b
     where b.id = ${id}::uuid and ${inLibrary(ctx, 'b')} ${hold ? ctx.sql`for key share` : ctx.sql``}`;
   if (!b) throw notFound('Book not found.');
   return b;
@@ -323,11 +359,44 @@ export async function seeCard(ctx: Ctx, id: string): Promise<void> {
   if (!c) throw notFound('Card not found.');
 }
 
-/** A shelf, to show or change. */
-export async function seeShelf(ctx: PersonCtx, id: string): Promise<void> {
-  const [s] = await ctx.sql`
-    select 1 from shelves s where s.id = ${id}::uuid and ${ownShelf(ctx, 's')}`;
+export interface ShelfRef {
+  id: string;
+  name: string;
+  /** Of the shared library */
+  shared: boolean;
+}
+
+async function shelfRef(ctx: PersonCtx, id: string, lock: Condition) {
+  const [s] = await ctx.sql<(ShelfRef & { changeable: boolean })[]>`
+    select s.id, s.name, ${sharedShelf(ctx, 's')} as shared, ${canChangeShelf(ctx, 's')} as changeable
+    from shelves s where s.id = ${id}::uuid and ${canSeeShelf(ctx, 's')} ${lock}`;
   if (!s) throw notFound('Shelf not found.');
+  return s;
+}
+
+/** A shelf to put books on, inside the transaction that does it: until that is over it can't be deleted. */
+export const holdShelf = (ctx: PersonCtx, id: string): Promise<ShelfRef> =>
+  shelfRef(ctx, id, ctx.sql`for key share`);
+
+/** For an app from before shared shelves, which would say that a shelf is only the person's own: not those. */
+export interface ChangeShelf {
+  onlyOwn?: boolean;
+}
+
+/** A shelf to rename or delete, inside the transaction that does it: nothing else is done to it meanwhile. */
+export async function changeShelf(
+  ctx: PersonCtx,
+  id: string,
+  { onlyOwn }: ChangeShelf = {},
+): Promise<ShelfRef> {
+  const s = await shelfRef(ctx, id, ctx.sql`for update`);
+  if (!s.changeable)
+    throw forbidden(
+      'Only the person who made this shelf, or who runs this server, can rename or delete it.',
+    );
+  if (onlyOwn && s.shared)
+    throw forbidden('Everyone here sees this shelf. Update Carrel to rename or delete it.');
+  return s;
 }
 
 // ---------------------------------------------------------------------------- audiences
@@ -404,6 +473,10 @@ export async function audienceOfDerived(ctx: Ctx, itemId: string): Promise<Audie
   for (const e of i.sources) to = both(to, await audienceOfEdition(ctx, e));
   return to;
 }
+
+/** Everyone, about a shelf of the shared library. Nobody hears of the others: their name says something. */
+export const audienceOfShelf = (s: { shared?: boolean | undefined }): Audience | null =>
+  s.shared ? EVERYONE : null;
 
 /** Only the viewer, on all their devices: places, their schedule of a card, which edition opens. */
 export const onlyMe = (ctx: PersonCtx): Audience => ({ people: [ctx.viewer.userId] });

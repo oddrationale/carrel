@@ -305,7 +305,7 @@ describe('shelves', () => {
   it('renames one', async () => {
     const s = (await call('POST', '/shelves', { name: 'Sport' })).json;
     const r = await call('PATCH', `/shelves/${s.id}`, { name: ' Rowing ' });
-    expect(r.json).toEqual({ id: s.id, name: 'Rowing', bookCount: 0 });
+    expect(r.json).toEqual({ id: s.id, name: 'Rowing', bookCount: 0, canChange: true });
     expect((await call('PATCH', `/shelves/${s.id}`, { name: ' ' })).status).toBe(400);
     expect((await call('PATCH', `/shelves/${randomUUID()}`, { name: 'x' })).status).toBe(404);
   });

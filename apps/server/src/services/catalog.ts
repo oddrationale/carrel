@@ -1,18 +1,35 @@
 import path from 'node:path';
-import type { BookDetail, NeedsLook, PatchBookRequest, Shelf } from '@carrel/shared';
+import type {
+  BookDetail,
+  NeedsLook,
+  PatchBookRequest,
+  Sharer,
+  Shelf,
+  ShelvesResponse,
+} from '@carrel/shared';
 import type { AppCtx, Ctx, PersonCtx } from './context.js';
 import {
   audienceOfBook,
+  audienceOfShelf,
+  canChangeShelf,
   canSeeBook,
+  canSeeShelf,
   changeBook,
+  changeShelf,
+  holdBook,
+  holdShelf,
   inLibrary,
+  madeByAnother,
   onlyMe,
   ownNeedsLook,
   ownShelf,
-  seeBook,
-  seeShelf,
+  sharedShelf,
+  showsOnShelf,
+  staysOnShelf,
+  type ChangeShelf,
+  type ShelfRef,
 } from './access.js';
-import { badRequest, notFound } from '../lib/http.js';
+import { badRequest, conflict, notFound } from '../lib/http.js';
 import {
   authorSortName,
   authorSurname,
@@ -178,28 +195,72 @@ export async function coverFile(
 // Shelves
 // ---------------------------------------------------------------------------
 
+/** The viewer's own shelves, and then those of the shared library. */
 export async function listShelves(ctx: PersonCtx): Promise<Shelf[]> {
-  return ctx.sql<Shelf[]>`
-    select s.id, s.name, (select count(*)::int from shelf_books sb join books b on b.id = sb.book_id
-      where sb.shelf_id = s.id and ${inLibrary(ctx, 'b')}) as "bookCount"
-    from shelves s where ${ownShelf(ctx, 's')} order by lower(s.name)`;
+  const rows = await ctx.sql<
+    { id: string; name: string; n: number; shared: boolean; can: boolean; by: Sharer | null }[]
+  >`
+    select s.id, s.name, ${sharedShelf(ctx, 's')} as shared, ${canChangeShelf(ctx, 's')} as can,
+      (select count(*)::int from shelf_books sb join books b on b.id = sb.book_id
+        where sb.shelf_id = s.id and ${showsOnShelf(ctx, 's', 'b')}) as n,
+      (select json_build_object('id', u.id, 'name', u.name) from users u
+        where u.id = s.made_by and ${madeByAnother(ctx, 's')}) as by
+    from shelves s where ${canSeeShelf(ctx, 's')} order by shared, lower(s.name), s.id`;
+  return rows.map((s) => ({
+    id: s.id,
+    name: s.name,
+    bookCount: s.n,
+    canChange: s.can,
+    ...(s.shared ? { shared: true } : {}),
+    ...(s.by ? { madeBy: s.by } : {}),
+  }));
 }
 
-export async function createShelf(ctx: PersonCtx, name: string): Promise<Shelf> {
-  const [row] = await ctx.sql<
-    { id: string; name: string }[]
-  >`insert into shelves (user_id, name) values (${ctx.viewer.userId}::uuid, ${name.trim()}) returning id, name`;
-  return { id: row!.id, name: row!.name, bookCount: 0 };
+/** The same for the apps. Those that don't know shared shelves only look at `items`. */
+export async function shelvesForApp(ctx: PersonCtx): Promise<ShelvesResponse> {
+  const all = await listShelves(ctx);
+  return { items: all.filter((s) => !s.shared), shared: all.filter((s) => s.shared) };
 }
 
-export async function renameShelf(ctx: PersonCtx, id: string, name: string): Promise<Shelf> {
-  await seeShelf(ctx, id);
-  await ctx.sql`update shelves set name = ${name.trim()} where id = ${id}::uuid`;
-  return (await listShelves(ctx)).find((s) => s.id === id)!;
+/** Everyone hears that something about a shared shelf changed. */
+const tellShelf = (ctx: PersonCtx, shelf: { shared?: boolean | undefined }) => {
+  const to = audienceOfShelf(shelf);
+  if (to) void publish(ctx.sql, { type: 'library', data: { reason: 'shelves_changed' } }, to);
+};
+
+/** Do something to shelves in a transaction. */
+const onShelves = <T>(ctx: PersonCtx, work: (now: PersonCtx) => Promise<T>): Promise<T> =>
+  ctx.sql.begin((tx) => work({ ...ctx, sql: tx as unknown as postgres.Sql })) as Promise<T>;
+
+/** A shelf of the viewer's own, or one of the shared library, which everyone sees. */
+export async function createShelf(ctx: PersonCtx, name: string, shared = false): Promise<Shelf> {
+  const me = ctx.viewer.userId;
+  const [row] = await ctx.sql<{ id: string; name: string }[]>`
+    insert into shelves (user_id, made_by, name)
+    values (${shared ? null : me}::uuid, ${shared ? me : null}::uuid, ${name.trim()}) returning id, name`;
+  const shelf = { ...row!, bookCount: 0, canChange: true, ...(shared ? { shared } : {}) };
+  tellShelf(ctx, shelf);
+  return shelf;
+}
+
+export async function renameShelf(
+  ctx: PersonCtx,
+  id: string,
+  name: string,
+  how?: ChangeShelf,
+): Promise<Shelf> {
+  const shelf = await onShelves(ctx, async (now) => {
+    await changeShelf(now, id, how);
+    await now.sql`update shelves set name = ${name.trim()} where id = ${id}::uuid`;
+    return (await listShelves(now)).find((s) => s.id === id)!;
+  });
+  tellShelf(ctx, shelf);
+  return shelf;
 }
 
 export interface DeletedShelf {
   name: string;
+  shared: boolean;
   /** What the viewer sees of it, their own books in the trash too */
   books: { id: string; title: string; authors: string | null; trashed: boolean }[];
 }
@@ -212,41 +273,70 @@ export async function deleteShelf(
   ctx: PersonCtx,
   id: string,
   keep?: (now: PersonCtx, was: DeletedShelf) => Promise<void>,
+  how?: ChangeShelf,
 ): Promise<DeletedShelf> {
-  return ctx.sql.begin(async (q) => {
-    const tx = q as unknown as postgres.Sql;
-    const now = { ...ctx, sql: tx };
-    await seeShelf(now, id);
+  const was = await onShelves(ctx, async (now) => {
     // (Nobody can put a book on it until this is over.)
-    const [shelf] = await tx<{ name: string }[]>`
-      select name from shelves where id = ${id}::uuid for update`;
-    if (!shelf) throw notFound('Shelf not found.');
-    const books = await tx<DeletedShelf['books']>`
+    const { name, shared } = await changeShelf(now, id, how);
+    const books = await now.sql<DeletedShelf['books']>`
       select b.id, b.title, b.deleted_at is not null as trashed,
         (select string_agg(a.name, ', ' order by ba.position) from book_authors ba
           join authors a on a.id = ba.author_id where ba.book_id = b.id) as authors
-      from shelf_books sb join books b on b.id = sb.book_id
-      where sb.shelf_id = ${id}::uuid and ${canSeeBook(now, 'b')} order by b.sort_title, b.id`;
-    const was = { name: shelf.name, books: [...books] };
+      from shelf_books sb join shelves s on s.id = sb.shelf_id join books b on b.id = sb.book_id
+      where s.id = ${id}::uuid and ${staysOnShelf(now, 's', 'b')} order by b.sort_title, b.id`;
+    const was = { name, shared, books: [...books] };
     await keep?.(now, was);
-    await tx`delete from shelves where id = ${id}::uuid`;
+    await now.sql`delete from shelves where id = ${id}::uuid`;
     return was;
-  }) as Promise<DeletedShelf>;
+  });
+  tellShelf(ctx, was);
+  return was;
 }
 
-export async function addToShelf(ctx: PersonCtx, shelfId: string, bookId: string): Promise<void> {
-  await seeShelf(ctx, shelfId);
-  await seeBook(ctx, bookId);
-  await ctx.sql`insert into shelf_books (shelf_id, book_id) values (${shelfId}::uuid, ${bookId}::uuid) on conflict do nothing`;
+/** Put books on a shelf: all of them, or none when one can't be. `added` are those that weren't on it yet. */
+export async function addToShelf(
+  ctx: PersonCtx,
+  shelfId: string,
+  ...bookIds: string[]
+): Promise<{ shelf: ShelfRef; added: string[] }> {
+  const { shelf, added } = await onShelves(ctx, async (now) => {
+    const shelf = await holdShelf(now, shelfId);
+    // (In the order `lockBooks` has, so the two can't wait for each other. Until this is over they stay shared.)
+    const ids = [...new Set(bookIds)].sort();
+    for (const id of ids) {
+      const book = await holdBook(now, id);
+      if (shelf.shared && !book.shared)
+        throw conflict(
+          `“${book.title}” isn’t shared, so it can’t go on a shelf that everyone sees. Share the book first, or put it on a shelf of your own.`,
+          'not_shared',
+        );
+    }
+    const rows = await now.sql<{ book_id: string }[]>`
+      insert into shelf_books (shelf_id, book_id) select ${shelfId}::uuid, unnest(${ids}::uuid[])
+      on conflict do nothing returning book_id`;
+    return { shelf, added: rows.map((r) => r.book_id) };
+  });
+  if (added.length) tellShelf(ctx, shelf);
+  return { shelf, added };
 }
 
+/**
+ * Take books off a shelf, and say which that were. For one that the viewer can't see nothing happens, as for one
+ * that isn't on the shelf or doesn't exist.
+ */
 export async function removeFromShelf(
   ctx: PersonCtx,
   shelfId: string,
-  bookId: string,
-): Promise<void> {
-  await ctx.sql`delete from shelf_books sb using shelves s
-    where s.id = sb.shelf_id and ${ownShelf(ctx, 's')} and s.id = ${shelfId}::uuid and sb.book_id = ${bookId}::uuid`;
+  ...bookIds: string[]
+): Promise<string[]> {
+  // (From a shared shelf only what shows there: nothing says that someone's book in the trash was on it.)
+  const rows = await ctx.sql<{ book_id: string; shared: boolean }[]>`
+    delete from shelf_books sb using shelves s, books b
+    where s.id = sb.shelf_id and b.id = sb.book_id and s.id = ${shelfId}::uuid and b.id = any(${bookIds}::uuid[])
+      and ((${ownShelf(ctx, 's')} and ${staysOnShelf(ctx, 's', 'b')}) or (${sharedShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')}))
+    returning sb.book_id, ${sharedShelf(ctx, 's')} as shared`;
+  if (rows[0]) tellShelf(ctx, rows[0]);
+  return rows.map((r) => r.book_id);
 }
 
 // ---------------------------------------------------------------------------

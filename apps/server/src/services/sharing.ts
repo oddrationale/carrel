@@ -17,6 +17,7 @@ import {
   changeEdition,
   either,
   seeEdition,
+  sharedShelf,
 } from './access.js';
 import { badRequest } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
@@ -37,6 +38,10 @@ async function lockOwn(now: PersonCtx, id: string): Promise<LockedBook> {
   return book!;
 }
 
+const offSharedShelves = (now: PersonCtx, id: string) => now.sql`
+  delete from shelf_books sb using shelves s
+  where s.id = sb.shelf_id and sb.book_id = ${id}::uuid and ${sharedShelf(now, 's')}`;
+
 /** Who hears of it, or null when it was shared already. */
 const share = (ctx: PersonCtx, id: string): Promise<Audience | null> =>
   ctx.sql.begin(async (q) => {
@@ -44,6 +49,8 @@ const share = (ctx: PersonCtx, id: string): Promise<Audience | null> =>
     const now = { ...ctx, sql: tx };
     const book = await lockOwn(now, id);
     if (book.shared_at) return null;
+    // (It was on none, unless the version before 0019 stopped sharing it.)
+    await offSharedShelves(now, id);
     await tx`update books set shared_at = now() where id = ${id}::uuid`;
     return audienceOfBook(now, id);
   }) as Promise<Audience | null>;
@@ -59,6 +66,8 @@ async function stopSharing(
     if (!book.shared_at) return { to: null, kept: [] };
     const to = await audienceOfBook(now, id);
     await tx`update books set shared_at = null where id = ${id}::uuid`;
+    // (Also those that whoever owns the book put it on. Sharing it again doesn't put it back.)
+    await offSharedShelves(now, id);
     return { to, kept: await keepOwn(tx, moves, book) };
   });
   if (done.to)

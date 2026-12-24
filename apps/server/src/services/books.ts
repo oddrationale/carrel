@@ -17,6 +17,7 @@ import type { Ctx, PersonCtx } from './context.js';
 import {
   addedByViewer,
   canSeeBook,
+  canSeeShelf,
   editionInLibrary,
   hidByOwner,
   hidByViewer,
@@ -28,10 +29,11 @@ import {
   ownChoice,
   ownNeedsLook,
   ownPlace,
-  ownShelf,
   partOfBook,
   sharedBook,
   sharedByPerson,
+  sharedShelf,
+  showsOnShelf,
   showsEdition,
   type Condition,
 } from './access.js';
@@ -188,7 +190,7 @@ function bookList(ctx: PersonCtx, q: BookLettersQuery) {
   if (q.shelf)
     conds.push(
       sql`exists(select 1 from shelf_books sb join shelves s on s.id = sb.shelf_id
-        where sb.book_id = b.id and s.id = ${q.shelf}::uuid and ${ownShelf(ctx, 's')})`,
+        where sb.book_id = b.id and s.id = ${q.shelf}::uuid and ${canSeeShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')})`,
     );
   if (q.whose) conds.push(q.whose === 'mine' ? ownBook(ctx, 'b') : sharedBook(ctx, 'b'));
   if (q.sharedBy) conds.push(sharedByPerson(ctx, 'b', q.sharedBy));
@@ -550,8 +552,12 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
     from books b where b.id = ${id}::uuid`;
   const eds = await editionsOfBook(ctx, id);
   const editions = eds.map(editionFromRow);
-  const shelves = await sql<{ id: string; name: string }[]>`
-    select s.id, s.name from shelf_books sb join shelves s on s.id = sb.shelf_id where sb.book_id = ${id}::uuid and ${ownShelf(ctx, 's')} order by s.name`;
+  const shelves = await sql<{ id: string; name: string; shared: boolean }[]>`
+    select s.id, s.name, ${sharedShelf(ctx, 's')} as shared
+    from shelf_books sb join shelves s on s.id = sb.shelf_id join books b on b.id = sb.book_id
+    where b.id = ${id}::uuid and ${canSeeShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')} order by s.name, s.id`;
+  const shelfNames = (shared: boolean) =>
+    shelves.filter((s) => s.shared === shared).map(({ id, name }) => ({ id, name }));
   // (Both apps open a deck to make a first card in. One's own book gets an empty one here; on someone else's the
   // book's own id stands for it until there is a card: `getDeck` in study.ts.)
   const deckId = (b?.own ? await ensureDeck(ctx, id) : await ownDeckOf(ctx, id)) ?? id;
@@ -587,7 +593,8 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
     ...summary,
     editions,
     tags: b?.tags ?? [],
-    shelves,
+    shelves: shelfNames(false),
+    sharedShelves: shelfNames(true),
     deck: { id: deckId, total: counts.total, due: counts.due, new: counts.new },
     jobs: await activeJobsForBook(ctx, id),
     readAlong,

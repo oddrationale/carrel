@@ -1,5 +1,7 @@
 import { z } from '@hono/zod-openapi';
+import type { Context } from 'hono';
 import {
+  API_LEVEL_HEADER,
   ApiErrorBody,
   AudioResponse,
   AuthorsResponse,
@@ -50,9 +52,19 @@ import {
   StudySummary,
   TocResponse,
   UndoResponse,
+  parseApiLevel,
 } from '@carrel/shared';
 import { IN_APP, OWNER, OWNER_WRITE, READ, READ_MEDIA, route, WRITE } from './needs.js';
-import { bodyOf, errors, IdParam, json, newRouter, optionalBodyOf, ctxOf } from './common.js';
+import {
+  bodyOf,
+  errors,
+  IdParam,
+  json,
+  newRouter,
+  optionalBodyOf,
+  ctxOf,
+  type AppEnv,
+} from './common.js';
 import {
   bookDetail,
   bookLetters,
@@ -68,7 +80,7 @@ import {
   renameShelf,
   listAuthors,
   listNeedsLook,
-  listShelves,
+  shelvesForApp,
   patchBook,
   removeFromShelf,
   resolveNeedsLook,
@@ -198,47 +210,71 @@ export function apiRoutes() {
   );
 
   // ---------------------------------------------------------------- Shelves
+  // An app from before shared shelves isn't told of any, but opens one from a link (carrel://books?shelf=…). It would
+  // say that it's the person's own, so it can't rename or delete it for everyone.
+  const shelvesOfApp = (c: Context<AppEnv>) => ({
+    onlyOwn: (parseApiLevel(c.req.header(API_LEVEL_HEADER)) ?? 0) < 12,
+  });
   r.openapi(
     route(READ, {
       method: 'get',
       path: '/shelves',
       tags: ['shelves'],
+      description:
+        'The person’s own shelves, which only they see (`items`), and those of the shared library, which ' +
+        'everyone on this server sees (`shared`). Only shared books show and count on a shared shelf.',
       responses: { 200: json(ShelvesResponse), ...errors },
     }),
-    async (c) => c.json({ items: await listShelves(ctxOf(c)) }, 200),
+    async (c) => c.json(await shelvesForApp(ctxOf(c)), 200),
   );
   r.openapi(
     route(WRITE, {
       method: 'post',
       path: '/shelves',
       tags: ['shelves'],
+      description: 'Make a shelf of one’s own or, with `shared`, one of the shared library.',
       request: bodyOf(CreateShelfRequest),
       responses: { 200: json(Shelf), ...errors },
     }),
-    async (c) => c.json(await createShelf(ctxOf(c), c.req.valid('json').name), 200),
+    async (c) => {
+      const { name, shared } = c.req.valid('json');
+      return c.json(await createShelf(ctxOf(c), name, shared), 200);
+    },
   );
   r.openapi(
     route(IN_APP, {
       method: 'patch',
       path: '/shelves/{id}',
       tags: ['shelves'],
-      description: 'Rename a shelf.',
+      description:
+        'Rename a shelf: one’s own, or a shared one that this person made. Whoever runs the server can rename every ' +
+        'shared shelf. For others it’s a 403, and for a shared shelf also from an app below level 12.',
       request: { params: IdParam, ...bodyOf(PatchShelfRequest) },
       responses: { 200: json(Shelf), ...errors },
     }),
     async (c) =>
-      c.json(await renameShelf(ctxOf(c), c.req.valid('param').id, c.req.valid('json').name), 200),
+      c.json(
+        await renameShelf(
+          ctxOf(c),
+          c.req.valid('param').id,
+          c.req.valid('json').name,
+          shelvesOfApp(c),
+        ),
+        200,
+      ),
   );
   r.openapi(
     route(IN_APP, {
       method: 'delete',
       path: '/shelves/{id}',
       tags: ['shelves'],
+      description:
+        'Delete a shelf. Its books stay. Who may is as for renaming; a shared one is gone for everyone.',
       request: { params: IdParam },
       responses: { 200: json(OkResponse), ...errors },
     }),
     async (c) => {
-      await deleteShelf(ctxOf(c), c.req.valid('param').id);
+      await deleteShelf(ctxOf(c), c.req.valid('param').id, undefined, shelvesOfApp(c));
       return c.json(ok, 200);
     },
   );
@@ -247,6 +283,8 @@ export function apiRoutes() {
       method: 'post',
       path: '/shelves/{id}/books',
       tags: ['shelves'],
+      description:
+        'Put a book on a shelf. On a shared shelf anyone can, but only a shared book: otherwise it’s a 409, `not_shared`.',
       request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
       responses: { 200: json(OkResponse), ...errors },
     }),

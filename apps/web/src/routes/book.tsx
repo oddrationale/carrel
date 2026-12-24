@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  allShelves,
   canChangeBook,
   canChangeEdition,
   derivedKindLabel,
@@ -40,6 +41,7 @@ import {
   movedSharing,
   othersKeep,
   sharedLine,
+  shelvesFor,
   splitEditions,
   type BookDetail,
   type BookSummary,
@@ -60,6 +62,7 @@ import { PlayGlyph } from '../components/icons';
 import { audio, chapterInfo, useAudio } from '../audio/engine';
 import { authorLine, bytes, left, pct, plural } from '../lib/format';
 import { readerRoute } from '../router';
+import { SharedMark } from '../components/SharedMark';
 import { ShelfNameDialog } from './library';
 import { goesPast } from './notes';
 
@@ -297,7 +300,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
           )}
           <StudySection book={book} />
           <FormatsSection book={book} ebook={ebook} audiobook={audiobook} />
-          {book.shelves.length > 0 && (
+          {(book.shelves.length > 0 || !!book.sharedShelves?.length) && (
             <section aria-labelledby="shelves-h" className="flex flex-col gap-2">
               <h2 id="shelves-h" className="text-heading">
                 On shelves
@@ -306,6 +309,11 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
                 {book.shelves.map((s) => (
                   <Link key={s.id} to="/" search={{ shelf: s.id }} className="chip">
                     {s.name}
+                  </Link>
+                ))}
+                {book.sharedShelves?.map((s) => (
+                  <Link key={s.id} to="/" search={{ shelf: s.id }} className="chip">
+                    {s.name} <SharedMark />
                   </Link>
                 ))}
               </div>
@@ -1553,13 +1561,14 @@ function ShelfDialog({
   const qc = useQueryClient();
   const say = useSnack();
   const [creating, setCreating] = useState(false);
-  const on = new Set(book.shelves.map((s) => s.id));
+  const on = new Set([...book.shelves, ...(book.sharedShelves ?? [])].map((s) => s.id));
+  const fitting = shelvesFor(shelves.data, [book]);
   const toggle = useMutation({
     mutationFn: async ({ id, add }: { id: string; add: boolean }) =>
       add ? api.addToShelf(id, book.id) : api.removeFromShelf(id, book.id),
     onSuccess: (_r, v) => {
       void qc.invalidateQueries({ queryKey: ['library'] });
-      const name = shelves.data?.items.find((s) => s.id === v.id)?.name ?? 'the shelf';
+      const name = allShelves(shelves.data).find((s) => s.id === v.id)?.name ?? 'the shelf';
       say(v.add ? `Added to ${name}.` : `Removed from ${name}.`);
     },
     onError: (e) => say(errorMessage(e)),
@@ -1568,7 +1577,7 @@ function ShelfDialog({
     <>
       <Dialog open={open && !creating} onClose={onClose} title="Add to shelf" closeButton>
         <div className="-mx-6 flex flex-col">
-          {shelves.data?.items.map((s) => {
+          {fitting.map((s) => {
             const checked = on.has(s.id);
             return (
               <button
@@ -1580,6 +1589,7 @@ function ShelfDialog({
                 onClick={() => toggle.mutate({ id: s.id, add: !checked })}
               >
                 <span className="grow truncate text-body">{s.name}</span>
+                {s.shared && <SharedMark />}
                 <span
                   className={`flex h-6 w-6 items-center justify-center rounded-md border-2 ${checked ? 'border-primary-fill bg-primary-fill text-on-primary-fill' : 'border-outline'}`}
                 >
@@ -1588,7 +1598,7 @@ function ShelfDialog({
               </button>
             );
           })}
-          {shelves.data && !shelves.data.items.length && (
+          {shelves.data && !fitting.length && (
             <p className="px-6 pb-2 text-caption text-text-muted">No shelves yet.</p>
           )}
           <button
@@ -1602,6 +1612,7 @@ function ShelfDialog({
       </Dialog>
       <ShelfNameDialog
         open={open && creating}
+        onlyMine={!book.shared}
         onClose={() => setCreating(false)}
         onCreated={(id) => {
           setCreating(false);

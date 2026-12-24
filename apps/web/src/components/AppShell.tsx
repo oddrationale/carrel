@@ -1,9 +1,11 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Layers, Settings as SettingsIcon } from 'lucide-react';
+import type { Shelf, ShelvesResponse } from '@carrel/shared';
 import { api, qk } from '../lib/api';
 import { LibraryGlyph, Wordmark } from './icons';
 import { HelpedNote } from './HelpedNote';
+import { SharedMark } from './SharedMark';
 import { MiniPlayer } from '../audio/MiniPlayer';
 import { useAudio } from '../audio/engine';
 
@@ -18,8 +20,15 @@ function useCounts() {
   return {
     due: summary.data?.due ?? 0,
     needs: home.data?.needsLookCount ?? 0,
-    shelves: shelves.data?.items ?? [],
+    shelves: firstShelves(shelves.data),
   };
+}
+
+/** A dozen to go to quickly: one's own, and a few shared ones even when there are many of those. */
+function firstShelves(all: ShelvesResponse | undefined): Shelf[] {
+  const shared = all?.shared ?? [];
+  const own = (all?.items ?? []).slice(0, 12 - Math.min(shared.length, 4));
+  return [...own, ...shared.slice(0, 12 - own.length)];
 }
 
 function SideNav() {
@@ -88,6 +97,7 @@ function SideNav() {
               data-status={shelfActive === s.id ? 'active' : undefined}
             >
               <span className="truncate">{s.name}</span>
+              {s.shared && <SharedMark />}
               <span className="count">{s.bookCount}</span>
             </Link>
           ))}

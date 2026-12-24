@@ -8,7 +8,7 @@ import {
   type CreateCardRequest,
   type DerivedScope,
 } from '@carrel/shared';
-import { seeBook, seeEdition } from '../services/access.js';
+import { seeEdition } from '../services/access.js';
 import { bookDetail, getEdition, summariesByIds } from '../services/books.js';
 import {
   addToShelf,
@@ -218,21 +218,36 @@ export function registerWriteTools(env: ToolEnv) {
     'create_shelf',
     {
       title: 'Make a shelf',
-      description: 'Make a new, empty shelf.',
-      input: z.object({ name: z.string().trim().min(1).max(200) }),
+      description:
+        'Make a new, empty shelf: the user’s own, which only they see, or with shared one of the shared library, ' +
+        'which everyone on the server sees. Make a shared one only when the user asked for that.',
+      input: z.object({
+        name: z.string().trim().min(1).max(200),
+        shared: z
+          .boolean()
+          .default(false)
+          .describe('true: a shelf of the shared library. It takes only books that are shared'),
+      }),
       annotations: { ...ADDS, idempotentHint: false },
     },
     async (a) => {
-      const s = await createShelf(ctx, a.name);
-      await noteChange(env, 'create_shelf', `Made the shelf “${s.name}”`);
-      return `Made the shelf “${s.name}”. shelf_id: ${s.id}`;
+      const s = await createShelf(ctx, a.name, a.shared);
+      await noteChange(env, 'create_shelf', `Made ${theShelf(s)}`);
+      return [
+        `Made ${theShelf(s)}. shelf_id: ${s.id}`,
+        s.shared
+          ? 'Everyone on this server sees it, and can put shared books on it and take them off. Only the user and whoever runs the server can rename or delete it.'
+          : 'Only the user sees it.',
+      ].join('\n');
     },
   );
 
-  const shelfName = async (id: string) => {
+  const theShelf = (s: { name: string; shared?: boolean | undefined }) =>
+    `the ${s.shared ? 'shared ' : ''}shelf “${s.name}”`;
+  const findShelf = async (id: string) => {
     const s = (await listShelves(ctx)).find((x) => x.id === id);
     if (!s) throw notFound('Shelf not found.');
-    return s.name;
+    return s;
   };
   const shelfId = uuid.describe('A shelf_id from list_shelves');
   /** How many books can be put on a shelf at a time. */
@@ -244,22 +259,24 @@ export function registerWriteTools(env: ToolEnv) {
     'add_to_shelf',
     {
       title: 'Put books on a shelf',
-      description: 'Put one or more books on a shelf.',
+      description:
+        'Put one or more books on a shelf. A shelf of the shared library takes only books that are shared, ' +
+        'and only the user can share a book, in the app.',
       input: shelfBooks,
       annotations: { ...ADDS, idempotentHint: true },
     },
     async (a) => {
-      const name = await shelfName(a.shelf_id);
-      // All of them first, so one that isn't there doesn't leave the rest half done.
-      for (const id of a.book_ids) await seeBook(ctx, id);
-      for (const id of a.book_ids) await addToShelf(ctx, a.shelf_id, id);
-      await noteChange(
-        env,
-        'add_to_shelf',
-        `Put ${count(a.book_ids.length, 'book')} on “${name}”`,
-        a.book_ids.length === 1 ? a.book_ids[0] : undefined,
-      );
-      return `Put ${count(a.book_ids.length, 'book')} on “${name}”.`;
+      const { shelf, added } = await addToShelf(ctx, a.shelf_id, ...a.book_ids);
+      const others = new Set(a.book_ids).size - added.length;
+      const already = `${count(others, 'book')} ${others === 1 ? 'was' : 'were'} on it already.`;
+      if (!added.length) return `Nothing changed on ${theShelf(shelf)}: ${already}`;
+      const put = `Put ${count(added.length, 'book')} on ${theShelf(shelf)}`;
+      await noteChange(env, 'add_to_shelf', put, added.length === 1 ? added[0] : undefined);
+      return [
+        `${put}.`,
+        ...(shelf.shared ? ['Everyone on this server sees that.'] : []),
+        ...(others ? [already] : []),
+      ].join(' ');
     },
   );
 
@@ -268,20 +285,26 @@ export function registerWriteTools(env: ToolEnv) {
     'remove_from_shelf',
     {
       title: 'Take books off a shelf',
-      description: 'Take books off a shelf. The books stay in the library.',
+      description:
+        'Take books off a shelf. The books stay in the library. From a shelf of the shared library they are gone for everyone.',
       input: shelfBooks,
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
-      const name = await shelfName(a.shelf_id);
-      for (const id of a.book_ids) await removeFromShelf(ctx, a.shelf_id, id);
+      const shelf = await findShelf(a.shelf_id);
+      const removed = await removeFromShelf(ctx, a.shelf_id, ...a.book_ids);
+      // (The same for a book that the user can't see: this doesn't say that it exists.)
+      const others = new Set(a.book_ids).size - removed.length;
+      const notOnIt = `${count(others, 'book')} ${others === 1 ? 'wasn’t' : 'weren’t'} on it.`;
+      if (!removed.length) return `Nothing changed on ${theShelf(shelf)}: ${notOnIt}`;
+      const took = `Took ${count(removed.length, 'book')} off ${theShelf(shelf)}`;
       await noteChange(
         env,
         'remove_from_shelf',
-        `Took ${count(a.book_ids.length, 'book')} off “${name}”`,
-        a.book_ids.length === 1 ? a.book_ids[0] : undefined,
+        took,
+        removed.length === 1 ? removed[0] : undefined,
       );
-      return `Took ${count(a.book_ids.length, 'book')} off “${name}”.`;
+      return `${took}.${others ? ` ${notOnIt}` : ''}`;
     },
   );
 
@@ -290,16 +313,19 @@ export function registerWriteTools(env: ToolEnv) {
     'rename_shelf',
     {
       title: 'Rename a shelf',
-      description: 'Give one of the user’s shelves another name. Its books stay on it.',
+      description:
+        'Give a shelf another name. Its books stay on it. ' +
+        'One of the shared library only when the user made it or runs the server; everyone sees the new name.',
       input: z.object({ shelf_id: shelfId, name: z.string().trim().min(1).max(200) }),
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
-      const was = await shelfName(a.shelf_id);
+      const was = await findShelf(a.shelf_id);
       const s = await renameShelf(ctx, a.shelf_id, a.name);
-      if (s.name === was) return `The shelf is already called “${s.name}”.`;
-      await noteChange(env, 'rename_shelf', `Renamed the shelf “${was}” to “${s.name}”`);
-      return `Renamed the shelf “${was}” to “${s.name}”.`;
+      if (s.name === was.name) return `The shelf is already called “${s.name}”.`;
+      const renamed = `Renamed ${theShelf(was)} to “${s.name}”`;
+      await noteChange(env, 'rename_shelf', renamed);
+      return `${renamed}.`;
     },
   );
 
@@ -309,18 +335,19 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Delete a shelf',
       description:
-        'Delete one of the user’s shelves. The books on it stay in the library. ' +
+        'Delete a shelf. The books on it stay in the library. ' +
         'First tell the user the shelf’s name and how many books are on it (list_shelves has both), and wait for their yes. ' +
+        'A shelf of the shared library is gone for everyone on the server, so say that too; it takes that the user made it or runs the server. ' +
         'To take some books off and keep the shelf, use remove_from_shelf.',
       input: z.object({ shelf_id: shelfId }),
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
-      const { name, books } = await deleteShelf(ctx, a.shelf_id, (now, was) =>
+      const { books, ...shelf } = await deleteShelf(ctx, a.shelf_id, (now, was) =>
         recordActivity(now, who, {
           tool: 'delete_shelf',
           client: env.agent,
-          summary: `Deleted the shelf “${was.name}” with ${count(was.books.filter((b) => !b.trashed).length, 'book')}`,
+          summary: `Deleted ${theShelf(was)} with ${count(was.books.filter((b) => !b.trashed).length, 'book')}`,
           details: was.books
             .map((b) =>
               `“${b.title}”${b.authors ? ` by ${b.authors}` : ''}${b.trashed ? ' (in the trash)' : ''}`.replace(
@@ -337,10 +364,10 @@ export function registerWriteTools(env: ToolEnv) {
         here.slice(i * AT_ONCE, (i + 1) * AT_ONCE).map((b) => b.id),
       );
       return [
-        `Deleted the shelf “${name}”.${books.length ? ' The books that were on it are as they were.' : ''}`,
+        `Deleted ${theShelf(shelf)}.${books.length ? ' The books that were on it are as they were.' : ''}`,
         'Recent changes in the app (Settings, Connections) says what was on it.',
         calls.length
-          ? `To make it again: create_shelf, then add_to_shelf with book_ids: ${calls.map((ids) => ids.join(', ')).join('\nand once more with book_ids: ')}`
+          ? `To make it again: create_shelf${shelf.shared ? ' with shared: true' : ''}, then add_to_shelf with book_ids: ${calls.map((ids) => ids.join(', ')).join('\nand once more with book_ids: ')}`
           : '',
         trashed.length
           ? `${trashed.length === 1 ? 'One book on it is' : `${trashed.length} books on it are`} in the trash. The user has to restore ${trashed.length === 1 ? 'it' : 'them'} in the app before add_to_shelf takes ${trashed.length === 1 ? 'it' : 'them'}:\n${trashed.map((b) => `“${b.title}” (book_id: ${b.id})`).join('\n')}`

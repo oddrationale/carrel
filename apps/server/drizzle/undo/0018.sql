@@ -4,6 +4,9 @@
 -- older version still has the database check on new sessions until this file runs. Stop Carrel first.
 BEGIN;
 DO $$ BEGIN
+	IF EXISTS (SELECT 1 FROM drizzle.__drizzle_migrations WHERE created_at > 1798045276295) THEN
+		RAISE EXCEPTION 'Run undo/0019.sql first. Nothing was changed.';
+	END IF;
 	IF EXISTS (SELECT 1 FROM users WHERE removed_at IS NOT NULL) THEN
 		RAISE EXCEPTION 'Someone is removed and not yet gone. Bring them back first (Settings, People). Nothing was changed.';
 	END IF;

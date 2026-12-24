@@ -1,10 +1,14 @@
 import {
+  allShelves,
   ApiError,
   bookListLetter,
+  deleteShelfText,
   loadBookPages,
+  shelfSharedLine,
   type BookSort,
   type BooksQuery,
   type BookSummary,
+  type Shelf,
 } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -25,6 +29,7 @@ import {
   useBookPages,
   useInvalidateLibrary,
   useSharing,
+  useShelves,
 } from '@/api/queries';
 import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
 import { BookSelectionBar } from '@/components/BookSelectionBar';
@@ -87,12 +92,15 @@ const VIEWABILITY = { itemVisiblePercentThreshold: 15, minimumViewTime: 80 };
 
 /** Every book, one's own, the shared ones, or an author's or a shelf's: as a gallery of covers or a list. */
 export default function BooksScreen() {
-  const { title, author, shelf, whose } = useLocalSearchParams<{
+  const params = useLocalSearchParams<{
     title?: string;
     author?: string;
     shelf?: string;
     whose?: BooksQuery['whose'];
   }>();
+  const { title, author, whose } = params;
+  // (A link may have it in capitals, and the server's ids, which it's compared with, have none. Or twice: a list.)
+  const shelf = typeof params.shelf === 'string' ? params.shelf.toLowerCase() : undefined;
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
   const prefs = useBooksPrefs();
@@ -142,20 +150,32 @@ export default function BooksScreen() {
     setShelfSheet(null);
     selection?.dispatch({ type: 'start' });
   };
+  const shelves = useShelves().data;
+  const thisShelf = shelf ? allShelves(shelves).find((s) => s.id === shelf) : undefined;
   const addBooks = () =>
-    router.push({ pathname: '/pick', params: { for: 'shelf', id: shelf!, name: title } });
-  const deleteShelf = () => {
+    router.push({
+      pathname: '/pick',
+      params: {
+        for: 'shelf',
+        id: shelf!,
+        name: title,
+        ...(thisShelf?.shared ? { whose: 'shared' } : {}),
+      },
+    });
+  // Only once it's known whose it is, and so what the words are.
+  const changeable = thisShelf && thisShelf.canChange !== false ? thisShelf : undefined;
+  const deleteShelf = ({ id, name, shared }: Shelf) => {
     setShelfSheet(null);
-    Alert.alert(`Delete the shelf “${title}”?`, 'The books on it stay in your library.', [
+    Alert.alert(`Delete the shelf “${name}”?`, deleteShelfText({ shared }), [
       { text: 'Keep it', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
           try {
-            await client.deleteShelf(shelf!);
+            await client.deleteShelf(id);
             router.back();
-            snack.show(`Deleted the shelf “${title}”.`);
+            snack.show(`Deleted the shelf “${name}”.`);
             await invalidate();
           } catch (e) {
             snack.show(e instanceof Error ? e.message : 'Couldn’t delete the shelf.');
@@ -230,7 +250,9 @@ export default function BooksScreen() {
       />
       <View className="flex-row items-center justify-between px-4 pb-3">
         <Text variant="caption" muted>
-          {total == null ? ' ' : plural(total, 'book')}
+          {[total == null ? ' ' : plural(total, 'book'), thisShelf?.shared && 'Shared']
+            .filter(Boolean)
+            .join(' · ')}
         </Text>
         <Chip
           label={SORTS.find((s) => s.value === sort)!.chip}
@@ -356,9 +378,7 @@ export default function BooksScreen() {
       )}
       <BookSelectionBar
         total={olderServer && allBooks.isPlaceholderData ? 0 : total}
-        shelf={
-          shelf ? { id: shelf, name: title ?? 'this shelf', bookCount: total ?? 0 } : undefined
-        }
+        shelf={thisShelf}
         bottom={insets.bottom}
         all={(current) =>
           olderServer && allBooks.data && !allBooks.isPlaceholderData
@@ -389,6 +409,7 @@ export default function BooksScreen() {
             visible={shelfSheet === 'menu'}
             onClose={() => setShelfSheet(null)}
             title={title ?? 'Shelf'}
+            note={thisShelf && shelfSharedLine(thisShelf)}
           >
             <SheetAction
               icon="plus"
@@ -398,14 +419,25 @@ export default function BooksScreen() {
                 addBooks();
               }}
             />
-            <SheetAction icon="pencil" label="Rename" onPress={() => setShelfSheet('rename')} />
+            {changeable ? (
+              <SheetAction icon="pencil" label="Rename" onPress={() => setShelfSheet('rename')} />
+            ) : null}
             <SheetAction icon="check" label="Select" onPress={select} />
-            <View className="mx-6 border-t border-border" />
-            <SheetAction icon="trash" label="Delete shelf" danger onPress={deleteShelf} />
+            {changeable ? (
+              <>
+                <View className="mx-6 border-t border-border" />
+                <SheetAction
+                  icon="trash"
+                  label="Delete shelf"
+                  danger
+                  onPress={() => deleteShelf(changeable)}
+                />
+              </>
+            ) : null}
           </Sheet>
           <ShelfNameSheet
-            shelf={{ id: shelf, name: title ?? '' }}
-            visible={shelfSheet === 'rename'}
+            shelf={{ id: shelf, name: thisShelf?.name ?? title ?? '' }}
+            visible={shelfSheet === 'rename' && !!changeable}
             onClose={() => setShelfSheet(null)}
             onSaved={(s) => router.setParams({ title: s.name })}
           />

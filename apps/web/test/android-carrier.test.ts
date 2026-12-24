@@ -181,6 +181,46 @@ describe('when it can’t', () => {
     expect(carrier.log).not.toContain('add ahab-e');
   });
 
+  it('keeps to Wi-Fi with what is fetched here too, also in the middle of a file', async () => {
+    carrier.answer = 'no';
+    carrier.metered = true;
+    let letGo = () => {};
+    server.hold = new Promise((r) => (letGo = r));
+    phone.download(server.ebook('dagg', 'Call me Ishmael.'), 'dagg-e');
+    await vi.waitFor(() => expect(got()).toHaveLength(1));
+    phone.wifiOnly = true;
+    letGo();
+    await vi.waitFor(() =>
+      expect(phone.state('dagg-e')?.coming).toMatchObject({ step: 'waiting', forWifi: true }),
+    );
+    phone.wake();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(got()).toHaveLength(1);
+    carrier.metered = false;
+    phone.wake();
+    await vi.waitFor(() => expect(phone.state('dagg-e')?.ready).toBe(true));
+  });
+
+  it('has no question left on its way when it tries again', async () => {
+    const letGo: (() => void)[] = [];
+    const file = server.remote.file.bind(server.remote);
+    server.remote.file = async (id) => {
+      const answer = await file(id);
+      if (id === 'moby-a0') throw offline();
+      await new Promise<void>((r) => letGo.push(r));
+      return answer;
+    };
+    phone.download(server.audiobook('moby', ['one', 'two']), 'moby-a');
+    await vi.waitFor(() => expect(letGo).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(step('moby-a')).toBe('running');
+    letGo[0]!();
+    await vi.waitFor(() => expect(step('moby-a')).toBe('waiting'));
+    server.remote.file = file;
+    phone.wake();
+    await handed('moby-a');
+  });
+
   it('waits until the app is on the screen again', async () => {
     carrier.answer = 'later';
     phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');

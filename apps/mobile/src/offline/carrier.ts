@@ -18,6 +18,8 @@ export interface Carrier {
   heard(editionId: string): void;
   /** Not where every byte costs. */
   wifiOnly: boolean;
+  /** Whether the phone is on such a connection now, for what the app fetches itself. */
+  isMetered(): boolean;
   subscribe(tell: () => void): () => void;
 }
 

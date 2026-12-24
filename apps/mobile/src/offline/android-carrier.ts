@@ -12,6 +12,7 @@ interface Native {
   clear(): void;
   wake(): void;
   state(): Carried;
+  isMetered(): boolean;
   heard(id: string): void;
   addListener(event: 'change', tell: () => void): { remove(): void };
 }
@@ -30,6 +31,7 @@ export const androidCarrier: Carrier | null = native?.isAvailable
       clear: () => native.clear(),
       wake: () => native.wake(),
       state: () => native.state(),
+      isMetered: () => native.isMetered(),
       heard: (id) => native.heard(id),
       get wifiOnly() {
         return native.wifiOnly;

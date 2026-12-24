@@ -188,6 +188,10 @@ export function createDownloads({
   /** What is being fetched now. */
   let current: { editionId: string; stop: AbortController } | null = null;
   let waiting = false;
+  /** The file that is being fetched here right now. */
+  let transfer: AbortController | null = null;
+  /** For what isn't fetched by Android, which sees to it by itself. */
+  const needsWifi = () => !!carrier?.wifiOnly && carrier.isMetered();
   let retry: ReturnType<typeof setTimeout> | undefined;
   let pause = RETRY_MS;
   const problems = new Map<string, string>();
@@ -592,18 +596,24 @@ export function createDownloads({
       there = 0;
     }
     if (there < f.size || there === 0) {
+      if (needsWifi()) throw new Error('Not on mobile data.');
+      const mine = new AbortController();
+      const end = () => mine.abort();
+      stop.signal.addEventListener('abort', end, { once: true });
+      transfer = mine;
       await from.download({
         id: f.id,
         to: part,
         from: there,
         tag,
-        signal: stop.signal,
+        signal: mine.signal,
         onProgress: () => {
           if (!here()) return;
           // The connection works: after the next drop it doesn't have to wait long.
           pause = RETRY_MS;
           if (now() - toldAt < TELL_MS) return;
           toldAt = now();
+          if (needsWifi()) end();
           changed();
         },
       });
@@ -647,17 +657,20 @@ export function createDownloads({
     const files = next!.files!;
     const todo = files.filter((f) => !isWhole(id, f));
     const looks = [...todo];
+    let failed: { error: unknown } | undefined;
     // (Several at a time: the person can put the phone away any moment, and only an app on the screen may ask.)
     await Promise.all(
       Array.from({ length: AT_ONCE }, async () => {
         for (let f = looks.shift(); f && !stop.signal.aborted; f = looks.shift())
-          await lookAt(record, f, from, stop, !!old);
+          await lookAt(record, f, from, stop, !!old).catch((error) => {
+            looks.length = 0;
+            failed ??= { error };
+          });
       }),
-    ).catch((error) => {
-      looks.length = 0;
-      throw error;
-    });
+    );
     if (stop.signal.aborted) return true;
+    // (Only now that none of them is on its way any more: a late answer could undo what the next try finds.)
+    if (failed) throw failed.error;
     const missing = todo.filter((f) => !isWhole(id, f));
     const uriOf = (f: CopyFile) => disk.uri(pathOf(id, f));
     if (
@@ -1059,7 +1072,10 @@ export function createDownloads({
           : waiting || !link
             ? 'waiting'
             : 'queued';
-    const forWifi = turn >= 0 && !carried.isRunning && carrier!.wifiOnly;
+    const forWifi =
+      turn >= 0
+        ? !carried.isRunning && carrier!.wifiOnly
+        : step === 'waiting' && !!link && needsWifi();
     const total = files?.reduce((n, f) => n + f.size, 0) || edition?.sizeBytes || 0;
     state.coming = {
       step,
@@ -1245,7 +1261,9 @@ export function createDownloads({
     set wifiOnly(only: boolean) {
       if (!carrier) return;
       carrier.wifiOnly = only;
+      if (needsWifi()) transfer?.abort();
       hear();
+      if (!only) void run();
     },
     /** Whether anything is being fetched here, by the app itself. */
     get busy() {

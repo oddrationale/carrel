@@ -2,8 +2,8 @@
  * Before books are shared: what everyone will see is listed, what can't be shared is said, and what was looked at is
  * checked again when saving.
  */
-import type { SetBookSharingEffects } from '@carrel/shared';
-import { AGREED_HEADER } from '@carrel/shared';
+import type { BookDetail, SetBookSharingEffects } from '@carrel/shared';
+import { AGREED_HEADER, effectWords } from '@carrel/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { shareBook } from '../src/services/sharing.js';
 import {
@@ -14,6 +14,7 @@ import {
   ctx,
   library,
   ORIGIN,
+  other,
   owner,
   reset,
   startWorld,
@@ -134,5 +135,101 @@ describe('an agent sharing a book', () => {
     const said = await ask();
     expect(said).toContain('There are no files in this book');
     expect(said).not.toContain('code');
+  });
+});
+
+describe('a chapter recorded again', () => {
+  /** A new recording under the same name in place of the first chapter. The list of files reads as before. */
+  const replace = () =>
+    asOwner('POST', `/editions/${library.audiobook}/segments`, {
+      segments: [{ replace: 0, upload: library.audio, title: 'Another take' }],
+    });
+  const audiobook = (book: BookDetail) => book.editions.find((e) => e.id === library.audiobook)!;
+  const fetchAs = (who: typeof owner, path: string, headers: Record<string, string> = {}) =>
+    app.request(`${ORIGIN}/api/v1${path}`, {
+      headers: { authorization: `Bearer ${who.session}`, ...headers },
+    });
+
+  it('isn’t shared by a yes to what was there before', async () => {
+    const before = await look([library.book]);
+    await replace();
+    const after = await look([library.book]);
+    // Only the book's fingerprint tells them apart.
+    const seen = (book: (typeof before.books)[number]) => ({ ...book, fingerprint: undefined });
+    expect(seen(after.books[0]!)).toEqual(seen(before.books[0]!));
+    expect(after.books[0]!.fingerprint).not.toBe(before.books[0]!.fingerprint);
+    expect((await share([library.book], before.mark)).status).toBe(409);
+  });
+
+  it('doesn’t go to others with the recording it took the place of', async () => {
+    await replace();
+    await shareBook(owner.ctx, library.book);
+    const mine = audiobook((await asOwner('GET', `/books/${library.book}`)) as BookDetail);
+    const old = mine.replacedFiles![0]!.id;
+    const theirs = audiobook((await asOther('GET', `/books/${library.book}`)) as BookDetail);
+    expect(theirs.replacedFiles ?? []).toEqual([]);
+    for (const [who, status] of [
+      [owner, 200],
+      [other, 404],
+    ] as const) {
+      expect((await fetchAs(who, `/files/${old}`)).status).toBe(status);
+      const link = await app.request(`${ORIGIN}/api/v1/files/${old}/link`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${who.session}` },
+      });
+      expect(link.status).toBe(status);
+    }
+    expect((await fetchAs(other, `/files/${old}`, { range: 'bytes=0-3' })).status).toBe(404);
+    const links = await agentSays(other, 'get_download_links', {
+      edition_id: library.audiobook,
+    });
+    expect(links).toContain(theirs.files[0]!.id);
+    expect(links).not.toContain(old);
+    expect(
+      await agentSays(owner, 'get_download_links', {
+        edition_id: library.audiobook,
+      }),
+    ).toContain(old);
+  });
+});
+
+describe('what goes along with a file', () => {
+  it('is said on the line of that file', async () => {
+    const { effects } = await asOwner('POST', '/preview', {
+      operation: 'setBookSharing',
+      input: { bookIds: [library.book], shared: true },
+    });
+    const files = (effects as SetBookSharingEffects).books[0]!.files!;
+    expect(files.filter((f) => f.transcript && f.readAlong)).toHaveLength(1);
+    expect(effectWords(effects).paragraphs.join('\n')).toContain('with transcript and read-along');
+  });
+});
+
+describe('books of which none can be shared', () => {
+  const block = async () => {
+    await ctx.sql`delete from editions where book_id = ${library.other}::uuid`;
+    await hidden(library.extra);
+    await hidden(library.audiobook);
+    // What is left to show can only be downloaded.
+    await ctx.sql`update editions set format = 'other' where id = ${library.ebook}::uuid`;
+  };
+
+  it('are each named with their own reason', async () => {
+    await block();
+    const res = await share([library.book, library.other]);
+    expect(res.status).toBe(409);
+    const { error } = (await res.json()) as { error: { message: string } };
+    expect(error.message).toContain('There are no files in this book');
+    expect(error.message).toContain('No file of this book that Carrel can open is shown');
+  });
+
+  it('are so to an agent too', async () => {
+    await block();
+    const said = await agentSays(owner, 'set_book_sharing', {
+      book_ids: [library.book, library.other],
+      shared: true,
+    }).catch((e: Error) => e.message);
+    expect(said).toContain('There are no files in this book');
+    expect(said).toContain('No file of this book that Carrel can open is shown');
   });
 });

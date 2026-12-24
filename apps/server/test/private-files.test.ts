@@ -129,7 +129,7 @@ describe('the owner’s files on a shared book', () => {
     await stopSharingBook(owner.ctx, library.book);
     await ctx.sql`update editions set hidden_at = now() where book_id = ${library.book}::uuid`;
     await expect(shareBook(owner.ctx, library.book)).rejects.toThrow(
-      'Every file of this book is hidden',
+      'No file of this book that Carrel can open is shown',
     );
     await ctx.sql`update editions set hidden_at = null where id = ${library.ebook}::uuid`;
     await shareBook(owner.ctx, library.book);

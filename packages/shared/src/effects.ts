@@ -93,6 +93,18 @@ export const SeenFile = Named.extend({
   kind: z.enum(['ebook', 'audiobook']),
   /** The apps can open it. Otherwise it can only be downloaded. */
   opens: z.boolean(),
+  /** Addition (level 23), only when there is one: others get its transcript with it */
+  transcript: z.boolean().optional(),
+  /** Addition (level 23), the same: its read-along with another of these files */
+  readAlong: z.boolean().optional(),
+});
+
+/** The edition of a question about one file, with what others get along with it */
+const EditionWith = Named.extend({
+  /** Addition (level 23), only when it's so: others get a transcript with it that they don't have now */
+  transcript: z.boolean().optional(),
+  /** Addition (level 23), the same for read-along */
+  readAlong: z.boolean().optional(),
 });
 
 export const SetBookSharingEffects = z.object({
@@ -109,6 +121,11 @@ export const SetBookSharingEffects = z.object({
       readAlongs: z.array(Named),
       /** Addition (level 23), when it's shared: the files others see then */
       files: z.array(SeenFile).optional(),
+      /**
+       * Addition (level 23), with `files`: stands for everything about the book that this person sees, and says
+       * nothing by itself. It's another one when anything changed, also inside a file.
+       */
+      fingerprint: z.string().optional(),
       /** Addition (level 23), when it's shared: why it can't be. Others would find nothing to open in it. */
       cannot: z.enum(['no_files', 'all_hidden', 'cannot_open']).optional(),
     }),
@@ -121,7 +138,7 @@ export const SetBookSharingEffects = z.object({
 export const SetEditionSharingEffects = z.object({
   operation: z.literal('setEditionSharing'),
   book: NamedBook,
-  edition: Named,
+  edition: EditionWith,
   /** true: everyone who sees the book sees it then; false: only this person */
   shared: z.boolean(),
   already: z.boolean(),
@@ -134,7 +151,7 @@ export const SetEditionSharingEffects = z.object({
 export const SetEditionHiddenEffects = z.object({
   operation: z.literal('setEditionHidden'),
   book: NamedBook,
-  edition: Named,
+  edition: EditionWith,
   hidden: z.boolean(),
   already: z.boolean(),
   /** Who sees the book. With `you`, nothing changes for others until it's shared. */
@@ -306,8 +323,20 @@ export const staysHidden = (hidden: { title: string }[], book: Book) => {
 };
 
 /** A file in a list of what others will see: its kind, and its title where that isn't the book's. */
-export const seenFileLine = (f: SeenFile, bookTitle: string): string =>
-  `${f.title && f.title !== bookTitle ? `“${f.title}” (${f.label})` : f.label}${f.opens ? '' : ', to download only'}`;
+export const seenFileLine = (f: SeenFile, bookTitle: string): string => {
+  const name = f.title && f.title !== bookTitle ? `“${f.title}” (${f.label})` : f.label;
+  const along = alongWith(f);
+  return `${name}${f.opens ? '' : ', to download only'}${along ? `, with ${along}` : ''}`;
+};
+
+/** "transcript and read-along", or one of them, or nothing */
+const alongWith = (f: { transcript?: boolean | undefined; readAlong?: boolean | undefined }) =>
+  [f.transcript && 'transcript', f.readAlong && 'read-along'].filter(Boolean).join(' and ');
+
+const getsAlong = (e: { edition: z.infer<typeof EditionWith> }) => {
+  const along = alongWith(e.edition);
+  return !!along && `Its ${along} ${along.includes(' and ') ? 'go' : 'goes'} with it.`;
+};
 
 function bookSharingWords(e: SetBookSharingEffects): Draft {
   const books = toChange(e).filter((b) => !b.cannot);
@@ -370,6 +399,7 @@ function editionSharingWords(e: SetEditionSharingEffects): Draft {
       e.hiddenBy === undefined
         ? `Everyone who sees the book will see ${file}, and ${USE}.`
         : `“${e.hiddenBy}”, whose book it is, will see ${file} and ${USE}. They hide it from everyone else, who will see it as soon as they show it.`,
+      getsAlong(e),
       `You can stop at any time. ${STAYS_WITH_THEM}`,
     ],
     done,
@@ -403,6 +433,7 @@ function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
       seen
         ? `Everyone who sees the book will see ${file}, and ${USE}.`
         : `Only you see ${bookName(e.book)} now, so nothing changes for others yet. When you share the book, everyone here will see “${e.edition.title}” too, and ${USE}.`,
+      seen && getsAlong(e),
       `${
         seen && e.undo.how === 'none'
           ? 'Afterwards it can’t be hidden by itself: others would be left without the book itself. You can stop sharing the book instead.'

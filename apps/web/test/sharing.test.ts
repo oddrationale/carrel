@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test';
+import { describe, expect, test, vi } from 'vite-plus/test';
 import {
   deleteShelfText,
   editionProvenance,
@@ -14,6 +14,8 @@ import {
   shelvesFor,
   type Shelf,
 } from '@carrel/shared';
+import { api } from '../src/lib/api';
+import { shareAsShown } from '../src/lib/share-preview';
 
 const Ishmael = { id: 'i', name: 'Ishmael' };
 const Pip = { id: 'p', name: 'Pip' };
@@ -160,6 +162,29 @@ describe('sharing many books', () => {
     });
     expect(r).toMatchObject({ done: ids(100), left: ids(150, 100) });
     expect(String(r.error)).toContain('Your server didn’t answer');
+  });
+
+  test('nothing is written for those that were reported as left, however late the answer', async () => {
+    let answer!: (value: Awaited<ReturnType<typeof api.previewChange>>) => void;
+    const later = new Promise<Awaited<ReturnType<typeof api.previewChange>>>((r) => (answer = r));
+    const look = vi.spyOn(api, 'previewChange').mockReturnValue(later);
+    const write = vi.spyOn(api, 'shareBooks').mockResolvedValue({ failed: [] });
+    let sending: Promise<unknown> | undefined;
+    const r = await shareMany(ids(2), {
+      send: (some, givenUp) => (sending = shareAsShown(some, new Map(), givenUp)),
+      isGone,
+      giveUpAfter: 10,
+    });
+    expect(r.left).toEqual(ids(2));
+    answer({
+      ask: true,
+      mark: 'late',
+      effects: { operation: 'setBookSharing', shared: true, undo: { how: 'opposite' }, books: [] },
+    });
+    await expect(sending).rejects.toThrow();
+    expect(write).not.toHaveBeenCalled();
+    look.mockRestore();
+    write.mockRestore();
   });
 
   test('it can be stopped in between', async () => {

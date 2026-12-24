@@ -314,6 +314,51 @@ test('one that can’t be shared says why, and can’t be ticked', async () => {
   }
 }, 30_000);
 
+test('the list isn’t read again by itself, and a tick for what has changed since is taken off', async () => {
+  // Another recording under the same name: only the book's fingerprint says so.
+  let take = 'one';
+  const { page, sent, close } = await open(`/?add=${OURS}`, PHONE, BOOKS, [], (bookId) => ({
+    fingerprint: bookId === anchors!.id ? take : 'same',
+    ...(bookId === anchors!.id && take === 'two' ? { title: 'Anchors aweigh' } : {}),
+  }));
+  try {
+    let looks = 0;
+    page.on('request', (r) => {
+      if (r.url().endsWith('/preview')) looks++;
+    });
+    await tick(page, 'Anchors');
+    await tick(page, 'Currents');
+    await page.getByRole('button', { name: 'Add to Family reads' }).click();
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    const review = page.getByRole('dialog', { name: 'Share and add to the shelf?' });
+    await review.getByRole('button', { name: 'Tick all 2' }).click();
+    expect(looks).toBe(1);
+    take = 'two';
+    // Back to the tab a while later.
+    await page.evaluate(() => {
+      const then = Date.now;
+      Date.now = () => then() + 60_000;
+      window.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('online'));
+    });
+    await page.waitForTimeout(500);
+    expect(looks).toBe(1);
+    // It's found out on the way to sharing: nothing is shared, and the tick for what changed is off.
+    await review.getByRole('button', { name: 'Share 2 and add 2' }).click();
+    await review.getByRole('alert').getByText('have changed since').waitFor();
+    const changed = review.getByRole('checkbox', { name: 'Anchors aweigh' });
+    expect(await changed.isChecked()).toBe(false);
+    expect(await review.getByRole('checkbox', { name: 'Currents' }).isChecked()).toBe(true);
+    expect(sent).toEqual([]);
+    await changed.check();
+    await review.getByRole('button', { name: 'Share 2 and add 2' }).click();
+    await review.waitFor({ state: 'detached' });
+    expect(sent.map((s) => s.to)).toEqual(['sharing', OURS]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
 test('adding only the shared ones shares nothing', async () => {
   const { page, sent, close } = await open(`/?add=${OURS}`);
   try {

@@ -216,6 +216,17 @@ export const addedByViewer = (ctx: Ctx, e: string): Condition =>
 export const offeredByAdder = (ctx: Ctx, e: string): Condition =>
   ctx.sql`(not ${followsBook(ctx, e)} and ${ctx.sql(e)}.shared_at is not null)`;
 
+/** Editions `e` that everyone who sees their book can open, the viewer or not. */
+export const openToAll = (ctx: Ctx, e: string): Condition =>
+  ctx.sql`(${fillsBook(ctx, e)} or ${shared.edition(ctx, e)})`;
+
+/**
+ * Files `f` of editions `e`, of a book `b`. Audio that newer chapter audio replaced is kept until it's removed, and is
+ * only for whoever may do that.
+ */
+export const showsFile = (ctx: Ctx, f: string, e: string, b: string): Condition =>
+  ctx.sql`(${ctx.sql(f)}.replaced_at is null or ${ownEdition(ctx, e, b)})`;
+
 /** Editions `e` the viewer can open, by themselves: book and all. */
 export const canSeeEdition = (ctx: Ctx, e: string): Condition => ctx.sql`
   (exists (select 1 from books seen where seen.id = ${ctx.sql(e)}.book_id and ${canSeeBook(ctx, 'seen')})

@@ -1,3 +1,4 @@
+import type { SetEditionHiddenEffects, SetEditionSharingEffects } from './effects.js';
 import { editionName } from './format.js';
 import type { BookDetail, BookSummary, Edition, Shelf, ShelvesResponse } from './schemas.js';
 
@@ -86,11 +87,30 @@ export const EDITION_SHARING: Record<EditionSharing, { label: string; done: stri
   show: { label: 'Show to everyone here', done: 'Everyone here sees it now.' },
 };
 
+/**
+ * What to say once who sees a file was changed: what is true of it now, which the server said it would be before it
+ * was done. Without that, it's what the change always does.
+ */
+export function editionSharingDone(
+  what: EditionSharing,
+  effects?: SetEditionSharingEffects | SetEditionHiddenEffects,
+): string {
+  if (
+    effects?.operation === 'setEditionSharing' &&
+    effects.shared &&
+    effects.hiddenBy !== undefined
+  )
+    return `“${effects.hiddenBy}” sees it now. Nobody else does until they show it.`;
+  if (effects?.operation === 'setEditionHidden' && !effects.hidden && effects.seenBy === 'you')
+    return 'It isn’t hidden any more. Others see it once you share the book.';
+  return EDITION_SHARING[what].done;
+}
+
 /** Why a book can't be shared: others would find nothing of its own to open in it. */
 export const NOTHING_TO_SHARE = {
   no_files: 'There are no files in this book, so others would find nothing in it.',
   all_hidden:
-    'Every file of this book is hidden from others, so they would find nothing in it. Show one first.',
+    'No file of this book that Carrel can open is shown to others, so they would find nothing to open in it. Show one first.',
   cannot_open:
     'Carrel can’t open any file of this book, so others would find nothing in it. Add an EPUB, PDF or audiobook first.',
 } as const;
@@ -288,7 +308,11 @@ export async function shareMany(
     stopped = () => false,
     giveUpAfter = GIVE_UP_MS,
   }: {
-    send: (bookIds: string[]) => Promise<{ failed: string[] }>;
+    /**
+     * `givenUp` says that these were reported as left, because no answer came in time: from then on nothing of theirs
+     * may be written any more.
+     */
+    send: (bookIds: string[], givenUp: () => boolean) => Promise<{ failed: string[] }>;
     isGone: (error: unknown) => boolean;
     onProgress?: (done: number) => void;
     stopped?: () => boolean;
@@ -304,11 +328,20 @@ export async function shareMany(
   let error: unknown;
   while (queue.length && !stopped()) {
     const ids = queue[0]!;
+    let late = false;
     try {
-      const failed = new Set((await inTime(send(ids), giveUpAfter)).failed);
+      const failed = new Set(
+        (
+          await inTime(
+            send(ids, () => late),
+            giveUpAfter,
+          )
+        ).failed,
+      );
       for (const id of ids) (failed.has(id) ? left : done).push(id);
       queue.shift();
     } catch (e) {
+      late = true;
       if (!isGone(e)) {
         error = e;
         break;

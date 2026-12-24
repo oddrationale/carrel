@@ -1,8 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
-import { EDITION_SHARING, effectWords } from '@carrel/shared';
+import {
+  EDITION_SHARING,
+  effectWords,
+  type PreviewRequest,
+  type PreviewResponse,
+} from '@carrel/shared';
 import { api, errorMessage } from '../lib/api';
+import { PREVIEW_QUERY } from '../lib/share-preview';
 import { Dialog } from './Dialog';
 import { Spinner } from './ui';
+
+/** The change that lets others see a file, as `POST /preview` takes it. */
+export const showingFile = (editionId: string, what: 'share' | 'show'): PreviewRequest =>
+  what === 'share'
+    ? { operation: 'setEditionSharing', input: { id: editionId, shared: true } }
+    : { operation: 'setEditionHidden', input: { id: editionId, hidden: false } };
 
 /**
  * Asks before others get to see a file: one shared on someone else's book, or one shown again. The server says who
@@ -21,20 +33,13 @@ export function ShowFileDialog({
   /** Why the last try didn't do it. Said here: a snackbar isn't drawn over a dialog. */
   problem?: string | undefined;
   busy: boolean;
-  onYes: (mark: string) => void;
+  onYes: (answer: PreviewResponse) => void;
   onClose: () => void;
 }) {
   const preview = useQuery({
     queryKey: ['preview', what, editionId],
-    queryFn: () =>
-      api.previewChange(
-        what === 'share'
-          ? { operation: 'setEditionSharing', input: { id: editionId, shared: true } }
-          : { operation: 'setEditionHidden', input: { id: editionId, hidden: false } },
-      ),
-    retry: false,
-    // Asked again each time: it says how things are now.
-    gcTime: 0,
+    queryFn: () => api.previewChange(showingFile(editionId, what)),
+    ...PREVIEW_QUERY,
   });
   const words = preview.data && effectWords(preview.data.effects);
   return (
@@ -51,7 +56,7 @@ export function ShowFileDialog({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => preview.data && onYes(preview.data.mark)}
+            onClick={() => preview.data && onYes(preview.data)}
             disabled={!preview.data || preview.isFetching || busy}
           >
             {EDITION_SHARING[what].label}

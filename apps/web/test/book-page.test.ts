@@ -661,6 +661,124 @@ test('before a book is shared, what everyone will see is listed, and only that i
   }
 }, 30_000);
 
+test('after a rename, the question names the book by its title now', async () => {
+  const { page, close } = await open(`/books/${id(10)}`, {
+    shown: { ...book, shared: false, editions: [edition(40)] },
+  });
+  try {
+    const renamed = sharingOf('EPUB');
+    renamed.mark = 'mark-renamed';
+    renamed.effects.books[0]!.title = 'A Second Voyage';
+    renamed.effects.books[0]!.files[0]!.title = 'A Second Voyage';
+    const answers = [sharingOf('EPUB'), renamed];
+    await page.route('**/api/v1/preview', (r) =>
+      r.fulfill({ json: answers.length > 1 ? answers.shift()! : answers[0] }),
+    );
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Share with everyone here…' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByTestId('sharing-yes').click();
+    await dialog.getByRole('alert').getByText('It changed while you were looking').waitFor();
+    await page.getByRole('dialog', { name: 'Share “A Second Voyage”?' }).waitFor();
+    await dialog.getByRole('list', { name: 'Files of A Second Voyage' }).waitFor();
+    expect(await dialog.innerText()).not.toContain(book.title);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+/** What `POST /preview` says of showing a file of the made-up book again. */
+const showingOf = (seenBy: 'everyone' | 'you') => ({
+  ask: true,
+  mark: `mark-${seenBy}`,
+  effects: {
+    operation: 'setEditionHidden',
+    book: { id: id(10), title: book.title, authors: ['R. Example'] },
+    edition: { id: id(41), title: book.title },
+    hidden: false,
+    already: false,
+    seenBy,
+    undo: { how: 'opposite' },
+  },
+});
+
+test.each([
+  ['nobody else sees it, and it’s done without a question', 'you'],
+  ['the book has been shared since the page was read, and it asks', 'everyone'],
+] as const)(
+  'showing a hidden file of a private book: %s',
+  async (_, seenBy) => {
+    const { page, sent, close } = await open(`/books/${id(10)}`, {
+      shown: {
+        ...book,
+        shared: false,
+        editions: [edition(40), edition(41, { hidden: true, format: 'pdf' })],
+      },
+    });
+    try {
+      await page.route('**/api/v1/preview', (r) => r.fulfill({ json: showingOf(seenBy) }));
+      await page
+        .getByRole('button', { name: /^More for/ })
+        .last()
+        .click();
+      await page.getByRole('menuitem', { name: 'Show to everyone here' }).click();
+      if (seenBy === 'everyone') {
+        const dialog = page.getByRole('dialog', { name: 'Show this file?' });
+        await dialog.getByText('Everyone who sees the book will see').waitFor();
+        expect(sent).toEqual([]);
+      } else {
+        await page.getByText('Others see it once you share the book.').waitFor();
+        // The mark goes along all the same.
+        expect(sent.map((s) => [s.path.endsWith('/hiding'), s.agreed])).toEqual([
+          [true, 'mark-you'],
+        ]);
+      }
+    } finally {
+      await close();
+    }
+  },
+  30_000,
+);
+
+test('sharing a file that the book’s owner hides doesn’t say that everyone sees it', async () => {
+  const { page, close } = await open(`/books/${id(10)}`, {
+    shown: {
+      ...book,
+      sharedBy: sam,
+      editions: [edition(40), edition(41, { yours: true, hiddenByOwner: true, format: 'pdf' })],
+    },
+  });
+  try {
+    await page.route('**/api/v1/preview', (r) =>
+      r.fulfill({
+        json: {
+          ask: true,
+          mark: 'mark-back',
+          effects: {
+            operation: 'setEditionSharing',
+            book: { id: id(10), title: book.title, authors: ['R. Example'] },
+            edition: { id: id(41), title: book.title },
+            hiddenBy: sam.name,
+            shared: true,
+            already: false,
+            undo: { how: 'opposite' },
+          },
+        },
+      }),
+    );
+    await page
+      .getByRole('button', { name: /^More for/ })
+      .last()
+      .click();
+    await page.getByRole('menuitem', { name: 'Share with everyone here' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Share this file?' });
+    await dialog.getByRole('button', { name: 'Share with everyone here' }).click();
+    await page.getByText('“Sam” sees it now. Nobody else does until they show it.').waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);
+
 test('showing a file to everyone asks first, and says what with', async () => {
   const { page, sent, close } = await open(`/books/${id(10)}`);
   try {

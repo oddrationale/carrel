@@ -6,8 +6,11 @@ import { plural } from '../lib/format';
 import {
   CHANGED_SINCE,
   changedSince,
+  LOOK_AGAIN,
   lookAtSharing,
+  PREVIEW_QUERY,
   shareAsShown,
+  useReadDifferently,
   type SharingBook,
 } from '../lib/share-preview';
 import { Dialog } from './Dialog';
@@ -56,16 +59,21 @@ export function SharingDialog({
     queryKey: ['preview', 'setBookSharing', todo],
     queryFn: () => lookAtSharing(todo),
     enabled: share && !running,
-    retry: false,
-    // Asked again each time: it says how things are now.
-    gcTime: 0,
+    ...PREVIEW_QUERY,
   });
   const shown = look.data;
+  const [differs, seenDiffers] = useReadDifferently(shown);
+  /** By the title it has now, which may not be the one it had when this was opened. */
+  const titled = (some: Book[]) =>
+    some.map((b) => ({
+      ...b,
+      title: (shown?.get(b.id) ?? agreed.current.get(b.id))?.title ?? b.title,
+    }));
   const seen = shown && todo.flatMap((id) => shown.get(id) ?? []);
   /** Those that will be sent: all of them, but for what the server says can't be shared. */
   const sent = share ? all.filter((b) => seen?.some((s) => s.id === b.id && !s.cannot)) : all;
   const nothing = share && !!seen && !sent.length;
-  const words = sharingWords(share && sent.length ? sent : all, share);
+  const words = sharingWords(titled(share && sent.length ? sent : all), share);
   const total = running || result ? done.length + (result?.left.length ?? sent.length) : all.length;
 
   const run = async (ids: string[]) => {
@@ -74,7 +82,8 @@ export function SharingDialog({
     setRunning(true);
     setNow(done.length);
     const r = await shareMany(ids, {
-      send: (some) => (share ? shareAsShown(some, agreed.current) : api.shareBooks(some, false)),
+      send: (some, givenUp) =>
+        share ? shareAsShown(some, agreed.current, givenUp) : api.shareBooks(some, false),
       isGone: (e) => e instanceof ApiError && (e.status === 404 || e.status === 403),
       onProgress: (n) => setNow(done.length + n),
       stopped: () => stop.current,
@@ -91,7 +100,7 @@ export function SharingDialog({
     void queryClient.invalidateQueries({ queryKey: ['library'] });
     void queryClient.invalidateQueries({ queryKey: ['study'] });
     if (r.left.length) return;
-    const did = all.filter((b) => every.includes(b.id));
+    const did = titled(all.filter((b) => every.includes(b.id)));
     onClose();
     if (did.length) say(sharingWords(did, share).done);
     else say(total === 1 ? 'That book isn’t in your library any more.' : 'Those books are gone.');
@@ -129,7 +138,7 @@ export function SharingDialog({
     );
 
   if (result?.left.length && total > 1) {
-    const left = all.filter((b) => result.left.includes(b.id));
+    const left = titled(all.filter((b) => result.left.includes(b.id)));
     const what = share ? 'shared' : 'private again';
     return (
       <Dialog
@@ -181,6 +190,12 @@ export function SharingDialog({
       title={nothing ? 'Nothing to share' : words.title}
       footer={
         <>
+          {/* (Here, where it's in sight however far down the list one is.) */}
+          {(problem || differs) && (
+            <p className="basis-full text-caption text-warning" role="alert">
+              {problem ?? LOOK_AGAIN}
+            </p>
+          )}
           <span className="flex-1" />
           <button
             type="button"
@@ -198,6 +213,8 @@ export function SharingDialog({
               className="btn btn-primary"
               onClick={() => {
                 if (shown) agreed.current = shown;
+                seenDiffers();
+                setProblem(undefined);
                 void run(sent.map((b) => b.id));
               }}
               disabled={running || (share && (!seen || look.isFetching))}
@@ -212,11 +229,6 @@ export function SharingDialog({
     >
       <div className="flex flex-col gap-3 text-body">
         {note && <p>{note}</p>}
-        {problem && (
-          <p className="text-warning" role="alert">
-            {problem}
-          </p>
-        )}
         {!nothing && words.text.map((t) => <p key={t}>{t}</p>)}
         {share &&
           (!seen ? (

@@ -9,7 +9,15 @@ import {
 } from '@carrel/shared';
 import { ApiError, errorMessage, invalidateLibrary, queryClient } from '../lib/api';
 import { plural } from '../lib/format';
-import { CHANGED_SINCE, changedSince, lookAtSharing, shareAsShown } from '../lib/share-preview';
+import {
+  CHANGED_SINCE,
+  changedSince,
+  lookAtSharing,
+  PREVIEW_QUERY,
+  sameAsSeen,
+  shareAsShown,
+  type SharingBook,
+} from '../lib/share-preview';
 import { putOnShelf, whyNotShelved } from '../lib/shelving';
 import { Dialog } from './Dialog';
 import { SeenOfBook } from './SharingPreview';
@@ -43,7 +51,8 @@ export function ShelveDialog({
 }) {
   const say = useSnack();
   const [review, setReview] = useState(false);
-  const [ticked, setTicked] = useState(new Set<string>());
+  /** Which are ticked, each with what was on screen then: a tick counts for that and nothing else. */
+  const [ticked, setTicked] = useState(new Map<string, SharingBook>());
   // Shared from here already, when the rest didn't work.
   const [sharedNow, setSharedNow] = useState(new Set<string>());
   const [running, setRunning] = useState(false);
@@ -55,13 +64,21 @@ export function ShelveDialog({
     queryKey: ['preview', 'setBookSharing', own.map((b) => b.id)],
     queryFn: () => lookAtSharing(own.map((b) => b.id)),
     enabled: review && !running && own.length > 0,
-    retry: false,
-    gcTime: 0,
+    ...PREVIEW_QUERY,
   });
   const shown = look.data;
+  const stillTicked = (id: string) => {
+    const seen = shown?.get(id);
+    return !!seen && !seen.cannot && ticked.has(id) && sameAsSeen(seen, ticked.get(id));
+  };
+  /** Ticked for something else than it is now */
+  const unticked = own.some(
+    (b) => ticked.has(b.id) && shown?.has(b.id) && !sameAsSeen(shown.get(b.id)!, ticked.get(b.id)),
+  );
+  const titleOf = (b: BookSummary) => shown?.get(b.id)?.title ?? b.title;
   /** Those that can be ticked */
   const can = own.filter((b) => shown?.get(b.id) && !shown.get(b.id)!.cannot);
-  const chosen = can.filter((b) => ticked.has(b.id));
+  const chosen = can.filter((b) => stillTicked(b.id));
 
   async function save(share: BookSummary[]) {
     setRunning(true);
@@ -72,7 +89,7 @@ export function ShelveDialog({
         const r = await shareMany(
           share.map((b) => b.id),
           {
-            send: (some) => shareAsShown(some, shown!),
+            send: (some, givenUp) => shareAsShown(some, shown!, givenUp),
             isGone: (e) => e instanceof ApiError && (e.status === 404 || e.status === 403),
           },
         );
@@ -123,6 +140,14 @@ export function ShelveDialog({
         title="Share and add to the shelf?"
         footer={
           <>
+            {/* (Here, where it's in sight however far down the list one is.) */}
+            {(unticked || error === CHANGED_SINCE) && (
+              <p className="basis-full text-caption text-warning" role="alert">
+                {unticked
+                  ? 'Some of those you ticked have changed since, so they’re not ticked any more. Look again.'
+                  : error}
+              </p>
+            )}
             <span className="flex-1" />
             <button
               type="button"
@@ -146,7 +171,10 @@ export function ShelveDialog({
         }
       >
         <div className="flex flex-col gap-3 text-body">
-          {sharingWords(chosen.length ? chosen : own, true).text.map((t) => (
+          {sharingWords(
+            (chosen.length ? chosen : own).map((b) => ({ title: titleOf(b) })),
+            true,
+          ).text.map((t) => (
             <p key={t}>{t}</p>
           ))}
           {shown ? (
@@ -157,7 +185,9 @@ export function ShelveDialog({
                   type="button"
                   className="btn btn-sm self-start"
                   disabled={running}
-                  onClick={() => setTicked(new Set(all ? [] : can.map((b) => b.id)))}
+                  onClick={() =>
+                    setTicked(new Map(all ? [] : can.map((b) => [b.id, shown.get(b.id)!])))
+                  }
                 >
                   {all ? 'Untick all' : `Tick all ${can.length}`}
                 </button>
@@ -190,17 +220,18 @@ export function ShelveDialog({
                     <input
                       type="checkbox"
                       className="mt-0.5 size-5 flex-none accent-[var(--color-primary)]"
-                      checked={ticked.has(b.id) && !seen?.cannot}
+                      checked={stillTicked(b.id)}
                       disabled={running || !seen || !!seen.cannot}
                       aria-describedby={seen ? `seen-of-${b.id}` : undefined}
                       onChange={() => {
-                        const next = new Set(ticked);
-                        if (!next.delete(b.id)) next.add(b.id);
+                        const next = new Map(ticked);
+                        if (stillTicked(b.id)) next.delete(b.id);
+                        else next.set(b.id, seen!);
                         setTicked(next);
                       }}
                     />
                     <span className="grow">
-                      <span className="break-words">{b.title}</span>
+                      <span className="break-words">{titleOf(b)}</span>
                     </span>
                   </label>
                   {shown && !seen && (
@@ -223,7 +254,7 @@ export function ShelveDialog({
               );
             })}
           </ul>
-          {failed}
+          {error !== CHANGED_SINCE && failed}
         </div>
       </Dialog>
     );
@@ -287,7 +318,7 @@ export function ShelveDialog({
             <ul className="text-text-muted" aria-label="Only yours">
               {own.slice(0, NAMED).map((b) => (
                 <li key={b.id} className="truncate">
-                  {b.title}
+                  {titleOf(b)}
                 </li>
               ))}
               {own.length > NAMED && <li>and {own.length - NAMED} more</li>}

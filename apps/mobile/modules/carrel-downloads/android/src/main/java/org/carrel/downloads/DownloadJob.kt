@@ -11,6 +11,8 @@ import android.graphics.drawable.Icon
 import android.net.Network
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -18,204 +20,228 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
-/** Fetches what is in the queue, one file after the other. Android keeps it going without the app. */
+/**
+ * Fetches what is in the queue, one file after the other. Android keeps it going without the app. It can stop this and
+ * start it again on the same object, so everything of one run is in its `Work`. `work` is only changed where Android
+ * calls: on the main thread.
+ */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class DownloadJob : JobService() {
   private val carrier by lazy { Carrier.of(this) }
   private val queue
     get() = carrier.queue
 
-  @Volatile private var params: JobParameters? = null
-  private var run = 0
-  private var network: Network? = null
-  @Volatile private var fetcher: Fetcher? = null
-  @Volatile private var at: Entry? = null
+  private val main = Handler(Looper.getMainLooper())
+  @Volatile private var work: Work? = null
 
   /** Between two tries. */
-  @Volatile
-  var isWaiting = false
-    private set
-  private val pause = ReentrantLock()
-  private val goOn = pause.newCondition()
-  private var hurried = false
-  private var shown = ""
+  val isWaiting
+    get() = work?.isWaiting ?: false
 
   override fun onStartJob(params: JobParameters): Boolean {
-    this.params = params
+    val work = Work(params, queue.begin())
+    this.work = work
     // (Android wants to see one within seconds.)
-    show(null, waiting = false)
-    val run = queue.begin().also { this.run = it }
-    fetcher = fetcherOn(params.network)
+    work.show(null, waiting = false)
     carrier.job = this
-    thread(name = "carrel-downloads") { work(params, run) }
+    work.start()
     carrier.onChange?.invoke()
     return true
   }
 
   override fun onStopJob(params: JobParameters): Boolean {
     Log.i(Carrier.TAG, "Stopped by Android: ${params.stopReason}")
-    // (First of all, so that `work` leaves it to this.)
-    this.params = null
     // (Only this run: the next one can have been asked for by now.)
-    queue.rest(run)
+    work?.let { queue.rest(it.run) }
     leave()
-    carrier.finished()
     carrier.onChange?.invoke()
     return !queue.isEmpty()
   }
 
   /** From Wi-Fi to mobile, or back. */
   override fun onNetworkChanged(params: JobParameters) {
-    // (Android also says so when the same one only got faster, or slower.)
-    if (params.network == network) return
-    val old = fetcher
-    fetcher = fetcherOn(params.network)
-    old?.close()
-    hurry()
-  }
-
-  /** Only on the network Android gave this job: another one can be mobile data, with "Only on Wi-Fi" on. */
-  private fun fetcherOn(network: Network?): Fetcher? {
-    this.network = network
-    return network?.let { Fetcher(it.socketFactory, { name -> it.getAllByName(name).toList() }) }
+    work?.useNetwork(params.network)
   }
 
   /** Doesn't wait any longer to try again. */
-  fun hurry() = pause.withLock {
-    hurried = true
-    goOn.signalAll()
+  fun hurry() {
+    work?.hurry()
   }
 
   /** Nothing is wanted any more. */
   fun breakOff() {
-    fetcher?.stop()
-    hurry()
+    work?.breakOff()
   }
 
   /** The one it is at can have been taken out. */
   fun breakOffUnwanted() {
-    val now = at ?: return
-    if (now.id !in queue.ids()) breakOff()
+    val work = work ?: return
+    val now = work.at ?: return
+    if (now.id !in queue.ids()) work.breakOff()
   }
 
   fun tellSize() {
-    val params = params ?: return
+    val params = work?.params ?: return
     updateEstimatedNetworkBytes(params, queue.bytesLeft(), 0)
   }
 
+  /** This run is over, one way or the other. */
   private fun leave() {
-    fetcher?.close()
-    hurry()
+    work?.close()
+    work = null
     if (carrier.job === this) carrier.job = null
-  }
-
-  private fun work(params: JobParameters, run: Int) {
-    var again = false
-    try {
-      again = !fetchAll(run)
-    } catch (e: Exception) {
-      Log.e(Carrier.TAG, "The download broke off", e)
-      queue.rest(run)
-      again = !queue.isEmpty()
-    }
-    // (Android has stopped it, and starts it again by itself.)
-    if (this.params !== params) return
     carrier.finished()
-    leave()
-    jobFinished(params, again)
-    carrier.onChange?.invoke()
   }
 
-  /** False: it is to be tried again later. */
-  private fun fetchAll(run: Int): Boolean {
-    var tries = 0
-    var quietSince = SystemClock.elapsedRealtime()
-    var damaged: Item? = null
-    while (true) {
-      val (entry, item) = queue.next(run) ?: return true
-      val headers = carrier.vault.get()
-      if (headers == null) {
-        // The app brings it when it is opened.
-        queue.rest(run)
-        return true
-      }
-      at = entry
-      show(entry, waiting = tries > 0)
-      var got = false
-      val outcome =
-        fetcher?.get(item, headers, queue.gate(run, entry)) {
-          if (!got) {
-            got = true
-            tries = 0
-          }
-          quietSince = SystemClock.elapsedRealtime()
-          tell(entry)
-        } ?: Outcome.LATER
-      if (!queue.isCurrent(run)) return true
-      when (outcome) {
-        Outcome.DONE -> {
-          tries = 0
-          carrier.onChange?.invoke()
-        }
-        Outcome.STOPPED -> {}
-        Outcome.DAMAGED -> {
-          // Once can happen.
-          if (damaged == item) queue.fail(run, entry, "damaged")
-          damaged = item
-        }
-        Outcome.GONE -> queue.fail(run, entry, "gone")
-        Outcome.CHANGED -> queue.fail(run, entry, "changed")
-        Outcome.FULL -> queue.fail(run, entry, "full")
-        Outcome.ENDED -> carrier.refused(run, headers)
-        Outcome.LATER -> {
-          if (SystemClock.elapsedRealtime() - quietSince > PATIENCE_MS) {
+  private inner class Work(val params: JobParameters, val run: Int) {
+    @Volatile
+    var at: Entry? = null
+      private set
+
+    @Volatile
+    var isWaiting = false
+      private set
+
+    private var network: Network? = params.network
+    @Volatile private var fetcher = fetcherOn(network)
+    private val pause = ReentrantLock()
+    private val goOn = pause.newCondition()
+    private var hurried = false
+    private var shown = ""
+    private var toldAt = 0L
+
+    fun start() {
+      thread(name = "carrel-downloads") {
+        val again =
+          try {
+            !fetchAll()
+          } catch (e: Exception) {
+            Log.e(Carrier.TAG, "The download broke off", e)
             queue.rest(run)
-            return false
+            !queue.isEmpty()
           }
-          tries++
-          show(entry, waiting = true)
-          rest((RETRY_MS shl (tries - 1).coerceAtMost(4)).coerceAtMost(RETRY_MAX_MS))
+        main.post {
+          // (Otherwise Android has stopped it, and starts it again by itself.)
+          if (work === this) {
+            leave()
+            jobFinished(params, again)
+            carrier.onChange?.invoke()
+          }
         }
       }
-      if (outcome != Outcome.LATER) carrier.onChange?.invoke()
     }
-  }
 
-  private fun rest(ms: Long) = pause.withLock {
-    val until = SystemClock.elapsedRealtime() + ms
-    isWaiting = true
-    carrier.onChange?.invoke()
-    while (!hurried) {
-      val left = until - SystemClock.elapsedRealtime()
-      if (left <= 0) break
-      goOn.awaitNanos(left * 1_000_000)
+    fun useNetwork(next: Network?) {
+      // (Android also says so when the same one only got faster, or slower.)
+      if (next == network) return
+      network = next
+      val old = fetcher
+      fetcher = fetcherOn(next)
+      old?.close()
+      hurry()
     }
-    hurried = false
-    isWaiting = false
-  }
 
-  // ---- What people see
+    /** Only on the network Android gave this job: another one can be mobile data, with "Only on Wi-Fi" on. */
+    private fun fetcherOn(network: Network?): Fetcher? =
+      network?.let { Fetcher(it.socketFactory, { name -> it.getAllByName(name).toList() }) }
 
-  private var toldAt = 0L
+    fun hurry() = pause.withLock {
+      hurried = true
+      goOn.signalAll()
+    }
 
-  private fun tell(entry: Entry) {
-    val now = SystemClock.elapsedRealtime()
-    if (now - toldAt < TELL_MS) return
-    toldAt = now
-    show(entry, waiting = false)
-    carrier.onChange?.invoke()
-  }
+    fun breakOff() {
+      fetcher?.stop()
+      hurry()
+    }
 
-  /** Only when it says something else than before: Android ignores an app that changes it all the time. */
-  private fun show(entry: Entry?, waiting: Boolean) {
-    val params = params ?: return
-    val percent = entry?.let { queue.percent(it.id) } ?: 0
-    val more = (queue.ids().size - 1).coerceAtLeast(0)
-    val now = "${params.jobId} ${entry?.id} $percent $more $waiting"
-    if (entry != null && now == shown) return
-    shown = now
-    val notification = notificationOf(entry, percent, more, waiting)
-    setNotification(params, NOTIFICATION, notification, JOB_END_NOTIFICATION_POLICY_REMOVE)
+    fun close() {
+      fetcher?.close()
+      hurry()
+    }
+
+    /** False: it is to be tried again later. */
+    private fun fetchAll(): Boolean {
+      var tries = 0
+      var quietSince = SystemClock.elapsedRealtime()
+      var damaged: Item? = null
+      while (true) {
+        val (entry, item) = queue.next(run) ?: return true
+        val headers = carrier.vault.get()
+        if (headers == null) {
+          // The app brings it when it is opened.
+          queue.rest(run)
+          return true
+        }
+        at = entry
+        show(entry, waiting = tries > 0)
+        val outcome =
+          fetcher?.get(item, headers, queue.gate(run, entry)) {
+            tries = 0
+            quietSince = SystemClock.elapsedRealtime()
+            tell(entry)
+          } ?: Outcome.LATER
+        if (!queue.isCurrent(run)) return true
+        when (outcome) {
+          Outcome.DONE -> tries = 0
+          Outcome.STOPPED -> {}
+          Outcome.DAMAGED -> {
+            // Once can happen.
+            if (damaged == item) queue.fail(run, entry, "damaged")
+            damaged = item
+          }
+          Outcome.GONE -> queue.fail(run, entry, "gone")
+          Outcome.CHANGED -> queue.fail(run, entry, "changed")
+          Outcome.FULL -> queue.fail(run, entry, "full")
+          Outcome.ENDED -> carrier.refused(run, headers)
+          Outcome.LATER -> {
+            if (SystemClock.elapsedRealtime() - quietSince > PATIENCE_MS) {
+              queue.rest(run)
+              return false
+            }
+            tries++
+            show(entry, waiting = true)
+            rest((RETRY_MS shl (tries - 1).coerceAtMost(4)).coerceAtMost(RETRY_MAX_MS))
+          }
+        }
+        if (outcome != Outcome.LATER) carrier.onChange?.invoke()
+      }
+    }
+
+    private fun rest(ms: Long) = pause.withLock {
+      val until = SystemClock.elapsedRealtime() + ms
+      isWaiting = true
+      carrier.onChange?.invoke()
+      while (!hurried) {
+        val left = until - SystemClock.elapsedRealtime()
+        if (left <= 0) break
+        goOn.awaitNanos(left * 1_000_000)
+      }
+      hurried = false
+      isWaiting = false
+    }
+
+    // ---- What people see
+
+    private fun tell(entry: Entry) {
+      val now = SystemClock.elapsedRealtime()
+      if (now - toldAt < TELL_MS) return
+      toldAt = now
+      show(entry, waiting = false)
+      carrier.onChange?.invoke()
+    }
+
+    /** Only when it says something else than before: Android ignores an app that changes it all the time. */
+    fun show(entry: Entry?, waiting: Boolean) {
+      if (work !== this) return
+      val percent = entry?.let { queue.percent(it.id) } ?: 0
+      val more = (queue.ids().size - 1).coerceAtLeast(0)
+      val now = "${entry?.id} $percent $more $waiting"
+      if (now == shown) return
+      shown = now
+      val notification = notificationOf(entry, percent, more, waiting)
+      setNotification(params, NOTIFICATION, notification, JOB_END_NOTIFICATION_POLICY_REMOVE)
+    }
   }
 
   private fun notificationOf(entry: Entry?, percent: Int, more: Int, waiting: Boolean): Notification {

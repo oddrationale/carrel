@@ -485,6 +485,7 @@ export function useInvalidateLibrary(by: 'here' | 'server' = 'here') {
     return Promise.all(
       [
         'library-home',
+        'places',
         'books',
         'search',
         'book',

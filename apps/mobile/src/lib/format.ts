@@ -1,4 +1,5 @@
 /** Small formatting helpers shared by screens (copy follows the wiki's Design-decisions page). */
+import { pct } from '@carrel/client';
 
 /** 1:52, 10:23, 1:02:10 */
 export function clock(ms: number): string {
@@ -38,7 +39,7 @@ export function bytes(n: number): string {
 }
 
 export function percent(fraction: number | undefined): string {
-  return `${Math.round(Math.max(0, Math.min(1, fraction ?? 0)) * 100)}%`;
+  return `${pct(fraction)}%`;
 }
 
 export function plural(n: number, one: string, many = `${one}s`): string {

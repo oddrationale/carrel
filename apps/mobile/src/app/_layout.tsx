@@ -33,7 +33,7 @@ const queryClient = new QueryClient({
 configureAudio();
 // After a listening save on pause, refresh what shows listening progress.
 setOnProgressSaved(() => {
-  for (const k of ['library-home', 'book', 'progress'])
+  for (const k of ['library-home', 'places', 'book', 'progress'])
     void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[1] === k });
 });
 

@@ -8,13 +8,15 @@ import {
   type LibraryCatalog,
   type LibraryHome,
   type LibraryLists,
+  type PlaceInBook,
 } from '@carrel/client';
+import { useQuery } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { CatalogState } from '@/offline/catalog';
 import { useOffline } from '@/offline/hooks';
-import { booksToContinue, placesHere } from '@/offline/library';
+import { booksToContinue, goOnWith, placesHere } from '@/offline/library';
 import type { Asked } from '@/offline/phone';
 import { useSession } from '@/session/SessionProvider';
 
@@ -25,6 +27,7 @@ import {
   useBookLetters,
   useBookPages,
   useLibraryHome,
+  useQueryKey,
   useShelves,
 } from './queries';
 
@@ -68,6 +71,30 @@ export function useAway(): boolean {
   return useSyncExternalStore(catalog.subscribe, () => catalog.reachable === false);
 }
 
+/**
+ * Where they were last in each book, wherever that was. The phone keeps it, so it is there at once and without a
+ * connection. Null: the server hasn't told yet, or is too old to. Looked up again when the screen comes back.
+ */
+export function usePlaces(): ReadonlyMap<string, PlaceInBook> | null {
+  const { session, client, phone } = useSession();
+  const key = useQueryKey();
+  const [, again] = useState(0);
+  useFocusEffect(useCallback(() => again((n) => n + 1), []));
+  useOffline();
+  useSyncExternalStore(phone.onPlacesTold, () => phone.placesTold);
+  useQuery({
+    queryKey: [key, 'places'],
+    queryFn: async () => {
+      await phone.askPlaces(client);
+      return true;
+    },
+    retry: (tries, error) =>
+      tries < 1 && !(error instanceof ApiError && error.code === 'server_too_old'),
+  });
+  // (After the sign-in has ended, what the library says isn't shown.)
+  return session && !session.ended ? phone.placesOfBooks() : null;
+}
+
 /** Where they are in the books on this phone. Looked up again when the screen comes back. (See `placesHere`.) */
 function usePlacesOfBooks(beside?: Asked) {
   const { phone } = useSession();
@@ -85,12 +112,16 @@ export function useHome() {
   const { lists, state } = useLibraryLists();
   const home = useLibraryHome();
   const asked = home.data;
+  const places = usePlaces();
   const here = usePlacesOfBooks(asked?.asked);
   const data = useMemo((): Home | undefined => {
     if (!lists) return asked;
-    const toContinue = booksToContinue(state.library!.books, asked?.continue, here);
+    const { books } = state.library!;
+    const toContinue = places
+      ? goOnWith(books, places)
+      : booksToContinue(books, asked?.continue, here);
     return { ...asked, ...lists.home(), continue: toContinue };
-  }, [lists, state.library, asked, here]);
+  }, [lists, state.library, asked, places, here]);
   return { ...home, data, isLoading: home.isLoading && !data };
 }
 
@@ -147,11 +178,14 @@ const lettersOf = (letters: { letter: string; offset: number }[] | undefined) =>
 /** `ready`: whether the order is known yet. */
 export function useBookList(query: Omit<BookLettersQuery, 'q'>, ready: boolean): BookList {
   const { lists, state } = useLibraryLists();
-  const places = usePlacesOfBooks();
-  const here = query.sort === 'opened' ? places : null;
+  const places = usePlaces();
+  const onPhone = usePlacesOfBooks();
+  const here = query.sort === 'opened' ? (places ?? onPhone) : null;
   const scope = JSON.stringify(query);
-  // (When books were opened isn't in the copy. Without a connection it goes by those on this phone.)
-  const known = lists && (query.sort !== 'opened' || state.reachable === false) ? lists : null;
+  // (When books were opened isn't in the copy. If the server can't tell all of that by itself, it is asked for the
+  // list, and without a connection it goes by those on this phone.)
+  const known =
+    lists && (query.sort !== 'opened' || places || state.reachable === false) ? lists : null;
   const asked = useAskedBookList(query, ready && !known);
   const own = useMemo((): BookList | null => {
     if (!known || !ready) return null;

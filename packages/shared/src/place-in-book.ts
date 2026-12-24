@@ -2,6 +2,7 @@ import type { BookProgressSummary, Edition } from './schemas.js';
 
 /** From here on a book counts as finished. */
 const FINISHED = 0.995;
+export const finishedAt = (fraction: number): boolean => fraction >= FINISHED;
 
 /**
  * Whether a loaded edition is part of the book for whoever loaded it, as `partOfBook` in the server's access.ts says
@@ -35,7 +36,7 @@ export function placeInBook(
   for (const { kind, progress } of editionsThatCount(editions)) {
     if (!progress) continue;
     const { fraction, label, updatedAt } = progress;
-    finished ||= fraction >= FINISHED;
+    finished ||= finishedAt(fraction);
     if (!last || Date.parse(last.updatedAt) < Date.parse(updatedAt))
       last = { kind, fraction, label, updatedAt, finished };
   }

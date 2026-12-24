@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   Card,
   CardSource,
@@ -37,7 +38,7 @@ import {
   type RatingName,
   type Schedule,
 } from '../lib/fsrs.js';
-import type { CardSchedule } from '../db/schema.js';
+import type { CardSchedule, ReplacedSchedules } from '../db/schema.js';
 import { getSettings } from './settings.js';
 import { studyDay, type StudyDay } from './study-day.js';
 
@@ -424,13 +425,14 @@ interface Answer {
   kind: 'review' | 'void';
   rating: number;
   prev: Partial<CardSchedule> | null;
+  replaced: ReplacedSchedules | null;
   reviewed_at: Date;
   undone: boolean;
 }
 
 async function answerOf(ctx: PersonCtx, answerId: string): Promise<Answer | undefined> {
   const [row] = await ctx.sql<Answer[]>`
-    select r.id, r.answer_id, r.card_id, r.kind, r.rating, r.prev, r.reviewed_at, r.kind = 'void' or exists (
+    select r.id, r.answer_id, r.card_id, r.kind, r.rating, r.prev, r.replaced, r.reviewed_at, r.kind = 'void' or exists (
         select 1 from card_reviews v where v.kind = 'void' and v.voids_id = r.id) as undone
     from card_reviews r where r.answer_id = ${answerId}::uuid and ${ownReview(ctx, 'r')}`;
   return row;
@@ -438,7 +440,7 @@ async function answerOf(ctx: PersonCtx, answerId: string): Promise<Answer | unde
 
 /** The answers to a card that count and come after this moment, or after this answer to it. */
 const answersAfter = (ctx: PersonCtx, cardId: string, after: Date | Answer) => ctx.sql<Answer[]>`
-  select lr.id, lr.rating, lr.prev, lr.reviewed_at from ${live(ctx)} lr
+  select lr.id, lr.answer_id, lr.rating, lr.prev, lr.reviewed_at from ${live(ctx)} lr
   where lr.card_id = ${cardId}::uuid and ${
     after instanceof Date
       ? ctx.sql`lr.reviewed_at > ${after}`
@@ -528,14 +530,30 @@ async function addAnswer(
   const later = [...(await answersAfter(tx, cardId, at))];
   // (It can only go before an answer that says what the schedule was then. All of Carrel's own do.)
   while (later.length && !before(later[0])) at = later.shift()!.reviewed_at;
+  const from = before(later[0]) ?? current;
+  const replaced: ReplacedSchedules | null = later.length
+    ? {
+        from: sent(from),
+        answers: later.map((a) => ({ id: a.answer_id, prev: a.prev as CardSchedule })),
+        now: sent(current),
+      }
+    : null;
   const [added] = await tx.sql<Answer[]>`
-    insert into card_reviews (user_id, card_id, kind, rating, duration_ms, reviewed_at, named, answer_id)
+    insert into card_reviews (user_id, card_id, kind, rating, duration_ms, reviewed_at, named, answer_id, replaced)
     values (${tx.viewer.userId}::uuid, ${cardId}::uuid, 'review', ${RATINGS[rating]}, ${Math.round(durationMs)}, ${at},
-      ${!!given.id}, ${given.id ?? tx.sql`gen_random_uuid()`})
+      ${!!given.id}, ${given.id ?? tx.sql`gen_random_uuid()`}, ${replaced && tx.sql.json(replaced as never)})
     on conflict (user_id, answer_id) do nothing returning *, false as undone`;
   // (Sent for another card at the same moment.)
   if (!added) throw otherAnswer();
-  await replay(tx, cardId, before(later[0]) ?? current, [added, ...later]);
+  // The last answer to a card always has the highest number too. The version before level 26 goes by that: its Undo
+  // puts back what the schedule was before the highest one.
+  for (const a of later) {
+    const [moved] = await tx.sql<{ id: number }[]>`
+      update card_reviews r set id = nextval(pg_get_serial_sequence('card_reviews', 'id'))
+      where r.id = ${a.id} and ${ownReview(tx, 'r')} returning r.id`;
+    a.id = moved!.id;
+  }
+  await replay(tx, cardId, from, [added, ...later]);
   return receipt(added);
 }
 
@@ -571,7 +589,19 @@ async function takeBack(tx: PersonCtx, answer: Answer): Promise<void> {
   const later = await answersAfter(tx, answer.card_id, answer);
   await tx.sql`insert into card_reviews (user_id, card_id, kind, voids_id)
     values (${tx.viewer.userId}::uuid, ${answer.card_id}::uuid, 'void', ${answer.id})`;
-  await replay(tx, answer.card_id, from, later);
+  const had = answer.replaced;
+  // If nothing before them changed since, the answers after it get back exactly what they said before it came. (Worked
+  // out again, one from an older version of Carrel can give something else.) What was given since goes on from there.
+  if (
+    had &&
+    isDeepStrictEqual(had.from, answer.prev) &&
+    had.answers.every((a, i) => a.id === later[i]?.answer_id)
+  ) {
+    for (const [i, { prev }] of had.answers.entries())
+      await tx.sql`update card_reviews r set state_before = ${prev.state}, prev = ${tx.sql.json(prev as never)}
+        where r.id = ${later[i]!.id} and ${ownReview(tx, 'r')}`;
+    await replay(tx, answer.card_id, before({ prev: had.now })!, later.slice(had.answers.length));
+  } else await replay(tx, answer.card_id, from, later);
 }
 
 /**
@@ -608,7 +638,8 @@ export async function undoLastReview(ctx: PersonCtx): Promise<Card> {
   while (!cardId)
     await inOne(ctx, async (tx) => {
       const [last] = await tx.sql<{ answer_id: string; card_id: string }[]>`
-        select lr.answer_id, lr.card_id from ${live(ctx)} lr where not lr.named order by lr.id desc limit 1`;
+        select lr.answer_id, lr.card_id from ${live(ctx)} lr where not lr.named
+        order by lr.reviewed_at desc, lr.id desc limit 1`;
       if (!last) throw notFound('Nothing to undo.');
       await seeCard(tx, last.card_id);
       await lockSchedule(tx, last.card_id);

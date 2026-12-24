@@ -764,6 +764,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "replaced": {
+          "name": "replaced",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "voids_id": {
           "name": "voids_id",
           "type": "bigint",

@@ -736,10 +736,21 @@ export interface CardSchedule {
   lastReview: string | null;
 }
 
+/** What was there before an answer arrived that was given earlier than others. */
+export interface ReplacedSchedules {
+  /** The schedule both the new one and the first of those after it started from */
+  from: CardSchedule;
+  /** The answers after it (by `answer_id`), and the `prev` each had */
+  answers: { id: string; prev: CardSchedule }[];
+  /** What they all came to */
+  now: CardSchedule;
+}
+
 /**
  * Each person's answers to cards (kind=review), and what takes one back (kind=void, Undo). Rows are only added, but
  * for `state_before` and `prev`: when an answer arrives late, or an older one is taken back, those of the later
- * answers to the card are worked out again. In order of `reviewed_at`, then `id`.
+ * answers to the card are worked out again. In order of `reviewed_at`, then `id`. (Behind a late answer the later ones
+ * to the card also get new ids, so that the last one keeps the highest: older versions of Carrel go by that.)
  */
 export const cardReviews = pgTable(
   'card_reviews',
@@ -766,6 +777,8 @@ export const cardReviews = pgTable(
     stateBefore: smallint('state_before'),
     /** and their whole schedule for it: where to start again when an answer from before this one arrives */
     prev: jsonb('prev').$type<CardSchedule>(),
+    /** Of an answer that arrived after later ones: what those said before it, to put back when it's taken back */
+    replaced: jsonb('replaced').$type<ReplacedSchedules>(),
     voidsId: big('voids_id'),
     durationMs: integer('duration_ms').notNull().default(0),
     reviewedAt: ts('reviewed_at').notNull().defaultNow(),

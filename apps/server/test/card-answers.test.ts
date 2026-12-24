@@ -149,6 +149,14 @@ describe('an answer sent twice', () => {
   });
 });
 
+/** What each answer that counts says about the schedule before it. */
+const noted = async () =>
+  (
+    await ctx.sql`select answer_id, state_before, prev from card_reviews r
+      where card_id = ${card}::uuid and kind = 'review'
+        and not exists (select 1 from card_reviews v where v.voids_id = r.id) order by reviewed_at, id`
+  ).map((r) => ({ ...r }));
+
 describe('answers from two devices', () => {
   it('both count, in the order they were given, whichever arrives first', async () => {
     const phone = answer('good', 20 * DAY);
@@ -299,6 +307,49 @@ describe('undo', () => {
     expect(await scheduleNow()).toMatchObject({ state: 0, reps: 0 });
   });
 
+  it('puts back exactly what a late answer replaced, also if today’s sums would differ', async () => {
+    const [a, b] = [answer('good', 20 * DAY), answer('good', 10 * DAY)];
+    await send(a);
+    await send(b);
+    // As an older version of Carrel could have left it.
+    await ctx.sql`update card_states set stability = 42.5, scheduled_days = 42, due = ${ago(-32 * DAY)}
+      where card_id = ${card}::uuid`;
+    await ctx.sql`update card_reviews set prev = jsonb_set(prev, '{difficulty}', '4.5')
+      where answer_id = ${b.id}::uuid`;
+    const [had, before] = [await scheduleNow(), await noted()];
+    const late = answer('again', 15 * DAY);
+    const later = answer('hard', 17 * DAY);
+    await send(late);
+    await send(later);
+    expect((await scheduleNow())!.scheduledDays).toBeLessThan(42);
+    await undo(later.id);
+    await undo(late.id);
+    expect(await scheduleNow()).toEqual(had);
+    expect(await noted()).toEqual(before);
+
+    // An answer given since goes on from there, as if the late one had never come.
+    const again = answer('again', 15 * DAY);
+    const since = answer('good', DAY);
+    await send(again);
+    await send(since);
+    await undo(again.id);
+    expect(await scheduleNow()).toEqual(schedule(had as any, 'good', new Date(since.answeredAt)));
+  });
+
+  it('works the rest out when something else changed since a late answer', async () => {
+    const [a, b, c] = [answer('good', 20 * DAY), answer('easy', 10 * DAY), answer('good', DAY)];
+    for (const x of [a, b, c]) await send(x);
+    const [late, later] = [answer('again', 15 * DAY), answer('hard', 17 * DAY)];
+    await send(late);
+    await undo(b.id);
+    await undo(late.id);
+    expect(await scheduleNow()).toEqual(expected([a, c]));
+    await send(later);
+    await undo(a.id);
+    await undo(later.id);
+    expect(await scheduleNow()).toEqual(expected([c]));
+  });
+
   it('that arrives before its answer still takes it back', async () => {
     const [a, b] = [answer('again', DAY), answer('good', 2 * DAY)];
     await send(b);
@@ -363,6 +414,18 @@ describe('an app from before level 26, beside a new one', () => {
     },
   );
 
+  it('takes back the last one it gave, also when one from before it arrives late', async () => {
+    const next = await newCard();
+    await send({ rating: 'good' });
+    await send({ rating: 'good' }, next);
+    const late = answer('again', DAY);
+    await send(late);
+    const had = await scheduleNow();
+    expect((await oldUndo('{}')).status).toBe(200);
+    expect(await scheduleNow()).toEqual(had);
+    expect(await scheduleNow(next)).toMatchObject({ state: 0, reps: 0 });
+  });
+
   it('counts each time it sends one, as before, and undoes one at a time', async () => {
     for (const rating of ['good', 'good', 'again'] as const) await send({ rating });
     expect(await scheduleNow()).toMatchObject({ reps: 3 });
@@ -370,6 +433,34 @@ describe('an app from before level 26, beside a new one', () => {
     expect(both.map((r) => r.status)).toEqual([200, 200]);
     expect(await scheduleNow()).toMatchObject({ reps: 1, state: 2 });
   });
+});
+
+it('the version before can go on with the database, and its Undo leaves the right schedule', async () => {
+  /** As that version does it: the row with the highest number, and what the schedule was before it. */
+  const undoThere = async () => {
+    const [last] = await ctx.sql`select r.id, r.card_id, r.prev from card_reviews r
+      where r.kind = 'review' and r.user_id = ${ids.other}::uuid
+        and not exists (select 1 from card_reviews v where v.kind = 'void' and v.voids_id = r.id)
+      order by r.id desc limit 1`;
+    await ctx.sql`insert into card_reviews (user_id, card_id, kind, voids_id)
+      values (${ids.other}::uuid, ${last!.card_id}::uuid, 'void', ${last!.id})`;
+    const p = last!.prev;
+    await ctx.sql`update card_states set state = ${p.state}, due = ${p.due}, stability = ${p.stability},
+        difficulty = ${p.difficulty}, scheduled_days = ${p.scheduledDays}, learning_steps = ${p.learningSteps},
+        reps = ${p.reps}, lapses = ${p.lapses}, last_review = ${p.lastReview}
+      where card_id = ${last!.card_id}::uuid and user_id = ${ids.other}::uuid`;
+  };
+  const all = [2, 9, 5, 14].map((days) => answer('good', days * DAY));
+  for (const a of all) await send(a);
+  await undo(all[2]!.id);
+  const [last, middle, , first] = all;
+  expect(await scheduleNow()).toEqual(expected([first!, middle!, last!]));
+  await undoThere();
+  expect(await scheduleNow()).toEqual(expected([first!, middle!]));
+  await undoThere();
+  expect(await scheduleNow()).toEqual(expected([first!]));
+  await undoThere();
+  expect(await scheduleNow()).toMatchObject({ state: 0, reps: 0 });
 });
 
 it('any order of answers and undos, sent again and again, ends in the same schedule', async () => {

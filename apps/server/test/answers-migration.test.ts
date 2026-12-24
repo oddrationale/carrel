@@ -98,7 +98,7 @@ beforeEach(async () => {
 
 const to = (version: number) =>
   migrateUpTo(url, config.migrationsDir, version, path.join(root, String(n++)));
-const NEW = (table: string) => (table === 'card_reviews' ? ['answer_id', 'named'] : []);
+const NEW = (table: string) => (table === 'card_reviews' ? ['answer_id', 'named', 'replaced'] : []);
 const applied = async () =>
   (await db.sql`select count(*)::int as n from drizzle.__drizzle_migrations`)[0]!.n as number;
 const undoFile = async () => {
@@ -151,7 +151,7 @@ it('leaves every schedule as it is, and the old reviews count in new ones', asyn
   expect([...(await schedules())]).toEqual(had);
   // Undo from an older app takes back the last old review, as before.
   const [last] = await db.sql`select r.card_id, r.prev from card_reviews r where kind = 'review'
-    and not exists (select 1 from card_reviews v where v.voids_id = r.id) order by id desc limit 1`;
+    and not exists (select 1 from card_reviews v where v.voids_id = r.id) order by reviewed_at desc limit 1`;
   const card1 = await undoLastReview(ctx);
   expect(card1).toMatchObject({ id: last!.card_id, due: last!.prev.due });
 });

@@ -566,9 +566,12 @@ describe('agents', () => {
     await hideEdition(owner.ctx, added.audio, true);
     await ctx.sql`update editions set added_by = null, shared_at = null where id = ${added.audio}::uuid`;
     const show = { edition_id: added.audio, to: 'show' };
-    await refused(agentSays(owner, 'set_edition_sharing', show), /This can’t be undone/);
+    await refused(
+      agentSays(owner, 'set_edition_sharing', show),
+      /You can’t hide it by itself again/,
+    );
     const said = await agentAgrees(owner, 'set_edition_sharing', show);
-    expect(said).toBe('Everyone here sees it again. It can’t be hidden by itself again.');
+    expect(said).toBe('Everyone here sees it now. It can’t be hidden by itself again.');
     await refused(
       agentSays(owner, 'set_edition_sharing', { ...show, to: 'hide' }),
       /can’t change who sees this file by itself/,

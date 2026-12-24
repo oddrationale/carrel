@@ -3,11 +3,12 @@
  * files (Needs a look). Who sees a book is in sharing-tools.ts.
  */
 import { z } from 'zod';
-import { editionName, isReadableDerived, othersKeep, type BookSummary } from '@carrel/shared';
+import { editionName, othersKeep, type BookSummary } from '@carrel/shared';
 import { changeBook, changeEdition } from '../services/access.js';
 import { bookDetail, getEdition, stateOfBooks, summariesByIds } from '../services/books.js';
 import type { Check, PersonCtx } from '../services/context.js';
 import { openLooks, resolveNeedsLook, type OpenLook } from '../services/catalog.js';
+import { itemsWithEdition } from '../services/derived.js';
 import { isOnlyEdition, removeEdition, removeReplacedAudio } from '../services/editions.js';
 import { stopLibraryJob } from '../services/library-jobs.js';
 import { appLink } from '../services/text.js';
@@ -28,12 +29,12 @@ import {
   mustAgree,
   named,
   othersLose,
-  staysBehind,
   syncedWith,
+  takenOutAgain,
   which,
 } from './agree.js';
 import { fullReadTool, noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
-import { bookLine, count, editionLine, fileSize, plain, quoted } from './format.js';
+import { bookLine, count, editionLine, fileSize, kindLabel, plain, quoted } from './format.js';
 import { bookId, uuid } from './read-tools.js';
 
 const AT_ONCE = 100;
@@ -253,7 +254,7 @@ export function registerBookTools(env: ToolEnv) {
     {
       title: 'Remove an edition',
       description:
-        'Delete one edition of a book, such as a second copy or an old narration: its files in Carrel, the places in it, its read-along and transcript, and the notes about its chapters. The book and its other editions stay. Nobody can undo this: the file has to be added again, and the rest is lost. ' +
+        'Delete one edition of a book, such as a second copy or an old narration: its files in Carrel, the places in it, its read-along and transcript, and the notes and other things made about its chapters. The book and its other editions stay. Nobody can undo this: the file has to be added again, and the rest is lost. ' +
         'First tell the user which edition of which book it is, what goes with it, that everyone loses it when it’s shared, and that it can’t be undone, and wait for their yes. ' +
         'A book’s only edition can’t be removed: use move_to_trash for the book.',
       input: z.object({ edition_id: editionId, code: agreedCode }),
@@ -270,18 +271,17 @@ export function registerBookTools(env: ToolEnv) {
         const about = [...(await stateOfBooks(now, [book_id]))];
         const book = await bookDetail(now, book_id);
         const e = await getEdition(now, a.edition_id);
-        name = `${quoted(e.title)} (${[editionName({ ...e, extent: 'full' }), fileSize(e.sizeBytes)].join(', ')})`;
-        const synced = syncedWith(book, e);
-        const notes = (book.derived ?? []).filter(
-          (d) => isReadableDerived(d) && d.scope.editionId === e.id,
-        );
+        name = `${quoted(e.title)} (${[plain(editionName({ ...e, extent: 'full' })), fileSize(e.sizeBytes)].join(', ')})`;
+        const items = await itemsWithEdition(now, e.id);
+        const synced = syncedWith(book, e, items);
+        const made = items.filter((d) => !['read_along', 'transcript'].includes(d.kind));
         const goes = [
           `your ${e.kind === 'audiobook' ? 'listening' : 'reading'} place in it`,
           synced.length > 0 &&
             `its read-along with ${synced.map((x) => quoted(x.title)).join(', ')}`,
-          e.hasTranscript && 'its transcript',
-          notes.length > 0 &&
-            `your notes about its chapters: ${notes.map((d) => quoted(d.title)).join(', ')}`,
+          items.some((d) => d.kind === 'transcript') && 'its transcript',
+          made.length > 0 &&
+            `what you have about its chapters, all versions of it: ${made.map((d) => `${quoted(d.title)} (${plain(kindLabel(d.kind))})`).join(', ')}`,
         ].filter(Boolean);
         mustAgree(env, 'remove_edition', a.code, {
           about: [e.id, about],
@@ -379,7 +379,7 @@ export function registerBookTools(env: ToolEnv) {
     {
       title: 'Settle what needs a look',
       description:
-        'Settle an item from list_needs_a_look, as the user decided. same_book: join the book into the one it might be the same as; its files, places, flashcards and notes move along. separate_edition takes a file out again, but the flashcards and the notes about the whole book stay where they went. ' +
+        'Settle an item from list_needs_a_look, as the user decided. same_book: join the book into the one it might be the same as; its files, places, flashcards and notes move along, and the other takes its place on the user’s shelves. separate_edition takes a file out again with the notes made only from it, but the flashcards and other notes stay, and it’s on no shelf then. ' +
         'leave_as_is: take the item off the list and change nothing else; it doesn’t come back. ' +
         'When joining would change who sees the book, nothing is done until the user agreed to that. To delete a second copy, use remove_edition.',
       input: z.object({
@@ -402,17 +402,24 @@ export function registerBookTools(env: ToolEnv) {
         throw badRequest(`This isn’t about two books that might be the same. ${toDo(n)}`);
       const [from, into] = await summariesByIds(ctx, [n.bookId, n.candidateBookId]);
       if (!from || !into) throw notFound('One of the two books isn’t in the library any more.');
+      let shelves: string[] = [];
       await resolveNeedsLook(ctx, n.id, 'merge', async (now) => {
-        const q = await askAboutJoining(now, [from.id], into.id);
-        if (q) mustAgree(env, 'settle_needs_a_look', a.code, { ...q, about: [n.id, q.about] });
+        const j = await askAboutJoining(now, [from.id], into.id, a.as);
+        shelves = j.shelves;
+        if (j.question)
+          mustAgree(env, 'settle_needs_a_look', a.code, {
+            ...j.question,
+            about: [n.id, j.question.about],
+          });
       });
       await noteChange(
         env,
         'settle_needs_a_look',
         `Moved ${byline(from)} into ${byline(into)}`,
         into.id,
+        shelves,
       );
-      const said = `Moved. ${staysBehind(1, into)}`;
+      const said = ['Moved.', ...shelves, takenOutAgain(into)].join('\n');
       const b = await bookNow(ctx, into.id);
       if (!b) return said;
       return `${said}\n${b.editions.map((e) => editionLine(e, b)).join('\n')}\nIn the app: ${appLink.book(ctx, b.id)}`;

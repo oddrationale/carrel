@@ -11,12 +11,20 @@
  */
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
-import { movedSharing, type BookDetail, type BookSummary, type Edition } from '@carrel/shared';
+import {
+  movedSharing,
+  type BookDetail,
+  type BookSummary,
+  type DerivedItem,
+  type Edition,
+} from '@carrel/shared';
 import { audienceOfEdition, changeEdition, onlyMe, within } from '../services/access.js';
 import { bookDetail, stateOfBooks, summariesByIds } from '../services/books.js';
+import { shelvesOf } from '../services/catalog.js';
 import type { Check, PersonCtx } from '../services/context.js';
+import { itemsWithEdition, syncedWithAdded } from '../services/derived.js';
 import { conflict, HttpError, notFound } from '../lib/http.js';
-import type { ToolEnv } from './env.js';
+import { ASK_FIRST, type ToolEnv } from './env.js';
 import { authorsOf, count, inQuotes, quoted } from './format.js';
 
 export const agreedCode = z
@@ -46,7 +54,7 @@ export function mustAgree(env: ToolEnv, tool: string, code: string | undefined, 
   if (code === now) return;
   throw new HttpError(
     409,
-    'ask_first',
+    ASK_FIRST,
     `Nothing was changed${code ? ': this code is for something else, or it’s different by now' : ''}. ` +
       `Tell the user this first, and wait for their yes:\n\n${words}\n\n` +
       `If they agree, call ${tool} again with the same arguments and code: ${now}\n` +
@@ -80,51 +88,115 @@ export const STAYS_WITH_THEM = 'What people downloaded by then stays with them.'
 
 // ---------------------------------------------------------------- questions of more than one tool
 
-/** Before books are joined into another: only when someone sees more or less by it. */
+/** What joining books into another does. */
+export interface Joining {
+  /** Only when someone sees more or less by it */
+  question: Question | null;
+  /** The shelves they are on now, and what happens to those: nothing else writes that down */
+  shelves: string[];
+}
+
+/** Before books are joined into another. `as` as the tools have it. */
 export async function askAboutJoining(
   now: PersonCtx,
   fromIds: string[],
   intoId: string,
-): Promise<Question | null> {
-  const about = [...(await stateOfBooks(now, [intoId, ...fromIds]))];
+  as: string,
+): Promise<Joining> {
+  const about = [as, ...(await stateOfBooks(now, [intoId, ...fromIds]))];
   const [into] = await summariesByIds(now, [intoId]);
   if (!into) throw notFound('Book not found.');
   const from = await summariesByIds(now, fromIds);
+  const shelves = await whatShelvesDo(now, from, into, as === 'same_book');
   const changed = from.filter((b) => !!b.shared !== !!into.shared);
-  if (!changed.length) return null;
+  if (!changed.length) return { question: null, shelves };
+  const one = from.length === 1;
   const it = changed.length === 1 ? 'it' : 'them';
-  return {
+  const seen = (b: BookSummary) =>
+    into.shared
+      ? b.shared
+        ? 'everyone here sees it already'
+        : 'everyone here will see it'
+      : b.shared
+        ? 'only you will see it'
+        : 'only you see it';
+  const question: Question = {
     about,
     words: [
+      `${named(from)} ${one ? 'becomes' : 'become'} part of ${byline(into)}, and ${one ? 'stops being a book of its own.' : 'stop being books of their own:'}`,
+      ...which(from, seen),
       movedSharing(cleanTitles(changed), cleanTitles([into])[0]!),
-      ...which(changed),
-      into.shared
-        ? `They can read, listen to and download ${it}. You can take ${it} out again, and then only you see ${it}, but ${STAYS_WITH_THEM.replace(/^W/, 'w')}`
-        : 'Sharing again doesn’t bring that back.',
-      staysBehind(from.length, into),
+      ...(into.shared
+        ? [
+            `They can read, listen to and download ${it}. You can take ${it} out again, and then only you see ${it}, but ${STAYS_WITH_THEM.replace(/^W/, 'w')}`,
+          ]
+        : ['Sharing again doesn’t bring that back.', ...(await readAlongLost(now, changed))]),
+      ...shelves,
+      takenOutAgain(into),
     ],
   };
+  return { question, shelves };
 }
 
-/** What taking books out again doesn't bring back. */
-export const staysBehind = (books: number, into: { title: string }): string =>
-  `Taken out again, ${books === 1 ? 'it is a book of its own' : 'they are books of their own'} with the title and cover from before, but the flashcards, and the notes about the whole book, stay with ${quoted(into.title)}.`;
+/** As `mergeOne` in move-editions.ts does it: only the same book is put where the other was. */
+async function whatShelvesDo(
+  now: PersonCtx,
+  from: BookSummary[],
+  into: BookSummary,
+  same: boolean,
+): Promise<string[]> {
+  const on = await shelvesOf(
+    now,
+    from.map((b) => b.id),
+  );
+  const list = (some: { name: string; shared: boolean }[]) =>
+    some.map((s) => `${s.shared ? 'the shared shelf' : 'the shelf'} ${quoted(s.name)}`).join(', ');
+  return from.flatMap((b) => {
+    const its = on.filter((s) => s.bookId === b.id);
+    const taken = its.filter((s) => same && (!s.shared || (b.shared && into.shared)));
+    const left = its.filter((s) => !taken.includes(s));
+    return [
+      taken.length ? `${byline(into)} takes the place of ${byline(b)} on ${list(taken)}.` : '',
+      left.length ? `${byline(b)} leaves ${list(left)}.` : '',
+    ].filter(Boolean);
+  });
+}
+
+/** What taking files out again brings back and what it doesn't: `separateEdition` in move-editions.ts. */
+export const takenOutAgain = (into: { title: string }): string =>
+  `Taken out again, a file is a book of its own with the title and cover from before. The notes made only from that file go with it. Other notes and the flashcards stay with ${quoted(into.title)}, and the book is on no shelf then.`;
+
+/**
+ * What is lost of the user's own when other people take what they added along to books of their own (keep-own.ts).
+ * What they have to themselves is theirs to know, so it's always said, and names only what the user sees.
+ */
+export async function readAlongLost(now: PersonCtx, books: BookSummary[]): Promise<string[]> {
+  const synced = await syncedWithAdded(
+    now,
+    books.map((b) => b.id),
+  );
+  return [
+    'If a file of yours is synced for read-along with one that someone else added, that read-along is deleted for good. Notes and cards of yours about such a file stay, but don’t lead to it any more.',
+    ...synced.map(
+      (e) =>
+        `That goes for ${quoted(e.title)} in ${byline(books.find((b) => b.id === e.bookId)!)}.`,
+    ),
+  ];
+}
 
 /** Who else has an edition now, and won't when it's gone from the book. '' when nobody has. */
 export async function othersLose(now: PersonCtx, book: BookDetail, e: Edition): Promise<string> {
   if (within(await audienceOfEdition(now, e.id), onlyMe(now))) return '';
   const who =
     e.hiddenByOwner && book.sharedBy ? quoted(book.sharedBy.name) : 'Everyone else on this server';
-  return `${who} sees it now, and loses it with their place in it. ${STAYS_WITH_THEM}`;
+  return `${who} sees it now, and loses it with their place in it. If someone synced it with a file of their own, that read-along is deleted too. ${STAYS_WITH_THEM}`;
 }
 
-/** The other edition of each read-along that this one is in. */
-export const syncedWith = (book: BookDetail, e: Edition): Edition[] =>
-  (book.readAlongs ?? []).flatMap((r) => {
-    const pair = [r.audioEditionId, r.ebookEditionId];
-    if (!pair.includes(e.id)) return [];
-    return book.editions.filter((x) => x.id !== e.id && pair.includes(x.id));
-  });
+/** The other edition of each read-along among these items of an edition (`itemsWithEdition`). */
+export const syncedWith = (book: BookDetail, e: Edition, items: DerivedItem[]): Edition[] => {
+  const pairs = items.filter((d) => d.kind === 'read_along').flatMap((d) => d.sources);
+  return book.editions.filter((x) => x.id !== e.id && pairs.includes(x.id));
+};
 
 /** Before an edition becomes a book of its own: only when something is lost by it. */
 export async function askAboutSeparating(now: PersonCtx, id: string): Promise<Question | null> {
@@ -132,7 +204,7 @@ export async function askAboutSeparating(now: PersonCtx, id: string): Promise<Qu
   const about = [...(await stateOfBooks(now, [book_id]))];
   const book = await bookDetail(now, book_id);
   const e = book.editions.find((x) => x.id === id)!;
-  const synced = syncedWith(book, e);
+  const synced = syncedWith(book, e, await itemsWithEdition(now, id));
   const madeFrom = book.editions.find((x) => x.id === e.sourceEditionId);
   const madeOfIt = book.editions.filter((x) => x.sourceEditionId === e.id);
   const others = await othersLose(now, book, e);

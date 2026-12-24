@@ -25,7 +25,16 @@ export const MOST_WAITING = 50;
 
 export type LibraryWork =
   | { op: 'add_book'; req: AddBookRequest }
-  | { op: 'add_edition'; bookId: string; req: CreateEditionRequest }
+  | {
+      op: 'add_edition';
+      bookId: string;
+      req: CreateEditionRequest;
+      /**
+       * An agent adds it, and the person wasn't asked whether others may see it: see `hiddenAtFirst` in access.ts. It
+       * goes with a job, since the book may be shared by the time that runs.
+       */
+      unasked?: boolean;
+    }
   | { op: 'add_chapter_audio'; editionId: string; req: AddSegmentsRequest };
 
 /** What a library job did, kept in its row (`result`). */
@@ -66,7 +75,7 @@ export async function doLibraryWork(
     const book = await addBook(ctx, w.req, jobId);
     return { editionId: book.editionId, book };
   }
-  return { editionId: (await createEdition(ctx, w.bookId, w.req, jobId)).id };
+  return { editionId: (await createEdition(ctx, w.bookId, w.req, jobId, w.unasked)).id };
 }
 
 export async function startLibraryJob(ctx: PersonCtx, w: LibraryWork): Promise<Job> {

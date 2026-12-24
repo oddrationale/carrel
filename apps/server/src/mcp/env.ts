@@ -28,6 +28,9 @@ export interface ToolEnv {
   tasks: TasksExtension;
 }
 
+/** The code of the answer that is a question for the user (`mustAgree` in agree.ts). */
+export const ASK_FIRST = 'ask_first';
+
 export const text = (s: string): CallToolResult => ({ content: [{ type: 'text', text: s }] });
 const failed = (s: string): CallToolResult => ({ ...text(s), isError: true });
 
@@ -101,7 +104,9 @@ function register<I extends z.ZodObject>(
         const out = await handler(args, sctx);
         return typeof out === 'string' ? text(out) : out;
       } catch (e) {
-        if (e instanceof HttpError) return failed(e.message);
+        // (Their words may have names in them. Only a question has lines of its own, with names that are clean: agree.ts.)
+        if (e instanceof HttpError)
+          return failed(e.code === ASK_FIRST ? e.message : plain(e.message, 2000));
         if ((e as { code?: string }).code === '22P02') return failed('That id isn’t valid.');
         log.error('mcp tool failed', {
           tool: name,
@@ -207,7 +212,7 @@ export async function startedWork(
 ): Promise<CallToolResult> {
   if (declaresTasksExtension(sctx)) return env.tasks.create(sctx, { context: { workId } });
   return text(
-    `${label}. This runs in the background on the Carrel server.\njob_id: ${workId}\n` +
+    `${plain(label, 500)}. This runs in the background on the Carrel server.\njob_id: ${workId}\n` +
       'Call job_status with this id every 5 to 10 seconds until it says it’s finished.',
   );
 }

@@ -7,6 +7,7 @@ import type { CardSource, Edition } from '@carrel/shared';
 import type { AppCtx, PersonCtx } from './context.js';
 import { editionInLibrary } from './access.js';
 import { badRequest, notFound } from '../lib/http.js';
+import { inQuotes } from '../lib/names.js';
 import { choosePreferred, editionFromRow, editionsOfBook, editionsThatCount } from './books.js';
 
 export interface TextChapter {
@@ -172,7 +173,7 @@ export function findChapter(chapters: TextChapter[], which: number | string): Te
   const c =
     chapters.find((x) => norm(x.label) === want) ??
     chapters.find((x) => norm(x.label).startsWith(want));
-  if (!c) throw badRequest(`There’s no chapter called “${which}”. See get_contents.`);
+  if (!c) throw badRequest(`There’s no chapter called “${inQuotes(which)}”. See get_contents.`);
   return c;
 }
 
@@ -189,7 +190,9 @@ export async function cardSource(
   const { paragraphs } = await chapterText(ctx, editionId, chapter, paragraph ?? 1, 1);
   const p = paragraphs[0];
   if (!p || (paragraph && p.n !== paragraph))
-    throw badRequest(`${label} has ${c.paragraphs} paragraphs; there’s no paragraph ${paragraph}.`);
+    throw badRequest(
+      `“${inQuotes(label)}” has ${c.paragraphs} paragraphs; there’s no paragraph ${paragraph}.`,
+    );
   return {
     label,
     locator:

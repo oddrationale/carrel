@@ -455,17 +455,46 @@ export async function deleteDerivedVersion(
 }
 
 /**
- * Remove what an edition's removal leaves behind: read-along and transcripts made for it, and the viewer's items
- * scoped to it, are deleted; other items just stop naming it. Returns files to delete.
+ * Items `i` that are deleted with an edition: read-along and transcripts made for it, and what the viewer made about a
+ * part of it, of any kind. The one place that says so: for what they're told before, and for doing it.
  */
+const goesWithEdition = (ctx: PersonCtx, i: string, editionId: string): Condition => {
+  const { sql } = ctx;
+  const scoped = sql`${sql(i)}.scope->>'editionId' = ${editionId}`;
+  return sql`(((${editionId}::uuid = any(${sql(i)}.sources) or ${scoped}) and ${sql(i)}.kind in (${READ_ALONG}, ${TRANSCRIPT}))
+    or (${scoped} and ${ownDerived(ctx, i)}))`;
+};
+
+/** Those of them that the viewer sees. (Someone else's read-along of it with a file of their own is theirs to know.) */
+export const itemsWithEdition = async (ctx: PersonCtx, editionId: string): Promise<DerivedItem[]> =>
+  (
+    await itemRows(
+      ctx,
+      ctx.sql`${goesWithEdition(ctx, 'i', editionId)} and ${showsDerived(ctx, 'i')}`,
+    )
+  ).map(itemFromRow);
+
+/**
+ * The editions that came with these books and are synced, as far as the viewer sees, with a file that someone added.
+ * When that goes on in a book of its own (keep-own.ts), the read-along of the two is deleted.
+ */
+export const syncedWithAdded = (ctx: PersonCtx, bookIds: string[]) => ctx.sql<
+  { bookId: string; title: string }[]
+>`
+  select e.book_id as "bookId", e.title from editions e
+  where e.book_id = any(${bookIds}::uuid[]) and e.added_by is null and exists (
+    select 1 from derived_items i join editions o on o.id = any(i.sources) and o.added_by is not null
+    where i.book_id = e.book_id and i.kind = ${READ_ALONG} and e.id = any(i.sources) and ${showsDerived(ctx, 'i')})
+  order by e.created_at, e.id`;
+
+/** Remove what an edition's removal leaves behind; items about more than it just stop naming it. Returns files to delete. */
 export async function forgetEdition(ctx: PersonCtx, q: Sql, editionId: string): Promise<string[]> {
   const sql = asSql(q);
-  const scoped = sql`i.scope->>'editionId' = ${editionId}`;
-  const madeFor = sql`(${editionId}::uuid = any(i.sources) or ${scoped}) and i.kind in (${READ_ALONG}, ${TRANSCRIPT})`;
-  const where = sql`(${madeFor}) or (${scoped} and ${ownDerived(ctx, 'i')})`;
+  const where = goesWithEdition({ ...ctx, sql }, 'i', editionId);
   const files = await versionFiles(q, where, ctx.config.libraryDir);
   await sql`delete from derived_items i where ${where}`;
-  await sql`update derived_items i set scope = scope - 'editionId' - 'start' - 'end' where ${scoped}`;
+  await sql`update derived_items i set scope = scope - 'editionId' - 'start' - 'end'
+    where scope->>'editionId' = ${editionId}`;
   await sql`update derived_items set sources = array_remove(sources, ${editionId}::uuid)
     where ${editionId}::uuid = any(sources)`;
   return files;

@@ -21,6 +21,7 @@ import {
   cleanTitles,
   mustAgree,
   named,
+  readAlongLost,
   STAYS_WITH_THEM,
   which,
 } from './agree.js';
@@ -47,7 +48,7 @@ export function registerSharingTools(env: ToolEnv) {
       description:
         'Let everyone on this server see the user’s own books, or keep them to the user again. ' +
         'Sharing: everyone here can read, listen to and download them; the user’s notes, highlights, cards and places stay private. It can be undone here at any time, but not what people downloaded meanwhile. ' +
-        'Stopping: only the user sees them. What other people added stays theirs, in books of their own, and sharing again doesn’t bring that back. ' +
+        'Stopping: only the user sees them. What other people added stays theirs, in books of their own; read-along between such a file and one of the user’s is deleted, and sharing again doesn’t bring that back. ' +
         'First tell the user which books, by name, how many, and what the above means for other people, and wait for their yes.',
       input: z.object({
         book_ids: z.array(bookId).min(1).max(SHARE_AT_ONCE),
@@ -68,7 +69,13 @@ export function registerSharingTools(env: ToolEnv) {
       mustAgree(env, 'set_book_sharing', a.code, {
         // (Also about those that need nothing now: they might, by the time of the yes.)
         about: [a.shared, ...asked],
-        words: [words.title, ...which(books), ...words.text, STAYS_WITH_THEM],
+        words: [
+          words.title,
+          ...which(books),
+          ...words.text,
+          ...(a.shared ? [] : await readAlongLost(ctx, books)),
+          STAYS_WITH_THEM,
+        ],
       });
       const { failed } = await shareBooks(
         ctx,
@@ -105,7 +112,7 @@ export function registerSharingTools(env: ToolEnv) {
       title: 'Change who sees an edition',
       description:
         'Change who sees a file that someone added to a shared book. For a file the user added to someone else’s book: share (everyone who sees the book sees it, and can read, listen to and download it) or keep (only the user sees it again). ' +
-        'For a file that someone else added to the user’s book: hide (nobody sees it but the user and whoever added it) or show (everyone again). Each can be undone with its opposite, but for showing a hidden file whose adder has left the server. ' +
+        'For a file that someone else added to the user’s book: hide (nobody sees it but the user and whoever added it) or show (everyone again). Each can be undone with its opposite, but for showing a hidden file of the user’s own: one that an agent added before they were asked, or whose adder has left the server. ' +
         'What came with a book is shared when the book is: use set_book_sharing. First tell the user which file of which book it is and who will or won’t see it, and wait for their yes.',
       input: z.object({
         edition_id: uuid.describe('An edition_id from get_book'),
@@ -154,8 +161,10 @@ export function registerSharingTools(env: ToolEnv) {
       return [
         a.to === 'share' && e.hiddenByOwner
           ? `${ownerOf(book)} sees it now. Nobody else does until they show it.`
-          : EDITION_SHARING[a.to].done,
-        leftBehind(e)
+          : a.to === 'show' && partOfIt(e)
+            ? 'Everyone here sees it now.'
+            : EDITION_SHARING[a.to].done,
+        partOfIt(e)
           ? 'It can’t be hidden by itself again.'
           : `To undo it: set_edition_sharing with to: ${UNDO[a.to]}.`,
       ].join(' ');
@@ -165,8 +174,11 @@ export function registerSharingTools(env: ToolEnv) {
 
 const ownerOf = (book: BookSummary) =>
   book.sharedBy ? quoted(book.sharedBy.name) : 'The book’s owner';
-/** Hidden, and whoever added it is gone: it came to the book's owner, and is part of the book once they show it. */
-const leftBehind = (e: Edition) => !!e.hidden && !e.addedBy;
+/**
+ * Hidden, and nobody else's: an agent of the user's added it before they were asked (`hiddenAtFirst` in access.ts), or
+ * whoever did is gone. It's part of the book once they show it.
+ */
+const partOfIt = (e: Edition) => !!e.hidden && !e.addedBy;
 
 /** What to tell the user before it. */
 function sharingEdition(book: BookSummary, e: Edition, to: EditionSharing): string[] {
@@ -190,9 +202,9 @@ function sharingEdition(book: BookSummary, e: Edition, to: EditionSharing): stri
           `You can stop at any time. ${STAYS_WITH_THEM}`,
         ];
   return [
-    `Everyone who sees the book will see ${file} again, and ${use}.`,
-    leftBehind(e)
-      ? 'This can’t be undone: whoever added it isn’t here any more, so it becomes part of your book. After that you can only stop sharing the whole book, make the file a book of its own, or delete it.'
+    `Everyone who sees the book will see ${file}${partOfIt(e) ? '' : ' again'}, and ${use}.`,
+    partOfIt(e)
+      ? `You can’t hide it by itself again: it becomes part of your book. After that you can only stop sharing the whole book, make the file a book of its own, or delete it. ${STAYS_WITH_THEM}`
       : `You can hide it again at any time. ${STAYS_WITH_THEM}`,
   ];
 }

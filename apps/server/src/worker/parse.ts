@@ -11,6 +11,7 @@ import type { Socket } from 'node:net';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { deserialize } from 'node:v8';
+import { inQuotes } from '../lib/names.js';
 import type { EpubResult, ParagraphsDetail } from './epub.js';
 import type { PdfMeta } from './pdf.js';
 import { TooBigError, type ZipLimits } from './zip.js';
@@ -227,5 +228,5 @@ export async function parseFile<K extends ParseKind>(
 /** Why an ebook wasn't added, for the person who added it. */
 export const unreadable = (e: unknown, name: string) =>
   e instanceof TooBigError
-    ? `“${name}” is too big for Carrel to open.`
-    : `Carrel couldn’t read “${name}”.`;
+    ? `“${inQuotes(name)}” is too big for Carrel to open.`
+    : `Carrel couldn’t read “${inQuotes(name)}”.`;

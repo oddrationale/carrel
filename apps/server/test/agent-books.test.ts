@@ -175,7 +175,7 @@ describe('editions', () => {
     const words = await asksFirst('remove_edition', { edition_id: library.ebook });
     expect(words).toContain(`“${MARK} Nights” (EPUB, `);
     expect(words).toContain(
-      `your reading place in it; its read-along with “${MARK} Nights by ear”; your notes about its chapters: “The first chapter”`,
+      `your reading place in it; its read-along with “${MARK} Nights by ear”; what you have about its chapters, all versions of it: “The first chapter” (Summary)`,
     );
     expect(words).toContain('This can’t be undone.');
     expect(words).not.toContain('Everyone else');
@@ -420,7 +420,7 @@ describe('what the user is told', () => {
     const words = await asksFirst('move_into_book', args);
     for (const n of [1, 2, 3, 4, 5]) expect(words).toContain(`\n“Workbook ${n} by `);
     expect(words).toContain('They can read, listen to and download them.');
-    expect(words).toContain('the flashcards, and the notes about the whole book, stay with');
+    expect(words).toContain('Other notes and the flashcards stay with');
     await agreed('move_into_book', args);
     const [first, ...lines] = (await lastChange()).summary.split('\n');
     expect(first).toBe(`Moved 5 books into ${NIGHTS}`);

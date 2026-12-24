@@ -31,6 +31,11 @@ async function doubts(ctx: PersonCtx, a: AddedUnit): Promise<string[]> {
 /** Who else sees what was just added, when the book is shared. */
 export function whoSees(book: BookSummary | undefined, e: Edition): string {
   if (!book?.shared) return '';
+  if (e.hidden)
+    return (
+      'The user shares this book, but wasn’t asked whether others may see this file. So it’s hidden: only the user sees it. ' +
+      `If they want everyone here to see it: set_edition_sharing with edition_id: ${e.id} and to: show.`
+    );
   return e.yours
     ? e.shared
       ? 'Everyone who sees the book sees it.'

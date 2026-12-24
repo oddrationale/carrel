@@ -149,7 +149,9 @@ scripts/          dev helpers and the sample-library fetcher
   person can do in the app, except hand out access: no inviting people, approving connections, making tokens or changing
   how someone signs in. A tool that deletes for good or changes what others see changes nothing at first: it answers
   with what to tell the person and a code, and a second call with that code does it (`mustAgree` in `mcp/agree.ts`).
-  Names and titles in answers go through `quoted` or `plain` (`mcp/format.ts`). Whatever an agent does shows in the
+  A file that others would see without the person having been asked is added hidden (`hiddenAtFirst` in
+  `services/access.ts`). Names and titles in answers go through `quoted` or `plain` (`mcp/format.ts`), and in a service's
+  messages through `inQuotes` (`lib/names.ts`). Whatever an agent does shows in the
   person's recent changes, with what it takes to undo it, and what it adds records its provenance. Carrel's skills ask before paid work and record its cost. A tool that returns book text says how far the reader has got.
   The built-in librarian was taken out; the last version with it is tagged `librarian-parked`.
 - **Book files may be on disk or in a bucket** (`files.object_key`). Read them through

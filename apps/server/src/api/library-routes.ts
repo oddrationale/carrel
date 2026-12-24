@@ -34,7 +34,7 @@ import {
   UploadQuery,
 } from '@carrel/shared';
 import { IN_APP, needs, READ, READ_MEDIA, route, WRITE } from './needs.js';
-import { bodyOf, errors, IdParam, json, newRouter, ctxOf, withFile } from './common.js';
+import { bodyOf, byAgent, errors, IdParam, json, newRouter, ctxOf, withFile } from './common.js';
 import { sendFile } from './send-file.js';
 import {
   finishUpload,
@@ -188,7 +188,7 @@ export function libraryRoutes() {
       tags: ['uploads'],
       description:
         'Add uploaded files to your library as a book: one ebook file, or the audio files of one audiobook in order. ' +
-        'One that belongs to a book of yours (same title and author) joins it. Many or large files are added by a ' +
+        'One that belongs to a book of yours (same title and author) joins it; sent with an access token to a book you share, it’s hidden from others until you show it. Many or large files are added by a ' +
         'job, which the answer has then instead of the book. 409 `duplicate` or `in_trash` when you have it already.',
       request: bodyOf(NewBookRequest),
       responses: {
@@ -206,6 +206,7 @@ export function libraryRoutes() {
           files: c.req.valid('json').files,
           provenance: { madeBy: 'owner' },
           label: 'files you added',
+          unasked: byAgent(c),
         },
       };
       if (await isBigWork(ctx, work)) return c.json({ job: await startLibraryJob(ctx, work) }, 201);
@@ -223,12 +224,22 @@ export function libraryRoutes() {
       tags: ['editions'],
       description:
         'Add uploaded files to a book as a new edition: one ebook file, or the tracks of an audiobook. ' +
-        'With `chapterAudio`, each file is one chapter’s audio and can later be replaced on its own.',
+        'With `chapterAudio`, each file is one chapter’s audio and can later be replaced on its own. ' +
+        'Sent with an access token to a book you share, it’s hidden from others until you show it.',
       request: { params: IdParam, ...bodyOf(CreateEditionRequest) },
       responses: { 201: json(Edition, 'Added'), 409: conflictErr, ...errors },
     }),
     async (c) =>
-      c.json(await createEdition(ctxOf(c), c.req.valid('param').id, c.req.valid('json')), 201),
+      c.json(
+        await createEdition(
+          ctxOf(c),
+          c.req.valid('param').id,
+          c.req.valid('json'),
+          undefined,
+          byAgent(c),
+        ),
+        201,
+      ),
   );
 
   r.openapi(

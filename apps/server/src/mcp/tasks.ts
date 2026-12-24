@@ -27,6 +27,7 @@ import { recordActivity, type TokenIdentity } from '../services/tokens.js';
 import { log } from '../lib/log.js';
 import type { ScanResult } from '../worker/index.js';
 import { addedText, scanText } from './added.js';
+import { plain } from './format.js';
 
 /** jobs.result: of an import, or of a scan (older rows have neither). */
 type JobResult = Partial<LibraryResult & ScanResult> | null;
@@ -68,7 +69,10 @@ export async function workStatus(ctx: PersonCtx, id: string): Promise<WorkStatus
       ...base,
       status: 'completed',
       message: 'Backup failed',
-      result: { text: `The backup failed: ${b.error ?? 'unknown reason'}`, isError: true },
+      result: {
+        text: `The backup failed: ${plain(b.error ?? 'unknown reason', 1000)}`,
+        isError: true,
+      },
     };
   return {
     ...base,
@@ -78,6 +82,7 @@ export async function workStatus(ctx: PersonCtx, id: string): Promise<WorkStatus
 }
 
 async function fromJob(ctx: PersonCtx, job: Job, result: JobResult): Promise<WorkStatus> {
+  const label = plain(job.label, 500);
   const base = {
     id: job.id,
     createdAt: job.createdAt,
@@ -85,24 +90,27 @@ async function fromJob(ctx: PersonCtx, job: Job, result: JobResult): Promise<Wor
     ...(job.progress !== undefined ? { progress: job.progress } : {}),
   };
   if (job.status === 'done') {
-    let text = `${job.label}: done.`;
+    let text = `${label}: done.`;
     // (the edition may have been removed since)
     if (result?.editionId) text = await addedText(ctx, result as LibraryResult).catch(() => text);
     else if (result?.added) text = await scanText(ctx, result as ScanResult);
-    return { ...base, status: 'completed', message: job.label, result: { text, isError: false } };
+    return { ...base, status: 'completed', message: label, result: { text, isError: false } };
   }
   if (job.status === 'failed')
     return {
       ...base,
       status: 'completed',
-      message: job.label,
-      result: { text: `${job.label} failed: ${job.error ?? 'unknown reason'}`, isError: true },
+      message: label,
+      result: {
+        text: `${label} failed: ${plain(job.error ?? 'unknown reason', 1000)}`,
+        isError: true,
+      },
     };
   if (job.status === 'cancelled') return { ...base, status: 'cancelled', message: 'Stopped' };
   return {
     ...base,
     status: 'working',
-    message: job.status === 'queued' ? `${job.label} (waiting to start)` : job.label,
+    message: job.status === 'queued' ? `${label} (waiting to start)` : label,
   };
 }
 
@@ -183,7 +191,7 @@ class JobTaskStore implements TaskStore {
     if (r?.stopped)
       await recordActivity(ctx, who, {
         tool: 'stop_job',
-        summary: `Stopped: ${r.job.label}`,
+        summary: `Stopped: ${plain(r.job.label, 480)}`,
         bookId: r.job.bookId,
         client: agent,
       }).catch((e) => log.warn('could not record token activity', { error: String(e) }));

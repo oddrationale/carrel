@@ -34,6 +34,7 @@ import {
   sharedByPerson,
   sharedShelf,
   showsOnShelf,
+  showsDerived,
   showsEdition,
   type Condition,
 } from './access.js';
@@ -648,7 +649,9 @@ export async function stateOfBooks(ctx: PersonCtx, ids: string[]): Promise<Map<s
       array(select concat_ws(' ', e.id, e.shared_at is not null, e.hidden_at is not null,
           (select md5(string_agg(concat_ws(' ', f.id, f.replaced_at is not null), ',' order by f.id))
             from files f where f.edition_id = e.id))
-        from editions e where e.book_id = b.id and ${showsEdition(ctx, 'e')} order by e.id) as editions
+        from editions e where e.book_id = b.id and ${showsEdition(ctx, 'e')} order by e.id) as editions,
+      array(select concat_ws(' ', i.id, (select string_agg(v.id::text, ' ' order by v.version) from derived_versions v where v.item_id = i.id))
+        from derived_items i where i.book_id = b.id and ${showsDerived(ctx, 'i')} order by i.id) as items
     from books b where b.id = any(${ids}::uuid[]) and ${canSeeBook(ctx, 'b')} order by b.id`;
   return new Map(rows.map((r) => [r.id, JSON.stringify(r)]));
 }

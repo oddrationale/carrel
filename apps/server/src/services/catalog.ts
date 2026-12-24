@@ -52,6 +52,7 @@ import {
 } from './library.js';
 import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
+import { inQuotes } from '../lib/names.js';
 import { joinBooks } from './move-editions.js';
 import type postgres from 'postgres';
 
@@ -226,6 +227,15 @@ export async function listShelves(ctx: PersonCtx): Promise<Shelf[]> {
   }));
 }
 
+/** Which of the shelves the viewer sees these books are on. */
+export const shelvesOf = (ctx: PersonCtx, bookIds: string[]) => ctx.sql<
+  { bookId: string; name: string; shared: boolean }[]
+>`
+  select b.id as "bookId", s.name, ${sharedShelf(ctx, 's')} as shared
+  from shelf_books sb join shelves s on s.id = sb.shelf_id join books b on b.id = sb.book_id
+  where b.id = any(${bookIds}::uuid[]) and ${canSeeShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')}
+  order by shared, lower(s.name), s.id`;
+
 /** The same for the apps. Those that don't know shared shelves only look at `items`. */
 export async function shelvesForApp(ctx: PersonCtx): Promise<ShelvesResponse> {
   const all = await listShelves(ctx);
@@ -317,7 +327,7 @@ export async function addToShelf(
       const book = await holdBook(now, id);
       if (shelf.shared && !book.shared)
         throw conflict(
-          `“${book.title}” isn’t shared, so it can’t go on a shelf that everyone sees. Share the book first, or put it on a shelf of your own.`,
+          `“${inQuotes(book.title)}” isn’t shared, so it can’t go on a shelf that everyone sees. Share the book first, or put it on a shelf of your own.`,
           'not_shared',
         );
     }

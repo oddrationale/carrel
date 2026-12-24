@@ -258,7 +258,7 @@ it('says what an agent makes, and for whom', async () => {
   expect(list).toContain('- “Ours” (0 books)');
   expect(list).not.toContain('Mine');
   const book = await use(await connectAs(third.readToken), 'get_book', { book_id: library.book });
-  expect(book.text).toContain('On shelves of the shared library: For everyone');
+  expect(book.text).toContain('On shelves of the shared library: “For everyone”');
 });
 
 // ---------------------------------------------------------------------------- private books

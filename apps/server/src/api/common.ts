@@ -72,6 +72,9 @@ export function ctxOf(c: Context<AppEnv>): PersonCtx {
   return ctx;
 }
 
+/** Whether an agent or a script asks, with an access token, and not the person in the app. */
+export const byAgent = (c: Context<AppEnv>): boolean => !!c.get('accessToken');
+
 /**
  * A file in the request, for as long as whoever sends it is still signed in. When the work refuses it without reading,
  * it's let go of here.

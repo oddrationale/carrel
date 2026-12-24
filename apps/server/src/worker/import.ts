@@ -8,12 +8,19 @@ import { copyFile, mkdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/p
 import path from 'node:path';
 import type postgres from 'postgres';
 import type { AppCtx, PersonCtx, SystemCtx } from '../services/context.js';
-import { audienceOfBook, followsBook, ownBook, ownNeedsLook } from '../services/access.js';
+import {
+  audienceOfEdition,
+  followsBook,
+  hiddenAtFirst,
+  ownBook,
+  ownNeedsLook,
+} from '../services/access.js';
 import { absInLibrary, bookFolderFor, writeBookJson } from '../services/library.js';
 import { setBookAuthors } from '../services/catalog.js';
 import { ensureDeck } from '../services/study.js';
 import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
+import { inQuotes } from '../lib/names.js';
 import {
   authorSurname,
   bookKey,
@@ -754,6 +761,8 @@ export interface NewUnit {
   name: string;
   provenance: StoredProvenance;
   editionId?: string;
+  /** An agent adds it, and the person wasn't asked whether others may see it: see `hiddenAtFirst` in access.ts */
+  unasked?: boolean | undefined;
 }
 
 /**
@@ -864,6 +873,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
   const sizeBytes = unit.files.reduce((n, f) => n + f.size, 0);
   const meta = parsed.meta;
   const colors = coverColors(title);
+  let hidden = false;
   try {
     await sql.begin(async (tx) => {
       const q = tx as unknown as postgres.Sql;
@@ -881,8 +891,12 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
         const [now] = await q`
           select 1 from books where id = ${bookId}::uuid and folder = ${folderRel} and deleted_at is null for key share`;
         if (!now) throw new Error('The book this file belongs to was moved or removed.');
-        // Fill gaps on the existing book from this edition.
-        await q`update books set
+        const [e] = await q<{ hidden: boolean }[]>`
+          select ${hiddenAtFirst({ ...ctx, sql: q }, bookId, !!n.unasked)} is not null as hidden`;
+        hidden = e!.hidden;
+        // Fill gaps on the existing book from this edition, unless others don't see that.
+        if (!hidden)
+          await q`update books set
             year = coalesce(year, ${meta.year ?? null}),
             description = coalesce(description, ${meta.description ?? null}),
             language = coalesce(language, ${meta.language ?? null}),
@@ -892,11 +906,11 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
       }
       await q`
         insert into editions (id, book_id, kind, format, title, narrators, duration_ms, size_bytes, page_count, toc, chapters, spine,
-          source_id, content_hash, provenance)
+          source_id, content_hash, provenance, hidden_at)
         values (${editionId}::uuid, ${bookId}::uuid, ${unit.kind}, ${unit.format}, ${parsed.editionTitle}, ${parsed.narrators},
           ${parsed.durationMs ?? null}, ${sizeBytes}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
           ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${n.sourceId ?? null}, ${contentHash},
-          ${q.json(n.provenance as never)})`;
+          ${q.json(n.provenance as never)}, ${hidden ? q`now()` : null})`;
       for (const c of copied) {
         const ext = path.extname(c.src.path).toLowerCase();
         const track = parsed.tracks[c.index];
@@ -916,7 +930,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
   const [b] = await sql<{ cover_path: string | null; cover_from: string | null }[]>`
     select cover_path, cover_from from books where id = ${bookId}::uuid`;
   const replaceArt = unit.kind === 'ebook' && b?.cover_from === 'audiobook';
-  if ((!b?.cover_path || replaceArt) && parsed.cover) {
+  if (!hidden && (!b?.cover_path || replaceArt) && parsed.cover) {
     try {
       const names = await writeCovers(ctx, folderAbs, parsed.cover);
       if (names) {
@@ -959,7 +973,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
       ...look,
       kind: 'uncertain_match',
       title,
-      reason: `Might be the same book as “${cand?.title ?? 'another book'}”`,
+      reason: `Might be the same book as “${inQuotes(cand?.title ?? 'another book')}”`,
       bookId,
       candidateBookId: decision.candidateBookId,
       action: 'merge',
@@ -986,7 +1000,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
   void publish(
     sql,
     { type: 'library', data: { reason: 'imported', bookId } },
-    audienceOfBook(ctx, bookId),
+    audienceOfEdition(ctx, editionId),
   );
   return {
     bookId,

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/oddrationale/carrel/compare/v0.13.1...v0.14.0) (2026-12-24)
+
+
+### New
+
+* **android:** Ebooks and PDFs can be kept on the phone and read without a connection ([#226](https://github.com/oddrationale/carrel/issues/226)) ([06ab58b](https://github.com/oddrationale/carrel/commit/06ab58bfa4777f34a69398699458623d19c07bb4))
+
 ## [0.13.1](https://github.com/oddrationale/carrel/compare/v0.13.0...v0.13.1) (2026-12-24)
 
 

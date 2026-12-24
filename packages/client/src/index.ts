@@ -48,6 +48,7 @@ import type {
   ReviewResponse,
   ScanResponse,
   SearchQuery,
+  SearchBooksQuery,
   SearchResult,
   Settings,
   SetupRequest,
@@ -106,6 +107,14 @@ import type {
 
 export type * from '@carrel/shared';
 export { bookListLetter } from '@carrel/shared';
+export { PASSAGE_BOOK_PAGE_SIZE } from '@carrel/shared';
+export {
+  changeBookSelection,
+  emptyBookSelection,
+  searchResultIds,
+  sharingSelection,
+} from '@carrel/shared';
+export { loadBookPages } from './book-pages.js';
 export { isFromReader, readerLink } from './reader-links.js';
 export {
   hasRetention,
@@ -398,6 +407,8 @@ export function createClient(opts: ClientOptions) {
     books: (query?: BooksQuery) => get<BooksResponse>('/books', query as Query),
     bookLetters: (query?: BookLettersQuery) =>
       get<BookLettersResponse>('/library/letters', query as Query),
+    searchBooks: (query: SearchBooksQuery) =>
+      get<BooksResponse>('/library/search-books', query as Query),
     book: (id: string) => get<BookDetail>(`/books/${enc(id)}`),
     updateBook: (id: string, body: PatchBookRequest) =>
       patch<BookDetail>(`/books/${enc(id)}`, body),

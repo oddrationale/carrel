@@ -773,6 +773,8 @@ export const LibraryHome = z.object({
   ownCount: z.number().optional(),
   /** Addition: everyone who shares books here, this person too, and how many. Empty when nothing is shared. */
   sharing: z.array(Sharer.extend({ bookCount: z.number() })).optional(),
+  /** Whether another person has an active account on the server. */
+  hasOtherPeople: z.boolean().optional(),
 });
 
 // ---------------------------------------------------------------- Trash (addition)
@@ -939,6 +941,9 @@ export const SearchQuery = z.object({
   /** Addition: "true" also returns transcript passages (they carry `audioMs`). */
   transcripts: z.enum(['true', 'false']).optional(),
 });
+export const SearchBooksQuery = SearchQuery.pick({ q: true, transcripts: true }).extend(
+  BooksQuery.pick({ limit: true, offset: true }).shape,
+);
 
 export const SourcesResponse = z.array(Source);
 export const CreateSourceRequest = z.object({
@@ -1491,6 +1496,7 @@ export type AudioResponse = z.infer<typeof AudioResponse>;
 export type AudioLinks = z.infer<typeof AudioLinks>;
 export type PutProgressRequest = z.infer<typeof PutProgressRequest>;
 export type SearchQuery = z.input<typeof SearchQuery>;
+export type SearchBooksQuery = z.input<typeof SearchBooksQuery>;
 export type SourcesResponse = z.infer<typeof SourcesResponse>;
 export type CreateSourceRequest = z.infer<typeof CreateSourceRequest>;
 export type BrowseResponse = z.infer<typeof BrowseResponse>;

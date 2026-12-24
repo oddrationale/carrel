@@ -21,6 +21,7 @@ import { Text } from './Text';
 export interface AskSharing {
   books: Pick<BookSummary, 'id' | 'title'>[];
   share: boolean;
+  note?: string;
 }
 
 /** Without an answer from the server, what the phone says about it (“fetch failed: …”) helps nobody. */
@@ -37,11 +38,13 @@ export function SharingSheet({
   ask,
   onClose,
   onDone,
+  onChanged,
 }: {
   ask: AskSharing | null;
   onClose: () => void;
   /** All of them are done. */
   onDone?: () => void;
+  onChanged?: (ids: string[]) => void;
 }) {
   const { client } = useSession();
   const invalidate = useInvalidateLibrary();
@@ -80,6 +83,7 @@ export function SharingSheet({
     setRunning(false);
     setDone(every);
     setResult(r);
+    if (r.done.length) onChanged?.(r.done);
     void invalidate();
     if (r.left.length) return;
     const did = books.filter((b) => every.includes(b.id));
@@ -172,6 +176,7 @@ export function SharingSheet({
           </>
         ) : (
           <>
+            {kept.note ? <Text>{kept.note}</Text> : null}
             {words.text.map((t) => (
               <Text key={t}>{t}</Text>
             ))}

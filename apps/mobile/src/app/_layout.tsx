@@ -16,6 +16,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ServerEvents } from '@/api/ServerEvents';
 import { configureAudio } from '@/audio';
 import { setOnProgressSaved, stopPlayback } from '@/audio/nowPlaying';
+import { BookSelectionProvider } from '@/components/BookSelection';
 import { UpdateNeeded } from '@/components/UpdateNeeded';
 import { useAppTooOld } from '@/session/appVersion';
 import { SnackbarProvider } from '@/ui/Snackbar';
@@ -35,7 +36,7 @@ setOnProgressSaved(() => {
 
 function RootStack() {
   const { scheme, colors, ready } = useTheme();
-  const { status } = useSession();
+  const { status, session } = useSession();
   const tooOld = useAppTooOld();
 
   useEffect(() => {
@@ -80,34 +81,35 @@ function RootStack() {
     <NavThemeProvider value={navTheme}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       {status === 'signedIn' ? <ServerEvents /> : null}
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: colors.bg },
-          animation: 'fade_from_bottom',
-        }}
-      >
-        <Stack.Screen name="index" />
-        <Stack.Screen name="connect" />
-        <Stack.Screen name="sign-in" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="audio-test" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="book/[id]" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="books" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="pick" options={{ animation: 'slide_from_bottom' }} />
-        <Stack.Screen name="select" options={{ animation: 'slide_from_bottom' }} />
-        <Stack.Screen name="shelves" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="authors" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="reader/[editionId]" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="player" options={{ animation: 'slide_from_bottom' }} />
-        <Stack.Screen name="deck/[id]" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="notes/[id]" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="review" options={{ animation: 'slide_from_bottom' }} />
-        <Stack.Screen name="sources" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="connections" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="devices" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="people" options={{ animation: 'slide_from_right' }} />
-      </Stack>
+      <BookSelectionProvider key={session ? `${session.serverUrl}:${session.user.id}` : status}>
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: colors.bg },
+            animation: 'fade_from_bottom',
+          }}
+        >
+          <Stack.Screen name="index" />
+          <Stack.Screen name="connect" />
+          <Stack.Screen name="sign-in" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="audio-test" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="book/[id]" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="books" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="pick" options={{ animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="shelves" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="authors" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="reader/[editionId]" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="player" options={{ animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="deck/[id]" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="notes/[id]" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="review" options={{ animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="sources" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="connections" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="devices" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="people" options={{ animation: 'slide_from_right' }} />
+        </Stack>
+      </BookSelectionProvider>
     </NavThemeProvider>
   );
 }

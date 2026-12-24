@@ -1,11 +1,12 @@
 import { sharedLine, type BookSummary } from '@carrel/client';
 import { Pressable, View } from 'react-native';
-import { router } from 'expo-router';
 
 import { useCoverSource } from '@/api/queries';
 import { authorLine } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
 
+import { useBookPress } from './BookSelection';
+import { CheckBox } from './CheckBox';
 import { Cover } from './Cover';
 import { Text } from './Text';
 
@@ -14,20 +15,26 @@ export function BookRow({
   book,
   caption,
   onPress,
+  selectable = false,
 }: {
   book: BookSummary;
   caption?: string;
   onPress?: () => void;
+  selectable?: boolean;
 }) {
   const cover = useCoverSource();
   const { colors } = useTheme();
+  const { active, checked, props } = useBookPress(book, selectable, onPress);
   return (
     <Pressable
-      accessibilityRole="button"
-      onPress={onPress ?? (() => router.push({ pathname: '/book/[id]', params: { id: book.id } }))}
+      {...props}
+      accessibilityLabel={[book.title, caption ?? authorLine(book.authors), sharedLine(book)]
+        .filter(Boolean)
+        .join(', ')}
       android_ripple={{ color: colors['surface-2'] }}
       className="min-h-18 flex-row items-center gap-4 px-4 py-2"
     >
+      {active && <CheckBox on={checked} />}
       <Cover
         title={book.title}
         color={book.coverColor}

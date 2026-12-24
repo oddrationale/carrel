@@ -1,10 +1,58 @@
-import { PASSAGE_BOOK_PAGE_SIZE, type SearchResult } from '@carrel/shared';
+import {
+  PASSAGE_BOOK_PAGE_SIZE,
+  type BookSummary,
+  type SearchBooksQuery,
+  type SearchResult,
+} from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { editionInLibrary, inLibrary, partOfBook } from './access.js';
 import { summaryFromRow, summaryQuery, type SummaryRow } from './books.js';
 
 const START = '\u0001';
 const STOP = '\u0002';
+
+function bookMatch(ctx: PersonCtx, query: string, like: string) {
+  return ctx.sql`${inLibrary(ctx, 'b')} and (b.title ilike ${like}
+    or b.title % ${query} or ${query} <% b.title
+    or exists (select 1 from book_authors ba join authors a on a.id = ba.author_id
+               where ba.book_id = b.id and (a.name ilike ${like} or a.name % ${query} or ${query} <% a.name)))`;
+}
+
+const likeQuery = (query: string) => `%${query.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+
+/** Visibility for text and transcript hits, including the editions this viewer has hidden. */
+function passageVisible(ctx: PersonCtx, transcripts: boolean) {
+  return ctx.sql`${editionInLibrary(ctx, 'e')} and ${partOfBook(ctx, 'e')}
+    ${transcripts ? ctx.sql`` : ctx.sql`and s.start_ms is null`}`;
+}
+
+/** Every book matched by search, with no snippets and one summary per book. */
+export async function searchBooks(
+  ctx: PersonCtx,
+  options: SearchBooksQuery,
+): Promise<{ items: BookSummary[]; total: number }> {
+  const { sql } = ctx;
+  const q = options.q.trim();
+  if (!q) return { items: [], total: 0 };
+  const summaries = summaryQuery(
+    ctx,
+    sql`b.id in (select id from matches)`,
+    sql`lower(b.sort_title), b.id`,
+    Number(options.limit ?? 60),
+    Number(options.offset ?? 0),
+  );
+  const [result] = await sql<{ items: SummaryRow[]; total: number }[]>`
+    with matches as materialized (
+      select b.id from books b where ${bookMatch(ctx, q, likeQuery(q))}
+      union
+      select e.book_id from text_segments s join editions e on e.id = s.edition_id
+      where s.tsv @@ websearch_to_tsquery('english', ${q})
+        and ${passageVisible(ctx, options.transcripts === 'true')}
+    )
+    select (select count(*)::int from matches) as total,
+      coalesce((select json_agg(s order by lower(s.sort_title), s.id) from (${summaries}) s), '[]'::json) as items`;
+  return { items: result!.items.map(summaryFromRow), total: result!.total };
+}
 
 export function escapeHtml(s: string): string {
   return s
@@ -48,11 +96,9 @@ export async function search(
       ...(wantPassageBooks ? { passageBooks: [] } : {}),
     };
 
-  const like = `%${query.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+  const like = likeQuery(query);
   const bookFilter = opts.bookId ? sql`and e.book_id = ${opts.bookId}::uuid` : sql``;
-  // Only passages the viewer can open, and none of a file they hid.
-  const visible = sql`and ${editionInLibrary(ctx, 'e')} and ${partOfBook(ctx, 'e')}
-    ${opts.transcripts ? sql`` : sql`and s.start_ms is null`}`;
+  const visible = passageVisible(ctx, !!opts.transcripts);
   const passageOrder = opts.bookId
     ? sql`spine_index, para, edition_id, id`
     : sql`rank desc, edition_id, spine_index, para, id`;
@@ -91,10 +137,7 @@ export async function search(
                     from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), 0),
           case when b.title ilike ${like} then 1 else 0 end) as score
       from books b
-      where ${!opts.bookId} and ${inLibrary(ctx, 'b')} and (b.title ilike ${like}
-         or b.title % ${query} or ${query} <% b.title
-         or exists (select 1 from book_authors ba join authors a on a.id = ba.author_id
-                    where ba.book_id = b.id and (a.name ilike ${like} or a.name % ${query} or ${query} <% a.name)))
+      where ${!opts.bookId} and ${bookMatch(ctx, query, like)}
       order by score desc, b.sort_title, b.id
       limit 20
     ),
@@ -102,7 +145,7 @@ export async function search(
       select s.id, s.edition_id, s.spine_index, s.para, e.book_id,
              ${opts.bookId ? sql`0::real` : sql`ts_rank_cd(s.tsv, q.tsq)`} as rank
       from text_segments s join editions e on e.id = s.edition_id, q
-      where s.tsv @@ q.tsq ${bookFilter} ${visible}
+      where s.tsv @@ q.tsq ${bookFilter} and ${visible}
     ),
     hits as materialized (
       select h.*, row_number() over (order by ${passageOrder}) as position

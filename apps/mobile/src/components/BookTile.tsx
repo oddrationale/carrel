@@ -1,5 +1,4 @@
 import { sharedLine, type BookSummary } from '@carrel/client';
-import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
 
 import { useCoverSource } from '@/api/queries';
@@ -7,6 +6,8 @@ import { authorLine } from '@/lib/format';
 
 import { useTheme } from '@/theme/ThemeProvider';
 
+import { useBookPress } from './BookSelection';
+import { CheckBox } from './CheckBox';
 import { Cover } from './Cover';
 import { Icon } from './Icon';
 import { ProgressBar } from './ProgressBar';
@@ -17,19 +18,21 @@ export function BookTile({
   book,
   width,
   showProgress,
+  selectable = false,
 }: {
   book: BookSummary;
   width: number;
   showProgress?: boolean;
+  selectable?: boolean;
 }) {
   const cover = useCoverSource();
+  const { active, checked, props } = useBookPress(book, selectable);
   return (
     <Pressable
-      accessibilityRole="button"
+      {...props}
       accessibilityLabel={[book.title, authorLine(book.authors), sharedLine(book)]
         .filter(Boolean)
         .join(', ')}
-      onPress={() => router.push({ pathname: '/book/[id]', params: { id: book.id } })}
       style={{ width }}
       className="gap-2"
     >
@@ -42,6 +45,11 @@ export function BookTile({
         width={width}
         variant="shelf"
       />
+      {active && (
+        <View pointerEvents="none" className="absolute right-1 top-1 z-10 rounded-md bg-surface">
+          <CheckBox on={checked} />
+        </View>
+      )}
       {showProgress ? <ProgressBar value={book.progress?.fraction ?? 0} className="mt-1" /> : null}
       <View>
         <Text variant="caption" style={{ fontSize: 15, lineHeight: 20 }} numberOfLines={2}>

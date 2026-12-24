@@ -119,6 +119,14 @@ const server = createServer(async (req, res) => {
     if (path === '/api/v1/library/home')
       return json({ continue: [], recentlyAdded: [book(id)], total: 1, needsLookCount: 0 });
     if (path === '/api/v1/books') return json({ items: [book(id)], total: 1 });
+    if (path === '/api/v1/library/search-books') {
+      const limit = Number(url.searchParams.get('limit') ?? 60);
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      return json({
+        items: passageBooks.slice(offset, offset + limit),
+        total: passageBooks.length,
+      });
+    }
     if (path === '/api/v1/search') {
       const bookId = url.searchParams.get('bookId');
       const offset = Number(url.searchParams.get('passageBooksOffset') ?? 0);
@@ -387,10 +395,28 @@ try {
     ['0', '20', '40'],
   );
   assert.ok(urls().every((query) => !query.has('bookId')));
-  await bookLink(43).locator('..').getByRole('button', { name: 'Show passages' }).click();
+  await bookLink(43).locator('../..').getByRole('button', { name: 'Show passages' }).click();
   await search.getByText('An invented shore.', { exact: false }).waitFor();
   assert.equal(urls().at(-1)?.get('bookId'), 'passage-43');
   await search.context().close();
+
+  const selecting = await open('first');
+  await selecting.goto(origin + '/');
+  const tick = selecting
+    .locator('section[aria-labelledby="all-h"]')
+    .getByRole('button', { name: 'Select Book for first' });
+  await tick.focus();
+  await tick.press('Enter');
+  await selecting.getByTestId('selected-count').filter({ hasText: '1 selected' }).waitFor();
+  await selecting.getByTestId('library-search').fill('shore');
+  await selecting.getByRole('button', { name: 'Select all 43' }).click();
+  await selecting.getByTestId('selected-count').filter({ hasText: '44 selected' }).waitFor();
+  await selecting.getByRole('button', { name: 'Deselect Passage book 1', exact: true }).click();
+  await selecting.getByTestId('selected-count').filter({ hasText: '43 selected' }).waitFor();
+  await selecting.keyboard.press('Escape');
+  await selecting.getByTestId('selection-bar').waitFor({ state: 'hidden' });
+  assert.equal(await selecting.getByTestId('library-search').inputValue(), 'shore');
+  await selecting.context().close();
 } finally {
   holdMe = undefined;
   await browser.close();

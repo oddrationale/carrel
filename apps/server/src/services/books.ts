@@ -36,6 +36,7 @@ import {
   type Condition,
 } from './access.js';
 import { notFound } from '../lib/http.js';
+import { isHere } from './people.js';
 import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress.js';
 import { activeJobsForBook } from './sources.js';
 import { deckCounts, ensureDeck, ownDeckOf } from './study.js';
@@ -277,10 +278,12 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
     cont.map((r) => r.id),
   );
   const recent = await summaryQuery(ctx, null, sql`${addedAt(ctx)} desc, b.sort_title`, 20);
-  const [counts] = await sql<{ total: number; own: number; trashed: number }[]>`
+  const [counts] = await sql<{ total: number; own: number; trashed: number; others: boolean }[]>`
     select count(*) filter (where ${inLibrary(ctx, 'b')})::int as total,
       count(*) filter (where ${inLibrary(ctx, 'b')} and ${ownBook(ctx, 'b')})::int as own,
-      count(*) filter (where b.deleted_at is not null and ${ownBook(ctx, 'b')})::int as trashed from books b`;
+      count(*) filter (where b.deleted_at is not null and ${ownBook(ctx, 'b')})::int as trashed,
+      exists(select 1 from users u where u.id <> ${ctx.viewer.userId}::uuid and ${isHere(ctx, 'u')}) as others
+    from books b`;
   const sharing = await sql<{ id: string; name: string; bookCount: number }[]>`
     select u.id, u.name, count(*)::int as "bookCount" from books b join users u on u.id = b.owner_id
     where ${inLibrary(ctx, 'b')} and ${sharedBook(ctx, 'b')} group by u.id order by lower(u.name), u.id`;
@@ -294,6 +297,7 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
     trashCount: counts?.trashed ?? 0,
     ownCount: counts?.own ?? 0,
     sharing: [...sharing],
+    hasOtherPeople: counts?.others ?? false,
   };
 }
 

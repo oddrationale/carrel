@@ -1,6 +1,7 @@
 import {
   ApiError,
   bookListLetter,
+  loadBookPages,
   type BookSort,
   type BooksQuery,
   type BookSummary,
@@ -25,6 +26,8 @@ import {
   useInvalidateLibrary,
   useSharing,
 } from '@/api/queries';
+import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
+import { BookSelectionBar } from '@/components/BookSelectionBar';
 import { BookRow } from '@/components/BookRow';
 import { BookTile, tileHeight } from '@/components/BookTile';
 import { Button, IconButton } from '@/components/Button';
@@ -96,6 +99,8 @@ export default function BooksScreen() {
   const { view, sort } = prefs;
   const { client, session } = useSession();
   const sharing = useSharing();
+  const selection = useBookSelection();
+  useBookSelectionBack();
   // Of the shared books: everyone's, or one person's, when several people share.
   const [by, setBy] = useState<string>();
   const me = session?.user.id;
@@ -133,11 +138,9 @@ export default function BooksScreen() {
   const snack = useSnackbar();
   const invalidate = useInvalidateLibrary();
   const [shelfSheet, setShelfSheet] = useState<null | 'menu' | 'rename'>(null);
-  // Nobody without books of their own has any to share.
-  const canShare = !!sharing?.ownCount;
   const select = () => {
     setShelfSheet(null);
-    router.push({ pathname: '/select', params: { author, shelf } });
+    selection?.dispatch({ type: 'start' });
   };
   const addBooks = () =>
     router.push({ pathname: '/pick', params: { for: 'shelf', id: shelf!, name: title } });
@@ -209,7 +212,7 @@ export default function BooksScreen() {
     <View className="flex-1 bg-bg">
       <TopBar
         title={title ?? 'All books'}
-        onBack={() => router.back()}
+        onBack={() => (selection?.state.active ? selection.end() : router.back())}
         actions={
           <>
             <IconButton
@@ -217,13 +220,11 @@ export default function BooksScreen() {
               label={view === 'gallery' ? 'Show as a list' : 'Show as a gallery'}
               onPress={() => prefs.setView(view === 'gallery' ? 'list' : 'gallery')}
             />
-            {shelf || canShare ? (
-              <IconButton
-                icon="more"
-                label={shelf ? 'More for this shelf' : 'More for these books'}
-                onPress={() => setShelfSheet('menu')}
-              />
-            ) : null}
+            <IconButton
+              icon="more"
+              label={shelf ? 'More for this shelf' : 'More for these books'}
+              onPress={() => setShelfSheet('menu')}
+            />
           </>
         }
       />
@@ -268,6 +269,7 @@ export default function BooksScreen() {
       ) : (
         <View className="flex-1">
           <FlatList
+            extraData={selection?.state}
             ref={list}
             // The number of columns can't change on a mounted list.
             key={`${scope}-${view}-${columns}`}
@@ -281,9 +283,9 @@ export default function BooksScreen() {
               <View style={{ height: row }}>
                 {item ? (
                   view === 'list' ? (
-                    <BookRow book={item} />
+                    <BookRow book={item} selectable />
                   ) : (
-                    <BookTile book={item} width={tile} />
+                    <BookTile book={item} width={tile} selectable />
                   )
                 ) : (
                   <View
@@ -352,6 +354,18 @@ export default function BooksScreen() {
           ) : null}
         </View>
       )}
+      <BookSelectionBar
+        total={olderServer && allBooks.isPlaceholderData ? 0 : total}
+        shelf={
+          shelf ? { id: shelf, name: title ?? 'this shelf', bookCount: total ?? 0 } : undefined
+        }
+        bottom={insets.bottom}
+        all={(current) =>
+          olderServer && allBooks.data && !allBooks.isPlaceholderData
+            ? Promise.resolve(allBooks.data)
+            : loadBookPages((offset, limit) => client.books({ ...query, offset, limit }), current)
+        }
+      />
       <ChoiceSheet
         visible={sorting}
         onClose={() => setSorting(false)}
@@ -366,7 +380,7 @@ export default function BooksScreen() {
           onClose={() => setShelfSheet(null)}
           title={title ?? 'All books'}
         >
-          <SheetAction icon="people" label="Select books to share…" onPress={select} />
+          <SheetAction icon="check" label="Select" onPress={select} />
         </Sheet>
       )}
       {shelf ? (
@@ -385,9 +399,7 @@ export default function BooksScreen() {
               }}
             />
             <SheetAction icon="pencil" label="Rename" onPress={() => setShelfSheet('rename')} />
-            {canShare ? (
-              <SheetAction icon="people" label="Select books to share…" onPress={select} />
-            ) : null}
+            <SheetAction icon="check" label="Select" onPress={select} />
             <View className="mx-6 border-t border-border" />
             <SheetAction icon="trash" label="Delete shelf" danger onPress={deleteShelf} />
           </Sheet>

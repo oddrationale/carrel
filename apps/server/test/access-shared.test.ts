@@ -57,6 +57,29 @@ async function asSeenBy(as: typeof asOwner) {
 }
 
 describe('a shared book that someone else reads', () => {
+  it('returns search books only to people who can see them', async () => {
+    await ctx.sql`
+      insert into books (owner_id, shared_at, title, sort_title, norm_title, folder, cover_color)
+      select owner_id, shared_at, title, title, lower(title), 'Test/' || title, '#333'
+      from (values
+        (${ids.owner}::uuid, null::timestamptz, 'Tidepool by owner'),
+        (${ids.other}::uuid, null::timestamptz, 'Tidepool by member'),
+        (${ids.other}::uuid, now(), 'Tidepool shared')
+      ) b(owner_id, shared_at, title)`;
+    for (const [as, title] of [
+      [asOwner, 'Tidepool by owner'],
+      [asOther, 'Tidepool by member'],
+    ] as const) {
+      const seen = await as('GET', '/library/search-books?q=tidepool');
+      expect(seen.total).toBe(2);
+      expect(seen.items.map((book: { title: string }) => book.title)).toEqual([
+        title,
+        'Tidepool shared',
+      ]);
+      expect(await as('GET', '/library/home')).toMatchObject({ hasOtherPeople: true });
+    }
+  });
+
   it('indexes only the filtered books each person can see', async () => {
     await ctx.sql`
       insert into books (owner_id, shared_at, title, sort_title, norm_title, folder, cover_color)

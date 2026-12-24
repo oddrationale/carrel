@@ -1,5 +1,18 @@
-import type { BookSummary, CarrelClient, Passage } from '@carrel/client';
-import { useQueryClient } from '@tanstack/react-query';
+import {
+  ApiError,
+  loadBookPages,
+  PASSAGE_BOOK_PAGE_SIZE,
+  searchResultIds,
+  type BookSummary,
+  type CarrelClient,
+  type Passage,
+} from '@carrel/client';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -12,14 +25,19 @@ import {
   useSearch,
   useSharing,
 } from '@/api/queries';
+import { useBookPress, useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
+import { BookSelectionBar } from '@/components/BookSelectionBar';
+import { CheckBox } from '@/components/CheckBox';
 import { BookRow } from '@/components/BookRow';
 import { BookTile } from '@/components/BookTile';
-import { Button } from '@/components/Button';
+import { Button, IconButton } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { GroupLabel } from '@/components/ListRow';
 import { LargeTitleScreen } from '@/components/Screen';
+import { Sheet } from '@/components/Sheet';
+import { SheetAction } from '@/components/SheetAction';
 import { SearchField } from '@/components/SearchField';
 import { Snippet } from '@/components/Snippet';
 import { Text } from '@/components/Text';
@@ -54,7 +72,7 @@ function Shelf({
       contentContainerClassName="gap-3 px-4"
     >
       {books.map((b) => (
-        <BookTile key={b.id} book={b} width={width} showProgress={showProgress} />
+        <BookTile key={b.id} book={b} width={width} showProgress={showProgress} selectable />
       ))}
     </ScrollView>
   );
@@ -148,37 +166,47 @@ function PassageRow({ p, q }: { p: Passage; q: string }) {
 function BookPassages({
   bookId,
   title,
-  coverColor,
-  coverInk,
-  coverUrl,
-  coverAspect,
+  book,
   passages,
   total,
   q,
+  pending,
 }: {
   bookId: string;
   title: string;
-  coverColor?: string;
-  coverInk?: string;
-  coverUrl?: string;
-  coverAspect?: number;
+  book?: BookSummary;
   passages: Passage[];
   total: number;
   q: string;
+  pending: boolean;
 }) {
   const cover = useCoverSource();
+  const { client } = useSession();
+  const key = useQueryKey();
+  const detail = useQuery({
+    queryKey: [key, 'book', bookId],
+    queryFn: () => client.book(bookId),
+    enabled: !book && !pending,
+  });
+  const summary = book ?? detail.data;
+  const { props, active, checked } = useBookPress(summary, true);
   const [all, setAll] = useState(false);
   const more = useSearch(all ? q : '', bookId, 100, true);
   const list = all && more.data ? more.data.passages : passages;
   return (
     <View className="pb-2">
-      <View className="flex-row items-center gap-3 px-4 pb-1 pt-3">
+      <Pressable
+        {...props}
+        accessibilityLabel={title}
+        className="flex-row items-center gap-3 px-4 pb-1 pt-3"
+      >
+        {active && <CheckBox on={checked} />}
         <Cover
           title={title}
-          color={coverColor}
-          ink={coverInk}
-          source={cover(coverUrl ? `${coverUrl}&size=sm` : null)}
-          aspect={coverAspect}
+          color={summary?.coverColor}
+          ink={summary?.coverInk}
+          source={cover(summary?.coverUrl ? `${summary.coverUrl}&size=sm` : null)}
+          aspect={summary?.coverAspect}
           width={24}
           fit="center"
           variant="thumb"
@@ -186,7 +214,7 @@ function BookPassages({
         <Text variant="body-strong" numberOfLines={1} className="flex-1">
           {title}
         </Text>
-      </View>
+      </Pressable>
       {list.map((p) => (
         <PassageRow key={`${p.editionId}:${p.href}#${p.para}`} p={p} q={q} />
       ))}
@@ -205,37 +233,68 @@ function BookPassages({
   );
 }
 
-function SearchResults({ q }: { q: string }) {
-  const { data, isFetching, isError, refetch } = useSearch(q, undefined, 20, true);
+function useLibrarySearch(q: string) {
+  const { client } = useSession();
+  const key = useQueryKey();
+  return useInfiniteQuery({
+    queryKey: [key, 'search', q, 'pages'],
+    queryFn: ({ pageParam }) =>
+      client.search({ q, limit: 20, transcripts: 'true', passageBooksOffset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (_last, pages) => {
+      const next = pages.length * PASSAGE_BOOK_PAGE_SIZE;
+      return pages[0]?.passageBooks && next < pages[0].passageTotalsByBook.length
+        ? next
+        : undefined;
+    },
+    enabled: !!q,
+    placeholderData: keepPreviousData,
+  });
+}
+
+function SearchResults({ q, result }: { q: string; result: ReturnType<typeof useLibrarySearch> }) {
+  const pages = result.data?.pages;
+  const data = pages?.[0];
   const groups = useMemo(() => {
-    if (!data) return [];
-    const order: string[] = [];
-    const by = new Map<string, Passage[]>();
+    if (!data || !pages) return [];
+    const byBook = new Map<string, Passage[]>();
     for (const p of data.passages) {
-      if (!by.has(p.bookId)) {
-        by.set(p.bookId, []);
-        order.push(p.bookId);
-      }
-      by.get(p.bookId)!.push(p);
+      const list = byBook.get(p.bookId);
+      if (list) list.push(p);
+      else byBook.set(p.bookId, [p]);
     }
-    return order.map((id) => ({
+    const totals = new Map(data.passageTotalsByBook.map((hit) => [hit.bookId, hit.total]));
+    const summaries = new Map(data.books.map((book) => [book.id, book]));
+    const order = new Set<string>();
+    if (data.passageBooks) {
+      for (const page of pages) {
+        for (const book of page.passageBooks ?? []) {
+          order.add(book.id);
+          summaries.set(book.id, book);
+        }
+      }
+    } else {
+      for (const id of byBook.keys()) order.add(id);
+    }
+    return [...order].map((id) => ({
       id,
-      passages: by.get(id)!,
-      total: data.passageTotalsByBook.find((t) => t.bookId === id)?.total ?? by.get(id)!.length,
+      book: summaries.get(id),
+      passages: byBook.get(id) ?? [],
+      total: totals.get(id) ?? 0,
     }));
-  }, [data]);
-  if (isError && !data) {
+  }, [data, pages]);
+  if (result.isError && !data) {
     return (
       <View className="gap-3 px-4 pt-8">
         <Text variant="heading">Search didn’t work</Text>
         <Text muted>Check that your server is reachable, then try again.</Text>
-        <Button label="Try again" onPress={() => refetch()} />
+        <Button label="Try again" onPress={() => result.refetch()} />
       </View>
     );
   }
   if (!data) return <ActivityIndicator className="pt-10" />;
   const textTotal = data.passageTotalsByBook.reduce((n, t) => n + t.total, 0);
-  if (!data.books.length && !data.passages.length) {
+  if (!data.books.length && !textTotal) {
     return (
       <View className="gap-1 px-4 pt-8">
         <Text variant="heading">Nothing matches “{q}”</Text>
@@ -246,12 +305,12 @@ function SearchResults({ q }: { q: string }) {
     );
   }
   return (
-    <View style={{ opacity: isFetching ? 0.7 : 1 }}>
+    <View style={{ opacity: result.isPlaceholderData ? 0.7 : 1 }}>
       {data.books.length ? (
         <>
           <GroupLabel>{`Books · ${data.books.length}`}</GroupLabel>
           {data.books.map((b) => (
-            <BookRow key={b.id} book={b} />
+            <BookRow key={b.id} book={b} selectable />
           ))}
         </>
       ) : null}
@@ -260,24 +319,30 @@ function SearchResults({ q }: { q: string }) {
           <GroupLabel>
             {`${data.passages.some((p) => p.audioMs !== undefined) ? 'In the text and audio' : 'In the text'} · ${textTotal}`}
           </GroupLabel>
-          {groups.map((g) => {
-            const first = g.passages[0]!;
-            const book = data.books.find((b) => b.id === g.id);
-            return (
-              <BookPassages
-                key={g.id}
-                bookId={g.id}
-                title={first.bookTitle}
-                coverColor={book?.coverColor}
-                coverInk={book?.coverInk}
-                coverUrl={book?.coverUrl}
-                coverAspect={book?.coverAspect}
-                passages={g.passages}
-                total={g.total}
-                q={q}
+          {groups.map((g) => (
+            <BookPassages
+              key={`${q}:${g.id}`}
+              bookId={g.id}
+              title={g.book?.title ?? g.passages[0]?.bookTitle ?? ''}
+              book={g.book}
+              passages={g.passages}
+              total={g.total}
+              q={q}
+              pending={result.isPlaceholderData}
+            />
+          ))}
+          {result.hasNextPage ? (
+            <View className="px-4">
+              <Button
+                size="sm"
+                variant="text"
+                label="Show more books"
+                loading={result.isFetchingNextPage}
+                disabled={result.isPlaceholderData}
+                onPress={() => void result.fetchNextPage()}
               />
-            );
-          })}
+            </View>
+          ) : null}
         </>
       ) : null}
     </View>
@@ -291,8 +356,29 @@ export default function LibraryScreen() {
   const sharing = useSharing();
   const qc = useQueryClient();
   const key = useQueryKey();
+  const { client } = useSession();
+  const selection = useBookSelection();
+  useBookSelectionBack();
+  const [menu, setMenu] = useState(false);
   const [query, setQuery] = useState('');
   const q = useDebounced(query.trim(), 250);
+  const search = { q, transcripts: 'true' as const };
+  const result = useLibrarySearch(q);
+  const found = result.data?.pages[0];
+  const matching = useQuery({
+    queryKey: [key, 'search', q, 'selection'],
+    queryFn: () => client.searchBooks({ ...search, limit: 1 }),
+    enabled: !!q && !!selection?.state.active && !!found && !result.isPlaceholderData,
+    retry: (count, error) =>
+      count < 1 && !(error instanceof ApiError && error.code === 'server_too_old'),
+  });
+  const older = matching.error instanceof ApiError && matching.error.code === 'server_too_old';
+  const legacyIds = older && found ? searchResultIds(found) : undefined;
+  const count = q
+    ? result.isPlaceholderData
+      ? 0
+      : (matching.data?.total ?? legacyIds?.size ?? 0)
+    : (home.data?.total ?? 0);
   const shelfWidth = Math.floor((width - 32 - 24) / 3);
   const data = home.data;
   const [refreshing, setRefreshing] = useState(false);
@@ -306,109 +392,153 @@ export default function LibraryScreen() {
   };
 
   return (
-    <LargeTitleScreen
-      title="Library"
-      refreshing={refreshing}
-      onRefresh={refresh}
-      sticky={
-        <View className="pb-3">
-          <SearchField
-            value={query}
-            onChange={setQuery}
-            placeholder="Search books, authors and text"
+    <View className="flex-1 bg-bg">
+      <LargeTitleScreen
+        title="Library"
+        actions={
+          <IconButton icon="more" label="More for these books" onPress={() => setMenu(true)} />
+        }
+        refreshing={refreshing}
+        onRefresh={refresh}
+        sticky={
+          <View className="pb-3">
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              placeholder="Search books, authors and text"
+            />
+          </View>
+        }
+      >
+        <View className="flex-row flex-wrap gap-2 px-4 pb-2">
+          <Chip
+            label="All books"
+            onPress={() => router.push({ pathname: '/books', params: { title: 'All books' } })}
           />
+          {/* Once anything is shared, one can look at only that or only one's own. */}
+          {data?.hasOtherPeople !== false && sharing?.sharing.length ? (
+            <>
+              <Chip
+                label="Mine"
+                onPress={() =>
+                  router.push({
+                    pathname: '/books',
+                    params: { title: 'Your books', whose: 'mine' },
+                  })
+                }
+              />
+              <Chip
+                label="Shared"
+                onPress={() =>
+                  router.push({
+                    pathname: '/books',
+                    params: { title: 'Shared books', whose: 'shared' },
+                  })
+                }
+              />
+            </>
+          ) : null}
+          <Chip label="Shelves" onPress={() => router.push('/shelves')} />
+          <Chip label="Authors" onPress={() => router.push('/authors')} />
         </View>
-      }
-    >
-      <View className="flex-row flex-wrap gap-2 px-4 pb-2">
-        <Chip
-          label="All books"
-          onPress={() => router.push({ pathname: '/books', params: { title: 'All books' } })}
-        />
-        {/* Once anything is shared, one can look at only that or only one's own. */}
-        {sharing?.sharing.length ? (
+        {q ? (
           <>
-            <Chip
-              label="Mine"
-              onPress={() =>
-                router.push({ pathname: '/books', params: { title: 'Your books', whose: 'mine' } })
-              }
-            />
-            <Chip
-              label="Shared"
-              onPress={() =>
-                router.push({
-                  pathname: '/books',
-                  params: { title: 'Shared books', whose: 'shared' },
-                })
-              }
-            />
+            <SearchResults q={q} result={result} />
+            {matching.isError && !older ? (
+              <Button
+                size="sm"
+                variant="text"
+                label="Try loading the result count again"
+                onPress={() => void matching.refetch()}
+              />
+            ) : null}
+          </>
+        ) : home.isLoading ? (
+          <ActivityIndicator className="pt-10" />
+        ) : home.isError && !data ? (
+          <View className="gap-3 px-4 pt-8">
+            <Text variant="heading">Couldn’t load your library</Text>
+            <Text muted>Check that your server is reachable, then pull to refresh.</Text>
+            <Button label="Try again" onPress={() => home.refetch()} />
+          </View>
+        ) : data && data.total === 0 ? (
+          <View className="gap-1 px-4 pt-8">
+            <Text variant="heading">Your library is empty</Text>
+            {data.trashCount ? (
+              <>
+                <Text muted>
+                  {data.trashCount === 1 ? '1 book is' : `${data.trashCount} books are`} in the
+                  trash.
+                </Text>
+                <View className="pt-3">
+                  <Button label="Open the trash" onPress={() => router.push('/trash')} />
+                </View>
+              </>
+            ) : (
+              <>
+                <Text muted>
+                  {runsServer
+                    ? 'Add EPUBs, PDFs or audiobooks that you have, or put them in a watched folder on your server.'
+                    : 'Add EPUBs, PDFs or audiobooks that you have.'}
+                </Text>
+                <View className="pt-3">
+                  <Button label="Add books" onPress={() => router.push('/sources')} />
+                </View>
+              </>
+            )}
+          </View>
+        ) : data ? (
+          <>
+            {data.continue.length ? (
+              <>
+                <SectionHeader title="Continue" />
+                <Shelf books={data.continue} width={shelfWidth} showProgress />
+              </>
+            ) : null}
+            {data.recentlyAdded.length ? (
+              <>
+                <SectionHeader
+                  title="Recently added"
+                  action={`All ${data.total}`}
+                  onAction={() =>
+                    router.push({ pathname: '/books', params: { title: 'All books' } })
+                  }
+                />
+                <Shelf books={data.recentlyAdded} width={shelfWidth} />
+              </>
+            ) : null}
+            {sharing?.ownCount === 0 ? (
+              <Text variant="caption" muted className="px-4 pt-6">
+                Books that people here share show up in your library. You can add your own too,
+                under Settings → Add books. Only you see those, until you share them.
+              </Text>
+            ) : null}
           </>
         ) : null}
-        <Chip label="Shelves" onPress={() => router.push('/shelves')} />
-        <Chip label="Authors" onPress={() => router.push('/authors')} />
-      </View>
-      {q ? (
-        <SearchResults q={q} />
-      ) : home.isLoading ? (
-        <ActivityIndicator className="pt-10" />
-      ) : home.isError && !data ? (
-        <View className="gap-3 px-4 pt-8">
-          <Text variant="heading">Couldn’t load your library</Text>
-          <Text muted>Check that your server is reachable, then pull to refresh.</Text>
-          <Button label="Try again" onPress={() => home.refetch()} />
-        </View>
-      ) : data && data.total === 0 ? (
-        <View className="gap-1 px-4 pt-8">
-          <Text variant="heading">Your library is empty</Text>
-          {data.trashCount ? (
-            <>
-              <Text muted>
-                {data.trashCount === 1 ? '1 book is' : `${data.trashCount} books are`} in the trash.
-              </Text>
-              <View className="pt-3">
-                <Button label="Open the trash" onPress={() => router.push('/trash')} />
-              </View>
-            </>
-          ) : (
-            <>
-              <Text muted>
-                {runsServer
-                  ? 'Add EPUBs, PDFs or audiobooks that you have, or put them in a watched folder on your server.'
-                  : 'Add EPUBs, PDFs or audiobooks that you have.'}
-              </Text>
-              <View className="pt-3">
-                <Button label="Add books" onPress={() => router.push('/sources')} />
-              </View>
-            </>
-          )}
-        </View>
-      ) : data ? (
-        <>
-          {data.continue.length ? (
-            <>
-              <SectionHeader title="Continue" />
-              <Shelf books={data.continue} width={shelfWidth} showProgress />
-            </>
-          ) : null}
-          {data.recentlyAdded.length ? (
-            <>
-              <SectionHeader
-                title="Recently added"
-                action={`All ${data.total}`}
-                onAction={() => router.push({ pathname: '/books', params: { title: 'All books' } })}
-              />
-              <Shelf books={data.recentlyAdded} width={shelfWidth} />
-            </>
-          ) : null}
-          {sharing?.ownCount === 0 ? (
-            <Text variant="caption" muted className="px-4 pt-6">
-              Books that people here share show up in your library. You can add your own too, under
-              Settings → Add books. Only you see those, until you share them.
-            </Text>
-          ) : null}
-        </>
-      ) : null}
-    </LargeTitleScreen>
+      </LargeTitleScreen>
+      <BookSelectionBar
+        total={count}
+        all={async (current) => {
+          const every = () =>
+            loadBookPages((offset, limit) => client.books({ offset, limit }), current);
+          if (!q) return every();
+          if (legacyIds) return (await every()).filter((book) => legacyIds.has(book.id));
+          return loadBookPages(
+            (offset, limit) => client.searchBooks({ ...search, offset, limit }),
+            current,
+          );
+        }}
+      />
+      <Sheet visible={menu} title="Library" onClose={() => setMenu(false)}>
+        <SheetAction
+          icon="check"
+          label="Select"
+          onPress={() => {
+            setMenu(false);
+            selection?.dispatch({ type: 'start' });
+          }}
+        />
+      </Sheet>
+    </View>
   );
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/oddrationale/carrel/compare/v0.10.0...v0.10.1) (2026-12-24)
+
+
+### Fixed
+
+* **android:** Audiobooks go on when the connection is back ([#178](https://github.com/oddrationale/carrel/issues/178)) ([a03e13e](https://github.com/oddrationale/carrel/commit/a03e13e4b89c280cf9a6a0b674d8382b6e67f8d6))
+
 ## [0.10.0](https://github.com/oddrationale/carrel/compare/v0.9.0...v0.10.0) (2026-12-24)
 
 

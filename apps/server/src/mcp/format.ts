@@ -1,5 +1,5 @@
 /** How the MCP tools write things down: short plain text with ids, sized for a model. */
-import type { BookSummary, Edition, Provenance } from '@carrel/shared';
+import type { BookSummary, Edition, Provenance, Shelf } from '@carrel/shared';
 import {
   derivedKindLabel,
   editionName,
@@ -36,6 +36,31 @@ export function bookLine(b: BookSummary): string {
     ? ` · ${b.progress.kind === 'ebook' ? 'reading' : 'listening'}, ${percent(b.progress.fraction)} (${b.progress.label})`
     : '';
   return `- “${b.title}” by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place}${sharingOf(b) ? ` · ${sharingOf(b)}` : ''} · book_id: ${b.id}`;
+}
+
+/** Shelves, and which library they are in. */
+export function shelfLines(shelves: Shelf[]): string {
+  const list = (title: string, some: Shelf[]) =>
+    some.length
+      ? `${title}\n${some
+          .map(
+            (s) =>
+              `- ${s.name} (${count(s.bookCount, 'book')})${s.madeBy ? ` · made by ${s.madeBy.name}` : ''}${s.canChange ? '' : ' · the user can’t rename or delete it'} · shelf_id: ${s.id}`,
+          )
+          .join('\n')}`
+      : '';
+  return [
+    list(
+      'The user’s own shelves, which only they see:',
+      shelves.filter((s) => !s.shared),
+    ),
+    list(
+      'Shelves of the shared library, which everyone on this server sees:',
+      shelves.filter((s) => s.shared),
+    ),
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 const withCost = (s: string, p: Provenance | undefined): string =>

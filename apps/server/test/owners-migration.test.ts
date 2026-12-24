@@ -158,6 +158,7 @@ describe('migration 0014', () => {
       trashCount: 0,
       ownCount: 0,
       sharing: [],
+      hasOtherPeople: true,
     });
     expect(await listShelves(later)).toEqual([]);
     expect(await getSettings(later)).toEqual(DEFAULT_SETTINGS);

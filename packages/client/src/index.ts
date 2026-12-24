@@ -428,7 +428,9 @@ export function createClient(opts: ClientOptions) {
     emptyTrash: () => del<EmptyTrashResponse>('/trash'),
     authors: () => get<AuthorsResponse>('/authors'),
     shelves: () => get<ShelvesResponse>('/shelves'),
-    createShelf: (name: string) => post<Shelf>('/shelves', { name }),
+    /** With `shared`, a shelf of the shared library (servers from level 11). */
+    createShelf: (name: string, shared = false) =>
+      post<Shelf>('/shelves', { name, ...(shared ? { shared } : {}) }),
     renameShelf: (id: string, name: string) => patch<Shelf>(`/shelves/${enc(id)}`, { name }),
     deleteShelf: (id: string) => del<OkResponse>(`/shelves/${enc(id)}`),
     addToShelf: (shelfId: string, bookId: string) =>

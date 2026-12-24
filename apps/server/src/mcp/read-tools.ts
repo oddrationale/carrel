@@ -28,6 +28,7 @@ import {
   authorsOf,
   bookLine,
   sharingOf,
+  shelfLines,
   clock,
   count,
   editionLine,
@@ -91,9 +92,7 @@ export function registerReadTools(env: ToolEnv) {
           : '\nNothing in progress.',
         `\nRecently added:\n${home.recentlyAdded.slice(0, 8).map(bookLine).join('\n') || 'Nothing yet.'}`,
         `\nFlashcards due today: ${study.due}`,
-        shelves.length
-          ? `\nShelves:\n${shelves.map((s) => `- ${s.name} (${count(s.bookCount, 'book')}) · shelf_id: ${s.id}`).join('\n')}`
-          : '',
+        shelves.length ? `\n${shelfLines(shelves)}` : '',
       ]
         .filter(Boolean)
         .join('\n');
@@ -198,7 +197,12 @@ export function registerReadTools(env: ToolEnv) {
               .join('\n')}`
           : '\nNo summaries or notes yet.',
         `\nFlashcards: ${b.deck.total} (${b.deck.due} due) · deck_id: ${b.deck.id}`,
-        b.shelves.length ? `Shelves: ${b.shelves.map((s) => s.name).join(', ')}` : '',
+        b.shelves.length
+          ? `On the user’s own shelves: ${b.shelves.map((s) => s.name).join(', ')}`
+          : '',
+        b.sharedShelves?.length
+          ? `On shelves of the shared library: ${b.sharedShelves.map((s) => s.name).join(', ')}`
+          : '',
         b.jobs.length
           ? `Running now: ${b.jobs.map((j) => `${j.label} (job_id: ${j.id})`).join('; ')}`
           : '',
@@ -405,13 +409,12 @@ export function registerReadTools(env: ToolEnv) {
     'list_shelves',
     {
       title: 'List shelves',
-      description: 'The user’s shelves. List a shelf’s books with list_books and its shelf_id.',
+      description:
+        'The user’s own shelves, which only they see, and those of the shared library, which everyone on the server sees. ' +
+        'List a shelf’s books with list_books and its shelf_id.',
       input: z.object({}),
     },
-    async () =>
-      (await listShelves(ctx))
-        .map((s) => `- ${s.name} (${count(s.bookCount, 'book')}) · shelf_id: ${s.id}`)
-        .join('\n') || 'No shelves yet.',
+    async () => shelfLines(await listShelves(ctx)) || 'No shelves yet.',
   );
 
   readTool(

@@ -68,7 +68,7 @@ import {
   renameShelf,
   listAuthors,
   listNeedsLook,
-  listShelves,
+  shelvesForApp,
   patchBook,
   removeFromShelf,
   resolveNeedsLook,
@@ -203,26 +203,35 @@ export function apiRoutes() {
       method: 'get',
       path: '/shelves',
       tags: ['shelves'],
+      description:
+        'The person’s own shelves, which only they see (`items`), and those of the shared library, which ' +
+        'everyone on this server sees (`shared`). Only shared books show and count on a shared shelf.',
       responses: { 200: json(ShelvesResponse), ...errors },
     }),
-    async (c) => c.json({ items: await listShelves(ctxOf(c)) }, 200),
+    async (c) => c.json(await shelvesForApp(ctxOf(c)), 200),
   );
   r.openapi(
     route(WRITE, {
       method: 'post',
       path: '/shelves',
       tags: ['shelves'],
+      description: 'Make a shelf of one’s own or, with `shared`, one of the shared library.',
       request: bodyOf(CreateShelfRequest),
       responses: { 200: json(Shelf), ...errors },
     }),
-    async (c) => c.json(await createShelf(ctxOf(c), c.req.valid('json').name), 200),
+    async (c) => {
+      const { name, shared } = c.req.valid('json');
+      return c.json(await createShelf(ctxOf(c), name, shared), 200);
+    },
   );
   r.openapi(
     route(IN_APP, {
       method: 'patch',
       path: '/shelves/{id}',
       tags: ['shelves'],
-      description: 'Rename a shelf.',
+      description:
+        'Rename a shelf: one’s own, or a shared one that this person made. Whoever runs the server can rename every ' +
+        'shared shelf. For others it’s a 403.',
       request: { params: IdParam, ...bodyOf(PatchShelfRequest) },
       responses: { 200: json(Shelf), ...errors },
     }),
@@ -234,6 +243,8 @@ export function apiRoutes() {
       method: 'delete',
       path: '/shelves/{id}',
       tags: ['shelves'],
+      description:
+        'Delete a shelf. Its books stay. Who may is as for renaming; a shared one is gone for everyone.',
       request: { params: IdParam },
       responses: { 200: json(OkResponse), ...errors },
     }),
@@ -247,6 +258,8 @@ export function apiRoutes() {
       method: 'post',
       path: '/shelves/{id}/books',
       tags: ['shelves'],
+      description:
+        'Put a book on a shelf. On a shared shelf anyone can, but only a shared book: otherwise it’s a 409, `not_shared`.',
       request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
       responses: { 200: json(OkResponse), ...errors },
     }),

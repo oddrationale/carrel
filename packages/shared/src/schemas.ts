@@ -302,7 +302,10 @@ export const BookDetail = BookSummary.extend({
   series: z.object({ name: z.string(), index: z.number().optional() }).optional(),
   editions: z.array(Edition),
   tags: z.array(z.string()),
+  /** One's own shelves that it is on. */
   shelves: z.array(z.object({ id, name: z.string() })),
+  /** Addition: shelves of the shared library that it is on. Only a shared book is on any. */
+  sharedShelves: z.array(z.object({ id, name: z.string() })).optional(),
   reading: Progress.optional(),
   listening: Progress.optional(),
   jump: Jump.optional(),
@@ -882,11 +885,31 @@ export const AuthorsResponse = z.object({
   items: z.array(z.object({ id, name: z.string(), bookCount: z.number() })),
 });
 
-export const Shelf = z.object({ id, name: z.string(), bookCount: z.number() });
-export const ShelvesResponse = z.object({ items: z.array(Shelf) });
-export const CreateShelfRequest = z.object({ name: z.string().trim().min(1).max(200) });
+export const Shelf = z.object({
+  id,
+  name: z.string(),
+  bookCount: z.number(),
+  /** Addition: it is the shared library's, and everyone on this server sees it. */
+  shared: z.boolean().optional(),
+  /** Addition: who made a shared shelf, when it's someone else. */
+  madeBy: Sharer.optional(),
+  /** Addition: whether this person can rename and delete it. (They can put books on every shelf they see.) */
+  canChange: z.boolean().optional(),
+});
+export const ShelvesResponse = z.object({
+  /** One's own shelves. */
+  items: z.array(Shelf),
+  /** Addition: the shared library's shelves. */
+  shared: z.array(Shelf).optional(),
+});
+const shelfName = z.string().trim().min(1).max(200);
+export const CreateShelfRequest = z.object({
+  name: shelfName,
+  /** Addition: make it a shelf of the shared library, which everyone on this server sees. */
+  shared: z.boolean().optional(),
+});
 /** Addition: rename a shelf. */
-export const PatchShelfRequest = CreateShelfRequest;
+export const PatchShelfRequest = z.object({ name: shelfName });
 /** Addition: let everyone on this server see books of one's own, or keep them to oneself again. */
 export const ShareBooksRequest = z.object({
   bookIds: z.array(z.string().uuid().toLowerCase()).min(1).max(500),

@@ -550,13 +550,17 @@ export const shelves = pgTable(
   'shelves',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Whose it is. Null: it's the shared library's, and everyone sees it. */
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    /** Who made a shelf of the shared library. Null once they are gone: the shelf stays. */
+    madeBy: uuid('made_by').references(() => users.id, { onDelete: 'set null' }),
     name: text('name').notNull(),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
-  (t) => [index('shelves_user_idx').on(t.userId)],
+  (t) => [
+    index('shelves_user_idx').on(t.userId),
+    check('shelves_one_library_check', sql`${t.userId} is null or ${t.madeBy} is null`),
+  ],
 );
 
 export const shelfBooks = pgTable(

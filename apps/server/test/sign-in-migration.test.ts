@@ -1,6 +1,7 @@
 /**
  * Migrations 0016, which adds the table of one-time codes, 0017, which adds what email needs to it and to
- * accounts, and 0018, which adds what several people need: nothing else changes, also when they stop, and back.
+ * accounts, 0018, which adds what several people need, and 0019, which lets the shared library have shelves: nothing
+ * else changes, also when they stop, and back.
  */
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -267,5 +268,88 @@ describe('0018', () => {
     await expect(db.sql`update users set removed_at = now() where role = 'owner'`).rejects.toThrow(
       'users_owner_stays_check',
     );
+  });
+});
+
+describe('0019', () => {
+  beforeEach(() => to(18));
+
+  it('leaves every shelf someone’s own, and changes nothing else', async () => {
+    const [before, had] = [await allRows(db.sql), await columns()];
+    await to(19);
+    const after = await allRows(db.sql);
+    expect(after.shelves!.length).toBeGreaterThan(1);
+    for (const s of after.shelves as Record<string, unknown>[]) {
+      expect(s.made_by).toBeNull();
+      expect(s.user_id).toBe(OLD.first);
+      delete s.made_by;
+    }
+    expect(after).toEqual(before);
+    const own = { table_name: 'shelves', column_name: 'user_id' };
+    expect((await columns()).filter((c) => c.column_name !== 'made_by')).toEqual(
+      had.map((c) =>
+        c.table_name === own.table_name && c.column_name === own.column_name
+          ? { ...own, is_nullable: 'YES' }
+          : c,
+      ),
+    );
+    await expect(
+      db.sql`update shelves set made_by = user_id where user_id is not null`,
+    ).rejects.toThrow('shelves_one_library_check');
+    expect(await signedIn()).toBe(200);
+  });
+
+  it('changes nothing when it stops at its end, and goes through the next time', async () => {
+    const [before, had, count] = [await allRows(db.sql), await columns(), await applied()];
+    const broken = path.join(root, 'broken-19');
+    cpSync(config.migrationsDir, broken, { recursive: true });
+    const file = path.join(broken, '0019_shared_shelves.sql');
+    writeFileSync(file, `${readFileSync(file, 'utf8')}\n--> statement-breakpoint\nSELECT 1 / 0;`);
+    await expect(runMigrations(url, broken)).rejects.toThrow();
+    expect(await allRows(db.sql)).toEqual(before);
+    expect(await columns()).toEqual(had);
+    expect(await applied()).toBe(count);
+    await to(19);
+    expect(await applied()).toBe(count + 1);
+  });
+
+  it('works with what an older version asks, which doesn’t find the shared shelves', async () => {
+    await to(19);
+    const [s] = await db.sql<{ id: string }[]>`
+      insert into shelves (made_by, name) values (${OLD.first}, 'For everyone') returning id`;
+    await db.sql`insert into shelf_books (shelf_id, book_id) values (${s!.id}, ${OLD.whale})`;
+    // (Its questions, as they were in 0.8.0.)
+    const names = await db.sql`
+      select s.name from shelves s where (s.user_id = ${OLD.first}::uuid) order by lower(s.name)`;
+    expect(names.map((r) => r.name)).toEqual(['Empty', 'Sea stories']);
+    await db.sql`insert into shelves (user_id, name) values (${OLD.first}::uuid, 'New')`;
+    expect(
+      await db.sql`select 1 from shelves s where s.id = ${s!.id}::uuid and (s.user_id = ${OLD.first}::uuid)`,
+    ).toHaveLength(0);
+  });
+
+  it('can be taken back, before the one before it, and done again', async () => {
+    const [before, had, count] = [await allRows(db.sql), await columns(), await applied()];
+    await to(19);
+    // One whose maker is here, and one whose maker is gone: each becomes someone's own.
+    await db.sql`insert into shelves (made_by, name) values (${OLD.later}, 'Theirs'), (null, 'Left behind')`;
+    await expect(undo('0018.sql')).rejects.toThrow('0019');
+    expect(await applied()).toBe(count + 1);
+    await undo('0019.sql');
+    expect(
+      await db.sql`select name, user_id from shelves where name in ('Theirs', 'Left behind') order by name`,
+    ).toEqual([
+      { name: 'Left behind', user_id: OLD.first },
+      { name: 'Theirs', user_id: OLD.later },
+    ]);
+    await db.sql`delete from shelves where name in ('Theirs', 'Left behind')`;
+    expect(await allRows(db.sql)).toEqual(before);
+    expect(await columns()).toEqual(had);
+    expect(await applied()).toBe(count);
+    await undo('0018.sql');
+    expect(await applied()).toBe(count - 1);
+    await to(19);
+    expect(await applied()).toBe(count + 1);
+    expect(await signedIn()).toBe(200);
   });
 });

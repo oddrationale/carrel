@@ -17,6 +17,7 @@ import {
   changeEdition,
   either,
   seeEdition,
+  sharedShelf,
 } from './access.js';
 import { badRequest } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
@@ -59,6 +60,9 @@ async function stopSharing(
     if (!book.shared_at) return { to: null, kept: [] };
     const to = await audienceOfBook(now, id);
     await tx`update books set shared_at = null where id = ${id}::uuid`;
+    // (Also those that whoever owns the book put it on. Sharing it again doesn't put it back.)
+    await tx`delete from shelf_books sb using shelves s
+      where s.id = sb.shelf_id and sb.book_id = ${id}::uuid and ${sharedShelf(now, 's')}`;
     return { to, kept: await keepOwn(tx, moves, book) };
   });
   if (done.to)

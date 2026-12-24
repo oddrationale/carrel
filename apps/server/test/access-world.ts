@@ -190,8 +190,9 @@ export const WHOSE: Record<string, string> = {
   user_books: 't.user_id',
   derived_items: byDerived('t'),
   derived_versions: `select ${byDerived('i')} from derived_items i where i.id = t.item_id`,
-  shelves: 't.user_id',
-  shelf_books: 'select s.user_id from shelves s where s.id = t.shelf_id',
+  // (One of the shared library is whoever made it's.)
+  shelves: 'coalesce(t.user_id, t.made_by)',
+  shelf_books: 'select coalesce(s.user_id, s.made_by) from shelves s where s.id = t.shelf_id',
   progress: 't.user_id',
   decks: 't.owner_id',
   cards: 'select d.owner_id from decks d where d.id = t.deck_id',

@@ -17,6 +17,7 @@ import {
   ownBook,
   ownDerived,
   sharedBook,
+  sharedShelf,
   within,
 } from './access.js';
 import { READ_ALONG, TRANSCRIPT, type StoredWasBook } from '../db/schema.js';
@@ -196,9 +197,15 @@ export async function mergeBooks(
     await moveDecks(tx, fromBookId, intoBookId);
     await moveJobs(tx, fromBookId, intoBookId);
     // A workbook's shelf isn't the book's.
-    if (as === 'full')
-      await tx`insert into shelf_books (shelf_id, book_id) select shelf_id, ${intoBookId}::uuid from shelf_books
-        where book_id = ${fromBookId}::uuid on conflict do nothing`;
+    if (as === 'full') {
+      // (One that is being deleted is gone after this, with what was on it.)
+      await tx`select 1 from shelves where id in (select shelf_id from shelf_books where book_id = ${fromBookId}::uuid)
+        order by id for key share`;
+      await tx`insert into shelf_books (shelf_id, book_id) select s.id, ${intoBookId}::uuid
+        from shelf_books sb join shelves s on s.id = sb.shelf_id
+        where sb.book_id = ${fromBookId}::uuid and (${!!locked.get(intoBookId)!.shared_at} or not ${sharedShelf(ctx, 's')})
+        on conflict do nothing`;
+    }
     await tx`update needs_look set status = 'resolved', resolved_at = now()
       where status = 'open' and (book_id = ${fromBookId}::uuid or candidate_book_id = ${fromBookId}::uuid)`;
     await tx`delete from books where id = ${fromBookId}::uuid`;

@@ -20,8 +20,10 @@ describe('the parts that CI runs the tests in', () => {
     expect(inParts([...files].reverse(), 4)).toEqual(inParts(files, 4));
   });
 
-  it('take about as long', () => {
-    const times = inParts(files, 4).map((part) => part.reduce((sum, f) => sum + secondsOf(f), 0));
+  it.each([4, 5])('take about as long, in %i', (count) => {
+    const times = inParts(files, count).map((part) =>
+      part.reduce((sum, f) => sum + secondsOf(f), 0),
+    );
     expect(Math.max(...times) - Math.min(...times)).toBeLessThan(10);
   });
 });

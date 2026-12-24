@@ -11,6 +11,7 @@ import { createApp } from '../src/api/app.js';
 import { PreviewRequest } from '@carrel/shared';
 import { API } from '../src/api/needs.js';
 import { loadConfig } from '../src/config.js';
+import { callFirst } from '../src/mcp/agree.js';
 import { toolNeeds, type ToolEnv } from '../src/mcp/env.js';
 import { registerBookTools } from '../src/mcp/book-tools.js';
 import { registerReadTools } from '../src/mcp/read-tools.js';
@@ -351,7 +352,7 @@ describe('agent tools that can’t be undone or that others notice', () => {
       'set_edition_sharing',
     ]);
     for (const [name, s] of asks) {
-      expect(s.description, name).toMatch(/[Ff]irst tell the user .*wait for their yes/);
+      expect(s.description, name).toContain(callFirst);
       expect(s.description, name).toMatch(/undo|undone/);
       expect(Object.keys(s.inputSchema.shape), name).toContain('code');
       expect(s.annotations.destructiveHint, name).toBe(true);

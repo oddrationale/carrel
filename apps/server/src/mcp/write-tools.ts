@@ -53,6 +53,7 @@ import { badRequest, notFound } from '../lib/http.js';
 import { addedText, laterChapters, whoSees } from './added.js';
 import {
   agreedCode,
+  callFirst,
   askAboutChapters,
   askAboutJoining,
   askAboutSeparating,
@@ -349,8 +350,8 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Delete a shelf',
       description:
         'Delete a shelf. The books on it stay in the library. ' +
-        'First tell the user the shelf’s name and how many books are on it (list_shelves has both), and wait for their yes. ' +
-        'A shelf of the shared library is gone for everyone on the server, so then nothing is done until the user agreed to that; it takes that the user made it or runs the server. ' +
+        'One of the user’s own goes at once: first tell them its name and how many books are on it (list_shelves has both), and wait for their yes. ' +
+        `One of the shared library is gone for everyone on the server, and only the user who made it or runs the server can delete it. ${callFirst} ` +
         'To take some books off and keep the shelf, use remove_from_shelf.',
       input: z.object({ shelf_id: shelfId, code: agreedCode }),
       annotations: { ...REPLACES, idempotentHint: true },

@@ -479,7 +479,7 @@ describe('agents', () => {
     const ask = async (shared: boolean) =>
       agentSays(owner, 'set_book_sharing', { book_ids, shared }).catch(String);
     expect(await ask(true)).toContain(
-      `Nothing was changed. Tell the user this first, and wait for their yes:\n\nShare “${DAYS} by ${MARK} Author”?\n` +
+      `Nothing was changed. Stop here: show the user this, and wait for their answer.\n\nShare “${DAYS} by ${MARK} Author”?\n` +
         [
           ...sharingWords([{ title: `${DAYS} by ${MARK} Author` }], true).text,
           STAYS_WITH_THEM,

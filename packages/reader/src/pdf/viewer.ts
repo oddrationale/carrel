@@ -1,5 +1,5 @@
 import type { ReaderTheme, TapEvent } from '../types.js';
-import { MAX_ZOOM, MIN_ZOOM, PdfLayout, type Size } from './layout.js';
+import { MAX_ZOOM, MIN_ZOOM, PdfLayout, type Size, TALLEST } from './layout.js';
 import { type PageContext, PdfPage } from './page.js';
 import { type PdfPlace, fractionOf } from './place.js';
 import { pdfCss } from './styles.js';
@@ -8,8 +8,6 @@ import type { PdfFit, PdfZoomEvent } from './types.js';
 /** Two taps closer together than this are a double tap. */
 const DOUBLE_TAP_MS = 280;
 const DOUBLE_TAP_ZOOM = 2.5;
-/** Browsers can't lay out anything much taller than this. */
-const TALLEST = 15_000_000;
 /** Scrolling faster than this many screens a second: pages would be gone before they are drawn. */
 const FLING = 4;
 
@@ -24,14 +22,17 @@ export interface ViewerOptions extends Pick<
   /** Not given: as wide as the screen, but not wider than is comfortable. */
   fit?: PdfFit;
   small: boolean;
-  /** The reader moved. */
-  onMove(): void;
+  /**
+   * The person moved: scrolled, or went somewhere. Zooming isn't moving. `rest`: it is what was left of a
+   * scroll from before `halt`.
+   */
+  onMove(rest?: boolean): void;
   /** The pages were laid out again, so another one may be in view, without the reader moving. */
   onArrange(): void;
   onTap(e: TapEvent): void;
   onZoom(e: PdfZoomEvent): void;
-  /** Nothing is being drawn and nothing waits for it. */
-  onIdle(): void;
+  /** Between two things to draw. `idle`: nothing is left to draw. */
+  onBreak(idle: boolean): void;
 }
 
 const isSelecting = () => {
@@ -54,6 +55,11 @@ export class PdfViewer {
    * the zoom and the pages above change under it, and none of that is the reader moving.
    */
   #place: PdfPlace = { page: 1, y: 0 };
+  /**
+   * How far they have read: where they last scrolled or went. Zooming or another fit can put something else
+   * at the top of the screen, but nobody has read on (or back) by that.
+   */
+  #reading = { place: this.#place, end: false, page: 1 };
   /** Where the scroll position was put for it. */
   #put = 0;
   /** Only the fit was chosen, so the zoom follows the screen. */
@@ -62,6 +68,9 @@ export class PdfViewer {
   #busy = false;
   #drawing: PdfPage | null = null;
   #lastScroll = { top: 0, at: 0 };
+  /** When a key last made it scroll. */
+  #pushedAt = 0;
+  #restUntil = 0;
   #speed = 0;
   #retry: ReturnType<typeof setTimeout> | undefined;
   #tapTimer: ReturnType<typeof setTimeout> | undefined;
@@ -77,10 +86,12 @@ export class PdfViewer {
       look: opts.look,
       onDest: opts.onDest,
       onAction: opts.onAction,
+      maxDensity: opts.small ? 2 : 3,
       maxPixels: opts.small ? 4_000_000 : 8_000_000,
+      maxDetailPixels: opts.small ? 4_000_000 : 16_000_000,
       thrifty: opts.small,
       onSize: (page, size) => {
-        if (this.layout.learn(page, size)) this.#arrange();
+        this.#learnInView(page, size);
       },
     };
     this.layout = new PdfLayout(opts.pageCount, opts.size);
@@ -131,23 +142,50 @@ export class PdfViewer {
 
   // ---- places
 
+  /** Where they are in the book. */
   get place(): PdfPlace {
-    return this.#place;
-  }
-
-  /** At the very end: nothing is left below. */
-  get atEnd(): boolean {
-    const { scrollTop, clientHeight } = this.el;
-    return scrollTop > 0 && scrollTop + clientHeight >= this.layout.height - 4;
+    return this.#reading.place;
   }
 
   get fraction(): number {
-    return this.atEnd ? 1 : fractionOf(this.#place, this.layout.pageCount);
+    const { place, end } = this.#reading;
+    return end ? 1 : fractionOf(place, this.layout.pageCount);
+  }
+
+  #read(place: PdfPlace): void {
+    this.#place = place;
+    // At the very end nothing is left below.
+    const { scrollTop, clientHeight } = this.el;
+    const end = scrollTop > 0 && scrollTop + clientHeight >= this.layout.height - 4;
+    this.#reading = { place, end, page: this.page };
+  }
+
+  /** They have scrolled. Also asked before leaving: the browser tells it a little later than it happens. */
+  settle(): void {
+    const { scrollTop, clientHeight } = this.el;
+    // (Taken out of the page or hidden, it is at 0, but nobody went there.)
+    if (!this.#shown || this.#pinch || !clientHeight) return;
+    if (Math.abs(scrollTop - this.#put) <= 1.5) return;
+    this.#put = scrollTop;
+    this.#read(this.layout.placeAt(scrollTop));
+    const now = performance.now();
+    const rest = now < this.#restUntil;
+    if (rest) this.#restUntil = now + 150;
+    this.opts.onMove(rest);
+  }
+
+  /** Stops a scroll that is still going on by itself. The browser may still tell the last of it afterwards. */
+  halt(): void {
+    this.settle();
+    const now = performance.now();
+    if (now - Math.max(this.#lastScroll.at, this.#pushedAt) < 300) this.#restUntil = now + 300;
+    this.el.scrollTo({ top: this.el.scrollTop, behavior: 'instant' });
   }
 
   /** The page being read: the first one of which at least half is on screen, or else most of the screen. */
   get page(): number {
     const { scrollTop, clientHeight } = this.el;
+    if (!clientHeight) return this.#reading.page;
     const [first, last] = this.layout.between(scrollTop + 2, scrollTop + clientHeight);
     let best = first;
     let most = 0;
@@ -160,9 +198,31 @@ export class PdfViewer {
     return best;
   }
 
-  /** The size of a page that isn't near the screen yet. */
-  learn(page: number, size: Size): void {
-    if (this.layout.learn(page, size)) this.#arrange(false);
+  /**
+   * The size of a page near the screen, while someone may be scrolling. Setting the scroll position stops
+   * that, so it is left alone unless something above the screen has moved.
+   */
+  #learnInView(page: number, size: Size): void {
+    const { layout, el } = this;
+    const { scrollTop } = el;
+    // (The news of a scroll comes a little later than the scroll.)
+    const moved = Math.abs(scrollTop - this.#put) > 1.5;
+    const place = moved ? layout.placeAt(scrollTop) : this.#place;
+    const before = layout.topOf(place);
+    if (!layout.learn(page, size)) return;
+    this.#arrange(false);
+    if (!this.#shown || this.#pinch) return;
+    const now = layout.topOf(place);
+    const to = moved ? scrollTop + now - before : Math.max(0, now);
+    // (It can also have moved because there is less below.)
+    if (Math.abs(to - el.scrollTop) > 1) el.scrollTop = to;
+    if (moved) {
+      this.#read(place);
+      this.opts.onMove();
+    }
+    if (moved || Math.abs(el.scrollTop - scrollTop) > 1) this.#put = el.scrollTop;
+    this.#update();
+    this.opts.onArrange();
   }
 
   /** From now on pages are drawn and moves are told. */
@@ -175,6 +235,7 @@ export class PdfViewer {
   goTo(place: PdfPlace): void {
     this.#place = place;
     this.#putBack();
+    this.#read(place);
     this.#speed = 0;
     this.#update();
   }
@@ -192,11 +253,7 @@ export class PdfViewer {
     this.#speed = since > 400 ? 0 : (screens / since) * 1000;
     this.#lastScroll = { top: scrollTop, at: now };
     if (!this.#shown || this.#pinch) return;
-    if (Math.abs(scrollTop - this.#put) > 1.5) {
-      this.#put = scrollTop;
-      this.#place = this.layout.placeAt(scrollTop);
-      this.opts.onMove();
-    }
+    this.settle();
     this.#frame ||= requestAnimationFrame(() => {
       this.#frame = 0;
       this.#update();
@@ -240,11 +297,11 @@ export class PdfViewer {
     this.layout.fit = fit;
     this.layout.zoom = 1;
     // A page that is to be seen whole starts at its top.
-    if (fit === 'page') this.#place = { page: this.page, y: 0 };
+    this.#place = fit === 'page' ? { page: this.page, y: 0 } : this.#reading.place;
     this.#arrange();
     this.el.scrollLeft = (this.layout.width - this.el.clientWidth) / 2;
     this.opts.onZoom(this.zoom);
-    this.opts.onMove();
+    this.opts.onArrange();
   }
 
   #limit(zoom: number): number {
@@ -275,7 +332,7 @@ export class PdfViewer {
     this.#place = layout.placeAt(el.scrollTop);
     this.#update();
     this.opts.onZoom(this.zoom);
-    this.opts.onMove();
+    this.opts.onArrange();
   }
 
   // ---- moving by a step
@@ -283,6 +340,7 @@ export class PdfViewer {
   scroll(direction: 1 | -1, unit: 'page' | 'line'): void {
     const { layout } = this;
     if (unit === 'page' && layout.fit === 'page' && layout.zoom <= 1) return this.step(direction);
+    this.#pushedAt = performance.now();
     this.el.scrollBy({
       top: direction * (unit === 'page' ? this.el.clientHeight * 0.9 : 84),
       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
@@ -380,7 +438,7 @@ export class PdfViewer {
       ...pages.filter((p) => p.number > last),
       ...pages.filter((p) => p.number < first).reverse(),
     ];
-    for (const page of pages) page.dropDetail();
+    for (const page of pages) page.dropDetail(visible.includes(page));
     const empty = visible.find((p) => p.isEmpty);
     if (empty) return { page: empty, run: () => empty.draw() };
     const stale = visible.find((p) => !p.isDrawn);
@@ -427,12 +485,13 @@ export class PdfViewer {
         await job.run();
         this.#drawing = null;
         if (this.#pinch) return;
+        this.opts.onBreak(false);
       }
     } finally {
       this.#busy = false;
       this.#drawing = null;
     }
-    if (!this.#stop.signal.aborted) this.opts.onIdle();
+    if (!this.#stop.signal.aborted) this.opts.onBreak(true);
   }
 
   // ---- fingers and the mouse

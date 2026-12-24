@@ -72,7 +72,9 @@ export default function PdfReaderView({
   const [panel, setPanel] = useState<Panel>(null);
   /** Where to go back to, after a link in the PDF or a link to this place in it. */
   const [wayBack, setWayBack] = useState<{ href: string; label: string } | null>(null);
-  const { saveNow, begin, moved, saveAfter } = useSavePlace(editionId, bookId);
+  const { saveNow, begin, moved, saveAfter } = useSavePlace(editionId, bookId, () =>
+    readerRef.current?.flush(),
+  );
 
   useEffect(() => {
     const el = host.current;
@@ -81,25 +83,20 @@ export default function PdfReaderView({
     setProblem(null);
     setToc(null);
     begin(visiting);
-    // Opening it at the saved place isn't news. Another device may have saved a newer one since.
-    let openedAt: string | undefined;
-    const from = Promise.resolve(typeof start === 'function' ? start() : start);
-    void from.then(
-      (place) => (openedAt = place?.href),
-      () => {}, // (The reader says so.)
-    );
+    let opened = false;
     const r = createPdfReader(el, {
       bookUrl: fileUrl,
       assetsUrl: '/reader/',
-      start: from,
+      start: Promise.resolve(typeof start === 'function' ? start() : start),
       theme,
       pictures,
       ...(fit ? { fit } : {}),
       onRelocate(e) {
         setLoc(e);
-        if (!visiting && e.locator.href === openedAt) return;
-        openedAt = undefined;
-        moved({ ...e, chapterLabel: `Page ${e.page}` });
+        // Opening it isn't reading: the saved place stays, also when it had to be opened elsewhere. (A visit
+        // starts to count from where it was opened.)
+        if (e.moved || (visiting && !opened)) moved({ ...e, chapterLabel: `Page ${e.page}` });
+        opened = true;
       },
       onToc: setToc,
       onZoom: setZoom,
@@ -107,16 +104,12 @@ export default function PdfReaderView({
         setWayBack({ href: from.locator.href, label: `Back to page ${from.page}` }),
       onReady: () => {
         setReady(true);
-        if (!visiting) return;
-        saveAfter.current = Date.now();
-        const { href } = savedPlace?.locator ?? {};
-        if (href)
-          setWayBack({
-            href,
-            label: `Back to your place${savedPlace?.label ? ` · ${savedPlace.label}` : ''}`,
-          });
+        if (visiting) saveAfter.current = Date.now();
       },
-      onError: (e) => setProblem({ kind: e.problem, message: e.message }),
+      onError: (e) => {
+        setPanel(null);
+        setProblem({ kind: e.problem, message: e.message });
+      },
     });
     readerRef.current = r;
     (window as unknown as { __carrelReader: PdfReaderHandle }).__carrelReader = r;
@@ -126,6 +119,17 @@ export default function PdfReaderView({
     };
     // Only opened again for another file, or when asked to. The settings are applied below.
   }, [fileUrl, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The saved place can come later than the page the link leads to.
+  const offered = useRef(false);
+  useEffect(() => {
+    const { href } = savedPlace?.locator ?? {};
+    if (!visiting || !ready || !href || offered.current) return;
+    offered.current = true;
+    const label = `Back to your place${savedPlace?.label ? ` · ${savedPlace.label}` : ''}`;
+    // (Not instead of the way back from a link they have followed meanwhile.)
+    setWayBack((now) => now ?? { href, label });
+  }, [ready, savedPlace, visiting]);
 
   useEffect(() => readerRef.current?.setTheme(theme), [theme]);
   useEffect(() => readerRef.current?.setPictures(pictures), [pictures]);
@@ -184,50 +188,54 @@ export default function PdfReaderView({
         >
           <ChevronLeft size={24} />
         </button>
-        <button
-          type="button"
-          className="flex min-h-12 min-w-0 flex-1 flex-col items-start justify-center rounded-[12px] px-2 text-left hover:bg-[color-mix(in_srgb,currentColor_6%,transparent)] sm:flex-none sm:max-w-[min(560px,45vw)]"
-          onClick={() => setPanel(panel === 'contents' ? null : 'contents')}
-          aria-expanded={panel === 'contents'}
-          aria-controls="reader-panel"
-          data-testid="chapter-button"
-        >
-          <span className="w-full truncate text-body-strong">{bookTitle}</span>
-          <span
-            className="flex w-full items-center gap-1 text-caption"
-            style={{ color: pal.muted }}
-          >
-            <span className="truncate">
-              {chapter || (ready || problem ? 'Contents' : 'Opening…')}
-            </span>
-            <ChevronDown size={16} className="flex-none" />
-          </span>
-        </button>
-        <span className="hidden flex-1 sm:block" />
-        <div className="hidden items-center sm:flex">
-          <ZoomButtons pal={pal} zoom={zoom} reader={readerRef} disabled={!ready} />
-        </div>
-        <button
-          type="button"
-          className="iconbtn"
-          style={barButton(pal, panel === 'contents')}
-          aria-label="Contents"
-          aria-pressed={panel === 'contents'}
-          onClick={() => setPanel(panel === 'contents' ? null : 'contents')}
-        >
-          <List size={22} />
-        </button>
-        <button
-          type="button"
-          className="iconbtn"
-          style={barButton(pal, panel === 'view')}
-          aria-label="Page size and colour"
-          aria-pressed={panel === 'view'}
-          onClick={() => setPanel(panel === 'view' ? null : 'view')}
-          data-testid="view-button"
-        >
-          <ZoomIn size={22} />
-        </button>
+        {problem ? (
+          <p className="min-w-0 truncate px-2 text-body-strong">{bookTitle}</p>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="flex min-h-12 min-w-0 flex-1 flex-col items-start justify-center rounded-[12px] px-2 text-left hover:bg-[color-mix(in_srgb,currentColor_6%,transparent)] sm:flex-none sm:max-w-[min(560px,45vw)]"
+              onClick={() => setPanel(panel === 'contents' ? null : 'contents')}
+              aria-expanded={panel === 'contents'}
+              aria-controls="reader-panel"
+              data-testid="chapter-button"
+            >
+              <span className="w-full truncate text-body-strong">{bookTitle}</span>
+              <span
+                className="flex w-full items-center gap-1 text-caption"
+                style={{ color: pal.muted }}
+              >
+                <span className="truncate">{chapter || (ready ? 'Contents' : 'Opening…')}</span>
+                <ChevronDown size={16} className="flex-none" />
+              </span>
+            </button>
+            <span className="hidden flex-1 sm:block" />
+            <div className="hidden items-center sm:flex">
+              <ZoomButtons pal={pal} zoom={zoom} reader={readerRef} disabled={!ready} />
+            </div>
+            <button
+              type="button"
+              className="iconbtn"
+              style={barButton(pal, panel === 'contents')}
+              aria-label="Contents"
+              aria-pressed={panel === 'contents'}
+              onClick={() => setPanel(panel === 'contents' ? null : 'contents')}
+            >
+              <List size={22} />
+            </button>
+            <button
+              type="button"
+              className="iconbtn"
+              style={barButton(pal, panel === 'view')}
+              aria-label="Page size and colour"
+              aria-pressed={panel === 'view'}
+              onClick={() => setPanel(panel === 'view' ? null : 'view')}
+              data-testid="view-button"
+            >
+              <ZoomIn size={22} />
+            </button>
+          </>
+        )}
       </header>
 
       <div className="relative min-h-0 flex-1">
@@ -332,7 +340,10 @@ export default function PdfReaderView({
 
 /** The file is there, but this reader can't show it. */
 const canDownload = (problem: PdfProblem) =>
-  problem === 'password' || problem === 'damaged' || problem === 'failed';
+  problem === 'password' ||
+  problem === 'damaged' ||
+  problem === 'too-large' ||
+  problem === 'failed';
 
 type ReaderRef = React.RefObject<PdfReaderHandle | null>;
 

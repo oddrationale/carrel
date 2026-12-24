@@ -61,6 +61,7 @@ import { EmptyState, PageLoading, ProgressBar, Spinner } from '../components/ui'
 import { PlayGlyph } from '../components/icons';
 import { audio, chapterInfo, useAudio } from '../audio/engine';
 import { authorLine, bytes, left, pct, plural } from '../lib/format';
+import { pickEbook, readable } from '../lib/editions';
 import { readerRoute } from '../router';
 import { SharedMark } from '../components/SharedMark';
 import { ShelfNameDialog } from './library';
@@ -133,18 +134,6 @@ export function pickAudiobook(book: BookDetail, loadedId: string | null): Editio
     all.find((e) => e.id === book.preferred?.audiobook) ??
     all.find((e) => !e.narration) ??
     all.find((e) => e.id === book.readAlong?.audioEditionId) ??
-    all[0]
-  );
-}
-
-const readable = (e: Edition) => e.kind === 'ebook' && (e.format === 'epub' || e.format === 'pdf');
-
-/** The ebook that Read opens: the chosen one, else the first EPUB, else the first PDF. */
-export function pickEbook(book: BookDetail): Edition | undefined {
-  const all = splitEditions(book.editions).book.filter(readable);
-  return (
-    all.find((e) => e.id === book.preferred?.ebook) ??
-    all.find((e) => e.format === 'epub') ??
     all[0]
   );
 }

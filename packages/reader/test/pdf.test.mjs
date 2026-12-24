@@ -169,6 +169,40 @@ try {
     await t.close();
   }
 
+  step('opening, zooming and turning the phone isn’t reading; scrolling is');
+  {
+    const href = '#page=24&y=0.37';
+    const t = await open({ start: JSON.stringify({ href, fraction: 0.4 }) });
+    await t.drawn();
+    const page = () => t.page.evaluate(() => document.querySelector('.carrel-pdf').scrollTop);
+    const before = await page();
+    for (const command of [
+      { type: 'zoomBy', factor: 0.4 },
+      { type: 'zoomBy', factor: 6 },
+      { type: 'setFit', fit: 'page' },
+      { type: 'zoomBy', factor: 0.4 },
+      { type: 'setFit', fit: 'width' },
+    ]) {
+      await t.send(command);
+      await t.page.waitForTimeout(250);
+    }
+    assert.ok(Math.abs((await page()) - before) < 2, 'back where they were');
+    const told = await t.msgs('relocate');
+    assert.ok(told.every((m) => !m.moved && m.locator.href === href));
+    assert.equal((await t.msgs('move')).length, 0);
+
+    // The app may close the page right after a scroll, so it hears of each one at once.
+    const now = await t.page.evaluate(async () => {
+      document.querySelector('.carrel-pdf').scrollTop += 900;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return window.__msgs.filter((m) => m.type === 'move').at(-1);
+    });
+    assert.ok(now.moved && now.page >= 25, JSON.stringify(now));
+    await t.waitFor(async () => (await t.last()).moved, 'it was told');
+    assert.equal((await t.last()).locator.href, now.locator.href);
+    await t.close();
+  }
+
   step('a place without a page, or past the end, opens by its part of the book');
   for (const [start, page] of [
     [{ fraction: 0.5 }, 31],
@@ -237,12 +271,48 @@ try {
           const all = [...document.querySelectorAll('.page[data-page="10"] canvas')];
           if (all.length < 2) return null;
           const box = all[1].getBoundingClientRect();
-          return { density: all[1].width / box.width, pixels: all.map((c) => c.width * c.height) };
+          const density = all[1].width / box.width;
+          // (Until the new one is there, the one from before the zoom is stretched.)
+          return density > 1.5 && { density, pixels: all.map((c) => c.width * c.height) };
         }),
       'the sharp part',
     );
-    assert.ok(sharp.density > 1.5, `density ${sharp.density}`);
-    assert.ok(Math.max(...sharp.pixels) < 17e6, `${sharp.pixels}`);
+    // (This is a phone: the same limit for both, and no finer than two pixels for one.)
+    assert.ok(Math.max(...sharp.pixels) <= 4.1e6, `${sharp.pixels}`);
+    assert.ok(sharp.density <= 2.05, `${sharp.density}`);
+
+    step('a sharp part that can’t be drawn isn’t tried over and over');
+    await t.page.evaluate(() => {
+      const { prototype } = HTMLCanvasElement;
+      const real = Object.getOwnPropertyDescriptor(prototype, 'getContext');
+      window.__tries = 0;
+      window.__mend = () => Object.defineProperty(prototype, 'getContext', real);
+      prototype.getContext = function () {
+        window.__tries++;
+        throw new Error('no memory');
+      };
+      document.querySelector('.carrel-pdf').scrollTop += 900;
+    });
+    const tries = () => t.page.evaluate(() => window.__tries);
+    await t.waitFor(async () => (await tries()) > 0, 'a try');
+    await t.page.waitForTimeout(800);
+    assert.ok((await tries()) <= 3, `${await tries()} tries`);
+    assert.equal(await t.page.locator('.page[data-page="10"] canvas').count(), 1);
+    await t.page.evaluate(() => {
+      window.__mend();
+      document.querySelector('.carrel-pdf').scrollTop -= 900;
+    });
+    await t.page.waitForSelector('.page[data-page="10"] canvas + canvas');
+
+    step('and it is let go when its page leaves the screen');
+    await t.page.evaluate(() => {
+      const view = document.querySelector('.carrel-pdf');
+      const { bottom } = view.querySelector('.page[data-page="10"]').getBoundingClientRect();
+      view.scrollTop += bottom + 40;
+    });
+    await t.page.waitForSelector('.page[data-page="11"] canvas + canvas');
+    assert.ok((await t.page.locator('.page[data-page="10"] canvas').count()) <= 1);
+    await t.send({ type: 'goToPage', page: 10 });
 
     await t.send({ type: 'setFit', fit: 'page' });
     await t.waitFor(async () => (await width()) <= 390, 'fitted');

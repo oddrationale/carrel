@@ -18,6 +18,7 @@ import { Forward30, Replay30, SkipNext, SkipPrev } from '../components/icons';
 import { Spinner } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
 import { TranscriptDialog } from '../components/Transcript';
+import { pickEbook } from '../lib/editions';
 import { clock, left } from '../lib/format';
 
 export const SPEEDS = [0.8, 1, 1.2, 1.5, 1.75, 2];
@@ -108,9 +109,7 @@ export function ListenPage() {
   const ch = info.chapter;
   const chStart = ch?.startMs ?? 0;
   const chLen = ch ? ch.endMs - ch.startMs : a.durationMs;
-  const ebook =
-    book.data?.editions.find((e) => e.kind === 'ebook' && e.format === 'epub') ??
-    book.data?.editions.find((e) => e.kind === 'ebook' && e.format === 'pdf');
+  const ebook = book.data && pickEbook(book.data);
   const jump = book.data?.jump && book.data.jump.to === 'audiobook' ? book.data.jump : undefined;
   // Read along with this audiobook's own sync data when it has some, else the book's read-along pair.
   const readAlongEbook =

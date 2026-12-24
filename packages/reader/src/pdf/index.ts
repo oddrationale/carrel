@@ -25,9 +25,9 @@ export { parsePlace } from './place.js';
 /** How often a move is told while the reader scrolls. */
 const TELL_MS = 200;
 const OUTLINE = '#outline=';
-/** No contents list is longer than this, unless the file wants to do harm. */
-const MAX_OUTLINE = 5000;
 const MB = 1024 * 1024;
+/** Between the tries to open the document again. */
+const REOPEN_PAUSES = [1000, 3000, 8000, 20_000];
 
 interface OutlineNode {
   title: string;
@@ -46,16 +46,35 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
   let gone = false;
   let open: OpenPdf | null = null;
   let source: PdfSource | null = null;
+  /** The document, or the one that is being opened in its place. */
+  let current: Promise<PDFDocumentProxy> = Promise.reject(new Error('Not open yet'));
+  current.catch(() => {});
+  /** The document has been closed. What it was asked isn't answered any more. */
+  let closed = new AbortController();
   let viewer: PdfViewer | null = null;
   let entries: Entry[] = [];
   let last: PdfRelocateEvent | null = null;
   let telling: ReturnType<typeof setTimeout> | undefined;
   let toldAt = 0;
-  let reopening = false;
+  /** They have moved since the last time it was told. */
+  let moved = false;
+  /** Counts the moves. What a link leads to can take a while to find, and by then they may be elsewhere. */
+  let moves = 0;
 
-  const doc = (): PDFDocumentProxy => {
-    if (!open) throw new Error('Not open yet');
-    return open.doc;
+  /** Asks the document something, and the next one if it is opened again meanwhile. */
+  const ask = async <T>(question: (doc: PDFDocumentProxy) => Promise<T>): Promise<T> => {
+    for (;;) {
+      const asked = current;
+      const doc = await asked;
+      try {
+        return await new Promise<T>((done, fail) => {
+          closed.signal.addEventListener('abort', () => fail(new Error('Closed')), { once: true });
+          question(doc).then(done, fail);
+        });
+      } catch (error) {
+        if (gone || asked === current) throw error;
+      }
+    }
   };
 
   const locationNow = (): PdfRelocateEvent => {
@@ -75,6 +94,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       sectionCount: layout.pageCount,
       page,
       pageCount: layout.pageCount,
+      moved,
     };
   };
 
@@ -84,18 +104,27 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     if (gone || !viewer) return;
     toldAt = performance.now();
     last = locationNow();
+    moved = false;
     opts.onRelocate?.(last);
   };
   const tellSoon = () => {
     telling ??= setTimeout(tell, Math.max(0, TELL_MS - (performance.now() - toldAt)));
   };
 
-  const openFile = async () => {
+  const onMove = (rest = false) => {
+    if (!rest) moves++;
+    moved = true;
+    opts.onMove?.(locationNow());
+    tellSoon();
+  };
+
+  const openFile = async (patient = false): Promise<OpenPdf> => {
     const opened = await openPdf(loadPdfjs(), {
       url: opts.bookUrl,
       assetsUrl: opts.assetsUrl,
       fetch: opts.fetch ?? ((input, init) => fetch(input, init)),
       ...(opts.renewUrl ? { renewUrl: () => opts.renewUrl!() } : {}),
+      patient,
       onSource: (s) => (source = s),
       onWaiting: (waiting) => viewer?.setLate(waiting ? 'Waiting for the connection…' : ''),
       onLost: (error) => {
@@ -108,26 +137,29 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       opened.close();
       throw new DOMException('The reader was closed', 'AbortError');
     }
+    // (Right here: whatever else goes wrong from now on, it is closed with the reader.)
+    open = opened;
+    givenAtFirst = opened.source.given;
     return opened;
   };
+  let givenAtFirst = 0;
 
   /** Where a link or an entry of the contents leads. */
   const placeOf = async (dest: Dest | null): Promise<PdfPlace | null> => {
-    const explicit = typeof dest === 'string' ? await doc().getDestination(dest) : dest;
+    const explicit = typeof dest === 'string' ? await ask((doc) => doc.getDestination(dest)) : dest;
     if (!Array.isArray(explicit)) return null;
     const [ref, kind] = explicit as [unknown, { name?: string } | undefined];
     let index: number;
     if (typeof ref === 'number') index = ref;
-    else if (ref && typeof ref === 'object')
-      index = await doc().getPageIndex(ref as Parameters<PDFDocumentProxy['getPageIndex']>[0]);
+    else if (ref && typeof ref === 'object') index = await pageIndex(ref);
     else return null;
     const page = index + 1;
-    if (!(page >= 1 && page <= doc().numPages)) return null;
+    if (!viewer || !(page >= 1 && page <= viewer.layout.pageCount)) return null;
     const top = { XYZ: explicit[3], FitH: explicit[2], FitBH: explicit[2], FitR: explicit[5] }[
       kind?.name ?? ''
     ];
     if (typeof top !== 'number') return { page, y: 0 };
-    const viewport = (await doc().getPage(page)).getViewport({ scale: 1 });
+    const viewport = (await ask((doc) => doc.getPage(page))).getViewport({ scale: 1 });
     const left = kind?.name === 'XYZ' && typeof explicit[2] === 'number' ? explicit[2] : 0;
     const [, y] = viewport.convertToViewportPoint(left, top) as [number, number];
     const down = y / viewport.height;
@@ -135,32 +167,36 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     return { page, y: down > 0.01 && down < 0.99 ? down - 0.005 : 0 };
   };
 
-  const goToPlace = async (place: PdfPlace) => {
-    if (!viewer) return;
-    if (!viewer.layout.knows(place.page)) {
-      const { width, height } = (await doc().getPage(place.page)).getViewport({ scale: 1 });
-      viewer?.learn(place.page, { width, height });
-    }
-    if (gone) return;
+  const goToPlace = (place: PdfPlace) => {
+    if (gone || !viewer) return;
+    viewer.halt();
     viewer.goTo(place);
+    onMove();
     tell();
+  };
+
+  /** Goes where this leads, unless they have moved by the time it is known. Returns whether it did. */
+  const goWhenFound = async (find: () => Promise<PdfPlace | null>): Promise<boolean> => {
+    viewer?.halt();
+    const mine = ++moves;
+    const place = await find().catch(() => null);
+    if (!place || gone || mine !== moves) return false;
+    goToPlace(place);
+    return true;
   };
 
   const follow = async (find: () => Promise<PdfPlace | null>) => {
     if (!viewer) return;
     const from = locationNow();
-    const place = await find().catch(() => null);
-    if (!place || gone) return;
-    await goToPlace(place);
-    opts.onFollow?.(from);
+    if (await goWhenFound(find)) opts.onFollow?.(from);
   };
 
   const readOutline = async () => {
-    const outline = (await doc().getOutline()) as OutlineNode[] | null;
+    // (The worker stops reading a list that is too long or too deep: scripts/build-pdfjs.mjs.)
+    const outline = (await ask((doc) => doc.getOutline())) as OutlineNode[] | null;
     const list: Entry[] = [];
     const add = (nodes: OutlineNode[], level: number) => {
       for (const { title, dest, items } of nodes) {
-        if (list.length >= MAX_OUTLINE) return;
         const label = title.replace(/\s+/g, ' ').trim();
         const entry: Entry = {
           label: label || 'Untitled',
@@ -197,47 +233,62 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
 
   /** Only the page: the place on it would mean loading the page. */
   const pageOf = async (dest: Dest | null): Promise<number | null> => {
-    const explicit = typeof dest === 'string' ? await doc().getDestination(dest) : dest;
+    const explicit = typeof dest === 'string' ? await ask((doc) => doc.getDestination(dest)) : dest;
     const ref: unknown = Array.isArray(explicit) ? explicit[0] : null;
     if (typeof ref === 'number') return ref;
-    if (!ref || typeof ref !== 'object') return null;
-    return doc().getPageIndex(ref as Parameters<PDFDocumentProxy['getPageIndex']>[0]);
+    return ref && typeof ref === 'object' ? pageIndex(ref) : null;
   };
+
+  const pageIndex = (ref: object) =>
+    ask((doc) => doc.getPageIndex(ref as Parameters<PDFDocumentProxy['getPageIndex']>[0]));
 
   /**
    * PDF.js keeps every part of the file it was given until the document is closed. In a long book with
-   * scanned pages that would add up to the whole file, so now and then the document is opened again.
+   * scanned pages that would add up to the whole file, so now and then the document is opened again: when
+   * nothing is left to draw, or in the middle of scrolling when it has become twice as much. The old one is
+   * closed first, so that there are never two. What is drawn stays on screen.
    */
-  const reopenWhenHeavy = async () => {
-    if (!open || reopening || gone || open.source.given < (small ? 64 : 256) * MB) return;
-    reopening = true;
-    try {
-      const old = open;
-      const next = await openFile();
-      open = next;
-      viewer?.reload();
-      old.close();
-    } catch {
-      // The document that is open still works. Try again after as much again.
-      if (open) {
-        source = open.source;
-        open.source.given = 0;
+  const reopenWhenHeavy = (idle: boolean) => {
+    if (!open || gone || !navigator.onLine) return;
+    const most = (small ? 24 : 256) * MB * (idle ? 1 : 2);
+    if (open.source.given - givenAtFirst < most) return;
+    const old = open;
+    open = null;
+    current = openAgain();
+    current.catch(() => {});
+    viewer?.reload();
+    closed.abort();
+    closed = new AbortController();
+    old.close();
+  };
+
+  const openAgain = async (): Promise<PDFDocumentProxy> => {
+    for (let tries = 0; ; tries++) {
+      try {
+        const { doc } = await openFile(true);
+        if (tries) viewer?.setLate('');
+        return doc;
+      } catch (error) {
+        if (gone) throw error;
+        const known = error instanceof PdfError && /^(missing|signed-out)$/.test(error.problem);
+        viewer?.setLate(known ? error.message : 'Waiting for the connection…');
       }
-    } finally {
-      reopening = false;
+      await new Promise((r) => setTimeout(r, REOPEN_PAUSES[Math.min(tries, 3)]));
+      if (gone) throw new DOMException('The reader was closed', 'AbortError');
     }
   };
 
   const start = async () => {
     const opening = openFile();
     opening.catch(() => {});
-    const [opened, at] = await Promise.all([opening, opts.start]);
-    open = opened;
-    const pageCount = open.doc.numPages;
+    const [{ doc }, at] = await Promise.all([opening, opts.start]);
+    if (gone) return;
+    current = Promise.resolve(doc);
+    const pageCount = doc.numPages;
     const place = placeFor(at, pageCount) ?? { page: 1, y: 0 };
     const [pdfjs, page] = await Promise.all([
       loadPdfjs(),
-      open.doc.getPage(place.page).catch(() => null),
+      doc.getPage(place.page).catch(() => null),
     ]);
     if (gone) return;
     const viewport = page?.getViewport({ scale: 1 });
@@ -248,19 +299,19 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     viewer = new PdfViewer({
       root,
       pdfjs,
-      doc,
+      doc: () => current,
       pageCount,
       size,
       small,
       look: () => ({ theme, pictures }),
       ...(opts.fit ? { fit: opts.fit } : {}),
-      onMove: tellSoon,
+      onMove,
       onArrange: () => {
         if (last && viewer && last.page !== viewer.page) tellSoon();
       },
       onTap: (e) => opts.onTap?.(e),
       onZoom: (e) => opts.onZoom?.(e),
-      onIdle: () => void reopenWhenHeavy(),
+      onBreak: reopenWhenHeavy,
       onDest: (dest) => void follow(() => placeOf(dest)),
       onAction: (name) =>
         void follow(async () => {
@@ -275,7 +326,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
         }),
     });
     viewer.show(place);
-    const info = (await open.doc.getMetadata().catch(() => null))?.info as
+    const info = (await ask((d) => d.getMetadata()).catch(() => null))?.info as
       | { Title?: unknown }
       | undefined;
     if (gone) return;
@@ -298,6 +349,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
 
   function destroy() {
     gone = true;
+    closed.abort();
     clearTimeout(telling);
     viewer?.destroy();
     viewer = null;
@@ -312,13 +364,12 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     const href = typeof target === 'string' ? target : target.href;
     if (href?.startsWith(OUTLINE)) {
       const entry = entries[Number(href.slice(OUTLINE.length))];
-      const place = entry && (await placeOf(entry.dest));
-      if (place) await goToPlace(place);
+      if (entry) await goWhenFound(() => placeOf(entry.dest));
       return;
     }
     const place =
       typeof target === 'string' ? parsePlace(target) : placeFor(target, viewer.layout.pageCount);
-    if (place && place.page <= viewer.layout.pageCount) await goToPlace(place);
+    if (place && place.page <= viewer.layout.pageCount) goToPlace(place);
   };
 
   return {
@@ -328,7 +379,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       await ready;
       if (!viewer) return;
       const n = Math.min(viewer.layout.pageCount, Math.max(1, Math.round(page) || 1));
-      await goToPlace({ page: n, y: 0 });
+      goToPlace({ page: n, y: 0 });
     },
     setTheme(next) {
       theme = next;
@@ -350,6 +401,10 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     turn: (side) => viewer?.turn(side),
     clearSelection: () => getSelection()?.removeAllRanges(),
     focus: () => viewer?.el.focus({ preventScroll: true }),
+    flush() {
+      viewer?.settle();
+      if (moved) tell();
+    },
     get location() {
       return last;
     },

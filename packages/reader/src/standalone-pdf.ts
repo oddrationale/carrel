@@ -1,11 +1,12 @@
 /** The part of the standalone page for PDFs, loaded only for them. See standalone.ts and README.md. */
 import { createPdfReader, pdfKey } from './pdf/index.js';
-import type { PdfFit, PdfPictures, PdfProblem, PdfTocItem } from './pdf/index.js';
+import type { PdfFit, PdfPictures, PdfProblem, PdfRelocateEvent, PdfTocItem } from './pdf/index.js';
 import type { ReaderLocator, ReaderTheme } from './types.js';
 
 export type PdfOutMessage =
   | { type: 'ready'; title: string; sectionCount: number; pageCount: number; layout: 'pdf' }
   | { type: 'relocate'; [k: string]: unknown }
+  | { type: 'move'; [k: string]: unknown }
   | { type: 'toc'; items: PdfTocItem[] }
   | { type: 'tap'; x: number; y: number }
   | { type: 'zoom'; fit: PdfFit; zoom: number; percent: number }
@@ -41,7 +42,12 @@ export function startPdf(page: {
 }): { handle: (command: { type: string }) => void; reader: unknown } {
   const { post, params } = page;
   const fit = params.get('fit');
-  let renewed: ((src: string | null) => void) | null = null;
+  const renewing = new Set<(src: string | null) => void>();
+  const place = (e: PdfRelocateEvent) => ({
+    ...e,
+    minutesLeftInChapter: null,
+    locator: page.edition ? { editionId: page.edition, ...e.locator } : e.locator,
+  });
 
   const reader = createPdfReader(page.root, {
     bookUrl: page.src,
@@ -54,8 +60,14 @@ export function startPdf(page: {
     // The app has the key to the file, and it works for a while only.
     renewUrl: () =>
       new Promise((done, fail) => {
-        renewed = (src) => (src ? done(src) : fail(new Error('No new link')));
-        setTimeout(() => renewed?.(null), RENEW_MS);
+        const end = (src: string | null) => {
+          clearTimeout(timer);
+          renewing.delete(end);
+          if (src) done(src);
+          else fail(new Error('No new link'));
+        };
+        const timer = setTimeout(() => end(null), RENEW_MS);
+        renewing.add(end);
         post({ type: 'renewLink' });
       }),
     onReady: ({ title, pageCount }) => {
@@ -63,13 +75,9 @@ export function startPdf(page: {
       post({ type: 'ready', title, sectionCount: pageCount, pageCount, layout: 'pdf' });
     },
     onToc: (items) => post({ type: 'toc', items }),
-    onRelocate: (e) =>
-      post({
-        type: 'relocate',
-        ...e,
-        minutesLeftInChapter: null,
-        locator: page.edition ? { editionId: page.edition, ...e.locator } : e.locator,
-      }),
+    onRelocate: (e) => post({ type: 'relocate', ...place(e) }),
+    // (The app can close the page at any moment, and then it is too late to ask where they were.)
+    onMove: (e) => post({ type: 'move', ...place(e) }),
     onTap: (e) => post({ type: 'tap', ...e }),
     onZoom: (e) => post({ type: 'zoom', ...e }),
     onFollow: (from) => post({ type: 'follow', page: from.page, href: from.locator.href }),
@@ -85,6 +93,10 @@ export function startPdf(page: {
       return;
     if (pdfKey(reader, e)) e.preventDefault();
   });
+
+  const flush = () => reader.flush();
+  addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', flush);
 
   const handle = (input: { type: string }) => {
     const cmd = input as PdfCommand;
@@ -113,7 +125,7 @@ export function startPdf(page: {
       case 'setSrc': {
         // (Without an address the app says that it has none.)
         const src = cmd.src ? page.ownBook(cmd.src) : null;
-        if (src || !cmd.src) renewed?.(src);
+        if (src || !cmd.src) for (const end of renewing) end(src);
         break;
       }
       case 'clearSelection':

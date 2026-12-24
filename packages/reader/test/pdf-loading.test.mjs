@@ -1,6 +1,9 @@
 // How PDFs are fetched: in parts, again when the connection drops, with a new link when the old one runs
 // out. And what is said about files that can't be shown.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 import { findChromium, loadPlaywright, openPage, serve, step } from './harness.mjs';
 import { makePdf } from './make-pdf.mjs';
 
@@ -52,6 +55,12 @@ async function open(body, { params = {}, answer, ranges, start } = {}) {
   };
 }
 
+/**
+ * Two PDFs of one made-up page, made once: one that needs a password to be read, and one that needs it only
+ * to be changed.
+ */
+const locked = (name) => readFileSync(new URL(`${name}.pdf`, import.meta.url));
+
 const tests = {
   async 'a large book opens in the middle without being downloaded'() {
     for (const tree of ['flat', 'deep']) {
@@ -78,10 +87,63 @@ const tests = {
     await t.close();
   },
 
+  async 'but not with a large file, which would have to fit in the memory'() {
+    const pages = Array.from({ length: 34 }, () => ({ filler: MB }));
+    for (const says of [true, false]) {
+      const body = makePdf({ pages });
+      const t = await open(body, {
+        answer: (_req, res) => {
+          res.writeHead(200, says ? { 'content-length': body.length } : {});
+          res.end(body);
+          return true;
+        },
+      });
+      assert.equal(t.outcome.problem, 'too-large', JSON.stringify(t.outcome));
+      await t.close();
+    }
+  },
+
+  async 'a very long book: every page can be reached, or it says that it can’t be shown'() {
+    const long = (length) => makePdf({ pages: Array.from({ length }, () => ({ lines: ['x'] })) });
+    const t = await open(long(19_000));
+    // As wide as a page gets on a computer. Without a limit they would be higher than a browser can show.
+    await t.page.setViewportSize({ width: 1200, height: 800 });
+    await t.send({ type: 'setFit', fit: 'width' });
+    for (const page of [18_500, 9000]) {
+      await t.send({ type: 'goToPage', page });
+      await t.drawn(page);
+      const { top, height } = await t.page
+        .locator(`.page[data-page="${page}"]`)
+        .evaluate((p) => ({ top: p.getBoundingClientRect().top, height: p.offsetHeight }));
+      assert.ok(Math.abs(top - 12) < 2, `page ${page} is at ${top}`);
+      assert.ok(height > 500, `page ${page} is ${height} high`);
+      const said = await t.waitFor(
+        async () => (await t.msgs('relocate')).findLast((m) => m.page === page),
+        'the place',
+      );
+      assert.equal(said.locator.href, `#page=${page}`);
+    }
+    await t.close();
+    const longer = await open(long(20_001));
+    assert.equal(longer.outcome.problem, 'too-large');
+    await longer.close();
+  },
+
+  async 'a contents list without end isn’t read to the end'() {
+    let deep = { title: 'Deepest', page: 1 };
+    for (let i = 0; i < 40; i++) deep = { title: `Level ${40 - i}`, page: 1, items: [deep] };
+    const many = Array.from({ length: 7000 }, (_, i) => ({ title: `Part ${i}`, page: 1 }));
+    const t = await open(makePdf({ pages: 2, outline: [deep, ...many] }));
+    const toc = await t.waitFor(async () => (await t.msgs('toc'))[0]?.items, 'the contents');
+    assert.ok(toc.length > 4000 && toc.length <= 5001, `${toc.length} entries`);
+    assert.equal(Math.max(...toc.map(({ level }) => level)), 11);
+    await t.close();
+  },
+
   async 'files that can’t be shown'() {
     const good = makePdf({ pages: 3 });
     const cases = {
-      password: makePdf({ password: 'secret' }),
+      password: locked('locked'),
       damaged: Buffer.from('%PDF-1.7\n' + 'not really '.repeat(2000)),
       'damaged (no PDF at all)': Buffer.from('<html>hello</html>'),
       'damaged (empty)': Buffer.alloc(0),
@@ -103,7 +165,7 @@ const tests = {
   },
 
   async 'a password only against changes doesn’t matter'() {
-    const t = await open(makePdf({ password: '' }));
+    const t = await open(locked('locked-changes'));
     await t.drawn(1);
     await t.page.waitForSelector('.text');
     assert.match(await t.page.locator('.text').first().innerText(), /Page 1/);
@@ -140,16 +202,24 @@ const tests = {
       [0, 0],
     ]) {
       const odd = await open(makePdf({ pages: [{ size, lines: ['x'] }, {}] }));
-      assert.equal(odd.outcome.type, 'ready', `a page of ${size.join(' by ')}`);
+      const what = `a page of ${size.join(' by ')}`;
+      assert.equal(odd.outcome.type, 'ready', what);
+      // (The flat one is there, but too low to be seen.)
+      await odd.page.waitForSelector('.page[data-page="1"] canvas', { state: 'attached' });
+      // The tall one is drawn coarsely as a whole, and what is on the screen once more, sharply.
+      if (size[1] > size[0])
+        await odd.page.waitForSelector('.page[data-page="1"] canvas + canvas', { timeout: 30_000 });
+      const canvases = () =>
+        odd.page.evaluate(() =>
+          [...document.querySelectorAll('canvas')].map((c) => [c.width, c.height]),
+        );
+      const before = await canvases();
       await odd.send({ type: 'goToPage', page: 2 });
       await odd.drawn(2);
-      const pixels = await odd.page.evaluate(() =>
-        [...document.querySelectorAll('canvas')].map((c) => c.width * c.height),
-      );
-      assert.ok(
-        Math.max(...pixels) <= 4_100_000,
-        `a page of ${size.join(' by ')}: ${pixels.join()}`,
-      );
+      for (const [width, height] of [...before, ...(await canvases())]) {
+        assert.ok(width * height <= 8_200_000, `${what}: ${width} × ${height}`);
+        assert.ok(Math.max(width, height) <= 16_384, `${what}: ${width} × ${height}`);
+      }
       await odd.close();
     }
   },
@@ -197,14 +267,120 @@ const tests = {
     await t.close();
   },
 
+  async 'a long book of scans is opened again on the way, one at a time'() {
+    const [width, height] = [900, 1200];
+    const pages = Array.from({ length: 24 }, () => {
+      const data = deflateSync(randomBytes(width * height * 3), { level: 1 });
+      return { image: { width, height, filter: 'FlateDecode', data } };
+    });
+    const body = makePdf({ pages });
+    assert.ok(body.length > 70 * MB);
+    let down = false;
+    let openings = 0;
+    const t = await open(body, {
+      answer: (req, res) => {
+        if (req.headers.range?.startsWith('bytes=0-')) {
+          openings++;
+          // The connection is lost just as it is opened again.
+          if (openings === 2) down = true;
+        }
+        if (down) res.destroy();
+        return down;
+      },
+    });
+    let most = 0;
+    t.page.on('worker', () => (most = Math.max(most, t.page.workers().length)));
+    for (let page = 1; page <= 24; page++) {
+      await t.send({ type: 'goToPage', page });
+      if (down) {
+        await t.waitFor(
+          () => t.page.getByText('Waiting for the connection…').isVisible(),
+          'the note',
+        );
+        down = false;
+      }
+      await t.drawn(page);
+    }
+    assert.ok(openings >= 3, `${openings} openings`);
+    assert.ok(most <= 2, `${most} workers`);
+    await t.waitFor(() => t.page.workers().length === 1, 'the old ones to go');
+    assert.equal(await t.page.getByText('can’t be shown').count(), 0);
+    assert.equal(await t.page.getByText('Waiting for the connection…').isVisible(), false);
+    assert.equal((await t.msgs('error')).length, 0);
+    await t.close();
+  },
+
+  async 'what they do last counts, however long an earlier jump takes'() {
+    const pages = Array.from({ length: 200 }, () => ({ filler: 70_000 }));
+    // (With a place on the page, that page has to be loaded to know where it is.)
+    const outline = [150, 120, 90].map((page) => ({ title: `Page ${page}`, page, y: 300 }));
+    let slow = false;
+    const t = await open(makePdf({ pages, outline }), {
+      answer: async (_req, res) => {
+        if (!slow) return false;
+        await new Promise((r) => setTimeout(r, 900));
+        return res.destroyed;
+      },
+    });
+    await t.drawn(1);
+    const entries = await t.waitFor(async () => (await t.msgs('toc'))[1]?.items, 'the contents');
+    const last = async () => (await t.msgs('relocate')).at(-1).page;
+    const later = {
+      'another jump': () => t.send({ type: 'goToPage', page: 2 }),
+      'a scroll': () =>
+        t.page.evaluate(() => (document.querySelector('.carrel-pdf').scrollTop += 100)),
+    };
+    for (const [i, [what, act]] of Object.entries(later).entries()) {
+      slow = true;
+      await t.send({ type: 'goTo', href: entries[i].href });
+      await t.page.waitForTimeout(150);
+      await act();
+      await t.page.waitForTimeout(2200);
+      assert.ok((await last()) <= 3, `${what}: page ${await last()}`);
+      slow = false;
+    }
+    // A scroll that was still going on when they chose doesn't count as one of theirs.
+    await t.page.keyboard.press('PageDown');
+    await t.page.waitForTimeout(60);
+    await t.send({ type: 'goTo', href: entries[2].href });
+    await t.waitFor(async () => (await last()) >= 90, 'the last jump');
+    await t.close();
+  },
+
+  async 'losing the end, which is fetched ahead, doesn’t matter'() {
+    const body = makePdf({ pages: Array.from({ length: 60 }, () => ({ filler: 70_000 })) });
+    let lost = 0;
+    const t = await open(body, {
+      answer: (req, res) => {
+        if (!req.headers.range?.startsWith('bytes=-')) return false;
+        // The answer begins, and then the connection is gone.
+        lost++;
+        res.writeHead(206, {
+          'content-type': 'application/pdf',
+          'content-length': 131_072,
+          'content-range': `bytes ${body.length - 131_072}-${body.length - 1}/${body.length}`,
+        });
+        res.write(body.subarray(-131_072, -100_000), () => res.destroy());
+        return true;
+      },
+    });
+    assert.equal(t.outcome.type, 'ready', JSON.stringify(t.outcome));
+    await t.drawn(1);
+    assert.equal(lost, 1);
+    await t.close();
+  },
+
   async 'a link that ran out is renewed by the app'() {
     const pages = Array.from({ length: 60 }, () => ({ filler: 70_000 }));
     let good = 'first';
+    let refused = 0;
     const t = await open(makePdf({ pages }), {
       params: { src: '/book.pdf?k=first' },
       answer: (req, res) => {
         if (req.headers['x-carrel-link'] === good) return false;
-        res.writeHead(401).end();
+        // One of the refusals comes late, when there is a new link already.
+        const late = good === 'second' && !refused++;
+        setTimeout(() => res.writeHead(401).end(), late ? 1200 : 0);
         return true;
       },
     });
@@ -217,6 +393,15 @@ const tests = {
     await t.send({ type: 'setSrc', src: '/book.pdf?k=second' });
     await t.drawn(40);
     assert.equal((await t.msgs('renewLink')).length, 1);
+    // Soon after, it runs out again, and this time the app is slow. The first wait doesn't end this one.
+    await t.page.waitForTimeout(4000);
+    good = 'third';
+    await t.send({ type: 'goToPage', page: 20 });
+    await t.waitFor(async () => (await t.msgs('renewLink')).length === 2, 'being asked again');
+    await t.page.waitForTimeout(5000);
+    await t.send({ type: 'setSrc', src: '/book.pdf?k=third' });
+    await t.drawn(20);
+    assert.equal((await t.msgs('renewLink')).length, 2);
     assert.equal((await t.msgs('error')).length, 0);
     await t.close();
   },

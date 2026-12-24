@@ -9,6 +9,8 @@ export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 10;
 /** A page isn't shown taller than this many times its width. One that says it is would push the rest out of reach. */
 const TALLEST_SHAPE = 100;
+/** Browsers can't lay out anything much taller than this, and would show another page than the one asked for. */
+export const TALLEST = 15_000_000;
 
 export interface Size {
   width: number;
@@ -88,6 +90,14 @@ export class PdfLayout {
   }
 
   arrange(): void {
+    this.#stack();
+    const gaps = GAP * (this.pageCount + 1);
+    if (this.height <= TALLEST) return;
+    this.zoom *= (TALLEST - gaps) / (this.height - gaps);
+    this.#stack();
+  }
+
+  #stack(): void {
     let y = GAP;
     let widest = 0;
     this.#tops = [];

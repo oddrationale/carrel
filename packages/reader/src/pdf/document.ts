@@ -21,15 +21,19 @@ export interface OpenPdf {
   close(): void;
 }
 
-/** The number of pages is what the file says it is. A list of a thousand million would freeze the reader. */
-const MAX_PAGES = 100_000;
+const MB = 1024 * 1024;
+
+/** One below the other, more pages than this would be taller than a browser can show, unless they are tiny. */
+const MAX_PAGES = 20_000;
 
 /** With nothing on its way for this long, PDF.js isn't going to finish. */
 const STUCK_MS = 45_000;
 
 export async function openPdf(
   loading: Promise<Pdfjs>,
-  opts: SourceOptions & {
+  opts: Omit<SourceOptions, 'maxWhole'> & {
+    /** Go on trying for as long as it takes. */
+    patient?: boolean;
     assetsUrl: string;
     /** The source, as soon as it is there: opening can be given up. */
     onSource?: (source: PdfSource) => void;
@@ -37,7 +41,9 @@ export async function openPdf(
     onLost?: (error: PdfError) => void;
   },
 ): Promise<OpenPdf> {
-  const source = new PdfSource(opts);
+  const small = isSmall();
+  const source = new PdfSource({ ...opts, maxWhole: (small ? 32 : 256) * MB });
+  source.patient = !!opts.patient;
   opts.onSource?.(source);
   let opened = false;
   let lost: (error: PdfError) => void = () => {};
@@ -52,6 +58,7 @@ export async function openPdf(
     [pdfjs] = await Promise.all([loading, source.open()]);
     if (pdfjs.version !== PDFJS_VERSION)
       throw new PdfError('failed', 'The PDF reader couldn’t be loaded. Try again.');
+    source.signal.throwIfAborted();
   } catch (error) {
     source.close();
     throw error;
@@ -86,7 +93,6 @@ export async function openPdf(
     }
   }
 
-  const small = isSmall();
   const task = pdfjs.getDocument({
     ...(source.whole
       ? { data: source.whole }
@@ -98,10 +104,14 @@ export async function openPdf(
     standardFontDataUrl: `${assets}standard_fonts/`,
     iccUrl: `${assets}iccs/`,
     wasmUrl: `${assets}wasm/`,
-    // A picture is decoded whole before it is made smaller. Some files have one that would fill the memory.
-    maxImageSize: small ? 2 ** 26 : 2 ** 28,
-    canvasMaxAreaInBytes: small ? 2 ** 26 : 2 ** 28,
+    // A picture with more pixels than the second number (four bytes each) is made smaller. On a phone a page
+    // of A4 scanned at 300 dots per inch (8.7 million) stays whole. But most kinds are decoded whole first,
+    // so one with more than the first number, which would fill the memory, is left out.
+    maxImageSize: small ? 40_000_000 : 2 ** 28,
+    canvasMaxAreaInBytes: small ? 12_000_000 * 4 : 2 ** 28,
     enableXfa: false,
+    // The browser's own decoder is quicker. But Chrome on a computer holds on to half a gigabyte of what it made.
+    isImageDecoderSupported: small,
     verbosity: pdfjs.VerbosityLevel.ERRORS,
   });
   source.whole = null;
@@ -110,6 +120,10 @@ export async function openPdf(
     lost(
       new PdfError('password', 'This PDF is locked with a password, and Carrel can’t open those.'),
     );
+  // (PDF.js would wait for ever for what a closed source doesn't send.)
+  source.signal.addEventListener('abort', () =>
+    lost(new PdfError('connection', 'The book was closed.')),
+  );
   const watch = setInterval(() => {
     if (pending || performance.now() - lastNews < STUCK_MS) return;
     lost(new PdfError('damaged', DAMAGED));
@@ -121,7 +135,9 @@ export async function openPdf(
   };
   try {
     const doc = await Promise.race([task.promise, failed]);
-    if (!(doc.numPages > 0 && doc.numPages <= MAX_PAGES)) throw new PdfError('damaged', DAMAGED);
+    if (!(doc.numPages > 0)) throw new PdfError('damaged', DAMAGED);
+    if (doc.numPages > MAX_PAGES)
+      throw new PdfError('too-large', 'It has more pages than Carrel can show.');
     opened = true;
     source.patient = true;
     return { doc, source, close };

@@ -12,11 +12,14 @@ export interface PlaceNow {
 
 /**
  * Saves the reading place while someone reads: a moment after they stop moving, and when they leave.
- * Tell it about every move with `moved`, after `begin`.
+ * Tell it about every move with `moved`, after `begin`. `flush` is called before saving, for a reader that
+ * tells its moves a little late: it can still call `moved`.
  */
-export function useSavePlace(editionId: string, bookId: string | undefined) {
+export function useSavePlace(editionId: string, bookId: string | undefined, flush?: () => void) {
   const qc = useQueryClient();
   const latest = useRef<PlaceNow | null>(null);
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
   /** Moves before this moment weren't made by the reader. */
   const saveAfter = useRef(0);
   const dirty = useRef(false);
@@ -26,6 +29,7 @@ export function useSavePlace(editionId: string, bookId: string | undefined) {
 
   const saveNow = useCallback(
     async (keepalive = false) => {
+      flushRef.current?.();
       const e = latest.current;
       if (!e || !dirty.current) return;
       dirty.current = false;

@@ -6,6 +6,7 @@ export const CHUNK = 64 * 1024;
 const FIRST = CHUNK * 2;
 const LAST = CHUNK * 2;
 export const DAMAGED = 'The file is damaged, or it isn’t really a PDF.';
+const WHOLE = 'It is a large file, and your server can’t send it in parts.';
 const PAUSES = [500, 1500, 4000, 8000, 15_000];
 
 export class PdfError extends Error {
@@ -26,6 +27,8 @@ export interface SourceOptions {
   url: string;
   fetch: typeof fetch;
   renewUrl?: () => Promise<string>;
+  /** Without Range requests the whole file has to be kept in memory. Not when it is larger than this. */
+  maxWhole: number;
   /** A part doesn't come, and is being tried again (true), or everything is well again. */
   onWaiting?: (waiting: boolean) => void;
 }
@@ -48,30 +51,32 @@ export class PdfSource {
   #url: string;
   #renewing: Promise<void> | null = null;
 
+  get signal(): AbortSignal {
+    return this.#stop.signal;
+  }
+
   constructor(private readonly opts: SourceOptions) {
     this.#url = opts.url;
   }
 
   async open(): Promise<void> {
     // The end is a guess that saves a round trip. Nothing depends on it.
-    const end = this.#request(`bytes=-${LAST}`).then(
-      async (res) => {
+    const end = this.#request(`bytes=-${LAST}`)
+      .then(async (res) => {
         const at = /^bytes (\d+)-/.exec(res.headers.get('content-range') ?? '');
         if (res.status !== 206 || !at) return void res.body?.cancel();
         return { begin: Number(at[1]), bytes: new Uint8Array(await res.arrayBuffer()) };
-      },
-      () => undefined,
-    );
+      })
+      .catch(() => undefined);
     await this.#persist(async () => {
       const res = await this.#request(`bytes=0-${FIRST - 1}`);
       const size = /\/(\d+)$/.exec(res.headers.get('content-range') ?? '');
-      const bytes = new Uint8Array(await res.arrayBuffer());
       if (res.status === 206 && size) {
+        this.#ends.push({ begin: 0, bytes: new Uint8Array(await res.arrayBuffer()) });
         this.length = Number(size[1]);
-        this.#ends.push({ begin: 0, bytes });
       } else {
-        this.length = bytes.length;
-        this.whole = bytes;
+        this.whole = await this.#all(res);
+        this.length = this.whole.length;
       }
     });
     if (this.whole || this.length <= FIRST) return;
@@ -87,11 +92,39 @@ export class PdfSource {
         return part.bytes.slice(begin - part.begin, end - part.begin);
     return this.#persist(async () => {
       const res = await this.#request(`bytes=${begin}-${end - 1}`);
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      const bytes =
+        res.status === 206 ? new Uint8Array(await res.arrayBuffer()) : await this.#all(res);
       if (res.status === 206 && bytes.length === end - begin) return bytes;
       if (res.status === 200 && bytes.length === this.length) return bytes.slice(begin, end);
       throw new PdfError('damaged', 'The file changed while it was open. Open it again.');
     });
+  }
+
+  /** The whole file, unless it is too large. */
+  async #all(res: Response): Promise<Uint8Array> {
+    const { maxWhole } = this.opts;
+    const parts: Uint8Array[] = [];
+    let length = Number(res.headers.get('content-length')) || 0;
+    const body = length > maxWhole ? null : res.body?.getReader();
+    if (body) {
+      length = 0;
+      for (let next = await body.read(); !next.done; next = await body.read()) {
+        parts.push(next.value);
+        length += next.value.length;
+        if (length > maxWhole) break;
+      }
+    }
+    if (length > maxWhole) {
+      void (body ?? res.body)?.cancel().catch(() => {});
+      throw new PdfError('too-large', WHOLE);
+    }
+    const all = new Uint8Array(length);
+    let at = 0;
+    for (const part of parts) {
+      all.set(part, at);
+      at += part.length;
+    }
+    return all;
   }
 
   close(): void {
@@ -106,13 +139,16 @@ export class PdfSource {
   async #request(range: string): Promise<Response> {
     const { signal } = this.#stop;
     const ask = () => this.opts.fetch(this.#url, { headers: { Range: range }, signal });
+    const asked = this.#url;
     let res = await ask();
     if ((res.status === 401 || res.status === 403) && this.opts.renewUrl) {
       void res.body?.cancel();
-      this.#renewing ??= this.opts
-        .renewUrl()
-        .then((url) => void (this.#url = url))
-        .finally(() => (this.#renewing = null));
+      // (Unless there has been a new one since this was asked.)
+      if (this.#url === asked)
+        this.#renewing ??= this.opts
+          .renewUrl()
+          .then((url) => void (this.#url = url))
+          .finally(() => (this.#renewing = null));
       try {
         await this.#renewing;
       } catch (cause) {

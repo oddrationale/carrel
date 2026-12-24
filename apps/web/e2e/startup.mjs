@@ -17,6 +17,7 @@ let keepItMissing = false;
 let documents = 0;
 let holdMe;
 let holdEdition;
+let holdPlace;
 let editionStatus = 200;
 let placeStatus = 200;
 const user = (id) => ({ id, name: id, email: `${id}@example.test`, role: 'member' });
@@ -217,6 +218,7 @@ const server = createServer(async (req, res) => {
         pdfPlace = { ...JSON.parse(Buffer.concat(chunks).toString()), updatedAt: '2026-01-02' };
         return json(pdfPlace);
       }
+      if (holdPlace) await holdPlace;
       return placeStatus === 200
         ? json(pdfPlace)
         : json({ error: { message: 'Unavailable' } }, placeStatus);
@@ -438,18 +440,33 @@ try {
   const footer = (page, text) =>
     page.getByTestId('reader-footer').filter({ hasText: text }).waitFor();
 
+  /** Waits until so many documents are open: each has a worker of its own. */
+  const workers = async (page, count) => {
+    for (let i = 0; page.workers().length !== count; i++) {
+      assert.ok(i < 50, `${page.workers().length} workers, not ${count}`);
+      await setTimeout(100);
+    }
+  };
+
   // As for an EPUB: when the saved place can't be looked up, the beginning doesn't replace it.
   requests.length = 0;
   editionStatus = 200;
   for (const fromBook of [true, false]) {
     placeStatus = 503;
+    const lookup = Promise.withResolvers();
+    holdPlace = lookup.promise;
     const reader = await open('first');
     if (fromBook) {
       // (The edition is known already, so the reader and the lookup start at the same time.)
       await reader.goto(origin + '/books/scanned');
       await reader.getByRole('link', { name: 'Read', exact: true }).click();
     } else await reader.goto(origin + '/read/pdf');
+    // The PDF is open before the answer comes, and is closed again.
+    await workers(reader, 1);
+    holdPlace = undefined;
+    lookup.resolve();
     await reader.getByText('Your saved place couldn’t be loaded.', { exact: true }).waitFor();
+    await workers(reader, 0);
     await hide(reader);
     await setTimeout(1600);
     assert.equal(pdfWrites().length, 0, 'a failed lookup saves nothing');
@@ -459,20 +476,82 @@ try {
     await hide(reader);
     await setTimeout(1600);
     assert.equal(pdfWrites().length, 0, 'opening at the saved place saves nothing');
+    await workers(reader, 1);
+    if (fromBook) {
+      await reader.getByRole('button', { name: 'Back to the book' }).click();
+      await workers(reader, 0);
+    }
     await reader.context().close();
   }
   assert.ok(pdfParts().some((path) => path.endsWith('/pdf.worker.mjs')));
 
   // A link to a page is a visit: the place stays until they read on from there.
+  const placeGate = Promise.withResolvers();
+  holdPlace = placeGate.promise;
   const visit = await open('first');
   await visit.goto(origin + `/read/pdf?href=${encodeURIComponent('#page=30')}`);
   await footer(visit, 'Page 30 of 40');
   await hide(visit);
   await setTimeout(300);
   assert.equal(pdfWrites().length, 0, 'opening a link is a visit');
+  // The way back is offered as soon as the place is known, also when that is later.
+  holdPlace = undefined;
+  placeGate.resolve();
   await visit.getByRole('button', { name: 'Back to your place · Page 12' }).click();
   await footer(visit, 'Page 12 of 40');
   await visit.context().close();
+
+  // Opening, and looking at it in another size, isn't reading: not the first time, and not when the file was
+  // replaced by a shorter one that doesn't have the page.
+  const saved = pdfPlace;
+  const longer = { href: '#page=75&y=0.5', fraction: 0.75, editionId: 'pdf' };
+  for (const { place, page } of [
+    { place: null, page: 1 },
+    { place: { ...saved, locator: longer, fraction: 0.75, label: 'Page 75' }, page: 31 },
+    { place: saved, page: 12 },
+  ]) {
+    pdfPlace = place;
+    requests.length = 0;
+    const looking = await open('first');
+    await looking.goto(origin + '/read/pdf');
+    await footer(looking, `Page ${page} of 40`);
+    if (place === saved) {
+      for (const name of ['Zoom out', 'Zoom in', 'Zoom in'])
+        await looking.getByRole('button', { name }).first().click();
+      await looking.getByTestId('view-button').click();
+      await looking.getByRole('button', { name: 'Fit page' }).click();
+      await looking.keyboard.press('Escape');
+    }
+    await setTimeout(300);
+    await looking.getByRole('button', { name: 'Back to the book' }).click();
+    await workers(looking, 0);
+    await setTimeout(1600);
+    assert.equal(pdfWrites().length, 0, `only looking at page ${page} saves nothing`);
+    await looking.context().close();
+  }
+
+  // Leaving in the middle of a scroll saves where it was, not where it was a moment before.
+  for (const leave of ['Back', 'browser', 'hide']) {
+    pdfPlace = saved;
+    const quick = await open('first');
+    await quick.goto(origin + '/books/scanned');
+    await quick.getByRole('link', { name: 'Read', exact: true }).click();
+    await footer(quick, 'Page 12 of 40');
+    await quick.evaluate(async (how) => {
+      document.querySelector('.carrel-pdf').scrollTop += 2500;
+      if (how === 'Back') document.querySelector('[aria-label="Back to the book"]').click();
+      else if (how === 'hide') dispatchEvent(new PageTransitionEvent('pagehide'));
+      else {
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        history.back();
+      }
+    }, leave);
+    await setTimeout(400);
+    assert.match(pdfPlace.locator.href, /^#page=1[45]/, leave);
+    assert.match(pdfPlace.label, /^Page 1[45]$/, leave);
+    await quick.context().close();
+  }
+  pdfPlace = saved;
 
   // Reading on saves the page, in a form that opens there again.
   requests.length = 0;
@@ -546,6 +625,7 @@ try {
   await selecting.context().close();
 } finally {
   holdMe = undefined;
+  holdPlace = undefined;
   await browser.close();
   server.close();
   server.closeAllConnections();

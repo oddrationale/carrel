@@ -17,6 +17,9 @@ if (version !== PDFJS_VERSION)
 
 let worker = readFileSync(resolve(from, 'legacy/build/pdf.worker.mjs'), 'utf8');
 
+const MAX_OUTLINE = 5000;
+const MAX_OUTLINE_DEPTH = 12;
+
 /** Replaces a piece that has to be there exactly once, so an update of PDF.js can't lose the patch quietly. */
 const patch = (before, after) => {
   if (worker.split(before).length !== 2)
@@ -65,14 +68,36 @@ patch(
       ref = pageRef;`,
 );
 
+// The contents list. PDF.js reads all of it, whatever it is, and only then hands it over. Nobody needs more
+// than this, except a file that wants to do harm.
+patch(
+  `    while (queue.length > 0) {
+      const i = queue.shift();
+      const outlineDict = xref.fetchIfRef(i.obj);`,
+  `    const depths = new Map([[root, 0]]);
+    while (queue.length > 0 && depths.size <= ${MAX_OUTLINE}) {
+      const i = queue.shift();
+      const outlineDict = xref.fetchIfRef(i.obj);`,
+);
+patch(
+  `      i.parent.items.push(outlineItem);
+      obj = outlineDict.getRaw("First");
+      if (obj instanceof Ref && !processed.has(obj)) {`,
+  `      i.parent.items.push(outlineItem);
+      const depth = depths.get(i.parent) + 1;
+      depths.set(outlineItem, depth);
+      obj = outlineDict.getRaw("First");
+      if (obj instanceof Ref && depth < ${MAX_OUTLINE_DEPTH} && !processed.has(obj)) {`,
+);
+
 const { code, errors } = await minify('pdf.worker.mjs', worker, { module: true });
 if (errors?.length) throw new Error(errors.map((e) => e.message).join('\n'));
 mkdirSync(out, { recursive: true });
 writeFileSync(
   resolve(out, 'pdf.worker.mjs'),
   `/* PDF.js ${version}, Copyright Mozilla Foundation, Apache License 2.0 (see LICENSE).
-   Changed for Carrel: finds pages in a flat page tree without reading the others
-   (packages/reader/scripts/build-pdfjs.mjs). */\n${code}\n`,
+   Changed for Carrel: finds pages in a flat page tree without reading the others, and doesn't read
+   a contents list without end (packages/reader/scripts/build-pdfjs.mjs). */\n${code}\n`,
 );
 
 cpSync(resolve(from, 'LICENSE'), resolve(out, 'LICENSE'));

@@ -34,13 +34,22 @@ pages before and after the screen loaded.
 standalone page (`format=pdf`):
 
 - The pages scroll as one column. Only those near the screen exist: they are drawn when they come near and
-  removed when they are far. A canvas has at most 4 million pixels on a phone and 8 million elsewhere; when zoomed in, a
-  second one shows the part on the screen sharply.
+  removed when they are far. When zoomed in, a second canvas shows the part on the screen sharply. It is let go
+  when its page leaves the screen.
+- Memory is limited, most of all on phones (a touch screen, or less than 4 GB): two pixels for one of CSS, at
+  most 4 million pixels for any canvas (elsewhere three, 8 million, and 16 million for the sharp part), and
+  pictures of more than 12 million pixels are made smaller. That is enough for a page of A4 scanned at 300 dots
+  per inch. A picture of more than 40 million is left out. PDF.js keeps all of the file it was given, so after
+  24 MB (elsewhere 256 MB) the document is closed and opened again while the pages stay on the screen.
 - The file is read in pieces with Range requests: the first and last 128 KB, and then what the pages on the
-  screen need. A server without ranges sends the whole file.
+  screen need. A server without ranges sends the whole file, which works up to 32 MB on a phone and 256 MB
+  elsewhere. Larger ones are `too-large`.
+- Browsers can't lay out more than some 15 million pixels, so a very long book can't be zoomed in as far, and one
+  of more than 20,000 pages is `too-large`.
 - `node scripts/build-pdfjs.mjs` (part of the build) puts PDF.js's worker, character maps, fonts and decoders into
   `dist/pdfjs-<version>/`, which the server keeps in the browser's cache for good. It changes the worker in a
-  few places, so that opening a long book doesn't read every page's entry first, and stops the build when
+  few places, so that opening a long book doesn't read every page's entry first and that a contents list
+  ends after 5,000 entries and 12 levels, and stops the build when
   a new version of PDF.js no longer has those places. Then look at them again, and raise the number after the
   version in `src/pdf/assets.ts` when the changes themselves change.
 - Nothing in a PDF runs: scripts, forms, attachments and launch actions are ignored. Links go to a page, or
@@ -49,7 +58,7 @@ standalone page (`format=pdf`):
 - In the dark theme the paper turns dark and the ink light. Pictures are only dimmed, unless
   `pictures` is `invert`; a page that is mostly one picture counts as a scan and is dimmed as a whole.
 - A place is a locator with `href: '#page=12&y=0.25'` (the page from 1, and how far down it) and `fraction`. See
-  `src/pdf/place.ts`.
+  `src/pdf/place.ts`. It changes when the person scrolls or goes somewhere, not by zooming or another fit.
 
 ## Build, dev, test
 
@@ -125,15 +134,18 @@ const reader = createPdfReader(containerEl, {
   start: progress?.locator,                 // or a promise of it: the file is fetched meanwhile
   theme: 'dark', pictures: 'keep',          // or 'invert'
   fit: 'width',                             // or 'page'; omitted: the width, up to 900px
-  onRelocate(e) {},                         // as above, with e.page and e.pageCount, and no cfi. Not before the start is shown
+  onRelocate(e) {},                         // as above, with e.page, e.pageCount and e.moved, and no cfi. Not before the start is
+                                            // shown. Save the place only when e.moved: opening and zooming aren't reading
+  onMove(e) {},                             // the same at every scroll event, for a host that can't call flush()
   onToc(items) {},                          // [{ label, href, level, page? }], again when the pages are known
   onZoom({ fit, zoom, percent }) {}, onTap({ x, y }) {}, onReady({ title, pageCount }) {},
   onFollow(from) {},                        // a link in the PDF was followed: offer the way back
-  onError(e) {},                            // e.problem: password, damaged, missing, connection, signed-out, failed
+  onError(e) {},                            // e.problem: password, damaged, missing, connection, signed-out, too-large, failed
   renewUrl: async () => newUrl,             // when the address has run out
 })
 await reader.goTo('#page=12'); await reader.goToPage(12)
 reader.setFit('page'); reader.zoomBy(1.25); reader.setTheme('sepia'); reader.setPictures('invert')
+reader.flush()                              // before saving when they leave: tells a move that wasn't told yet
 pdfKey(reader, keyboardEvent)               // true when the key was for the reader
 ```
 
@@ -249,10 +261,11 @@ also go out as `window.parent.postMessage(msg, '*')`.
 | `error` | `message` |
 
 For a PDF, `ready` has `layout: 'pdf'` and `pageCount`, `toc` items have `page`, `relocate` has `page` and
-`pageCount` and no `cfi`, `error` has `problem` (see above), and there are:
+`pageCount`, `moved` (false when the book was only opened or zoomed: nothing to save) and no `cfi`, `error` has `problem` (see above), and there are:
 
 | `type` | fields |
 |---|---|
+| `move` | As `relocate`, at every scroll event. Only remember it, to save it when the page is closed |
 | `zoom` | `fit`, `zoom` (1 is fitted), `percent` |
 | `follow` | `page`, `href`: where the reader was when they followed a link in the PDF |
 | `renewLink` | The link to the file has run out. Answer with `setSrc` |

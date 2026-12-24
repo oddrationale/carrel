@@ -9,11 +9,14 @@ export type Dest = string | unknown[];
 
 export interface PageContext {
   pdfjs: Pdfjs;
-  /** The document may be opened again under the pages. */
-  doc(): PDFDocumentProxy;
+  /** The document may be opened again under the pages, and it can take a moment until it is there. */
+  doc(): Promise<PDFDocumentProxy>;
   look(): { theme: ReaderTheme; pictures: PdfPictures };
-  /** Pixels a page may have. More of it is drawn when only a part of the page is on screen. */
+  /** Pixels for one of CSS, at most, however fine the screen is. */
+  maxDensity: number;
+  /** Pixels a drawing of a whole page may have, and one of the part that is on screen when zoomed in. */
   maxPixels: number;
+  maxDetailPixels: number;
   /** Let go of a page's decoded pictures as soon as it is drawn. */
   thrifty: boolean;
   onSize(page: number, size: Size): void;
@@ -27,6 +30,13 @@ interface Part {
   width: number;
   height: number;
 }
+
+/** Browsers show nothing on a canvas with a longer side. */
+const LONGEST_SIDE = 16_384;
+
+/** How much of its scale a drawing can keep, to have no more pixels than this. */
+const fitting = (width: number, height: number, maxPixels: number): number =>
+  Math.min(1, Math.sqrt(maxPixels / (width * height)), LONGEST_SIDE / Math.max(width, height));
 
 type TextItem = { str: string; transform: number[]; width: number; height: number };
 
@@ -60,6 +70,8 @@ export class PdfPage {
   #note = document.createElement('div');
   #box: Box = { left: 0, top: 0, width: 0, height: 0 };
   #scale = 1;
+  /** The page's own size in points, once it is known. An odd page is shown shorter than it says it is. */
+  #size: Size | null = null;
   /** Where the pictures are, once the page was drawn. */
   #pictures: Float32Array | null = null;
   /** What the canvas shows: its scale and colours. */
@@ -102,13 +114,22 @@ export class PdfPage {
   }
 
   async #load(): Promise<PDFPageProxy> {
-    this.#proxy ??= this.ctx
-      .doc()
-      .getPage(this.number)
-      .then((page) => (this.#loaded = page));
+    if (!this.#proxy) {
+      const proxy = this.ctx.doc().then((doc) => doc.getPage(this.number));
+      this.#proxy = proxy;
+      proxy.then(
+        (page) => {
+          if (this.#proxy === proxy) this.#loaded = page;
+        },
+        () => {},
+      );
+    }
     const page = await this.#unlessInterrupted(this.#proxy);
     const { width, height } = page.getViewport({ scale: 1 });
-    if (width > 0 && height > 0) this.ctx.onSize(this.number, { width, height });
+    if (width > 0 && height > 0) {
+      this.#size = { width, height };
+      this.ctx.onSize(this.number, { width, height });
+    }
     return page;
   }
 
@@ -130,6 +151,7 @@ export class PdfPage {
   /** The document was opened again: ask the new one from now on. What is drawn stays. */
   reload(): void {
     this.interrupt();
+    if (!this.#detail) this.#detailPart = null;
     this.#proxy = null;
     this.#loaded = null;
   }
@@ -139,12 +161,20 @@ export class PdfPage {
     return theme === 'dark' ? `dark ${pictures}` : theme;
   }
 
+  /** What a drawing measures goes by the page itself, not by the room it is shown in. */
+  #points(): Size {
+    const { width, height } = this.#box;
+    return this.#size ?? { width: width / this.#scale, height: height / this.#scale };
+  }
+
   /** Pixels for one point, as many as the screen shows and the memory allows. */
   #density(): { wanted: number; main: number } {
-    const wanted = this.#scale * Math.min(3, devicePixelRatio || 1);
-    const { width, height } = this.#box;
-    const area = (width / this.#scale) * (height / this.#scale) * wanted ** 2;
-    return { wanted, main: wanted * Math.min(1, Math.sqrt(this.ctx.maxPixels / area)) };
+    const wanted = this.#scale * Math.min(this.ctx.maxDensity, devicePixelRatio || 1);
+    const { width, height } = this.#points();
+    return {
+      wanted,
+      main: wanted * fitting(width * wanted, height * wanted, this.ctx.maxPixels),
+    };
   }
 
   /** Whether the page looks right as a whole. */
@@ -205,9 +235,15 @@ export class PdfPage {
     part: Part | null,
   ): Promise<{ canvas: HTMLCanvasElement }> {
     const viewport = page.getViewport({ scale });
+    const width = Math.max(1, Math.round((part?.width ?? 1) * viewport.width));
+    const height = Math.max(1, Math.round((part?.height ?? 1) * viewport.height));
+    // (The scale was chosen for this. It is checked where it matters: what a file says can be anything.)
+    const { maxPixels, maxDetailPixels } = this.ctx;
+    if (!(fitting(width, height, part ? maxDetailPixels : maxPixels) > 0.98))
+      throw new Error(`${width} by ${height} is too large to draw`);
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(part ? part.width * viewport.width : viewport.width));
-    canvas.height = Math.max(1, Math.round(part ? part.height * viewport.height : viewport.height));
+    canvas.width = width;
+    canvas.height = height;
     const { AnnotationMode } = this.ctx.pdfjs;
     this.#task = page.render({
       canvas,
@@ -243,21 +279,25 @@ export class PdfPage {
       view.x + view.width <= have.x + have.width + 1e-3 &&
       view.y + view.height <= have.y + have.height + 1e-3;
     if (inside) return null;
-    // A little more than the screen, so that a small move doesn't need another one.
-    const x = Math.max(0, view.x - view.width * 0.2);
-    const y = Math.max(0, view.y - view.height * 0.2);
+    // A little more than the screen, so that a small move doesn't need another one. But rather sharp than more.
+    const { width, height } = this.#points();
+    const pixels = view.width * width * wanted * view.height * height * wanted;
+    const spare = (Math.sqrt(this.ctx.maxDetailPixels / pixels) - 1) / 2;
+    const more = Math.min(0.2, Math.max(0.03, spare));
+    const x = Math.max(0, view.x - view.width * more);
+    const y = Math.max(0, view.y - view.height * more);
     return {
       x,
       y,
-      width: Math.min(1, view.x + view.width * 1.2) - x,
-      height: Math.min(1, view.y + view.height * 1.2) - y,
+      width: Math.min(1, view.x + view.width * (1 + more)) - x,
+      height: Math.min(1, view.y + view.height * (1 + more)) - y,
     };
   }
 
-  /** The zoom no longer calls for it. */
-  dropDetail(): void {
+  /** When the zoom no longer calls for it, or the page is no longer on screen. */
+  dropDetail(visible: boolean): void {
     const { wanted, main } = this.#density();
-    if (!this.#detail || wanted >= main * 1.1) return;
+    if (!this.#detailPart || (visible && wanted >= main * 1.1)) return;
     freeCanvas(this.#detail);
     this.#detail = null;
     this.#detailPart = null;
@@ -270,10 +310,14 @@ export class PdfPage {
     const { wanted } = this.#density();
     try {
       const page = await this.#load();
-      const pixels =
-        ((part.width * part.height * this.#box.width * this.#box.height) / this.#scale ** 2) *
-        wanted ** 2;
-      const scale = wanted * Math.min(1, Math.sqrt((this.ctx.maxPixels * 2) / pixels));
+      const { width, height } = this.#points();
+      const scale =
+        wanted *
+        fitting(
+          part.width * width * wanted,
+          part.height * height * wanted,
+          this.ctx.maxDetailPixels,
+        );
       const { canvas } = await this.#render(page, scale, part);
       if (this.#gone) return freeCanvas(canvas);
       const shown = recolour(canvas, theme, pictures, this.#pictures, part);
@@ -284,7 +328,13 @@ export class PdfPage {
       this.#placeDetail();
       this.#canvas?.after(shown);
     } catch (error) {
-      if (!this.#gone && !isCancelled(error)) console.warn('[reader] detail', error);
+      if (this.#gone || isCancelled(error)) return;
+      console.warn('[reader] detail', error);
+      // The page as a whole is still there. Try again elsewhere on it, not here over and over.
+      freeCanvas(this.#detail);
+      this.#detail = null;
+      this.#detailPart = part;
+      this.#detailDrawn = `${look} ${wanted.toFixed(3)}`;
     }
   }
 

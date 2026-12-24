@@ -19,6 +19,8 @@ export type PdfProblem =
   | 'missing'
   | 'connection'
   | 'signed-out'
+  /** More than this reader (or this device) can take. */
+  | 'too-large'
   /** Something other than the file: a part of Carrel didn't load. */
   | 'failed';
 
@@ -28,6 +30,11 @@ export interface PdfRelocateEvent extends Omit<RelocateEvent, 'locator'> {
   /** The page being read, from 1. */
   page: number;
   pageCount: number;
+  /**
+   * The person moved here: they scrolled, or went somewhere. False when the book was only opened, or is
+   * shown in another size: that isn't reading, so it is nothing to save.
+   */
+  moved: boolean;
 }
 
 export interface PdfTocItem extends ReaderTocItem {
@@ -55,6 +62,8 @@ export interface PdfReaderOptions {
   /** Default: as wide as the screen, but no wider than is comfortable to read. */
   fit?: PdfFit;
   onRelocate?(e: PdfRelocateEvent): void;
+  /** Every move at once, many times a second while they scroll. `onRelocate` comes a few times a second. */
+  onMove?(e: PdfRelocateEvent): void;
   /** Once with the titles, and again when it is known which page each is on. */
   onToc?(items: PdfTocItem[]): void;
   onReady?(info: { title: string; pageCount: number }): void;
@@ -87,6 +96,8 @@ export interface PdfReaderHandle {
   clearSelection(): void;
   /** Gives the pages the keyboard. */
   focus(): void;
+  /** Tells the last move now, if it hasn't been told yet. Call it before the reader goes away or is hidden. */
+  flush(): void;
   readonly location: PdfRelocateEvent | null;
   readonly toc: PdfTocItem[];
   readonly pageCount: number;

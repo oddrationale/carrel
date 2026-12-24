@@ -143,10 +143,10 @@ export async function serve({ files = {}, headers = {}, policy, ranges = true, a
     'dist/reader.html missing: run `pnpm build` first',
   );
   const requests = [];
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     requests.push(path);
-    if (answer?.(req, res, path)) return;
+    if (await answer?.(req, res, path)) return;
     const [, root, ...rest] = path.split('/');
     const dir = { reader: dist, books: booksDir }[root];
     const file = dir && join(dir, ...rest);

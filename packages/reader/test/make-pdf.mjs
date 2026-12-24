@@ -1,26 +1,7 @@
 // Makes PDFs for the tests and for trying things out: books with an outline, links and pictures, of any
 // length, in the shapes real files have. Nothing here is anyone's book.
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
-
-const PAD = Buffer.from('28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a', 'hex');
-const md5 = (b) => createHash('md5').update(b).digest();
-const rc4 = (key, data) => {
-  // (OpenSSL 3 no longer has RC4 without its legacy part.)
-  const s = Uint8Array.from({ length: 256 }, (_, i) => i);
-  for (let i = 0, j = 0; i < 256; i++) {
-    j = (j + s[i] + key[i % key.length]) & 255;
-    [s[i], s[j]] = [s[j], s[i]];
-  }
-  const out = Buffer.alloc(data.length);
-  for (let n = 0, i = 0, j = 0; n < data.length; n++) {
-    i = (i + 1) & 255;
-    j = (j + s[i]) & 255;
-    [s[i], s[j]] = [s[j], s[i]];
-    out[n] = data[n] ^ s[(s[i] + s[j]) & 255];
-  }
-  return out;
-};
 
 const text = (s) => `(${s.replace(/[\\()]/g, '\\$&')})`;
 
@@ -55,7 +36,6 @@ export function makePdf({
   outline = [],
   names = {},
   title = '',
-  password = null,
   catalog = '',
 } = {}) {
   const list = Array.from(
@@ -73,31 +53,13 @@ export function makePdf({
   let next = 1;
   const take = () => next++;
 
-  const id = md5(Buffer.from('carrel test'));
-  let key = null;
-  let encrypt = '';
-  if (password !== null) {
-    const user = Buffer.concat([Buffer.from(password), PAD]).subarray(0, 32);
-    const owner = rc4(md5(user).subarray(0, 5), user);
-    const rights = Buffer.alloc(4);
-    rights.writeInt32LE(-4);
-    key = md5(Buffer.concat([user, owner, rights, id])).subarray(0, 5);
-    encrypt = `<< /Filter /Standard /V 1 /R 2 /O <${owner.toString('hex')}> /U <${rc4(key, PAD).toString('hex')}> /P -4 >>`;
-  }
-  const lock = (n, data) => {
-    if (!key) return data;
-    const own = md5(
-      Buffer.concat([key, Buffer.from([n & 255, (n >> 8) & 255, (n >> 16) & 255, 0, 0])]),
-    );
-    return rc4(own.subarray(0, 10), data);
-  };
+  const id = '0123456789abcdef0123456789abcdef';
   const object = (n, body, stream) => {
     offsets[n] = length;
     write(`${n} 0 obj\n`);
     if (stream) {
-      const data = lock(n, stream);
-      write(`<< ${body} /Length ${data.length} >>\nstream\n`);
-      write(data);
+      write(`<< ${body} /Length ${stream.length} >>\nstream\n`);
+      write(stream);
       write('\nendstream');
     } else write(body);
     write('\nendobj\n');
@@ -211,7 +173,7 @@ export function makePdf({
   write(`xref\n0 ${next}\n0000000000 65535 f \n`);
   for (let n = 1; n < next; n++) write(`${String(offsets[n] ?? 0).padStart(10, '0')} 00000 n \n`);
   write(
-    `trailer\n<< /Size ${next} /Root ${root} 0 R /Info ${info} 0 R /ID [<${id.toString('hex')}> <${id.toString('hex')}>]${encrypt ? ` /Encrypt ${encrypt}` : ''} >>\nstartxref\n${start}\n%%EOF\n`,
+    `trailer\n<< /Size ${next} /Root ${root} 0 R /Info ${info} 0 R /ID [<${id}> <${id}>] >>\nstartxref\n${start}\n%%EOF\n`,
   );
   return Buffer.concat(chunks);
 }

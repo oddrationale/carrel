@@ -69,6 +69,8 @@ interface Relocate {
   /** In a PDF. */
   page?: number;
   pageCount?: number;
+  /** In a PDF: they scrolled or went somewhere. Opening the book or zooming isn't reading. */
+  moved?: boolean;
 }
 
 function paletteFor(t: ReaderTheme): Palette {
@@ -195,8 +197,6 @@ export default function ReaderScreen() {
   const visiting = useRef(linkedPlace);
   const visited = useRef<number | null>(null);
   const savedOnce = useRef(false);
-  /** A PDF says where it is only when it moved. Until then there is nothing new to save. */
-  const openedAt = useRef<string | null>(null);
   /** Opening the page again, where it was. */
   const resume = useRef<Relocate['locator'] | null>(null);
 
@@ -382,6 +382,20 @@ export default function ReaderScreen() {
     return () => sub.remove();
   }, [flush]);
 
+  /** They are here now: saved in a moment, or when they leave. */
+  const reached = (r: Relocate) => {
+    if (visiting.current) {
+      const settling = !ready || Date.now() < quietUntil.current;
+      if (settling || visited.current === null) visited.current = r.fraction;
+      if (!readOnFrom(visited.current, r.fraction)) return;
+      visiting.current = false;
+    }
+    if (Date.now() < quietUntil.current) return;
+    pending.current = r;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), 2000);
+  };
+
   const onMessage = (e: WebViewMessageEvent) => {
     if (!uri || !isFromReader(e.nativeEvent.url, uri)) return;
     let msg: { type: string; [k: string]: unknown };
@@ -431,26 +445,18 @@ export default function ReaderScreen() {
       case 'relocate': {
         const r = msg as unknown as Relocate;
         setLoc(r);
-        if (pdf) {
-          const { href = '' } = r.locator;
-          openedAt.current ??= href;
+        if (pdf && !r.moved) {
           visited.current ??= r.fraction;
-          if (openedAt.current === href) break;
-          openedAt.current = ''; // It has moved.
+          break;
         }
         if (overlay && ready && Date.now() > quietUntil.current) setChrome(false);
-        if (visiting.current) {
-          const settling = !ready || Date.now() < quietUntil.current;
-          if (settling || visited.current === null) visited.current = r.fraction;
-          if (!readOnFrom(visited.current, r.fraction)) break;
-          visiting.current = false;
-        }
-        if (Date.now() < quietUntil.current) break;
-        pending.current = r;
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => void flush(), 2000);
+        reached(r);
         break;
       }
+      case 'move':
+        // While a PDF scrolls, many times a second: only remembered, so that leaving saves the last place.
+        reached(msg as unknown as Relocate);
+        break;
       case 'matchResult':
         if (!msg.found) snack.show('Couldn’t find that passage on this page. It may be nearby.');
         break;

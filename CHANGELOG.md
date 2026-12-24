@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/oddrationale/carrel/compare/v0.13.0...v0.13.1) (2026-12-24)
+
+
+### Fixed
+
+* What Full access allows is described as it is ([#230](https://github.com/oddrationale/carrel/issues/230)) ([5d7a27d](https://github.com/oddrationale/carrel/commit/5d7a27d9ddd6b8a4cc11dfb9bd518359813b519c))
+
 ## [0.13.0](https://github.com/oddrationale/carrel/compare/v0.12.1...v0.13.0) (2026-12-24)
 
 

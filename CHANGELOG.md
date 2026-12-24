@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.13.0](https://github.com/oddrationale/carrel/compare/v0.12.1...v0.13.0) (2026-12-24)
+
+
+### New
+
+* Agents and scripts can change who sees something through the API once you agreed ([#227](https://github.com/oddrationale/carrel/issues/227)) ([62ff46f](https://github.com/oddrationale/carrel/commit/62ff46febdf5bab1dd47fffac51b9a2d9a478810))
+* Agents and scripts can remove an edition through the API once you agreed ([#213](https://github.com/oddrationale/carrel/issues/213)) ([3f8ea14](https://github.com/oddrationale/carrel/commit/3f8ea149ca46ccc2693e04d49a4c0d27f7040f5a))
+* Agents and scripts can use the trash through the API once you agreed ([#225](https://github.com/oddrationale/carrel/issues/225)) ([d202aaa](https://github.com/oddrationale/carrel/commit/d202aaa17af3001fc96c8dcd878e1252d8433ef4))
+* My library and Shared library have their own shelves, with a Select button ([#222](https://github.com/oddrationale/carrel/issues/222)) ([8687ad5](https://github.com/oddrationale/carrel/commit/8687ad58cd4c18a7ffe1fe777d5c2209f30b97ed))
+* The book page says who sees each file, and merging or removing asks first ([#228](https://github.com/oddrationale/carrel/issues/228)) ([1867ebb](https://github.com/oddrationale/carrel/commit/1867ebb5de947f044377472caf0a5e857ba0fe5d))
+
 ## [0.12.1](https://github.com/oddrationale/carrel/compare/v0.12.0...v0.12.1) (2026-12-24)
 
 

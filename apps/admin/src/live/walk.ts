@@ -122,11 +122,79 @@ export async function signInAndLibrary(
   return `${seen.loaded} covers on the screen`;
 }
 
-export async function bookPage(page: Page, base: string, bookId: string, title: string) {
+export async function bookPage(
+  page: Page,
+  base: string,
+  bookId: string,
+  title: string,
+  /** Whether each file has to say who sees it: when there is someone else, or the book is shared. */
+  whoSees = false,
+) {
   await page.goto(`${base}/books/${bookId}`);
   await page.getByRole('heading', { level: 1, name: title, exact: true }).waitFor();
   await page.getByTestId('read-btn').or(page.getByTestId('listen-btn')).first().waitFor();
-  return 'title and buttons show';
+  if (!whoSees) return 'title and buttons show';
+  const files = page.getByTestId('edition-row');
+  const said = files.filter({ has: page.getByTestId('seen-by') });
+  await said.first().waitFor();
+  const [all, labelled] = [await files.count(), await said.count()];
+  must(labelled === all, `${all - labelled} of ${all} files don’t say who sees them.`);
+  // For the screenshot.
+  await files.first().scrollIntoViewIfNeeded();
+  return `title and buttons show, and who sees each of ${all} files`;
+}
+
+/** The two libraries in the sidebar, a shelf of each, and the Select button, which only this page knows about. */
+export async function libraries(
+  page: Page,
+  base: string,
+  /** A shelf of each library, if it has one. */
+  shelves: { mine?: string; shared?: string },
+): Promise<string> {
+  const looked: string[] = [];
+  for (const [whose, name] of [
+    ['mine', 'My library'],
+    ['shared', 'Shared library'],
+  ] as const) {
+    await page.goto(`${base}/?whose=${whose}`);
+    const group = page.getByRole('button', { name, exact: true });
+    await group.first().waitFor();
+    const all = page.getByRole('link', { name: `All books in ${name}` });
+    await all.and(page.locator('[aria-current=page]')).first().waitFor();
+    looked.push(name);
+    const shelf = shelves[whose];
+    if (!shelf) continue;
+    await page.goto(`${base}/?shelf=${encodeURIComponent(shelf)}`);
+    const seenBy = whose === 'mine' ? /^Only you see it/ : /^Everyone here sees it/;
+    await page.getByTestId('shelf-sharing').filter({ hasText: seenBy }).waitFor();
+    looked.push('a shelf in it');
+  }
+  await page.goto(`${base}/`);
+  await page.locator('.cv-slot').first().waitFor();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).waitFor();
+  return `${looked.join(', ')}, and Select show`;
+}
+
+/** What needs a look, with its buttons. None of them is pressed. */
+export async function needsALook(
+  page: Page,
+  base: string,
+  /** How many there are, and how many of them are a second copy that can be removed there. */
+  expected: { items: number; copies: number },
+): Promise<string> {
+  await page.goto(`${base}/settings/sources`);
+  await page.getByRole('heading', { level: 1, name: 'Upload books', exact: true }).waitFor();
+  const rows = page.getByTestId('needs-row');
+  if (expected.items) await rows.first().waitFor();
+  const shown = await rows.count();
+  must(shown === expected.items, `${shown} of ${expected.items} show.`);
+  const remove = page.getByRole('button', { name: 'Remove this copy…', exact: true });
+  const copies = rows.filter({ has: remove });
+  const offered = await copies.count();
+  must(offered === expected.copies, `${offered} of ${expected.copies} second copies offer to go.`);
+  if (offered) await copies.first().scrollIntoViewIfNeeded();
+  return `${shown} show${offered ? `, ${offered} of them a second copy that can be removed` : ''}`;
 }
 
 /** Opens a page of the app and waits for its heading and for one thing on it. */

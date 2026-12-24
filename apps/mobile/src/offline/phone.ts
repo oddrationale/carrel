@@ -10,6 +10,8 @@ import {
 } from '@carrel/client';
 
 import type { Disk } from './disk';
+import { createCatalog } from './catalog';
+import { catalogsOnPhone, createCatalogFile, finishCatalogs, removeCatalog } from './catalog-file';
 import {
   booksOnPhone,
   createDownloads,
@@ -28,7 +30,7 @@ import {
 import { msIn, type AudioPlace } from './timeline';
 import { whyItFailed } from './why';
 
-type Asks = Pick<CarrelClient, 'book' | 'progress' | 'putProgress'>;
+type Asks = Pick<CarrelClient, 'book' | 'progress' | 'putProgress' | 'libraryCatalog'>;
 
 export interface PhoneOptions {
   disk: Disk;
@@ -59,6 +61,7 @@ const safely = (run: () => void) => {
 export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
   if (userId !== null) {
     safely(() => finishRemovals(disk));
+    safely(() => finishCatalogs(disk));
     safely(() => void shareOut(disk, before));
   }
   const access = closable(disk);
@@ -77,6 +80,13 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     person: userId,
     why: whyItFailed,
     onBook: heardPlaces,
+    ...(now ? { now } : {}),
+  });
+  const catalog = createCatalog({
+    store: createCatalogFile(access.disk, userId ?? ''),
+    isClosed: () => access.closed,
+    downloaded: () => downloads.books().map((b) => b.id),
+    check: (id) => downloads.check(id),
     ...(now ? { now } : {}),
   });
   /** What the server last took from this phone, by edition: coming from there it isn't news. */
@@ -136,6 +146,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     // (An open book has its last move kept now.)
     places.signedOut();
     downloads.close();
+    catalog.close();
     access.close();
     server = null;
   };
@@ -149,6 +160,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     clock,
     downloads,
     places,
+    catalog,
     /** Without a server when they have to sign in again: what is here still opens. */
     connect(next: { client: Asks; url: string; remote: Remote } | null) {
       if (access.closed || userId === null) return;
@@ -157,6 +169,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
       if (next) server = next;
       else if (server) server = { ...server, client: NOBODY };
       downloads.connect(next?.remote ?? null);
+      catalog.connect(next?.client ?? null);
       if (places.person === userId) places.wake();
       else places.signedIn(userId);
     },
@@ -165,6 +178,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
       if (access.closed) return;
       places.wake();
       downloads.wake();
+      catalog.refresh();
     },
     /** Where they were last, as far as this phone knows. */
     lastPlace: (editionId: string) => placeFile.last(editionId),
@@ -191,7 +205,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
       return placeFile.unsent;
     },
     /** Asks for a book. What is on the phone follows the answer. */
-    async book(client: Asks, id: string): Promise<BookDetail> {
+    async book(client: Pick<Asks, 'book'>, id: string): Promise<BookDetail> {
       let book: BookDetail;
       try {
         book = await client.book(id);
@@ -206,7 +220,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
       return book;
     },
     /** Where the server says to open it, after it got what was waiting here. Null when it hasn't been opened. */
-    lookUpPlace: (client: Asks, editionId: string): Promise<Progress | null> =>
+    lookUpPlace: (client: Pick<Asks, 'progress'>, editionId: string): Promise<Progress | null> =>
       places.lookUp(editionId, async () => {
         if (access.closed) throw new Error('Someone else can be signed in by now.');
         try {
@@ -272,23 +286,33 @@ const NOBODY: Asks = {
   book: () => Promise.reject(new Error('Not signed in')),
   progress: () => Promise.reject(new Error('Not signed in')),
   putProgress: () => Promise.reject(new Error('Not signed in')),
+  libraryCatalog: () => Promise.reject(new Error('Not signed in')),
 };
 
 const othersThan = (disk: Disk, userId: string | null) =>
-  [...booksOnPhone(disk), ...placesOnPhone(disk)].filter((o) => o.person !== userId);
+  [...booksOnPhone(disk), ...placesOnPhone(disk), ...catalogsOnPhone(disk)].filter(
+    (o) => o.person !== userId,
+  );
 
 /** The places first: those could be sent. */
 function removeAll(disk: Disk, person: string, before?: PlacesBefore): boolean {
   let shared = false;
   safely(() => void (shared = shareOut(disk, before)));
   const placesGone = removePlaces(disk, person, shared);
-  // (A second time: a phone can be busy for a moment.)
+  // (What was reached of these is marked, and goes at the next start.)
+  const booksGone = done(() => removeBooks(disk, person));
+  const catalogGone = done(() => removeCatalog(disk, person));
+  return placesGone && booksGone && catalogGone;
+}
+
+/** (A second time: a phone can be busy for a moment.) */
+function done(run: () => void): boolean {
   for (let tries = 0; tries < 2; tries++) {
     try {
-      removeBooks(disk, person);
-      return placesGone;
+      run();
+      return true;
     } catch {
-      // What was reached is marked, and goes at the next start.
+      // Once more.
     }
   }
   return false;

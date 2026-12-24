@@ -70,6 +70,7 @@ function makeWorld(like?: {
         saved.set(editionId, now);
         return now;
       },
+      libraryCatalog: (tag?: string) => server.libraryCatalog(tag),
     };
     return { server, saved, client };
   };

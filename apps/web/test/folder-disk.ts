@@ -143,8 +143,8 @@ export function folderDisk(like?: { root: string }) {
       (existsSync(root) ? (readdirSync(root, { recursive: true }) as string[]) : [])
         .filter((f) => !f.endsWith('.here') && statSync(join(root, f)).isFile())
         .sort(),
-    /** The same, without the small numbered ones and the reserve. */
-    files: () => disk.all().filter((f) => !/\.\d+\.json$|^reserve$/.test(f)),
+    /** The same, without the small numbered ones, the reserve, and the catalogs, which are only copies. */
+    files: () => disk.all().filter((f) => !/\.\d+\.json$|^reserve$|^catalog\//.test(f)),
     end: () => rmSync(root, { recursive: true, force: true }),
   };
   // (As the app has it.)

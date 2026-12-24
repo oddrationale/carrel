@@ -960,6 +960,18 @@ export function createDownloads({
       changed();
       void run();
     },
+    /**
+     * Asks about one book now, not with the next refresh, and does what the server says. Returns whether that is
+     * done, or the book isn't here.
+     */
+    async check(bookId: string): Promise<boolean> {
+      const mine = link;
+      const record = books.get(bookId);
+      if (!record) return true;
+      if (!mine || !(await check(record, mine))) return false;
+      void run();
+      return true;
+    },
     /** Carrel says that this book isn't there for this person. */
     gone(bookId: string) {
       const record = books.get(bookId);

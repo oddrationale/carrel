@@ -137,6 +137,11 @@ export default function ReviewScreen() {
     }
   };
 
+  const retry = () => {
+    setPhase('loading');
+    void load();
+  };
+
   const total = reviewed + remaining;
   const title = phase === 'card' && total > 0 ? `Review · ${reviewed + 1} of ${total}` : 'Review';
   const again = done?.again ?? 0;
@@ -167,7 +172,7 @@ export default function ReviewScreen() {
         <View className="gap-3 px-6 pt-10">
           <Text variant="heading">Couldn’t load your cards</Text>
           <Text muted>Check that your server is reachable.</Text>
-          <Button label="Try again" onPress={() => void load()} />
+          <Button label="Try again" onPress={retry} />
         </View>
       ) : null}
 

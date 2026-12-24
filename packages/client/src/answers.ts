@@ -52,6 +52,14 @@ export function createCardAnswers(using: CardAnswersOptions) {
   let unsure: UnsureAnswer | undefined;
   let looked = false;
 
+  /** One thing at a time, in the order asked for: each starts from what the one before it made sure of. */
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(act: () => Promise<T>): Promise<T> => {
+    const mine = last.then(act);
+    last = mine.catch(() => {});
+    return mine;
+  };
+
   const knowsIds = () => (using.client.serverLevel() ?? 0) >= KNOWS_IDS;
   const named = ({ reviewId, cardId }: UndoRequest) => ({ reviewId, cardId });
 
@@ -112,61 +120,64 @@ export function createCardAnswers(using: CardAnswersOptions) {
 
   return {
     /** The next card, for when a round starts, after Undo, and when an answer didn't bring one along. */
-    async next(deckId?: string): Promise<ReviewNextResponse> {
-      await look();
-      // (First, because it also tells the server's level.)
-      const reply = await using.client.reviewNext(deckId);
-      if (!unsure) return reply;
-      await settle(unsure);
-      return using.client.reviewNext(deckId);
-    },
+    next: (deckId?: string): Promise<ReviewNextResponse> =>
+      inTurn(async () => {
+        await look();
+        // (First, because it also tells the server's level.)
+        const reply = await using.client.reviewNext(deckId);
+        if (!unsure) return reply;
+        await settle(unsure);
+        return using.client.reviewNext(deckId);
+      }),
     /**
      * The same answer to the same card once more, after an error, is that same answer. When this resolves it counts,
      * and the card must not be answered again until the server brings it once more.
      */
-    async answer(
+    answer: (
       cardId: string,
       rating: Rating,
       durationMs: number,
       deckId?: string,
-    ): Promise<ReviewResponse> {
-      await look();
-      if (unsure && unsure.cardId !== cardId) await settle(unsure);
-      else if (unsure && (unsure.withdrawn || unsure.rating !== rating)) await withdraw(unsure);
-      for (;;) {
-        const again = unsure;
-        const it = again ?? {
-          userId: using.userId,
-          reviewId: using.newId(),
-          cardId,
-          rating,
-          durationMs: Math.min(Math.max(0, Math.round(durationMs)), LONGEST_MS),
-          given: using.clock.now(),
-        };
-        if (!again) await keep(it);
-        const reply = await send(it, deckId);
-        // Taken back meanwhile, in another tab. But they want it to count, so it is a new one.
-        if (again && reply.review?.undone) continue;
-        arrived.push(reply.review && named(it));
-        return reply;
-      }
-    },
+    ): Promise<ReviewResponse> =>
+      inTurn(async () => {
+        await look();
+        if (unsure && unsure.cardId !== cardId) await settle(unsure);
+        else if (unsure && (unsure.withdrawn || unsure.rating !== rating)) await withdraw(unsure);
+        for (;;) {
+          const again = unsure;
+          const it = again ?? {
+            userId: using.userId,
+            reviewId: using.newId(),
+            cardId,
+            rating,
+            durationMs: Math.min(Math.max(0, Math.round(durationMs)), LONGEST_MS),
+            given: using.clock.now(),
+          };
+          if (!again) await keep(it);
+          const reply = await send(it, deckId);
+          // Taken back meanwhile, in another tab. But they want it to count, so it is a new one.
+          if (again && reply.review?.undone) continue;
+          arrived.push(reply.review && named(it));
+          return reply;
+        }
+      }),
     /** Take back the last answer of this round. Returns its card, or nothing if there is no answer left. */
-    async undo(): Promise<Card | undefined> {
-      if (unsure) await withdraw(unsure);
-      if (!arrived.length) return undefined;
-      try {
-        // (Without a name it's the last one that a server got without one.)
-        const { card } = await using.client.undoReview(arrived.at(-1) ?? {});
-        arrived.pop();
-        return card;
-      } catch (e) {
-        // The card is gone, and its answers with it: next time it's about the one before. After any other error it's
-        // this one again, and twice does no harm.
-        if (isGone(e)) arrived.pop();
-        throw e;
-      }
-    },
+    undo: (): Promise<Card | undefined> =>
+      inTurn(async () => {
+        if (unsure) await withdraw(unsure);
+        if (!arrived.length) return undefined;
+        try {
+          // (Without a name it's the last one that a server got without one.)
+          const { card } = await using.client.undoReview(arrived.at(-1) ?? {});
+          arrived.pop();
+          return card;
+        } catch (e) {
+          // The card is gone, and its answers with it: next time it's about the one before. After any other error it's
+          // this one again, and twice does no harm.
+          if (isGone(e)) arrived.pop();
+          throw e;
+        }
+      }),
   };
 }
 

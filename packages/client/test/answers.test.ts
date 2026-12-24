@@ -59,7 +59,8 @@ beforeEach(() => {
       },
       client: {
         serverLevel: () => level,
-        reviewNext: () => reply('next', () => ({ item: null, remaining: 0 })),
+        reviewNext: () =>
+          reply('next', () => ({ item: null, remaining: 0, counted: counts.length })),
         review: (cardId, body) =>
           reply({ cardId, ...body }, () => {
             const id = body.id!;
@@ -229,6 +230,16 @@ describe('after the app was closed', () => {
     expect([counts, stored]).toEqual([['id 1'], null]);
   });
 
+  it('is made sure of once when two ask for a card, and neither gets the answered one', async () => {
+    failing = [lost()];
+    await expect(answers.answer('a', 'good', 900)).rejects.toThrow();
+    open();
+    const [one, two] = await Promise.all([answers.next(), answers.next()]);
+    expect([one, two].map((r: any) => r.counted)).toEqual([1, 1]);
+    expect(sent.filter((s) => s.id)).toHaveLength(2);
+    expect(counts).toEqual(['id 1']);
+  });
+
   it('one they were taking back stays taken back', async () => {
     failing = [replyLost, lost()];
     await expect(answers.answer('a', 'good', 900)).rejects.toThrow();
@@ -295,6 +306,32 @@ describe('undo', () => {
     await expect(answers.undo()).rejects.toThrow('Card not found.');
     expect(await answers.undo()).toEqual({ id: 'a' });
     expect(sent.slice(2).map((s) => s.undo)).toEqual(['id 2', 'id 2', 'id 1']);
+  });
+
+  it('and answers wait for each other', async () => {
+    const all = [
+      answers.answer('a', 'good', 900),
+      answers.answer('b', 'good', 900),
+      answers.undo(),
+      answers.undo(),
+      answers.undo(),
+      answers.answer('c', 'good', 900),
+    ];
+    expect((await Promise.all(all.slice(2, 5))).map((c: any) => c?.id)).toEqual([
+      'b',
+      'a',
+      undefined,
+    ]);
+    await Promise.all(all);
+    expect([counts, undone, stored]).toEqual([['id 3'], ['id 2', 'id 1'], null]);
+    // One that fails doesn't hold up the next.
+    failing = [lost()];
+    const [failed, next] = await Promise.allSettled([
+      answers.answer('d', 'good', 900),
+      answers.answer('d', 'good', 900),
+    ]);
+    expect([failed!.status, next!.status]).toEqual(['rejected', 'fulfilled']);
+    expect(counts).toEqual(['id 3', 'id 4']);
   });
 
   it('goes only by an id that the server has confirmed', async () => {

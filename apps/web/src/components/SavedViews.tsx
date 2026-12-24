@@ -6,7 +6,18 @@ import { useId, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bookmark, ChevronDown, Ellipsis, Pencil, Trash2 } from 'lucide-react';
-import { allShelves, VIEW_NAME_MAX, type BookSort, type SavedView } from '@carrel/shared';
+import {
+  allShelves,
+  VIEW_NAME_MAX,
+  type BookSort,
+  type SavedView,
+  isFiltered,
+  sameAsView,
+  viewFilters,
+  viewSearch,
+  sameSeries,
+  type LibrarySearch,
+} from '@carrel/shared';
 import { ApiError } from '@carrel/client';
 import { libraryRoute } from '../router';
 import { api, errorMessage, qk } from '../lib/api';
@@ -14,8 +25,6 @@ import { libraryHomeOptions } from '../lib/library-queries';
 import { meQuery } from '../lib/places';
 import { usePref } from '../lib/prefs';
 import { useListSort, viewsOptions } from '../lib/views';
-import { isFiltered, sameAsView, viewFilters, viewSearch } from '../lib/filters';
-import { sameSeries, type LibrarySearch } from '../lib/library-search';
 import { Dialog } from './Dialog';
 import { MenuButton } from './Menu';
 import { useSnack } from './Snackbar';

@@ -11,16 +11,23 @@ export function Chip({
   icon,
   onPress,
   selected,
+  closes,
+  hint,
 }: {
   label: string;
   icon?: IconName;
   onPress?: () => void;
   selected?: boolean;
+  /** Tapping it takes it away. */
+  closes?: boolean;
+  /** What it does, for screen readers, where the label doesn't say it. */
+  hint?: string;
 }) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={hint}
       accessibilityState={{ selected: !!selected }}
       onPress={onPress}
       hitSlop={{ top: 6, bottom: 6 }}
@@ -32,9 +39,10 @@ export function Chip({
       }}
     >
       {icon ? <Icon name={icon} size={18} color={colors.text} /> : null}
-      <Text variant="caption" style={{ fontWeight: '500' }}>
+      <Text variant="caption" className="shrink" numberOfLines={1} style={{ fontWeight: '500' }}>
         {label}
       </Text>
+      {closes ? <Icon name="close" size={16} color={colors.text} /> : null}
     </Pressable>
   );
 }

@@ -14,6 +14,7 @@ import { Icon } from '@/components/Icon';
 import { GroupLabel } from '@/components/ListRow';
 import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
 import { TopBar } from '@/components/Screen';
+import { Segmented } from '@/components/Segmented';
 import { Text } from '@/components/Text';
 import { plural, relativeDue } from '@/lib/format';
 import { useSession } from '@/session/SessionProvider';
@@ -21,52 +22,6 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
 
 type Filter = 'all' | 'due' | 'suspended';
-
-function Segmented({
-  value,
-  onChange,
-  items,
-}: {
-  value: Filter;
-  onChange: (f: Filter) => void;
-  items: { value: Filter; label: string; count: number }[];
-}) {
-  const { colors } = useTheme();
-  return (
-    <View className="mx-4 flex-row rounded-full bg-surface-2 p-1" accessibilityRole="tablist">
-      {items.map((it) => {
-        const on = it.value === value;
-        return (
-          <Pressable
-            key={it.value}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: on }}
-            onPress={() => onChange(it.value)}
-            className="h-10 flex-1 flex-row items-center justify-center gap-1.5 rounded-full"
-            style={
-              on
-                ? { backgroundColor: colors.surface, boxShadow: '0 1px 3px rgba(0,0,0,0.14)' }
-                : undefined
-            }
-          >
-            <Text
-              variant="caption"
-              style={{ fontWeight: on ? '600' : '500' }}
-              tone={on ? 'default' : 'muted'}
-            >
-              {it.label}
-            </Text>
-            {it.count > 0 ? (
-              <Text variant="caption" muted>
-                {String(it.count)}
-              </Text>
-            ) : null}
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
 
 function CardRow({
   card,
@@ -224,6 +179,8 @@ export default function DeckScreen() {
         }
       >
         <Segmented
+          label="Which cards"
+          className="mx-4"
           value={filter}
           onChange={setFilter}
           items={[

@@ -1,5 +1,6 @@
 import { placeInBook, type BookSummary, type CatalogBook, type PlaceInBook } from '@carrel/client';
 
+import type { At } from './library-view';
 import type { Asked, Phone } from './phone';
 
 /** `before`: they have finished the book in a place that isn't among these, as far as this phone knows. */
@@ -93,4 +94,23 @@ export function offsetAfter(
     if (at >= 0) return offset + (Math.floor(at / columns) - Math.floor(i / columns)) * row;
   }
   return offset;
+}
+
+/** `start`: how far down the page is when the first book is right under what stays at the top. */
+export const atOf = (offset: number, start: number): At =>
+  // (At the very top one hasn't gone anywhere, also where the books begin there.)
+  offset > 0 && offset >= start
+    ? { y: offset - start, inBooks: true }
+    : { y: Math.max(0, offset), inBooks: false };
+export const offsetOf = (at: At, start: number): number =>
+  at.inBooks ? start + at.y : Math.min(at.y, start);
+
+/** How far down it is after the layout changed, with the same books at the top. */
+export function offsetInLayout(
+  offset: number,
+  was: { row: number; columns: number },
+  now: { row: number; columns: number },
+): number {
+  const first = Math.floor(offset / was.row) * was.columns;
+  return Math.floor(first / now.columns) * now.row;
 }

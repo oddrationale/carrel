@@ -4,12 +4,17 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDown, Check } from 'lucide-react';
-import { onlyYouLine, type BookFormat, type BookSummary } from '@carrel/shared';
+import {
+  onlyYouLine,
+  type BookFormat,
+  type BookSummary,
+  FORMAT_NAMES,
+  FORMAT_ORDER,
+} from '@carrel/shared';
 import { BookControl } from './BookControl';
 import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
 import { authorLine, pct, volumeLabel } from '../lib/format';
-import { FORMAT_NAMES, FORMAT_ORDER } from '../lib/filters';
 import { libraryHomeOptions } from '../lib/library-queries';
 import { useLibraries } from '../lib/libraries';
 import { useMedia } from '../lib/use-media';

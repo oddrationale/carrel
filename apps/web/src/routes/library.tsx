@@ -48,6 +48,16 @@ import {
   shelfGroups,
   shelfSharedLine,
   type ShelfLibrary,
+  filterQuery,
+  isFiltered,
+  unfiltered,
+  isFrontPage,
+  sameSeries,
+  sameView,
+  type LibrarySearch,
+  hasTwoLibraries,
+  LIBRARY_NAMES,
+  placeName,
 } from '@carrel/shared';
 import { ApiError, loadBookPages } from '@carrel/client';
 import { api, errorMessage, qk } from '../lib/api';
@@ -57,7 +67,6 @@ import { BookListRow, BookTile } from '../components/BookTile';
 import { BookList } from '../components/BookList';
 import { FilterButton, FilterChips, useSetSearch } from '../components/Filters';
 import { SavedViewBar, SaveViewButton } from '../components/SavedViews';
-import { filterQuery, isFiltered, unfiltered } from '../lib/filters';
 import { useListSort, viewsOptions } from '../lib/views';
 import { Cover } from '../components/Cover';
 import { BookControl } from '../components/BookControl';
@@ -78,19 +87,12 @@ import { isIOS } from '../lib/ios';
 import { useRunsServer } from '../lib/me';
 import { useOwnPref, type Left } from '../lib/where-left';
 import { useKeepPlace } from '../lib/use-where-left';
-import { isFrontPage, sameSeries, sameView, type LibrarySearch } from '../lib/library-search';
 import { authorLine, clock, plural } from '../lib/format';
 import { audio } from '../audio/engine';
 import { meQuery } from '../lib/places';
 import { LibraryNav } from '../components/LibraryNav';
 import { LibraryGlyph } from '../components/icons';
-import {
-  hasTwoLibraries,
-  LIBRARY_NAMES,
-  placeName,
-  useLibraries,
-  usePlace,
-} from '../lib/libraries';
+import { useLibraries, usePlace } from '../lib/libraries';
 
 /** Server snippets are HTML-escaped text with <mark>; keep only the marks. */
 export function safeSnippet(snippet: string): string {

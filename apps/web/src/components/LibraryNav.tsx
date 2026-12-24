@@ -1,8 +1,8 @@
 import { useCallback, useId } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ChevronDown } from 'lucide-react';
-import type { Shelf } from '@carrel/shared';
-import { LIBRARY_NAMES, useLibraries, usePlace, type Place } from '../lib/libraries';
+import { type Shelf, LIBRARY_NAMES, type Place } from '@carrel/shared';
+import { useLibraries, usePlace } from '../lib/libraries';
 import { usePref } from '../lib/prefs';
 import { plural } from '../lib/format';
 import { ViewsNav } from './SavedViews';

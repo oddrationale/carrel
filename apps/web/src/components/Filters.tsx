@@ -2,6 +2,17 @@
  * Narrowing the books one is looking at: the Filter button and its choices, and the filters that are on, each with a
  * way to take it off. Nothing of them shows until there is one.
  */
+import {
+  filterChips,
+  FORMAT_NAMES,
+  FORMAT_ORDER,
+  isFiltered,
+  unfiltered,
+  wishFor,
+  withWish,
+  type Wish,
+  type LibrarySearch,
+} from '@carrel/shared';
 import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -10,17 +21,6 @@ import { libraryRoute } from '../router';
 import { libraryHomeOptions } from '../lib/library-queries';
 import { useLibraries } from '../lib/libraries';
 import { meQuery } from '../lib/places';
-import {
-  chips,
-  FORMAT_NAMES,
-  FORMAT_ORDER,
-  isFiltered,
-  unfiltered,
-  wishFor,
-  withWish,
-  type Wish,
-} from '../lib/filters';
-import type { LibrarySearch } from '../lib/library-search';
 import { Dialog } from './Dialog';
 import { Segmented } from './ui';
 
@@ -154,7 +154,7 @@ export function FilterChips({ children }: { children?: React.ReactNode }) {
   const set = useSetSearch();
   const people = useQuery(libraryHomeOptions).data?.sharing;
   const me = useQuery(meQuery).data?.user.id;
-  const on = chips(search, me, people);
+  const on = filterChips(search, me, people);
   if (!on.length && !children) return null;
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filters">

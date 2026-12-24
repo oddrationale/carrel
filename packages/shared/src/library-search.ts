@@ -1,6 +1,6 @@
-import { BookFormat, BookSort } from '@carrel/shared';
+import { BookFormat, BookSort } from './schemas.js';
 
-/** What an address of the library says: which view, searched and narrowed how. */
+/** Which view of the library, searched and narrowed how. On the web it is the address, in the app it is kept. */
 export type LibrarySearch = {
   q?: string;
   /** How far the search reaches, when that isn't the place one is in */

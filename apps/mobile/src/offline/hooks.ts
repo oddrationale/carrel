@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 
 import { useSession } from '../session/SessionProvider';
 import { onPhone } from '.';
@@ -35,4 +35,13 @@ export function useOpensHere(bookId: string | undefined): boolean | undefined {
 export function usePlacesHere() {
   const [, again] = useState(0);
   useFocusEffect(useCallback(() => again((n) => n + 1), []));
+}
+
+/** How they look at their library on this phone, and how to change it. */
+export function useLibraryView() {
+  const { view } = useSession().phone;
+  // (Not as an external store: that renders before what else changes with it, like the words of a search.)
+  const [, again] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => view.subscribe(again), [view]);
+  return [view.now, view.set] as const;
 }

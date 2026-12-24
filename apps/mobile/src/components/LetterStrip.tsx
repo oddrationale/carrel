@@ -7,6 +7,10 @@ import { Text } from './Text';
 
 export const LETTER_STRIP_WIDTH = 24;
 const LETTER = 17;
+const MARGIN = 12;
+
+/** The room it needs. */
+export const letterStripHeight = (letters: number) => letters * LETTER + 2 * MARGIN;
 
 /**
  * The letters down the right edge of a long list: tap one, or slide along them, to jump there. Screen
@@ -14,9 +18,12 @@ const LETTER = 17;
  */
 export function LetterStrip({
   letters,
+  low,
   onLetter,
 }: {
   letters: string[];
+  /** At the foot of the list, where what is above the books doesn't reach. */
+  low?: boolean;
   onLetter: (letter: string) => void;
 }) {
   const { colors } = useTheme();
@@ -40,7 +47,14 @@ export function LetterStrip({
     <View
       pointerEvents="box-none"
       importantForAccessibility="no-hide-descendants"
-      style={{ position: 'absolute', top: 0, bottom: 0, right: 0, justifyContent: 'center' }}
+      style={{
+        position: 'absolute',
+        top: 0,
+        bottom: 0,
+        right: 0,
+        justifyContent: low ? 'flex-end' : 'center',
+        paddingBottom: low ? MARGIN : 0,
+      }}
     >
       {active ? (
         <View

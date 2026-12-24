@@ -135,6 +135,23 @@ export {
   shelfSharedLine,
   shelvesFor,
 } from '@carrel/shared';
+export {
+  filterChips,
+  filterQuery,
+  FORMAT_NAMES,
+  FORMAT_ORDER,
+  hasTwoLibraries,
+  isFiltered,
+  isFrontPage,
+  LIBRARY_NAMES,
+  librarySearch,
+  placeName,
+  placeOf,
+  sameView,
+  unfiltered,
+  wishFor,
+  withWish,
+} from '@carrel/shared';
 export { loadBookPages } from './book-pages.js';
 export { isFromReader, readerLink } from './reader-links.js';
 export { createCardAnswers, newAnswerId } from './answers.js';

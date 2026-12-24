@@ -31,7 +31,6 @@ export const BookTile = memo(function BookTile({
   selectable?: boolean;
 }) {
   const cover = useListCover(book);
-  const { colors } = useTheme();
   const { active, checked, here, props } = useBookPress(book, selectable);
   return (
     <Pressable
@@ -54,11 +53,8 @@ export const BookTile = memo(function BookTile({
         />
       </View>
       {here && !active ? (
-        <View
-          pointerEvents="none"
-          className="absolute right-1 top-1 z-10 rounded-full bg-surface p-1"
-        >
-          <Icon name="phone" size={16} color={colors.text} />
+        <View pointerEvents="none" className="absolute right-1 top-1 z-10">
+          <PhoneSign />
         </View>
       ) : null}
       {active && (
@@ -107,6 +103,16 @@ export const BookTile = memo(function BookTile({
     </Pressable>
   );
 });
+
+/** Without a connection, on the books that open all the same. */
+export function PhoneSign() {
+  const { colors } = useTheme();
+  return (
+    <View className="rounded-full bg-surface p-1">
+      <Icon name="phone" size={16} color={colors.text} />
+    </View>
+  );
+}
 
 function SharedSign() {
   const { colors } = useTheme();

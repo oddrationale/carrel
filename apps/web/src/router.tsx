@@ -7,11 +7,10 @@ import {
   redirect,
   retainSearchParams,
 } from '@tanstack/react-router';
-import type { MeResponse } from '@carrel/shared';
+import { type MeResponse, librarySearch, type LibrarySearch } from '@carrel/shared';
 import { api, ApiError, qk, queryClient, routeApi } from './lib/api';
 import { askMe, mark, signedIn } from './lib/places';
 import { prepareLibraryHome } from './lib/library-queries';
-import { librarySearch, type LibrarySearch } from './lib/library-search';
 import { openAnew, openWhereLeft } from './lib/where-left';
 import { AppShell } from './components/AppShell';
 import { AuthedLayout } from './components/AuthedLayout';

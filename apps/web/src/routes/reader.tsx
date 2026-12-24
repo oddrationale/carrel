@@ -118,10 +118,11 @@ export function ReaderPage() {
   const saved = useQuery({
     ...progressOptions(editionId),
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 
-  const placeFailed = !linkedPlace(search) && saved.isError;
-  if (edition.isError || placeFailed) {
+  const placeFailed = !linkedPlace(search) && saved.isLoadingError;
+  if (edition.isLoadingError || placeFailed) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
         <p className="text-title">This book couldn’t be opened</p>

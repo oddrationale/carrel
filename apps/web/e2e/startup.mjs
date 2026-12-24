@@ -14,6 +14,7 @@ let keepItMissing = false;
 let documents = 0;
 let holdMe;
 let holdEdition;
+let editionStatus = 200;
 let placeStatus = 200;
 const user = (id) => ({ id, name: id, email: `${id}@example.test`, role: 'member' });
 const book = (id) => ({
@@ -126,7 +127,9 @@ const server = createServer(async (req, res) => {
       });
     if (path === '/api/v1/editions/epub') {
       if (holdEdition) await holdEdition;
-      return json(edition);
+      return editionStatus === 200
+        ? json(edition)
+        : json({ error: { message: 'Unavailable' } }, editionStatus);
     }
     if (path === '/api/v1/progress/epub') {
       if (req.method === 'PUT') return json(savedPlace);
@@ -296,6 +299,43 @@ try {
     await chapter(noPlace, 'The beginning');
     await noPlace.context().close();
   }
+
+  placeStatus = 200;
+  const openBook = await open('first');
+  await openBook.goto(origin + '/read/epub');
+  await chapter(openBook, 'Your saved chapter');
+  const location = () =>
+    openBook.evaluate(async () => {
+      const view = document.querySelector('foliate-view');
+      await view?.renderer?.getContents()[0]?.doc.fonts.ready;
+      return view?.lastLocation?.cfi;
+    });
+  const before = await location();
+  assert.ok(before);
+  await openBook.clock.setFixedTime(new Date(Date.now() + 20_000));
+  requests.length = 0;
+  placeStatus = 503;
+  editionStatus = 503;
+  const exhausted = openBook.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/v1/editions/epub' &&
+      response.status() === 503 &&
+      requests.filter(({ path }) => path === '/api/v1/editions/epub').length === 3,
+  );
+  await openBook.context().setOffline(true);
+  await openBook.waitForFunction(() => !navigator.onLine);
+  await openBook.context().setOffline(false);
+  await openBook.waitForFunction(() => navigator.onLine);
+  await openBook.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await exhausted;
+  await setTimeout(200);
+  const placeReads = requests.filter(
+    ({ path, method }) => path === '/api/v1/progress/epub' && method === 'GET',
+  );
+  assert.equal(placeReads.length, 0, 'reconnecting does not look up the saved place again');
+  assert.equal(await location(), before);
+  await chapter(openBook, 'Your saved chapter');
+  await openBook.context().close();
 } finally {
   holdMe = undefined;
   await browser.close();

@@ -123,16 +123,20 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2',
   '.epub': 'application/epub+zip',
+  '.pdf': 'application/pdf',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
 };
 
-const { CSP } = await import(join(repo, 'apps/server/src/api/csp.ts'));
+const { cspFor } = await import(join(repo, 'apps/server/src/api/csp.ts'));
 
 /**
  * Serve dist/ at /reader/, the test books at /books/, and `files` (path to body) made by a test, on a
  * port the system picks and with the server's own content policy (null for none). `requests` lists the
- * path of every request.
+ * path of every request. `answer(req, res, path)` may answer one itself, by returning true. `ranges: false`
+ * makes it a server that always sends the whole file.
  */
-export async function serve({ files = {}, headers = {}, policy = CSP } = {}) {
+export async function serve({ files = {}, headers = {}, policy, ranges = true, answer } = {}) {
   const dist = join(pkg, 'dist');
   assert.ok(
     existsSync(join(dist, 'reader.html')),
@@ -142,6 +146,7 @@ export async function serve({ files = {}, headers = {}, policy = CSP } = {}) {
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     requests.push(path);
+    if (answer?.(req, res, path)) return;
     const [, root, ...rest] = path.split('/');
     const dir = { reader: dist, books: booksDir }[root];
     const file = dir && join(dir, ...rest);
@@ -152,11 +157,28 @@ export async function serve({ files = {}, headers = {}, policy = CSP } = {}) {
       statSync(file, { throwIfNoEntry: false })?.isFile()
     )
       body = readFileSync(file);
-    res.writeHead(body === undefined ? 404 : 200, {
+    const csp = policy === undefined ? cspFor(path) : policy;
+    const all = {
       'content-type': TYPES[extname(path)] ?? 'application/octet-stream',
-      ...(policy ? { 'content-security-policy': policy } : {}),
+      ...(csp ? { 'content-security-policy': csp } : {}),
       ...headers,
-    });
+    };
+    const range =
+      ranges && body !== undefined && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+    if (range) {
+      const size = body.length;
+      const from = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      const to = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
+      if (from >= size) {
+        res.writeHead(416, { ...all, 'content-range': `bytes */${size}` });
+        res.end();
+        return;
+      }
+      res.writeHead(206, { ...all, 'content-range': `bytes ${from}-${to}/${size}` });
+      res.end(body.subarray(from, to + 1));
+      return;
+    }
+    res.writeHead(body === undefined ? 404 : 200, all);
     res.end(body);
   });
   await new Promise((done, fail) => {

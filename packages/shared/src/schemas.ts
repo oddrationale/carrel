@@ -317,7 +317,8 @@ export const BookDetail = BookSummary.extend({
   readAlong: ReadAlong.nullable(),
   /**
    * Addition: the edition of each kind that Read and Listen open: the owner's pick, else the one with
-   * the most recent place, else the first (EPUB ebooks; recorded audiobooks before AI narrations).
+   * the most recent place, else the first (EPUBs, then from API level 13 PDFs; recorded audiobooks before AI
+   * narrations).
    * Excerpts and adaptations come last.
    */
   preferred: z

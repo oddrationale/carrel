@@ -108,7 +108,9 @@ export function ListenPage() {
   const ch = info.chapter;
   const chStart = ch?.startMs ?? 0;
   const chLen = ch ? ch.endMs - ch.startMs : a.durationMs;
-  const ebook = book.data?.editions.find((e) => e.kind === 'ebook' && e.format === 'epub');
+  const ebook =
+    book.data?.editions.find((e) => e.kind === 'ebook' && e.format === 'epub') ??
+    book.data?.editions.find((e) => e.kind === 'ebook' && e.format === 'pdf');
   const jump = book.data?.jump && book.data.jump.to === 'audiobook' ? book.data.jump : undefined;
   // Read along with this audiobook's own sync data when it has some, else the book's read-along pair.
   const readAlongEbook =

@@ -1,0 +1,561 @@
+import type { ReaderTheme, TapEvent } from '../types.js';
+import { MAX_ZOOM, MIN_ZOOM, PdfLayout, type Size } from './layout.js';
+import { type PageContext, PdfPage } from './page.js';
+import { type PdfPlace, fractionOf } from './place.js';
+import { pdfCss } from './styles.js';
+import type { PdfFit, PdfZoomEvent } from './types.js';
+
+/** Two taps closer together than this are a double tap. */
+const DOUBLE_TAP_MS = 280;
+const DOUBLE_TAP_ZOOM = 2.5;
+/** Browsers can't lay out anything much taller than this. */
+const TALLEST = 15_000_000;
+/** Scrolling faster than this many screens a second: pages would be gone before they are drawn. */
+const FLING = 4;
+
+export interface ViewerOptions extends Pick<
+  PageContext,
+  'pdfjs' | 'doc' | 'look' | 'onDest' | 'onAction'
+> {
+  root: HTMLElement;
+  pageCount: number;
+  /** What a page looks like until it is known: the size of the one to open at. */
+  size: Size;
+  /** Not given: as wide as the screen, but not wider than is comfortable. */
+  fit?: PdfFit;
+  small: boolean;
+  /** The reader moved. */
+  onMove(): void;
+  /** The pages were laid out again, so another one may be in view, without the reader moving. */
+  onArrange(): void;
+  onTap(e: TapEvent): void;
+  onZoom(e: PdfZoomEvent): void;
+  /** Nothing is being drawn and nothing waits for it. */
+  onIdle(): void;
+}
+
+const isSelecting = () => {
+  const selection = getSelection();
+  return !!selection && !selection.isCollapsed;
+};
+
+/** The scrolling pages: where they go, which of them exist, and in what order they are drawn. */
+export class PdfViewer {
+  readonly el = document.createElement('div');
+  readonly layout: PdfLayout;
+  readonly #inner = document.createElement('div');
+  readonly #late = document.createElement('div');
+  readonly #pages = new Map<number, PdfPage>();
+  readonly #stop = new AbortController();
+  readonly #ctx: PageContext;
+  readonly #resize: ResizeObserver;
+  /**
+   * What is at the top of the screen. This is the truth, not the scroll position: the size of the screen,
+   * the zoom and the pages above change under it, and none of that is the reader moving.
+   */
+  #place: PdfPlace = { page: 1, y: 0 };
+  /** Where the scroll position was put for it. */
+  #put = 0;
+  /** Only the fit was chosen, so the zoom follows the screen. */
+  #comfortable: boolean;
+  #frame = 0;
+  #busy = false;
+  #drawing: PdfPage | null = null;
+  #lastScroll = { top: 0, at: 0 };
+  #speed = 0;
+  #retry: ReturnType<typeof setTimeout> | undefined;
+  #tapTimer: ReturnType<typeof setTimeout> | undefined;
+  #lastTap: { at: number; x: number; y: number } | null = null;
+  #touch = false;
+  #shown = false;
+
+  constructor(private readonly opts: ViewerOptions) {
+    const { signal } = this.#stop;
+    this.#ctx = {
+      pdfjs: opts.pdfjs,
+      doc: opts.doc,
+      look: opts.look,
+      onDest: opts.onDest,
+      onAction: opts.onAction,
+      maxPixels: opts.small ? 4_000_000 : 8_000_000,
+      thrifty: opts.small,
+      onSize: (page, size) => {
+        if (this.layout.learn(page, size)) this.#arrange();
+      },
+    };
+    this.layout = new PdfLayout(opts.pageCount, opts.size);
+    this.layout.fit = opts.fit ?? 'width';
+    this.#comfortable = !opts.fit;
+
+    const style = document.createElement('style');
+    style.textContent = pdfCss;
+    this.el.className = 'carrel-pdf';
+    this.el.tabIndex = 0;
+    this.el.setAttribute('role', 'document');
+    this.#inner.className = 'pages';
+    this.#late.className = 'carrel-pdf-late';
+    this.#late.setAttribute('role', 'status');
+    this.#late.hidden = true;
+    this.el.append(style, this.#inner);
+    opts.root.append(this.el, this.#late);
+
+    const on = <K extends keyof HTMLElementEventMap>(
+      type: K,
+      listener: (e: HTMLElementEventMap[K]) => void,
+      options: AddEventListenerOptions = {},
+    ) => this.el.addEventListener(type, listener, { signal, ...options });
+    on('scroll', () => this.#onScroll(), { passive: true });
+    on('click', (e) => this.#onClick(e));
+    on('pointerdown', (e) => (this.#touch = e.pointerType !== 'mouse'), { passive: true });
+    on('wheel', (e) => this.#onWheel(e), { passive: false });
+    on('touchstart', (e) => this.#onTouchStart(e), { passive: false });
+    on('touchmove', (e) => this.#onTouchMove(e), { passive: false });
+    const lifted = () => this.#pinch?.distance && this.#endPinch();
+    on('touchend', lifted);
+    on('touchcancel', lifted);
+    // Safari's own pinch, which would enlarge the whole app.
+    this.el.addEventListener('gesturestart', (e) => e.preventDefault(), { signal });
+    addEventListener(
+      'pointerup',
+      () =>
+        this.el.querySelectorAll('.selecting').forEach((el) => el.classList.remove('selecting')),
+      { signal },
+    );
+    // A page isn't drawn while nobody can see it.
+    document.addEventListener('visibilitychange', () => this.#update(), { signal });
+    this.#resize = new ResizeObserver(() => this.#measure());
+    this.setTheme(opts.look().theme);
+    this.#arrange();
+    this.#measure();
+  }
+
+  // ---- places
+
+  get place(): PdfPlace {
+    return this.#place;
+  }
+
+  /** At the very end: nothing is left below. */
+  get atEnd(): boolean {
+    const { scrollTop, clientHeight } = this.el;
+    return scrollTop > 0 && scrollTop + clientHeight >= this.layout.height - 4;
+  }
+
+  get fraction(): number {
+    return this.atEnd ? 1 : fractionOf(this.#place, this.layout.pageCount);
+  }
+
+  /** The page being read: the first one of which at least half is on screen, or else most of the screen. */
+  get page(): number {
+    const { scrollTop, clientHeight } = this.el;
+    const [first, last] = this.layout.between(scrollTop + 2, scrollTop + clientHeight);
+    let best = first;
+    let most = 0;
+    for (let page = first; page <= last; page++) {
+      const { top, height } = this.layout.box(page);
+      const shown = Math.min(top + height, scrollTop + clientHeight) - Math.max(top, scrollTop);
+      if (shown >= height / 2) return page;
+      if (shown > most) [best, most] = [page, shown];
+    }
+    return best;
+  }
+
+  /** The size of a page that isn't near the screen yet. */
+  learn(page: number, size: Size): void {
+    if (this.layout.learn(page, size)) this.#arrange(false);
+  }
+
+  /** From now on pages are drawn and moves are told. */
+  show(place: PdfPlace): void {
+    this.#shown = true;
+    this.goTo(place);
+    this.#resize.observe(this.el);
+  }
+
+  goTo(place: PdfPlace): void {
+    this.#place = place;
+    this.#putBack();
+    this.#speed = 0;
+    this.#update();
+  }
+
+  #putBack(): void {
+    this.el.scrollTop = Math.max(0, this.layout.topOf(this.#place));
+    this.#put = this.el.scrollTop;
+  }
+
+  #onScroll(): void {
+    const { scrollTop } = this.el;
+    const now = performance.now();
+    const since = Math.max(1, now - this.#lastScroll.at);
+    const screens = Math.abs(scrollTop - this.#lastScroll.top) / Math.max(1, this.el.clientHeight);
+    this.#speed = since > 400 ? 0 : (screens / since) * 1000;
+    this.#lastScroll = { top: scrollTop, at: now };
+    if (!this.#shown || this.#pinch) return;
+    if (Math.abs(scrollTop - this.#put) > 1.5) {
+      this.#put = scrollTop;
+      this.#place = this.layout.placeAt(scrollTop);
+      this.opts.onMove();
+    }
+    this.#frame ||= requestAnimationFrame(() => {
+      this.#frame = 0;
+      this.#update();
+    });
+  }
+
+  // ---- sizes
+
+  #measure(): void {
+    const { clientWidth: width, clientHeight: height } = this.el;
+    if (!width || !height) return;
+    if (this.layout.view.width === width && this.layout.view.height === height) return;
+    this.layout.view = { width, height };
+    if (this.#comfortable) this.layout.zoom = this.layout.comfortableZoom();
+    this.#arrange();
+    this.opts.onZoom(this.zoom);
+  }
+
+  /** Puts the pages where they belong, and (unless told not to) the place back to the top of the screen. */
+  #arrange(keepPlace = true): void {
+    const { layout } = this;
+    layout.arrange();
+    this.#inner.style.width = `${layout.width}px`;
+    this.#inner.style.height = `${layout.height}px`;
+    for (const page of this.#pages.values())
+      page.place(layout.box(page.number), layout.scaleOf(page.number));
+    if (!keepPlace || !this.#shown || this.#pinch) return;
+    this.#putBack();
+    this.#update();
+    this.opts.onArrange();
+  }
+
+  get zoom(): PdfZoomEvent {
+    const { fit, zoom } = this.layout;
+    const scale = this.layout.scaleOf(this.#place.page);
+    return { fit, zoom, percent: Math.round((scale / (96 / 72)) * 100) };
+  }
+
+  setFit(fit: PdfFit): void {
+    this.#comfortable = false;
+    this.layout.fit = fit;
+    this.layout.zoom = 1;
+    // A page that is to be seen whole starts at its top.
+    if (fit === 'page') this.#place = { page: this.page, y: 0 };
+    this.#arrange();
+    this.el.scrollLeft = (this.layout.width - this.el.clientWidth) / 2;
+    this.opts.onZoom(this.zoom);
+    this.opts.onMove();
+  }
+
+  #limit(zoom: number): number {
+    const tallest = (TALLEST / this.layout.height) * this.layout.zoom;
+    return Math.min(MAX_ZOOM, tallest, Math.max(MIN_ZOOM, zoom));
+  }
+
+  /** `x` and `y`: what stays where it is, in pixels from the corner of the view. Default: the middle. */
+  setZoom(zoom: number, x = this.el.clientWidth / 2, y = this.el.clientHeight / 2): void {
+    this.#zoomAt(zoom, { left: this.el.scrollLeft + x, top: this.el.scrollTop + y }, x, y);
+  }
+
+  /** Zooms so that this point of the pages is at `x` and `y` in the view. */
+  #zoomAt(zoom: number, point: { left: number; top: number }, x: number, y: number): void {
+    const { layout, el } = this;
+    const page = layout.pageAt(point.top);
+    const old = layout.box(page);
+    const across = (point.left - old.left) / old.width;
+    const down = (point.top - old.top) / old.height;
+    this.#comfortable = false;
+    layout.zoom = this.#limit(zoom);
+    if (Math.abs(layout.zoom - 1) < 0.02) layout.zoom = 1;
+    this.#arrange(false);
+    const box = layout.box(page);
+    el.scrollLeft = box.left + across * box.width - x;
+    el.scrollTop = box.top + down * box.height - y;
+    this.#put = el.scrollTop;
+    this.#place = layout.placeAt(el.scrollTop);
+    this.#update();
+    this.opts.onZoom(this.zoom);
+    this.opts.onMove();
+  }
+
+  // ---- moving by a step
+
+  scroll(direction: 1 | -1, unit: 'page' | 'line'): void {
+    const { layout } = this;
+    if (unit === 'page' && layout.fit === 'page' && layout.zoom <= 1) return this.step(direction);
+    this.el.scrollBy({
+      top: direction * (unit === 'page' ? this.el.clientHeight * 0.9 : 84),
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    });
+  }
+
+  step(direction: 1 | -1): void {
+    const page = this.page + direction;
+    if (page < 1 || page > this.layout.pageCount) {
+      this.el.scrollTop = direction > 0 ? this.layout.height : 0;
+      return;
+    }
+    this.goTo({ page, y: 0 });
+    this.opts.onMove();
+  }
+
+  turn(side: 'left' | 'right'): void {
+    const { scrollLeft, scrollWidth, clientWidth } = this.el;
+    const right = side === 'right';
+    const room = right ? scrollWidth - clientWidth - scrollLeft : scrollLeft;
+    if (room > 2)
+      this.el.scrollBy({ left: (right ? 1 : -1) * clientWidth * 0.8, behavior: 'smooth' });
+    else this.step(right ? 1 : -1);
+  }
+
+  // ---- drawing
+
+  setTheme(theme: ReaderTheme): void {
+    this.el.dataset.theme = theme;
+    this.#update();
+  }
+
+  setLate(text: string): void {
+    this.#late.textContent = text;
+    this.#late.hidden = !text;
+  }
+
+  /** The document was opened again. */
+  reload(): void {
+    for (const page of this.#pages.values()) page.reload();
+    this.#update();
+  }
+
+  get isDrawing(): boolean {
+    return this.#busy;
+  }
+
+  #update(): void {
+    if (!this.#shown || this.#stop.signal.aborted) return;
+    const { layout, el } = this;
+    const { scrollTop, clientHeight } = el;
+    const small = this.opts.small;
+    const [first, last] = layout.between(
+      scrollTop - clientHeight * (small ? 0.75 : 1),
+      scrollTop + clientHeight * (small ? 2.25 : 2.5),
+    );
+    for (const [number, page] of this.#pages)
+      if (number < first || number > last) {
+        this.#pages.delete(number);
+        page.destroy();
+      }
+    for (let number = first; number <= last; number++) {
+      if (this.#pages.has(number)) continue;
+      const page = new PdfPage(number, this.#ctx);
+      page.place(layout.box(number), layout.scaleOf(number));
+      this.#pages.set(number, page);
+      // In the order of the book, for screen readers and for selecting across pages.
+      const next = [...this.#pages.keys()].filter((n) => n > number).sort((a, b) => a - b)[0];
+      this.#inner.insertBefore(page.el, next ? this.#pages.get(next)!.el : null);
+    }
+    // Something is on screen with nothing to see: whatever is being drawn for later can wait.
+    const now = this.#drawing;
+    if (now && this.#waits(now)) now.interrupt();
+    void this.#pump();
+  }
+
+  #waits(drawing: PdfPage): boolean {
+    const { scrollTop, clientHeight } = this.el;
+    const [first, last] = this.layout.between(scrollTop, scrollTop + clientHeight);
+    if (drawing.gone) return true;
+    if (drawing.number >= first && drawing.number <= last) return false;
+    return [...this.#pages.values()].some(
+      (p) => p.number >= first && p.number <= last && p.isEmpty,
+    );
+  }
+
+  /** The next thing to draw: what is on screen first, then what comes after it, then what was before. */
+  #next(): { page: PdfPage; run: () => Promise<void> } | null {
+    const { layout, el } = this;
+    const { scrollTop, scrollLeft, clientHeight, clientWidth } = el;
+    const [first, last] = layout.between(scrollTop, scrollTop + clientHeight);
+    const pages = [...this.#pages.values()].sort((a, b) => a.number - b.number);
+    const visible = pages.filter((p) => p.number >= first && p.number <= last);
+    const others = [
+      ...pages.filter((p) => p.number > last),
+      ...pages.filter((p) => p.number < first).reverse(),
+    ];
+    for (const page of pages) page.dropDetail();
+    const empty = visible.find((p) => p.isEmpty);
+    if (empty) return { page: empty, run: () => empty.draw() };
+    const stale = visible.find((p) => !p.isDrawn);
+    if (stale) return { page: stale, run: () => stale.draw() };
+    const bare = visible.find((p) => !p.hasLayers);
+    if (bare) return { page: bare, run: () => bare.addLayers() };
+    if (this.#speed < 1)
+      for (const page of visible) {
+        const box = layout.box(page.number);
+        const x = Math.max(0, (scrollLeft - box.left) / box.width);
+        const y = Math.max(0, (scrollTop - box.top) / box.height);
+        const part = page.detailFor({
+          x,
+          y,
+          width: Math.min(1, (scrollLeft + clientWidth - box.left) / box.width) - x,
+          height: Math.min(1, (scrollTop + clientHeight - box.top) / box.height) - y,
+        });
+        if (part && part.width > 0 && part.height > 0)
+          return { page: page, run: () => page.drawDetail(part) };
+      }
+    const waiting = others.find((p) => !p.isDrawn);
+    if (waiting) return { page: waiting, run: () => waiting.draw() };
+    const silent = others.find((p) => !p.hasLayers);
+    if (silent) return { page: silent, run: () => silent.addLayers() };
+    return null;
+  }
+
+  async #pump(): Promise<void> {
+    if (this.#busy || this.#pinch) return;
+    this.#busy = true;
+    try {
+      while (!this.#stop.signal.aborted && !document.hidden) {
+        // Scrolling very fast, or still scrolling slowly over pages that are drawn: look again in a moment.
+        const quiet = performance.now() - this.#lastScroll.at > 120;
+        if (quiet) this.#speed = 0;
+        if (this.#speed > 1) {
+          clearTimeout(this.#retry);
+          this.#retry = setTimeout(() => void this.#pump(), 130);
+          if (this.#speed > FLING) return;
+        }
+        const job = this.#next();
+        if (!job) break;
+        this.#drawing = job.page;
+        await job.run();
+        this.#drawing = null;
+        if (this.#pinch) return;
+      }
+    } finally {
+      this.#busy = false;
+      this.#drawing = null;
+    }
+    if (!this.#stop.signal.aborted) this.opts.onIdle();
+  }
+
+  // ---- fingers and the mouse
+
+  #onClick(e: MouseEvent): void {
+    const target = e.target as Element;
+    if (target.closest('.link')) {
+      this.#lastTap = null;
+      return;
+    }
+    if (isSelecting()) return;
+    const box = this.el.getBoundingClientRect();
+    const [x, y] = [e.clientX - box.left, e.clientY - box.top];
+    const tap = { x: x / box.width, y: y / box.height };
+    if (!this.#touch) {
+      // (With a mouse a double click selects a word.)
+      if (e.detail < 2) this.opts.onTap(tap);
+      return;
+    }
+    clearTimeout(this.#tapTimer);
+    const last = this.#lastTap;
+    const now = performance.now();
+    if (last && now - last.at < DOUBLE_TAP_MS + 40 && Math.hypot(x - last.x, y - last.y) < 40) {
+      this.#lastTap = null;
+      const { zoom } = this.layout;
+      const fitted = this.#comfortable ? this.layout.comfortableZoom() : 1;
+      this.setZoom(zoom > fitted * 1.05 ? fitted : fitted * DOUBLE_TAP_ZOOM, x, y);
+      return;
+    }
+    this.#lastTap = { at: now, x, y };
+    this.#tapTimer = setTimeout(() => this.opts.onTap(tap), DOUBLE_TAP_MS);
+  }
+
+  #onWheel(e: WheelEvent): void {
+    // (Browsers also say a pinch on a touchpad this way.)
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const box = this.el.getBoundingClientRect();
+    const lines = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 24 : 1;
+    const by = Math.max(-60, Math.min(60, e.deltaY * lines));
+    if (!this.#pinch) this.#startPinch(e.clientX - box.left, e.clientY - box.top, 0);
+    this.#stretch(this.#pinch!.by * Math.exp(-by / 150));
+    clearTimeout(this.#wheelEnd);
+    this.#wheelEnd = setTimeout(() => this.#endPinch(), 180);
+  }
+
+  #wheelEnd: ReturnType<typeof setTimeout> | undefined;
+  /** While the pages are only stretched, which is quick. They are laid out and drawn afterwards. */
+  #pinch: {
+    from: number;
+    by: number;
+    /** The point of the pages between the fingers (or under the mouse), and where it is to be in the view. */
+    point: { left: number; top: number };
+    x: number;
+    y: number;
+    /** Of the fingers when they came down. 0 with a mouse. */
+    distance: number;
+  } | null = null;
+
+  #startPinch(x: number, y: number, distance: number): void {
+    const point = { left: this.el.scrollLeft + x, top: this.el.scrollTop + y };
+    this.#pinch = { from: this.layout.zoom, by: 1, point, x, y, distance };
+    this.#inner.style.willChange = 'transform';
+  }
+
+  #stretch(by: number): void {
+    const pinch = this.#pinch!;
+    pinch.by = this.#limit(pinch.from * by) / pinch.from;
+    const { point } = pinch;
+    // (The view may still scroll by itself, when one finger was already moving it.)
+    const left = this.el.scrollLeft + pinch.x;
+    const top = this.el.scrollTop + pinch.y;
+    this.#inner.style.transform = `translate(${left}px, ${top}px) scale(${pinch.by}) translate(${-point.left}px, ${-point.top}px)`;
+  }
+
+  #endPinch(): void {
+    const pinch = this.#pinch;
+    if (!pinch) return;
+    clearTimeout(this.#wheelEnd);
+    this.#pinch = null;
+    this.#inner.style.transform = '';
+    this.#inner.style.willChange = '';
+    this.#zoomAt(pinch.from * pinch.by, pinch.point, pinch.x, pinch.y);
+  }
+
+  #fingers(e: TouchEvent): [x: number, y: number, distance: number] {
+    const [a, b] = [e.touches[0]!, e.touches[1]!];
+    const box = this.el.getBoundingClientRect();
+    return [
+      (a.clientX + b.clientX) / 2 - box.left,
+      (a.clientY + b.clientY) / 2 - box.top,
+      Math.max(20, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
+    ];
+  }
+
+  #onTouchStart(e: TouchEvent): void {
+    if (e.touches.length !== 2) return;
+    if (e.cancelable) e.preventDefault();
+    clearTimeout(this.#tapTimer);
+    this.#lastTap = null;
+    this.#endPinch();
+    this.#startPinch(...this.#fingers(e));
+  }
+
+  #onTouchMove(e: TouchEvent): void {
+    if (!this.#pinch?.distance || e.touches.length < 2) return;
+    if (e.cancelable) e.preventDefault();
+    const [x, y, distance] = this.#fingers(e);
+    this.#pinch.x = x;
+    this.#pinch.y = y;
+    this.#stretch(distance / this.#pinch.distance);
+  }
+
+  destroy(): void {
+    this.#stop.abort();
+    this.#resize.disconnect();
+    clearTimeout(this.#tapTimer);
+    clearTimeout(this.#wheelEnd);
+    clearTimeout(this.#retry);
+    cancelAnimationFrame(this.#frame);
+    for (const page of this.#pages.values()) page.destroy();
+    this.#pages.clear();
+    this.el.remove();
+    this.#late.remove();
+  }
+}

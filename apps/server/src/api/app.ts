@@ -28,7 +28,7 @@ import { connectionRoutes } from './connection-routes.js';
 import { oauthApiRoutes, oauthRoutes } from './oauth-routes.js';
 import { mcpEndpoint } from '../mcp/index.js';
 import { mediaRoutes } from './media.js';
-import { CSP } from './csp.js';
+import { CSP, cspFor } from './csp.js';
 import { serveStaticDir } from './static.js';
 import type { AppEnv } from './common.js';
 
@@ -58,7 +58,10 @@ export function createApp(ctx: AppCtx) {
     await next();
     const signIn = /^\/(connect|oauth)(\/|$)/.test(c.req.path);
     // No page may put the approval page in a frame and collect clicks on it.
-    c.header('Content-Security-Policy', signIn ? `${CSP}; frame-ancestors 'none'` : CSP);
+    c.header(
+      'Content-Security-Policy',
+      signIn ? `${CSP}; frame-ancestors 'none'` : cspFor(c.req.path),
+    );
     // An app may open the sign-in in a popup and wait for it to come back.
     if (signIn) c.header('Cross-Origin-Opener-Policy', 'unsafe-none');
   });

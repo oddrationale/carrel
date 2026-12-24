@@ -3,6 +3,7 @@
  * or a plain browser for testing). See README.md for the URL shape and the bridge messages.
  */
 import { createReader } from './index.js';
+import type { PdfOutMessage } from './standalone-pdf.js';
 import { palettes } from './theme.js';
 import type {
   ReadAlongGranularity,
@@ -22,6 +23,7 @@ import type {
 export const MESSAGES_VERSION = 1;
 
 type OutMessage =
+  | PdfOutMessage
   | { type: 'ready'; title: string; sectionCount: number; layout: ReaderLayout }
   | { type: 'relocate'; [k: string]: unknown }
   | { type: 'toc'; items: unknown[] }
@@ -121,12 +123,14 @@ const src = srcParam && ownBook(srcParam);
  * Send the link's key as a header. Each time the book is opened it has another one, and an address that
  * stays the same is what lets the browser keep the book instead of downloading it again.
  */
-const fetchBook: typeof fetch = (input) => {
+const fetchBook: typeof fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
   const key = url.searchParams.get('k');
-  if (!key) return fetch(url);
+  if (!key) return fetch(url, init);
   url.searchParams.delete('k');
-  return fetch(url, { headers: { 'X-Carrel-Link': key } });
+  const headers = new Headers(init?.headers);
+  headers.set('X-Carrel-Link', key);
+  return fetch(url, { ...init, headers });
 };
 
 const parseStart = (raw: string | null): ReaderLocator | null => {
@@ -189,6 +193,8 @@ if (srcParam && !src) {
 } else if (!src) {
   showStatus('No book to open. Add ?src=<file URL> to the address.');
   post({ type: 'error', message: 'Missing src parameter' });
+} else if (params.get('format') === 'pdf') {
+  void openPdf(src);
 } else {
   const reader = createReader(root, {
     bookUrl: src,
@@ -337,15 +343,7 @@ if (srcParam && !src) {
     }
   }
 
-  const onMessage = (e: MessageEvent) => {
-    const data: unknown = e.data;
-    if (typeof data === 'string') {
-      if (data.startsWith('{')) handle(data);
-    } else if (data && typeof data === 'object' && 'type' in data) handle(data as Command);
-  };
-  window.addEventListener('message', onMessage);
-  // react-native-webview on Android delivers injected messages on `document`.
-  document.addEventListener('message', onMessage as EventListener);
+  listen(handle);
 
   document.addEventListener('keydown', (e) => {
     if (e.target !== document.body && e.target !== document.documentElement) return;
@@ -372,5 +370,60 @@ if (srcParam && !src) {
       .goToFirstMatch(searchHref, searchQ)
       .then((found) => post({ type: 'matchResult', href: searchHref, found }))
       .catch(() => {});
+  }
+}
+
+/** Commands also arrive as messages from the page around this one. */
+function listen(handle: (command: Command | string) => void) {
+  const onMessage = (e: MessageEvent) => {
+    const data: unknown = e.data;
+    if (typeof data === 'string') {
+      if (data.startsWith('{')) handle(data);
+    } else if (data && typeof data === 'object' && 'type' in data) handle(data as Command);
+  };
+  window.addEventListener('message', onMessage);
+  // react-native-webview on Android delivers injected messages on `document`.
+  document.addEventListener('message', onMessage as EventListener);
+}
+
+/** PDFs have a reader of their own, which is only loaded for them. */
+async function openPdf(bookUrl: string) {
+  // (Commands can come before it is there.)
+  const early: { type: string }[] = [];
+  let handle = (command: { type: string }): void => {
+    early.push(command);
+  };
+  const receive = (input: Command | string) => {
+    try {
+      const command = (typeof input === 'string' ? JSON.parse(input) : input) as Command | null;
+      if (command && typeof command === 'object') handle(command);
+    } catch {
+      /* not for us */
+    }
+  };
+  window.carrel = { handle: receive };
+  listen(receive);
+  try {
+    const { startPdf } = await import('./standalone-pdf.js');
+    const pdf = startPdf({
+      root,
+      src: bookUrl,
+      params,
+      edition,
+      start: parseStart(params.get('start')),
+      theme,
+      fetch: fetchBook,
+      ownBook,
+      setPageTheme,
+      showStatus,
+      post,
+    });
+    handle = pdf.handle;
+    window.carrel.reader = pdf.reader;
+    early.forEach(handle);
+  } catch {
+    const message = 'The PDF reader couldn’t be loaded. Try again.';
+    showStatus(message);
+    post({ type: 'error', message, problem: 'failed' });
   }
 }

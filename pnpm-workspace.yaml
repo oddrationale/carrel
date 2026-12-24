@@ -13,6 +13,8 @@ catalog:
 overrides:
   vite@*: 'catalog:'
   vitest@*: 'catalog:'
+  # Drawing PDFs in Node, with native code for each platform. Carrel only draws them in the browser.
+  'pdfjs-dist>@napi-rs/canvas': '-'
 # Only take package versions that have been out for one week (in minutes), so that a freshly published,
 # compromised release is caught and pulled before it reaches us. pnpm checks this when it picks versions
 # and again for every lockfile entry on each install, frozen ones too (CI and the Docker image).

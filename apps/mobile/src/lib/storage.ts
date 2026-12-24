@@ -27,6 +27,8 @@ export const KEYS = {
   readerTheme: 'carrel.readerTheme',
   readerFontSize: 'carrel.readerFontSize',
   readerFlow: 'carrel.readerFlow',
+  readerPdfFit: 'carrel.readerPdfFit',
+  readerPdfPictures: 'carrel.readerPdfPictures',
   booksView: 'carrel.booksView',
   booksSort: 'carrel.booksSort',
   playbackRate: 'carrel.playbackRate',

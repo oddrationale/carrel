@@ -137,15 +137,19 @@ export function pickAudiobook(book: BookDetail, loadedId: string | null): Editio
   );
 }
 
-/** The EPUB that Read opens: the chosen one, else the first. */
+const readable = (e: Edition) => e.kind === 'ebook' && (e.format === 'epub' || e.format === 'pdf');
+
+/** The ebook that Read opens: the chosen one, else the first EPUB, else the first PDF. */
 export function pickEbook(book: BookDetail): Edition | undefined {
-  const all = splitEditions(book.editions).book.filter(
-    (e) => e.kind === 'ebook' && e.format === 'epub',
+  const all = splitEditions(book.editions).book.filter(readable);
+  return (
+    all.find((e) => e.id === book.preferred?.ebook) ??
+    all.find((e) => e.format === 'epub') ??
+    all[0]
   );
-  return all.find((e) => e.id === book.preferred?.ebook) ?? all[0];
 }
 
-const openable = (e: Edition) => (e.kind === 'ebook' ? e.format === 'epub' : e.files.length > 0);
+const openable = (e: Edition) => (e.kind === 'ebook' ? readable(e) : e.files.length > 0);
 
 function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
   const a = useAudio();
@@ -688,13 +692,11 @@ function EditionFormat({
     edition.pageCount ? plural(edition.pageCount, 'page') : undefined,
   ].filter(Boolean);
   const note =
-    edition.format === 'pdf'
-      ? 'Download to read; there’s no PDF reader yet.'
-      : choosable && opens
-        ? edition.kind === 'audiobook'
-          ? 'Listen plays this one.'
-          : 'Read opens this one.'
-        : undefined;
+    choosable && opens
+      ? edition.kind === 'audiobook'
+        ? 'Listen plays this one.'
+        : 'Read opens this one.'
+      : undefined;
   const update = useMutation({
     mutationFn: (preferred: boolean) => api.updateEdition(edition.id, { preferred }),
     onSuccess: (_e, preferred) => {

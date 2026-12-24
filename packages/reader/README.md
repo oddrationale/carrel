@@ -1,6 +1,6 @@
 # @carrel/reader
 
-Carrel's EPUB reader, built on [foliate-js](https://github.com/johnfactotum/foliate-js) (vendored, MIT,
+Carrel's reader. EPUBs are built on [foliate-js](https://github.com/johnfactotum/foliate-js) (vendored, MIT,
 see `vendor/foliate-js/README-VENDOR.md`). It ships in two forms:
 
 1. **A library** (`createReader`) with no framework dependency, used directly by the web app.
@@ -29,6 +29,28 @@ Search hits, selections and read-along work on pages that have text. `src/fixed.
 fixed-layout renderer answer to what the rest of the reader expects of the paginator, and keeps the two
 pages before and after the screen loaded.
 
+**PDFs** have a reader of their own (`src/pdf/`), on the core of [PDF.js](https://mozilla.github.io/pdf.js/)
+(Apache-2.0). It is only loaded when a PDF is opened, by the web app (`@carrel/reader/pdf`) and by the
+standalone page (`format=pdf`):
+
+- The pages scroll as one column. Only those near the screen exist: they are drawn when they come near and
+  removed when they are far. A canvas has at most 4 million pixels on a phone and 8 million elsewhere; when zoomed in, a
+  second one shows the part on the screen sharply.
+- The file is read in pieces with Range requests: the first and last 128 KB, and then what the pages on the
+  screen need. A server without ranges sends the whole file.
+- `node scripts/build-pdfjs.mjs` (part of the build) puts PDF.js's worker, character maps, fonts and decoders into
+  `dist/pdfjs-<version>/`, which the server keeps in the browser's cache for good. It changes the worker in a
+  few places, so that opening a long book doesn't read every page's entry first, and stops the build when
+  a new version of PDF.js no longer has those places. Then look at them again, and raise the number after the
+  version in `src/pdf/assets.ts` when the changes themselves change.
+- Nothing in a PDF runs: scripts, forms, attachments and launch actions are ignored. Links go to a page, or
+  open a web or mail address after a tap. Only the worker may compile WebAssembly (`cspFor` in
+  `apps/server/src/api/csp.ts`).
+- In the dark theme the paper turns dark and the ink light. Pictures are only dimmed, unless
+  `pictures` is `invert`; a page that is mostly one picture counts as a scan and is dimmed as a whole.
+- A place is a locator with `href: '#page=12&y=0.25'` (the page from 1, and how far down it) and `fraction`. See
+  `src/pdf/place.ts`.
+
 ## Build, dev, test
 
 ```sh
@@ -42,7 +64,8 @@ The tests write screenshots (390×844 @2x) to `data/reader-shots/` (`ra-*.png` f
 need `playwright-core` (`PLAYWRIGHT_CORE=/path/to/playwright-core`) and Chromium
 (`CHROMIUM=/path/to/chrome`, or the default `~/.cache/ms-playwright/chromium-*`; `mise run setup:browser`).
 `render.test.mjs` uses Moby-Dick (Gutenberg), `read-along` and `pages*` Standard Ebooks' *Alice's Adventures in
-Wonderland*; both are downloaded once into `~/.cache/carrel/test-books/`. `fixed.test.mjs`, `hostile.test.mjs` and `loading.test.mjs` make their own books.
+Wonderland*; both are downloaded once into `~/.cache/carrel/test-books/`. `fixed.test.mjs`, `hostile.test.mjs` and `loading.test.mjs` make their own books, and
+`pdf.test.mjs` and `pdf-loading.test.mjs` their own PDFs (`make-pdf.mjs`).
 The pages are served with the server's own content policy (`apps/server/src/api/csp.ts`). `read-along.test.mjs`
 imports the server's `apps/server/src/worker/epub.ts` directly (Node 24 strips the types) to check
 that every paragraph the server extracts is found with the same text at the same index here.
@@ -89,6 +112,29 @@ await reader.scroll(1, 'page')                        // or 'line'; keyboard: wi
 await reader.turn('right')                            // paginated: to the page on that side; for left and right arrow keys
 reader.location; reader.toc
 reader.destroy()
+```
+
+### PDFs
+
+```ts
+import { createPdfReader, pdfKey } from '@carrel/reader/pdf'    // import() it: it is large
+
+const reader = createPdfReader(containerEl, {
+  bookUrl: edition.files[0].url,
+  assetsUrl: '/reader/',                    // where dist/ is served
+  start: progress?.locator,                 // or a promise of it: the file is fetched meanwhile
+  theme: 'dark', pictures: 'keep',          // or 'invert'
+  fit: 'width',                             // or 'page'; omitted: the width, up to 900px
+  onRelocate(e) {},                         // as above, with e.page and e.pageCount, and no cfi. Not before the start is shown
+  onToc(items) {},                          // [{ label, href, level, page? }], again when the pages are known
+  onZoom({ fit, zoom, percent }) {}, onTap({ x, y }) {}, onReady({ title, pageCount }) {},
+  onFollow(from) {},                        // a link in the PDF was followed: offer the way back
+  onError(e) {},                            // e.problem: password, damaged, missing, connection, signed-out, failed
+  renewUrl: async () => newUrl,             // when the address has run out
+})
+await reader.goTo('#page=12'); await reader.goToPage(12)
+reader.setFit('page'); reader.zoomBy(1.25); reader.setTheme('sepia'); reader.setPictures('invert')
+pdfKey(reader, keyboardEvent)               // true when the key was for the reader
 ```
 
 ### Read-along
@@ -165,6 +211,8 @@ ${server}/reader/?src=<file URL>&edition=<editionId>&start=<JSON locator>&theme=
   a bare CFI. Opens there and shows the saved-place mark.
 - `q` + `href` (optional): open a server search hit. `href` is the passage's spine href and `q` is the
   phrase or snippet. These take precedence over `start`.
+- `format=pdf`: `src` is a PDF. Then `fit` (`width` or `page`) and `pictures` (`keep` or `invert`) apply, and
+  `fontSize`, `flow` and `q` don't. A server from before API level 13 doesn't know it.
 - `theme` (default: follows `prefers-color-scheme`) `fontSize` (default 18) and `flow`
   (default `scrolled`).
 
@@ -200,6 +248,15 @@ also go out as `window.parent.postMessage(msg, '*')`.
 | `spanOnScreen` | `onScreen`, `id` (echoed). Reply to the `spanOnScreen` command |
 | `error` | `message` |
 
+For a PDF, `ready` has `layout: 'pdf'` and `pageCount`, `toc` items have `page`, `relocate` has `page` and
+`pageCount` and no `cfi`, `error` has `problem` (see above), and there are:
+
+| `type` | fields |
+|---|---|
+| `zoom` | `fit`, `zoom` (1 is fitted), `percent` |
+| `follow` | `page`, `href`: where the reader was when they followed a link in the PDF |
+| `renewLink` | The link to the file has run out. Answer with `setSrc` |
+
 ### Commands to the reader
 
 Call `window.carrel.handle(cmd)` (an object or a JSON string), for example from
@@ -225,6 +282,16 @@ or an iframe.
 | `clearReadAlong` | (read-along off) |
 | `spanAt` | optional `locator` (`{ cfi?, href?, fraction? }` or a CFI string; default: the current place), optional `id`; replies with a `spanAt` message |
 | `spanOnScreen` | `spanIndex`, optional `id`; replies with a `spanOnScreen` message |
+
+For a PDF: `goTo` (with `href`, `locator` or `target`), `setTheme`, `clearSelection`, and
+
+| `type` | fields |
+|---|---|
+| `goToPage` | `page`, from 1 |
+| `setFit` | `fit` (`width` or `page`) |
+| `zoomBy` | `factor` |
+| `setPictures` | `pictures` (`keep` or `invert`) |
+| `setSrc` | `src`: a new link to the file. Without it: there is none, and the reader says it can't go on |
 
 Save progress on `relocate`, debounced: `PUT /api/v1/progress/:editionId` with
 `{ locator, fraction, label: chapterLabel, clientUpdatedAt }`. Reopening with that `locator` as

@@ -61,7 +61,8 @@ import { BookShelvesSheet } from '@/components/ShelfSheets';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } from '@/lib/format';
-import { openReader, readEdition } from '@/lib/navigation';
+import { openReader } from '@/lib/navigation';
+import { readEdition } from '@/lib/read-edition';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
@@ -81,9 +82,9 @@ function Meta({ icon, label }: { icon: IconName; label: string }) {
   );
 }
 
-/** Audiobooks and EPUBs can be opened here; other files are only stored. */
+/** Audiobooks, EPUBs and PDFs can be opened here; other files are only stored. */
 function openable(e: Edition) {
-  return e.kind === 'audiobook' || e.format === 'epub';
+  return e.kind === 'audiobook' || e.format === 'epub' || e.format === 'pdf';
 }
 
 /** Length for audiobooks, size for everything else. */
@@ -661,7 +662,7 @@ export default function BookScreen() {
 
   const openCompanion = (e: Edition) => {
     if (e.kind === 'audiobook') void listenTo(e);
-    else if (e.format === 'epub') openReader(book, { editionId: e.id });
+    else if (openable(e)) openReader(book, { editionId: e.id });
     else openEdition(e);
   };
 
@@ -988,7 +989,7 @@ export default function BookScreen() {
                 label="Listen to this one"
                 onPress={() => void listenTo(acting)}
               />
-            ) : acting.format === 'epub' ? (
+            ) : openable(acting) ? (
               <SheetAction
                 icon="openBook"
                 label="Read this one"

@@ -24,3 +24,17 @@ export const CSP = [
   "form-action 'none'",
   "base-uri 'self'",
 ].join('; ');
+
+/**
+ * PDF.js reads PDFs in a worker, and a worker goes by the policy of its own file. Only that one may compile
+ * WebAssembly (for the picture formats browsers can't read): the pages, where the session is, still can't.
+ * It loads its own code and fonts from here, and nothing else.
+ */
+const PDF_WORKER_CSP = [
+  "default-src 'none'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "connect-src 'self'",
+].join('; ');
+
+export const cspFor = (path: string): string =>
+  /^\/reader\/pdfjs-[\w.-]+\/pdf\.worker\.mjs$/.test(path) ? PDF_WORKER_CSP : CSP;

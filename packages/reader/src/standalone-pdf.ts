@@ -1,0 +1,125 @@
+/** The part of the standalone page for PDFs, loaded only for them. See standalone.ts and README.md. */
+import { createPdfReader, pdfKey } from './pdf/index.js';
+import type { PdfFit, PdfPictures, PdfProblem, PdfTocItem } from './pdf/index.js';
+import type { ReaderLocator, ReaderTheme } from './types.js';
+
+export type PdfOutMessage =
+  | { type: 'ready'; title: string; sectionCount: number; pageCount: number; layout: 'pdf' }
+  | { type: 'relocate'; [k: string]: unknown }
+  | { type: 'toc'; items: PdfTocItem[] }
+  | { type: 'tap'; x: number; y: number }
+  | { type: 'zoom'; fit: PdfFit; zoom: number; percent: number }
+  | { type: 'follow'; page: number; href: string }
+  | { type: 'renewLink' }
+  | { type: 'error'; message: string; problem: PdfProblem };
+
+type PdfCommand =
+  | { type: 'goTo'; target?: ReaderLocator | string; locator?: ReaderLocator; href?: string }
+  | { type: 'goToPage'; page: number }
+  | { type: 'setTheme'; theme: ReaderTheme }
+  | { type: 'setPictures'; pictures: PdfPictures }
+  | { type: 'setFit'; fit: PdfFit }
+  | { type: 'zoomBy'; factor: number }
+  | { type: 'setSrc'; src?: string }
+  | { type: 'clearSelection' };
+
+/** How long the app has to answer `renewLink`. Then the reader asks again. */
+const RENEW_MS = 8000;
+
+export function startPdf(page: {
+  root: HTMLElement;
+  src: string;
+  params: URLSearchParams;
+  edition: string | undefined;
+  start: ReaderLocator | null;
+  theme: ReaderTheme;
+  fetch: typeof fetch;
+  ownBook(raw: string): string | null;
+  setPageTheme(theme: ReaderTheme): void;
+  showStatus(text: string): void;
+  post: (message: PdfOutMessage) => void;
+}): { handle: (command: { type: string }) => void; reader: unknown } {
+  const { post, params } = page;
+  const fit = params.get('fit');
+  let renewed: ((src: string | null) => void) | null = null;
+
+  const reader = createPdfReader(page.root, {
+    bookUrl: page.src,
+    assetsUrl: new URL('./', location.href).href,
+    fetch: page.fetch,
+    start: page.start,
+    theme: page.theme,
+    pictures: params.get('pictures') === 'invert' ? 'invert' : 'keep',
+    ...(fit === 'width' || fit === 'page' ? { fit } : {}),
+    // The app has the key to the file, and it works for a while only.
+    renewUrl: () =>
+      new Promise((done, fail) => {
+        renewed = (src) => (src ? done(src) : fail(new Error('No new link')));
+        setTimeout(() => renewed?.(null), RENEW_MS);
+        post({ type: 'renewLink' });
+      }),
+    onReady: ({ title, pageCount }) => {
+      page.showStatus('');
+      post({ type: 'ready', title, sectionCount: pageCount, pageCount, layout: 'pdf' });
+    },
+    onToc: (items) => post({ type: 'toc', items }),
+    onRelocate: (e) =>
+      post({
+        type: 'relocate',
+        ...e,
+        minutesLeftInChapter: null,
+        locator: page.edition ? { editionId: page.edition, ...e.locator } : e.locator,
+      }),
+    onTap: (e) => post({ type: 'tap', ...e }),
+    onZoom: (e) => post({ type: 'zoom', ...e }),
+    onFollow: (from) => post({ type: 'follow', page: from.page, href: from.locator.href }),
+    onError: (error) => {
+      page.showStatus(error.message);
+      post({ type: 'error', message: error.message, problem: error.problem });
+    },
+  });
+
+  document.addEventListener('keydown', (e) => {
+    // (A link or button of the page has its own use for some keys.)
+    if ((e.target as Element).closest?.('a, button') && (e.key === ' ' || e.key === 'Enter'))
+      return;
+    if (pdfKey(reader, e)) e.preventDefault();
+  });
+
+  const handle = (input: { type: string }) => {
+    const cmd = input as PdfCommand;
+    switch (cmd.type) {
+      case 'goTo': {
+        const target = cmd.target ?? cmd.locator ?? cmd.href;
+        if (target) void reader.goTo(target).catch(() => {});
+        break;
+      }
+      case 'goToPage':
+        void reader.goToPage(Number(cmd.page)).catch(() => {});
+        break;
+      case 'setTheme':
+        page.setPageTheme(cmd.theme);
+        reader.setTheme(cmd.theme);
+        break;
+      case 'setPictures':
+        reader.setPictures(cmd.pictures === 'invert' ? 'invert' : 'keep');
+        break;
+      case 'setFit':
+        reader.setFit(cmd.fit === 'page' ? 'page' : 'width');
+        break;
+      case 'zoomBy':
+        if (cmd.factor > 0) reader.zoomBy(cmd.factor);
+        break;
+      case 'setSrc': {
+        // (Without an address the app says that it has none.)
+        const src = cmd.src ? page.ownBook(cmd.src) : null;
+        if (src || !cmd.src) renewed?.(src);
+        break;
+      }
+      case 'clearSelection':
+        reader.clearSelection();
+        break;
+    }
+  };
+  return { handle, reader };
+}

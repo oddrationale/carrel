@@ -9,6 +9,7 @@ import { forgetSending } from '../lib/upload';
 import type { PendingEmail } from '../lib/pending-email';
 import { EmailCodeField, usePendingEmail } from '../components/EmailCode';
 import { LogoMark } from '../components/icons';
+import { newSession } from '../lib/places';
 
 export function AuthFrame({
   title,
@@ -94,6 +95,7 @@ export function LoginPage() {
 
   async function signedIn(user: User) {
     setPending(null);
+    newSession(user.id);
     queryClient.setQueryData(qk.me, { user });
     await navigate({ to: ownPath(search.redirect), replace: true });
     // (It may say that a link was made for them, which isn't in the answer.)
@@ -371,6 +373,7 @@ export function CodePage() {
       // (This browser may have been signed in as someone else.)
       forgetSending();
       queryClient.clear();
+      newSession(res.user.id);
       queryClient.setQueryData(qk.me, { user: res.user });
       await navigate({ to: ownPath(search.redirect), replace: true });
       // (It may say that a link was made for them, which isn't in the answer.)
@@ -483,6 +486,7 @@ export function SetupPage() {
         password,
         deviceName: deviceName(),
       });
+      newSession(res.user.id);
       queryClient.setQueryData(qk.me, { user: res.user });
       queryClient.setQueryData(qk.status, (s: unknown) =>
         s ? { ...(s as object), setupNeeded: false } : s,

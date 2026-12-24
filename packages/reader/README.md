@@ -251,7 +251,7 @@ also go out as `window.parent.postMessage(msg, '*')`.
 |---|---|
 | `ready` | `title`, `sectionCount`, `layout` (`reflowable`, or `fixed`: hide the settings for text; absent from an older server) |
 | `toc` | `items: { label, href, level }[]` |
-| `relocate` | `locator: { editionId?, cfi, href, fraction }`, `fraction`, `chapterLabel`, `chapterTitle`, `minutesLeftInChapter` (`null` when unknown, as in a fixed layout), `sectionIndex`, `sectionCount` |
+| `relocate` | `locator: { editionId?, cfi, href, fraction }`, `fraction`, `chapterLabel`, `chapterTitle`, `minutesLeftInChapter` (`null` when unknown, as in a fixed layout), `sectionIndex`, `sectionCount`, `moved` (see below; absent from an older server) |
 | `searchResults` | `query`, `hits: { cfi, excerpt, pre, match, post, chapterLabel, href }[]` (first 300), `total`, `done: true` |
 | `matchResult` | `href`, `found` (after `goToFirstMatch` or `q`/`href`) |
 | `tap` | `x`, `y` (0..1). A tap on the text. Use it to toggle the app's chrome. In pages, taps near the edges turn the page instead |
@@ -262,7 +262,7 @@ also go out as `window.parent.postMessage(msg, '*')`.
 | `error` | `message` |
 
 For a PDF, `ready` has `layout: 'pdf'`, `pageCount` and no `title`, `toc` items have `page`, `relocate` has `page` and
-`pageCount`, `moved` (false when the book was only opened or zoomed: nothing to save) and no `cfi`, `error` has `problem` (see above), and there are:
+`pageCount` and no `cfi`, `error` has `problem` (see above), and there are:
 
 | `type` | fields |
 |---|---|
@@ -308,8 +308,10 @@ For a PDF: `goTo` (with `href`, `locator` or `target`), `setTheme`, `clearSelect
 | `setPictures` | `pictures` (`keep` or `invert`) |
 | `setSrc` | `src`: a new link to the file. Without it: there is none, and the reader says it can't go on |
 
-Save progress on `relocate`, debounced: `PUT /api/v1/progress/:editionId` with
-`{ locator, fraction, label: chapterLabel, clientUpdatedAt }`. Reopening with that `locator` as
+Save progress on a `relocate` with `moved: true`, debounced: `PUT /api/v1/progress/:editionId` with
+`{ locator, fraction, label: chapterLabel, clientUpdatedAt }`, where `clientUpdatedAt` is the time of the move.
+`moved` is false when the book was only opened, a search hit is shown or the page is laid out again: that isn't
+reading, and saving it could undo what was read on another device. Reopening with that `locator` as
 `start` lands on exactly the same CFI.
 
 A page served by an older server ignores commands it doesn't know, so an app that waits for a reply needs a

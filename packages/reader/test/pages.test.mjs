@@ -71,15 +71,15 @@ void main(async ({ page, msgs, waitFor, move, settle, info, last, at, taps, chap
 
   step('swipe and wheel');
   const cdp = await page.context().newCDPSession(page);
-  const swipe = async (from, to) => {
-    const touch = (type, x) =>
+  const swipe = async (from, to, [up, down] = [400, 400]) => {
+    const touch = (type, x, y = up) =>
       cdp.send('Input.dispatchTouchEvent', {
         type,
-        touchPoints: type === 'touchEnd' ? [] : [{ x, y: 400 }],
+        touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
       });
     await touch('touchStart', from);
     for (let k = 1; k <= 6; k++) {
-      await touch('touchMove', from + ((to - from) * k) / 6);
+      await touch('touchMove', from + ((to - from) * k) / 6, up + ((down - up) * k) / 6);
       await page.waitForTimeout(16);
     }
     await touch('touchEnd');
@@ -107,6 +107,27 @@ void main(async ({ page, msgs, waitFor, move, settle, info, last, at, taps, chap
   await at(ch1, p.pages, 'a touch tap on the right');
   await settle(700);
   assert.equal((await info()).page, p.pages);
+
+  step('a swipe up or down, or one that is taken back, is no move');
+  const told = (await msgs('relocate')).length;
+  for (const [from, to, y] of [
+    [195, 195, [600, 250]],
+    [195, 200, [250, 600]],
+    [200, 170, [400, 400]],
+  ]) {
+    await swipe(from, to, y);
+    await settle(700);
+    assert.equal((await info()).page, p.pages);
+  }
+  const since = (await msgs('relocate')).slice(told);
+  assert.deepEqual(
+    since.filter((m) => m.moved),
+    [],
+  );
+  await swipe(80, 320);
+  await at(ch1, p.pages - 1, 'a swipe right');
+  await settle(500);
+  assert.equal((await last()).moved, true);
 
   step('scrolling and back keeps the place');
   await move({ type: 'goTo', fraction: 0.4 });

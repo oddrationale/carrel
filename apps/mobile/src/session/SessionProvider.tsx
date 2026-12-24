@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { clock, places, placesSignedIn } from '@/lib/places';
 import { KEYS, storage } from '@/lib/storage';
 import { fetchWithTimeout } from '@/lib/url';
 
@@ -71,6 +72,8 @@ export function clientFor(
     credentials: 'omit',
     fetch: timeoutFetch,
     onUnauthorized: onUnauthorized ? () => onUnauthorized() : undefined,
+    // (Only the server they are signed in to: another one can have another time.)
+    onServerTime: onUnauthorized ? (time) => clock.heard(time) : undefined,
     onTooOld: () => setAppTooOld(true),
   });
 }
@@ -91,6 +94,37 @@ export function SessionProvider({
   const [serverName, setServerName] = useState<string | null>(null);
   const tokenRef = useRef<string | null>(null);
 
+  const clearLocal = useCallback(async () => {
+    tokenRef.current = null;
+    places.signedOut();
+    setSession(null);
+    setStatus('signedOut');
+    onSignedOut?.();
+    await Promise.all([storage.remove(KEYS.token), storage.remove(KEYS.user)]).catch(() => {});
+  }, [onSignedOut]);
+
+  const begin = useCallback(
+    (next: Session) => {
+      tokenRef.current = next.token;
+      const { serverUrl, user } = next;
+      placesSignedIn(
+        user.id,
+        clientFor(
+          serverUrl,
+          () => tokenRef.current,
+          () => void clearLocal(),
+        ),
+        serverUrl,
+      );
+      setServerUrlState(serverUrl);
+      setSession(next);
+      setStatus('signedIn');
+    },
+    [clearLocal],
+  );
+
+  // Once, when the app starts. (What `begin` depends on stays the same as long as the app runs.)
+  const beginRef = useRef(begin);
   useEffect(() => {
     void (async () => {
       try {
@@ -101,9 +135,7 @@ export function SessionProvider({
         ]);
         setServerUrlState(url);
         if (url && token && user) {
-          tokenRef.current = token;
-          setSession({ serverUrl: url, token, user });
-          setStatus('signedIn');
+          beginRef.current({ serverUrl: url, token, user });
         } else {
           setStatus('signedOut');
         }
@@ -112,14 +144,6 @@ export function SessionProvider({
       }
     })();
   }, []);
-
-  const clearLocal = useCallback(async () => {
-    tokenRef.current = null;
-    setSession(null);
-    setStatus('signedOut');
-    onSignedOut?.();
-    await Promise.all([storage.remove(KEYS.token), storage.remove(KEYS.user)]).catch(() => {});
-  }, [onSignedOut]);
 
   const client = useMemo(() => {
     if (!session) {
@@ -142,18 +166,18 @@ export function SessionProvider({
     await storage.set(KEYS.serverUrl, url);
   }, []);
 
-  const signedIn = useCallback(async (baseUrl: string, res: AuthResponse) => {
-    await Promise.all([
-      storage.set(KEYS.serverUrl, baseUrl),
-      storage.set(KEYS.token, res.token),
-      storage.setJSON(KEYS.user, res.user),
-    ]);
-    tokenRef.current = res.token;
-    setServerUrlState(baseUrl);
-    setSession({ serverUrl: baseUrl, token: res.token, user: res.user });
-    setStatus('signedIn');
-    return res.user;
-  }, []);
+  const signedIn = useCallback(
+    async (baseUrl: string, res: AuthResponse) => {
+      await Promise.all([
+        storage.set(KEYS.serverUrl, baseUrl),
+        storage.set(KEYS.token, res.token),
+        storage.setJSON(KEYS.user, res.user),
+      ]);
+      begin({ serverUrl: baseUrl, token: res.token, user: res.user });
+      return res.user;
+    },
+    [begin],
+  );
   const signIn = useCallback(
     async (baseUrl: string, email: string, password: string) =>
       signedIn(
@@ -201,6 +225,7 @@ export function SessionProvider({
         .logout()
         .catch(() => undefined);
     }
+    places.forget();
     await clearLocal();
   }, [session, clearLocal]);
 
@@ -219,11 +244,10 @@ export function SessionProvider({
       }
       await storage.set(KEYS.serverUrl, url);
       onServerChanged?.();
-      setServerUrlState(url);
-      setSession({ ...session, serverUrl: url });
+      begin({ ...session, serverUrl: url });
       return 'moved' as const;
     },
-    [session, onServerChanged],
+    [session, onServerChanged, begin],
   );
 
   const value = useMemo<SessionContextValue>(

@@ -1,4 +1,4 @@
-import { API_LEVEL, ApiError, createClient } from '@carrel/client';
+import { API_LEVEL, ApiError, createClient, createServerClock } from '@carrel/client';
 import { QueryClient } from '@tanstack/react-query';
 
 let onUnauthorized: (() => void) | null = null;
@@ -24,10 +24,13 @@ export const pageIsOld = (() => {
   };
 })();
 
+export const clock = createServerClock();
+
 const sameOrigin = {
   baseUrl: '',
   credentials: 'include' as const,
   onTooOld: () => pageIsOld.set(),
+  onServerTime: (time: number) => clock.heard(time),
   onServerLevel: (level: number) => {
     if (level > API_LEVEL) pageIsOld.set();
   },
@@ -38,6 +41,14 @@ export const api = createClient({
   ...sameOrigin,
   onUnauthorized: () => onUnauthorized?.(),
 });
+
+/** The same, with something added to each request. */
+export const apiWith = (init: () => RequestInit) =>
+  createClient({
+    ...sameOrigin,
+    onUnauthorized: () => onUnauthorized?.(),
+    fetch: (url, given) => fetch(url, { ...given, ...init() }),
+  });
 
 /** A route checking a session or warming data decides for itself what a failure means. */
 export const routeApi = createClient(sameOrigin);

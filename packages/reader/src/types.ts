@@ -36,6 +36,12 @@ export interface RelocateEvent {
   minutesLeftInChapter?: number;
   sectionIndex: number;
   sectionCount: number;
+  /**
+   * The person moved here: they scrolled, turned a page or went somewhere, or read-along took them. False
+   * when the book was only opened, a search hit is being shown, or the page is laid out again (another
+   * size, the phone turned): that isn't reading, so it is nothing to save.
+   */
+  moved: boolean;
 }
 
 export interface ReaderTocItem {
@@ -184,6 +190,8 @@ export interface ReaderHandle {
    * start if the phrase can't be found. Resolves to whether the phrase was found.
    */
   goToFirstMatch(href: string, phrase: string): Promise<boolean>;
+  /** Tells the last scroll now, if it hasn't been told yet. Call it before the reader goes away or is hidden. */
+  flush(): void;
   /** Mark a phrase in the current section without moving (first match). */
   highlightPhrase(text: string): Promise<boolean>;
   clearHighlights(): void;

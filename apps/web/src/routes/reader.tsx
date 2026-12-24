@@ -22,7 +22,7 @@ import {
   type SearchHit,
 } from '@carrel/reader';
 import type { BookDetail, Progress } from '@carrel/shared';
-import { api, ApiError, errorMessage, qk } from '../lib/api';
+import { api, errorMessage, qk } from '../lib/api';
 import { readerRoute, type ReaderSearch } from '../router';
 import { usePref } from '../lib/prefs';
 import { useIsDark } from '../lib/theme';
@@ -32,6 +32,7 @@ import { Spinner } from '../components/ui';
 import { ReadAlongBar, useReadAlong } from '../audio/ReadAlong';
 import { useAudio } from '../audio/engine';
 import { useSnack } from '../components/Snackbar';
+import { lookUpPlace } from '../lib/places';
 import { useSavePlace } from '../lib/save-place';
 import { barButton, Drawer, PALETTE, ThemeChoice, type Pal } from '../components/reader-parts';
 
@@ -45,11 +46,7 @@ type Panel = null | 'toc' | 'search' | 'text';
 function progressOptions(editionId: string) {
   return {
     queryKey: qk.progress(editionId),
-    queryFn: () =>
-      api.progress(editionId).catch((err: unknown) => {
-        if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old') return null;
-        throw err;
-      }),
+    queryFn: () => lookUpPlace(editionId),
     staleTime: 0,
     gcTime: 0,
   };
@@ -256,7 +253,9 @@ function ReaderView({
     if (along.state.error) say(along.state.error);
   }, [along.state.error, say]);
 
-  const { saveNow, begin, moved, saveAfter } = useSavePlace(editionId, bookId);
+  const { saveNow, begin, placed } = useSavePlace(editionId, bookId, () =>
+    readerRef.current?.flush(),
+  );
 
   // ---- open the book ------------------------------------------------------------------------
   useEffect(() => {
@@ -293,7 +292,7 @@ function ReaderView({
       }),
       onRelocate(e) {
         setLoc(e);
-        moved(e);
+        placed(e);
       },
       onToc: (items) => setToc(items),
       onReadAlongSeek: ({ spanIndex }) => seekRef.current(spanIndex),
@@ -310,10 +309,7 @@ function ReaderView({
         if (hit) {
           const found = await r.goToFirstMatch(hit.href, hit.q);
           (window as unknown as { __carrelLastMatch: boolean }).__carrelLastMatch = found;
-          window.setTimeout(() => {
-            saveAfter.current = Date.now();
-          }, 1200);
-        } else if (target) saveAfter.current = Date.now();
+        }
       })
       .catch((err: Error) => setError(err?.message || 'The book couldn’t be opened.'));
     return () => {
@@ -557,7 +553,6 @@ function ReaderView({
               current={loc}
               onPick={(href) => {
                 setPanel(null);
-                saveAfter.current = 0;
                 void readerRef.current?.goTo(href);
               }}
             />
@@ -573,11 +568,8 @@ function ReaderView({
               pal={pal}
               reader={readerRef.current}
               onPick={(hit) => {
-                saveAfter.current = Number.POSITIVE_INFINITY;
                 setFromHit(true);
-                void readerRef.current?.goTo(hit.cfi, { highlight: true }).then(() => {
-                  window.setTimeout(() => (saveAfter.current = Date.now()), 1200);
-                });
+                void readerRef.current?.goTo(hit.cfi, { highlight: true });
                 if (window.innerWidth < 900) setPanel(null);
               }}
             />
@@ -610,7 +602,6 @@ function ReaderView({
               style={{ color: pal.ink }}
               onClick={() => {
                 setFromHit(false);
-                saveAfter.current = 0;
                 readerRef.current?.clearHighlights();
                 void readerRef.current?.goTo({ cfi: saved.locator.cfi });
               }}

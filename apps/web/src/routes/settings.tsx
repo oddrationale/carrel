@@ -27,6 +27,7 @@ import {
 import { api, errorMessage, qk } from '../lib/api';
 import { useRunsServer } from '../lib/me';
 import { applyTheme } from '../lib/theme';
+import { meQuery, signedOut } from '../lib/places';
 import { forgetSending } from '../lib/upload';
 import { Segmented, PageLoading } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
@@ -105,7 +106,7 @@ export function SettingsPage() {
   const [installing, setInstalling] = useState(false);
   const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings });
   const status = useQuery({ queryKey: qk.status, queryFn: api.status });
-  const me = useQuery({ queryKey: qk.me, queryFn: api.me });
+  const me = useQuery(meQuery);
   // (Sources, backups and people are for whoever runs the server.)
   const runs = useRunsServer();
   const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources, enabled: runs === true });
@@ -142,6 +143,7 @@ export function SettingsPage() {
     mutationFn: () => api.logout(),
     onSettled: async () => {
       audio.close(false);
+      signedOut();
       forgetSending();
       qc.clear();
       await navigate({ to: '/login', search: { redirect: undefined } });

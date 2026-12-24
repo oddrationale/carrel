@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-router';
 import type { MeResponse } from '@carrel/shared';
 import { api, ApiError, qk, queryClient, routeApi } from './lib/api';
+import { askMe, mark, signedIn } from './lib/places';
 import { prepareLibraryHome } from './lib/library-queries';
 import { AppShell } from './components/AppShell';
 import { AuthedLayout } from './components/AuthedLayout';
@@ -94,16 +95,20 @@ const authedRoute = createRoute({
   id: 'authed',
   beforeLoad: async ({ location, preload }) => {
     const home = !preload && location.pathname === '/' && !location.searchStr;
+    const asked = mark();
     const warmHome = home ? prepareLibraryHome(!queryClient.getQueryData(qk.me)) : undefined;
     if (home) void LibraryPage.preload?.();
     try {
       const me = await queryClient.ensureQueryData({
         queryKey: qk.me,
-        queryFn: routeApi.me,
+        queryFn: () => askMe(routeApi.me),
         staleTime: 5 * 60_000,
       });
       if (!me) throw new ApiError(401, 'unauthorized', 'Sign in');
-      if (queryClient.getQueryData(qk.me) === me) warmHome?.();
+      // (What was asked for early was for whoever was signed in then.)
+      const same = mark() === asked;
+      signedIn(me.user.id);
+      if (same && queryClient.getQueryData(qk.me) === me) warmHome?.();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         const st = await api.status().catch(() => null);

@@ -11,6 +11,7 @@ import { useSnack } from '../components/Snackbar';
 import { PageLoading, Spinner } from '../components/ui';
 import { ago, plural } from '../lib/format';
 import { leftOut, namesOf } from './people';
+import { meQuery } from '../lib/places';
 
 /** One line for Settings: "Signed in on 3 devices". */
 export const devicesLine = (devices: Device[] | undefined): string =>
@@ -563,7 +564,7 @@ function SignOutDialog({
 function PasswordDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const say = useSnack();
-  const me = useQuery({ queryKey: qk.me, queryFn: api.me });
+  const me = useQuery(meQuery);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [agentsToo, setAgentsToo] = useState(false);

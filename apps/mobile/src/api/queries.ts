@@ -11,6 +11,7 @@ import {
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
+import { places } from '@/lib/places';
 import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
 
@@ -338,10 +339,13 @@ export function useProgress(editionId: string | undefined) {
   return useQuery({
     queryKey: [key, 'progress', editionId],
     queryFn: () =>
-      client.progress(editionId!).catch((err: unknown) => {
-        if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old') return null;
-        throw err;
-      }),
+      places.lookUp(editionId!, () =>
+        client.progress(editionId!).catch((err: unknown) => {
+          if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old')
+            return null;
+          throw err;
+        }),
+      ),
     enabled: !!editionId,
     staleTime: 0,
     refetchOnWindowFocus: false,

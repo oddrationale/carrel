@@ -9,11 +9,14 @@
  *
  * Apps from before the check send no level, and aren't stopped.
  */
-export const API_LEVEL = 13;
+export const API_LEVEL = 14;
 export const MIN_APP_API_LEVEL = 1;
 
 /** Sent both ways: the app's level on requests, the server's on answers. */
 export const API_LEVEL_HEADER = 'Carrel-Api-Level';
+
+/** On every API answer: what the server's clock shows, in milliseconds. */
+export const SERVER_TIME_HEADER = 'Carrel-Time';
 
 /** 426 with this code: the app is older than the server accepts. */
 export const APP_TOO_OLD = 'app_too_old';

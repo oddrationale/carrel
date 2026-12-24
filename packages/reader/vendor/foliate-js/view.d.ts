@@ -70,6 +70,8 @@ export interface FoliatePaginator extends HTMLElement {
   }): Promise<void>
   /** NB: in scrolled, horizontal-writing mode the scroll delta is taken from `dx`. */
   scrollBy(dx: number, dy: number): void
+  /** [carrel] Tells a scroll that hasn't been told yet. Not in fixed layouts, which don't scroll. */
+  reportScroll?(): void
   readonly start: number
   readonly end: number
   readonly size: number
@@ -86,6 +88,8 @@ export interface FoliateRelocateDetail {
   pageItem?: FoliateTocItem | null
   cfi: string
   range?: Range
+  /** 'scroll', 'snap' or 'page'; null for a scroll by a key; 'navigation' or none for goTo; 'anchor' after a new layout. */
+  reason?: string | null
 }
 
 export interface FoliateSearchExcerpt {

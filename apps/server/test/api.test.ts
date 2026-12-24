@@ -418,6 +418,43 @@ describe('API smoke test', () => {
     expect(d.json.progress.kind).toBe('audiobook');
   });
 
+  it('takes a place by when they moved there, whoever’s clock is wrong, and only for them', async () => {
+    const clean = () => ctx.sql`delete from progress where edition_id = ${ebookId}::uuid`;
+    const before = await ctx.sql`select * from progress where edition_id = ${ebookId}::uuid`;
+    const ago = (seconds: number, clock = 0) =>
+      new Date(Date.now() + (clock - seconds) * 1000).toISOString();
+    const put = (fraction: number, extra: object) =>
+      call('PUT', `/api/v1/progress/${ebookId}`, {
+        locator: { editionId: ebookId, fraction },
+        fraction,
+        label: '',
+        ...extra,
+      });
+    await clean();
+    // Every answer tells the time, for places that are sent later and for wrong clocks.
+    const { headers } = await put(0.3, { clientUpdatedAt: ago(30) });
+    expect(Math.abs(Number(headers.get('Carrel-Time')) - Date.now())).toBeLessThan(5000);
+    expect((await put(0.4, { clientUpdatedAt: ago(20) })).json.fraction).toBe(0.4);
+    // Reached before that, and sent only now.
+    expect((await put(0.2, { clientUpdatedAt: ago(25) })).json.fraction).toBe(0.4);
+    // An app with a fast clock that doesn't know can't be ahead of everyone for an hour.
+    expect((await put(0.5, { clientUpdatedAt: ago(0, 3600) })).json.fraction).toBe(0.5);
+    expect((await put(0.6, { clientUpdatedAt: ago(0) })).json.fraction).toBe(0.6);
+    // Nor can a place from before the server looked at that.
+    await ctx.sql`update progress set updated_at = now() + interval '1 day', server_updated_at = now() - interval '1 minute' where edition_id = ${ebookId}::uuid`;
+    expect((await put(0.7, { clientUpdatedAt: ago(1) })).json.fraction).toBe(0.7);
+
+    const theirs = await put(0.9, {
+      clientUpdatedAt: ago(0),
+      userId: '00000000-0000-4000-8000-000000000000',
+    });
+    expect([theirs.status, theirs.json.error.code]).toEqual([409, 'other_person']);
+    const [me] = await ctx.sql<{ id: string }[]>`select id from users where role = 'owner'`;
+    expect((await put(0.8, { clientUpdatedAt: ago(0), userId: me!.id })).json.fraction).toBe(0.8);
+    await clean();
+    for (const row of before) await ctx.sql`insert into progress ${ctx.sql(row)}`;
+  });
+
   it('lists the books opened last first', async () => {
     const [o] = await ctx.sql<{ id: string }[]>`
       insert into books (owner_id, title, sort_title, norm_title, folder, cover_color)

@@ -9,6 +9,7 @@ import { ReloadBar } from './components/ReloadBar';
 import { SnackbarProvider } from './components/Snackbar';
 import { setUpIOS } from './lib/ios';
 import { forgetSending } from './lib/upload';
+import { places, setOtherPersonHandler } from './lib/places';
 import { audio } from './audio/engine';
 
 setUpIOS();
@@ -17,10 +18,18 @@ setUnauthorizedHandler(() => {
   const path = router.state.location.pathname;
   if (['/login', '/setup', '/code', '/invite'].includes(path)) return;
   audio.close(false);
+  places.signedOut();
   forgetSending();
   queryClient.setQueryData(qk.me, null);
   queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'status' });
   void router.navigate({ to: '/login', search: { redirect: router.state.location.href } });
+});
+
+setOtherPersonHandler(() => {
+  audio.close(false);
+  forgetSending();
+  // Everything on this page is still the other person's.
+  location.reload();
 });
 
 createRoot(document.getElementById('root')!).render(

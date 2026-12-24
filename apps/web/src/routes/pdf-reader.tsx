@@ -72,7 +72,7 @@ export default function PdfReaderView({
   const [panel, setPanel] = useState<Panel>(null);
   /** Where to go back to, after a link in the PDF or a link to this place in it. */
   const [wayBack, setWayBack] = useState<{ href: string; label: string } | null>(null);
-  const { saveNow, begin, moved, saveAfter } = useSavePlace(editionId, bookId, () =>
+  const { saveNow, begin, placed } = useSavePlace(editionId, bookId, () =>
     readerRef.current?.flush(),
   );
 
@@ -83,7 +83,6 @@ export default function PdfReaderView({
     setProblem(null);
     setToc(null);
     begin(visiting);
-    let opened = false;
     const r = createPdfReader(el, {
       bookUrl: fileUrl,
       assetsUrl: '/reader/',
@@ -93,10 +92,7 @@ export default function PdfReaderView({
       ...(fit ? { fit } : {}),
       onRelocate(e) {
         setLoc(e);
-        // Opening it isn't reading: the saved place stays, also when it had to be opened elsewhere. (A visit
-        // starts to count from where it was opened.)
-        if (e.moved || (visiting && !opened)) moved({ ...e, chapterLabel: `Page ${e.page}` });
-        opened = true;
+        placed({ ...e, chapterLabel: `Page ${e.page}` });
       },
       onToc: setToc,
       onZoom: setZoom,
@@ -108,10 +104,7 @@ export default function PdfReaderView({
         a.download = fileName;
         a.click();
       },
-      onReady: () => {
-        setReady(true);
-        if (visiting) saveAfter.current = Date.now();
-      },
+      onReady: () => setReady(true),
       onError: (e) => {
         setPanel(null);
         setProblem({ kind: e.problem, message: e.message });
@@ -331,7 +324,6 @@ export default function PdfReaderView({
             style={{ color: pal.ink }}
             onClick={() => {
               setWayBack(null);
-              saveAfter.current = 0;
               void readerRef.current?.goTo(wayBack.href);
             }}
           >

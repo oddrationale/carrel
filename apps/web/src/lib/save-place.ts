@@ -1,70 +1,60 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { readOnFrom } from '@carrel/shared';
-import { api, qk } from './api';
+import { followReading, type Moment } from '@carrel/client';
+import { qk } from './api';
+import { places } from './places';
 
 /** What a reader (of EPUBs or PDFs) says about where it is. */
 export interface PlaceNow {
   locator: { cfi?: string; href: string; fraction: number };
   fraction: number;
   chapterLabel: string;
+  /** The person moved there. False when it was only opened there, or laid out again. */
+  moved: boolean;
 }
 
 /**
  * Saves the reading place while someone reads: a moment after they stop moving, and when they leave.
- * Tell it about every move with `moved`, after `begin`. `flush` is called before saving, for a reader that
- * tells its moves a little late: it can still call `moved`.
+ * Tell it about every place the reader reports with `placed`, after `begin`. `flush` is called before saving,
+ * for a reader that tells its moves a little late: it can still call `placed`.
  */
-export function useSavePlace(editionId: string, bookId: string | undefined, flush?: () => void) {
+export function useSavePlace(editionId: string, bookId: string | undefined, flush: () => void) {
   const qc = useQueryClient();
-  const latest = useRef<PlaceNow | null>(null);
   const flushRef = useRef(flush);
   flushRef.current = flush;
-  /** Moves before this moment weren't made by the reader. */
-  const saveAfter = useRef(0);
-  const dirty = useRef(false);
+  /** Where they moved to, and when, until it is saved. */
+  const latest = useRef<{ place: PlaceNow; at: Moment } | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const visiting = useRef(false);
-  const visited = useRef<number | null>(null);
+  const isReading = useRef(followReading(false));
+
+  const keep = useCallback(() => {
+    flushRef.current();
+    window.clearTimeout(timer.current);
+    if (!latest.current) return;
+    const { place, at } = latest.current;
+    latest.current = null;
+    const { cfi, href, fraction } = place.locator;
+    places.keep(
+      {
+        locator: { editionId, ...(cfi ? { cfi } : {}), href, fraction },
+        fraction: Math.max(0, Math.min(1, place.fraction)),
+        label: place.chapterLabel || '',
+        device: 'Web',
+      },
+      at,
+    );
+  }, [editionId]);
+  // The session can end before the moment to save has come.
+  useEffect(() => places.beforeEnd(keep), [keep]);
 
   const saveNow = useCallback(
-    async (keepalive = false) => {
-      flushRef.current?.();
-      const e = latest.current;
-      if (!e || !dirty.current) return;
-      dirty.current = false;
-      window.clearTimeout(timer.current);
-      const body = {
-        locator: {
-          editionId,
-          ...(e.locator.cfi ? { cfi: e.locator.cfi } : {}),
-          href: e.locator.href,
-          fraction: e.locator.fraction,
-        },
-        fraction: Math.max(0, Math.min(1, e.fraction)),
-        label: e.chapterLabel || '',
-        clientUpdatedAt: new Date().toISOString(),
-        device: 'Web',
-      };
-      try {
-        if (keepalive) {
-          await fetch(`/api/v1/progress/${encodeURIComponent(editionId)}`, {
-            method: 'PUT',
-            credentials: 'include',
-            keepalive: true,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          });
-        } else {
-          await api.putProgress(editionId, body);
-          if (bookId) void qc.invalidateQueries({ queryKey: qk.book(bookId) });
-          void qc.invalidateQueries({ queryKey: qk.home });
-        }
-      } catch {
-        dirty.current = true;
-      }
+    async (leaving = false) => {
+      keep();
+      if (!(await places.send(editionId, leaving)) || leaving) return;
+      if (bookId) void qc.invalidateQueries({ queryKey: qk.book(bookId) });
+      void qc.invalidateQueries({ queryKey: qk.home });
     },
-    [bookId, editionId, qc],
+    [bookId, editionId, keep, qc],
   );
 
   useEffect(() => {
@@ -82,28 +72,18 @@ export function useSavePlace(editionId: string, bookId: string | undefined, flus
 
   /** The book is being opened: at the saved place, or (`visit`) at a link to somewhere in it. */
   const begin = useCallback((visit: boolean) => {
-    // A search hit or citation is a visit: the saved place stays until they read on from it.
-    visiting.current = visit;
-    visited.current = null;
-    saveAfter.current = visit ? Number.POSITIVE_INFINITY : 0;
+    isReading.current = followReading(visit);
   }, []);
 
-  const moved = useCallback(
-    (e: PlaceNow) => {
-      latest.current = e;
-      if (visiting.current) {
-        if (Date.now() < saveAfter.current || visited.current === null)
-          visited.current = e.fraction;
-        if (!readOnFrom(visited.current, e.fraction)) return;
-        visiting.current = false;
-      }
-      if (Date.now() < saveAfter.current) return;
-      dirty.current = true;
+  const placed = useCallback(
+    (place: PlaceNow) => {
+      if (!isReading.current(place)) return;
+      latest.current = { place, at: places.moved() };
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => void saveNow(false), 1500);
     },
     [saveNow],
   );
 
-  return { saveNow, begin, moved, saveAfter };
+  return { saveNow, begin, placed };
 }

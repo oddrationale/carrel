@@ -196,7 +196,8 @@ export async function askAboutJoining(
       ...which(from, seen),
       ...(into.shared
         ? [
-            movedSharing(cleanTitles(opened), cleanTitles([into])[0]!),
+            // (`opened` has something only when sharing was asked for.)
+            movedSharing(cleanTitles(opened), cleanTitles([into])[0]!, true),
             ...opened
               .filter(hides)
               .map(

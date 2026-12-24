@@ -1,70 +1,62 @@
 import {
+  allShelves,
   ApiError,
+  filterQuery,
+  isFiltered,
+  isFrontPage,
+  LIBRARY_NAMES,
   loadBookPages,
-  PASSAGE_BOOK_PAGE_SIZE,
-  searchBooksHeading,
+  placeName,
+  placeOf,
+  sameView,
   searchResultIds,
   SEARCH_SELECT_ALL_NOTE,
+  unfiltered,
   type BookSummary,
-  type CarrelClient,
-  type Passage,
+  type LibrarySearch,
 } from '@carrel/client';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
-  keepPreviousData,
-  useInfiniteQuery,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
-import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+  ActivityIndicator,
+  Animated,
+  BackHandler,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAway, useHome, useLibraryLists } from '@/api/library';
-import { useCoverSource, useQueryKey, useRunsServer, useSearch } from '@/api/queries';
-import { useBookPress, useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
+import { useAway, useBookList, useHome, useLibraryLists, useShelfLists } from '@/api/library';
+import { useQueryKey, useRunsServer } from '@/api/queries';
+import { FilterButton, FilterChips } from '@/components/BookFilters';
+import { BookGrid, useStill } from '@/components/BookGrid';
+import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
 import { BookSelectionBar } from '@/components/BookSelectionBar';
-import { CheckBox } from '@/components/CheckBox';
-import { BookRow } from '@/components/BookRow';
+import { BooksMissing, BooksNotLoaded, BooksToolbar } from '@/components/BooksToolbar';
 import { BookTile } from '@/components/BookTile';
-import { Button, IconButton } from '@/components/Button';
-import { PhoneBooks } from '@/components/PhoneBooks';
+import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
-import { Cover } from '@/components/Cover';
+import { ContinueLine } from '@/components/ContinueLine';
+import { HelpedNote } from '@/components/HelpedNote';
 import { Icon } from '@/components/Icon';
-import { NEEDS_CONNECTION, useAwayLine } from '@/components/LibraryNote';
-import { GroupLabel } from '@/components/ListRow';
-import { LargeTitleScreen } from '@/components/Screen';
-import { Sheet } from '@/components/Sheet';
-import { SheetAction } from '@/components/SheetAction';
+import { LibrariesSheet, useLibraries } from '@/components/LibrariesSheet';
+import { LibraryFoot } from '@/components/LibraryNote';
+import { SearchResults, useLibrarySearch, type Narrow } from '@/components/LibrarySearch';
+import { PhoneBooks } from '@/components/PhoneBooks';
 import { SearchField } from '@/components/SearchField';
-import { Snippet } from '@/components/Snippet';
+import { Segmented } from '@/components/Segmented';
+import { addBooksTo, ShelfMenu, ShelfSeenBy } from '@/components/ShelfMenu';
 import { Text } from '@/components/Text';
-import { playBook } from '@/audio/nowPlaying';
-import { clock } from '@/lib/format';
-import { useOffline } from '@/offline/hooks';
-import type { Phone } from '@/offline/phone';
+import { useLibraryView, useOffline } from '@/offline/hooks';
+import { TOP, type Left } from '@/offline/library-view';
 import { useSession } from '@/session/SessionProvider';
-import { useSnackbar } from '@/ui/Snackbar';
 import { useTheme } from '@/theme/ThemeProvider';
 
-function useDebounced<T>(value: T, ms: number) {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
-
-function Shelf({
-  books,
-  width,
-  showProgress,
-}: {
-  books: BookSummary[];
-  width: number;
-  showProgress?: boolean;
-}) {
+function Shelf({ books, showProgress }: { books: BookSummary[]; showProgress?: boolean }) {
+  const width = Math.floor((useWindowDimensions().width - 32 - 24) / 3);
   return (
     <ScrollView
       horizontal
@@ -78,282 +70,11 @@ function Shelf({
   );
 }
 
-function SectionHeader({
-  title,
-  action,
-  onAction,
-}: {
-  title: string;
-  action?: string;
-  onAction?: () => void;
-}) {
-  const { colors } = useTheme();
+function SectionHeader({ title }: { title: string }) {
   return (
-    <View className="min-h-12 flex-row items-center justify-between pl-4 pr-2 pt-5">
-      <Text variant="heading" accessibilityRole="header">
-        {title}
-      </Text>
-      {action ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={onAction}
-          className="min-h-12 flex-row items-center gap-1 px-2"
-        >
-          <Text variant="body" tone="primary">
-            {action}
-          </Text>
-          <Icon name="chevronRight" size={18} color={colors.primary} />
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
-/** A transcript hit: play the audiobook from a few seconds before the words. */
-async function playPassage(on: { client: CarrelClient; phone: Phone }, p: Passage) {
-  const book = await on.client.book(p.bookId);
-  await playBook(on, book, {
-    editionId: p.editionId,
-    startAtMs: Math.max(0, (p.audioMs ?? 0) - 3000),
-    autoplay: true,
-  });
-  router.push('/player');
-}
-
-function PassageRow({ p, q }: { p: Passage; q: string }) {
-  const { colors } = useTheme();
-  const { client, phone } = useSession();
-  const snack = useSnackbar();
-  const audio = p.audioMs !== undefined;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityHint={audio ? 'Plays the audiobook from here' : undefined}
-      onPress={() =>
-        audio
-          ? void playPassage({ client, phone }, p).catch((e: unknown) =>
-              snack.show(e instanceof Error ? e.message : 'Couldn’t start the audiobook.'),
-            )
-          : router.push({
-              pathname: '/reader/[editionId]',
-              params: {
-                editionId: p.editionId,
-                bookId: p.bookId,
-                href: p.href,
-                q: p.snippet,
-                query: q,
-              },
-            })
-      }
-      android_ripple={{ color: colors['surface-2'] }}
-      className="flex-row gap-4 px-4 py-3"
-    >
-      <View className="w-6 items-center pt-0.5">
-        <Icon name={audio ? 'headphones' : 'quote'} size={18} color={colors['text-muted']} />
-      </View>
-      <View className="min-w-0 flex-1">
-        <Snippet html={p.snippet} numberOfLines={3} />
-        <Text variant="caption" muted numberOfLines={1}>
-          {audio
-            ? ['Audiobook', p.chapterLabel, clock(p.audioMs!)].filter(Boolean).join(' · ')
-            : p.chapterLabel}
-        </Text>
-      </View>
-    </Pressable>
-  );
-}
-
-function BookPassages({
-  bookId,
-  title,
-  book,
-  passages,
-  total,
-  q,
-  pending,
-}: {
-  bookId: string;
-  title: string;
-  book?: BookSummary;
-  passages: Passage[];
-  total: number;
-  q: string;
-  pending: boolean;
-}) {
-  const cover = useCoverSource();
-  const { client } = useSession();
-  const key = useQueryKey();
-  const detail = useQuery({
-    queryKey: [key, 'book', bookId],
-    queryFn: () => client.book(bookId),
-    enabled: !book && !pending,
-  });
-  const summary = book ?? detail.data;
-  const { props, active, checked } = useBookPress(summary, true);
-  const [all, setAll] = useState(false);
-  const more = useSearch(all ? q : '', bookId, 100, true);
-  const list = all && more.data ? more.data.passages : passages;
-  return (
-    <View className="pb-2">
-      <Pressable
-        {...props}
-        accessibilityLabel={title}
-        className="flex-row items-center gap-3 px-4 pb-1 pt-3"
-      >
-        {active && <CheckBox on={checked} />}
-        <Cover
-          title={title}
-          color={summary?.coverColor}
-          ink={summary?.coverInk}
-          source={cover(summary?.coverUrl ? `${summary.coverUrl}&size=sm` : null)}
-          aspect={summary?.coverAspect}
-          width={24}
-          fit="center"
-          variant="thumb"
-        />
-        <Text variant="body-strong" numberOfLines={1} className="flex-1">
-          {title}
-        </Text>
-      </Pressable>
-      {list.map((p) => (
-        <PassageRow key={`${p.editionId}:${p.href}#${p.para}`} p={p} q={q} />
-      ))}
-      {all && more.isFetching ? <ActivityIndicator className="py-2" /> : null}
-      {!all && total > passages.length ? (
-        <View className="pl-14">
-          <Button
-            variant="text"
-            size="sm"
-            label={`Show all ${total} passages`}
-            onPress={() => setAll(true)}
-          />
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-function useLibrarySearch(q: string) {
-  const { client } = useSession();
-  const key = useQueryKey();
-  return useInfiniteQuery({
-    queryKey: [key, 'search', q, 'pages'],
-    queryFn: ({ pageParam }) =>
-      client.search({ q, limit: 20, transcripts: 'true', passageBooksOffset: pageParam }),
-    initialPageParam: 0,
-    getNextPageParam: (_last, pages) => {
-      const next = pages.length * PASSAGE_BOOK_PAGE_SIZE;
-      return pages[0]?.passageBooks && next < pages[0].passageTotalsByBook.length
-        ? next
-        : undefined;
-    },
-    enabled: !!q,
-    placeholderData: keepPreviousData,
-  });
-}
-
-function SearchResults({
-  q,
-  result,
-  count,
-}: {
-  q: string;
-  result: ReturnType<typeof useLibrarySearch>;
-  count: number;
-}) {
-  const pages = result.data?.pages;
-  const data = pages?.[0];
-  const groups = useMemo(() => {
-    if (!data || !pages) return [];
-    const byBook = new Map<string, Passage[]>();
-    for (const p of data.passages) {
-      const list = byBook.get(p.bookId);
-      if (list) list.push(p);
-      else byBook.set(p.bookId, [p]);
-    }
-    const totals = new Map(data.passageTotalsByBook.map((hit) => [hit.bookId, hit.total]));
-    const summaries = new Map(data.books.map((book) => [book.id, book]));
-    const order = new Set<string>();
-    if (data.passageBooks) {
-      for (const page of pages) {
-        for (const book of page.passageBooks ?? []) {
-          order.add(book.id);
-          summaries.set(book.id, book);
-        }
-      }
-    } else {
-      for (const id of byBook.keys()) order.add(id);
-    }
-    return [...order].map((id) => ({
-      id,
-      book: summaries.get(id),
-      passages: byBook.get(id) ?? [],
-      total: totals.get(id) ?? 0,
-    }));
-  }, [data, pages]);
-  if (result.isError && !data) {
-    return (
-      <View className="gap-3 px-4 pt-8">
-        <Text variant="heading">Search didn’t work</Text>
-        <Text muted>Check that your server is reachable, then try again.</Text>
-        <Button label="Try again" onPress={() => result.refetch()} />
-      </View>
-    );
-  }
-  if (!data) return <ActivityIndicator className="pt-10" />;
-  const textTotal = data.passageTotalsByBook.reduce((n, t) => n + t.total, 0);
-  if (!data.books.length && !textTotal) {
-    return (
-      <View className="gap-1 px-4 pt-8">
-        <Text variant="heading">Nothing matches “{q}”</Text>
-        <Text variant="caption" muted>
-          Check the spelling, or try fewer words.
-        </Text>
-      </View>
-    );
-  }
-  return (
-    <View style={{ opacity: result.isPlaceholderData ? 0.7 : 1 }}>
-      {data.books.length ? (
-        <>
-          <GroupLabel>{searchBooksHeading(data.books.length, count)}</GroupLabel>
-          {data.books.map((b) => (
-            <BookRow key={b.id} book={b} selectable />
-          ))}
-        </>
-      ) : null}
-      {groups.length ? (
-        <>
-          <GroupLabel>
-            {`${data.passages.some((p) => p.audioMs !== undefined) ? 'In the text and audio' : 'In the text'} · ${textTotal}`}
-          </GroupLabel>
-          {groups.map((g) => (
-            <BookPassages
-              key={`${q}:${g.id}`}
-              bookId={g.id}
-              title={g.book?.title ?? g.passages[0]?.bookTitle ?? ''}
-              book={g.book}
-              passages={g.passages}
-              total={g.total}
-              q={q}
-              pending={result.isPlaceholderData}
-            />
-          ))}
-          {result.hasNextPage ? (
-            <View className="px-4">
-              <Button
-                size="sm"
-                variant="text"
-                label="Show more books"
-                loading={result.isFetchingNextPage}
-                disabled={result.isPlaceholderData}
-                onPress={() => void result.fetchNextPage()}
-              />
-            </View>
-          ) : null}
-        </>
-      ) : null}
-    </View>
+    <Text variant="heading" accessibilityRole="header" className="px-4 pb-3 pt-4">
+      {title}
+    </Text>
   );
 }
 
@@ -389,187 +110,421 @@ function OnlyThePhone({
   );
 }
 
-export default function LibraryScreen() {
-  const { width } = useWindowDimensions();
-  const home = useHome();
-  const { lists } = useLibraryLists();
-  const away = useAway();
-  const awayLine = useAwayLine();
+function EmptyLibrary({ trash }: { trash: number | undefined }) {
   const runsServer = useRunsServer();
+  return (
+    <View className="gap-1 px-4 pt-8">
+      <Text variant="heading">Your library is empty</Text>
+      <Text muted>
+        {trash
+          ? `${trash === 1 ? '1 book is' : `${trash} books are`} in the trash.`
+          : runsServer
+            ? 'Add EPUBs, PDFs or audiobooks that you have, or put them in a watched folder on your server.'
+            : 'Add EPUBs, PDFs or audiobooks that you have.'}
+      </Text>
+      <View className="pt-3">
+        {trash ? (
+          <Button label="Open the trash" onPress={() => router.push('/trash')} />
+        ) : (
+          <Button label="Add books" onPress={() => router.push('/sources')} />
+        )}
+      </View>
+    </View>
+  );
+}
+
+const BAR = 64;
+/** Under the bar's upper part, and the search field under it. */
+const TITLE = 52;
+const TUCK = 28;
+const SEARCH = 64;
+/** So far down the title is in the bar, and the search field right under it. */
+const LIFT = TITLE - TUCK;
+
+/** What stays at the top: the name of the place, which opens the libraries, and the search field. */
+function LibraryTop({
+  name,
+  large,
+  onOpen,
+  y,
+  actions,
+  children,
+}: {
+  name: string;
+  /** Short enough for the large title. */
+  large: boolean;
+  /** Without shelves or a second library there is nothing to open. */
+  onOpen?: () => void;
+  y: Animated.Value;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const moved = y.interpolate({
+    inputRange: [0, LIFT],
+    outputRange: [0, -LIFT],
+    extrapolate: 'clamp',
+  });
+  const lift = y.interpolate({ inputRange: [8, LIFT], outputRange: [0, 1], extrapolate: 'clamp' });
+  const sink = y.interpolate({ inputRange: [0, 16], outputRange: [1, 0], extrapolate: 'clamp' });
+  const chevron = (size: number) =>
+    onOpen ? <Icon name="chevronDown" size={size} color={colors['text-muted']} /> : null;
+  return (
+    <View pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
+      <Animated.View
+        style={{
+          backgroundColor: colors.bg,
+          paddingTop: insets.top + BAR - TUCK,
+          transform: [{ translateY: moved }],
+        }}
+      >
+        <Animated.View style={{ height: TITLE, opacity: sink, marginRight: actions ? 56 : 0 }}>
+          <Pressable
+            accessibilityRole={onOpen ? 'button' : 'header'}
+            accessibilityLabel={name}
+            accessibilityHint={onOpen && 'Shows your libraries and shelves'}
+            disabled={!onOpen}
+            onPress={onOpen}
+            className="flex-row items-center gap-2 self-start px-4"
+          >
+            <Text
+              variant="display"
+              numberOfLines={1}
+              className="shrink"
+              style={large ? undefined : { fontSize: 26, lineHeight: 40 }}
+            >
+              {name}
+            </Text>
+            {chevron(24)}
+          </Pressable>
+        </Animated.View>
+        <View style={{ height: SEARCH }}>{children}</View>
+        <Animated.View className="h-px bg-border" style={{ opacity: lift, marginTop: -1 }} />
+      </Animated.View>
+      <View
+        pointerEvents="box-none"
+        className="absolute left-0 right-0 flex-row items-center px-1"
+        style={{ top: insets.top, height: BAR }}
+      >
+        <Animated.View
+          style={{ flex: 1, opacity: lift }}
+          // (The large one says it.)
+          importantForAccessibility="no-hide-descendants"
+          pointerEvents="none"
+        >
+          <View className="ml-3 flex-row items-center gap-1.5">
+            <Text variant="bar-title" numberOfLines={1} className="shrink">
+              {name}
+            </Text>
+            {chevron(20)}
+          </View>
+        </Animated.View>
+        {actions}
+      </View>
+    </View>
+  );
+}
+
+/** Opens where one left it, for each person. */
+export default function LibraryScreen() {
+  const { phone } = useSession();
+  return <Library key={phone.userId} />;
+}
+
+function Library() {
+  const insets = useSafeAreaInsets();
+  const { client, session, phone } = useSession();
   const qc = useQueryClient();
   const key = useQueryKey();
-  const { client, session, phone } = useSession();
-  const offline = useOffline();
-  const onPhone = offline.books().length > 0;
+  const [view, set] = useLibraryView();
+  const { search } = view;
+  const home = useHome();
+  const data = home.data;
+  const { lists } = useLibraryLists();
+  const away = useAway();
+  const libraries = useLibraries();
+  const { two } = libraries;
+  const shelves = useShelfLists();
+  const onPhone = useOffline().books().length > 0;
+  const me = session?.user.id;
   const selection = useBookSelection();
   useBookSelectionBack();
-  const [menu, setMenu] = useState(false);
-  const [query, setQuery] = useState('');
-  const q = useDebounced(query.trim(), 250);
-  const search = { q, transcripts: 'true' as const };
-  const result = useLibrarySearch(q);
+  const y = useRef(new Animated.Value(0)).current;
+
+  // ----- Where one is
+  /** Where one came from since Carrel was opened, for Back. */
+  const [trail, setTrail] = useState<Left[]>([]);
+  /** How far down one was when the search began. */
+  const beforeSearch = useRef(TOP);
+  const go = (next: LibrarySearch, at = TOP) => {
+    beforeSearch.current = TOP;
+    set({ search: next, at });
+  };
+  /** Another place. The filters are of the one that is left. */
+  const goTo = (to: LibrarySearch) => {
+    if (sameView(search, to)) return;
+    const left = { search, at: phone.view.now.at };
+    setTrail((t) => [...t.slice(-9), left]);
+    go(to);
+  };
+  const change = (next: LibrarySearch) => set({ search: next });
+  const place = placeOf(search, libraries);
+  const shelf = place.kind === 'shelf' ? place.id : undefined;
+  const thisShelf = shelf ? allShelves(shelves.data).find((s) => s.id === shelf) : undefined;
+  // (With only one library left, all of it.)
+  const whose = shelf || !two ? undefined : search.whose;
+  const [libraryOpen, setLibraryOpen] = useState(false);
+
+  // Carrel doesn't open on a shelf that has been deleted since, nor on a search that has nobody to ask.
+  const [opened, setOpened] = useState<LibrarySearch | undefined>(() =>
+    isFrontPage(search) && !view.at.inBooks ? undefined : search,
+  );
+  const shelfGone = !!shelf && !!shelves.data && !shelves.isFetching && !thisShelf;
+  if (opened && opened !== search) setOpened(undefined);
+  useEffect(() => {
+    if (!opened) return;
+    if (shelfGone) go({});
+    else if (opened.q && away) {
+      setText('');
+      go({ ...opened, q: undefined, in: undefined });
+    }
+  }, [opened, shelfGone, away]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const others = data?.hasOtherPeople;
+  useEffect(() => {
+    if (others !== undefined && others !== phone.view.now.others) set({ others });
+  }, [others, phone, set]);
+
+  // ----- Searching
+  const [text, setText] = useState(search.q ?? '');
+  const searchFor = useCallback(
+    (words: string) => {
+      const { q: before, in: reach, ...rest } = phone.view.now.search;
+      if (words === (before ?? '')) return;
+      set(
+        words
+          ? { search: { ...rest, in: reach, q: words }, at: TOP }
+          : { search: rest, at: beforeSearch.current },
+      );
+    },
+    [phone, set],
+  );
+  const type = (next: string) => {
+    // (Not later: the books go with the first letter.)
+    if (next.trim() && !text.trim()) beforeSearch.current = phone.view.now.at;
+    setText(next);
+    // (At once: the books are back with it.)
+    if (!next.trim()) searchFor('');
+  };
+  useEffect(() => {
+    const timer = setTimeout(() => searchFor(text.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [text, searchFor]);
+  const q = text.trim() ? (search.q ?? '') : '';
+
+  const library = shelf
+    ? thisShelf && (thisShelf.shared ? ('shared' as const) : ('mine' as const))
+    : whose;
+  const here = shelf ? 'shelf' : whose ? 'library' : 'all';
+  // (A server that is too old for the copy of the library can't narrow a search either.)
+  const reaches = lists
+    ? [
+        ...(shelf ? [{ value: 'shelf' as const, label: 'This shelf' }] : []),
+        ...(library && two ? [{ value: 'library' as const, label: LIBRARY_NAMES[library] }] : []),
+        { value: 'all' as const, label: 'Everywhere' },
+      ]
+    : [];
+  const reach = reaches.find((r) => r.value === search.in)?.value ?? here;
+  const searchedPlace: Narrow =
+    reach === 'library' && library
+      ? { whose: library }
+      : reach === 'shelf' && shelf
+        ? { shelf }
+        : {};
+  // The filters hold wherever one searches.
+  const narrow: Narrow = lists
+    ? { ...searchedPlace, ...filterQuery(search, me, searchedPlace.whose) }
+    : {};
+  const result = useLibrarySearch(q, narrow);
   const found = result.data?.pages[0];
+  const everywhere = { ...narrow, q, transcripts: 'true' as const };
   const matching = useQuery({
-    queryKey: [key, 'search', q, 'selection'],
-    queryFn: () => client.searchBooks({ ...search, limit: 1 }),
+    queryKey: [key, 'search', q, narrow, 'selection'],
+    queryFn: () => client.searchBooks({ ...everywhere, limit: 1 }),
     enabled: !!q && !!selection?.state.active && !!found && !result.isPlaceholderData,
     retry: (count, error) =>
       count < 1 && !(error instanceof ApiError && error.code === 'server_too_old'),
   });
   const older = matching.error instanceof ApiError && matching.error.code === 'server_too_old';
   const legacyIds = older && found ? searchResultIds(found) : undefined;
-  const count = q
-    ? result.isPlaceholderData
-      ? 0
-      : (matching.data?.total ?? legacyIds?.size ?? 0)
-    : (home.data?.total ?? 0);
-  const shelfWidth = Math.floor((width - 32 - 24) / 3);
-  const data = home.data;
-  const [refreshing, setRefreshing] = useState(false);
+  const count = result.isPlaceholderData ? 0 : (matching.data?.total ?? legacyIds?.size ?? 0);
 
-  const refresh = async () => {
-    setRefreshing(true);
+  // ----- The books
+  const filtered = !!lists && isFiltered(search);
+  const sharing = data?.sharing ?? [];
+  const people = [
+    ...sharing.filter((p) => p.id !== me),
+    ...sharing.filter((p) => p.id === me).map((p) => ({ ...p, name: 'You' })),
+  ];
+  const query = {
+    sort: view.sort,
+    ...(shelf ? { shelf } : {}),
+    ...(whose ? { whose } : {}),
+    ...(lists
+      ? filterQuery(search, me, whose)
+      : whose === 'shared' && search.by
+        ? { sharedBy: search.by }
+        : {}),
+  };
+  const asked = useBookList(query, !!data);
+  const { list: books, setMoving } = useStill(asked);
+
+  const back = () => {
+    if (text) return type('');
+    const last = trail.at(-1);
+    if (!last) return;
+    setTrail(trail.slice(0, -1));
+    go(last.search, last.at);
+    setText(last.search.q ?? '');
+  };
+  const goesBack = !!text || trail.length > 0;
+  const latest = useRef(back);
+  useEffect(() => {
+    latest.current = back;
+  });
+  const selecting = !!selection?.state.active;
+  useFocusEffect(
+    useCallback(() => {
+      if (!goesBack || selecting) return;
+      const handler = BackHandler.addEventListener('hardwareBackPress', () => {
+        latest.current();
+        return true;
+      });
+      return () => handler.remove();
+    }, [goesBack, selecting]),
+  );
+
+  const refresh = () => {
     phone.catalog.refreshNow();
-    await Promise.all([
+    return Promise.all([
       qc.invalidateQueries({ queryKey: [key, 'library-home'] }),
       qc.invalidateQueries({ queryKey: [key, 'search'] }),
-    ]).finally(() => setRefreshing(false));
+    ]);
   };
 
-  return (
-    <View className="flex-1 bg-bg">
-      <LargeTitleScreen
-        title="Library"
-        actions={
-          <IconButton icon="more" label="More for these books" onPress={() => setMenu(true)} />
-        }
-        refreshing={refreshing}
-        onRefresh={refresh}
-        sticky={
-          <View className="pb-3">
-            <SearchField
-              value={query}
-              onChange={setQuery}
-              placeholder="Search books, authors and text"
-            />
-          </View>
-        }
+  const chips =
+    place.kind === 'all' || !two ? (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerClassName="gap-2 px-4 pb-2"
       >
-        <View className="flex-row flex-wrap gap-2 px-4 pb-2">
-          <Chip
-            label="All books"
-            onPress={() => router.push({ pathname: '/books', params: { title: 'All books' } })}
+        {onPhone ? <Chip label="On this phone" onPress={() => router.push('/downloads')} /> : null}
+        <Chip label="Shelves" onPress={() => router.push('/shelves')} />
+        {lists && data?.hasSeries ? (
+          <Chip label="Series" onPress={() => router.push('/series')} />
+        ) : null}
+        <Chip label="Authors" onPress={() => router.push('/authors')} />
+      </ScrollView>
+    ) : null;
+
+  let header: ReactElement;
+  let shows = false;
+  if (text.trim() && away)
+    header = (
+      <View className="gap-1 px-4 pt-4">
+        <Text variant="heading">Search needs a connection</Text>
+        <Text muted>Your server can’t be reached now.</Text>
+      </View>
+    );
+  else if (text.trim())
+    header = (
+      <>
+        {reaches.length > 1 ? (
+          <Segmented
+            className="mx-4 mb-2"
+            label="Search in"
+            value={reach}
+            onChange={(v) => change({ ...search, in: v === here || v === 'shelf' ? undefined : v })}
+            items={reaches}
           />
-          {/* Once anything is shared, one can look at only that or only one's own. */}
-          {data?.hasOtherPeople !== false && data?.sharing?.length ? (
-            <>
-              <Chip
-                label="Mine"
-                onPress={() =>
-                  router.push({
-                    pathname: '/books',
-                    params: { title: 'Your books', whose: 'mine' },
-                  })
-                }
-              />
-              <Chip
-                label="Shared"
-                onPress={() =>
-                  router.push({
-                    pathname: '/books',
-                    params: { title: 'Shared books', whose: 'shared' },
-                  })
-                }
-              />
-            </>
-          ) : null}
-          {onPhone ? (
-            <Chip label="On this phone" onPress={() => router.push('/downloads')} />
-          ) : null}
-          <Chip label="Shelves" onPress={() => router.push('/shelves')} />
-          <Chip label="Authors" onPress={() => router.push('/authors')} />
-        </View>
-        {q && away ? (
-          <View className="gap-1 px-4 pt-8">
-            <Text variant="heading">Search needs a connection</Text>
-            <Text muted>Your server can’t be reached now.</Text>
-          </View>
-        ) : q ? (
-          <>
-            <SearchResults q={q} result={result} count={count} />
-            {matching.isError && !older ? (
-              <Button
-                size="sm"
-                variant="text"
-                label="Try loading the result count again"
-                onPress={() => void matching.refetch()}
-              />
-            ) : null}
-          </>
-        ) : onPhone && !data ? (
+        ) : null}
+        {lists ? <FilterChips search={search} onChange={change} /> : null}
+        {q ? <SearchResults q={q} result={result} count={count} /> : null}
+        {matching.isError && !older ? (
+          <Button
+            size="sm"
+            variant="text"
+            label="Try loading the result count again"
+            onPress={() => void matching.refetch()}
+          />
+        ) : null}
+      </>
+    );
+  else if (!data)
+    header = (
+      <>
+        {chips}
+        {onPhone ? (
           <OnlyThePhone
             ended={!!session?.ended}
             looking={home.isFetching}
             onAgain={() => void home.refetch()}
           />
-        ) : home.isLoading ? (
-          <ActivityIndicator className="pt-10" />
-        ) : home.isError && !data ? (
+        ) : home.isError ? (
           <View className="gap-3 px-4 pt-8">
             <Text variant="heading">Couldn’t load your library</Text>
             <Text muted>Check that your server is reachable, then pull to refresh.</Text>
             <Button label="Try again" onPress={() => home.refetch()} />
           </View>
-        ) : data && data.total === 0 ? (
-          <View className="gap-1 px-4 pt-8">
-            <Text variant="heading">Your library is empty</Text>
-            {data.trashCount ? (
-              <>
-                <Text muted>
-                  {data.trashCount === 1 ? '1 book is' : `${data.trashCount} books are`} in the
-                  trash.
-                </Text>
-                <View className="pt-3">
-                  <Button label="Open the trash" onPress={() => router.push('/trash')} />
-                </View>
-              </>
-            ) : (
-              <>
-                <Text muted>
-                  {runsServer
-                    ? 'Add EPUBs, PDFs or audiobooks that you have, or put them in a watched folder on your server.'
-                    : 'Add EPUBs, PDFs or audiobooks that you have.'}
-                </Text>
-                <View className="pt-3">
-                  <Button label="Add books" onPress={() => router.push('/sources')} />
-                </View>
-              </>
-            )}
-          </View>
-        ) : data ? (
+        ) : (
+          <ActivityIndicator className="pt-10" />
+        )}
+      </>
+    );
+  else if (data.total === 0)
+    header = (
+      <>
+        <HelpedNote />
+        {chips}
+        <EmptyLibrary trash={data.trashCount} />
+      </>
+    );
+  else if (shelfGone)
+    header = (
+      <View className="gap-1 px-4 pt-4">
+        <Text variant="heading">This shelf isn’t here</Text>
+        <Text muted>It may have been deleted.</Text>
+        <View className="pt-3">
+          <Button label="See all books" onPress={() => goTo({})} />
+        </View>
+      </View>
+    );
+  else {
+    shows = !books.failed && books.total != null;
+    const front = place.kind === 'all' || (!two && !shelf);
+    header = (
+      <>
+        <HelpedNote />
+        {chips}
+        {home.isError && !lists && onPhone ? (
+          <Text variant="caption" muted className="px-4 pt-2" accessibilityLiveRegion="polite">
+            Your server can’t be reached now. What is under “On this phone” still opens.
+          </Text>
+        ) : null}
+        {front && !filtered ? (
           <>
-            {awayLine || (home.isError && !lists && onPhone) ? (
-              <Text variant="caption" muted className="px-4 pt-2" accessibilityLiveRegion="polite">
-                {awayLine ??
-                  'Your server can’t be reached now. What is under “On this phone” still opens.'}
-              </Text>
-            ) : null}
             {data.continue.length ? (
               <>
                 <SectionHeader title="Continue" />
-                <Shelf books={data.continue} width={shelfWidth} showProgress />
+                <Shelf books={data.continue} showProgress />
               </>
             ) : null}
             {data.recentlyAdded.length ? (
               <>
-                <SectionHeader
-                  title="Recently added"
-                  action={`All ${data.total}`}
-                  onAction={() =>
-                    router.push({ pathname: '/books', params: { title: 'All books' } })
-                  }
-                />
-                <Shelf books={data.recentlyAdded} width={shelfWidth} />
+                <SectionHeader title="Recently added" />
+                <Shelf books={data.recentlyAdded} />
               </>
             ) : null}
             {data.ownCount === 0 ? (
@@ -578,39 +533,158 @@ export default function LibraryScreen() {
                 under Settings → Add books. Only you see those, until you share them.
               </Text>
             ) : null}
+            <View className="h-4" />
           </>
         ) : null}
-      </LargeTitleScreen>
+        {whose === 'shared' && people.length > 1 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerClassName="gap-2 px-4 pb-2"
+          >
+            {[{ id: undefined, name: 'Anyone' }, ...people].map((p) => (
+              <Chip
+                key={p.id ?? ''}
+                label={p.name}
+                selected={people.find((x) => x.id === search.by)?.id === p.id}
+                onPress={() => change({ ...search, by: p.id })}
+              />
+            ))}
+          </ScrollView>
+        ) : null}
+        <BooksToolbar
+          title={front ? 'All books' : thisShelf?.name}
+          total={books.total}
+          about={
+            thisShelf && (two || thisShelf.shared) ? (
+              <ShelfSeenBy shelf={thisShelf} />
+            ) : whose ? (
+              <Text variant="caption" muted className="px-4 pb-2">
+                {whose === 'mine'
+                  ? 'Books you added. Others see one only if you share it.'
+                  : 'Everyone here sees these books.'}
+              </Text>
+            ) : undefined
+          }
+        >
+          {lists && (filtered || books.total !== 0) ? (
+            <FilterButton search={search} onChange={change} />
+          ) : null}
+        </BooksToolbar>
+        {lists ? <FilterChips search={search} onChange={change} /> : null}
+        {books.failed ? (
+          <BooksNotLoaded onAgain={books.tryAgain} />
+        ) : books.total == null ? (
+          <ActivityIndicator className="pt-10" />
+        ) : null}
+      </>
+    );
+  }
+
+  const offer =
+    opened && !text && !selecting && data?.continue[0] ? (
+      <ContinueLine book={data.continue[0]} onDismiss={() => setOpened(undefined)} />
+    ) : null;
+  const pinned = insets.top + BAR + SEARCH;
+
+  return (
+    <View className="flex-1 bg-bg">
+      <View className="flex-1">
+        <BookGrid
+          key={view.visit}
+          books={shows ? books : null}
+          onShown={asked.onShown}
+          setMoving={setMoving}
+          layout={view.layout}
+          header={header}
+          empty={
+            filtered ? (
+              <View className="gap-3 px-4 pt-4">
+                <Text variant="heading">No books match these filters</Text>
+                <Button label="Clear filters" onPress={() => change(unfiltered(search))} />
+              </View>
+            ) : (
+              <View className="gap-4 px-4 pt-4">
+                <Text muted>
+                  {whose === 'mine'
+                    ? 'No books of your own yet. Only you see the books that you add, until you share them.'
+                    : whose === 'shared'
+                      ? 'Nothing is shared here now.'
+                      : thisShelf
+                        ? 'No books on this shelf yet.'
+                        : 'No books here yet.'}
+                </Text>
+                {thisShelf || whose === 'mine' ? (
+                  <Button
+                    label="Add books"
+                    icon="plus"
+                    disabled={away}
+                    onPress={() => (thisShelf ? addBooksTo(thisShelf) : router.push('/sources'))}
+                  />
+                ) : null}
+              </View>
+            )
+          }
+          y={y}
+          top={pinned + LIFT}
+          pinned={pinned}
+          opensAt={view.at}
+          onAt={phone.view.scrolled}
+          onRefresh={refresh}
+        />
+        <LibraryTop
+          name={placeName(place, two)}
+          large={!two}
+          onOpen={
+            two || libraries.own.length || libraries.shared.length
+              ? () => setLibraryOpen(true)
+              : undefined
+          }
+          y={y}
+          actions={
+            thisShelf ? (
+              <ShelfMenu
+                shelf={thisShelf}
+                onDeleted={() => {
+                  setTrail((t) => t.filter((left) => left.search.shelf !== shelf));
+                  go({});
+                }}
+              />
+            ) : undefined
+          }
+        >
+          <SearchField value={text} onChange={type} placeholder="Search books, authors and text" />
+        </LibraryTop>
+      </View>
+      {shows ? <BooksMissing books={books} /> : null}
+      {offer}
+      <LibraryFoot inTab />
       <BookSelectionBar
-        total={count}
-        allNote={q ? SEARCH_SELECT_ALL_NOTE : undefined}
+        total={text.trim() ? count : shows && !books.waiting ? books.total : 0}
+        shelf={text.trim() ? undefined : thisShelf}
+        allNote={text.trim() ? SEARCH_SELECT_ALL_NOTE : undefined}
         all={async (current) => {
-          const every = () =>
-            loadBookPages((offset, limit) => client.books({ offset, limit }), current);
-          if (!q) return lists ? lists.list({}).items : every();
-          if (legacyIds) return (await every()).filter((book) => legacyIds.has(book.id));
+          if (!text.trim()) return books.all(current);
+          if (legacyIds)
+            return (
+              await loadBookPages((offset, limit) => client.books({ offset, limit }), current)
+            ).filter((book) => legacyIds.has(book.id));
           return loadBookPages(
-            (offset, limit) => client.searchBooks({ ...search, offset, limit }),
+            (offset, limit) => client.searchBooks({ ...everywhere, offset, limit }),
             current,
           );
         }}
       />
-      <Sheet
-        visible={menu}
-        title="Library"
-        note={away ? NEEDS_CONNECTION : undefined}
-        onClose={() => setMenu(false)}
-      >
-        <SheetAction
-          icon="check"
-          label="Select"
-          disabled={away}
-          onPress={() => {
-            setMenu(false);
-            selection?.dispatch({ type: 'start' });
-          }}
-        />
-      </Sheet>
+      <LibrariesSheet
+        visible={libraryOpen}
+        place={place}
+        onClose={() => setLibraryOpen(false)}
+        onGo={(to) => {
+          setLibraryOpen(false);
+          setText('');
+          goTo(to);
+        }}
+      />
     </View>
   );
 }

@@ -12,6 +12,7 @@ import { AppState } from 'react-native';
 import { readable } from '../lib/read-edition';
 import { KEYS } from '../lib/storage';
 import type { Downloads } from './downloads';
+import type { LibraryView } from './library-view';
 import { openPhone, type Phone } from './phone';
 import { phoneDisk } from './phone-disk';
 import type { PlacesBefore } from './place-file';
@@ -38,6 +39,18 @@ const before: PlacesBefore = {
   clear: () => SecureStore.setItem(KEYS.unsavedPlaces, '[]'),
 };
 
+/** Until 0.17 the layout and the order of the books were one for everyone. */
+const viewBefore = (): Partial<LibraryView> => {
+  try {
+    return {
+      layout: SecureStore.getItem(KEYS.booksView) as LibraryView['layout'],
+      sort: SecureStore.getItem(KEYS.booksSort) as LibraryView['sort'],
+    };
+  } catch {
+    return {};
+  }
+};
+
 let onFull: (() => void) | null = null;
 /** Where a person is told that their place can't be kept. */
 export const setOnPhoneFull = (tell: (() => void) | null) => void (onFull = tell);
@@ -58,6 +71,7 @@ export function phoneOf(userId: string): Phone {
     before,
     onFull: () => onFull?.(),
     emptyImages: () => Promise.all([Image.clearDiskCache(), Image.clearMemoryCache()]),
+    viewBefore,
   });
   return phone;
 }
@@ -79,6 +93,7 @@ export const connectionOf = (
 
 AppState.addEventListener('change', (state) => {
   if (state === 'active') phone.wake();
+  else phone.view.flush();
 });
 
 /** A request couldn't get through to the server: the library finds out whether it still can. */

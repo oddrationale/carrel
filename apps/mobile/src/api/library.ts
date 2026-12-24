@@ -108,6 +108,12 @@ export function useAuthorList() {
   return { ...asked, data, isLoading: asked.isLoading && !data };
 }
 
+/** (Only from the copy on this phone: older servers don't list them.) */
+export function useSeriesList() {
+  const { lists } = useLibraryLists();
+  return useMemo(() => lists?.series(), [lists]);
+}
+
 /** A list of books, however it was come by. */
 export interface BookList {
   /** Another one when it is about other books, or in another order: then it begins at the top. */

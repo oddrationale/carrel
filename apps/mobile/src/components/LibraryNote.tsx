@@ -18,15 +18,15 @@ export function useAwayLine(): string | null {
     : null;
 }
 
-/** The same at the foot of a list, where it doesn't move what is being looked at. */
-export function LibraryFoot() {
+/** The same at the foot of a list, where it doesn't move what is being looked at. `inTab`: above the tabs. */
+export function LibraryFoot({ inTab }: { inTab?: boolean }) {
   const insets = useSafeAreaInsets();
   const line = useAwayLine();
   return line ? (
     <View
       accessibilityLiveRegion="polite"
       className="border-t border-border bg-bg px-4 pt-3"
-      style={{ paddingBottom: insets.bottom + 12 }}
+      style={{ paddingBottom: (inTab ? 0 : insets.bottom) + 12 }}
     >
       <Text variant="caption" muted>
         {line}

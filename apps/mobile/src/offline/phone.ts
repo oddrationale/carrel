@@ -21,6 +21,7 @@ import {
 } from './downloads';
 import { coversOnPhone, createCovers, finishCovers, removeCovers } from './covers';
 import { closable } from './disk';
+import { createLibraryView, removeView, viewsOnPhone, type LibraryView } from './library-view';
 import {
   createPlaceFile,
   placesOnPhone,
@@ -42,6 +43,8 @@ export interface PhoneOptions {
   onFull?: () => void;
   /** Empties the app's cache of images, which is one for everyone. */
   emptyImages?: () => Promise<unknown>;
+  /** How the library was looked at, from when that was kept for everyone together. */
+  viewBefore?: () => Partial<LibraryView>;
   now?: () => number;
 }
 
@@ -67,6 +70,7 @@ export function openPhone({
   before,
   onFull,
   emptyImages = () => Promise.resolve(),
+  viewBefore = () => ({}),
   now,
 }: PhoneOptions) {
   if (userId !== null) {
@@ -111,6 +115,7 @@ export function openPhone({
     emptyCache: emptyImages,
   });
   covers.start();
+  const view = createLibraryView({ disk: access.disk, person: userId, before: viewBefore });
   /** What the server last took from this phone, by edition: coming from there it isn't news. */
   const taken = new Map<string, number>();
   const savedListeners = new Set<(progress: Progress) => void>();
@@ -170,6 +175,7 @@ export function openPhone({
     downloads.close();
     catalog.close();
     covers.close();
+    view.flush();
     access.close();
     server = null;
   };
@@ -185,6 +191,7 @@ export function openPhone({
     places,
     catalog,
     covers,
+    view,
     /** Without a server when they have to sign in again: what is here still opens. */
     connect(next: { client: Asks; url: string; remote: Remote } | null) {
       if (access.closed || userId === null) return;
@@ -339,6 +346,7 @@ const othersThan = (disk: Disk, userId: string | null) =>
     ...placesOnPhone(disk),
     ...catalogsOnPhone(disk),
     ...coversOnPhone(disk, userId),
+    ...viewsOnPhone(disk),
   ].filter((o) => o.person !== userId);
 
 /** The places first: those could be sent. */
@@ -350,7 +358,8 @@ function removeAll(disk: Disk, person: string, before?: PlacesBefore): boolean {
   const booksGone = done(() => removeBooks(disk, person));
   const catalogGone = done(() => removeCatalog(disk, person));
   const coversGone = done(() => removeCovers(disk, person));
-  return placesGone && booksGone && catalogGone && coversGone;
+  const viewGone = done(() => removeView(disk, person));
+  return placesGone && booksGone && catalogGone && coversGone && viewGone;
 }
 
 /** (A second time: a phone can be busy for a moment.) */

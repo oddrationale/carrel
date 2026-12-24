@@ -7,7 +7,6 @@ import {
   type LibrarySearch,
   type Passage,
   type SearchQuery,
-  volumeLabel,
 } from '@carrel/client';
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
@@ -282,11 +281,7 @@ export function SearchResults({
               key={b.id}
               book={b}
               // (Its series may be what was found, and nothing else about it.)
-              facts={
-                series.some((s) => b.series && sameSeries(s.name, b.series.name))
-                  ? [b.series!.name, volumeLabel(b)].filter(Boolean).join(' · ')
-                  : undefined
-              }
+              series={series.some((s) => b.series && sameSeries(s.name, b.series.name))}
               selectable
             />
           ))}

@@ -6,6 +6,7 @@ import {
   type BookFormat,
   type BookSummary,
 } from '@carrel/shared';
+import { rowLines } from '../../mobile/src/lib/book-row';
 
 const book = (formats: BookFormat[] | undefined, more: Partial<BookSummary> = {}): BookSummary => ({
   id: 'b',
@@ -48,5 +49,38 @@ describe('the short line of a book in a list', () => {
     expect(volumeLabel({ series: { index: 1.5 } })).toBe('Book 1.5');
     expect(volumeLabel({ series: {} })).toBeUndefined();
     expect(volumeLabel({})).toBeUndefined();
+  });
+});
+
+describe('the lines of a book in the Android app’s lists', () => {
+  const shared = book(['ebook'], {
+    authors: [{ id: 'a', name: 'R. Example' }],
+    shared: true,
+    sharedBy: { id: 's', name: 'Sam' },
+    series: { name: 'Tides', index: 2 },
+  });
+
+  it('says who shares a book, whatever else is said of it', () => {
+    expect(rowLines(shared, {})).toEqual(['R. Example · Shared by Sam']);
+    expect(rowLines(shared, { series: true })).toEqual([
+      'R. Example · Shared by Sam',
+      'Tides · Book 2',
+    ]);
+    const facts = bookFactsLine(shared, all);
+    expect(rowLines(shared, { facts, volume: true })).toEqual([
+      'Book 2 · R. Example',
+      'Ebook · From Sam',
+    ]);
+  });
+
+  it('leaves no empty line for a book without an author', () => {
+    expect(rowLines(book(['ebook']), { facts: 'Ebook' })).toEqual(['Ebook']);
+    expect(rowLines(book(['ebook']), {})).toEqual([]);
+  });
+
+  it('says only the caption where there is one', () => {
+    expect(rowLines(shared, { caption: 'On this phone', facts: 'Ebook' })).toEqual([
+      'On this phone',
+    ]);
   });
 });

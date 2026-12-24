@@ -22,6 +22,7 @@ import {
   type Remote,
 } from './downloads';
 import { coversOnPhone, createCovers, finishCovers, removeCovers } from './covers';
+import type { Carrier } from './carrier';
 import { closable } from './disk';
 import { createHowSure, type Answer } from './heard';
 import {
@@ -49,6 +50,8 @@ export interface PhoneOptions {
   /** Nobody: there is nothing, and it stays that way. */
   userId: string | null;
   before?: PlacesBefore;
+  /** Where Android can go on with a download by itself. */
+  carrier?: Carrier | null;
   /** A place can't be kept. */
   onFull?: () => void;
   /** Empties the app's cache of images, which is one for everyone. */
@@ -78,6 +81,7 @@ export function openPhone({
   disk,
   userId,
   before,
+  carrier,
   onFull,
   emptyImages = () => Promise.resolve(),
   viewBefore = () => ({}),
@@ -105,6 +109,7 @@ export function openPhone({
     disk,
     person: userId,
     why: whyItFailed,
+    carrier,
     onBook: heardPlaces,
     ...(now ? { now } : {}),
   });

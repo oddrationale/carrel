@@ -78,6 +78,25 @@ export function createSessionStore(vault: Vault) {
 }
 
 /**
+ * Another sign-in, or another address, in place of the one that is in use. `letGo` comes first: Android can end the
+ * app before the next one is used, and what it downloads by itself would go on with the one before. `goBack`: the
+ * next one couldn't be kept.
+ */
+export async function replaceSignIn(
+  store: Pick<ReturnType<typeof createSessionStore>, 'signedIn'>,
+  next: SignIn,
+  { letGo, goBack }: { letGo: () => void; goBack: () => void },
+): Promise<void> {
+  letGo();
+  try {
+    await store.signedIn(next);
+  } catch (error) {
+    goBack();
+    throw error;
+  }
+}
+
+/**
  * Asks nothing for this person until the server has said that the token is theirs. `prove` finds that out, and fails
  * when it isn't, or when there is no answer. Then the next request tries again.
  */

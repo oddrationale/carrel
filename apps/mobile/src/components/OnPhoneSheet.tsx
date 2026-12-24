@@ -5,14 +5,21 @@ import { Button } from '@/components/Button';
 import { ProgressBar } from '@/components/ProgressBar';
 import { Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
+import { askToNotify } from '@/lib/askToNotify';
 import { bytes, percent } from '@/lib/format';
 import { downloadable } from '@/offline';
 import { useOffline } from '@/offline/hooks';
-import type { CopyState } from '@/offline/downloads';
+import type { CopyState, Downloads } from '@/offline/downloads';
 import { useSession } from '@/session/SessionProvider';
 
-export const KEEP_OPEN =
+const KEEP_OPEN =
   'Keep Carrel open on the screen while it downloads. If you leave or lock the phone, it stops, and goes on from there when you come back.';
+
+/** While something is on its way. (Before Android 14, and when Android doesn't take it, the app does it itself.) */
+export const comingNote = ({ goesOn }: Downloads) =>
+  goesOn
+    ? 'You can close Carrel or lock the phone meanwhile. If the connection goes, the download waits for it and goes on from there.'
+    : KEEP_OPEN;
 
 /** "Downloading · 42%", "On this phone · 412 MB" */
 export function copyLine({ ready, bytes: size, coming }: CopyState, ended?: boolean): string {
@@ -24,7 +31,7 @@ export function copyLine({ ready, bytes: size, coming }: CopyState, ended?: bool
       : ended
         ? `Goes on when you sign in again${done}`
         : coming.step === 'waiting'
-          ? `Waiting for a connection${done}`
+          ? `Waiting for ${coming.forWifi ? 'Wi-Fi' : 'a connection'}${done}`
           : coming.step === 'queued'
             ? `Next to download${done}`
             : `Downloading${done}`;
@@ -60,6 +67,10 @@ export function OnPhoneSheet({
   const editions = book.editions.filter((e) => can.has(e) || offline.state(e.id));
   const states = editions.map((e) => offline.state(e.id));
   const allReady = states.every((s) => s?.ready && !s.coming);
+  const download = (...these: Edition[]) => {
+    for (const e of these) offline.download(book, e.id);
+    if (offline.inBackground) void askToNotify();
+  };
   const missing = editions.filter((_, i) => !states[i]);
   return (
     <Sheet
@@ -71,7 +82,7 @@ export function OnPhoneSheet({
           ? 'You can open this without a connection.'
           : session?.ended
             ? 'Sign in again to download.'
-            : KEEP_OPEN
+            : comingNote(offline)
       }
     >
       {editions.map((e, i) => {
@@ -79,9 +90,9 @@ export function OnPhoneSheet({
         const { coming } = state ?? {};
         const name = nameOf(e);
         const act = !state
-          ? { label: 'Download', run: () => offline.download(book, e.id) }
+          ? { label: 'Download', run: () => download(e) }
           : coming?.step === 'problem'
-            ? { label: 'Try again', run: () => offline.download(book, e.id) }
+            ? { label: 'Try again', run: () => download(e) }
             : coming
               ? {
                   label: 'Cancel',
@@ -136,9 +147,7 @@ export function OnPhoneSheet({
             label={`Download ${missing.length === 2 ? 'both' : `all ${missing.length}`} · ${bytes(
               missing.reduce((n, e) => n + e.sizeBytes, 0),
             )}`}
-            onPress={() => {
-              for (const e of missing) offline.download(book, e.id);
-            }}
+            onPress={() => download(...missing)}
           />
         </View>
       ) : null}

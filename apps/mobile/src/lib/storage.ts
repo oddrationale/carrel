@@ -35,4 +35,6 @@ export const KEYS = {
   booksView: 'carrel.booksView',
   booksSort: 'carrel.booksSort',
   playbackRate: 'carrel.playbackRate',
+  /** Whether they were asked about notifications: lib/askToNotify.ts */
+  askedToNotify: 'carrel.askedToNotify',
 } as const;

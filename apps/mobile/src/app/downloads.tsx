@@ -4,31 +4,37 @@ import { Alert, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { IconButton } from '@/components/Button';
-import { KEEP_OPEN } from '@/components/OnPhoneSheet';
+import { ListRow } from '@/components/ListRow';
+import { comingNote } from '@/components/OnPhoneSheet';
 import { PhoneBooks } from '@/components/PhoneBooks';
 import { TopBar } from '@/components/Screen';
+import { SwitchVisual } from '@/components/Switch';
 import { Text } from '@/components/Text';
 import { bytes, plural } from '@/lib/format';
 import { onPhone } from '@/offline';
 import { useOffline } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 
+/** The notification of a download opens this page, and then there can be nothing behind it. */
+const back = () => (router.canGoBack() ? router.back() : router.replace('/library'));
+
 /** What is on this phone, and how much room it takes. */
 export default function DownloadsScreen() {
   const insets = useSafeAreaInsets();
   const offline = useOffline();
+  const { session } = useSession();
   const books = offline.books();
   const size = books.reduce((n, b) => n + onPhone(offline, b).bytes, 0);
-  const coming = books.some((b) => onPhone(offline, b).coming);
+  const coming = !session?.ended && books.some((b) => onPhone(offline, b).coming);
   return (
     <View className="flex-1 bg-bg">
-      <TopBar title="On this phone" onBack={() => router.back()} />
+      <TopBar title="On this phone" onBack={back} />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
         {books.length ? (
           <>
             <Text variant="caption" muted className="px-4 pb-3 pt-2">
               {`${plural(books.length, 'book')} · ${bytes(size)}. ${
-                coming ? KEEP_OPEN : 'You can open these without a connection.'
+                coming ? comingNote(offline) : 'You can open these without a connection.'
               }`}
             </Text>
             <PhoneBooks removable />
@@ -42,6 +48,18 @@ export default function DownloadsScreen() {
             </Text>
           </View>
         )}
+        {offline.inBackground ? (
+          <View className="pt-4">
+            <ListRow
+              title="Only on Wi-Fi"
+              caption="Downloads wait while you’re on mobile data."
+              trailing={<SwitchVisual on={offline.wifiOnly} />}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: offline.wifiOnly }}
+              onPress={() => (offline.wifiOnly = !offline.wifiOnly)}
+            />
+          </View>
+        ) : null}
         <OthersThings />
       </ScrollView>
     </View>

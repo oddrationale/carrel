@@ -299,11 +299,13 @@ describe('sharing whole books', () => {
     }
   });
 
-  it('takes a book for gone only when Carrel says so, and for shared too', async () => {
+  it('takes a book for gone only when the server says so', async () => {
     const gone = await run(refuse(404, 'not_found'));
     expect(gone.result).toEqual({ done: [], left: [], unknown: false });
-    for (const other of [refuse(404, 'http_404'), refuse(403, 'blocked'), async () => ({})])
-      expect((await run(other)).result).toMatchObject({ done: [], left: ['b0'], unknown: true });
+    const other = await run(refuse(429, 'rate_limited'));
+    expect(other.result).toMatchObject({ done: [], left: ['b0'], unknown: false });
+    const trouble = await run(refuse(500, 'internal'));
+    expect(trouble.result).toMatchObject({ done: [], left: ['b0'], unknown: true });
   });
 });
 
@@ -370,7 +372,7 @@ describe('changing who sees something', () => {
     expect(t.messages).toEqual(['Everyone here sees it now.']);
   });
 
-  it('says that it isn’t known when no answer came, or one that isn’t Carrel’s, and why it was refused', async () => {
+  it('says that it isn’t known when no answer came, or the server had trouble, and why it was refused', async () => {
     const lost = make({ shareEdition: () => Promise.reject(offline()) });
     await lost.who.change(book, one, 'share');
     await lost.who.yes();
@@ -378,14 +380,11 @@ describe('changing who sees something', () => {
     expect(lost.messages).toEqual([NOT_KNOWN]);
     expect(lost.who.asked).toBeNull();
 
-    const other = make({ hideEdition: async () => ({ status: 'ok' }) });
-    await other.who.change(book, one, 'hide');
-    expect(other.messages).toEqual([NOT_KNOWN]);
-    const blocked = make({
-      hideEdition: () => Promise.reject(new ApiError(403, 'blocked', 'Blocked by a filter.')),
+    const trouble = make({
+      hideEdition: () => Promise.reject(new ApiError(500, 'internal', 'Something went wrong.')),
     });
-    await blocked.who.change(book, one, 'hide');
-    expect(blocked.messages).toEqual([NOT_KNOWN]);
+    await trouble.who.change(book, one, 'hide');
+    expect(trouble.messages).toEqual([NOT_KNOWN]);
 
     const refused = make({
       hideEdition: () => Promise.reject(new ApiError(409, 'last_shared', 'The only one.')),

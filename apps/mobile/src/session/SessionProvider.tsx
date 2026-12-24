@@ -109,7 +109,7 @@ const signInAgain: typeof fetch = async () =>
     JSON.stringify({
       error: { code: 'unauthorized', message: 'Sign in again to do this.' },
     }),
-    { status: 401, headers: { 'Content-Type': 'application/json' } },
+    { status: 401, headers: { 'Content-Type': 'application/json', ...LEVEL_HEADERS } },
   );
 
 export function clientFor(

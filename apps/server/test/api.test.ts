@@ -610,6 +610,13 @@ describe('API smoke test', () => {
       ]);
     }
     expect((await get('/api/v1/nope')).headers.get('Carrel-Api-Level')).toBe(String(API_LEVEL));
+    // Also when it refuses a request before anything else has looked at it.
+    const large = await app.request('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Length': '20000' },
+      body: 'x'.repeat(20_000),
+    });
+    expect([large.status, large.headers.get('Carrel-Api-Level')]).toEqual([413, String(API_LEVEL)]);
   });
 
   it('stops an addition that hasn’t started, and nothing else', async () => {

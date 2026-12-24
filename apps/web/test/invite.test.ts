@@ -1,6 +1,7 @@
 import { chromium, type Browser } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite-plus';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
+import { answer } from './answer';
 
 const first = 'ABCD-EFGH-JKMN';
 const second = 'PQRS-TUVW-XYZ2';
@@ -47,17 +48,17 @@ async function openInvitation({
       const { code } = route.request().postDataJSON();
       looked.push(code);
       return code === refusedCode
-        ? route.fulfill({
+        ? answer(route, {
             status: 400,
             json: { error: { code: 'bad_code', message: 'That invitation doesn’t work.' } },
           })
-        : route.fulfill({ json: details });
+        : answer(route, { json: details });
     }
     if (path.endsWith('/auth/invitation/accept')) {
       accepted.push(route.request().postDataJSON().code);
-      return route.fulfill({ json: { user: { name: details.name } } });
+      return answer(route, { json: { user: { name: details.name } } });
     }
-    return route.fulfill({ status: 401, json: {} });
+    return answer(route, { status: 401, json: {} });
   });
   await page.goto(link ? `${url}#${link}` : url);
   await page.waitForURL(url);

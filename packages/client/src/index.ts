@@ -330,6 +330,13 @@ export function createClient(opts: ClientOptions) {
   const put = <T>(path: string, body: unknown) => request<T>('PUT', path, body);
   const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, body);
   const del = <T>(path: string) => request<T>('DELETE', path);
+  /** A PUT that says what was agreed to, if there was a preview of it. */
+  const putAgreed = async <T>(path: string, body: unknown, mark?: string) =>
+    (await send(path, {
+      method: 'PUT',
+      headers: { ...JSON_BODY, ...(mark ? { [AGREED_HEADER]: mark } : {}) },
+      body: JSON.stringify(body),
+    })) as T;
 
   /** POST /uploads with the file as the raw body. */
   const uploadFile = async (name: string, body: Blob | ArrayBuffer | Uint8Array) =>
@@ -502,15 +509,30 @@ export function createClient(opts: ClientOptions) {
       post<BookDetail>(`/books/${enc(bookId)}/merge`, body),
     /** Make an edition a book of its own again. Answers with that book. */
     separateEdition: (id: string) => post<BookDetail>(`/editions/${enc(id)}/separate`, {}),
-    /** Let everyone on this server see books of one's own, or keep them to oneself again. */
-    shareBooks: (bookIds: string[], shared: boolean) =>
-      put<ShareBooksResponse>('/books/sharing', { bookIds, shared } satisfies ShareBooksRequest),
+    /**
+     * Let everyone on this server see books of one's own, or keep them to oneself again. Here and on the two below,
+     * `mark` is the preview's (`previewChange`), so that nothing changes if it's something else by now.
+     */
+    shareBooks: (bookIds: string[], shared: boolean, mark?: string) =>
+      putAgreed<ShareBooksResponse>(
+        '/books/sharing',
+        { bookIds, shared } satisfies ShareBooksRequest,
+        mark,
+      ),
     /** Let everyone who sees the book see a file one added to it, or keep that to oneself again. */
-    shareEdition: (id: string, shared: boolean) =>
-      put<Edition>(`/editions/${enc(id)}/sharing`, { shared } satisfies ShareEditionRequest),
+    shareEdition: (id: string, shared: boolean, mark?: string) =>
+      putAgreed<Edition>(
+        `/editions/${enc(id)}/sharing`,
+        { shared } satisfies ShareEditionRequest,
+        mark,
+      ),
     /** Hide a file that someone else shared on one's own book, or show it again. */
-    hideEdition: (id: string, hidden: boolean) =>
-      put<Edition>(`/editions/${enc(id)}/hiding`, { hidden } satisfies HideEditionRequest),
+    hideEdition: (id: string, hidden: boolean, mark?: string) =>
+      putAgreed<Edition>(
+        `/editions/${enc(id)}/hiding`,
+        { hidden } satisfies HideEditionRequest,
+        mark,
+      ),
     updateEdition: (id: string, body: PatchEditionRequest) =>
       patch<Edition>(`/editions/${enc(id)}`, body),
     /** What a change would do, without doing it (`effectWords` has the words). */

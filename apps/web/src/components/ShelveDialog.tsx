@@ -1,10 +1,28 @@
 import { useState } from 'react';
-import { shareMany, sharingWords, type BookSummary, type Shelf } from '@carrel/shared';
-import { api, ApiError, errorMessage, invalidateLibrary, queryClient } from '../lib/api';
+import { useQuery } from '@tanstack/react-query';
+import {
+  NOTHING_TO_SHARE,
+  shareMany,
+  sharingWords,
+  type BookSummary,
+  type Shelf,
+} from '@carrel/shared';
+import { ApiError, errorMessage, invalidateLibrary, queryClient } from '../lib/api';
 import { plural } from '../lib/format';
+import {
+  CHANGED_SINCE,
+  changedSince,
+  lookAtSharing,
+  PREVIEW_QUERY,
+  sameAsSeen,
+  shareAsShown,
+  type SharingBook,
+} from '../lib/share-preview';
 import { putOnShelf, whyNotShelved } from '../lib/shelving';
 import { Dialog } from './Dialog';
+import { SeenOfBook } from './SharingPreview';
 import { useSnack } from './Snackbar';
+import { Spinner } from './ui';
 
 /** How many titles are named before "and 3 more". */
 const NAMED = 5;
@@ -33,30 +51,74 @@ export function ShelveDialog({
 }) {
   const say = useSnack();
   const [review, setReview] = useState(false);
-  const [ticked, setTicked] = useState(new Set<string>());
+  /** Which are ticked, each with what was on screen then: a tick counts for that and nothing else. */
+  const [ticked, setTicked] = useState(new Map<string, SharingBook>());
+  /** Those whose tick came off by itself, until the person ticks them again */
+  const [tookOff, setTookOff] = useState(new Set<string>());
+  /** That some of those chosen aren't in the library any more */
+  const [goneLine, setGoneLine] = useState('');
   // Shared from here already, when the rest didn't work.
   const [sharedNow, setSharedNow] = useState(new Set<string>());
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string>();
   const own = shelf.shared ? books.filter((b) => !b.shared && !sharedNow.has(b.id)) : [];
   const ready = books.filter((b) => !own.includes(b));
-  const chosen = own.filter((b) => ticked.has(b.id));
+  // What everyone would see of one's own, listed under each before it can be ticked.
+  const look = useQuery({
+    queryKey: ['preview', 'setBookSharing', own.map((b) => b.id)],
+    queryFn: () => lookAtSharing(own.map((b) => b.id)),
+    enabled: review && !running && own.length > 0,
+    ...PREVIEW_QUERY,
+  });
+  const shown = look.data;
+  // A tick counts for what was on screen then. When the book is different it comes off, and stays off, also if the
+  // book is changed back.
+  const stale = [...ticked]
+    .filter(([id, then]) => shown?.has(id) && !sameAsSeen(shown.get(id)!, then))
+    .map(([id]) => id);
+  if (stale.length) {
+    setTicked(new Map([...ticked].filter(([id]) => !stale.includes(id))));
+    setTookOff(new Set([...tookOff, ...stale]));
+  }
+  const unticked = own.some((b) => tookOff.has(b.id) && !ticked.has(b.id));
+  const stillTicked = (id: string) => ticked.has(id) && !!shown?.get(id) && !shown.get(id)!.cannot;
+  const titleOf = (b: BookSummary) => shown?.get(b.id)?.title ?? b.title;
+  /** Those that can be ticked */
+  const can = own.filter((b) => shown?.get(b.id) && !shown.get(b.id)!.cannot);
+  const chosen = can.filter((b) => stillTicked(b.id));
 
   async function save(share: BookSummary[]) {
     setRunning(true);
     setError(undefined);
-    const ids = [...ready, ...share].map((b) => b.id);
+    let ids = [...ready, ...share].map((b) => b.id);
+    let lost = '';
     try {
       if (share.length) {
         const r = await shareMany(
           share.map((b) => b.id),
           {
-            send: (some) => api.shareBooks(some, true),
+            send: (some, givenUp) => shareAsShown(some, shown!, givenUp),
             isGone: (e) => e instanceof ApiError && (e.status === 404 || e.status === 403),
           },
         );
         setSharedNow((before) => new Set([...before, ...r.done]));
         void queryClient.invalidateQueries({ queryKey: ['study'] });
+        // Those that aren't there any more are neither done nor left. They go on no shelf.
+        const gone = share
+          .map((b) => b.id)
+          .filter((id) => !r.done.includes(id) && !r.left.includes(id));
+        if (gone.length) {
+          lost = `${gone.length === 1 ? 'One book isn’t' : `${gone.length} books aren’t`} in your library any more.`;
+          setGoneLine(lost);
+          ids = ids.filter((id) => !gone.includes(id));
+          onGone?.(gone);
+        }
+        if (changedSince(r.error)) {
+          // Back at the list, which is read again.
+          void look.refetch();
+          setError(CHANGED_SINCE);
+          return;
+        }
         if (r.left.length) {
           const why = r.error === undefined ? '' : ` ${errorMessage(r.error)}`;
           setError(
@@ -65,9 +127,14 @@ export function ShelveDialog({
           return;
         }
       }
+      if (!ids.length) {
+        say(lost);
+        return onClose();
+      }
       await putOnShelf(shelf.id, ids);
-      const also = share.length ? ` Everyone here sees ${share.length} more.` : '';
-      say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.${also}`);
+      const shared = share.filter((b) => ids.includes(b.id)).length;
+      const also = shared ? ` Everyone here sees ${shared} more.` : '';
+      say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.${also}${lost && ` ${lost}`}`);
       onDone();
     } catch (e) {
       const { text, gone } = await whyNotShelved(e, ids);
@@ -84,18 +151,41 @@ export function ShelveDialog({
       {error}
     </p>
   );
+  // Shared from here, and not on the shelf yet: that much is done, and the shelf can be tried again.
+  const done = sharedNow.size > 0 && (
+    <p>
+      You shared {plural(sharedNow.size, 'book')}: everyone here sees{' '}
+      {sharedNow.size === 1 ? 'it' : 'them'} now.
+    </p>
+  );
+  const again = !chosen.length && sharedNow.size > 0 && ready.length > 0;
   const close = () => !running && onClose();
 
   if (review) {
-    const all = chosen.length === own.length;
+    const all = chosen.length === can.length;
     return (
       <Dialog
         key="review"
         open
         onClose={close}
-        title="Share and add to the shelf?"
+        title={own.length ? 'Share and add to the shelf?' : `Add to ${shelf.name}?`}
         footer={
           <>
+            {/* (Here, where it's in sight however far down the list one is.) */}
+            {unticked && (
+              <p className="basis-full text-caption text-warning" role="alert">
+                Some of those you ticked have changed since, so they’re not ticked any more. Look
+                again.
+              </p>
+            )}
+            {error && !(unticked && error === CHANGED_SINCE) && (
+              <p
+                className={`basis-full text-caption ${error === CHANGED_SINCE ? 'text-warning' : 'text-danger'}`}
+                role="alert"
+              >
+                {error}
+              </p>
+            )}
             <span className="flex-1" />
             <button
               type="button"
@@ -108,55 +198,105 @@ export function ShelveDialog({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={running || !chosen.length}
+              disabled={running || (!again && (!chosen.length || look.isFetching))}
               onClick={() => void save(chosen)}
             >
               {chosen.length
                 ? `Share ${chosen.length} and add ${ready.length + chosen.length}`
-                : 'Share and add'}
+                : again
+                  ? 'Try the shelf again'
+                  : 'Share and add'}
             </button>
           </>
         }
       >
         <div className="flex flex-col gap-3 text-body">
-          {sharingWords(chosen.length ? chosen : own, true).text.map((t) => (
-            <p key={t}>{t}</p>
-          ))}
-          <button
-            type="button"
-            className="btn btn-sm self-start"
-            disabled={running}
-            onClick={() => setTicked(new Set(all ? [] : own.map((b) => b.id)))}
-          >
-            {all ? 'Untick all' : `Tick all ${own.length}`}
-          </button>
+          {done}
+          {goneLine && <p>{goneLine}</p>}
+          {own.length > 0 &&
+            sharingWords(
+              (chosen.length ? chosen : own).map((b) => ({ title: titleOf(b) })),
+              true,
+            ).text.map((t) => <p key={t}>{t}</p>)}
+          {!own.length ? null : shown ? (
+            <>
+              <p>Under each book is what everyone will see.</p>
+              {can.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm self-start"
+                  disabled={running}
+                  onClick={() => {
+                    setTicked(new Map(all ? [] : can.map((b) => [b.id, shown.get(b.id)!])));
+                    setTookOff(new Set());
+                  }}
+                >
+                  {all ? 'Untick all' : `Tick all ${can.length}`}
+                </button>
+              )}
+            </>
+          ) : look.isError ? (
+            <div className="flex flex-col items-start gap-2">
+              <p className="text-danger" role="alert">
+                {errorMessage(look.error)}
+              </p>
+              <button type="button" className="btn btn-sm" onClick={() => void look.refetch()}>
+                Try again
+              </button>
+            </div>
+          ) : (
+            <p className="flex items-center gap-2 text-caption text-text-muted" role="status">
+              <Spinner className="!h-4 !w-4" label="" /> Checking what everyone will see…
+            </p>
+          )}
           <ul className="-mx-6 flex flex-col" aria-label="Your books to share">
-            {own.map((b) => (
-              <li
-                key={b.id}
-                // Hundreds of rows: only those in view are drawn.
-                style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 48px' }}
-              >
-                <label className="row !min-h-12 cursor-pointer !rounded-none !px-6">
-                  <input
-                    type="checkbox"
-                    className="size-5 flex-none accent-[var(--color-primary)]"
-                    checked={ticked.has(b.id)}
-                    disabled={running}
-                    onChange={() => {
-                      const next = new Set(ticked);
-                      if (!next.delete(b.id)) next.add(b.id);
-                      setTicked(next);
-                    }}
-                  />
-                  <span className="grow">
-                    <span className="truncate">{b.title}</span>
-                  </span>
-                </label>
-              </li>
-            ))}
+            {own.map((b) => {
+              const seen = shown?.get(b.id);
+              return (
+                <li
+                  key={b.id}
+                  // Hundreds of rows: only those in view are drawn.
+                  style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 64px' }}
+                >
+                  <label className="row !min-h-12 cursor-pointer !items-start !rounded-none !px-6">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 size-5 flex-none accent-[var(--color-primary)]"
+                      checked={stillTicked(b.id)}
+                      disabled={running || !seen || !!seen.cannot}
+                      aria-describedby={seen ? `seen-of-${b.id}` : undefined}
+                      onChange={() => {
+                        const next = new Map(ticked);
+                        if (stillTicked(b.id)) next.delete(b.id);
+                        else next.set(b.id, seen!);
+                        setTicked(next);
+                        setTookOff(new Set([...tookOff].filter((id) => id !== b.id)));
+                      }}
+                    />
+                    <span className="grow">
+                      <span className="break-words">{titleOf(b)}</span>
+                    </span>
+                  </label>
+                  {shown && !seen && (
+                    <p className="-mt-2 pr-6 pb-2 pl-[60px] text-caption text-text-muted">
+                      This book isn’t in your library any more.
+                    </p>
+                  )}
+                  {seen && (
+                    <div id={`seen-of-${b.id}`} className="-mt-2 pr-6 pb-2 pl-[60px]">
+                      {seen.cannot ? (
+                        <p className="text-caption text-text-muted">
+                          Can’t be shared. {NOTHING_TO_SHARE[seen.cannot]}
+                        </p>
+                      ) : (
+                        <SeenOfBook book={seen} />
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
-          {failed}
         </div>
       </Dialog>
     );
@@ -220,7 +360,7 @@ export function ShelveDialog({
             <ul className="text-text-muted" aria-label="Only yours">
               {own.slice(0, NAMED).map((b) => (
                 <li key={b.id} className="truncate">
-                  {b.title}
+                  {titleOf(b)}
                 </li>
               ))}
               {own.length > NAMED && <li>and {own.length - NAMED} more</li>}
@@ -234,6 +374,8 @@ export function ShelveDialog({
         ) : (
           <p>They are all on this shelf already.</p>
         )}
+        {done}
+        {goneLine && <p>{goneLine}</p>}
         {failed}
       </div>
     </Dialog>

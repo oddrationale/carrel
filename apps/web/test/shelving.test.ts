@@ -65,6 +65,8 @@ async function open(
   books = BOOKS,
   /** Books with one passage each in what any search finds */
   hits: typeof BOOKS = [],
+  /** What the server says others would see of a book, where it isn't just its EPUB */
+  seen: (id: string) => Record<string, unknown> = () => ({}),
 ) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
@@ -75,6 +77,8 @@ async function open(
   ]);
   /** What the page changed, in order */
   const sent: { to: string; body: any }[] = [];
+  /** The marks that came with what was shared */
+  const agreed: (string | undefined)[] = [];
   /** What it searched */
   const searched: URL[] = [];
   await page.route('**/api/v1/**', async (route) => {
@@ -91,7 +95,33 @@ async function open(
     }
     if (pathname.endsWith('/books/sharing')) {
       sent.push({ to: 'sharing', body: request.postDataJSON() });
+      agreed.push(request.headers()['carrel-agreed']);
       return json({ failed: [] });
+    }
+    if (pathname.endsWith('/preview')) {
+      const { bookIds } = (request.postDataJSON() as { input: { bookIds: string[] } }).input;
+      return json({
+        ask: true,
+        mark: 'mark-1',
+        effects: {
+          operation: 'setBookSharing',
+          shared: true,
+          undo: { how: 'opposite' },
+          books: bookIds.map((bookId) => {
+            const { title } = books.find((b) => b.id === bookId)!;
+            return {
+              id: bookId,
+              title,
+              authors: [],
+              already: false,
+              hidden: [],
+              readAlongs: [],
+              files: [{ id: bookId, title, label: 'EPUB', kind: 'ebook', opens: true }],
+              ...seen(bookId),
+            };
+          }),
+        },
+      });
     }
     if (pathname.endsWith('/me'))
       return json({ user: { id: id(1), name: 'Jo', email: 'jo@example.test', role: 'member' } });
@@ -136,7 +166,7 @@ async function open(
     return route.fulfill({ status: 404, json: {} });
   });
   await page.goto(url + path);
-  return { page, sent, searched, close: () => context.close() };
+  return { page, sent, agreed, searched, close: () => context.close() };
 }
 
 const tick = (page: Page, title: string) =>
@@ -233,7 +263,7 @@ test('choosing goes on through a series found by searching, and through the list
 }, 30_000);
 
 test('a shared shelf gets only the shared ones, unless one’s own are ticked to be shared', async () => {
-  const { page, sent, close } = await open(`/?shelf=${OURS}`, PHONE);
+  const { page, sent, agreed, close } = await open(`/?shelf=${OURS}`, PHONE);
   try {
     await chooseFor(page, 'Family reads');
     await tick(page, 'Anchors');
@@ -250,12 +280,166 @@ test('a shared shelf gets only the shared ones, unless one’s own are ticked to
     // Nothing is ticked to begin with, and nothing can happen.
     expect(await review.getByRole('checkbox', { checked: true }).count()).toBe(0);
     expect(await review.getByRole('button', { name: 'Share and add' }).isDisabled()).toBe(true);
+    // Under each book, what everyone will see of it.
+    await review.getByRole('list', { name: 'Files of Currents' }).getByText('EPUB').waitFor();
     await review.getByRole('checkbox', { name: 'Currents' }).check();
     await review.getByRole('button', { name: 'Share 1 and add 2' }).click();
     await page.getByText('Added 2 books to Family reads. Everyone here sees 1 more.').waitFor();
     expect(sent).toEqual([
       { to: 'sharing', body: { bookIds: [currents!.id], shared: true } },
       { to: OURS, body: { bookIds: [driftwood!.id, currents!.id] } },
+    ]);
+    expect(agreed).toEqual(['mark-1']);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('one that can’t be shared says why, and can’t be ticked', async () => {
+  const { page, close } = await open(`/?add=${OURS}`, DESKTOP, BOOKS, [], (bookId) =>
+    bookId === currents!.id ? { files: [], cannot: 'no_files' } : {},
+  );
+  try {
+    await tick(page, 'Anchors');
+    await tick(page, 'Currents');
+    await page.getByRole('button', { name: 'Add to Family reads' }).click();
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    const review = page.getByRole('dialog', { name: 'Share and add to the shelf?' });
+    await review.getByText('Can’t be shared. There are no files in this book').waitFor();
+    expect(await review.getByRole('checkbox', { name: 'Currents' }).isDisabled()).toBe(true);
+    await review.getByRole('button', { name: 'Tick all 1' }).click();
+    await review.getByRole('button', { name: 'Share 1 and add 1' }).waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('the list isn’t read again by itself, and a tick for what has changed since is taken off', async () => {
+  // Another recording under the same name: only the book's fingerprint says so.
+  let take = 'one';
+  const { page, sent, close } = await open(`/?add=${OURS}`, PHONE, BOOKS, [], (bookId) => ({
+    fingerprint: bookId === anchors!.id ? take : 'same',
+    ...(bookId === anchors!.id && take === 'two' ? { title: 'Anchors aweigh' } : {}),
+  }));
+  try {
+    let looks = 0;
+    page.on('request', (r) => {
+      if (r.url().endsWith('/preview')) looks++;
+    });
+    await tick(page, 'Anchors');
+    await tick(page, 'Currents');
+    await page.getByRole('button', { name: 'Add to Family reads' }).click();
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    const review = page.getByRole('dialog', { name: 'Share and add to the shelf?' });
+    await review.getByRole('button', { name: 'Tick all 2' }).click();
+    expect(looks).toBe(1);
+    take = 'two';
+    // Back to the tab a while later.
+    await page.evaluate(() => {
+      const then = Date.now;
+      Date.now = () => then() + 60_000;
+      window.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('online'));
+    });
+    await page.waitForTimeout(500);
+    expect(looks).toBe(1);
+    // It's found out on the way to sharing: nothing is shared, and the tick for what changed is off.
+    await review.getByRole('button', { name: 'Share 2 and add 2' }).click();
+    await review.getByRole('alert').getByText('have changed since').waitFor();
+    const changed = review.getByRole('checkbox', { name: 'Anchors aweigh' });
+    expect(await changed.isChecked()).toBe(false);
+    expect(await review.getByRole('checkbox', { name: 'Currents' }).isChecked()).toBe(true);
+    expect(sent).toEqual([]);
+    await changed.check();
+    await review.getByRole('button', { name: 'Share 2 and add 2' }).click();
+    await review.waitFor({ state: 'detached' });
+    expect(sent.map((s) => s.to)).toEqual(['sharing', OURS]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('a tick that came off stays off, also when the book is changed back', async () => {
+  let renamed = false;
+  const { page, sent, close } = await open(`/?add=${OURS}`, DESKTOP, BOOKS, [], (bookId) =>
+    renamed && bookId === anchors!.id ? { title: 'Anchors aweigh' } : {},
+  );
+  try {
+    await tick(page, 'Anchors');
+    await tick(page, 'Currents');
+    await page.getByRole('button', { name: 'Add to Family reads' }).click();
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    const review = page.getByRole('dialog', { name: 'Share and add to the shelf?' });
+    await review.getByRole('button', { name: 'Tick all 2' }).click();
+    renamed = true;
+    await review.getByRole('button', { name: 'Share 2 and add 2' }).click();
+    await review.getByRole('alert').getByText('have changed since').waitFor();
+    await review.getByRole('button', { name: 'Back' }).click();
+    renamed = false;
+    // Looked at again a while later.
+    await page.evaluate(() => {
+      const then = Date.now;
+      Date.now = () => then() + 60_000;
+    });
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    await review.getByRole('button', { name: 'Share 1 and add 1' }).waitFor();
+    const box = review.getByRole('checkbox', { name: 'Anchors' });
+    await box.waitFor();
+    expect(await box.isChecked()).toBe(false);
+    expect(sent).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('when the shelf fails after sharing, it says what was shared and the shelf is tried again', async () => {
+  const { page, sent, close } = await open(`/?add=${OURS}`, PHONE);
+  try {
+    let tries = 0;
+    await page.route('**/shelves/*/books', (r) =>
+      r.request().method() === 'POST' && !tries++
+        ? r.fulfill({ status: 503, json: { error: { code: 'busy', message: 'Try later.' } } })
+        : r.fallback(),
+    );
+    await tick(page, 'Anchors');
+    await tick(page, 'Currents');
+    await page.getByRole('button', { name: 'Add to Family reads' }).click();
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    await page.getByRole('button', { name: 'Tick all 2' }).click();
+    await page.getByRole('button', { name: 'Share 2 and add 2' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add to Family reads?' });
+    await dialog.getByText('You shared 2 books: everyone here sees them now.').waitFor();
+    await dialog.getByRole('alert').getByText('Try later.').waitFor();
+    expect(await dialog.getByText('Checking what everyone').count()).toBe(0);
+    await dialog.getByRole('button', { name: 'Try the shelf again' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    expect(sent.map((s) => s.to)).toEqual(['sharing', OURS]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('a book that is gone by the time it’s shared is left out of the shelf, and that is said', async () => {
+  const { page, sent, close } = await open(`/?add=${OURS}`);
+  try {
+    await tick(page, 'Anchors');
+    await tick(page, 'Breakers');
+    await page.getByRole('button', { name: 'Add to Family reads' }).click();
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    await page.getByRole('button', { name: 'Tick all 2' }).click();
+    await page.route('**/api/v1/preview', (r) =>
+      (r.request().postDataJSON() as { input: { bookIds: string[] } }).input.bookIds.includes(
+        breakers!.id,
+      )
+        ? r.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'Gone.' } } })
+        : r.fallback(),
+    );
+    await page.getByRole('button', { name: 'Share 2 and add 2' }).click();
+    await page.getByText('One book isn’t in your library any more.').first().waitFor();
+    await page.getByText('Added 1 book to Family reads.').waitFor();
+    expect(sent.map((s) => [s.to, s.body.bookIds])).toEqual([
+      ['sharing', [anchors!.id]],
+      [OURS, [anchors!.id]],
     ]);
   } finally {
     await close();

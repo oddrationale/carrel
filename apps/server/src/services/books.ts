@@ -1,5 +1,5 @@
 import type postgres from 'postgres';
-import { BookFormat, bookListLetter } from '@carrel/shared';
+import { BookFormat, bookListLetter, editionName } from '@carrel/shared';
 import type {
   BookDetail,
   BookSummary,
@@ -12,11 +12,15 @@ import type {
   BooksQuery,
   BookLettersQuery,
   BookLettersResponse,
+  SeenFile,
 } from '@carrel/shared';
 import type { Ctx, PersonCtx } from './context.js';
 import {
   addedByViewer,
   canBeOpened,
+  fillsBook,
+  openToAll,
+  showsFile,
   canSeeBook,
   canSeeShelf,
   editionInLibrary,
@@ -46,7 +50,7 @@ import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress
 import { activeJobsForBook } from './sources.js';
 import { deckCounts, ownDeckOf } from './study.js';
 import { derivedForBook, readAlongsForBook } from './derived.js';
-import { READ_ALONG, type StoredChapter, type StoredProvenance } from '../db/schema.js';
+import { READ_ALONG, TRANSCRIPT, type StoredChapter, type StoredProvenance } from '../db/schema.js';
 
 const API = '/api/v1';
 
@@ -551,11 +555,81 @@ async function editionRows(ctx: PersonCtx, where: Condition): Promise<EditionRow
       coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime,
                   'title', f.title, 'start_ms', f.start_ms, 'duration_ms', f.duration_ms, 'provenance', f.provenance,
                   'chapters', f.chapters, 'replaced', f.replaced_at is not null)
-                order by f.replaced_at nulls first, f.track_index, f.name) from files f where f.edition_id = e.id), '[]'::json) as files,
+                order by f.replaced_at nulls first, f.track_index, f.name) from files f
+                where f.edition_id = e.id and ${showsFile(ctx, 'f', 'e', 'b')}), '[]'::json) as files,
       (select row_to_json(x) from (select p.locator, p.fraction, p.label, p.updated_at, p.device
         from progress p where p.edition_id = e.id and ${ownPlace(ctx, 'p')}) x) as progress
     from editions e join books b on b.id = e.book_id where ${where}
     order by case e.kind when 'ebook' then 0 else 1 end, e.created_at`;
+}
+
+/** For whoever shares books: the files of their own in each that others see then, and whether the apps open them. */
+export async function filesForOthers(
+  ctx: PersonCtx,
+  bookIds: string[],
+): Promise<Map<string, SeenFile[]>> {
+  const out = new Map<string, SeenFile[]>();
+  if (!bookIds.length) return out;
+  const rows = await editionRows(
+    ctx,
+    ctx.sql`e.book_id = any(${bookIds}::uuid[]) and ${inLibrary(ctx, 'b')} and ${fillsBook(ctx, 'e')}`,
+  );
+  // (Files added in one go have one time: by id then, so that the same books always have the same list and mark.)
+  rows.sort(
+    (a, b) =>
+      Number(a.kind !== 'ebook') - Number(b.kind !== 'ebook') ||
+      a.created_at.getTime() - b.created_at.getTime() ||
+      a.id.localeCompare(b.id),
+  );
+  for (const row of rows) {
+    const e = editionFromRow(row);
+    const files = out.get(row.book_id) ?? [];
+    files.push({
+      id: e.id,
+      title: e.title,
+      // (What kind of file it is, also for an excerpt, which otherwise goes by its title.)
+      label: editionName({ ...e, extent: 'full' }),
+      kind: e.kind,
+      opens: canBeOpened(e),
+    });
+    out.set(row.book_id, files);
+  }
+  // A transcript or read-along goes with its audiobook.
+  const byId = new Map([...out.values()].flat().map((f) => [f.id, f]));
+  for (const { kind, sources } of await madeForFiles(ctx, bookIds, new Set(byId.keys()))) {
+    const of = byId.get(sources[0]!)!;
+    if (kind === TRANSCRIPT) of.transcript = true;
+    else of.readAlong = true;
+  }
+  return out;
+}
+
+/**
+ * The transcripts and read-alongs that whoever gets these files gets too: those made only from them. Each with the
+ * files it's made from, the audiobook first.
+ */
+async function madeForFiles(ctx: PersonCtx, bookIds: string[], files: Set<string>) {
+  const rows = await ctx.sql<{ kind: string; sources: string[] }[]>`
+    select kind, sources from derived_items
+    where book_id = any(${bookIds}::uuid[]) and kind in (${TRANSCRIPT}, ${READ_ALONG})`;
+  return rows.filter((r) => r.sources.length && r.sources.every((s) => files.has(s)));
+}
+
+/**
+ * What others get along with one file of a book when they get to see it: a transcript or read-along of it that needs
+ * nothing else that they don't have.
+ */
+export async function alongWithFile(ctx: PersonCtx, bookId: string, editionId: string) {
+  const rows = await ctx.sql<{ id: string }[]>`
+    select e.id from editions e
+    where e.book_id = ${bookId}::uuid and (e.id = ${editionId}::uuid or ${openToAll(ctx, 'e')})`;
+  const made = (await madeForFiles(ctx, [bookId], new Set(rows.map((r) => r.id)))).filter((r) =>
+    r.sources.includes(editionId),
+  );
+  return {
+    ...(made.some((r) => r.kind === TRANSCRIPT) ? { transcript: true } : {}),
+    ...(made.some((r) => r.kind === READ_ALONG) ? { readAlong: true } : {}),
+  };
 }
 
 /** The editions of a book in the library. */
@@ -762,7 +836,7 @@ export async function stateOfBooks(ctx: PersonCtx, ids: string[]): Promise<Map<s
       b.access_version,
       array(select concat_ws(' ', e.id, e.access_version, e.shared_at is not null, e.hidden_at is not null,
           (select md5(string_agg(concat_ws(' ', f.id, f.replaced_at is not null), ',' order by f.id))
-            from files f where f.edition_id = e.id))
+            from files f where f.edition_id = e.id and ${showsFile(ctx, 'f', 'e', 'b')}))
         from editions e where e.book_id = b.id and ${showsEdition(ctx, 'e')} order by e.id) as editions,
       array(select concat_ws(' ', i.id, (select string_agg(v.id::text, ' ' order by v.version) from derived_versions v where v.item_id = i.id))
         from derived_items i where i.book_id = b.id and ${showsDerived(ctx, 'i')} order by i.id) as items

@@ -15,7 +15,7 @@ import { pipeline } from 'node:stream/promises';
 import type postgres from 'postgres';
 import type { StorageStatus } from '@carrel/shared';
 import type { AppCtx, Ctx, PersonCtx, SystemCtx } from './context.js';
-import { canSeeEdition, checkRunsServer } from './access.js';
+import { canSeeEdition, checkRunsServer, showsFile } from './access.js';
 import { FileMoves } from './file-moves.js';
 import { absInLibrary, holdBookOf, lockBooks } from './library.js';
 import { Bucket } from '../lib/s3.js';
@@ -100,7 +100,7 @@ export async function storedFile(ctx: Ctx, id: string): Promise<StoredFile | nul
   >`
     select f.id, f.name, f.mime, f.sha256, f.size_bytes, f.object_key, f.rel_path, b.folder
     from files f join editions e on e.id = f.edition_id join books b on b.id = e.book_id
-    where f.id = ${id}::uuid and ${canSeeEdition(ctx, 'e')}`;
+    where f.id = ${id}::uuid and ${canSeeEdition(ctx, 'e')} and ${showsFile(ctx, 'f', 'e', 'b')}`;
   if (!f) return null;
   return {
     id: f.id,

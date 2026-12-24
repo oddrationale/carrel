@@ -86,6 +86,32 @@ export const EDITION_SHARING: Record<EditionSharing, { label: string; done: stri
   show: { label: 'Show to everyone here', done: 'Everyone here sees it now.' },
 };
 
+/**
+ * What to say once one file's sharing is changed. `hiddenBy` is who the file that came back says hides it, which may
+ * have happened since it was looked at.
+ */
+export function editionSharingDone(
+  what: EditionSharing,
+  hiddenBy?: string,
+  /** Who sees the book */
+  seenBy?: 'everyone' | 'you',
+): string {
+  if (what === 'share' && hiddenBy !== undefined)
+    return `“${hiddenBy}” sees it now. Nobody else does until they show it.`;
+  if (what === 'show' && seenBy === 'you')
+    return 'It isn’t hidden any more. Others see it once you share the book.';
+  return EDITION_SHARING[what].done;
+}
+
+/** Why a book can't be shared: others would find nothing of its own to open in it. */
+export const NOTHING_TO_SHARE = {
+  no_files: 'There are no files in this book, so others would find nothing in it.',
+  all_hidden:
+    'No file of this book that Carrel can open is shown to others, so they would find nothing to open in it. Show one first.',
+  cannot_open:
+    'Carrel can’t open any file of this book, so others would find nothing in it. Add an EPUB, PDF or audiobook first.',
+} as const;
+
 /** In a list, of a shared book: that some of the files added to it aren't shared yet. */
 export const onlyYouLine = (files: number): string =>
   files === 1 ? '1 file: only you see it' : `${files} files: only you see them`;
@@ -279,7 +305,11 @@ export async function shareMany(
     stopped = () => false,
     giveUpAfter = GIVE_UP_MS,
   }: {
-    send: (bookIds: string[]) => Promise<{ failed: string[] }>;
+    /**
+     * `givenUp` says that these were reported as left, because no answer came in time: from then on nothing of theirs
+     * may be written any more.
+     */
+    send: (bookIds: string[], givenUp: () => boolean) => Promise<{ failed: string[] }>;
     isGone: (error: unknown) => boolean;
     onProgress?: (done: number) => void;
     stopped?: () => boolean;
@@ -295,11 +325,20 @@ export async function shareMany(
   let error: unknown;
   while (queue.length && !stopped()) {
     const ids = queue[0]!;
+    let late = false;
     try {
-      const failed = new Set((await inTime(send(ids), giveUpAfter)).failed);
+      const failed = new Set(
+        (
+          await inTime(
+            send(ids, () => late),
+            giveUpAfter,
+          )
+        ).failed,
+      );
       for (const id of ids) (failed.has(id) ? left : done).push(id);
       queue.shift();
     } catch (e) {
+      late = true;
       if (!isGone(e)) {
         error = e;
         break;

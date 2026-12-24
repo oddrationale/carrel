@@ -1,22 +1,35 @@
 import { placeInBook, type BookSummary, type CatalogBook, type PlaceInBook } from '@carrel/client';
 
-import type { Phone } from './phone';
+import type { Asked, Phone } from './phone';
 
-/** Of each book on this phone. (Of other books the server knows, not the phone.) */
+/**
+ * Of each book on this phone. (Of other books the server knows, not the phone.) `beside`: only those that the answer
+ * to that can be without.
+ */
 export function placesHere(
-  phone: Pick<Phone, 'downloads' | 'withPlaces'>,
+  phone: Pick<Phone, 'downloads' | 'withPlaces' | 'isNewTo'>,
+  beside?: Asked,
 ): Map<string, PlaceInBook> {
   const places = new Map<string, PlaceInBook>();
   for (const book of phone.downloads.books()) {
-    const place = placeInBook(phone.withPlaces(book).editions);
+    const { editions } = phone.withPlaces(book);
+    const place = placeInBook(
+      beside
+        ? editions.map((e) => {
+            const { progress, ...unread } = e;
+            return progress && !phone.isNewTo(beside, progress) ? unread : e;
+          })
+        : editions,
+    );
     if (place) places.set(book.id, place);
   }
   return places;
 }
 
 /**
- * The books to go on with, the last opened first: those that the server named, if it did, and those on this phone.
- * The newer place counts, wherever it is from. Only books that are in the library.
+ * The books to go on with, the last opened first. Those are the ones that the server named: it also knows what was
+ * finished elsewhere. What it couldn't know (`here`, by `placesHere` beside its answer) counts too, when it is newer.
+ * Without an answer it goes by all places on this phone. Only books that are in the library.
  */
 export function booksToContinue(
   library: readonly CatalogBook[],

@@ -87,9 +87,15 @@ export function useFirstTimeZone() {
 }
 
 export function useLibraryHome() {
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'library-home'], queryFn: () => client.libraryHome() });
+  return useQuery({
+    queryKey: [key, 'library-home'],
+    queryFn: async () => {
+      const asked = phone.asking();
+      return { ...(await client.libraryHome()), asked };
+    },
+  });
 }
 
 /**

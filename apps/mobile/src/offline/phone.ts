@@ -204,6 +204,16 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     get unsent() {
       return placeFile.unsent;
     },
+    /** Before the server is asked for something that goes by places. */
+    asking: (): Asked => ({ moment: clock.now(), waiting: placeFile.waiting() }),
+    /**
+     * Whether the answer to that can be without this place: it wasn't sent yet, or was only reached after that. It
+     * stays so once the place has been sent, until there is another answer.
+     */
+    isNewTo: ({ moment, waiting }: Asked, { editionId, updatedAt }: Progress): boolean =>
+      waiting.has(editionId) ||
+      placeFile.waiting().has(editionId) ||
+      Date.parse(updatedAt) >= clock.timeOf(moment),
     /** Asks for a book. What is on the phone follows the answer. */
     async book(client: Pick<Asks, 'book'>, id: string): Promise<BookDetail> {
       let book: BookDetail;
@@ -279,6 +289,12 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
       return userId === null || removeAll(disk, userId, before);
     },
   };
+}
+
+/** When the server was asked something, and which editions had a place then that it didn't have yet. */
+export interface Asked {
+  moment: Moment;
+  waiting: ReadonlySet<string>;
 }
 
 /** (The one who has to sign in again asks nothing.) */

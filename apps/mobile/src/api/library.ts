@@ -15,6 +15,7 @@ import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import type { CatalogState } from '@/offline/catalog';
 import { useOffline } from '@/offline/hooks';
 import { booksToContinue, placesHere } from '@/offline/library';
+import type { Asked } from '@/offline/phone';
 import { useSession } from '@/session/SessionProvider';
 
 import {
@@ -67,14 +68,14 @@ export function useAway(): boolean {
   return useSyncExternalStore(catalog.subscribe, () => catalog.reachable === false);
 }
 
-/** Where they are in the books on this phone. Looked up again when the screen comes back. */
-function usePlacesOfBooks() {
+/** Where they are in the books on this phone. Looked up again when the screen comes back. (See `placesHere`.) */
+function usePlacesOfBooks(beside?: Asked) {
   const { phone } = useSession();
   const { revision } = useOffline();
   const [seen, again] = useState(0);
   useFocusEffect(useCallback(() => again((n) => n + 1), []));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => placesHere(phone), [phone, revision, seen]);
+  return useMemo(() => placesHere(phone, beside), [phone, beside, revision, seen]);
 }
 
 type Home = Omit<LibraryHome, 'needsLookCount'> & Partial<Pick<LibraryHome, 'needsLookCount'>>;
@@ -83,8 +84,8 @@ type Home = Omit<LibraryHome, 'needsLookCount'> & Partial<Pick<LibraryHome, 'nee
 export function useHome() {
   const { lists, state } = useLibraryLists();
   const home = useLibraryHome();
-  const here = usePlacesOfBooks();
   const asked = home.data;
+  const here = usePlacesOfBooks(asked?.asked);
   const data = useMemo((): Home | undefined => {
     if (!lists) return asked;
     const toContinue = booksToContinue(state.library!.books, asked?.continue, here);

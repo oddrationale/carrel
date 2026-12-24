@@ -19,7 +19,7 @@ export function ServerEvents() {
   const { session, client, phone } = useSession();
   const qc = useQueryClient();
   const key = queryKeyOf(session);
-  const invalidateLibrary = useInvalidateLibrary();
+  const invalidateLibrary = useInvalidateLibrary('server');
   const active = useForeground();
   useFirstTimeZone();
 
@@ -62,6 +62,8 @@ export function ServerEvents() {
         headers: { ...LEVEL_HEADERS, ...client.authHeaders() },
         // Signed out from elsewhere: asking anything through the client brings the sign-in screen.
         onRefused: () => void client.me().catch(() => {}),
+        // The library says so when the server can't be reached.
+        onLost: () => phone.catalog.refreshNow(),
         // After a reconnect, catch up on anything missed.
         onOpen: () => {
           // The server is there again: what waits on the phone can go, and downloads go on.

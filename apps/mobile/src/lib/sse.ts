@@ -14,6 +14,8 @@ export function openEventStream(
   onEvent: (type: string, data: string) => void,
   opts: {
     onOpen?: () => void;
+    /** It was open, and isn't any more. */
+    onLost?: () => void;
     /** The sign-in it was opened with doesn't work (any more). */
     onRefused?: () => void;
     headers?: Record<string, string>;
@@ -81,6 +83,7 @@ export function openEventStream(
       if (x.readyState === 4) {
         read();
         if (x.status === 401) opts.onRefused?.();
+        if (opened) opts.onLost?.();
         schedule(x.status === 401 ? 60_000 : delay);
         delay = Math.min(delay * 2, 30_000);
       }

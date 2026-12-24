@@ -438,14 +438,18 @@ export function useInvalidateStudy() {
     );
 }
 
-/** Invalidate the library lists (home, books, search, book pages). */
-export function useInvalidateLibrary() {
+/**
+ * Invalidate the library lists (home, books, search, book pages). `by`: who changed something. The server can say so
+ * many times in a row, while books are being added.
+ */
+export function useInvalidateLibrary(by: 'here' | 'server' = 'here') {
   const qc = useQueryClient();
   const key = useKey();
   const { phone } = useSession();
   return () => {
     // (Also the copy to look through without a connection.)
-    phone.catalog.refresh();
+    if (by === 'here') phone.catalog.refreshNow();
+    else phone.catalog.refresh();
     return Promise.all(
       [
         'library-home',

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/oddrationale/carrel/compare/v0.12.0...v0.12.1) (2026-12-24)
+
+
+### Fixed
+
+* A reading place counts from when you moved, and is sent again if it couldn't be saved ([#195](https://github.com/oddrationale/carrel/issues/195)) ([5836542](https://github.com/oddrationale/carrel/commit/58365423b3d2001efbee8b63c9b95fea4300ce2b))
+
 ## [0.12.0](https://github.com/oddrationale/carrel/compare/v0.11.0...v0.12.0) (2026-12-24)
 
 

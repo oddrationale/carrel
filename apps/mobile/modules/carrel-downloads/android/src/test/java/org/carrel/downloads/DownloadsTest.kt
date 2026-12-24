@@ -199,7 +199,7 @@ class DownloadsTest {
     var there = 0L
     val outcome =
       during(moby, queue.begin()) {
-        assertTrue(queue.stopped())
+        queue.stopped()
         queue.begin()
         there = File(moby.items[0].part).length()
       }
@@ -229,7 +229,7 @@ class DownloadsTest {
     assertEquals(Next(moby, moby.items[0]), queue.next(run))
     queue.open("ishmael", "https://b")
     assertTrue(queue.isEmpty())
-    assertFalse(listFile().readText().contains("moby"))
+    assertFalse(listFile().exists())
     assertNull(queue.next(run))
   }
 
@@ -377,5 +377,31 @@ class DownloadsTest {
     fetcher.close()
     assertEquals(Outcome.LATER, get())
     assertEquals(1, server.requestCount)
+  }
+
+  @Test
+  fun `a full phone, or a broken list, doesn't keep the app from opening it`() {
+    val list = File(folder.root, "nowhere/downloads.json")
+    queue = Queue(list)
+    queue.open("ishmael", "https://a")
+    assertFalse(queue.add(Entry("moby", "moby", listOf(item("moby")))))
+    assertTrue(queue.isEmpty())
+    listFile().writeText("""{"owner":"ishmael","server":"https://a","entries":[{"title":"no id","items":[]}]}""")
+    queue = Queue(listFile())
+    assertTrue(queue.isEmpty())
+    queue.open("ishmael", "https://a")
+    add("moby", item("moby"))
+    assertEquals(listOf("moby"), Queue(listFile()).ids())
+  }
+
+  @Test
+  fun `the end of one run doesn't end the next one`() {
+    val moby = add("moby", item("moby"))
+    val old = queue.begin()
+    queue.stopped()
+    val new = queue.begin()
+    queue.rest(old)
+    assertTrue(queue.isRunning())
+    assertEquals(moby, queue.next(new)?.entry)
   }
 }

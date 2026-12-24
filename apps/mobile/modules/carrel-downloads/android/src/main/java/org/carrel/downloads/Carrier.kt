@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
@@ -36,8 +37,11 @@ class Carrier private constructor(private val context: Context) {
     get() = settings.getBoolean(WIFI_ONLY, false)
     @Synchronized set(value) {
       if (value == wifiOnly) return
-      settings.edit().putBoolean(WIFI_ONLY, value).apply()
-      if (!queue.isEmpty()) schedule()
+      settings.edit().putBoolean(WIFI_ONLY, value).commit()
+      if (queue.isEmpty()) return
+      // (First of all the one that may use anything: Android can refuse the next one, and then this waits.)
+      if (value) end()
+      schedule()
     }
 
   /** Who is signed in, and where. What is on its way for them goes on; what is someone else's goes. */
@@ -114,7 +118,11 @@ class Carrier private constructor(private val context: Context) {
   /** The queue was emptied: no sign-in, and no job. */
   private fun drop() {
     vault.clear()
-    // (What is added from here on needs a job of its own.)
+    end()
+  }
+
+  /** Nothing is fetched any more, until there is another job. */
+  private fun end() {
     queue.stopped()
     job?.breakOff()
     context.getSystemService(JobScheduler::class.java).cancel(JOB)
@@ -126,12 +134,13 @@ class Carrier private constructor(private val context: Context) {
 
   /** Only possible while the app is on the screen. A job that is there already is replaced. */
   private fun schedule(): Boolean {
-    // Any network that is meant to reach further: one at home without the internet will do, and so will a VPN.
+    // Any network that is meant to reach further: one at home without the internet will do, and so will a VPN,
+    // which also says what is under it.
     val network =
       NetworkRequest.Builder()
         .clearCapabilities()
         .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        .apply { if (wifiOnly) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
+        .apply { if (wifiOnly) WIFI.forEach(::addTransportType) }
         .build()
     val info =
       JobInfo.Builder(JOB, ComponentName(context, DownloadJob::class.java))
@@ -153,8 +162,18 @@ class Carrier private constructor(private val context: Context) {
   companion object {
     const val TAG = "CarrelDownloads"
     private const val JOB = 286_001
+    /** (A cable costs nothing either.) */
+    private val WIFI =
+      listOf(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_ETHERNET)
     private const val WIFI_ONLY = "wifiOnly"
     @Volatile private var only: Carrier? = null
+
+    /** Whether the app itself is on one of these now. */
+    fun isOnWifi(context: Context): Boolean {
+      val networks = context.getSystemService(ConnectivityManager::class.java)
+      val now = networks.getNetworkCapabilities(networks.activeNetwork) ?: return false
+      return WIFI.any(now::hasTransport)
+    }
 
     fun of(context: Context): Carrier =
       only

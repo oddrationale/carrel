@@ -59,6 +59,10 @@ jobs:
     permissions:
       contents: write
       packages: write
+      # To see whether CI passed on the release pull request.
+      actions: read
+      checks: read
+      pull-requests: read
     with:
       version: ${{ needs.release-please.outputs.version }}
       ref: ${{ needs.release-please.outputs.sha }}

@@ -4,7 +4,7 @@ name: Main health
 
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] only looks at main's own runs, and runs nothing from them
-    workflows: [CI, Release PR]
+    workflows: [CI, Release PR, CI without caches]
     types: [completed]
     branches: [main]
 
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   tell:
     if: >-
-      contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event) &&
+      contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event.workflow_run.event) &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       contains(fromJSON('["success", "failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-24.04
@@ -37,9 +37,9 @@ jobs:
     steps:
       - run: |
           set -euo pipefail
-          # A re-run of an older commit mustn't clear a newer failure.
+          # A re-run of an older commit mustn't clear a newer failure. (CI skips the commit of a release.)
           latest="$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs?branch=main&status=completed&per_page=50" \
-            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | select(.conclusion != "cancelled")][0].id')"
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch") | select(.conclusion != "cancelled" and .conclusion != "skipped")][0].id')"
           [ "$RUN" = "$latest" ] || exit 0
           title="$WORKFLOW fails on main"
           open="$(gh issue list --state open --label 'main: red' --json number,title \

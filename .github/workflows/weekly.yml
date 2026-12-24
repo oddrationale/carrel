@@ -1,0 +1,18 @@
+# All of CI once a week without any cache of GitHub Actions, on main. The other runs take tools, image layers
+# and passed browser tests from caches, which could hide that something no longer builds or passes from
+# scratch, as a release does. When it fails, main-health.yml opens an issue.
+name: CI without caches
+
+on:
+  schedule:
+    - cron: '17 8 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      uncached: true

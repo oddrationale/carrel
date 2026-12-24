@@ -1,5 +1,6 @@
 # Builds and publishes a release. release-please.yml calls it when the release pull request was merged:
-#   - runs CI once more on exactly the released commit,
+#   - runs CI on exactly the released commit, unless it is certain that CI passed on the same files on the
+#     release pull request (apps/admin/src/release/proven.ts),
 #   - builds the server image for amd64 and arm64, pushes it to ghcr.io/oddrationale/carrel as <version>, and
 #     starts a server and a worker from the pushed image on both,
 #   - builds the Android APK signed with the release key, and
@@ -35,20 +36,18 @@ env:
   VERSION: ${{ inputs.version }}
 
 jobs:
-  ci:
+  # Whether all of CI passed on exactly these files already, on the release pull request.
+  proven:
     if: inputs.version != ''
-    uses: ./.github/workflows/ci.yml
-    with:
-      ref: ${{ inputs.ref }}
-
-  image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 5
     permissions:
       contents: read
-      packages: write
+      actions: read
+      checks: read
+      pull-requests: read
     outputs:
-      digest: ${{ steps.build.outputs.digest }}
+      passed: ${{ steps.look.outputs.passed }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,33 +59,77 @@ jobs:
         uses: ./.github/actions/released-commit
         with:
           commit: ${{ inputs.ref }}
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          cache-image: false
-      - if: inputs.version != ''
+      - id: look
+        run: node apps/admin/src/release/proven.ts "$COMMIT"
+        env:
+          COMMIT: ${{ inputs.ref }}
+          GH_TOKEN: ${{ github.token }}
+
+  # Otherwise, and whenever that isn't certain, it runs here.
+  ci:
+    needs: proven
+    if: ${{ !cancelled() && inputs.version != '' && needs.proven.outputs.passed != 'true' }}
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.ref }}
+
+  # Each on its own processor, without a cache. A dry run tries the image instead of pushing it.
+  image-amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: &pushes
+      contents: read
+      packages: write
+    outputs: &digest
+      digest: ${{ steps.build.outputs.digest }}
+    steps: &build-image
+      - *checkout
+      - *released
+      - &login
+        if: inputs.version != ''
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: A released image is never replaced
-        if: inputs.version != ''
-        run: |
-          if result="$(docker buildx imagetools inspect "$IMAGE:$VERSION" 2>&1)"; then
-            echo "::error::$IMAGE:$VERSION exists already. Release the next version instead."
-            exit 1
-          fi
-          grep -Eqi 'not found|manifest unknown' <<<"$result" || { echo "::error::Cannot check the image tag"; exit 1; }
       - id: build
         uses: ./.github/actions/build-image
         with:
-          platforms: linux/amd64,linux/arm64
-          push: ${{ inputs.version != '' }}
-          tags: ${{ format('ghcr.io/{0}:{1}', github.repository, inputs.version || 'dry-run') }}
+          push-to: ${{ inputs.version != '' && format('ghcr.io/{0}', github.repository) || '' }}
+          load: ${{ inputs.version == '' }}
+          tags: ${{ inputs.version == '' && 'carrel:dry-run' || '' }}
           labels: |
             org.opencontainers.image.version=${{ inputs.version || '0.0.0-dev' }}
             org.opencontainers.image.revision=${{ inputs.ref || github.sha }}
           version: ${{ inputs.version || '0.0.0-dev' }}
+      - if: inputs.version == ''
+        run: scripts/ci/try-image.sh carrel:dry-run
+
+  image-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions: *pushes
+    outputs: *digest
+    steps: *build-image
+
+  # Both under one name: <version>.
+  image:
+    if: inputs.version != ''
+    needs: [image-amd64, image-arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: *pushes
+    outputs:
+      digest: ${{ steps.join.outputs.digest }}
+    steps:
+      - *checkout
+      - *released
+      - *login
+      - id: join
+        run: scripts/ci/join-image.sh "$IMAGE" "$VERSION" "$AMD64" "$ARM64"
+        env:
+          AMD64: ${{ needs.image-amd64.outputs.digest }}
+          ARM64: ${{ needs.image-arm64.outputs.digest }}
 
   # What was pushed starts, on both kinds of processor.
   try:
@@ -105,11 +148,7 @@ jobs:
     steps:
       - *checkout
       - *released
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - *login
       - run: scripts/ci/try-image.sh "$IMAGE@$DIGEST"
 
   apk:
@@ -120,7 +159,7 @@ jobs:
       - *released
       - uses: ./.github/actions/setup
         with:
-          tools: node pnpm vp java android-sdk
+          tools: node pnpm vp java # and the Android SDK that the runner has
       - name: Android SDK packages
         run: mise run setup:android
         env:
@@ -143,8 +182,14 @@ jobs:
 
   # A fresh runner, no checkout, dependencies or caches. Only this step receives the key.
   sign:
-    if: github.ref == 'refs/heads/main' && inputs.version != ''
-    needs: [ci, image, try, apk]
+    # `ci` may only be left out when it is certain that it passed. Without `!cancelled()` a job is skipped
+    # when one before it was, so everything is named here.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && inputs.version != '' &&
+      needs.image.result == 'success' && needs.try.result == 'success' && needs.apk.result == 'success' &&
+      (needs.ci.result == 'success' || (needs.ci.result == 'skipped' &&
+      needs.proven.result == 'success' && needs.proven.outputs.passed == 'true'))
+    needs: [proven, ci, image, try, apk]
     environment: signing
     permissions: {}
     runs-on: ubuntu-24.04
@@ -181,6 +226,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.sign.result == 'success' }}
     needs: [image, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -199,11 +245,7 @@ jobs:
         with:
           name: apk
           path: dist-apk
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - *login
       - name: Notes and release.json
         run: |
           test "$(git rev-parse HEAD)" = "$COMMIT"

@@ -585,18 +585,49 @@ it('the rules on GitHub ask for the jobs that exist', () => {
   expect(rules.bypass_actors).toEqual([]);
 });
 
-it('the check "test" passes only when every part of the tests ran and passed', () => {
-  const jobs = new Map(
-    read('.github/workflows/ci.yml')
+/** The jobs of a workflow, each as its text. */
+const jobsOf = (workflow: string) =>
+  new Map(
+    read(`.github/workflows/${workflow}.yml`)
       .split('\njobs:\n')[1]!
-      .split(/^(?= {2}[a-z-]+:$)/m)
-      .map((text) => [/^ {2}([a-z-]+):$/m.exec(text)?.[1] ?? '', text] as const),
+      .split(/^(?= {2}[a-z0-9-]+:$)/m)
+      .map((text) => [/^ {2}([a-z0-9-]+):$/m.exec(text)?.[1] ?? '', text] as const),
   );
+/** A job's own `if`, on one line. */
+const conditionOf = (job: string) =>
+  /^ {4}if: (?:&\S+ )?(?:>-\n((?: {6}.*\n)+)|(?:\$\{\{ )?(.*?)(?: \}\})?\n)/m
+    .exec(job)
+    ?.slice(1)
+    .find(Boolean)!
+    .trim()
+    .replace(/\s+/g, ' ');
+
+/**
+ * Works out a condition of GitHub’s. What the conditions here use means the same in JavaScript, except that
+ * a name can have a `-` in it and what is missing is empty.
+ */
+function decide(condition: string, facts: Record<string, unknown>, cancelled = false): boolean {
+  const lookUp = (path: string) =>
+    path.split('.').reduce<unknown>((o, key) => (o as Record<string, unknown>)?.[key], facts) ?? '';
+  const js = condition
+    .replaceAll(/'[^']*'|\b(?:github|inputs|needs)(?:\.[\w-]+)+/g, (m) =>
+      m.startsWith("'") ? m : JSON.stringify(lookUp(m)),
+    )
+    .replaceAll('cancelled()', String(cancelled))
+    .replaceAll('always()', 'true');
+  // eslint-disable-next-line typescript/no-implied-eval
+  return !!new Function('startsWith', `return (${js})`)((text: string, start: string) =>
+    text.startsWith(start),
+  );
+}
+
+it('the check "test" passes only when every part of the tests ran and passed', () => {
+  const jobs = jobsOf('ci');
   const parts = [...jobs.keys()].filter((name) => name.startsWith('test-'));
   expect(parts).toEqual(['test-server', 'test-others']);
   const gate = jobs.get('test')!;
   // GitHub takes a required check that was skipped for one that passed.
-  expect(gate).toContain('\n    if: always()\n');
+  expect(conditionOf(gate)).toMatch(/^always\(\) && \(/);
   expect(gate).toContain(`\n    needs: [${parts.join(', ')}]\n`);
   const results = [...gate.matchAll(/^ {10}([A-Z]+): \$\{\{ needs\.([a-z-]+)\.result \}\}$/gm)];
   expect(results.map((r) => r[2])).toEqual(parts);
@@ -604,7 +635,7 @@ it('the check "test" passes only when every part of the tests ran and passed', (
     results.map((r) => `[ "$${r[1]}" = success ]`).join(' && '),
   );
   for (const [name, text] of jobs)
-    if (REQUIRED.includes(name) && name !== 'test') expect(text).not.toMatch(/^ {4}(if|needs):/m);
+    if (REQUIRED.includes(name) && name !== 'test') expect(text).not.toMatch(/^ {4}needs:/m);
 
   // A part that is left out would leave its test files out without a word.
   const server = jobs.get('test-server')!;
@@ -616,6 +647,100 @@ it('the check "test" passes only when every part of the tests ran and passed', (
   expect(jobs.get('test-others')).toContain(
     "--filter './apps/*' --filter './packages/*' --filter '!@carrel/server' test\n",
   );
+});
+
+it('CI skips only the commit of a release on main, which release.yml looks after', () => {
+  const jobs = [...jobsOf('ci')].filter(([name]) => name && name !== 'fingerprint');
+  const first = conditionOf(jobs[0]![1])!;
+  const commit = (message: string, username = 'github-actions[bot]') => ({
+    message,
+    author: { username },
+  });
+  const release = commit('chore(main): release 0.4.0 (#5)\n\nText');
+  const push = (head_commit: unknown, inputs = {}) => ({
+    github: { event_name: 'push', event: { head_commit } },
+    inputs,
+  });
+  for (const [name, text] of jobs) {
+    const own = conditionOf(text)!;
+    // YAML's alias for the first job's.
+    const condition = own === '*not-a-release' ? first : own;
+    const runs = (facts: Record<string, unknown>) => decide(condition, facts);
+    expect(runs(push(release)), name).toBe(false);
+    // The same event, but release.yml or the weekly run asks for it.
+    expect(runs(push(release, { ref: 'c'.repeat(40) })), name).toBe(true);
+    expect(runs(push(commit('feat: Shelves'))), name).toBe(true);
+    expect(runs(push(commit(release.message, 'somebody'))), name).toBe(true);
+    // A skipped check counts as passed on a pull request.
+    for (const event_name of ['pull_request', 'workflow_dispatch', 'schedule'])
+      expect(runs({ github: { event_name, event: { head_commit: release } }, inputs: {} })).toBe(
+        true,
+      );
+  }
+});
+
+it('a release is signed and published only when everything before it passed', () => {
+  const jobs = jobsOf('release');
+  const needs = (name: string) =>
+    /^ {4}needs: \[?(.+?)\]?$/m.exec(jobs.get(name)!)![1]!.split(', ');
+  const main = { ref: 'refs/heads/main' };
+  const inputs = { version: '0.4.0', ref: 'c'.repeat(40) };
+  type Results = Record<string, { result: string; outputs?: { passed: string } }>;
+  const run = (name: string, results: Results, changes = {}, cancelled = false) => {
+    // GitHub only knows the results of what a job names in `needs`.
+    expect(Object.keys(results).toSorted()).toEqual(needs(name).toSorted());
+    const facts = { github: main, inputs, needs: results, ...changes };
+    return decide(conditionOf(jobs.get(name)!)!, facts, cancelled);
+  };
+  const ok = { result: 'success' };
+  const passed = { result: 'success', outputs: { passed: 'true' } };
+  const unsure = { result: 'success', outputs: { passed: '' } };
+  const bad = ['failure', 'cancelled', 'skipped'].map((result) => ({ result }));
+
+  // All of CI runs unless it is certain that it passed, also when the job that finds out broke.
+  expect(run('ci', { proven: passed })).toBe(false);
+  for (const proven of [unsure, ...bad]) expect(run('ci', { proven })).toBe(true);
+  expect(run('ci', { proven: unsure }, { inputs: {} })).toBe(false);
+
+  const skipped = { result: 'skipped' };
+  const built = { image: ok, try: ok, apk: ok };
+  expect(run('sign', { ...built, proven: passed, ci: skipped })).toBe(true);
+  for (const proven of [unsure, ...bad]) {
+    expect(run('sign', { ...built, proven, ci: ok })).toBe(true);
+    for (const ci of bad) expect(run('sign', { ...built, proven, ci })).toBe(false);
+  }
+  for (const ci of [{ result: 'failure' }, { result: 'cancelled' }])
+    expect(run('sign', { ...built, proven: passed, ci })).toBe(false);
+  const all: Results = { ...built, proven: passed, ci: skipped };
+  for (const part of Object.keys(built))
+    for (const result of bad) expect(run('sign', { ...all, [part]: result })).toBe(false);
+  expect(run('sign', all, {}, true)).toBe(false);
+  expect(run('sign', all, { inputs: {} })).toBe(false);
+  expect(run('sign', all, { github: { ref: 'refs/heads/other' } })).toBe(false);
+
+  expect(run('publish', { image: ok, sign: ok })).toBe(true);
+  expect(run('publish', { image: ok, sign: ok }, {}, true)).toBe(false);
+  for (const result of bad) {
+    expect(run('publish', { image: ok, sign: result })).toBe(false);
+    expect(run('publish', { image: result, sign: ok })).toBe(false);
+  }
+});
+
+it('a release’s image is built without a cache, for both processors, and tried on both', () => {
+  const jobs = jobsOf('release');
+  expect(read('.github/workflows/release.yml')).not.toContain('CI_CACHE');
+  expect(jobs.get('image-amd64')).toContain('runs-on: ubuntu-24.04\n');
+  expect(jobs.get('image-arm64')).toContain('runs-on: ubuntu-24.04-arm\n');
+  expect(jobs.get('image-arm64')).toContain('steps: *build-image\n');
+  expect(jobs.get('try')).toContain('runner: [ubuntu-24.04, ubuntu-24.04-arm]\n');
+  expect(jobs.get('try')).toContain('needs: image\n');
+});
+
+it('main’s health is told by every workflow that runs on it', () => {
+  const health = read('.github/workflows/main-health.yml');
+  const watched = /workflows: \[(.+)\]/.exec(health)![1]!.split(', ');
+  const name = (file: string) => /^name: (.+)$/m.exec(read(`.github/workflows/${file}.yml`))![1];
+  expect(watched).toEqual(['ci', 'release-please', 'weekly'].map(name));
 });
 
 it('looks for the release pull request under the name release-please gives it', () => {

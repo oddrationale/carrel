@@ -1,19 +1,16 @@
-# The same steps for CI (build and try the image) and for a release (build for both platforms and push).
+# The same steps for CI (build and try the image) and for a release (build on each processor and push).
 name: Build the server image
-description: Build the Docker image with the build cache of GitHub Actions
+description: Build the Docker image for the runner's own processor, with the build cache of GitHub Actions
 inputs:
-  platforms:
-    description: Platforms to build for
-    default: linux/amd64
-  push:
-    description: Push the image to its registry
-    default: 'false'
+  push-to:
+    description: Push the image to this repository without a tag, only findable by its digest
+    default: ''
   load:
     description: Load the image into the runner's Docker
     default: 'false'
   tags:
     description: Image tags, one per line
-    required: true
+    default: ''
   labels:
     description: Image labels, one per line
     default: ''
@@ -35,8 +32,7 @@ runs:
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
         context: .
-        platforms: ${{ inputs.platforms }}
-        push: ${{ inputs.push }}
+        outputs: ${{ inputs.push-to && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', inputs.push-to) || '' }}
         load: ${{ inputs.load }}
         tags: ${{ inputs.tags }}
         labels: ${{ inputs.labels }}

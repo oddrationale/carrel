@@ -289,7 +289,8 @@ describe('adding to a book that someone shares', () => {
     await finds(asOwner, library.other);
     const before = await everything(ids.other);
     const sent = await sendEpub(asOther, 'Mine alone');
-    const text = await agentSays(other, 'add_edition', {
+    const text = await agentSays(other, 'add_book', {
+      origin: 'made',
       book_id: library.other,
       files: [{ upload_id: sent }],
       title: 'Mine alone',

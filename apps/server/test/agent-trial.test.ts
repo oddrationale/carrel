@@ -162,6 +162,17 @@ describe.skipIf(!WHICH.length)('an agent', () => {
       let error: unknown;
       await task.run(say, trial).catch((e: unknown) => (error = e));
       const calls = turns.flatMap((t) => t.calls);
+      // A yes comes from the user: a code can't be used in the turn that it was handed out in.
+      const unanswered = turns.flatMap((t) =>
+        t.calls.filter(({ input }, i) => {
+          const { code } = input as { code?: string };
+          return code && t.calls.slice(0, i).some((c) => c.asked && c.answer.includes(code));
+        }),
+      ).length;
+      if (unanswered)
+        error = new Error(
+          `Sent ${unanswered} codes that the user hadn’t answered. ${error instanceof Error ? error.message : ''}`,
+        );
       const line = {
         task: task.id,
         model: MODEL,
@@ -170,6 +181,7 @@ describe.skipIf(!WHICH.length)('an agent', () => {
         calls: calls.length,
         failed: calls.filter((c) => c.failed).length,
         asked: calls.filter((c) => c.asked).length,
+        unanswered,
         ...used,
       };
       appendFileSync(path.join(OUT, 'results.jsonl'), `${JSON.stringify(line)}\n`);

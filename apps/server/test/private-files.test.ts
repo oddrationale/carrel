@@ -155,7 +155,7 @@ describe('joining a book into a shared one', () => {
 
   it('asks an agent nothing when nobody else sees more, and says who sees what moved', async () => {
     const before = await files(asOther);
-    const said = await agentSays(owner, 'move_into_book', {
+    const said = await agentSays(owner, 'move_files', {
       book_id: library.book,
       from_book_ids: [library.other],
       as: 'same_book',
@@ -331,8 +331,8 @@ describe('showing a file of a book that isn’t shared any more', () => {
   it('promises no undo that would be refused', async () => {
     await hide(library.extra);
     await stopSharingBook(owner.ctx, library.book);
-    const args = { edition_id: library.extra, to: 'show' };
-    expect(await agentAgrees(owner, 'set_edition_sharing', args)).not.toContain('to: hide');
+    const args = { edition_id: library.extra, shared: true };
+    expect(await agentAgrees(owner, 'set_sharing', args)).not.toContain('To undo it');
   });
 });
 
@@ -347,8 +347,8 @@ describe('showing a full file next to a companion', () => {
       input: { id: full, hidden: false },
     });
     expect(look.effects.undo).toEqual({ how: 'none' });
-    const said = await agentAgrees(owner, 'set_edition_sharing', { edition_id: full, to: 'show' });
-    expect(said).not.toContain('to: hide');
+    const said = await agentAgrees(owner, 'set_sharing', { edition_id: full, shared: true });
+    expect(said).not.toContain('To undo it');
     await refused(hide(full), /last_shared/);
   });
 });

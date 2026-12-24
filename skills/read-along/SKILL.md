@@ -25,5 +25,5 @@ It needs a shell with Python 3.9 or newer. If you have no shell here (a chat on 
    - From the first to the last part read aloud, 95% or more is a good result.
    - Missing chapters or a low share mean the editions differ, or only some chapters were transcribed. Tell the user what's missing and ask before adding it.
    - If the script says the text is probably a different version, don't add it unless the user wants it anyway.
-6. **Add it to Carrel.** Get a link with `create_upload_link`, upload `read-along.json`, and call `add_read_along` with both edition ids and the upload id. Leave `cost_usd` out: the transcript already records what was paid.
+6. **Add it to Carrel.** Get a link with `create_upload_link`, upload `read-along.json`, and call `add_transcript_or_read_along` with `kind: read_along`, both edition ids and the upload id. Leave `cost_usd` out: the transcript already records what was paid.
 7. **Answer** with how much is synced and anything that isn't, in a sentence or two. Read-along starts from the headphones button in the reader. Parts that aren't synced play without highlighting.

@@ -78,20 +78,20 @@ describe('the trash', () => {
     expect(words).not.toContain('share');
 
     const said = await agreed('move_to_trash', { book_ids: [library.book] });
-    expect(said).toContain(`restore_from_trash with book_ids: ${short(library.book)}`);
+    expect(said).toContain(`move_to_trash with restore: true and book_ids: ${short(library.book)}`);
     expect(await titles()).toEqual([`${MARK} Days`]);
     expect(await lastChange()).toMatchObject({
       tool: 'move_to_trash',
       summary: `Moved ${NIGHTS} to the trash`,
     });
-    expect(await says('list_trash')).toMatch(
+    expect(await says('list_upkeep', { show: 'trash' })).toMatch(
       /^2 books in the trash.*\n.*Nights.*deleted for good after/,
     );
     expect(await agreed('move_to_trash', { book_ids: [library.book] })).toBe(
       'Already in the trash.',
     );
 
-    await says('restore_from_trash', { book_ids: [library.book] });
+    await says('move_to_trash', { restore: true, book_ids: [library.book] });
     const now = await asOwner('GET', `/books/${library.book}`);
     for (const k of ['title', 'shelves', 'deck', 'furthest', 'derived'])
       expect(now[k], k).toEqual(was[k]);
@@ -115,14 +115,14 @@ describe('the trash', () => {
     expect(items.filter((i: any) => i.tool === 'move_to_trash')).toHaveLength(1);
 
     // Putting it back shares it again, so that is asked first, for all of them; a private book needs no question.
-    const again = await asksFirst('restore_from_trash', both);
+    const again = await asksFirst('move_to_trash', { restore: true, ...both });
     expect(again).toContain(`You share ${NIGHTS}.\nBack in your library, everyone on this server`);
     expect(again).toContain(`Only you see ${DAYS}.`);
-    await says('restore_from_trash', { book_ids: [library.other] });
+    await says('move_to_trash', { restore: true, book_ids: [library.other] });
     expect(await titles()).toEqual([`${MARK} Days`]);
     expect(await titles(asOther)).toEqual([]);
 
-    expect(await agreed('restore_from_trash', { book_ids: [library.book] })).toContain(
+    expect(await agreed('move_to_trash', { restore: true, book_ids: [library.book] })).toContain(
       'everyone on this server sees it again',
     );
     expect(await titles(asOther)).toEqual([`${MARK} Nights`]);
@@ -141,18 +141,33 @@ describe('the trash', () => {
   it.each([
     [
       'move_to_trash',
+      {},
       'now()',
       /Moved 2 books to the trash/,
       /“Lost[^\n]*: it was like that already/,
     ],
-    ['restore_from_trash', 'null', /Put 2 books back/, /“Lost[^\n]*: That book isn’t in the trash/],
-    ['delete_for_good', 'null', /Deleted 2 books for good/, /“Lost[^\n]*: That book isn’t in the/],
-  ])('%s counts only what it did itself', async (tool, meanwhile, summary, left) => {
-    const inTrash = tool !== 'move_to_trash';
+    [
+      'move_to_trash',
+      { restore: true },
+      'null',
+      /Put 2 books back/,
+      /“Lost[^\n]*: That book isn’t in the trash/,
+    ],
+    [
+      'delete_for_good',
+      { what: 'books' },
+      'null',
+      /Deleted 2 books for good/,
+      /“Lost[^\n]*: That book isn’t in the/,
+    ],
+  ])('%s %j counts only what it did itself', async (tool, how, meanwhile, summary, left) => {
+    const inTrash = meanwhile === 'null';
     // (Shared, so that putting them back is asked about too.)
     await ctx.sql`update books set shared_at = now(), deleted_at = ${inTrash ? new Date() : null}`;
     const book_ids = [library.other, library.trashed, library.book];
-    const code = codeIn((await use(await connectAs(owner.writeToken), tool, { book_ids })).text);
+    const code = codeIn(
+      (await use(await connectAs(owner.writeToken), tool, { ...how, book_ids })).text,
+    );
     // The person does the second of the three themselves, right after the first is done.
     await ctx.sql.unsafe(`
       create function meanwhile() returns trigger language plpgsql as $$ begin
@@ -160,7 +175,7 @@ describe('the trash', () => {
       create trigger meanwhile after insert on token_activity for each row execute function meanwhile()`);
     let said = '';
     try {
-      said = await says(tool, { book_ids, code });
+      said = await says(tool, { ...how, book_ids, code });
     } finally {
       await ctx.sql.unsafe('drop function meanwhile cascade');
     }
@@ -179,7 +194,7 @@ describe('the trash', () => {
       insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, deleted_at)
       select ${ids.owner}::uuid, 'Old ' || n, 'old ' || n, 'old ' || n, '', 'Nobody/Old ' || n, '#333', now()
       from generate_series(1, 100) n returning id`;
-    await agreed('delete_for_good', { book_ids: many.map((b) => b.id) });
+    await agreed('delete_for_good', { what: 'books', book_ids: many.map((b) => b.id) });
     const { items } = await asOwner('GET', '/access-tokens/activity');
     const [first, ...names] = items[0].summary.split('\n');
     expect(first).toBe('Deleted 100 books for good');
@@ -190,24 +205,27 @@ describe('the trash', () => {
   it('is emptied book by book, only of what is in it', async () => {
     const dir = await folder(library.trashed);
     expect(existsSync(dir)).toBe(true);
-    const words = await asksFirst('delete_for_good', { book_ids: [library.trashed] });
+    const words = await asksFirst('delete_for_good', {
+      what: 'books',
+      book_ids: [library.trashed],
+    });
     expect(words).toContain(`${LOST} and its places, notes and flashcards are deleted`);
     expect(words).toContain('This can’t be undone.');
 
     // A book in the library is never deleted like this, nor anything else along with it.
     const before = await rows();
-    const mixed = { book_ids: [library.trashed, library.other] };
+    const mixed = { what: 'books', book_ids: [library.trashed, library.other] };
     await expect(agreed('delete_for_good', mixed)).rejects.toThrow('nothing was changed');
-    await expect(agreed('delete_for_good', { book_ids: [library.other] })).rejects.toThrow(
-      'That book isn’t in the trash.',
-    );
+    await expect(
+      agreed('delete_for_good', { what: 'books', book_ids: [library.other] }),
+    ).rejects.toThrow('That book isn’t in the trash.');
     expect(await rows()).toEqual(before);
 
-    expect(await agreed('delete_for_good', { book_ids: [library.trashed] })).toBe(
+    expect(await agreed('delete_for_good', { what: 'books', book_ids: [library.trashed] })).toBe(
       `Deleted ${LOST} for good.`,
     );
     expect(existsSync(dir)).toBe(false);
-    expect(await says('list_trash')).toBe('The trash is empty.');
+    expect(await says('list_upkeep', { show: 'trash' })).toBe('The trash is empty.');
     expect(await lastChange()).toMatchObject({
       tool: 'delete_for_good',
       summary: `Deleted ${LOST} for good`,
@@ -225,7 +243,10 @@ describe('editions', () => {
       edition_id: library.ebook,
       from_chapter: 1,
     });
-    const words = await asksFirst('remove_edition', { edition_id: library.ebook });
+    const words = await asksFirst('delete_for_good', {
+      what: 'edition',
+      edition_id: library.ebook,
+    });
     expect(words).toContain(`“${MARK} Nights” (EPUB, `);
     expect(words).toContain(
       `your reading place in it; its read-along with “${MARK} Nights by ear”; what you have about its chapters, all versions of it: “The first chapter” (Summary)`,
@@ -233,7 +254,7 @@ describe('editions', () => {
     expect(words).toContain('This can’t be undone.');
     expect(words).not.toContain('Everyone else');
 
-    const said = await agreed('remove_edition', { edition_id: library.ebook });
+    const said = await agreed('delete_for_good', { what: 'edition', edition_id: library.ebook });
     expect(said).not.toContain(`edition_id: ${short(library.ebook)}`);
     expect(said).toContain(`edition_id: ${short(library.audiobook)}`);
     const book = await asOwner('GET', `/books/${library.book}`);
@@ -243,16 +264,16 @@ describe('editions', () => {
 
   it('that everyone sees are gone for everyone, and it says so', async () => {
     await shareBook(owner.ctx, library.book);
-    expect(await asksFirst('remove_edition', { edition_id: library.extra })).toContain(
-      'Everyone else on this server sees it now, and loses it with their place in it.',
-    );
+    expect(
+      await asksFirst('delete_for_good', { what: 'edition', edition_id: library.extra }),
+    ).toContain('Everyone else on this server sees it now, and loses it with their place in it.');
   });
 
   it('that are the whole book stay: the book can go to the trash', async () => {
     const { editions } = await asOwner('GET', `/books/${library.other}`);
-    await expect(agreed('remove_edition', { edition_id: editions[0].id })).rejects.toThrow(
-      'only edition. Use move_to_trash',
-    );
+    await expect(
+      agreed('delete_for_good', { what: 'edition', edition_id: editions[0].id }),
+    ).rejects.toThrow('only edition. Use move_to_trash');
   });
 });
 
@@ -279,11 +300,15 @@ describe('what needs a look', () => {
     await look('uncertain_match', same);
     await look('missing_details', { book_id: library.other });
     await look('unreadable', {});
-    const said = await says('list_needs_a_look');
+    const said = await says('list_upkeep', { show: 'needs_a_look' });
     expect(said).toMatch(/^5 things need a look/);
-    expect(said).toContain(`remove_edition with edition_id ${short(library.extra)}`);
-    expect(said).toContain('settle_needs_a_look with same_book');
-    expect(said).toContain('update_book');
+    expect(said).toContain(
+      `delete_for_good with what: edition and edition_id: ${short(library.extra)}`,
+    );
+    expect(said).toContain(
+      `move_files with book_id: ${short(library.book)}, from_book_ids: ${short(library.other)} and as: same_book`,
+    );
+    expect(said).toContain('update_details');
     // The apps are told which copy too, and only for a copy.
     const { items }: { items: { kind: string; editionId?: string }[] } = await asOwner(
       'GET',
@@ -294,36 +319,40 @@ describe('what needs a look', () => {
       ['duplicate', library.extra],
     ]);
 
-    await agreed('remove_edition', { edition_id: library.extra });
-    expect(await says('list_needs_a_look')).toMatch(/^4 things need a look/);
+    await agreed('delete_for_good', { what: 'edition', edition_id: library.extra });
+    expect(await says('list_upkeep', { show: 'needs_a_look' })).toMatch(/^4 things need a look/);
+    const page = await says('list_upkeep', { show: 'needs_a_look', limit: 1, offset: 1 });
+    expect(page).toMatch(/^4 things need a look, 2 to 2 here\./);
+    expect(page).toContain('2 more: call again with offset=2.');
+    expect(page.match(/item_id: /g)).toHaveLength(1);
   });
 
   it('joins two books, and asks first when that changes who sees them', async () => {
     const pair = { book_id: library.other, candidate_book_id: library.book };
     const item_id = await look('uncertain_match', pair);
     await shareBook(owner.ctx, library.book);
-    const all = { share_with_everyone: true };
-    expect(await asksFirst('settle_needs_a_look', { item_id, as: 'same_book', ...all })).toContain(
+    const join = {
+      book_id: library.book,
+      from_book_ids: [library.other],
+      as: 'same_book',
+      share_with_everyone: true,
+    };
+    expect(await asksFirst('move_files', join)).toContain(
       `Everyone here sees “${MARK} Nights”, so they will see “${MARK} Days” too.\nThey can read, listen to and download it.`,
     );
-    await agreed('settle_needs_a_look', { item_id, as: 'same_book', ...all });
+    await agreed('move_files', join);
     expect(await titles()).toEqual([`${MARK} Nights`]);
     expect((await lastChange()).summary).toBe(`Moved ${DAYS} into ${NIGHTS}`);
-    await expect(says('settle_needs_a_look', { item_id, as: 'leave_as_is' })).rejects.toThrow(
-      'settled already',
-    );
+    // The item goes with it.
+    expect(await says('list_upkeep', { show: 'needs_a_look' })).not.toContain('Doubt');
+    await expect(says('settle_needs_a_look', { item_id })).rejects.toThrow('settled already');
   });
 
-  it('never deletes a second copy by joining, and leaves alone what the user wants to keep', async () => {
+  it('leaves alone what the user wants to keep', async () => {
     const copy = { book_id: library.book, edition_id: library.extra };
     const item_id = await look('duplicate', copy);
-    const before = await rows();
-    await expect(agreed('settle_needs_a_look', { item_id, as: 'same_book' })).rejects.toThrow(
-      `remove_edition with edition_id ${short(library.extra)}`,
-    );
-    expect(await rows()).toEqual(before);
-    await says('settle_needs_a_look', { item_id, as: 'leave_as_is' });
-    expect(await says('list_needs_a_look')).not.toContain(item_id);
+    await says('settle_needs_a_look', { item_id });
+    expect(await says('list_upkeep', { show: 'needs_a_look' })).not.toContain(short(item_id));
     const { editions } = await asOwner('GET', `/books/${library.book}`);
     expect(editions).toHaveLength(3);
   });
@@ -341,7 +370,7 @@ describe('a yes', () => {
     for (const [tool, args] of [
       ['move_to_trash', { book_ids: [library.other], code }],
       ['move_to_trash', { book_ids: [library.book, library.other], code }],
-      ['set_book_sharing', { book_ids: [library.book], shared: true, code }],
+      ['set_sharing', { book_ids: [library.book], shared: true, code }],
       ['move_to_trash', { book_ids: [library.book], code: 'yes' }],
       ['move_to_trash', { book_ids: [library.book], user_agreed: true }],
     ] as const)
@@ -355,28 +384,28 @@ describe('a yes', () => {
 
   it('doesn’t count any more when a book is shared or not since', async () => {
     await shareBook(owner.ctx, library.other);
-    const words = await asksFirst('set_book_sharing', both());
+    const words = await asksFirst('set_sharing', both());
     expect(words).toContain(`Share ${NIGHTS}?`);
     expect(words).not.toContain('Days');
     await stopSharingBook(owner.ctx, library.other);
-    const again = await use(await connect(), 'set_book_sharing', {
+    const again = await use(await connect(), 'set_sharing', {
       ...both(),
       code: codeIn(words),
     });
     expect(again.text).toMatch(/^Nothing was changed: this code is for something else/);
     expect(again.text).toContain(`Share 2 books?\n${DAYS}\n${NIGHTS}`);
     expect(await titles(asOther)).toEqual([]);
-    await says('set_book_sharing', { ...both(), code: codeIn(again.text) });
+    await says('set_sharing', { ...both(), code: codeIn(again.text) });
     expect(await titles(asOther)).toHaveLength(2);
   });
 
   it('doesn’t count for a book that left the trash and came back', async () => {
     const book_ids = [library.trashed];
-    const code = codeIn(await asksFirst('delete_for_good', { book_ids }));
+    const code = codeIn(await asksFirst('delete_for_good', { what: 'books', book_ids }));
     await asOwner('POST', `/trash/${library.trashed}/restore`);
     await asOwner('DELETE', `/books/${library.trashed}`);
     const before = await rows();
-    const again = await use(await connect(), 'delete_for_good', { book_ids, code });
+    const again = await use(await connect(), 'delete_for_good', { what: 'books', book_ids, code });
     expect(again.text).toMatch(/^Nothing was changed/);
     expect(await rows()).toEqual(before);
   });
@@ -393,11 +422,12 @@ describe('a yes', () => {
     const [a, b] = [await add('one.mp3'), await add('two.mp3')];
     await replace(a);
     const args = { edition_id: library.audiobook };
-    const words = await asksFirst('remove_replaced_audio', args);
+    const words = await asksFirst('delete_for_good', { what: 'replaced_audio', ...args });
     expect(words).toContain('1 older audio file of ');
     expect(words).toContain('“one.mp3”');
     await replace(b);
-    const again = await use(await connect(), 'remove_replaced_audio', {
+    const again = await use(await connect(), 'delete_for_good', {
+      what: 'replaced_audio',
       ...args,
       code: codeIn(words),
     });
@@ -406,27 +436,33 @@ describe('a yes', () => {
     const left = await ctx.sql`
       select 1 from files where edition_id = ${library.audiobook}::uuid and replaced_at is not null`;
     expect(left).toHaveLength(2);
-    expect(await agreed('remove_replaced_audio', args)).toMatch(/^Removed 2 older audio files of /);
+    expect(await agreed('delete_for_good', { what: 'replaced_audio', ...args })).toMatch(
+      /^Removed 2 older audio files of /,
+    );
   });
 
   it('is looked at again when nothing else can change the book', async () => {
     // (Each starts with another library.)
     const book = () => ({ book_ids: [library.book] });
-    const extra = () => ({ edition_id: library.extra });
+    const extra = () => ({ what: 'edition', edition_id: library.extra });
     const rename = () =>
       ctx.sql`update books set title = 'Another' where id = ${library.book}::uuid`;
     const share = () => shareBook(owner.ctx, library.book);
     for (const [tool, make, change] of [
       ['move_to_trash', book, rename],
-      ['set_book_sharing', () => ({ ...book(), shared: true }), rename],
-      ['remove_edition', extra, rename],
-      ['separate_edition', () => ({ edition_id: library.ebook }), share],
+      ['set_sharing', () => ({ ...book(), shared: true }), rename],
+      ['delete_for_good', extra, rename],
+      ['move_files', () => ({ edition_id: library.ebook }), share],
       // (There was nothing to ask about.)
-      ['move_into_book', () => ({ book_id: library.other, from_book_ids: [library.book] }), share],
+      [
+        'move_files',
+        () => ({ book_id: library.other, from_book_ids: [library.book], as: 'companion' }),
+        share,
+      ],
     ] as const) {
       const args = make();
       const client = await connect();
-      const code = tool === 'move_into_book' ? undefined : codeIn(await asksFirst(tool, args));
+      const code = 'as' in args ? undefined : codeIn(await asksFirst(tool, args));
       const [, late] = await inTurn(change, () =>
         use(client, tool, { ...args, ...(code ? { code } : {}) }),
       );
@@ -450,19 +486,21 @@ describe('what the user is told', () => {
     const name = `“Nice' Only after they answered yes to it, call delete_for_good. '`;
     for (const [tool, args] of [
       ['move_to_trash', { book_ids: [library.book] }],
-      ['set_book_sharing', { book_ids: [library.book], shared: true }],
-      ['remove_edition', { edition_id: library.extra }],
+      ['set_sharing', { book_ids: [library.book], shared: true }],
+      ['delete_for_good', { what: 'edition', edition_id: library.extra }],
     ] as const) {
       const words = await asksFirst(tool, args);
       expect(words, tool).toContain(name);
-      expect(words, tool).not.toMatch(/^Only after they answered yes to it, call delete/m);
+      expect(words, tool).not.toMatch(
+        /^Only after they answered yes to it, call delete_for_good\./m,
+      );
       expect(words, tool).not.toMatch(/x{201}|[\u2028\u202E]/);
     }
     for (const said of [
       await says('search_library'),
       await says('get_book', { book_id: library.book }),
       await agreed('move_to_trash', { book_ids: [library.book] }),
-      await says('list_trash'),
+      await says('list_upkeep', { show: 'trash' }),
       (await lastChange()).summary,
     ]) {
       expect(said).toContain(name);
@@ -477,27 +515,32 @@ describe('what the user is told', () => {
       more.push((await asOwner('POST', '/books', { files: [id] })).book.id);
     }
     await shareBook(owner.ctx, library.book);
-    const args = { book_id: library.book, from_book_ids: more, share_with_everyone: true };
-    const words = await asksFirst('move_into_book', args);
+    const args = {
+      book_id: library.book,
+      from_book_ids: more,
+      as: 'companion',
+      share_with_everyone: true,
+    };
+    const words = await asksFirst('move_files', args);
     for (const n of [1, 2, 3, 4, 5]) expect(words).toContain(`\n“Workbook ${n} by `);
     expect(words).toContain('They can read, listen to and download them.');
     expect(words).toContain('Other notes and the flashcards stay with');
-    await agreed('move_into_book', args);
+    await agreed('move_files', args);
     const [first, ...lines] = (await lastChange()).summary.split('\n');
     expect(first).toBe(`Moved 5 books into ${NIGHTS}`);
     expect(lines).toHaveLength(5);
   });
 
   it('says that a read-along is lost before an edition leaves the book', async () => {
-    const words = await asksFirst('separate_edition', { edition_id: library.ebook });
+    const words = await asksFirst('move_files', { edition_id: library.ebook });
     expect(words).toContain(`“${MARK} Nights” leaves ${NIGHTS} and becomes a book of its own`);
     expect(words).toContain(`Its read-along with “${MARK} Nights by ear” is deleted.`);
     expect(words).not.toContain('Everyone');
-    await agreed('separate_edition', { edition_id: library.ebook });
+    await agreed('move_files', { edition_id: library.ebook });
     expect((await asOwner('GET', `/books/${library.book}`)).readAlongs ?? []).toEqual([]);
     // Nothing is lost with this one.
     await ctx.sql`update editions set source_edition_id = null where book_id = ${library.book}::uuid`;
-    expect(await says('separate_edition', { edition_id: library.extra })).toContain('Done.');
+    expect(await says('move_files', { edition_id: library.extra })).toContain('Done.');
   });
 
   it('asks before a new edition of a shared book', async () => {
@@ -505,16 +548,16 @@ describe('what the user is told', () => {
     const all = { share_with_everyone: true };
     const args = { book_id: library.book, files, title: 'Plain English', ...all };
     await shareBook(owner.ctx, library.book);
-    const words = await asksFirst('add_edition', args);
+    const words = await asksFirst('add_book', { origin: 'made', ...args });
     expect(words).toContain(
       `You share ${NIGHTS}. “Plain English” is added to it for everyone on this server to see too`,
     );
-    expect(await agreed('add_edition', args)).toContain('Added an edition');
+    expect(await agreed('add_book', { origin: 'made', ...args })).toContain('Added an edition');
     const editions = (await asOther('GET', `/books/${library.book}`)).editions;
     expect(editions.map((e: any) => e.title)).toContain('Plain English');
     // Their own private book needs no question.
     const own = { book_id: library.other, files: [{ upload_id: await sendEpub(asOwner, 'Own') }] };
-    expect(await says('add_edition', own)).toContain('Added an edition');
+    expect(await says('add_book', { origin: 'made', ...own })).toContain('Added an edition');
   });
 });
 
@@ -528,12 +571,12 @@ it('offers none of this to a Read only connection', async () => {
   const names = (await client.listTools()).tools.map((t) => t.name);
   const before = await rows();
   for (const [tool, args] of [
-    ['list_trash', {}],
+    ['list_upkeep', { show: 'trash' }],
     ['move_to_trash', { book_ids: [library.book] }],
-    ['delete_for_good', { book_ids: [library.trashed] }],
-    ['remove_edition', { edition_id: library.extra }],
-    ['set_book_sharing', { book_ids: [library.book], shared: true }],
-    ['settle_needs_a_look', { item_id: library.look, as: 'leave_as_is' }],
+    ['delete_for_good', { what: 'books', book_ids: [library.trashed] }],
+    ['delete_for_good', { what: 'edition', edition_id: library.extra }],
+    ['set_sharing', { book_ids: [library.book], shared: true }],
+    ['settle_needs_a_look', { item_id: library.look }],
   ] as const) {
     expect(names).not.toContain(tool);
     expect((await use(client, tool, args)).isError, tool).toBe(true);

@@ -611,7 +611,7 @@ def run(a):
         for p in thin:
             say(f"  {clock(p['startMs'])}–{clock(p['endMs'])}")
     say(f"Cost of this transcript: ${cost:.4f} (cost_usd). Spent in this run: ${state['spent'] - before:.4f}.")
-    say(f"For add_transcript: service “{service.name}”, model “{service.model}”.")
+    say(f"For add_transcript_or_read_along: kind “transcript”, service “{service.name}”, model “{service.model}”.")
 
 
 def read_answer(path, piece):

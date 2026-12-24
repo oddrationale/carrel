@@ -195,9 +195,9 @@ describe('on someone else’s book', () => {
       title: 'Share this with “Ishmael”?',
       yes: 'Share',
     });
-    const said = await agentSays(other, 'set_edition_sharing', {
+    const said = await agentSays(other, 'set_sharing', {
       item_id: guide,
-      to: 'share',
+      shared: true,
     }).catch((e: Error) => e.message);
     expect(said).toContain('Share this with “Ishmael”?');
     expect(said).not.toContain('with everyone here');
@@ -283,12 +283,12 @@ describe('an agent', () => {
   it('asks before it changes what others read, every time', async () => {
     const guide = await shared();
     const update = { item_id: guide, markdown: 'Changed by an agent' };
-    const said = await agentSays(owner, 'update_notes', update).catch((e: Error) => e.message);
+    const said = await agentSays(owner, 'save_notes', update).catch((e: Error) => e.message);
     expect(said).toContain('Nothing was changed');
     expect(await read(guide)).toBe('What The guide says');
-    await agentAgrees(owner, 'update_notes', update);
+    await agentAgrees(owner, 'save_notes', update);
     expect(await read(guide)).toBe('Changed by an agent');
-    const again = await agentSays(owner, 'update_notes', {
+    const again = await agentSays(owner, 'save_notes', {
       item_id: guide,
       markdown: 'And again',
     }).catch((e: Error) => e.message);
@@ -297,7 +297,7 @@ describe('an agent', () => {
 
   it('doesn’t ask about what only the user reads', async () => {
     const guide = await make(asOwner, 'Mine');
-    await agentSays(owner, 'update_notes', { item_id: guide, markdown: 'New' });
+    await agentSays(owner, 'save_notes', { item_id: guide, markdown: 'New' });
     expect((await asOwner('GET', `/derived/${guide}`)).body).toBe('New');
   });
 
@@ -324,19 +324,19 @@ describe('an agent', () => {
   it('is asked about the new title, and its yes is for just that one', async () => {
     const guide = await shared();
     const update = { item_id: guide, markdown: 'Changed', title: 'Renamed' };
-    const said = await agentSays(owner, 'update_notes', update).catch((e: Error) => e.message);
+    const said = await agentSays(owner, 'save_notes', update).catch((e: Error) => e.message);
     expect(said).toContain('It will be called “Renamed”.');
     const code = /and code: ([0-9a-f]{12})$/m.exec(said)?.[1];
     expect(code).toBeDefined();
     // Another title is another question.
-    const other = await agentSays(owner, 'update_notes', {
+    const other = await agentSays(owner, 'save_notes', {
       ...update,
       title: 'Something else',
       code,
     }).catch((e: Error) => e.message);
     expect(other).toContain('Nothing was changed');
     expect((await asThird('GET', `/derived/${guide}`)).title).toBe('The guide');
-    await agentAgrees(owner, 'update_notes', update);
+    await agentAgrees(owner, 'save_notes', update);
     expect((await asThird('GET', `/derived/${guide}`)).title).toBe('Renamed');
     const recent = JSON.stringify(await asOwner('GET', '/access-tokens/activity'));
     expect(recent).toContain('“The guide”');
@@ -350,7 +350,7 @@ describe('an agent', () => {
     await shareBook(owner.ctx, library.book);
     await setShared(asOwner, guide);
     await asOwner('PATCH', `/books/${library.book}`, { title: long('A long book', 'indeed') });
-    await agentAgrees(owner, 'update_notes', {
+    await agentAgrees(owner, 'save_notes', {
       item_id: guide,
       markdown: 'Changed',
       title: long('The new guide', 'second'),
@@ -416,18 +416,16 @@ describe('an agent', () => {
     },
   );
 
-  it('shares and stops sharing with set_edition_sharing, after asking', async () => {
+  it('shares and stops sharing with set_sharing, after asking', async () => {
     await shareBook(owner.ctx, library.book);
     const guide = await make(asOwner, 'The guide');
-    const share = { item_id: guide, to: 'share' };
-    const said = await agentSays(owner, 'set_edition_sharing', share).catch(
-      (e: Error) => e.message,
-    );
+    const share = { item_id: guide, shared: true };
+    const said = await agentSays(owner, 'set_sharing', share).catch((e: Error) => e.message);
     expect(said).toContain('study guide “The guide”');
     expect(await sharedWith(asOther)).toEqual([]);
-    await agentAgrees(owner, 'set_edition_sharing', share);
+    await agentAgrees(owner, 'set_sharing', share);
     expect(await sharedWith(asOther)).toEqual(['The guide']);
-    await agentAgrees(owner, 'set_edition_sharing', { item_id: guide, to: 'keep' });
+    await agentAgrees(owner, 'set_sharing', { item_id: guide, shared: false });
     expect(await sharedWith(asOther)).toEqual([]);
   });
 
@@ -465,11 +463,11 @@ describe('a file that becomes a book of its own', () => {
   it('has an agent ask when others stop reading notes with it, and names them', async () => {
     await made();
     const move = { edition_id: library.extra };
-    const said = await agentSays(owner, 'separate_edition', move).catch((e: Error) => e.message);
+    const said = await agentSays(owner, 'move_files', move).catch((e: Error) => e.message);
     expect(said).toContain('Nothing was changed');
     expect(said).toContain('your study guide “Only of the extra one”');
     expect(await sharedWith(asOther)).toEqual(['Only of the extra one']);
-    await agentAgrees(owner, 'separate_edition', move);
+    await agentAgrees(owner, 'move_files', move);
     expect(await sharedWith(asOther)).toEqual([]);
   });
 

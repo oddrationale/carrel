@@ -273,7 +273,7 @@ export const takenOutAgain = (into: { title: string }): string =>
   `If a file is taken out again later, it becomes a book of its own with the title and cover from before. The notes made only from that file go with it. Other notes and the flashcards stay with ${quoted(into.title)}, and the book is on no shelf then.`;
 /** The same for the agent, when it's done. */
 export const toUndoJoining =
-  'To undo it: separate_edition. The flashcards, notes about more than that file and places on shelves don’t go back with it.';
+  'To undo it: move_files with the edition_id. The flashcards, notes about more than that file and places on shelves don’t go back with it.';
 
 /**
  * What is lost of the user's own when other people take what they added along to books of their own (keep-own.ts).

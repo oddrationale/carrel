@@ -88,12 +88,12 @@ describe('a file that an agent adds', () => {
     const e = (await editionsFor(asOwner, book)).find((x) => x.title === title);
     expect(e).toMatchObject({ hidden: true });
     expect(said).toContain('As with every new file there, only they see it.');
-    expect(said).toContain(`set_edition_sharing with edition_id: ${short(e.id)} and to: show`);
-    const show = { edition_id: e.id, to: 'show' };
-    const words = await asked('set_edition_sharing', show);
+    expect(said).toContain(`set_sharing with edition_id: ${short(e.id)} and shared: true`);
+    const show = { edition_id: e.id, shared: true };
+    const words = await asked('set_sharing', show);
     expect(words).toMatch(/Everyone who sees the book will see “.*”, and can read/);
     expect(words).toContain('You can hide it again at any time.');
-    expect(await agreed('set_edition_sharing', show)).toMatch(/^Everyone here sees it now\./);
+    expect(await agreed('set_sharing', show)).toMatch(/^Everyone here sees it now\./);
     expect((await editionsFor(asOther, book)).map((x) => x.title)).toContain(title);
   }
 
@@ -106,7 +106,7 @@ describe('a file that an agent adds', () => {
       'Workbook.epub',
       epub('Workbook', 'Pip', ['Something private.'], picture()),
     );
-    const said = await says('add_book', { upload_ids: [upload] });
+    const said = await says('add_book', { files: [{ upload_id: upload }], origin: 'user_file' });
     expect(said).toContain('already in the library');
     const [e] = await ctx.sql<{ id: string }[]>`
       update editions set title = 'Second' where book_id = ${id}::uuid and hidden_at is not null returning id`;
@@ -123,7 +123,7 @@ describe('a file that an agent adds', () => {
     const args = { book_id: library.book, files, title: 'Early' };
     const [, said] = await inTurn(
       () => shareBook(owner.ctx, library.book),
-      () => says('add_edition', args),
+      () => says('add_book', { origin: 'made', ...args }),
     );
     await isHidden(library.book, 'Early', String(said));
   });
@@ -139,10 +139,10 @@ describe('a file that an agent adds', () => {
 
   it('is hidden when the worker adds it after the user shared the book', async () => {
     const share = { book_ids: [library.book], shared: true };
-    const words = await asked('set_book_sharing', share);
+    const words = await asked('set_sharing', share);
     const args = { book_id: library.book, files: await many(), title: 'Aloud' };
-    const job_id = jobIn(await says('add_edition', args));
-    await says('set_book_sharing', { ...share, code: codeIn(words) });
+    const job_id = jobIn(await says('add_book', { origin: 'made', ...args }));
+    await says('set_sharing', { ...share, code: codeIn(words) });
     await runLibraryJob(system(ctx), job_id);
     await isHidden(library.book, 'Aloud', await says('job_status', { job_id }));
   });
@@ -151,7 +151,7 @@ describe('a file that an agent adds', () => {
     await shareBook(owner.ctx, library.book);
     const all = { share_with_everyone: true };
     const args = { book_id: library.book, files: await many(), title: 'Aloud', ...all };
-    const job_id = jobIn(await agreed('add_edition', args));
+    const job_id = jobIn(await agreed('add_book', { origin: 'made', ...args }));
     await runLibraryJob(system(ctx), job_id);
     expect(await says('job_status', { job_id })).toContain('everyone on this server sees');
     expect((await editionsFor(asOther, library.book)).map((e) => e.title)).toContain('Aloud');
@@ -202,7 +202,7 @@ describe('a file that an agent adds', () => {
       expect(res.status).toBe(201);
     };
     await add(owner.writeToken, 'By a script');
-    // (A token shares nothing this way: an agent asks, with set_edition_sharing or add_edition.)
+    // (A token shares nothing this way: an agent asks, with set_sharing or add_book.)
     await add(owner.writeToken, 'Shared by a script', true);
     await add(owner.session, 'Kept by hand');
     await add(owner.session, 'By hand', true);
@@ -263,13 +263,13 @@ describe('chapter audio for an audiobook that others see', () => {
     const all = { share_with_everyone: true };
     const add = { book_id: library.book, files, title: 'Aloud', chapter_audio: true, ...all };
     const codeOf = (said: string) => /takes the code ([0-9a-f]{12})/.exec(said)![1]!;
-    let said = await agreed('add_edition', add);
+    let said = await agreed('add_book', { origin: 'made', ...add });
     let id = await idIn(ctx.sql, 'edition', said);
     await says('add_chapter_audio', { ...(await args(1, id)), code: codeOf(said) });
     expect(await heard(id)).toBe(2);
     // The worker's answer has it too.
     const many = { ...add, files: await chapters(11), title: 'Aloud too' };
-    id = /job_id: (\S+)/.exec(await agreed('add_edition', many))![1]!;
+    id = /job_id: (\S+)/.exec(await agreed('add_book', { origin: 'made', ...many }))![1]!;
     await runLibraryJob(system(ctx), id);
     said = await says('job_status', { job_id: id });
     await says('add_chapter_audio', { ...(await args(1, id)), code: codeOf(said) });
@@ -333,11 +333,11 @@ describe('a hidden file', () => {
 
   it('of a book that isn’t shared by now is only seen when it is again', async () => {
     await hide(library.extra);
-    const show = { edition_id: library.extra, to: 'show' };
-    const words = await asked('set_edition_sharing', show);
+    const show = { edition_id: library.extra, shared: true };
+    const words = await asked('set_sharing', show);
     expect(words).toContain(`Only you see ${NIGHTS} now, so nothing changes for others yet.`);
     expect(words).not.toContain('Everyone who sees the book will see');
-    const said = await agreed('set_edition_sharing', show);
+    const said = await agreed('set_sharing', show);
     expect(said).toContain('only the user sees it for now');
     expect(said).not.toContain('Everyone here sees it now');
     expect((await lastChange()).summary).toMatch(
@@ -354,11 +354,16 @@ describe('a hidden file', () => {
       .id as string;
     await ctx.sql`update editions set hidden_at = now() where book_id = ${own}::uuid`;
     await shareBook(owner.ctx, library.other);
-    const move = { book_id: library.other, from_book_ids: [own], share_with_everyone: true };
-    const words = await asked('move_into_book', move);
+    const move = {
+      book_id: library.other,
+      from_book_ids: [own],
+      as: 'companion',
+      share_with_everyone: true,
+    };
+    const words = await asked('move_files', move);
     expect(words).toContain('“Own” in “Own by Pip” stays hidden from others until you show it.');
     expect(words).not.toMatch(/they will see|can read, listen to and download/);
-    await agreed('move_into_book', move);
+    await agreed('move_files', move);
     const seen = (await editionsFor(asOther, library.other)).map((e) => e.title);
     expect(seen).not.toContain('Own');
   });
@@ -370,14 +375,15 @@ describe('a hidden file', () => {
     const move = {
       book_id: library.other,
       from_book_ids: [library.book],
+      as: 'companion',
       share_with_everyone: true,
     };
-    const words = await asked('move_into_book', move);
+    const words = await asked('move_files', move);
     const [will] = new RegExp(`Of ${NIGHTS}, they will see .*`).exec(words)!;
     expect(will).toContain(`“${MARK} Nights by ear”`);
     expect(will).not.toContain(`“${extra.title}”`);
     expect(words).toContain(`“${extra.title}” in ${NIGHTS} stays hidden from others`);
-    await agreed('move_into_book', move);
+    await agreed('move_files', move);
     const seen = (await editionsFor(asOther, library.other)).map((e) => e.id);
     expect(seen).toContain(library.audiobook);
     expect(seen).not.toContain(library.extra);
@@ -386,11 +392,13 @@ describe('a hidden file', () => {
   it('is named when its book is shared', async () => {
     await hide(library.extra);
     const share = { book_ids: [library.book], shared: true };
-    expect(await asked('set_book_sharing', share)).toMatch(/in .* stays hidden from others until/);
+    expect(await asked('set_sharing', share)).toMatch(/in .* stays hidden from others until/);
     await shareBook(owner.ctx, library.book);
     await asOwner('DELETE', `/books/${library.book}`);
     const back = { book_ids: [library.book] };
-    expect(await asked('restore_from_trash', back)).toMatch(/stays hidden from others until/);
+    expect(await asked('move_to_trash', { restore: true, ...back })).toMatch(
+      /stays hidden from others until/,
+    );
   });
 
   it('gives its cover only when the user was told', async () => {
@@ -399,8 +407,13 @@ describe('a hidden file', () => {
     await ctx.sql`update editions set hidden_at = now() where book_id = ${own}::uuid`;
     await ctx.sql`update books set cover_path = null, cover_sm_path = null where id = ${library.other}::uuid`;
     await shareBook(owner.ctx, library.other);
-    const move = { book_id: library.other, from_book_ids: [own], share_with_everyone: true };
-    expect(await asked('move_into_book', move)).toContain(
+    const move = {
+      book_id: library.other,
+      from_book_ids: [own],
+      as: 'companion',
+      share_with_everyone: true,
+    };
+    expect(await asked('move_files', move)).toContain(
       `${DAYS} has no cover, so it takes that of “Own by Pip”, and everyone here will see`,
     );
   });
@@ -421,26 +434,33 @@ describe('removing an edition', () => {
 
   it('names everything that goes with it, of any format', async () => {
     const { id } = await outline();
-    expect(await asked('remove_edition', args())).toContain('“Bones” (Outline)');
-    await agreed('remove_edition', args());
+    expect(await asked('delete_for_good', { what: 'edition', ...args() })).toContain(
+      '“Bones” (Outline)',
+    );
+    await agreed('delete_for_good', { what: 'edition', ...args() });
     await expect(asOwner('GET', `/derived/${id}`)).rejects.toThrow('404');
   });
 
   it('asks again when something was made for it since, or got another version', async () => {
     const { id } = await outline();
-    let words = await asked('remove_edition', args());
+    let words = await asked('delete_for_good', { what: 'edition', ...args() });
     await asOwner('POST', `/derived/${id}/versions`, { format: 'json', body: '[]', provenance });
-    words = await counted('remove_edition', args(), words);
+    words = await counted('delete_for_good', { what: 'edition', ...args() }, words);
     await asOwner('DELETE', `/derived/${id}`);
-    words = await counted('remove_edition', args(), words);
+    words = await counted('delete_for_good', { what: 'edition', ...args() }, words);
     await outline();
-    expect(await counted('remove_edition', args(), words)).toContain('“Bones”');
+    expect(await counted('delete_for_good', { what: 'edition', ...args() }, words)).toContain(
+      '“Bones”',
+    );
   });
 
   it('counts a read-along with a hidden edition too', async () => {
     await ctx.sql`update editions set hidden_at = now() where id = ${library.audiobook}::uuid`;
-    for (const tool of ['remove_edition', 'separate_edition'])
-      expect(await asked(tool, args())).toMatch(
+    for (const [tool, how] of [
+      ['delete_for_good', { what: 'edition' }],
+      ['move_files', {}],
+    ] as const)
+      expect(await asked(tool, { ...how, ...args() })).toMatch(
         new RegExp(`read-along with “${MARK} Nights by ear”`),
       );
   });
@@ -454,16 +474,17 @@ describe('when others take along what they added', () => {
 
   it('the user hears which of their files loses its read-along', async () => {
     const { pairs } = await gather();
-    const words = await asked('set_book_sharing', stop());
+    const words = await asked('set_sharing', stop());
     expect(words).toContain(`${ANY} `);
     expect(words).toContain(OWN);
-    await agreed('set_book_sharing', stop());
+    await agreed('set_sharing', stop());
     expect(await ctx.sql`select 1 from derived_items where id = ${pairs.owners}::uuid`).toEqual([]);
   });
 
   it('they hear it before the book goes into a private one too', async () => {
     await gather();
-    const words = await asked('move_into_book', {
+    const words = await asked('move_files', {
+      as: 'companion',
       book_id: library.other,
       from_book_ids: [library.book],
     });
@@ -474,7 +495,7 @@ describe('when others take along what they added', () => {
   it('one that was made since is asked about', async () => {
     const { copy, pairs } = await gather();
     await asOwner('DELETE', `/derived/${pairs.owners}`);
-    const words = await asked('set_book_sharing', stop());
+    const words = await asked('set_sharing', stop());
     expect(words).not.toContain(OWN);
     await asOwner('PUT', `/editions/${library.audiobook}/alignment`, {
       ebookEditionId: copy,
@@ -483,17 +504,17 @@ describe('when others take along what they added', () => {
       spans: [{ href: 'c1.xhtml', para: 0, startMs: 0, endMs: 900 }],
       provenance: { madeBy: 'owner' },
     });
-    expect(await counted('set_book_sharing', stop(), words)).toContain(OWN);
+    expect(await counted('set_sharing', stop(), words)).toContain(OWN);
   });
 
   it('nothing says what someone has to themselves', async () => {
     await shareBook(owner.ctx, library.book);
-    const nobody = await asked('set_book_sharing', stop());
+    const nobody = await asked('set_sharing', stop());
     const { copy, audio } = await gather();
     for (const e of [copy, audio])
       await asOther('PUT', `/editions/${e}/sharing`, { shared: false });
     const words = (s: string) => s.replace(/code: .*/, '');
-    expect(words(await asked('set_book_sharing', stop()))).toBe(words(nobody));
+    expect(words(await asked('set_sharing', stop()))).toBe(words(nobody));
   });
 });
 
@@ -505,7 +526,8 @@ describe('moving books into another', () => {
   it('names every book, and who will see each', async () => {
     const [open, own] = [await add('Open'), await add('Own')];
     for (const b of [open, library.book]) await shareBook(owner.ctx, b);
-    const words = await asked('move_into_book', {
+    const words = await asked('move_files', {
+      as: 'companion',
       book_id: library.book,
       from_book_ids: [open, own],
       share_with_everyone: true,
@@ -514,7 +536,8 @@ describe('moving books into another', () => {
     expect(words).toContain('\n“Open by Pip” · everyone here sees it already\n');
     expect(words).toContain('\n“Own by Pip” · everyone here will see it\n');
     expect(words).toContain(`so they will see “Own” too.`);
-    const back = await asked('move_into_book', {
+    const back = await asked('move_files', {
+      as: 'companion',
       book_id: library.other,
       from_book_ids: [open, own],
     });
@@ -531,12 +554,16 @@ describe('moving books into another', () => {
       markdown: 'Short.',
     });
     await says('add_cards', { book_id: own, cards: [{ question: 'Who?', answer: 'Pip' }] });
-    const said = await says('move_into_book', { book_id: library.book, from_book_ids: [own] });
+    const said = await says('move_files', {
+      as: 'companion',
+      book_id: library.book,
+      from_book_ids: [own],
+    });
     expect(said).toContain(
-      'To undo it: separate_edition. The flashcards, notes about more than that file and places on shelves don’t go back with it.',
+      'To undo it: move_files with the edition_id. The flashcards, notes about more than that file and places on shelves don’t go back with it.',
     );
     const e = (await editionsFor(asOwner, library.book)).find((x) => x.title === 'Own');
-    const out = await idIn(ctx.sql, 'book', await says('separate_edition', { edition_id: e.id }));
+    const out = await idIn(ctx.sql, 'book', await says('move_files', { edition_id: e.id }));
     const book = await asOwner('GET', `/books/${out}`);
     expect(book.derived.map((d: any) => d.title)).toEqual(['All of it']);
     expect(book.deck.total).toBe(0);
@@ -544,21 +571,21 @@ describe('moving books into another', () => {
   });
 
   it('says which shelves they leave, and Recent changes keeps that', async () => {
-    const from = { book_id: library.other, from_book_ids: [library.book] };
+    const from = { book_id: library.other, from_book_ids: [library.book], as: 'companion' };
     const shared = await asOwner('POST', '/shelves', { name: 'For all', shared: true });
     await shareBook(owner.ctx, library.book);
     await asOwner('POST', `/shelves/${shared.id}/books`, { bookId: library.book });
     const own = `the shelf “${MARK} shelf”`;
-    expect(await asked('move_into_book', from)).toContain(
+    expect(await asked('move_files', from)).toContain(
       `${NIGHTS} leaves ${own}, the shared shelf “For all”.`,
     );
     const same = { ...from, as: 'same_book' };
-    const words = await asked('move_into_book', same);
+    const words = await asked('move_files', same);
     expect(words).toContain(`${DAYS} takes the place of ${NIGHTS} on ${own}.`);
     expect(words).toContain(`${NIGHTS} leaves the shared shelf “For all”.`);
     // Without a question it's in the answer.
     await stopSharingBook(owner.ctx, library.book);
-    expect(await says('move_into_book', from)).toContain(`${NIGHTS} leaves ${own}.`);
+    expect(await says('move_files', from)).toContain(`${NIGHTS} leaves ${own}.`);
     expect((await lastChange()).summary).toContain(`${NIGHTS} leaves ${own}.`);
     expect((await asOwner('GET', `/books/${library.other}`)).shelves).toEqual([]);
   });
@@ -580,8 +607,8 @@ it('doesn’t say that removing older audio failed once it’s done', async () =
 });
 
 it.each([
-  ['remove_edition', () => ({ edition_id: library.extra })],
-  ['set_book_sharing', () => ({ book_ids: [library.book], shared: true })],
+  ['delete_for_good', () => ({ what: 'edition', edition_id: library.extra })],
+  ['set_sharing', () => ({ book_ids: [library.book], shared: true })],
 ])('a yes given to one agent is none for another: %s', async (tool, args) => {
   const another = await withAccess(ctx, owner.id);
   const { text } = await use(await connectAs(another.writeToken), tool, args());

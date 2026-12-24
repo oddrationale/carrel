@@ -12,6 +12,7 @@ const TAKES: Record<string, IdKind | 'whole'> = {
   book_id: 'book',
   book_ids: 'book',
   from_book_ids: 'book',
+  remove_book_ids: 'book',
   edition_id: 'edition',
   made_from_edition_id: 'edition',
   audiobook_edition_id: 'edition',

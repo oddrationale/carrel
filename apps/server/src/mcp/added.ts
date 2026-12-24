@@ -13,17 +13,17 @@ async function doubts(ctx: PersonCtx, a: AddedUnit): Promise<string[]> {
   const out: string[] = [];
   if (a.noTitle)
     out.push(
-      'The file doesn’t say what book it is, so its name was used as the title. Correct it with update_book.',
+      'The file doesn’t say what book it is, so its name was used as the title. Correct it with update_details.',
     );
   if (a.secondCopy)
     out.push(
-      'The book already had an edition in this format, so this may be a second copy. Ask the user which to keep (list_needs_a_look).',
+      'The book already had an edition in this format, so this may be a second copy. Ask the user which to keep (list_upkeep, needs_a_look).',
     );
   if (a.maybeSameAs) {
     const [other] = await summariesByIds(ctx, [a.maybeSameAs]);
     if (other)
       out.push(
-        `It might be the same book as ${quoted(other.title)} (book_id: ${idOf('book', other.id)}). Ask the user, then settle it (list_needs_a_look).`,
+        `It might be the same book as ${quoted(other.title)} (book_id: ${idOf('book', other.id)}). Ask the user, then settle it (list_upkeep, needs_a_look).`,
       );
   }
   return out;
@@ -35,12 +35,12 @@ export function whoSees(book: BookSummary | undefined, e: Edition): string {
   if (e.hidden)
     return (
       'The user shares this book. As with every new file there, only they see it. ' +
-      `If they want everyone here to see it: set_edition_sharing with edition_id: ${idOf('edition', e.id)} and to: show.`
+      `If they want everyone here to see it: set_sharing with edition_id: ${idOf('edition', e.id)} and shared: true.`
     );
   return e.yours
     ? e.shared
       ? 'Everyone who sees the book sees it.'
-      : 'Only the user sees it. If they want others to see it: set_edition_sharing.'
+      : 'Only the user sees it. If they want others to see it: set_sharing with its edition_id.'
     : 'The user shares this book, so everyone on this server sees what was added.';
 }
 
@@ -52,7 +52,7 @@ export async function laterChapters(ctx: PersonCtx, r: LibraryResult, e: Edition
     : '';
 }
 
-/** After add_book, add_edition or add_chapter_audio. */
+/** After add_book or add_chapter_audio. */
 export async function addedText(ctx: PersonCtx, r: LibraryResult): Promise<string> {
   const e = await getEdition(ctx, r.editionId);
   const [book] = await summariesByIds(ctx, [e.bookId!]);
@@ -71,7 +71,7 @@ export async function addedText(ctx: PersonCtx, r: LibraryResult): Promise<strin
   return lines.join('\n');
 }
 
-/** After scan_library: what was added, by name. */
+/** After a scan: what was added, by name. */
 export async function scanText(ctx: PersonCtx, r: ScanResult): Promise<string> {
   const books = new Map(
     (await summariesByIds(ctx, [...new Set(r.added.map((a) => a.bookId))])).map((b) => [b.id, b]),
@@ -97,7 +97,9 @@ export async function scanText(ctx: PersonCtx, r: ScanResult): Promise<string> {
       ? `Added ${count(r.forOthers, 'item')} from other people’s folders to their own libraries.`
       : '',
     r.copies ? `${count(r.copies, 'second copy', 'second copies')} left out.` : '',
-    r.unreadable ? `${count(r.unreadable, 'file')} couldn’t be read (see list_needs_a_look).` : '',
+    r.unreadable
+      ? `${count(r.unreadable, 'file')} couldn’t be read (see list_upkeep, needs_a_look).`
+      : '',
   ]
     .filter(Boolean)
     .join('\n');

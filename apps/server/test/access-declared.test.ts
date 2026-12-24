@@ -247,9 +247,17 @@ describe('routes', () => {
 
 describe('agent tools', () => {
   const tools = (role: 'owner' | 'member', scope: 'read' | 'write') => {
-    const seen = new Map<string, { annotations?: ToolAnnotations }>();
+    const seen = new Map<
+      string,
+      {
+        description: string;
+        annotations?: ToolAnnotations;
+        inputSchema: any;
+        _meta?: Record<string, unknown>;
+      }
+    >();
     const server = new McpServer({ name: 'test', version: '1' });
-    server.registerTool = ((name: string, spec: object) => void seen.set(name, spec)) as never;
+    server.registerTool = ((name: string, spec: any) => void seen.set(name, spec)) as never;
     const viewer = { kind: 'person' as const, userId: 'someone', role };
     const env = { ctx: { ...app, viewer }, who: { scope }, agent: 'test', server } as ToolEnv;
     registerReadTools(env);
@@ -267,69 +275,76 @@ describe('agent tools', () => {
     const read = all.filter((n) => toolNeeds.get(n)!.token === 'read');
     expect(names('owner', 'read')).toEqual(read);
     expect(names('member', 'read')).toEqual(read);
-    expect(all.filter((n) => !names('member', 'write').includes(n))).toEqual([
-      'back_up',
-      'scan_library',
-    ]);
+    expect(all.filter((n) => !names('member', 'write').includes(n))).toEqual(['run_server_job']);
     // access.test.ts uses every one of them as someone else.
     expect(SAMPLED_TOOLS.toSorted()).toEqual(all);
   });
 
+  /**
+   * What each tells the apps, which go by it when they decide whether to ask the person first. By the specification,
+   * “not destructive” means that it only adds: a tool that changes, moves or takes away what was there changes, also
+   * when that is one of several things it does. `asks`: Claude Code asks before every call, whatever it was told.
+   */
+  const MARKS: Record<string, 'looks' | 'adds' | 'changes' | 'changes, asks'> = {
+    library_overview: 'looks',
+    search_library: 'looks',
+    get_book: 'looks',
+    read_text: 'looks',
+    get_study_material: 'looks',
+    get_download_links: 'looks',
+    job_status: 'looks',
+    list_upkeep: 'looks',
+    add_cards: 'adds',
+    save_notes: 'adds',
+    add_to_shelf: 'adds',
+    create_upload_link: 'adds',
+    add_book: 'adds',
+    add_chapter_audio: 'adds',
+    add_transcript_or_read_along: 'adds',
+    update_card: 'changes',
+    update_details: 'changes',
+    change_shelf: 'changes',
+    move_files: 'changes',
+    move_to_trash: 'changes',
+    settle_needs_a_look: 'changes',
+    stop_job: 'changes',
+    run_server_job: 'changes',
+    delete_for_good: 'changes, asks',
+    set_sharing: 'changes, asks',
+  };
+
   it('say what they do, all four labels, and the truth', () => {
     const HINTS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const;
-    const kinds: Record<'looks' | 'adds' | 'replaces', string[]> = {
-      looks: [],
-      adds: [],
-      replaces: [],
-    };
-    for (const [name, { annotations: a }] of tools('owner', 'write')) {
+    const marks: Record<string, string> = {};
+    for (const [name, { annotations: a, _meta }] of tools('owner', 'write')) {
       for (const h of HINTS) expect(a?.[h], `${name} doesn’t say its ${h}`).toBeTypeOf('boolean');
+      expect(a!.openWorldHint, name).toBe(false);
       if (!a!.readOnlyHint) expect(toolNeeds.get(name)!.token, name).toBe('write');
-      kinds[a!.readOnlyHint ? 'looks' : a!.destructiveHint ? 'replaces' : 'adds'].push(name);
+      const asks = _meta?.['anthropic/requiresUserInteraction'] ? ', asks' : '';
+      marks[name] = (a!.readOnlyHint ? 'looks' : a!.destructiveHint ? 'changes' : 'adds') + asks;
       // Something that only looks is never both.
       if (a!.readOnlyHint) expect([a!.destructiveHint, a!.idempotentHint]).toEqual([false, true]);
     }
+    expect(marks).toEqual(MARKS);
     // Read only says “your books, notes, shelves and cards”. What else there is to look at takes Full access.
-    expect(kinds.looks.filter((n) => toolNeeds.get(n)!.token === 'write').sort()).toEqual([
-      'list_needs_a_look',
-      'list_trash',
-    ]);
-    // By the specification, “not destructive” means that it only adds. A tool that changes, moves or takes away
-    // what was there belongs in `replaces`, and one that keeps what was there says so where it's registered.
-    expect(kinds.adds.sort()).toEqual([
-      'add_book',
-      'add_cards',
-      'add_chapter_audio',
-      'add_edition',
-      'add_read_along',
-      'add_to_shelf',
-      'add_transcript',
-      'create_shelf',
-      'create_upload_link',
-      'save_notes',
-      'scan_library',
-      'update_notes',
-    ]);
-    expect(kinds.replaces.sort()).toEqual([
-      'back_up',
-      'delete_for_good',
-      'delete_shelf',
-      'move_into_book',
-      'move_to_trash',
-      'remove_edition',
-      'remove_from_shelf',
-      'remove_replaced_audio',
-      'rename_shelf',
-      'restore_from_trash',
-      'separate_edition',
-      'set_book_sharing',
-      'set_edition_sharing',
-      'settle_needs_a_look',
-      'stop_job',
-      'update_book',
-      'update_card',
-      'update_edition',
-    ]);
+    const looks = Object.keys(marks).filter((n) => marks[n] === 'looks');
+    expect(looks.filter((n) => toolNeeds.get(n)!.token === 'write')).toEqual(['list_upkeep']);
+  });
+
+  it('take little of what an agent can keep in mind', () => {
+    // An agent has all of this in every conversation. About four characters are a token.
+    const tokens = (scope: 'read' | 'write') => {
+      let characters = 0;
+      for (const [name, t] of tools('owner', scope)) {
+        const input = JSON.stringify(t.inputSchema['~standard'].jsonSchema.input({ target: '' }));
+        characters += name.length + t.description.length + input.length;
+        expect(input, name).not.toMatch(/\$schema|9007199254740991/);
+      }
+      return characters / 4;
+    };
+    // (It was 11,600 and 2,100 with 45 tools. Long explanations belong in the skills or in a tool's answer.)
+    expect(tokens('write')).toBeLessThan(6500);
+    expect(tokens('read')).toBeLessThan(1200);
   });
 });
 
@@ -352,13 +367,7 @@ describe('agent tools that can’t be undone or that others notice', () => {
     ])
       register(env(seen));
     const asks = [...seen].filter(([, s]) => s._meta?.['anthropic/requiresUserInteraction']);
-    expect(asks.map(([name]) => name).sort()).toEqual([
-      'delete_for_good',
-      'remove_edition',
-      'remove_replaced_audio',
-      'set_book_sharing',
-      'set_edition_sharing',
-    ]);
+    expect(asks.map(([name]) => name).sort()).toEqual(['delete_for_good', 'set_sharing']);
     for (const [name, s] of asks) {
       expect(s.description, name).toContain(callFirst);
       expect(s.description, name).toMatch(/undo|undone/);

@@ -245,7 +245,7 @@ describe('every agent tool', () => {
     const reads = (await tools())
       .flatMap((t) => samplesOf(t.name, library).map((s) => ({ ...t, ...s })))
       .filter((t) => t.needs.token === 'read' || t.other === 'nothing')
-      .filter((t) => !['create_upload_link', 'create_shelf'].includes(t.name));
+      .filter((t) => !['create_upload_link', 'add_to_shelf'].includes(t.name));
     expect(reads.length).toBeGreaterThan(10);
     const client = await connectAs(other.writeToken);
     const answers = async () => {
@@ -266,7 +266,9 @@ describe('every agent tool', () => {
       ctx.hub!.subscribe(mayHear(owner.ctx), (e) => own.push(e)),
     ];
     for (const { name, needs } of await tools()) {
-      for (const s of samplesOf(name, library)) {
+      // (Every reset makes other uploads.)
+      for (const i of samplesOf(name, library).keys()) {
+        const s = samplesOf(name, library)[i]!;
         const a = await useAgreed(await connectAs(owner.writeToken), name, s.args);
         expect(a.isError, `${s.what}: ${a.text}`).toBe(s.own === 'error');
         if (needs.token !== 'read') await reset();

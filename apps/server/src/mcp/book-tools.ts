@@ -3,10 +3,21 @@
  * files (Needs a look). Who sees a book is in sharing-tools.ts.
  */
 import { z } from 'zod';
-import { bookName, effectWords, type OfBooks } from '@carrel/shared';
+import {
+  bookName,
+  deleteShelfText,
+  effectWords,
+  SHELF_ADD_MAX,
+  type OfBooks,
+} from '@carrel/shared';
 import { bookDetail, summariesByIds } from '../services/books.js';
 import type { PersonCtx } from '../services/context.js';
-import { listNeedsLook, resolveNeedsLook, type OpenLook } from '../services/catalog.js';
+import {
+  deleteShelf,
+  listNeedsLook,
+  resolveNeedsLook,
+  type OpenLook,
+} from '../services/catalog.js';
 import { removeEdition, removeReplacedAudio } from '../services/editions.js';
 import type { How, Together } from '../services/effects.js';
 import { stopLibraryJob } from '../services/library-jobs.js';
@@ -17,26 +28,17 @@ import {
   trashBook,
   trashedByIds,
 } from '../services/trash.js';
+import { recordActivity } from '../services/tokens.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { cleanNames } from '../lib/names.js';
-import {
-  agreedCode,
-  callFirst,
-  agreedBooks,
-  asQuestion,
-  askAboutJoining,
-  byline,
-  mustAgree,
-  toUndoJoining,
-} from './agree.js';
-import { fullReadTool, noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
-import { bookLine, count, editionLine, moreFrom, plain, quoted } from './format.js';
+import { agreedCode, agreedBooks, asQuestion, byline, callFirst, mustAgree } from './agree.js';
+import { fullReadTool, mustNotHave, noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
+import { bookLine, count, editionLine, moreFrom, plain, quoted, theShelf } from './format.js';
 import { idOf } from './ids.js';
 import { bookId, anId } from './read-tools.js';
 
 const AT_ONCE = 100;
-const editionId = anId.describe('An edition_id from get_book');
 
 /**
  * One by one, so that a book that can't be done just now doesn't hold up the others. In Recent changes it's one line,
@@ -75,52 +77,100 @@ export function registerBookTools(env: ToolEnv) {
   const days = ctx.config.trashDays;
 
   // ---------------------------------------------------------------- the trash
+  const inTrash = async (a: { limit: number; offset: number }) => {
+    const { items } = await listTrash(ctx);
+    if (!items.length) return 'The trash is empty.';
+    const page = items.slice(a.offset, a.offset + a.limit);
+    const end = a.offset + page.length;
+    return [
+      `${count(items.length, 'book')} in the trash${items.length > page.length ? `, ${a.offset + 1} to ${end} here` : ''}. move_to_trash with restore: true puts one back as it was.`,
+      ...page.map(
+        (b) =>
+          `${bookLine(b)} · deleted ${b.trashedAt.slice(0, 10)}${b.deleteAfter ? ` · deleted for good after ${b.deleteAfter.slice(0, 10)}` : ''}`,
+      ),
+      moreFrom(end, items.length),
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+  const needsALook = async (a: { limit: number; offset: number }) => {
+    const all = await listNeedsLook(ctx);
+    if (!all.length) return 'Nothing needs a look.';
+    const items = all.slice(a.offset, a.offset + a.limit);
+    const ids = items.flatMap((n) => [n.bookId, n.candidateBookId]).filter((x) => x !== undefined);
+    const books = new Map((await summariesByIds(ctx, [...new Set(ids)])).map((b) => [b.id, b]));
+    return [
+      `${count(all.length, 'thing needs', 'things need')} a look${items.length < all.length ? `, ${a.offset + 1} to ${a.offset + items.length} here` : ''}. Ask the user what to do with each.`,
+      ...items.map((n) =>
+        [
+          `- ${quoted(n.title)}: ${plain(n.reason, 500)} · ${plain(n.caption ?? `from ${n.sourceLabel}`)} · item_id: ${idOf('look', n.id)}`,
+          ...[n.bookId, n.candidateBookId].flatMap((id) => {
+            const b = id && books.get(id);
+            return b ? [`  ${bookLine(b)}`] : [];
+          }),
+          `  ${toDo(n)}`,
+        ].join('\n'),
+      ),
+      moreFrom(a.offset + items.length, all.length),
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+
   fullReadTool(
     env,
-    'list_trash',
+    'list_upkeep',
     {
-      title: 'Look in the trash',
+      title: 'Look at the trash or what needs a look',
       description:
-        'The books in the user’s trash, the last deleted first, and when each is deleted for good.',
+        'trash: the user’s deleted books, the last first, and when each goes for good. ' +
+        'needs_a_look: what Carrel wasn’t sure of when it added files (second copies, books that might be the same, files it couldn’t read, books without details), and what to do about each.',
       input: z.object({
+        show: z.enum(['trash', 'needs_a_look']),
         limit: z.number().int().min(1).max(200).default(25),
-        offset: z.number().int().min(0).default(0).describe('Skip this many (for the next page)'),
+        offset: z.number().int().min(0).default(0),
       }),
     },
-    async (a) => {
-      const { items } = await listTrash(ctx);
-      if (!items.length) return 'The trash is empty.';
-      const page = items.slice(a.offset, a.offset + a.limit);
-      const end = a.offset + page.length;
-      return [
-        `${count(items.length, 'book')} in the trash${items.length > page.length ? `, ${a.offset + 1} to ${end} here` : ''}. restore_from_trash puts one back as it was.`,
-        ...page.map(
-          (b) =>
-            `${bookLine(b)} · deleted ${b.trashedAt.slice(0, 10)}${b.deleteAfter ? ` · deleted for good after ${b.deleteAfter.slice(0, 10)}` : ''}`,
-        ),
-        moreFrom(end, items.length),
-      ]
-        .filter(Boolean)
-        .join('\n');
-    },
+    (a) => (a.show === 'trash' ? inTrash(a) : needsALook(a)),
   );
+
+  const restored = async (a: { book_ids: string[]; code?: string | undefined }) => {
+    await allInTrash(env, a.book_ids);
+    const books = await agreedBooks(env, 'move_to_trash', a.code, 'restoreBook', a.book_ids);
+    const { done, left } = await each(books, (id, how) => restoreBook(ctx, id, how));
+    const shared = done.filter((e) => e.seenBy === 'everyone').length;
+    return [
+      `${effectWords(done).done}.`,
+      shared
+        ? `The user shares ${done.length === 1 ? 'it' : `${shared} of them`}, so everyone on this server sees ${shared === 1 ? 'it' : 'them'} again.`
+        : '',
+      ...left,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
 
   writeTool(
     env,
     'move_to_trash',
     {
-      title: 'Move books to the trash',
+      title: 'Move books to the trash, or back',
       description:
         'Delete the user’s own books: they leave the library and wait in the trash with their places, flashcards, notes and shelves. ' +
-        `To undo it, use restore_from_trash, or the user does it in Settings, Trash${days > 0 ? `, within ${days} days. After that they’re deleted for good` : ''}. ` +
+        `To undo it, use restore, or the user does it in Settings, Trash${days > 0 ? `, within ${days} days. After that they’re deleted for good` : ''}. ` +
         callFirst,
       input: z.object({
         book_ids: z.array(bookId).min(1).max(AT_ONCE),
+        restore: z
+          .boolean()
+          .default(false)
+          .describe('true: puts them back as they were. One that was shared is shared again'),
         code: agreedCode,
       }),
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
+      if (a.restore) return restored(a);
       const already = new Set((await trashedByIds(ctx, a.book_ids)).map((b) => b.id));
       const here = a.book_ids.filter((id) => !already.has(id));
       if (!here.length) return 'Already in the trash.';
@@ -129,178 +179,126 @@ export function registerBookTools(env: ToolEnv) {
       if (!done.length) return 'Already in the trash.';
       return [
         `${effectWords(done).done}.`,
-        `To put ${done.length === 1 ? 'it' : 'them'} back: restore_from_trash with book_ids: ${done.map((e) => idOf('book', e.book.id)).join(', ')}`,
+        `To put ${done.length === 1 ? 'it' : 'them'} back: move_to_trash with restore: true and book_ids: ${done.map((e) => idOf('book', e.book.id)).join(', ')}`,
         ...left,
       ].join('\n');
     },
   );
 
-  writeTool(
-    env,
-    'restore_from_trash',
-    {
-      title: 'Put books back from the trash',
-      description:
-        'Put books from the trash back in the library with their places, flashcards, notes and shelves. ' +
-        'One that the user shared is shared again, so everyone on the server sees it: then nothing is done until the user agreed to that. To undo it, use move_to_trash.',
-      input: z.object({
-        book_ids: z.array(anId.describe('A book_id from list_trash')).min(1).max(AT_ONCE),
-        code: agreedCode,
-      }),
-      // (It takes nothing away, but what was shared is seen by everyone again.)
-      annotations: { ...REPLACES, idempotentHint: true },
-    },
-    async (a) => {
-      await allInTrash(env, a.book_ids);
-      const tool = 'restore_from_trash';
-      const books = await agreedBooks(env, tool, a.code, 'restoreBook', a.book_ids);
-      const { done, left } = await each(books, (id, how) => restoreBook(ctx, id, how));
-      const shared = done.filter((e) => e.seenBy === 'everyone').length;
-      return [
-        `${effectWords(done).done}.`,
-        shared
-          ? `The user shares ${done.length === 1 ? 'it' : `${shared} of them`}, so everyone on this server sees ${shared === 1 ? 'it' : 'them'} again.`
-          : '',
-        ...left,
-      ]
-        .filter(Boolean)
-        .join('\n');
-    },
-  );
+  const booksGone = async (ids: string[], code: string | undefined) => {
+    await allInTrash(env, ids);
+    const books = await agreedBooks(env, 'delete_for_good', code, 'deleteTrashedBook', ids);
+    const { done, left } = await each(books, (id, how) => deleteFromTrash(ctx, id, how));
+    return [`${effectWords(done).done}.`, ...left].join('\n');
+  };
+  const editionGone = async (id: string, code: string | undefined) => {
+    const { bookId, effects } = await removeEdition(ctx, id, { mark: code }).catch((e: unknown) => {
+      throw e instanceof HttpError && e.code === 'last_edition'
+        ? conflict('This is the book’s only edition. Use move_to_trash for the book instead.')
+        : asQuestion(e, 'delete_for_good', code);
+    });
+    const { done } = effectWords(cleanNames(effects));
+    const now = await bookNow(ctx, bookId);
+    if (!now) return `${done}.`;
+    return `${done}. What ${byline(now)} has now:\n${now.editions.map((x) => editionLine(x, now)).join('\n')}`;
+  };
+  const replacedAudioGone = async (id: string, code: string | undefined) => {
+    const { effects } = await removeReplacedAudio(ctx, id, { mark: code }).catch((e: unknown) => {
+      throw asQuestion(e, 'delete_for_good', code);
+    });
+    return `${effectWords(cleanNames(effects)).done}.`;
+  };
+  const shelfGone = async (id: string, code: string | undefined) => {
+    const { books, ...shelf } = await deleteShelf(ctx, id, async (now, was) => {
+      const what = `${theShelf(was)} with ${count(was.books.filter((b) => !b.trashed).length, 'book')}`;
+      mustAgree(env, 'delete_for_good', code, {
+        about: [id, was.books.map((b) => b.id)],
+        words: [
+          `${what.replace(/^t/, 'T')} is deleted. ${deleteShelfText(was)}`,
+          `You can make it again, with the same books${was.shared ? ', as long as they are shared' : ''}.`,
+        ],
+      });
+      await recordActivity(now, env.who, {
+        tool: 'delete_shelf',
+        client: env.agent,
+        summary: `Deleted ${what}`,
+        details: was.books
+          .map(
+            (b) =>
+              `${quoted(b.title)}${b.authors ? ` by ${plain(b.authors)}` : ''}${b.trashed ? ' (in the trash)' : ''}`,
+          )
+          .join('\n'),
+      });
+    });
+    // A book in the trash can't be put on a shelf, and one that can't be put there stops the others.
+    const [here, trashed] = [books.filter((b) => !b.trashed), books.filter((b) => b.trashed)];
+    const calls = Array.from({ length: Math.ceil(here.length / SHELF_ADD_MAX) }, (_, i) =>
+      here.slice(i * SHELF_ADD_MAX, (i + 1) * SHELF_ADD_MAX).map((b) => b.id),
+    );
+    const again = `To make it again: add_to_shelf with new_shelf: ${quoted(shelf.name)}${shelf.shared ? ', shared: true' : ''}`;
+    return [
+      `Deleted ${theShelf(shelf)}.${books.length ? ' The books that were on it are as they were.' : ''}`,
+      'Recent changes in the app (Settings, Connections) says what was on it.',
+      calls.length
+        ? `${again} and book_ids: ${calls.map((ids) => ids.map((id) => idOf('book', id)).join(', ')).join('\nand then with its shelf_id and book_ids: ')}`
+        : '',
+      trashed.length
+        ? `${trashed.length === 1 ? 'One book on it is' : `${trashed.length} books on it are`} in the trash. move_to_trash with restore: true has to put ${trashed.length === 1 ? 'it' : 'them'} back before add_to_shelf takes ${trashed.length === 1 ? 'it' : 'them'}:\n${trashed.map((b) => `${quoted(b.title)} (book_id: ${idOf('book', b.id)})`).join('\n')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
 
   writeTool(
     env,
     'delete_for_good',
     {
-      title: 'Delete books in the trash for good',
+      title: 'Delete for good',
       description:
-        'Delete books that are in the trash for good, with Carrel’s copy of their files, their places, notes and flashcards. Nobody can undo this: to have a book again, its file has to be added again, and the rest is lost. ' +
-        'The original files in the user’s source folders stay. ' +
-        `${callFirst} ` +
-        'Never do it only to tidy up: books leave the trash by themselves' +
-        (days > 0 ? ` after ${days} days.` : ' only when the user empties it.'),
+        'Delete something for good. This can’t be undone: to have it again, its files have to be added again. ' +
+        'books: books in the trash, with their files, places, notes and flashcards. Never only to tidy up: ' +
+        `they leave the trash by themselves${days > 0 ? ` after ${days} days` : ' only when the user empties it'}. ` +
+        'edition: one edition of a book, with its places, read-along, transcript and what was made about its chapters; for a book’s only one, use move_to_trash. ' +
+        'replaced_audio: recordings of an audiobook that newer ones replaced. shelf: a shelf; its books stay. One of the shared library is gone for everyone, and only the user who made it or runs the server can delete it. ' +
+        callFirst,
       input: z.object({
-        book_ids: z.array(anId.describe('A book_id from list_trash')).min(1).max(AT_ONCE),
+        what: z.enum(['books', 'edition', 'replaced_audio', 'shelf']),
+        book_ids: z.array(anId).min(1).max(AT_ONCE).optional(),
+        edition_id: anId.optional().describe('For edition or replaced_audio'),
+        shelf_id: anId.optional(),
         code: agreedCode,
       }),
+      // (Once it's gone, the same call says that it isn't there.)
       annotations: { ...REPLACES, idempotentHint: true },
       asksEveryTime: true,
     },
-    async (a) => {
-      await allInTrash(env, a.book_ids);
-      const tool = 'delete_for_good';
-      const books = await agreedBooks(env, tool, a.code, 'deleteTrashedBook', a.book_ids);
-      const { done, left } = await each(books, (id, how) => deleteFromTrash(ctx, id, how));
-      return [`${effectWords(done).done}.`, ...left].join('\n');
-    },
-  );
-
-  // ---------------------------------------------------------------- editions
-  writeTool(
-    env,
-    'remove_edition',
-    {
-      title: 'Remove an edition',
-      description:
-        'Delete one edition of a book, such as a second copy or an old narration: its files in Carrel, the places in it, its read-along and transcript, and the notes and other things made about its chapters. The book and its other editions stay. Nobody can undo this: the file has to be added again, and the rest is lost. ' +
-        `${callFirst} ` +
-        'A book’s only edition can’t be removed: use move_to_trash for the book.',
-      input: z.object({ edition_id: editionId, code: agreedCode }),
-      // (Again, it says there is no such edition.)
-      annotations: { ...REPLACES, idempotentHint: true },
-      asksEveryTime: true,
-    },
-    async (a) => {
-      const { bookId, effects } = await removeEdition(ctx, a.edition_id, { mark: a.code }).catch(
-        (e: unknown) => {
-          throw e instanceof HttpError && e.code === 'last_edition'
-            ? conflict('This is the book’s only edition. Use move_to_trash for the book instead.')
-            : asQuestion(e, 'remove_edition', a.code);
-        },
-      );
-      const { done } = effectWords(cleanNames(effects));
-      const now = await bookNow(ctx, bookId);
-      if (!now) return `${done}.`;
-      return `${done}. What ${byline(now)} has now:\n${now.editions.map((x) => editionLine(x, now)).join('\n')}`;
-    },
-  );
-
-  writeTool(
-    env,
-    'remove_replaced_audio',
-    {
-      title: 'Remove older audio',
-      description:
-        'Delete the audio that newer chapter audio replaced (add_chapter_audio with replace keeps it), to free up space. What plays now stays. Nobody can undo this: a chapter’s older recording can’t be put back afterwards. ' +
-        `${callFirst} get_download_links lists these files.`,
-      input: z.object({ edition_id: editionId, code: agreedCode }),
-      annotations: { ...REPLACES, idempotentHint: true },
-      asksEveryTime: true,
-    },
-    async (a) => {
-      const tool = 'remove_replaced_audio';
-      const { effects } = await removeReplacedAudio(ctx, a.edition_id, { mark: a.code }).catch(
-        (e: unknown) => {
-          throw asQuestion(e, tool, a.code);
-        },
-      );
-      return `${effectWords(cleanNames(effects)).done}.`;
+    async ({ what, book_ids, edition_id, shelf_id, code }) => {
+      // What it says and which id it sends have to be about the same thing: this can't be undone.
+      const sent = { book_ids, edition_id, shelf_id };
+      const its =
+        ({ books: 'book_ids', shelf: 'shelf_id' } as const)[what as string] ?? 'edition_id';
+      const why = `For ${what}, send ${its} and no other id.`;
+      mustNotHave({ ...sent, [its]: undefined }, why);
+      if (!sent[its as keyof typeof sent]) throw badRequest(why);
+      if (what === 'books') return booksGone(book_ids!, code);
+      if (what === 'shelf') return shelfGone(shelf_id!, code);
+      return what === 'edition'
+        ? editionGone(edition_id!, code)
+        : replacedAudioGone(edition_id!, code);
     },
   );
 
   // ---------------------------------------------------------------- needs a look
-  fullReadTool(
-    env,
-    'list_needs_a_look',
-    {
-      title: 'What needs a look',
-      description:
-        'What Carrel wasn’t sure of when it added files: second copies, books that might be the same, files it couldn’t read, and books without details. With what to do about each.',
-      input: z.object({}),
-    },
-    async () => {
-      const items = await listNeedsLook(ctx);
-      if (!items.length) return 'Nothing needs a look.';
-      const ids = items
-        .flatMap((n) => [n.bookId, n.candidateBookId])
-        .filter((x) => x !== undefined);
-      const books = new Map((await summariesByIds(ctx, [...new Set(ids)])).map((b) => [b.id, b]));
-      return [
-        `${count(items.length, 'thing needs', 'things need')} a look. Ask the user what to do with each.`,
-        ...items.map((n) =>
-          [
-            `- ${quoted(n.title)}: ${plain(n.reason, 500)} · ${plain(n.caption ?? `from ${n.sourceLabel}`)} · item_id: ${idOf('look', n.id)}`,
-            ...[n.bookId, n.candidateBookId].flatMap((id) => {
-              const b = id && books.get(id);
-              return b ? [`  ${bookLine(b)}`] : [];
-            }),
-            `  ${toDo(n)}`,
-          ].join('\n'),
-        ),
-      ].join('\n');
-    },
-  );
 
   writeTool(
     env,
     'settle_needs_a_look',
     {
-      title: 'Settle what needs a look',
+      title: 'Take something off the list',
       description:
-        'Settle an item from list_needs_a_look, as the user decided. same_book: join the book into the one it might be the same as; its files, places, flashcards and notes move along, and the other takes its place on the user’s shelves. separate_edition takes a file out again with the notes made only from it, but the flashcards and other notes stay, and it’s on no shelf then. ' +
-        'leave_as_is: take the item off the list and change nothing else; it doesn’t come back. ' +
-        'When joining would change who sees the book, nothing is done until the user agreed to that. To delete a second copy, use remove_edition.',
-      input: z.object({
-        item_id: anId.describe('An item_id from list_needs_a_look'),
-        as: z.enum(['same_book', 'leave_as_is']),
-        share_with_everyone: z
-          .boolean()
-          .default(false)
-          .describe(
-            'Only when the book it joins is shared, and the user wants everyone here to get what only they could see',
-          ),
-        code: agreedCode,
-      }),
+        'Take an item off the list of what needs a look, because the user wants to leave it as it is. Nothing else changes, and it doesn’t come back.',
+      input: z.object({ item_id: anId.describe('From list_upkeep') }),
       takes: { item_id: 'look' },
       // (Again, it says there is no such item.)
       annotations: { ...REPLACES, idempotentHint: true },
@@ -308,39 +306,9 @@ export function registerBookTools(env: ToolEnv) {
     async (a) => {
       const n = (await listNeedsLook(ctx)).find((x) => x.id === a.item_id);
       if (!n) throw notFound('There is no such item. It may be settled already.');
-      if (a.as === 'leave_as_is') {
-        await resolveNeedsLook(ctx, n.id, 'dismiss');
-        await noteChange(env, 'settle_needs_a_look', `Left ${quoted(n.title)} as it is`, n.bookId);
-        return `Took ${quoted(n.title)} off the list. It stays as it is.`;
-      }
-      if (n.kind !== 'uncertain_match' || !n.bookId || !n.candidateBookId)
-        throw badRequest(`This isn’t about two books that might be the same. ${toDo(n)}`);
-      const [from, into] = await summariesByIds(ctx, [n.bookId, n.candidateBookId]);
-      if (!from || !into) throw notFound('One of the two books isn’t in the library any more.');
-      let shelves: string[] = [];
-      await resolveNeedsLook(ctx, n.id, 'merge', {
-        share: a.share_with_everyone,
-        check: async (now) => {
-          const j = await askAboutJoining(now, [from.id], into.id, a.as, a.share_with_everyone);
-          shelves = j.shelves;
-          if (j.question)
-            mustAgree(env, 'settle_needs_a_look', a.code, {
-              ...j.question,
-              about: [n.id, j.question.about],
-            });
-        },
-      });
-      await noteChange(
-        env,
-        'settle_needs_a_look',
-        `Moved ${byline(from)} into ${byline(into)}`,
-        into.id,
-        shelves,
-      );
-      const said = ['Joined into one book.', ...shelves, toUndoJoining].join('\n');
-      const b = await bookNow(ctx, into.id);
-      if (!b) return said;
-      return `${said}\n${b.editions.map((e) => editionLine(e, b)).join('\n')}`;
+      await resolveNeedsLook(ctx, n.id, 'dismiss');
+      await noteChange(env, 'settle_needs_a_look', `Left ${quoted(n.title)} as it is`, n.bookId);
+      return `Took ${quoted(n.title)} off the list. It stays as it is.`;
     },
   );
 
@@ -351,9 +319,9 @@ export function registerBookTools(env: ToolEnv) {
     {
       title: 'Stop a job',
       description:
-        'Stop a job that is waiting to add files, before it starts. Nothing is added then. One that already runs goes on to the end. To undo it, add the files again; they stay uploaded for a day.',
+        'Stop a job that is waiting to add files. Nothing is added then; the files stay uploaded for a day. One that already runs goes on to the end.',
       input: z.object({
-        job_id: anId.describe('A job_id that a tool answered with, or from get_book'),
+        job_id: anId,
       }),
       annotations: { ...REPLACES, idempotentHint: true },
     },
@@ -377,16 +345,16 @@ async function allInTrash({ ctx }: ToolEnv, ids: string[]): Promise<void> {
     throw notFound(
       ids.length === 1
         ? 'That book isn’t in the trash.'
-        : 'Not all of these are in the trash, so nothing was changed. See list_trash.',
+        : 'Not all of these are in the trash, so nothing was changed. See list_upkeep.',
     );
 }
 
 function toDo(n: OpenLook): string {
-  const leave = 'settle_needs_a_look with leave_as_is takes it off the list.';
-  if (n.kind === 'uncertain_match' && n.candidateBookId)
-    return `If it’s the same book: settle_needs_a_look with same_book. If not, ${leave}`;
+  const leave = 'settle_needs_a_look takes it off the list.';
+  if (n.kind === 'uncertain_match' && n.bookId && n.candidateBookId)
+    return `If it’s the same book: move_files with book_id: ${idOf('book', n.candidateBookId)}, from_book_ids: ${idOf('book', n.bookId)} and as: same_book. If not, ${leave}`;
   if (n.kind === 'duplicate' && n.editionId)
-    return `To remove this copy, which deletes it: remove_edition with edition_id ${idOf('edition', n.editionId)}. The other copy stays. To keep both, ${leave}`;
-  if (n.kind === 'missing_details') return `Correct its details with update_book. Then ${leave}`;
+    return `To delete this copy: delete_for_good with what: edition and edition_id: ${idOf('edition', n.editionId)}. The other copy stays. To keep both, ${leave}`;
+  if (n.kind === 'missing_details') return `Correct its details with update_details. Then ${leave}`;
   return `Nothing has to be done: ${leave}`;
 }

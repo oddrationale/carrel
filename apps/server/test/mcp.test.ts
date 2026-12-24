@@ -152,6 +152,12 @@ async function tool(client: Client, name: string, args: Record<string, unknown> 
   const r: any = await client.callTool({ name, arguments: args });
   return { text: r.content?.[0]?.text as string, isError: !!r.isError };
 }
+/** The same, once the user said yes. */
+const agreed = async (client: Client, name: string, args: Record<string, unknown>) => {
+  const { text } = await tool(client, name, args);
+  expect(text).toMatch(/^Nothing was changed/);
+  return ok(client, name, { ...args, code: /and code: (\S+)/.exec(text)![1] });
+};
 const ok = async (client: Client, name: string, args: Record<string, unknown> = {}) => {
   const r = await tool(client, name, args);
   expect(r.isError, `${name}: ${r.text}`).toBe(false);
@@ -487,13 +493,13 @@ describe('writing over MCP', () => {
     });
     expect(d.reaches).toBeGreaterThan(0.5);
     expect(d.reaches).toBeLessThan(1);
-    await ok(client, 'update_notes', { item_id: id, markdown: 'Second.' });
+    await ok(client, 'save_notes', { item_id: id, markdown: 'Second.' });
     expect(await ok(client, 'get_study_material', { item_id: id })).toContain('Second.');
     expect(await ok(client, 'get_study_material', { item_id: id, version: 1 })).toContain(
       'Vanity.',
     );
     // Text has versions, a title doesn't: Recent changes keeps the one it had.
-    await ok(client, 'update_notes', { item_id: id, markdown: 'Third.', title: 'Vanity' });
+    await ok(client, 'save_notes', { item_id: id, markdown: 'Third.', title: 'Vanity' });
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
     expect(items[0].summary).toBe(`Saved a new version of “Vanity”, which was called “${d.title}”`);
     const whole = await ok(client, 'save_notes', {
@@ -507,18 +513,22 @@ describe('writing over MCP', () => {
   });
 
   it('keeps shelves', async () => {
-    const shelf = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Austen' }))![1];
+    const shelf = /shelf_id: (\S+)/.exec(
+      await ok(client, 'add_to_shelf', { new_shelf: 'Austen' }),
+    )![1];
     await ok(client, 'add_to_shelf', { shelf_id: shelf, book_ids: [bookId] });
     expect(await ok(client, 'search_library', { shelf_id: shelf })).toContain('Persuasion');
-    await ok(client, 'remove_from_shelf', { shelf_id: shelf, book_ids: [bookId] });
+    await ok(client, 'change_shelf', { shelf_id: shelf, remove_book_ids: [bookId] });
     expect(await ok(client, 'library_overview', { show: 'shelves' })).toContain(
       '“Austen” (0 books)',
     );
   });
 
   it('renames a shelf', async () => {
-    const shelf = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Navy' }))![1];
-    expect(await ok(client, 'rename_shelf', { shelf_id: shelf, name: ' The navy ' })).toBe(
+    const shelf = /shelf_id: (\S+)/.exec(
+      await ok(client, 'add_to_shelf', { new_shelf: 'Navy' }),
+    )![1];
+    expect(await ok(client, 'change_shelf', { shelf_id: shelf, name: ' The navy ' })).toBe(
       'Renamed the shelf “Navy” to “The navy”.',
     );
     expect(await ok(client, 'library_overview', { show: 'shelves' })).toContain(
@@ -529,20 +539,20 @@ describe('writing over MCP', () => {
       tool: 'rename_shelf',
       summary: 'Renamed the shelf “Navy” to “The navy”',
     });
-    expect((await tool(client, 'rename_shelf', { shelf_id: shelf, name: ' ' })).isError).toBe(true);
+    expect((await tool(client, 'change_shelf', { shelf_id: shelf, name: ' ' })).isError).toBe(true);
   });
 
   it('deletes a shelf, keeps its books, and says how to make it again', async () => {
     const { tools } = await client.listTools();
-    const spec = tools.find((t) => t.name === 'delete_shelf')!;
+    const spec = tools.find((t) => t.name === 'delete_for_good')!;
     expect(spec.annotations).toMatchObject({ destructiveHint: true });
-    expect(spec.description).toContain('wait for their yes');
+    expect(spec.description).toContain('only after their yes');
     const shelf = /shelf_id: (\S+)/.exec(
-      await ok(client, 'create_shelf', { name: 'Captains' }),
+      await ok(client, 'add_to_shelf', { new_shelf: 'Captains' }),
     )![1];
     await ok(client, 'add_to_shelf', { shelf_id: shelf, book_ids: [bookId] });
 
-    const said = await ok(client, 'delete_shelf', { shelf_id: shelf });
+    const said = await agreed(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf });
     expect(said).toContain(
       'Deleted the shelf “Captains”. The books that were on it are as they were.',
     );
@@ -555,13 +565,17 @@ describe('writing over MCP', () => {
       client: 'Codex',
       summary: 'Deleted the shelf “Captains” with 1 book\n“Persuasion” by Jane Austen',
     });
-    expect((await tool(client, 'delete_shelf', { shelf_id: shelf })).text).toMatch(
-      /^There is no shelf/,
-    );
+    expect(
+      (await tool(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf })).text,
+    ).toMatch(/^There is no shelf/);
   });
 
   it('keeps every book of a long shelf it deletes', async () => {
-    const shelf = await idIn(ctx.sql, 'shelf', await ok(client, 'create_shelf', { name: 'Long' }));
+    const shelf = await idIn(
+      ctx.sql,
+      'shelf',
+      await ok(client, 'add_to_shelf', { new_shelf: 'Long' }),
+    );
     const [me] = await ctx.sql`select owner_id from books where id = ${bookId}`;
     const made = await ctx.sql`
       insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, deleted_at)
@@ -570,7 +584,7 @@ describe('writing over MCP', () => {
       returning id, deleted_at`;
     await ctx.sql`insert into shelf_books (shelf_id, book_id)
       select ${shelf}, id from books where id in ${ctx.sql(made.map((b) => b.id))}`;
-    const said = await ok(client, 'delete_shelf', { shelf_id: shelf });
+    const said = await agreed(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf });
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
     const lines = items[0].summary.split('\n');
     expect(lines[0]).toBe('Deleted the shelf “Long” with 59 books');
@@ -579,16 +593,18 @@ describe('writing over MCP', () => {
 
     // What it says to do works: the book in the trash isn't among those to put back.
     const trashed = made.find((b) => b.deleted_at)!.id;
-    const ids = /with book_ids: (.+)/.exec(said)![1]!.split(', ');
+    const ids = /and book_ids: (.+)/.exec(said)![1]!.split(', ');
     expect(ids).toHaveLength(59);
     expect(ids).not.toContain(short(trashed));
     expect(said).toContain(
-      'One book on it is in the trash. restore_from_trash has to put it back before',
+      'One book on it is in the trash. move_to_trash with restore: true has to put it back before',
     );
     expect(said).toContain(`“A long enough title, number 60” (book_id: ${short(trashed)})`);
-    const again = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Long' }))![1];
+    const again = /shelf_id: (\S+)/.exec(
+      await ok(client, 'add_to_shelf', { new_shelf: 'Long' }),
+    )![1];
     await ok(client, 'add_to_shelf', { shelf_id: again, book_ids: ids });
-    await ok(client, 'delete_shelf', { shelf_id: again });
+    await agreed(client, 'delete_for_good', { what: 'shelf', shelf_id: again });
     await ctx.sql`delete from books where id in ${ctx.sql(made.map((b) => b.id))}`;
   });
 
@@ -621,7 +637,8 @@ describe('writing over MCP', () => {
     const f = (n: string) => path.join(root, 'gen', n);
     makeMp3(f('one.mp3'), 'Chapter 1', 2);
     makeMp3(f('two.mp3'), 'Chapter 2', 2, 500);
-    const t = await ok(client, 'add_edition', {
+    const t = await ok(client, 'add_book', {
+      origin: 'made',
       book_id: bookId,
       files: [{ upload_id: await upload(link, f('one.mp3')), title: 'Chapter 1' }],
       chapter_audio: true,
@@ -656,16 +673,18 @@ describe('writing over MCP', () => {
     expect((await app.request(url)).status).toBe(200);
     // It goes only when the user says so.
     const older = { edition_id: audioId };
-    const asked = await tool(client, 'remove_replaced_audio', older);
+    const asked = await tool(client, 'delete_for_good', { what: 'replaced_audio', ...older });
     expect(asked.isError).toBe(true);
     expect(asked.text).toMatch(/Nothing was changed.*1 older audio file of .* is deleted:/s);
     expect((await app.request(url)).status).toBe(200);
     const code = /and code: (\S+)/.exec(asked.text)![1]!;
-    expect(await ok(client, 'remove_replaced_audio', { ...older, code })).toMatch(
+    expect(await ok(client, 'delete_for_good', { what: 'replaced_audio', ...older, code })).toMatch(
       /^Removed 1 older audio file of /,
     );
     expect((await app.request(url)).status).toBe(404);
-    expect(await ok(client, 'remove_replaced_audio', older)).toContain('has no older audio');
+    expect(await ok(client, 'delete_for_good', { what: 'replaced_audio', ...older })).toContain(
+      'has no older audio',
+    );
 
     // No transcript yet: chapters only.
     expect(await ok(client, 'read_text', { book_id: bookId, edition_id: audioId })).toContain(
@@ -675,7 +694,8 @@ describe('writing over MCP', () => {
       f('t.srt'),
       '1\n00:00:00,000 --> 00:00:01,500\nSir Walter Elliot\n\n2\n00:00:02,100 --> 00:00:03,000\nzanzibar <i>lawyer</i>\n',
     );
-    await ok(client, 'add_transcript', {
+    await ok(client, 'add_transcript_or_read_along', {
+      kind: 'transcript',
       audiobook_edition_id: audioId,
       upload_id: await upload(link, f('t.srt')),
       language: 'en',
@@ -691,7 +711,8 @@ describe('writing over MCP', () => {
     );
 
     writeFileSync(f('bad.json'), '{"spans": []}');
-    const bad = await tool(client, 'add_read_along', {
+    const bad = await tool(client, 'add_transcript_or_read_along', {
+      kind: 'read_along',
       audiobook_edition_id: audioId,
       ebook_edition_id: ebookId,
       upload_id: await upload(link, f('bad.json')),
@@ -706,7 +727,8 @@ describe('writing over MCP', () => {
         spans: [{ href: 'c1.xhtml', para: 1, startMs: 0, endMs: 1500 }],
       }),
     );
-    await ok(client, 'add_read_along', {
+    await ok(client, 'add_transcript_or_read_along', {
+      kind: 'read_along',
       audiobook_edition_id: audioId,
       ebook_edition_id: ebookId,
       upload_id: await upload(link, f('sync.json')),
@@ -723,7 +745,12 @@ describe('writing over MCP', () => {
       files.push({ upload_id: await upload(link, file) });
     }
     queued.length = 0;
-    const t = await ok(client, 'add_edition', { book_id: bookId, files, title: 'Parts' });
+    const t = await ok(client, 'add_book', {
+      origin: 'made',
+      book_id: bookId,
+      files,
+      title: 'Parts',
+    });
     const jobId = /job_id: (\S+)/.exec(t)![1]!;
     expect(queued).toEqual([{ name: 'library-import', data: { jobId } }]);
     expect(await ok(client, 'job_status', { job_id: jobId })).toContain('Still working');
@@ -747,7 +774,7 @@ describe('writing over MCP', () => {
   it('answers with tasks for clients that know them', async () => {
     const ext = new TasksClientExtension();
     await mcp(writeToken, { modern: true, extensions: [ext] });
-    const out = await ext.callTool({ name: 'scan_library', arguments: {} });
+    const out = await ext.callTool({ name: 'run_server_job', arguments: { job: 'scan' } });
     expect(out.kind).toBe('task');
     const id = (out as any).task.taskId;
     expect((await ext.get(id)).status).toBe('working');
@@ -766,8 +793,13 @@ describe('writing over MCP', () => {
         ),
       });
     const add: any = await ext.callTool({
-      name: 'add_edition',
-      arguments: { book_id: bookId, files: files.slice().reverse(), title: 'Again' },
+      name: 'add_book',
+      arguments: {
+        book_id: bookId,
+        files: files.slice().reverse(),
+        title: 'Again',
+        origin: 'made',
+      },
     });
     const taskId = add.task.taskId;
     // Stopping one goes by what the connection may do, and shows in Recent changes, once.
@@ -799,7 +831,8 @@ describe('writing over MCP', () => {
     const notesId = await idIn(
       ctx.sql,
       'edition',
-      await ok(client, 'add_edition', {
+      await ok(client, 'add_book', {
+        origin: 'made',
         book_id: bookId,
         files: [{ upload_id: await upload(link, f('notes.epub')) }],
         title: 'Cliff Notes',
@@ -808,7 +841,8 @@ describe('writing over MCP', () => {
       }),
     );
     makeMp3(f('clip.mp3'), 'Clip', 2, 700);
-    const clip = await ok(client, 'add_edition', {
+    const clip = await ok(client, 'add_book', {
+      origin: 'made',
       book_id: bookId,
       files: [{ upload_id: await upload(link, f('clip.mp3')) }],
       title: 'Cliff Notes: Chapter 1',
@@ -861,10 +895,10 @@ describe('writing over MCP', () => {
     expect(d.reaches).toBe(1);
 
     // As the full book, it counts again.
-    await ok(client, 'update_edition', { edition_id: clipId, extent: 'full' });
+    await ok(client, 'update_details', { edition_id: clipId, extent: 'full' });
     b = await get();
     expect(b.furthest).toBe(1);
-    await ok(client, 'update_edition', { edition_id: clipId, extent: 'excerpt' });
+    await ok(client, 'update_details', { edition_id: clipId, extent: 'excerpt' });
     expect((await get()).furthest).toBe(before.furthest);
   });
 
@@ -873,7 +907,8 @@ describe('writing over MCP', () => {
     const f = (n: string) => path.join(root, 'gen', n);
     makeEpub(f('emma.epub'), { title: 'Emma', date: '0101-01-01T00:00:00+00:00' });
     const t = await ok(client, 'add_book', {
-      upload_ids: [await upload(link, f('emma.epub'))],
+      files: [{ upload_id: await upload(link, f('emma.epub')) }],
+      origin: 'user_file',
     });
     expect(t).toMatch(/Added a new book:\n\[\w{8}\] “Emma” by Jane Austen · ebook/);
     const emma = await idIn(ctx.sql, 'book', t);
@@ -885,7 +920,8 @@ describe('writing over MCP', () => {
 
     // The same file again is refused, and says where it is.
     const again = await tool(client, 'add_book', {
-      upload_ids: [await upload(link, f('emma.epub'))],
+      files: [{ upload_id: await upload(link, f('emma.epub')) }],
+      origin: 'user_file',
     });
     expect(again.isError).toBe(true);
     expect(again.text).toContain(`already in the library as “Emma” (book_id: ${emma})`);
@@ -893,29 +929,35 @@ describe('writing over MCP', () => {
     // Its audiobook joins it.
     makeTagged(f('emma.mp3'), 'Emma', 2, 300);
     const joined = await ok(client, 'add_book', {
-      upload_ids: [await upload(link, f('emma.mp3'))],
+      files: [{ upload_id: await upload(link, f('emma.mp3')) }],
+      origin: 'user_file',
     });
     expect(joined).toContain('already in the library, so the file was added to it');
     expect(joined).toContain(`[${short(emma)}] “Emma”`);
     // Another copy of the ebook joins too, and says so.
     makeEpub(f('emma2.epub'), { title: 'Emma', date: '1815' });
     const copy = await ok(client, 'add_book', {
-      upload_ids: [await upload(link, f('emma2.epub'))],
+      files: [{ upload_id: await upload(link, f('emma2.epub')) }],
+      origin: 'user_file',
     });
     expect(copy).toContain('may be a second copy');
 
     // A file that says nothing about itself: the agent is told to fix the details.
     makeMp3(f('blank.mp3'), '', 1, 650);
     const blank = await ok(client, 'add_book', {
-      upload_ids: [await upload(link, f('blank.mp3'))],
+      files: [{ upload_id: await upload(link, f('blank.mp3')) }],
+      origin: 'user_file',
     });
     expect(blank).toContain('“Blank” by Unknown author');
-    expect(blank).toContain('update_book');
+    expect(blank).toContain('update_details');
 
     writeFileSync(f('notes.txt'), 'hello');
     writeFileSync(f('broken.epub'), 'not a zip');
     for (const name of ['notes.txt', 'broken.epub']) {
-      const r = await tool(client, 'add_book', { upload_ids: [await upload(link, f(name))] });
+      const r = await tool(client, 'add_book', {
+        files: [{ upload_id: await upload(link, f(name)) }],
+        origin: 'user_file',
+      });
       expect(r.isError).toBe(true);
       expect(r.text).toContain(name);
     }
@@ -942,7 +984,7 @@ describe('writing over MCP', () => {
     b = await get();
     expect(b.jump).toMatchObject({ from: 'audiobook', to: 'ebook' });
     expect(b.furthest).toBe(1);
-    await ok(client, 'update_edition', { edition_id: clip, extent: 'excerpt' });
+    await ok(client, 'update_details', { edition_id: clip, extent: 'excerpt' });
     b = await get();
     expect(b.jump).toBeUndefined();
     expect(b.furthest).toBeCloseTo(0.1);
@@ -958,7 +1000,10 @@ describe('writing over MCP', () => {
       makeTagged(file, 'Lady Susan', 1, 900 + i * 20);
       ids.push(await upload(link, file));
     }
-    const t = await ok(client, 'add_book', { upload_ids: ids });
+    const t = await ok(client, 'add_book', {
+      files: ids.map((upload_id) => ({ upload_id })),
+      origin: 'user_file',
+    });
     const jobId = /job_id: (\S+)/.exec(t)![1]!;
     await runLibraryJob(system(ctx), jobId);
     const done = await ok(client, 'job_status', { job_id: jobId });
@@ -975,13 +1020,13 @@ describe('writing over MCP', () => {
 
   it('corrects a book’s details, only those given', async () => {
     const id = (await call('GET', '/api/v1/books?q=Lady%20Susan')).json.items[0].id;
-    const t = await ok(client, 'update_book', { book_id: id, year: 1871, title: 'Lady Susan!' });
+    const t = await ok(client, 'update_details', { book_id: id, year: 1871, title: 'Lady Susan!' });
     expect(t).toContain('“Lady Susan!” by Jane Austen (1871)');
-    expect(await ok(client, 'update_book', { book_id: id, year: null })).not.toContain('1871');
+    expect(await ok(client, 'update_details', { book_id: id, year: null })).not.toContain('1871');
     const b = (await call('GET', `/api/v1/books/${id}`)).json;
     expect(b.title).toBe('Lady Susan!');
     expect(b.year).toBeUndefined();
-    expect((await tool(client, 'update_book', { book_id: id })).isError).toBe(true);
+    expect((await tool(client, 'update_details', { book_id: id })).isError).toBe(true);
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
     expect(items[1]).toMatchObject({
       tool: 'update_book',
@@ -993,11 +1038,18 @@ describe('writing over MCP', () => {
     const link = /http\S+/.exec(await ok(client, 'create_upload_link'))![0];
     const f = path.join(root, 'gen', 'workbook.epub');
     makeEpub(f, { title: 'The Persuasion Workbook', date: '1999' });
-    const added = await ok(client, 'add_book', { upload_ids: [await upload(link, f)] });
+    const added = await ok(client, 'add_book', {
+      files: [{ upload_id: await upload(link, f) }],
+      origin: 'user_file',
+    });
     const workbook = await idIn(ctx.sql, 'book', added);
     expect(workbook).not.toBe(bookId);
 
-    const t = await ok(client, 'move_into_book', { book_id: bookId, from_book_ids: [workbook] });
+    const t = await ok(client, 'move_files', {
+      as: 'companion',
+      book_id: bookId,
+      from_book_ids: [workbook],
+    });
     expect(t).toContain('The Persuasion Workbook');
     expect((await call('GET', `/api/v1/books/${workbook}`)).status).toBe(404);
     const moved = (await call('GET', `/api/v1/books/${bookId}`)).json.editions.find(
@@ -1005,7 +1057,7 @@ describe('writing over MCP', () => {
     );
     expect(moved.wasBook).toBe(true);
 
-    const out = await ok(client, 'separate_edition', { edition_id: moved.id });
+    const out = await ok(client, 'move_files', { edition_id: moved.id });
     expect(out).toContain('“The Persuasion Workbook”');
     const activity = (await call('GET', '/api/v1/access-tokens/activity')).json.items;
     expect(activity.slice(0, 2).map((x: { tool: string }) => x.tool)).toEqual([
@@ -1017,7 +1069,7 @@ describe('writing over MCP', () => {
   it('names what a scan added', async () => {
     makeEpub(path.join(root, 'sources', 'sanditon.epub'), { title: 'Sanditon' });
     writeFileSync(path.join(root, 'sources', 'bad.epub'), 'not a zip');
-    const t = await ok(client, 'scan_library');
+    const t = await ok(client, 'run_server_job', { job: 'scan' });
     const jobId = /job_id: (\S+)/.exec(t)![1]!;
     await runScan(system(ctx), jobId, null);
     const done = await ok(client, 'job_status', { job_id: jobId });

@@ -339,11 +339,15 @@ export async function removeFromShelf(
   ...bookIds: string[]
 ): Promise<string[]> {
   // (From a shared shelf only what shows there: nothing says that someone's book in the trash was on it.)
-  const rows = await ctx.sql<{ book_id: string; shared: boolean }[]>`
-    delete from shelf_books sb using shelves s, books b
-    where s.id = sb.shelf_id and b.id = sb.book_id and s.id = ${shelfId}::uuid and b.id = any(${bookIds}::uuid[])
-      and ((${ownShelf(ctx, 's')} and ${staysOnShelf(ctx, 's', 'b')}) or (${sharedShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')}))
-    returning sb.book_id, ${sharedShelf(ctx, 's')} as shared`;
+  const rows = await onShelves(ctx, async (now) => {
+    // (The books first, as in `lockBooks`: one that is just being moved takes its places on shelves along.)
+    await now.sql`select 1 from books where id = any(${bookIds}::uuid[]) order by id for key share`;
+    return now.sql<{ book_id: string; shared: boolean }[]>`
+      delete from shelf_books sb using shelves s, books b
+      where s.id = sb.shelf_id and b.id = sb.book_id and s.id = ${shelfId}::uuid and b.id = any(${bookIds}::uuid[])
+        and ((${ownShelf(now, 's')} and ${staysOnShelf(now, 's', 'b')}) or (${sharedShelf(now, 's')} and ${showsOnShelf(now, 's', 'b')}))
+      returning sb.book_id, ${sharedShelf(now, 's')} as shared`;
+  });
   if (rows[0]) tellShelf(ctx, rows[0]);
   return rows.map((r) => r.book_id);
 }

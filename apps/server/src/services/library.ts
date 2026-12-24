@@ -180,9 +180,9 @@ export interface LockedBook {
  * 5. what is inside a book: editions, files, notes, decks, cards, jobs. Two transactions that change them in more
  *    than one book, or take them away, have the books first.
  *
- * (A shelf held `for key share` before its books is fine as well: those two never wait for each other, and who changes
- * the shelf itself takes no book. Removing a person still takes them first and then their waiting jobs; if that ever
- * meets a move of the same books, the database refuses one of the two, whole.)
+ * (A shelf held `for key share` before its books, as when they're put on it, is fine as well: those two never wait for
+ * each other, and who renames or deletes the shelf itself takes no book. Removing a person still takes them first and
+ * then their waiting jobs; if that ever meets a move of the same books, the database refuses one of the two, whole.)
  */
 export const lockBooks = async (
   tx: postgres.Sql | postgres.TransactionSql,

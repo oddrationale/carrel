@@ -6,7 +6,7 @@ import { renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { patchBook } from '../src/services/catalog.js';
+import { addToShelf, patchBook, removeFromShelf } from '../src/services/catalog.js';
 import type { PersonCtx } from '../src/services/context.js';
 import { removeEdition } from '../src/services/editions.js';
 import { startLibraryJob } from '../src/services/library-jobs.js';
@@ -279,6 +279,39 @@ describe('at the same time', () => {
     );
     expect(joined).toMatchObject({ id: library.other });
     expect(code(late)).toBe('not_found');
+  });
+
+  it('books can be put on a shelf or taken off while they go into another', async () => {
+    const made = (await asOwner('POST', '/books', { files: [await sendEpub(asOwner, 'Third')] }))
+      .book;
+    const two = [library.book, library.other];
+    await addToShelf(owner.ctx, library.shelf, ...two);
+    const [taken, moved] = await inTurn(
+      () => removeFromShelf(owner.ctx, library.shelf, ...two),
+      () => moveIntoBook(owner.ctx, made.id, two, 'full'),
+    );
+    expect((taken as string[]).sort()).toEqual([...two].sort());
+    expect((moved as { shelves: unknown[] }).shelves).toEqual([]);
+    expect(
+      await ctx.sql`select 1 from shelf_books where shelf_id = ${library.shelf}::uuid`,
+    ).toEqual([]);
+  });
+
+  it('a shelf comes along when its books are taken off too late', async () => {
+    const made = (await asOwner('POST', '/books', { files: [await sendEpub(asOwner, 'Third')] }))
+      .book;
+    const two = [library.book, library.other];
+    await addToShelf(owner.ctx, library.shelf, ...two);
+    const [moved, taken, put] = await inTurn(
+      () => moveIntoBook(owner.ctx, made.id, two, 'full'),
+      () => removeFromShelf(owner.ctx, library.shelf, ...two),
+      () => addToShelf(owner.ctx, library.shelf, ...two),
+    );
+    expect((moved as { shelves: { id: string }[] }).shelves.map((s) => s.id)).toEqual([
+      library.shelf,
+    ]);
+    expect(taken).toEqual([]);
+    expect(code(put)).toBe('not_found');
   });
 
   it('a book can go to the trash right after others came into it', async () => {

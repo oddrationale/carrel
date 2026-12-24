@@ -304,6 +304,42 @@ describe('keeping reading places until the server has them', () => {
     expect(d.kept).toEqual([]);
   });
 
+  it('keeps the later one also when only one of the windows has heard the server since a sleep', async () => {
+    const HOUR = 3600;
+    for (const closed of [true, false])
+      for (const first of ['heard', 'not'] as const) {
+        vi.setSystemTime(START);
+        const { d, s, app: hears } = setUp();
+        const sleeper = open(d, s);
+        sleeper.heard();
+        sleeper.signedIn('ann');
+        await tick();
+        s.status = 0;
+        d.slept = 8 * HOUR;
+        await tick(d.slept * 1000);
+        hears.heard();
+        const [one, two] = first === 'heard' ? [hears, sleeper] : [sleeper, hears];
+        await one.read(0.5);
+        await tick(600_000);
+        await two.read(0.7);
+        if (closed) two.signedOut();
+        expect(d.kept.map((p) => p.body.fraction)).toContain(0.7);
+        // The first one has more to do with it, before the server is back.
+        void one.send('e1');
+        await tick(60_000);
+        s.status = 200;
+        await tick(3600_000);
+        const what = `${first}, ${closed ? 'closed' : 'open'}`;
+        expect(s.places.get('e1'), what).toMatchObject({
+          fraction: 0.7,
+          updatedAt: iso(8 * HOUR + 600),
+        });
+        expect(d.kept, what).toEqual([]);
+        one.signedOut();
+        two.signedOut();
+      }
+  });
+
   it('sends a few at a time when there are many', async () => {
     const { d, s, app } = setUp();
     s.status = 503;
@@ -410,6 +446,59 @@ describe('when a place was reached, by the server’s clock', () => {
     app.wake();
     await tick(1000);
     expect(Date.parse(s.places.get('e1')!.updatedAt)).toBe(evening);
+  });
+});
+
+describe('when a place was reached, and the clock is set back while the device sleeps', () => {
+  it('is never later than it was, with the app open or closed', async () => {
+    for (const back of [1, 3, 8, 9, 30])
+      for (const restart of [true, false]) {
+        vi.setSystemTime(START);
+        const [d, s] = [device(), server()];
+        let app = open(d, s);
+        app.heard();
+        app.signedIn('ann');
+        await tick(1000);
+        s.status = 0;
+        await app.read(0.6);
+        void app.send('e1');
+        await tick();
+        if (restart) app.signedOut();
+        d.slept = 8 * 3600;
+        d.off = -back * 3600;
+        // Meanwhile another device moves on.
+        await tick(8 * 3600_000);
+        s.places.set('e1', { ...placeAt(0.9), editionId: 'e1', updatedAt: iso(3600) });
+        if (restart) {
+          app = open(d, s);
+          app.signedIn('ann');
+        }
+        await tick();
+        app.wake();
+        await tick();
+        s.status = 200;
+        await tick(3600_000);
+        const what = `${back} hours, ${restart ? 'closed' : 'open'}`;
+        expect(s.got.at(-1), what).toMatchObject({ fraction: 0.6, clientUpdatedAt: iso(1) });
+        expect(s.places.get('e1')!.fraction, what).toBe(0.9);
+        app.signedOut();
+      }
+  });
+
+  it('isn’t taken for a later one when the clock was set forward, either', async () => {
+    const [d, s] = [device(), server()];
+    const app = open(d, s);
+    app.heard();
+    app.signedIn('ann');
+    d.off = 3 * 3600;
+    await tick(60_000);
+    await app.read(0.6);
+    s.places.set('e1', { ...placeAt(0.9), editionId: 'e1', updatedAt: iso(600) });
+    await tick(1200_000);
+    void app.send('e1');
+    await tick(1000);
+    expect(s.got.map((p) => p.clientUpdatedAt)).toEqual([iso(60)]);
+    expect(s.places.get('e1')!.fraction).toBe(0.9);
   });
 });
 

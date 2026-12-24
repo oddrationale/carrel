@@ -76,23 +76,22 @@ export function createPlaceKeeper({ store, clock, put, onOtherPerson }: PlaceKee
   let retry: ReturnType<typeof setTimeout> | undefined;
   let pause = RETRY_MS;
 
-  /** When it was reached, as well as that is known now. */
-  const bestTime = (place: UnsavedPlace): number => {
-    const moment = moments.get(place);
-    if (moment) return clock.timeOf(moment);
-    return clock.timeOfKept({ at: timeOf(place), own: place.own, diff: place.diff });
-  };
+  const momentOf = (place: UnsavedPlace): Moment =>
+    moments.get(place) ?? { at: timeOf(place), own: place.own, diff: place.diff };
 
   /**
-   * Which was reached last. While the server hasn't told its time, the times of two runs of the app can't be
-   * compared, and the device's clock is what there is. (It was set back if it shows a time to come.)
+   * Which was reached last. Two windows, or two runs of the app, don't know the same about the time. So it is
+   * the one from after the server was last heard. If both are, the device's clock is what they have in common.
+   * (That was set back if a place seems yet to come.)
    */
   const isLater = (a: UnsavedPlace, b: UnsavedPlace) => {
-    if (clock.known) return bestTime(a) > bestTime(b);
-    const [one, other] = [moments.get(a), moments.get(b)];
-    if (one && other) return one.ticks > other.ticks;
+    const [one, other] = [momentOf(a), momentOf(b)];
+    const [oneKnown, otherKnown] = [clock.heardSince(one), clock.heardSince(other)];
+    if (oneKnown && otherKnown) return clock.timeOf(one) > clock.timeOf(other);
+    if (oneKnown !== otherKnown) return otherKnown;
+    if (one.ticks !== undefined && other.ticks !== undefined) return one.ticks > other.ticks;
     const now = clock.now().own;
-    return a.own <= now && (a.own > b.own || b.own > now);
+    return one.own <= now && (one.own > other.own || other.own > now);
   };
 
   /** Takes away what was reached before this place. Another window can have left a later one. */
@@ -125,7 +124,7 @@ export function createPlaceKeeper({ store, clock, put, onOtherPerson }: PlaceKee
   /** Sets the time right, by what is known of it now. Returns whether that changed it. */
   const setTime = (place: UnsavedPlace): boolean => {
     const before = timeOf(place);
-    const at = Math.round(bestTime(place));
+    const at = Math.round(clock.timeOf(momentOf(place)));
     if (Math.abs(at - before) < CLOSE_MS) return false;
     const old = { ...place };
     place.body = { ...place.body, clientUpdatedAt: new Date(at).toISOString() };

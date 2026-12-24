@@ -611,6 +611,112 @@ try {
     await old.context().close();
   }
 
+  /** Signs in as `second`, with the form, beside whoever was there. */
+  const signInAsSecond = async (page) => {
+    await page.goto(origin + '/login');
+    await page.getByLabel('Email', { exact: true }).fill('second@example.test');
+    await page.getByLabel('Password', { exact: true }).fill('test password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByText('Book for second', { exact: true }).last().waitFor();
+  };
+
+  // An answer from before someone else signed in, about who is signed in, arrives late. What is waiting for
+  // them stays, and is sent.
+  {
+    epubPlace = savedPlace;
+    saveStatus = 503;
+    const late = await open('first');
+    const other = await late.context().newPage();
+    const meGate = Promise.withResolvers();
+    holdMe = meGate.promise;
+    const asked = late.waitForRequest((req) => req.url().endsWith('/api/v1/me'));
+    await late.goto(origin);
+    await asked;
+    await setTimeout(100);
+    holdMe = undefined;
+    await signInAsSecond(other);
+    await readEpub(other, 'Your saved chapter');
+    sent.length = 0;
+    await scroll(other);
+    await nextSent('a place that fails');
+    meGate.resolve();
+    await late.getByText('Book for second', { exact: true }).last().waitFor();
+    assert.equal(await late.getByText('Book for first', { exact: true }).count(), 0);
+    assert.deepEqual(
+      (await kept(late)).map((place) => place.userId),
+      ['second'],
+    );
+    saveStatus = 200;
+    sent.length = 0;
+    await other.evaluate(() => dispatchEvent(new Event('online')));
+    assert.equal((await nextSent('the new person’s place')).userId, 'second');
+    await setTimeout(300);
+    assert.equal(epubPlace.userId, 'second');
+    assert.deepEqual(await kept(late), []);
+    await late.context().close();
+  }
+
+  // The old tab doesn't hear at all that someone else is here (a browser can be late with that). Then the
+  // server's answer ends it, and nothing of the first person can be found here afterwards.
+  for (const how of ['closed before the answer', 'closes the book after it']) {
+    epubPlace = savedPlace;
+    saveStatus = 200;
+    const old = await open('first');
+    await old.addInitScript(() => {
+      addEventListener('storage', (e) => e.stopImmediatePropagation());
+      const { value: read } = Object.getOwnPropertyDescriptor(Storage.prototype, 'getItem');
+      const known = {};
+      Storage.prototype.getItem = function (key) {
+        if (key !== 'carrel.person') return read.call(this, key);
+        return known[key] ?? (known[key] = read.call(this, key));
+      };
+    });
+    await readEpub(old, 'Your saved chapter');
+    const other = await old.context().newPage();
+    await signInAsSecond(other);
+    sent.length = 0;
+    const saveGate = Promise.withResolvers();
+    holdSave = saveGate.promise;
+    await scroll(old);
+    assert.equal((await nextSent('the old tab')).userId, 'first');
+    if (how === 'closed before the answer') {
+      await scroll(old, false, 'center');
+      await old.close({ runBeforeUnload: true });
+      await setTimeout(300);
+      holdSave = undefined;
+      saveGate.resolve();
+    } else {
+      // (Loading the tab again takes a moment, and they go on with it. The page does that by itself: while
+      // it is being loaded it can't be told to.)
+      await old.route('**/*', async (route) => {
+        if (route.request().isNavigationRequest()) await setTimeout(1000);
+        await route.continue();
+      });
+      await old.evaluate(() => {
+        const real = window.fetch.bind(window);
+        window.fetch = async (...given) => {
+          const answer = await real(...given);
+          if (answer.status === 409)
+            window.setTimeout(() => {
+              dispatchEvent(new PageTransitionEvent('pagehide'));
+              document.querySelector('[aria-label="Back to the book"]').click();
+            }, 50);
+          return answer;
+        };
+      });
+      await scroll(old, false, 'center');
+      const again = old.waitForEvent('load');
+      holdSave = undefined;
+      saveGate.resolve();
+      await again;
+      await old.close();
+    }
+    await setTimeout(500);
+    assert.deepEqual(await kept(other), [], how);
+    assert.equal(epubPlace, savedPlace);
+    await other.context().close();
+  }
+
   // Two windows without the server: the later move stays, also when the earlier one is saved after it.
   epubPlace = savedPlace;
   saveStatus = 503;

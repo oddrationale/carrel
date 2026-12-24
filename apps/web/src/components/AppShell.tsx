@@ -8,6 +8,7 @@ import { HelpedNote } from './HelpedNote';
 import { SharedMark } from './SharedMark';
 import { MiniPlayer } from '../audio/MiniPlayer';
 import { useAudio } from '../audio/engine';
+import { meQuery } from '../lib/places';
 
 function useCounts() {
   const summary = useQuery({
@@ -33,7 +34,7 @@ function firstShelves(all: ShelvesResponse | undefined): Shelf[] {
 
 function SideNav() {
   const { due, needs, shelves } = useCounts();
-  const me = useQuery({ queryKey: qk.me, queryFn: api.me });
+  const me = useQuery(meQuery);
   const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
   const path = useRouterState({ select: (s) => s.location.pathname });
   const shelfActive = path === '/' ? (search.shelf as string | undefined) : undefined;

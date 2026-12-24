@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { TokenScope } from '@carrel/shared';
-import { api, errorMessage, qk, queryClient } from '../lib/api';
+import { api, errorMessage, queryClient } from '../lib/api';
 import { PageLoading } from '../components/ui';
-import { signedOut } from '../lib/places';
+import { meQuery, signedOut } from '../lib/places';
 import { audio } from '../audio/engine';
 import { AuthFrame, FormError } from './auth';
 import { ScopeChoice } from './connections';
@@ -16,7 +16,7 @@ import { ScopeChoice } from './connections';
 export function ConnectPage() {
   const { request } = useSearch({ from: '/authed/connect' });
   const navigate = useNavigate();
-  const me = useQuery({ queryKey: qk.me, queryFn: api.me });
+  const me = useQuery(meQuery);
   const asked = useQuery({
     queryKey: ['connect', request],
     queryFn: () => api.oauthRequest(request!),

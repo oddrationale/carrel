@@ -11,6 +11,7 @@ import { isIOS, isStandalone } from '../lib/ios';
 import { loadDraft, saveDraft, type InvitationDraft } from '../lib/invitation-draft';
 import { forgetSending } from '../lib/upload';
 import { AuthFrame, CODE_INPUT, deviceName, FormError } from './auth';
+import { meQuery, newSession } from '../lib/places';
 
 const APP = 'https://github.com/oddrationale/carrel/releases/latest';
 
@@ -229,6 +230,7 @@ function Accept({
       // (This browser may have been signed in as someone else.)
       forgetSending();
       queryClient.clear();
+      newSession(user.id);
       queryClient.setQueryData(qk.me, { user });
       if (stillOpen) await navigate({ to: '/welcome', replace: true });
     } catch (err) {
@@ -388,7 +390,7 @@ function Accept({
 
 /** After accepting: getting Carrel onto one's own phone, in the way that works on it. */
 export function WelcomePage() {
-  const me = useQuery({ queryKey: qk.me, queryFn: api.me });
+  const me = useQuery(meQuery);
   const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
   const android = /Android/.test(navigator.userAgent);
   return (

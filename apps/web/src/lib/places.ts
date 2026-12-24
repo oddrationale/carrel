@@ -4,10 +4,11 @@ import {
   type PlaceStore,
   type UnsavedPlace,
 } from '@carrel/client';
-import { ApiError, api, apiWith, clock } from './api';
+import type { MeResponse } from '@carrel/shared';
+import { ApiError, api, apiWith, clock, qk } from './api';
 
 const PREFIX = 'carrel.place.';
-/** Whose browser this is now, for the other tabs. */
+/** Whose browser this is now, for the other tabs, and a mark that is new with each time someone signs in. */
 const PERSON = 'carrel.person';
 
 function read(key: string): UnsavedPlace | null {
@@ -37,6 +38,7 @@ const keyOf = ({ body }: UnsavedPlace) =>
 const store: PlaceStore = {
   all: kept,
   add(place) {
+    if (left || checkPerson()) return;
     try {
       localStorage.setItem(keyOf(place), JSON.stringify(place));
     } catch {
@@ -70,21 +72,35 @@ export function setOtherPersonHandler(fn: () => void) {
   onOtherPerson = fn;
 }
 
-/** Undefined when this browser doesn't let us keep it. */
+/** The person this tab has told the others. Undefined when this browser doesn't let us keep it. */
 let told: string | undefined;
-const personNow = () => {
+/** This tab still shows someone who isn't here any more. It is about to be loaded again. */
+let left = false;
+
+/** Changes when someone signs in or out, in any tab. */
+export const mark = () => {
   try {
     return localStorage.getItem(PERSON);
   } catch {
     return null;
   }
 };
+const personNow = () => mark()?.split(' ')[0] ?? null;
+const setPerson = (userId: string) => {
+  try {
+    localStorage.setItem(PERSON, `${userId} ${Math.random().toString(36).slice(2)}`);
+    told = userId;
+  } catch {
+    told = undefined; // the server still notices
+  }
+};
 
-/** This tab still shows someone who isn't signed in here any more. From now on it saves nothing. */
+/** From now on this tab saves nothing, whatever it is still told, or finds when it closes a book. */
 function leave() {
+  if (left) return;
+  left = true;
   const now = personNow();
   places.forget(now === places.person ? null : now);
-  told = undefined;
   onOtherPerson?.();
 }
 
@@ -95,15 +111,35 @@ function checkPerson(): boolean {
   return true;
 }
 
-export function signedIn(userId: string) {
-  if (places.person === userId) return void checkPerson();
-  places.signedIn(userId);
-  try {
-    localStorage.setItem(PERSON, userId);
-    told = userId;
-  } catch {
-    told = undefined; // the server still notices
+/**
+ * Who is signed in. The answer can take so long that someone else has signed in meanwhile, here or in another
+ * tab. Then it is asked again: it would pass for them, and what is waiting for them would be forgotten.
+ */
+export async function askMe(ask: () => Promise<MeResponse>): Promise<MeResponse> {
+  for (;;) {
+    const asked = mark();
+    const me = await ask();
+    if (mark() === asked || personNow() === me.user.id) return me;
   }
+}
+
+/** For everything that shows who is signed in. */
+export const meQuery = { queryKey: qk.me, queryFn: () => askMe(api.me) };
+
+/** They have signed in just now. */
+export function newSession(userId: string) {
+  if (left) return;
+  setPerson(userId);
+  places.signedIn(userId);
+}
+
+/** They are signed in, by an answer of `askMe`. */
+export function signedIn(userId: string) {
+  if (left || checkPerson() || places.person === userId) return;
+  places.signedIn(userId);
+  // (With the same mark, if there is one: nobody has signed in.)
+  if (personNow() === userId) told = userId;
+  else setPerson(userId);
 }
 
 export function signedOut() {
@@ -116,14 +152,24 @@ export function signedOut() {
   }
 }
 
+/** A tab that was closed as the person before can have left something, without hearing that they are gone. */
+function tidy() {
+  const { person } = places;
+  if (left || !person || personNow() !== person) return;
+  for (const place of kept()) if (place.userId !== person) store.remove(place);
+}
+
 window.addEventListener('storage', (e) => {
   if (e.key === PERSON) checkPerson();
+  else if (e.key?.startsWith(PREFIX) && e.newValue) tidy();
 });
 // (A page that the browser had put aside isn't told.)
 window.addEventListener('pageshow', () => checkPerson());
 window.addEventListener('online', () => places.wake());
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && !checkPerson()) places.wake();
+  if (document.visibilityState !== 'visible' || checkPerson()) return;
+  tidy();
+  places.wake();
 });
 
 /** The place to open a book at. */

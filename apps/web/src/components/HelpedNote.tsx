@@ -5,12 +5,13 @@ import type { MeResponse } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { ago } from '../lib/format';
 import { useSnack } from './Snackbar';
+import { meQuery } from '../lib/places';
 
 /** Says, until it's put away, that whoever runs the server made a link that signs in to your account. */
 export function HelpedNote() {
   const qc = useQueryClient();
   const say = useSnack();
-  const me = useQuery({ queryKey: qk.me, queryFn: api.me });
+  const me = useQuery(meQuery);
   const seen = useMutation({
     mutationFn: () => api.helpSeen(),
     onSuccess: () => qc.setQueryData<MeResponse>(qk.me, (old) => old && { user: old.user }),

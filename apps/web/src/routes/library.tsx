@@ -63,6 +63,7 @@ import { useRunsServer } from '../lib/me';
 import { usePref } from '../lib/prefs';
 import { authorLine, clock, plural } from '../lib/format';
 import { audio } from '../audio/engine';
+import { meQuery } from '../lib/places';
 
 /** Server snippets are HTML-escaped text with <mark>; keep only the marks. */
 export function safeSnippet(snippet: string): string {
@@ -463,7 +464,7 @@ function ShowMoreBooks({ loading, onClick }: { loading: boolean; onClick: () => 
 /** One's own books, or the shared ones, and whose those are when several people share. */
 function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
   const home = useQuery(libraryHomeOptions);
-  const me = useQuery({ queryKey: qk.me, queryFn: api.me });
+  const me = useQuery(meQuery);
   if (home.isPending)
     return (
       <WithSelectionBar>

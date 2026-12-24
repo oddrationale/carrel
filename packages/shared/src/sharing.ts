@@ -1,4 +1,4 @@
-import type { BookSummary, Edition } from './schemas.js';
+import type { BookSummary, Edition, Shelf, ShelvesResponse } from './schemas.js';
 
 /** What the apps say about sharing, the same in both, and sharing many books at once. */
 
@@ -80,7 +80,7 @@ export function sharingWords(books: { title: string }[], share: boolean) {
     : {
         title: `Stop sharing ${what}?`,
         text: [
-          `Only you will see ${it}.`,
+          `Only you will see ${it}, and ${one ? 'it leaves any shared shelf it is on' : 'they leave the shared shelves they are on'}.`,
           `${othersKeep(books.length)} Sharing again doesn’t bring that back.`,
         ],
         button: 'Stop sharing',
@@ -88,6 +88,53 @@ export function sharingWords(books: { title: string }[], share: boolean) {
         done: one ? `Only you see ${what} now.` : `Only you see these ${what} now.`,
       };
 }
+
+/** The two libraries a shelf can be in, for whoever makes one. */
+export const SHELF_LIBRARIES = {
+  mine: { label: 'Mine', hint: 'Only you see it.' },
+  shared: { label: 'Shared', hint: 'Everyone here sees it and can put shared books on it.' },
+} as const;
+export type ShelfLibrary = keyof typeof SHELF_LIBRARIES;
+
+/** Under a shared shelf's name. Nothing for one's own. */
+export const shelfSharedLine = (shelf: Pick<Shelf, 'shared' | 'madeBy'>): string | undefined =>
+  shelf.shared
+    ? ['Everyone here sees it', shelf.madeBy && `Made by ${shelf.madeBy.name}`]
+        .filter(Boolean)
+        .join(' · ')
+    : undefined;
+
+export interface ShelfGroup {
+  whose: ShelfLibrary;
+  /** With only one kind, "Shelves" says enough. */
+  title: string;
+  shelves: Shelf[];
+}
+/** Shelves to list: both kinds, told apart, or only one. A kind without any is left out unless it was asked for. */
+export function shelfGroups(all: ShelvesResponse, whose?: ShelfLibrary): ShelfGroup[] {
+  const own = { whose: 'mine' as const, title: 'Your shelves', shelves: all.items };
+  const shared = { whose: 'shared' as const, title: 'Shared shelves', shelves: all.shared ?? [] };
+  if (whose) return [whose === 'mine' ? own : shared];
+  return shared.shelves.length
+    ? [own, shared].filter((g) => g.shelves.length)
+    : [{ ...own, title: 'Shelves' }];
+}
+
+/** Every shelf the person sees, their own first. */
+export const allShelves = (all: ShelvesResponse | undefined): Shelf[] =>
+  all ? [...all.items, ...(all.shared ?? [])] : [];
+
+/** The shelves these books can go on: a shared one takes only shared books. */
+export const shelvesFor = (
+  all: ShelvesResponse | undefined,
+  books: Pick<BookSummary, 'shared'>[],
+): Shelf[] => allShelves(all).filter((s) => !s.shared || books.every((b) => b.shared));
+
+/** What deleting a shelf means, before it happens. */
+export const deleteShelfText = (shelf: Pick<Shelf, 'shared'>): string =>
+  shelf.shared
+    ? 'It goes for everyone here. The books on it stay in the library.'
+    : 'The books on it stay in your library.';
 
 /** So many go in one request: few enough to say how far it is, and to stop in between. */
 export const SHARE_AT_ONCE = 100;

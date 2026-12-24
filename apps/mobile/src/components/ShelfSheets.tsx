@@ -1,13 +1,14 @@
-import type { BookDetail } from '@carrel/client';
+import { SHELF_LIBRARIES, shelvesFor, type BookDetail } from '@carrel/client';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 
-import { useInvalidateLibrary, useShelves } from '@/api/queries';
+import { useInvalidateLibrary, useLibraryHome, useShelves } from '@/api/queries';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { Button } from './Button';
 import { CheckBox } from './CheckBox';
+import { Chip } from './Chip';
 import { Icon } from './Icon';
 import { Sheet } from './Sheet';
 import { Text } from './Text';
@@ -18,11 +19,17 @@ const message = (e: unknown) =>
 
 function ShelfNameForm({
   shelf,
+  library = 'mine',
+  onlyMine,
   visible,
   onClose,
   onSaved,
 }: {
   shelf?: { id: string; name: string };
+  /** What is chosen at first, when others are here */
+  library?: keyof typeof SHELF_LIBRARIES;
+  /** For a book that can't go on a shared shelf */
+  onlyMine?: boolean;
   visible: boolean;
   onClose: () => void;
   onSaved: (shelf: { id: string; name: string }) => void | Promise<void>;
@@ -32,12 +39,19 @@ function ShelfNameForm({
   const [name, setName] = useState(shelf?.name ?? '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [whose, setWhose] = useState(library);
+  const others = useLibraryHome().data?.hasOtherPeople;
+  // (A server from before shared shelves doesn't list any, not even none.)
+  const knowsShared = !!useShelves().data?.shared;
+  const choose = !shelf && !onlyMine && !!others && knowsShared;
   const save = async () => {
     const n = name.trim();
     if (!n) return setError('Give the shelf a name.');
     setBusy(true);
     try {
-      const s = shelf ? await client.renameShelf(shelf.id, n) : await client.createShelf(n);
+      const s = shelf
+        ? await client.renameShelf(shelf.id, n)
+        : await client.createShelf(n, choose && whose === 'shared');
       await onSaved({ id: s.id, name: s.name });
       onClose();
       await invalidate();
@@ -65,7 +79,7 @@ function ShelfNameForm({
         </View>
       }
     >
-      <View className="px-6">
+      <View className="gap-4 px-6">
         <TextField
           label="Name"
           value={name}
@@ -79,12 +93,32 @@ function ShelfNameForm({
           onSubmitEditing={() => void save()}
           error={error}
         />
+        {choose ? (
+          <View className="gap-2">
+            <Text variant="caption" muted>
+              Library
+            </Text>
+            <View className="flex-row gap-2">
+              {(['mine', 'shared'] as const).map((w) => (
+                <Chip
+                  key={w}
+                  label={SHELF_LIBRARIES[w].label}
+                  selected={whose === w}
+                  onPress={() => setWhose(w)}
+                />
+              ))}
+            </View>
+            <Text variant="caption" muted>
+              {SHELF_LIBRARIES[whose].hint}
+            </Text>
+          </View>
+        ) : null}
       </View>
     </Sheet>
   );
 }
 
-/** Name a new shelf, or rename one. */
+/** Name a new shelf and, when others are here, say which library it's for. Or rename one. */
 export function ShelfNameSheet(props: Parameters<typeof ShelfNameForm>[0]) {
   // Every opening starts from the shelf's name.
   const [opened, setOpened] = useState({ n: 0, was: props.visible });
@@ -112,7 +146,8 @@ export function BookShelvesSheet({
   const [error, setError] = useState<string | null>(null);
   /** What was just ticked or unticked, until the book says the same. */
   const [changed, setChanged] = useState<Record<string, boolean>>({});
-  const on = (id: string) => changed[id] ?? book.shelves.some((s) => s.id === id);
+  const on = (id: string) =>
+    changed[id] ?? [...book.shelves, ...(book.sharedShelves ?? [])].some((s) => s.id === id);
 
   const toggle = async (id: string, add: boolean) => {
     setError(null);
@@ -127,7 +162,7 @@ export function BookShelvesSheet({
     }
   };
 
-  const items = shelves.data?.items ?? [];
+  const items = shelvesFor(shelves.data, [book]);
   return (
     <>
       <Sheet visible={visible && !naming} onClose={onClose} title="Shelves" note={book.title}>
@@ -137,6 +172,7 @@ export function BookShelvesSheet({
             <Pressable
               key={s.id}
               accessibilityRole="checkbox"
+              accessibilityLabel={s.shared ? `${s.name}, shared` : s.name}
               accessibilityState={{ checked: on(s.id) }}
               onPress={() => void toggle(s.id, !on(s.id))}
               android_ripple={{ color: colors['surface-2'] }}
@@ -146,6 +182,7 @@ export function BookShelvesSheet({
               <Text variant="body-strong" className="flex-1">
                 {s.name}
               </Text>
+              {s.shared ? <Icon name="people" size={20} color={colors['text-muted']} /> : null}
             </Pressable>
           ))}
           {shelves.data && !items.length ? (
@@ -173,6 +210,7 @@ export function BookShelvesSheet({
       </Sheet>
       <ShelfNameSheet
         visible={visible && naming}
+        onlyMine={!book.shared}
         onClose={() => setNaming(false)}
         onSaved={async (s) => {
           await client.addToShelf(s.id, book.id);

@@ -20,16 +20,23 @@ import {
   Search,
   Trash2,
   User,
+  Users,
   X,
   Library as LibraryIcon,
   Headphones,
 } from 'lucide-react';
 import type { BookSort, BooksQuery, BookSummary, Passage } from '@carrel/shared';
 import {
+  allShelves,
+  deleteShelfText,
   PASSAGE_BOOK_PAGE_SIZE,
   searchBooksHeading,
   searchResultIds,
   SEARCH_SELECT_ALL_NOTE,
+  SHELF_LIBRARIES,
+  shelfGroups,
+  shelfSharedLine,
+  type ShelfLibrary,
 } from '@carrel/shared';
 import { ApiError, loadBookPages } from '@carrel/client';
 import { api, errorMessage, qk } from '../lib/api';
@@ -45,7 +52,7 @@ import {
   useBookSelection,
 } from '../components/BookSelection';
 import { everyBook } from '../lib/every-book';
-import { EmptyState, PageLoading } from '../components/ui';
+import { EmptyState, PageLoading, Segmented } from '../components/ui';
 import { BookPicker } from '../components/BookPicker';
 import { Dialog } from '../components/Dialog';
 import { InstallHint } from '../components/InstallHint';
@@ -129,8 +136,11 @@ function LibraryContent() {
     </Link>
   );
   // Once anything is shared, one can look at only that or only one's own.
+  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
   const filters =
-    (home.data?.hasOtherPeople !== false && !!home.data?.sharing?.length) || !!search.whose;
+    (home.data?.hasOtherPeople !== false && !!home.data?.sharing?.length) ||
+    (view === 'shelves' && !!shelves.data?.shared?.length) ||
+    !!search.whose;
 
   return (
     <div className={`flex flex-col gap-6 ${active ? 'pb-28' : ''}`}>
@@ -187,7 +197,11 @@ function LibraryContent() {
                   <Link
                     key={whose}
                     to="/"
-                    search={search.whose === whose ? {} : { whose }}
+                    // (Shelves stays pressed: then these say whose shelves.)
+                    search={{
+                      ...(view === 'shelves' ? { view } : {}),
+                      ...(search.whose === whose ? {} : { whose }),
+                    }}
                     className="chip"
                     aria-pressed={search.whose === whose}
                   >
@@ -196,7 +210,10 @@ function LibraryContent() {
                 ))}
               <Link
                 to="/"
-                search={view === 'shelves' ? {} : { view: 'shelves' }}
+                search={{
+                  ...(view === 'shelves' ? {} : { view: 'shelves' }),
+                  ...(search.whose ? { whose: search.whose } : {}),
+                }}
                 className="chip"
                 aria-pressed={view === 'shelves' || !!search.shelf}
               >
@@ -225,7 +242,7 @@ function LibraryContent() {
         </>
       ) : view === 'shelves' ? (
         <>
-          <ShelvesView />
+          <ShelvesView whose={search.whose} />
           <BookSelectionBar />
         </>
       ) : search.author ? (
@@ -614,10 +631,8 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
   const books = useInfiniteQuery(libraryPagesOptions('title', query));
   const items = books.data?.pages.flatMap((p) => p.items) ?? [];
   const count = books.data?.pages[0].total ?? 0;
-  const name =
-    kind === 'author'
-      ? authors.data?.items.find((a) => a.id === id)?.name
-      : shelves.data?.items.find((s) => s.id === id)?.name;
+  const shelf = kind === 'shelf' ? allShelves(shelves.data).find((s) => s.id === id) : undefined;
+  const name = kind === 'author' ? authors.data?.items.find((a) => a.id === id)?.name : shelf?.name;
   const [confirm, setConfirm] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -641,7 +656,9 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
     mutationFn: () => api.deleteShelf(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['library'] });
-      say(`Deleted the shelf “${name}”. The books stay in your library.`);
+      say(
+        `Deleted the shelf “${name}”. The books stay in ${shelf?.shared ? 'the' : 'your'} library.`,
+      );
       void navigate({ to: '/', search: { view: 'shelves' } });
     },
     onError: (e) => say(errorMessage(e)),
@@ -658,10 +675,21 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
         </Link>
       </nav>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-title">
-          {name ?? '…'}{' '}
-          {books.data && <span className="font-normal text-text-muted">· {count}</span>}
-        </h2>
+        <div className="min-w-0">
+          <h2 className="text-title">
+            {name ?? '…'}{' '}
+            {books.data && <span className="font-normal text-text-muted">· {count}</span>}
+          </h2>
+          {shelf?.shared && (
+            <p
+              className="inline-flex items-center gap-1.5 text-caption text-text-muted"
+              data-testid="shelf-sharing"
+            >
+              <Users size={16} strokeWidth={1.75} className="flex-none" aria-hidden />
+              {shelfSharedLine(shelf)}
+            </p>
+          )}
+        </div>
         <div className="flex items-center gap-2">
           {kind === 'shelf' && (
             <>
@@ -672,22 +700,26 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
                 {(close) => (
                   <>
                     <SelectMenuItem close={close} />
-                    <button
-                      role="menuitem"
-                      type="button"
-                      onClick={() => (close(), setRenaming(true))}
-                    >
-                      <Pencil size={20} strokeWidth={1.75} /> Rename
-                    </button>
-                    <div className="divider !my-1" />
-                    <button
-                      role="menuitem"
-                      type="button"
-                      className="danger"
-                      onClick={() => (close(), setConfirm(true))}
-                    >
-                      <Trash2 size={20} strokeWidth={1.75} /> Delete shelf
-                    </button>
+                    {shelf?.canChange !== false && (
+                      <>
+                        <button
+                          role="menuitem"
+                          type="button"
+                          onClick={() => (close(), setRenaming(true))}
+                        >
+                          <Pencil size={20} strokeWidth={1.75} /> Rename
+                        </button>
+                        <div className="divider !my-1" />
+                        <button
+                          role="menuitem"
+                          type="button"
+                          className="danger"
+                          onClick={() => (close(), setConfirm(true))}
+                        >
+                          <Trash2 size={20} strokeWidth={1.75} /> Delete shelf
+                        </button>
+                      </>
+                    )}
                   </>
                 )}
               </MenuButton>
@@ -703,7 +735,9 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
         <BooksView items={items} scope={id} />
       ) : (
         <EmptyState title="No books on this shelf yet">
-          Add books here, or from a book’s ⋯ menu.
+          {shelf?.shared
+            ? 'Anyone here can add shared books, here or from a book’s ⋯ menu.'
+            : 'Add books here, or from a book’s ⋯ menu.'}
         </EmptyState>
       )}
       {books.hasNextPage && (
@@ -717,7 +751,7 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
         all={(current) =>
           items.length === count ? Promise.resolve(items) : everyBook(query, current)
         }
-        shelf={kind === 'shelf' ? shelves.data?.items.find((item) => item.id === id) : undefined}
+        shelf={shelf}
       />
       <Dialog
         open={confirm}
@@ -740,7 +774,7 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
           </>
         }
       >
-        <p className="muted">The books on it stay in your library.</p>
+        <p className="muted">{deleteShelfText(shelf ?? {})}</p>
       </Dialog>
       {kind === 'shelf' && (
         <>
@@ -753,6 +787,8 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
             open={adding}
             onClose={() => setAdding(false)}
             title={`Add to ${name ?? 'the shelf'}`}
+            note={shelf?.shared && 'A shared shelf takes only shared books.'}
+            shared={shelf?.shared}
             without={(members ?? items).map((b) => b.id)}
             multiple
             busy={add.isPending}
@@ -807,58 +843,94 @@ function sortName(name: string) {
   return parts.length > 1 ? parts[parts.length - 1] + ' ' + parts.slice(0, -1).join(' ') : name;
 }
 
-function ShelvesView() {
+function ShelvesView({ whose }: { whose?: ShelfLibrary }) {
   const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
   if (shelves.isPending) return <PageLoading />;
-  const items = shelves.data?.items ?? [];
+  if (shelves.isError)
+    return (
+      <EmptyState title="Your shelves couldn’t be loaded">{errorMessage(shelves.error)}</EmptyState>
+    );
   return (
-    <section className="flex flex-col gap-4" aria-labelledby="shelves-h">
-      <div className="flex items-center justify-between">
-        <h2 id="shelves-h" className="text-title">
-          Shelves <span className="font-normal text-text-muted">· {items.length}</span>
-        </h2>
-        <button type="button" className="btn btn-sm" onClick={() => setCreating(true)}>
-          <Plus size={18} /> New shelf
-        </button>
-      </div>
-      {items.length === 0 ? (
-        <EmptyState title="No shelves yet">
-          Make a shelf, then add books to it here or from a book’s ⋯ menu.
-        </EmptyState>
-      ) : (
-        <div className="-mx-4 grid sm:grid-cols-2">
-          {items.map((s) => (
-            <Link key={s.id} to="/" search={{ shelf: s.id }} className="row">
-              <span className="lead">
-                <LibraryIcon size={20} strokeWidth={1.75} />
-              </span>
-              <span className="grow truncate">{s.name}</span>
-              <span className="trail">
-                {plural(s.bookCount, 'book')} <ChevronRight size={18} />
-              </span>
-            </Link>
-          ))}
-        </div>
-      )}
+    <div className="flex flex-col gap-8">
+      {shelfGroups(shelves.data, whose).map((group, i) => (
+        <section
+          key={group.whose}
+          className="flex flex-col gap-4"
+          aria-labelledby={`shelves-${group.whose}`}
+        >
+          <div className="flex items-center justify-between">
+            <h2 id={`shelves-${group.whose}`} className="text-title">
+              {group.title}{' '}
+              <span className="font-normal text-text-muted">· {group.shelves.length}</span>
+            </h2>
+            {i === 0 && (
+              <button type="button" className="btn btn-sm" onClick={() => setCreating(true)}>
+                <Plus size={18} /> New shelf
+              </button>
+            )}
+          </div>
+          {group.shelves.length === 0 ? (
+            <EmptyState
+              title={group.whose === 'shared' ? 'No shared shelves yet' : 'No shelves yet'}
+            >
+              {group.whose === 'shared'
+                ? 'Everyone here sees a shared shelf, and can put shared books on it.'
+                : 'Make a shelf, then add books to it here or from a book’s ⋯ menu.'}
+            </EmptyState>
+          ) : (
+            <div className="-mx-4 grid sm:grid-cols-2">
+              {group.shelves.map((s) => (
+                <Link key={s.id} to="/" search={{ shelf: s.id }} className="row">
+                  <span className="lead">
+                    {s.shared ? (
+                      <Users size={20} strokeWidth={1.75} />
+                    ) : (
+                      <LibraryIcon size={20} strokeWidth={1.75} />
+                    )}
+                  </span>
+                  <span className="grow">
+                    <span className="truncate">{s.name}</span>
+                    {s.madeBy && (
+                      <span className="truncate text-caption text-text-muted">
+                        Made by {s.madeBy.name}
+                      </span>
+                    )}
+                  </span>
+                  <span className="trail">
+                    {plural(s.bookCount, 'book')} <ChevronRight size={18} />
+                  </span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      ))}
       <ShelfNameDialog
         open={creating}
+        library={whose}
         onClose={() => setCreating(false)}
         onCreated={(id) => void navigate({ to: '/', search: { shelf: id } })}
       />
-    </section>
+    </div>
   );
 }
 
-/** Name a new shelf, or rename `shelf`. */
+/** Name a new shelf and, when others are here, say which library it's for. Or rename `shelf`. */
 export function ShelfNameDialog({
   shelf,
+  library = 'mine',
+  onlyMine,
   open,
   onClose,
   onCreated,
 }: {
   shelf?: { id: string; name: string };
+  /** What is chosen at first */
+  library?: ShelfLibrary;
+  /** For a book that can't go on a shared shelf */
+  onlyMine?: boolean;
   open: boolean;
   onClose: () => void;
   onCreated?: (id: string) => void;
@@ -866,16 +938,24 @@ export function ShelfNameDialog({
   const [name, setName] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const old = shelf?.name ?? '';
+  const [whose, setWhose] = useState<ShelfLibrary>('mine');
+  const home = useQuery(libraryHomeOptions);
+  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
+  // (A server from before shared shelves doesn't list any, not even none.)
+  const choose = !shelf && !onlyMine && !!home.data?.hasOtherPeople && !!shelves.data?.shared;
   useEffect(() => {
     if (!open) return;
     setName(old);
     setErr(null);
-  }, [open, old]);
+    setWhose(library);
+  }, [open, old, library]);
   const qc = useQueryClient();
   const say = useSnack();
   const create = useMutation({
     mutationFn: () =>
-      shelf ? api.renameShelf(shelf.id, name.trim()) : api.createShelf(name.trim()),
+      shelf
+        ? api.renameShelf(shelf.id, name.trim())
+        : api.createShelf(name.trim(), choose && whose === 'shared'),
     onSuccess: (s) => {
       void qc.invalidateQueries({ queryKey: ['library'] });
       onClose();
@@ -909,23 +989,42 @@ export function ShelfNameDialog({
     >
       <form
         id="new-shelf"
-        className="field"
+        className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (!name.trim()) return setErr('Give the shelf a name.');
           create.mutate();
         }}
       >
-        <label htmlFor="shelf-name">Name</label>
-        <input
-          id="shelf-name"
-          className="input"
-          value={name}
-          onChange={(e) => (setName(e.target.value), setErr(null))}
-          aria-invalid={!!err}
-          placeholder="Books about the sea"
-        />
-        {err && <p className="err">{err}</p>}
+        <div className="field">
+          <label htmlFor="shelf-name">Name</label>
+          <input
+            id="shelf-name"
+            className="input"
+            value={name}
+            onChange={(e) => (setName(e.target.value), setErr(null))}
+            aria-invalid={!!err}
+            placeholder="Books about the sea"
+          />
+          {err && <p className="err">{err}</p>}
+        </div>
+        {choose && (
+          <div className="field">
+            <span id="shelf-library">Library</span>
+            <Segmented
+              label="Library"
+              value={whose}
+              onChange={setWhose}
+              options={(['mine', 'shared'] as const).map((w) => ({
+                value: w,
+                label: SHELF_LIBRARIES[w].label,
+              }))}
+            />
+            <p className="text-caption text-text-muted" role="status">
+              {SHELF_LIBRARIES[whose].hint}
+            </p>
+          </div>
+        )}
       </form>
     </Dialog>
   );

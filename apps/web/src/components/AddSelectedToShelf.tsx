@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { booksForShelf, type BookSummary, type Shelf } from '@carrel/shared';
+import { booksForShelf, shelvesFor, type BookSummary, type Shelf } from '@carrel/shared';
 import { api, errorMessage, invalidateLibrary, qk } from '../lib/api';
 import { everyBook } from '../lib/every-book';
 import { plural } from '../lib/format';
 import { Dialog } from './Dialog';
+import { SharedMark } from './SharedMark';
 import { useSnack } from './Snackbar';
 
 export function ShelfSelectionDialog({
@@ -24,6 +25,7 @@ export function ShelfSelectionDialog({
   const [error, setError] = useState<string>();
   const say = useSnack();
   const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves, enabled: !removeFrom });
+  const fitting = shelvesFor(shelves.data, books);
   const members = useQuery({
     queryKey: qk.books({ shelf: shelf?.id, every: true }),
     queryFn: () => everyBook({ shelf: shelf!.id }),
@@ -101,13 +103,19 @@ export function ShelfSelectionDialog({
           <p>Loading shelves…</p>
         ) : shelves.isError ? (
           <p role="alert">{errorMessage(shelves.error)}</p>
-        ) : shelves.data.items.length ? (
+        ) : fitting.length ? (
           <div className="max-h-[50dvh] overflow-auto">
-            {shelves.data.items.map((item) => (
+            {fitting.map((item) => (
               <button className="row" key={item.id} type="button" onClick={() => setShelf(item)}>
-                {item.name}
+                <span className="grow truncate">{item.name}</span>
+                {item.shared && <SharedMark />}
               </button>
             ))}
+            {!!shelves.data.shared?.length && !fitting.some((s) => s.shared) && (
+              <p className="px-4 pt-2 text-caption text-text-muted">
+                A shared shelf takes only shared books, and some of these aren’t.
+              </p>
+            )}
           </div>
         ) : (
           <p>Make a shelf from Shelves first.</p>
@@ -120,7 +128,7 @@ export function ShelfSelectionDialog({
         <p>
           {done.size > 0
             ? `${done.size} of ${done.size + remaining.length} changed.`
-            : `${applicable.length} of ${books.length} selected. ${adding ? 'Books already on this shelf stay there.' : 'The books stay in your library.'}`}
+            : `${applicable.length} of ${books.length} selected. ${adding ? 'Books already on this shelf stay there.' : 'The books stay in your library.'}${shelf.shared ? ' The shelf changes for everyone here.' : ''}`}
         </p>
       )}
       {error && (

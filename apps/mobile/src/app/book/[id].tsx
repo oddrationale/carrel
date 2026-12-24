@@ -867,16 +867,20 @@ export default function BookScreen() {
           />
         ) : null}
 
-        {book.shelves.length ? (
+        {book.shelves.length || book.sharedShelves?.length ? (
           <>
             <Text variant="heading" accessibilityRole="header" className="px-4 pb-3 pt-6">
               On shelves
             </Text>
             <View className="flex-row flex-wrap gap-2 px-4">
-              {book.shelves.map((s) => (
+              {[
+                ...book.shelves.map((s) => ({ ...s, icon: undefined })),
+                ...(book.sharedShelves ?? []).map((s) => ({ ...s, icon: 'people' as const })),
+              ].map((s) => (
                 <Chip
                   key={s.id}
                   label={s.name}
+                  icon={s.icon}
                   onPress={() =>
                     router.push({ pathname: '/books', params: { title: s.name, shelf: s.id } })
                   }

@@ -1,7 +1,10 @@
 import {
+  allShelves,
   ApiError,
   bookListLetter,
+  deleteShelfText,
   loadBookPages,
+  shelfSharedLine,
   type BookSort,
   type BooksQuery,
   type BookSummary,
@@ -25,6 +28,7 @@ import {
   useBookPages,
   useInvalidateLibrary,
   useSharing,
+  useShelves,
 } from '@/api/queries';
 import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
 import { BookSelectionBar } from '@/components/BookSelectionBar';
@@ -142,11 +146,21 @@ export default function BooksScreen() {
     setShelfSheet(null);
     selection?.dispatch({ type: 'start' });
   };
+  const shelves = useShelves().data;
+  const thisShelf = shelf ? allShelves(shelves).find((s) => s.id === shelf) : undefined;
   const addBooks = () =>
-    router.push({ pathname: '/pick', params: { for: 'shelf', id: shelf!, name: title } });
+    router.push({
+      pathname: '/pick',
+      params: {
+        for: 'shelf',
+        id: shelf!,
+        name: title,
+        ...(thisShelf?.shared ? { whose: 'shared' } : {}),
+      },
+    });
   const deleteShelf = () => {
     setShelfSheet(null);
-    Alert.alert(`Delete the shelf “${title}”?`, 'The books on it stay in your library.', [
+    Alert.alert(`Delete the shelf “${title}”?`, deleteShelfText(thisShelf ?? {}), [
       { text: 'Keep it', style: 'cancel' },
       {
         text: 'Delete',
@@ -230,7 +244,9 @@ export default function BooksScreen() {
       />
       <View className="flex-row items-center justify-between px-4 pb-3">
         <Text variant="caption" muted>
-          {total == null ? ' ' : plural(total, 'book')}
+          {[total == null ? ' ' : plural(total, 'book'), thisShelf?.shared && 'Shared']
+            .filter(Boolean)
+            .join(' · ')}
         </Text>
         <Chip
           label={SORTS.find((s) => s.value === sort)!.chip}
@@ -357,7 +373,9 @@ export default function BooksScreen() {
       <BookSelectionBar
         total={olderServer && allBooks.isPlaceholderData ? 0 : total}
         shelf={
-          shelf ? { id: shelf, name: title ?? 'this shelf', bookCount: total ?? 0 } : undefined
+          shelf
+            ? (thisShelf ?? { id: shelf, name: title ?? 'this shelf', bookCount: total ?? 0 })
+            : undefined
         }
         bottom={insets.bottom}
         all={(current) =>
@@ -389,6 +407,7 @@ export default function BooksScreen() {
             visible={shelfSheet === 'menu'}
             onClose={() => setShelfSheet(null)}
             title={title ?? 'Shelf'}
+            note={thisShelf && shelfSharedLine(thisShelf)}
           >
             <SheetAction
               icon="plus"
@@ -398,10 +417,16 @@ export default function BooksScreen() {
                 addBooks();
               }}
             />
-            <SheetAction icon="pencil" label="Rename" onPress={() => setShelfSheet('rename')} />
+            {thisShelf?.canChange === false ? null : (
+              <SheetAction icon="pencil" label="Rename" onPress={() => setShelfSheet('rename')} />
+            )}
             <SheetAction icon="check" label="Select" onPress={select} />
-            <View className="mx-6 border-t border-border" />
-            <SheetAction icon="trash" label="Delete shelf" danger onPress={deleteShelf} />
+            {thisShelf?.canChange === false ? null : (
+              <>
+                <View className="mx-6 border-t border-border" />
+                <SheetAction icon="trash" label="Delete shelf" danger onPress={deleteShelf} />
+              </>
+            )}
           </Sheet>
           <ShelfNameSheet
             shelf={{ id: shelf, name: title ?? '' }}

@@ -1,11 +1,16 @@
 import { describe, expect, test } from 'vite-plus/test';
 import {
+  deleteShelfText,
   editionProvenance,
   editionSharedLine,
   editionSharing,
   sharedLine,
   shareMany,
   sharingWords,
+  shelfGroups,
+  shelfSharedLine,
+  shelvesFor,
+  type Shelf,
 } from '@carrel/shared';
 
 const Ishmael = { id: 'i', name: 'Ishmael' };
@@ -148,5 +153,44 @@ describe('sharing many books', () => {
       stopped: () => stop,
     });
     expect(r).toEqual({ done: ids(100), left: ids(150, 100) });
+  });
+});
+
+describe('shelves', () => {
+  const shelf = (id: string, more: Partial<Shelf> = {}): Shelf => ({
+    id,
+    name: id,
+    bookCount: 1,
+    ...more,
+  });
+  const [sea, ours] = [shelf('sea'), shelf('ours', { shared: true, madeBy: Pip })];
+
+  test('are told apart only when there are shared ones, or one kind is asked for', () => {
+    const titles = (...a: Parameters<typeof shelfGroups>) =>
+      shelfGroups(...a).map((g) => [g.title, g.shelves.length]);
+    expect(titles({ items: [sea] })).toEqual([['Shelves', 1]]);
+    expect(titles({ items: [], shared: [] })).toEqual([['Shelves', 0]]);
+    expect(titles({ items: [sea], shared: [ours] })).toEqual([
+      ['Your shelves', 1],
+      ['Shared shelves', 1],
+    ]);
+    expect(titles({ items: [], shared: [ours] })).toEqual([['Shared shelves', 1]]);
+    expect(titles({ items: [sea], shared: [ours] }, 'mine')).toEqual([['Your shelves', 1]]);
+    expect(titles({ items: [sea], shared: [] }, 'shared')).toEqual([['Shared shelves', 0]]);
+  });
+
+  test('take the books that fit: a shared one only shared books', () => {
+    const ids = (...books: { shared?: boolean }[]) =>
+      shelvesFor({ items: [sea], shared: [ours] }, books).map((s) => s.id);
+    expect(ids(own, theirs)).toEqual(['sea', 'ours']);
+    expect(ids(own, {})).toEqual(['sea']);
+    expect(shelvesFor(undefined, [own])).toEqual([]);
+  });
+
+  test('say who sees them, and what deleting one means', () => {
+    expect(shelfSharedLine(sea)).toBeUndefined();
+    expect(shelfSharedLine(ours)).toBe('Everyone here sees it · Made by Pip');
+    expect(deleteShelfText(sea)).toBe('The books on it stay in your library.');
+    expect(deleteShelfText(ours)).toMatch(/^It goes for everyone here\./);
   });
 });

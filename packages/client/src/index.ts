@@ -117,6 +117,14 @@ export {
   SEARCH_SELECT_ALL_NOTE,
   sharingSelection,
 } from '@carrel/shared';
+export {
+  allShelves,
+  deleteShelfText,
+  SHELF_LIBRARIES,
+  shelfGroups,
+  shelfSharedLine,
+  shelvesFor,
+} from '@carrel/shared';
 export { loadBookPages } from './book-pages.js';
 export { isFromReader, readerLink } from './reader-links.js';
 export {

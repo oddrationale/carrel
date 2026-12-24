@@ -1,4 +1,4 @@
-import { booksForShelf, type BookSummary, type Shelf } from '@carrel/client';
+import { booksForShelf, shelvesFor, type BookSummary, type Shelf } from '@carrel/client';
 import { useState } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
 import { useAllBooks, useInvalidateLibrary, useShelves } from '@/api/queries';
@@ -30,6 +30,7 @@ export function ShelfSelectionSheet({
   const invalidate = useInvalidateLibrary();
   const { height } = useWindowDimensions();
   const shelves = useShelves();
+  const fitting = shelvesFor(shelves.data, books);
   const members = useAllBooks({ shelf: shelf?.id }, !!shelf);
   const adding = !removeFrom;
   const applicable = booksForShelf(books, members, adding);
@@ -102,16 +103,22 @@ export function ShelfSelectionSheet({
           <Text className="px-6" tone="danger">
             Couldn’t load your shelves.
           </Text>
-        ) : shelves.data.items.length ? (
+        ) : fitting.length ? (
           <ScrollView style={{ maxHeight: height * 0.45 }}>
-            {shelves.data.items.map((item) => (
+            {fitting.map((item) => (
               <SheetAction
                 key={item.id}
-                icon="library"
+                icon={item.shared ? 'people' : 'library'}
                 label={item.name}
+                caption={item.shared ? 'Shared' : undefined}
                 onPress={() => setShelf(item)}
               />
             ))}
+            {shelves.data.shared?.length && !fitting.some((s) => s.shared) ? (
+              <Text variant="caption" muted className="px-6 pt-2">
+                A shared shelf takes only shared books, and some of these aren’t.
+              </Text>
+            ) : null}
           </ScrollView>
         ) : (
           <Text className="px-6">Make a shelf from Shelves first.</Text>
@@ -125,7 +132,7 @@ export function ShelfSelectionSheet({
                 ? 'Checking this shelf…'
                 : done.size > 0
                   ? `${done.size} of ${done.size + remaining.length} changed.`
-                  : `${applicable.length} of ${books.length} selected. ${adding ? 'Books already on this shelf stay there.' : 'The books stay in your library.'}`}
+                  : `${applicable.length} of ${books.length} selected. ${adding ? 'Books already on this shelf stay there.' : 'The books stay in your library.'}${shelf.shared ? ' The shelf changes for everyone here.' : ''}`}
           </Text>
           {error ? (
             <Text tone="danger" accessibilityRole="alert">

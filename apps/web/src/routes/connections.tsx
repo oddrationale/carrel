@@ -228,7 +228,9 @@ export function ScopeChoice({
           />
           <span>
             <span className="block text-body">{scopeLabel(s)}</span>
-            <span className="block text-caption text-text-muted">{scopeDetail(s, runsServer)}</span>
+            <span className="block text-caption whitespace-pre-line text-text-muted">
+              {scopeDetail(s, runsServer)}
+            </span>
           </span>
         </label>
       ))}

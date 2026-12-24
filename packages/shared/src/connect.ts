@@ -16,16 +16,16 @@ export const scopeLabel = (scope: 'read' | 'write') =>
 
 /**
  * What each choice lets an agent do, for the token form and the approval page. People decide by these words, so they
- * change before a tool for agents can do more. `runsServer`: whoever reads them runs this server.
+ * change before a tool for agents can do more. Each part is on a line of its own. `runsServer`: whoever reads them runs
+ * this server.
  */
 export const scopeDetail = (scope: 'read' | 'write', runsServer: boolean) =>
   scope === 'write'
     ? [
         'Do what you can do in the app: look things up, add, change and delete books, notes and cards, share books, and change settings.',
-        runsServer &&
-          'You run this server, so also invite and remove people, and change its source folders.',
-        'It’s told to ask you before it deletes or shares something. It can’t connect other agents or change how you sign in.',
+        runsServer && 'You run this server, so also remove people and change its source folders.',
+        'It’s told to ask you before it deletes or shares something. It can’t invite people, connect other agents or change how you sign in.',
       ]
         .filter(Boolean)
-        .join(' ')
+        .join('\n')
     : 'Look things up in your books, notes, shelves and cards. It can’t change anything.';

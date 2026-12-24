@@ -10,7 +10,7 @@ describe('what people approve', () => {
         'delete books',
         'share books',
         'change settings',
-        'can’t connect other agents',
+        'can’t invite people, connect other agents or change how you sign in',
       ])
         expect(words).toContain(w);
     }
@@ -18,7 +18,8 @@ describe('what people approve', () => {
 
   it('tells only whoever runs the server about people and source folders', () => {
     expect(scopeDetail('write', true)).toMatch(/remove people.*source folders/);
-    expect(scopeDetail('write', false)).not.toMatch(/people|server|folders/);
+    expect(scopeDetail('write', true)).not.toMatch(/also invite/);
+    expect(scopeDetail('write', false)).not.toMatch(/remove people|server|folders/);
   });
 
   it('says that Read only changes nothing', () => {

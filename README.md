@@ -105,8 +105,9 @@ new APK, the release notes say so.
 - Carrel itself calls no AI service. If you connect an agent, the text it reads goes to that agent's
   provider, under your own account with them.
 - You connect each agent yourself in Settings → Connections, by signing in or with an access token: Read
-  only, or Full access, which lets it do what you can do in the app, deleting included. It can never connect
-  another agent or change how you sign in. You can see what it changed and disconnect it at any time.
+  only, or Full access, which lets it do what you can do in the app, deleting included. It can never invite
+  people, connect another agent or change how you sign in. You can see what it changed and disconnect it at
+  any time.
 - Carrel has no telemetry, accounts or cloud service of its own.
 
 ## Learn more

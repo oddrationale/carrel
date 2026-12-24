@@ -331,6 +331,7 @@ describe('what a screen hears', () => {
       at: null,
       reachable: null,
       behind: true,
+      late: false,
       tooOld: false,
     });
     expect(state()).toBe(state());
@@ -368,6 +369,156 @@ describe('what a screen hears', () => {
     w.phone.wake();
     await later();
     expect(state()).toMatchObject({ reachable: true, behind: false });
+  });
+
+  describe('of a library that is out of date for longer than a moment (“Updating your library…”)', () => {
+    /** The server takes this long from here on. Its answer is of when it was asked. */
+    const slow = (takes: () => number) => {
+      const server = w.of('ishmael');
+      const real = server.libraryCatalog.bind(server);
+      vi.spyOn(server, 'libraryCatalog').mockImplementation(async (tag) => {
+        const answer = real(tag).then(
+          (value) => () => value,
+          (error: unknown) => () => {
+            throw error;
+          },
+        );
+        await new Promise((r) => setTimeout(r, takes()));
+        return (await answer)();
+      });
+    };
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    /** What a list says, each time that it changes. */
+    const said = () => {
+      const all: [seconds: number, boolean][] = [];
+      const since = Date.now();
+      let last = state().late;
+      w.phone.catalog.subscribe(() => {
+        if (state().late !== last)
+          all.push([Math.round((Date.now() - since) / 1000), (last = state().late)]);
+      });
+      return all;
+    };
+    const begin = async () => {
+      titled('ishmael', 'moby');
+      w.start('ishmael');
+      await soon();
+      await later();
+    };
+
+    it('says so after eight seconds, and no more soon after the answer', async () => {
+      await begin();
+      slow(() => 20_000);
+      const heard = said();
+      titled('ishmael', 'typee');
+      w.phone.catalog.refreshNow();
+      await pass(7_900);
+      expect(state()).toMatchObject({ behind: true, late: false });
+      await pass(200);
+      expect(state().late).toBe(true);
+      // (The books stay the ones they were, until the answer.)
+      expect(w.here).toHaveLength(1);
+      await pass(11_800);
+      expect(state().late).toBe(true);
+      await pass(200);
+      expect(w.here).toHaveLength(2);
+      await pass(4_000);
+      expect(state().late).toBe(false);
+      await pass(3_600_000);
+      expect(heard).toEqual([
+        [8, true],
+        [24, false],
+      ]);
+    });
+
+    it('says nothing of an answer that comes sooner', async () => {
+      await begin();
+      slow(() => 7_000);
+      const heard = said();
+      titled('ishmael', 'typee');
+      w.phone.catalog.refreshNow();
+      await pass(3_600_000);
+      expect(w.here).toHaveLength(2);
+      expect(heard).toEqual([]);
+    });
+
+    it.each([
+      ['the connection is lost', offline, false],
+      ['the server can’t say', () => new ApiError(500, 'internal', ''), true],
+    ])('says no more at once when %s', async (_, error, reachable) => {
+      await begin();
+      let takes = 20_000;
+      slow(() => takes);
+      const heard = said();
+      w.of('ishmael').down = error;
+      w.phone.catalog.refreshNow();
+      await pass(20_001);
+      expect(heard).toEqual([
+        [8, true],
+        [20, false],
+      ]);
+      expect(state()).toMatchObject({ reachable, behind: true });
+      // Nor while it is tried again and again, when each time ends soon.
+      takes = 1_000;
+      await pass(300_000);
+      expect(heard).toHaveLength(2);
+    });
+
+    it('says nothing while the server can’t be reached, however long that takes', async () => {
+      await begin();
+      w.of('ishmael').down = offline;
+      w.phone.catalog.refreshNow();
+      await soon();
+      slow(() => 15_000);
+      const heard = said();
+      await pass(300_000);
+      expect(w.times('ishmael')).toBeGreaterThan(5);
+      w.of('ishmael').down = null;
+      await pass(300_000);
+      expect(state()).toMatchObject({ reachable: true, behind: false });
+      expect(heard).toEqual([]);
+    });
+
+    it('says nothing of the very first copy', async () => {
+      titled('ishmael', 'moby');
+      slow(() => 20_000);
+      w.start('ishmael');
+      const heard = said();
+      await pass(60_000);
+      expect(w.here).toHaveLength(1);
+      expect(heard).toEqual([]);
+    });
+
+    it('says nothing any more when they sign out meanwhile', async () => {
+      await begin();
+      slow(() => 20_000);
+      w.phone.catalog.refreshNow();
+      await pass(9_000);
+      expect(state().late).toBe(true);
+      w.phone.connect(null);
+      expect(state().late).toBe(false);
+      const heard = said();
+      await pass(60_000);
+      expect(heard).toEqual([]);
+    });
+
+    it.each([50, 1_500, 20_000])(
+      'doesn’t come and go while many books are added and an answer takes %i ms',
+      async (takes) => {
+        await begin();
+        slow(() => takes);
+        const heard = said();
+        for (let i = 0; i < 300; i++) {
+          titled('ishmael', `b${i}`);
+          w.phone.catalog.refresh();
+          await pass(2_000);
+        }
+        await pass(200_000);
+        expect(w.here).toHaveLength(301);
+        // (With quick answers it isn't said at all.)
+        expect(heard.map(([, late]) => late)).toEqual(takes === 50 ? [] : [true, false]);
+      },
+    );
   });
 
   it.each([

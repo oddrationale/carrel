@@ -21,7 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   useAway,
-  useBehind,
+  useLibraryLists,
   useBookList,
   useHome,
   useShelfLists,
@@ -117,7 +117,7 @@ export default function BooksScreen() {
   const sharing = useHome().data?.sharing;
   const away = useAway();
   const awayLine = useAwayLine();
-  const behind = useBehind();
+  const { late } = useLibraryLists().state;
   const selection = useBookSelection();
   useBookSelectionBack();
   // Of the shared books: everyone's, or one person's, when several people share.
@@ -266,7 +266,7 @@ export default function BooksScreen() {
           {[
             total == null ? ' ' : plural(total, 'book'),
             thisShelf?.shared && 'Shared',
-            behind && 'Updating your library…',
+            late && 'Updating your library…',
           ]
             .filter(Boolean)
             .join(' · ')}

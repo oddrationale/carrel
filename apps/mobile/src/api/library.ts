@@ -10,7 +10,7 @@ import {
   type LibraryLists,
 } from '@carrel/client';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { CatalogState } from '@/offline/catalog';
 import { useOffline } from '@/offline/hooks';
@@ -38,6 +38,7 @@ const NONE: CatalogState = {
   at: null,
   reachable: null,
   behind: false,
+  late: false,
   tooOld: false,
 };
 
@@ -64,22 +65,6 @@ export function useLibraryLists() {
 export function useAway(): boolean {
   const { catalog } = useSession().phone;
   return useSyncExternalStore(catalog.subscribe, () => catalog.reachable === false);
-}
-
-/** How long something may be on its way before the lists say so. */
-const NOTICE_MS = 8_000;
-
-/** Whether the library has been out of date for longer than a moment. */
-export function useBehind(): boolean {
-  const { behind, reachable, library } = useLibraryLists().state;
-  const waiting = behind && reachable !== false && !!library;
-  const [long, setLong] = useState(false);
-  useEffect(() => {
-    // (While books are being added it is right for a moment again and again. That doesn't show.)
-    const timer = setTimeout(() => setLong(waiting), waiting ? NOTICE_MS : NOTICE_MS / 2);
-    return () => clearTimeout(timer);
-  }, [waiting]);
-  return long;
 }
 
 /** Where they are in the books on this phone. Looked up again when the screen comes back. */

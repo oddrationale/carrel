@@ -6,10 +6,11 @@
  * - With a token it goes on only with the mark of just these facts. Without it the answer is the facts and the mark.
  * - A preview always stops here, before anything changed, with the same answer.
  *
- * Nothing is kept between the two calls: the mark is worked out again. It fits only for the token, connection or
- * signed-in device that got it, so what was said to one agent is no yes for another. It can't prove that the person
- * said yes, only that whoever asks was told what this does now. The line for their Recent changes is saved together
- * with the change, or neither is.
+ * Nothing is kept between the two calls: the mark is worked out again. It counts for one change: once that was made
+ * and taken back, by whomever, the question has another mark (`stateOfBooks` in books.ts has what moves on), and so it
+ * does after a while. It fits only for the token, connection or signed-in device that got it, so what was said to one
+ * agent is no yes for another. It can't prove that the person said yes, only that whoever asks was told what this does
+ * now. The line for their Recent changes is saved together with the change, or neither is.
  */
 import { createHmac } from 'node:crypto';
 import {
@@ -36,15 +37,19 @@ export interface How {
 
 /** One line for all of these in Recent changes, about those that are done. */
 export interface Together {
-  /** Those that are done and saved by now. Whoever does them one by one keeps this. */
-  done: OfBooks[];
+  /** Those that are done and saved by now, when each says only its own. Whoever does them one by one keeps this. */
+  done?: OfBooks[];
   /** The line, once there is one */
   line?: number;
 }
 
 /** Thrown out of the transaction of a preview, so that nothing after it runs (services/preview.ts catches it). */
 export class Previewed extends Error {
-  constructor(readonly answer: PreviewResponse) {
+  constructor(
+    readonly answer: PreviewResponse,
+    /** What the mark is made from */
+    readonly about: unknown[],
+  ) {
     super('Only a preview: nothing was changed.');
   }
 }
@@ -89,18 +94,29 @@ export function whoAsks({ viewer: { userId, by } }: PersonCtx): string[] {
   return [userId, by.kind, by.kind === 'app' ? by.session : by.task];
 }
 
-const markOf = (now: PersonCtx, c: Change): string =>
+/** A yes counts for this long at least, and at most for twice as long. */
+const YES_MS = 12 * 3_600_000;
+
+/** The mark of a question. `at` is when it's asked; without it (null), it's the same however long it takes. */
+export const markOf = (now: PersonCtx, about: unknown[], at: number | null = Date.now()): string =>
   createHmac('sha256', `carrel-agreed:${now.config.sessionSecret}`)
-    .update(JSON.stringify([1, whoAsks(now), c.input, c.effects, c.state]))
+    .update(JSON.stringify([2, whoAsks(now), at && Math.floor(at / YES_MS), ...about]))
     .digest('hex')
     .slice(0, 12);
 
+/** Whether a mark is for just this question, asked not too long ago. */
+export const markFits = (now: PersonCtx, mark: string, about: unknown[]): boolean => {
+  const at = Date.now();
+  return mark === markOf(now, about, at) || mark === markOf(now, about, at - YES_MS);
+};
+
 /** Go on only when the person did this themselves, or agreed to just this. */
 export function mustBeAgreed(now: PersonCtx, how: How, c: Change): void {
-  const answer: PreviewResponse = { ask: c.ask, mark: markOf(now, c), effects: c.effects };
-  if (how.preview) throw new Previewed(answer);
+  const about = [c.input, c.effects, c.state];
+  const answer: PreviewResponse = { ask: c.ask, mark: markOf(now, about), effects: c.effects };
+  if (how.preview) throw new Previewed(answer, about);
   if (how.mark !== undefined) {
-    if (how.mark === answer.mark) return;
+    if (markFits(now, how.mark, about)) return;
     throw new HttpError(
       409,
       'changed',
@@ -133,7 +149,9 @@ export async function noteDone(
 ): Promise<void> {
   const { by } = now.viewer;
   if (by.kind !== 'token') return;
-  const said = effectWords(cleanNames(together ? [...together.done, effects as OfBooks] : effects));
+  const said = effectWords(
+    cleanNames(together?.done ? [...together.done, effects as OfBooks] : effects),
+  );
   const told = { summary: said.done, details: said.which.join('\n') };
   if (together?.line && (await extendActivity(now, together.line, told))) return;
   const line = await recordActivity(now, by.token, { ...told, tool, bookId, client: by.client });

@@ -634,7 +634,11 @@ export function apiRoutes() {
       tags: ['sources'],
       responses: { 200: json(NeedsLookResponse), ...errors },
     }),
-    async (c) => c.json({ items: await listNeedsLook(ctxOf(c)) }, 200),
+    async (c) => {
+      const ctx = ctxOf(c);
+      const items = await listNeedsLook(ctx);
+      return c.json({ items }, 200);
+    },
   );
   r.openapi(
     route(IN_APP, {

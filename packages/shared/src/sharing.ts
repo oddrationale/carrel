@@ -1,4 +1,5 @@
-import type { BookSummary, Edition, Shelf, ShelvesResponse } from './schemas.js';
+import { editionName } from './format.js';
+import type { BookDetail, BookSummary, Edition, Shelf, ShelvesResponse } from './schemas.js';
 
 /** What the apps say about sharing, the same in both, and sharing many books at once. */
 
@@ -20,6 +21,45 @@ export function editionSharedLine(book: SharedBook, edition: SharedEdition): str
       ? `Hidden from others by ${book.sharedBy?.name ?? 'the book’s owner'}`
       : 'Everyone here sees it';
   return `You added this · ${who}`;
+}
+
+/**
+ * Who sees a file, or something made from a book, as the person looking is told: everyone on the server, only them,
+ * or them and one other person. The server's rules are in its `services/access.ts`.
+ */
+export interface SeenBy {
+  who: 'everyone' | 'you' | 'two';
+  label: string;
+}
+const EVERYONE: SeenBy = { who: 'everyone', label: 'Everyone' };
+/** Also of summaries, notes, flashcards and highlights, which are never anyone else's to see. */
+export const ONLY_YOU: SeenBy = { who: 'you', label: 'Only you' };
+const youAnd = (other: { name: string }): SeenBy => ({
+  who: 'two',
+  label: `You and ${other.name}`,
+});
+
+export function editionSeenBy(book: SharedBook, edition: SharedEdition): SeenBy {
+  if (!book.shared) return ONLY_YOU;
+  if (edition.yours) {
+    if (!edition.shared) return ONLY_YOU;
+    // Hidden by the owner of the book, who still sees it.
+    if (edition.hiddenByOwner) return book.sharedBy ? youAnd(book.sharedBy) : ONLY_YOU;
+    return EVERYONE;
+  }
+  // Hidden by the person looking, on their own book: whoever added it still sees it.
+  if (edition.hidden) return edition.addedBy ? youAnd(edition.addedBy) : ONLY_YOU;
+  return EVERYONE;
+}
+
+/** How a file got onto a book, where that isn't with the book itself. Who sees it is `editionSeenBy`'s to say. */
+export function editionAddedLine(book: SharedBook, edition: SharedEdition): string | undefined {
+  const by = edition.addedBy && `Added by ${edition.addedBy.name}`;
+  if (edition.hidden) return [by, 'You hid this from others'].filter(Boolean).join(' · ');
+  if (!edition.yours) return by;
+  return edition.hiddenByOwner
+    ? `You added this · Hidden from others by ${book.sharedBy?.name ?? 'the book’s owner'}`
+    : 'You added this';
 }
 
 export type EditionSharing = 'share' | 'keep' | 'hide' | 'show';
@@ -54,10 +94,51 @@ export function movedSharing(
 ): string | undefined {
   const changed = from.filter((b) => !!b.shared !== !!into.shared);
   if (!changed.length) return undefined;
-  const it = changed.length === 1 ? `“${changed[0]!.title}”` : `${changed.length} of these`;
+  // Two books being merged often have one title: saying it twice would not tell them apart.
+  const one = changed[0]!.title === into.title ? 'the other one' : `“${changed[0]!.title}”`;
+  const it = changed.length === 1 ? one : `${changed.length} of these`;
   return into.shared
     ? `Everyone here sees “${into.title}”, so they will see ${it} too.`
     : `Only you see “${into.title}”, so ${it} won’t be shared any more. ${othersKeep(changed.length)}`;
+}
+
+const quotedList = (editions: Edition[]) =>
+  editions.map((e) => `“${editionName(e)}”`).join(' and ');
+
+/** What “Make it its own book” does and what is lost by it, before it does (#172). One paragraph each. */
+export function separateWords(
+  book: SharedBook & Pick<BookDetail, 'title' | 'editions' | 'readAlongs'>,
+  edition: Edition,
+) {
+  const others = (ids: (string | undefined)[]) =>
+    book.editions.filter((e) => e.id !== edition.id && ids.includes(e.id));
+  const synced = others(
+    (book.readAlongs ?? [])
+      .filter((r) => r.audioEditionId === edition.id || r.ebookEditionId === edition.id)
+      .flatMap((r) => [r.audioEditionId, r.ebookEditionId]),
+  );
+  const [madeFrom] = others([edition.sourceEditionId]);
+  const madeOfIt = book.editions.filter((e) => e.sourceEditionId === edition.id);
+  const seen = editionSeenBy(book, edition);
+  const who =
+    seen.who === 'everyone'
+      ? 'Everyone else here'
+      : seen.who === 'two'
+        ? (edition.addedBy ?? book.sharedBy)?.name
+        : undefined;
+  return {
+    title: `Make “${editionName(edition)}” its own book?`,
+    text: [
+      `It leaves “${book.title}” and shows in your library by itself${who ? ', where only you see it' : ''}. Your place in it is kept.`,
+      synced.length > 0 &&
+        `Its read-along with ${quotedList(synced)} is deleted. Moving it back doesn’t bring that back: it has to be made again.`,
+      madeFrom && `That it was made from “${editionName(madeFrom)}” is forgotten.`,
+      madeOfIt.length > 0 && `That ${quotedList(madeOfIt)} was made from it is forgotten.`,
+      who &&
+        `${who} sees it now, and loses it with their place in it. If someone synced it with a file of their own, that read-along is deleted too. What people downloaded by then stays with them.`,
+    ].filter((line) => typeof line === 'string'),
+    button: 'Make it its own book',
+  };
 }
 
 /** What to say before sharing books, or before stopping. One paragraph each. */

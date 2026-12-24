@@ -282,6 +282,11 @@ export const books = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow(),
     /** Set while the book is in the trash; the worker deletes it for good TRASH_DAYS later. */
     deletedAt: ts('deleted_at'),
+    /**
+     * Goes up by itself (`next_access`, migration 0020) whenever its owner, who sees it or whether it's in the trash
+     * changes. So what someone agreed to about it counts for one change (services/effects.ts).
+     */
+    accessVersion: integer('access_version').notNull().default(0),
     /** From before each person had their own pick (user_books). Nothing reads or writes these. */
     preferredEbookId: uuid('preferred_ebook_id').references((): AnyPgColumn => editions.id, {
       onDelete: 'set null',
@@ -419,6 +424,8 @@ export const editions = pgTable(
     sharedAt: ts('shared_at'),
     /** Set while the book's owner keeps a shared one out of everyone else's way. */
     hiddenAt: ts('hidden_at'),
+    /** As the one of a book: whenever who sees it or whose it is changes, or the book it's in. */
+    accessVersion: integer('access_version').notNull().default(0),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [

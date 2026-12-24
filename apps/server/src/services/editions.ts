@@ -708,7 +708,7 @@ async function effectsOfRemoving(
     seenBy,
     ...(seenBy === 'sharer' ? { sharer: book.sharedBy!.name } : {}),
     lost: {
-      place: true,
+      place: !!e.progress,
       transcript: items.some((d) => d.kind === 'transcript'),
       readAlongWith: inOrder(
         book.editions

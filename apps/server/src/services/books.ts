@@ -390,6 +390,7 @@ export function editionFromRow(r: EditionRow): Edition {
   };
   if (r.duration_ms != null) e.durationMs = Number(r.duration_ms);
   if (r.page_count != null) e.pageCount = r.page_count;
+  if (r.created_at) e.addedAt = iso(r.created_at);
   if (r.progress) e.progress = progressFromRow(r.id, r.progress);
   const p = r.provenance;
   if (p?.model && p.voiceName && p.provider && NARRATION_PROVIDERS.has(p.provider))
@@ -655,12 +656,14 @@ export async function whatIsHidden(
 
 /**
  * What a question about these books was about: when any of it is different later, the answer to it doesn't count any
- * more (mcp/agree.ts). It has only what the viewer sees, also in their trash, so that it says nothing of the rest.
+ * more (effects.ts, mcp/agree.ts). It has only what the viewer sees, also in their trash, so that it says nothing of the
+ * rest. `access_version` goes up with every change of who sees it, so a change that was taken back counts too.
  */
 export async function stateOfBooks(ctx: PersonCtx, ids: string[]): Promise<Map<string, string>> {
   const rows = await ctx.sql<{ id: string }[]>`
     select b.id, b.title, b.owner_id, b.shared_at is not null as shared, b.deleted_at::text as trashed,
-      array(select concat_ws(' ', e.id, e.shared_at is not null, e.hidden_at is not null,
+      b.access_version,
+      array(select concat_ws(' ', e.id, e.access_version, e.shared_at is not null, e.hidden_at is not null,
           (select md5(string_agg(concat_ws(' ', f.id, f.replaced_at is not null), ',' order by f.id))
             from files f where f.edition_id = e.id))
         from editions e where e.book_id = b.id and ${showsEdition(ctx, 'e')} order by e.id) as editions,
@@ -668,4 +671,12 @@ export async function stateOfBooks(ctx: PersonCtx, ids: string[]): Promise<Map<s
         from derived_items i where i.book_id = b.id and ${showsDerived(ctx, 'i')} order by i.id) as items
     from books b where b.id = any(${ids}::uuid[]) and ${canSeeBook(ctx, 'b')} order by b.id`;
   return new Map(rows.map((r) => [r.id, JSON.stringify(r)]));
+}
+
+/** What moves on when who sees an edition changes, or who sees the book it's in, also when that was taken back. */
+export async function accessVersions({ sql }: PersonCtx, editionId: string): Promise<number[]> {
+  const [r] = await sql<{ versions: number[] }[]>`
+    select array[b.access_version, e.access_version] as versions
+    from editions e join books b on b.id = e.book_id where e.id = ${editionId}::uuid`;
+  return r!.versions;
 }

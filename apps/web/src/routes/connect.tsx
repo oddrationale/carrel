@@ -33,7 +33,7 @@ export function ConnectPage() {
   const switchAccount = useMutation({
     mutationFn: () => api.logout(),
     onSettled: async () => {
-      audio.close();
+      audio.close(false);
       queryClient.clear();
       await navigate({
         to: '/login',

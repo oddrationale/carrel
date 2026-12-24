@@ -120,8 +120,11 @@ async function open(
     shown = book,
     needs = [],
     deletes = [],
+    lastOne = false,
     ...options
   }: BrowserContextOptions & {
+    /** The server refuses to take the file away: it is the only one others can open in the shared book */
+    lastOne?: boolean;
     alone?: boolean;
     shown?: Record<string, unknown>;
     needs?: Record<string, unknown>[];
@@ -141,6 +144,8 @@ async function open(
     const request = route.request();
     const { pathname } = new URL(request.url());
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+    // (A file is sent as it is, not as JSON.)
+    if (pathname.endsWith('/uploads')) return json({ id: id(90), name: 'a.epub', sizeBytes: 4 });
     if (request.method() !== 'GET') {
       sent.push({
         method: request.method(),
@@ -169,7 +174,13 @@ async function open(
       if (answer === 'gone') return json({ error: { code: 'not_found', message: 'Gone.' } }, 404);
       return json({ ok: true });
     }
+    if (lastOne && (pathname.endsWith('/preview') || pathname.endsWith('/hiding')))
+      return json(
+        { error: { code: 'last_shared', message: 'This is the only file others can open.' } },
+        409,
+      );
     if (pathname.endsWith('/preview')) return json({ ask: true, mark: 'mark-1', effects });
+    if (pathname.endsWith(`/books/${id(10)}/editions`)) return json(edition(91));
     if (pathname.includes('/editions/')) return json({ ok: true });
     if (pathname.endsWith('/jobs')) return json({ items: [] });
     return json({}, 404);
@@ -403,6 +414,80 @@ test('when the server doesn’t say which copy, the book is opened instead', asy
     const dismiss = await page.getByRole('button', { name: 'Dismiss' }).boundingBox();
     expect(reason!.y + reason!.height).toBeLessThanOrEqual(dismiss!.y);
     expect(dismiss!.x + dismiss!.width).toBeLessThanOrEqual(360);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('a file added to one’s shared book is private unless it is said to be shared', async () => {
+  const { page, sent, close } = await open(`/books/${id(10)}`);
+  try {
+    for (const share of [false, true]) {
+      await page.getByRole('button', { name: 'Add a file' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Add a file' });
+      const box = dialog.getByRole('checkbox', { name: /Share it with everyone here/ });
+      expect(await box.isChecked()).toBe(false);
+      if (share) await box.check();
+      await dialog.getByTestId('edition-files').setInputFiles({
+        name: 'a.epub',
+        mimeType: 'application/zip',
+        buffer: Buffer.from('made'),
+      });
+      await dialog.getByTestId('add-file-yes').click();
+      await dialog.waitFor({ state: 'detached' });
+    }
+    expect(sent.map((s) => s.body)).toEqual([
+      { files: [{ upload: id(90) }] },
+      { files: [{ upload: id(90) }], share: true },
+    ]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('merging into a shared book asks whether to share what moves into it', async () => {
+  const { page, sent, close } = await open('/settings/sources', {
+    needs: [
+      look({
+        kind: 'uncertain_match',
+        reason: 'Might be the same book',
+        bookId: id(11),
+        candidateBookId: id(10),
+      }),
+    ],
+  });
+  try {
+    await page.getByRole('button', { name: 'Merge…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Merge these two books?' });
+    await dialog.getByText(/Only you will see what comes from/).waitFor();
+    await dialog.getByRole('checkbox', { name: 'Share it with everyone here' }).check();
+    await dialog.getByText(/so they will see/).waitFor();
+    await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    expect(sent.map((s) => s.body)).toEqual([{ action: 'merge', share: true }]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('taking the last file others can open out of a shared book offers to stop sharing', async () => {
+  const { page, sent, close } = await open(`/books/${id(10)}`, { lastOne: true });
+  try {
+    const stop = page.getByRole('dialog', { name: 'Stop sharing “A Made-up Voyage”?' });
+    const more = page.getByRole('button', { name: 'More for Made-up maps' });
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Hide from everyone else' }).click();
+    await stop.getByText(/can’t be hidden by itself/).waitFor();
+    await stop.getByRole('button', { name: 'Cancel' }).click();
+    await stop.waitFor({ state: 'detached' });
+
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Remove…' }).click();
+    const removing = page.getByRole('dialog', { name: 'Remove this edition?' });
+    await removing.getByRole('button', { name: 'Stop sharing the book…' }).click();
+    await stop.getByText(/then you can remove it/).waitFor();
+    // Only an offer: nothing has changed until they say so.
+    expect(sent.filter((s) => s.path.endsWith('/sharing'))).toEqual([]);
   } finally {
     await close();
   }

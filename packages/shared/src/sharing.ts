@@ -86,6 +86,10 @@ export const EDITION_SHARING: Record<EditionSharing, { label: string; done: stri
   show: { label: 'Show to everyone here', done: 'Everyone here sees it now.' },
 };
 
+/** In a list, of a shared book: that some of the files added to it aren't shared yet. */
+export const onlyYouLine = (files: number): string =>
+  files === 1 ? '1 file: only you see it' : `${files} files: only you see them`;
+
 /**
  * What stopping means, always in the same words: whether someone added something is theirs to know. (It is also what
  * happens when a shared book is deleted for good, or goes into a book that isn't shared.)
@@ -93,16 +97,22 @@ export const EDITION_SHARING: Record<EditionSharing, { label: string; done: stri
 export const othersKeep = (books: number): string =>
   `What other people added to ${books === 1 ? 'it' : 'them'}, such as files, notes and cards, stays theirs, in ${books === 1 ? 'a book' : 'books'} of their own.`;
 
-/** That moving books into another changes who sees them, when it does. */
+/**
+ * That moving books into another changes who sees them, when it does. `share`: that what others couldn't see so far
+ * is to be shared with them; without it, the files that move into a shared book are hidden from them there.
+ */
 export function movedSharing(
   from: (SharedBook & { title: string })[],
   into: SharedBook & { title: string },
+  share = false,
 ): string | undefined {
   const changed = from.filter((b) => !!b.shared !== !!into.shared);
   if (!changed.length) return undefined;
   // Two books being merged often have one title: saying it twice would not tell them apart.
   const one = changed[0]!.title === into.title ? 'the other one' : `“${changed[0]!.title}”`;
   const it = changed.length === 1 ? one : `${changed.length} of these`;
+  if (into.shared && !share)
+    return `Everyone here sees “${into.title}”. Only you will see what comes from ${it}.`;
   return into.shared
     ? `Everyone here sees “${into.title}”, so they will see ${it} too.`
     : `Only you see “${into.title}”, so ${it} won’t be shared any more. ${othersKeep(changed.length)}`;

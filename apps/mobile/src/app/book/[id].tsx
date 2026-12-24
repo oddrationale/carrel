@@ -481,7 +481,8 @@ export default function BookScreen() {
       ? 'You share this with everyone here'
       : undefined;
   /** What came with a shared book, or was shared on one */
-  const seenByOthers = (e: Edition) => (e.yours ? !!e.shared : !!book.shared);
+  const seenByOthers = (e: Edition) =>
+    e.yours ? !!e.shared : !!book.shared && !(e.hidden && !e.addedBy);
 
   const run = async (fn: () => Promise<unknown>, done: string) => {
     try {

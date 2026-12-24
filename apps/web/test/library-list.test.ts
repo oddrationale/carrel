@@ -504,3 +504,25 @@ test('a search names the series it finds, and there is no way to series when the
     await close();
   }
 }, 30_000);
+
+test('a shared book with files that only its owner sees says so in the list', async () => {
+  Object.assign(BOOKS[2]!, { onlyYou: 1 });
+  try {
+    for (const options of [DESKTOP, PHONE]) {
+      const { page, close } = await open('/?whose=mine', { options });
+      try {
+        await rows(page, 4);
+        const currents = page.getByTestId('book-row').filter({ hasText: 'Currents' });
+        expect(await currents.innerText()).toContain('1 file: only you see it');
+        expect(await page.getByText('only you see').count()).toBe(1);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+        ).toBe(0);
+      } finally {
+        await close();
+      }
+    }
+  } finally {
+    delete (BOOKS[2] as { onlyYou?: number }).onlyYou;
+  }
+}, 30_000);

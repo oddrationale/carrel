@@ -41,6 +41,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     setFiles(books[0].files);
   };
 
+  const ownShare = !book.sharedBy && !!book.shared && share;
   const add = async () => {
     setError(null);
     setWaiting(false);
@@ -52,7 +53,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     sending.current = stop;
     try {
       done = await addFile(files, {
-        share,
+        share: !!book.sharedBy && share,
         send: async (f) => {
           const upload = await sendFile(
             f,
@@ -66,7 +67,9 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
           if (before >= total) setFraction(1);
           return upload;
         },
-        addEdition: (uploads) => api.addEdition(book.id, { files: uploads }),
+        // (On one's own shared book it's said with the file; on someone else's, it is shared after.)
+        addEdition: (uploads) =>
+          api.addEdition(book.id, { files: uploads, ...(ownShare ? { share: true } : {}) }),
         shareEdition: (id) => api.shareEdition(id, true),
         removeEdition: (id) => api.removeEdition(id),
         cancelled: () => closed.current,
@@ -87,9 +90,9 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     say(
       done.couldNotShare
         ? 'Added, but it couldn’t be shared. Only you see it.'
-        : done.shared
+        : done.shared || ownShare
           ? 'Added. Everyone here sees it.'
-          : book.sharedBy
+          : book.sharedBy || book.shared
             ? 'Added. Only you see it.'
             : 'Added.',
     );
@@ -164,7 +167,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
             Choose files
           </button>
         )}
-        {book.sharedBy ? (
+        {(book.sharedBy || book.shared) && (
           <label className="flex cursor-pointer items-start gap-3">
             <input
               type="checkbox"
@@ -180,12 +183,6 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
               </span>
             </span>
           </label>
-        ) : (
-          book.shared && (
-            <p className="text-caption text-text-muted">
-              You share this book, so everyone here will see the file.
-            </p>
-          )
         )}
         {busy && (
           <div>

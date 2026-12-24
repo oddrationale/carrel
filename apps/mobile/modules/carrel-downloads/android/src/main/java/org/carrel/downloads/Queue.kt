@@ -237,7 +237,8 @@ class Queue(private val file: File) {
     // (Cancelled, and the phone went off before this list could say so.)
     val gone = cancelled.of(owner)
     for (e in entries.filter { it.id in gone }) e.items.forEach { File(it.part).delete() }
-    entries.removeAll { it.id in gone }
+    // (Written now: once the app has heard of the cancel, only this list still knows.)
+    if (entries.removeAll { it.id in gone }) writeAnyhow()
   }
 
   private fun write() {

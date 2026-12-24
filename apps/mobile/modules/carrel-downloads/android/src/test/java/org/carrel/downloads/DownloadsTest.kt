@@ -266,6 +266,11 @@ class DownloadsTest {
     assertEquals("pip", queue.next(queue.begin())!!.entry.id)
     assertFalse(File(moby.items[0].part).exists())
     assertEquals(mapOf("moby" to "cancelled"), queue.results())
+    // Also once the app has heard it, and the phone goes off again.
+    queue.heard("moby")
+    queue = Queue(listFile())
+    assertEquals(listOf("pip"), queue.ids())
+    assertEquals(emptyMap<String, String>(), queue.results())
   }
 
   @Test

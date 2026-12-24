@@ -18,6 +18,7 @@ import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, Spinner } from '../components/ui';
 import { ago, plural } from '../lib/format';
+import { useRunsServer } from '../lib/me';
 
 const NBSP = ' ';
 
@@ -59,8 +60,8 @@ export function ConnectionsPage() {
       </div>
       <h1 className="text-display">Connections</h1>
       <p className="max-w-[60ch] text-body text-text-muted">
-        Let an AI agent you already use look things up in your library, make flashcards and write
-        notes.
+        Let an AI agent you already use look things up in your library, make flashcards, write notes
+        and look after your books.
       </p>
 
       <section aria-labelledby="mcp-h">
@@ -201,7 +202,7 @@ function ActivityRow({ item: a }: { item: TokenActivityItem }) {
   );
 }
 
-/** Read and write, or read only. */
+/** Full access, or read only. */
 export function ScopeChoice({
   scopes,
   value,
@@ -211,6 +212,8 @@ export function ScopeChoice({
   value: TokenScope;
   onChange: (s: TokenScope) => void;
 }) {
+  // (While it isn't known, say it: too much is better than too little here.)
+  const runsServer = useRunsServer() !== false;
   return (
     <fieldset className="flex flex-col gap-1">
       <legend className="mb-1 text-caption text-text-muted">What it can do</legend>
@@ -225,7 +228,7 @@ export function ScopeChoice({
           />
           <span>
             <span className="block text-body">{scopeLabel(s)}</span>
-            <span className="block text-caption text-text-muted">{scopeDetail(s)}</span>
+            <span className="block text-caption text-text-muted">{scopeDetail(s, runsServer)}</span>
           </span>
         </label>
       ))}

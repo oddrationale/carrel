@@ -1279,7 +1279,10 @@ export const EditionWorkFile = z.object({
 // Connections: access tokens for outside agents, MCP, skills (Additions)
 // ---------------------------------------------------------------------------
 
-/** read = look at the library; write = also add and change things (never delete books or editions). */
+/**
+ * read = look at the library; write = Full access: what the person can do in the app, but for giving others access
+ * (connect.ts has the words for both).
+ */
 export const TokenScope = z.enum(['read', 'write']);
 
 export const AccessToken = z.object({

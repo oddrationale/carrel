@@ -40,4 +40,4 @@ Write about a book from its own text and save the result in Carrel, where it sit
 - Point to places by chapter name, and quote sparingly.
 - Keep the author's claims apart from your own view: "Kahneman argues…".
 
-If the write tools are missing, the connection can only read. Give the notes in your answer and say that saving them needs a “Read and write” connection: disconnect in Carrel (Settings, Connections) and connect again.
+If the write tools are missing, the connection can only read. Give the notes in your answer and say that saving them needs a “Full access” connection: disconnect in Carrel (Settings, Connections) and connect again.

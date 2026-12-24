@@ -292,7 +292,7 @@ describe('run', () => {
     const t = io(server.fetch);
     expect(await run(['tokens'], t.io)).toBe(0);
     expect(t.out[0]).toContain(
-      'a1a1a1a1  Laptop  read and write, last used 2026-12-21 12:30 by Claude Code',
+      'a1a1a1a1  Laptop  full access, last used 2026-12-21 12:30 by Claude Code',
     );
     expect(t.out[0]).toContain('2026-12-21 12:31  Claude Code: Added 5 cards (Alice)');
   });

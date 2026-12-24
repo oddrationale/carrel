@@ -39,4 +39,4 @@ Write cards the user will still be glad to see in a year: few, small, clear, and
 
 When the user says a card is confusing or keeps failing, read it with `get_deck`, reword it with `update_card` (the schedule is kept), and split it by adding new cards if it holds more than one fact. Suspend a card with `update_card` when it isn't worth keeping.
 
-If the write tools are missing, the connection can only read. Show the cards in your answer and say that adding them needs a “Read and write” connection: disconnect in Carrel (Settings, Connections) and connect again.
+If the write tools are missing, the connection can only read. Show the cards in your answer and say that adding them needs a “Full access” connection: disconnect in Carrel (Settings, Connections) and connect again.

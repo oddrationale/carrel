@@ -10,11 +10,22 @@ export const connectHint = (signIn: boolean) =>
 export const connectedBy = (kind: 'token' | 'app' | undefined) =>
   kind === 'app' ? 'OAuth' : 'Access token';
 
+/** `write` is called Full access: the person's agent can do what they can do in the app. */
 export const scopeLabel = (scope: 'read' | 'write') =>
-  scope === 'write' ? 'Read and write' : 'Read only';
+  scope === 'write' ? 'Full access' : 'Read only';
 
-/** What each choice lets an agent do, for the token form and the approval page. */
-export const scopeDetail = (scope: 'read' | 'write') =>
+/**
+ * What each choice lets an agent do, for the token form and the approval page. People decide by these words, so they
+ * change before a tool for agents can do more. `runsServer`: whoever reads them runs this server.
+ */
+export const scopeDetail = (scope: 'read' | 'write', runsServer: boolean) =>
   scope === 'write'
-    ? 'Look things up, and add flashcards, notes, shelves and audio. It can’t delete books, change settings or make tokens.'
-    : 'Look things up in your books, notes, shelves and cards.';
+    ? [
+        'Do what you can do in the app: look things up, add, change and delete books, notes and cards, share books, and change settings.',
+        runsServer &&
+          'You run this server, so also invite and remove people, and change its source folders.',
+        'It’s told to ask you before it deletes or shares something. It can’t connect other agents or change how you sign in.',
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : 'Look things up in your books, notes, shelves and cards. It can’t change anything.';

@@ -174,7 +174,7 @@ describe.skipIf(!WHICH.length)('an agent', () => {
       };
       appendFileSync(path.join(OUT, 'results.jsonl'), `${JSON.stringify(line)}\n`);
       writeFileSync(
-        path.join(OUT, `${task.id}-${MODEL}.json`),
+        path.join(OUT, `${task.id}-${MODEL}-${Date.now()}.json`),
         JSON.stringify(
           { ...line, error: error instanceof Error ? error.message : undefined, said: turns },
           null,

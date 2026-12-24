@@ -4,7 +4,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDown, Check } from 'lucide-react';
-import type { BookFormat, BookSort, BookSummary } from '@carrel/shared';
+import type { BookFormat, BookSummary } from '@carrel/shared';
 import { BookControl } from './BookControl';
 import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
@@ -13,7 +13,7 @@ import { FORMAT_NAMES, FORMAT_ORDER } from '../lib/filters';
 import { libraryHomeOptions } from '../lib/library-queries';
 import { useLibraries } from '../lib/libraries';
 import { useMedia } from '../lib/use-media';
-import { useOwnPref } from '../lib/where-left';
+import { useListSort } from '../lib/views';
 
 /** Shorter, to fit over a column of ticks */
 const HEADINGS: Record<BookFormat, string> = { ...FORMAT_NAMES, audiobook: 'Audio' };
@@ -28,7 +28,7 @@ function useColumns() {
   return {
     formats: FORMAT_ORDER.filter((f) => home?.formats?.includes(f)),
     audience: two,
-    progress: !!home?.continue.length,
+    progress: !!home?.hasProgress,
   };
 }
 
@@ -62,7 +62,7 @@ export function BookList({ items }: { items: BookSummary[] }) {
 type Columns = ReturnType<typeof useColumns>;
 
 function ColumnHeadings({ columns, template }: { columns: Columns; template: string }) {
-  const [sort, setSort] = useOwnPref<BookSort>('library.sort', 'title');
+  const { sort, setSort } = useListSort();
   const by = (value: 'title' | 'author', label: string) => (
     <button
       type="button"
@@ -178,7 +178,15 @@ function ShortRow({ book, columns }: { book: BookSummary; columns: Columns }) {
       <span className="grow">
         <span className="truncate text-body">{book.title}</span>
         <span className="truncate text-caption text-text-muted">{authorLine(book.authors)}</span>
-        <span className="text-caption text-text-muted">{facts.join(' · ')}</span>
+        {/* (A line breaks between facts, never inside one.) */}
+        <span className="text-caption text-text-muted">
+          {facts.map((fact, i) => (
+            <span key={fact}>
+              {i > 0 && ' · '}
+              <span className="whitespace-nowrap">{fact}</span>
+            </span>
+          ))}
+        </span>
         {taken && <span className="text-caption font-medium text-text">On this shelf</span>}
       </span>
     </BookControl>

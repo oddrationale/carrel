@@ -56,7 +56,7 @@ import { BookList } from '../components/BookList';
 import { FilterButton, FilterChips, useSetSearch } from '../components/Filters';
 import { SavedViewBar, SaveViewButton } from '../components/SavedViews';
 import { filterQuery, isFiltered, unfiltered } from '../lib/filters';
-import { viewsOptions } from '../lib/views';
+import { useListSort, viewsOptions } from '../lib/views';
 import { Cover } from '../components/Cover';
 import { BookControl } from '../components/BookControl';
 import { BookSelectionBar } from '../components/BookSelectionBar';
@@ -583,51 +583,55 @@ function Home() {
     );
   }
   // Only the list, to choose from or to see what the filters leave.
-  if (choosing || isFiltered(search) || search.saved)
-    return <AllBooks two={hasTwoLibraries(h, undefined)} total={h.total} />;
+  const listOnly = choosing || isFiltered(search) || !!search.saved;
   return (
     <>
-      <InstallHint />
-      {h.continue.length > 0 && (
-        <section aria-labelledby="continue-h" className="flex flex-col gap-4">
-          <h2 id="continue-h" className="text-title">
-            Continue
-          </h2>
-          <BookSelectionOrder items={h.continue}>
-            <div className="scroller -mx-1 px-1">
-              {h.continue.map((b) => (
-                <div key={b.id} className="w-[148px] flex-none sm:w-[168px]">
-                  <BookTile book={b} showProgress coverVariant="full" />
+      {!listOnly && (
+        <>
+          <InstallHint />
+          {h.continue.length > 0 && (
+            <section aria-labelledby="continue-h" className="flex flex-col gap-4">
+              <h2 id="continue-h" className="text-title">
+                Continue
+              </h2>
+              <BookSelectionOrder items={h.continue}>
+                <div className="scroller -mx-1 px-1">
+                  {h.continue.map((b) => (
+                    <div key={b.id} className="w-[148px] flex-none sm:w-[168px]">
+                      <BookTile book={b} showProgress coverVariant="full" />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </BookSelectionOrder>
-        </section>
-      )}
-      {h.recentlyAdded.length > 0 && (
-        <section aria-labelledby="recent-h" className="flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <h2 id="recent-h" className="text-title">
-              Recently added
-            </h2>
-          </div>
-          <BookSelectionOrder items={h.recentlyAdded}>
-            <div className="scroller -mx-1 px-1">
-              {h.recentlyAdded.map((b) => (
-                <div key={b.id} className="w-[112px] flex-none sm:w-[132px]">
-                  <BookTile book={b} />
+              </BookSelectionOrder>
+            </section>
+          )}
+          {h.recentlyAdded.length > 0 && (
+            <section aria-labelledby="recent-h" className="flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h2 id="recent-h" className="text-title">
+                  Recently added
+                </h2>
+              </div>
+              <BookSelectionOrder items={h.recentlyAdded}>
+                <div className="scroller -mx-1 px-1">
+                  {h.recentlyAdded.map((b) => (
+                    <div key={b.id} className="w-[112px] flex-none sm:w-[132px]">
+                      <BookTile book={b} />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </BookSelectionOrder>
-        </section>
+              </BookSelectionOrder>
+            </section>
+          )}
+          {h.ownCount === 0 && (
+            <p className="max-w-[65ch] text-caption text-text-muted" data-testid="none-of-ones-own">
+              Books that people here share show up here. You can upload your own too. Only you see
+              those, until you share them.
+            </p>
+          )}
+        </>
       )}
-      {h.ownCount === 0 && (
-        <p className="max-w-[65ch] text-caption text-text-muted" data-testid="none-of-ones-own">
-          Books that people here share show up here. You can upload your own too. Only you see
-          those, until you share them.
-        </p>
-      )}
+      {/* (Always in the same place: the filter dialog is its, and stays open while filters come and go.) */}
       <AllBooks two={hasTwoLibraries(h, undefined)} total={h.total} />
     </>
   );
@@ -658,7 +662,7 @@ function SelectButton() {
 }
 
 function SortSelect() {
-  const [sort, setSort] = useOwnPref<BookSort>('library.sort', 'title');
+  const { sort, setSort } = useListSort();
   return (
     <>
       <label className="sr-only" htmlFor="sort">
@@ -863,12 +867,13 @@ function AllBooks({
   total: number;
   query?: Pick<BooksQuery, 'whose' | 'sharedBy'>;
 }) {
-  const [sort] = useOwnPref<BookSort>('library.sort', 'title');
+  const { sort, ready } = useListSort();
   const search = libraryRoute.useSearch();
   const me = useQuery(meQuery).data?.user.id;
   const narrowed = { ...query, ...filterQuery(search, me, query.whose) };
   const books = useInfiniteQuery({
     ...libraryPagesOptions(sort, narrowed),
+    enabled: ready,
     placeholderData: keepPreviousData,
   });
   const items = books.data?.pages.flatMap((p) => p.items) ?? [];
@@ -956,13 +961,14 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
   });
   const search = libraryRoute.useSearch();
   const me = useQuery(meQuery).data?.user.id;
-  const [sort] = useOwnPref<BookSort>('library.sort', 'title');
+  const { sort, ready } = useListSort();
   const query: BooksQuery = {
     ...(kind === 'author' ? { author: id } : { shelf: id }),
     ...filterQuery(search, me),
   };
   const books = useInfiniteQuery({
     ...libraryPagesOptions(sort, query),
+    enabled: ready,
     // While filters or sorting change, the books stay in sight. Never those of another shelf or author.
     placeholderData: (previous, last) => {
       const before = last?.queryKey[2] as { shelf?: string; author?: string } | undefined;

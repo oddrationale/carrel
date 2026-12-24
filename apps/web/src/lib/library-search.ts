@@ -1,4 +1,4 @@
-import { BookFormat } from '@carrel/shared';
+import { BookFormat, BookSort } from '@carrel/shared';
 
 /** What an address of the library says: which view, searched and narrowed how. */
 export type LibrarySearch = {
@@ -17,6 +17,8 @@ export type LibrarySearch = {
   audience?: 'private' | 'everyone';
   /** The saved view that is being looked at */
   saved?: string;
+  /** An order chosen in a saved view, instead of the view's own */
+  sort?: BookSort;
   /** Choosing books from the library for this shelf */
   add?: string;
 };
@@ -42,6 +44,7 @@ export const librarySearch = (s: Record<string, unknown>): LibrarySearch => ({
   lacks: formatList(s.lacks),
   audience: s.audience === 'private' || s.audience === 'everyone' ? s.audience : undefined,
   saved: str(s.saved),
+  sort: str(s.saved) ? BookSort.safeParse(s.sort).data : undefined,
   // (An address may have it in capitals. The server's ids have none, and they are compared.)
   add: str(s.add)?.toLowerCase(),
 });
@@ -58,6 +61,7 @@ const PARTS = [
   'lacks',
   'audience',
   'saved',
+  'sort',
 ] as const;
 
 export const sameView = (a: LibrarySearch, b: LibrarySearch) =>

@@ -522,6 +522,7 @@ const NEW_FIELDS = [
   '/library/home → .body.continue[].formats',
   '/library/home → .body.recentlyAdded[].formats',
   '/library/home → .body.formats',
+  '/library/home → .body.hasProgress',
   '/books → .body.items[].formats',
   '/search → .body.books[].formats',
   '/search → .body.passageBooks[].formats',

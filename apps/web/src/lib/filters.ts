@@ -46,6 +46,7 @@ export const unfiltered = (search: LibrarySearch): LibrarySearch => ({
   audience: undefined,
   by: undefined,
   saved: undefined,
+  sort: undefined,
 });
 
 /**

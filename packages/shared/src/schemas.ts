@@ -793,6 +793,8 @@ export const LibraryHome = z.object({
   hasOtherPeople: z.boolean().optional(),
   /** Addition (level 20): every format that some book the person can open has. */
   formats: z.array(BookFormat).optional(),
+  /** Addition (level 20): whether the person has a place in any book here, finished ones too. */
+  hasProgress: z.boolean().optional(),
 });
 
 // ---------------------------------------------------------------- Trash (addition)

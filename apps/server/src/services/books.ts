@@ -353,6 +353,10 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
       where ${inLibrary(ctx, 'b')} and ${givesFormat(ctx)}
     union all
     select 'readalong' where exists(select 1 from books b where ${inLibrary(ctx, 'b')} and ${readsAlong(ctx)})`;
+  // Also of finished books, which aren't among those to continue.
+  const [read] = await sql<{ any: boolean }[]>`
+    select exists(select 1 from progress p join editions e on e.id = p.edition_id join books b on b.id = e.book_id
+      where ${ownPlace(ctx, 'p')} and ${inLibrary(ctx, 'b')} and ${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}) as any`;
   const [needs] = await sql<{ n: number }[]>`
     select count(*)::int as n from needs_look n where n.status = 'open' and ${ownNeedsLook(ctx, 'n')} and ${notAboutTrashed(sql)}`;
   return {
@@ -365,6 +369,7 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
     sharing: [...sharing],
     hasOtherPeople: counts?.others ?? false,
     formats: BookFormat.options.filter((f) => found.some((x) => x.format === f)),
+    hasProgress: read?.any ?? false,
   };
 }
 

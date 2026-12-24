@@ -152,6 +152,7 @@ describe('migration 0014', () => {
 
     expect(await libraryHome(later)).toEqual({
       formats: [],
+      hasProgress: false,
       hasOtherPeople: true,
       continue: [],
       recentlyAdded: [],

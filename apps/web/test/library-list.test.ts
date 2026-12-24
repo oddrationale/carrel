@@ -62,7 +62,14 @@ async function open(
     options = DESKTOP,
     saved = [] as SavedView[],
     layout = 'list',
-  }: { options?: BrowserContextOptions; saved?: SavedView[]; layout?: 'list' | 'grid' } = {},
+    finished = false,
+  }: {
+    options?: BrowserContextOptions;
+    saved?: SavedView[];
+    layout?: 'list' | 'grid';
+    /** Every book that was started is finished, so none is there to continue */
+    finished?: boolean;
+  } = {},
 ) {
   const context = await browser.newContext(options);
   await context.addInitScript(
@@ -129,6 +136,7 @@ async function open(
         sharing: [{ ...sam, bookCount: 1 }],
         hasOtherPeople: true,
         formats: ['ebook', 'audiobook'],
+        hasProgress: finished,
       });
     if (pathname.endsWith('/books')) {
       asked.push(searchParams);
@@ -139,7 +147,16 @@ async function open(
           has.every((f) => b.formats.includes(f as BookFormat)) &&
           !lacks.some((f) => b.formats.includes(f as BookFormat)),
       );
-      return json({ items, total: items.length });
+      const read = {
+        kind: 'ebook',
+        fraction: 1,
+        label: 'The end',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      };
+      return json({
+        items: finished ? items.map((b) => ({ ...b, progress: read })) : items,
+        total: items.length,
+      });
     }
     if (pathname.endsWith('/authors')) return json({ items: [] });
     return route.fulfill({ status: 404, json: {} });
@@ -317,6 +334,76 @@ test('on a narrow phone each book has a line under it, and nothing sticks out', 
     await page.goto(`${url}/?shelf=${MINE}&has=audiobook`);
     await rows(page, 3);
     expect(await tooWide()).toBe(0);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('the first filter leaves its dialog open, and so does clearing the last one', async () => {
+  const { page, close } = await open('/', { options: PHONE });
+  try {
+    await rows(page, 4);
+    await page.getByRole('button', { name: 'Filter' }).click();
+    await wish(page, 'Audiobook', 'Has');
+    await rows(page, 3);
+    await wish(page, 'Ebook', 'Hasn’t');
+    await rows(page, 2);
+    await wish(page, 'Ebook', 'Any');
+    await wish(page, 'Audiobook', 'Any');
+    await rows(page, 4);
+    expect(where(page).get('has')).toBeNull();
+    await wish(page, 'Audiobook', 'Has');
+    await page.getByRole('button', { name: 'Done' }).click();
+    await rows(page, 3);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('a saved view keeps its order however it is opened', async () => {
+  const byAuthor = { ...view(0, 'By author', { has: 'ebook' }), sort: 'author' as const };
+  const byAdded = { ...view(1, 'Newest', { has: 'audiobook' }), sort: 'added' as const };
+  const { page, asked, close } = await open(`/?has=ebook&saved=${byAuthor.id}`, {
+    saved: [byAuthor, byAdded],
+  });
+  try {
+    const sort = page.getByRole('combobox', { name: 'Sort by' });
+    await expect.poll(() => sort.inputValue()).toBe('author');
+    await rows(page, 2);
+    await expect.poll(() => asked.at(-1)!.get('sort')).toBe('author');
+    // As saved: nothing to save.
+    expect(await page.getByRole('button', { name: 'Save view' }).count()).toBe(0);
+
+    const nav = page.getByRole('navigation', { name: 'Libraries and shelves' });
+    await nav.getByRole('link', { name: 'Newest' }).click();
+    await expect.poll(() => sort.inputValue()).toBe('added');
+    await page.goBack();
+    await expect.poll(() => sort.inputValue()).toBe('author');
+
+    // Another order is a change to the view, and holds when one comes back.
+    await sort.selectOption('opened');
+    await page.getByRole('button', { name: 'Save view' }).waitFor();
+    await nav.getByRole('link', { name: 'Newest' }).click();
+    await expect.poll(() => sort.inputValue()).toBe('added');
+    await page.goBack();
+    await expect.poll(() => sort.inputValue()).toBe('opened');
+    // Elsewhere, the order one had chosen there.
+    await nav
+      .getByRole('link', { name: /All books/ })
+      .first()
+      .click();
+    await expect.poll(() => sort.inputValue()).toBe('title');
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('finished books still show how far one got', async () => {
+  const { page, close } = await open('/?whose=mine', { finished: true });
+  try {
+    await rows(page, 4);
+    await expect.poll(() => page.getByTestId('book-columns').innerText()).toContain('Read');
+    expect(await page.getByTestId('book-row').first().innerText()).toContain('100%');
   } finally {
     await close();
   }

@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   VIEWS_MAX,
+  type BookDetail,
   type BookFormat,
   type BooksResponse,
   type LibraryHome,
@@ -173,6 +174,49 @@ describe('narrowing by who sees a book', () => {
   it('refuses a format it doesn’t know', async () => {
     for (const query of ['has=vinyl', 'lacks=', 'has=ebook,', 'audience=nobody'])
       await expect(asOwner('GET', `/books?${query}`)).rejects.toThrow(/^400 /);
+  });
+});
+
+/**
+ * A file that someone added to the owner's book, which the owner hid, after whoever added it has left: it is the
+ * book's now (leaving.ts), still hidden. Nobody's name is on it, and it must stay left out all the same.
+ */
+describe('a hidden file that came from someone who left', () => {
+  async function inherited() {
+    const id = await addFile(library.book, 'mp3', { hidden: true });
+    await putAlignment(owner.ctx, id, {
+      ebookEditionId: library.ebook,
+      granularity: 'paragraph',
+      coverage: 1,
+      spans: [{ href: 'c1.xhtml', para: 0, startMs: 0, endMs: 500 }],
+      provenance: { madeBy: 'owner' },
+    });
+    // Nothing else to listen to, so that the read-along is this file's alone.
+    await ctx.sql`delete from editions where book_id = ${library.book}::uuid and kind = 'audiobook' and id <> ${id}::uuid`;
+    await ctx.sql`update editions set source_edition_id = ${id}::uuid where id = ${library.ebook}::uuid`;
+    return id;
+  }
+
+  it('gives the book no format and no read-along, for its owner or anyone else', async () => {
+    await inherited();
+    for (const as of [asOwner, asOther]) {
+      expect(await formats(as, library.book)).toEqual(['ebook']);
+      expect(await formats(as, library.book, '&has=readalong')).toBeUndefined();
+      expect(await formats(as, library.book, '&has=audiobook')).toBeUndefined();
+      expect(await formats(as, library.book, '&lacks=readalong')).toEqual(['ebook']);
+      await agrees(as);
+    }
+  });
+
+  it('is named as what a file was made from only to the owner, who still sees it', async () => {
+    const hidden = await inherited();
+    const source = async (as: As) =>
+      ((await as('GET', `/books/${library.book}`)) as BookDetail).editions.find(
+        (e) => e.id === library.ebook,
+      )!.sourceEditionId;
+    expect(await source(asOwner)).toBe(hidden);
+    expect(await source(asOther)).toBeUndefined();
+    expect(await source(asThird)).toBeUndefined();
   });
 });
 

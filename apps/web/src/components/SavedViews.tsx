@@ -13,8 +13,7 @@ import { api, errorMessage, qk } from '../lib/api';
 import { libraryHomeOptions } from '../lib/library-queries';
 import { meQuery } from '../lib/places';
 import { usePref } from '../lib/prefs';
-import { useOwnPref } from '../lib/where-left';
-import { viewsOptions } from '../lib/views';
+import { useListSort, viewsOptions } from '../lib/views';
 import { isFiltered, sameAsView, viewFilters, viewSearch } from '../lib/filters';
 import type { LibrarySearch } from '../lib/library-search';
 import { Dialog } from './Dialog';
@@ -32,7 +31,7 @@ export function useViewedView(): SavedView | undefined {
 export function SaveViewButton() {
   const search = libraryRoute.useSearch();
   const view = useViewedView();
-  const [sort] = useOwnPref<BookSort>('library.sort', 'title');
+  const { sort } = useListSort();
   const [open, setOpen] = useState(false);
   const changed = view && (!sameAsView(search, view) || (view.sort && view.sort !== sort));
   if (search.add || search.q || (view ? !changed : !isFiltered(search))) return null;
@@ -154,7 +153,11 @@ function SaveViewDialog({
         });
         await qc.invalidateQueries({ queryKey: qk.views });
         say(`Saved “${saved.name}”.`);
-        void navigate({ search: (s) => ({ ...s, saved: saved.id }), replace: true });
+        // (The order is the view's own now.)
+        void navigate({
+          search: (s) => ({ ...s, saved: saved.id, sort: undefined }),
+          replace: true,
+        });
       }}
     />
   );
@@ -287,7 +290,6 @@ export function ViewsNav({ onNavigate }: { onNavigate?: () => void }) {
       s.location.pathname === '/' ? (s.location.search as LibrarySearch).saved : undefined,
   });
   const [folded, setFolded] = usePref('nav.views', false);
-  const [, setSort] = useOwnPref<BookSort>('library.sort', 'title');
   const list = useId();
   if (!views?.length) return null;
   return (
@@ -322,10 +324,7 @@ export function ViewsNav({ onNavigate }: { onNavigate?: () => void }) {
                 {...(current === view.id
                   ? { 'data-status': 'active', 'aria-current': 'page' as const }
                   : {})}
-                onClick={() => {
-                  if (view.sort) setSort(view.sort);
-                  onNavigate?.();
-                }}
+                onClick={onNavigate}
               >
                 <span className="truncate">{view.name}</span>
               </Link>

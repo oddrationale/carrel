@@ -9,6 +9,7 @@ import { defineConfig } from 'vite-plus';
 // reader, and the versions of Node, playwright-core and its Chromium. `mise run test:fresh` ignores that.
 const tests = [
   'render',
+  'scroll',
   'read-along',
   'pages',
   'pages-selection',

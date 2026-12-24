@@ -442,7 +442,8 @@ export class Paginator extends HTMLElement {
     #margin = 0
     #index = -1
     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
-    #justAnchored = false
+    // [carrel] where the last reported place left the scroll: a scroll that ends there hasn't moved
+    #reportedStart = 0
     #locked = false // while true, prevent any further navigation
     #styles
     #styleMap = new WeakMap()
@@ -561,10 +562,9 @@ export class Paginator extends HTMLElement {
         this.#observer.observe(this.#container)
         this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
         this.#container.addEventListener('scroll', debounce(() => {
-            if (this.scrolled) {
-                if (this.#justAnchored) this.#justAnchored = false
-                else this.#afterScroll('scroll')
-            }
+            // [carrel] upstream skips one scroll after anchoring, to pass over its own. Anchoring where the
+            // view already is (a chapter at its top) scrolls nothing, so that skipped the reader's first.
+            if (this.scrolled && this.start !== this.#reportedStart) this.#afterScroll('scroll')
         }, 250))
 
         const opts = { passive: false }
@@ -954,12 +954,12 @@ export class Paginator extends HTMLElement {
             this.start - size, this.end - size, this.#getRectMapper())
     }
     #afterScroll(reason) {
+        this.#reportedStart = this.start
         const range = this.#getVisibleRange()
         this.#lastVisibleRange = range
         // don't set new anchor if relocation was to scroll to anchor
         if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
             this.#anchor = range
-        else this.#justAnchored = true
 
         const index = this.#index
         const detail = { reason, range, index }

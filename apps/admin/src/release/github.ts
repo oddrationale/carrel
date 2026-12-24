@@ -21,6 +21,23 @@ export interface GitHub {
   graphql<T>(query: string, variables: Record<string, unknown>): Promise<T>;
 }
 
+/** What GitHub itself says about an error, on one line. Empty when it isn't GitHub that answers, such as a proxy. */
+function reason(text: string): string {
+  try {
+    const { message, details, errors } = JSON.parse(text) as {
+      message?: string;
+      details?: { message?: string };
+      errors?: (string | { message?: string })[];
+    };
+    const all = [message ?? details?.message];
+    if (Array.isArray(errors))
+      all.push(...errors.map((e) => (typeof e === 'string' ? e : e.message)));
+    return all.filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 500);
+  } catch {
+    return '';
+  }
+}
+
 /** Questions are asked again when there is no answer, or one of a server in trouble. What changes something isn't. */
 export function gitHub(fetcher: typeof fetch = fetch, token = findToken(), pause = sleep): GitHub {
   const once = async <T>(method: string, url: string, body?: unknown): Promise<T> => {
@@ -44,7 +61,13 @@ export function gitHub(fetcher: typeof fetch = fetch, token = findToken(), pause
         cause: e,
       });
     }
-    if (!res.ok) throw new GitHubError(res.status, `GitHub answered ${res.status} for ${what}`);
+    if (!res.ok) {
+      const why = reason(text);
+      throw new GitHubError(
+        res.status,
+        `GitHub answered ${res.status} for ${what}${why ? `: ${why}` : ''}`,
+      );
+    }
     return (text ? JSON.parse(text) : undefined) as T;
   };
   const noAnswer = (e: unknown) =>

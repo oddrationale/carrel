@@ -196,7 +196,7 @@ async function passCi(deps: CutDeps, pull: Pull, version: string) {
         (e: unknown) => {
           if (e instanceof Unreachable) return void started.delete(run.id);
           if (!(e instanceof GitHubError)) throw e;
-          deps.say(`GitHub doesn't let "${run.name}" be started (${e.status}).`);
+          deps.say(`GitHub doesn't let "${run.name}" be started. ${e.message}`);
         },
       );
     }

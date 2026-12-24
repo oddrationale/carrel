@@ -1,7 +1,8 @@
 /** GitHub enforces CI and resolved threads. Agents share one account, so the owner
  * records the outcome of the focused review on the current commit. */
 import { pathToFileURL } from 'node:url';
-import { gitHub, REPO, type GitHub } from './github.ts';
+import { sleep } from './again.ts';
+import { gitHub, GitHubError, REPO, type GitHub } from './github.ts';
 import { titleProblem } from './title.ts';
 
 const CODEX = /^chatgpt-codex-connector(\[bot\])?$/;
@@ -357,6 +358,63 @@ export async function labelLater(gh: GitHub, n: number) {
   await gh.api('POST', `/issues/${n}/labels`, { labels: [LATER] });
 }
 
+/** What GitHub says about a merge that it does in the background. */
+interface MergeResult {
+  status: 'pending' | 'merged' | 'enqueued' | 'failed';
+  details: { message: string; uuid?: string };
+}
+/** Seconds between looks, about three minutes together. It usually takes a few seconds. */
+const LOOKS = [1, 2, 3, 5, ...Array<number>(17).fill(10)];
+
+/**
+ * Merges this commit, and returns once GitHub says that it is merged. It does that in the background: the
+ * only way for a pull request in a stack, and as good for any other.
+ *
+ * Merging one in a stack merges every open one below it as well, so only one that is for main itself may:
+ * there is nothing below that. This is looked up again right before, as what was read for the checks may be
+ * some time ago.
+ */
+export async function mergePull(gh: GitHub, n: number, sha: string, pause = sleep): Promise<void> {
+  const now = await gh.api<{ base: { ref: string }; head: { sha: string } }>('GET', `/pulls/${n}`);
+  if (now.base.ref !== 'main')
+    throw new Error(
+      `Not merged: #${n} is for ${now.base.ref}, not for main. Merging it would merge what is below it too.`,
+    );
+  if (now.head.sha !== sha)
+    throw new Error(`Not merged: #${n} has another commit since it was checked.`);
+  const path = `/pulls/${n}/merge-async`;
+  /** From the moment it is asked, no answer doesn't mean no. */
+  const unsure = (e: unknown) =>
+    new Error(`${(e as Error).message}\nIt may be merged all the same. Look at #${n} first.`, {
+      cause: e,
+    });
+  let result: MergeResult;
+  try {
+    // With `sha`, GitHub stops when there is another commit, also while it waits. A direct merge happens now
+    // or not at all: nothing stays armed for a later commit which nobody reviewed.
+    result = await gh.api<MergeResult>('PUT', path, {
+      sha,
+      merge_method: 'squash',
+      merge_action: 'direct_merge',
+      commit_message: '',
+    });
+  } catch (e) {
+    throw e instanceof GitHubError && e.status < 500 ? e : unsure(e);
+  }
+  const { uuid } = result.details;
+  for (const seconds of LOOKS) {
+    if (result.status !== 'pending' || !uuid) break;
+    await pause(seconds * 1000);
+    result = await gh.api<MergeResult>('GET', `${path}/${uuid}`).catch((e: unknown) => {
+      throw unsure(e);
+    });
+  }
+  if (result.status === 'merged') return;
+  const said = `GitHub says: ${result.details.message}`;
+  if (result.status === 'failed') throw new Error(`Not merged. ${said}`);
+  throw new Error(`Not merged yet (${result.status}). ${said} Look at #${n}.`);
+}
+
 async function main(argv: string[]) {
   const n = Number(argv.find((a) => /^#?\d+$/.test(a))?.replace('#', ''));
   const known = ['--merge', '--fixes-main', '--'];
@@ -386,12 +444,7 @@ async function main(argv: string[]) {
     return 1;
   }
   if (later) await labelLater(gh, n);
-  // Don't leave auto-merge armed for a later commit which nobody reviewed.
-  await gh.api('PUT', `/pulls/${n}/merge`, {
-    sha: pr.headSha,
-    merge_method: 'squash',
-    commit_message: '',
-  });
+  await mergePull(gh, n, pr.headSha);
   console.log('Merged. Check CI on main.');
   return 0;
 }

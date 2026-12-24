@@ -66,7 +66,7 @@ export function ShowFileDialog({
             onClick={() => preview.data && onYes(preview.data)}
             disabled={!preview.data || preview.isFetching || busy}
           >
-            {EDITION_SHARING[what].label}
+            {words?.yes ?? EDITION_SHARING[what].label}
           </button>
         </>
       }

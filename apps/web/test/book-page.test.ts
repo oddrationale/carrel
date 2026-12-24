@@ -906,6 +906,43 @@ test('a study guide is shared from its page after the question, and removing it 
   }
 }, 30_000);
 
+test('sharing a guide that the book’s owner hides is headed by their name, not by everyone', async () => {
+  const { page, close } = await open(`/books/${id(10)}/notes/${id(60)}`, {
+    shown: { ...book, sharedBy: sam },
+  });
+  try {
+    await page.route('**/api/v1/derived/**', (r) =>
+      r.fulfill({ json: guide({ hiddenByOwner: true }) }),
+    );
+    await page.route('**/api/v1/preview', (r) =>
+      r.fulfill({
+        json: {
+          ask: true,
+          mark: 'mark-hidden',
+          effects: {
+            operation: 'setDerivedSharing',
+            book: { id: id(10), title: book.title, authors: ['R. Example'] },
+            item: { id: id(60), title: 'Made-up guide', kind: 'study_guide' },
+            shared: true,
+            hiddenBy: 'Sam',
+            already: false,
+            undo: { how: 'opposite' },
+          },
+        },
+      }),
+    );
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Share with everyone here' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Share this with “Sam”?' });
+    await dialog.getByRole('button', { name: 'Share', exact: true }).waitFor();
+    expect(await dialog.getByRole('button').allInnerTexts()).not.toContain(
+      'Share with everyone here',
+    );
+  } finally {
+    await close();
+  }
+}, 30_000);
+
 test.each([
   ['the book’s owner can hide it', undefined, ['Hide from everyone else']],
   ['nobody else can do anything with it', lee, []],

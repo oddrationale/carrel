@@ -23,6 +23,7 @@ import {
   changeEdition,
   fillsBook,
   followsBook,
+  either,
   hiddenAtFirst,
   holdBook,
   onlyMe,
@@ -42,6 +43,7 @@ import { withStoredFile } from './storage.js';
 import {
   forgetEdition,
   itemsWithEdition,
+  othersNaming,
   readersOfWhatGoes,
   remapAudioDerived,
 } from './derived.js';
@@ -827,7 +829,7 @@ export async function removeEdition(
       await assertStaysOpenToOthers(now, editionId);
       await assertNoActiveJob(now, book);
       audience = await audienceOfEdition(now, editionId);
-      readers = await readersOfWhatGoes(now, editionId);
+      readers = either(await readersOfWhatGoes(now, editionId), await othersNaming(now, editionId));
       effects = await effectsOfRemoving(now, editionId, book, audience);
       mustBeAgreed(now, how, {
         effects,
@@ -839,7 +841,8 @@ export async function removeEdition(
     last: (now, book) => noteDone(now, { tool: 'remove_edition', effects, bookId: book }),
   });
   void publish(ctx.sql, { type: 'library', data: { reason: 'edition_removed', bookId } }, audience);
-  // Notes made for a file can have readers who never saw it. (They hear of the notes, not of the file.)
+  // Notes made for a file can have readers who never saw it, and others' notes that name it stay without the name.
+  // (They hear of the notes, not of the file.)
   if (!within(readers, audience))
     void publish(
       ctx.sql,

@@ -7,10 +7,13 @@ import {
   type BookDetail,
   type DerivedItemDetail,
   type DerivedListResponse,
+  effectWords,
   separateWords,
   type SetBookSharingEffects,
 } from '@carrel/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { mayHear } from '../src/services/access.js';
+import type { PersonCtx } from '../src/services/context.js';
 import { deleteLeftPeople } from '../src/services/leaving.js';
 import { removePerson } from '../src/services/people.js';
 import { hideEdition, shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
@@ -32,6 +35,7 @@ import {
   resetWithThree,
   startWorld,
   stopWorld,
+  third,
 } from './access-world.js';
 import { addTo } from './added-world.js';
 import { system } from './people.js';
@@ -39,6 +43,16 @@ import { system } from './people.js';
 beforeAll(() => startWorld('share_guides'));
 afterAll(stopWorld);
 beforeEach(reset);
+
+/** Resolves once they hear of this. (It's said after the answer, when who may hear it has been looked up.) */
+const toldOf = (who: PersonCtx, reason: string) =>
+  new Promise<void>((resolve) => {
+    const stop = ctx.hub!.subscribe(mayHear(who), (e) => {
+      if ((e.data as { reason?: string }).reason !== reason) return;
+      stop();
+      resolve();
+    });
+  });
 
 type As = typeof asOwner;
 const make = async (as: As, title: string, more: Record<string, unknown> = {}) =>
@@ -169,12 +183,19 @@ describe('on someone else’s book', () => {
     await setShared(asOther, guide, false);
     expect((await asOther('GET', `/derived/${guide}`)).hiddenByOwner).toBe(true);
     const ask = { operation: 'setDerivedSharing', input: { id: guide, shared: true } };
-    expect((await asOther('POST', '/preview', ask)).effects).toMatchObject({ hiddenBy: 'Ishmael' });
+    const { effects } = await asOther('POST', '/preview', ask);
+    expect(effects).toMatchObject({ hiddenBy: 'Ishmael' });
+    // The heading and the button say who, not everyone.
+    expect(effectWords(effects)).toMatchObject({
+      title: 'Share this with “Ishmael”?',
+      yes: 'Share',
+    });
     const said = await agentSays(other, 'set_edition_sharing', {
       item_id: guide,
       to: 'share',
     }).catch((e: Error) => e.message);
-    expect(said).toContain('Ishmael');
+    expect(said).toContain('Share this with “Ishmael”?');
+    expect(said).not.toContain('with everyone here');
     expect(said).not.toMatch(/Everyone who (sees|can see) the book/);
     const after = (await setShared(asOther, guide)) as DerivedItemDetail;
     expect(after.hiddenByOwner).toBe(true);
@@ -192,6 +213,10 @@ describe('on someone else’s book', () => {
       input: { id: file, shared: true },
     });
     expect(effects).toMatchObject({ hiddenBy: 'Ishmael' });
+    expect(effectWords(effects)).toMatchObject({
+      title: 'Share this file with “Ishmael”?',
+      yes: 'Share',
+    });
   });
 });
 
@@ -309,6 +334,25 @@ describe('an agent', () => {
     expect(recent).toContain('now called “Renamed”');
   });
 
+  it('keeps both titles recognisable in Recent changes, however long the names are', async () => {
+    // (Longer than about 200 characters and every name is cut before any words are made from it.)
+    const long = (from: string, to: string) => `${from} ${'and so on '.repeat(17)}${to}`;
+    const guide = await make(asOwner, long('The old guide', 'first'));
+    await shareBook(owner.ctx, library.book);
+    await setShared(asOwner, guide);
+    await asOwner('PATCH', `/books/${library.book}`, { title: long('A long book', 'indeed') });
+    await agentAgrees(owner, 'update_notes', {
+      item_id: guide,
+      markdown: 'Changed',
+      title: long('The new guide', 'second'),
+    });
+    const { items } = await asOwner('GET', '/access-tokens/activity');
+    const line: string = items[0].summary;
+    expect(line.length).toBeLessThanOrEqual(500);
+    expect(line).toMatch(/“The old guide and .*…[^”]*first”/);
+    expect(line).toMatch(/now called “The new guide and .*…[^”]*second”$/);
+  });
+
   it('is asked about the new title over the API too', async () => {
     const guide = await shared();
     const ask = async (title: string) => {
@@ -388,7 +432,9 @@ describe('a file that becomes a book of its own', () => {
       sources: [library.extra],
       ...more,
     });
+    const said = toldOf(other.ctx, 'derived_changed');
     await setShared(asOwner, guide);
+    await said;
     expect(await sharedWith(asOther)).toEqual(['Only of the extra one']);
     return guide;
   };
@@ -404,29 +450,50 @@ describe('a file that becomes a book of its own', () => {
     expect(await sharedWith(asOther)).toEqual([]);
   });
 
+  /** What the third person hears of the change, once they and the owner have been told of it */
+  const hearsThird = async (reason: string, change: () => Promise<unknown>) => {
+    const heard = await hearing('owner', async (during) => {
+      await during(async () => {
+        const said = Promise.all([toldOf(owner.ctx, reason), toldOf(third.ctx, 'derived_changed')]);
+        await change();
+        await said;
+      });
+    });
+    return heard.third.map((e) => e.data);
+  };
+  const separateIt = () => asOwner('POST', `/editions/${library.extra}/separate`);
+  const removeIt = () => asOwner('DELETE', `/editions/${library.extra}`);
+
   it.each([
-    [
-      'it becomes a book of its own',
-      {},
-      () => asOwner('POST', `/editions/${library.extra}/separate`),
-    ],
-    [
-      'it is removed',
-      { scope: { editionId: 'extra' } },
-      () => asOwner('DELETE', `/editions/${library.extra}`),
-    ],
-  ])('tells those who read its notes when %s', async (_, more, change) => {
+    ['it becomes a book of its own', 'edition_separated', {}, separateIt],
+    ['it is removed', 'edition_removed', { scope: true }, removeIt],
+  ])('tells those who read its notes when %s', async (_, reason, more, change) => {
     // (Listening takes a world where each has a library.)
     await resetWithThree();
     await made('scope' in more ? { scope: { editionId: library.extra } } : {});
-    const heard = await hearing('owner', async (during) => {
-      await during(change);
-    });
+    const heard = await hearsThird(reason, change);
     expect(await sharedWith(asThird)).toEqual([]);
     // Of the notes, in the book they were in. They never saw the file, so they hear nothing of it.
-    expect(heard.third.map((e) => e.data)).toEqual([
+    expect(heard).toEqual([{ reason: 'derived_changed', bookId: library.book }]);
+  });
+
+  // 4: someone else's notes stay, without the file's name.
+  it.each([
+    ['it becomes a book of its own', 'edition_separated', separateIt],
+    ['it is removed', 'edition_removed', removeIt],
+  ])('tells the maker of notes that lose its name when %s', async (_, reason, change) => {
+    await resetWithThree();
+    await shareBook(owner.ctx, library.book);
+    const made = toldOf(third.ctx, 'derived_changed');
+    const guide = await make(asThird, 'Daggoo’s own', { sources: [library.extra] });
+    await made;
+    const hid = toldOf(owner.ctx, 'edition_changed');
+    await hideEdition(owner.ctx, library.extra, true);
+    await hid;
+    expect(await hearsThird(reason, change)).toEqual([
       { reason: 'derived_changed', bookId: library.book },
     ]);
+    expect((await asThird('GET', `/derived/${guide}`)).sources).toEqual([]);
   });
 
   it('names them in the app’s question too', async () => {

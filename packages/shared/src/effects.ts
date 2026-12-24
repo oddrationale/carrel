@@ -321,6 +321,8 @@ export interface EffectWords {
   done: string;
   /** The books when `done` only counts them */
   which: string[];
+  /** What the button that agrees says, where it isn't the change's usual name */
+  yes?: string;
 }
 
 type Book = z.infer<typeof NamedBook>;
@@ -452,7 +454,9 @@ function itemSharingWords(e: SetDerivedSharingEffects): Draft {
       done,
     };
   return {
-    title: 'Share this with everyone here?',
+    ...(e.hiddenBy === undefined
+      ? { title: 'Share this with everyone here?' }
+      : { title: `Share this with “${e.hiddenBy}”?`, yes: 'Share' }),
     paragraphs: [
       e.hiddenBy === undefined
         ? `Everyone who sees the book will be able to read ${item}.`
@@ -489,11 +493,20 @@ function itemHiddenWords(e: SetDerivedHiddenEffects): Draft {
       };
 }
 
+/** A name for a line of Recent changes, which is cut at 500 characters: a long one keeps both its ends. */
+const shortened = (name: string) => {
+  // (By code points: no half of an emoji is left behind.)
+  const chars = Array.from(name);
+  return chars.length <= 70 ? name : `${chars.slice(0, 45).join('')}…${chars.slice(-20).join('')}`;
+};
+
 function itemChangeWords(e: ChangeDerivedEffects): Draft {
   const item = `${itemName(e.item)} in ${bookName(e.book)}`;
   const version = e.operation === 'addDerivedVersion';
-  const renamed = e.title === undefined ? '' : `, now called “${e.title}”`;
-  const done = `${version ? 'Saved a new version of' : 'Changed the details of'} ${item}${renamed}`;
+  const renamed = e.title === undefined ? '' : `, now called “${shortened(e.title)}”`;
+  const was = itemName({ kind: e.item.kind, title: shortened(e.item.title) });
+  const where = `“${shortened(bookName(e.book).slice(1, -1))}”`;
+  const done = `${version ? 'Saved a new version of' : 'Changed the details of'} ${was} in ${where}${renamed}`;
   const newName = e.title === undefined ? '' : ` It will be called “${e.title}”.`;
   const forOthers = version
     ? `What is saved now takes the place of what others read.${newName}`
@@ -573,7 +586,9 @@ function editionSharingWords(e: SetEditionSharingEffects): Draft {
       done,
     };
   return {
-    title: 'Share this file?',
+    ...(e.hiddenBy === undefined
+      ? { title: 'Share this file?' }
+      : { title: `Share this file with “${e.hiddenBy}”?`, yes: 'Share' }),
     paragraphs: [
       e.hiddenBy === undefined
         ? `Everyone who sees the book will see ${file}, and ${USE}.`

@@ -164,6 +164,7 @@ export {
   derivedSeenBy,
   derivedSharing,
   EDITION_SHARING,
+  effectWords,
   othersKeep,
   notesLostLine,
   notesOthersLose,

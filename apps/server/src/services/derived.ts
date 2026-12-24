@@ -729,6 +729,19 @@ export const syncedWithAdded = (ctx: PersonCtx, bookIds: string[]) => ctx.sql<
   order by e.created_at, e.id`;
 
 /**
+ * Who else has something that names this file and stays when the file goes from its book. They're told that it changed,
+ * and nothing of the file. (Asked before the name is taken out.)
+ */
+export async function othersNaming(ctx: PersonCtx, editionId: string): Promise<Audience> {
+  const rows = await ctx.sql<{ owner_id: string }[]>`
+    select distinct i.owner_id from derived_items i where ${inItsBook(ctx, 'i', editionId)}
+      and i.kind not in (${READ_ALONG}, ${TRANSCRIPT}) and i.owner_id <> ${ctx.viewer.userId}::uuid
+      and (${editionId}::uuid = any(i.sources)
+        or exists (select 1 from ${namedIn(ctx.sql, 'i')} where named.id = ${editionId}))`;
+  return { people: rows.map((r) => r.owner_id) };
+}
+
+/**
  * Remove what an edition's removal leaves behind, while the edition is still there; items about more than it just stop
  * naming it. Only in its book: that's the one the caller holds. (What names it in another one isn't answered:
  * `madeFromHere`.) Returns files to delete.

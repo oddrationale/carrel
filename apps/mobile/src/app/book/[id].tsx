@@ -1,8 +1,10 @@
 import {
   canChangeBook,
   canChangeEdition,
+  ApiError,
   derivedKindLabel,
   EDITION_SHARING,
+  effectWords,
   editionProvenance,
   editionSharedLine,
   editionSharing,
@@ -18,6 +20,7 @@ import {
   type BookDetail,
   type Edition,
   type EditionSharing,
+  type PreviewResponse,
 } from '@carrel/client';
 import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -557,15 +560,28 @@ export default function BookScreen() {
     );
   };
 
-  const removeEdition = (e: Edition) => {
+  const removeEdition = async (e: Edition) => {
     setSheet(null);
     const name = editionLabel(e, book.editions);
     const imported = e.provenance?.madeBy === 'import';
+    // What goes with it, the notes made for it included, and who loses them, is the server's to say.
+    let asked: PreviewResponse | undefined;
+    try {
+      asked = await client.previewChange({ operation: 'deleteEdition', input: { id: e.id } });
+    } catch (err) {
+      // (A server from before it could say: asked in the app's own words.)
+      if (!(err instanceof ApiError && err.code === 'server_too_old')) {
+        snack.show(err instanceof Error ? err.message : 'Something went wrong. Try again.');
+        return;
+      }
+    }
     Alert.alert(
       `Remove “${name}”?`,
-      `Its files, your place in it and its read-along are deleted.${
-        seenByOthers(e) ? ' Everyone else here loses it too.' : ''
-      } This can’t be undone.${imported ? ' The original in your sources isn’t touched.' : ''}`,
+      asked
+        ? effectWords(asked.effects).paragraphs.join('\n\n')
+        : `Its files, your place in it and its read-along are deleted.${
+            seenByOthers(e) ? ' Everyone else here loses it too.' : ''
+          } This can’t be undone.${imported ? ' The original in your sources isn’t touched.' : ''}`,
       [
         { text: 'Keep it', style: 'cancel' },
         {
@@ -574,7 +590,13 @@ export default function BookScreen() {
           onPress: () =>
             void run(async () => {
               const wasPlaying = np.book?.editionId === e.id && !st.idle;
-              await client.removeEdition(e.id);
+              await client.removeEdition(e.id, asked?.mark).catch((err: unknown) => {
+                if (err instanceof ApiError && err.code === 'changed')
+                  throw new Error(
+                    'It changed while you were looking, so nothing was removed. Look again.',
+                  );
+                throw err;
+              });
               if (wasPlaying) await stopPlayback();
             }, 'Removed.'),
         },

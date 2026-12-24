@@ -12,6 +12,7 @@ import {
   audienceOfEdition,
   changeBook,
   changeEdition,
+  either,
   fillsBook,
   followsBook,
   ownBook,
@@ -26,7 +27,7 @@ import { log } from '../lib/log.js';
 import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/normalize.js';
 import { bookDetail } from './books.js';
 import { forgetAuthors, setBookAuthors } from './catalog.js';
-import { madeFromHere, readersOf } from './derived.js';
+import { madeFromHere, othersNaming, readersOf } from './derived.js';
 import { assertNoActiveJob, assertStaysOpenToOthers, isOnlyEdition } from './editions.js';
 import { moveEditionFiles, movingFiles, type FileMoves } from './file-moves.js';
 import { keepOwn, moveItems, moveJobs, takeEditions, type Kept } from './keep-own.js';
@@ -358,10 +359,12 @@ export async function separateEdition(
       select i.id from derived_items i where i.book_id = ${book_id}::uuid and i.kind not in (${READ_ALONG}, ${TRANSCRIPT})
         and ${ownDerived(ctx, 'i')} and (${madeFromHere(tx).sources} = array[${editionId}::uuid]
           or lower(i.scope->>'editionId') = ${editionId})`;
-    await takeEditions(tx, moves, [editionId], book, to);
     const noteIds = notes.map((n) => n.id);
-    // (Looked up while they're still where others read them.)
-    const readers = await readersOf(now, noteIds);
+    // (Looked up while others' notes still name the file.)
+    const naming = await othersNaming(now, editionId);
+    await takeEditions(tx, moves, [editionId], book, to);
+    // (And while the notes that go with it are still where others read them.)
+    const readers = either(await readersOf(now, noteIds), naming);
     await moveItems(tx, moves, noteIds, book, to);
     // (The new book isn't shared, so they aren't. What the viewer's notes name in the other book isn't answered, but
     // stays, so that it's there again when the two are joined. Their cards still open where they're from.)
@@ -378,7 +381,9 @@ export async function separateEdition(
       log.warn('book.json write failed', { error: String(err) }),
     );
   void tellMoved(ctx, 'edition_separated', id, audience);
-  // Notes that go with the file can have readers who never saw it: the book they were in has changed for them.
+  // Notes that go with the file can have readers who never saw it, and others' notes that name it stay without the
+  // name: the book they're in has changed for them.
+  // (Nothing of the file.)
   if (!within(readers, audience)) void tellMoved(ctx, 'derived_changed', from, readers);
   log.info('edition made a book of its own', { bookId: id, from, editionId });
   return made;

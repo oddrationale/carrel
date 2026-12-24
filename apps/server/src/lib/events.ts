@@ -10,7 +10,32 @@ export type Audience = { people: string[] } | { everyone: true } | { role: 'owne
 export type LiveEvent = { type: 'job'; data: Job } | { type: 'library'; data: LibraryEvent };
 type EventMessage = LiveEvent & { to?: Audience };
 
-export async function publish(
+/**
+ * Announcements still on their way. Who may hear one, or what it says, is often looked up after the request it comes
+ * from was answered, so whoever listens for what a change announces waits for these first (`announced`).
+ */
+const onTheirWay = new Set<Promise<void>>();
+
+/** Keep track of an announcement until it's sent: of `publish`, and of whatever is looked up before it. */
+export function announcing(work: Promise<void>): Promise<void> {
+  onTheirWay.add(work);
+  const done = () => void onTheirWay.delete(work);
+  void work.then(done, done);
+  return work;
+}
+
+/** Once every announcement begun so far is sent. What is sent after that arrives after them. */
+export async function announced(): Promise<void> {
+  while (onTheirWay.size) await Promise.allSettled(onTheirWay);
+}
+
+export const publish = (
+  sql: postgres.Sql,
+  msg: LiveEvent,
+  to: Audience | Promise<Audience>,
+): Promise<void> => announcing(send(sql, msg, to));
+
+async function send(
   sql: postgres.Sql,
   msg: LiveEvent,
   to: Audience | Promise<Audience>,

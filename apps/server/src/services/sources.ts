@@ -5,7 +5,7 @@ import type { Job, Source, CreateSourceRequest } from '@carrel/shared';
 import { forPerson, type AppCtx, type Ctx, type PersonCtx } from './context.js';
 import { audienceOfJob, canSeeBook, checkRunsServer, ownJob, whoRunsServer } from './access.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
-import { publish } from '../lib/events.js';
+import { announcing, publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 
 interface SourceRow {
@@ -254,7 +254,9 @@ export async function seeJobResult(
 
 /** Tell whoever a job runs for how it's going. (What they miss, they see when they look: it never fails the work.) */
 export const announceJob = (app: AppCtx, id: string): Promise<void> =>
-  tellOfJob(app, id).catch((e) => log.warn('could not announce a job', { id, error: String(e) }));
+  announcing(
+    tellOfJob(app, id).catch((e) => log.warn('could not announce a job', { id, error: String(e) })),
+  );
 
 async function tellOfJob(app: AppCtx, id: string): Promise<void> {
   const [whose] = await app.sql<{ user_id: string | null }[]>`

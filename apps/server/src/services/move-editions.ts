@@ -21,7 +21,7 @@ import {
   within,
 } from './access.js';
 import { READ_ALONG, TRANSCRIPT, type StoredWasBook } from '../db/schema.js';
-import { publish, type Audience } from '../lib/events.js';
+import { announcing, publish, type Audience } from '../lib/events.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/normalize.js';
@@ -62,10 +62,22 @@ interface BookRow {
  * Tell everyone who saw what was moved. Which book it's in now is said only when all of them see that book: to anyone
  * else it would say that there is one.
  */
-export async function tellMoved(ctx: PersonCtx, reason: string, bookId: string, to: Audience) {
-  const seen = within(to, await audienceOfBook(ctx, bookId));
-  await publish(ctx.sql, { type: 'library', data: { reason, ...(seen ? { bookId } : {}) } }, to);
-}
+export const tellMoved = (
+  ctx: PersonCtx,
+  reason: string,
+  bookId: string,
+  to: Audience,
+): Promise<void> =>
+  announcing(
+    (async () => {
+      const seen = within(to, await audienceOfBook(ctx, bookId));
+      await publish(
+        ctx.sql,
+        { type: 'library', data: { reason, ...(seen ? { bookId } : {}) } },
+        to,
+      );
+    })().catch((e) => log.warn('could not announce a move', { bookId, error: String(e) })),
+  );
 
 /** A book of the viewer's, whole. */
 async function bookToMove(ctx: PersonCtx, id: string): Promise<BookRow> {

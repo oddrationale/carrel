@@ -88,10 +88,10 @@ export async function scanText(ctx: PersonCtx, r: ScanResult): Promise<string> {
   return [
     r.addedCount
       ? `Added ${count(r.addedCount, 'item')}:`
-      : 'Nothing new found. Books are also added on their own soon after a file appears, so it may already be here: list_books with sort "added" shows the newest first.',
+      : 'Nothing new found. Books are also added on their own soon after a file appears, so it may already be here: search_library with sort "added" shows the newest first.',
     ...lines,
     r.addedCount > r.added.length
-      ? `…and ${count(r.addedCount - r.added.length, 'more item', 'more items')}. list_books with sort "added" shows them.`
+      ? `…and ${count(r.addedCount - r.added.length, 'more item', 'more items')}. search_library with sort "added" shows them.`
       : '',
     r.forOthers
       ? `Added ${count(r.forOthers, 'item')} from other people’s folders to their own libraries.`

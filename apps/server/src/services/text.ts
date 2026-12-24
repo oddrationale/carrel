@@ -179,7 +179,10 @@ export function findChapter(chapters: TextChapter[], which: number | string): Te
   const c =
     chapters.find((x) => norm(x.label) === want) ??
     chapters.find((x) => norm(x.label).startsWith(want));
-  if (!c) throw badRequest(`There’s no chapter called “${inQuotes(which)}”. See get_contents.`);
+  if (!c)
+    throw badRequest(
+      `There’s no chapter called “${inQuotes(which)}”. read_text without a chapter lists them all.`,
+    );
   return c;
 }
 

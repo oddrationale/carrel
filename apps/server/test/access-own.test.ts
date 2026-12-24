@@ -4,7 +4,7 @@
  * (access-three.test.ts has what they get of one another's.)
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
-import { TOOLS } from './access-samples.js';
+import { samplesOf } from './access-samples.js';
 import {
   ask,
   connectAs,
@@ -67,20 +67,24 @@ describe.each(['owner', 'third'] as const)('%s, using their own library', (name)
 
   it('can do everything with it through an agent', async () => {
     const heard = await hearing(name, async (during) => {
-      for (const { name: tool, needs } of await tools()) {
+      // (`world` may be another at each step, but has the same samples.)
+      const all = (await tools()).flatMap(({ name: tool, needs }) =>
+        samplesOf(tool, world(name).l).map((_, i) => ({ tool, needs, i })),
+      );
+      for (const { tool, needs, i } of all) {
         const { p, l, marks } = world(name);
         const before = await everything(p.id);
         const client = await connectAs(p.writeToken);
-        const s = TOOLS[tool]!(l);
+        const s = samplesOf(tool, l)[i]!;
         const a = await during(() => useAgreed(client, tool, s.args));
         const refused = s.own === 'error' || (name !== 'owner' && forTheServer(needs));
-        expect(a.isError, `${tool}: ${a.text}`).toBe(refused);
+        expect(a.isError, `${s.what}: ${a.text}`).toBe(refused);
         if (forTheServer(needs)) {
           if (!refused) await resetWithThree();
           continue;
         }
-        expectNothingOf(before, a.text, tool, { marks, me: p.id });
-        expect(await everything(p.id), tool).toEqual(before);
+        expectNothingOf(before, a.text, s.what, { marks, me: p.id });
+        expect(await everything(p.id), s.what).toEqual(before);
         if (needs.token === 'write') await resetWithThree();
       }
     });
@@ -109,7 +113,7 @@ describe.each(['owner', 'third'] as const)('%s, using their own library', (name)
       .filter((t) => t.needs.token === 'read' && !forTheServer(t.needs))
       // (Links have the time in them.)
       .filter((t) => t.name !== 'get_download_links')
-      .map((t) => ({ name: t.name, args: TOOLS[t.name]!(l).args }));
+      .flatMap((t) => samplesOf(t.name, l).map((s) => ({ ...s, name: t.name })));
     expect(reads.length).toBeGreaterThan(10);
     const client = await connectAs(p.readToken);
     const all = async () => {
@@ -126,8 +130,8 @@ describe.each(['owner', 'third'] as const)('%s, using their own library', (name)
       }
       for (const t of reads) {
         const a = await useAgreed(client, t.name, t.args);
-        expect(a.isError, `${t.name}: ${a.text}`).toBe(false);
-        out[t.name] = a.text;
+        expect(a.isError, `${t.what}: ${a.text}`).toBe(false);
+        out[t.what] = a.text;
       }
       return out;
     };

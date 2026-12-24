@@ -52,13 +52,15 @@ async function studyOf(as: As, p: TestPerson) {
     `/books/${library.book}`,
   ];
   const tools = [
-    ['list_decks', {}],
-    ['get_deck', { book_id: library.book }],
+    ['library_overview', { show: 'decks' }],
+    ['get_study_material', { book_id: library.book }],
     ['library_overview', {}],
   ] as const;
   return Object.fromEntries([
     ...(await Promise.all(urls.map(async (u) => [u, await as('GET', u)] as const))),
-    ...(await Promise.all(tools.map(async ([t, a]) => [t, await agentSays(p, t, a)] as const))),
+    ...(await Promise.all(
+      tools.map(async ([t, a]) => [`${t} ${JSON.stringify(a)}`, await agentSays(p, t, a)] as const),
+    )),
   ]);
 }
 const cardOf = async (as: As, id: string, deck = library.deck) =>
@@ -112,7 +114,7 @@ describe('a first card on a book someone shared', () => {
         cards: [],
       });
       expect(before.next).toMatchObject({ item: null, remaining: 0, done: { total: 0 } });
-      expect(await agentSays(other, 'get_deck', { book_id: book })).toContain('0 cards');
+      expect(await agentSays(other, 'get_study_material', { book_id: book })).toContain('0 cards');
       expect(JSON.stringify(before)).not.toContain(library.deck);
     }
     expect((await asOther('GET', '/decks')).items).toEqual([]);
@@ -151,7 +153,7 @@ describe('a first card on a book someone shared', () => {
       expect(await asOther('GET', `/review/next?deckId=${id}`)).toMatchObject({ remaining: 0 });
     }
     const agent = await connectAs(other.writeToken);
-    expect((await use(agent, 'get_deck', { book_id: library.book })).isError).toBe(true);
+    expect((await use(agent, 'get_study_material', { book_id: library.book })).isError).toBe(true);
     await refused(make(asOther, 'Mine?'), 404);
   });
 
@@ -188,8 +190,10 @@ describe('cards on a book that several people read', () => {
     expect(theirs[`/books/${library.book}`].deck).toMatchObject({ id: card.deckId, total: 2 });
     expect(theirs[`/decks/${library.book}`].cards).toHaveLength(2);
     expect(theirs['/review/next'].remaining).toBe(2);
-    expect(theirs.get_deck).toContain('Pip’s own?');
-    expect(theirs.list_decks).toContain('2 cards, 2 due, 2 new');
+    expect(theirs[`get_study_material ${JSON.stringify({ book_id: library.book })}`]).toContain(
+      'Pip’s own?',
+    );
+    expect(theirs['library_overview {"show":"decks"}']).toContain('2 cards, 2 due, 2 new');
     const said = JSON.stringify({ ...theirs, [`/books/${library.book}`]: null });
     for (const what of [`Where is ${MARK}`, library.deck, library.card])
       expect(said).not.toContain(what);
@@ -393,7 +397,7 @@ describe('cards on a book that one can’t see any more', () => {
       await refused(request(), 404);
     const agent = await connectAs(other.writeToken);
     for (const [tool, args] of [
-      ['get_deck', { book_id: library.book }],
+      ['get_study_material', { book_id: library.book }],
       ['update_card', { card_id: card.id, suspended: true }],
     ] as const)
       expect((await use(agent, tool, args)).isError, tool).toBe(true);
@@ -442,7 +446,7 @@ describe('notes on a book someone shared', () => {
         expect(JSON.stringify(await as('GET', url)).includes(title), `${name} ${url}`).toBe(sees);
       const book = await agentSays(p, 'get_book', { book_id: library.book });
       expect(book.includes(title), `${name}: ${book}`).toBe(sees);
-      const read = await use(await connectAs(p.readToken), 'get_notes', { item_id: id });
+      const read = await use(await connectAs(p.readToken), 'get_study_material', { item_id: id });
       expect(read.isError, name).toBe(!sees);
       expect(read.text.includes(title), name).toBe(sees);
       expect(mayHear(p.ctx)(await audienceOfDerived(system(ctx), id)), name).toBe(sees);

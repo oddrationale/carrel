@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createApp } from '../src/api/app.js';
 import { INVITATION_DAYS } from '../src/services/invitations.js';
-import { ROUTES, TOOLS } from './access-samples.js';
+import { ROUTES, SAMPLED_TOOLS } from './access-samples.js';
 import {
   ask,
   connectAs,
@@ -676,7 +676,7 @@ describe('someone who only has an invitation', () => {
       }
     }
     await expect(connectAs(code)).rejects.toThrow();
-    expect(Object.keys(TOOLS).length).toBeGreaterThan(20);
+    expect(SAMPLED_TOOLS.length).toBeGreaterThan(20);
     expect(await everyRow()).toEqual(before);
   });
 });

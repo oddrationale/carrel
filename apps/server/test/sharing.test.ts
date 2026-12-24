@@ -605,9 +605,9 @@ describe('agents', () => {
     expect(await agentSays(owner, 'get_book', book)).toMatch(
       /“Pip aloud”.*Pip added it and the user hid it/,
     );
-    expect(await agentSays(other, 'list_books', {})).toContain('shared by Ishmael');
-    expect(await agentSays(owner, 'list_books', { whose: 'shared' })).not.toContain(DAYS);
-    expect(await agentSays(third, 'list_books', { whose: 'mine' })).toBe('No books match.');
+    expect(await agentSays(other, 'search_library', {})).toContain('shared by Ishmael');
+    expect(await agentSays(owner, 'search_library', { whose: 'shared' })).not.toContain(DAYS);
+    expect(await agentSays(third, 'search_library', { whose: 'mine' })).toBe('No books match.');
     expect(await agentSays(third, 'library_overview', {})).toContain(
       '1 book in the library, 1 of them shared by other people.',
     );
@@ -693,7 +693,7 @@ describe('agents', () => {
     const { editions } = await asOwner('GET', `/books/${library.book}`);
     const workbook = editions.find((e: any) => e.title === 'The Workbook').id;
     const which = { book_id: big(library.book), edition_id: big(workbook) };
-    expect(await agentSays(owner, 'get_contents', which)).toContain(workbook.slice(0, 8));
+    expect(await agentSays(owner, 'read_text', which)).toContain(workbook.slice(0, 8));
     expect(await agentSays(owner, 'read_text', { ...which, chapter: 1 })).toContain(
       workbook.slice(0, 8),
     );

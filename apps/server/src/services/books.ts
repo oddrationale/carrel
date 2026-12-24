@@ -235,7 +235,7 @@ export async function summariesByIds(ctx: PersonCtx, ids: string[]): Promise<Boo
 /** What a list and a search can both be narrowed by. */
 export type Narrowing = Pick<
   BooksQuery,
-  'shelf' | 'whose' | 'sharedBy' | 'has' | 'lacks' | 'audience'
+  'author' | 'shelf' | 'whose' | 'sharedBy' | 'has' | 'lacks' | 'audience'
 >;
 
 /** A part of the address such as `pdf,audiobook`, as the formats it names. */
@@ -243,13 +243,17 @@ const formats = (list: string | undefined): BookFormat[] =>
   list ? [...new Set(list.split(',') as BookFormat[])] : [];
 
 /**
- * What narrows books (`b`) to one shelf, to one's own or the shared ones, to one person's, to those with or without
- * a format, or to those that only the viewer or everyone sees. All that is asked for must hold. It only ever narrows
- * what the person can see: a shelf they can't see has no books, like one that doesn't exist.
+ * What narrows books (`b`) to one author, to one shelf, to one's own or the shared ones, to one person's, to those with
+ * or without a format, or to those that only the viewer or everyone sees. All that is asked for must hold. It only ever
+ * narrows what the person can see: a shelf they can't see has no books, like one that doesn't exist.
  */
 export function narrowedTo(ctx: PersonCtx, q: Narrowing): Condition | null {
   const { sql } = ctx;
   const conds: Condition[] = [];
+  if (q.author)
+    conds.push(
+      sql`exists(select 1 from book_authors ba where ba.book_id = b.id and ba.author_id = ${q.author}::uuid)`,
+    );
   if (q.shelf)
     conds.push(sql`exists(select 1 from shelf_books sb join shelves s on s.id = sb.shelf_id
       where sb.book_id = b.id and s.id = ${q.shelf}::uuid and ${canSeeShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')})`);
@@ -272,19 +276,16 @@ const allOf = ({ sql }: Ctx, conds: Condition[]): Condition | null => {
 /** A series is read in its own order, unless another is asked for. */
 const inSeriesOrder = (q: BookLettersQuery) => q.series !== undefined && !q.sort;
 
-function bookList(ctx: PersonCtx, q: BookLettersQuery) {
+/** `among`: only the books (alias b) for which this holds too. */
+function bookList(ctx: PersonCtx, q: BookLettersQuery, among?: Condition) {
   const { sql } = ctx;
-  const conds: Condition[] = [];
+  const conds: Condition[] = among ? [among] : [];
   if (q.q && q.q.trim()) {
     const like = `%${q.q.trim().replace(/[\\%_]/g, (m) => '\\' + m)}%`;
     conds.push(sql`(b.title ilike ${like} or b.series_name ilike ${like}
       or exists(select 1 from book_authors ba join authors a on a.id = ba.author_id
         where ba.book_id = b.id and a.name ilike ${like}))`);
   }
-  if (q.author)
-    conds.push(
-      sql`exists(select 1 from book_authors ba where ba.book_id = b.id and ba.author_id = ${q.author}::uuid)`,
-    );
   if (q.series !== undefined)
     conds.push(
       sql`${seriesKey(ctx, sql`b.series_name`)} = ${seriesKey(ctx, sql`${q.series}::text`)}`,
@@ -308,12 +309,15 @@ function bookList(ctx: PersonCtx, q: BookLettersQuery) {
   return { where, order, visible };
 }
 
+/** `among`: only the books (alias b) for which this holds too. `first`: an order, when the query has none. */
 export async function listBooks(
   ctx: PersonCtx,
   q: BooksQuery,
+  { among, first }: { among?: Condition; first?: Condition } = {},
 ): Promise<{ items: BookSummary[]; total: number }> {
   const { sql } = ctx;
-  const { where, order, visible } = bookList(ctx, q);
+  const { where, order: usual, visible } = bookList(ctx, q, among);
+  const order = first && !q.sort ? first : usual;
   const limit = Number(q.limit ?? 50);
   const offset = Number(q.offset ?? 0);
   const rows = await summaryQuery(ctx, where, order, limit, offset);

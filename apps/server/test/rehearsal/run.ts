@@ -479,21 +479,34 @@ async function questions(sql: postgres.Sql, me: string, books: number) {
     ...decks.flatMap((d) => [`/decks/${d}`, `/review/next?deckId=${d}`]),
   ];
   const tools: Questions['tools'] = [
-    ...['library_overview', 'list_authors', 'list_shelves', 'list_decks'].map((name) => ({
-      name,
-      args: {},
+    { name: 'library_overview', args: {} },
+    ...['authors', 'shelves', 'decks'].map((show) => ({
+      name: 'library_overview',
+      args: { show },
+      was: { name: `list_${show}`, args: {} },
     })),
     // (How many they give by themselves differs.)
-    { name: 'list_books', args: { limit: 100 } },
-    { name: 'list_books', args: { limit: 100, offset: 100 } },
+    ...[{ limit: 100 }, { limit: 100, offset: 100 }].map((args) => ({
+      name: 'search_library',
+      args,
+      was: { name: 'list_books', args },
+    })),
     ...words.map((query) => ({ name: 'search_library', args: { query } })),
     ...some.slice(0, 100).flatMap((book_id) => [
       { name: 'get_book', args: { book_id } },
-      { name: 'get_contents', args: { book_id } },
-      { name: 'get_deck', args: { book_id, limit: 200 } },
+      { name: 'read_text', args: { book_id }, was: { name: 'get_contents', args: { book_id } } },
+      {
+        name: 'get_study_material',
+        args: { book_id, limit: 200 },
+        was: { name: 'get_deck', args: { book_id, limit: 200 } },
+      },
       { name: 'read_text', args: { book_id, chapter: 1 } },
     ]),
-    ...derived.slice(0, 100).map((d) => ({ name: 'get_notes', args: { item_id: d.id } })),
+    ...derived.slice(0, 100).map((d) => ({
+      name: 'get_study_material',
+      args: { item_id: d.id },
+      was: { name: 'get_notes', args: { item_id: d.id } },
+    })),
     ...jobs.map((job_id) => ({ name: 'job_status', args: { job_id } })),
   ];
   return { urls: [...new Set(urls)], tools, books: some.length, total, words };

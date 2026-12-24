@@ -421,7 +421,7 @@ it('looking at a book changes nothing, and the first card makes its deck', async
   expect(b.deck).toMatchObject({ id: library.other, total: 0 });
   expect((await asOwner('GET', `/decks/${b.deck.id}`)).cards).toEqual([]);
   await agentSays(owner, 'get_book', { book_id: library.other });
-  await agentSays(owner, 'get_deck', { book_id: library.other });
+  await agentSays(owner, 'get_study_material', { book_id: library.other });
   // (Which app uses the token is remembered.)
   const { access_tokens: _a, sessions: _s, ...now } = await everyRow();
   expect(before).toMatchObject(now);

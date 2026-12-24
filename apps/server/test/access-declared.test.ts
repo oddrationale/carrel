@@ -21,7 +21,7 @@ import { libraryHome } from '../src/services/books.js';
 import { checkRunsServer, inLibrary } from '../src/services/access.js';
 import type { AppCtx, Ctx, SystemViewer } from '../src/services/context.js';
 import { emptyOldTrash } from '../src/services/trash.js';
-import { TOOLS } from './access-samples.js';
+import { SAMPLED_TOOLS } from './access-samples.js';
 import { system } from './people.js';
 import { routesOf } from './routes-of.js';
 
@@ -272,7 +272,7 @@ describe('agent tools', () => {
       'scan_library',
     ]);
     // access.test.ts uses every one of them as someone else.
-    expect(Object.keys(TOOLS).sort()).toEqual(all);
+    expect(SAMPLED_TOOLS.toSorted()).toEqual(all);
   });
 
   it('say what they do, all four labels, and the truth', () => {

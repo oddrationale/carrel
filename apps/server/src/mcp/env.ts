@@ -106,7 +106,7 @@ function register<I extends z.ZodObject>(
     {
       title: spec.title,
       description: spec.description,
-      inputSchema: spec.input,
+      inputSchema: told(spec.input),
       ...(spec.asksEveryTime ? { _meta: { 'anthropic/requiresUserInteraction': true } } : {}),
       annotations: annotations satisfies Required<Omit<ToolAnnotations, 'title'>>,
     },
@@ -130,6 +130,27 @@ function register<I extends z.ZodObject>(
       }
     }) as never,
   );
+}
+
+/**
+ * What apps are told a tool takes, which people's agents read with every question: without what goes without saying.
+ * (That is which JSON Schema it is, since MCP has a default, and the largest number there is.) An argument that no
+ * tool has is refused rather than left out in silence: an agent would tell the person that it was done.
+ */
+function told<I extends z.ZodObject>(input: I): I {
+  const strict = input.strict();
+  const std = strict['~standard'];
+  const json = () => {
+    const { $schema: _, ...schema } = z.toJSONSchema(strict, { io: 'input' });
+    return JSON.parse(
+      JSON.stringify(schema, (k, v) =>
+        k === 'maximum' && v === Number.MAX_SAFE_INTEGER ? undefined : v,
+      ),
+    ) as Record<string, unknown>;
+  };
+  return Object.create(strict, {
+    '~standard': { value: { ...std, jsonSchema: { ...std.jsonSchema, input: json } } },
+  }) as I;
 }
 
 const LOOKS = {

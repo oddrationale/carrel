@@ -211,7 +211,7 @@ export function registerWriteTools(env: ToolEnv) {
       description:
         'Reword a flashcard, or suspend it so it stops coming up. The review schedule is kept.',
       input: z.object({
-        card_id: anId.describe('A card_id from get_deck'),
+        card_id: anId.describe('A card_id from get_study_material'),
         question: z.string().trim().min(1).max(10_000).optional(),
         answer: z.string().trim().min(1).max(10_000).optional(),
         suspended: z.boolean().optional(),
@@ -267,7 +267,7 @@ export function registerWriteTools(env: ToolEnv) {
     if (!s) throw notFound('Shelf not found.');
     return s;
   };
-  const shelfId = anId.describe('A shelf_id from list_shelves');
+  const shelfId = anId.describe('A shelf_id from library_overview');
   const shelfBooks = z.object({
     shelf_id: shelfId,
     book_ids: z.array(anId).min(1).max(SHELF_ADD_MAX),
@@ -355,7 +355,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Delete a shelf',
       description:
         'Delete a shelf. The books on it stay in the library. ' +
-        'One of the user’s own goes at once: first tell them its name and how many books are on it (list_shelves has both), and wait for their yes. ' +
+        'One of the user’s own goes at once: first tell them its name and how many books are on it (library_overview has both), and wait for their yes. ' +
         `One of the shared library is gone for everyone on the server, and only the user who made it or runs the server can delete it. ${callFirst} ` +
         'To take some books off and keep the shelf, use remove_from_shelf.',
       input: z.object({ shelf_id: shelfId, code: agreedCode }),
@@ -411,7 +411,7 @@ export function registerWriteTools(env: ToolEnv) {
       .int()
       .min(1)
       .optional()
-      .describe('First chapter it covers (number from get_contents). Leave out for the whole book'),
+      .describe('First chapter it covers (its number in read_text). Leave out for the whole book'),
     to_chapter: z
       .number()
       .int()

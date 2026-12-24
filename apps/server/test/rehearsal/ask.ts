@@ -7,6 +7,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
+interface AgentTool {
+  name: string;
+  args: Record<string, unknown>;
+}
 export interface Questions {
   /** apps/server of the version to ask */
   code: string;
@@ -18,7 +22,8 @@ export interface Questions {
   /** The time it is while asking, so that two versions agree on what is due */
   now: number;
   urls: string[];
-  tools: { name: string; args: Record<string, unknown> }[];
+  /** `was`: how a version that still has that tool is asked the same */
+  tools: (AgentTool & { was?: AgentTool })[];
   /** Do these first, one after the other */
   acts?: { method: string; url: string; body?: unknown }[];
   /** Ask each url this many times and answer with the median, in ms, instead */
@@ -112,10 +117,16 @@ if (q.times) {
         app.request(String(url), init)) as typeof fetch,
     }),
   );
-  for (const { name, args } of q.tools) {
+  const here = new Set((await client.listTools()).tools.map((t) => t.name));
+  for (const { was, ...is } of q.tools) {
+    const { name, args } = was && here.has(was.name) ? was : is;
     const r: any = await client.callTool({ name, arguments: args });
     const text = (r.content ?? []).map((c: any) => c.text).join('\n');
-    out[`tool ${name} ${JSON.stringify(args)}`] = { status: r.isError ? 400 : 200, body: text };
+    // (Under one name in both.)
+    out[`tool ${(was ?? is).name} ${JSON.stringify((was ?? is).args)}`] = {
+      status: r.isError ? 400 : 200,
+      body: text,
+    };
   }
   await client.close();
 }

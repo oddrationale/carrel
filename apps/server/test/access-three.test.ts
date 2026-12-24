@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus
 import * as access from '../src/services/access.js';
 import type { PersonCtx } from '../src/services/context.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
-import { TOOLS } from './access-samples.js';
+import { samplesOf } from './access-samples.js';
 import type { FullLibrary } from './full-library.js';
 import { system, withAccess } from './people.js';
 import {
@@ -81,15 +81,16 @@ describe.each(NAMES)('%s, asking for what the others have', (name) => {
     const before = await everything(p.id);
     for (const { l } of others)
       for (const { name: tool, needs } of every) {
-        const s = TOOLS[tool]!(l);
-        const all = needs.token === 'write' ? await everyRow() : null;
-        const a = await useAgreed(client, tool, s.args);
-        expect(a.isError, `${tool}: ${a.text}`).toBe(s.other === 'error');
-        expect(a.text, tool).not.toContain('Something went wrong');
-        expectNothingOf(before, a.text, tool, { marks, me: p.id });
-        if (!all) continue;
-        expect(await everything(p.id), tool).toEqual(before);
-        if (a.isError) expect(await everyRow(), tool).toEqual(all);
+        for (const s of samplesOf(tool, l)) {
+          const all = needs.token === 'write' ? await everyRow() : null;
+          const a = await useAgreed(client, tool, s.args);
+          expect(a.isError, `${s.what}: ${a.text}`).toBe(s.other === 'error');
+          expect(a.text, s.what).not.toContain('Something went wrong');
+          expectNothingOf(before, a.text, s.what, { marks, me: p.id });
+          if (!all) continue;
+          expect(await everything(p.id), s.what).toEqual(before);
+          if (a.isError) expect(await everyRow(), s.what).toEqual(all);
+        }
       }
   });
 });
@@ -199,7 +200,7 @@ describe('someone else’s id inside a request about one’s own things', () => 
       markdown: 'Mine',
       edition_id: x.ebook,
     }),
-    get_contents: (l, x) => ({ book_id: l.book, edition_id: x.audiobook }),
+    read_text: (l, x) => ({ book_id: l.book, edition_id: x.audiobook }),
     search_library: (_l, x) => ({ query: 'road', book_id: x.book }),
   };
 
@@ -288,7 +289,7 @@ describe('each rule by itself, when every book is shared', () => {
     const { p, l } = world('other');
     const study = async () => {
       const out = await Promise.all(urls.map((u) => asOther('GET', u)));
-      return [...out, await agentSays(p, 'list_decks', {})];
+      return [...out, await agentSays(p, 'library_overview', { show: 'decks' })];
     };
     const shared = await study();
     expect((await asOther('GET', '/books')).total).toBe(6);

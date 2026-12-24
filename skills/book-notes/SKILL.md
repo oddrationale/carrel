@@ -9,8 +9,8 @@ Write about a book from its own text and save the result in Carrel, where it sit
 
 ## Steps
 
-1. **Find the book** with `library_overview` ("what I'm reading"), `search_library` or `list_books`. Call `get_book`: it shows notes that already exist and how far the reader has got.
-2. **Settle the scope** with `get_contents`. Its numbers count front matter too, so "chapter 3" means the chapter *named* that, whatever its number. The scope is:
+1. **Find the book** with `library_overview` ("what I'm reading") or `search_library`. Call `get_book`: it shows notes that already exist and how far the reader has got.
+2. **Settle the scope** with `read_text` without a chapter, which lists them. The numbers count front matter too, so "chapter 3" means the chapter *named* that, whatever its number. The scope is:
    - one chapter, a range, "up to where I am", or the whole book;
    - "Up to where I am" and "recap" mean the chapters before the first one marked *not reached yet*.
 3. **Mind spoilers.** By default, cover nothing past the reader's furthest place. If the request goes further (for example "cliff notes for the whole book" when they're at 30%), say so in one sentence and ask whether to stop at their place or cover everything. If they've already said they want everything, or have finished the book, go ahead.
@@ -21,7 +21,7 @@ Write about a book from its own text and save the result in Carrel, where it sit
 8. **Save** with `save_notes`:
    - `kind`: `summary`, `chapter_notes` or `study_guide`;
    - `title`: short and specific, such as "Chapter 3: notes" or "The story so far (chapters 1–12)";
-   - `from_chapter` and `to_chapter`: the chapters covered, as numbered by `get_contents`. Leave both out only for the whole book. Carrel hides notes that reach past the reader's place, so this must be right;
+   - `from_chapter` and `to_chapter`: the chapters covered, as numbered by `read_text`. Leave both out only for the whole book. Carrel hides notes that reach past the reader's place, so this must be right;
    - `model`: your own model id;
    - `cost_usd`: only if a paid service charged for this.
    To redo notes that exist, use `update_notes` with their `item_id`; the old version is kept. When the user shares those notes, the tool first answers with what to tell them: do that, and wait for their yes.

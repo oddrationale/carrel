@@ -345,7 +345,9 @@ describe('a yes', () => {
       ['move_to_trash', { book_ids: [library.book], code: 'yes' }],
       ['move_to_trash', { book_ids: [library.book], user_agreed: true }],
     ] as const)
-      expect((await use(client, tool, args)).text, tool).toMatch(/^Nothing was changed/);
+      expect((await use(client, tool, args)).text, tool).toMatch(
+        /^Nothing was changed|Unrecognized key: "user_agreed"/,
+      );
     expect(await rows()).toEqual(before);
     await says('move_to_trash', { book_ids: [library.book], code });
     expect(await titles()).toEqual([`${MARK} Days`]);
@@ -457,7 +459,7 @@ describe('what the user is told', () => {
       expect(words, tool).not.toMatch(/x{201}|[\u2028\u202E]/);
     }
     for (const said of [
-      await says('list_books'),
+      await says('search_library'),
       await says('get_book', { book_id: library.book }),
       await agreed('move_to_trash', { book_ids: [library.book] }),
       await says('list_trash'),

@@ -1,6 +1,6 @@
 /** Part of run.ts: what agents are told in other words than before. */
 
-/** The answer of the version before in the new words, by tool. All the rest of the answer must still be the same. */
+/** The answer of the version before in the new words, by tool (its name in the version before). All the rest of the answer must still be the same. */
 export interface Reworded {
   old: (text: string) => string;
   /** For what the old answer didn't say: leaves it out of the new one */
@@ -70,7 +70,11 @@ export const NEW_WORDS: Record<string, Reworded> = {
   'tool list_authors': { old: short },
   'tool list_decks': { old: each(noDeckId, short) },
   'tool list_books': { old: each(short, books, more(/^([\d,]+) books?/)) },
-  'tool search_library': { old: each(short, books, more(/^Passages \(.* of (\d+)/m)) },
+  // Above passages it lists ten books, and says when there are more.
+  'tool search_library': {
+    old: each(short, books, more(/^Passages \(.* of (\d+)/m)),
+    now: (t) => t.replace(/^There are more: call again with books_only\.\n/m, ''),
+  },
   'tool get_book': {
     old: each((t) => t.replace(/^Shelves: /m, 'On the user’s own shelves: '), noDeckId, short),
   },

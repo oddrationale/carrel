@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { AudioResponse, BookDetail, CarrelClient } from '@carrel/client';
+import { later } from '../../mobile/src/lib/later';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk, type FolderDisk } from './folder-disk';
 
@@ -627,12 +628,17 @@ describe('an audiobook on the phone', () => {
     disk.restart();
   };
 
-  it('tells downloads that wait while it plays that it may be time to try again', async () => {
+  it('runs what is due while it plays, where timers stand still', async () => {
     download();
     await playBook(library(), book, { editionId: 'a' });
-    const tried = vi.spyOn(phone.downloads, 'tryIfDue');
-    await listen(2);
-    expect(tried).toHaveBeenCalledTimes(4);
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockReturnValue(0 as never);
+    const ran = vi.fn();
+    later(ran, 1500);
+    timer.mockRestore();
+    await listen(1);
+    expect(ran).not.toHaveBeenCalled();
+    await listen(1);
+    expect(ran).toHaveBeenCalledOnce();
   });
 
   it('is listened to on a plane, and the place arrives afterwards', async () => {

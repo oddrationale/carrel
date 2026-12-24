@@ -1,5 +1,6 @@
 import { ApiError } from '@carrel/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { runDue } from '../../mobile/src/lib/later';
 import { createDownloads, type Downloads } from '../../mobile/src/offline/downloads';
 import { SmallFile } from '../../mobile/src/offline/small-file';
 import { whyItFailed } from '../../mobile/src/offline/why';
@@ -119,12 +120,12 @@ describe('a download', () => {
       const tries = () => server.asked.filter((a) => a.startsWith('get ')).length;
       expect(tries()).toBe(1);
       pass(4);
-      phone.tryIfDue();
+      runDue();
       expect(tries()).toBe(1);
       server.dropAfter = Infinity;
       pass(6);
-      phone.tryIfDue();
-      phone.tryIfDue();
+      runDue();
+      runDue();
       for (let i = 0; i < 200; i++) await Promise.resolve();
     } finally {
       vi.unstubAllGlobals();
@@ -136,7 +137,7 @@ describe('a download', () => {
       'get moby-f from 6',
     ]);
     // Nothing waits any more.
-    phone.tryIfDue();
+    runDue();
     expect(phone.busy).toBe(false);
   });
 

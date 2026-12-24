@@ -1,6 +1,7 @@
 import type { AudioResponse, BookDetail, Edition } from '@carrel/client';
 
 import { bytes } from '../lib/format';
+import { later } from '../lib/later';
 import { closable, type Disk } from './disk';
 import { SmallFile } from './small-file';
 
@@ -167,7 +168,7 @@ export function createDownloads({
   /** What is being fetched now. */
   let current: { editionId: string; stop: AbortController } | null = null;
   let waiting = false;
-  let retry: { timer: ReturnType<typeof setTimeout>; at: number } | undefined;
+  let noRetry = () => {};
   let pause = RETRY_MS;
   const problems = new Map<string, string>();
   const damaged = new Map<string, number>();
@@ -660,17 +661,9 @@ export function createDownloads({
     }
   };
 
-  const noRetry = () => {
-    clearTimeout(retry?.timer);
-    retry = undefined;
-  };
-  const tryAgain = () => {
-    noRetry();
-    void run();
-  };
   const retryLater = () => {
     noRetry();
-    retry = { timer: setTimeout(tryAgain, pause), at: now() + pause };
+    noRetry = later(() => void run(), pause);
     pause = Math.min(pause * 2, RETRY_MAX_MS);
   };
 
@@ -1051,13 +1044,6 @@ export function createDownloads({
         const kept = bookOf(editionId)?.editions[editionId];
         return kept ? { ready: !!kept.now, bytes: 0 } : null;
       }
-    },
-    /**
-     * Tries again what waits for a connection, if it is time. For whoever runs while the app isn't on screen: React
-     * Native's timers stand still then.
-     */
-    tryIfDue() {
-      if (retry && now() >= retry.at) tryAgain();
     },
     /** Whether anything is being fetched. */
     get busy() {

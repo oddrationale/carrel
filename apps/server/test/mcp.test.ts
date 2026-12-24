@@ -13,7 +13,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { connect, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
 import { system } from './people.js';
@@ -159,7 +159,7 @@ beforeAll(async () => {
   dbName = `carrel_mcp_${process.pid}`;
   admin = postgres(baseUrl, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${dbName}`);
-  await admin.unsafe(`create database ${dbName}`);
+  await admin.unsafe(`create database ${dbName} template ${inject('templateDb')}`);
   const dbUrl = baseUrl.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`);
   root = mkdtempSync(path.join(tmpdir(), 'carrel-mcp-'));
   const sources = path.join(root, 'sources');
@@ -178,7 +178,6 @@ beforeAll(async () => {
     uploadDir: path.join(root, 'uploads'),
     autoSource: true,
   };
-  await runMigrations(dbUrl, config.migrationsDir);
   db = connect(dbUrl, { max: 4 });
   ctx = {
     sql: db.sql,
@@ -389,7 +388,10 @@ describe.each([
     const key = new URL(url).searchParams.get('k')!;
     expect((await app.request(`${ORIGIN}/api/v1/books?k=${key}`)).status).toBe(401);
     expect((await app.request(`${ORIGIN}/api/v1/files/${bookId}?k=${key}`)).status).toBe(401);
-    expect((await app.request(url.slice(0, -2) + 'xx')).status).toBe(401);
+    // (The signature's first character: changing its last ones sometimes leaves it the same bytes.)
+    const forged = url.replace(/\.(.)([^.]*)$/, (_, c, rest) => `.${c === 'A' ? 'B' : 'A'}${rest}`);
+    expect(forged).not.toBe(url);
+    expect((await app.request(forged)).status).toBe(401);
   });
 });
 

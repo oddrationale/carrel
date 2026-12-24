@@ -5,7 +5,7 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, expect, inject, it } from 'vite-plus/test';
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { connect, type Database } from '../src/db/index.js';
 import { newCode } from '../src/lib/one-time-code.js';
 import type { AppCtx } from '../src/services/context.js';
 
@@ -19,11 +19,10 @@ beforeAll(async () => {
   const dbUrl = inject('dbUrl');
   admin = postgres(dbUrl, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
+  await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
   const url = new URL(dbUrl);
   url.pathname = `/${DB}`;
   const config = { ...loadConfig({}), databaseUrl: url.toString(), autoSource: false };
-  await runMigrations(config.databaseUrl, config.migrationsDir);
   db = connect(config.databaseUrl, { max: 8 });
   ctx = { sql: db.sql, config };
 });

@@ -2,6 +2,7 @@
  * For the tests of who may do what: a server with three people on it, and ways to ask it things as each of
  * them. The first one runs the server. Every person and book here is made up.
  */
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import { expect, inject } from 'vite-plus/test';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { connect, type Database } from '../src/db/index.js';
 import { EventHub, publish, type LiveEvent } from '../src/lib/events.js';
 import { toolNeeds } from '../src/mcp/env.js';
 import { mayHear } from '../src/services/access.js';
@@ -94,9 +95,10 @@ export async function resetWithThree() {
 export async function startWorld(name: string) {
   database = `carrel_${name}_${process.pid}`;
   const dbUrl = inject('dbUrl');
+  const templateDb = inject('templateDb');
   admin = postgres(dbUrl, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${database} with (force)`);
-  await admin.unsafe(`create database ${database}`);
+  await admin.unsafe(`create database ${database} template ${templateDb}`);
   const url = new URL(dbUrl);
   url.pathname = `/${database}`;
   root = mkdtempSync(path.join(tmpdir(), 'carrel-access-'));
@@ -113,7 +115,6 @@ export async function startWorld(name: string) {
     readerDir: path.join(root, 'no-reader'),
   };
   mkdirSync(config.workDir);
-  await runMigrations(config.databaseUrl, config.migrationsDir);
   db = connect(config.databaseUrl, { max: 6 });
   ctx = { sql: db.sql, config, hub: new EventHub(db.sql) };
   await ctx.hub!.start();
@@ -209,20 +210,22 @@ export const WHOSE: Record<string, string> = {
   oauth_tokens: 'select a.user_id from access_tokens a where a.id = t.connection_id',
 };
 
+/** One query for every table: each column of the answer is that table's rows, as JSON. */
+const everythingSql = (isNot: '<>' | 'is distinct from') =>
+  `select ${Object.entries(WHOSE)
+    .map(([t, whose]) => {
+      // (When someone last used something isn't theirs to keep.)
+      const row = ['access_tokens', 'sessions'].includes(t) ? 'select t.id' : 'select t.*';
+      return `(select coalesce(json_agg(r order by r::text), '[]')::text
+        from (${row} from ${t} t where (${whose}) ${isNot} $1::uuid) r) as "${t}"`;
+    })
+    .join(', ')}`;
+
 /** All there is that isn't this person's: everyone else's, and the server's (which is for whoever runs it). */
 export async function everything(but = ids.other): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
-  const isNot = but === ids.owner ? '<>' : 'is distinct from';
-  for (const [t, whose] of Object.entries(WHOSE)) {
-    // (When someone last used something isn't theirs to keep.)
-    const row = ['access_tokens', 'sessions'].includes(t) ? 'select t.id' : 'select t.*';
-    const rows = await ctx.sql.unsafe(
-      `${row} from ${t} t where (${whose}) ${isNot} $1::uuid order by t::text`,
-      [but],
-    );
-    out[t] = JSON.stringify(rows);
-  }
-  return out;
+  const sql = everythingSql(but === ids.owner ? '<>' : 'is distinct from');
+  const [row] = await ctx.sql.unsafe<Record<string, string>[]>(sql, [but]);
+  return { ...row! };
 }
 
 /**
@@ -242,8 +245,41 @@ export function expectNothingOf(
 }
 export const UUIDS = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
 
-/** Live updates go by way of the database. */
-export const settle = () => new Promise((r) => setTimeout(r, 150));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Nothing is being asked of the database, or was a moment ago, and no file is being read or written. */
+async function quiet(): Promise<boolean> {
+  if (process.getActiveResourcesInfo().some((r) => r.startsWith('FSReq'))) return false;
+  const [busy] = await ctx.sql`select 1 from pg_stat_activity
+    where datname = current_database() and pid <> pg_backend_pid() and backend_type = 'client backend'
+      and (state <> 'idle'
+        or (state_change > clock_timestamp() - interval '20 milliseconds' and query not like '%pg_stat_activity%'))`;
+  return !busy;
+}
+
+/**
+ * Some of what a request starts goes on after its answer: telling people, writing book.json. Wait until it
+ * has been quiet for a moment (or for a second, should something never let go), and then until every live
+ * update sent so far has arrived. They go by way of the database, in the order they were sent.
+ */
+export const settle = async () => {
+  const start = Date.now();
+  let since = start;
+  while (Date.now() - since < 25 && Date.now() - start < 1000) {
+    await sleep(5);
+    if (!(await quiet())) since = Date.now();
+  }
+  const tag = `settle-${randomUUID()}`;
+  let arrived!: () => void;
+  const done = new Promise<void>((r) => (arrived = r));
+  const stop = ctx.hub!.subscribe((to) => 'people' in to && to.people[0] === tag, arrived);
+  try {
+    await publish(ctx.sql, { type: 'library', data: {} } as never, { people: [tag] });
+    await done;
+  } finally {
+    stop();
+  }
+};
 
 // ---------------------------------------------------------------------------- short ways to ask
 

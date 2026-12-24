@@ -7,7 +7,7 @@ import { PDFDocument } from 'pdf-lib';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { connect, type Database } from '../src/db/index.js';
 import type { AppCtx } from '../src/services/context.js';
 import { addAccount, system } from './people.js';
 import { measureCovers } from '../src/worker/import.js';
@@ -48,7 +48,7 @@ beforeAll(async () => {
   const dbUrl = inject('dbUrl');
   admin = postgres(dbUrl, { max: 1, onnotice: () => {} });
   await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
+  await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
   const url = new URL(dbUrl);
   url.pathname = `/${DB}`;
   root = mkdtempSync(path.join(tmpdir(), 'carrel-calibre-test-'));
@@ -59,7 +59,6 @@ beforeAll(async () => {
     libraryDir: path.join(root, 'library'),
     sourcesDir: path.join(root, 'sources'),
   };
-  await runMigrations(config.databaseUrl, config.migrationsDir);
   db = connect(config.databaseUrl, { max: 2 });
   ctx = { sql: db.sql, config };
   await ctx.sql`insert into sources (user_id, path, label) values (${await addAccount(ctx, 'Ishmael')}::uuid, '.', 'Books')`;

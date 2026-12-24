@@ -52,10 +52,12 @@ export interface ThrowawayPostgres {
 /** It ends itself after a while, in case this process is killed before it can remove it. */
 export async function startPostgres(
   name: string,
-  opts: { minutes?: number; settings?: string[] } = {},
+  opts: { minutes?: number; settings?: string[]; inMemory?: boolean } = {},
 ): Promise<ThrowawayPostgres> {
   const bin = runtime();
   const args = ['run', '-d', '--rm', '--name', name];
+  // For small throwaway data only: it must fit in memory.
+  if (opts.inMemory) args.push('--tmpfs', '/var/lib/postgresql/data:rw,size=1g');
   args.push('-e', 'POSTGRES_USER=carrel', '-e', 'POSTGRES_PASSWORD=carrel');
   args.push('-e', 'POSTGRES_DB=carrel_test');
   // The runtime picks a free port, so test runs in several worktrees never race for one.
@@ -64,6 +66,8 @@ export async function startPostgres(
   args.push(`${opts.minutes ?? 30}m`, 'docker-entrypoint.sh', 'postgres');
   // Nobody needs this data after a crash, so don't wait for the disk.
   args.push('-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off');
+  // Keep the write-ahead log well inside that memory.
+  if (opts.inMemory) args.push('-c', 'max_wal_size=256MB');
   for (const s of opts.settings ?? []) args.push('-c', s);
   execFileSync(bin, args, { stdio: ['ignore', 'ignore', 'inherit'], timeout: 300_000 });
   const port = execFileSync(bin, ['port', name, '5432/tcp'], { encoding: 'utf8' })

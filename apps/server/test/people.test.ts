@@ -35,6 +35,7 @@ import { codeOf, FakeMail, headerOf, textOf } from './fake-mail.js';
 import { system, withAccess, type TestPerson } from './people.js';
 
 const PASSWORD = 'the-old-password';
+const PASSWORD_HASH = hashPassword(PASSWORD);
 const ORIGIN = 'https://books.example.com';
 const mail = new FakeMail();
 let c: typeof ctx;
@@ -52,7 +53,7 @@ beforeEach(async () => {
   await resetWithThree();
   mail.reset();
   await ctx.sql`delete from settings`;
-  await ctx.sql`update users set password_hash = ${await hashPassword(PASSWORD)}, email = lower(name) || '@example.test',
+  await ctx.sql`update users set password_hash = ${await PASSWORD_HASH}, email = lower(name) || '@example.test',
     email_confirmed_at = now(), email_used_at = now()`;
   // Emails go at once, instead of a moment later.
   vi.spyOn(Math, 'random').mockReturnValue(0);

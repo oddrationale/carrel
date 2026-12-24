@@ -40,6 +40,15 @@ import { system } from './people.js';
 const PASSWORD = 'the-old-password';
 const NEW = 'the-new-password';
 const ORIGIN = 'https://books.example.com';
+const hashCache = new Map<string, Promise<string>>();
+const hashed = (p: string) => {
+  let h = hashCache.get(p);
+  if (!h) {
+    h = hashPassword(p);
+    hashCache.set(p, h);
+  }
+  return h;
+};
 let app: ReturnType<typeof createApp>;
 
 beforeAll(() => startWorld('sign_in'));
@@ -56,7 +65,7 @@ function fresh(config: Partial<typeof ctx.config> = {}) {
   return createApp({ ...ctx, config: { ...ctx.config, publicUrl: ORIGIN, ...config } });
 }
 const setPasswordOf = async (id: string, password: string) =>
-  ctx.sql`update users set password_hash = ${await hashPassword(password)} where id = ${id}`;
+  ctx.sql`update users set password_hash = ${await hashed(password)} where id = ${id}`;
 
 interface Ask {
   bearer?: string;

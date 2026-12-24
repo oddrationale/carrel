@@ -52,6 +52,10 @@ export function bookLine(b: BookSummary): string {
 export const moreFrom = (end: number, total: number): string =>
   end < total ? `${count(total - end, 'more', 'more')}: call again with offset=${end}.` : '';
 
+/** “the shared shelf “History””, in a sentence. */
+export const theShelf = (s: { name: string; shared?: boolean | undefined }) =>
+  `the ${s.shared ? 'shared ' : ''}shelf ${quoted(s.name)}`;
+
 /** Shelves, and which library they are in. */
 export function shelfLines(shelves: Shelf[]): string {
   const list = (title: string, some: Shelf[]) =>

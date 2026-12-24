@@ -355,7 +355,7 @@ describe('narrate.py', () => {
       model: 'fish-audio/s3-pro',
     };
     const first = await upload();
-    expect(first.out).toContain('add_edition');
+    expect(first.out).toContain('add_book as files');
     expect(first.chapters.map((c) => c.title)).toEqual(['II. The Sea']);
     // Running it again before it's added gives the same upload.
     expect((await upload()).chapters).toEqual(first.chapters);

@@ -105,38 +105,36 @@ async function answers(token: string, tool: string, args: Record<string, unknown
 const title = NASTY;
 /** Where the sample brings a clean name of its own, or can't be done: a nasty one, on what it can be done with. */
 const NASTY_SAMPLES: [tool: string, args: () => Promise<Record<string, unknown>>][] = [
-  ['create_shelf', async () => ({ name: NASTY })],
-  ['rename_shelf', async () => ({ shelf_id: library.shelf, name: `${NASTY} 2` })],
+  ['add_to_shelf', async () => ({ new_shelf: NASTY })],
+  ['change_shelf', async () => ({ shelf_id: library.shelf, name: `${NASTY} 2` })],
   ['save_notes', async () => ({ ...samplesOf('save_notes', library)[0]!.args, title })],
-  ['update_notes', async () => ({ ...samplesOf('update_notes', library)[0]!.args, title })],
-  ['update_book', async () => ({ book_id: library.book, title })],
-  ['update_edition', async () => ({ edition_id: library.ebook, title })],
-  ['add_edition', async () => ({ ...samplesOf('add_edition', library)[0]!.args, title })],
+  ['save_notes', async () => ({ ...samplesOf('save_notes', library)[1]!.args, title })],
+  ['update_details', async () => ({ book_id: library.book, title })],
+  ['update_details', async () => ({ edition_id: library.ebook, title })],
+  ['add_book', async () => ({ ...samplesOf('add_book', library)[1]!.args, title })],
   [
     'add_book',
     async () => {
       const name = encodeURIComponent(`${NASTY}.epub`);
       const file = epub(NASTY, NASTY, ['One.']);
-      return { upload_ids: [(await asOwner('POST', `/uploads?name=${name}`, file)).id] };
+      const { id } = await asOwner('POST', `/uploads?name=${name}`, file);
+      return { files: [{ upload_id: id }], origin: 'user_file' };
     },
   ],
   [
-    'set_edition_sharing',
+    'set_sharing',
     async () => {
       await shareBook(owner.ctx, library.book);
       await ctx.sql`update editions set hidden_at = now() where id = ${library.extra}::uuid`;
-      return { edition_id: library.extra, to: 'show' };
+      return { edition_id: library.extra, shared: true };
     },
   ],
 ];
-/** Done, their answers name nothing. (set_edition_sharing does in its question and in Recent changes.) */
+/** Done, their answers name nothing. */
 const NAMELESS = [
-  'add_read_along',
-  'add_transcript',
-  'back_up',
+  'add_transcript_or_read_along',
   'create_upload_link',
-  'scan_library',
-  'set_edition_sharing',
+  'run_server_job',
   'update_card',
 ];
 

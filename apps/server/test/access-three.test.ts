@@ -170,29 +170,38 @@ describe('someone else’s id inside a request about one’s own things', () => 
     await asOther(...make(l, l));
   });
 
-  const TOOLS_WITH_IDS: Record<
-    string,
-    (l: FullLibrary, x: FullLibrary) => Record<string, unknown>
-  > = {
-    move_into_book: (l, x) => ({ book_id: l.book, from_book_ids: [x.other] }),
+  const TOOLS_WITH_IDS: [
+    tool: string,
+    args: (l: FullLibrary, x: FullLibrary) => Record<string, unknown>,
+  ][] = Object.entries({
+    move_files: (l, x) => ({ book_id: l.book, from_book_ids: [x.other], as: 'companion' }),
     add_to_shelf: (l, x) => ({ shelf_id: l.shelf, book_ids: [l.other, x.other] }),
     move_to_trash: (l, x) => ({ book_ids: [l.other, x.other] }),
-    restore_from_trash: (l, x) => ({ book_ids: [l.trashed, x.trashed] }),
-    delete_for_good: (l, x) => ({ book_ids: [l.trashed, x.trashed] }),
-    set_book_sharing: (l, x) => ({
+    'move_to_trash back': (l, x) => ({ book_ids: [l.trashed, x.trashed], restore: true }),
+    delete_for_good: (l, x) => ({ what: 'books', book_ids: [l.trashed, x.trashed] }),
+    set_sharing: (l, x) => ({
       book_ids: [l.other, x.other],
       shared: true,
     }),
-    add_book: (_l, x) => ({ upload_ids: [x.audio] }),
+    add_book: (_l, x) => ({ files: [{ upload_id: x.audio }], origin: 'user_file' }),
     // (Opening a book without a deck makes it an empty one, refused or not; this one has a deck.)
-    add_edition: (l, x) => ({ book_id: l.book, files: [{ upload_id: x.audio }] }),
+    'add_book edition': (l, x) => ({
+      origin: 'made',
+      book_id: l.book,
+      files: [{ upload_id: x.audio }],
+    }),
     add_chapter_audio: (l, x) => ({ edition_id: l.audiobook, chapters: [{ upload_id: x.audio }] }),
-    add_read_along: (l, x) => ({
+    'add_transcript_or_read_along read-along': (l, x) => ({
+      kind: 'read_along',
       audiobook_edition_id: l.audiobook,
       ebook_edition_id: x.ebook,
       upload_id: l.spans,
     }),
-    add_transcript: (l, x) => ({ audiobook_edition_id: l.audiobook, upload_id: x.lines }),
+    'add_transcript_or_read_along transcript': (l, x) => ({
+      kind: 'transcript',
+      audiobook_edition_id: l.audiobook,
+      upload_id: x.lines,
+    }),
     save_notes: (l, x) => ({
       book_id: l.book,
       kind: 'summary',
@@ -202,9 +211,10 @@ describe('someone else’s id inside a request about one’s own things', () => 
     }),
     read_text: (l, x) => ({ book_id: l.book, edition_id: x.audiobook }),
     search_library: (_l, x) => ({ query: 'road', book_id: x.book }),
-  };
+  } satisfies Record<string, (l: FullLibrary, x: FullLibrary) => Record<string, unknown>>);
 
-  it.each(Object.entries(TOOLS_WITH_IDS))('by an agent: %s', async (tool, make) => {
+  it.each(TOOLS_WITH_IDS)('by an agent: %s', async (what, make) => {
+    const tool = what.split(' ')[0]!;
     const { p, l, marks } = world('other');
     const client = await connectAs(p.writeToken);
     const [before, all] = [await everything(p.id), await everyRow()];
@@ -330,7 +340,10 @@ describe('a job someone started', () => {
 
 /** The other person's agent adds a book for them. */
 async function theirBook(title = 'Mine'): Promise<string> {
-  const text = await agentSays(other, 'add_book', { upload_ids: [await sendEpub(asOther, title)] });
+  const text = await agentSays(other, 'add_book', {
+    files: [{ upload_id: await sendEpub(asOther, title) }],
+    origin: 'user_file',
+  });
   return idIn(ctx.sql, 'book', text);
 }
 
@@ -351,7 +364,7 @@ describe('everyone has a library of their own', () => {
     apart(async () => {
       const s = await asOther('POST', '/shelves', { name: 'Mine' });
       await asOther('PATCH', `/shelves/${s.id}`, { name: 'Still mine' });
-      await agentSays(other, 'create_shelf', { name: 'My agent’s' });
+      await agentSays(other, 'add_to_shelf', { new_shelf: 'My agent’s' });
       const { items } = await asOther('GET', '/shelves');
       expect(items.map((i: any) => i.name)).toEqual(['My agent’s', 'Still mine']);
     }, ['/shelves']));

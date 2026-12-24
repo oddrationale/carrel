@@ -274,13 +274,24 @@ const tellShelf = (ctx: PersonCtx, shelf: { shared?: boolean | undefined }) => {
 const onShelves = <T>(ctx: PersonCtx, work: (now: PersonCtx) => Promise<T>): Promise<T> =>
   ctx.sql.begin((tx) => work({ ...ctx, sql: tx as unknown as postgres.Sql })) as Promise<T>;
 
-/** A shelf of the viewer's own, or one of the shared library, which everyone sees. */
-export async function createShelf(ctx: PersonCtx, name: string, shared = false): Promise<Shelf> {
+/**
+ * A shelf of the viewer's own, or one of the shared library, which everyone sees. With books on it, or when one of
+ * them can't be there: no shelf.
+ */
+export async function createShelf(
+  ctx: PersonCtx,
+  name: string,
+  shared = false,
+  bookIds: string[] = [],
+): Promise<Shelf> {
   const me = ctx.viewer.userId;
-  const [row] = await ctx.sql<{ id: string; name: string }[]>`
-    insert into shelves (user_id, made_by, name)
-    values (${shared ? null : me}::uuid, ${shared ? me : null}::uuid, ${name.trim()}) returning id, name`;
-  const shelf = { ...row!, bookCount: 0, canChange: true, ...(shared ? { shared } : {}) };
+  const shelf = await onShelves(ctx, async (now) => {
+    const [row] = await now.sql<{ id: string; name: string }[]>`
+      insert into shelves (user_id, made_by, name)
+      values (${shared ? null : me}::uuid, ${shared ? me : null}::uuid, ${name.trim()}) returning id, name`;
+    const { added } = await putOn(now, row!.id, bookIds);
+    return { ...row!, bookCount: added.length, canChange: true, ...(shared ? { shared } : {}) };
+  });
   tellShelf(ctx, shelf);
   return shelf;
 }
@@ -341,25 +352,27 @@ export async function addToShelf(
   shelfId: string,
   ...bookIds: string[]
 ): Promise<{ shelf: ShelfRef; added: string[] }> {
-  const { shelf, added } = await onShelves(ctx, async (now) => {
-    const shelf = await holdShelf(now, shelfId);
-    // (In the order `lockBooks` has, so the two can't wait for each other. Until this is over they stay shared.)
-    const ids = [...new Set(bookIds)].sort();
-    for (const id of ids) {
-      const book = await holdBook(now, id);
-      if (shelf.shared && !book.shared)
-        throw conflict(
-          `“${inQuotes(book.title)}” isn’t shared, so it can’t go on a shelf that everyone sees. Share the book first, or put it on a shelf of your own.`,
-          'not_shared',
-        );
-    }
-    const rows = await now.sql<{ book_id: string }[]>`
-      insert into shelf_books (shelf_id, book_id) select ${shelfId}::uuid, unnest(${ids}::uuid[])
-      on conflict do nothing returning book_id`;
-    return { shelf, added: rows.map((r) => r.book_id) };
-  });
+  const { shelf, added } = await onShelves(ctx, (now) => putOn(now, shelfId, bookIds));
   if (added.length) tellShelf(ctx, shelf);
   return { shelf, added };
+}
+
+async function putOn(now: PersonCtx, shelfId: string, bookIds: string[]) {
+  const shelf = await holdShelf(now, shelfId);
+  // (In the order `lockBooks` has, so the two can't wait for each other. Until this is over they stay shared.)
+  const ids = [...new Set(bookIds)].sort();
+  for (const id of ids) {
+    const book = await holdBook(now, id);
+    if (shelf.shared && !book.shared)
+      throw conflict(
+        `“${inQuotes(book.title)}” isn’t shared, so it can’t go on a shelf that everyone sees. Share the book first, or put it on a shelf of your own.`,
+        'not_shared',
+      );
+  }
+  const rows = await now.sql<{ book_id: string }[]>`
+    insert into shelf_books (shelf_id, book_id) select ${shelfId}::uuid, unnest(${ids}::uuid[])
+    on conflict do nothing returning book_id`;
+  return { shelf, added: rows.map((r) => r.book_id) };
 }
 
 /**

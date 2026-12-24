@@ -195,7 +195,11 @@ export const ownerTool = <I extends z.ZodObject>(
   handler: Handler<I>,
 ) => register(env, OWNER_WRITE, name, spec, { readOnlyHint: false, ...spec.annotations }, handler);
 
-/** Keep a line about what a tool changed (Settings, Connections, Recent activity). */
+/**
+ * Keep a line about what a tool changed (Settings, Connections, Recent changes). `tool` says what was done, in the names
+ * from when each had a tool of its own: the apps go by them (`detailsLabel` in packages/shared), installed ones too, and
+ * so a line from before and one from now are called the same.
+ */
 export async function noteChange(
   env: ToolEnv,
   tool: string,

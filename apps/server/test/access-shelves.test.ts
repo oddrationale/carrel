@@ -26,7 +26,6 @@ import {
   stopWorld,
   third,
   thirdLibrary,
-  tools,
   use,
   useAgreed,
   world,
@@ -113,12 +112,18 @@ const ROUTES: Record<string, { body?: () => unknown; path?: () => string; answer
   },
   'DELETE /shelves/:id/books/:bookId': { path: () => `/${library.book}`, answers: [200, 200, 200] },
 };
-const TOOLS: Record<string, { args: () => object; may: boolean[] }> = {
-  rename_shelf: { args: () => ({ name: 'Another name' }), may: [true, true, false] },
-  delete_shelf: { args: () => ({}), may: [true, true, false] },
-  add_to_shelf: { args: () => ({ book_ids: [library.other] }), may: [true, true, true] },
-  remove_from_shelf: { args: () => ({ book_ids: [library.book] }), may: [true, true, true] },
-};
+const TOOLS: [tool: string, args: () => object, may: boolean[]][] = [
+  ['change_shelf', () => ({ name: 'Another name' }), [true, true, false]],
+  ['change_shelf', () => ({ remove_book_ids: [library.book] }), [true, true, true]],
+  // (The name first, so nothing is taken off either.)
+  [
+    'change_shelf',
+    () => ({ name: 'Another name', remove_book_ids: [library.book] }),
+    [true, true, false],
+  ],
+  ['delete_for_good', () => ({ what: 'shelf' }), [true, true, false]],
+  ['add_to_shelf', () => ({ book_ids: [library.other] }), [true, true, true]],
+];
 
 describe('changing a shared shelf', () => {
   beforeEach(() => shareBook(owner.ctx, library.other));
@@ -147,18 +152,13 @@ describe('changing a shared shelf', () => {
   });
 
   it('is the same for their agents', async () => {
-    expect(
-      (await tools())
-        .filter((t) => t.needs.token === 'write' && t.name.endsWith('_shelf'))
-        .map((t) => t.name)
-        .filter((n) => n !== 'create_shelf')
-        .sort(),
-    ).toEqual(Object.keys(TOOLS).sort());
     for (const [i, name] of NAMES.entries()) {
       const client = await connectAs(world(name).p.writeToken);
-      for (const [tool, t] of Object.entries(TOOLS)) {
-        const a = await useAgreed(client, tool, { shelf_id: shelf, ...t.args() });
-        expect(a.isError, `${name}, ${tool}: ${a.text}`).toBe(!t.may[i]);
+      for (const [tool, args, may] of TOOLS) {
+        const rows = await everyRow();
+        const a = await useAgreed(client, tool, { shelf_id: shelf, ...args() });
+        expect(a.isError, `${name}, ${tool}: ${a.text}`).toBe(!may[i]);
+        if (a.isError) expect(await everyRow()).toEqual(rows);
         if (a.isError) expect(a.text).toContain('Only the person who made this shelf');
         else expect(a.text).toContain('the shared shelf “For everyone”');
         await restore();
@@ -204,7 +204,12 @@ it('says and records what an agent really put on a shelf or took off', async () 
   await ctx.sql`delete from token_activity`;
   const client = await connectAs(other.writeToken);
   const said = async (tool: string, ...book_ids: string[]) =>
-    (await use(client, tool, { shelf_id: shelf, book_ids })).text;
+    (
+      await use(client, tool, {
+        shelf_id: shelf,
+        [tool === 'change_shelf' ? 'remove_book_ids' : 'book_ids']: book_ids,
+      })
+    ).text;
   const recorded = async () =>
     (await ctx.sql`select summary, book_id from token_activity order by id`).map((r) => [
       r.summary,
@@ -215,7 +220,7 @@ it('says and records what an agent really put on a shelf or took off', async () 
   await stopSharingBook(owner.ctx, library.other);
   const none = 'Nothing changed on the shared shelf “For everyone”: 1 book wasn’t on it.';
   for (const id of [otherLibrary.book, library.other, randomUUID()])
-    expect(await said('remove_from_shelf', id, id.toUpperCase())).toBe(none);
+    expect(await said('change_shelf', id, id.toUpperCase())).toBe(none);
   expect(await said('add_to_shelf', on, on)).toBe(
     'Nothing changed on the shared shelf “For everyone”: 1 book was on it already.',
   );
@@ -225,7 +230,7 @@ it('says and records what an agent really put on a shelf or took off', async () 
   expect(await said('add_to_shelf', off, on, off)).toBe(
     'Put 1 book on the shared shelf “For everyone”. Everyone on this server sees that. 1 book was on it already.',
   );
-  expect(await said('remove_from_shelf', off, off, randomUUID())).toBe(
+  expect(await said('change_shelf', off, off, randomUUID())).toBe(
     'Took 1 book off the shared shelf “For everyone”. 1 book wasn’t on it.',
   );
   expect(await recorded()).toEqual([
@@ -240,16 +245,17 @@ it('doesn’t say that a book they can’t see any more is on someone’s own sh
   const rows = await everyRow();
   const client = await connectAs(other.writeToken);
   const take = async (id: string) =>
-    (await use(client, 'remove_from_shelf', { shelf_id: otherLibrary.shelf, book_ids: [id] })).text;
+    (await use(client, 'change_shelf', { shelf_id: otherLibrary.shelf, remove_book_ids: [id] }))
+      .text;
   expect(await take(library.book)).toBe(await take(randomUUID()));
   expect(await everyRow()).toEqual(rows);
 });
 
 it('says what an agent makes, and for whom', async () => {
   const client = await connectAs(other.writeToken);
-  const own = await use(client, 'create_shelf', { name: 'Mine' });
+  const own = await use(client, 'add_to_shelf', { new_shelf: 'Mine' });
   expect(own.text).toMatch(/^Made the shelf “Mine”\. shelf_id: \S+\nOnly the user sees it\.$/);
-  const shared = await use(client, 'create_shelf', { name: 'Ours', shared: true });
+  const shared = await use(client, 'add_to_shelf', { new_shelf: 'Ours', shared: true });
   expect(shared.text).toContain('Made the shared shelf “Ours”. shelf_id: ');
   expect(shared.text).toContain('Everyone on this server sees it');
   const list = (
@@ -307,13 +313,13 @@ it('never shows or counts a private book, whatever is in the table', async () =>
   }
   // Nor when it is deleted: whoever does that hears only of what they saw on it, and of their own in the trash.
   const client = await connectAs(owner.writeToken);
-  const asked = await use(client, 'delete_shelf', { shelf_id: shelf });
+  const asked = await use(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf });
   expect(asked.text).toMatch(
     /^Nothing was changed.*“For everyone” with 1 book is deleted. It goes for everyone/s,
   );
   expect(await shows('other')).toEqual([library.book]);
-  const said = await useAgreed(client, 'delete_shelf', { shelf_id: shelf });
-  expect(said.text).toContain('create_shelf with shared: true');
+  const said = await useAgreed(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf });
+  expect(said.text).toContain('add_to_shelf with new_shelf: “For everyone”, shared: true');
   for (const id of hidden) expect(said.text).not.toContain(short(id));
   expect((await asOwner('GET', '/access-tokens/activity')).items[0].summary).toBe(
     `Deleted the shared shelf “For everyone” with 1 book\n“${library.mark} Nights” by ${library.mark} Author`,

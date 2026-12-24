@@ -485,7 +485,7 @@ describe('notes on a book someone shared', () => {
     for (const [method, url, body] of changes)
       for (const as of [asOwner, asThird]) await refused(as(method, url, body), 404);
     const agent = await connectAs(owner.writeToken);
-    const asAgent = () => use(agent, 'update_notes', { item_id: pips, markdown: 'No' });
+    const asAgent = () => use(agent, 'save_notes', { item_id: pips, markdown: 'No' });
     expect((await asAgent()).isError).toBe(true);
     expect(await everyRow()).toEqual(all);
 

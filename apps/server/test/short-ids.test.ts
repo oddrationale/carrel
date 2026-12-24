@@ -73,7 +73,7 @@ describe('a short id', () => {
       ['get_study_material', { item_id: s(note!.id) }],
       ['update_card', { card_id: s(card!.id), question: 'And then?' }],
       ['add_to_shelf', { shelf_id: s(library.shelf), book_ids: [s(library.other)] }],
-      ['settle_needs_a_look', { item_id: s(look!.id), as: 'leave_as_is' }],
+      ['settle_needs_a_look', { item_id: s(look!.id) }],
     ] as const)
       expect(await use(agent, tool, args), tool).toMatchObject({ isError: false });
   });
@@ -139,7 +139,10 @@ describe('a short id', () => {
         text: expect.stringContaining('isn’t valid'),
       });
     // Uploads and jobs only have whole ones.
-    const upload = await use(agent, 'add_book', { upload_ids: [randomUUID().slice(0, 8)] });
+    const upload = await use(agent, 'add_book', {
+      files: [{ upload_id: randomUUID().slice(0, 8) }],
+      origin: 'user_file',
+    });
     expect(upload.text).toContain('isn’t valid');
   });
 });

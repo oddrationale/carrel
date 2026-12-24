@@ -24,7 +24,7 @@ Write about a book from its own text and save the result in Carrel, where it sit
    - `from_chapter` and `to_chapter`: the chapters covered, as numbered by `read_text`. Leave both out only for the whole book. Carrel hides notes that reach past the reader's place, so this must be right;
    - `model`: your own model id;
    - `cost_usd`: only if a paid service charged for this.
-   To redo notes that exist, use `update_notes` with their `item_id`; the old version is kept. When the user shares those notes, the tool first answers with what to tell them: do that, and wait for their yes.
+   To redo notes that exist, send their `item_id` with the new text instead of `book_id` and the chapters; the old version is kept. When the user shares those notes, the tool first answers with what to tell them: do that, and wait for their yes.
 9. **Answer** with the link the tool gives and two or three sentences on what's in it. Don't paste the whole text into the chat unless asked.
 
 ## Length

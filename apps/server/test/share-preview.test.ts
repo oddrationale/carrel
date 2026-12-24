@@ -116,7 +116,7 @@ describe('looking at what sharing a book would show', () => {
 
 describe('an agent sharing a book', () => {
   const ask = () =>
-    agentSays(owner, 'set_book_sharing', { book_ids: [library.book], shared: true }).then(
+    agentSays(owner, 'set_sharing', { book_ids: [library.book], shared: true }).then(
       (said) => `done: ${said}`,
       (e: Error) => e.message,
     );
@@ -225,7 +225,7 @@ describe('books of which none can be shared', () => {
 
   it('are so to an agent too', async () => {
     await block();
-    const said = await agentSays(owner, 'set_book_sharing', {
+    const said = await agentSays(owner, 'set_sharing', {
       book_ids: [library.book, library.other],
       shared: true,
     }).catch((e: Error) => e.message);

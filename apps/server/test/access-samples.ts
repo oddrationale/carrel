@@ -407,67 +407,85 @@ const TOOLS: Record<string, (l: FullLibrary) => ToolSample | ToolSample[]> = {
     other: 'error',
   }),
   update_card: (l) => ({ args: { card_id: l.card, answer: 'Mine' }, other: 'error' }),
-  create_shelf: () => ({ args: { name: 'Mine' }, other: 'nothing' }),
-  add_to_shelf: (l) => ({ args: { shelf_id: l.shelf, book_ids: [l.other] }, other: 'error' }),
-  remove_from_shelf: (l) => ({ args: { shelf_id: l.shelf, book_ids: [l.book] }, other: 'error' }),
-  rename_shelf: (l) => ({ args: { shelf_id: l.shelf, name: 'Mine' }, other: 'error' }),
-  delete_shelf: (l) => ({ args: { shelf_id: l.shelf }, other: 'error' }),
-  save_notes: (l) => ({
-    args: { book_id: l.book, kind: 'summary', title: 'Mine', markdown: 'Mine' },
-    other: 'error',
-  }),
-  update_notes: (l) => ({ args: { item_id: l.notes, markdown: 'Mine' }, other: 'error' }),
-  update_edition: (l) => ({ args: { edition_id: l.ebook, title: 'Mine' }, other: 'error' }),
-  move_into_book: (l) => ({ args: { book_id: l.book, from_book_ids: [l.other] }, other: 'error' }),
-  separate_edition: (l) => ({ args: { edition_id: l.extra }, other: 'error' }),
+  add_to_shelf: (l) => [
+    { args: { shelf_id: l.shelf, book_ids: [l.other] }, other: 'error' },
+    { args: { new_shelf: 'Mine' }, other: 'nothing' },
+    { args: { new_shelf: 'Mine', book_ids: [l.other] }, other: 'error' },
+  ],
+  change_shelf: (l) => [
+    { args: { shelf_id: l.shelf, name: 'Mine' }, other: 'error' },
+    { args: { shelf_id: l.shelf, remove_book_ids: [l.book] }, other: 'error' },
+  ],
+  save_notes: (l) => [
+    {
+      args: { book_id: l.book, kind: 'summary', title: 'Mine', markdown: 'Mine' },
+      other: 'error',
+    },
+    { args: { item_id: l.notes, markdown: 'Mine' }, other: 'error' },
+  ],
+  update_details: (l) => [
+    { args: { book_id: l.book, title: 'Mine' }, other: 'error' },
+    { args: { edition_id: l.ebook, title: 'Mine' }, other: 'error' },
+  ],
+  move_files: (l) => [
+    { args: { book_id: l.book, from_book_ids: [l.other], as: 'companion' }, other: 'error' },
+    { args: { edition_id: l.extra }, other: 'error' },
+  ],
   // (The link is their own; what it takes is checked when it's used.)
   create_upload_link: () => ({ args: {}, other: 'nothing' }),
-  add_book: (l) => ({ args: { upload_ids: [l.audio] }, other: 'error' }),
-  update_book: (l) => ({ args: { book_id: l.book, title: 'Mine' }, other: 'error' }),
-  add_edition: (l) => ({
-    args: { book_id: l.other, files: [{ upload_id: l.audio }] },
-    other: 'error',
-  }),
+  add_book: (l) => [
+    { args: { files: [{ upload_id: l.audio }], origin: 'user_file' }, other: 'error' },
+    {
+      args: { book_id: l.other, files: [{ upload_id: l.audio }], origin: 'made' },
+      other: 'error',
+    },
+  ],
   add_chapter_audio: (l) => ({
     args: { edition_id: l.audiobook, chapters: [{ upload_id: l.audio }] },
     other: 'error',
   }),
-  add_read_along: (l) => ({
-    args: {
-      audiobook_edition_id: l.audiobook,
-      ebook_edition_id: l.ebook,
-      upload_id: l.spans,
+  add_transcript_or_read_along: (l) => [
+    {
+      args: { kind: 'transcript', audiobook_edition_id: l.audiobook, upload_id: l.lines },
+      other: 'error',
     },
-    other: 'error',
-  }),
-  add_transcript: (l) => ({
-    args: { audiobook_edition_id: l.audiobook, upload_id: l.lines },
-    other: 'error',
-  }),
-  list_trash: () => ({ args: {}, other: 'nothing' }),
-  move_to_trash: (l) => ({ args: { book_ids: [l.other] }, other: 'error' }),
-  restore_from_trash: (l) => ({ args: { book_ids: [l.trashed] }, other: 'error' }),
-  delete_for_good: (l) => ({ args: { book_ids: [l.trashed] }, other: 'error' }),
-  remove_edition: (l) => ({ args: { edition_id: l.extra }, other: 'error' }),
-  remove_replaced_audio: (l) => ({
-    args: { edition_id: l.audiobook },
-    other: 'error',
-  }),
-  set_book_sharing: (l) => ({
-    args: { book_ids: [l.book], shared: true },
-    other: 'error',
-  }),
-  // (Nobody else added anything. sharing.test.ts has files that people added.)
-  set_edition_sharing: (l) => ({
-    args: { edition_id: l.extra, to: 'share' },
-    other: 'error',
-    own: 'error',
-  }),
-  list_needs_a_look: () => ({ args: {}, other: 'nothing' }),
-  settle_needs_a_look: (l) => ({ args: { item_id: l.look, as: 'leave_as_is' }, other: 'error' }),
+    {
+      args: {
+        kind: 'read_along',
+        audiobook_edition_id: l.audiobook,
+        ebook_edition_id: l.ebook,
+        upload_id: l.spans,
+      },
+      other: 'error',
+    },
+  ],
+  list_upkeep: () => [
+    { args: { show: 'trash' }, other: 'nothing' },
+    { args: { show: 'needs_a_look' }, other: 'nothing' },
+  ],
+  move_to_trash: (l) => [
+    { args: { book_ids: [l.other] }, other: 'error' },
+    { args: { book_ids: [l.trashed], restore: true }, other: 'error' },
+  ],
+  delete_for_good: (l) => [
+    { args: { what: 'books', book_ids: [l.trashed] }, other: 'error' },
+    { args: { what: 'edition', edition_id: l.extra }, other: 'error' },
+    { args: { what: 'replaced_audio', edition_id: l.audiobook }, other: 'error' },
+    { args: { what: 'shelf', shelf_id: l.shelf }, other: 'error' },
+  ],
+  set_sharing: (l) => [
+    { args: { book_ids: [l.book], shared: true }, other: 'error' },
+    // (Nobody else added anything. sharing.test.ts has files that people added.)
+    { args: { edition_id: l.extra, shared: true }, other: 'error', own: 'error' },
+    // (On a book that only they see. share-guides.test.ts shares some.)
+    { args: { item_id: l.notes, shared: true }, other: 'error', own: 'error' },
+  ],
+  settle_needs_a_look: (l) => ({ args: { item_id: l.look }, other: 'error' }),
   stop_job: (l) => ({ args: { job_id: l.job }, other: 'error' }),
-  scan_library: () => ({ args: {}, other: 'error' }),
-  back_up: () => ({ args: {}, other: 'error' }),
+  run_server_job: () => [
+    { args: { job: 'scan' }, other: 'error' },
+    { args: { job: 'backup' }, other: 'error' },
+  ],
 };
 
 export const SAMPLED_TOOLS = Object.keys(TOOLS);

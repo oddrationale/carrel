@@ -928,7 +928,7 @@ def upload(a):
         say("Everything in this folder is already uploaded and added.")
         return
     new = not any(s["added"] or s.get("replaces") for s in sent.values())
-    say("Pass this to add_edition as files:" if new else "Pass this to add_chapter_audio as chapters, in this order:")
+    say("Pass this to add_book as files, with the book_id:" if new else "Pass this to add_chapter_audio as chapters, in this order:")
     out, nothing = [], {"added": False}
     for place_, c, s in fresh:
         item = {"upload_id": s["id"], "title": c["title"]}

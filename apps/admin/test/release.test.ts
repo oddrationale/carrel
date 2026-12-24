@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { changesBetween, versionAt, type Git } from '../src/release/changes.js';
 import { judge, type Comparison } from '../src/release/compare.js';
-import { cut, RELEASE_BRANCH, type CutDeps } from '../src/release/cut.js';
-import { GitHubError, type GitHub } from '../src/release/github.js';
+import { cut, parseOptions, RELEASE_BRANCH, type CutDeps } from '../src/release/cut.js';
+import { MOMENT, patient } from '../src/release/again.js';
+import { gitHub, GitHubError, Unreachable, type GitHub } from '../src/release/github.js';
 import {
   codexState,
   REQUIRED,
@@ -334,6 +335,14 @@ describe('making a release', () => {
       foreignRun?: boolean;
       moved?: boolean;
       skipped?: boolean;
+      /** 0.3.0 was merged before and is being built, or that failed; it is out after some looks */
+      unfinished?: 'building' | 'failed';
+      /** What the branch `live` is at (0.3.0), and what this computer knows about going live */
+      live?: string;
+      wentLive?: boolean;
+      /** This request gets no answer the first time. `arrives`: it was carried out all the same */
+      silent?: string;
+      arrives?: boolean;
     } = {},
   ) {
     const calls: string[] = [];
@@ -341,7 +350,14 @@ describe('making a release', () => {
     const comments = [...(options.said ?? [])];
     let reviewed = !options.noReview && !options.reviewsWhenAsked;
     const lines: string[] = [];
+    let [silent, before] = [options.silent, 0];
     const api = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+      if (silent !== `${method} ${path}`) return answer(method, path, body);
+      silent = undefined;
+      if (options.arrives) await answer(method, path, body);
+      throw new Unreachable('no answer');
+    };
+    const answer = async (method: string, path: string, body?: unknown): Promise<unknown> => {
       if (method !== 'GET') calls.push(`${method} ${path}`);
       if (path.endsWith('/dispatches') || path === '/issues/5/labels') return undefined;
       if (path === '/issues/5/comments') {
@@ -351,6 +367,35 @@ describe('making a release', () => {
       }
       if (path.startsWith('/issues?')) return options.red ? [{}] : [];
       if (path === '/commits/main') return { sha: merged ? 'm' : 'tip' };
+      if (path === '/releases/latest') return { tag_name: 'v0.3.0' };
+      if (path === '/commits/live') return { sha: options.live ?? 'three' };
+      if (path === '/commits/v0.3.0') return { sha: 'three' };
+      if (path.startsWith('/commits?') || path === '/commits/m') {
+        const commit = { commit: { committer: { date: '2026-01-01T00:00:00Z' } } };
+        return path === '/commits/m' ? commit : [commit];
+      }
+      if (path.startsWith('/actions/runs/7/jobs')) return { jobs: [{ name: 'release / apk' }] };
+      if (path.endsWith('/jobs?per_page=50')) return { jobs: [] };
+      if (
+        options.unfinished &&
+        !merged &&
+        path.includes('release-please.yml/runs') &&
+        path.includes('created=')
+      )
+        return {
+          workflow_runs: [
+            // Something else was merged while it was built.
+            { id: 8, head_sha: 'tip', status: 'completed', conclusion: 'cancelled' },
+            {
+              id: 7,
+              head_sha: 'three',
+              html_url: 'run-7',
+              ...(options.unfinished === 'failed'
+                ? { status: 'completed', conclusion: 'failure' }
+                : { status: 'in_progress', conclusion: null }),
+            },
+          ],
+        };
       if (path.includes('release-please.yml/runs'))
         return {
           workflow_runs: [
@@ -383,6 +428,7 @@ describe('making a release', () => {
                 labels: [{ name: 'autorelease: pending' }],
               },
             ];
+      if (path === '/pulls/5' && method === 'GET') return { merged, merge_commit_sha: 'm' };
       if (path.startsWith('/pulls/5/files')) return [{ filename: 'CHANGELOG.md' }];
       if (path.startsWith('/actions/runs?'))
         return {
@@ -433,6 +479,12 @@ describe('making a release', () => {
       if (path.startsWith('/contents/'))
         return { content: Buffer.from('{".":"0.3.0"}').toString('base64') };
       if (path.startsWith('/releases/tags/')) {
+        if (
+          path.endsWith('v0.3.0') &&
+          options.unfinished &&
+          (before++ < 3 || options.unfinished === 'failed')
+        )
+          throw new GitHubError(404, 'draft');
         if (path.endsWith('v0.4.0') && (built++ < 2 || options.fail === 'build'))
           throw new GitHubError(404, 'draft');
         return { tag_name: 'v', html_url: 'release-url' };
@@ -476,43 +528,44 @@ describe('making a release', () => {
         clock += ms;
       },
       now: () => clock,
+      wentLive: () => options.wentLive,
     };
     return { deps, calls, lines };
   }
 
   it('starts CI, merges the tested commit and waits until it is published', async () => {
     const { deps, calls, lines } = github();
-    await cut(deps, false);
+    await cut(deps);
     expect(calls).toEqual(['POST /actions/runs/1/approve', 'PUT /pulls/5/merge']);
     expect(lines.at(-1)).toContain('v0.4.0');
   });
   it('has a new Android app built when it is asked to', async () => {
     const { deps, calls } = github();
-    await cut(deps, false, true);
+    await cut(deps, { newApp: true });
     expect(calls[0]).toBe('POST /issues/5/labels');
     expect(calls.at(-1)).toBe('PUT /pulls/5/merge');
-    const late = github({ pull: false });
-    await expect(cut(late.deps, false, true)).rejects.toThrow('too late');
+    const late = github({ unfinished: 'building' });
+    await expect(cut(late.deps, { newApp: true })).rejects.toThrow('too late');
     const dry = github();
-    await cut(dry.deps, true, true);
+    await cut(dry.deps, { dryRun: true, newApp: true });
     expect(dry.calls).toEqual([]);
   });
   it('never approves another repository’s runs', async () => {
     const w = github({ foreignRun: true });
-    await cut(w.deps, false);
+    await cut(w.deps);
     expect(w.calls).not.toContain('POST /actions/runs/1/approve');
   });
   it.each([{ noReview: true }, { moved: true }, { skipped: true }])(
     'keeps the release open for %j',
     async (options) => {
       const w = github(options);
-      await expect(cut(w.deps, false)).rejects.toThrow(/Codex|release changed|fails/);
+      await expect(cut(w.deps)).rejects.toThrow(/Codex|release changed|fails/);
       expect(w.calls).not.toContain('PUT /pulls/5/merge');
     },
   );
   it('closes and opens the pull request when CI can’t be started otherwise', async () => {
     const { deps, calls } = github({ approve: false });
-    await cut(deps, false);
+    await cut(deps);
     expect(calls.slice(1)).toEqual(['PATCH /pulls/5', 'PATCH /pulls/5', 'PUT /pulls/5/merge']);
   });
   it('changes nothing in a dry run, or when there is nothing to release', async () => {
@@ -522,36 +575,36 @@ describe('making a release', () => {
       [{ fork: true, stranger: true }, false],
     ] as const) {
       const { deps, calls } = github(options);
-      await cut(deps, dry);
+      await cut(deps, { dryRun: dry });
       expect(calls).toEqual([]);
     }
   });
   it('has the pull request made up to date when nothing did', async () => {
     const w = github({ unprepared: true });
-    await cut(w.deps, false);
+    await cut(w.deps);
     expect(w.calls.filter((c) => c.endsWith('/dispatches'))).toHaveLength(1);
     expect(w.calls.at(-1)).toBe('PUT /pulls/5/merge');
   });
   const ASK = 'POST /issues/5/comments';
   it('asks Codex once when it hasn’t looked, and waits for it', async () => {
     const w = github({ reviewsWhenAsked: true });
-    await cut(w.deps, false);
+    await cut(w.deps);
     expect(w.calls).toEqual([ASK, 'POST /actions/runs/1/approve', 'PUT /pulls/5/merge']);
 
     const silent = github({ noReview: true });
-    await expect(cut(silent.deps, false)).rejects.toThrow('Codex hasn');
-    await expect(cut(silent.deps, false)).rejects.toThrow('Codex hasn');
+    await expect(cut(silent.deps)).rejects.toThrow('Codex hasn');
+    await expect(cut(silent.deps)).rejects.toThrow('Codex hasn');
     expect(silent.calls.filter((c) => c === ASK)).toHaveLength(1);
   });
   it('goes by what Codex says about this commit, not about one before', async () => {
     const codex = (body: string) => ({ author: { login: 'chatgpt-codex-connector' }, body });
     const limits = codex('You have reached your Codex usage limits.');
     const old = github({ reviewsWhenAsked: true, said: [limits] });
-    await cut(old.deps, false);
+    await cut(old.deps);
     expect(old.calls).toContain(ASK);
     // Also when CI has passed already, so that nothing else makes it look again.
     const tested = github({ reviewsWhenAsked: true, said: [limits], tested: true });
-    await cut(tested.deps, false);
+    await cut(tested.deps);
     expect(tested.calls).toEqual([ASK, 'PUT /pulls/5/merge']);
     // Its one summary comment is older than the question, and changes afterwards.
     const facts = { headSha: HEAD, reviewers: [] as string[] } as PullFacts;
@@ -572,18 +625,142 @@ describe('making a release', () => {
     ] as const)
       for (const dry of [true, false]) {
         const w = github(options);
-        await expect(cut(w.deps, dry)).rejects.toThrow(why);
+        await expect(cut(w.deps, { dryRun: dry })).rejects.toThrow(why);
         expect(w.calls).toEqual([]);
       }
   });
   it('stops when main is red, a check fails or the build does', async () => {
     const red = github({ red: true });
-    await expect(cut(red.deps, false)).rejects.toThrow('fails on main');
+    await expect(cut(red.deps)).rejects.toThrow('fails on main');
     expect(red.calls).toEqual([]);
     const check = github({ fail: 'test' });
-    await expect(cut(check.deps, false)).rejects.toThrow('"test" fails');
+    await expect(cut(check.deps)).rejects.toThrow('"test" fails');
     expect(check.calls).not.toContain('PUT /pulls/5/merge');
-    await expect(cut(github({ fail: 'build' }).deps, false)).rejects.toThrow('failed: run-url');
+    await expect(cut(github({ fail: 'build' }).deps)).rejects.toThrow('failed: run-url');
+  });
+
+  it('only waits for a release that is merged and not published yet', async () => {
+    // Also while main is red: that one is made from what is merged already.
+    const w = github({ unfinished: 'building', red: true });
+    await cut(w.deps);
+    expect(w.calls).toEqual([]);
+    expect(w.lines.join()).toContain('0.3.0 is merged, but not published yet');
+    expect(w.lines.at(-1)).toContain('switch --detach v0.3.0');
+
+    const dry = github({ unfinished: 'building' });
+    await cut(dry.deps, { dryRun: true });
+    expect(dry.lines).toEqual(['Carrel 0.3.0 is merged, but not published yet.']);
+    // It could still be published after the next one.
+    const eager = github({ unfinished: 'building' });
+    await cut(eager.deps, { skip: ['0.3.0'] });
+    expect(eager.calls).toEqual([]);
+  });
+  it('goes on after a release whose build failed only when told to', async () => {
+    const w = github({ unfinished: 'failed' });
+    await expect(cut(w.deps)).rejects.toThrow(/failed: run-7[^]*--skip=0\.3\.0/);
+    expect(w.calls).toEqual([]);
+    const next = github({ unfinished: 'failed' });
+    await cut(next.deps, { skip: ['0.3.0'] });
+    expect(next.calls.at(-1)).toBe('PUT /pulls/5/merge');
+  });
+  it('makes no other release while the newest isn’t live, unless told to', async () => {
+    for (const [options, why] of [
+      [{ live: 'two' }, 'published, but not live'],
+      // The branch moves before going live is finished.
+      [{ wentLive: false }, 'finished going live'],
+    ] as const) {
+      const w = github(options);
+      await expect(cut(w.deps)).rejects.toThrow(why);
+      await expect(cut(w.deps)).rejects.toThrow('switch --detach v0.3.0 && mise run release:live');
+      await expect(cut(w.deps, { skip: ['0.2.0'] })).rejects.toThrow('--skip=0.3.0');
+      expect(w.calls).toEqual([]);
+      await cut(w.deps, { skip: ['0.3.0'] });
+      expect(w.calls.at(-1)).toBe('PUT /pulls/5/merge');
+      // Nothing to make, nothing to hold back.
+      await cut(github({ ...options, pull: false }).deps);
+    }
+  });
+  it('says so when it only knows the branch', async () => {
+    const said = async (wentLive?: boolean) => {
+      const w = github(wentLive === undefined ? {} : { wentLive });
+      await cut(w.deps);
+      expect(w.calls.at(-1)).toBe('PUT /pulls/5/merge');
+      return w.lines.join('\n');
+    };
+    expect(await said()).toContain('0.3.0 counts as live only because the branch');
+    expect(await said(true)).not.toContain('the branch');
+  });
+  it('never merges twice when GitHub gives no answer, but looks what happened', async () => {
+    const silent = 'PUT /pulls/5/merge';
+    const came = github({ silent, arrives: true });
+    await cut(came.deps);
+    expect(came.calls.filter((c) => c === silent)).toHaveLength(1);
+    expect(came.lines.at(-1)).toContain('v0.4.0');
+    const lost = github({ silent });
+    await expect(cut(lost.deps)).rejects.toThrow('Run this again');
+    expect(lost.calls).not.toContain(silent);
+  });
+  it('asks for the rest once more when that didn’t arrive', async () => {
+    const approve = 'POST /actions/runs/1/approve';
+    const w = github({ silent: approve });
+    await cut(w.deps);
+    expect(w.calls).toEqual([approve, 'PUT /pulls/5/merge']);
+    for (const arrives of [true, false]) {
+      const asked = github({ reviewsWhenAsked: true, silent: ASK, arrives });
+      await cut(asked.deps);
+      expect(asked.calls.filter((c) => c === ASK)).toHaveLength(1);
+      const closed = github({ approve: false, silent: 'PATCH /pulls/5', arrives });
+      await cut(closed.deps);
+      expect(closed.calls.filter((c) => c.startsWith('PATCH'))).toHaveLength(arrives ? 3 : 2);
+    }
+  });
+  it('reads its options', () => {
+    expect(parseOptions(['--', '--dry-run', '--skip=0.6.0'])).toEqual({
+      dryRun: true,
+      newApp: false,
+      skip: ['0.6.0'],
+    });
+    for (const wrong of ['--skip', '--skip=', '--force', '0.6.0'])
+      expect(parseOptions([wrong])).toBeUndefined();
+  });
+});
+
+describe('asking GitHub', () => {
+  /** Answers with these, one after the other. An error is a broken connection. */
+  function world(...answers: (Error | number)[]) {
+    const waits: number[] = [];
+    let asked = 0;
+    const fetcher = async () => {
+      const next = answers[asked++] ?? 200;
+      if (next instanceof Error) throw next;
+      return new Response('{"data":1}', { status: next });
+    };
+    const gh = gitHub(fetcher as typeof fetch, '', async (ms) => void waits.push(ms));
+    return { gh, waits, asked: () => asked };
+  }
+  const broken = new TypeError('fetch failed');
+
+  it('repeats a question that got no answer', async () => {
+    const w = world(broken, 502, broken);
+    await expect(w.gh.api('GET', '/x')).resolves.toEqual({ data: 1 });
+    expect(w.waits).toEqual([2000, 5000, 15_000]);
+    await expect(world(broken).gh.graphql('query { x }', {})).resolves.toBe(1);
+    const gone = world(...Array(20).fill(broken));
+    await expect(gone.gh.api('GET', '/x')).rejects.toThrow(Unreachable);
+    expect(gone.asked()).toBe(8);
+    expect(gone.waits.reduce((a, b) => a + b)).toBeGreaterThan(3 * 60_000);
+  });
+  it('repeats nothing that changes something, and no clear answer', async () => {
+    for (const method of ['PUT', 'POST', 'PATCH', 'DELETE']) {
+      const w = world(broken);
+      await expect(w.gh.api(method, '/x')).rejects.toThrow(Unreachable);
+      expect(w.asked()).toBe(1);
+      await expect(world(502).gh.api(method, '/x')).rejects.toThrow('answered 502');
+    }
+    await expect(world(broken).gh.graphql('mutation { x }', {})).rejects.toThrow(Unreachable);
+    const missing = world(404);
+    await expect(missing.gh.api('GET', '/x')).rejects.toThrow('answered 404');
+    expect(missing.asked()).toBe(1);
   });
 });
 
@@ -830,4 +1007,42 @@ it('only publishes the verified APK from the signing job', () => {
     expect(jobs.get(name)).not.toMatch(/actions\/setup|pnpm/);
   }
   expect(jobs.get('reuse')).not.toMatch(/-artifact@|: write/);
+});
+
+describe('asking other servers while going live', () => {
+  function world(...answers: (Error | Response)[]) {
+    const waits: number[] = [];
+    let asked = 0;
+    const fetcher = async () => {
+      const next = answers[asked++] ?? new Response('fine');
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    const ask = patient(fetcher as typeof fetch, MOMENT, async (ms) => void waits.push(ms));
+    return { ask, waits, asked: () => asked };
+  }
+  const broken = () => new TypeError('fetch failed');
+  const cutOff = () =>
+    new Response(new ReadableStream({ pull: (c) => c.error(new TypeError('terminated')) }));
+
+  it('repeats a question, also when the answer was cut off', async () => {
+    const w = world(broken(), new Response('', { status: 503 }), cutOff());
+    expect(await (await w.ask('https://x')).text()).toBe('fine');
+    expect(w.waits).toEqual([2000, 5000, 15_000]);
+    // What it says in the end is what the server says.
+    const away = world(...Array.from({ length: 9 }, () => new Response('', { status: 502 })));
+    expect((await away.ask('https://x')).status).toBe(502);
+    const gone = world(...Array.from({ length: 9 }, broken));
+    await expect(gone.ask('https://x')).rejects.toThrow('fetch failed');
+    expect([away.asked(), gone.asked()]).toEqual([4, 4]);
+  });
+  it('repeats nothing that changes something, and no clear answer', async () => {
+    const post = world(broken());
+    await expect(post.ask('https://x', { method: 'POST' })).rejects.toThrow('fetch failed');
+    const refused = world(new Response('no', { status: 401 }));
+    expect((await refused.ask('https://x')).status).toBe(401);
+    const nothing = world(new Response(null, { status: 204 }));
+    expect((await nothing.ask('https://x')).status).toBe(204);
+    expect([post.asked(), refused.asked(), nothing.asked()]).toEqual([1, 1, 1]);
+  });
 });

@@ -21,6 +21,7 @@ import type { Backup, BackupsResponse, Job, StatusResponse } from '@carrel/clien
 import { run as runAdmin } from '../admin.js';
 import { ConfigError, loadConfig, type AdminConfig } from '../config.js';
 import { backupRunning, formatDuration } from '../deploy.js';
+import { MINUTES, MOMENT, patient } from './again.js';
 import { changesBetween, git, versionAt, type Changes, type Git } from './changes.js';
 import { compareBackups, judge, type Comparison } from './compare.js';
 import { REPO } from './github.js';
@@ -673,6 +674,10 @@ export function realDeps(config: AdminConfig): LiveDeps {
       const out: string[] = [];
       const code = await runAdmin([...args, '--json'], {
         env: process.env,
+        // `deploy` waits for a server that is away by itself.
+        ...(args[0] === 'deploy'
+          ? {}
+          : { fetch: patient(fetch, args[0] === 'check' ? MOMENT : MINUTES) }),
         out: (t) => out.push(t),
         err: () => {},
       });
@@ -702,7 +707,7 @@ export function realDeps(config: AdminConfig): LiveDeps {
         child.on('error', fail);
         child.on('close', (code) => done({ ok: code === 0, failed: whatFailed(text) }));
       }),
-    fetch,
+    fetch: patient(fetch, MINUTES),
     compare: (before, after) => compareBackups(before, after, root),
     state: {
       read(version) {

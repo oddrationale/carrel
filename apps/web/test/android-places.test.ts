@@ -23,6 +23,7 @@ function start(person = 'ishmael', options: Partial<PhoneOptions> = {}) {
   const phone = openPhone({ disk, userId: person, ...options });
   const client = {
     book: async () => Promise.reject(offline()),
+    libraryCatalog: async () => Promise.reject(offline()),
     progress: async (editionId: string) => {
       hear();
       return saved.get(editionId) ?? null;

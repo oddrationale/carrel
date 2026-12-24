@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ApiError, type AudioResponse, type BookDetail } from '@carrel/client';
+import { ApiError, type AudioResponse, type BookDetail, type LibraryCatalog } from '@carrel/client';
 import type { Remote } from '../../mobile/src/offline/downloads';
 import type { FolderDisk } from './folder-disk';
 
@@ -19,6 +19,7 @@ export function makeServer(getDisk: () => FolderDisk) {
     files,
     books,
     audio,
+    shelves: new Map<string, string>(),
     down: null as null | (() => unknown),
     /** How many characters of a file arrive before the connection drops. */
     dropAfter: Infinity,
@@ -120,5 +121,20 @@ export function makeServer(getDisk: () => FolderDisk) {
     ended: () => void server.asked.push('ended'),
     cover: async (url) => new TextEncoder().encode(answer(`cover ${url}`, url)),
   };
-  return Object.assign(server, { remote });
+  return Object.assign(server, {
+    remote,
+    /** Every book there is, and the shelves, as `GET /library/catalog` has them. */
+    async libraryCatalog(tag?: string) {
+      const catalog = answer('catalog', {
+        books: [...books.values()].map((b) => ({
+          id: b.id,
+          title: b.title,
+          filesTag: b.editions.map((e) => e.id).join(),
+        })),
+        shelves: [...server.shelves].map(([id, name]) => ({ id, name, bookIds: [] })),
+      }) as unknown as LibraryCatalog;
+      const now = tagOf(JSON.stringify(catalog));
+      return now === tag ? null : { tag: now, catalog };
+    },
+  });
 }

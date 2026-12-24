@@ -442,8 +442,11 @@ export function useInvalidateStudy() {
 export function useInvalidateLibrary() {
   const qc = useQueryClient();
   const key = useKey();
-  return () =>
-    Promise.all(
+  const { phone } = useSession();
+  return () => {
+    // (Also the copy to look through without a connection.)
+    phone.catalog.refresh();
+    return Promise.all(
       [
         'library-home',
         'books',
@@ -465,4 +468,5 @@ export function useInvalidateLibrary() {
         'progress',
       ].map((k) => qc.invalidateQueries({ queryKey: [key, k] })),
     );
+  };
 }

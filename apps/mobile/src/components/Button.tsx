@@ -103,6 +103,7 @@ export function IconButton({
   color,
   size = 24,
   active,
+  disabled,
 }: {
   icon: IconName;
   label: string;
@@ -110,15 +111,18 @@ export function IconButton({
   color?: string;
   size?: number;
   active?: boolean;
+  disabled?: boolean;
 }) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={disabled ? { disabled } : undefined}
+      disabled={disabled}
       onPress={onPress}
       android_ripple={{ color: colors['surface-2'], borderless: true, radius: 24 }}
-      className="h-12 w-12 items-center justify-center rounded-full"
+      className={`h-12 w-12 items-center justify-center rounded-full ${disabled ? 'opacity-45' : ''}`}
     >
       {/* See NavItem: keep the rounded tonal layer mounted and toggle opacity. */}
       <View

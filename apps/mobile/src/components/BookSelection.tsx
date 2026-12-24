@@ -12,6 +12,10 @@ import {
 } from 'react';
 import { BackHandler, type PressableProps } from 'react-native';
 
+import { useOpensHere } from '@/offline/hooks';
+import { useSession } from '@/session/SessionProvider';
+import { useSnackbar } from '@/ui/Snackbar';
+
 const Selection = createContext<ReturnType<typeof useSelectionState> | undefined>(undefined);
 
 function useSelectionState() {
@@ -61,8 +65,13 @@ export function useBookPress(
   open?: () => void,
 ) {
   const selection = useBookSelection();
-  const enabled = !!(selectable && selection && book);
-  const active = enabled && selection.state.active;
+  const snack = useSnackbar();
+  const { phone } = useSession();
+  // (Without a connection there is nothing to do with several books. One can still finish choosing.)
+  const here = useOpensHere(book?.id);
+  const choosing = !!selection?.state.active;
+  const enabled = !!(selectable && selection && book && (here === undefined || choosing));
+  const active = enabled && choosing;
   const checked = active && selection.state.books.has(book.id);
   const choose = () => {
     if (enabled && !checked) selection.dispatch({ type: 'add', books: [book] });
@@ -90,8 +99,14 @@ export function useBookPress(
       ? () => selection.dispatch({ type: 'toggle', book })
       : (open ??
         (() => {
-          if (book) router.push({ pathname: '/book/[id]', params: { id: book.id } });
+          if (!book) return;
+          // (One that is only partly on this phone has its page all the same.)
+          if (here !== false || phone.downloads.book(book.id))
+            return router.push({ pathname: '/book/[id]', params: { id: book.id } });
+          snack.show('This book needs a connection.');
+          // (It may be back.)
+          phone.catalog.refreshNow();
         })),
   };
-  return { active, checked, props };
+  return { active, checked, here, props };
 }

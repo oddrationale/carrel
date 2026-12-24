@@ -19,14 +19,8 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 
-import {
-  useCoverSource,
-  useLibraryHome,
-  useQueryKey,
-  useRunsServer,
-  useSearch,
-  useSharing,
-} from '@/api/queries';
+import { useAway, useHome, useLibraryLists } from '@/api/library';
+import { useCoverSource, useQueryKey, useRunsServer, useSearch } from '@/api/queries';
 import { useBookPress, useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
 import { BookSelectionBar } from '@/components/BookSelectionBar';
 import { CheckBox } from '@/components/CheckBox';
@@ -37,6 +31,7 @@ import { PhoneBooks } from '@/components/PhoneBooks';
 import { Chip } from '@/components/Chip';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
+import { NEEDS_CONNECTION, useAwayLine } from '@/components/LibraryNote';
 import { GroupLabel } from '@/components/ListRow';
 import { LargeTitleScreen } from '@/components/Screen';
 import { Sheet } from '@/components/Sheet';
@@ -396,12 +391,14 @@ function OnlyThePhone({
 
 export default function LibraryScreen() {
   const { width } = useWindowDimensions();
-  const home = useLibraryHome();
+  const home = useHome();
+  const { lists } = useLibraryLists();
+  const away = useAway();
+  const awayLine = useAwayLine();
   const runsServer = useRunsServer();
-  const sharing = useSharing();
   const qc = useQueryClient();
   const key = useQueryKey();
-  const { client, session } = useSession();
+  const { client, session, phone } = useSession();
   const offline = useOffline();
   const onPhone = offline.books().length > 0;
   const selection = useBookSelection();
@@ -432,6 +429,7 @@ export default function LibraryScreen() {
 
   const refresh = async () => {
     setRefreshing(true);
+    phone.catalog.refreshNow();
     await Promise.all([
       qc.invalidateQueries({ queryKey: [key, 'library-home'] }),
       qc.invalidateQueries({ queryKey: [key, 'search'] }),
@@ -463,7 +461,7 @@ export default function LibraryScreen() {
             onPress={() => router.push({ pathname: '/books', params: { title: 'All books' } })}
           />
           {/* Once anything is shared, one can look at only that or only one's own. */}
-          {data?.hasOtherPeople !== false && sharing?.sharing.length ? (
+          {data?.hasOtherPeople !== false && data?.sharing?.length ? (
             <>
               <Chip
                 label="Mine"
@@ -491,7 +489,12 @@ export default function LibraryScreen() {
           <Chip label="Shelves" onPress={() => router.push('/shelves')} />
           <Chip label="Authors" onPress={() => router.push('/authors')} />
         </View>
-        {q ? (
+        {q && away ? (
+          <View className="gap-1 px-4 pt-8">
+            <Text variant="heading">Search needs a connection</Text>
+            <Text muted>Your server can’t be reached now.</Text>
+          </View>
+        ) : q ? (
           <>
             <SearchResults q={q} result={result} count={count} />
             {matching.isError && !older ? (
@@ -545,9 +548,10 @@ export default function LibraryScreen() {
           </View>
         ) : data ? (
           <>
-            {home.isError && onPhone ? (
-              <Text variant="caption" muted className="px-4 pt-2">
-                Your server can’t be reached now. What is under “On this phone” still opens.
+            {awayLine || (home.isError && !lists && onPhone) ? (
+              <Text variant="caption" muted className="px-4 pt-2" accessibilityLiveRegion="polite">
+                {awayLine ??
+                  'Your server can’t be reached now. What is under “On this phone” still opens.'}
               </Text>
             ) : null}
             {data.continue.length ? (
@@ -568,7 +572,7 @@ export default function LibraryScreen() {
                 <Shelf books={data.recentlyAdded} width={shelfWidth} />
               </>
             ) : null}
-            {sharing?.ownCount === 0 ? (
+            {data.ownCount === 0 ? (
               <Text variant="caption" muted className="px-4 pt-6">
                 Books that people here share show up in your library. You can add your own too,
                 under Settings → Add books. Only you see those, until you share them.
@@ -583,7 +587,7 @@ export default function LibraryScreen() {
         all={async (current) => {
           const every = () =>
             loadBookPages((offset, limit) => client.books({ offset, limit }), current);
-          if (!q) return every();
+          if (!q) return lists ? lists.list({}).items : every();
           if (legacyIds) return (await every()).filter((book) => legacyIds.has(book.id));
           return loadBookPages(
             (offset, limit) => client.searchBooks({ ...search, offset, limit }),
@@ -591,10 +595,16 @@ export default function LibraryScreen() {
           );
         }}
       />
-      <Sheet visible={menu} title="Library" onClose={() => setMenu(false)}>
+      <Sheet
+        visible={menu}
+        title="Library"
+        note={away ? NEEDS_CONNECTION : undefined}
+        onClose={() => setMenu(false)}
+      >
         <SheetAction
           icon="check"
           label="Select"
+          disabled={away}
           onPress={() => {
             setMenu(false);
             selection?.dispatch({ type: 'start' });

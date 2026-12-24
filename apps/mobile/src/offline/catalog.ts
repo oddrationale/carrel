@@ -285,7 +285,7 @@ export function createCatalog({
     },
     state,
     /** Hear of a change of `state`. Returns how to stop that. */
-    subscribe(listener: () => void) {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },

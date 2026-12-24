@@ -4,10 +4,12 @@ import { useState } from 'react';
 import { ActivityIndicator, SectionList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useLibraryHome, useShelves } from '@/api/queries';
+import { useAway, useShelfLists } from '@/api/library';
+import { useLibraryHome } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
+import { LibraryFoot } from '@/components/LibraryNote';
 import { GroupLabel, ListRow } from '@/components/ListRow';
 import { TopBar } from '@/components/Screen';
 import { ShelfNameSheet } from '@/components/ShelfSheets';
@@ -19,7 +21,8 @@ import { useTheme } from '@/theme/ThemeProvider';
 export default function ShelvesScreen() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const shelves = useShelves();
+  const shelves = useShelfLists();
+  const away = useAway();
   const others = useLibraryHome().data?.hasOtherPeople;
   const [naming, setNaming] = useState(false);
   const [whose, setWhose] = useState<'mine' | 'shared'>();
@@ -33,7 +36,14 @@ export default function ShelvesScreen() {
       <TopBar
         title="Shelves"
         onBack={() => router.back()}
-        actions={<IconButton icon="plus" label="New shelf" onPress={() => setNaming(true)} />}
+        actions={
+          <IconButton
+            icon="plus"
+            label="New shelf"
+            disabled={away}
+            onPress={() => setNaming(true)}
+          />
+        }
       />
       {chips ? (
         <View className="flex-row gap-2 px-4 pb-2">
@@ -92,12 +102,18 @@ export default function ShelvesScreen() {
                   : 'A shelf is a list of books you put together yourself.'}
               </Text>
               <View className="pt-3">
-                <Button label="New shelf" icon="plus" onPress={() => setNaming(true)} />
+                <Button
+                  label="New shelf"
+                  icon="plus"
+                  disabled={away}
+                  onPress={() => setNaming(true)}
+                />
               </View>
             </View>
           }
         />
       )}
+      <LibraryFoot />
       <ShelfNameSheet
         visible={naming}
         library={whose}

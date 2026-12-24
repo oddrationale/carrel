@@ -390,10 +390,10 @@ export function useTranscript(editionId: string | undefined, enabled = true) {
   });
 }
 
-export function useAuthors() {
+export function useAuthors(enabled = true) {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'authors'], queryFn: () => client.authors() });
+  return useQuery({ queryKey: [key, 'authors'], queryFn: () => client.authors(), enabled });
 }
 
 export function useTrash() {
@@ -402,10 +402,10 @@ export function useTrash() {
   return useQuery({ queryKey: [key, 'trash'], queryFn: () => client.trash() });
 }
 
-export function useShelves() {
+export function useShelves(enabled = true) {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'shelves'], queryFn: () => client.shelves() });
+  return useQuery({ queryKey: [key, 'shelves'], queryFn: () => client.shelves(), enabled });
 }
 
 export function useDeck(id: string | undefined) {

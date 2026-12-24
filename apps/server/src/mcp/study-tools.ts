@@ -191,7 +191,7 @@ export function registerStudyTools(env: ToolEnv) {
     {
       title: 'Delete a summary or notes',
       description:
-        'Delete a summary, notes or a study guide saved with a book, or one version of it. This can’t be undone. ' +
+        'Delete a summary, notes or a study guide saved with a book, or one version of it. Its text is gone for good. ' +
         'First tell the user the title, whether it’s everything or which version, and that it can’t be undone, and wait for their yes. ' +
         'To correct notes, use update_notes: it keeps the version before.',
       input: z.object({
@@ -223,8 +223,9 @@ export function registerStudyTools(env: ToolEnv) {
           about: [d.id, a.version, d.title, d.history.map((h) => [h.version, h.createdAt])],
           words: [
             version === undefined
-              ? `${name} is deleted${d.history.length > 1 ? `, with all ${d.history.length} versions` : ''}. This can’t be undone.`
-              : `Version ${version} of ${name} is deleted. This can’t be undone.`,
+              ? `${name} is deleted${d.history.length > 1 ? `, with all ${d.history.length} versions` : ''}.`
+              : `Version ${version} of ${name} is deleted.`,
+            'Its text is gone for good: Recent changes doesn’t keep it, and the app can’t bring it back. This can’t be undone.',
             version !== undefined &&
               (rest < version
                 ? `The app then opens version ${rest}.`

@@ -196,14 +196,14 @@ describe('deleting cards and notes', () => {
     expect(await refused('delete_notes', { item_id, version: 1 })).toMatch(/only version/);
     await says('update_notes', { item_id, markdown: 'Better.' });
     expect(await refused('delete_notes', { item_id, version: 2 })).toMatch(
-      /Version 2 of .*in short” of “.* by .*” is deleted\. This can’t be undone\.\nThe app then opens version 1\./,
+      /Version 2 of .*in short” of “.* by .*” is deleted\.\nIts text is gone for good: .*This can’t be undone\.\nThe app then opens version 1\./,
     );
     expect(await refused('delete_notes', { item_id, version: 1 })).toMatch(/still opens version 2/);
     await agreed('delete_notes', { item_id, version: 2 });
     expect((await asOwner('GET', `/derived/${item_id}`)).body).toBe(`All about ${MARK}.`);
 
     expect(await refused('delete_notes', { item_id, version: 'all' })).toMatch(
-      /in short” of “.* is deleted, with all 2 versions|in short” of “.* is deleted\. This can’t be undone/,
+      /in short” of “.* is deleted\.\nIts text is gone for good: .*This can’t be undone\./,
     );
     await agreed('delete_notes', { item_id, version: 'all' });
     const kinds = (await asOwner('GET', `/books/${library.book}`)).derived.map((d: any) => d.kind);

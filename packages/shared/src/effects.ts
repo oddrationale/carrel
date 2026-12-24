@@ -13,7 +13,8 @@ const Named = z.object({ id: z.string(), title: z.string() });
 
 export const DeleteEditionEffects = z.object({
   operation: z.literal('deleteEdition'),
-  book: Named,
+  /** With its authors, since two books can have the same title */
+  book: Named.extend({ authors: z.array(z.string()) }),
   edition: Named.extend({
     kind: z.enum(['ebook', 'audiobook']),
     /** What tells it apart from the book's other editions: "EPUB", "Read by Jim Dale" */
@@ -79,6 +80,7 @@ export interface EffectWords {
 /** (Names are as people wrote them. Clean them first where they could be taken for the server's own words.) */
 export function effectWords(e: Effects): EffectWords {
   const { edition, lost } = e;
+  const by = e.book.authors.join(', ') || 'Unknown author';
   const name = `“${edition.title}” (${edition.label}, ${fileSize(edition.sizeBytes)})`;
   const goes = [
     lost.place && `your ${edition.kind === 'audiobook' ? 'listening' : 'reading'} place in it`,
@@ -92,7 +94,7 @@ export function effectWords(e: Effects): EffectWords {
   return {
     title: 'Remove this edition?',
     paragraphs: [
-      `${name} is deleted from “${e.book.title}”${goes.length ? `, with ${goes.join('; ')}` : ''}.`,
+      `${name} is deleted from “${e.book.title} by ${by}”${goes.length ? `, with ${goes.join('; ')}` : ''}.`,
       e.seenBy !== 'you' &&
         `${who} sees it now, and loses it with their place in it. If someone synced it with a file of their own, that read-along is deleted too. ${STAYS_WITH_THEM}`,
       'This can’t be undone.',

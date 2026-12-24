@@ -84,7 +84,7 @@ describe('a preview', () => {
       mark: expect.stringMatching(/^[0-9a-f]{12}$/),
       effects: {
         operation: 'deleteEdition',
-        book: { id: library.book, title: `${MARK} Nights` },
+        book: { id: library.book, title: `${MARK} Nights`, authors: [`${MARK} Author`] },
         edition: expect.objectContaining({ id: library.ebook, kind: 'ebook', label: 'EPUB' }),
         seenBy: 'you',
         lost: {
@@ -97,6 +97,9 @@ describe('a preview', () => {
       },
     });
     expect(effectWords(body.effects).paragraphs.join('\n')).toContain('“About it” (Summary)');
+    expect(effectWords(body.effects).paragraphs[0]).toContain(
+      `is deleted from “${MARK} Nights by ${MARK} Author”`,
+    );
     expect(await rows()).toEqual(before);
     // The app gets the same.
     expect((await preview(library.ebook, owner.session)).body).toEqual(body);

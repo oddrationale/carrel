@@ -645,7 +645,7 @@ async function effectsOfRemoving(
     some.sort((a, b) => (a.id < b.id ? -1 : 1));
   return {
     operation: 'deleteEdition',
-    book: { id: book.id, title: book.title },
+    book: { id: book.id, title: book.title, authors: book.authors.map((a) => a.name) },
     edition: {
       id: e.id,
       title: e.title,

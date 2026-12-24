@@ -31,7 +31,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import postgres from 'postgres';
 import { connect, runMigrations } from '../../src/db/index.js';
 import { migrateUpTo } from '../old-library.js';
@@ -39,7 +39,7 @@ import { hashToken, newToken } from '../../src/lib/auth.js';
 import { TOKEN_PREFIX } from '../../src/services/tokens.js';
 import { startPostgres, type ThrowawayPostgres } from '../postgres.js';
 import type { Answers, Questions } from './ask.js';
-import { addSomeone, makeLibrary } from './made-up.js';
+import { addOthers, addSomeone, makeLibrary } from './made-up.js';
 
 const SERVER = path.resolve(import.meta.dirname, '../..');
 const ROOT = path.resolve(SERVER, '../..');
@@ -533,6 +533,9 @@ const NEW_WORDS: Record<string, (old: string) => string> = {
   'tool get_book': (old) => old.replace(/^Shelves: /m, 'On the user’s own shelves: '),
 };
 
+/** What else this version answers differently on purpose, by question and field: what the old value is now. */
+const NEW_VALUES: Record<string, (old: unknown) => unknown> = {};
+
 function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: Set<string>) {
   const all = Object.keys(was);
   // (What each version made anew has an id of its own, and a cover's address says when the book was changed.)
@@ -563,6 +566,8 @@ function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: S
       // (What is done with books is numbered.)
       const what = `${kindOf(q).replace(/ \(\d+\)$/, '')} → ${x.at}`;
       if (x.a === undefined && NEW_FIELDS.includes(what)) return !added.add(what);
+      const now = NEW_VALUES[what];
+      if (now && isDeepStrictEqual(now(x.a), x.b)) return !added.add(`${what}, changed`);
       return !but.some((e) => x.at.endsWith(e));
     });
     if (!d.length) {
@@ -584,6 +589,10 @@ function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: S
     say(`          differs ${n(count)} ×: ${k}`);
     if (opts.show) say(`            ${first}`);
   }
+  if (found.size)
+    say(
+      `          Is this on purpose? Then list it in ${path.relative(ROOT, import.meta.filename)}: a new field in NEW_FIELDS, other words for agents in NEW_WORDS, another value in NEW_VALUES. Otherwise a release with a database change stops right before going live.`,
+    );
 }
 
 // ---------------------------------------------------------------------------- all of it
@@ -616,6 +625,11 @@ try {
   }
   // (A backup may be older than the version before, too.)
   await runMigrations(at('before'), path.join(old.dir, 'drizzle'));
+  if (!dump) {
+    const { sql, close } = connect(at('before'), { max: 1 });
+    await addOthers(sql);
+    await close();
+  }
   let before = connect(at('before'), { max: 4 });
   say(`${dump ? 'Restored' : 'Made'} in ${seconds(t0)}.`);
 

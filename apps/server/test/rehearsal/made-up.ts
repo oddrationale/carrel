@@ -143,6 +143,63 @@ export async function makeLibrary(sql: postgres.Sql, books: number): Promise<voi
 }
 
 /**
+ * What there is when others are here too, added to the made-up library on the version before: some of the owner's
+ * books are shared, someone else shares a book, has one of their own, and added a file to one of the owner's; the
+ * shared library has a shelf (since 0019); and what needs a look names the second copy. Answers have fields for each
+ * of these that they leave out otherwise, and only what is answered can be compared.
+ */
+export async function addOthers(sql: postgres.Sql): Promise<void> {
+  await sql.begin(async (tx) => {
+    const [me] = await tx<{ id: string }[]>`select id from users order by created_at, id limit 1`;
+    const [other] = await tx<{ id: string }[]>`
+      insert into users (name, email, password_hash, role) values ('Queequeg', 'queequeg@example.test', 'x', 'member')
+      returning id`;
+    // (By title: ids are new each time.)
+    await tx`update books set shared_at = now() - interval '5 days' where id in (
+      select id from (select id, row_number() over (order by title) as n from books) x where n % 4 = 0)`;
+    // Two books, shared and not, each with an ebook; and a file on a shared book of the owner's.
+    for (const [title, shared] of [
+      ['A Harpoon', true],
+      ['An Idol', false],
+    ] as const) {
+      const [book] = await tx<{ id: string }[]>`
+        insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, shared_at)
+        values (${other!.id}::uuid, ${title}, ${title}, ${title.toLowerCase()}, 'author 1', ${`Author/${title}`}, '#333333',
+          ${shared ? tx`now()` : null}) returning id`;
+      await addEbook(tx, book!.id, title);
+      await tx`insert into decks (book_id, owner_id) values (${book!.id}::uuid, ${other!.id}::uuid)`;
+    }
+    const [mine] = await tx<{ id: string }[]>`
+      select id from books where shared_at is not null and deleted_at is null and owner_id = ${me!.id}::uuid order by title limit 1`;
+    const added = await addEbook(tx, mine!.id, 'Another copy');
+    await tx`update editions set added_by = ${other!.id}::uuid, shared_at = now() where id = ${added}::uuid`;
+
+    const [shelves] = await tx<
+      { shared: boolean }[]
+    >`select exists (select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'shelves' and column_name = 'made_by') as shared`;
+    if (shelves!.shared) {
+      const [shelf] = await tx<{ id: string }[]>`
+        insert into shelves (name, made_by) values ('For everyone', ${me!.id}::uuid) returning id`;
+      await tx`insert into shelf_books (shelf_id, book_id) select ${shelf!.id}::uuid, id from books where shared_at is not null`;
+    }
+    // Its files are in a bucket: the rehearsal joins, splits and deletes only such books, as it has no files on disk.
+    await tx`update files set object_key = 'made-up/' || id where object_key is null`;
+    await tx`update needs_look n set edition_id = (select e.id from editions e where e.book_id = n.book_id order by e.created_at, e.id limit 1)
+      where kind = 'duplicate'`;
+  });
+}
+
+async function addEbook(tx: postgres.TransactionSql, book: string, title: string) {
+  const [e] = await tx<{ id: string }[]>`
+    insert into editions (book_id, kind, format, title, size_bytes, provenance, content_hash)
+    values (${book}::uuid, 'ebook', 'epub', ${title}, 1000, '{"madeBy": "import"}', ${title}) returning id`;
+  await tx`insert into files (edition_id, name, rel_path, size_bytes, mime, sha256)
+    values (${e!.id}::uuid, ${`${title}.epub`}, ${`${title}.epub`}, 1000, 'application/epub+zip', md5(${title}))`;
+  return e!.id;
+}
+
+/**
  * One more person, on this version: every twentieth edition is theirs, on a book that is shared, and they have
  * places and a shelf. They study the shared books' decks, and have a deck of their own, shared too, on every other
  * one. (Nothing in the app can do this yet.)

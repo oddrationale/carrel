@@ -5,6 +5,7 @@ import {
   type Edition,
   type UnsavedPlace,
 } from '@carrel/client';
+import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
 import { AppState } from 'react-native';
 
@@ -51,7 +52,13 @@ let phone = nobodysPhone;
 export function phoneOf(userId: string): Phone {
   if (phone.userId === userId) return phone;
   phone.close();
-  phone = openPhone({ disk: phoneDisk, userId, before, onFull: () => onFull?.() });
+  phone = openPhone({
+    disk: phoneDisk,
+    userId,
+    before,
+    onFull: () => onFull?.(),
+    emptyImages: () => Promise.all([Image.clearDiskCache(), Image.clearMemoryCache()]),
+  });
   return phone;
 }
 

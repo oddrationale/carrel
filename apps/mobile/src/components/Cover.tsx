@@ -57,9 +57,10 @@ export function Cover({
   variant = 'shelf',
 }: CoverProps) {
   const { scheme } = useTheme();
-  const [failed, setFailed] = useState(false);
+  /** (Another one may do.) */
+  const [failed, setFailed] = useState<string>();
   const [natural, setNatural] = useState<number>();
-  const showImage = !!source?.uri && !failed;
+  const showImage = !!source?.uri && source.uri !== failed;
   const { width, height } = coverSize(slot, showImage ? (aspect ?? natural) : undefined);
   const k = width / 200; // placeholder art is drawn on a 200×300 grid
   const ink = inkProp ?? coverInk(color);
@@ -86,7 +87,7 @@ export function Cover({
           source={source}
           style={{ width, height }}
           contentFit="cover"
-          onError={() => setFailed(true)}
+          onError={() => setFailed(source.uri)}
           onLoad={(e) => {
             if (!aspect && e.source.height) setNatural(e.source.width / e.source.height);
           }}

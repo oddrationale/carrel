@@ -19,6 +19,7 @@ import {
   removeBooks,
   type Remote,
 } from './downloads';
+import { coversOnPhone, createCovers, finishCovers, removeCovers } from './covers';
 import { closable } from './disk';
 import {
   createPlaceFile,
@@ -39,6 +40,8 @@ export interface PhoneOptions {
   before?: PlacesBefore;
   /** A place can't be kept. */
   onFull?: () => void;
+  /** Empties the app's cache of images, which is one for everyone. */
+  emptyImages?: () => Promise<unknown>;
   now?: () => number;
 }
 
@@ -58,10 +61,18 @@ const safely = (run: () => void) => {
  * answer holds on to the one it began with, and a closed one does nothing any more: it neither writes, nor
  * removes, nor asks. So nothing here ever has to look up who is signed in now.
  */
-export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
+export function openPhone({
+  disk,
+  userId,
+  before,
+  onFull,
+  emptyImages = () => Promise.resolve(),
+  now,
+}: PhoneOptions) {
   if (userId !== null) {
     safely(() => finishRemovals(disk));
     safely(() => finishCatalogs(disk));
+    safely(() => finishCovers(disk));
     safely(() => void shareOut(disk, before));
   }
   const access = closable(disk);
@@ -87,8 +98,19 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     isClosed: () => access.closed,
     downloaded: () => downloads.books().map((b) => b.id),
     check: (id) => downloads.check(id),
+    onNew: (next, gone) => covers.follow(next, gone),
+    onAnswer: () => covers.answered(),
     ...(now ? { now } : {}),
   });
+  const covers = createCovers({
+    disk: access.disk,
+    person: userId ?? '',
+    isClosed: () => access.closed,
+    library: () => catalog.library,
+    isAway: () => catalog.reachable === false,
+    emptyCache: emptyImages,
+  });
+  covers.start();
   /** What the server last took from this phone, by edition: coming from there it isn't news. */
   const taken = new Map<string, number>();
   const savedListeners = new Set<(progress: Progress) => void>();
@@ -147,6 +169,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     places.signedOut();
     downloads.close();
     catalog.close();
+    covers.close();
     access.close();
     server = null;
   };
@@ -161,6 +184,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     downloads,
     places,
     catalog,
+    covers,
     /** Without a server when they have to sign in again: what is here still opens. */
     connect(next: { client: Asks; url: string; remote: Remote } | null) {
       if (access.closed || userId === null) return;
@@ -170,6 +194,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
       else if (server) server = { ...server, client: NOBODY };
       downloads.connect(next?.remote ?? null);
       catalog.connect(next?.client ?? null);
+      covers.connect(next?.remote ?? null);
       if (places.person === userId) places.wake();
       else places.signedIn(userId);
     },
@@ -276,6 +301,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
         const others = new Set(othersThan(disk, userId).map((o) => o.person));
         const gone = [...others].map((person) => removeAll(disk, person, before)).every(Boolean);
         othersStay = !all || !gone;
+        void emptyImages().catch(() => {});
       } catch {
         // It can be tried again.
       }
@@ -287,6 +313,7 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     signOut(): boolean {
       places.forget();
       close();
+      void emptyImages().catch(() => {});
       return userId === null || removeAll(disk, userId, before);
     },
   };
@@ -307,9 +334,12 @@ const NOBODY: Asks = {
 };
 
 const othersThan = (disk: Disk, userId: string | null) =>
-  [...booksOnPhone(disk), ...placesOnPhone(disk), ...catalogsOnPhone(disk)].filter(
-    (o) => o.person !== userId,
-  );
+  [
+    ...booksOnPhone(disk),
+    ...placesOnPhone(disk),
+    ...catalogsOnPhone(disk),
+    ...coversOnPhone(disk, userId),
+  ].filter((o) => o.person !== userId);
 
 /** The places first: those could be sent. */
 function removeAll(disk: Disk, person: string, before?: PlacesBefore): boolean {
@@ -319,7 +349,8 @@ function removeAll(disk: Disk, person: string, before?: PlacesBefore): boolean {
   // (What was reached of these is marked, and goes at the next start.)
   const booksGone = done(() => removeBooks(disk, person));
   const catalogGone = done(() => removeCatalog(disk, person));
-  return placesGone && booksGone && catalogGone;
+  const coversGone = done(() => removeCovers(disk, person));
+  return placesGone && booksGone && catalogGone && coversGone;
 }
 
 /** (A second time: a phone can be busy for a moment.) */

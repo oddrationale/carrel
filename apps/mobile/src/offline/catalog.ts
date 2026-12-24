@@ -21,6 +21,13 @@ export interface CatalogOptions {
   downloaded: () => string[];
   /** Asks the server about one of those, and does what it says. Returns whether it answered. */
   check: (bookId: string) => Promise<boolean>;
+  /**
+   * The server gave a whole answer, which counts from now on. `gone`: something of the last one isn't in it. (Before
+   * it is written, so that nothing is forgotten when Android ends the app.)
+   */
+  onNew?: (catalog: LibraryCatalog, gone: boolean) => void;
+  /** The server answered, also that nothing is new. */
+  onAnswer?: () => void;
   now?: () => number;
 }
 
@@ -67,6 +74,8 @@ export function createCatalog({
   isClosed,
   downloaded,
   check,
+  onNew,
+  onAnswer,
   now = Date.now,
 }: CatalogOptions) {
   /** The server, for one sign-in. Whatever waits for an answer holds the one it began with. */
@@ -153,8 +162,7 @@ export function createCatalog({
   };
 
   /** Whether the one on the phone has something that isn't in this one: it isn't to be seen any more. */
-  const hasMoreThan = (next: LibraryCatalog) => {
-    const old = store.read();
+  const hasMoreThan = (next: LibraryCatalog, old = store.read()) => {
     if (!old) return true;
     const ids = new Set([...next.books, ...next.shelves].map((x) => x.id));
     return [...old.books, ...old.shelves].some((x) => !ids.has(x.id));
@@ -202,8 +210,11 @@ export function createCatalog({
       // (One that is new here was just fetched from the server.)
       if (old === undefined ? mark === null : old !== mark) ask.add(id);
     }
+    // (What can't be read any more could have had anything.)
+    const gone = !!before && hasMoreThan(next, read ?? unwritten?.catalog ?? undefined);
     // (Unless nobody looks at it: it is large.)
     if (read || listeners.size) read = next;
+    onNew?.(next, gone);
     keep(next, { tag, at: now(), seen, ask: [...ask] });
   };
 
@@ -226,6 +237,7 @@ export function createCatalog({
       reachable = true;
       // (Something may have changed while it was on its way.)
       behind = again !== null;
+      onAnswer?.();
       if (!behind) setLate(false, HOLD_MS);
       else if (!late) {
         // (It was right until just now.)
@@ -325,6 +337,10 @@ export function createCatalog({
     /** As in `state`, without reading the library for it. */
     get reachable(): boolean | null {
       return reachable;
+    },
+    /** The same of the books and shelves: also for every cover in a long list. */
+    get library(): LibraryCatalog | null {
+      return catalog();
     },
     state,
     /** Hear of a change of `state`. Returns how to stop that. */

@@ -167,7 +167,7 @@ export function createDownloads({
   /** What is being fetched now. */
   let current: { editionId: string; stop: AbortController } | null = null;
   let waiting = false;
-  let retry: ReturnType<typeof setTimeout> | undefined;
+  let retry: { timer: ReturnType<typeof setTimeout>; at: number } | undefined;
   let pause = RETRY_MS;
   const problems = new Map<string, string>();
   const damaged = new Map<string, number>();
@@ -660,12 +660,17 @@ export function createDownloads({
     }
   };
 
+  const noRetry = () => {
+    clearTimeout(retry?.timer);
+    retry = undefined;
+  };
+  const tryAgain = () => {
+    noRetry();
+    void run();
+  };
   const retryLater = () => {
-    clearTimeout(retry);
-    retry = setTimeout(() => {
-      retry = undefined;
-      void run();
-    }, pause);
+    noRetry();
+    retry = { timer: setTimeout(tryAgain, pause), at: now() + pause };
     pause = Math.min(pause * 2, RETRY_MAX_MS);
   };
 
@@ -789,8 +794,7 @@ export function createDownloads({
     link = null;
     current?.stop.abort();
     current = null;
-    clearTimeout(retry);
-    retry = undefined;
+    noRetry();
     waiting = false;
     pause = RETRY_MS;
     clearTimeout(refreshLater);
@@ -836,8 +840,7 @@ export function createDownloads({
   };
 
   const wake = () => {
-    clearTimeout(retry);
-    retry = undefined;
+    noRetry();
     pause = RETRY_MS;
     waiting = false;
     if (access.closed) return;
@@ -1048,6 +1051,13 @@ export function createDownloads({
         const kept = bookOf(editionId)?.editions[editionId];
         return kept ? { ready: !!kept.now, bytes: 0 } : null;
       }
+    },
+    /**
+     * Tries again what waits for a connection, if it is time. For whoever runs while the app isn't on screen: React
+     * Native's timers stand still then.
+     */
+    tryIfDue() {
+      if (retry && now() >= retry.at) tryAgain();
     },
     /** Whether anything is being fetched. */
     get busy() {

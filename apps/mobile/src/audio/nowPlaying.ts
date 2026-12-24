@@ -257,6 +257,7 @@ player.subscribe((e) => {
     void save(s, show);
   } else if (s.playing && Date.now() - lastSavedAt > 10_000) void save(s, false);
   goOnFromPhone(s);
+  phone?.downloads.tryIfDue();
   // Sleep timer.
   const sl = store.sleep;
   if (

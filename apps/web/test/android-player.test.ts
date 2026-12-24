@@ -627,6 +627,14 @@ describe('an audiobook on the phone', () => {
     disk.restart();
   };
 
+  it('tells downloads that wait while it plays that it may be time to try again', async () => {
+    download();
+    await playBook(library(), book, { editionId: 'a' });
+    const tried = vi.spyOn(phone.downloads, 'tryIfDue');
+    await listen(2);
+    expect(tried).toHaveBeenCalledTimes(4);
+  });
+
   it('is listened to on a plane, and the place arrives afterwards', async () => {
     download();
     let lib = library();

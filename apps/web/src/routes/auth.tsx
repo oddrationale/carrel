@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-route
 import { useQuery } from '@tanstack/react-query';
 import { CircleAlert } from 'lucide-react';
 import type { User } from '@carrel/shared';
+import { ABOUT } from '../lib/about';
 import { api, ApiError, errorMessage, qk, queryClient } from '../lib/api';
 import { ownPath } from '../lib/redirect';
 import { forgetSending } from '../lib/upload';
@@ -33,9 +34,7 @@ export function AuthFrame({
         <div className="card p-6 sm:p-8" style={{ boxShadow: 'var(--shadow-sheet)' }}>
           {children}
         </div>
-        <p className="mt-6 text-center text-caption text-text-muted">
-          Carrel 0.1 · open source, MIT licence
-        </p>
+        <p className="mt-6 text-center text-caption text-text-muted">{ABOUT}</p>
       </div>
     </div>
   );

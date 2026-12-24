@@ -232,3 +232,8 @@ export const onlyTheirsLine = (
     ? `${name} also has 1 file (${size}) that only they can open, in a book that stays. It’s deleted for good too.`
     : `${name} also has ${only.files} files (${size}) that only they can open, in books that stay. Those are deleted for good too.`;
 };
+
+/** The line both apps end their settings with. The version is shown as it is, "0.16.0" in full. */
+export function aboutLine(version: string | undefined): string {
+  return `${version ? `Carrel ${version}` : 'Carrel'} · open source, MIT licence`;
+}

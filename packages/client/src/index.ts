@@ -199,6 +199,7 @@ export {
   canChangeEdition,
   editionProvenance,
   sharedLine,
+  aboutLine,
   editionSharedLine,
   editionSharing,
   editionSharingDone,

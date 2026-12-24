@@ -300,8 +300,8 @@ export function openPhone({
         const { editionId } = progress;
         const book = here.get(editionId) ?? placeFile.bookOf(editionId);
         if (!book?.counts) return [];
-        const { bookId, kind } = book;
-        return [{ bookId, kind, progress, unsent: waiting.has(editionId) }];
+        const { bookId, kind, alone } = book;
+        return [{ bookId, kind, alone, progress, unsent: waiting.has(editionId) }];
       });
       const places = placesInBooks(answer, mine);
       ofBooks = { by, places };

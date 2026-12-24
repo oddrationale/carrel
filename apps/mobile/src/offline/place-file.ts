@@ -37,12 +37,20 @@ export interface InBook {
   kind: Edition['kind'];
   /** Whether a place in it is a place in the book (`editionsThatCount`). */
   counts: boolean;
+  /** No other of those is of its kind. */
+  alone: boolean;
 }
+const same = (a: InBook, b: InBook) =>
+  a.bookId === b.bookId && a.counts === b.counts && a.alone === b.alone;
 
 /** Of all editions of a book. */
 export function inBook({ id, editions }: BookDetail): [editionId: string, InBook][] {
-  const count = new Set(editionsThatCount(editions));
-  return editions.map((e) => [e.id, { bookId: id, kind: e.kind, counts: count.has(e) }]);
+  const count = editionsThatCount(editions);
+  return editions.map((e) => {
+    const counts = count.includes(e);
+    const alone = counts && count.every((o) => o === e || o.kind !== e.kind);
+    return [e.id, { bookId: id, kind: e.kind, counts, alone }];
+  });
 }
 
 const ROOT = 'places';
@@ -162,9 +170,7 @@ export function createPlaceFile(disk: Disk, person: string, onFull?: () => void)
       for (const [id, now] of inBook(book)) {
         const was = bookOf(id);
         books.set(id, now);
-        if (!p.last[id] || (was && was.bookId === now.bookId && was.counts === now.counts))
-          continue;
-        news = true;
+        if (p.last[id] && !(was && same(was, now))) news = true;
       }
       if (news) save();
     },

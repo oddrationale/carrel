@@ -10,7 +10,7 @@ import {
   type LibraryLists,
   type PlaceInBook,
 } from '@carrel/client';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 
@@ -73,13 +73,28 @@ export function useAway(): boolean {
 
 /**
  * Where they were last in each book, wherever that was. The phone keeps it, so it is there at once and without a
- * connection. Null: the server hasn't told yet, or is too old to. Looked up again when the screen comes back.
+ * connection. Null: the server hasn't told yet, or is too old to. Looked up again when the screen comes back, and
+ * asked again if that is a while ago: nothing says when they read on another device.
  */
 export function usePlaces(): ReadonlyMap<string, PlaceInBook> | null {
   const { session, client, phone } = useSession();
+  const qc = useQueryClient();
   const key = useQueryKey();
   const [, again] = useState(0);
-  useFocusEffect(useCallback(() => again((n) => n + 1), []));
+  useFocusEffect(
+    useCallback(() => {
+      again((n) => n + 1);
+      void qc.refetchQueries(
+        {
+          queryKey: [key, 'places'],
+          type: 'active',
+          // (What failed is asked again when the server is back.)
+          predicate: (q) => q.isStale() && q.state.status === 'success',
+        },
+        { cancelRefetch: false },
+      );
+    }, [qc, key]),
+  );
   useOffline();
   useSyncExternalStore(phone.onPlacesTold, () => phone.placesTold);
   useQuery({

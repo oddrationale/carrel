@@ -47,8 +47,6 @@ export function createToldPlaces(disk: Disk, folder: string | null) {
   const file = new SmallFile<Kept>(disk, `${folder}/told`);
   const listeners = new Set<() => void>();
   let now: ToldPlaces | null | undefined;
-  /** What is in the file, but for when it was asked. */
-  let kept = '';
   /** Of the questions: an earlier one can be answered later. */
   let asked = 0;
   let answered = 0;
@@ -60,7 +58,6 @@ export function createToldPlaces(disk: Disk, folder: string | null) {
     if (found && Array.isArray(found.items) && typeof found.at === 'number') {
       const waiting = Array.isArray(found.waiting) ? found.waiting : [];
       now = { items: found.items.filter(isPlace), at: found.at, waiting: new Set(waiting) };
-      kept = JSON.stringify([found.items, waiting]);
     }
     return now;
   };
@@ -80,12 +77,10 @@ export function createToldPlaces(disk: Disk, folder: string | null) {
         now = answer;
         const items = answer && [...answer.items];
         const waiting = [...(answer?.waiting ?? [])];
-        const next = JSON.stringify([items, waiting]);
-        // (The same again is still right by when it was asked first: nothing has come to the server since.)
-        if (next !== kept && folder !== null) {
+        if (folder !== null) {
           try {
+            // (Also the same again: when it was asked decides which places of this phone it couldn't know.)
             file.write({ items, at: answer?.at ?? 0, waiting });
-            kept = next;
           } catch {
             // (A full phone.) It is asked for again at the next start.
           }
@@ -101,7 +96,7 @@ export function createToldPlaces(disk: Disk, folder: string | null) {
 }
 
 /** The place of an edition on this phone. `unsent`: the server doesn't have it yet. */
-export type PlaceFromHere = Pick<InBook, 'bookId' | 'kind'> & {
+export type PlaceFromHere = Pick<InBook, 'bookId' | 'kind' | 'alone'> & {
   progress: Progress;
   unsent: boolean;
 };
@@ -136,10 +131,13 @@ export function placesInBooks(
       places.set(bookId, { ...theirs, finished: theirs.finished || finishedHere });
       continue;
     }
-    // The server says that they had finished it. That stays so, unless it was where they have gone on from here.
+    // The server says that they had finished it, not in which file. That stays so, unless it is sure that they have
+    // gone on from here in that one.
     const inAnother = mine.some((p) => !isNew(p) && finishedAt(p.progress.fraction));
     const wentOn =
-      !!theirs && finishedAt(theirs.fraction) && news.some((p) => p.kind === theirs.kind);
+      !!theirs &&
+      finishedAt(theirs.fraction) &&
+      news.some((p) => p.alone && p.kind === theirs.kind);
     const { fraction, label, updatedAt } = last.progress;
     const place: BookProgressSummary = { kind: last.kind, fraction, label, updatedAt };
     const finished = finishedHere || (!!theirs?.finished && (inAnother || !wentOn));

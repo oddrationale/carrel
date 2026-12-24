@@ -253,6 +253,19 @@ describe('a book that was finished', () => {
     expect(shown()).toEqual(['moby 0.1']);
   });
 
+  it('stays finished when it may be another of its ebooks that they go on in', async () => {
+    const book = server.books.get('moby')!;
+    const pdf = { ...book.editions.find((e) => e.id === 'moby-e')!, id: 'moby-pdf' };
+    server.books.set('moby', { ...book, editions: [...book.editions, pdf] });
+    await phone.book(server.remote, 'moby');
+    elsewhere('moby-pdf', 1);
+    await pass();
+    await askNow();
+    server.down = offline;
+    read('moby-e', 0.1);
+    expect(shown()).toEqual(['moby 0.1 finished']);
+  });
+
   it('stays finished when they go on in another of its files', async () => {
     elsewhere('moby-e', 1);
     await pass();
@@ -304,14 +317,25 @@ describe('what the phone keeps of it', () => {
     expect(phone.placesOfBooks()).toBeNull();
   });
 
-  it('isn’t written again when nothing is new, and doesn’t matter on a full phone', async () => {
-    elsewhere('moby-e', 0.2);
+  it('is of when it was asked last, also when nothing is new', async () => {
+    await phone.book(server.remote, 'moby');
     await askNow();
-    const files = () => disk.all().filter((f) => f.includes('/told.'));
-    const before = files();
+    await pass();
+    read('moby-e', 0.2);
+    await pass();
+    expect(phone.unsent).toBe(0);
+    // The file is deleted on another device, and the place with it: the server says the same as before.
+    saved.clear();
     await pass();
     await askNow();
-    expect(files()).toEqual(before);
+    expect(shown()).toEqual([]);
+    start(false);
+    expect(shown()).toEqual([]);
+  });
+
+  it('doesn’t matter on a full phone', async () => {
+    elsewhere('moby-e', 0.2);
+    await askNow();
     disk.full = true;
     elsewhere('moby-e', 0.5);
     await askNow();

@@ -205,6 +205,8 @@ export function createCatalog({
     } catch (error) {
       if (!isMine()) return;
       quietUntil = now() + PAUSE_MS;
+      // (Not at once: it would only fail again.)
+      if (again) again = 'soon';
       // (Until the next sign-in or start. An older server says it every time.)
       if ((error as { code?: string }).code === 'server_too_old') mine.tooOld = true;
       reachable = answered(error);

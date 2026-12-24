@@ -15,7 +15,6 @@ import { openPhone, type Phone } from './phone';
 import { phoneDisk } from './phone-disk';
 import type { PlacesBefore } from './place-file';
 import { remoteOf } from './remote';
-import { whyItFailed } from './why';
 
 export type { Phone } from './phone';
 
@@ -75,9 +74,9 @@ AppState.addEventListener('change', (state) => {
   if (state === 'active') phone.wake();
 });
 
-/** Something else couldn't reach the server: the library finds out whether it still can. */
-export function askedInVain(error: unknown) {
-  if (whyItFailed(error) === 'connection' && phone.catalog.reachable) phone.catalog.refreshNow();
+/** A request couldn't get through to the server: the library finds out whether it still can. */
+export function askedInVain() {
+  if (phone.catalog.reachable) phone.catalog.refreshNow();
 }
 
 /** Which editions can be put on the phone. */

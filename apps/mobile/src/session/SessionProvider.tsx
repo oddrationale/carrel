@@ -20,7 +20,15 @@ import {
 import { KEYS, storage } from '@/lib/storage';
 import { unsureAnswer } from '@/lib/unsureAnswer';
 import { fetchWithTimeout, noWebPages } from '@/lib/url';
-import { closePhone, connectionOf, isOpen, nobodysPhone, phoneOf, type Phone } from '@/offline';
+import {
+  askedInVain,
+  closePhone,
+  connectionOf,
+  isOpen,
+  nobodysPhone,
+  phoneOf,
+  type Phone,
+} from '@/offline';
 
 import { LEVEL_HEADERS, setAppTooOld } from './appVersion';
 import { createSessionStore, provenFetch } from './session-store';
@@ -84,6 +92,15 @@ export function deviceName(): string {
 }
 
 const timeoutFetch = noWebPages(fetchWithTimeout(15000));
+/** For whoever is signed in: when a request can't get through, the library soon shows that it can't. */
+const ownFetch: typeof fetch = async (input, init) => {
+  try {
+    return await timeoutFetch(input, init);
+  } catch (error) {
+    askedInVain();
+    throw error;
+  }
+};
 const kept = createSessionStore(storage);
 
 /** What every request gets while the session has ended, without asking the server. */
@@ -225,7 +242,7 @@ export function SessionProvider({
       onUnauthorized: () => void sessionEnded(session),
       clock: session.phone.clock,
     };
-    if (!unproven) return clientFor(serverUrl, () => token, signedIn);
+    if (!unproven) return clientFor(serverUrl, () => token, signedIn, ownFetch);
     const prove = async () => {
       const me = await clientFor(serverUrl, () => token, signedIn).me();
       if (tokenRef.current !== token) throw new Error('Someone else can be signed in by now.');
@@ -236,7 +253,7 @@ export function SessionProvider({
       await kept.signedIn({ serverUrl, token, user });
       if (tokenRef.current === token) begin({ serverUrl, token, user });
     };
-    return clientFor(serverUrl, () => token, signedIn, provenFetch(prove, timeoutFetch));
+    return clientFor(serverUrl, () => token, signedIn, provenFetch(prove, ownFetch));
   }, [session, sessionEnded, begin]);
 
   const setServerUrl = useCallback(async (url: string, name?: string) => {

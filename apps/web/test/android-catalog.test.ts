@@ -194,6 +194,21 @@ describe('the library on the phone', () => {
     expect(w.here).toHaveLength(4);
   });
 
+  it('isn’t asked for again at once when it couldn’t be had, whatever asks', async () => {
+    titled('ishmael', 'moby');
+    const server = w.of('ishmael');
+    w.start('ishmael');
+    await soon();
+    const asked = vi.spyOn(server, 'libraryCatalog').mockImplementation(() => {
+      // (As the app does with every request that fails.)
+      w.phone.catalog.refreshNow();
+      return Promise.reject(offline());
+    });
+    w.phone.catalog.refreshNow();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
   it('is asked for again by itself after it couldn’t be had, and no more after that', async () => {
     titled('ishmael', 'moby');
     w.of('ishmael').down = offline;

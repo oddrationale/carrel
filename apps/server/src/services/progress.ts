@@ -59,8 +59,13 @@ export async function putProgress(
       values (${ctx.viewer.userId}::uuid, ${editionId}::uuid, ${tx.json(locator as never)}, ${req.fraction}, ${req.label}, ${at}, now(), ${req.device ?? device ?? null})
       on conflict (user_id, edition_id) do update set locator = excluded.locator, fraction = excluded.fraction,
         label = excluded.label, updated_at = excluded.updated_at, server_updated_at = now(), device = excluded.device
+      where progress.updated_at <= excluded.updated_at
       returning *`;
-    result = row;
+    // Two first writes can both miss the row in the SELECT above. The upsert also checks its time.
+    [result] = row
+      ? [row]
+      : await tx<Row[]>`
+      select * from progress p where p.edition_id = ${editionId}::uuid and ${ownPlace(ctx, 'p')}`;
   });
   void publish(
     sql,

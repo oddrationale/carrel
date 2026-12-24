@@ -463,6 +463,47 @@ describe('the place', () => {
     expect(body.locator.audioMs).toBe(20_000);
     expect(Math.abs(Date.parse(body.clientUpdatedAt) - heard)).toBeLessThan(5_000);
   });
+
+  it('sends the latest place at pagehide even while a foreground save is still in flight', async () => {
+    const audio = await start(ANDROID);
+    let finish!: (response: Response) => void;
+    request.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    current(audio).at(20);
+    const old = audio.save(true);
+    try {
+      current(audio).at(25);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(puts()).toHaveLength(2);
+      expect(puts()[1][1]?.keepalive).toBe(true);
+      expect(remote?.locator.audioMs).toBe(25_000);
+    } finally {
+      finish(Response.json(null));
+      await old;
+    }
+  });
+
+  it('retries the next account’s save without carrying an offline seek through sign-out', async () => {
+    vi.useFakeTimers();
+    const audio = await start(ANDROID);
+    current(audio).at(20);
+    disconnect(false);
+    await audio.save(true); // Queues a timer.
+    audio.seek(125_000);
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.advanceTimersByTimeAsync(0);
+    audio.close(false);
+    reachable = true;
+    await audio.load('ed');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(audio.getSnapshot().positionMs).toBe(0);
+    current(audio).at(5);
+    request.mockRejectedValueOnce(new TypeError('offline'));
+    await audio.save(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(remote?.locator.audioMs).toBe(5_000);
+    const last = puts().at(-1)?.[1];
+    expect(JSON.parse(last?.body as string).locator.audioMs).toBe(5_000);
+  });
 });
 
 describe('a dropped stream', () => {
@@ -525,6 +566,25 @@ describe('a dropped stream', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(el.currentTime).toBe(73.123);
     expect(remote?.locator.audioMs).toBe(73_123);
+  });
+
+  it('recognizes its own saved offline seek when the restarted stream drops again', async () => {
+    const audio = await start(ANDROID);
+    const el = current(audio);
+    el.at(23);
+    disconnect();
+    el.fail();
+    await vi.advanceTimersByTimeAsync(5000);
+    audio.seek(153_123);
+    reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(remote?.locator.audioMs).toBe(153_123);
+    disconnect();
+    el.fail();
+    reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(el.currentTime).toBe(53.123);
+    expect(audio.getSnapshot()).toMatchObject({ playing: true, error: null });
   });
 
   it('opens a part interrupted at its start and still saves the true end of the book', async () => {

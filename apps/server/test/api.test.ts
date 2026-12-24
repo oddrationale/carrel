@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vite-plus/test';
 import { strToU8, zipSync } from 'fflate';
 import postgres from 'postgres';
 import {
@@ -388,7 +388,24 @@ describe('API smoke test', () => {
     expect((await put(ebookId, 0.1, '2026-01-01T09:00:00Z')).json.fraction).toBe(0.2); // stale write ignored
     expect((await call('GET', `/api/v1/progress/${ebookId}`)).json.fraction).toBe(0.2);
     expect((await call('GET', `/api/v1/progress/${audioId}`)).json).toBeNull();
-    await put(audioId, 0.8, '2026-01-01T10:05:00Z', { audioMs: 3200 });
+    // Hold the first insert open while an earlier place also tries to insert.
+    let earlier!: ReturnType<typeof put>;
+    await ctx.sql.begin(async (tx) => {
+      await tx`insert into progress (user_id, edition_id, locator, fraction, label, updated_at)
+        values ((select id from users where role = 'owner'), ${audioId}::uuid,
+          ${tx.json({ editionId: audioId, audioMs: 3200 })}, 0.8, 'Chapter 1',
+          '2026-01-01T10:05:00Z')`;
+      earlier = put(audioId, 0.25, '2026-01-01T10:02:00Z', { audioMs: 1000 });
+      await vi.waitFor(
+        async () => {
+          expect(
+            await tx`select 1 from pg_stat_activity a where pg_backend_pid() = any(pg_blocking_pids(a.pid))`,
+          ).toHaveLength(1);
+        },
+        { timeout: 10_000 },
+      );
+    });
+    expect((await earlier).json).toMatchObject({ fraction: 0.8, locator: { audioMs: 3200 } });
     const d = await call('GET', `/api/v1/books/${bookId}`);
     expect(d.json.reading.fraction).toBe(0.2);
     expect(d.json.listening.fraction).toBe(0.8);

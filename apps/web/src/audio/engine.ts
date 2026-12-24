@@ -52,6 +52,13 @@ const PREPARE_SEC = 60;
 /** iOS, with the screen locked: start the next file this long before the current one ends. */
 const OVERLAP_SEC = 0.4;
 
+type PendingPlace = {
+  body: PutProgressRequest;
+  bookId?: string;
+  refresh: boolean;
+  compareAfter: number | null;
+};
+
 function readRate(): number {
   const r = Number(localStorage.getItem(RATE_KEY));
   return r >= 0.5 && r <= 3 ? r : 1;
@@ -100,11 +107,9 @@ class AudioEngine {
   private lastSavedAt = 0;
   private lastSavedMs = -1;
   private placeChanged = false;
-  private pendingPlaces = new Map<
-    string,
-    { body: PutProgressRequest; bookId?: string; refresh: boolean; compareAfter: number | null }
-  >();
+  private pendingPlaces = new Map<string, PendingPlace>();
   private saving = new Map<string, Promise<void>>();
+  private placeSession = 0;
   /** When the place last changed: a save that comes late mustn't pass for a newer place. */
   private movedAt = Date.now();
   private sleepTimer: number | undefined;
@@ -394,8 +399,11 @@ class AudioEngine {
   close(save = true) {
     if (save) void this.save(true);
     else {
+      this.placeSession++;
       this.pendingPlaces.clear();
+      this.saving.clear();
       window.clearTimeout(this.placeRetryTimer);
+      this.placeRetryTimer = undefined;
     }
     this.cancelRecovery();
     window.clearTimeout(this.saveTimer);
@@ -539,7 +547,8 @@ class AudioEngine {
     try {
       await this.el.play();
     } catch (err) {
-      if (source !== this.source || !this.wantsToPlay || this.recovery?.probe) return;
+      if (source !== this.source || !this.wantsToPlay || this.fetching || this.recovery?.probe)
+        return;
       switch ((err as Error)?.name) {
         case 'AbortError':
           break;
@@ -666,7 +675,7 @@ class AudioEngine {
       if (this.sleepExpired()) return this.pauseForSleep();
       this.capturePlace(true);
       // Send the interrupted place with its original time. A writer that won the race is returned.
-      await this.sendPlace(editionId, false, probe.signal, { progress });
+      await this.sendPlace(editionId, probe.signal, { progress });
       if (r !== this.recovery || probe.signal.aborted) return;
       if (this.sleepExpired()) return this.pauseForSleep();
       // A seek may have changed the track while the probe was running.
@@ -908,8 +917,9 @@ class AudioEngine {
     if (navigator.onLine === false) return;
     await Promise.all(
       [...this.pendingPlaces.keys()].map(async (id) => {
+        if (unloading) return this.sendKeepalivePlace(id).catch(() => this.retryPlaces());
         if (id === this.snap.editionId && this.recovery) return;
-        await this.sendPlace(id, unloading).catch(() => this.retryPlaces());
+        await this.sendPlace(id).catch(() => this.retryPlaces());
       }),
     );
   }
@@ -956,19 +966,20 @@ class AudioEngine {
 
   private async sendPlace(
     editionId: string,
-    unloading: boolean,
     signal?: AbortSignal,
     checked?: { progress: Progress | null },
   ) {
+    const session = this.placeSession;
     let inFlight: Promise<void> | undefined;
     while ((inFlight = this.saving.get(editionId))) {
       await inFlight.catch(() => {});
       signal?.throwIfAborted();
+      if (session !== this.placeSession) return;
     }
     const pending = this.pendingPlaces.get(editionId);
     if (!pending) return;
     const send = async () => {
-      const { body, bookId, refresh, compareAfter } = pending;
+      const { bookId, refresh, compareAfter } = pending;
       try {
         const timeout = signal ?? AbortSignal.timeout(STALL_MS);
         if (compareAfter !== null) {
@@ -976,21 +987,8 @@ class AudioEngine {
           if (this.pendingPlaces.get(editionId) !== pending) return;
           if (this.takenOver(remote, compareAfter)) return;
         }
-        // With the screen locked the page may sleep at any moment: this request outlives it.
-        const res = await fetch(this.placeUrl(editionId), {
-          method: 'PUT',
-          credentials: 'include',
-          keepalive: unloading || document.hidden,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: timeout,
-        });
-        if (!res.ok) throw new ApiError(res.status, 'progress', 'Reading place unavailable.');
-        const result: Progress | null = unloading ? null : await res.json();
-        if (this.pendingPlaces.get(editionId) === pending) this.pendingPlaces.delete(editionId);
-        if (result && compareAfter !== null)
-          this.takenOver(result, Date.parse(body.clientUpdatedAt));
-        if (refresh && bookId && !unloading) {
+        await this.writePlace(editionId, pending, document.hidden, timeout);
+        if (session === this.placeSession && refresh && bookId) {
           void queryClient.invalidateQueries({ queryKey: qk.book(bookId) });
           void queryClient.invalidateQueries({ queryKey: qk.home });
         }
@@ -1002,7 +1000,12 @@ class AudioEngine {
           err.status !== 429
         ) {
           if (this.pendingPlaces.get(editionId) === pending) this.pendingPlaces.delete(editionId);
-          if (err.status === 401 && this.snap.editionId === editionId) this.stopWithError(SIGN_IN);
+          if (
+            err.status === 401 &&
+            session === this.placeSession &&
+            this.snap.editionId === editionId
+          )
+            this.stopWithError(SIGN_IN);
         }
         throw err;
       }
@@ -1012,10 +1015,49 @@ class AudioEngine {
     try {
       await job;
     } finally {
-      this.saving.delete(editionId);
+      if (this.saving.get(editionId) === job) this.saving.delete(editionId);
       if (this.pendingPlaces.get(editionId) && this.pendingPlaces.get(editionId) !== pending)
         this.retryPlaces();
     }
+  }
+
+  private async sendKeepalivePlace(editionId: string) {
+    const pending = this.pendingPlaces.get(editionId);
+    if (!pending) return;
+    // Dispatch before pagehide returns, even if a foreground write is still pending.
+    // Preserve a place another device saved during the outage without waiting for a GET here.
+    await this.writePlace(editionId, pending, true);
+  }
+
+  private async writePlace(
+    editionId: string,
+    pending: PendingPlace,
+    keepalive: boolean,
+    signal?: AbortSignal,
+  ) {
+    const session = this.placeSession;
+    const { body, compareAfter } = pending;
+    const at = Date.parse(body.clientUpdatedAt);
+    const writtenAt = !signal && compareAfter !== null ? Math.min(compareAfter, at) : at;
+    const res = await fetch(this.placeUrl(editionId), {
+      method: 'PUT',
+      credentials: 'include',
+      keepalive,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, clientUpdatedAt: new Date(writtenAt).toISOString() }),
+      signal,
+    });
+    if (!res.ok) throw new ApiError(res.status, 'progress', 'Reading place unavailable.');
+    const result: Progress | null = await res.json();
+    if (session !== this.placeSession) return;
+    const latest = this.pendingPlaces.get(editionId);
+    if (!latest) return;
+    if (latest === pending) this.pendingPlaces.delete(editionId);
+    if (compareAfter === null || !result || this.takenOver(result, writtenAt)) return;
+    if (latest.compareAfter !== null)
+      latest.compareAfter = Math.max(writtenAt, latest.compareAfter);
+    if (this.snap.editionId === editionId && this.interruptedAt !== null)
+      this.interruptedAt = Math.max(writtenAt, this.interruptedAt);
   }
 
   // ------------------------------------------------------------------ media session

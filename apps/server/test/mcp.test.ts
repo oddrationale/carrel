@@ -840,7 +840,7 @@ describe('writing over MCP', () => {
     const t = await ok(client, 'add_book', {
       upload_ids: [await upload(link, f('emma.epub'))],
     });
-    expect(t).toContain('Added a new book:\n- “Emma” by Jane Austen · ebook');
+    expect(t).toMatch(/Added a new book:\n\[\w{8}\] “Emma” by Jane Austen · ebook/);
     const emma = await idIn(ctx.sql, 'book', t);
     const b = (await call('GET', `/api/v1/books/${emma}`)).json;
     expect(b.year).toBeUndefined(); // Calibre’s "unknown date"
@@ -861,7 +861,7 @@ describe('writing over MCP', () => {
       upload_ids: [await upload(link, f('emma.mp3'))],
     });
     expect(joined).toContain('already in the library, so the file was added to it');
-    expect(joined).toContain(`book_id: ${short(emma)}`);
+    expect(joined).toContain(`[${short(emma)}] “Emma”`);
     // Another copy of the ebook joins too, and says so.
     makeEpub(f('emma2.epub'), { title: 'Emma', date: '1815' });
     const copy = await ok(client, 'add_book', {
@@ -927,9 +927,7 @@ describe('writing over MCP', () => {
     const jobId = /job_id: (\S+)/.exec(t)![1]!;
     await runLibraryJob(system(ctx), jobId);
     const done = await ok(client, 'job_status', { job_id: jobId });
-    expect(done).toMatch(
-      /Added a new book:\n- “Lady Susan” by Jane Austen · audiobook .*book_id: /,
-    );
+    expect(done).toMatch(/Added a new book:\n\[\w{8}\] “Lady Susan” by Jane Austen · audiobook/);
     // Finished but not marked so: running it again doesn’t add it twice.
     await ctx.sql`update jobs set status = 'queued' where id = ${jobId}::uuid`;
     await runLibraryJob(system(ctx), jobId);
@@ -989,7 +987,7 @@ describe('writing over MCP', () => {
     await runScan(system(ctx), jobId, null);
     const done = await ok(client, 'job_status', { job_id: jobId });
     expect(done).toMatch(
-      /Added 1 item:\n- “Sanditon” by Jane Austen .*book_id: \S+ · new edition_id: /,
+      /Added 1 item:\n\[\w{8}\] “Sanditon” by Jane Austen .* · new edition_id: /,
     );
     expect(done).toContain('1 file couldn’t be read');
   });

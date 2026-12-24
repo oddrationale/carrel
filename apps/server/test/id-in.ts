@@ -5,7 +5,10 @@ const TABLES = { book: 'books', edition: 'editions', shelf: 'shelves', item: 'de
 
 /** The first id of this kind that the text gives. */
 export async function idIn(sql: postgres.Sql, kind: keyof typeof TABLES, text: string) {
-  const short = new RegExp(`\\b${kind}_id: ([0-9a-f-]+)`).exec(text)?.[1];
+  // (Books have it in front.)
+  const short =
+    new RegExp(`\\b${kind}_id: ([0-9a-f-]+)`).exec(text)?.[1] ??
+    (kind === 'book' ? /^\[([0-9a-f-]+)\] /m.exec(text)?.[1] : undefined);
   if (!short) throw new Error(`No ${kind}_id in: ${text}`);
   const rows = await sql<{ id: string }[]>`
     select id from ${sql(TABLES[kind])} where id::text like ${`${short}%`}`;

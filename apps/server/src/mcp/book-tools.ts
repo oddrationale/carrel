@@ -10,7 +10,6 @@ import { listNeedsLook, resolveNeedsLook, type OpenLook } from '../services/cata
 import { removeEdition, removeReplacedAudio } from '../services/editions.js';
 import type { How, Together } from '../services/effects.js';
 import { stopLibraryJob } from '../services/library-jobs.js';
-import { appLink } from '../services/text.js';
 import {
   deleteFromTrash,
   listTrash,
@@ -29,10 +28,10 @@ import {
   askAboutJoining,
   byline,
   mustAgree,
-  takenOutAgain,
+  toUndoJoining,
 } from './agree.js';
 import { fullReadTool, noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
-import { bookLine, count, editionLine, plain, quoted } from './format.js';
+import { bookLine, count, editionLine, moreFrom, plain, quoted } from './format.js';
 import { idOf } from './ids.js';
 import { bookId, anId } from './read-tools.js';
 
@@ -84,7 +83,7 @@ export function registerBookTools(env: ToolEnv) {
       description:
         'The books in the user’s trash, the last deleted first, and when each is deleted for good.',
       input: z.object({
-        limit: z.number().int().min(1).max(200).default(50),
+        limit: z.number().int().min(1).max(200).default(25),
         offset: z.number().int().min(0).default(0).describe('Skip this many (for the next page)'),
       }),
     },
@@ -99,7 +98,7 @@ export function registerBookTools(env: ToolEnv) {
           (b) =>
             `${bookLine(b)} · deleted ${b.trashedAt.slice(0, 10)}${b.deleteAfter ? ` · deleted for good after ${b.deleteAfter.slice(0, 10)}` : ''}`,
         ),
-        end < items.length ? `More with offset ${end}.` : '',
+        moreFrom(end, items.length),
       ]
         .filter(Boolean)
         .join('\n');
@@ -338,10 +337,10 @@ export function registerBookTools(env: ToolEnv) {
         into.id,
         shelves,
       );
-      const said = ['Moved.', ...shelves, takenOutAgain(into)].join('\n');
+      const said = ['Joined into one book.', ...shelves, toUndoJoining].join('\n');
       const b = await bookNow(ctx, into.id);
       if (!b) return said;
-      return `${said}\n${b.editions.map((e) => editionLine(e, b)).join('\n')}\nIn the app: ${appLink.book(ctx, b.id)}`;
+      return `${said}\n${b.editions.map((e) => editionLine(e, b)).join('\n')}`;
     },
   );
 

@@ -3,7 +3,6 @@ import type { BookSummary, Edition } from '@carrel/shared';
 import type { PersonCtx } from '../services/context.js';
 import { getEdition, summariesByIds } from '../services/books.js';
 import type { LibraryResult } from '../services/library-jobs.js';
-import { appLink } from '../services/text.js';
 import type { AddedUnit } from '../worker/import.js';
 import type { ScanResult } from '../worker/index.js';
 import { chaptersCode } from './agree.js';
@@ -69,7 +68,6 @@ export async function addedText(ctx: PersonCtx, r: LibraryResult): Promise<strin
       ...(await doubts(ctx, r.book)),
     );
   lines.push(...[whoSees(book, e), await laterChapters(ctx, r, e)].filter(Boolean));
-  if (book) lines.push(`In the app: ${appLink.book(ctx, book.id)}`);
   return lines.join('\n');
 }
 

@@ -39,13 +39,18 @@ export const sharingOf = (b: BookSummary): string =>
       ? 'the user shares it with everyone on this server'
       : '';
 
+/** `[book_id] “Title” by Author · …`: the id in front, without its name, since lists have many. `bookId` says so. */
 export function bookLine(b: BookSummary): string {
   const kinds = [b.hasEbook && 'ebook', b.hasAudiobook && 'audiobook'].filter(Boolean).join(' + ');
   const place = b.progress
     ? ` · ${b.progress.kind === 'ebook' ? 'reading' : 'listening'}, ${percent(b.progress.fraction)} (${plain(b.progress.label)})`
     : '';
-  return `- ${quoted(b.title)} by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place}${sharingOf(b) ? ` · ${sharingOf(b)}` : ''} · book_id: ${idOf('book', b.id)}`;
+  return `[${idOf('book', b.id)}] ${quoted(b.title)} by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''} · ${kinds}${place}${sharingOf(b) ? ` · ${sharingOf(b)}` : ''}`;
 }
+
+/** The last line of a list that has more. */
+export const moreFrom = (end: number, total: number): string =>
+  end < total ? `${count(total - end, 'more', 'more')}: call again with offset=${end}.` : '';
 
 /** Shelves, and which library they are in. */
 export function shelfLines(shelves: Shelf[]): string {

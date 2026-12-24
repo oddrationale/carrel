@@ -64,7 +64,7 @@ import {
   mustAgree,
   named,
   STAYS_WITH_THEM,
-  takenOutAgain,
+  toUndoJoining,
   which,
 } from './agree.js';
 import { bookLine, count, editionLine, kindLabel, plain, quoted } from './format.js';
@@ -196,7 +196,7 @@ export function registerWriteTools(env: ToolEnv) {
         `Added ${count(ids.length, 'card')} to ${book}.${skipped ? ` Skipped ${skipped} already in the deck.` : ''}`,
         `${count(deck.total, 'card')} in the deck, ${deck.due} due today.`,
         `View the deck: ${appLink.deck(ctx, deck.id)}`,
-        ids.length ? `card_ids: ${ids.join(', ')}` : '',
+        ids.length ? `card_ids: ${ids.map((id) => idOf('card', id)).join(', ')}` : '',
       ]
         .filter(Boolean)
         .join('\n');
@@ -630,9 +630,8 @@ export function registerWriteTools(env: ToolEnv) {
         'Moved.',
         ...keptFromOthers(b),
         ...shelves,
-        takenOutAgain(b),
+        toUndoJoining,
         ...b.editions.map((e) => editionLine(e, b)),
-        `In the app: ${appLink.book(ctx, b.id)}`,
       ].join('\n');
     },
   );
@@ -654,7 +653,7 @@ export function registerWriteTools(env: ToolEnv) {
         if (q) mustAgree(env, 'separate_edition', a.code, q);
       });
       await noteChange(env, 'separate_edition', `Made ${byline(b)} a book of its own`, b.id);
-      return `Done.\n${bookLine(b)}\nIn the app: ${appLink.book(ctx, b.id)}`;
+      return `Done.\n${bookLine(b)}`;
     },
   );
 
@@ -700,13 +699,7 @@ export function registerWriteTools(env: ToolEnv) {
     await noteChange(env, tool, summary, id);
     const e = await getEdition(ctx, r.editionId);
     const [book] = await summariesByIds(ctx, [id]);
-    return [
-      `${summary}.`,
-      editionLine(e),
-      whoSees(book, e),
-      await laterChapters(ctx, r, e),
-      `In the app: ${appLink.book(ctx, id)}`,
-    ]
+    return [`${summary}.`, editionLine(e), whoSees(book, e), await laterChapters(ctx, r, e)]
       .filter(Boolean)
       .join('\n');
   };
@@ -980,7 +973,7 @@ export function registerWriteTools(env: ToolEnv) {
       });
       await discardUpload(ctx, a.upload_id);
       await noteChange(env, 'add_read_along', 'Added read-along', d.bookId);
-      return `Added read-along with ${count(doc.spans.length, 'span')} (version ${d.version}).\nIn the app: ${appLink.book(ctx, d.bookId)}`;
+      return `Added read-along with ${count(doc.spans.length, 'span')} (version ${d.version}).`;
     },
   );
 

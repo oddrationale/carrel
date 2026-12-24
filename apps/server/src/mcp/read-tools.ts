@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BooksOf, BookSort, type DerivedItem } from '@carrel/shared';
+import { BooksOf, BookSort, type Card, type DerivedItem } from '@carrel/shared';
 import {
   apartFromBook,
   audiobookChapters,
@@ -35,6 +35,7 @@ import {
   kindLabel,
   madeLine,
   othersMadeLine,
+  moreFrom,
   percent,
   plain,
   plainSnippet,
@@ -46,9 +47,7 @@ import { workStatus } from './tasks.js';
 
 /** An id as a tool gave it, nearly always a short one: see ids.ts, which checks it. */
 export const anId = z.string();
-export const bookId = anId.describe(
-  'A book_id from list_books, search_library or library_overview',
-);
+export const bookId = anId.describe('A book’s id: what lists have in [brackets] before its title');
 const offset = z.number().int().min(0).default(0).describe('Skip this many (for the next page)');
 
 /** The furthest place reached in a book, 0..1. Excerpts and adaptations don't count. */
@@ -67,6 +66,16 @@ const placeNote = (furthest: number) =>
 /** A little past the saved place still counts as read: it is where the page or the sentence ends. */
 const MARGIN = 0.005;
 const past = (at: number, furthest: number) => furthest < 0.98 && at > furthest + MARGIN;
+
+/** When a card comes up. (How many new ones a day the user wants is in the count of those due.) */
+const whenDue = (c: Card) =>
+  c.suspended
+    ? 'suspended'
+    : c.state === 'new'
+      ? 'new'
+      : Date.parse(c.due) <= Date.now()
+        ? 'due now'
+        : `not due until ${c.due.slice(0, 10)}`;
 
 /** A link into the app. */
 const inApp = (link: string) => `In the app: ${link}`;
@@ -89,12 +98,14 @@ export function registerReadTools(env: ToolEnv) {
         studySummary(ctx),
         listShelves(ctx),
       ]);
+      const here = new Set(home.continue.map((b) => b.id));
+      const fresh = home.recentlyAdded.filter((b) => !here.has(b.id)).slice(0, 5);
       return [
         `${count(home.total, 'book')} in the library${home.total > home.ownCount! ? `, ${home.total - home.ownCount!} of them shared by other people` : ''}.`,
         home.continue.length
           ? `\nReading or listening now:\n${home.continue.map(bookLine).join('\n')}`
           : '\nNothing in progress.',
-        `\nRecently added:\n${home.recentlyAdded.slice(0, 8).map(bookLine).join('\n') || 'Nothing yet.'}`,
+        `\nRecently added:\n${fresh.map(bookLine).join('\n') || 'Nothing yet.'}`,
         `\nFlashcards due today: ${study.due}`,
         shelves.length ? `\n${shelfLines(shelves)}` : '',
       ]
@@ -119,7 +130,7 @@ export function registerReadTools(env: ToolEnv) {
           'mine: only the user’s own books; shared: only those everyone on the server sees',
         ),
         sort: BookSort.default('title'),
-        limit: z.number().int().min(1).max(100).default(50),
+        limit: z.number().int().min(1).max(100).default(25),
         offset,
       }),
     },
@@ -137,7 +148,7 @@ export function registerReadTools(env: ToolEnv) {
       const end = a.offset + r.items.length;
       return `${count(r.total, 'book')}${r.total > r.items.length ? `, showing ${a.offset + 1}–${end}` : ''}:\n${r.items
         .map(bookLine)
-        .join('\n')}${end < r.total ? `\nMore: call again with offset=${end}.` : ''}`;
+        .join('\n')}\n${moreFrom(end, r.total)}`.trim();
     },
   );
 
@@ -283,7 +294,7 @@ export function registerReadTools(env: ToolEnv) {
         `Chapters of ${editionLine(e)}`,
         placeNote(furthest),
         ...(apart ? [apartNote(apart)] : []),
-        'These numbers count every section, front matter included. Use them in tool calls; call chapters by their names with the user.\n',
+        'The numbers are for tool calls and count every section. With the user, call chapters by their names.\n',
         ...chapters.map(
           (c) =>
             `${c.index}. ${plain(c.label) || '(untitled section)'} · ${count(c.characters, 'character')}, ${count(c.paragraphs, 'paragraph')}` +
@@ -404,7 +415,7 @@ export function registerReadTools(env: ToolEnv) {
           );
         }
         const end = a.offset + r.passages.length;
-        if (end < total) out.push(`More: call again with offset=${end}.`);
+        out.push(moreFrom(end, total));
       }
       return out.join('\n');
     },
@@ -495,7 +506,7 @@ export function registerReadTools(env: ToolEnv) {
         'The flashcards of one book, so new cards don’t repeat them and existing ones can be improved.',
       input: z.object({
         book_id: bookId,
-        limit: z.number().int().min(1).max(200).default(100),
+        limit: z.number().int().min(1).max(200).default(25),
         offset,
       }),
     },
@@ -504,12 +515,12 @@ export function registerReadTools(env: ToolEnv) {
       const page = cards.slice(a.offset, a.offset + a.limit);
       const end = a.offset + page.length;
       return [
-        `${quoted(deck.bookTitle ?? deck.title)}: ${count(deck.total, 'card')}, ${deck.due} due today. ${appLink.deck(ctx, deck.id)}`,
+        `${quoted(deck.bookTitle ?? deck.title)}: ${count(deck.total, 'card')}, ${deck.due} due today. Each has its card_id in front. ${appLink.deck(ctx, deck.id)}`,
         ...page.map(
           (c) =>
-            `- Q: ${c.question}\n  A: ${c.answer}\n  ${[c.source && plain(c.source.label), c.state, c.suspended ? 'suspended' : ''].filter(Boolean).join(' · ')} · card_id: ${idOf('card', c.id)}`,
+            `[${idOf('card', c.id)}] ${c.question}\n  → ${c.answer}\n  ${[c.source && plain(c.source.label), whenDue(c)].filter(Boolean).join(' · ')}`,
         ),
-        end < cards.length ? `More: call again with offset=${end}.` : '',
+        moreFrom(end, cards.length),
       ]
         .filter(Boolean)
         .join('\n');

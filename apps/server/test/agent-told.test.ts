@@ -533,7 +533,7 @@ describe('moving books into another', () => {
     await says('add_cards', { book_id: own, cards: [{ question: 'Who?', answer: 'Pip' }] });
     const said = await says('move_into_book', { book_id: library.book, from_book_ids: [own] });
     expect(said).toContain(
-      `The notes made only from that file go with it. Other notes and the flashcards stay with “${MARK} Nights”, and the book is on no shelf then.`,
+      'To undo it: separate_edition. The flashcards, notes about more than that file and places on shelves don’t go back with it.',
     );
     const e = (await editionsFor(asOwner, library.book)).find((x) => x.title === 'Own');
     const out = await idIn(ctx.sql, 'book', await says('separate_edition', { edition_id: e.id }));

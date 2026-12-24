@@ -15,7 +15,10 @@ import {
   startWorld,
   stopWorld,
   use,
+  useAgreed,
+  UUIDS,
 } from './access-world.js';
+import { TOOLS } from './access-samples.js';
 import type { TestPerson } from './people.js';
 
 beforeAll(() => startWorld('short_ids'));
@@ -137,6 +140,28 @@ describe('a short id', () => {
     const upload = await use(agent, 'add_book', { upload_ids: [randomUUID().slice(0, 8)] });
     expect(upload.text).toContain('isn’t valid');
   });
+});
+
+it('is in every answer, but for links, work and uploads', async () => {
+  for (const [name, sample] of Object.entries(TOOLS)) {
+    await reset();
+    agent = await connectAs(owner.writeToken);
+    const { text } = await useAgreed(agent, name, sample(library).args);
+    expect(text, name).not.toContain('\u0001');
+    expect(text.replace(/https?:\S+|job_id: \S+/g, '').match(UUIDS), `${name}: ${text}`).toBeNull();
+  }
+});
+
+it('keeps a list of 50 books short', async () => {
+  await ctx.sql`
+    insert into books (owner_id, title, sort_title, norm_title, folder, cover_color)
+    select ${owner.id}::uuid, 'The Clockmaker of Street ' || n, n, n, 'street-' || n, '#333' from generate_series(1, 60) n`;
+  const list = await says('list_books', { limit: 50 });
+  expect(list.match(/^\[[0-9a-f]{8}\] “/gm)).toHaveLength(50);
+  expect(list).toMatch(/\n\d+ more: call again with offset=50\.$/);
+  // (It was 5,100 characters with whole ids and their name in each line.)
+  expect(list.length).toBeLessThan(3300);
+  expect((await says('list_books')).match(/^\[/gm)).toHaveLength(25);
 });
 
 it('leaves a book’s own words alone', async () => {

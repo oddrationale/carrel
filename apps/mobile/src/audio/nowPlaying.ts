@@ -1,20 +1,31 @@
 import {
-  ApiError,
   splitEditions,
+  type AudioResponse,
   type BookDetail,
   type CarrelClient,
   type Chapter,
+  type Progress,
 } from '@carrel/client';
 import { useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
 
 import { KEYS, storage } from '../lib/storage';
+import type { Phone } from '../offline/phone';
 
 import { player } from './index';
-import type { PlayerState } from './types';
+import type { LoadOptions, PlayerState } from './types';
+
+/** Closer together than this, two places are the same. */
+const SAME_PLACE_MS = 5000;
+/** Farther than that since the last status: they went there. */
+const JUMP_MS = 4000;
 
 /**
  * What is loaded in the app-wide player, plus the listening-progress saver and the sleep timer.
- * Progress is saved as an `audioMs` locator every ~10 s while playing, on pause, on seek and at the end.
+ * Progress is saved as an `audioMs` locator every ~10 s while playing, on pause, on seek, at the next part, at
+ * the end and when the app goes to the background. First on the phone, then on the server (offline/phone.ts).
+ *
+ * An audiobook that is on the phone plays from there, without asking the server anything.
  */
 export interface NowPlayingBook {
   bookId: string;
@@ -43,29 +54,26 @@ interface Store {
 
 let store: Store = { book: null, sleep: { mode: 'off' } };
 const listeners = new Set<() => void>();
-let client: CarrelClient | null = null;
 let lastSavedAt = 0;
 let lastSavedMs = -1;
+let lastMs = 0;
 let wasPlaying = false;
 let lastChapter = -1;
+/** Of whoever this plays for. When it is closed, the player stops. */
+let phone: Phone | null = null;
+let leavePhone: (() => void) | null = null;
 let onSaved: (() => void) | null = null;
+/** Saved at a pause or a seek, so the screens should show it. */
+const toShow = new Set<string>();
 let savedRate = 1;
-let account = 0;
 let playbackLoad = 0;
 let sleepTimer: ReturnType<typeof setTimeout> | undefined;
 let sleepChapterEnd: number | undefined;
-let saveRetry: ReturnType<typeof setTimeout> | undefined;
-type ListeningPlace = {
-  body: PutProgressRequest;
-  client: CarrelClient;
-  notify: boolean;
-  interruptedAt?: number;
-};
-type Progress = Awaited<ReturnType<CarrelClient['putProgress']>>;
-type PutProgressRequest = Parameters<CarrelClient['putProgress']>[1];
-const pending = new Map<string, ListeningPlace>();
-const sending = new Map<string, Promise<Progress | undefined>>();
-const accepted = new Map<string, number>();
+/** While the files on the phone are playing: how to say that they aren't needed any more. */
+let release: (() => void) | null = null;
+/** The same audiobook from the phone, for when it streams and the connection goes. */
+let fromPhone: ((startAtMs: number, autoplay: boolean) => Promise<void>) | null = null;
+let onElsewhere: ((progress: Progress, goThere: () => void) => void) | null = null;
 
 storage
   .get(KEYS.playbackRate)
@@ -113,106 +121,93 @@ export function chapterAt(
   return { chapter: chapters[lo]!, index: lo };
 }
 
-async function save(state: PlayerState, notify: boolean, recovering = false) {
+/** A later place on another device, found while an audiobook from the phone plays. It stays where it is. */
+export function setOnListenedElsewhere(
+  fn: ((progress: Progress, goThere: () => void) => void) | null,
+) {
+  onElsewhere = fn;
+}
+
+/** Their places come from here now, and what plays ends with their sign-in. */
+function playFor(whose: Phone) {
+  if (phone === whose) return;
+  leavePhone?.();
+  phone = whose;
+  const stopTelling = whose.onPlaceSaved((progress) => {
+    if (toShow.delete(progress.editionId)) onSaved?.();
+  });
+  // (The place is kept by that too.)
+  const stopWaiting = whose.places.beforeEnd(() => void stopPlayback(false));
+  // (A player that waits says nothing more by itself.)
+  const stopWatching = whose.downloads.subscribe(() => goOnFromPhone(player.getState()));
+  leavePhone = () => {
+    stopTelling();
+    stopWatching();
+    stopWaiting();
+  };
+}
+
+/** Keeps where the player is on the phone. Returns whether that is worth sending. */
+function keep(state: PlayerState, notify: boolean): boolean {
   const b = store.book;
-  if (!b || !client || state.idle || !state.positionUpdatedAt) return;
+  if (!b || !phone || state.idle || !state.positionUpdatedAt) return false;
   const ms = Math.round(state.positionMs);
+  // (By the server's clock, as far as that is known.)
+  const since =
+    state.interruptedAt === undefined ? undefined : phone.momentAt(state.interruptedAt).at;
   if (ms !== lastSavedMs && (notify || Math.abs(ms - lastSavedMs) >= 500)) {
     lastSavedMs = ms;
     const duration = state.durationMs || b.durationMs || 1;
     const { chapter } = chapterAt(b.chapters, ms);
-    pending.set(b.editionId, {
-      client,
-      notify,
-      interruptedAt: state.interruptedAt,
-      body: {
+    phone.setInterrupted(b.editionId, since);
+    if (notify) toShow.add(b.editionId);
+    phone.places.keep(
+      {
         locator: { editionId: b.editionId, audioMs: ms },
         fraction: Math.max(0, Math.min(1, ms / duration)),
         label: chapter?.title ?? 'Audiobook',
-        clientUpdatedAt: new Date(state.positionUpdatedAt).toISOString(),
       },
-    });
-  }
-  const held = pending.get(b.editionId);
-  if (held) held.interruptedAt ??= state.interruptedAt;
-  if (state.reconnecting && !recovering) return;
+      phone.momentAt(state.positionUpdatedAt),
+    );
+  } else if (since !== undefined) phone.setInterrupted(b.editionId, since);
+  return true;
+}
+
+async function save(state: PlayerState, notify: boolean, recovering = false) {
+  const b = store.book;
+  if (!b || !keep(state, notify) || !phone) return null;
+  if (state.reconnecting && !recovering) return null;
   lastSavedAt = Date.now();
-  try {
-    return await sendPlace(b.editionId);
-  } catch (err) {
-    if (recovering) throw err;
-  }
-}
-
-function retryPlaces() {
-  if (saveRetry !== undefined || !pending.size) return;
-  saveRetry = setTimeout(() => {
-    saveRetry = undefined;
-    for (const id of pending.keys()) {
-      if (id !== store.book?.editionId || !player.getState().reconnecting)
-        void sendPlace(id).catch(() => {});
-    }
-  }, 15_000);
-}
-
-async function sendPlace(id: string) {
-  const session = account;
-  let ongoing: Promise<Progress | undefined> | undefined;
-  while ((ongoing = sending.get(id))) {
-    await ongoing.catch(() => {});
-    if (session !== account) return;
-  }
-  const place = pending.get(id);
-  if (!place) return;
-  const job = sendIfCurrent(id, place, session);
-  sending.set(id, job);
-  try {
-    const result = await job;
-    if (session !== account || !result) return;
-    if (pending.get(id) === place) pending.delete(id);
-    const at = Date.parse(place.body.clientUpdatedAt);
-    if (
-      Date.parse(result.updatedAt) === at &&
-      result.locator.audioMs === place.body.locator.audioMs
-    )
-      accepted.set(id, Math.max(at, accepted.get(id) ?? 0));
-    if (place.notify) onSaved?.();
-    return result;
-  } catch (err) {
-    if (
-      session === account &&
-      err instanceof ApiError &&
-      err.status >= 400 &&
-      err.status < 500 &&
-      err.status !== 429 &&
-      pending.get(id) === place
-    )
-      pending.delete(id);
-    throw err;
-  } finally {
-    if (sending.get(id) === job) sending.delete(id);
-    retryPlaces();
-  }
-}
-
-function isNewer(id: string, progress: Progress, since: number) {
-  return Date.parse(progress.updatedAt) > Math.max(since, accepted.get(id) ?? 0);
-}
-
-async function sendIfCurrent(id: string, place: ListeningPlace, session: number) {
-  if (place.interruptedAt !== undefined) {
-    const remote = await place.client.progress(id);
-    if (session !== account || pending.get(id) !== place) return;
-    if (remote && isNewer(id, remote, place.interruptedAt)) return remote;
-  }
-  return place.client.putProgress(id, place.body);
+  // (Without a connection this would ask every ten seconds. The keeper asks less and less often.)
+  if (!notify && phone.places.waiting) return null;
+  return phone.places.send(b.editionId);
 }
 
 export function saveListeningNow() {
   return save(player.getState(), true);
 }
 
+const keepNow = () => void keep(player.getState(), true);
+AppState.addEventListener('change', (state) => {
+  if (state !== 'active') void saveListeningNow();
+});
+
+/**
+ * A stream that has to wait goes on from the phone, once the whole audiobook is there: on a dead connection
+ * Android can take minutes to say so.
+ */
+function goOnFromPhone(s: PlayerState) {
+  const go = fromPhone;
+  if (!go || !store.book || !(s.waiting || s.reconnecting || s.error)) return;
+  if (!phone?.downloads.copy(store.book.editionId)?.audio) return;
+  fromPhone = null;
+  // (Not while the player is telling this.)
+  void Promise.resolve().then(() => go(s.positionMs, s.waiting).catch(() => {}));
+}
+
 player.subscribe((e) => {
+  // (The next status says where it is.)
+  if (e.type === 'trackChanged') lastSavedAt = 0;
   if (e.type !== 'state') return;
   const s = e.state;
   const b = store.book;
@@ -230,8 +225,11 @@ player.subscribe((e) => {
   }
   const paused = wasPlaying && !s.playing;
   wasPlaying = s.playing;
-  if (s.playing && Date.now() - lastSavedAt > 10_000) void save(s, false);
+  const went = Math.abs(s.positionMs - lastMs) > JUMP_MS;
+  lastMs = s.positionMs;
   if (paused || (!s.playing && !s.waiting && s.positionMs !== lastSavedMs)) void save(s, true);
+  else if (went || (s.playing && Date.now() - lastSavedAt > 10_000)) void save(s, false);
+  goOnFromPhone(s);
   // Sleep timer.
   const sl = store.sleep;
   if (
@@ -276,12 +274,25 @@ export function listenEdition(book: PlayableBook) {
   );
 }
 
+const audioMsOf = (p: Progress | null | undefined, durationMs: number) =>
+  p ? (p.locator.audioMs ?? Math.round(p.fraction * durationMs)) : undefined;
+
+/** The audiobook's files on this phone, if all of them are there. */
+function phoneCopy({ downloads }: Phone, editionId: string): AudioResponse | null {
+  const copy = downloads.copy(editionId);
+  if (!copy?.audio) return null;
+  const uris = new Map(copy.files.map((f) => [f.id, f.uri]));
+  const tracks = copy.audio.tracks.map((t) => ({ ...t, url: uris.get(t.fileId) ?? '' }));
+  return tracks.every((t) => t.url) ? { ...copy.audio, tracks } : null;
+}
+
 /**
  * Load a book's audiobook into the player (`editionId`, else `listenEdition`). Resumes from
  * `startAtMs`, else that edition's saved listening place. If it is already loaded, it only seeks/plays.
+ * The first argument is the session of whoever listens (useSession).
  */
 export async function playBook(
-  c: CarrelClient,
+  { client: c, phone: whose }: { client: CarrelClient; phone: Phone },
   book: PlayableBook,
   opts: { autoplay?: boolean; startAtMs?: number; editionId?: string } = {},
 ) {
@@ -289,7 +300,6 @@ export async function playBook(
     ? book.editions.find((e) => e.id === opts.editionId && e.kind === 'audiobook')
     : listenEdition(book);
   if (!edition) throw new Error('This book has no audiobook.');
-  client = c;
   const autoplay = opts.autoplay ?? true;
   // Already loaded: only seek/play. After a playback error, load it again (a new player).
   if (store.book?.editionId === edition.id && !player.getState().idle) {
@@ -299,9 +309,24 @@ export async function playBook(
     return;
   }
   const load = ++playbackLoad;
-  const stillLoaded = () => load === playbackLoad;
-  if (store.book && !player.getState().idle) await save(player.getState(), false);
-  if (!stillLoaded()) return;
+  const stillLoaded = () => load === playbackLoad && !whose.closed;
+  if (store.book && !player.getState().idle) void save(player.getState(), true);
+
+  const local = phoneCopy(whose, edition.id);
+  if (local) {
+    const known =
+      whose.lastPlace(edition.id) ??
+      (book.listening?.editionId === edition.id ? book.listening : null);
+    const startAtMs = opts.startAtMs ?? audioMsOf(known, local.durationMs) ?? 0;
+    const playing = open(whose, book, edition.id, local, whose.downloads.cover(book), {
+      startAtMs,
+      autoplay,
+    });
+    if (opts.startAtMs === undefined)
+      void lookElsewhere(c, whose, edition.id, stillLoaded, known, startAtMs);
+    return playing;
+  }
+
   const links = () =>
     Promise.all([
       c.audioLinks(edition.id),
@@ -309,23 +334,65 @@ export async function playBook(
     ]);
   const [[audio, artworkUrl], progress] = await Promise.all([
     links(),
-    opts.startAtMs === undefined ? c.progress(edition.id) : Promise.resolve(null),
+    opts.startAtMs === undefined ? whose.lookUpPlace(c, edition.id) : null,
   ]);
   if (!stillLoaded()) return;
-  const held = pending.get(edition.id);
-  const useHeld =
-    held?.client === c &&
-    (!progress ||
-      !isNewer(edition.id, progress, held.interruptedAt ?? Date.parse(held.body.clientUpdatedAt)));
   const startAtMs =
     opts.startAtMs ??
-    (useHeld ? held.body.locator.audioMs : undefined) ??
     progress?.locator.audioMs ??
     (book.listening?.editionId === edition.id ? book.listening.locator.audioMs : undefined) ??
     0;
+  const playing = open(whose, book, edition.id, audio, artworkUrl, {
+    startAtMs,
+    autoplay,
+    renew: async () => {
+      const [{ tracks }, cover] = await links();
+      if (stillLoaded() && store.book) set({ book: { ...store.book, artworkUrl: cover } });
+      return { tracks, artworkUrl: cover };
+    },
+    beforeReconnect: async (since, isCurrent) => {
+      // (If someone listened elsewhere since then, sending what waits here answers with that.)
+      const sent = await save(player.getState(), true, true);
+      if (!stillLoaded() || !isCurrent()) return;
+      const now = sent ?? (await c.progress(edition.id));
+      if (!stillLoaded() || !isCurrent()) return;
+      if (!now || !whose.isElsewhere(now, whose.momentAt(since).at)) return;
+      return (lastSavedMs = audioMsOf(now, audio.durationMs)!);
+    },
+  });
+  // Downloaded while it streams: then it goes on from the phone when the connection goes.
+  fromPhone = async (at, play) => {
+    const copy = phoneCopy(whose, edition.id);
+    if (!copy || !stillLoaded()) return;
+    const { sleep } = store;
+    const until = sleepChapterEnd;
+    keepNow();
+    playbackLoad++;
+    const going = open(whose, book, edition.id, copy, whose.downloads.cover(book), {
+      startAtMs: at,
+      autoplay: play,
+    });
+    setSleep(sleep);
+    sleepChapterEnd = until;
+    await going;
+  };
+  return playing;
+}
+
+/** Puts an audiobook in the player, in place of what was there. */
+function open(
+  whose: Phone,
+  book: PlayableBook,
+  editionId: string,
+  audio: AudioResponse,
+  artworkUrl: string | undefined,
+  opts: Pick<LoadOptions, 'autoplay' | 'renew' | 'beforeReconnect'> & { startAtMs: number },
+) {
+  const { startAtMs } = opts;
+  playFor(whose);
   const next: NowPlayingBook = {
     bookId: book.id,
-    editionId: edition.id,
+    editionId,
     title: book.title,
     author: book.authors.map((a) => a.name).join(', '),
     coverUrl: book.coverUrl,
@@ -345,11 +412,16 @@ export async function playBook(
   };
   lastChapter = -1;
   lastSavedMs = audio.durationMs && startAtMs >= audio.durationMs - 1000 ? 0 : startAtMs;
+  lastMs = lastSavedMs;
   lastSavedAt = Date.now();
+  fromPhone = null;
+  const before = release;
+  // (Streaming: `renew` gets new links.)
+  release = opts.renew ? null : whose.downloads.hold(editionId);
   setSleep({ mode: 'off' });
   set({ book: next });
   const { chapter } = chapterAt(next.chapters, startAtMs);
-  await player.load(
+  const loading = player.load(
     audio.tracks,
     {
       title: next.title,
@@ -357,35 +429,29 @@ export async function playBook(
       album: next.author,
       artworkUrl,
     },
-    {
-      startAtMs,
-      autoplay,
-      rate: savedRate,
-      renew: async () => {
-        const [{ tracks }, cover] = await links();
-        if (stillLoaded() && store.book) set({ book: { ...store.book, artworkUrl: cover } });
-        return { tracks, artworkUrl: cover };
-      },
-      beforeReconnect: async (since, isCurrent) => {
-        const stillHere = () => stillLoaded() && isCurrent();
-        const newer = (p: Progress | null | undefined) => {
-          if (!p || !isNewer(edition.id, p, since)) return;
-          pending.delete(edition.id);
-          const ms = p.locator.audioMs ?? Math.round(p.fraction * next.durationMs);
-          lastSavedMs = ms;
-          return ms;
-        };
-        await sending.get(edition.id)?.catch(() => {});
-        if (!stillHere()) return;
-        const remote = await c.progress(edition.id);
-        if (!stillHere()) return;
-        const elsewhere = newer(remote);
-        if (elsewhere !== undefined) return elsewhere;
-        const saved = await save(player.getState(), true, true);
-        if (stillHere()) return newer(saved);
-      },
-    },
+    { ...opts, rate: savedRate },
   );
+  before?.();
+  return loading;
+}
+
+/** An audiobook from the phone starts at the phone's place. The server can have a later one. */
+async function lookElsewhere(
+  c: CarrelClient,
+  whose: Phone,
+  editionId: string,
+  stillLoaded: () => boolean,
+  known: Progress | null,
+  startAtMs: number,
+) {
+  const there = await whose.lookUpPlace(c, editionId).catch(() => null);
+  if (!there || !stillLoaded() || !store.book) return;
+  if (!whose.isElsewhere(there, known ? Date.parse(known.updatedAt) : 0)) return;
+  const ms = audioMsOf(there, store.book.durationMs)!;
+  if (Math.abs(ms - startAtMs) < SAME_PLACE_MS) return;
+  onElsewhere?.(there, () => {
+    if (stillLoaded()) void player.seekTo(ms);
+  });
 }
 
 export function setRate(rate: number) {
@@ -410,21 +476,23 @@ function pauseForSleep() {
   player.pause();
 }
 
-/** Stop playback. A normal close leaves a failed save queued for this sign-in. */
-export async function stopPlayback(saveFirst = true) {
+/** The sign-in has ended, or the server has moved. What plays from the phone goes on. */
+export function stopStreaming() {
+  if (!release) void stopPlayback(false);
+  // (Nor does what is still being asked for.)
+  else playbackLoad++;
+}
+
+/** Stop playback. The place stays on the phone until the server has it. `sendIt`: now, and wait for that. */
+export async function stopPlayback(sendIt = true) {
   playbackLoad++;
-  const finalSave = saveFirst ? save(player.getState(), true, true).catch(() => {}) : undefined;
-  if (!saveFirst) {
-    account++;
-    clearTimeout(saveRetry);
-    saveRetry = undefined;
-    pending.clear();
-    sending.clear();
-    accepted.clear();
-    client = null;
-  }
+  const sent = sendIt ? save(player.getState(), true, true) : null;
+  if (!sendIt) keepNow();
   setSleep({ mode: 'off' });
   set({ book: null });
   player.unload();
-  await finalSave;
+  release?.();
+  release = null;
+  fromPhone = null;
+  await sent;
 }

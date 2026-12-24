@@ -68,7 +68,7 @@ export function useReadAlong({
   send: Send;
   ready: boolean;
 }) {
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const np = useNowPlaying();
   const loadedNarration =
     book &&
@@ -139,10 +139,13 @@ export function useReadAlong({
   const audioPlace = useCallback(
     async (audioId: string) => {
       if (np.book?.editionId === audioId && !player.getState().idle) return positionNow();
-      const saved = await client.progress(audioId).catch(() => null);
+      // (On this phone it starts at the phone's place, see playBook.)
+      const saved = phone.downloads.state(audioId)?.ready
+        ? phone.lastPlace(audioId)
+        : await phone.lookUpPlace(client, audioId).catch(() => null);
       return saved?.locator.audioMs ?? null;
     },
-    [client, np.book?.editionId],
+    [client, phone, np.book?.editionId],
   );
 
   /**
@@ -171,7 +174,8 @@ export function useReadAlong({
         setOn(true);
         const loaded = np.book?.editionId === audioEditionId && !player.getState().idle;
         if (from === 'audio') {
-          if (!loaded) await playBook(client, book, { editionId: audioEditionId, autoplay: true });
+          if (!loaded)
+            await playBook({ client, phone }, book, { editionId: audioEditionId, autoplay: true });
         } else {
           let startAtMs: number | undefined;
           let i: number | null = null;
@@ -190,7 +194,11 @@ export function useReadAlong({
             if (i === null) throw new Error('That part isn’t in the audiobook.');
             startAtMs = al.spans[i]!.startMs;
           }
-          await playBook(client, book, { editionId: audioEditionId, startAtMs, autoplay: true });
+          await playBook({ client, phone }, book, {
+            editionId: audioEditionId,
+            startAtMs,
+            autoplay: true,
+          });
           if (i !== null) highlight(i);
         }
       } catch (e) {
@@ -210,6 +218,7 @@ export function useReadAlong({
       audioEditionId,
       ready,
       client,
+      phone,
       ebookEditionId,
       send,
       np.book?.editionId,

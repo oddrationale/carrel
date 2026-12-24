@@ -76,7 +76,7 @@ AppState.addEventListener('change', (state) => {
 
 /** Which editions can be put on the phone. */
 export const downloadable = (book: BookDetail): Edition[] =>
-  splitEditions(book.editions).book.filter(readable);
+  splitEditions(book.editions).book.filter((e) => e.kind === 'audiobook' || readable(e));
 
 /** What a book takes on the phone, and how it stands. */
 export function onPhone(downloads: Downloads, book: Pick<BookDetail, 'editions'>) {

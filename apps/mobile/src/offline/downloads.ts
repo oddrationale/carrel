@@ -530,7 +530,10 @@ export function createDownloads({
         tag,
         signal: stop.signal,
         onProgress: () => {
-          if (!here() || now() - toldAt < TELL_MS) return;
+          if (!here()) return;
+          // The connection works: after the next drop it doesn't have to wait long.
+          pause = RETRY_MS;
+          if (now() - toldAt < TELL_MS) return;
           toldAt = now();
           changed();
         },

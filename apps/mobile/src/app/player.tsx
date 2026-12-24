@@ -434,9 +434,9 @@ export default function PlayerScreen() {
         ) : null}
         <Pressable
           accessibilityRole="button"
-          onPress={async () => {
+          onPress={() => {
             setSheet(null);
-            await stopPlayback();
+            void stopPlayback();
             router.back();
           }}
           className="min-h-14 flex-row items-center gap-4 px-6"

@@ -2,13 +2,16 @@
  * Ebooks that would take too much memory or time to read, and files that stop the worker: they are
  * refused with a plain message, and nothing else suffers.
  */
+import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vite-plus/test';
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
@@ -23,7 +26,7 @@ import {
 } from '../src/services/library-jobs.js';
 import { parseEpub } from '../src/worker/epub.js';
 import { forgetTries } from '../src/worker/import.js';
-import { PARSE_LIMITS, parseFile, TooBigError } from '../src/worker/parse.js';
+import { PARSE_LIMITS, parseFile, SPARE, TooBigError, waitingParser } from '../src/worker/parse.js';
 import { Zip, type ZipLimits } from '../src/worker/zip.js';
 
 const DB = 'carrel_ebook_limits_test';
@@ -171,6 +174,92 @@ describe('reading in a process of its own', () => {
     const e = await parseFile('epub', save('bad.epub', Buffer.from('nope'))).catch((e) => e);
     expect(e).toBeInstanceOf(Error);
     expect(e).not.toBeInstanceOf(TooBigError);
+  });
+});
+
+describe('the process that waits for the next book', () => {
+  const gone = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const small = () => save('one.epub', epub({ title: 'One' }));
+
+  it('reads one book, ends, and another takes its place', async () => {
+    const file = small();
+    await parseFile('epub', file);
+    const waiting = waitingParser()!;
+    expect(gone(waiting)).toBe(false);
+    expect((await parseFile('epub', file)).meta.title).toBe('One');
+    expect(gone(waiting)).toBe(true);
+    expect(waitingParser()).toBeDefined();
+    expect(waitingParser()).not.toBe(waiting);
+  });
+
+  it('holds its book to the same limits', async () => {
+    const file = save('long.epub', epub({ chapters: ['<p>word </p>'.repeat(200_000)] }));
+    const refused = async (l: Partial<typeof PARSE_LIMITS>) => {
+      const waiting = waitingParser()!;
+      await expect(parseFile('epub', file, { ...PARSE_LIMITS, ...l })).rejects.toThrow(TooBigError);
+      expect(gone(waiting)).toBe(true);
+    };
+    for (const l of [{ ms: 50 }, { result: 100 * KB }, { zip: SMALL }]) {
+      await parseFile('epub', small());
+      await refused(l);
+    }
+    // One that was started with less memory: the first refusal leaves one waiting for the second.
+    const memory = 60 * KB * KB;
+    await expect(parseFile('epub', file, { ...PARSE_LIMITS, memory })).rejects.toThrow(TooBigError);
+    await refused({ memory });
+  });
+
+  it('that the system stopped isn’t held against the next book', async () => {
+    const file = small();
+    await parseFile('epub', file);
+    process.kill(waitingParser()!, 'SIGKILL');
+    expect((await parseFile('epub', file)).meta.title).toBe('One');
+  });
+
+  it('ends when no book comes', async () => {
+    const { idleMs } = SPARE;
+    SPARE.idleMs = 100;
+    try {
+      await parseFile('epub', small());
+      const waiting = waitingParser()!;
+      await vi.waitFor(() => expect(gone(waiting)).toBe(true), { timeout: 5000 });
+      expect(waitingParser()).toBeUndefined();
+    } finally {
+      SPARE.idleMs = idleMs;
+    }
+  });
+
+  it('neither keeps the program from ending nor outlives it, and shutting down ends it', async () => {
+    const parser = JSON.stringify(new URL('../src/worker/parse.ts', import.meta.url).href);
+    const file = JSON.stringify(small());
+    const run = async (code: string) => {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        ['--import', 'vite-plus/register', '--input-type=module', '-e', code],
+        // (Well under the time a process waits for a book.)
+        { cwd: fileURLToPath(new URL('..', import.meta.url)), timeout: SPARE.idleMs - 10_000 },
+      );
+      return stdout.trim().split('\n');
+    };
+    const [left] = await run(`const p = await import(${parser});
+      await p.parseFile('epub', ${file});
+      console.log(p.waitingParser());`);
+    expect(Number(left)).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(gone(Number(left))).toBe(true), { timeout: 5000 });
+    const shut = await run(`const p = await import(${parser});
+      await p.parseFile('epub', ${file});
+      p.closeParser();
+      console.log(p.waitingParser() ?? 'none');
+      await p.parseFile('epub', ${file});
+      console.log(p.waitingParser() ?? 'none');`);
+    expect(shut).toEqual(['none', 'none']);
   });
 });
 

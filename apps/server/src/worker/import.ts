@@ -37,7 +37,9 @@ import {
   extractCover,
   ffprobe,
   imageAspect,
+  jpegAspect,
   resizeImage,
+  resizeImagePair,
   type ProbeResult,
 } from './media-tools.js';
 import {
@@ -467,15 +469,17 @@ export async function writeCovers(
   } else return null;
   const lg = path.join(bookFolderAbs, 'cover.jpg');
   const sm = path.join(bookFolderAbs, 'cover-sm.jpg');
-  const okLg = await resizeImage(orig, lg, 1200);
+  const both = await resizeImagePair(orig, { file: lg, width: 1200 }, { file: sm, width: 320 });
+  // When the two can't be made together, the large one alone will do for both.
+  if (!both) await rm(sm, { force: true });
+  const okLg = both || (await resizeImage(orig, lg, 1200));
   await rm(orig, { force: true });
   // An image that can't be made smaller isn't one that every screen with this book should open.
   if (!okLg) return null;
-  const okSm = await resizeImage(lg, sm, 320);
   return {
     lg: 'cover.jpg',
-    sm: okSm ? 'cover-sm.jpg' : 'cover.jpg',
-    aspect: await imageAspect(lg),
+    sm: both ? 'cover-sm.jpg' : 'cover.jpg',
+    aspect: (await jpegAspect(lg)) ?? (await imageAspect(lg)),
   };
 }
 
@@ -541,6 +545,60 @@ async function recordSourceFiles(
   }
 }
 
+interface KnownFile {
+  path: string;
+  size_bytes: number;
+  mtime_ms: number;
+  sha256: string | null;
+  status: string;
+  /** The book it was added to has no cover */
+  lacks_cover: boolean;
+}
+
+/** What earlier scans noted of these files, as far as it counts for this person. */
+async function knownFiles(sql: postgres.Sql, userId: string, paths: string[]) {
+  const rows = await sql<KnownFile[]>`
+    select f.path, f.size_bytes, f.mtime_ms, f.sha256, f.status,
+      exists (select 1 from editions e join books b on b.id = e.book_id
+              where e.id = f.edition_id and b.cover_path is null and b.deleted_at is null) as lacks_cover
+    from source_files f where f.path = any(${paths})
+      and (f.status <> 'removed'
+        or coalesce(f.removed_for, (select id from users where role = 'owner')) = ${userId}::uuid)`;
+  return new Map(rows.map((r) => [r.path, r]));
+}
+
+/** Every file of it was seen before, with the same size and time. */
+const sameAsSeen = (unit: Unit, known: Map<string, KnownFile>) =>
+  unit.files.every((f) => {
+    const k = known.get(f.path);
+    return k && Number(k.size_bytes) === f.size && Math.abs(Number(k.mtime_ms) - f.mtimeMs) < 1;
+  });
+
+/**
+ * Those of a source's units that `importUnit` would only skip, found with one question for them all: seen
+ * before and unchanged, no try left unfinished, and no cover to add.
+ */
+export async function nothingNewIn(
+  sql: postgres.Sql,
+  userId: string,
+  units: Unit[],
+): Promise<Set<Unit>> {
+  if (!units.length) return new Set();
+  const known = await knownFiles(
+    sql,
+    userId,
+    units.flatMap((u) => u.files.map((f) => f.path)),
+  );
+  return new Set(
+    units.filter(
+      (u) =>
+        sameAsSeen(u, known) &&
+        !u.files.some((f) => known.get(f.path)!.status.startsWith('trying')) &&
+        !(u.folderCover && known.get(u.files[0]!.path)!.lacks_cover),
+    ),
+  );
+}
+
 /** Import a file, or a folder of audio, from a source into the viewer's library: the source's person. */
 export async function importUnit(
   ctx: PersonCtx,
@@ -552,19 +610,15 @@ export async function importUnit(
   const displayName = path.basename(unit.path);
 
   // 1. Quick skip: every file already seen with the same size and mtime.
-  const known = await sql<
-    { path: string; size_bytes: number; mtime_ms: number; sha256: string | null; status: string }[]
-  >`
-    select path, size_bytes, mtime_ms, sha256, status from source_files where path = any(${unit.files.map((f) => f.path)})
-      and (status <> 'removed'
-        or coalesce(removed_for, (select id from users where role = 'owner')) = ${ctx.viewer.userId}::uuid)`;
-  const knownMap = new Map(known.map((k) => [k.path, k]));
+  const knownMap = await knownFiles(
+    sql,
+    ctx.viewer.userId,
+    unit.files.map((f) => f.path),
+  );
+  const known = [...knownMap.values()];
   const triedOnce = known.some((k) => k.status === 'trying');
   const triedTwice = known.some((k) => k.status === 'trying_again');
-  const unchanged = unit.files.every((f) => {
-    const k = knownMap.get(f.path);
-    return k && Number(k.size_bytes) === f.size && Math.abs(Number(k.mtime_ms) - f.mtimeMs) < 1;
-  });
+  const unchanged = sameAsSeen(unit, knownMap);
   if (unchanged && !triedOnce && !triedTwice) {
     await addMissingCover(ctx, unit);
     return { outcome: 'skipped' };

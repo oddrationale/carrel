@@ -17,6 +17,7 @@ import type { AppCtx } from './services/context.js';
 import { asSystem } from './services/system-viewer.js';
 import { createApp } from './api/app.js';
 import { startWorker } from './worker/index.js';
+import { closeParser } from './worker/parse.js';
 import { restoreDatabase } from './services/backups.js';
 import { IMPORT_QUEUE } from './services/library-jobs.js';
 import { moveToDisk } from './services/storage.js';
@@ -255,6 +256,7 @@ async function main() {
     log.info(`received ${sig}, shutting down`);
     const t = setTimeout(() => process.exit(1), 15_000);
     t.unref();
+    closeParser();
     for (const s of stops.reverse()) await s().catch(() => {});
     await boss.stop({ graceful: true, timeout: 5000 }).catch(() => {});
     await database.close().catch(() => {});

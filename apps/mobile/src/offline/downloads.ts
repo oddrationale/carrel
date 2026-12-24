@@ -85,6 +85,8 @@ export interface Remote {
     signal: AbortSignal;
   }): Promise<void>;
   cover(url: string): Promise<Uint8Array>;
+  /** It has said, about a file, that they have to sign in again. */
+  ended(): void;
 }
 
 export interface DownloadsOptions {
@@ -344,7 +346,8 @@ export function createDownloads({
       const [record] = file.look();
       // (Written by a newer app: left alone.)
       if (record && record.version > 1) return;
-      if (record?.removed && !file.stale) {
+      // (The file is how a version that nobody had yet marked it.)
+      if ((record?.removed && !file.stale) || names.includes('removed')) {
         books.delete(id);
         try {
           clear(id);
@@ -631,7 +634,8 @@ export function createDownloads({
           }
           waiting = true;
           changed();
-          if (reason !== 'ended') retryLater();
+          if (reason === 'ended') mine.from.ended();
+          else retryLater();
           return;
         }
       }
@@ -957,7 +961,12 @@ export function createDownloads({
         open.delete(id);
         const removed = leaving.delete(id);
         const record = books.get(id);
-        if (record) return emptyTrash(record, removed);
+        if (record) {
+          emptyTrash(record, removed);
+          // (Now there can be room for the index on a full phone. Without it the next start gets them again.)
+          if (removed && unsaved.has(id)) save(record);
+          return;
+        }
         if (!removed) return;
         try {
           clear(id);
@@ -1062,7 +1071,6 @@ export function finishRemovals(disk: Disk) {
       const index = new SmallFile<BookRecord>(disk, `${mine}/${id}/book`, OLD_INDEX);
       if (index.look()[0]?.removed && !index.stale) clearFolder(disk, `${mine}/${id}`, index);
     }
-    if (!disk.list(mine).length) disk.remove(mine);
   }
 }
 

@@ -65,7 +65,11 @@ function OthersThings() {
           text: 'Remove',
           style: 'destructive',
           onPress: () => {
-            phone.removeOthers();
+            if (!phone.removeOthers() && !phone.closed)
+              Alert.alert(
+                'Some of it is still on this phone',
+                'Your phone wouldn’t remove all of it. Try again in a moment.',
+              );
             again((n) => n + 1);
           },
         },

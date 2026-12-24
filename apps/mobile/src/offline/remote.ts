@@ -27,11 +27,7 @@ export function remoteOf(
       // has a size and an ETag as well.
       const carrel = res.headers.get(API_LEVEL_HEADER) !== null;
       if (!res.ok) {
-        if (carrel && res.status === 401) {
-          // Asking anything through the client ends the session.
-          void client.me().catch(() => {});
-          throw new ApiError(401, 'unauthorized', 'Sign in again.');
-        }
+        if (carrel && res.status === 401) throw new ApiError(401, 'unauthorized', 'Sign in again.');
         if (carrel && res.status === 404) throw new ApiError(404, 'not_found', 'File not found.');
         throw new Error(`The server answered ${res.status}.`);
       }
@@ -81,6 +77,8 @@ export function remoteOf(
         signal.removeEventListener('abort', cancel);
       }
     },
+    // Asking anything through the client ends the session.
+    ended: () => void client.me().catch(() => {}),
     async cover(url) {
       const address = /^https?:\/\//.test(url) ? url : `${serverUrl}${url}`;
       const res = await ask(address, { headers: headers() });

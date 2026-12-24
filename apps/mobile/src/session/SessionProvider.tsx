@@ -22,6 +22,7 @@ import { fetchWithTimeout, noWebPages } from '@/lib/url';
 import { closePhone, connectionOf, isOpen, nobodysPhone, phoneOf, type Phone } from '@/offline';
 
 import { LEVEL_HEADERS, setAppTooOld } from './appVersion';
+import { createSessionStore, provenFetch } from './session-store';
 
 export type CarrelClient = ReturnType<typeof createClient>;
 
@@ -35,6 +36,8 @@ interface Session {
    * everything else waits until they have signed in again.
    */
   ended?: boolean;
+  /** From an older app, which kept these apart: nothing is sent until the server says whose token it is. */
+  unproven?: boolean;
   /** What is on this phone for them. Whatever waits for an answer holds on to this one. */
   phone: Phone;
 }
@@ -80,6 +83,7 @@ export function deviceName(): string {
 }
 
 const timeoutFetch = noWebPages(fetchWithTimeout(15000));
+const kept = createSessionStore(storage);
 
 /** What every request gets while the session has ended, without asking the server. */
 const signInAgain: typeof fetch = async () =>
@@ -139,7 +143,7 @@ export function SessionProvider({
       setSession(null);
       setStatus('signedOut');
       onSignedOut?.();
-      await Promise.all([storage.remove(KEYS.token), storage.remove(KEYS.user)]).catch(() => {});
+      await kept.signedOut().catch(() => {});
     },
     [onSignedOut],
   );
@@ -160,26 +164,26 @@ export function SessionProvider({
       if (!phone.downloads.books().length) return clearLocal(phone);
       beginEnded(serverUrl, user);
       onSessionEnded?.();
-      // (Without a token and with a user: that is how the next start knows.)
-      await storage.remove(KEYS.token).catch(() => {});
+      await kept.ended({ serverUrl, user }).catch(() => {});
     },
     [beginEnded, clearLocal, onSessionEnded],
   );
 
   const begin = useCallback(
-    ({ serverUrl, token, user }: SignIn) => {
+    ({ serverUrl, token, user, unproven }: SignIn) => {
       tokenRef.current = token;
       const phone = phoneOf(user.id);
-      const next: Session = { serverUrl, token, user, phone };
+      const next: Session = { serverUrl, token, user, phone, unproven };
+      setServerUrlState(serverUrl);
+      setSession(next);
+      setStatus('signedIn');
+      if (unproven) return phone.connect(null);
       const using = clientFor(serverUrl, () => token, {
         onUnauthorized: () => void sessionEnded(next),
         clock: phone.clock,
       });
       const headers = () => ({ ...LEVEL_HEADERS, ...using.authHeaders() });
       phone.connect(connectionOf(using, serverUrl, headers));
-      setServerUrlState(serverUrl);
-      setSession(next);
-      setStatus('signedIn');
     },
     [sessionEnded],
   );
@@ -189,19 +193,14 @@ export function SessionProvider({
   useEffect(() => {
     void (async () => {
       try {
-        const [url, token, user] = await Promise.all([
-          storage.get(KEYS.serverUrl),
-          storage.get(KEYS.token),
-          storage.getJSON<User>(KEYS.user),
-        ]);
-        setServerUrlState(url);
-        if (url && token && user) {
-          beginRef.current.begin({ serverUrl: url, token, user });
-          return;
-        }
-        if (url && user) {
+        const found = await kept.read();
+        if (found?.token) return beginRef.current.begin(found);
+        setServerUrlState(await storage.get(KEYS.serverUrl));
+        if (found) {
+          const { serverUrl, user } = found;
+          setServerUrlState(serverUrl);
           const phone = phoneOf(user.id);
-          if (phone.downloads.books().length) return beginRef.current.beginEnded(url, user);
+          if (phone.downloads.books().length) return beginRef.current.beginEnded(serverUrl, user);
           closePhone(phone);
         }
         setStatus('signedOut');
@@ -220,11 +219,24 @@ export function SessionProvider({
       });
     }
     if (session.ended) return clientFor(session.serverUrl, undefined, undefined, signInAgain);
-    return clientFor(session.serverUrl, () => session.token, {
+    const { serverUrl, token, user, unproven } = session;
+    const signedIn = {
       onUnauthorized: () => void sessionEnded(session),
       clock: session.phone.clock,
-    });
-  }, [session, sessionEnded]);
+    };
+    if (!unproven) return clientFor(serverUrl, () => token, signedIn);
+    const prove = async () => {
+      const me = await clientFor(serverUrl, () => token, signedIn).me();
+      if (tokenRef.current !== token) throw new Error('Someone else can be signed in by now.');
+      if (me.user.id !== user.id) {
+        void sessionEnded(session);
+        throw new Error('This sign-in is someone else’s.');
+      }
+      await kept.signedIn({ serverUrl, token, user });
+      if (tokenRef.current === token) begin({ serverUrl, token, user });
+    };
+    return clientFor(serverUrl, () => token, signedIn, provenFetch(prove, timeoutFetch));
+  }, [session, sessionEnded, begin]);
 
   const setServerUrl = useCallback(async (url: string, name?: string) => {
     setServerUrlState(url);
@@ -234,12 +246,18 @@ export function SessionProvider({
 
   const signedIn = useCallback(
     async (baseUrl: string, res: AuthResponse) => {
-      await Promise.all([
-        storage.set(KEYS.serverUrl, baseUrl),
-        storage.set(KEYS.token, res.token),
-        storage.setJSON(KEYS.user, res.user),
-      ]);
-      begin({ serverUrl: baseUrl, token: res.token, user: res.user });
+      const next = { serverUrl: baseUrl, token: res.token, user: res.user };
+      const before = tokenRef.current;
+      // (From here on a late answer to the one before ends nothing.)
+      tokenRef.current = next.token;
+      try {
+        await kept.signedIn(next);
+      } catch (error) {
+        tokenRef.current = before;
+        throw error;
+      }
+      await storage.set(KEYS.serverUrl, baseUrl).catch(() => {});
+      begin(next);
       return res.user;
     },
     [begin],
@@ -322,9 +340,11 @@ export function SessionProvider({
       }
       // (That took a while.)
       if (tokenRef.current !== token) return 'signInNeeded' as const;
-      await storage.set(KEYS.serverUrl, url);
+      const next = { serverUrl: url, token, user: session.user };
+      await kept.signedIn(next);
+      await storage.set(KEYS.serverUrl, url).catch(() => {});
       onServerChanged?.();
-      begin({ ...session, serverUrl: url });
+      begin(next);
       return 'moved' as const;
     },
     [session, onServerChanged, begin],

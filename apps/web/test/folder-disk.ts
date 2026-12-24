@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Disk } from '../../mobile/src/offline/disk';
+import { withSureLists, type Disk } from '../../mobile/src/offline/disk';
 
 /**
  * What goes wrong at the operation with this number:
@@ -22,8 +22,10 @@ import type { Disk } from '../../mobile/src/offline/disk';
  * - `ends`: Android ends the app there. Nothing happens any more, until `restart`.
  * - `full`: from there on nothing can be written, until `heal`.
  * - `unreadable`: what is read there can't be read any more, until `heal`.
+ * - `blank`: a listing there says that the folder is empty, as Android does when it fails.
+ * - `blind`: the same, and for that folder until `heal`.
  */
-export type Trouble = 'fails' | 'cut' | 'ends' | 'full' | 'unreadable';
+export type Trouble = 'fails' | 'cut' | 'ends' | 'full' | 'unreadable' | 'blank' | 'blind';
 
 /** The Android app's storage, on a folder of this computer. `like`: with a copy of what is there. */
 export function folderDisk(like?: { root: string }) {
@@ -38,6 +40,8 @@ export function folderDisk(like?: { root: string }) {
     if (now === 'full') disk.full = true;
     if (now === 'unreadable' && op === 'read') disk.unreadable = path;
     if (now === 'cut') return op === 'write' ? 'cut' : undefined;
+    if (now === 'blind' && op === 'list') disk.blind = path;
+    if (now === 'blank' && op === 'list') return 'blank';
     if (now !== 'fails' && now !== 'ends') return;
     disk.ended = now === 'ends';
     if (op === 'write') return 'half';
@@ -51,6 +55,8 @@ export function folderDisk(like?: { root: string }) {
     makesRoom: null as string | null,
     /** What starts like this can't be read now. */
     unreadable: null as string | null,
+    /** This folder seems to be empty now. */
+    blind: null as string | null,
     ended: false,
     steps: 0,
     /** Where the trouble came. */
@@ -67,6 +73,7 @@ export function folderDisk(like?: { root: string }) {
     },
     heal() {
       disk.unreadable = null;
+      disk.blind = null;
       disk.full = false;
     },
 
@@ -99,7 +106,7 @@ export function folderDisk(like?: { root: string }) {
       if (disk.full && path === disk.makesRoom) disk.full = false;
     },
     list(path: string) {
-      step('list', path);
+      if (step('list', path) === 'blank' || disk.blind === path) return [];
       return existsSync(at(path)) ? readdirSync(at(path)).sort() : [];
     },
     size(path: string) {
@@ -119,6 +126,12 @@ export function folderDisk(like?: { root: string }) {
     free: () => (disk.full ? 0 : disk.room),
     uri: (path: string) => `file://${at(path)}`,
 
+    /** A step of something else, like the secure storage, that can have the same trouble. */
+    touch(op: 'get' | 'set', key: string) {
+      step(op, key);
+      if (op === 'set' && disk.full) throw new Error('set failed: ENOSPC');
+    },
+
     /** For the tests, without any trouble. */
     text: (path: string) => (existsSync(at(path)) ? readFileSync(at(path), 'utf8') : null),
     put(path: string, content: string) {
@@ -128,12 +141,15 @@ export function folderDisk(like?: { root: string }) {
     /** Every file. */
     all: () =>
       (existsSync(root) ? (readdirSync(root, { recursive: true }) as string[]) : [])
-        .filter((f) => statSync(join(root, f)).isFile())
+        .filter((f) => !f.endsWith('.here') && statSync(join(root, f)).isFile())
         .sort(),
     /** The same, without the small numbered ones and the reserve. */
     files: () => disk.all().filter((f) => !/\.\d+\.json$|^reserve$/.test(f)),
     end: () => rmSync(root, { recursive: true, force: true }),
   };
+  // (As the app has it.)
+  const sure = withSureLists({ ...disk, isThere: (path) => existsSync(at(path)) });
+  disk.list = (path) => sure.list(path);
   return disk satisfies Disk;
 }
 

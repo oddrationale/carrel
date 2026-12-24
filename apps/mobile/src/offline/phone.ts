@@ -87,6 +87,9 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     onSaved: (progress) => placeFile.heard(progress, true),
   });
 
+  /** They were to be removed, and something couldn't be. */
+  let othersStay = false;
+
   const close = () => {
     if (access.closed) return;
     // (An open book has its last move kept now.)
@@ -98,6 +101,10 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
 
   return {
     userId,
+    /** They have left, or someone else has signed in. */
+    get closed() {
+      return access.closed;
+    },
     clock,
     downloads,
     places,
@@ -169,19 +176,26 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     leftByOthers(): number | null {
       try {
         const theirs = othersThan(disk, userId);
-        return theirs.length ? theirs.reduce((n, { bytes }) => n + bytes, 0) : null;
+        if (theirs.length) return theirs.reduce((n, { bytes }) => n + bytes, 0);
       } catch {
-        return null;
+        // Not now.
       }
+      return othersStay ? 0 : null;
     },
     /** Returns whether none of it can come back. */
     removeOthers(): boolean {
+      if (access.closed) return false;
+      othersStay = true;
       try {
+        // (What older apps kept for everyone together can have more of theirs.)
+        const all = shareOut(disk, before);
         const others = new Set(othersThan(disk, userId).map((o) => o.person));
-        return [...others].map((person) => removeAll(disk, person, before)).every(Boolean);
+        const gone = [...others].map((person) => removeAll(disk, person, before)).every(Boolean);
+        othersStay = !all || !gone;
       } catch {
-        return false;
+        // It can be tried again.
       }
+      return !othersStay;
     },
     /** For good: someone else signs in, or nobody. What is here waits for them. */
     close,

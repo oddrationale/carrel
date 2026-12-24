@@ -12,7 +12,7 @@ export interface Disk {
   move(from: string, to: string): void;
   /** A file, or a folder with all that is in it. */
   remove(path: string): void;
-  /** Nothing when it isn't there. */
+  /** Nothing when it isn't there. Fails when that isn't sure. */
   list(folder: string): string[];
   /** Null when it isn't there. */
   size(path: string): number | null;
@@ -23,6 +23,35 @@ export interface Disk {
   /** How much room is left on the phone, in bytes. */
   free(): number;
   uri(path: string): string;
+}
+
+/** In every folder, so that a listing without it is known to be wrong. */
+const MARK = '.here';
+
+/**
+ * Android answers a listing that failed as if the folder was empty. That is never believed: what is in there would
+ * be taken for gone, and written over. `isThere`: whether there is such a folder.
+ */
+export function withSureLists(disk: Disk & { isThere(folder: string): boolean }): Disk {
+  return {
+    ...disk,
+    list(folder) {
+      let names = disk.list(folder);
+      if (!names.includes(MARK)) {
+        if (!names.length && !disk.isThere(folder)) return [];
+        try {
+          disk.write(folder ? `${folder}/${MARK}` : MARK, '');
+        } catch (error) {
+          // (A full phone.)
+          if (names.length) return names;
+          throw error;
+        }
+        names = disk.list(folder);
+        if (!names.includes(MARK)) throw new Error('The phone can’t say now what is in there.');
+      }
+      return names.filter((name) => name !== MARK);
+    },
+  };
 }
 
 /** The same storage for one person. Once it is closed, nothing that is still going on changes anything there. */

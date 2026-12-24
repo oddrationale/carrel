@@ -9,9 +9,10 @@ vi.mock('../../mobile/node_modules/expo-file-system', () => ({
 }));
 const { remoteOf } = await import('../../mobile/src/offline/remote');
 
+const me = vi.fn(async () => ({}));
 const ask = (status: number, headers: Record<string, string>) => {
   vi.stubGlobal('fetch', async () => new Response(null, { status, headers }));
-  const client = { me: async () => ({}) } as unknown as CarrelClient;
+  const client = { me } as unknown as CarrelClient;
   return remoteOf(client, 'https://a', () => ({})).file('f');
 };
 afterEach(() => void vi.unstubAllGlobals());
@@ -23,6 +24,11 @@ describe('asking about a file', () => {
   it('believes Carrel', async () => {
     expect(await ask(200, { ...file, ...carrel })).toEqual({ tag: 'abc', size: 16 });
     await expect(ask(404, carrel)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('leaves it to whoever asked what an ended sign-in means', async () => {
+    await expect(ask(401, carrel)).rejects.toMatchObject({ status: 401 });
+    expect(me).not.toHaveBeenCalled();
   });
 
   it.each([

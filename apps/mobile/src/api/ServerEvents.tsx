@@ -72,7 +72,7 @@ export function ServerEvents() {
           void qc.refetchQueries({
             queryKey: [key],
             type: 'active',
-            predicate: (q) => q.state.status === 'error',
+            predicate: (q) => q.state.status === 'error' && q.state.fetchStatus === 'idle',
           });
         },
       },

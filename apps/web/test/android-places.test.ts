@@ -70,6 +70,7 @@ beforeEach(() => {
     file: unreachable,
     download: unreachable,
     cover: unreachable,
+    ended: () => {},
   };
 });
 afterEach(() => {

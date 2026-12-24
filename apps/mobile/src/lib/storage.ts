@@ -18,9 +18,8 @@ export const storage = {
 };
 
 export const KEYS = {
+  /** The last one that was chosen. Who is signed in is in session/session-store.ts. */
   serverUrl: 'carrel.serverUrl',
-  token: 'carrel.token',
-  user: 'carrel.user',
   /** A code by email that was asked for: lib/pendingEmail.ts */
   pendingEmail: 'carrel.pendingEmail',
   /** Reading places the server doesn't have yet: lib/places.ts */

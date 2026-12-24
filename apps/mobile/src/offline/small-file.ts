@@ -19,6 +19,8 @@ export class SmallFile<T> {
   /** There, but the phone can't read them now. That says nothing about what is in them. */
   private readonly waiting = new Set<number>();
   private listed = false;
+  /** Which numbers there are, by the last listing and what was done here since. */
+  private there = new Set<number>();
   private readonly folder: string;
   private readonly name: string;
 
@@ -59,7 +61,18 @@ export class SmallFile<T> {
       if (n) found.push(Number(n));
       else if (old >= 0) found.push(-old);
     }
+    this.there = new Set(found);
     return found.sort((a, b) => b - a);
+  }
+
+  /** What was known counts when the phone can't say it now: it has to be possible to write. */
+  private known(): number[] {
+    try {
+      return this.numbers();
+    } catch (error) {
+      if (!this.listed) throw error;
+      return [...this.there].sort((a, b) => b - a);
+    }
   }
 
   /**
@@ -121,13 +134,16 @@ export class SmallFile<T> {
   }
 
   private writeNext(value: T, alone: boolean): boolean {
-    const all = this.numbers();
+    const all = this.known();
     for (const n of all) if (!this.seen.has(n)) this.waiting.add(n);
     if (alone) this.waiting.clear();
-    const n = Math.max(0, this.last, ...all) + 1;
+    let n = Math.max(0, this.last, ...all) + 1;
+    // (Whatever the listing said.)
+    while (this.disk.size(this.pathOf(n)) !== null) n++;
     const path = this.pathOf(n);
     const text = format(value, [...this.waiting]);
     this.last = n;
+    this.there.add(n);
     try {
       this.disk.write(path, text);
     } catch (error) {
@@ -160,6 +176,7 @@ export class SmallFile<T> {
   private tryRemove(n: number) {
     try {
       this.disk.remove(this.pathOf(n));
+      this.there.delete(n);
     } catch {
       // It doesn't count, and goes with a next one.
     }

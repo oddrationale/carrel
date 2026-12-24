@@ -454,8 +454,28 @@ describe('while the person has to sign in again', () => {
     await step('moby-a', 'waiting');
     restart(false);
     expect(textOf('moby-e')).toEqual(['text of moby']);
+    expect(server.asked).toContain('ended');
     server.down = null;
     phone.connect(server.remote);
     await settled('moby-a');
+  });
+
+  it('says nothing of it for someone who has left by then', async () => {
+    const book = server.audiobook('moby', ['one', 'two']);
+    let refuse = () => {};
+    const remote = {
+      ...server.remote,
+      file: () =>
+        new Promise<never>((_, reject) => {
+          refuse = () => reject(new ApiError(401, 'unauthorized', 'Sign in again.'));
+        }),
+    };
+    phone.connect(remote);
+    phone.download(book, 'moby-e');
+    await new Promise((r) => setTimeout(r, 5));
+    phone.close();
+    refuse();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(server.asked).not.toContain('ended');
   });
 });

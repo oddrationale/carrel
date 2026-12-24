@@ -117,6 +117,7 @@ export function makeServer(getDisk: () => FolderDisk) {
       appendFileSync(path, rest.slice(half));
       if (start + rest.length < text.length) throw new Error('unexpected end of stream');
     },
+    ended: () => void server.asked.push('ended'),
     cover: async (url) => new TextEncoder().encode(answer(`cover ${url}`, url)),
   };
   return Object.assign(server, { remote });

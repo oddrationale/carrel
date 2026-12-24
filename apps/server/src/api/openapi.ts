@@ -1,5 +1,5 @@
 import type { OpenAPIHono, RouteConfig } from '@hono/zod-openapi';
-import { ApiErrorBody } from '@carrel/shared';
+import { AGREED_HEADER, ApiErrorBody } from '@carrel/shared';
 import { COOKIE_NAME, LINK_HEADER, errors, json, type AppEnv } from './common.js';
 import type { Needs } from './needs.js';
 
@@ -70,6 +70,15 @@ const forbidden = json(
   'Your role, token or browser origin does not allow this request.',
 );
 
+const agreedHeader: NonNullable<RouteConfig['parameters']>[number] = {
+  name: AGREED_HEADER,
+  in: 'header',
+  required: false,
+  schema: { type: 'string' },
+  description:
+    'The `mark` of the preview the person agreed to. An access token needs it when the preview says `ask`. When it’s sent it’s always checked.',
+};
+
 /** Generate the contract at registration from the same access declaration as the middleware. */
 export function operationDoc(n: Needs, config: OperationConfig<string>) {
   const security: NonNullable<RouteConfig['security']> = [];
@@ -87,6 +96,7 @@ export function operationDoc(n: Needs, config: OperationConfig<string>) {
   if (config.path !== '/status') responses[426] ??= appTooOld;
   return {
     security,
+    ...(n.mark ? { parameters: [...(config.parameters ?? []), agreedHeader] } : {}),
     'x-carrel': { peopleOnly: false, ...config['x-carrel'], access: n },
     responses,
   };

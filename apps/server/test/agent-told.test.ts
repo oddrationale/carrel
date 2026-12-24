@@ -29,7 +29,7 @@ import {
 import { gather, inTurn } from './added-world.js';
 import { MARK, sound } from './full-library.js';
 import { epub } from './make-epub.js';
-import { system } from './people.js';
+import { system, withAccess } from './people.js';
 
 beforeAll(() => startWorld('agent_told'));
 afterAll(stopWorld);
@@ -550,4 +550,17 @@ it('doesn’t say that removing older audio failed once it’s done', async () =
   const e = await removeReplacedAudio({ ...owner.ctx, sql }, library.audiobook);
   expect(e.id).toBe(library.audiobook);
   expect(e.replacedFiles ?? []).toEqual([]);
+});
+
+it.each([
+  ['remove_edition', () => ({ edition_id: library.extra })],
+  ['set_book_sharing', () => ({ book_ids: [library.book], shared: true })],
+])('a yes given to one agent is none for another: %s', async (tool, args) => {
+  const another = await withAccess(ctx, owner.id);
+  const { text } = await use(await connectAs(another.writeToken), tool, args());
+  await counted(tool, args(), text);
+  expect(
+    (await use(await connectAs(another.writeToken), tool, { ...args(), code: codeIn(text) }))
+      .isError,
+  ).toBeFalsy();
 });

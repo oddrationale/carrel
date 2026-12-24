@@ -3,13 +3,12 @@
  * files (Needs a look). Who sees a book is in sharing-tools.ts.
  */
 import { z } from 'zod';
-import { editionName, othersKeep, type BookSummary } from '@carrel/shared';
+import { effectWords, othersKeep, type BookSummary } from '@carrel/shared';
 import { changeBook, changeEdition } from '../services/access.js';
 import { bookDetail, getEdition, stateOfBooks, summariesByIds } from '../services/books.js';
-import type { Check, PersonCtx } from '../services/context.js';
+import type { PersonCtx } from '../services/context.js';
 import { openLooks, resolveNeedsLook, type OpenLook } from '../services/catalog.js';
-import { itemsWithEdition } from '../services/derived.js';
-import { isOnlyEdition, removeEdition, removeReplacedAudio } from '../services/editions.js';
+import { removeEdition, removeReplacedAudio } from '../services/editions.js';
 import { stopLibraryJob } from '../services/library-jobs.js';
 import { appLink } from '../services/text.js';
 import {
@@ -21,21 +20,21 @@ import {
 } from '../services/trash.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 import { log } from '../lib/log.js';
+import { cleanNames } from '../lib/names.js';
 import {
   agreedCode,
   asAsked,
+  asQuestion,
   askAboutJoining,
   byline,
   mustAgree,
   named,
-  othersLose,
   staysHidden,
-  syncedWith,
   takenOutAgain,
   which,
 } from './agree.js';
 import { fullReadTool, noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
-import { bookLine, count, editionLine, fileSize, kindLabel, plain, quoted } from './format.js';
+import { bookLine, count, editionLine, fileSize, plain, quoted } from './format.js';
 import { bookId, uuid } from './read-tools.js';
 
 const AT_ONCE = 100;
@@ -265,42 +264,17 @@ export function registerBookTools(env: ToolEnv) {
       asksEveryTime: true,
     },
     async (a) => {
-      const { book_id } = await changeEdition(ctx, a.edition_id);
-      if (await isOnlyEdition(ctx, a.edition_id))
-        throw conflict('This is the book’s only edition. Use move_to_trash for the book instead.');
-      let name = '';
-      const check: Check = async (now) => {
-        const about = [...(await stateOfBooks(now, [book_id]))];
-        const book = await bookDetail(now, book_id);
-        const e = await getEdition(now, a.edition_id);
-        name = `${quoted(e.title)} (${[plain(editionName({ ...e, extent: 'full' })), fileSize(e.sizeBytes)].join(', ')})`;
-        const items = await itemsWithEdition(now, e.id);
-        const synced = syncedWith(book, e, items);
-        const made = items.filter((d) => !['read_along', 'transcript'].includes(d.kind));
-        const goes = [
-          `your ${e.kind === 'audiobook' ? 'listening' : 'reading'} place in it`,
-          synced.length > 0 &&
-            `its read-along with ${synced.map((x) => quoted(x.title)).join(', ')}`,
-          items.some((d) => d.kind === 'transcript') && 'its transcript',
-          made.length > 0 &&
-            `what you have about its chapters, all versions of it: ${made.map((d) => `${quoted(d.title)} (${plain(kindLabel(d.kind))})`).join(', ')}`,
-        ].filter(Boolean);
-        mustAgree(env, 'remove_edition', a.code, {
-          about: [e.id, about],
-          words: [
-            `${name} is deleted from ${byline(book)}, with ${goes.join('; ')}.`,
-            await othersLose(now, book, e),
-            'This can’t be undone.',
-            e.provenance?.madeBy === 'import' &&
-              'The original in your sources isn’t touched, and Carrel won’t import it again.',
-          ],
-        });
-      };
-      await removeEdition(ctx, a.edition_id, check);
-      await noteChange(env, 'remove_edition', `Removed the edition ${name}`, book_id);
-      const now = await bookNow(ctx, book_id);
-      if (!now) return `Removed ${name}.`;
-      return `Removed ${name}. What ${byline(now)} has now:\n${now.editions.map((x) => editionLine(x, now)).join('\n')}`;
+      const { bookId, effects } = await removeEdition(ctx, a.edition_id, { mark: a.code }).catch(
+        (e: unknown) => {
+          throw e instanceof HttpError && e.code === 'last_edition'
+            ? conflict('This is the book’s only edition. Use move_to_trash for the book instead.')
+            : asQuestion(e, 'remove_edition', a.code);
+        },
+      );
+      const { done } = effectWords(cleanNames(effects));
+      const now = await bookNow(ctx, bookId);
+      if (!now) return `${done}.`;
+      return `${done}. What ${byline(now)} has now:\n${now.editions.map((x) => editionLine(x, now)).join('\n')}`;
     },
   );
 

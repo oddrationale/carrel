@@ -111,7 +111,7 @@ describe('taking editions out of a book', () => {
       () => removeEdition(owner.ctx, a),
       () => removeEdition(owner.ctx, b),
     );
-    expect(first).toBeUndefined();
+    expect(first).toMatchObject({ bookId: library.book });
     expect(code(late)).toBe('last_edition');
     expect(await editionsOf(library.book)).toEqual([b]);
   });
@@ -275,7 +275,7 @@ describe('at the same time', () => {
     await ctx.sql`insert into source_files (path, size_bytes, mtime_ms, status, edition_id)
       values ('/again.epub', 1, 1, 'imported', ${library.extra}::uuid)`;
     const [gone, job] = await inTurn(() => removeEdition(owner.ctx, library.extra), await queue());
-    expect(gone).toBeUndefined();
+    expect(gone).toMatchObject({ bookId: library.book });
     expect(job).toMatchObject({ bookId: library.book, status: 'queued' });
     await noJobs();
 

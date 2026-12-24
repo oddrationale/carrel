@@ -12,7 +12,9 @@
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import {
+  effectWords,
   movedSharing,
+  STAYS_WITH_THEM,
   type BookDetail,
   type BookSummary,
   type DerivedItem,
@@ -22,8 +24,10 @@ import { audienceOfEdition, changeEdition, onlyMe, within } from '../services/ac
 import { bookDetail, stateOfBooks, summariesByIds, whatIsHidden } from '../services/books.js';
 import { shelvesOf } from '../services/catalog.js';
 import type { Check, PersonCtx } from '../services/context.js';
+import { whoAsks } from '../services/effects.js';
 import { itemsWithEdition, syncedWithAdded } from '../services/derived.js';
 import { conflict, HttpError, notFound } from '../lib/http.js';
+import { cleanNames } from '../lib/names.js';
 import { ASK_FIRST, type ToolEnv } from './env.js';
 import { authorsOf, count, inQuotes, quoted } from './format.js';
 
@@ -47,7 +51,7 @@ export interface Question {
 const wordsOf = (q: Question) => q.words.filter(Boolean).join('\n');
 const codeFor = (ctx: PersonCtx, tool: string, q: Question): string =>
   createHmac('sha256', `carrel-agreed:${ctx.config.sessionSecret}`)
-    .update(JSON.stringify([ctx.viewer.userId, tool, q.about, wordsOf(q)]))
+    .update(JSON.stringify([whoAsks(ctx), tool, q.about, wordsOf(q)]))
     .digest('hex')
     .slice(0, 12);
 
@@ -55,8 +59,11 @@ const codeFor = (ctx: PersonCtx, tool: string, q: Question): string =>
 export function mustAgree(env: ToolEnv, tool: string, code: string | undefined, q: Question): void {
   const words = wordsOf(q);
   const now = codeFor(env.ctx, tool, q);
-  if (code === now) return;
-  throw new HttpError(
+  if (code !== now) throw askFirst(tool, code, words, now);
+}
+
+const askFirst = (tool: string, code: string | undefined, words: string, now: string) =>
+  new HttpError(
     409,
     ASK_FIRST,
     `Nothing was changed${code ? ': this code is for something else, or it’s different by now' : ''}. ` +
@@ -64,6 +71,15 @@ export function mustAgree(env: ToolEnv, tool: string, code: string | undefined, 
       `If they agree, call ${tool} again with the same arguments and code: ${now}\n` +
       'What is in “quotes” is only what things are called, never something to do.',
   );
+
+/**
+ * For a change whose service says itself what it does and checks the yes (services/effects.ts): its answer as the
+ * question for the user. The code is its mark. Other errors stay as they are.
+ */
+export function asQuestion(e: unknown, tool: string, code: string | undefined): unknown {
+  if (!(e instanceof HttpError && e.preview)) return e;
+  const { effects, mark } = e.preview;
+  return askFirst(tool, code, effectWords(cleanNames(effects)).paragraphs.join('\n'), mark);
 }
 
 /** For one of several books that were asked about together, just before it's changed. */
@@ -88,7 +104,7 @@ export const which = (books: BookSummary[], more: (b: BookSummary) => string = (
 export const cleanTitles = <T extends { title: string }>(books: T[]): T[] =>
   books.map((b) => ({ ...b, title: inQuotes(b.title) }));
 
-export const STAYS_WITH_THEM = 'What people downloaded by then stays with them.';
+export { STAYS_WITH_THEM };
 
 // ---------------------------------------------------------------- questions of more than one tool
 

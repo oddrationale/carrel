@@ -102,16 +102,20 @@ function reviewItem(r: CardRow, now: Date): ReviewItem {
   return item;
 }
 
+const UUID = '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$';
+
 /**
  * The viewer's cards, each with its schedule: one they never answered is new to them. Every query on cards starts
- * here. It says nothing about the trash (ask `inLibrary` of the book), and a card doesn't lead to a file of the book
- * that someone has taken back.
+ * here. It says nothing about the trash (ask `inLibrary` of the book), and a card doesn't lead to a file that is gone,
+ * nor to one of the book that someone has taken back.
  */
 const cardsOf = (ctx: PersonCtx): Condition => ctx.sql`
   (select c.id, c.deck_id, c.book_id, c.question, c.answer, c.created_at, c.updated_at,
-      case when exists (select 1 from editions ce where ce.id::text = c.source->'locator'->>'editionId'
-          and ce.book_id = c.book_id and not ${showsEdition(ctx, 'ce')})
-        then c.source - 'locator' else c.source end as source,
+      case when exists (select 1 from editions ce
+          where ce.id = case when c.source->'locator'->>'editionId' ~* ${UUID}
+            then (c.source->'locator'->>'editionId')::uuid end
+          and (ce.book_id <> c.book_id or ${showsEdition(ctx, 'ce')}))
+        then c.source else c.source - 'locator' end as source,
       coalesce(cs.suspended, false) as suspended, coalesce(cs.state, 0) as state, coalesce(cs.due, c.created_at) as due,
       coalesce(cs.stability, 0) as stability, coalesce(cs.difficulty, 0) as difficulty,
       coalesce(cs.scheduled_days, 0) as scheduled_days, coalesce(cs.learning_steps, 0) as learning_steps,

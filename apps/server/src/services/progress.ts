@@ -1,7 +1,7 @@
 import type { Progress, PutProgressRequest } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { canSeeEdition, onlyMe, openEdition, ownPlace } from './access.js';
-import { badRequest, conflict } from '../lib/http.js';
+import { badRequest, conflict, notFound } from '../lib/http.js';
 import { shouldAcceptProgress } from '../lib/progress.js';
 import { publish } from '../lib/events.js';
 
@@ -38,6 +38,13 @@ export async function getProgress(ctx: PersonCtx, editionId: string): Promise<Pr
   return r ? fromRow(r) : null;
 }
 
+/** The edition was removed after it was looked up: the same answer as when it was gone before. */
+function goneMeanwhile(e: { code?: string; constraint_name?: string }): never {
+  if (e.code === '23503' && e.constraint_name === 'progress_edition_id_editions_id_fk')
+    throw notFound('Edition not found.');
+  throw e;
+}
+
 /** The place reached last wins, by the time the person moved; an older write returns the stored progress unchanged. */
 export async function putProgress(
   ctx: PersonCtx,
@@ -57,7 +64,7 @@ export async function putProgress(
   const ed = await openEdition(ctx, editionId);
   const locator = { ...req.locator, editionId };
   let result: Row | undefined;
-  await sql.begin(async (tx) => {
+  const saved = sql.begin(async (tx) => {
     const [existing] = await tx<Row[]>`
       select * from progress p where p.edition_id = ${editionId}::uuid and ${ownPlace(ctx, 'p')} for update`;
     if (existing && !shouldAcceptProgress({ updatedAt: timeOf(existing) }, at)) {
@@ -77,6 +84,7 @@ export async function putProgress(
       : await tx<Row[]>`
       select * from progress p where p.edition_id = ${editionId}::uuid and ${ownPlace(ctx, 'p')}`;
   });
+  await saved.catch(goneMeanwhile);
   void publish(
     sql,
     { type: 'library', data: { reason: 'progress', bookId: ed.book_id } },

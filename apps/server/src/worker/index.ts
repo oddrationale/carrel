@@ -156,7 +156,10 @@ export async function runScan(
                   if (file && (await realpath(file)) !== file)
                     throw new Error('This file has moved. Scan again.');
                 }
-                return importUnit(forPerson(ctx, person), u, { id: src.id, label: src.label });
+                return importUnit(forPerson(ctx, person, { kind: 'server', task: 'scan' }), u, {
+                  id: src.id,
+                  label: src.label,
+                });
               });
               if (!r) break;
               counts[r.outcome]++;

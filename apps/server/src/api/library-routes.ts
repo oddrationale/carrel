@@ -18,9 +18,12 @@ import {
   NewBookRequest,
   NewBookResponse,
   NewDerivedVersionRequest,
+  NotAgreedBody,
   OkResponse,
   PatchDerivedRequest,
   PatchEditionRequest,
+  PreviewRequest,
+  PreviewResponse,
   PutAlignmentRequest,
   PutTranscriptRequest,
   ShareBooksRequest,
@@ -33,8 +36,18 @@ import {
   UploadProgress,
   UploadQuery,
 } from '@carrel/shared';
-import { IN_APP, rawGet, READ, READ_MEDIA, route, WRITE } from './needs.js';
-import { bodyOf, byAgent, errors, IdParam, json, newRouter, ctxOf, withFile } from './common.js';
+import { IN_APP, rawGet, READ, READ_MEDIA, route, WRITE, WRITE_AGREED } from './needs.js';
+import {
+  bodyOf,
+  byAgent,
+  errors,
+  IdParam,
+  json,
+  markOf,
+  newRouter,
+  ctxOf,
+  withFile,
+} from './common.js';
 import { sendFile } from './send-file.js';
 import {
   finishUpload,
@@ -58,6 +71,7 @@ import {
   type LibraryWork,
 } from '../services/library-jobs.js';
 import { getEdition } from '../services/books.js';
+import { previewChange } from '../services/preview.js';
 import { moveIntoBook, separateEdition } from '../services/move-editions.js';
 import { hideEdition, shareBooks, shareEdition } from '../services/sharing.js';
 import {
@@ -323,7 +337,26 @@ export function libraryRoutes() {
   );
 
   r.openapi(
-    route(IN_APP, {
+    route(WRITE, {
+      method: 'post',
+      path: '/preview',
+      operationId: 'previewChange',
+      summary: 'Find out what a change would do, without doing it',
+      'x-carrel': { effect: 'read', idempotent: true },
+      tags: ['agents'],
+      description:
+        'Name an operation by its `operationId`, with what it takes in its path and body as `input`. The answer is what ' +
+        'it would do now, and a `mark`. Tell the person what it does. When they agree, do it with the mark in ' +
+        '`Carrel-Agreed`. Every operation with `x-carrel.access.mark` is here. The errors are those of the operation, ' +
+        'and 409 `busy` when something else is changing it.',
+      request: bodyOf(PreviewRequest),
+      responses: { 200: json(PreviewResponse), 409: conflictErr, ...errors },
+    }),
+    async (c) => c.json(await previewChange(ctxOf(c), c.req.valid('json')), 200),
+  );
+
+  r.openapi(
+    route(WRITE_AGREED, {
       method: 'delete',
       path: '/editions/{id}',
       operationId: 'deleteEdition',
@@ -333,12 +366,13 @@ export function libraryRoutes() {
       description:
         'Remove an edition for good: its files in the library, places, read-along and transcript. ' +
         'Files in the sources stay and aren’t imported again. 409 `last_edition` for the book’s only ' +
-        'edition, 409 `job_in_progress` while a job runs for the book.',
+        'edition, 409 `job_in_progress` while a job runs for the book. 409 `not_agreed` or `changed` when the ' +
+        'person has to agree first, with what it does now and its mark in `error.preview`.',
       request: { params: IdParam },
-      responses: { 200: json(OkResponse), 409: conflictErr, ...errors },
+      responses: { 200: json(OkResponse), 409: json(NotAgreedBody, 'Conflict'), ...errors },
     }),
     async (c) => {
-      await removeEdition(ctxOf(c), c.req.valid('param').id);
+      await removeEdition(ctxOf(c), c.req.valid('param').id, { mark: markOf(c) });
       return c.json(ok, 200);
     },
   );

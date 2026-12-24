@@ -6,12 +6,15 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type postgres from 'postgres';
-import type {
-  AddSegmentsRequest,
-  CreateEditionRequest,
-  Edition,
-  EditionExtent,
-  PatchEditionRequest,
+import {
+  editionName,
+  effectWords,
+  type AddSegmentsRequest,
+  type CreateEditionRequest,
+  type DeleteEditionEffects,
+  type Edition,
+  type EditionExtent,
+  type PatchEditionRequest,
 } from '@carrel/shared';
 import type { Check, Ctx, PersonCtx } from './context.js';
 import {
@@ -31,16 +34,22 @@ import {
   type EditionRef,
 } from './access.js';
 import { movingFiles } from './file-moves.js';
-import { absInLibrary, holdBookOf, lockBookOf, writeBookJson } from './library.js';
+import { absInLibrary, holdBookOf, lockBookOf, lockLooks, writeBookJson } from './library.js';
 import { getUpload, stageUploads, type StoredUpload } from './uploads.js';
-import { forgetEdition, remapAudioDerived } from './derived.js';
-import { getEdition } from './books.js';
+import { forgetEdition, itemsWithEdition, remapAudioDerived } from './derived.js';
+import { begins, holdAsker, mustBeAgreed, noteDone, type How } from './effects.js';
+import { bookDetail, getEdition, stateOfBooks } from './books.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
 import { log } from '../lib/log.js';
-import { inQuotes } from '../lib/names.js';
+import { cleanNames, inQuotes } from '../lib/names.js';
 import { safeSegment } from '../lib/normalize.js';
-import type { StoredChapter, StoredLocator, StoredProvenance } from '../db/schema.js';
+import type {
+  StoredChapter,
+  StoredLocator,
+  StoredProvenance,
+  StoredWasBook,
+} from '../db/schema.js';
 import { contentHashOf } from '../worker/audiobook-parts.js';
 import { insertSegments, MIME, parseUnit, writeCovers, type Parsed } from '../worker/import.js';
 import { ffprobe, type ProbeResult } from '../worker/media-tools.js';
@@ -530,11 +539,17 @@ export async function patchEdition(
   const changes = Object.values(details).some((v) => v !== undefined);
   if (changes) await updateEdition(ctx, editionId, details);
   if (preferred !== undefined) {
-    await chooseEdition(ctx, ctx.sql, e, preferred);
+    // (With its book held first, as whoever removes or moves the edition has it.)
+    const bookId = await ctx.sql.begin(async (tx) => {
+      const now = { ...ctx, sql: asSql(tx) };
+      const { id } = await holdBookOf(tx, async () => (await seeEdition(now, editionId)).book_id);
+      await chooseEdition(now, tx, { ...e, book_id: id }, preferred);
+      return id;
+    });
     if (!changes)
       void publish(
         ctx.sql,
-        { type: 'library', data: { reason: 'edition_changed', bookId: e.book_id } },
+        { type: 'library', data: { reason: 'edition_changed', bookId } },
         onlyMe(ctx),
       );
   }
@@ -580,13 +595,25 @@ export async function isOnlyEdition(ctx: Ctx, editionId: string): Promise<boolea
 export async function dropEdition(
   ctx: PersonCtx,
   editionId: string,
-  /** The book it's in; fails when the viewer may not remove it */
-  bookOf = async (now: PersonCtx) => (await changeEdition(now, editionId)).book_id,
-  /** Once nothing else can change the book, and before anything goes. Fails when it may not. */
-  check?: (now: PersonCtx, bookId: string) => Promise<void>,
+  {
+    bookOf = async (now) => (await changeEdition(now, editionId)).book_id,
+    first,
+    check,
+    last,
+  }: {
+    /** The book it's in; fails when the viewer may not remove it */
+    bookOf?: (now: PersonCtx) => Promise<string>;
+    /** Before anything is held */
+    first?: (now: PersonCtx) => Promise<void>;
+    /** Once nothing else can change the book, and before anything goes. Fails when it may not. */
+    check?: (now: PersonCtx, bookId: string) => Promise<void>;
+    /** When it's gone, and before that is saved */
+    last?: (now: PersonCtx, bookId: string) => Promise<void>;
+  } = {},
 ): Promise<string> {
   const bookId = await movingFiles(ctx, async (q, moves) => {
     const now = { ...ctx, sql: q };
+    await first?.(now);
     const book = await lockBookOf(q, () => bookOf(now));
     await check?.(now, book.id);
     const files = await q<{ rel_path: string }[]>`
@@ -597,37 +624,119 @@ export async function dropEdition(
     await q`update source_files set status = 'removed', edition_id = null, removed_for = ${ctx.viewer.userId}::uuid
       where edition_id = ${editionId}::uuid`;
     for (const f of await forgetEdition(ctx, q, editionId)) moves.drop(f);
-    await q`delete from editions where id = ${editionId}::uuid`;
+    const [gone] = await q<{ was: StoredWasBook | null }[]>`
+      delete from editions where id = ${editionId}::uuid returning was_book as was`;
+    // The cover it had as a book of its own. (It stays when another file of that book is here still.)
+    const cover = gone?.was?.cover;
+    for (const rel of cover ? new Set([cover.lg, cover.sm]) : [])
+      moves.drop(absInLibrary(ctx.config.libraryDir, path.join(book.folder, rel)));
+    await last?.(now, book.id);
     return book.id;
   });
-  // The cover stays: it belongs to the book.
+  // The book's cover stays, also when it's from this edition.
   await writeBookJson(ctx, bookId).catch((err) =>
     log.warn('book.json write failed', { error: String(err) }),
   );
   return bookId;
 }
 
+/** What removing this edition does, for whoever removes it. All it names is held by now. */
+async function effectsOfRemoving(
+  now: PersonCtx,
+  editionId: string,
+  bookId: string,
+  audience: Audience,
+): Promise<DeleteEditionEffects> {
+  const book = await bookDetail(now, bookId);
+  const e = await getEdition(now, editionId);
+  const items = await itemsWithEdition(now, editionId);
+  const pairs = items.filter((d) => d.kind === 'read_along').flatMap((d) => d.sources);
+  const seenBy = within(audience, onlyMe(now))
+    ? 'you'
+    : e.hiddenByOwner && book.sharedBy
+      ? 'sharer'
+      : 'everyone';
+  // Always in the same order, so that the same facts have the same mark.
+  const inOrder = <T extends { id: string }>(some: T[]) =>
+    some.sort((a, b) => (a.id < b.id ? -1 : 1));
+  return {
+    operation: 'deleteEdition',
+    book: { id: book.id, title: book.title, authors: book.authors.map((a) => a.name) },
+    edition: {
+      id: e.id,
+      title: e.title,
+      kind: e.kind,
+      label: editionName({ ...e, extent: 'full' }),
+      sizeBytes: e.sizeBytes,
+      imported: e.provenance?.madeBy === 'import',
+    },
+    seenBy,
+    ...(seenBy === 'sharer' ? { sharer: book.sharedBy!.name } : {}),
+    lost: {
+      place: true,
+      transcript: items.some((d) => d.kind === 'transcript'),
+      readAlongWith: inOrder(
+        book.editions
+          .filter((x) => x.id !== e.id && pairs.includes(x.id))
+          .map(({ id, title }) => ({ id, title })),
+      ),
+      notes: inOrder(
+        items
+          .filter((d) => !['read_along', 'transcript'].includes(d.kind))
+          .map(({ id, title, kind }) => ({ id, title, kind })),
+      ),
+    },
+    undo: { how: 'none' },
+  };
+}
+
 /**
  * Remove one edition (#44): its files in the library, places, read-along and transcripts made for
  * it. The book's only edition can't be removed (move the book to the trash instead). Imported
- * files in the sources stay untouched and aren't imported again.
+ * files in the sources stay untouched and aren't imported again. An agent's person has to agree to it first.
  */
 export async function removeEdition(
   ctx: PersonCtx,
   editionId: string,
-  check?: Check,
-): Promise<void> {
+  how: How = {},
+  /** Whether what it's done for still holds, with what needs a look about the book held too */
+  still?: (now: PersonCtx) => Promise<void>,
+): Promise<{ bookId: string; effects: DeleteEditionEffects }> {
   let audience: Audience = { people: [] };
-  const bookId = await dropEdition(ctx, editionId, undefined, async (now, book) => {
-    if (await isOnlyEdition(now, editionId))
-      throw conflict(
-        'This is the book’s only edition. Move the book to the trash instead.',
-        'last_edition',
-      );
-    await assertNoActiveJob(now, book);
-    await check?.(now);
-    audience = await audienceOfEdition(now, editionId);
+  let effects!: DeleteEditionEffects;
+  const bookId = await dropEdition(ctx, editionId, {
+    first: (now) => begins(now, how),
+    check: async (now, book) => {
+      const { sql } = now;
+      await holdAsker(now);
+      await lockLooks(sql, [book]);
+      await still?.(now);
+      // What the question names stays as it is until this is over: nothing is renamed, and no place is saved in it.
+      await sql`select 1 from editions where book_id = ${book}::uuid order by id for update`;
+      await sql`select 1 from derived_items where book_id = ${book}::uuid order by id for update`;
+      if (await isOnlyEdition(now, editionId))
+        throw conflict(
+          'This is the book’s only edition. Move the book to the trash instead.',
+          'last_edition',
+        );
+      await assertNoActiveJob(now, book);
+      audience = await audienceOfEdition(now, editionId);
+      effects = await effectsOfRemoving(now, editionId, book, audience);
+      mustBeAgreed(now, how, {
+        effects,
+        ask: true,
+        input: { id: editionId },
+        state: [...(await stateOfBooks(now, [book]))],
+      });
+    },
+    last: (now, book) =>
+      noteDone(now, {
+        tool: 'remove_edition',
+        summary: effectWords(cleanNames(effects)).done,
+        bookId: book,
+      }),
   });
   void publish(ctx.sql, { type: 'library', data: { reason: 'edition_removed', bookId } }, audience);
   log.info('edition removed', { bookId, editionId });
+  return { bookId, effects };
 }

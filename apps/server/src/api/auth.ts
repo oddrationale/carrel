@@ -106,7 +106,17 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
       if (needs.who === 'owner' && user.role !== 'owner')
         throw forbidden('Only the person who runs this server can do this.');
       c.set('user', { id: user.id, name: user.name, email: user.email, role: user.role });
-      c.set('ctx', forPerson(app, user));
+      const agent = c.get('accessToken');
+      c.set(
+        'ctx',
+        forPerson(
+          app,
+          user,
+          agent
+            ? { kind: 'token', token: agent, client: agent.lastClient ?? undefined }
+            : { kind: 'app', session: credential.id },
+        ),
+      );
       c.set('credential', credential);
       return next();
     };
@@ -296,7 +306,11 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
         try {
           const [s] = await app.sql<{ n: number }[]>`select count(*)::int as n from sources`;
           if ((s?.n ?? 0) === 0) {
-            const ctx = forPerson(app, { id: user!.id, role: 'owner' });
+            const ctx = forPerson(
+              app,
+              { id: user!.id, role: 'owner' },
+              { kind: 'server', task: 'setup' },
+            );
             const src = await addSource(ctx, { path: '.', label: 'Sources' });
             await requestScan(ctx, src.id);
           }

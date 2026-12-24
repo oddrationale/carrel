@@ -25,6 +25,7 @@ import { log } from '../lib/log.js';
 import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/normalize.js';
 import { bookDetail } from './books.js';
 import { forgetAuthors, setBookAuthors } from './catalog.js';
+import { madeFromHere } from './derived.js';
 import { assertNoActiveJob, isOnlyEdition } from './editions.js';
 import { moveEditionFiles, movingFiles, type FileMoves } from './file-moves.js';
 import { keepOwn, moveItems, moveJobs, takeEditions, type Kept } from './keep-own.js';
@@ -330,11 +331,13 @@ export async function separateEdition(
     // The viewer's notes made only from this edition go with it, and what was made for it.
     const notes = await tx<{ id: string }[]>`
       select i.id from derived_items i where i.book_id = ${book_id}::uuid and i.kind not in (${READ_ALONG}, ${TRANSCRIPT})
-        and ${ownDerived(ctx, 'i')} and (i.sources = array[${editionId}::uuid] or i.scope->>'editionId' = ${editionId})`;
+        and ${ownDerived(ctx, 'i')} and (${madeFromHere(tx).sources} = array[${editionId}::uuid]
+          or lower(i.scope->>'editionId') = ${editionId})`;
     await takeEditions(tx, moves, [editionId], book, to);
     const noteIds = notes.map((n) => n.id);
     await moveItems(tx, moves, noteIds, book, to);
-    // (The new book isn't shared, so they aren't.)
+    // (The new book isn't shared, so they aren't. What the viewer's notes name in the other book isn't answered, but
+    // stays, so that it's there again when the two are joined. Their cards still open where they're from.)
     await tx`update derived_items set shared_at = null where id = any(${noteIds}::uuid[])`;
     await tx`update editions set extent = 'full' where id = ${editionId}::uuid`;
     await tx`update books b set updated_at = now() where b.id = ${book_id}::uuid and ${ownBook(ctx, 'b')}`;

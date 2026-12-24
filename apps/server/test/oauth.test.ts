@@ -12,7 +12,7 @@ import { createApp } from '../src/api/app.js';
 import { hashToken, newToken } from '../src/lib/auth.js';
 import { forPerson, type AppCtx } from '../src/services/context.js';
 import { bringBack, personById, removePerson } from '../src/services/people.js';
-import { addAccount, system } from './people.js';
+import { addAccount, IN_A_TEST, system } from './people.js';
 import { pruneOAuth } from '../src/services/oauth.js';
 import { oauthClient, redirectAllowed } from '../src/services/oauth-clients.js';
 
@@ -712,7 +712,7 @@ describe('someone who is removed', () => {
     // Whoever is signed in here becomes a member, of a server that someone else runs.
     const [me] = await ctx.sql<{ id: string }[]>`
       update users set role = 'member' where role = 'owner' returning id`;
-    const ahab = forPerson(ctx, (await personById(ctx, await addAccount(ctx, 'Ahab')))!);
+    const ahab = forPerson(ctx, (await personById(ctx, await addAccount(ctx, 'Ahab')))!, IN_A_TEST);
     await ctx.sql`update users set role = 'owner' where id = ${ahab.viewer.userId}`;
     const runs = { ...ahab, viewer: { ...ahab.viewer, role: 'owner' as const } };
     const nothing = async () => {

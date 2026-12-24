@@ -67,7 +67,7 @@ async function cleanUp(ctx: SystemCtx) {
 
 async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
   const { sql } = ctx;
-  const person = forPerson(ctx, { id, role: 'member' });
+  const person = forPerson(ctx, { id, role: 'member' }, { kind: 'server', task: 'leaving' });
   const theirs = sql`${id}::uuid`;
   await sql`update jobs set status = 'cancelled', finished_at = now()
     where user_id = ${theirs} and status in ('queued', 'running')`;
@@ -81,12 +81,14 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
   await passOnEditions(ctx, id);
 
   for (const e of await sql<{ id: string }[]>`select id from editions where added_by = ${theirs}`)
-    await dropEdition(person, e.id, async (now) => {
-      // (Asked by the row, since the book may be in its owner's trash, where they don't see it.)
-      const [r] = await now.sql<{ book_id: string }[]>`
+    await dropEdition(person, e.id, {
+      bookOf: async (now) => {
+        // (Asked by the row, since the book may be in its owner's trash, where they don't see it.)
+        const [r] = await now.sql<{ book_id: string }[]>`
         select book_id from editions where id = ${e.id}::uuid and added_by = ${id}::uuid`;
-      if (!r) throw notFound('That edition is gone.');
-      return r.book_id;
+        if (!r) throw notFound('That edition is gone.');
+        return r.book_id;
+      },
     });
   await dropNotes(ctx, person);
 

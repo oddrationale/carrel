@@ -21,6 +21,7 @@ import {
   undoLastReview,
 } from '../src/services/study.js';
 import { allRows, fillOldLibrary, migrateUpTo, OLD } from './old-library.js';
+import { IN_A_TEST } from './people.js';
 
 const DB = 'carrel_cards_test';
 const config = loadConfig({});
@@ -83,7 +84,7 @@ const personOf = async (id: string) => {
   const [u] = await db.sql<
     { id: string; role: Role }[]
   >`select id, role from users where id = ${id}`;
-  return forPerson({ sql: db.sql, config }, u!);
+  return forPerson({ sql: db.sql, config }, u!, IN_A_TEST);
 };
 
 describe('migration 0015', () => {

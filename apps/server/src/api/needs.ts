@@ -17,6 +17,11 @@ export interface Needs {
   who: 'anyone' | 'person' | 'owner';
   /** The access token it takes: any (`read`), only one that may also change things (`write`), or none. */
   token: 'read' | 'write' | 'never';
+  /**
+   * With a token it also takes the mark of what the person agreed to, when there is something to ask them: from
+   * `POST /preview`, or from the answer without it. The service checks that (`mustBeAgreed` in services/effects.ts).
+   */
+  mark?: true;
   /** Takes a signed link (`?k=`) made for this. */
   link?: LinkPurpose;
   /**
@@ -33,6 +38,8 @@ export const READ: Needs = { who: 'person', token: 'read' };
 export const READ_MEDIA: Needs = { ...READ, sessionInUrl: true };
 /** Adds to or corrects the library: apps, and agents whose token may change things. */
 export const WRITE: Needs = { who: 'person', token: 'write' };
+/** The same for what the person has to agree to first. */
+export const WRITE_AGREED: Needs = { ...WRITE, mark: true };
 /** Only someone in the app: removing, settings, tokens, reviews. (Agents with Full access have tools for some of it.) */
 export const IN_APP: Needs = { who: 'person', token: 'never' };
 /** Only the person who runs the server, in the app. */

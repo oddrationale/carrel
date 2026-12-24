@@ -11,6 +11,7 @@ import path from 'node:path';
 import type postgres from 'postgres';
 import { READ_ALONG, TRANSCRIPT } from '../db/schema.js';
 import { log } from '../lib/log.js';
+import { madeFrom } from './derived.js';
 import { moveDerivedFiles, moveEditionFiles, type FileMoves } from './file-moves.js';
 import { bookFolderFor, type LockedBook } from './library.js';
 
@@ -33,14 +34,10 @@ const withFiles = (tx: Tx) => tx`i.kind in (${TRANSCRIPT}, ${READ_ALONG})`;
 
 /** Of what notes `i` are made from, only these editions (`stay`), or all but these. */
 function leaveOut(tx: Tx, editionIds: string[], stay: boolean) {
-  const goes = (id: postgres.PendingQuery<postgres.Row[]>) =>
-    stay ? tx`not (${id} = any(${editionIds}::text[]))` : tx`${id} = any(${editionIds}::text[])`;
-  return tx`
-    sources = array(select s.id from unnest(i.sources) with ordinality as s (id, n)
-      where not ${goes(tx`s.id::text`)} order by s.n),
-    scope = case when exists (select 1 from unnest(array[i.scope->>'editionId', i.scope->'start'->>'editionId',
-        i.scope->'end'->>'editionId']) as named (id) where named.id is not null and ${goes(tx`named.id`)})
-      then i.scope - 'editionId' - 'start' - 'end' else i.scope end`;
+  const { sources, scope } = madeFrom(tx, (id) =>
+    stay ? tx`(${id} = any(${editionIds}::text[]))` : tx`(not ${id} = any(${editionIds}::text[]))`,
+  );
+  return tx`sources = ${sources}, scope = ${scope}`;
 }
 
 /**

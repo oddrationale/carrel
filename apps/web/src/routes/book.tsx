@@ -49,6 +49,7 @@ import {
   type Edition,
   type EditionSharing,
 } from '@carrel/shared';
+import { ShelfChoices } from '../components/ShelfChoices';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { AddFileDialog } from '../components/AddFileDialog';
@@ -1560,7 +1561,7 @@ function ShelfDialog({
     onSuccess: (_r, v) => {
       void qc.invalidateQueries({ queryKey: ['library'] });
       const name = allShelves(shelves.data).find((s) => s.id === v.id)?.name ?? 'the shelf';
-      say(v.add ? `Added to ${name}.` : `Removed from ${name}.`);
+      say(v.add ? `Added to ${name}.` : `Took it off ${name}.`);
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -1568,27 +1569,28 @@ function ShelfDialog({
     <>
       <Dialog open={open && !creating} onClose={onClose} title="Add to shelf" closeButton>
         <div className="-mx-6 flex flex-col">
-          {fitting.map((s) => {
-            const checked = on.has(s.id);
-            return (
-              <button
-                key={s.id}
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={checked}
-                className="row !rounded-none !px-6"
-                onClick={() => toggle.mutate({ id: s.id, add: !checked })}
-              >
-                <span className="grow truncate text-body">{s.name}</span>
-                {s.shared && <SharedMark />}
-                <span
-                  className={`flex h-6 w-6 items-center justify-center rounded-md border-2 ${checked ? 'border-primary-fill bg-primary-fill text-on-primary-fill' : 'border-outline'}`}
+          <ShelfChoices shelves={fitting} headingClass="px-6 pb-1 pt-2">
+            {(s) => {
+              const checked = on.has(s.id);
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={checked}
+                  className="row !rounded-none !px-6"
+                  onClick={() => toggle.mutate({ id: s.id, add: !checked })}
                 >
-                  {checked && <Check size={16} strokeWidth={3} />}
-                </span>
-              </button>
-            );
-          })}
+                  <span className="grow truncate text-body">{s.name}</span>
+                  <span
+                    className={`flex h-6 w-6 items-center justify-center rounded-md border-2 ${checked ? 'border-primary-fill bg-primary-fill text-on-primary-fill' : 'border-outline'}`}
+                  >
+                    {checked && <Check size={16} strokeWidth={3} />}
+                  </span>
+                </button>
+              );
+            }}
+          </ShelfChoices>
           {shelves.data && !fitting.length && (
             <p className="px-6 pb-2 text-caption text-text-muted">No shelves yet.</p>
           )}

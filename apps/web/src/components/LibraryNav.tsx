@@ -1,0 +1,162 @@
+import { useCallback, useId } from 'react';
+import { Link } from '@tanstack/react-router';
+import { ChevronDown } from 'lucide-react';
+import type { Shelf } from '@carrel/shared';
+import { LIBRARY_NAMES, useLibraries, usePlace, type Place } from '../lib/libraries';
+import { usePref } from '../lib/prefs';
+import { plural } from '../lib/format';
+
+type Group = 'mine' | 'shared' | 'shelves';
+
+/**
+ * Each library with its shelves, or only the shelves when there is one library. In the sidebar, and on a phone
+ * behind the library's name. A group folds, and stays as it was left on this device.
+ */
+export function LibraryNav({ onNavigate }: { onNavigate?: () => void }) {
+  const libraries = useLibraries();
+  const place = usePlace(libraries);
+  const [folded, setFolded] = usePref<Partial<Record<Group, boolean>>>('nav.folded', {});
+  const props = (group: Group) => ({
+    folded: !!folded[group],
+    onToggle: () => setFolded({ ...folded, [group]: !folded[group] }),
+    place,
+    onNavigate,
+  });
+
+  if (!libraries.two)
+    return libraries.own.length ? (
+      <NavGroup title="Shelves" shelves={libraries.own} {...props('shelves')} />
+    ) : null;
+  return (
+    <>
+      <NavGroup
+        title={LIBRARY_NAMES.mine}
+        library="mine"
+        books={libraries.ownCount}
+        shelves={libraries.own}
+        {...props('mine')}
+      />
+      <NavGroup
+        title={LIBRARY_NAMES.shared}
+        library="shared"
+        books={libraries.sharedCount}
+        shelves={libraries.shared}
+        {...props('shared')}
+      />
+    </>
+  );
+}
+
+function NavGroup({
+  title,
+  library,
+  books,
+  shelves,
+  folded,
+  onToggle,
+  place,
+  onNavigate,
+}: {
+  title: string;
+  /** With a row for all of its books */
+  library?: 'mine' | 'shared';
+  books?: number;
+  shelves: Shelf[];
+  folded: boolean;
+  onToggle: () => void;
+  place: Place | undefined;
+  onNavigate?: () => void;
+}) {
+  const list = useId();
+  // Among many shelves, or in the lower group, the place one is in may be scrolled out of sight.
+  const reveal = useCallback((row: HTMLElement | null) => {
+    row?.scrollIntoView({ block: 'nearest' });
+  }, []);
+  const current = (id: string) => place?.kind === 'shelf' && place.id === id;
+  // (Folded, the shelf one is on still shows.)
+  const shown = folded ? shelves.filter((s) => current(s.id)) : shelves;
+  return (
+    <div className="flex flex-col gap-1">
+      <h2>
+        <button
+          type="button"
+          className="nav-heading"
+          aria-expanded={!folded}
+          aria-controls={list}
+          onClick={onToggle}
+        >
+          <ChevronDown
+            size={18}
+            className={`flex-none text-text-muted transition-transform ${folded ? '-rotate-90' : ''}`}
+            aria-hidden
+          />
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+          {folded && shelves.length > 0 && (
+            <span className="text-[13px] font-normal text-text-muted">
+              {plural(shelves.length, 'shelf', 'shelves')}
+            </span>
+          )}
+        </button>
+      </h2>
+      <ul id={list} className="flex flex-col gap-1">
+        {library && !folded && (
+          <li ref={place?.kind === library ? reveal : undefined}>
+            <NavRow
+              search={{ whose: library }}
+              active={place?.kind === library}
+              count={books}
+              onNavigate={onNavigate}
+            >
+              All books<span className="sr-only"> in {title}</span>
+            </NavRow>
+          </li>
+        )}
+        {shown.map((s) => (
+          <li key={s.id} ref={current(s.id) ? reveal : undefined}>
+            <NavRow
+              search={{ shelf: s.id }}
+              active={current(s.id)}
+              count={s.bookCount}
+              onNavigate={onNavigate}
+              title={s.name}
+            >
+              <span className="truncate">{s.name}</span>
+            </NavRow>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function NavRow({
+  search,
+  active,
+  count,
+  title,
+  onNavigate,
+  children,
+}: {
+  search: { whose?: 'mine' | 'shared'; shelf?: string };
+  active: boolean;
+  count?: number;
+  title?: string;
+  onNavigate?: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link
+      to="/"
+      search={search}
+      className="navlink navlink-sub"
+      title={title}
+      // (Which one is current is ours to say: a filter by person is still in the shared library.)
+      activeOptions={{ exact: true, includeSearch: true }}
+      {...(active ? { 'data-status': 'active', 'aria-current': 'page' as const } : {})}
+      onClick={onNavigate}
+    >
+      {children}
+      {count !== undefined && <span className="count">{count}</span>}
+    </Link>
+  );
+}

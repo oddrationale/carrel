@@ -881,6 +881,32 @@
   .navlink[aria-current='page'] svg {
     color: var(--color-primary);
   }
+  .navlink-sub {
+    min-height: 40px;
+    padding-left: 38px;
+    font-size: 14px;
+  }
+  .nav-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 40px;
+    padding: 0 12px;
+    border-radius: 10px;
+    text-align: left;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .nav-heading:hover {
+    background: var(--color-surface-2);
+  }
+  @media (pointer: coarse) {
+    .navlink-sub,
+    .nav-heading {
+      min-height: 48px;
+    }
+  }
   .navlink .count {
     margin-left: auto;
     font-size: 13px;

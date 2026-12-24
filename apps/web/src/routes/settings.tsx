@@ -201,7 +201,7 @@ export function SettingsPage() {
             <BookUp size={22} strokeWidth={1.75} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-body">Add books</span>
+            <span className="block text-body">Upload books</span>
             <span className="block text-caption text-text-muted">
               From this device{folderCount > 0 && ` · ${plural(folderCount, 'watched folder')}`}
             </span>

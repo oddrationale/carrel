@@ -116,7 +116,7 @@ function ActiveBar({
             className="btn btn-sm"
             onClick={() => setAsk({ share: true, books: share.applicable, note: share.note })}
           >
-            Share with everyone…
+            Share with everyone here…
           </button>
         )}
         {canShare && stop.applicable.length > 0 && (
@@ -130,12 +130,12 @@ function ActiveBar({
         )}
         {picked.length > 0 && (
           <button type="button" className="btn btn-sm" onClick={() => setShelfAction('add')}>
-            Add to a shelf…
+            Add to shelf…
           </button>
         )}
         {canRemove && (
           <button type="button" className="btn btn-sm" onClick={() => setShelfAction('remove')}>
-            Take off this shelf…
+            Take off shelf…
           </button>
         )}
         {!!total && allNote && (

@@ -13,12 +13,14 @@ import {
   Ellipsis,
   LayoutGrid,
   ListChecks,
+  Lock,
   Pencil,
   Plus,
   Quote,
   Rows3,
   Search,
   Trash2,
+  Upload,
   User,
   Users,
   X,
@@ -64,6 +66,15 @@ import { usePref } from '../lib/prefs';
 import { authorLine, clock, plural } from '../lib/format';
 import { audio } from '../audio/engine';
 import { meQuery } from '../lib/places';
+import { LibraryNav } from '../components/LibraryNav';
+import { LibraryGlyph } from '../components/icons';
+import {
+  hasTwoLibraries,
+  LIBRARY_NAMES,
+  placeName,
+  useLibraries,
+  usePlace,
+} from '../lib/libraries';
 
 /** Server snippets are HTML-escaped text with <mark>; keep only the marks. */
 export function safeSnippet(snippet: string): string {
@@ -129,27 +140,18 @@ function LibraryContent() {
   const q = search.q ?? '';
   const view = search.view;
   const home = useQuery(libraryHomeOptions);
-  // (An empty library has a button of its own, and a shelf's "Add books" is about books already here.)
-  const canAdd = !!home.data?.total && !q && !search.shelf;
-  const addBooks = canAdd && (
+  // (An empty library has a button of its own, and a shelf's "Add to shelf" is about books already here.)
+  const canUpload = !!home.data?.total && !q && !search.shelf;
+  const upload = canUpload && (
     <Link to="/settings/sources" className="btn btn-sm btn-tonal">
-      <Plus size={18} /> Add books
+      <Upload size={18} className="max-[389px]:hidden" /> Upload books
     </Link>
   );
-  // Once anything is shared, one can look at only that or only one's own.
-  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
-  const filters =
-    (home.data?.hasOtherPeople !== false && !!home.data?.sharing?.length) ||
-    (view === 'shelves' && !!shelves.data?.shared?.length) ||
-    !!search.whose;
 
   return (
     <div className={`flex flex-col gap-6 ${active ? 'pb-28' : ''}`}>
       <header className="flex flex-col gap-5">
-        <div className="flex items-center justify-between gap-3 lg:hidden">
-          <h1 className="text-display">Library</h1>
-          {addBooks}
-        </div>
+        <PlaceHeading />
         <div className="flex flex-wrap items-center gap-3">
           <form
             role="search"
@@ -193,22 +195,6 @@ function LibraryContent() {
           </form>
           {!q && (
             <div className="flex flex-wrap gap-2">
-              {filters &&
-                (['mine', 'shared'] as const).map((whose) => (
-                  <Link
-                    key={whose}
-                    to="/"
-                    // (Shelves stays pressed: then these say whose shelves.)
-                    search={{
-                      ...(view === 'shelves' ? { view } : {}),
-                      ...(search.whose === whose ? {} : { whose }),
-                    }}
-                    className="chip"
-                    aria-pressed={search.whose === whose}
-                  >
-                    {whose === 'mine' ? 'Mine' : 'Shared'}
-                  </Link>
-                ))}
               <Link
                 to="/"
                 search={{
@@ -230,7 +216,7 @@ function LibraryContent() {
               </Link>
             </div>
           )}
-          {addBooks && <span className="ml-auto max-lg:hidden">{addBooks}</span>}
+          {upload && <span className="ml-auto">{upload}</span>}
         </div>
       </header>
 
@@ -256,6 +242,63 @@ function LibraryContent() {
         <Home />
       )}
     </div>
+  );
+}
+
+/**
+ * The page's heading. On a phone, where there is no sidebar, it names the library one is in and opens the
+ * libraries and their shelves.
+ */
+function PlaceHeading() {
+  const libraries = useLibraries();
+  const place = usePlace(libraries);
+  const [open, setOpen] = useState(false);
+  const name = placeName(place, libraries.two);
+  const close = () => setOpen(false);
+  return (
+    <>
+      <h1 className="sr-only max-lg:hidden">{name}</h1>
+      <h1 className="text-display lg:hidden">
+        {libraries.two || libraries.own.length > 0 ? (
+          <button
+            type="button"
+            className="-mx-2 flex min-h-12 max-w-full items-center gap-2 rounded-[12px] px-2 text-left"
+            aria-haspopup="dialog"
+            onClick={() => setOpen(true)}
+          >
+            <span className={libraries.two ? 'text-title !text-[26px] !leading-8' : ''}>
+              {name}
+            </span>
+            <ChevronDown size={24} className="flex-none text-text-muted" aria-hidden />
+          </button>
+        ) : (
+          name
+        )}
+      </h1>
+      <Dialog
+        open={open}
+        onClose={close}
+        title={libraries.two ? 'Libraries' : 'Library'}
+        closeButton
+      >
+        <nav className="-mx-3 flex flex-col gap-4" aria-label="Libraries and shelves">
+          <Link
+            to="/"
+            search={{}}
+            className="navlink !min-h-12"
+            activeOptions={{ exact: true, includeSearch: true }}
+            {...(place?.kind === 'all'
+              ? { 'data-status': 'active', 'aria-current': 'page' as const }
+              : {})}
+            onClick={close}
+          >
+            <LibraryGlyph size={20} />
+            {libraries.two ? LIBRARY_NAMES.all : 'All books'}
+          </Link>
+          <LibraryNav onNavigate={close} />
+        </nav>
+      </Dialog>
+    </>
   );
 }
 
@@ -294,7 +337,7 @@ function Home() {
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <Link to="/settings/sources" className="btn btn-primary">
-                Add books
+                Upload books
               </Link>
               <Link to="/settings/trash" className="btn">
                 Open the trash
@@ -315,13 +358,13 @@ function Home() {
           title="No books yet"
           action={
             <Link to="/settings/sources" className="btn btn-primary">
-              Add books
+              Upload books
             </Link>
           }
         >
           {runs === false
-            ? 'Add EPUBs, PDFs or audiobooks that you have on this device.'
-            : 'Add EPUBs, PDFs or audiobooks from this device, or put them in a watched folder on your server.'}
+            ? 'Upload EPUBs, PDFs or audiobooks that you have on this device.'
+            : 'Upload EPUBs, PDFs or audiobooks from this device, or put them in a watched folder on your server.'}
         </EmptyState>
       </WithSelectionBar>
     );
@@ -365,11 +408,11 @@ function Home() {
       )}
       {h.ownCount === 0 && (
         <p className="max-w-[65ch] text-caption text-text-muted" data-testid="none-of-ones-own">
-          Books that people here share show up in your library. You can add your own too. Only you
-          see those, until you share them.
+          Books that people here share show up here. You can upload your own too. Only you see
+          those, until you share them.
         </p>
       )}
-      <AllBooks total={h.total} />
+      <AllBooks two={hasTwoLibraries(h, undefined)} total={h.total} />
     </>
   );
 }
@@ -381,24 +424,18 @@ const SORTS: { value: BookSort; label: string }[] = [
   { value: 'opened', label: 'Recently opened' },
 ];
 
-/** Leads to choosing several books, among those one is looking at. */
-function SelectMenuItem({ close }: { close: () => void }) {
+/** Starts choosing several books among those one is looking at, and ends it. */
+function SelectButton() {
   const selection = useBookSelection();
+  const active = !!selection?.state.active;
   return (
     <button
-      role="menuitem"
       type="button"
-      onClick={() => (close(), selection?.dispatch({ type: 'start' }))}
+      className="btn btn-sm"
+      onClick={() => (active ? selection?.end() : selection?.dispatch({ type: 'start' }))}
     >
-      <ListChecks size={20} strokeWidth={1.75} /> Select
+      <ListChecks size={18} strokeWidth={1.75} aria-hidden /> {active ? 'Done' : 'Select'}
     </button>
-  );
-}
-function SelectMenu() {
-  return (
-    <MenuButton label="More for these books" icon={<Ellipsis size={22} />}>
-      {(close) => <SelectMenuItem close={close} />}
-    </MenuButton>
   );
 }
 
@@ -461,7 +498,7 @@ function ShowMoreBooks({ loading, onClick }: { loading: boolean; onClick: () => 
   );
 }
 
-/** One's own books, or the shared ones, and whose those are when several people share. */
+/** One's own library, or the shared one, and whose those books are when several people share. */
 function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
   const home = useQuery(libraryHomeOptions);
   const me = useQuery(meQuery);
@@ -480,7 +517,12 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
   const { ownCount = 0, sharing = [] } = home.data;
   if (whose === 'mine')
     return ownCount ? (
-      <AllBooks title="Your books" total={ownCount} query={{ whose }} />
+      <AllBooks
+        title={LIBRARY_NAMES.mine}
+        about="Books you added. Others see one only if you share it."
+        total={ownCount}
+        query={{ whose }}
+      />
     ) : (
       <WithSelectionBar>
         <EmptyState
@@ -488,7 +530,7 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
           title="No books of your own yet"
           action={
             <Link to="/settings/sources" className="btn btn-primary">
-              Add books
+              Upload books
             </Link>
           }
         >
@@ -499,7 +541,9 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
   if (!sharing.length)
     return (
       <WithSelectionBar>
-        <EmptyState title="Nothing is shared here now">Your own books are under Mine.</EmptyState>
+        <EmptyState icon={<Users size={28} />} title="Nothing is shared yet">
+          Share a book from its ⋯ menu, and everyone here sees it.
+        </EmptyState>
       </WithSelectionBar>
     );
   const mine = me.data?.user?.id;
@@ -511,8 +555,11 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
   return (
     <>
       {people.length > 1 && (
-        <nav aria-label="Shared by" className="-mt-2 flex flex-wrap gap-2">
-          {[{ id: undefined, name: 'Everyone' }, ...people].map((p) => (
+        <nav aria-label="Shared by" className="-mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-caption text-text-muted" aria-hidden>
+            Shared by
+          </span>
+          {[{ id: undefined, name: 'Anyone' }, ...people].map((p) => (
             <Link
               key={p.id ?? ''}
               to="/"
@@ -528,7 +575,8 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
         </nav>
       )}
       <AllBooks
-        title="Shared books"
+        title={LIBRARY_NAMES.shared}
+        about="Everyone here sees these books."
         total={(one ? [one] : people).reduce((n, p) => n + p.bookCount, 0)}
         query={one ? { sharedBy: one.id } : { whose }}
       />
@@ -537,11 +585,16 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
 }
 
 function AllBooks({
-  title = 'All books',
+  two,
+  title = two ? LIBRARY_NAMES.all : 'All books',
+  about,
   total,
   query = {},
 }: {
+  /** Whether there are two libraries, so "all" says of what */
+  two?: boolean;
   title?: string;
+  about?: string;
   total: number;
   query?: Pick<BooksQuery, 'whose' | 'sharedBy'>;
 }) {
@@ -555,10 +608,24 @@ function AllBooks({
   return (
     <section aria-labelledby="all-h" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="all-h" className="text-title">
-          {title} <span className="font-normal text-text-muted">· {count}</span>
-        </h2>
-        <div className="flex items-center gap-2">
+        <div className="min-w-0">
+          <h2 id="all-h" className="text-title">
+            {/* A phone has the library's name at the top of the page already. */}
+            {about ? (
+              <>
+                <span className="max-md:sr-only">{title} · </span>
+                <span className="font-normal text-text-muted max-md:text-text">{count}</span>
+                <span className="md:hidden"> {count === 1 ? 'book' : 'books'}</span>
+              </>
+            ) : (
+              <>
+                {title} <span className="font-normal text-text-muted">· {count}</span>
+              </>
+            )}
+          </h2>
+          {about && <p className="text-caption text-text-muted">{about}</p>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <label className="sr-only" htmlFor="sort">
             Sort by
           </label>
@@ -586,15 +653,19 @@ function AllBooks({
               className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-text-muted"
             />
           </span>
-          <LayoutToggle />
-          <SelectMenu />
+          <span className="flex items-center gap-2">
+            <LayoutToggle />
+            <SelectButton />
+          </span>
         </div>
       </div>
       {books.isPending ? (
         <PageLoading />
       ) : books.data ? (
         <BooksView items={items} scope={JSON.stringify({ ...query, sort })} />
-      ) : null}
+      ) : (
+        <EmptyState title="These books couldn’t be loaded">{errorMessage(books.error)}</EmptyState>
+      )}
       {books.hasNextPage && (
         <ShowMoreBooks
           loading={books.isFetchingNextPage}
@@ -636,6 +707,9 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
   const count = books.data?.pages[0].total ?? 0;
   const shelf = kind === 'shelf' ? allShelves(shelves.data).find((s) => s.id === id) : undefined;
   const name = kind === 'author' ? authors.data?.items.find((a) => a.id === id)?.name : shelf?.name;
+  const home = useQuery(libraryHomeOptions);
+  const two = hasTwoLibraries(home.data, shelves.data);
+  const library = shelf?.shared ? 'shared' : 'mine';
   const [confirm, setConfirm] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -666,16 +740,42 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
     },
     onError: (e) => say(errorMessage(e)),
   });
+  // (Deleted meanwhile, or someone else's: an old address or bookmark.)
+  if (kind === 'shelf' && shelves.data && !shelves.isFetching && !shelf)
+    return (
+      <EmptyState
+        title="This shelf isn’t here"
+        action={
+          <Link to="/" search={{ view: 'shelves' }} className="btn btn-primary">
+            See your shelves
+          </Link>
+        }
+      >
+        It may have been deleted.
+      </EmptyState>
+    );
   return (
     <section className="flex flex-col gap-4">
       <nav className="text-caption text-text-muted" aria-label="Breadcrumb">
-        <Link
-          to="/"
-          search={{ view: kind === 'author' ? 'authors' : 'shelves' }}
-          className="hover:text-text hover:underline"
-        >
-          {kind === 'author' ? 'Authors' : 'Shelves'}
-        </Link>
+        {kind === 'shelf' && two && shelf ? (
+          <Link
+            to="/"
+            search={{ whose: library }}
+            className="hover:text-text hover:underline"
+            // (Not the page one is on, though its address starts the same.)
+            activeOptions={{ exact: true, includeSearch: true }}
+          >
+            {LIBRARY_NAMES[library]}
+          </Link>
+        ) : (
+          <Link
+            to="/"
+            search={{ view: kind === 'author' ? 'authors' : 'shelves' }}
+            className="hover:text-text hover:underline"
+          >
+            {kind === 'author' ? 'Authors' : 'Shelves'}
+          </Link>
+        )}
       </nav>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
@@ -683,65 +783,70 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
             {name ?? '…'}{' '}
             {books.data && <span className="font-normal text-text-muted">· {count}</span>}
           </h2>
-          {shelf?.shared && (
+          {shelf && (two || shelf.shared) && (
             <p
-              className="inline-flex items-center gap-1.5 text-caption text-text-muted"
+              className="flex items-center gap-1.5 text-caption text-text-muted"
               data-testid="shelf-sharing"
             >
-              <Users size={16} strokeWidth={1.75} className="flex-none" aria-hidden />
-              {shelfSharedLine(shelf)}
+              {shelf.shared ? (
+                <Users size={16} strokeWidth={1.75} className="flex-none" aria-hidden />
+              ) : (
+                <Lock size={16} strokeWidth={1.75} className="flex-none" aria-hidden />
+              )}
+              {shelfSharedLine(shelf) ?? 'Only you see it'}
             </p>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {kind === 'shelf' && (
-            <>
-              <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
-                <Plus size={18} /> Add books
-              </button>
+            <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
+              <Plus size={18} /> Add to shelf
+            </button>
+          )}
+          <span className="flex items-center gap-2">
+            <LayoutToggle />
+            <SelectButton />
+            {/* Only once it's known whose it is, and so what the words are. */}
+            {shelf && shelf.canChange !== false && (
               <MenuButton label="More for this shelf" icon={<Ellipsis size={22} />}>
                 {(close) => (
                   <>
-                    <SelectMenuItem close={close} />
-                    {/* Only once it's known whose it is, and so what the words are. */}
-                    {shelf && shelf.canChange !== false && (
-                      <>
-                        <button
-                          role="menuitem"
-                          type="button"
-                          onClick={() => (close(), setRenaming(true))}
-                        >
-                          <Pencil size={20} strokeWidth={1.75} /> Rename
-                        </button>
-                        <div className="divider !my-1" />
-                        <button
-                          role="menuitem"
-                          type="button"
-                          className="danger"
-                          onClick={() => (close(), setConfirm(true))}
-                        >
-                          <Trash2 size={20} strokeWidth={1.75} /> Delete shelf
-                        </button>
-                      </>
-                    )}
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={() => (close(), setRenaming(true))}
+                    >
+                      <Pencil size={20} strokeWidth={1.75} /> Rename
+                    </button>
+                    <div className="divider !my-1" />
+                    <button
+                      role="menuitem"
+                      type="button"
+                      className="danger"
+                      onClick={() => (close(), setConfirm(true))}
+                    >
+                      <Trash2 size={20} strokeWidth={1.75} /> Delete shelf
+                    </button>
                   </>
                 )}
               </MenuButton>
-            </>
-          )}
-          <LayoutToggle />
-          {kind === 'author' && <SelectMenu />}
+            )}
+          </span>
         </div>
       </div>
       {books.isPending ? (
         <PageLoading />
+      ) : books.isError && !books.data ? (
+        <EmptyState title="These books couldn’t be loaded">{errorMessage(books.error)}</EmptyState>
       ) : items.length ? (
         <BooksView items={items} scope={id} />
+      ) : kind === 'author' ? (
+        <EmptyState title="No books by this author" />
       ) : (
         <EmptyState title="No books on this shelf yet">
           {shelf?.shared
             ? 'Anyone here can add shared books, here or from a book’s ⋯ menu.'
-            : 'Add books here, or from a book’s ⋯ menu.'}
+            : 'Use “Add to shelf” here, or from a book’s ⋯ menu.'}
         </EmptyState>
       )}
       {books.hasNextPage && (
@@ -849,6 +954,8 @@ function sortName(name: string) {
 
 function ShelvesView({ whose }: { whose?: ShelfLibrary }) {
   const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
+  const home = useQuery(libraryHomeOptions);
+  const two = hasTwoLibraries(home.data, shelves.data);
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
   if (shelves.isPending) return <PageLoading />;
@@ -864,10 +971,12 @@ function ShelvesView({ whose }: { whose?: ShelfLibrary }) {
           className="flex flex-col gap-4"
           aria-labelledby={`shelves-${group.whose}`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 id={`shelves-${group.whose}`} className="text-title">
-              {group.title}{' '}
-              <span className="font-normal text-text-muted">· {group.shelves.length}</span>
+              {two ? LIBRARY_NAMES[group.whose] : group.title}{' '}
+              <span className="font-normal text-text-muted">
+                · {plural(group.shelves.length, 'shelf', 'shelves')}
+              </span>
             </h2>
             {i === 0 && (
               <button type="button" className="btn btn-sm" onClick={() => setCreating(true)}>
@@ -1021,7 +1130,7 @@ export function ShelfNameDialog({
               onChange={setWhose}
               options={(['mine', 'shared'] as const).map((w) => ({
                 value: w,
-                label: SHELF_LIBRARIES[w].label,
+                label: SHELF_LIBRARIES[w].name,
               }))}
             />
             <p className="text-caption text-text-muted" role="status">
@@ -1153,7 +1262,7 @@ function SearchResults({ q }: { q: string }) {
             <h2 id="books-h" className="group-label">
               {searchBooksHeading(data.books.length, count)}
             </h2>
-            <SelectMenu />
+            <SelectButton />
           </div>
           <BookSelectionOrder items={data.books} scope={q}>
             <div className="-mx-4 grid lg:grid-cols-2">
@@ -1170,7 +1279,7 @@ function SearchResults({ q }: { q: string }) {
             <h2 id="text-h" className="group-label">
               In the text · {textTotal}
             </h2>
-            {!data.books.length && <SelectMenu />}
+            {!data.books.length && <SelectButton />}
           </div>
           <BookSelectionOrder
             scope={q}

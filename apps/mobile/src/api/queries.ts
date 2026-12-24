@@ -1,13 +1,14 @@
 import {
   ApiError,
   firstTimeZone,
+  type BookLettersQuery,
   type BooksQuery,
   type BookSummary,
   type Job,
   type PatchSettingsRequest,
   type Settings,
 } from '@carrel/client';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
 import { LEVEL_HEADERS } from '@/session/appVersion';
@@ -109,6 +110,37 @@ export function useBooks(query: BooksQuery) {
     queryKey: [key, 'books', query],
     queryFn: () => client.books(query),
     placeholderData: (prev) => prev,
+  });
+}
+
+export const BOOKS_PAGE_SIZE = 60;
+
+export function useBookPages(
+  query: BookLettersQuery,
+  offsets: readonly number[],
+  enabled: boolean,
+) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQueries({
+    queries: offsets.map((offset) => ({
+      queryKey: [key, 'books', 'page', query, offset],
+      queryFn: () => client.books({ ...query, limit: BOOKS_PAGE_SIZE, offset }),
+      staleTime: 30_000,
+      enabled,
+    })),
+  });
+}
+
+export function useBookLetters(query: BookLettersQuery, enabled: boolean) {
+  const { client } = useSession();
+  const key = useKey();
+  return useQuery({
+    queryKey: [key, 'books', 'letters', query],
+    queryFn: () => client.bookLetters(query),
+    retry: (count, error) => count < 1 && !(error instanceof ApiError && error.isNotFound),
+    staleTime: 30_000,
+    enabled,
   });
 }
 

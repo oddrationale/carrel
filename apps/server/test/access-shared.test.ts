@@ -57,6 +57,46 @@ async function asSeenBy(as: typeof asOwner) {
 }
 
 describe('a shared book that someone else reads', () => {
+  it('indexes only the filtered books each person can see', async () => {
+    await ctx.sql`
+      insert into books (owner_id, shared_at, title, sort_title, norm_title, folder, cover_color)
+      select owner_id, shared_at, title, title, lower(title), 'Test/' || title, '#333'
+      from (values
+        (${ids.owner}::uuid, null::timestamptz, 'Q Letter scope'),
+        (${ids.other}::uuid, null::timestamptz, 'X Letter scope'),
+        (${ids.other}::uuid, now(), 'Z Letter scope')
+      ) b(owner_id, shared_at, title)`;
+    for (const [as, own, seesOthers] of [
+      [asOwner, ['Q'], true],
+      [asOther, ['X', 'Z'], false],
+    ] as const) {
+      const letters = async (sort: string, extra = '') =>
+        as('GET', `/books/letters?q=Letter%20scope&sort=${sort}${extra}`);
+      const entries = (letters: readonly string[]) =>
+        letters.map((letter, offset) => ({ letter, offset, count: 1 }));
+      expect(await letters('title')).toEqual({
+        total: 2,
+        hasSharedBy: seesOthers,
+        letters: entries([own[0], 'Z']),
+      });
+      expect(await letters('title', '&whose=mine')).toEqual({
+        total: own.length,
+        hasSharedBy: false,
+        letters: entries(own),
+      });
+      expect(await letters('author', `&whose=shared&sharedBy=${ids.other}`)).toEqual({
+        total: 1,
+        hasSharedBy: seesOthers,
+        letters: entries(['#']),
+      });
+      expect(await letters('opened', '&whose=shared')).toEqual({
+        total: 1,
+        hasSharedBy: seesOthers,
+        letters: [],
+      });
+    }
+  });
+
   it('shows them nothing of where its owner is, or of which edition the owner opens', async () => {
     await asOwner('PATCH', `/editions/${library.extra}`, { preferred: true });
     const theirs = await asSeenBy(asOwner);

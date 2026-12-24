@@ -1,6 +1,12 @@
-import type { BookSort, BooksQuery, BookSummary } from '@carrel/client';
+import {
+  ApiError,
+  bookListLetter,
+  type BookSort,
+  type BooksQuery,
+  type BookSummary,
+} from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,7 +17,14 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAllBooks, useInvalidateLibrary, useSharing } from '@/api/queries';
+import {
+  BOOKS_PAGE_SIZE,
+  useAllBooks,
+  useBookLetters,
+  useBookPages,
+  useInvalidateLibrary,
+  useSharing,
+} from '@/api/queries';
 import { BookRow } from '@/components/BookRow';
 import { BookTile, tileHeight } from '@/components/BookTile';
 import { Button, IconButton } from '@/components/Button';
@@ -66,16 +79,8 @@ function useBooksPrefs() {
   };
 }
 
-/** The letter a book is filed under: its title without the article, or its first author's last name. */
-function letterOf(book: BookSummary, sort: BookSort) {
-  const by = sort === 'author' ? book.authors[0]?.name.trim().split(/\s+/).pop() : book.sortTitle;
-  const c = (by ?? '')
-    .normalize('NFD')
-    .replace(/[^\p{L}\p{N}]/gu, '')
-    .charAt(0)
-    .toUpperCase();
-  return /[A-Z]/.test(c) ? c : '#';
-}
+const FIRST_PAGE = [0];
+const VIEWABILITY = { itemVisiblePercentThreshold: 15, minimumViewTime: 80 };
 
 /** Every book, one's own, the shared ones, or an author's or a shelf's: as a gallery of covers or a list. */
 export default function BooksScreen() {
@@ -100,9 +105,29 @@ export default function BooksScreen() {
     ...sharers.filter((p) => p.id === me).map((p) => ({ ...p, name: 'You' })),
   ];
   const one = people.find((p) => p.id === by)?.id;
-  const books = useAllBooks(
-    { sort, author, shelf, ...(one ? { sharedBy: one } : { whose }) },
-    prefs.loaded,
+  const query = { sort, author, shelf, ...(one ? { sharedBy: one } : { whose }) };
+  const scope = JSON.stringify(query);
+  const index = useBookLetters(query, prefs.loaded);
+  const olderServer = index.error instanceof ApiError && index.error.isNotFound;
+  const allBooks = useAllBooks(query, prefs.loaded && olderServer);
+  const [wanted, setWanted] = useState<{ scope: string; offsets: number[] }>();
+  const offsets = wanted?.scope === scope ? wanted.offsets : FIRST_PAGE;
+  const pages = useBookPages(query, offsets, prefs.loaded && !olderServer);
+  const first = pages[0]!;
+  const loadError = olderServer ? allBooks.isError : first.isError;
+  const total = olderServer ? allBooks.data?.length : first.data?.total;
+  const onViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
+      const visible = viewableItems.flatMap(({ index }) =>
+        index == null ? [] : [Math.floor(index / BOOKS_PAGE_SIZE) * BOOKS_PAGE_SIZE],
+      );
+      setWanted((previous) => {
+        const current = previous?.scope === scope ? previous.offsets : FIRST_PAGE;
+        const next = [...new Set([...current, ...visible])];
+        return next.length === current.length ? previous : { scope, offsets: next };
+      });
+    },
+    [scope],
   );
   const [sorting, setSorting] = useState(false);
   const snack = useSnackbar();
@@ -136,19 +161,36 @@ export default function BooksScreen() {
       },
     ]);
   };
-  const list = useRef<FlatList<BookSummary>>(null);
-  const items = useMemo(() => books.data ?? [], [books.data]);
+  const list = useRef<FlatList<BookSummary | undefined>>(null);
+  const items = useMemo(() => {
+    if (olderServer) return allBooks.data ?? [];
+    // Unloaded rows keep their places, so a letter can jump straight to its page.
+    const slots = Array.from({ length: total ?? 0 }, (): BookSummary | undefined => undefined);
+    pages.forEach((page, n) =>
+      page.data?.items.forEach((book, i) => {
+        const at = offsets[n]! + i;
+        if (at < slots.length) slots[at] = book;
+      }),
+    );
+    return slots;
+  }, [olderServer, allBooks.data, total, pages, offsets]);
 
   /** Where each letter starts. Only for the sorts that go by letter, and only for a long list. */
   const letters = useMemo(() => {
     const at = new Map<string, number>();
-    if (items.length < 30 || (sort !== 'title' && sort !== 'author')) return at;
+    if ((total ?? 0) < 30 || (sort !== 'title' && sort !== 'author')) return at;
+    if (!olderServer) return new Map(index.data?.letters.map((l) => [l.letter, l.offset]));
     items.forEach((b, i) => {
-      const l = letterOf(b, sort);
+      if (!b) return;
+      const l = bookListLetter(sort, b.sortTitle, b.authors[0]?.name);
       if (!at.has(l)) at.set(l, i);
     });
     return at;
-  }, [items, sort]);
+  }, [items, total, sort, olderServer, index.data]);
+  const missedPages = olderServer
+    ? []
+    : pages.slice(1).filter((page) => page.isError && !page.data);
+  const indexFailed = !olderServer && index.isError && (sort === 'title' || sort === 'author');
 
   const right = letters.size ? LETTER_STRIP_WIDTH + 4 : 16;
   const columns = view === 'list' ? 1 : Math.max(3, Math.floor((width - 16 - right) / 150));
@@ -157,11 +199,7 @@ export default function BooksScreen() {
   const row =
     view === 'list'
       ? Math.max(76, 16 + Math.ceil(68 * fontScale))
-      : tileHeight(
-          tile,
-          fontScale,
-          items.some((b) => b.sharedBy),
-        ) + 16;
+      : tileHeight(tile, fontScale, index.data?.hasSharedBy ?? items.some((b) => b?.sharedBy)) + 16;
 
   useEffect(() => {
     list.current?.scrollToOffset({ offset: 0, animated: false });
@@ -191,7 +229,7 @@ export default function BooksScreen() {
       />
       <View className="flex-row items-center justify-between px-4 pb-3">
         <Text variant="caption" muted>
-          {books.data ? plural(items.length, 'book') : ' '}
+          {total == null ? ' ' : plural(total, 'book')}
         </Text>
         <Chip
           label={SORTS.find((s) => s.value === sort)!.chip}
@@ -216,27 +254,44 @@ export default function BooksScreen() {
           ))}
         </ScrollView>
       ) : null}
-      {books.isError && !books.data ? (
+      {loadError && total == null ? (
         <View className="gap-3 px-4 pt-6">
           <Text variant="heading">Couldn’t load your books</Text>
           <Text muted>Check that your server is reachable, then try again.</Text>
-          <Button label="Try again" onPress={() => books.refetch()} />
+          <Button
+            label="Try again"
+            onPress={() => void (olderServer ? allBooks.refetch() : first.refetch())}
+          />
         </View>
-      ) : !books.data ? (
+      ) : total == null ? (
         <ActivityIndicator className="pt-10" />
       ) : (
         <View className="flex-1">
           <FlatList
             ref={list}
             // The number of columns can't change on a mounted list.
-            key={`${view}-${columns}`}
+            key={`${scope}-${view}-${columns}`}
             data={items}
             numColumns={columns}
-            keyExtractor={(b) => b.id}
+            keyExtractor={(b, i) => `${i}:${b?.id ?? ''}`}
             getItemLayout={(_d, index) => ({ length: row, offset: row * index, index })}
+            onViewableItemsChanged={onViewableItemsChanged}
+            viewabilityConfig={VIEWABILITY}
             renderItem={({ item }) => (
               <View style={{ height: row }}>
-                {view === 'list' ? <BookRow book={item} /> : <BookTile book={item} width={tile} />}
+                {item ? (
+                  view === 'list' ? (
+                    <BookRow book={item} />
+                  ) : (
+                    <BookTile book={item} width={tile} />
+                  )
+                ) : (
+                  <View
+                    accessible={false}
+                    className="rounded-md bg-surface-2"
+                    style={{ width: view === 'list' ? undefined : tile, height: row - 16 }}
+                  />
+                )}
               </View>
             )}
             columnWrapperStyle={columns > 1 ? { gap: 12, paddingLeft: 16 } : undefined}
@@ -268,13 +323,32 @@ export default function BooksScreen() {
           {letters.size ? (
             <LetterStrip
               letters={[...letters.keys()]}
-              onLetter={(l) =>
+              onLetter={(l) => {
+                const at = letters.get(l);
+                if (at == null || at >= total) return;
                 list.current?.scrollToOffset({
-                  offset: Math.floor(letters.get(l)! / columns) * row,
+                  offset: Math.floor(at / columns) * row,
                   animated: false,
-                })
-              }
+                });
+              }}
             />
+          ) : null}
+          {indexFailed || missedPages.length ? (
+            <View className="flex-row items-center gap-3 px-4 py-2">
+              <Text muted>
+                {missedPages.length
+                  ? 'Some books couldn’t be loaded.'
+                  : 'The letter strip couldn’t be loaded.'}
+              </Text>
+              <Button
+                label="Try again"
+                variant="text"
+                onPress={() => {
+                  if (indexFailed) void index.refetch();
+                  for (const page of missedPages) void page.refetch();
+                }}
+              />
+            </View>
           ) : null}
         </View>
       )}

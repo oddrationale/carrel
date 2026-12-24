@@ -359,7 +359,14 @@ describe('everyone has a library of their own', () => {
       expect((await asOther('GET', `/books/${book}`)).title).toBe('Mine');
       expect((await asOther('GET', '/library/home')).total).toBe(1);
       await expect(asOwner('GET', `/books/${book}`)).rejects.toThrow('404');
-    }, ['/books', '/library/home', '/authors', '/search?q=mine&passageBooksOffset=0', '/jobs']));
+    }, [
+      '/books',
+      '/books/letters',
+      '/library/home',
+      '/authors',
+      '/search?q=mine&passageBooksOffset=0',
+      '/jobs',
+    ]));
 
   it('reads, chooses what opens, makes cards and notes', () =>
     apart(async () => {

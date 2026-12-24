@@ -1,4 +1,5 @@
 import type postgres from 'postgres';
+import { bookListLetter } from '@carrel/shared';
 import type {
   BookDetail,
   BookSummary,
@@ -9,6 +10,8 @@ import type {
   Sharer,
   TocResponse,
   BooksQuery,
+  BookLettersQuery,
+  BookLettersResponse,
 } from '@carrel/shared';
 import type { Ctx, PersonCtx } from './context.js';
 import {
@@ -169,10 +172,7 @@ export async function summariesByIds(ctx: PersonCtx, ids: string[]): Promise<Boo
   return ids.map((id) => map.get(id)).filter((x): x is BookSummary => !!x);
 }
 
-export async function listBooks(
-  ctx: PersonCtx,
-  q: BooksQuery,
-): Promise<{ items: BookSummary[]; total: number }> {
+function bookList(ctx: PersonCtx, q: BookLettersQuery) {
   const { sql } = ctx;
   const conds: Condition[] = [];
   if (q.q && q.q.trim()) {
@@ -193,7 +193,7 @@ export async function listBooks(
   if (q.sharedBy) conds.push(sharedByPerson(ctx, 'b', q.sharedBy));
   let where: Condition | null = null;
   for (const c of conds) where = where ? sql`${where} and ${c}` : c;
-  const order =
+  const sort =
     q.sort === 'added'
       ? sql`${addedAt(ctx)} desc, b.sort_title`
       : q.sort === 'author'
@@ -203,13 +203,59 @@ export async function listBooks(
           ? sql`(select max(p.updated_at) from progress p join editions e on e.id = p.edition_id
                  where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e')}) desc nulls last, ${addedAt(ctx)} desc, b.sort_title`
           : sql`lower(b.sort_title)`;
+  const order = sql`${sort}, b.id`;
+  const visible = sql`${inLibrary(ctx, 'b')} ${where ? sql`and ${where}` : sql``}`;
+  return { where, order, visible };
+}
+
+export async function listBooks(
+  ctx: PersonCtx,
+  q: BooksQuery,
+): Promise<{ items: BookSummary[]; total: number }> {
+  const { sql } = ctx;
+  const { where, order, visible } = bookList(ctx, q);
   const limit = Number(q.limit ?? 50);
   const offset = Number(q.offset ?? 0);
   const rows = await summaryQuery(ctx, where, order, limit, offset);
   const [count] = await sql<
     { n: number }[]
-  >`select count(*)::int as n from books b where ${inLibrary(ctx, 'b')} ${where ? sql`and ${where}` : sql``}`;
+  >`select count(*)::int as n from books b where ${visible}`;
   return { items: rows.map(summaryFromRow), total: count?.n ?? 0 };
+}
+
+/** Find jump positions using the same order and visibility as the paged list. */
+export async function bookLetters(
+  ctx: PersonCtx,
+  q: BookLettersQuery,
+): Promise<BookLettersResponse> {
+  const { sql } = ctx;
+  const { order, visible } = bookList(ctx, q);
+  const sort = q.sort ?? 'title';
+  const fromAnother = sql`not ${ownBook(ctx, 'b')}`;
+  if (sort !== 'title' && sort !== 'author') {
+    const [row] = await sql<{ total: number; shared: boolean }[]>`
+      select count(*)::int as total, coalesce(bool_or(${fromAnother}), false) as shared
+      from books b where ${visible}`;
+    return { total: row!.total, hasSharedBy: row!.shared, letters: [] };
+  }
+  const author =
+    sort === 'author'
+      ? sql`(select a.name from book_authors ba join authors a on a.id = ba.author_id
+           where ba.book_id = b.id order by ba.position limit 1)`
+      : sql`null`;
+  const rows = await sql<{ sort_title: string; author: string | null; shared: boolean }[]>`
+    select b.sort_title, ${author} as author, ${fromAnother} as shared
+    from books b where ${visible} order by ${order}`;
+  const letters = new Map<string, BookLettersResponse['letters'][number]>();
+  let hasSharedBy = false;
+  rows.forEach((row, offset) => {
+    hasSharedBy ||= row.shared;
+    const letter = bookListLetter(sort, row.sort_title, row.author);
+    const entry = letters.get(letter);
+    if (entry) entry.count++;
+    else letters.set(letter, { letter, offset, count: 1 });
+  });
+  return { total: rows.length, hasSharedBy, letters: [...letters.values()] };
 }
 
 /** For needs_look rows (alias n): hide items about a book that is in the trash. */

@@ -47,10 +47,10 @@ class Queue(private val file: File) {
   @Synchronized
   fun open(owner: String, server: String) {
     if (this.owner == owner && this.server == server) return
+    // (Written with the first download: on a full phone this may not be what keeps the app from starting.)
     clear()
     this.owner = owner
     this.server = server
-    write()
   }
 
   /** False: it can't be written down, so it isn't here. */
@@ -140,12 +140,11 @@ class Queue(private val file: File) {
     return ++run
   }
 
-  /** Android has stopped it. Returns whether there is more to do. */
+  /** Whatever run there is, it is over. */
   @Synchronized
-  fun stopped(): Boolean {
+  fun stopped() {
     running = false
     run++
-    return entries.isNotEmpty()
   }
 
   /** The next file. Null: there is nothing left, and this run is over (or was already). */
@@ -204,13 +203,17 @@ class Queue(private val file: File) {
   // ---- On the phone
 
   private fun read() {
-    val all =
-      try {
-        JSONObject(file.readText())
-      } catch (_: Exception) {
-        // Nothing yet, or it can't be read. The app knows what is missing, and adds it again.
-        return
-      }
+    try {
+      take(JSONObject(file.readText()))
+    } catch (_: Exception) {
+      // Nothing yet, or it can't be read. The app knows what is missing, and adds it again.
+      entries.clear()
+      results.clear()
+      owner = null
+    }
+  }
+
+  private fun take(all: JSONObject) {
     owner = all.optString("owner").ifEmpty { null }
     server = all.optString("server").ifEmpty { null }
     val list = all.optJSONArray("entries") ?: JSONArray()

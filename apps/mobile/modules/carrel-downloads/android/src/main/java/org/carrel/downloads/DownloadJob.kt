@@ -26,6 +26,8 @@ class DownloadJob : JobService() {
     get() = carrier.queue
 
   @Volatile private var params: JobParameters? = null
+  private var run = 0
+  private var network: Network? = null
   @Volatile private var fetcher: Fetcher? = null
   @Volatile private var at: Entry? = null
 
@@ -42,7 +44,7 @@ class DownloadJob : JobService() {
     this.params = params
     // (Android wants to see one within seconds.)
     show(null, waiting = false)
-    val run = queue.begin()
+    val run = queue.begin().also { this.run = it }
     fetcher = fetcherOn(params.network)
     carrier.job = this
     thread(name = "carrel-downloads") { work(params, run) }
@@ -54,15 +56,18 @@ class DownloadJob : JobService() {
     Log.i(Carrier.TAG, "Stopped by Android: ${params.stopReason}")
     // (First of all, so that `work` leaves it to this.)
     this.params = null
-    val more = queue.stopped()
+    // (Only this run: the next one can have been asked for by now.)
+    queue.rest(run)
     leave()
     carrier.finished()
     carrier.onChange?.invoke()
-    return more
+    return !queue.isEmpty()
   }
 
   /** From Wi-Fi to mobile, or back. */
   override fun onNetworkChanged(params: JobParameters) {
+    // (Android also says so when the same one only got faster, or slower.)
+    if (params.network == network) return
     val old = fetcher
     fetcher = fetcherOn(params.network)
     old?.close()
@@ -70,8 +75,10 @@ class DownloadJob : JobService() {
   }
 
   /** Only on the network Android gave this job: another one can be mobile data, with "Only on Wi-Fi" on. */
-  private fun fetcherOn(network: Network?): Fetcher? =
-    network?.let { Fetcher(it.socketFactory, { name -> it.getAllByName(name).toList() }) }
+  private fun fetcherOn(network: Network?): Fetcher? {
+    this.network = network
+    return network?.let { Fetcher(it.socketFactory, { name -> it.getAllByName(name).toList() }) }
+  }
 
   /** Doesn't wait any longer to try again. */
   fun hurry() = pause.withLock {

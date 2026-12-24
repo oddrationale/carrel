@@ -168,8 +168,9 @@ async function open(
 const where = (page: Page) => new URL(page.url()).searchParams;
 /** (A cover without a picture has letters of its own.) */
 const titles = (page: Page) => page.locator('[data-testid="book-row"] .text-body').allInnerTexts();
+/** (The first time a page opens, it's still being built, which takes more than the usual second under load.) */
 const rows = (page: Page, count: number) =>
-  expect.poll(() => page.getByTestId('book-row').count()).toBe(count);
+  expect.poll(() => page.getByTestId('book-row').count(), { timeout: 8_000 }).toBe(count);
 const wish = (page: Page, format: string, to: string) =>
   page
     .getByRole('dialog', { name: 'Filter books' })

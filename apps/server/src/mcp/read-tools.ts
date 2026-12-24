@@ -40,7 +40,7 @@ import {
   plainSnippet,
   quoted,
 } from './format.js';
-import { readTool, type ToolEnv } from './env.js';
+import { mustNotHave, readTool, type ToolEnv } from './env.js';
 import { idOf } from './ids.js';
 import { workStatus } from './tasks.js';
 
@@ -275,7 +275,10 @@ export function registerReadTools(env: ToolEnv) {
       }),
     },
     async (a) => {
-      if (a.chapter === undefined) return contents(a);
+      if (a.chapter === undefined) {
+        if (a.from_paragraph > 1) throw badRequest('Say which chapter from_paragraph is in.');
+        return contents(a);
+      }
       const e = await readableEdition(ctx, a.book_id, a.edition_id);
       const chapters = await textChapters(ctx, e.id);
       const c = findChapter(chapters, a.chapter);
@@ -386,13 +389,20 @@ export function registerReadTools(env: ToolEnv) {
     async (a) => {
       const { author_id: author, shelf_id: shelf, whose } = a;
       if (a.titles) {
-        if (a.query || a.book_id || author || shelf || a.sort)
-          throw badRequest('Only whose goes together with titles. Leave the rest out.');
+        const { query, book_id, sort } = a;
+        mustNotHave(
+          { query, book_id, author_id: author, shelf_id: shelf, sort },
+          'Only whose goes together with titles.',
+        );
         return lookedUp(a.titles, whose);
       }
       const lists = !!(a.books_only || a.sort);
-      if (a.book_id && (lists || author || shelf || whose || !a.query))
-        throw badRequest('With book_id, send only what to look for in that book, as query.');
+      if (a.book_id) {
+        const why = 'With book_id, send only what to look for in that book, as query.';
+        const { books_only, sort } = a;
+        mustNotHave({ books_only, sort, author_id: author, shelf_id: shelf, whose }, why);
+        if (!a.query) throw badRequest(why);
+      }
       if (lists || !a.query) return listed(a);
       const r = await search(ctx, a.query, {
         ...(a.book_id ? { bookId: a.book_id } : {}),
@@ -494,11 +504,15 @@ export function registerReadTools(env: ToolEnv) {
       }),
     },
     async (a) => {
-      if (a.item_id) return notes(a.item_id, a.version);
+      if (a.item_id) {
+        mustNotHave({ book_id: a.book_id }, 'An item_id is enough for a summary or notes.');
+        return notes(a.item_id, a.version);
+      }
       if (!a.book_id)
         throw badRequest(
           'Send an item_id for a summary or notes, or a book_id for its flashcards.',
         );
+      mustNotHave({ version: a.version }, 'Flashcards have no versions.');
       const { deck, cards } = await deckOfBook(ctx, a.book_id);
       const page = cards.slice(a.offset, a.offset + a.limit);
       const end = a.offset + page.length;

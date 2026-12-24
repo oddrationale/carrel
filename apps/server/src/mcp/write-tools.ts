@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import {
   type BookDetail,
+  type BookSummary,
   CreateDerivedRequest,
   PatchBookRequest,
   PatchEditionRequest,
@@ -70,6 +71,8 @@ import { bookLine, count, editionLine, kindLabel, plain, quoted, theShelf } from
 import { idOf } from './ids.js';
 import {
   ADDS,
+  given,
+  mustNotHave,
   noteChange,
   ownerTool,
   provenanceFrom,
@@ -107,11 +110,6 @@ const extent = z
   );
 const title = z.string().trim().min(1).max(500).optional();
 const narrators = z.array(z.string().trim().min(1).max(200)).max(20).optional();
-/** Without what wasn't sent. */
-const given = <T extends object>(args: T) =>
-  Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)) as {
-    [K in keyof T]?: Exclude<T[K], undefined>;
-  };
 const uploadId = anId.describe('The id that the upload answered with');
 
 interface AudioText extends ProvenanceArgs {
@@ -276,8 +274,10 @@ export function registerWriteTools(env: ToolEnv) {
       if (!a.shelf_id === !a.new_shelf)
         throw badRequest('Send the shelf_id of a shelf that’s there, or the name of a new_shelf.');
       if (a.new_shelf) return makeShelf(a.new_shelf, a.shared ?? false, a.book_ids ?? []);
-      if (a.shared !== undefined)
-        throw badRequest('Only a new shelf can be made shared, not one that’s there already.');
+      mustNotHave(
+        { shared: a.shared },
+        'Only a new shelf can be made shared, not one that’s there already.',
+      );
       if (!a.book_ids) throw badRequest('Say which books: book_ids.');
       const { shelf, added } = await addToShelf(ctx, a.shelf_id!, ...a.book_ids);
       const others = new Set(a.book_ids).size - added.length;
@@ -456,17 +456,17 @@ export function registerWriteTools(env: ToolEnv) {
     },
     async (a) => {
       if (a.item_id) {
-        const { from_chapter, to_chapter, spoiler_free } = a;
-        const kept = Object.keys(given({ from_chapter, to_chapter, spoiler_free }));
-        if (kept.length)
-          throw badRequest(
-            `A new version is about the same chapters as the one before. Send it again without ${kept.join(', ')}. For other chapters, save new notes without an item_id.`,
-          );
+        const { book_id, kind, edition_id, from_chapter, to_chapter, spoiler_free } = a;
+        mustNotHave(
+          { book_id, kind, edition_id, from_chapter, to_chapter, spoiler_free },
+          'With an item_id, those notes get a new version, about the same book and chapters as before. For another book or other chapters, save new notes without an item_id.',
+        );
         return rewritten({ ...a, item_id: a.item_id });
       }
       const { book_id, kind, title } = a;
       if (!book_id || !kind || !title)
         throw badRequest('New notes need a book_id, a kind and a title.');
+      mustNotHave({ code: a.code }, 'New notes need no code: only the user sees them.');
       const c = await coverage(book_id, { ...a, spoiler_free: a.spoiler_free ?? false });
       const d = await createDerived(ctx, book_id, {
         kind,
@@ -508,6 +508,7 @@ export function registerWriteTools(env: ToolEnv) {
         const j = await askAboutJoining(now, ids, a.book_id, a.as, a.share);
         shelves = j.shelves;
         if (j.question) mustAgree(env, 'move_files', a.code, j.question);
+        else if (a.share) mustBeShared((await summariesByIds(now, [a.book_id]))[0]);
       },
     });
     await noteChange(env, 'move_into_book', `Moved ${named(from)} into ${byline(b)}`, b.id, [
@@ -558,8 +559,10 @@ export function registerWriteTools(env: ToolEnv) {
     async (a) => {
       const { book_id, from_book_ids, as, share_with_everyone, edition_id, code } = a;
       if (edition_id) {
-        if (book_id || from_book_ids || as || share_with_everyone)
-          throw badRequest('To take a file out, send only its edition_id.');
+        mustNotHave(
+          { book_id, from_book_ids, as, share_with_everyone: share_with_everyone || undefined },
+          'To take a file out, send only its edition_id. To join books, leave that out instead.',
+        );
         return separated(edition_id, code);
       }
       if (!book_id || !from_book_ids || !as)
@@ -675,6 +678,12 @@ export function registerWriteTools(env: ToolEnv) {
       annotations: { ...ADDS, idempotentHint: false },
     },
     async (a, sctx) => {
+      const { model, service, provider, voice, voice_name, cost_usd, note } = a;
+      if (a.origin === 'user_file')
+        mustNotHave(
+          { model, service, provider, voice, voice_name, cost_usd, note },
+          'Only what you made (origin: made) has a record of how.',
+        );
       const provenance: Provenance =
         a.origin === 'made' ? provenanceFrom(env, a) : { madeBy: 'owner' };
       const files = a.files.map((f) => ({ upload: f.upload_id, ...given({ title: f.title }) }));
@@ -690,15 +699,15 @@ export function registerWriteTools(env: ToolEnv) {
       });
       const { book_id } = a;
       if (!book_id) {
-        const only = [
-          ...Object.keys(more),
-          ...(files.some((f) => f.title) ? ['file titles'] : []),
-          ...(share ? ['share_with_everyone'] : []),
-        ];
-        if (only.length)
-          throw badRequest(
-            `A new book has its details from the file, so ${only.join(', ')} can’t be sent. Add it without, then correct it with update_details. For an edition of a book that’s there, send its book_id.`,
-          );
+        mustNotHave(
+          {
+            ...more,
+            ...(files.some((f) => f.title) ? { 'file titles': true } : {}),
+            share_with_everyone: share || undefined,
+            code: a.code,
+          },
+          'A new book has its details from the file, and only the user sees it. For an edition of a book that’s there, send its book_id. A new book’s details can be corrected with update_details afterwards.',
+        );
         const req = {
           files: files.map((f) => f.upload),
           provenance,
@@ -853,6 +862,10 @@ export function registerWriteTools(env: ToolEnv) {
       annotations: { ...ADDS, idempotentHint: false },
     },
     async (a, sctx) => {
+      if (a.chapters.some((c) => c.replace && c.insert_before))
+        throw badRequest(
+          'A chapter replaces a file or goes before one. Send replace or insert_before, one of them.',
+        );
       const e = await seeEdition(ctx, a.edition_id);
       const q = await askAboutChapters(ctx, a.edition_id);
       if (q) mustAgree(env, 'add_chapter_audio', a.code, q);
@@ -937,10 +950,14 @@ export function registerWriteTools(env: ToolEnv) {
     },
     async (a) => {
       if (a.kind === 'transcript') {
-        if (a.ebook_edition_id) throw badRequest('A transcript has no ebook_edition_id.');
+        mustNotHave(
+          { ebook_edition_id: a.ebook_edition_id },
+          'A transcript is of the audiobook only.',
+        );
         return transcript(a);
       }
       if (!a.ebook_edition_id) throw badRequest('Read-along needs an ebook_edition_id too.');
+      mustNotHave({ language: a.language }, 'Only a transcript has a language.');
       return readAlong(a, a.ebook_edition_id);
     },
   );
@@ -984,6 +1001,14 @@ const shareWithEveryone = z
     'Only on a book the user shares, when they want everyone on this server to get what is added. Without it only the user sees that',
   );
 
+/** Refuses share_with_everyone where it would do nothing. */
+function mustBeShared(book: BookSummary | undefined): void {
+  if (book && (!book.shared || book.sharedBy))
+    throw badRequest(
+      'The user doesn’t share this book, so only they see what is added. Nothing was done. Send it again without share_with_everyone.',
+    );
+}
+
 /** What joining left that only the user sees, on a book they share. */
 const keptFromOthers = (b: BookDetail): string[] =>
   b.shared && b.editions.some((e) => e.hidden && !e.addedBy)
@@ -1008,7 +1033,8 @@ async function askToShareNew(
 ): Promise<boolean> {
   if (!a.share) return false;
   const [book] = await summariesByIds(env.ctx, [a.book_id]);
-  if (!book?.shared || book.sharedBy) return false;
+  mustBeShared(book);
+  if (!book) return false;
   const uploads = a.files.map((f) => f.upload_id);
   const name =
     a.title ?? (uploads.length === 1 ? (await getUpload(env.ctx, uploads[0]!)).name : '');

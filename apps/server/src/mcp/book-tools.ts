@@ -33,7 +33,7 @@ import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { cleanNames } from '../lib/names.js';
 import { agreedCode, agreedBooks, asQuestion, byline, callFirst, mustAgree } from './agree.js';
-import { fullReadTool, noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
+import { fullReadTool, mustNotHave, noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
 import { bookLine, count, editionLine, moreFrom, plain, quoted, theShelf } from './format.js';
 import { idOf } from './ids.js';
 import { bookId, anId } from './read-tools.js';
@@ -278,8 +278,9 @@ export function registerBookTools(env: ToolEnv) {
       const sent = { book_ids, edition_id, shelf_id };
       const its =
         ({ books: 'book_ids', shelf: 'shelf_id' } as const)[what as string] ?? 'edition_id';
-      const names = Object.entries(sent).flatMap(([name, v]) => (v === undefined ? [] : [name]));
-      if (names.join() !== its) throw badRequest(`For ${what}, send ${its} and no other id.`);
+      const why = `For ${what}, send ${its} and no other id.`;
+      mustNotHave({ ...sent, [its]: undefined }, why);
+      if (!sent[its as keyof typeof sent]) throw badRequest(why);
       if (what === 'books') return booksGone(book_ids!, code);
       if (what === 'shelf') return shelfGone(shelf_id!, code);
       return what === 'edition'

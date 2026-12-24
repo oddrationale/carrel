@@ -662,7 +662,9 @@ describe('agents', () => {
     expect(await rows()).toEqual(hidden);
 
     // What only the user sees, they can.
-    expect(await move(library.other, own)).toContain('Moved.');
+    await refused(move(library.other, own), /doesn’t share this book.*without share_with_everyone/);
+    const quiet = { book_id: library.other, from_book_ids: [own], as: 'companion' };
+    expect(await agentSays(owner, 'move_files', quiet)).toContain('Moved.');
     expect(await split(other, added.draft)).toContain('Done.');
     await shareBook(owner.ctx, library.other);
     expect(await move(library.book, library.other)).toContain('Moved.');

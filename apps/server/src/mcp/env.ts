@@ -14,7 +14,7 @@ import type { Provenance } from '@carrel/shared';
 import type { PersonCtx } from '../services/context.js';
 import { OWNER_WRITE, READ, WRITE, type Needs } from '../api/needs.js';
 import { recordActivity, type TokenIdentity } from '../services/tokens.js';
-import { HttpError } from '../lib/http.js';
+import { badRequest, HttpError } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { plain } from './format.js';
 import { withShortIds, withWholeIds, type TakesIds } from './ids.js';
@@ -215,6 +215,22 @@ export async function noteChange(
     client: env.agent,
     details: details?.map((d) => plain(d, 1000)).join('\n'),
   }).catch((e) => log.warn('could not record token activity', { tool, error: String(e) }));
+}
+
+/** Without what wasn't sent. */
+export const given = <T extends object>(args: T) =>
+  Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)) as {
+    [K in keyof T]?: Exclude<T[K], undefined>;
+  };
+
+/**
+ * For a tool that does several things: refuses the arguments that belong to another of them, before anything happens.
+ * Left out in silence, the person would hear that all of it was done, or it would be done to something they didn't mean.
+ */
+export function mustNotHave(args: object, why: string): void {
+  const names = Object.keys(given(args));
+  if (names.length)
+    throw badRequest(`${why} Nothing was done. Send it again without ${names.join(', ')}.`);
 }
 
 export interface ProvenanceArgs {

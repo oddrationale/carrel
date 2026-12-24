@@ -208,6 +208,28 @@ describe('the search field', () => {
     expect(view.now.search).toEqual({ shelf });
   });
 
+  // (Android's Back does what clearing the field does.)
+  it('goes back to where one was, also before anything was asked', async () => {
+    for (const wait of [0, 249, 250, 1000])
+      for (const left of ['', ' ']) {
+        const { view } = phoneOf(ada);
+        view.go({ shelf }, down);
+        const { visit } = view.now;
+        view.type('w');
+        view.scrolled(TOP);
+        await vi.advanceTimersByTimeAsync(wait);
+        expect(view.now.search.q).toBe(wait < 250 ? undefined : 'w');
+        view.type(left);
+        const after = `after ${wait} ms`;
+        expect(view.now, after).toMatchObject({ search: { shelf }, text: left, at: down });
+        // (Another visit: only that puts them there.)
+        expect(view.now.visit, after).toBeGreaterThan(visit);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(view.now.search, after).toEqual({ shelf });
+        view.go({});
+      }
+  });
+
   it('never says anything else than the search, whichever way one leaves it', async () => {
     for (const asked of [true, false])
       for (const [way, leave] of Object.entries({

@@ -175,7 +175,7 @@ export function createLibraryView({
       if (text.trim()) {
         show({ text });
         asking = setTimeout(ask, ASK_MS);
-      } else if (search.q) put(unsearched(), beforeSearch, { text });
+      } else if (search.q || before.trim()) put(unsearched(), beforeSearch, { text });
       else show({ text });
     },
     /** The search can't be asked now: the place it was made in shows, and the words are offered again later. */

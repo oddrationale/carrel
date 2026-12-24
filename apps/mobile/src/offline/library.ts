@@ -105,6 +105,10 @@ export const atOf = (offset: number, start: number): At =>
 export const offsetOf = (at: At, start: number): number =>
   at.inBooks ? start + at.y : Math.min(at.y, start);
 
+/** Above the books: when what is above them gets shorter (`start`), what is on screen moves up with them. */
+export const offsetAbove = (offset: number, was: number, start: number): number =>
+  Math.max(0, offset - Math.max(0, was - start));
+
 /** How far down it is after the layout changed, with the same books at the top. */
 export function offsetInLayout(
   offset: number,

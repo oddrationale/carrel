@@ -2,21 +2,32 @@ import {
   allShelves,
   ApiError,
   filterQuery,
+  goneFromView,
   isFiltered,
   isFrontPage,
   LIBRARY_NAMES,
   loadBookPages,
   placeName,
   placeOf,
+  sameSeries,
   sameView,
   searchResultIds,
   SEARCH_SELECT_ALL_NOTE,
+  viewChanged,
   type BookSummary,
   type LibrarySearch,
 } from '@carrel/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -28,10 +39,17 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAway, useBookList, useHome, useLibraryLists, useShelfLists } from '@/api/library';
+import {
+  useAway,
+  useBookList,
+  useHome,
+  useLibraryLists,
+  useSeriesList,
+  useShelfLists,
+} from '@/api/library';
 import { useQueryKey, useRunsServer } from '@/api/queries';
 import { renewLibrary } from '@/api/renew';
-import { FilterButton, FilterChips, NoneMatch } from '@/components/BookFilters';
+import { FilterChips, FilterSheet, NoneMatch } from '@/components/BookFilters';
 import { BookGrid, useStill } from '@/components/BookGrid';
 import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
 import { BookSelectionBar } from '@/components/BookSelectionBar';
@@ -46,12 +64,13 @@ import { LibrariesSheet, useLibraries } from '@/components/LibrariesSheet';
 import { LibraryFoot } from '@/components/LibraryNote';
 import { SearchResults, useLibrarySearch, type Narrow } from '@/components/LibrarySearch';
 import { PhoneBooks } from '@/components/PhoneBooks';
+import { SaveViewButton, useDeleteView, useKeepViews, ViewMenu } from '@/components/SavedViews';
 import { SearchField } from '@/components/SearchField';
 import { Segmented } from '@/components/Segmented';
 import { addBooksTo, ShelfMenu, ShelfSeenBy } from '@/components/ShelfMenu';
 import { Text } from '@/components/Text';
 import { useLibraryView, useOffline } from '@/offline/hooks';
-import { isTop, type Left } from '@/offline/library-view';
+import { hasPlaces, isTop, type Left } from '@/offline/library-view';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -148,7 +167,7 @@ function LibraryTop({
   name: string;
   /** Short enough for the large title. */
   large: boolean;
-  /** Without shelves or a second library there is nothing to open. */
+  /** Without shelves, views or a second library there is nothing to open. */
   onOpen?: () => void;
   y: Animated.Value;
   actions?: ReactNode;
@@ -164,7 +183,7 @@ function LibraryTop({
           <Pressable
             accessibilityRole={onOpen ? 'button' : 'header'}
             accessibilityLabel={name}
-            accessibilityHint={onOpen && 'Shows your libraries and shelves'}
+            accessibilityHint={onOpen && 'Shows your libraries, shelves and views'}
             disabled={!onOpen}
             onPress={onOpen}
             className="min-h-12 flex-row items-center gap-2 self-start px-4"
@@ -203,7 +222,7 @@ function Library() {
   const { search } = view;
   const home = useHome();
   const data = home.data;
-  const { lists } = useLibraryLists();
+  const { lists, state } = useLibraryLists();
   const away = useAway();
   const libraries = useLibraries();
   const { two } = libraries;
@@ -226,11 +245,16 @@ function Library() {
   };
   const change = phone.view.narrow;
   const place = placeOf(search, libraries);
-  const shelf = place.kind === 'shelf' ? place.id : undefined;
+  useKeepViews();
+  // (They are part of the library: not shown after the sign-in has ended either.)
+  const saved = lists ? view.views.find((v) => v.id === search.saved) : undefined;
+  const shelf = search.shelf?.toLowerCase();
+  const { author, series } = lists ? search : {};
   const thisShelf = shelf ? allShelves(shelves.data).find((s) => s.id === shelf) : undefined;
   // (With only one library left, all of it.)
-  const whose = shelf || !two ? undefined : search.whose;
+  const whose = two || saved ? search.whose : undefined;
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [filtering, setFiltering] = useState(false);
 
   // Carrel doesn't open on a shelf that has been deleted since. Nor on a search that has nobody to ask: that is
   // offered again when it can be answered.
@@ -241,7 +265,8 @@ function Library() {
   if (opened && opened !== search) setOpened(undefined);
   useEffect(() => {
     if (!opened) return;
-    if (shelfGone) phone.view.go({});
+    // (A saved view of it stays, and says that the shelf has gone.)
+    if (shelfGone && !opened.saved) phone.view.go({});
     else if (opened.q && away) phone.view.postpone();
   }, [opened, shelfGone, away, phone]);
 
@@ -298,8 +323,11 @@ function Library() {
     ...sharing.filter((p) => p.id !== me),
     ...sharing.filter((p) => p.id === me).map((p) => ({ ...p, name: 'You' })),
   ];
+  const sort = (saved && (search.sort ?? saved.sort)) ?? view.sort;
   const query = {
-    sort: view.sort,
+    // (A series has an order of its own.)
+    ...(series === undefined ? { sort } : { series }),
+    ...(author ? { author } : {}),
     ...(shelf ? { shelf } : {}),
     ...(whose ? { whose } : {}),
     ...(lists
@@ -316,6 +344,32 @@ function Library() {
   }, []);
   const asked = useBookList(query, !!data && !topFirst);
   const { list: books, setMoving } = useStill(asked);
+
+  const authors = useMemo(() => (author ? lists?.authors().items : undefined), [author, lists]);
+  const allSeries = useSeriesList();
+  // (What the copy on this phone doesn't have may only be new.)
+  const gone =
+    saved && lists && (!state.behind || away)
+      ? goneFromView(saved.filters, {
+          me,
+          shelves: allShelves(shelves.data),
+          authors,
+          series: allSeries,
+          people: sharing,
+        })
+      : undefined;
+  const askDeleteView = useDeleteView(({ id }) => {
+    setTrail((t) => t.filter((left) => left.search.saved !== id));
+    if (phone.view.now.search.saved === id) phone.view.go({});
+  });
+  /** Where a view, or what is left of one, looks for its books. */
+  const parts = [
+    thisShelf?.name,
+    authors?.find((a) => a.id === author)?.name,
+    series === undefined
+      ? undefined
+      : (allSeries?.find((s) => sameSeries(s.name, series))?.name ?? series),
+  ].filter((part) => part !== undefined);
 
   const back = () => {
     if (text) return phone.view.type('');
@@ -437,6 +491,16 @@ function Library() {
         <EmptyLibrary trash={data.trashCount} />
       </>
     );
+  else if (saved && gone)
+    header = (
+      <View className="gap-1 px-4 pt-4">
+        <Text variant="heading">{saved.name}</Text>
+        <Text muted>{gone}</Text>
+        <View className="pt-3">
+          <Button label="Delete view" disabled={away} onPress={() => askDeleteView(saved)} />
+        </View>
+      </View>
+    );
   else if (shelfGone)
     header = (
       <View className="gap-1 px-4 pt-4">
@@ -449,7 +513,7 @@ function Library() {
     );
   else {
     shows = !books.failed && books.total != null;
-    const front = place.kind === 'all' || (!two && !shelf);
+    const front = !search.saved && !parts.length && !shelf && (place.kind === 'all' || !two);
     header = (
       <>
         <HelpedNote />
@@ -494,16 +558,25 @@ function Library() {
                 key={p.id ?? ''}
                 label={p.name}
                 selected={people.find((x) => x.id === search.by)?.id === p.id}
-                onPress={() => change({ ...search, by: p.id })}
+                onPress={() => change({ ...search, by: p.id, saved: undefined, sort: undefined })}
               />
             ))}
           </ScrollView>
         ) : null}
         <BooksToolbar
-          title={front ? 'All books' : thisShelf?.name}
+          title={saved?.name ?? (front ? 'All books' : parts.join(' · ') || undefined)}
+          icon={saved ? 'bookmark' : undefined}
+          sorts={series === undefined ? undefined : []}
+          order={saved && { sort, onChange: (next) => change({ ...search, sort: next }) }}
           total={books.total}
           about={
-            thisShelf && (two || thisShelf.shared) ? (
+            saved ? (
+              parts.length ? (
+                <Text variant="caption" muted className="px-4 pb-2">
+                  {parts.join(' · ')}
+                </Text>
+              ) : undefined
+            ) : thisShelf && (two || thisShelf.shared) ? (
               <ShelfSeenBy shelf={thisShelf} />
             ) : whose ? (
               <Text variant="caption" muted className="px-4 pb-2">
@@ -515,10 +588,14 @@ function Library() {
           }
         >
           {lists && (filtered || books.total !== 0) ? (
-            <FilterButton search={search} onChange={change} />
+            <Chip label="Filter" icon="filter" onPress={() => setFiltering(true)} />
           ) : null}
         </BooksToolbar>
-        {lists ? <FilterChips search={search} onChange={change} /> : null}
+        {lists && (filtered || (saved && viewChanged(search, saved, sort))) ? (
+          <FilterChips search={search} onChange={change}>
+            <SaveViewButton search={search} view={saved} sort={sort} />
+          </FilterChips>
+        ) : null}
         {books.failed ? (
           <BooksNotLoaded onAgain={books.tryAgain} />
         ) : books.total == null && !topFirst ? (
@@ -580,13 +657,15 @@ function Library() {
           name={placeName(place, two)}
           large={!two}
           onOpen={
-            two || libraries.own.length || libraries.shared.length
+            hasPlaces(libraries, lists ? view : { views: [], search: {} })
               ? () => setLibraryOpen(true)
               : undefined
           }
           y={y}
           actions={
-            thisShelf ? (
+            saved ? (
+              <ViewMenu view={saved} onDelete={() => askDeleteView(saved)} />
+            ) : thisShelf ? (
               <ShelfMenu
                 shelf={thisShelf}
                 onDeleted={() => {
@@ -623,9 +702,16 @@ function Library() {
           );
         }}
       />
+      <FilterSheet
+        visible={filtering}
+        onClose={() => setFiltering(false)}
+        search={search}
+        onChange={change}
+      />
       <LibrariesSheet
         visible={libraryOpen}
         place={place}
+        saved={saved?.id}
         onClose={() => setLibraryOpen(false)}
         onGo={(to) => {
           setLibraryOpen(false);

@@ -12,10 +12,10 @@ import {
   type BookSort,
   type SavedView,
   isFiltered,
-  sameAsView,
+  goneFromView,
+  viewChanged,
   viewFilters,
   viewSearch,
-  sameSeries,
   type LibrarySearch,
 } from '@carrel/shared';
 import { ApiError } from '@carrel/client';
@@ -42,7 +42,7 @@ export function SaveViewButton() {
   const view = useViewedView();
   const { sort } = useListSort();
   const [open, setOpen] = useState(false);
-  const changed = view && (!sameAsView(search, view) || (view.sort && view.sort !== sort));
+  const changed = view && viewChanged(search, view, sort);
   if (search.add || search.q || (view ? !changed : !isFiltered(search))) return null;
   return (
     <>
@@ -197,23 +197,15 @@ export function SavedViewBar() {
   const qc = useQueryClient();
   const say = useSnack();
   if (!view) return null;
-  const { shelf, author, series, addedBy } = view.filters;
-  const known = (q: { data?: unknown; isFetching: boolean }) => !!q.data && !q.isFetching;
-  const gone =
-    shelf && known(shelves) && !allShelves(shelves.data).some((s) => s.id === shelf)
-      ? 'The shelf this view looks at has been deleted.'
-      : author && known(authors) && !authors.data!.items.some((a) => a.id === author)
-        ? 'There are no books by this view’s author any more.'
-        : series &&
-            known(allSeries) &&
-            !allSeries.data!.items.some((s) => sameSeries(s.name, series))
-          ? 'There are no books in this view’s series any more.'
-          : addedBy &&
-              addedBy !== me &&
-              known(home) &&
-              !home.data!.sharing?.some((p) => p.id === addedBy)
-            ? 'The person this view looks for shares no books here any more.'
-            : undefined;
+  const known = <T,>(q: { data?: T; isFetching: boolean }) => (q.isFetching ? undefined : q.data);
+  const lists = known(shelves);
+  const gone = goneFromView(view.filters, {
+    me,
+    shelves: lists && allShelves(lists),
+    authors: known(authors)?.items,
+    series: known(allSeries)?.items,
+    people: known(home) && (home.data!.sharing ?? []),
+  });
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">

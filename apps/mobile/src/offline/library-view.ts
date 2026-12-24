@@ -1,4 +1,11 @@
-import { librarySearch, type BookSort, type LibrarySearch } from '@carrel/client';
+import {
+  knownViews,
+  librarySearch,
+  sameAsView,
+  type BookSort,
+  type LibrarySearch,
+  type SavedView,
+} from '@carrel/client';
 
 import type { Disk } from './disk';
 import { SmallFile } from './small-file';
@@ -29,6 +36,8 @@ export interface LibraryView extends Left {
   others: boolean;
   /** A search that was left open and couldn't be asked when Carrel was opened again: it is offered later. */
   unanswered: { q: string; in?: LibrarySearch['in'] } | null;
+  /** Their saved views, as the server last said. */
+  views: SavedView[];
   /** Which groups of shelves are folded away, and which show all of theirs. */
   folded: string[];
   opened: string[];
@@ -53,10 +62,26 @@ const words = (kept: unknown) => {
   return q ? { q, ...(reach ? { in: reach } : {}) } : null;
 };
 
+/**
+ * Whether there is anywhere else to go in the library: another library, a shelf or a saved view. Also from what is left
+ * of a view of an author or a series that was deleted elsewhere, or nothing would lead back to all books.
+ */
+export const hasPlaces = (
+  libraries: { two: boolean; own: readonly unknown[]; shared: readonly unknown[] },
+  { views, search }: Pick<LibraryView, 'views' | 'search'>,
+) =>
+  libraries.two ||
+  !!libraries.own.length ||
+  !!libraries.shared.length ||
+  !!views.length ||
+  !!search.author ||
+  search.series !== undefined;
+
 /** What of a view is kept. (Anything can be in a file, also from another version of the app.) */
 function whole(kept: Partial<LibraryView> | undefined, before: Partial<LibraryView>): LibraryView {
   const search = kept?.search && typeof kept.search === 'object' ? kept.search : {};
-  const { q, in: reach, shelf, whose, by, has, lacks, audience } = librarySearch({ ...search });
+  // (There are pages of their own for lists of shelves, authors and series, and for choosing books.)
+  const { view: _view, add: _add, ...place } = librarySearch({ ...search });
   const y = kept?.at?.y;
   const at = {
     y: typeof y === 'number' && y > 0 && Number.isFinite(y) ? y : 0,
@@ -64,15 +89,16 @@ function whole(kept: Partial<LibraryView> | undefined, before: Partial<LibraryVi
   };
   const layout = kept?.layout ?? before.layout;
   return {
-    search: clean({ q, in: reach, shelf, whose, by, has, lacks, audience }),
+    search: clean(place),
     at: isTop(at) ? TOP : at,
     layout: layout === 'list' ? 'list' : 'gallery',
     sort: SORT_ORDERS.find((s) => s === (kept?.sort ?? before.sort)) ?? 'title',
     others: kept?.others === true,
     unanswered: words(kept?.unanswered),
+    views: knownViews(kept?.views),
     folded: names(kept?.folded),
     opened: names(kept?.opened),
-    text: q ?? '',
+    text: place.q ?? '',
     visit: 0,
   };
 }
@@ -156,8 +182,9 @@ export function createLibraryView({
       return read();
     },
     /** Another order, layout, or whatever else is about the place they are in. */
-    set: (next: Partial<Omit<LibraryView, 'search' | 'text' | 'at' | 'visit' | 'unanswered'>>) =>
-      show(next),
+    set: (
+      next: Partial<Omit<LibraryView, 'search' | 'text' | 'at' | 'visit' | 'unanswered' | 'views'>>,
+    ) => show(next),
     /** Other filters, or another reach of the search, in the same place. */
     narrow: (search: Omit<LibrarySearch, 'q'>) =>
       show({ search: clean({ ...search, q: read().search.q }) }),
@@ -182,6 +209,24 @@ export function createLibraryView({
     postpone: () => {
       const { q, in: reach } = read().search;
       if (q) put(unsearched(), TOP, { unanswered: words({ q, in: reach }) });
+    },
+    /** Their saved views, from the server. One they are in that isn't there any more is only a place with filters. */
+    hearViews: (views: SavedView[]) => {
+      const { search, views: before } = read();
+      const { saved, sort: _sort, ...rest } = search;
+      const gone = !!saved && !views.some((v) => v.id === saved);
+      if (!gone && JSON.stringify(views) === JSON.stringify(before)) return;
+      show({ views, ...(gone ? { search: rest } : {}) });
+    },
+    /** What they look at is this view now, and its order the view's own. (Unless they went elsewhere meanwhile.) */
+    isSaved: (view: SavedView) => {
+      const { search, views } = read();
+      show({
+        views: [...views.filter((v) => v.id !== view.id), view],
+        ...(sameAsView(search, view)
+          ? { search: clean({ ...search, saved: view.id, sort: undefined }) }
+          : {}),
+      });
     },
     /** Nobody has to hear of this. */
     scrolled: (at: At) => change({ at }),

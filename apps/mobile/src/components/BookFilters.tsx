@@ -8,7 +8,7 @@ import {
   withWish,
   type LibrarySearch,
 } from '@carrel/client';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { useHome } from '@/api/library';
@@ -26,7 +26,7 @@ interface Props {
   onChange: (next: LibrarySearch) => void;
 }
 
-/** What narrows the books one is looking at, beyond the place one is in. */
+/** What narrows the books one is looking at, beyond the place one is in. Not for in a list: see `FilterSheet`. */
 export function FilterButton({ search, onChange }: Props) {
   const [open, setOpen] = useState(false);
   return (
@@ -42,7 +42,11 @@ export function FilterButton({ search, onChange }: Props) {
   );
 }
 
-function FilterSheet({
+/**
+ * It can't be in a list itself, also not above the books there: a filter can take away so much of the page that its
+ * place is far off screen, and Android then closes it.
+ */
+export function FilterSheet({
   visible,
   onClose,
   search,
@@ -148,11 +152,11 @@ export function NoneMatch({ search, onChange }: Props) {
 }
 
 /** The filters that are on, each with a way to take it off. */
-export function FilterChips({ search, onChange }: Props) {
+export function FilterChips({ search, onChange, children }: Props & { children?: ReactNode }) {
   const people = useHome().data?.sharing;
   const me = useSession().session?.user.id;
   const on = filterChips(search, me, people);
-  if (!on.length) return null;
+  if (!on.length && !children) return null;
   return (
     <View className="flex-row flex-wrap items-center gap-2 px-4 pb-3" accessibilityLabel="Filters">
       {on.map((chip) => (
@@ -173,6 +177,7 @@ export function FilterChips({ search, onChange }: Props) {
           onPress={() => onChange(unfiltered(search))}
         />
       ) : null}
+      {children}
     </View>
   );
 }

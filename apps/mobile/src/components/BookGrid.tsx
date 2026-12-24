@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 
 import type { BookList } from '@/api/library';
-import { atOf, offsetAfter, offsetInLayout, offsetOf } from '@/offline/library';
+import { atOf, offsetAbove, offsetAfter, offsetInLayout, offsetOf } from '@/offline/library';
 import { isTop, type At, type Layout } from '@/offline/library-view';
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -140,7 +140,11 @@ export function BookGrid({
     was.current = { scope, items, row, columns, layout, start };
     if (opening) return;
     const at = atOf(offset.current, before.start);
-    if (!at.inBooks) return;
+    if (!at.inBooks) {
+      const next = offsetAbove(offset.current, before.start, start);
+      if (next !== offset.current) to(next);
+      return;
+    }
     let { y: down } = at;
     // (Another order or filter: from the first book.)
     if (before.scope !== scope) down = 0;

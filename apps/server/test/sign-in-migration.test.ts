@@ -12,6 +12,8 @@ import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { hashToken, newToken } from '../src/lib/auth.js';
+import { deleteLeftPeople } from '../src/services/leaving.js';
+import { asSystem } from '../src/services/system-viewer.js';
 import { allRows, fillOldLibrary, migrateUpTo, OLD } from './old-library.js';
 
 const DB = 'carrel_sign_in_migration_test';
@@ -351,5 +353,29 @@ describe('0019', () => {
     await to(19);
     expect(await applied()).toBe(count + 1);
     expect(await signedIn()).toBe(200);
+  });
+
+  it('taken back, gives what a removed person made to whoever runs the server, so that it outlives them', async () => {
+    await to(19);
+    const [pip] = await db.sql<{ id: string }[]>`
+      insert into users (name, email, password_hash, removed_at)
+      values ('Pip', 'pip@example.test', 'x', now() - interval '20 days') returning id`;
+    const [s] = await db.sql<{ id: string }[]>`
+      insert into shelves (made_by, name) values (${pip!.id}, 'For everyone') returning id`;
+    await db.sql`insert into shelf_books (shelf_id, book_id) values (${s!.id}, ${OLD.whale})`;
+    await db.sql`insert into shelves (user_id, name) values (${pip!.id}, 'Pip’s own')`;
+    await undo('0019.sql');
+    // The older version then finishes: ten days later it deletes what is left of them. (That code is as it was.)
+    await db.sql`update users set removed_at = now() - interval '31 days' where id = ${pip!.id}`;
+    const old = { sql: db.sql, config: { ...config, libraryDir: path.join(root, 'library') } };
+    expect(await deleteLeftPeople(asSystem(old, 'repairs'))).toBe(1);
+    expect(await db.sql`select 1 from users where id = ${pip!.id}`).toHaveLength(0);
+    expect(await db.sql`select user_id, name from shelves where id = ${s!.id}`).toEqual([
+      { user_id: OLD.first, name: 'For everyone' },
+    ]);
+    expect(await db.sql`select book_id from shelf_books where shelf_id = ${s!.id}`).toEqual([
+      { book_id: OLD.whale },
+    ]);
+    expect(await db.sql`select 1 from shelves where name = 'Pip’s own'`).toHaveLength(0);
   });
 });

@@ -1,5 +1,7 @@
 import { z } from '@hono/zod-openapi';
+import type { Context } from 'hono';
 import {
+  API_LEVEL_HEADER,
   ApiErrorBody,
   AudioResponse,
   AuthorsResponse,
@@ -50,9 +52,19 @@ import {
   StudySummary,
   TocResponse,
   UndoResponse,
+  parseApiLevel,
 } from '@carrel/shared';
 import { IN_APP, OWNER, OWNER_WRITE, READ, READ_MEDIA, route, WRITE } from './needs.js';
-import { bodyOf, errors, IdParam, json, newRouter, optionalBodyOf, ctxOf } from './common.js';
+import {
+  bodyOf,
+  errors,
+  IdParam,
+  json,
+  newRouter,
+  optionalBodyOf,
+  ctxOf,
+  type AppEnv,
+} from './common.js';
 import {
   bookDetail,
   bookLetters,
@@ -198,6 +210,11 @@ export function apiRoutes() {
   );
 
   // ---------------------------------------------------------------- Shelves
+  // An app from before shared shelves isn't told of any, but opens one from a link (carrel://books?shelf=…). It would
+  // say that it's the person's own, so it can't rename or delete it for everyone.
+  const shelvesOfApp = (c: Context<AppEnv>) => ({
+    onlyOwn: (parseApiLevel(c.req.header(API_LEVEL_HEADER)) ?? 0) < 12,
+  });
   r.openapi(
     route(READ, {
       method: 'get',
@@ -231,12 +248,20 @@ export function apiRoutes() {
       tags: ['shelves'],
       description:
         'Rename a shelf: one’s own, or a shared one that this person made. Whoever runs the server can rename every ' +
-        'shared shelf. For others it’s a 403.',
+        'shared shelf. For others it’s a 403, and for a shared shelf also from an app below level 12.',
       request: { params: IdParam, ...bodyOf(PatchShelfRequest) },
       responses: { 200: json(Shelf), ...errors },
     }),
     async (c) =>
-      c.json(await renameShelf(ctxOf(c), c.req.valid('param').id, c.req.valid('json').name), 200),
+      c.json(
+        await renameShelf(
+          ctxOf(c),
+          c.req.valid('param').id,
+          c.req.valid('json').name,
+          shelvesOfApp(c),
+        ),
+        200,
+      ),
   );
   r.openapi(
     route(IN_APP, {
@@ -249,7 +274,7 @@ export function apiRoutes() {
       responses: { 200: json(OkResponse), ...errors },
     }),
     async (c) => {
-      await deleteShelf(ctxOf(c), c.req.valid('param').id);
+      await deleteShelf(ctxOf(c), c.req.valid('param').id, undefined, shelvesOfApp(c));
       return c.json(ok, 200);
     },
   );

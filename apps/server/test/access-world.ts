@@ -2,6 +2,7 @@
  * For the tests of who may do what: a server with three people on it, and ways to ask it things as each of
  * them. The first one runs the server. Every person and book here is made up.
  */
+import { API_LEVEL, API_LEVEL_HEADER } from '@carrel/shared';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -286,13 +287,14 @@ export const settle = async () => {
 
 /** Requests as someone; throws the answer when it isn't a success. */
 export const requestsOf =
-  (p: () => TestPerson) =>
+  (p: () => TestPerson, level = API_LEVEL) =>
   async (method: string, url: string, body?: unknown): Promise<any> => {
     const file = Buffer.isBuffer(body);
     const res = await app.request(`/api/v1${url}`, {
       method,
       headers: {
         authorization: `Bearer ${p().session}`,
+        [API_LEVEL_HEADER]: String(level),
         ...(file ? {} : { 'content-type': 'application/json' }),
       },
       ...(body !== undefined ? { body: file ? new Uint8Array(body) : JSON.stringify(body) } : {}),

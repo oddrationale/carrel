@@ -26,6 +26,7 @@ import {
   sharedShelf,
   showsOnShelf,
   staysOnShelf,
+  type ChangeShelf,
   type ShelfRef,
 } from './access.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
@@ -242,9 +243,14 @@ export async function createShelf(ctx: PersonCtx, name: string, shared = false):
   return shelf;
 }
 
-export async function renameShelf(ctx: PersonCtx, id: string, name: string): Promise<Shelf> {
+export async function renameShelf(
+  ctx: PersonCtx,
+  id: string,
+  name: string,
+  how?: ChangeShelf,
+): Promise<Shelf> {
   const shelf = await onShelves(ctx, async (now) => {
-    await changeShelf(now, id);
+    await changeShelf(now, id, how);
     await now.sql`update shelves set name = ${name.trim()} where id = ${id}::uuid`;
     return (await listShelves(now)).find((s) => s.id === id)!;
   });
@@ -267,10 +273,11 @@ export async function deleteShelf(
   ctx: PersonCtx,
   id: string,
   keep?: (now: PersonCtx, was: DeletedShelf) => Promise<void>,
+  how?: ChangeShelf,
 ): Promise<DeletedShelf> {
   const was = await onShelves(ctx, async (now) => {
     // (Nobody can put a book on it until this is over.)
-    const { name, shared } = await changeShelf(now, id);
+    const { name, shared } = await changeShelf(now, id, how);
     const books = await now.sql<DeletedShelf['books']>`
       select b.id, b.title, b.deleted_at is not null as trashed,
         (select string_agg(a.name, ', ' order by ba.position) from book_authors ba
@@ -286,12 +293,12 @@ export async function deleteShelf(
   return was;
 }
 
-/** Put books on a shelf: all of them, or none when one can't be. */
+/** Put books on a shelf: all of them, or none when one can't be. `added` are those that weren't on it yet. */
 export async function addToShelf(
   ctx: PersonCtx,
   shelfId: string,
   ...bookIds: string[]
-): Promise<ShelfRef> {
+): Promise<{ shelf: ShelfRef; added: string[] }> {
   const { shelf, added } = await onShelves(ctx, async (now) => {
     const shelf = await holdShelf(now, shelfId);
     // (In the order `lockBooks` has, so the two can't wait for each other. Until this is over they stay shared.)
@@ -304,28 +311,32 @@ export async function addToShelf(
           'not_shared',
         );
     }
-    const rows = await now.sql`
+    const rows = await now.sql<{ book_id: string }[]>`
       insert into shelf_books (shelf_id, book_id) select ${shelfId}::uuid, unnest(${ids}::uuid[])
-      on conflict do nothing`;
-    return { shelf, added: rows.count };
+      on conflict do nothing returning book_id`;
+    return { shelf, added: rows.map((r) => r.book_id) };
   });
-  if (added) tellShelf(ctx, shelf);
-  return shelf;
+  if (added.length) tellShelf(ctx, shelf);
+  return { shelf, added };
 }
 
-/** Take books off a shelf. Those that aren't on it are fine. */
+/**
+ * Take books off a shelf, and say which that were. For one that the viewer can't see nothing happens, as for one
+ * that isn't on the shelf or doesn't exist.
+ */
 export async function removeFromShelf(
   ctx: PersonCtx,
   shelfId: string,
   ...bookIds: string[]
-): Promise<void> {
+): Promise<string[]> {
   // (From a shared shelf only what shows there: nothing says that someone's book in the trash was on it.)
-  const [row] = await ctx.sql<{ shared: boolean }[]>`
+  const rows = await ctx.sql<{ book_id: string; shared: boolean }[]>`
     delete from shelf_books sb using shelves s, books b
     where s.id = sb.shelf_id and b.id = sb.book_id and s.id = ${shelfId}::uuid and b.id = any(${bookIds}::uuid[])
-      and (${ownShelf(ctx, 's')} or (${sharedShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')}))
-    returning ${sharedShelf(ctx, 's')} as shared`;
-  if (row) tellShelf(ctx, row);
+      and ((${ownShelf(ctx, 's')} and ${staysOnShelf(ctx, 's', 'b')}) or (${sharedShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')}))
+    returning sb.book_id, ${sharedShelf(ctx, 's')} as shared`;
+  if (rows[0]) tellShelf(ctx, rows[0]);
+  return rows.map((r) => r.book_id);
 }
 
 // ---------------------------------------------------------------------------

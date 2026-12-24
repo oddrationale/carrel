@@ -613,7 +613,9 @@ function AllBooks({
 }
 
 // ---------------------------------------------------------------------------------------------
-function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
+function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: string }) {
+  // (An address may have it in capitals. The server's ids have none, and they are compared.)
+  const id = given.toLowerCase();
   const navigate = useNavigate();
   const say = useSnack();
   const qc = useQueryClient();
@@ -700,7 +702,8 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
                 {(close) => (
                   <>
                     <SelectMenuItem close={close} />
-                    {shelf?.canChange !== false && (
+                    {/* Only once it's known whose it is, and so what the words are. */}
+                    {shelf && shelf.canChange !== false && (
                       <>
                         <button
                           role="menuitem"
@@ -754,7 +757,7 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
         shelf={shelf}
       />
       <Dialog
-        open={confirm}
+        open={confirm && !!shelf}
         onClose={() => setConfirm(false)}
         title="Delete this shelf?"
         footer={
@@ -780,7 +783,7 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
         <>
           <ShelfNameDialog
             shelf={{ id, name: name ?? '' }}
-            open={renaming}
+            open={renaming && !!shelf}
             onClose={() => setRenaming(false)}
           />
           <BookPicker

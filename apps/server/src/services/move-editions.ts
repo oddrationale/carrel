@@ -201,9 +201,11 @@ export async function mergeBooks(
       // (One that is being deleted is gone after this, with what was on it.)
       await tx`select 1 from shelves where id in (select shelf_id from shelf_books where book_id = ${fromBookId}::uuid)
         order by id for key share`;
+      // On a shared one only when both are shared: the version before 0019 leaves a book there that stops being so.
+      const bothShared = [fromBookId, intoBookId].every((id) => locked.get(id)!.shared_at);
       await tx`insert into shelf_books (shelf_id, book_id) select s.id, ${intoBookId}::uuid
         from shelf_books sb join shelves s on s.id = sb.shelf_id
-        where sb.book_id = ${fromBookId}::uuid and (${!!locked.get(intoBookId)!.shared_at} or not ${sharedShelf(ctx, 's')})
+        where sb.book_id = ${fromBookId}::uuid and (${bothShared} or not ${sharedShelf(ctx, 's')})
         on conflict do nothing`;
     }
     await tx`update needs_look set status = 'resolved', resolved_at = now()

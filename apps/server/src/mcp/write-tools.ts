@@ -266,15 +266,17 @@ export function registerWriteTools(env: ToolEnv) {
       annotations: { ...ADDS, idempotentHint: true },
     },
     async (a) => {
-      const shelf = await addToShelf(ctx, a.shelf_id, ...a.book_ids);
-      const put = `Put ${count(a.book_ids.length, 'book')} on ${theShelf(shelf)}`;
-      await noteChange(
-        env,
-        'add_to_shelf',
-        put,
-        a.book_ids.length === 1 ? a.book_ids[0] : undefined,
-      );
-      return `${put}.${shelf.shared ? ' Everyone on this server sees that.' : ''}`;
+      const { shelf, added } = await addToShelf(ctx, a.shelf_id, ...a.book_ids);
+      const others = new Set(a.book_ids).size - added.length;
+      const already = `${count(others, 'book')} ${others === 1 ? 'was' : 'were'} on it already.`;
+      if (!added.length) return `Nothing changed on ${theShelf(shelf)}: ${already}`;
+      const put = `Put ${count(added.length, 'book')} on ${theShelf(shelf)}`;
+      await noteChange(env, 'add_to_shelf', put, added.length === 1 ? added[0] : undefined);
+      return [
+        `${put}.`,
+        ...(shelf.shared ? ['Everyone on this server sees that.'] : []),
+        ...(others ? [already] : []),
+      ].join(' ');
     },
   );
 
@@ -290,15 +292,19 @@ export function registerWriteTools(env: ToolEnv) {
     },
     async (a) => {
       const shelf = await findShelf(a.shelf_id);
-      await removeFromShelf(ctx, a.shelf_id, ...a.book_ids);
-      const took = `Took ${count(a.book_ids.length, 'book')} off ${theShelf(shelf)}`;
+      const removed = await removeFromShelf(ctx, a.shelf_id, ...a.book_ids);
+      // (The same for a book that the user can't see: this doesn't say that it exists.)
+      const others = new Set(a.book_ids).size - removed.length;
+      const notOnIt = `${count(others, 'book')} ${others === 1 ? 'wasn’t' : 'weren’t'} on it.`;
+      if (!removed.length) return `Nothing changed on ${theShelf(shelf)}: ${notOnIt}`;
+      const took = `Took ${count(removed.length, 'book')} off ${theShelf(shelf)}`;
       await noteChange(
         env,
         'remove_from_shelf',
         took,
-        a.book_ids.length === 1 ? a.book_ids[0] : undefined,
+        removed.length === 1 ? removed[0] : undefined,
       );
-      return `${took}.`;
+      return `${took}.${others ? ` ${notOnIt}` : ''}`;
     },
   );
 

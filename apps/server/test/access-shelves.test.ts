@@ -2,6 +2,7 @@
  * Shelves of the shared library, for three people who each have a library of their own. Everyone sees them, and
  * can put shared books on them. A private book never shows or counts on one, and nobody hears of another's own shelf.
  */
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { mergeBooks } from '../src/services/move-editions.js';
 import { shareBook, stopSharingBook } from '../src/services/sharing.js';
@@ -18,6 +19,7 @@ import {
   other,
   otherLibrary,
   owner,
+  requestsOf,
   resetWithThree,
   routes,
   startWorld,
@@ -169,6 +171,76 @@ describe('changing a shared shelf', () => {
     await ctx.sql`insert into shelf_books (shelf_id, book_id) values (${shelf}::uuid, ${library.book}::uuid)`;
     await ctx.sql`delete from token_activity`;
   }
+});
+
+it('isn’t renamed or deleted by an app that would call it the person’s own', async () => {
+  // (Apps below level 12 aren't told of it, but open one from a link.)
+  for (const [name, p] of [
+    ['owner', owner],
+    ['other', other],
+  ] as const)
+    for (const level of [10, 11]) {
+      const old = requestsOf(() => p, level);
+      const rows = await everyRow();
+      const refused =
+        /^403 .*Everyone here sees this shelf\. Update Carrel to rename or delete it\./;
+      await expect(old('PATCH', `/shelves/${shelf}`, { name: 'x' })).rejects.toThrow(refused);
+      await expect(old('DELETE', `/shelves/${shelf}`)).rejects.toThrow(refused);
+      expect(await everyRow()).toEqual(rows);
+      // Their own as before.
+      const own = world(name).l.shelf;
+      expect((await old('PATCH', `/shelves/${own}`, { name: 'Mine' })).name).toBe('Mine');
+      if (level === 11) await old('DELETE', `/shelves/${own}`);
+    }
+  await expect(requestsOf(() => third, 11)('DELETE', `/shelves/${shelf}`)).rejects.toThrow(
+    'Only the person who made this shelf',
+  );
+});
+
+it('says and records what an agent really put on a shelf or took off', async () => {
+  await shareBook(owner.ctx, library.other);
+  await ctx.sql`delete from token_activity`;
+  const client = await connectAs(other.writeToken);
+  const said = async (tool: string, ...book_ids: string[]) =>
+    (await use(client, tool, { shelf_id: shelf, book_ids })).text;
+  const recorded = async () =>
+    (await ctx.sql`select summary, book_id from token_activity order by id`).map((r) => [
+      r.summary,
+      r.book_id,
+    ]);
+  const [on, off] = [library.book, library.other];
+  // Nothing changes: the same words for a book that isn't on it, one they can't see, and one that doesn't exist.
+  await stopSharingBook(owner.ctx, library.other);
+  const none = 'Nothing changed on the shared shelf “For everyone”: 1 book wasn’t on it.';
+  for (const id of [otherLibrary.book, library.other, randomUUID()])
+    expect(await said('remove_from_shelf', id, id.toUpperCase())).toBe(none);
+  expect(await said('add_to_shelf', on, on)).toBe(
+    'Nothing changed on the shared shelf “For everyone”: 1 book was on it already.',
+  );
+  expect(await recorded()).toEqual([]);
+  // One of two does.
+  await shareBook(owner.ctx, library.other);
+  expect(await said('add_to_shelf', off, on, off)).toBe(
+    'Put 1 book on the shared shelf “For everyone”. Everyone on this server sees that. 1 book was on it already.',
+  );
+  expect(await said('remove_from_shelf', off, off, randomUUID())).toBe(
+    'Took 1 book off the shared shelf “For everyone”. 1 book wasn’t on it.',
+  );
+  expect(await recorded()).toEqual([
+    ['Put 1 book on the shared shelf “For everyone”', off],
+    ['Took 1 book off the shared shelf “For everyone”', off],
+  ]);
+});
+
+it('doesn’t say that a book they can’t see any more is on someone’s own shelf', async () => {
+  await put(asOther, otherLibrary.shelf, library.book);
+  await stopSharingBook(owner.ctx, library.book);
+  const rows = await everyRow();
+  const client = await connectAs(other.writeToken);
+  const take = async (id: string) =>
+    (await use(client, 'remove_from_shelf', { shelf_id: otherLibrary.shelf, book_ids: [id] })).text;
+  expect(await take(library.book)).toBe(await take(randomUUID()));
+  expect(await everyRow()).toEqual(rows);
 });
 
 it('says what an agent makes, and for whom', async () => {
@@ -337,6 +409,21 @@ it('takes on the book that another becomes part of, when everyone sees that', as
   await put(asThird, s, library.book);
   await mergeBooks(owner.ctx, library.book, library.other);
   expect(await onIt(s)).toEqual([library.other]);
+  expect(await onIt(library.shelf)).toEqual([library.other]);
+});
+
+it('is without what an older version left on it', async () => {
+  // (0.8.0 stops sharing a book without taking it off the shared shelves, which it doesn't know.)
+  const left = () => ctx.sql`update books set shared_at = null where id = ${library.book}::uuid`;
+  await left();
+  await shareBook(owner.ctx, library.book);
+  expect(await onIt()).toEqual([]);
+  // Joined into a shared book, which was never on it.
+  await put(asOther, shelf, library.book);
+  await left();
+  await shareBook(owner.ctx, library.other);
+  await mergeBooks(owner.ctx, library.book, library.other);
+  expect(await onIt()).toEqual([]);
   expect(await onIt(library.shelf)).toEqual([library.other]);
 });
 

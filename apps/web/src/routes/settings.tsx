@@ -141,7 +141,7 @@ export function SettingsPage() {
   const logout = useMutation({
     mutationFn: () => api.logout(),
     onSettled: async () => {
-      audio.close();
+      audio.close(false);
       forgetSending();
       qc.clear();
       await navigate({ to: '/login', search: { redirect: undefined } });

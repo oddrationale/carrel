@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { X } from 'lucide-react';
-import { audio, chapterInfo, useAudio, usePlayButton } from './engine';
+import { audio, chapterInfo, useAudio, usePlayButton, WAITING_FOR_CONNECTION } from './engine';
 import { PlayMark } from './PlayMark';
 import { Cover } from '../components/Cover';
 import { Replay30 } from '../components/icons';
@@ -13,11 +13,11 @@ export function MiniPlayer() {
   if (!s.editionId || !s.book) return null;
   const info = chapterInfo(s);
   const frac = s.durationMs ? s.positionMs / s.durationMs : 0;
-  const sub = button.loading
-    ? 'Loading…'
-    : info.chapter
-      ? `${info.chapter.title} · ${left(info.leftInChapterMs)} left`
-      : `${left(info.leftInBookMs)} left`;
+  const position = info.chapter
+    ? `${info.chapter.title} · ${left(info.leftInChapterMs)} left`
+    : `${left(info.leftInBookMs)} left`;
+  const sub =
+    s.error ?? (s.reconnecting ? WAITING_FOR_CONNECTION : button.loading ? 'Loading…' : position);
   return (
     <div className="fixed right-[var(--safe-right)] bottom-[var(--nav-h)] left-[var(--safe-left)] z-20 px-2 pb-2 lg:left-[calc(248px+var(--safe-left))] lg:px-10 lg:pb-[calc(16px+var(--safe-bottom))]">
       <div

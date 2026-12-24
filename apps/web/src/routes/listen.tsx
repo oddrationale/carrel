@@ -3,7 +3,13 @@ import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/re
 import { useQuery } from '@tanstack/react-query';
 import { BookOpen, ChevronDown, Ellipsis, List, Moon, ScrollText, X } from 'lucide-react';
 import { api, errorMessage, qk } from '../lib/api';
-import { audio, chapterInfo, useAudio, usePlayButton } from '../audio/engine';
+import {
+  audio,
+  chapterInfo,
+  useAudio,
+  usePlayButton,
+  WAITING_FOR_CONNECTION,
+} from '../audio/engine';
 import { PlayMark } from '../audio/PlayMark';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
@@ -211,7 +217,7 @@ export function ListenPage() {
             posMs={a.positionMs - chStart}
             lenMs={chLen}
             rate={a.rate}
-            loading={button.loading}
+            status={a.reconnecting ? WAITING_FOR_CONNECTION : button.loading ? 'Loading…' : ''}
             onSeek={(ms) => audio.seek(chStart + ms)}
           />
 
@@ -309,7 +315,11 @@ export function ListenPage() {
               </Tool>
             )}
           </div>
-          {a.error && <p className="text-caption text-danger">{a.error}</p>}
+          {a.error && (
+            <p role="status" className="text-caption text-text-muted">
+              {a.error}
+            </p>
+          )}
           <p className="text-caption text-text-muted">
             {left(info.leftInBookMs)} left in the book
             {a.rate !== 1 ? ` at ${speedLabel(a.rate)}` : ''}
@@ -436,14 +446,13 @@ function Seek({
   posMs,
   lenMs,
   rate,
-  loading,
+  status,
   onSeek,
 }: {
   posMs: number;
   lenMs: number;
   rate: number;
-  /** Play was pressed and the sound isn't here yet. */
-  loading: boolean;
+  status: string;
   onSeek: (ms: number) => void;
 }) {
   const [drag, setDrag] = useState<number | null>(null);
@@ -479,7 +488,7 @@ function Seek({
       <div className="flex justify-between text-time-lg text-text-muted tabular">
         <span data-testid="pos">{clock(v)}</span>
         <span role="status" className="text-caption">
-          {loading ? 'Loading…' : ''}
+          {status}
         </span>
         <span>-{clock((lenMs - v) / rate)}</span>
       </div>

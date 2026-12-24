@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { Progress, PutProgressRequest } from '@carrel/shared';
 
 /** Enough of an <audio> element for the engine: the test moves its clock. */
 class FakeAudio extends EventTarget {
@@ -28,6 +29,7 @@ class FakeAudio extends EventTarget {
     this.loads.push(this.src);
     this.paused = true;
     this.ended = false;
+    this.error = null;
     this.currentTime = 0;
     this.duration = this.src ? 100 : Number.NaN;
     if (this.src) this.dispatchEvent(new Event('loadedmetadata'));
@@ -58,9 +60,16 @@ class FakeAudio extends EventTarget {
     this.ended = true;
     this.dispatchEvent(new Event('ended'));
   }
+  fail(code = 2) {
+    this.error = { code };
+    this.paused = true;
+    // Some browsers reset their clock when the resource fails.
+    this.currentTime = 0;
+    this.dispatchEvent(new Event('error'));
+    this.dispatchEvent(new Event('pause'));
+  }
 }
 
-const putProgress = vi.fn(async (_id: string, _body: unknown) => {});
 vi.mock('../src/lib/api', () => ({
   qk: { book: (id: string) => ['book', id], home: ['home'] },
   queryClient: { invalidateQueries: vi.fn(), fetchQuery: vi.fn() },
@@ -77,7 +86,6 @@ vi.mock('../src/lib/api', () => ({
       })),
     }),
     progress: async () => null,
-    putProgress: (id: string, body: unknown) => putProgress(id, body),
   },
 }));
 
@@ -91,15 +99,42 @@ let doc: EventTarget & { hidden: boolean; visibilityState: string };
 let handlers: Map<string, Handler>;
 let session: { playbackState: string; metadata: unknown; position?: MediaPositionState };
 let audioSession: { type: string };
-const beacon = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, status: 200 }));
+let active: typeof import('../src/audio/engine').audio | undefined;
+let online: boolean;
+let reachable: boolean;
+let head: number;
+let remote: Progress | null;
+const request = vi.fn(async (_url: string, init: RequestInit = {}) => {
+  if (!reachable) throw new TypeError('offline');
+  if (init.method === 'HEAD') return new Response(null, { status: head });
+  if (init.method === 'PUT') {
+    const body = JSON.parse(init.body as string) as PutProgressRequest;
+    if (!remote || body.clientUpdatedAt >= remote.updatedAt) {
+      remote = {
+        editionId: body.locator.editionId,
+        locator: body.locator,
+        updatedAt: body.clientUpdatedAt,
+        device: body.device,
+        label: body.label,
+        fraction: body.fraction,
+      };
+    }
+  }
+  return Response.json(remote);
+});
+const puts = () => request.mock.calls.filter(([, init]) => init?.method === 'PUT');
+const probes = () => request.mock.calls.filter(([, init]) => init?.method === 'HEAD');
 
 async function start(userAgent: string) {
+  active?.close(false);
   vi.resetModules();
   FakeAudio.all = [];
   FakeAudio.refuse.clear();
   FakeAudio.latePause = false;
-  putProgress.mockClear();
-  beacon.mockClear();
+  request.mockClear();
+  remote = null;
+  reachable = online = true;
+  head = 200;
   const store = new Map<string, string>();
   doc = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' });
   handlers = new Map();
@@ -113,7 +148,7 @@ async function start(userAgent: string) {
   });
   vi.stubGlobal('location', new URL('http://carrel.test/'));
   vi.stubGlobal('document', doc);
-  vi.stubGlobal('fetch', beacon);
+  vi.stubGlobal('fetch', request);
   vi.stubGlobal(
     'MediaMetadata',
     class {
@@ -122,6 +157,9 @@ async function start(userAgent: string) {
   );
   vi.stubGlobal('navigator', {
     userAgent,
+    get onLine() {
+      return online;
+    },
     maxTouchPoints: 5,
     audioSession,
     mediaSession: Object.assign(session, {
@@ -141,6 +179,7 @@ async function start(userAgent: string) {
     }),
   );
   const { audio } = await import('../src/audio/engine');
+  active = audio;
   await audio.load('ed');
   await vi.waitFor(() => expect(audio.getSnapshot().playing).toBe(true));
   return audio;
@@ -151,6 +190,24 @@ const lock = () => {
   doc.dispatchEvent(new Event('visibilitychange'));
 };
 const current = (a: { element: unknown }) => a.element as FakeAudio;
+const disconnect = (browserKnows = true) => {
+  reachable = false;
+  if (browserKnows) {
+    online = false;
+    window.dispatchEvent(new Event('offline'));
+  }
+};
+const reconnect = () => {
+  reachable = online = true;
+  window.dispatchEvent(new Event('online'));
+};
+
+afterEach(() => {
+  active?.close(false);
+  active = undefined;
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
 
 it('gets tracks and the saved place while it looks up the edition', async () => {
   const audio = await start(ANDROID);
@@ -385,26 +442,262 @@ describe('the place', () => {
     const audio = await start(IPHONE);
     lock();
     current(audio).at(20);
-    await vi.waitFor(() => expect(beacon).toHaveBeenCalled());
-    expect(beacon.mock.calls.at(-1)![1]).toMatchObject({ method: 'PUT', keepalive: true });
-    expect(putProgress).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]).toMatchObject({ method: 'PUT', keepalive: true });
   });
 
   it('is saved again after a save that failed, with the time it was heard', async () => {
     const audio = await start(IPHONE);
-    putProgress.mockRejectedValueOnce(new Error('offline'));
+    request.mockRejectedValueOnce(new Error('offline'));
     const heard = Date.now();
     current(audio).at(20);
     current(audio).pause();
-    await vi.waitFor(() => expect(putProgress).toHaveBeenCalled());
+    await vi.waitFor(() => expect(puts()).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 5));
     const later = vi.spyOn(Date, 'now').mockReturnValue(heard + 3_600_000);
     lock();
     later.mockRestore();
-    await vi.waitFor(() => expect(beacon).toHaveBeenCalled());
-    const body = JSON.parse(beacon.mock.calls[0][1].body as string);
+    await vi.waitFor(() => expect(puts()).toHaveLength(2));
+    const body = JSON.parse(puts()[1][1]!.body as string);
     expect(body.locator.audioMs).toBe(20_000);
     expect(Math.abs(Date.parse(body.clientUpdatedAt) - heard)).toBeLessThan(5_000);
+  });
+
+  it('sends the latest place at pagehide even while a foreground save is still in flight', async () => {
+    const audio = await start(ANDROID);
+    let finish!: (response: Response) => void;
+    request.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    current(audio).at(20);
+    const old = audio.save(true);
+    try {
+      current(audio).at(25);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(puts()).toHaveLength(2);
+      expect(puts()[1][1]?.keepalive).toBe(true);
+      expect(remote?.locator.audioMs).toBe(25_000);
+    } finally {
+      finish(Response.json(null));
+      await old;
+    }
+  });
+
+  it('retries the next account’s save without carrying an offline seek through sign-out', async () => {
+    vi.useFakeTimers();
+    const audio = await start(ANDROID);
+    current(audio).at(20);
+    disconnect(false);
+    await audio.save(true); // Queues a timer.
+    audio.seek(125_000);
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.advanceTimersByTimeAsync(0);
+    audio.close(false);
+    reachable = true;
+    await audio.load('ed');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(audio.getSnapshot().positionMs).toBe(0);
+    current(audio).at(5);
+    request.mockRejectedValueOnce(new TypeError('offline'));
+    await audio.save(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(remote?.locator.audioMs).toBe(5_000);
+    const last = puts().at(-1)?.[1];
+    expect(JSON.parse(last?.body as string).locator.audioMs).toBe(5_000);
+  });
+});
+
+describe('a dropped stream', () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  it.each([5_000, 3 * 60_000])('goes on at the same place after %i ms offline', async (outage) => {
+    const audio = await start(ANDROID);
+    const el = current(audio);
+    el.at(24.712);
+    const heardAt = new Date().toISOString();
+    disconnect();
+    el.fail();
+    expect(audio.getSnapshot()).toMatchObject({
+      positionMs: 24_712,
+      waiting: true,
+      reconnecting: true,
+    });
+    await vi.advanceTimersByTimeAsync(outage);
+    expect(el.paused).toBe(true);
+    expect(probes()).toHaveLength(0);
+    reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(el.currentTime).toBe(24.712);
+    expect(el.paused).toBe(false);
+    expect(remote).toMatchObject({ locator: { audioMs: 24_712 }, updatedAt: heardAt });
+    el.at(25);
+    expect(audio.getSnapshot().reconnecting).toBe(false);
+  });
+
+  it('backs off when the server is unreachable and retries when the page becomes visible', async () => {
+    const audio = await start(IPHONE);
+    const el = current(audio);
+    lock();
+    el.at(10);
+    disconnect(false);
+    el.fail();
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(probes()).toHaveLength(3);
+    reachable = true;
+    Object.assign(doc, { hidden: false, visibilityState: 'visible' });
+    doc.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(el.currentTime).toBe(10);
+    expect(el.paused).toBe(false);
+  });
+
+  it('keeps the selected place when the connection goes during a seek without a media error', async () => {
+    const audio = await start(ANDROID);
+    const el = current(audio);
+    el.at(23);
+    disconnect();
+    el.seeking = true;
+    audio.seek(73_123);
+    el.at(0);
+    el.dispatchEvent(new Event('waiting'));
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(audio.getSnapshot()).toMatchObject({ positionMs: 73_123, reconnecting: true });
+    el.seeking = false;
+    reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(el.currentTime).toBe(73.123);
+    expect(remote?.locator.audioMs).toBe(73_123);
+  });
+
+  it('recognizes its own saved offline seek when the restarted stream drops again', async () => {
+    const audio = await start(ANDROID);
+    const el = current(audio);
+    el.at(23);
+    disconnect();
+    el.fail();
+    await vi.advanceTimersByTimeAsync(5000);
+    audio.seek(153_123);
+    reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(remote?.locator.audioMs).toBe(153_123);
+    disconnect();
+    el.fail();
+    reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(el.currentTime).toBe(53.123);
+    expect(audio.getSnapshot()).toMatchObject({ playing: true, error: null });
+  });
+
+  it('opens a part interrupted at its start and still saves the true end of the book', async () => {
+    const audio = await start(ANDROID);
+    const el = current(audio);
+    el.at(99);
+    disconnect();
+    el.end();
+    el.fail(4);
+    reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(el.src).toBe('/file/1');
+    expect(el.paused).toBe(false);
+    expect(audio.getSnapshot().positionMs).toBe(100_000);
+    el.at(1);
+    el.end();
+    el.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(audio.getSnapshot()).toMatchObject({
+      positionMs: 300_000,
+      playing: false,
+      waiting: false,
+    });
+    expect(remote).toMatchObject({ fraction: 1, locator: { audioMs: 300_000 } });
+  });
+
+  it.each(['pause', 'sleep'] as const)(
+    'saves and stays paused when %s stops it offline',
+    async (stop) => {
+      const audio = await start(ANDROID);
+      const el = current(audio);
+      audio.setSleep(1);
+      el.at(31.004);
+      disconnect();
+      el.fail();
+      if (stop === 'pause') audio.toggle();
+      await vi.advanceTimersByTimeAsync(60_000);
+      reconnect();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(el.paused).toBe(true);
+      expect(probes()).toHaveLength(0);
+      expect(remote?.locator.audioMs).toBe(31_004);
+    },
+  );
+
+  it('leaves a place saved by another device and waits for Play', async () => {
+    const audio = await start(ANDROID);
+    const el = current(audio);
+    el.at(18);
+    disconnect();
+    el.fail();
+    await vi.advanceTimersByTimeAsync(5000);
+    remote = {
+      editionId: 'ed',
+      locator: { editionId: 'ed', audioMs: 223_000 },
+      fraction: 223 / 300,
+      label: 'Part 3',
+      updatedAt: new Date().toISOString(),
+    };
+    reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts()).toHaveLength(0);
+    expect(el.paused).toBe(true);
+    expect(audio.getSnapshot()).toMatchObject({ positionMs: 223_000, waiting: false });
+    audio.play();
+    expect(el.src).toBe('/file/2');
+    expect(el.currentTime).toBe(23);
+  });
+
+  it.each([401, 404])('stops retrying on HTTP %i', async (status) => {
+    const audio = await start(ANDROID);
+    current(audio).fail(4);
+    head = status;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(probes()).toHaveLength(1);
+    expect(audio.getSnapshot()).toMatchObject({
+      waiting: false,
+      error:
+        status === 401
+          ? 'Sign in again to keep listening.'
+          : 'This part of the audiobook couldn’t be played.',
+    });
+  });
+
+  it('lets Play try again after the wait runs out', async () => {
+    const audio = await start(IPHONE);
+    const el = current(audio);
+    el.at(24);
+    disconnect();
+    el.fail();
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(audio.getSnapshot().waiting).toBe(false);
+    reconnect();
+    expect(el.paused).toBe(true);
+    audio.play();
+    expect(el.paused).toBe(false);
+    expect(el.currentTime).toBe(24);
+  });
+
+  it('asks for Play when iOS requires another tap', async () => {
+    const audio = await start(IPHONE);
+    const el = current(audio);
+    el.at(10);
+    disconnect();
+    el.fail();
+    FakeAudio.refuse.add(el);
+    reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(audio.getSnapshot()).toMatchObject({ waiting: false, error: 'Press Play to continue.' });
+    FakeAudio.refuse.delete(el);
+    audio.play();
+    expect(el.paused).toBe(false);
+    expect(el.currentTime).toBe(10);
   });
 });
 

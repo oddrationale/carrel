@@ -1,10 +1,10 @@
 import { BookOpen, Headphones, Users } from 'lucide-react';
-import { sharedLine, type BookSummary } from '@carrel/shared';
+import { sharedLine, volumeLabel, type BookSummary } from '@carrel/shared';
 import { BookControl } from './BookControl';
 import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
 import { ProgressBar } from './ui';
-import { authorLine, pct, volumeLabel } from '../lib/format';
+import { authorLine, pct } from '../lib/format';
 
 export function Formats({
   book,

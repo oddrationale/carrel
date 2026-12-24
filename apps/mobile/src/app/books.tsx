@@ -1,9 +1,17 @@
-import { allShelves } from '@carrel/client';
+import {
+  allShelves,
+  filterQuery,
+  isFiltered,
+  librarySearch,
+  type LibrarySearch,
+} from '@carrel/client';
+import { useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAway, useBookList, useShelfLists } from '@/api/library';
+import { useAway, useBookList, useLibraryLists, useShelfLists } from '@/api/library';
+import { FilterButton, FilterChips, NoneMatch } from '@/components/BookFilters';
 import { BookGrid, useStill } from '@/components/BookGrid';
 import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
 import { BookSelectionBar } from '@/components/BookSelectionBar';
@@ -16,6 +24,7 @@ import { addBooksTo, ShelfMenu, ShelfSeenBy } from '@/components/ShelfMenu';
 import { Text } from '@/components/Text';
 import { useLibraryView } from '@/offline/hooks';
 import { SORT_ORDERS } from '@/offline/library-view';
+import { useSession } from '@/session/SessionProvider';
 
 /** An author's books, a series, or a shelf that was opened from somewhere else than the Library tab. */
 export default function BooksScreen() {
@@ -24,6 +33,11 @@ export default function BooksScreen() {
     author?: string;
     series?: string;
     shelf?: string;
+    /** The filters that were on where it was opened */
+    has?: string;
+    lacks?: string;
+    audience?: string;
+    by?: string;
   }>();
   const { title, author, series } = params;
   // (A link may have it in capitals, and the server's ids, which it's compared with, have none. Or twice: a list.)
@@ -35,8 +49,20 @@ export default function BooksScreen() {
   const { two } = useLibraries();
   const selection = useBookSelection();
   useBookSelectionBack();
+  const { lists } = useLibraryLists();
+  const me = useSession().session?.user.id;
+  const [search, setSearch] = useState<LibrarySearch>(() => {
+    const { has, lacks, audience, by } = librarySearch(params);
+    return { has, lacks, audience, by };
+  });
+  const filtered = !!lists && isFiltered(search);
   // (A series has an order of its own.)
-  const query = { ...(series === undefined ? { sort } : { series }), author, shelf };
+  const query = {
+    ...(series === undefined ? { sort } : { series }),
+    author,
+    shelf,
+    ...(filtered ? filterQuery(search, me) : {}),
+  };
   const asked = useBookList(query, true);
   const { list: books, setMoving } = useStill(asked);
   const { total } = books;
@@ -66,7 +92,12 @@ export default function BooksScreen() {
               ? SORT_ORDERS.filter((s) => s !== 'author')
               : SORT_ORDERS
         }
-      />
+      >
+        {lists && (filtered || total !== 0) ? (
+          <FilterButton search={search} onChange={setSearch} />
+        ) : null}
+      </BooksToolbar>
+      {lists ? <FilterChips search={search} onChange={setSearch} /> : null}
       {books.failed ? (
         <BooksNotLoaded onAgain={books.tryAgain} />
       ) : total == null ? (
@@ -78,27 +109,32 @@ export default function BooksScreen() {
             onShown={asked.onShown}
             setMoving={setMoving}
             layout={layout}
+            volumes={series !== undefined}
             foot={foot}
             empty={
-              <View className="gap-4 px-4 pt-6">
-                <Text muted>
-                  {thisShelf
-                    ? 'No books on this shelf yet.'
-                    : series !== undefined
-                      ? 'No books in this series.'
-                      : author
-                        ? 'No books by this author.'
-                        : 'No books here yet.'}
-                </Text>
-                {thisShelf ? (
-                  <Button
-                    label="Add books"
-                    icon="plus"
-                    disabled={away}
-                    onPress={() => addBooksTo(thisShelf)}
-                  />
-                ) : null}
-              </View>
+              filtered ? (
+                <NoneMatch search={search} onChange={setSearch} />
+              ) : (
+                <View className="gap-4 px-4 pt-6">
+                  <Text muted>
+                    {thisShelf
+                      ? 'No books on this shelf yet.'
+                      : series !== undefined
+                        ? 'No books in this series.'
+                        : author
+                          ? 'No books by this author.'
+                          : 'No books here yet.'}
+                  </Text>
+                  {thisShelf ? (
+                    <Button
+                      label="Add books"
+                      icon="plus"
+                      disabled={away}
+                      onPress={() => addBooksTo(thisShelf)}
+                    />
+                  ) : null}
+                </View>
+              )
             }
           />
           <BooksMissing books={books} />

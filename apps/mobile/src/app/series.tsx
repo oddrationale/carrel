@@ -8,6 +8,7 @@ import { ListRow } from '@/components/ListRow';
 import { TopBar } from '@/components/Screen';
 import { Text } from '@/components/Text';
 import { plural } from '@/lib/format';
+import { openSeries } from '@/lib/open-series';
 
 export default function SeriesScreen() {
   const insets = useSafeAreaInsets();
@@ -23,12 +24,7 @@ export default function SeriesScreen() {
             title={item.name}
             caption={plural(item.bookCount, 'book')}
             chevron
-            onPress={() =>
-              router.push({
-                pathname: '/books',
-                params: { title: item.name, series: item.name },
-              })
-            }
+            onPress={() => openSeries(item.name)}
           />
         )}
         ListEmptyComponent={

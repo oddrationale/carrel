@@ -102,13 +102,6 @@ export function nextDueCaption(iso: string | undefined): string {
   return 'next due ' + l;
 }
 
-/** Which volume of its series a book is, when that is known. */
-export function volumeLabel(book: { series?: { index?: number } }): string | undefined {
-  const index = book.series?.index;
-  // (Halves and tenths are used for what comes between two volumes.)
-  return index === undefined ? undefined : `Book ${Math.round(index * 100) / 100}`;
-}
-
 export function authorLine(authors: { name: string }[]): string {
   if (!authors.length) return 'Unknown author';
   if (authors.length <= 2) return authors.map((a) => a.name).join(' and ');

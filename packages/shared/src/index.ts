@@ -37,6 +37,7 @@ export {
   type ListedBooks,
   type OpenedAt,
 } from './library-lists.js';
+export * from './book-line.js';
 export * from './libraries.js';
 export * from './library-filters.js';
 export * from './library-search.js';

@@ -129,6 +129,7 @@ export {
 } from '@carrel/shared';
 export {
   allShelves,
+  bookFactsLine,
   deleteShelfText,
   SHELF_LIBRARIES,
   shelfGroups,
@@ -147,8 +148,10 @@ export {
   librarySearch,
   placeName,
   placeOf,
+  sameSeries,
   sameView,
   unfiltered,
+  volumeLabel,
   wishFor,
   withWish,
 } from '@carrel/shared';

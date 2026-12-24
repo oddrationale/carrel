@@ -5,16 +5,19 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDown, Check } from 'lucide-react';
 import {
+  audienceWord,
+  bookFacts,
   onlyYouLine,
   type BookFormat,
   type BookSummary,
   FORMAT_NAMES,
   FORMAT_ORDER,
+  volumeLabel,
 } from '@carrel/shared';
 import { BookControl } from './BookControl';
 import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
-import { authorLine, pct, volumeLabel } from '../lib/format';
+import { authorLine, pct } from '../lib/format';
 import { libraryHomeOptions } from '../lib/library-queries';
 import { useLibraries } from '../lib/libraries';
 import { useMedia } from '../lib/use-media';
@@ -22,10 +25,6 @@ import { useListSort } from '../lib/views';
 
 /** Shorter, to fit over a column of ticks */
 const HEADINGS: Record<BookFormat, string> = { ...FORMAT_NAMES, audiobook: 'Audio' };
-
-/** Who sees a book, in the fewest words. */
-const audience = (book: BookSummary) =>
-  book.sharedBy ? `From ${book.sharedBy.name}` : book.shared ? 'Everyone' : 'Only you';
 
 function useColumns() {
   const home = useQuery(libraryHomeOptions).data;
@@ -176,8 +175,8 @@ function Row({
         </span>
       ))}
       {columns.audience && (
-        <span className="truncate text-caption" title={audience(book)}>
-          {audience(book)}
+        <span className="truncate text-caption" title={audienceWord(book)}>
+          {audienceWord(book)}
         </span>
       )}
       {columns.progress && (
@@ -205,11 +204,7 @@ function ShortRow({
 }) {
   const taken = useTaken(book);
   const p = book.progress;
-  const facts = [
-    ...columns.formats.filter((f) => book.formats?.includes(f)).map((f) => FORMAT_NAMES[f]),
-    ...(columns.audience ? [audience(book)] : []),
-    ...(p ? [`${pct(p.fraction)}%`] : []),
-  ];
+  const facts = [...bookFacts(book, columns), ...(p ? [`${pct(p.fraction)}%`] : [])];
   return (
     <BookControl book={book} className="row row-tall" testId="book-row" row>
       <Cover book={book} variant="thumb" size="sm" className="w-10" />

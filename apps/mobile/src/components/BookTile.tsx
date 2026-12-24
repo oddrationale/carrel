@@ -1,4 +1,4 @@
-import { sharedLine, type BookSummary } from '@carrel/client';
+import { sharedLine, volumeLabel, type BookSummary } from '@carrel/client';
 import { memo } from 'react';
 import { Pressable, View } from 'react-native';
 
@@ -23,19 +23,23 @@ export const BookTile = memo(function BookTile({
   book,
   width,
   showProgress,
+  volume = false,
   selectable = false,
 }: {
   book: BookSummary;
   width: number;
   showProgress?: boolean;
+  /** Says which volume of its series it is. */
+  volume?: boolean;
   selectable?: boolean;
 }) {
   const cover = useListCover(book);
   const { active, checked, here, props } = useBookPress(book, selectable);
+  const by = [volume && volumeLabel(book), authorLine(book.authors)].filter(Boolean).join(' · ');
   return (
     <Pressable
       {...props}
-      accessibilityLabel={[book.title, authorLine(book.authors), sharedLine(book), hereLine(here)]
+      accessibilityLabel={[book.title, by, sharedLine(book), hereLine(here)]
         .filter(Boolean)
         .join(', ')}
       style={{ width }}
@@ -80,7 +84,7 @@ export const BookTile = memo(function BookTile({
             className="shrink"
             style={{ fontSize: 13, lineHeight: 18 }}
           >
-            {authorLine(book.authors)}
+            {by}
           </Text>
           {/* One's own only have the sign, since they can be many. */}
           {book.shared && !book.sharedBy ? <SharedSign /> : null}

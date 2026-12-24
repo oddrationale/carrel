@@ -27,6 +27,8 @@ export interface Entry {
   /** The edition. */
   id: string;
   title: string;
+  /** The size of its files that are here already, for how far it is. */
+  had: number;
   /** `tag`: the start of its SHA-256. */
   items: { url: string; part: string; path: string; size: number; tag: string }[];
 }

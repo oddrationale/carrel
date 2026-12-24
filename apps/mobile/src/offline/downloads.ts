@@ -714,6 +714,7 @@ export function createDownloads({
       {
         id: editionId,
         title,
+        had: files.reduce((n, f) => (missing.includes(f) ? n : n + (f.size ?? 0)), 0),
         items: missing.map((f) => ({
           url: from.addressOf(f.id),
           part: `${uriOf(f)}.part`,

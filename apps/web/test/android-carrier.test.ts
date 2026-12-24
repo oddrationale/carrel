@@ -391,6 +391,17 @@ describe('when it can’t', () => {
     expect(step('moby-e')).toBe('waiting');
   });
 
+  it('tells Android what is here already, so that both say the same', async () => {
+    phone.download(server.audiobook('moby', ['one', 'two!']), 'moby-a');
+    await handed('moby-a');
+    expect(carrier.entries()[0]).toMatchObject({ had: 0, items: [{ size: 3 }, { size: 4 }] });
+    carrier.work();
+    carrier.fail('moby-a', 'full');
+    phone.download(server.books.get('moby')!, 'moby-a');
+    await handed('moby-a');
+    expect(carrier.entries()[0]).toMatchObject({ had: 3, items: [{ size: 4 }] });
+  });
+
   it('says that the phone is full, or that it arrived damaged', async () => {
     phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
     await handed('moby-e');

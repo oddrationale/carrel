@@ -15,6 +15,9 @@ import { onPhone } from '@/offline';
 import { useOffline } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 
+/** The notification of a download opens this page, and then there can be nothing behind it. */
+const back = () => (router.canGoBack() ? router.back() : router.replace('/library'));
+
 /** What is on this phone, and how much room it takes. */
 export default function DownloadsScreen() {
   const insets = useSafeAreaInsets();
@@ -24,7 +27,7 @@ export default function DownloadsScreen() {
   const coming = books.some((b) => onPhone(offline, b).coming);
   return (
     <View className="flex-1 bg-bg">
-      <TopBar title="On this phone" onBack={() => router.back()} />
+      <TopBar title="On this phone" onBack={back} />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
         {books.length ? (
           <>

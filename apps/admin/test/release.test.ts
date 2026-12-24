@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { changesBetween, versionAt, type Git } from '../src/release/changes.js';
@@ -18,6 +18,7 @@ import {
 } from '../src/release/pr.js';
 import { readableNotes, type ReleaseFacts } from '../src/release/publish.js';
 import { titleProblem } from '../src/release/title.js';
+import { REQUIRED_JOBS } from '../src/updates/policy.js';
 
 const root = join(import.meta.dirname, '../../..');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
@@ -820,6 +821,25 @@ function decide(condition: string, facts: Record<string, unknown>, cancelled = f
   );
 }
 
+it('no other workflow has a job that could stand in for a check that is asked for', () => {
+  // GitHub goes by the name alone, takes the newest, and counts a skipped one as passed. A dry run of release.yml
+  // on the commit of a pull request puts its jobs beside those of CI.
+  const asked = new Set([...REQUIRED, ...REQUIRED_JOBS]);
+  const found = readdirSync(join(root, '.github/workflows'))
+    .filter((file) => /\.ya?ml$/.test(file))
+    .flatMap((file) =>
+      [...jobsOf(file.replace(/\.ya?ml$/, ''))]
+        .filter(([id]) => id)
+        // What GitHub shows is the job's own name, or else its key.
+        .map(([id, text]) => ({ name: /^ {4}name: (.+)$/m.exec(text)?.[1] ?? id, file })),
+    )
+    .filter(({ name }) => asked.has(name))
+    .map(({ name, file }) => `${file}: ${name}`);
+  expect(found.toSorted()).toEqual(
+    [...asked].map((name) => `${name === 'title' ? 'title.yml' : 'ci.yml'}: ${name}`).toSorted(),
+  );
+});
+
 it('the check "test" passes only when every part of the tests ran and passed', () => {
   const jobs = jobsOf('ci');
   const parts = [...jobs.keys()].filter((name) => name.startsWith('test-'));
@@ -902,7 +922,7 @@ it('a release is signed and published only when everything before it passed', ()
   expect(run('ci', { proven: unsure }, { inputs: {} })).toBe(false);
 
   const skipped = { result: 'skipped' };
-  const built = { image: ok, try: ok, apk: ok };
+  const built = { 'join-image': ok, try: ok, apk: ok };
   expect(run('sign', { ...built, proven: passed, ci: skipped })).toBe(true);
   for (const proven of [unsure, ...bad]) {
     expect(run('sign', { ...built, proven, ci: ok })).toBe(true);
@@ -925,7 +945,7 @@ it('a release is signed and published only when everything before it passed', ()
   for (const reuse of [none, ...bad]) expect(run('apk', { reuse })).toBe(true);
   expect(run('apk', { reuse: none }, {}, true)).toBe(false);
 
-  const fresh: Results = { ...all, fingerprint: ok, reuse: none, sign: ok };
+  const fresh: Results = { ...all, 'app-fingerprint': ok, reuse: none, sign: ok };
   const again: Results = { ...fresh, reuse: from, apk: skipped, sign: skipped };
   for (const results of [fresh, again]) {
     expect(run('publish', results)).toBe(true);
@@ -934,7 +954,7 @@ it('a release is signed and published only when everything before it passed', ()
     expect(run('publish', results, {}, true)).toBe(false);
     expect(run('publish', results, { inputs: {} })).toBe(false);
     expect(run('publish', results, { github: { ref: 'refs/heads/other' } })).toBe(false);
-    for (const part of ['image', 'try'])
+    for (const part of ['join-image', 'try'])
       for (const result of bad) expect(run('publish', { ...results, [part]: result })).toBe(false);
     for (const ci of [{ result: 'failure' }, { result: 'cancelled' }])
       expect(run('publish', { ...results, ci })).toBe(false);
@@ -959,7 +979,7 @@ it('a release’s image is built without a cache, for both processors, and tried
   expect(jobs.get('image-arm64')).toContain('runs-on: ubuntu-24.04-arm\n');
   expect(jobs.get('image-arm64')).toContain('steps: *build-image\n');
   expect(jobs.get('try')).toContain('runner: [ubuntu-24.04, ubuntu-24.04-arm]\n');
-  expect(jobs.get('try')).toContain('needs: image\n');
+  expect(jobs.get('try')).toContain('needs: join-image\n');
 });
 
 it('main’s health is told by every workflow that runs on it', () => {

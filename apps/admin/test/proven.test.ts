@@ -101,6 +101,16 @@ describe('CI needn’t run again on a release', () => {
       (f: Facts) => Object.assign(at(f), { status: 'in_progress', conclusion: null }),
       // Another app's check of the same name doesn't count, and doesn't cover for a failed one.
       (f: Facts) => (at(f).app.id = 1),
+      // A dry run on the same commit had a job of that name, which was left out or passed.
+      ...(name === 'title' ? [] : ['skipped', 'success']).map(
+        (conclusion) => (f: Facts) =>
+          f.checks.push({
+            ...at(f),
+            id: 99,
+            conclusion,
+            details_url: `https://github.com/${REPO}/actions/runs/${RUN}2/job/1`,
+          }),
+      ),
       // The newest counts.
       (f: Facts) => f.checks.push({ ...at(f), id: 99, conclusion: 'failure' }),
       ...(name === 'title'

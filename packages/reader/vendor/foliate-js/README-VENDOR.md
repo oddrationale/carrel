@@ -33,9 +33,12 @@ Not included: `comic-book.js`, `fb2.js`, `mobi.js`, `pdf.js`, `tts.js`, `footnot
 - `fixed-layout.js`: two small fixes, marked `[carrel]`: two centred pages in a row are two spreads (the
   second used to take the place of the first), and going to the other page of the spread on screen lasts
   past the next resize. The exact diff is `carrel-fixed-layout.patch`.
-- `paginator.js`: one small fix, marked `[carrel]`: a change of size while a chapter is still loading waits
-  for the chapter, instead of laying out a document without a body (`Cannot destructure property 'style'`).
-  The exact diff is `carrel-paginator.patch`, and `test/loading.test.mjs` covers it.
+- `paginator.js`: two small fixes, marked `[carrel]`. A change of size while a chapter is still loading waits
+  for the chapter, instead of laying out a document without a body (`Cannot destructure property 'style'`);
+  `test/loading.test.mjs` covers it. A scroll is skipped when it ends where the last reported place left it,
+  instead of skipping one scroll after each anchoring: anchoring where the view already is scrolls nothing,
+  and the reader's first scroll was lost. `test/scroll.test.mjs` covers it. The exact diff is
+  `carrel-paginator.patch`.
 - `*.d.ts` files (`view.d.ts`, `epubcfi.d.ts`, `overlayer.d.ts`, `search.d.ts`, `text-walker.d.ts`) are hand-written,
   partial type declarations added by Carrel. They are not part of upstream.
 

@@ -439,7 +439,7 @@ describe('what the user is told', () => {
     expect(await says('separate_edition', { edition_id: library.extra })).toContain('Done.');
   });
 
-  it('asks before a new edition of a shared book, not before its chapters', async () => {
+  it('asks before a new edition of a shared book', async () => {
     const files = [{ upload_id: await sendEpub(asOwner, 'New') }];
     const args = { book_id: library.book, files, title: 'Plain English' };
     await shareBook(owner.ctx, library.book);
@@ -448,13 +448,6 @@ describe('what the user is told', () => {
     expect(await agreed('add_edition', args)).toContain('Added an edition');
     const editions = (await asOther('GET', `/books/${library.book}`)).editions;
     expect(editions.map((e: any) => e.title)).toContain('Plain English');
-    // (It says what is wrong with the file: it didn't ask.)
-    const chapter = { upload_id: await sendEpub(asOwner, 'Not audio') };
-    const { text } = await use(await connectAs(owner.writeToken), 'add_chapter_audio', {
-      edition_id: library.audiobook,
-      chapters: [chapter],
-    });
-    expect(text).not.toContain('Nothing was changed');
     // Their own private book needs no question.
     const own = { book_id: library.other, files: [{ upload_id: await sendEpub(asOwner, 'Own') }] };
     expect(await says('add_edition', own)).toContain('Added an edition');

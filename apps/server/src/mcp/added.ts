@@ -6,6 +6,7 @@ import type { LibraryResult } from '../services/library-jobs.js';
 import { appLink } from '../services/text.js';
 import type { AddedUnit } from '../worker/import.js';
 import type { ScanResult } from '../worker/index.js';
+import { chaptersCode } from './agree.js';
 import { bookLine, count, editionLine, quoted } from './format.js';
 
 async function doubts(ctx: PersonCtx, a: AddedUnit): Promise<string[]> {
@@ -43,6 +44,14 @@ export function whoSees(book: BookSummary | undefined, e: Edition): string {
     : 'The user shares this book, so everyone on this server sees what was added.';
 }
 
+/** So that a narration the user agreed to doesn't ask again at its next chapters. */
+export async function laterChapters(ctx: PersonCtx, r: LibraryResult, e: Edition): Promise<string> {
+  const code = r.agreed && e.kind === 'audiobook' && (await chaptersCode(ctx, e.id));
+  return code
+    ? `The user agreed to that for chapters added to it later too: add_chapter_audio takes the code ${code} for this edition.`
+    : '';
+}
+
 /** After add_book, add_edition or add_chapter_audio. */
 export async function addedText(ctx: PersonCtx, r: LibraryResult): Promise<string> {
   const e = await getEdition(ctx, r.editionId);
@@ -58,7 +67,7 @@ export async function addedText(ctx: PersonCtx, r: LibraryResult): Promise<strin
       `Its new edition: ${editionLine(e)}`,
       ...(await doubts(ctx, r.book)),
     );
-  if (whoSees(book, e)) lines.push(whoSees(book, e));
+  lines.push(...[whoSees(book, e), await laterChapters(ctx, r, e)].filter(Boolean));
   if (book) lines.push(`In the app: ${appLink.book(ctx, book.id)}`);
   return lines.join('\n');
 }

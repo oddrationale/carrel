@@ -1000,6 +1000,7 @@ async function waitingJob(op: 'add_edition' | 'add_chapter_audio', target: strin
       : {
           op,
           editionId: target,
+          agreed: true,
           req: { segments: [{ upload: await sendSound() }], provenance: { madeBy: 'owner' } },
         };
   const [j] = await ctx.sql<{ id: string }[]>`

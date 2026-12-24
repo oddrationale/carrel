@@ -206,7 +206,7 @@ export function libraryRoutes() {
           files: c.req.valid('json').files,
           provenance: { madeBy: 'owner' },
           label: 'files you added',
-          unasked: byAgent(c),
+          agreed: !byAgent(c),
         },
       };
       if (await isBigWork(ctx, work)) return c.json({ job: await startLibraryJob(ctx, work) }, 201);
@@ -315,12 +315,22 @@ export function libraryRoutes() {
       description:
         'Add chapter audio to an audiobook: append, insert `at` an index, or `replace` the part at an index. ' +
         'Each change is a new version; replaced audio is kept (not played) until DELETE /editions/{id}/replaced. ' +
-        'Read-along, the transcript and the listening place move to the new timeline.',
+        'Read-along, the transcript and the listening place move to the new timeline. ' +
+        '409 `not_agreed` with an access token when others see the audiobook: add_chapter_audio of the MCP server asks first.',
       request: { params: IdParam, ...bodyOf(AddSegmentsRequest) },
       responses: { 200: json(Edition), 409: conflictErr, ...errors },
     }),
     async (c) =>
-      c.json(await addSegments(ctxOf(c), c.req.valid('param').id, c.req.valid('json')), 200),
+      c.json(
+        await addSegments(
+          ctxOf(c),
+          c.req.valid('param').id,
+          c.req.valid('json'),
+          undefined,
+          byAgent(c),
+        ),
+        200,
+      ),
   );
 
   r.openapi(

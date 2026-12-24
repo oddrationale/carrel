@@ -23,6 +23,7 @@ import {
   named,
   readAlongLost,
   STAYS_WITH_THEM,
+  staysHidden,
   which,
 } from './agree.js';
 import { noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
@@ -73,7 +74,7 @@ export function registerSharingTools(env: ToolEnv) {
           words.title,
           ...which(books),
           ...words.text,
-          ...(a.shared ? [] : await readAlongLost(ctx, books)),
+          ...(a.shared ? await staysHidden(ctx, books) : await readAlongLost(ctx, books)),
           STAYS_WITH_THEM,
         ],
       });
@@ -139,12 +140,13 @@ export function registerSharingTools(env: ToolEnv) {
             ? `Who sees this file can only be changed with ${can}: ${e.yours ? 'the user added it to someone else’s book' : 'someone else added it to the user’s book'}.`
             : 'The user can’t change who sees this file by itself. It came with the book, or it isn’t theirs on a book that isn’t theirs.',
         );
+      let then = { book, e };
       const check: Check = async (now) => {
         const about = [...(await stateOfBooks(now, [book_id]))];
-        const { book, e } = await see(now);
+        then = await see(now);
         mustAgree(env, 'set_edition_sharing', a.code, {
           about: [e.id, a.to, about],
-          words: sharingEdition(book, e, a.to),
+          words: sharingEdition(then.book, then.e, a.to),
         });
       };
       if (a.to === 'share' || a.to === 'keep')
@@ -155,15 +157,19 @@ export function registerSharingTools(env: ToolEnv) {
         share: `Shared ${what}`,
         keep: `Stopped sharing ${what}`,
         hide: `Hid ${what} from others`,
-        show: `Showed ${what} to everyone again`,
+        show: seenNow(then.book)
+          ? `Showed ${what} to everyone${partOfIt(e) ? '' : ' again'}`
+          : `Stopped hiding ${what}: others see it when the book is shared`,
       };
       await noteChange(env, 'set_edition_sharing', did[a.to], book.id);
       return [
         a.to === 'share' && e.hiddenByOwner
           ? `${ownerOf(book)} sees it now. Nobody else does until they show it.`
-          : a.to === 'show' && partOfIt(e)
-            ? 'Everyone here sees it now.'
-            : EDITION_SHARING[a.to].done,
+          : a.to === 'show' && !seenNow(then.book)
+            ? 'It isn’t hidden any more, but only the user sees it for now: they don’t share the book. When they do, everyone here sees it too.'
+            : a.to === 'show' && partOfIt(e)
+              ? 'Everyone here sees it now.'
+              : EDITION_SHARING[a.to].done,
         partOfIt(e)
           ? 'It can’t be hidden by itself again.'
           : `To undo it: set_edition_sharing with to: ${UNDO[a.to]}.`,
@@ -172,6 +178,8 @@ export function registerSharingTools(env: ToolEnv) {
   );
 }
 
+/** Whether what isn't hidden in it is seen by others at once. A file stays hidden when the book stops being shared. */
+const seenNow = (book: BookSummary) => !!(book.shared || book.sharedBy);
 const ownerOf = (book: BookSummary) =>
   book.sharedBy ? quoted(book.sharedBy.name) : 'The book’s owner';
 /**
@@ -202,7 +210,9 @@ function sharingEdition(book: BookSummary, e: Edition, to: EditionSharing): stri
           `You can stop at any time. ${STAYS_WITH_THEM}`,
         ];
   return [
-    `Everyone who sees the book will see ${file}${partOfIt(e) ? '' : ' again'}, and ${use}.`,
+    seenNow(book)
+      ? `Everyone who sees the book will see ${file}${partOfIt(e) ? '' : ' again'}, and ${use}.`
+      : `Only you see ${byline(book)} now, so nothing changes for others yet. When you share the book, everyone here will see ${quoted(e.title)} too, and ${use}.`,
     partOfIt(e)
       ? `You can’t hide it by itself again: it becomes part of your book. After that you can only stop sharing the whole book, make the file a book of its own, or delete it. ${STAYS_WITH_THEM}`
       : `You can hide it again at any time. ${STAYS_WITH_THEM}`,

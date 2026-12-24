@@ -27,6 +27,7 @@ import {
   seeBook,
   seeEdition,
   showsEdition,
+  within,
   type EditionRef,
 } from './access.js';
 import { movingFiles } from './file-moves.js';
@@ -336,6 +337,8 @@ export async function addSegments(
   req: AddSegmentsRequest,
   /** The job doing this, when it runs in the worker */
   jobId?: string,
+  /** An agent adds it, and the person wasn't asked: then nothing is added to what others see */
+  unasked = false,
 ): Promise<Edition> {
   const { sql } = ctx;
   const e = await changeEdition(ctx, editionId);
@@ -384,6 +387,15 @@ export async function addSegments(
         q,
         async () => (await changeEdition(asBefore, editionId)).book_id,
       );
+      // (With the edition held as well: showing or sharing it alone takes only that.)
+      const [held] = await q<{ title: string }[]>`
+        select title from editions where id = ${editionId}::uuid for update`;
+      if (unasked && !within(await audienceOfEdition(asBefore, editionId), onlyMe(ctx)))
+        throw conflict(
+          `Others see “${inQuotes(held!.title)}”, and nobody was asked whether they may have this audio too. So nothing was added. ` +
+            'It can be added again within a day without sending the files again: add_chapter_audio asks first.',
+          'not_agreed',
+        );
       await prepareForSegments(q, e);
       if (replaced.size)
         await q`update files set replaced_at = now() where id = any(${[...replaced.keys()]}::uuid[])`;

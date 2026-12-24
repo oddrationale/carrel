@@ -19,7 +19,7 @@ import {
   type Edition,
 } from '@carrel/shared';
 import { audienceOfEdition, changeEdition, onlyMe, within } from '../services/access.js';
-import { bookDetail, stateOfBooks, summariesByIds } from '../services/books.js';
+import { bookDetail, stateOfBooks, summariesByIds, whatIsHidden } from '../services/books.js';
 import { shelvesOf } from '../services/catalog.js';
 import type { Check, PersonCtx } from '../services/context.js';
 import { itemsWithEdition, syncedWithAdded } from '../services/derived.js';
@@ -44,13 +44,17 @@ export interface Question {
   about: unknown;
 }
 
-/** Go on only when this is what the user said yes to. Otherwise nothing was done, and the answer is what to ask. */
-export function mustAgree(env: ToolEnv, tool: string, code: string | undefined, q: Question): void {
-  const words = q.words.filter(Boolean).join('\n');
-  const now = createHmac('sha256', `carrel-agreed:${env.ctx.config.sessionSecret}`)
-    .update(JSON.stringify([env.ctx.viewer.userId, tool, q.about, words]))
+const wordsOf = (q: Question) => q.words.filter(Boolean).join('\n');
+const codeFor = (ctx: PersonCtx, tool: string, q: Question): string =>
+  createHmac('sha256', `carrel-agreed:${ctx.config.sessionSecret}`)
+    .update(JSON.stringify([ctx.viewer.userId, tool, q.about, wordsOf(q)]))
     .digest('hex')
     .slice(0, 12);
+
+/** Go on only when this is what the user said yes to. Otherwise nothing was done, and the answer is what to ask. */
+export function mustAgree(env: ToolEnv, tool: string, code: string | undefined, q: Question): void {
+  const words = wordsOf(q);
+  const now = codeFor(env.ctx, tool, q);
   if (code === now) return;
   throw new HttpError(
     409,
@@ -111,31 +115,75 @@ export async function askAboutJoining(
   const changed = from.filter((b) => !!b.shared !== !!into.shared);
   if (!changed.length) return { question: null, shelves };
   const one = from.length === 1;
-  const it = changed.length === 1 ? 'it' : 'them';
+  const it = (some: BookSummary[]) => (some.length === 1 ? 'it' : 'them');
+  // What is hidden stays that in a shared book too.
+  const inside = await whatIsHidden(now, fromIds);
+  const opens = (b: BookSummary) =>
+    !!into.shared && !b.shared && !!inside.get(b.id)?.some((e) => !e.hidden);
   const seen = (b: BookSummary) =>
     into.shared
       ? b.shared
         ? 'everyone here sees it already'
-        : 'everyone here will see it'
+        : opens(b)
+          ? 'everyone here will see it'
+          : 'others still see nothing of it'
       : b.shared
         ? 'only you will see it'
         : 'only you see it';
+  const opened = changed.filter(opens);
+  const hides = (b: BookSummary) => inside.get(b.id)!.some((e) => e.hidden);
+  const partly = opened.some(hides);
+  const cover = !into.coverUrl && from.find((b) => b.coverUrl);
   const question: Question = {
     about,
     words: [
       `${named(from)} ${one ? 'becomes' : 'become'} part of ${byline(into)}, and ${one ? 'stops being a book of its own.' : 'stop being books of their own:'}`,
       ...which(from, seen),
-      movedSharing(cleanTitles(changed), cleanTitles([into])[0]!),
       ...(into.shared
         ? [
-            `They can read, listen to and download ${it}. You can take ${it} out again, and then only you see ${it}, but ${STAYS_WITH_THEM.replace(/^W/, 'w')}`,
+            movedSharing(cleanTitles(opened), cleanTitles([into])[0]!),
+            ...opened
+              .filter(hides)
+              .map(
+                (b) =>
+                  `Of ${byline(b)}, they will see ${titles(inside.get(b.id)!.filter((e) => !e.hidden))}.`,
+              ),
+            ...(await staysHidden(now, from)),
+            opened.length > 0 &&
+              `They can read, listen to and download ${partly ? 'what they see' : it(opened)}. You can take ${it(opened)} out again, and then only you see ${it(opened)}, but ${STAYS_WITH_THEM.replace(/^W/, 'w')}`,
+            cover &&
+              !cover.shared &&
+              !opens(cover) &&
+              `${byline(into)} has no cover, so it takes that of ${byline(cover)}, and everyone here will see that.`,
           ]
-        : ['Sharing again doesn’t bring that back.', ...(await readAlongLost(now, changed))]),
+        : [
+            movedSharing(cleanTitles(changed), cleanTitles([into])[0]!),
+            'Sharing again doesn’t bring that back.',
+            ...(await readAlongLost(now, changed)),
+          ]),
       ...shelves,
       takenOutAgain(into),
     ],
   };
   return { question, shelves };
+}
+
+const titles = (es: { title: string }[]) => es.map((e) => quoted(e.title)).join(', ');
+
+/** The files in these books that others don't see, when everyone sees the book: a line for each that has some. */
+export async function staysHidden(now: PersonCtx, books: BookSummary[]): Promise<string[]> {
+  const inside = await whatIsHidden(
+    now,
+    books.map((b) => b.id),
+  );
+  return books.flatMap((b) => {
+    const hidden = inside.get(b.id)?.filter((e) => e.hidden) ?? [];
+    return hidden.length
+      ? [
+          `${titles(hidden)} in ${byline(b)} ${hidden.length === 1 ? 'stays' : 'stay'} hidden from others until you show ${hidden.length === 1 ? 'it' : 'them'}.`,
+        ]
+      : [];
+  });
 }
 
 /** As `mergeOne` in move-editions.ts does it: only the same book is put where the other was. */
@@ -184,6 +232,34 @@ export async function readAlongLost(now: PersonCtx, books: BookSummary[]): Promi
   ];
 }
 
+/**
+ * Chapter audio for an audiobook that others have is there for them at once. Asked once for each audiobook, so nothing
+ * here is about these chapters: a narration would stop at every one. The same code goes with its later chapters.
+ */
+export async function askAboutChapters(now: PersonCtx, id: string): Promise<Question | null> {
+  const { book_id } = await changeEdition(now, id);
+  const to = await audienceOfEdition(now, id);
+  if (within(to, onlyMe(now))) return null;
+  const book = await bookDetail(now, book_id);
+  const e = book.editions.find((x) => x.id === id)!;
+  const who =
+    e.hiddenByOwner && book.sharedBy
+      ? `${quoted(book.sharedBy.name)}, whose book it is, sees`
+      : 'Everyone on this server sees';
+  return {
+    about: [id, to],
+    words: [
+      `${who} ${quoted(e.title)} in ${byline(book)}. The audio added to it now is there for them at once, and so are chapters added to it later. They can listen to it and download it.`,
+      STAYS_WITH_THEM,
+    ],
+  };
+}
+/** What add_chapter_audio takes when the user agreed already, with the edition. Nothing when it wouldn't ask. */
+export async function chaptersCode(ctx: PersonCtx, id: string): Promise<string | undefined> {
+  const q = await askAboutChapters(ctx, id);
+  return q ? codeFor(ctx, 'add_chapter_audio', q) : undefined;
+}
+
 /** Who else has an edition now, and won't when it's gone from the book. '' when nobody has. */
 export async function othersLose(now: PersonCtx, book: BookDetail, e: Edition): Promise<string> {
   if (within(await audienceOfEdition(now, e.id), onlyMe(now))) return '';
@@ -209,15 +285,14 @@ export async function askAboutSeparating(now: PersonCtx, id: string): Promise<Qu
   const madeOfIt = book.editions.filter((x) => x.sourceEditionId === e.id);
   const others = await othersLose(now, book, e);
   if (!synced.length && !madeFrom && !madeOfIt.length && !others) return null;
-  const names = (es: Edition[]) => es.map((x) => quoted(x.title)).join(', ');
   return {
     about: [id, about],
     words: [
       `${quoted(e.title)} leaves ${byline(book)} and becomes a book of its own, which only you see.`,
       synced.length > 0 &&
-        `Its read-along with ${names(synced)} is deleted. Moving it back doesn’t bring that back: it has to be made again.`,
+        `Its read-along with ${titles(synced)} is deleted. Moving it back doesn’t bring that back: it has to be made again.`,
       madeFrom && `That it was made from ${quoted(madeFrom.title)} is forgotten.`,
-      madeOfIt.length > 0 && `That ${names(madeOfIt)} was made from it is forgotten.`,
+      madeOfIt.length > 0 && `That ${titles(madeOfIt)} was made from it is forgotten.`,
       others,
     ],
   };

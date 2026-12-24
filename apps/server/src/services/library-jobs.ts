@@ -23,25 +23,28 @@ const MANY_FILES = 10;
 /** How many files or books a member can have waiting to be added. */
 export const MOST_WAITING = 50;
 
+/**
+ * Whether others may see what is added at once: the person adds it in the app, or agreed to it when an agent asked. It
+ * goes with a job, since a book may be shared by the time that runs. Without it a new edition is hidden from others at
+ * first (`hiddenAtFirst` in access.ts), and chapter audio isn't added to what they see. That goes for a job from
+ * before this was written down too: nothing on it tells the app from a script with an access token.
+ */
+interface Agreed {
+  agreed?: boolean;
+}
+
 export type LibraryWork =
-  | { op: 'add_book'; req: AddBookRequest }
-  | {
-      op: 'add_edition';
-      bookId: string;
-      req: CreateEditionRequest;
-      /**
-       * An agent adds it, and the person wasn't asked whether others may see it: see `hiddenAtFirst` in access.ts. It
-       * goes with a job, since the book may be shared by the time that runs.
-       */
-      unasked?: boolean;
-    }
-  | { op: 'add_chapter_audio'; editionId: string; req: AddSegmentsRequest };
+  | { op: 'add_book'; req: AddBookRequest & Agreed }
+  | ({ op: 'add_edition'; bookId: string; req: CreateEditionRequest } & Agreed)
+  | ({ op: 'add_chapter_audio'; editionId: string; req: AddSegmentsRequest } & Agreed);
 
 /** What a library job did, kept in its row (`result`). */
 export interface LibraryResult {
   editionId: string;
   /** Set when the files were added as a book: what the import decided */
   book?: AddedUnit;
+  /** The person agreed that others see this edition, with what is added to it later */
+  agreed?: boolean;
 }
 
 export const uploadsOf = (w: LibraryWork): string[] =>
@@ -65,18 +68,21 @@ export async function doLibraryWork(
   jobId?: string,
 ): Promise<LibraryResult> {
   if (w.op === 'add_chapter_audio')
-    return { editionId: (await addSegments(ctx, w.editionId, w.req, jobId)).id };
+    return { editionId: (await addSegments(ctx, w.editionId, w.req, jobId, !w.agreed)).id };
   if (jobId) {
     // Stopped after saving the edition but before saying so.
     const [made] = await ctx.sql`select 1 from editions where id = ${jobId}::uuid`;
-    if (made) return { editionId: jobId };
+    if (made) return { editionId: jobId, ...(w.op === 'add_edition' ? agreedTo(w) : {}) };
   }
   if (w.op === 'add_book') {
-    const book = await addBook(ctx, w.req, jobId);
+    const { agreed, ...req } = w.req;
+    const book = await addBook(ctx, { ...req, unasked: !agreed }, jobId);
     return { editionId: book.editionId, book };
   }
-  return { editionId: (await createEdition(ctx, w.bookId, w.req, jobId, w.unasked)).id };
+  const e = await createEdition(ctx, w.bookId, w.req, jobId, !w.agreed);
+  return { editionId: e.id, ...agreedTo(w) };
 }
+const agreedTo = (w: Agreed) => (w.agreed ? { agreed: true } : {});
 
 export async function startLibraryJob(ctx: PersonCtx, w: LibraryWork): Promise<Job> {
   if (w.op === 'add_book') {

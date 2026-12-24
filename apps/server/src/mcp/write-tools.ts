@@ -50,9 +50,10 @@ import {
 } from '../services/text.js';
 import { parseCaptions } from '../lib/captions.js';
 import { badRequest, notFound } from '../lib/http.js';
-import { addedText, whoSees } from './added.js';
+import { addedText, laterChapters, whoSees } from './added.js';
 import {
   agreedCode,
+  askAboutChapters,
   askAboutJoining,
   askAboutSeparating,
   byline,
@@ -679,7 +680,13 @@ export function registerWriteTools(env: ToolEnv) {
     await noteChange(env, tool, summary, id);
     const e = await getEdition(ctx, r.editionId);
     const [book] = await summariesByIds(ctx, [id]);
-    return [`${summary}.`, editionLine(e), whoSees(book, e), `In the app: ${appLink.book(ctx, id)}`]
+    return [
+      `${summary}.`,
+      editionLine(e),
+      whoSees(book, e),
+      await laterChapters(ctx, r, e),
+      `In the app: ${appLink.book(ctx, id)}`,
+    ]
       .filter(Boolean)
       .join('\n');
   };
@@ -712,7 +719,7 @@ export function registerWriteTools(env: ToolEnv) {
           provenance: a.origin === 'made' ? provenanceFrom(env, a) : { madeBy: 'owner' },
           label: env.agent,
           // (Which book it joins, and who sees that, shows only when it's added.)
-          unasked: true,
+          agreed: false,
         },
       };
       if (await isBigWork(ctx, w)) {
@@ -831,7 +838,7 @@ export function registerWriteTools(env: ToolEnv) {
         {
           op: 'add_edition',
           bookId: a.book_id,
-          unasked: !agreed,
+          agreed,
           req: {
             files: a.files.map((f) => ({
               upload: f.upload_id,
@@ -861,7 +868,8 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Add or replace chapter audio',
       description:
         'Add chapters to an audiobook, or replace one chapter’s audio (the old audio is kept until the user removes it). ' +
-        'Read-along, the transcript and the listening place move to the new times.',
+        'Read-along, the transcript and the listening place move to the new times. ' +
+        'When others see the audiobook, nothing is added until the user agreed to that, once for each audiobook: send the same code with its later chapters.',
       input: z.object({
         edition_id: uuid.describe('An audiobook edition'),
         chapters: z
@@ -885,6 +893,7 @@ export function registerWriteTools(env: ToolEnv) {
           )
           .min(1)
           .max(2000),
+        code: agreedCode,
         ...audioProvenance,
       }),
       // Adds: a recording it replaces is kept until the user removes it, and get_download_links has it, so it can be put
@@ -893,6 +902,8 @@ export function registerWriteTools(env: ToolEnv) {
     },
     async (a, sctx) => {
       const e = await seeEdition(ctx, a.edition_id);
+      const q = await askAboutChapters(ctx, a.edition_id);
+      if (q) mustAgree(env, 'add_chapter_audio', a.code, q);
       const provenance = provenanceFrom(env, a);
       // The cost is for all of them together, and each chapter keeps its own.
       if (provenance.costUsd) provenance.costUsd /= a.chapters.length;
@@ -900,6 +911,8 @@ export function registerWriteTools(env: ToolEnv) {
         {
           op: 'add_chapter_audio',
           editionId: a.edition_id,
+          // (If others see it only by the time it's added, it isn't: `addSegments`.)
+          agreed: !!q,
           req: {
             segments: a.chapters.map((c) => ({
               upload: c.upload_id,
@@ -1036,9 +1049,7 @@ async function liveTitle(env: ToolEnv, id: string): Promise<string> {
 /**
  * A new edition of a book that the user shares is there for everyone at once. Answers whether they agreed to that; if
  * there was nothing to ask, and they share the book before it's added, it's hidden (`hiddenAtFirst` in access.ts).
- * That is asked for each edition, but not
- * for the chapters it gets later (add_chapter_audio): a narration would stop at every one. If the user shares the book
- * after this, they heard then that everyone sees all of it.
+ * That is asked for each edition, and counts for the chapters it gets later too (`laterChapters`).
  */
 async function askToShareNew(
   env: ToolEnv,

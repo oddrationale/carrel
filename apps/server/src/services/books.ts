@@ -639,6 +639,19 @@ export async function furthestInBook(ctx: PersonCtx, id: string): Promise<number
   return Number(r?.f ?? 0);
 }
 
+/** What is in these books, for whoever shares them: every edition the viewer sees, and whether it's hidden from others. */
+export async function whatIsHidden(
+  ctx: PersonCtx,
+  bookIds: string[],
+): Promise<Map<string, { title: string; hidden: boolean }[]>> {
+  const rows = await ctx.sql<{ book_id: string; title: string; hidden: boolean }[]>`
+    select e.book_id, e.title, e.hidden_at is not null as hidden from editions e
+    where e.book_id = any(${bookIds}::uuid[]) and ${showsEdition(ctx, 'e')} order by e.created_at, e.id`;
+  const out = new Map<string, { title: string; hidden: boolean }[]>();
+  for (const { book_id, ...e } of rows) out.set(book_id, [...(out.get(book_id) ?? []), e]);
+  return out;
+}
+
 /**
  * What a question about these books was about: when any of it is different later, the answer to it doesn't count any
  * more (mcp/agree.ts). It has only what the viewer sees, also in their trash, so that it says nothing of the rest.

@@ -285,8 +285,9 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
   const start = async () => {
     const opening = openFile();
     opening.catch(() => {});
-    const [{ doc, failed, reading }, at] = await Promise.all([opening, opts.start]);
+    const [opened, at] = await Promise.all([opening, opts.start]);
     if (gone) return;
+    const { doc, failed } = opened;
     current = Promise.resolve(doc);
     const pageCount = doc.numPages;
     const place = placeFor(at, pageCount) ?? { page: 1, y: 0 };
@@ -315,7 +316,9 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       },
       onTap: (e) => opts.onTap?.(e),
       onZoom: (e) => opts.onZoom?.(e),
-      onInput: () => void moves++,
+      onInput: () => {
+        moves++;
+      },
       onBreak: (idle) => {
         seen ||= !!viewer?.hasPage;
         reopenWhenHeavy(idle);
@@ -334,7 +337,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
           return page && page >= 1 && page <= pageCount ? { page, y: 0 } : null;
         }),
     });
-    reading();
+    opened.reading();
     // (Before anything they do is told, and without waiting for anything else in the file.)
     opts.onReady?.({ pageCount });
     viewer.show(place);

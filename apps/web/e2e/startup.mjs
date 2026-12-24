@@ -538,6 +538,8 @@ try {
     await quick.getByRole('link', { name: 'Read', exact: true }).click();
     await footer(quick, 'Page 12 of 40');
     await quick.evaluate(async (how) => {
+      // (In a frame, so that leaving is quicker than the news of the scroll.)
+      await new Promise((r) => requestAnimationFrame(r));
       document.querySelector('.carrel-pdf').scrollTop += 2500;
       if (how === 'Back') document.querySelector('[aria-label="Back to the book"]').click();
       else if (how === 'hide') dispatchEvent(new PageTransitionEvent('pagehide'));

@@ -44,7 +44,7 @@ export const BookRow = memo(function BookRow({
           title={book.title}
           color={book.coverColor}
           ink={book.coverInk}
-          source={cover}
+          {...cover}
           aspect={book.coverAspect}
           width={40}
           fit="center"

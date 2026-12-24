@@ -14,6 +14,8 @@ let phone: Phone;
 let server: ReturnType<typeof makeServer>;
 /** The library as the server has it: which version of its cover each book has. */
 let library: Map<string, number | null>;
+/** The shelves, which have nothing to do with covers. */
+let shelves: { id: string }[];
 /** The covers that were asked for. */
 let asked: string[];
 /** How often the cache of all images was emptied. */
@@ -51,8 +53,8 @@ const connect = () => {
       const books = [...library.keys()].map(
         (id) => ({ ...book(id), title: id, filesTag: '' }) as unknown as CatalogBook,
       );
-      const now = JSON.stringify(books);
-      const catalog: LibraryCatalog = { books, shelves: [] };
+      const now = JSON.stringify([books, shelves]);
+      const catalog = { books, shelves } as LibraryCatalog;
       return now === tag ? null : { tag: now, catalog: structuredClone(catalog) };
     },
   };
@@ -103,6 +105,7 @@ beforeEach(async () => {
   asked = [];
   emptied = 0;
   busy = null;
+  shelves = [];
   slow = null;
   stops = [];
   start();
@@ -199,6 +202,23 @@ describe('when the library changes', () => {
     await pass();
     expect(emptied).toBe(1);
     expect(seen('typee')).toBe('1');
+  });
+
+  it('the cache of images stays when only a shelf is gone', async () => {
+    shelves = [{ id: 'whales' }, { id: 'islands' }];
+    await refresh();
+    shelves = [{ id: 'islands' }];
+    await refresh();
+    expect(phone.catalog.library?.shelves).toHaveLength(1);
+    expect(emptied).toBe(0);
+    // Also in the first answer after a start.
+    start('ishmael', false);
+    shelves = [];
+    connect();
+    await pass();
+    expect(phone.catalog.library?.shelves).toHaveLength(0);
+    expect(emptied).toBe(0);
+    expect(kept()).toEqual(['moby.1', 'omoo.1', 'typee.1']);
   });
 
   it('nothing goes because of an answer that failed, or with one that says that nothing is new', async () => {
@@ -314,6 +334,119 @@ describe('on a phone that others use too', () => {
   });
 });
 
+describe('a cover that can’t be kept', () => {
+  const asks = (id: string) => phone.covers.asksServer(book(id));
+
+  it('is asked for by the list itself, and all that isn’t here with it', async () => {
+    show('moby');
+    await pass();
+    disk.full = true;
+    const heard = vi.fn();
+    stops.push(phone.covers.watch(book('typee'), heard));
+    expect(asks('typee')).toBe(false);
+    await pass();
+    expect(heard).toHaveBeenCalled();
+    expect([asks('typee'), asks('omoo'), asks('moby')]).toEqual([true, true, false]);
+    expect(seen('moby')).toBe('1');
+    // It isn't fetched in vain with every answer.
+    const before = asked.length;
+    show('omoo');
+    await refresh();
+    await refresh();
+    expect(asked).toHaveLength(before);
+    // With room again it is kept from the next start on.
+    disk.heal();
+    start();
+    show('typee');
+    await pass();
+    expect(asks('typee')).toBe(false);
+    expect(seen('typee')).toBe('1');
+  });
+
+  it('is the new one when the old one is still here', async () => {
+    show('moby')();
+    show('moby');
+    await pass();
+    library.set('moby', 2);
+    disk.full = true;
+    await refresh();
+    show('moby');
+    await pass();
+    expect(asks('moby')).toBe(true);
+  });
+
+  it('is asked for too when the phone can’t say what is here', async () => {
+    show('moby');
+    await pass();
+    const list = disk.list.bind(disk);
+    disk.list = (path) => {
+      if (path.startsWith('covers/')) throw new Error('list failed: EIO');
+      return list(path);
+    };
+    start();
+    await pass();
+    const heard = vi.fn();
+    stops.push(phone.covers.watch(book('moby'), heard));
+    expect(phone.covers.uri(book('moby'))).toBeUndefined();
+    expect(heard).not.toHaveBeenCalled();
+    await pass();
+    expect(heard).toHaveBeenCalled();
+    expect(asks('moby')).toBe(true);
+  });
+
+  it('isn’t one that the server couldn’t give', async () => {
+    server.down = offline;
+    show('moby');
+    await pass();
+    expect(asked).toHaveLength(1);
+    expect(asks('moby')).toBe(false);
+  });
+});
+
+describe('a kept file that can’t be shown as a picture', () => {
+  it('is fetched once more, and not again until the next start', async () => {
+    show('moby');
+    await pass();
+    const heard = vi.fn();
+    stops.push(phone.covers.watch(book('moby'), heard));
+    // (Two lists can have it on screen.)
+    phone.covers.failed(book('moby'));
+    phone.covers.failed(book('moby'));
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(phone.covers.uri(book('moby'))).toBeUndefined();
+    expect(kept()).toEqual([]);
+    await pass();
+    expect(seen('moby')).toBe('1');
+    expect(asked).toHaveLength(2);
+    for (let i = 0; i < 3; i++) {
+      phone.covers.failed(book('moby'));
+      await refresh();
+    }
+    expect(asked).toHaveLength(2);
+    expect(heard).toHaveBeenCalledTimes(2);
+    start();
+    show('moby');
+    phone.covers.uri(book('moby'));
+    phone.covers.failed(book('moby'));
+    await pass();
+    expect(asked).toHaveLength(3);
+  });
+
+  it('is fetched when the server answers again, when it can’t be reached now', async () => {
+    show('moby');
+    await pass();
+    server.down = offline;
+    await refresh();
+    phone.covers.failed(book('moby'));
+    await pass();
+    expect(asked).toHaveLength(1);
+    server.down = null;
+    await pass(40_000);
+    expect(asked).toHaveLength(2);
+    expect(seen('moby')).toBe('1');
+  });
+});
+
 it('whatever goes wrong with the storage, no cover is broken or outlives its book', async () => {
   show('moby', 'typee');
   await pass();
@@ -336,7 +469,12 @@ it('whatever goes wrong with the storage, no cover is broken or outlives its boo
       await pass();
       const { hit } = disk;
       const what = `${kind} at ${n} (${hit})`;
-      for (const id of ['moby', 'omoo']) expect([undefined, '1', '2'], what).toContain(seen(id));
+      for (const id of ['moby', 'omoo']) {
+        expect([undefined, '1', '2'], what).toContain(seen(id));
+        // Nobody sees a drawn cover because of the phone, while there is a connection.
+        const now = library.get(id) === Number(seen(id)) || phone.covers.asksServer(book(id));
+        if (!disk.ended) expect(now, `${id}, ${what}`).toBe(true);
+      }
       disk.heal();
       start();
       await pass();

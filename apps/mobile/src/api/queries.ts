@@ -239,7 +239,7 @@ const stopNothing = () => {};
 
 /**
  * The cover of a book in a list: a small one, which is kept on the phone for as long as the book is in the library.
- * Of other books, and with an older server, it is asked for each time.
+ * Of other books, with an older server, and when the phone can't keep it, it is asked for each time.
  */
 export function useListCover(book: Pick<BookSummary, 'id' | 'coverUrl'>) {
   const { catalog, covers } = useSession().phone;
@@ -254,9 +254,11 @@ export function useListCover(book: Pick<BookSummary, 'id' | 'coverUrl'>) {
       (listener) => (own ? covers.watch({ id, coverUrl }, listener) : stopNothing),
       [covers, own, id, coverUrl],
     ),
-    () => (own ? covers.uri({ id, coverUrl }) : undefined),
+    () =>
+      own && !covers.asksServer({ id, coverUrl }) ? (covers.uri({ id, coverUrl }) ?? '') : null,
   );
-  return own ? (uri ? { uri } : null) : asked;
+  if (uri === null) return { source: asked };
+  return { source: uri ? { uri } : null, onFail: () => covers.failed({ id, coverUrl }) };
 }
 
 // ---------------------------------------------------------------------------

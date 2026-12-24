@@ -22,8 +22,8 @@ export interface CatalogOptions {
   /** Asks the server about one of those, and does what it says. Returns whether it answered. */
   check: (bookId: string) => Promise<boolean>;
   /**
-   * The server gave a whole answer, which counts from now on. `gone`: something of the last one isn't in it. (Before
-   * it is written, so that nothing is forgotten when Android ends the app.)
+   * The server gave a whole answer, which counts from now on. `gone`: a book of the last one isn't in it. (Before it
+   * is written, so that nothing is forgotten when Android ends the app.)
    */
   onNew?: (catalog: LibraryCatalog, gone: boolean) => void;
   /** The server answered, also that nothing is new. */
@@ -162,7 +162,8 @@ export function createCatalog({
   };
 
   /** Whether the one on the phone has something that isn't in this one: it isn't to be seen any more. */
-  const hasMoreThan = (next: LibraryCatalog, old = store.read()) => {
+  const hasMoreThan = (next: LibraryCatalog) => {
+    const old = store.read();
     if (!old) return true;
     const ids = new Set([...next.books, ...next.shelves].map((x) => x.id));
     return [...old.books, ...old.shelves].some((x) => !ids.has(x.id));
@@ -211,7 +212,8 @@ export function createCatalog({
       if (old === undefined ? mark === null : old !== mark) ask.add(id);
     }
     // (What can't be read any more could have had anything.)
-    const gone = !!before && hasMoreThan(next, read ?? unwritten?.catalog ?? undefined);
+    const last = before && (read ?? unwritten?.catalog ?? store.read());
+    const gone = !!before && (!last || last.books.some((b) => !tags.has(b.id)));
     // (Unless nobody looks at it: it is large.)
     if (read || listeners.size) read = next;
     onNew?.(next, gone);

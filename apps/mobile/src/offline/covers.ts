@@ -63,6 +63,13 @@ export function createCovers({
   /** Those that couldn't be had, by the name of the file, until the server answers again. */
   const missed = new Set<string>();
   const coming = new Set<string>();
+  /**
+   * The phone couldn't keep one, or say what is here: it is full, most likely. Until the next start the lists ask the
+   * server for what isn't here, and nothing is kept.
+   */
+  let refused = false;
+  /** Those that couldn't be shown as a picture, by the name of the file. They are fetched once more, and not again. */
+  const spoiled = new Set<string>();
   let emptying = false;
   /** Another book left while it was being emptied: its picture may have come in since. */
   let again = false;
@@ -122,12 +129,20 @@ export function createCovers({
       if (catalog) tidy(catalog);
     } catch {
       // The phone can't say now. Nothing is written over what may be there.
+      refuse();
     }
     return files;
   };
 
   const tell = (id: string) => {
     for (const listener of watched.get(id)?.listeners ?? []) listener();
+  };
+
+  const refuse = () => {
+    if (refused || isClosed()) return;
+    refused = true;
+    // (This can be while a list is being drawn.)
+    queueMicrotask(() => [...watched.keys()].forEach(tell));
   };
 
   /**
@@ -154,7 +169,8 @@ export function createCovers({
     if (!mine) return;
     coming.add(name);
     try {
-      const image = await mine.cover(`${url}&size=xs`);
+      const image = await mine.cover(`${url}&size=xs`).catch(() => null);
+      if (!image) return void missed.add(name);
       if (link !== mine || isClosed() || !files) return;
       // (It can have left the library meanwhile.)
       const catalog = library();
@@ -168,7 +184,7 @@ export function createCovers({
       if (old) drop(old);
       tell(id);
     } catch {
-      missed.add(name);
+      refuse();
     } finally {
       coming.delete(name);
       fetchMore();
@@ -176,7 +192,7 @@ export function createCovers({
   };
 
   const fetchMore = () => {
-    while (link && !isClosed() && !isAway() && coming.size < AT_ONCE) {
+    while (link && !refused && !isClosed() && !isAway() && coming.size < AT_ONCE) {
       const one = next();
       if (!one) return;
       void fetchOne(one);
@@ -206,6 +222,7 @@ export function createCovers({
   return {
     connect(next: Asks | null) {
       link = next;
+      refused = false;
       missed.clear();
       fetchMore();
     },
@@ -243,6 +260,21 @@ export function createCovers({
     uri(book: Book): string | undefined {
       const name = book.coverUrl ? look()?.get(book.id) : undefined;
       return name && disk.uri(`${folder}/${name}`);
+    },
+    /** Whether a list has to ask the server for it, because this phone can't keep it. */
+    asksServer(book: Book): boolean {
+      const here = look();
+      return refused && here?.get(book.id) !== nameOf(book);
+    },
+    /** What is kept of this book can't be shown as a picture. */
+    failed(book: Book) {
+      const name = files?.get(book.id);
+      if (!files || !name || spoiled.has(name)) return;
+      spoiled.add(name);
+      files.delete(book.id);
+      drop(name);
+      tell(book.id);
+      fetchMore();
     },
     /** While a book is on screen, its cover is fetched when it isn't here. Returns how to stop that. */
     watch(book: Book, listener: () => void): () => void {

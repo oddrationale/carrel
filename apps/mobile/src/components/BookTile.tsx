@@ -47,7 +47,7 @@ export const BookTile = memo(function BookTile({
           title={book.title}
           color={book.coverColor}
           ink={book.coverInk}
-          source={cover}
+          {...cover}
           aspect={book.coverAspect}
           width={width}
           variant="shelf"

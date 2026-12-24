@@ -516,15 +516,27 @@ describe('writing over MCP', () => {
     const made = await ctx.sql`
       insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, deleted_at)
       select ${me!.owner_id}, 'A long enough title, number ' || n, lpad(n::text, 3, '0'), '', '', 'long-' || n, '#164838',
-        case when n = 60 then now() end from generate_series(1, 60) n returning id`;
+        case when n = 60 then now() end from generate_series(1, 60) n
+      returning id, deleted_at`;
     await ctx.sql`insert into shelf_books (shelf_id, book_id)
       select ${shelf}, id from books where id in ${ctx.sql(made.map((b) => b.id))}`;
-    await ok(client, 'delete_shelf', { shelf_id: shelf });
+    const said = await ok(client, 'delete_shelf', { shelf_id: shelf });
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
     const lines = items[0].summary.split('\n');
     expect(lines[0]).toBe('Deleted the shelf “Long” with 59 books');
     expect(lines).toHaveLength(61);
     expect(lines[60]).toBe('“A long enough title, number 60” (in the trash)');
+
+    // What it says to do works: the book in the trash isn't among those to put back.
+    const trashed = made.find((b) => b.deleted_at)!.id;
+    const ids = /with book_ids: (.+)/.exec(said)![1]!.split(', ');
+    expect(ids).toHaveLength(59);
+    expect(ids).not.toContain(trashed);
+    expect(said).toContain('One book on it is in the trash. The user has to restore it in the app');
+    expect(said).toContain(`“A long enough title, number 60” (book_id: ${trashed})`);
+    const again = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Long' }))![1];
+    await ok(client, 'add_to_shelf', { shelf_id: again, book_ids: ids });
+    await ok(client, 'delete_shelf', { shelf_id: again });
     await ctx.sql`delete from books where id in ${ctx.sql(made.map((b) => b.id))}`;
   });
 

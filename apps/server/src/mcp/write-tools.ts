@@ -229,7 +229,9 @@ export function registerWriteTools(env: ToolEnv) {
     return s.name;
   };
   const shelfId = uuid.describe('A shelf_id from list_shelves');
-  const shelfBooks = z.object({ shelf_id: shelfId, book_ids: z.array(uuid).min(1).max(200) });
+  /** How many books can be put on a shelf at a time. */
+  const AT_ONCE = 200;
+  const shelfBooks = z.object({ shelf_id: shelfId, book_ids: z.array(uuid).min(1).max(AT_ONCE) });
 
   writeTool(
     env,
@@ -323,11 +325,19 @@ export function registerWriteTools(env: ToolEnv) {
             .join('\n'),
         }),
       );
+      // A book in the trash can't be put on a shelf, and one that can't be put there stops the others.
+      const [here, trashed] = [books.filter((b) => !b.trashed), books.filter((b) => b.trashed)];
+      const calls = Array.from({ length: Math.ceil(here.length / AT_ONCE) }, (_, i) =>
+        here.slice(i * AT_ONCE, (i + 1) * AT_ONCE).map((b) => b.id),
+      );
       return [
         `Deleted the shelf “${name}”.${books.length ? ' The books that were on it are as they were.' : ''}`,
         'Recent changes in the app (Settings, Connections) says what was on it.',
-        books.length
-          ? `To make it again: create_shelf, then add_to_shelf with book_ids: ${books.map((b) => b.id).join(', ')}`
+        calls.length
+          ? `To make it again: create_shelf, then add_to_shelf with book_ids: ${calls.map((ids) => ids.join(', ')).join('\nand once more with book_ids: ')}`
+          : '',
+        trashed.length
+          ? `${trashed.length === 1 ? 'One book on it is' : `${trashed.length} books on it are`} in the trash. The user has to restore ${trashed.length === 1 ? 'it' : 'them'} in the app before add_to_shelf takes ${trashed.length === 1 ? 'it' : 'them'}:\n${trashed.map((b) => `“${b.title}” (book_id: ${b.id})`).join('\n')}`
           : '',
       ]
         .filter(Boolean)

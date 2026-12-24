@@ -361,7 +361,7 @@ describe('everyone has a library of their own', () => {
       await expect(asOwner('GET', `/books/${book}`)).rejects.toThrow('404');
     }, [
       '/books',
-      '/books/letters',
+      '/library/letters',
       '/library/home',
       '/authors',
       '/search?q=mine&passageBooksOffset=0',

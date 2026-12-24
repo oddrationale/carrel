@@ -397,7 +397,7 @@ export function createClient(opts: ClientOptions) {
     libraryHome: () => get<LibraryHome>('/library/home'),
     books: (query?: BooksQuery) => get<BooksResponse>('/books', query as Query),
     bookLetters: (query?: BookLettersQuery) =>
-      get<BookLettersResponse>('/books/letters', query as Query),
+      get<BookLettersResponse>('/library/letters', query as Query),
     book: (id: string) => get<BookDetail>(`/books/${enc(id)}`),
     updateBook: (id: string, body: PatchBookRequest) =>
       patch<BookDetail>(`/books/${enc(id)}`, body),

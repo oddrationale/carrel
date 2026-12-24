@@ -135,7 +135,7 @@ export function apiRoutes() {
   r.openapi(
     route(READ, {
       method: 'get',
-      path: '/books/letters',
+      path: '/library/letters',
       tags: ['library'],
       request: { query: BookLettersQuery },
       responses: { 200: json(BookLettersResponse), ...errors },

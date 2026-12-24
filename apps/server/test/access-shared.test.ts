@@ -71,7 +71,7 @@ describe('a shared book that someone else reads', () => {
       [asOther, ['X', 'Z'], false],
     ] as const) {
       const letters = async (sort: string, extra = '') =>
-        as('GET', `/books/letters?q=Letter%20scope&sort=${sort}${extra}`);
+        as('GET', `/library/letters?q=Letter%20scope&sort=${sort}${extra}`);
       const entries = (letters: readonly string[]) =>
         letters.map((letter, offset) => ({ letter, offset, count: 1 }));
       expect(await letters('title')).toEqual({

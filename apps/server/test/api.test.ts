@@ -668,7 +668,7 @@ describe('API smoke test', () => {
       const params = new URLSearchParams({ q: 'Letter fixture', sort, whose: 'mine' }).toString();
       const match = BooksResponse.parse((await call('GET', `/api/v1/books?${params}`)).json);
       const index = BookLettersResponse.parse(
-        (await call('GET', `/api/v1/books/letters?${params}`)).json,
+        (await call('GET', `/api/v1/library/letters?${params}`)).json,
       );
       expect(index.total).toBe(4);
       expect(index.hasSharedBy).toBe(false);

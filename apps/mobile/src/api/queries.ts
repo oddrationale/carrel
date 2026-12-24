@@ -138,7 +138,8 @@ export function useBookLetters(query: BookLettersQuery, enabled: boolean) {
   return useQuery({
     queryKey: [key, 'books', 'letters', query],
     queryFn: () => client.bookLetters(query),
-    retry: (count, error) => count < 1 && !(error instanceof ApiError && error.isNotFound),
+    retry: (count, error) =>
+      count < 1 && !(error instanceof ApiError && error.code === 'server_too_old'),
     staleTime: 30_000,
     enabled,
   });

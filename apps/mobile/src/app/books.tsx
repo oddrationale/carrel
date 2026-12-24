@@ -108,7 +108,7 @@ export default function BooksScreen() {
   const query = { sort, author, shelf, ...(one ? { sharedBy: one } : { whose }) };
   const scope = JSON.stringify(query);
   const index = useBookLetters(query, prefs.loaded);
-  const olderServer = index.error instanceof ApiError && index.error.isNotFound;
+  const olderServer = index.error instanceof ApiError && index.error.code === 'server_too_old';
   const allBooks = useAllBooks(query, prefs.loaded && olderServer);
   const [wanted, setWanted] = useState<{ scope: string; offsets: number[] }>();
   const offsets = wanted?.scope === scope ? wanted.offsets : FIRST_PAGE;

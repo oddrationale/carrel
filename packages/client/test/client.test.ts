@@ -126,4 +126,17 @@ describe('createClient', () => {
     const noBook = { error: { code: 'not_found', message: 'Book not found.' } };
     await expect(ask(noBook)).rejects.toMatchObject({ code: 'not_found' });
   });
+
+  it('asks for the letter index outside the book-id route and identifies an older server', async () => {
+    const body = { error: { code: 'not_found', message: 'No such endpoint.' } };
+    const old = server(404, body, 8);
+    const current = server(404, body, API_LEVEL);
+    await expect(
+      createClient({ baseUrl: '', fetch: old.fetch }).bookLetters({ sort: 'author' }),
+    ).rejects.toMatchObject({ status: 404, code: 'server_too_old' });
+    expect(old.calls[0]?.url).toBe('/api/v1/library/letters?sort=author');
+    await expect(
+      createClient({ baseUrl: '', fetch: current.fetch }).bookLetters(),
+    ).rejects.toMatchObject({ code: 'not_found' });
+  });
 });

@@ -170,6 +170,19 @@ export interface LockedBook {
 /**
  * Keep these books to this transaction: nothing is added to them, and none of their files moves, until it's over.
  * Whatever changes which book a file is in, or a book's folder, starts here. A book that is gone isn't in the answer.
+ *
+ * **The order of locks**, so that two transactions don't wait for each other. New code follows it:
+ *
+ * 1. books, all of them at once in the order of their ids (`lockBooks`; `holdBookOf` when something is only added)
+ * 2. people (`users`): also by adding or changing a row that names one
+ * 3. what Carrel wasn't sure of (`needs_look`), of all these books at once (`lockLooks`)
+ * 4. shelves, in the order of their ids, `for key share`
+ * 5. what is inside a book: editions, files, notes, decks, cards, jobs. Two transactions that change them in more
+ *    than one book, or take them away, have the books first.
+ *
+ * (A shelf held `for key share` before its books is fine as well: those two never wait for each other, and who changes
+ * the shelf itself takes no book. Removing a person still takes them first and then their waiting jobs; if that ever
+ * meets a move of the same books, the database refuses one of the two, whole.)
  */
 export const lockBooks = async (
   tx: postgres.Sql | postgres.TransactionSql,
@@ -183,6 +196,14 @@ export const lockBooks = async (
         where id = any(${ids}::uuid[]) order by id for update`
     ).map((b) => [b.id, b]),
   );
+
+/**
+ * Keep everything that needs a look about these books, or that might be one of them. It is about two books, so whoever
+ * joins or deletes one of them could meet someone who does that with the other.
+ */
+export const lockLooks = (tx: postgres.Sql, bookIds: string[]) => tx`
+  select 1 from needs_look where book_id = any(${bookIds}::uuid[]) or candidate_book_id = any(${bookIds}::uuid[])
+  order by id for update`;
 
 /**
  * Hold the book something is in, whichever that is by now, while something is added to it: until this transaction is

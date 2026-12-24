@@ -127,11 +127,13 @@ export const inOnePiece = async (strays = false) => {
   await rowsAreRight();
 };
 
-/** Their context, with a database that fails at the `n`th thing asked in a transaction. */
-function failingAt(as: PersonCtx, n: number, asked: { n: number }): PersonCtx {
+/** Their context, with a database that fails at the `n`th thing asked in the transaction. (Clearing up is another.) */
+function failingAt(as: PersonCtx, n: number, asked: { n: number; begun?: boolean }): PersonCtx {
   const sql = new Proxy(ctx.sql, {
     get(target, key) {
       if (key !== 'begin') return Reflect.get(target, key);
+      if (asked.begun) return target.begin.bind(target);
+      asked.begun = true;
       return (work: (tx: unknown) => unknown) =>
         target.begin((tx) =>
           work(

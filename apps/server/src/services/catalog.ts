@@ -46,12 +46,13 @@ import {
   absInLibrary,
   clearRemovedFolder,
   lockBooks,
+  lockLooks,
   moveBookFolder,
   writeBookJson,
 } from './library.js';
 import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
-import { moveIntoBook } from './move-editions.js';
+import { joinBooks } from './move-editions.js';
 import type postgres from 'postgres';
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -79,8 +80,12 @@ export async function setBookAuthors(sql: Sql, bookId: string, names: string[]):
     seen.add(id);
     await q`insert into book_authors (book_id, author_id, position) values (${bookId}::uuid, ${id}::uuid, ${pos++})`;
   }
-  await q`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
+  await forgetAuthors(q);
 }
+
+/** Authors who have no book any more. */
+export const forgetAuthors = (q: postgres.Sql) =>
+  q`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
 
 export async function patchBook(
   ctx: PersonCtx,
@@ -95,6 +100,9 @@ export async function updateBook(ctx: Ctx, id: string, req: PatchBookRequest): P
   const { sql } = ctx;
   await changeBook(ctx, id);
   await sql.begin(async (tx) => {
+    await lockBooks(tx, id);
+    // (Again: it may be gone by now.)
+    await changeBook({ ...ctx, sql: tx as unknown as postgres.Sql }, id);
     if (req.title !== undefined) {
       await tx`update books set title = ${req.title}, sort_title = ${sortTitle(req.title)}, norm_title = ${normalizeTitle(req.title)}
         where id = ${id}::uuid`;
@@ -144,13 +152,14 @@ export async function deleteBook(
         if (!here) throw notFound('That book isn’t in the trash.');
       }
     }
+    await lockLooks(tx, [id]);
     const kept = await keepOwn(tx, moves, book);
     // Keep the source-file records so the next scan doesn't import the book again.
     await tx`update source_files set status = 'removed', edition_id = null, removed_for = ${book.owner_id}::uuid
       where edition_id in (select id from editions where book_id = ${id}::uuid)`;
     await tx`insert into removed_folders (folder) values (${book.folder}) on conflict do nothing`;
     await tx`delete from books where id = ${id}::uuid`;
-    await tx`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
+    await forgetAuthors(tx);
     return [book, kept] as const;
   });
   // (What can't be cleared now is tried again each day: leaving.ts.)
@@ -394,7 +403,7 @@ export async function resolveNeedsLook(
   if (action === 'merge') {
     if (n.kind === 'uncertain_match') {
       if (!n.book_id || !n.candidate_book_id) throw badRequest('Nothing to merge.');
-      await moveIntoBook(ctx, n.candidate_book_id, [n.book_id], 'full');
+      await joinBooks(ctx, n.candidate_book_id, [n.book_id], 'full');
     } else if (n.kind === 'duplicate') {
       if (n.edition_id) await removeEdition(ctx, n.edition_id);
     }

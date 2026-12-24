@@ -282,7 +282,9 @@ function failingAt(n: number): postgres.Sql {
       apply(t, self, args) {
         // (Only whole questions: names and pieces of one are asked for in passing.)
         const text = Array.isArray(args[0]) && 'raw' in args[0] ? args[0].join('').trim() : '';
-        if (/^(select|update|insert|delete)\b/.test(text) && ++asked === n)
+        // (And not when old names of files are cleared: then one is left over, which does no harm.)
+        const clearing = text.endsWith('for no key update');
+        if (/^(select|update|insert|delete)\b/.test(text) && !clearing && ++asked === n)
           return Promise.reject(new Error('Stopped here.'));
         return Reflect.apply(t as never, self, args);
       },

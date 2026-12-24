@@ -2,13 +2,18 @@
  * Moving and removing editions while something else happens to the same books: all of it is done or nothing, and
  * nobody hears more of it than they can see. (With files that others added: access-added*.test.ts.)
  */
-import { rmSync } from 'node:fs';
+import { renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import type postgres from 'postgres';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { patchBook } from '../src/services/catalog.js';
+import type { PersonCtx } from '../src/services/context.js';
 import { removeEdition } from '../src/services/editions.js';
+import { startLibraryJob } from '../src/services/library-jobs.js';
 import { announceJob, listJobs, seeJob } from '../src/services/sources.js';
 import { moveIntoBook, separateEdition } from '../src/services/move-editions.js';
 import { shareBook } from '../src/services/sharing.js';
+import { trashBook } from '../src/services/trash.js';
 import {
   agentSays,
   asOther,
@@ -21,10 +26,11 @@ import {
   other,
   owner,
   resetWithThree,
+  sendEpub,
   startWorld,
   stopWorld,
 } from './access-world.js';
-import { inTurn } from './added-world.js';
+import { filesAreRight, inTurn } from './added-world.js';
 
 beforeAll(() => startWorld('moves_at_once'));
 afterAll(stopWorld);
@@ -128,6 +134,168 @@ describe('taking editions out of a book', () => {
       expect(await editionsOf(library.book)).toHaveLength(3);
       await noJobs();
     }
+  });
+});
+
+/** Someone's context in which `then` happens right after their first transaction, saved or not. */
+const andThen = (as: PersonCtx, then: () => Promise<unknown>): PersonCtx => {
+  let first = true;
+  const sql = new Proxy(ctx.sql, {
+    get: (target, key) =>
+      key !== 'begin'
+        ? Reflect.get(target, key)
+        : async (work: (tx: postgres.TransactionSql) => unknown) => {
+            const mine = first;
+            first = false;
+            return target.begin(work).finally(() => (mine ? then() : undefined));
+          },
+  });
+  return { ...as, sql };
+};
+
+describe('the files of a move', () => {
+  it('stay when the same is done again before it has cleared up', async () => {
+    await asOwner('POST', `/trash/${library.trashed}/restore`);
+    const [b] = await ctx.sql<{ folder: string }[]>`
+      select folder from books where id = ${library.book}::uuid`;
+    const at = path.join(ctx.config.libraryDir, b!.folder);
+    renameSync(at, `${at} away`);
+    const again = () => moveIntoBook(owner.ctx, library.other, [library.trashed], 'full');
+    const stopped = moveIntoBook(
+      andThen(owner.ctx, again),
+      library.other,
+      [library.trashed, library.book],
+      'full',
+    );
+    await expect(stopped).rejects.toThrow('folder of a book is missing');
+    renameSync(`${at} away`, at);
+    expect(await editionsOf(library.other)).toHaveLength(2);
+    await filesAreRight();
+  });
+
+  it('stay when they are back before it has cleared up', async () => {
+    const back = async () => {
+      const [e] = await ctx.sql<{ book_id: string }[]>`
+        select book_id from editions where id = ${library.extra}::uuid`;
+      await moveIntoBook(owner.ctx, library.book, [e!.book_id], 'full');
+    };
+    await separateEdition(andThen(owner.ctx, back), library.extra);
+    expect(await editionsOf(library.book)).toHaveLength(3);
+    await filesAreRight();
+  });
+
+  it('are cleared when nobody has them', async () => {
+    const folder = (
+      await ctx.sql<{ folder: string }[]>`
+      select folder from books where id = ${library.book}::uuid`
+    )[0]!.folder;
+    const at = path.join(ctx.config.libraryDir, folder);
+    await asOwner('POST', `/trash/${library.trashed}/restore`);
+    renameSync(at, `${at} away`);
+    const both = [library.trashed, library.book];
+    await expect(moveIntoBook(owner.ctx, library.other, both, 'full')).rejects.toThrow();
+    renameSync(`${at} away`, at);
+    await filesAreRight();
+  });
+});
+
+describe('at the same time', () => {
+  it('two batches with doubts about each other’s books both go through', async () => {
+    const [a, c] = [library.book, library.other];
+    const more: string[] = [];
+    for (const title of ['B', 'D', 'X', 'Y'])
+      more.push(
+        (await asOwner('POST', '/books', { files: [await sendEpub(asOwner, title)] })).book.id,
+      );
+    const [b, d, x, y] = more as [string, string, string, string];
+    await alike(a, d);
+    await alike(b, c);
+    // Each waits after its first book until the other has done one too, or can't.
+    let done = 0;
+    const halfway = async () => {
+      done++;
+      await vi.waitUntil(() => done > 1, { timeout: 700 }).catch(() => {});
+    };
+    const slowly = (): PersonCtx => {
+      let first = true;
+      const sql = new Proxy(ctx.sql, {
+        get: (target, key) =>
+          key !== 'begin'
+            ? Reflect.get(target, key)
+            : (work: (tx: unknown) => unknown) =>
+                target.begin((tx) =>
+                  work(
+                    new Proxy(tx, {
+                      apply(t, self, args) {
+                        const out = Reflect.apply(t as never, self, args);
+                        if (!first || !String(args[0]?.[0]).includes('delete from books'))
+                          return out;
+                        first = false;
+                        return Promise.resolve(out).then(halfway);
+                      },
+                    }),
+                  ),
+                ),
+      });
+      return { ...owner.ctx, sql: sql as postgres.Sql };
+    };
+    await Promise.all([
+      moveIntoBook(slowly(), x, [a, c], 'full'),
+      moveIntoBook(slowly(), y, [b, d], 'full'),
+    ]);
+    expect(await editionsOf(x)).toHaveLength(5);
+    expect(await editionsOf(y)).toHaveLength(3);
+  });
+
+  const queue = async () => {
+    const files = [{ upload: await sendEpub(asOwner, 'More') }];
+    const req = { files, provenance: { madeBy: 'owner' as const } };
+    return () => startLibraryJob(owner.ctx, { op: 'add_edition', bookId: library.book, req });
+  };
+
+  it('a file can be on its way to a book that something is taken out of, or joined into', async () => {
+    // (From a folder: that it isn't wanted any more is remembered with whose it was.)
+    await ctx.sql`insert into source_files (path, size_bytes, mtime_ms, status, edition_id)
+      values ('/again.epub', 1, 1, 'imported', ${library.extra}::uuid)`;
+    const [gone, job] = await inTurn(() => removeEdition(owner.ctx, library.extra), await queue());
+    expect(gone).toBeUndefined();
+    expect(job).toMatchObject({ bookId: library.book, status: 'queued' });
+    await noJobs();
+
+    await asOwner('POST', '/cards', { bookId: library.other, question: 'Why?', answer: 'So' });
+    await ctx.sql`delete from decks where book_id = ${library.book}::uuid`;
+    const [joined, next] = await inTurn(
+      () => moveIntoBook(owner.ctx, library.book, [library.other], 'full'),
+      await queue(),
+    );
+    expect(joined).toMatchObject({ id: library.book });
+    expect(next).toMatchObject({ bookId: library.book, status: 'queued' });
+  });
+
+  it('a book’s authors can be changed while it goes into another', async () => {
+    const [joined, late] = await inTurn(
+      () => moveIntoBook(owner.ctx, library.other, [library.book], 'full'),
+      () => patchBook(owner.ctx, library.book, { authors: ['Someone Else'] }),
+    );
+    expect(joined).toMatchObject({ id: library.other });
+    expect(code(late)).toBe('not_found');
+  });
+
+  it('a book can go to the trash right after others came into it', async () => {
+    const trash = () => trashBook(owner.ctx, library.book);
+    const item = await alike(library.other, library.book);
+    await noJobs();
+    const [settled, gone] = await inTurn(() => join(item), trash);
+    expect(settled).not.toBeInstanceOf(Error);
+    expect(gone).toBeUndefined();
+    expect(await editionsOf(library.book)).toHaveLength(4);
+
+    await resetWithThree();
+    const [joined] = await inTurn(
+      () => moveIntoBook(owner.ctx, library.book, [library.other], 'full'),
+      trash,
+    );
+    expect(joined).toMatchObject({ id: library.book });
   });
 });
 

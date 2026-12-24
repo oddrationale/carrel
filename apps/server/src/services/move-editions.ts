@@ -26,7 +26,7 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/normalize.js';
 import { bookDetail } from './books.js';
-import { setBookAuthors } from './catalog.js';
+import { forgetAuthors, setBookAuthors } from './catalog.js';
 import { assertNoActiveJob, isOnlyEdition } from './editions.js';
 import { moveEditionFiles, movingFiles, type FileMoves } from './file-moves.js';
 import { keepOwn, moveItems, moveJobs, takeEditions, type Kept } from './keep-own.js';
@@ -34,6 +34,7 @@ import {
   absInLibrary,
   bookFolderFor,
   lockBooks,
+  lockLooks,
   removeBookFolder,
   writeBookJson,
   type LockedBook,
@@ -125,20 +126,23 @@ export async function mergeBooks(
   as: EditionExtent = 'full',
   how: KeepSharing = {},
 ): Promise<void> {
-  if (fromBookId !== intoBookId) await mergeAll(ctx, [fromBookId], intoBookId, as, how);
+  if (fromBookId !== intoBookId)
+    await mergeAll(ctx, [fromBookId], intoBookId, as, how, async () => {});
 }
 
 /**
  * The same with several books: all of them, or none. Everything is checked once nothing else can change the books,
  * and before anything moves. Answers who saw any of them before.
  */
-async function mergeAll(
+async function mergeAll<T>(
   ctx: PersonCtx,
   fromBookIds: string[],
   intoBookId: string,
   as: EditionExtent,
   { keepSharing }: KeepSharing,
-): Promise<Audience> {
+  /** What to answer, looked up before anyone else can change the book again */
+  answer: (now: PersonCtx) => Promise<T>,
+): Promise<{ audience: Audience; answer: T }> {
   const done = await movingFiles(ctx, async (tx, moves) => {
     const now = { ...ctx, sql: tx };
     const all = [intoBookId, ...fromBookIds];
@@ -148,7 +152,8 @@ async function mergeAll(
       await assertNoActiveJob(now, id);
     }
     if (keepSharing) await sameSharing(now, intoBookId, fromBookIds);
-    // (Books first, then shelves, each in the order of their ids: so nobody waits for this while it waits for them.)
+    // (In the order of `lockBooks` in library.ts.)
+    await lockLooks(tx, fromBookIds);
     await tx`select 1 from shelves where id in (select shelf_id from shelf_books where book_id = any(${fromBookIds}::uuid[]))
       order by id for key share`;
     const audience = await audienceOfBook(now, ...all);
@@ -159,12 +164,13 @@ async function mergeAll(
       folders.push(one.folder);
       kept.push(...one.kept);
     }
-    return { audience, folders, kept };
+    await forgetAuthors(tx);
+    return { audience, folders, kept, answer: await answer(now) };
   });
   for (const folder of done.folders) await removeBookFolder(ctx, folder).catch(() => {});
   for (const id of [intoBookId, ...done.kept.map((k) => k.bookId)])
     await writeBookJson(ctx, id).catch(() => {});
-  return done.audience;
+  return done;
 }
 
 /** One of them, inside the transaction that has both books locked. */
@@ -252,29 +258,42 @@ async function mergeOne(
         where sb.book_id = ${fromBookId}::uuid and (${bothShared} or not ${sharedShelf(ctx, 's')})
         on conflict do nothing`;
   }
-  await tx`update needs_look set status = 'resolved', resolved_at = now()
+  // (The candidate goes here and not only with its book: a row that changes twice makes the database look at the
+  // other book it names, which someone else may hold.)
+  await tx`update needs_look set status = 'resolved', resolved_at = now(),
+        candidate_book_id = nullif(candidate_book_id, ${fromBookId}::uuid)
       where status = 'open' and (book_id = ${fromBookId}::uuid or candidate_book_id = ${fromBookId}::uuid)`;
   await tx`delete from books where id = ${fromBookId}::uuid`;
-  await tx`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
   await tx`update books set updated_at = now() where id = ${intoBookId}::uuid`;
   return { folder: from.folder, kept };
 }
 
-/** Move other books into a book, by the owner's choice. */
-export async function moveIntoBook(
+/** Move other books into a book, by the owner's choice, and tell those who saw them. */
+export async function joinBooks<T = void>(
   ctx: PersonCtx,
   intoBookId: string,
   fromBookIds: string[],
   as: EditionExtent,
   how: KeepSharing = {},
-): Promise<BookDetail> {
+  answer: (now: PersonCtx) => Promise<T> = async () => undefined as T,
+): Promise<T> {
   const ids = [...new Set(fromBookIds)];
   if (ids.includes(intoBookId)) throw badRequest('A book can’t be moved into itself.');
-  const audience = await mergeAll(ctx, ids, intoBookId, as, how);
-  void tellMoved(ctx, 'books_merged', intoBookId, audience);
+  const done = await mergeAll(ctx, ids, intoBookId, as, how, answer);
+  void tellMoved(ctx, 'books_merged', intoBookId, done.audience);
   log.info('books moved into another', { bookId: intoBookId, books: ids.length, as });
-  return bookDetail(ctx, intoBookId);
+  return done.answer;
 }
+
+/** The same, and what the book is then. */
+export const moveIntoBook = (
+  ctx: PersonCtx,
+  intoBookId: string,
+  fromBookIds: string[],
+  as: EditionExtent,
+  how: KeepSharing = {},
+): Promise<BookDetail> =>
+  joinBooks(ctx, intoBookId, fromBookIds, as, how, (now) => bookDetail(now, intoBookId));
 
 /**
  * Make an edition a book of its own, with what it had if it was one before. It is the viewer's, and private, also
@@ -286,7 +305,7 @@ export async function separateEdition(
   { keepSharing }: KeepSharing = {},
 ): Promise<BookDetail> {
   const id = randomUUID();
-  const [from, audience] = await movingFiles(ctx, async (tx, moves) => {
+  const [from, audience, made] = await movingFiles(ctx, async (tx, moves) => {
     const now = { ...ctx, sql: tx };
     const { book_id } = await changeEdition(now, editionId);
     const book = (await lockBooks(tx, book_id)).get(book_id);
@@ -346,7 +365,8 @@ export async function separateEdition(
     await tx`update books b set updated_at = now() where b.id = ${book_id}::uuid and ${ownBook(ctx, 'b')}`;
     await tx`update needs_look set status = 'resolved', resolved_at = now()
       where status = 'open' and edition_id = ${editionId}::uuid`;
-    return [book_id, audience] as const;
+    // (Looked up before anyone else can change it again.)
+    return [book_id, audience, await bookDetail(now, id)] as const;
   });
   for (const b of [id, from])
     await writeBookJson(ctx, b).catch((err) =>
@@ -354,5 +374,5 @@ export async function separateEdition(
     );
   void tellMoved(ctx, 'edition_separated', id, audience);
   log.info('edition made a book of its own', { bookId: id, from, editionId });
-  return bookDetail(ctx, id);
+  return made;
 }

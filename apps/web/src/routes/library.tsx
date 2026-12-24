@@ -140,7 +140,7 @@ function LibraryContent() {
   const q = search.q ?? '';
   const view = search.view;
   const home = useQuery(libraryHomeOptions);
-  // (An empty library has a button of its own, and a shelf's "Add to shelf" is about books already here.)
+  // (An empty library has a button of its own, and a shelf's "Add books" is about books already here.)
   const canUpload = !!home.data?.total && !q && !search.shelf;
   const upload = canUpload && (
     <Link to="/settings/sources" className="btn btn-sm btn-tonal">
@@ -756,7 +756,11 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
     );
   return (
     <section className="flex flex-col gap-4">
-      <nav className="text-caption text-text-muted" aria-label="Breadcrumb">
+      <nav
+        // On a phone the top of the page names the library already.
+        className={`text-caption text-text-muted ${kind === 'shelf' && two && shelf ? 'max-lg:hidden' : ''}`}
+        aria-label="Breadcrumb"
+      >
         {kind === 'shelf' && two && shelf ? (
           <Link
             to="/"
@@ -800,7 +804,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
         <div className="flex flex-wrap items-center gap-2">
           {kind === 'shelf' && (
             <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
-              <Plus size={18} /> Add to shelf
+              <Plus size={18} /> Add books
             </button>
           )}
           <span className="flex items-center gap-2">
@@ -846,7 +850,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
         <EmptyState title="No books on this shelf yet">
           {shelf?.shared
             ? 'Anyone here can add shared books, here or from a book’s ⋯ menu.'
-            : 'Use “Add to shelf” here, or from a book’s ⋯ menu.'}
+            : 'Add books here, or from a book’s ⋯ menu.'}
         </EmptyState>
       )}
       {books.hasNextPage && (

@@ -55,7 +55,11 @@ afterAll(async () => {
 
 async function open(
   path: string,
-  { alone = false, ...options }: BrowserContextOptions & { alone?: boolean } = {},
+  {
+    alone = false,
+    mine = shelves.items,
+    ...options
+  }: BrowserContextOptions & { alone?: boolean; mine?: typeof shelves.items } = {},
 ) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
@@ -67,7 +71,7 @@ async function open(
     if (pathname.endsWith('/settings'))
       return json({ newCardsPerDay: 20, theme: 'system', timeZone: 'UTC' });
     if (pathname.endsWith('/shelves'))
-      return json(alone ? { items: shelves.items, shared: [] } : shelves);
+      return json({ items: mine, shared: alone ? [] : shelves.shared });
     if (pathname.endsWith('/study/summary')) return json({ due: 0, minutes: 0, fromBooks: [] });
     if (pathname.endsWith('/library/home'))
       return json(alone ? { ...home, sharing: [], hasOtherPeople: false } : home);
@@ -102,6 +106,58 @@ test('each library has its own shelves, and what is folded stays folded', async 
   }
 }, 30_000);
 
+const numbered = (count: number) =>
+  Array.from({ length: count }, (_, n) => ({
+    id: id(100 + n),
+    name: `Shelf ${n + 1}`,
+    bookCount: 0,
+    canChange: true,
+  }));
+
+test('many shelves leave the other library in sight, and open when asked', async () => {
+  // Past the sixth, the shelf one is on still shows.
+  const { page, close } = await open(`/?shelf=${id(108)}`, {
+    viewport: { width: 1440, height: 900 },
+    mine: numbered(15),
+  });
+  try {
+    const nav = page.getByRole('navigation', { name: 'Libraries and shelves' });
+    const names = () => nav.getByRole('link', { name: /^Shelf/ }).allInnerTexts();
+    const more = nav.getByRole('button', { name: 'Show all 15 shelves' });
+    await more.waitFor();
+    expect((await names()).map((t) => t.split('\n')[0])).toEqual(
+      [1, 2, 3, 4, 5, 6, 9].map((n) => `Shelf ${n}`),
+    );
+    const shared = await nav.getByRole('button', { name: 'Shared library' }).boundingBox();
+    expect(shared!.y + shared!.height).toBeLessThan(900 - 150);
+
+    await more.click();
+    expect(await names()).toHaveLength(15);
+    await page.reload();
+    const fewer = nav.getByRole('button', { name: 'Show fewer' });
+    await fewer.waitFor();
+    expect(await names()).toHaveLength(15);
+    await fewer.click();
+    expect(await names()).toHaveLength(7);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('seven shelves all show, rather than a row that hides one', async () => {
+  const { page, close } = await open('/', {
+    viewport: { width: 1280, height: 800 },
+    mine: numbered(7),
+  });
+  try {
+    const nav = page.getByRole('navigation', { name: 'Libraries and shelves' });
+    await nav.getByRole('link', { name: /Shelf 7/ }).waitFor();
+    expect(await nav.getByRole('button', { name: /Show/ }).count()).toBe(0);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
 test('a shelf says which library it is in and who sees it', async () => {
   const { page, close } = await open(`/?shelf=${id(30)}`, {
     viewport: { width: 1280, height: 800 },
@@ -111,7 +167,7 @@ test('a shelf says which library it is in and who sees it', async () => {
     const crumb = main.getByRole('navigation', { name: 'Breadcrumb' });
     await crumb.getByRole('link', { name: 'My library' }).waitFor();
     expect(await main.getByTestId('shelf-sharing').innerText()).toBe('Only you see it');
-    await main.getByRole('button', { name: 'Add to shelf' }).waitFor();
+    await main.getByRole('button', { name: 'Add books' }).waitFor();
 
     await main.getByRole('button', { name: 'Select', exact: true }).click();
     await main.getByRole('button', { name: 'Done', exact: true }).waitFor();
@@ -145,6 +201,9 @@ test('a phone picks the library from the top of the page', async () => {
       .getByRole('heading', { level: 1 })
       .getByRole('button', { name: 'Shared library' })
       .waitFor();
+    // The top of the page names the library, so the line above the shelf's name is left out.
+    await page.getByTestId('shelf-sharing').waitFor();
+    expect(await page.getByRole('navigation', { name: 'Breadcrumb' }).count()).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       360,
     );
@@ -161,7 +220,7 @@ test('with nobody else there is one library, and nothing to tell apart', async (
   try {
     const nav = page.getByRole('navigation', { name: 'Libraries and shelves' });
     await nav.getByRole('button', { name: 'Shelves' }).waitFor();
-    await page.getByRole('main').getByRole('button', { name: 'Add to shelf' }).waitFor();
+    await page.getByRole('main').getByRole('button', { name: 'Add books' }).waitFor();
     expect(await page.getByText('My library').count()).toBe(0);
     expect(await page.getByTestId('shelf-sharing').count()).toBe(0);
   } finally {

@@ -8,17 +8,24 @@ import { plural } from '../lib/format';
 
 type Group = 'mine' | 'shared' | 'shelves';
 
+/** The shelves of a group that show until one asks for all of them: enough that both libraries are in sight. */
+const SHOWN = 6;
+
 /**
  * Each library with its shelves, or only the shelves when there is one library. In the sidebar, and on a phone
- * behind the library's name. A group folds, and stays as it was left on this device.
+ * behind the library's name. A group folds, or opens to all of its shelves, and stays as it was left on this
+ * device.
  */
 export function LibraryNav({ onNavigate }: { onNavigate?: () => void }) {
   const libraries = useLibraries();
   const place = usePlace(libraries);
   const [folded, setFolded] = usePref<Partial<Record<Group, boolean>>>('nav.folded', {});
+  const [opened, setOpened] = usePref<Partial<Record<Group, boolean>>>('nav.all', {});
   const props = (group: Group) => ({
     folded: !!folded[group],
     onToggle: () => setFolded({ ...folded, [group]: !folded[group] }),
+    all: !!opened[group],
+    onAll: () => setOpened({ ...opened, [group]: !opened[group] }),
     place,
     onNavigate,
   });
@@ -54,6 +61,8 @@ function NavGroup({
   shelves,
   folded,
   onToggle,
+  all,
+  onAll,
   place,
   onNavigate,
 }: {
@@ -64,6 +73,8 @@ function NavGroup({
   shelves: Shelf[];
   folded: boolean;
   onToggle: () => void;
+  all: boolean;
+  onAll: () => void;
   place: Place | undefined;
   onNavigate?: () => void;
 }) {
@@ -73,8 +84,10 @@ function NavGroup({
     row?.scrollIntoView({ block: 'nearest' });
   }, []);
   const current = (id: string) => place?.kind === 'shelf' && place.id === id;
-  // (Folded, the shelf one is on still shows.)
-  const shown = folded ? shelves.filter((s) => current(s.id)) : shelves;
+  // (A row that opens the rest takes the room of a shelf, so it never stands for only one.)
+  const long = shelves.length > SHOWN + 1;
+  // The shelf one is on shows, folded or past the first ones.
+  const shown = shelves.filter((s, i) => current(s.id) || (!folded && (all || !long || i < SHOWN)));
   return (
     <div className="flex flex-col gap-1">
       <h2>
@@ -124,6 +137,19 @@ function NavGroup({
             </NavRow>
           </li>
         ))}
+        {long && !folded && (
+          <li>
+            <button
+              type="button"
+              className="navlink navlink-sub w-full"
+              aria-expanded={all}
+              aria-controls={list}
+              onClick={onAll}
+            >
+              {all ? 'Show fewer' : `Show all ${shelves.length} shelves`}
+            </button>
+          </li>
+        )}
       </ul>
     </div>
   );

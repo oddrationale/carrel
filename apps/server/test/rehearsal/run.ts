@@ -505,7 +505,29 @@ function settle(a: { status: number; body: any }) {
 }
 
 /** What this version adds to answers that were there before. Only as additions: a value that changed is a difference. */
-const NEW_FIELDS = ['/me → .body.user.role', '/sources → .body[].person'];
+const NEW_FIELDS = [
+  '/me → .body.user.role',
+  '/sources → .body[].person',
+  // Shelves of the shared library (0.10.0)
+  '/shelves → .body.shared',
+  '/shelves → .body.items[].canChange',
+  '/books/:id → .body.sharedShelves',
+  'act POST /books/:id/merge → .body.sharedShelves',
+  'act POST /editions/:id/separate → .body.sharedShelves',
+];
+
+/**
+ * What agents are told in other words than before, by tool: the old answer in the new words. All the rest of the
+ * answer must still be the same.
+ */
+const NEW_WORDS: Record<string, (old: string) => string> = {
+  // Since there are shelves of the shared library (0.10.0), it says whose these are.
+  'tool library_overview': (old) =>
+    old.replace(/^Shelves:$/m, 'The user’s own shelves, which only they see:'),
+  'tool list_shelves': (old) =>
+    old.startsWith('- ') ? `The user’s own shelves, which only they see:\n${old}` : old,
+  'tool get_book': (old) => old.replace(/^Shelves: /m, 'On the user’s own shelves: '),
+};
 
 function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: Set<string>) {
   const all = Object.keys(was);
@@ -522,12 +544,20 @@ function compareAnswers(was: Answers, is: Answers, but: string[] = [], known?: S
   const found = new Map<string, { count: number; first: string }>();
   const added = new Set<string>();
   for (const q of all) {
-    const [a, b] = [was[q], is[q]] as [
+    const [asked, b] = [was[q], is[q]] as [
       { status: number; body: unknown },
       { status: number; body: unknown },
     ];
+    let a = asked;
+    const reword = NEW_WORDS[kindOf(q)];
+    // (When the version before says it in the new words already, there is nothing to change.)
+    if (reword && typeof a.body === 'string' && a.body !== b.body) {
+      a = { ...a, body: reword(a.body) };
+      if (a.body !== asked.body) added.add(`${kindOf(q)}, in other words`);
+    }
     const d = differences(settle(a), settle(b)).filter((x) => {
-      const what = `${kindOf(q)} → ${x.at}`;
+      // (What is done with books is numbered.)
+      const what = `${kindOf(q).replace(/ \(\d+\)$/, '')} → ${x.at}`;
       if (x.a === undefined && NEW_FIELDS.includes(what)) return !added.add(what);
       return !but.some((e) => x.at.endsWith(e));
     });

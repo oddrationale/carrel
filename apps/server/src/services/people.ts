@@ -73,7 +73,7 @@ export async function listPeople(ctx: PersonCtx): Promise<PersonOnServer[]> {
       from editions e join books b on b.id = e.book_id left join files f on f.edition_id = e.id
       where (e.added_by = u.id and e.shared_at is null)
         or (b.owner_id = u.id and b.shared_at is not null and b.deleted_at is null
-          and e.added_by is null and e.hidden_at is not null)
+          and e.added_by is null and e.hidden_at is not null and not e.handed_down)
     ) alone order by u.removed_at is not null, u.role <> 'owner', u.created_at`;
   return rows.map((r) => ({
     id: r.id,

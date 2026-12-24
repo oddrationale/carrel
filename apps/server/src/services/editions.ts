@@ -51,7 +51,7 @@ import { begins, holdAsker, mustBeAgreed, namedBook, noteDone, type How } from '
 import { bookDetail, getEdition, stateOfBooks, summariesByIds } from './books.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
-import { log } from '../lib/log.js';
+import { errorKind, log } from '../lib/log.js';
 import { inQuotes } from '../lib/names.js';
 import { safeSegment } from '../lib/normalize.js';
 import type {
@@ -709,7 +709,7 @@ export async function dropEdition(
     /** Once nothing else can change the book, and before anything goes. Fails when it may not. */
     check?: (now: PersonCtx, bookId: string) => Promise<void>;
     /** When it's gone, and before that is saved */
-    last?: (now: PersonCtx, bookId: string) => Promise<void>;
+    last?: (now: PersonCtx, bookId: string, moves: FileMoves) => Promise<void>;
   } = {},
 ): Promise<string> {
   const bookId = await movingFiles(ctx, async (q, moves) => {
@@ -718,12 +718,12 @@ export async function dropEdition(
     const book = await lockBookOf(q, () => bookOf(now));
     await check?.(now, book.id);
     await eraseEdition(now, moves, editionId, book.folder);
-    await last?.(now, book.id);
+    await last?.(now, book.id, moves);
     return book.id;
   });
   // The book's cover stays, also when it's from this edition.
   await writeBookJson(ctx, bookId).catch((err) =>
-    log.warn('book.json write failed', { error: String(err) }),
+    log.warn('book.json write failed', { error: errorKind(err) }),
   );
   return bookId;
 }

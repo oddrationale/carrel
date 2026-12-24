@@ -4,7 +4,8 @@
  * - Books they shared stay shared, and go to whoever runs the server. Files they shared on someone else's book go to
  *   that book's owner. Transcripts and read-along go with those.
  * - Files they had hidden on the books they shared are deleted for good: nobody but them could open those, so
- *   nobody gets them. (The people page says how many there are, before they're removed.)
+ *   nobody gets them. (The people page says how many there are, before they're removed.) Not those that someone else
+ *   added and left behind (`handed_down`). What is deleted stays noted until it's off the disk (removed-files.ts).
  * - Everything else of theirs is deleted for good: their other books, with places, notes and cards, what they added
  *   to other people's books for themselves, their shelves and settings, and at last their account.
  *
@@ -24,10 +25,11 @@ import { movingFiles, type FileMoves } from './file-moves.js';
 import { keepUnshared } from './keep-own.js';
 import { clearRemovedFolder, lockBooks, writeBookJson } from './library.js';
 import { retention } from './people.js';
+import { finishRemoved, noteRemoved } from './removed-files.js';
 import { READ_ALONG, TRANSCRIPT } from '../db/schema.js';
 import { publish } from '../lib/events.js';
 import { notFound } from '../lib/http.js';
-import { log } from '../lib/log.js';
+import { errorKind, log } from '../lib/log.js';
 
 /** People `u` who were removed too long ago to be brought back. (The clock is asked at that moment, as when bringing back.) */
 const tooLate = (ctx: SystemCtx) =>
@@ -59,9 +61,11 @@ async function cleanUp(ctx: SystemCtx) {
       gone++;
       log.info('deleted what was left of a removed person', { person: id });
     } catch (e) {
+      // (Where it failed, and not the words of the error: those may name files.)
       log.error('could not delete all of a removed person yet; tomorrow it goes on', {
         person: id,
-        error: e instanceof Error ? (e.stack ?? e.message) : String(e),
+        error: errorKind(e),
+        at: e instanceof Error ? e.stack?.split('\n').filter((l) => /^ +at /.test(l)) : undefined,
       });
     }
   }
@@ -85,8 +89,9 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
   // (Before their own files go, which takes their notes about those.)
   await passOnShared(ctx, id);
 
-  for (const e of await sql<{ id: string }[]>`select id from editions where added_by = ${theirs}`)
+  for (const e of await sql<{ id: string }[]>`select id from editions where added_by = ${theirs}`) {
     await dropEdition(person, e.id, {
+      last: (now, bookId, moves) => noteRemoved(now.sql, ctx.config.libraryDir, moves, bookId),
       bookOf: async (now) => {
         // (Asked by the row, since the book may be in its owner's trash, where they don't see it.)
         const [r] = await now.sql<{ book_id: string }[]>`
@@ -95,6 +100,8 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
         return r.book_id;
       },
     });
+    await finishRemoved(ctx);
+  }
   await dropNotes(ctx, person);
 
   const books = await sql<{ id: string }[]>`select id from books where owner_id = ${theirs}`;
@@ -109,7 +116,9 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
 }
 
 const noteInFolder = (ctx: SystemCtx, book: string) =>
-  writeBookJson(ctx, book).catch((e) => log.warn('book.json write failed', { error: String(e) }));
+  writeBookJson(ctx, book).catch((e) =>
+    log.warn('book.json write failed', { error: errorKind(e) }),
+  );
 
 /** Everyone who sees the book hears that someone else's name is on it now. */
 const tellReaders = (ctx: SystemCtx, book: string) =>
@@ -143,6 +152,7 @@ async function passOnBooks(ctx: SystemCtx, person: PersonCtx): Promise<void> {
       await settleOwn(tx, book, to!.id);
       return own;
     });
+    await finishRemoved(ctx);
     await noteInFolder(ctx, book);
     if (kept) await noteInFolder(ctx, kept.bookId);
     await tellReaders(ctx, book);
@@ -157,9 +167,10 @@ async function eraseHidden(
 ): Promise<void> {
   const hidden = await now.sql<{ id: string }[]>`
     select id from editions
-    where book_id = ${book.id}::uuid and added_by is null and hidden_at is not null
+    where book_id = ${book.id}::uuid and added_by is null and hidden_at is not null and not handed_down
     order by id`;
   for (const e of hidden) await eraseEdition(now, moves, e.id, book.folder);
+  if (hidden.length) await noteRemoved(now.sql, now.config.libraryDir, moves, book.id);
 }
 
 /**
@@ -198,7 +209,7 @@ async function passOnEditions(ctx: SystemCtx, id: string): Promise<void> {
     await ctx.sql.begin(async (tx) => {
       const b = (await lockBooks(tx, book)).get(book);
       if (!b) return;
-      await tx`update editions set added_by = null, shared_at = null
+      await tx`update editions set added_by = null, shared_at = null, handed_down = true
         where book_id = ${book}::uuid and added_by = ${id}::uuid and shared_at is not null`;
       // A transcript that is for this file only, or for it and others that stay, stays too.
       await tx`
@@ -222,20 +233,22 @@ async function dropNotes(ctx: SystemCtx, person: PersonCtx): Promise<void> {
       const b = (await lockBooks(tx, book)).get(book);
       if (!b) return;
       for (const f of await forgetNotes({ ...person, sql: tx }, tx, book)) moves.drop(f);
+      await noteRemoved(tx, ctx.config.libraryDir, moves, book);
       // What they made for files that aren't theirs goes with those files.
       await tx`update derived_items set owner_id = ${b.owner_id}::uuid
         where book_id = ${book}::uuid and owner_id = ${me}::uuid`;
     });
-    await noteInFolder(ctx, book);
+    await finishRemoved(ctx);
   }
 }
 
-/** Worker, daily: clear folders of deleted books that couldn't be cleared at the time. */
+/** Worker, daily: clear folders of deleted books, and deleted files, that couldn't be cleared at the time. */
 export async function sweepFolders(ctx: SystemCtx): Promise<void> {
+  await finishRemoved(ctx);
   const left = await ctx.sql<{ folder: string }[]>`
     select folder from removed_folders order by created_at limit 1000`;
   for (const { folder } of left)
     await clearRemovedFolder(ctx, folder).catch((e) =>
-      log.warn('could not clear the folder of a deleted book', { error: String(e) }),
+      log.warn('could not clear the folder of a deleted book', { error: errorKind(e) }),
     );
 }

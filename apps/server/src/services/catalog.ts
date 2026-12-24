@@ -53,7 +53,7 @@ import {
   writeBookJson,
 } from './library.js';
 import { publish } from '../lib/events.js';
-import { log } from '../lib/log.js';
+import { errorKind, log } from '../lib/log.js';
 import { inQuotes } from '../lib/names.js';
 import { joinBooks } from './move-editions.js';
 import type postgres from 'postgres';
@@ -178,7 +178,7 @@ export async function deleteBook(
   });
   // (What can't be cleared now is tried again each day: leaving.ts.)
   await clearRemovedFolder(app, book.folder).catch((e) =>
-    log.warn('could not clear the folder of a deleted book', { bookId: id, error: String(e) }),
+    log.warn('could not clear the folder of a deleted book', { bookId: id, error: errorKind(e) }),
   );
   for (const k of kept) await writeBookJson(app, k.bookId).catch(() => {});
   void publish(

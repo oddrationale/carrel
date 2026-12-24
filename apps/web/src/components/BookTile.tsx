@@ -1,6 +1,7 @@
 import { BookOpen, Headphones, Users } from 'lucide-react';
 import { sharedLine, type BookSummary } from '@carrel/shared';
 import { BookControl } from './BookControl';
+import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
 import { ProgressBar } from './ui';
 import { authorLine, pct } from '../lib/format';
@@ -55,6 +56,7 @@ export function BookTile({
   coverVariant?: 'full' | 'shelf';
 }) {
   const p = book.progress;
+  const taken = !!useBookSelection()?.destination?.taken.has(book.id);
   return (
     <BookControl
       book={book}
@@ -65,7 +67,7 @@ export function BookTile({
         book={book}
         variant={coverVariant}
         size="sm"
-        className="w-full transition-transform duration-150 group-hover:-translate-y-0.5"
+        className={`w-full transition-transform duration-150 ${taken ? 'opacity-50' : 'group-hover:-translate-y-0.5'}`}
       />
       {showProgress && p && (
         <div className="flex items-center gap-2 pt-1">
@@ -99,6 +101,7 @@ export function BookTile({
             <span className="truncate">{book.sharedBy.name}</span>
           </span>
         )}
+        {taken && <span className="text-caption font-medium text-text">On this shelf</span>}
       </div>
     </BookControl>
   );
@@ -107,6 +110,7 @@ export function BookTile({
 /** List row: thumbnail, title, author, formats and progress. */
 export function BookListRow({ book }: { book: BookSummary }) {
   const p = book.progress;
+  const taken = !!useBookSelection()?.destination?.taken.has(book.id);
   return (
     <BookControl book={book} className="row row-tall" testId="book-row" row>
       <Cover book={book} variant="thumb" size="sm" className="w-10" />
@@ -119,6 +123,7 @@ export function BookListRow({ book }: { book: BookSummary }) {
           </span>
           <SharedMark book={book} full />
         </span>
+        {taken && <span className="text-caption font-medium text-text">On this shelf</span>}
       </div>
       {p && (
         <span className="trail hidden w-40 sm:flex">

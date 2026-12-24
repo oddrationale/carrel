@@ -8,6 +8,7 @@ import {
   deleteShelfText,
   type CreateCardRequest,
   type DerivedScope,
+  SHELF_ADD_MAX,
 } from '@carrel/shared';
 import { seeBook, seeEdition } from '../services/access.js';
 import { bookDetail, getEdition, summariesByIds } from '../services/books.js';
@@ -263,9 +264,10 @@ export function registerWriteTools(env: ToolEnv) {
     return s;
   };
   const shelfId = uuid.describe('A shelf_id from list_shelves');
-  /** How many books can be put on a shelf at a time. */
-  const AT_ONCE = 200;
-  const shelfBooks = z.object({ shelf_id: shelfId, book_ids: z.array(uuid).min(1).max(AT_ONCE) });
+  const shelfBooks = z.object({
+    shelf_id: shelfId,
+    book_ids: z.array(uuid).min(1).max(SHELF_ADD_MAX),
+  });
 
   writeTool(
     env,
@@ -380,8 +382,8 @@ export function registerWriteTools(env: ToolEnv) {
       });
       // A book in the trash can't be put on a shelf, and one that can't be put there stops the others.
       const [here, trashed] = [books.filter((b) => !b.trashed), books.filter((b) => b.trashed)];
-      const calls = Array.from({ length: Math.ceil(here.length / AT_ONCE) }, (_, i) =>
-        here.slice(i * AT_ONCE, (i + 1) * AT_ONCE).map((b) => b.id),
+      const calls = Array.from({ length: Math.ceil(here.length / SHELF_ADD_MAX) }, (_, i) =>
+        here.slice(i * SHELF_ADD_MAX, (i + 1) * SHELF_ADD_MAX).map((b) => b.id),
       );
       return [
         `Deleted ${theShelf(shelf)}.${books.length ? ' The books that were on it are as they were.' : ''}`,

@@ -6,7 +6,7 @@ import {
 } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { editionInLibrary, inLibrary, partOfBook } from './access.js';
-import { summaryFromRow, summaryQuery, type SummaryRow } from './books.js';
+import { narrowedTo, summaryFromRow, summaryQuery, type SummaryRow } from './books.js';
 
 const START = '\u0001';
 const STOP = '\u0002';
@@ -16,6 +16,21 @@ function bookMatch(ctx: PersonCtx, query: string, like: string) {
     or b.title % ${query} or ${query} <% b.title
     or exists (select 1 from book_authors ba join authors a on a.id = ba.author_id
                where ba.book_id = b.id and (a.name ilike ${like} or a.name % ${query} or ${query} <% a.name)))`;
+}
+
+/**
+ * For a search of one shelf, or of one's own or the shared books: those books, found once. Text and transcripts are
+ * matched among them, so that hits, totals and pages are all counted after narrowing.
+ */
+function scopeOf(ctx: PersonCtx, q: Pick<SearchBooksQuery, 'shelf' | 'whose'>) {
+  const { sql } = ctx;
+  const narrowed = narrowedTo(ctx, q);
+  if (!narrowed) return { books: sql``, book: sql``, edition: sql`` };
+  return {
+    books: sql`scope as materialized (select b.id from books b where ${inLibrary(ctx, 'b')} and ${narrowed}),`,
+    book: sql`and b.id in (select id from scope)`,
+    edition: sql`and e.book_id in (select id from scope)`,
+  };
 }
 
 const likeQuery = (query: string) => `%${query.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
@@ -41,13 +56,14 @@ export async function searchBooks(
     Number(options.limit ?? 60),
     Number(options.offset ?? 0),
   );
+  const scope = scopeOf(ctx, options);
   const [result] = await sql<{ items: SummaryRow[]; total: number }[]>`
-    with matches as materialized (
-      select b.id from books b where ${bookMatch(ctx, q, likeQuery(q))}
+    with ${scope.books} matches as materialized (
+      select b.id from books b where ${bookMatch(ctx, q, likeQuery(q))} ${scope.book}
       union
       select e.book_id from text_segments s join editions e on e.id = s.edition_id
       where s.tsv @@ websearch_to_tsquery('english', ${q})
-        and ${passageVisible(ctx, options.transcripts === 'true')}
+        and ${passageVisible(ctx, options.transcripts === 'true')} ${scope.edition}
     )
     select (select count(*)::int from matches) as total,
       coalesce((select json_agg(s order by lower(s.sort_title), s.id) from (${summaries}) s), '[]'::json) as items`;
@@ -81,7 +97,7 @@ export async function search(
     offset?: number;
     passageBooksOffset?: number;
     transcripts?: boolean;
-  } = {},
+  } & Pick<SearchBooksQuery, 'shelf' | 'whose'> = {},
 ): Promise<SearchResult> {
   const { sql } = ctx;
   const query = q.trim();
@@ -99,6 +115,7 @@ export async function search(
   const like = likeQuery(query);
   const bookFilter = opts.bookId ? sql`and e.book_id = ${opts.bookId}::uuid` : sql``;
   const visible = passageVisible(ctx, !!opts.transcripts);
+  const scope = scopeOf(ctx, opts);
   const passageOrder = opts.bookId
     ? sql`spine_index, para, edition_id, id`
     : sql`rank desc, edition_id, spine_index, para, id`;
@@ -129,7 +146,7 @@ export async function search(
       totals: { book_id: string; total: number }[];
     }[]
   >`
-    with q as (select websearch_to_tsquery('english', ${query}) as tsq),
+    with ${scope.books} q as (select websearch_to_tsquery('english', ${query}) as tsq),
     title_hits as materialized (
       select b.id, b.sort_title, greatest(
           similarity(b.title, ${query}), word_similarity(${query}, b.title),
@@ -137,7 +154,7 @@ export async function search(
                     from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), 0),
           case when b.title ilike ${like} then 1 else 0 end) as score
       from books b
-      where ${!opts.bookId} and ${bookMatch(ctx, query, like)}
+      where ${!opts.bookId} and ${bookMatch(ctx, query, like)} ${scope.book}
       order by score desc, b.sort_title, b.id
       limit 20
     ),
@@ -145,7 +162,7 @@ export async function search(
       select s.id, s.edition_id, s.spine_index, s.para, e.book_id,
              ${opts.bookId ? sql`0::real` : sql`ts_rank_cd(s.tsv, q.tsq)`} as rank
       from text_segments s join editions e on e.id = s.edition_id, q
-      where s.tsv @@ q.tsq ${bookFilter} and ${visible}
+      where s.tsv @@ q.tsq ${bookFilter} and ${visible} ${scope.edition}
     ),
     hits as materialized (
       select h.*, row_number() over (order by ${passageOrder}) as position

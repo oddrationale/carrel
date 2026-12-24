@@ -27,7 +27,14 @@ import {
   Library as LibraryIcon,
   Headphones,
 } from 'lucide-react';
-import type { BookSort, BooksQuery, BookSummary, Passage } from '@carrel/shared';
+import type {
+  BookSort,
+  BooksQuery,
+  BookSummary,
+  Passage,
+  SearchQuery,
+  Shelf,
+} from '@carrel/shared';
 import {
   allShelves,
   deleteShelfText,
@@ -55,14 +62,16 @@ import {
 } from '../components/BookSelection';
 import { everyBook } from '../lib/every-book';
 import { EmptyState, PageLoading, Segmented } from '../components/ui';
-import { BookPicker } from '../components/BookPicker';
+import { ContinueLine } from '../components/ContinueLine';
 import { Dialog } from '../components/Dialog';
 import { InstallHint } from '../components/InstallHint';
 import { MenuButton } from '../components/Menu';
 import { useSnack } from '../components/Snackbar';
 import { isIOS } from '../lib/ios';
 import { useRunsServer } from '../lib/me';
-import { usePref } from '../lib/prefs';
+import { useOwnPref, type Left } from '../lib/where-left';
+import { useKeepPlace } from '../lib/use-where-left';
+import { isFrontPage, sameView, type LibrarySearch } from '../lib/library-search';
 import { authorLine, clock, plural } from '../lib/format';
 import { audio } from '../audio/engine';
 import { meQuery } from '../lib/places';
@@ -106,6 +115,11 @@ export function LibraryPage() {
 function LibraryContent() {
   const active = useBookSelection()?.state.active;
   const search = libraryRoute.useSearch();
+  const person = useQuery(meQuery).data?.user.id;
+  const opened = useKeepPlace(person, search);
+  const offer = useContinueOffer(opened, search);
+  useShelfGone(opened, search);
+  const target = useChoosing(search.add);
   const navigate = useNavigate({ from: '/' });
   const [text, setText] = useState(search.q ?? '');
   const debounced = useDebounced(text.trim(), 250);
@@ -119,7 +133,14 @@ function LibraryContent() {
   // field → URL
   useEffect(() => {
     if ((search.q ?? '') === debounced) return;
-    void navigate({ search: (s) => ({ ...s, q: debounced || undefined }), replace: true });
+    void navigate({
+      search: (s: LibrarySearch) => ({
+        ...s,
+        q: debounced || undefined,
+        in: debounced ? s.in : undefined,
+      }),
+      replace: true,
+    });
   }, [debounced]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // "/" focuses search
@@ -140,8 +161,8 @@ function LibraryContent() {
   const q = search.q ?? '';
   const view = search.view;
   const home = useQuery(libraryHomeOptions);
-  // (An empty library has a button of its own, and a shelf's "Add books" is about books already here.)
-  const canUpload = !!home.data?.total && !q && !search.shelf;
+  // (An empty library has a button of its own, and a shelf is filled with books already here.)
+  const canUpload = !!home.data?.total && !q && !search.shelf && !search.add;
   const upload = canUpload && (
     <Link to="/settings/sources" className="btn btn-sm btn-tonal">
       <Upload size={18} className="max-[389px]:hidden" /> Upload books
@@ -149,7 +170,7 @@ function LibraryContent() {
   );
 
   return (
-    <div className={`flex flex-col gap-6 ${active ? 'pb-28' : ''}`}>
+    <div className={`flex flex-col gap-6 ${active ? 'pb-36' : offer ? 'pb-24' : ''}`}>
       <header className="flex flex-col gap-5">
         <PlaceHeading />
         <div className="flex flex-wrap items-center gap-3">
@@ -175,7 +196,8 @@ function LibraryContent() {
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape' && text && !active) {
+                // (While choosing for a shelf it only clears the box: a second one gives up.)
+                if (e.key === 'Escape' && text && (!active || search.add)) {
                   e.preventDefault();
                   setText('');
                 }
@@ -217,7 +239,9 @@ function LibraryContent() {
             </div>
           )}
           {upload && <span className="ml-auto">{upload}</span>}
+          {q && <SearchReach />}
         </div>
+        {target && <ChoosingFor shelf={target} />}
       </header>
 
       {q ? (
@@ -241,6 +265,170 @@ function LibraryContent() {
       ) : (
         <Home />
       )}
+      {offer && !active && <ContinueLine book={offer.book} onDismiss={offer.dismiss} />}
+    </div>
+  );
+}
+
+/** One line to go on reading, when Carrel opened where the front page's Continue isn't in sight. */
+function useContinueOffer(opened: Left | undefined, search: LibrarySearch) {
+  const [view, setView] = useState(() =>
+    opened && (!isFrontPage(opened.search) || opened.y > 200) ? opened.search : undefined,
+  );
+  const gone = view && !sameView(view, search);
+  useEffect(() => {
+    if (gone) setView(undefined);
+  }, [gone]);
+  const book = useQuery(libraryHomeOptions).data?.continue[0];
+  return view && !gone && book ? { book, dismiss: () => setView(undefined) } : undefined;
+}
+
+/** Carrel doesn't open on a shelf that has been deleted since: it opens on all books. */
+function useShelfGone(opened: Left | undefined, search: LibrarySearch) {
+  const navigate = useNavigate();
+  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
+  const [left, setLeft] = useState(opened?.search.shelf);
+  const there = allShelves(shelves.data).some((s) => s.id === left?.toLowerCase());
+  const known = !!shelves.data && !shelves.isFetching;
+  useEffect(() => {
+    if (!left || !known) return;
+    // (Once: a shelf that is deleted while one looks at it says so.)
+    setLeft(undefined);
+    if (!there && search.shelf === left)
+      void navigate({ to: '/', search: { add: undefined }, replace: true });
+  }, [left, known, there, search.shelf, navigate]);
+}
+
+/**
+ * While books are being chosen for a shelf: tells the selection which shelf and what is on it already, starts it,
+ * and goes back to the shelf when it ends.
+ */
+function useChoosing(add: string | undefined): Shelf | undefined {
+  const selection = useBookSelection()!;
+  const { dispatch, end, setDestination } = selection;
+  const active = selection.state.active;
+  const navigate = useNavigate();
+  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
+  const shelf = add ? allShelves(shelves.data).find((s) => s.id === add) : undefined;
+  const members = useQuery({
+    queryKey: qk.books({ shelf: add, every: true }),
+    queryFn: () => everyBook({ shelf: add! }),
+    enabled: !!add,
+  }).data;
+  const taken = useMemo(() => new Set(members?.map((b) => b.id)), [members]);
+  useEffect(() => {
+    setDestination(shelf ? { shelf, taken } : undefined);
+  }, [shelf, taken, setDestination]);
+
+  const [choosing, setChoosing] = useState<string>();
+  useEffect(() => {
+    if (add !== choosing) {
+      // (A selection from before isn't what is being added.)
+      end();
+      if (add) dispatch({ type: 'start' });
+      setChoosing(add);
+    } else if (add && !active) {
+      // Back to the shelf, and to the button that this began with.
+      void navigate({ to: '/', search: { shelf: add, add: undefined }, replace: true }).then(() =>
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLElement>('[data-choose]')?.focus({ preventScroll: true }),
+        ),
+      );
+    }
+  }, [add, choosing, active, dispatch, end, navigate]);
+  // Ticked before it was known what is on the shelf.
+  useEffect(() => {
+    if (add && active && members) dispatch({ type: 'remove', ids: members.map((b) => b.id) });
+  }, [members]); // eslint-disable-line react-hooks/exhaustive-deps
+  // An old address: the shelf has been deleted meanwhile.
+  const missing = !!add && !!shelves.data && !shelves.isFetching && !shelf;
+  useEffect(() => {
+    if (missing) void navigate({ to: '/', search: { add: undefined }, replace: true });
+  }, [missing, navigate]);
+  return shelf;
+}
+
+/** What is being done, and how. */
+function ChoosingFor({ shelf }: { shelf: Shelf }) {
+  const selection = useBookSelection();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
+  return (
+    <section className="card flex items-start gap-3 p-4" aria-labelledby="choosing-h">
+      <div className="min-w-0 flex-1">
+        <h2
+          id="choosing-h"
+          ref={heading}
+          tabIndex={-1}
+          className="text-body-strong outline-none [overflow-wrap:anywhere]"
+        >
+          Choose books for {shelf.name}
+        </h2>
+        <p className="text-caption text-text-muted">
+          For a run of books, tick the first, then Shift-click or touch and hold the last.
+          {shelf.shared &&
+            ' Everyone here sees this shelf. You’ll be asked before anything of yours is shared.'}
+        </p>
+      </div>
+      <button type="button" className="btn btn-sm flex-none" onClick={() => selection?.end()}>
+        Cancel
+      </button>
+    </section>
+  );
+}
+
+/**
+ * How far a search reaches from where one is: the shelf, its library, or everywhere. It starts with the place one
+ * is in, so that nothing from elsewhere turns up unasked.
+ */
+function useSearchReach() {
+  const search = libraryRoute.useSearch();
+  const home = useQuery(libraryHomeOptions);
+  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
+  const two = hasTwoLibraries(home.data, shelves.data);
+  const shelfId = search.shelf?.toLowerCase();
+  const shelf = shelfId ? allShelves(shelves.data).find((s) => s.id === shelfId) : undefined;
+  const library = shelfId ? shelf && (shelf.shared ? 'shared' : 'mine') : search.whose;
+  const here = shelfId ? 'shelf' : search.whose ? 'library' : 'all';
+  const reach = search.in === 'all' ? 'all' : search.in === 'library' && two ? 'library' : here;
+  const options = [
+    ...(shelfId ? [{ value: 'shelf' as const, label: 'This shelf' }] : []),
+    ...(library && two ? [{ value: 'library' as const, label: LIBRARY_NAMES[library] }] : []),
+    { value: 'all' as const, label: 'Everywhere' },
+  ];
+  // (A shelf that isn't there any more has no library: then it stays the shelf, with nothing on it.)
+  const narrow: Pick<SearchQuery, 'shelf' | 'whose'> =
+    reach === 'library' && library
+      ? { whose: library }
+      : reach !== 'all' && shelfId
+        ? { shelf: shelfId }
+        : {};
+  // (Which library a shelf is in comes with the shelves.)
+  const ready = reach !== 'library' || !!library || !!shelves.data;
+  return { reach, here, options, narrow, ready, library };
+}
+
+function SearchReach() {
+  const { reach, here, options } = useSearchReach();
+  const navigate = useNavigate({ from: '/' });
+  if (options.length < 2) return null;
+  return (
+    <div className="flex w-full flex-wrap items-center gap-2">
+      {/* (On a phone the three choices fill the line, and say what they are.) */}
+      <span className="text-caption text-text-muted max-sm:hidden" aria-hidden>
+        Search in
+      </span>
+      <Segmented
+        label="Search in"
+        value={reach}
+        onChange={(v) =>
+          void navigate({
+            search: (s) => ({ ...s, in: v === here || v === 'shelf' ? undefined : v }),
+            replace: true,
+          })
+        }
+        options={options}
+      />
     </div>
   );
 }
@@ -314,6 +502,7 @@ function WithSelectionBar({ children }: { children: ReactNode }) {
 
 function Home() {
   const runs = useRunsServer();
+  const choosing = !!libraryRoute.useSearch().add;
   const home = useQuery(libraryHomeOptions);
   if (home.isPending)
     return (
@@ -369,6 +558,8 @@ function Home() {
       </WithSelectionBar>
     );
   }
+  // Only the list to choose from.
+  if (choosing) return <AllBooks two={hasTwoLibraries(h, undefined)} total={h.total} />;
   return (
     <>
       <InstallHint />
@@ -428,6 +619,8 @@ const SORTS: { value: BookSort; label: string }[] = [
 function SelectButton() {
   const selection = useBookSelection();
   const active = !!selection?.state.active;
+  // (While choosing for a shelf, selecting is what is being done: it ends with Cancel or Add.)
+  if (libraryRoute.useSearch().add) return null;
   return (
     <button
       type="button"
@@ -440,7 +633,7 @@ function SelectButton() {
 }
 
 function LayoutToggle() {
-  const [layout, setLayout] = usePref<'grid' | 'list'>('library.layout', 'grid');
+  const [layout, setLayout] = useOwnPref<'grid' | 'list'>('library.layout', 'grid');
   return (
     <div className="seg !p-1" role="radiogroup" aria-label="Layout">
       <button
@@ -468,7 +661,7 @@ function LayoutToggle() {
 }
 
 function BooksView({ items, scope }: { items: BookSummary[]; scope: string }) {
-  const [layout] = usePref<'grid' | 'list'>('library.layout', 'grid');
+  const [layout] = useOwnPref<'grid' | 'list'>('library.layout', 'grid');
   return (
     <BookSelectionOrder items={items} scope={scope}>
       {layout === 'list' ? (
@@ -491,7 +684,7 @@ function BooksView({ items, scope }: { items: BookSummary[]; scope: string }) {
 function ShowMoreBooks({ loading, onClick }: { loading: boolean; onClick: () => void }) {
   return (
     <div className="flex justify-center pt-2">
-      <button type="button" className="btn" disabled={loading} onClick={onClick}>
+      <button type="button" className="btn" disabled={loading} onClick={onClick} data-more-books>
         Show more
       </button>
     </div>
@@ -598,7 +791,7 @@ function AllBooks({
   total: number;
   query?: Pick<BooksQuery, 'whose' | 'sharedBy'>;
 }) {
-  const [sort, setSort] = usePref<BookSort>('library.sort', 'title');
+  const [sort, setSort] = useOwnPref<BookSort>('library.sort', 'title');
   const books = useInfiniteQuery({
     ...libraryPagesOptions(sort, query),
     placeholderData: keepPreviousData,
@@ -712,23 +905,8 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
   const library = shelf?.shared ? 'shared' : 'mine';
   const [confirm, setConfirm] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const members = useQuery({
-    queryKey: qk.books({ shelf: id, every: true }),
-    queryFn: () => everyBook({ shelf: id }),
-    enabled: adding && kind === 'shelf',
-  }).data;
-  const add = useMutation({
-    mutationFn: async (picked: BookSummary[]) => {
-      for (const b of picked) await api.addToShelf(id, b.id);
-    },
-    onSuccess: (_r, picked) => {
-      setAdding(false);
-      say(`Added ${plural(picked.length, 'book')} to ${name ?? 'the shelf'}.`);
-    },
-    onError: (e) => say(errorMessage(e)),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
-  });
+  // While choosing for a shelf, one only takes books from here.
+  const choosing = !!libraryRoute.useSearch().add;
   const del = useMutation({
     mutationFn: () => api.deleteShelf(id),
     onSuccess: () => {
@@ -743,16 +921,18 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
   // (Deleted meanwhile, or someone else's: an old address or bookmark.)
   if (kind === 'shelf' && shelves.data && !shelves.isFetching && !shelf)
     return (
-      <EmptyState
-        title="This shelf isn’t here"
-        action={
-          <Link to="/" search={{ view: 'shelves' }} className="btn btn-primary">
-            See your shelves
-          </Link>
-        }
-      >
-        It may have been deleted.
-      </EmptyState>
+      <WithSelectionBar>
+        <EmptyState
+          title="This shelf isn’t here"
+          action={
+            <Link to="/" search={{ view: 'shelves' }} className="btn btn-primary">
+              See your shelves
+            </Link>
+          }
+        >
+          It may have been deleted.
+        </EmptyState>
+      </WithSelectionBar>
     );
   return (
     <section className="flex flex-col gap-4">
@@ -802,16 +982,16 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {kind === 'shelf' && (
-            <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
-              <Plus size={18} /> Add books
-            </button>
+          {kind === 'shelf' && shelf && !choosing && (
+            <Link to="/" search={{ add: id }} className="btn btn-sm" data-choose>
+              <Plus size={18} aria-hidden /> Choose from library
+            </Link>
           )}
           <span className="flex items-center gap-2">
             <LayoutToggle />
             <SelectButton />
             {/* Only once it's known whose it is, and so what the words are. */}
-            {shelf && shelf.canChange !== false && (
+            {shelf && shelf.canChange !== false && !choosing && (
               <MenuButton label="More for this shelf" icon={<Ellipsis size={22} />}>
                 {(close) => (
                   <>
@@ -850,7 +1030,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
         <EmptyState title="No books on this shelf yet">
           {shelf?.shared
             ? 'Anyone here can add shared books, here or from a book’s ⋯ menu.'
-            : 'Add books here, or from a book’s ⋯ menu.'}
+            : 'Choose some from your library, or add one from its ⋯ menu.'}
         </EmptyState>
       )}
       {books.hasNextPage && (
@@ -890,24 +1070,11 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
         <p className="muted">{deleteShelfText(shelf ?? {})}</p>
       </Dialog>
       {kind === 'shelf' && (
-        <>
-          <ShelfNameDialog
-            shelf={{ id, name: name ?? '' }}
-            open={renaming && !!shelf}
-            onClose={() => setRenaming(false)}
-          />
-          <BookPicker
-            open={adding}
-            onClose={() => setAdding(false)}
-            title={`Add to ${name ?? 'the shelf'}`}
-            note={shelf?.shared && 'A shared shelf takes only shared books.'}
-            shared={shelf?.shared}
-            without={(members ?? items).map((b) => b.id)}
-            multiple
-            busy={add.isPending}
-            onPick={(picked) => add.mutate(picked)}
-          />
-        </>
+        <ShelfNameDialog
+          shelf={{ id, name: name ?? '' }}
+          open={renaming && !!shelf}
+          onClose={() => setRenaming(false)}
+        />
       )}
     </section>
   );
@@ -1150,10 +1317,14 @@ export function ShelfNameDialog({
 // ---------------------------------------------------------------------------------------------
 function SearchResults({ q }: { q: string }) {
   const selection = useBookSelection();
+  const { reach, narrow, ready, library } = useSearchReach();
+  const navigate = useNavigate({ from: '/' });
+  const within = JSON.stringify([q, narrow]);
   const res = useInfiniteQuery({
-    queryKey: [...qk.search(q), 'pages'],
+    queryKey: [...qk.search(q, narrow), 'pages'],
     queryFn: ({ pageParam }) =>
-      api.search({ q, limit: 30, transcripts: 'true', passageBooksOffset: pageParam }),
+      api.search({ q, limit: 30, transcripts: 'true', passageBooksOffset: pageParam, ...narrow }),
+    enabled: ready,
     initialPageParam: 0,
     getNextPageParam: (_page, pages) => {
       const next = pages.length * PASSAGE_BOOK_PAGE_SIZE;
@@ -1199,9 +1370,9 @@ function SearchResults({ q }: { q: string }) {
     });
   }, [data, pages]);
 
-  const search = { q, transcripts: 'true' as const };
+  const search = { q, transcripts: 'true' as const, ...narrow };
   const matching = useQuery({
-    queryKey: [...qk.search(q), 'selection'],
+    queryKey: [...qk.search(q, narrow), 'selection'],
     queryFn: () => api.searchBooks({ ...search, limit: 1 }),
     enabled: !!selection?.state.active && !!data && !res.isPlaceholderData,
   });
@@ -1234,10 +1405,29 @@ function SearchResults({ q }: { q: string }) {
       </>
     );
   const textTotal = data.passageTotalsByBook.reduce((s, t) => s + t.total, 0);
+  const libraryName = library ? LIBRARY_NAMES[library] : '';
   if (!data.books.length && !textTotal) {
+    const where =
+      reach === 'shelf' ? ' on this shelf' : reach === 'library' ? ` in ${libraryName}` : '';
     return (
       <>
-        <EmptyState icon={<Search size={26} />} title={`Nothing matches “${q}”`}>
+        <EmptyState
+          icon={<Search size={26} />}
+          title={`Nothing matches “${q}”${where}`}
+          action={
+            reach === 'all' ? undefined : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() =>
+                  void navigate({ search: (s) => ({ ...s, in: 'all' }), replace: true })
+                }
+              >
+                Search everywhere
+              </button>
+            )
+          }
+        >
           Try another word, or check the spelling. Search looks in titles, authors and the text of
           your ebooks.
         </EmptyState>
@@ -1268,7 +1458,7 @@ function SearchResults({ q }: { q: string }) {
             </h2>
             <SelectButton />
           </div>
-          <BookSelectionOrder items={data.books} scope={q}>
+          <BookSelectionOrder items={data.books} scope={within}>
             <div className="-mx-4 grid lg:grid-cols-2">
               {data.books.map((b) => (
                 <BookListRow key={b.id} book={b} />
@@ -1286,13 +1476,13 @@ function SearchResults({ q }: { q: string }) {
             {!data.books.length && <SelectButton />}
           </div>
           <BookSelectionOrder
-            scope={q}
+            scope={within}
             items={groups.flatMap((group) => (group.book ? [group.book] : []))}
           >
             <div className="flex flex-col gap-4">
               {groups.map((g) => (
                 <PassageGroup
-                  key={`${q}:${g.bookId}`}
+                  key={`${within}:${g.bookId}`}
                   q={q}
                   group={g}
                   pendingSearch={res.isPlaceholderData}

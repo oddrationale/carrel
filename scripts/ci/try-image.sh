@@ -11,7 +11,7 @@ cleanup() {
   if [ "$status" != 0 ]; then
     for part in server worker; do echo "--- $part"; "$run" logs "$name-$part" 2>&1 | tail -40 || true; done
   fi
-  "$run" rm -f "$name-server" "$name-worker" "$name-db" >/dev/null 2>&1 || true
+  "$run" rm -f -v "$name-server" "$name-worker" "$name-db" >/dev/null 2>&1 || true
   "$run" network rm "$name" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT

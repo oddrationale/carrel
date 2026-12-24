@@ -88,15 +88,15 @@ export function compareBackups(before: string, after: string, root: string): Com
       .filter(Boolean)
       .map((l) => l.split('\t'));
   // It ends itself after a while, in case this process is killed before it can remove it.
-  execFileSync(
-    bin,
-    // prettier-ignore
-    ['run', '-d', '--rm', '--name', name, '-e', 'POSTGRES_USER=carrel', '-e', 'POSTGRES_PASSWORD=carrel',
-     '--entrypoint', 'timeout', 'docker.io/pgvector/pgvector:pg17', '20m', 'docker-entrypoint.sh', 'postgres',
-     '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off'],
-    { stdio: ['ignore', 'ignore', 'inherit'] },
-  );
   try {
+    execFileSync(
+      bin,
+      // prettier-ignore
+      ['run', '-d', '--rm', '--name', name, '-e', 'POSTGRES_USER=carrel', '-e', 'POSTGRES_PASSWORD=carrel',
+       '--entrypoint', 'timeout', 'docker.io/pgvector/pgvector:pg17', '20m', 'docker-entrypoint.sh', 'postgres',
+       '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off'],
+      { stdio: ['ignore', 'ignore', 'inherit'] },
+    );
     // Over TCP: while it sets itself up, Postgres listens on its socket only.
     inside([
       'sh',
@@ -194,6 +194,11 @@ export function compareBackups(before: string, after: string, root: string): Com
       differences,
     };
   } finally {
-    execFileSync(bin, ['rm', '-f', name], { stdio: 'ignore' });
+    // -v: or the volume with the restored library stays behind.
+    try {
+      execFileSync(bin, ['rm', '-f', '-v', name], { stdio: 'ignore' });
+    } catch {
+      /* Not there: it never started. What went wrong is the error to report. */
+    }
   }
 }

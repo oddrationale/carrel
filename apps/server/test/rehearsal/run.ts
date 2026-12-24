@@ -603,6 +603,8 @@ say(
 );
 const pg = await startPostgres(`carrel-dev-rehearsal-${process.pid}`, {
   minutes: 60,
+  // A small made-up library fits in memory (400 books take about 600 MB of it); a real one may not.
+  inMemory: !dump && Number(opts['made-up']) <= 400,
   settings: ['shared_buffers=512MB', 'dynamic_shared_memory_type=mmap', 'max_connections=60'],
 });
 process.on('SIGINT', () => {

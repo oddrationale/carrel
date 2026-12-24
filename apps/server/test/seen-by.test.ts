@@ -2,11 +2,19 @@
  * What the book page says about who sees a file (`editionSeenBy` in packages/shared), held against what each
  * person on the server really finds. Three people: the book's owner, someone who added files, and a reader.
  */
-import { editionSeenBy, type BookDetail, type NeedsLook } from '@carrel/shared';
+import {
+  AGREED_HEADER,
+  API_LEVEL,
+  API_LEVEL_HEADER,
+  editionSeenBy,
+  type BookDetail,
+  type NeedsLook,
+} from '@carrel/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { hideEdition, shareEdition, stopSharingBook } from '../src/services/sharing.js';
 import { addTo, gather, PEOPLE, type Added } from './added-world.js';
 import {
+  app,
   asOwner,
   ctx,
   library,
@@ -148,6 +156,44 @@ describe('which copy a “second copy” item is about', () => {
     const adders = await listed(PEOPLE[1][1]());
     expect(adders.get(theirs)).toBe(added.draft);
     expect(adders.has(mine)).toBe(false);
+  });
+
+  /** What the web does for “Remove this copy”: with the mark of the question it showed. */
+  const remove = async (editionId: string, mark: string) => {
+    const res = await app.request(`/api/v1/editions/${editionId}`, {
+      method: 'DELETE',
+      headers: {
+        authorization: `Bearer ${owner.session}`,
+        [API_LEVEL_HEADER]: String(API_LEVEL),
+        [AGREED_HEADER]: mark,
+      },
+    });
+    return { status: res.status, body: (await res.json()) as { error?: { code: string } } };
+  };
+  const question = (id: string) =>
+    asOwner('POST', '/preview', { operation: 'deleteEdition', input: { id } });
+  const editions = async (): Promise<string[]> =>
+    (await asOwner('GET', `/books/${library.book}`)).editions.map((e: { id: string }) => e.id);
+
+  it('takes the item with the copy when it is removed, and says when each was added', async () => {
+    const twin = await addTo(asOwner, library.book, 'e.epub', 'Owner’s second copy');
+    const id = await item(owner.id, twin);
+    const page: BookDetail = await asOwner('GET', `/books/${library.book}`);
+    for (const e of page.editions) expect(Date.parse(e.addedAt!)).toBeGreaterThan(0);
+    const { mark } = await question(twin);
+    expect((await remove(twin, mark)).status).toBe(200);
+    expect(await editions()).not.toContain(twin);
+    expect((await listed(asOwner)).has(id)).toBe(false);
+  });
+
+  it('doesn’t remove a copy once the other one has gone since the question', async () => {
+    const twin = await addTo(asOwner, library.book, 'e.epub', 'Owner’s second copy');
+    await item(owner.id, twin);
+    const { mark } = await question(twin);
+    await asOwner('DELETE', `/editions/${library.ebook}`);
+    const answer = await remove(twin, mark);
+    expect([answer.status, answer.body.error?.code]).toEqual([409, 'changed']);
+    expect(await editions()).toContain(twin);
   });
 });
 

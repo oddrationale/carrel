@@ -119,14 +119,14 @@ async function open(
     alone = false,
     shown = book,
     needs = [],
-    settled = false,
+    deletes = [],
     ...options
   }: BrowserContextOptions & {
     alone?: boolean;
     shown?: Record<string, unknown>;
     needs?: Record<string, unknown>[];
-    /** The server says someone else dealt with it first. */
-    settled?: boolean;
+    /** What the server answers to each removal in turn; after those, that it's done. */
+    deletes?: ('changed' | 'gone')[];
   } = {},
 ) {
   const context = await browser.newContext({
@@ -136,6 +136,7 @@ async function open(
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
   const sent: Sent[] = [];
+  const answers = [...deletes];
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
@@ -160,10 +161,14 @@ async function open(
     if (pathname.endsWith(`/books/${id(11)}`))
       return json({ ...shown, id: id(11), shared: false, editions: [edition(70, { ...audio })] });
     if (pathname.endsWith('/needs-a-look')) return json({ items: needs });
-    if (pathname.includes('/needs-a-look/'))
-      return settled
-        ? json({ error: { code: 'settled', message: 'This was settled already.' } }, 409)
-        : json({ ok: true });
+    if (pathname.includes('/needs-a-look/')) return json({ ok: true });
+    if (request.method() === 'DELETE') {
+      const answer = answers.shift();
+      if (answer === 'changed')
+        return json({ error: { code: 'changed', message: 'Words for an agent.' } }, 409);
+      if (answer === 'gone') return json({ error: { code: 'not_found', message: 'Gone.' } }, 404);
+      return json({ ok: true });
+    }
     if (pathname.endsWith('/preview')) return json({ ask: true, mark: 'mark-1', effects });
     if (pathname.includes('/editions/')) return json({ ok: true });
     if (pathname.endsWith('/jobs')) return json({ items: [] });
@@ -218,6 +223,23 @@ test('on a private book everything is one’s own, and with nobody else nothing 
   }
 }, 30_000);
 
+test('removing a file on the book page sends the mark too', async () => {
+  const { page, sent, close } = await open(`/books/${id(10)}`);
+  try {
+    await page.getByRole('button', { name: 'More for Made-up maps' }).click();
+    await page.getByRole('menuitem', { name: 'Remove…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remove this edition?' });
+    await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    expect(sent.map((s) => [s.method, s.agreed])).toEqual([
+      ['POST', undefined],
+      ['DELETE', 'mark-1'],
+    ]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
 test('making a file its own book asks first, and says what others lose', async () => {
   const { page, sent, close } = await open(`/books/${id(10)}`, {
     viewport: { width: 360, height: 740 },
@@ -250,7 +272,9 @@ const look = (over: Record<string, unknown>) => ({
 });
 
 test('merging shows both books and waits for a yes', async () => {
+  const shown = { ...book };
   const { page, sent, close } = await open('/settings/sources', {
+    shown: shown,
     needs: [
       look({
         kind: 'uncertain_match',
@@ -261,10 +285,14 @@ test('merging shows both books and waits for a yes', async () => {
     ],
   });
   try {
+    await page.getByRole('button', { name: 'Merge…' }).waitFor();
+    await page.waitForLoadState('networkidle');
+    // Shared since the row was drawn: the question is about the book as it is now.
+    shown.title = 'A Renamed Voyage';
     await page.getByRole('button', { name: 'Merge…' }).click();
     const dialog = page.getByRole('dialog', { name: 'Merge these two books?' });
-    await dialog.getByRole('region', { name: 'Stays: A Made-up Voyage' }).waitFor();
-    await dialog.getByRole('region', { name: 'Goes into it: A Made-up Voyage' }).waitFor();
+    await dialog.getByRole('region', { name: 'Stays: A Renamed Voyage' }).waitFor();
+    await dialog.getByRole('region', { name: 'Goes into it: A Renamed Voyage' }).waitFor();
     // Two books of one title are told apart, and no undo is promised.
     expect(await dialog.getByTestId('merge-sharing').innerText()).toContain('the other one');
     await dialog.getByText(/There is no undo/).waitFor();
@@ -279,34 +307,85 @@ test('merging shows both books and waits for a yes', async () => {
 
 const second = {
   ...book,
-  editions: [edition(40), edition(44)],
+  editions: [
+    edition(40, { addedAt: '2026-01-02T10:00:00.000Z' }),
+    edition(44, { addedAt: '2026-03-04T10:00:00.000Z' }),
+  ],
   derived: [],
 };
 const duplicate = look({ kind: 'duplicate', reason: 'Looks like a second copy' });
+const copies = { ...duplicate, editionId: id(44) };
+const paths = (sent: Sent[]) => sent.map((s) => `${s.method} ${s.path.split('/api/v1')[1]}`);
 
-test('a second copy is removed by name, not merged', async () => {
+test('a second copy is removed by name, with the mark of what was agreed to', async () => {
   const { page, sent, close } = await open('/settings/sources', {
     shown: second,
-    needs: [{ ...duplicate, editionId: id(44) }],
-    settled: true,
+    needs: [copies],
+    deletes: ['changed'],
   });
   try {
     expect(await page.getByRole('button', { name: 'Merge…' }).count()).toBe(0);
     await page.getByRole('button', { name: 'Remove this copy…' }).click();
     const dialog = page.getByRole('dialog', { name: 'Remove this copy?' });
-    await dialog.getByText('The other copy stays: voyage-40.epub').waitFor();
-    await dialog.getByText('This can’t be undone.').waitFor();
+    // The same is said of the one that goes and the one that stays.
+    await dialog.getByText(/This copy: voyage-44\.epub \(1\.9 MB\), added .*March.*2026/).waitFor();
+    await dialog
+      .getByText(/The other copy stays: voyage-40\.epub \(1\.9 MB\), added .*January.*2026/)
+      .waitFor();
+    const remove = dialog.getByRole('button', { name: 'Remove this copy' });
+    await remove.click();
+    // It changed since: nothing went, and the question is asked again.
+    await page.getByText(/nothing was removed/).waitFor();
+    await remove.click();
+    await page.getByText('Removed the second copy.').waitFor();
+    await dialog.waitFor({ state: 'detached' });
+  } finally {
+    await close();
+  }
+  expect(paths(sent)).toEqual([
+    'POST /preview',
+    `DELETE /editions/${id(44)}`,
+    'POST /preview',
+    `DELETE /editions/${id(44)}`,
+  ]);
+  expect(sent.filter((s) => s.method === 'DELETE').map((s) => s.agreed)).toEqual([
+    'mark-1',
+    'mark-1',
+  ]);
+}, 30_000);
+
+test('a copy that someone else removed first is said calmly', async () => {
+  const { page, close } = await open('/settings/sources', {
+    shown: second,
+    needs: [copies],
+    deletes: ['gone'],
+  });
+  try {
+    await page.getByRole('button', { name: 'Remove this copy…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remove this copy?' });
     await dialog.getByRole('button', { name: 'Remove this copy' }).click();
-    // Someone else got there first.
     await page.getByText('That was dealt with already.').waitFor();
     await dialog.waitFor({ state: 'detached' });
   } finally {
     await close();
   }
-  expect(sent.map((s) => s.path.split('/api/v1')[1])).toEqual([
-    '/preview',
-    `/needs-a-look/${id(80)}`,
-  ]);
+}, 30_000);
+
+test('nothing is offered when the other copy has gone since the row was drawn', async () => {
+  const shown = { ...second };
+  const { page, sent, close } = await open('/settings/sources', { shown, needs: [copies] });
+  try {
+    await page.getByRole('button', { name: 'Remove this copy…' }).waitFor();
+    await page.waitForLoadState('networkidle');
+    shown.editions = second.editions.slice(1);
+    await page.getByRole('button', { name: 'Remove this copy…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remove this copy?' });
+    await dialog.getByText(/there is no second copy to remove/).waitFor();
+    expect(await dialog.getByRole('button', { name: 'Remove this copy' }).count()).toBe(0);
+  } finally {
+    await close();
+  }
+  expect(paths(sent)).toEqual(['POST /preview']);
 }, 30_000);
 
 test('when the server doesn’t say which copy, the book is opened instead', async () => {

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { effectWords } from '@carrel/shared';
-import { api, errorMessage } from '../lib/api';
+import { api, ApiError, errorMessage } from '../lib/api';
 import { Dialog } from './Dialog';
 import { Spinner } from './ui';
 
@@ -14,6 +14,12 @@ export const removalPreview = (editionId: string | undefined) => ({
   gcTime: 0,
 });
 
+/** Why a removal didn't happen, for the person: the server's own words for `changed` are for agents. */
+export const removalError = (error: unknown) =>
+  error instanceof ApiError && error.code === 'changed'
+    ? 'It changed while you were looking, so nothing was removed. Look again.'
+    : errorMessage(error);
+
 /**
  * Asks before a file is deleted for good. What goes with it, and who else loses it, is the server's to say
  * (`POST /preview`), in the same words that agents get.
@@ -25,6 +31,7 @@ export function RemoveEditionDialog({
   remove,
   children,
   unavailable,
+  problem,
   busy,
   onRemove,
   onClose,
@@ -37,6 +44,8 @@ export function RemoveEditionDialog({
   children?: ReactNode;
   /** Why there is nothing to remove, in place of the question */
   unavailable?: string | undefined;
+  /** Why the last try didn't remove anything. Said here: a snackbar isn't drawn over a dialog. */
+  problem?: string | undefined;
   busy: boolean;
   onRemove: (mark: string) => void;
   onClose: () => void;
@@ -77,6 +86,11 @@ export function RemoveEditionDialog({
             </p>
           ))}
           {children}
+          {problem && (
+            <p className="text-body text-warning" role="alert">
+              {problem}
+            </p>
+          )}
         </div>
       ) : preview.isError ? (
         <p className="text-body" role="alert">

@@ -130,6 +130,8 @@ export const Edition = z.object({
   bookId: z.string().optional(),
   /** Addition: page count for PDFs. */
   pageCount: z.number().optional(),
+  /** Addition: when this edition was added, which tells two copies of a file apart. */
+  addedAt: isoTime.optional(),
   /** Addition: present on AI-narrated audiobooks ("AI narration · <voiceName>"). */
   narration: EditionNarration.optional(),
   /** Addition: where this edition came from. */

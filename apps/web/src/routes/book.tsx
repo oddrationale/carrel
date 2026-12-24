@@ -71,7 +71,7 @@ import { pickEbook, readable } from '../lib/editions';
 import { readerRoute } from '../router';
 import { SharedMark } from '../components/SharedMark';
 import { WhoSees } from '../components/WhoSees';
-import { RemoveEditionDialog } from '../components/RemoveEditionDialog';
+import { removalError, RemoveEditionDialog } from '../components/RemoveEditionDialog';
 import { libraryHomeOptions } from '../lib/library-queries';
 import { ShelfNameDialog } from './library';
 import { goesPast } from './notes';
@@ -783,7 +783,11 @@ function EditionFormat({
         },
       );
     },
-    onError: (e) => say(errorMessage(e)),
+    onError: (e) => {
+      // (Closed first: a snackbar isn't drawn over a dialog.)
+      setAsking(false);
+      say(errorMessage(e));
+    },
   });
   const openIt = () => {
     if (edition.kind === 'ebook')
@@ -1085,11 +1089,8 @@ function RemoveBookEdition({
       void qc.invalidateQueries({ queryKey: ['library'] });
       say(`Removed ${editionName(e)}.`);
     },
-    onError: (e) => {
-      // It's something else by now: the question is asked again as things are.
-      void qc.invalidateQueries({ queryKey: ['preview'] });
-      say(errorMessage(e));
-    },
+    // It's something else by now: the question is asked again as things are.
+    onError: () => void qc.invalidateQueries({ queryKey: ['preview'] }),
   });
   return (
     <RemoveEditionDialog
@@ -1098,8 +1099,12 @@ function RemoveBookEdition({
       keep="Keep it"
       remove="Remove"
       busy={remove.isPending}
+      problem={remove.error ? removalError(remove.error) : undefined}
       onRemove={(mark) => edition && remove.mutate({ e: edition, mark })}
-      onClose={onClose}
+      onClose={() => {
+        remove.reset();
+        onClose();
+      }}
     />
   );
 }

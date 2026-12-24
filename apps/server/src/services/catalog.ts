@@ -14,6 +14,7 @@ import {
   canChangeShelf,
   canSeeBook,
   canSeeShelf,
+  editionInLibrary,
   changeBook,
   changeShelf,
   holdBook,
@@ -391,21 +392,15 @@ interface NeedsRow {
   created_at: Date;
 }
 
-/** `editionId`: the second copy that merging would delete. */
+/** `editionId`: the second copy that merging would delete, named only if the person can open it. */
 export type OpenLook = NeedsLook & { editionId?: string };
 
-export async function listNeedsLook(ctx: PersonCtx): Promise<NeedsLook[]> {
-  return (await openLooks(ctx)).map((look) => {
-    const { editionId: _editionId, ...n } = look;
-    return n;
-  });
-}
-
-export async function openLooks(ctx: PersonCtx): Promise<OpenLook[]> {
-  const rows = await ctx.sql<
-    NeedsRow[]
-  >`select * from needs_look n where n.status = 'open' and ${ownNeedsLook(ctx, 'n')}
-    and ${notAboutTrashed(ctx.sql)} order by n.created_at desc`;
+export async function listNeedsLook(ctx: PersonCtx): Promise<OpenLook[]> {
+  const rows = await ctx.sql<(NeedsRow & { shown_edition_id: string | null })[]>`
+    select n.*,
+      (select e.id from editions e where e.id = n.edition_id and ${editionInLibrary(ctx, 'e')}) as shown_edition_id
+    from needs_look n where n.status = 'open' and ${ownNeedsLook(ctx, 'n')}
+      and ${notAboutTrashed(ctx.sql)} order by n.created_at desc`;
   return rows.map((r) => {
     const n: OpenLook = {
       id: r.id,
@@ -416,7 +411,7 @@ export async function openLooks(ctx: PersonCtx): Promise<OpenLook[]> {
       createdAt: r.created_at.toISOString(),
     };
     if (r.book_id) n.bookId = r.book_id;
-    if (r.edition_id) n.editionId = r.edition_id;
+    if (r.shown_edition_id) n.editionId = r.shown_edition_id;
     if (r.candidate_book_id) n.candidateBookId = r.candidate_book_id;
     if (r.action) n.action = r.action;
     if (r.caption) n.caption = r.caption;

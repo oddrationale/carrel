@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
@@ -21,6 +21,7 @@ import {
   type NeedsLook,
   type PersonOnServer,
   type Source,
+  type Edition,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
@@ -29,8 +30,13 @@ import { MenuButton } from '../components/Menu';
 import { SendBooks } from '../components/SendBooks';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, ProgressBar, Spinner } from '../components/ui';
-import { RemoveEditionDialog } from '../components/RemoveEditionDialog';
-import { ago, authorLine, bytes, plural } from '../lib/format';
+import {
+  removalError,
+  removalPreview,
+  RemoveEditionDialog,
+} from '../components/RemoveEditionDialog';
+import { audio } from '../audio/engine';
+import { ago, authorLine, bytes, dateAndTime, pct, plural } from '../lib/format';
 import { libraryHomeOptions } from '../lib/library-queries';
 import { useRunsServer } from '../lib/me';
 
@@ -360,47 +366,55 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
     staleTime: 60_000,
   });
   const [asking, setAsking] = useState<'merge' | 'remove' | null>(null);
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: qk.needs });
+    void qc.invalidateQueries({ queryKey: ['library'] });
+  };
+  /** Someone or something else was here first: an agent, another device. */
+  const dealtWith = () => {
+    setAsking(null);
+    say('That was dealt with already.');
+    refresh();
+  };
+  const isGone = (e: unknown) =>
+    e instanceof ApiError && (e.code === 'settled' || e.status === 404);
   const act = useMutation({
     mutationFn: (action: 'merge' | 'dismiss') => api.resolveNeedsALook(item.id, action),
     onSuccess: (_r, action) => {
       setAsking(null);
-      void qc.invalidateQueries({ queryKey: qk.needs });
-      void qc.invalidateQueries({ queryKey: ['library'] });
+      refresh();
       say(
         action === 'dismiss'
           ? 'Dismissed. It stays in your library as it is.'
-          : item.kind === 'duplicate'
-            ? 'Removed the second copy.'
-            : `Merged into ${candidate.data?.title ?? item.title}.`,
+          : `Merged into ${candidate.data?.title ?? item.title}.`,
       );
     },
-    onError: (e) => {
-      // Someone or something else was here first: an agent, another device.
-      if (e instanceof ApiError && (e.code === 'settled' || e.status === 404)) {
-        setAsking(null);
-        say('That was dealt with already.');
-      } else {
+    onError: (e, action) => {
+      if (isGone(e)) return dealtWith();
+      // (While it asks, the dialog says why it didn't work.)
+      if (action === 'dismiss')
         say(e instanceof ApiError ? errorMessage(e) : 'That didn’t work. Try again.');
-        // The question stays open, so it is asked about again.
-        void qc.invalidateQueries({ queryKey: ['preview'] });
-      }
-      void qc.invalidateQueries({ queryKey: qk.needs });
+      refresh();
+    },
+  });
+  // The copy itself is removed, with the mark of what was agreed to: it doesn't go if anything is different by
+  // then, such as the other copy. Its row here goes with it.
+  const removeCopy = useMutation({
+    mutationFn: (mark: string) => api.removeEdition(item.editionId!, mark),
+    onSuccess: () => {
+      setAsking(null);
+      if (audio.getSnapshot().editionId === item.editionId) audio.close();
+      refresh();
+      say('Removed the second copy.');
+    },
+    onError: (e) => {
+      if (isGone(e)) return dealtWith();
+      // The question stays open, so it is asked again as things are.
+      void qc.invalidateQueries({ queryKey: ['preview'] });
+      refresh();
     },
   });
   const removes = item.action === 'merge' && item.kind === 'duplicate';
-  const copy = book.data?.editions.find((e) => e.id === item.editionId);
-  // The copy that stays is of the same kind and format, and came with the book.
-  const stays =
-    book.data?.editions.filter(
-      (e) =>
-        copy &&
-        e.id !== copy.id &&
-        e.kind === copy.kind &&
-        e.format === copy.format &&
-        !e.extent &&
-        !e.addedBy &&
-        !e.yours,
-    ) ?? [];
   return (
     <div
       className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:flex-nowrap"
@@ -442,7 +456,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
               type="button"
               className="btn btn-sm btn-text"
               onClick={() => setAsking('remove')}
-              disabled={act.isPending || !book.data}
+              disabled={removeCopy.isPending}
             >
               Remove this copy…
             </button>
@@ -467,58 +481,63 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
           Dismiss
         </button>
       </div>
-      {asking === 'merge' && (
+      {asking === 'merge' && item.bookId && item.candidateBookId && (
         <MergeDialog
-          from={book}
-          into={candidate}
+          fromId={item.bookId}
+          intoId={item.candidateBookId}
           busy={act.isPending}
+          problem={act.error && act.variables === 'merge' ? errorMessage(act.error) : undefined}
           onMerge={() => act.mutate('merge')}
-          onClose={() => setAsking(null)}
+          onClose={() => {
+            act.reset();
+            setAsking(null);
+          }}
         />
       )}
-      {asking === 'remove' && (
-        <RemoveEditionDialog
+      {asking === 'remove' && item.bookId && item.editionId && (
+        <RemoveCopyDialog
+          bookId={item.bookId}
           editionId={item.editionId}
-          title="Remove this copy?"
-          keep="Cancel"
-          remove="Remove this copy"
-          unavailable={
-            !copy
-              ? 'That copy isn’t in this book any more.'
-              : !stays.length
-                ? 'The other copy isn’t in this book any more, so there is no second copy to remove.'
-                : undefined
-          }
-          busy={act.isPending}
-          onRemove={() => act.mutate('merge')}
-          onClose={() => setAsking(null)}
-        >
-          <p className="text-body font-medium">
-            The other copy stays:{' '}
-            {stays
-              .map((e) => `${e.files[0]?.name ?? editionName(e)} (${bytes(e.sizeBytes)})`)
-              .join(', ')}
-            .
-          </p>
-        </RemoveEditionDialog>
+          busy={removeCopy.isPending}
+          problem={removeCopy.error ? removalError(removeCopy.error) : undefined}
+          onRemove={(mark) => removeCopy.mutate(mark)}
+          onClose={() => {
+            removeCopy.reset();
+            setAsking(null);
+          }}
+        />
       )}
     </div>
   );
 }
 
+/** A book as it is now, not as the row behind a dialog last saw it. */
+const useBookNow = (id: string) =>
+  useQuery({
+    queryKey: [...qk.book(id), 'merge'],
+    queryFn: () => api.book(id),
+    retry: false,
+    gcTime: 0,
+  });
+
 function MergeDialog({
-  from,
-  into,
+  fromId,
+  intoId,
   busy,
+  problem,
   onMerge,
   onClose,
 }: {
-  from: UseQueryResult<BookDetail>;
-  into: UseQueryResult<BookDetail>;
+  fromId: string;
+  intoId: string;
   busy: boolean;
+  problem: string | undefined;
   onMerge: () => void;
   onClose: () => void;
 }) {
+  // What it says about who will see the book comes from these, so both are read again.
+  const from = useBookNow(fromId);
+  const into = useBookNow(intoId);
   const home = useQuery(libraryHomeOptions);
   const both = from.data && into.data ? { from: from.data, into: into.data } : undefined;
   return (
@@ -537,7 +556,7 @@ function MergeDialog({
             type="button"
             className="btn btn-primary"
             onClick={onMerge}
-            disabled={!both || busy}
+            disabled={!both || from.isFetching || into.isFetching || busy}
           >
             Merge
           </button>
@@ -572,6 +591,11 @@ function MergeDialog({
               ? 'The read-along you have stays.'
               : 'Merging doesn’t make a read-along.'}
           </p>
+          {problem && (
+            <p className="text-body text-warning" role="alert">
+              {problem}
+            </p>
+          )}
         </div>
       ) : from.isError || into.isError ? (
         <p className="text-body" role="alert">
@@ -581,6 +605,89 @@ function MergeDialog({
         <PageLoading />
       )}
     </Dialog>
+  );
+}
+
+/** What tells two copies of a file apart, said the same way of both. */
+function copyLine(e: Edition): string {
+  const parts = [
+    `${e.files[0]?.name ?? editionName(e)} (${bytes(e.sizeBytes)})`,
+    e.addedAt && `added ${dateAndTime(e.addedAt)}`,
+    e.progress && `you’re ${pct(e.progress.fraction)}% in`,
+  ];
+  return parts.filter(Boolean).join(', ');
+}
+
+/** Asks before the second copy of a file is deleted, naming it and the one that stays. */
+function RemoveCopyDialog({
+  bookId,
+  editionId,
+  busy,
+  problem,
+  onRemove,
+  onClose,
+}: {
+  bookId: string;
+  editionId: string;
+  busy: boolean;
+  problem: string | undefined;
+  onRemove: (mark: string) => void;
+  onClose: () => void;
+}) {
+  const preview = useQuery(removalPreview(editionId));
+  // Read after the question, so that whatever changes from here on changes the mark too, and the server says so.
+  const book = useQuery({
+    queryKey: [...qk.book(bookId), 'copies', preview.data?.mark],
+    queryFn: () => api.book(bookId),
+    enabled: !!preview.data,
+    retry: false,
+    gcTime: 0,
+  });
+  const copy = book.data?.editions.find((e) => e.id === editionId);
+  // The copy that stays is of the same kind and format, and came with the book.
+  const stays =
+    book.data?.editions.filter(
+      (e) =>
+        copy &&
+        e.id !== copy.id &&
+        e.kind === copy.kind &&
+        e.format === copy.format &&
+        !e.extent &&
+        !e.addedBy &&
+        !e.yours,
+    ) ?? [];
+  const gone = preview.error instanceof ApiError && preview.error.status === 404;
+  return (
+    <RemoveEditionDialog
+      editionId={editionId}
+      title="Remove this copy?"
+      keep="Cancel"
+      remove="Remove this copy"
+      unavailable={
+        gone || (book.data && !copy)
+          ? 'That copy isn’t in this book any more.'
+          : book.data && !stays.length
+            ? 'The other copy isn’t in this book any more, so there is no second copy to remove.'
+            : book.isError
+              ? `The book couldn’t be loaded. ${errorMessage(book.error)}`
+              : undefined
+      }
+      busy={busy || !book.data || book.isFetching}
+      problem={problem}
+      onRemove={onRemove}
+      onClose={onClose}
+    >
+      {copy && (
+        <div className="flex flex-col gap-1 break-words">
+          <p className="text-body">This copy: {copyLine(copy)}.</p>
+          {stays.map((e) => (
+            <p key={e.id} className="text-body font-medium">
+              The other copy stays: {copyLine(e)}.
+            </p>
+          ))}
+        </div>
+      )}
+    </RemoveEditionDialog>
   );
 }
 

@@ -4,9 +4,11 @@ import {
   searchBooksHeading,
   type BookSummary,
   type CarrelClient,
+  type LibraryLists,
   type LibrarySearch,
   type Passage,
-  type SearchQuery,
+  type SearchedPart,
+  type Series,
 } from '@carrel/client';
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
@@ -158,10 +160,7 @@ function BookPassages({
 }
 
 /** What of the library is searched: a shelf, a library, and what the filters leave of it. */
-export type Narrow = Pick<
-  SearchQuery,
-  'shelf' | 'whose' | 'sharedBy' | 'has' | 'lacks' | 'audience'
->;
+export type Narrow = SearchedPart;
 
 export function useLibrarySearch(q: string, narrow: Narrow) {
   const { client } = useSession();
@@ -186,6 +185,105 @@ export function useLibrarySearch(q: string, narrow: Narrow) {
     enabled: !!q,
     placeholderData: keepPreviousData,
   });
+}
+
+/** What was found by its title, authors or series. */
+function FoundByName({
+  series,
+  books,
+  count,
+  search,
+}: {
+  series: Series[];
+  books: BookSummary[];
+  /** All that were found, where these are only the first. */
+  count: number;
+  /** Its filters go along to a series. */
+  search: LibrarySearch;
+}) {
+  return (
+    <>
+      {series.length ? (
+        <>
+          <GroupLabel>Series</GroupLabel>
+          {series.map((s) => (
+            <ListRow
+              key={s.name}
+              title={s.name}
+              caption={plural(s.bookCount, 'book')}
+              chevron
+              onPress={() => openSeries(s.name, search)}
+            />
+          ))}
+        </>
+      ) : null}
+      {books.length ? (
+        <>
+          <View className="flex-row items-end pr-1">
+            <View className="flex-1">
+              <GroupLabel>{searchBooksHeading(books.length, count)}</GroupLabel>
+            </View>
+            <SelectButton />
+          </View>
+          {books.map((b) => (
+            <BookRow
+              key={b.id}
+              book={b}
+              // (Its series may be what was found, and nothing else about it.)
+              series={series.some((s) => b.series && sameSeries(s.name, b.series.name))}
+              selectable
+            />
+          ))}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+const AT_ONCE = 20;
+
+/** Without the server: what the copy of the library on this phone can find. (It needs another `key` for each search.) */
+export function PhoneSearchResults({
+  q,
+  found: { books, series },
+  search,
+}: {
+  q: string;
+  found: ReturnType<LibraryLists['search']>;
+  search: LibrarySearch;
+}) {
+  const [shown, setShown] = useState(AT_ONCE);
+  return (
+    <>
+      <Text variant="caption" muted className="px-4 pt-2">
+        Only titles, authors and series are searched now. Searching inside books needs your server.
+      </Text>
+      {books.length ? null : (
+        <View className="gap-1 px-4 pt-6">
+          <Text variant="heading">No title, author or series matches “{q}”</Text>
+          <Text variant="caption" muted>
+            Check the spelling, or try fewer words.
+          </Text>
+        </View>
+      )}
+      <FoundByName
+        series={series.slice(0, 5)}
+        books={books.slice(0, shown)}
+        count={books.length}
+        search={search}
+      />
+      {books.length > shown ? (
+        <View className="px-4">
+          <Button
+            size="sm"
+            variant="text"
+            label="Show more books"
+            onPress={() => setShown(shown + AT_ONCE)}
+          />
+        </View>
+      ) : null}
+    </>
+  );
 }
 
 export function SearchResults({
@@ -254,39 +352,7 @@ export function SearchResults({
   }
   return (
     <View style={{ opacity: result.isPlaceholderData ? 0.7 : 1 }}>
-      {series.length ? (
-        <>
-          <GroupLabel>Series</GroupLabel>
-          {series.map((s) => (
-            <ListRow
-              key={s.name}
-              title={s.name}
-              caption={plural(s.bookCount, 'book')}
-              chevron
-              onPress={() => openSeries(s.name, search)}
-            />
-          ))}
-        </>
-      ) : null}
-      {data.books.length ? (
-        <>
-          <View className="flex-row items-end pr-1">
-            <View className="flex-1">
-              <GroupLabel>{searchBooksHeading(data.books.length, count)}</GroupLabel>
-            </View>
-            <SelectButton />
-          </View>
-          {data.books.map((b) => (
-            <BookRow
-              key={b.id}
-              book={b}
-              // (Its series may be what was found, and nothing else about it.)
-              series={series.some((s) => b.series && sameSeries(s.name, b.series.name))}
-              selectable
-            />
-          ))}
-        </>
-      ) : null}
+      <FoundByName series={series} books={data.books} count={count} search={search} />
       {groups.length ? (
         <>
           <View className="flex-row items-end pr-1">

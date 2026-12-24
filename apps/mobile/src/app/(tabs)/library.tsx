@@ -62,7 +62,12 @@ import { HelpedNote } from '@/components/HelpedNote';
 import { Icon } from '@/components/Icon';
 import { LibrariesSheet, useLibraries } from '@/components/LibrariesSheet';
 import { LibraryFoot } from '@/components/LibraryNote';
-import { SearchResults, useLibrarySearch, type Narrow } from '@/components/LibrarySearch';
+import {
+  PhoneSearchResults,
+  SearchResults,
+  useLibrarySearch,
+  type Narrow,
+} from '@/components/LibrarySearch';
 import { PhoneBooks } from '@/components/PhoneBooks';
 import { SaveViewButton, useDeleteView, useKeepViews, ViewMenu } from '@/components/SavedViews';
 import { SearchField } from '@/components/SearchField';
@@ -256,8 +261,8 @@ function Library() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [filtering, setFiltering] = useState(false);
 
-  // Carrel doesn't open on a shelf that has been deleted since. Nor on a search that has nobody to ask: that is
-  // offered again when it can be answered.
+  // Carrel doesn't open on a shelf that has been deleted since. Nor on a search that nobody can answer, not even the
+  // copy of the library on this phone: that is offered again later.
   const [opened, setOpened] = useState<LibrarySearch | undefined>(() =>
     isFrontPage(search) && !view.at.inBooks ? undefined : search,
   );
@@ -267,8 +272,8 @@ function Library() {
     if (!opened) return;
     // (A saved view of it stays, and says that the shelf has gone.)
     if (shelfGone && !opened.saved) phone.view.go({});
-    else if (opened.q && away) phone.view.postpone();
-  }, [opened, shelfGone, away, phone]);
+    else if (opened.q && away && !lists) phone.view.postpone();
+  }, [opened, shelfGone, away, lists, phone]);
 
   const others = data?.hasOtherPeople;
   useEffect(() => {
@@ -302,19 +307,27 @@ function Library() {
   const narrow: Narrow = lists
     ? { ...searchedPlace, ...filterQuery(search, me, searchedPlace.whose) }
     : {};
-  const result = useLibrarySearch(q, narrow);
+  // Without the server, the copy on this phone is searched: it knows titles, authors and series.
+  const local = away && lists;
+  const scope = JSON.stringify(narrow);
+  const onlyHere = useMemo(
+    () => (local && q ? local.search(q, JSON.parse(scope) as Narrow) : undefined),
+    [local, q, scope],
+  );
+  const result = useLibrarySearch(local ? '' : q, narrow);
   const found = result.data?.pages[0];
   const everywhere = { ...narrow, q, transcripts: 'true' as const };
   const matching = useQuery({
     queryKey: [key, 'search', q, narrow, 'selection'],
     queryFn: () => client.searchBooks({ ...everywhere, limit: 1 }),
-    enabled: !!q && !!selection?.state.active && !!found && !result.isPlaceholderData,
+    enabled: !!q && !local && !!selection?.state.active && !!found && !result.isPlaceholderData,
     retry: (count, error) =>
       count < 1 && !(error instanceof ApiError && error.code === 'server_too_old'),
   });
   const older = matching.error instanceof ApiError && matching.error.code === 'server_too_old';
   const legacyIds = older && found ? searchResultIds(found) : undefined;
-  const count = result.isPlaceholderData ? 0 : (matching.data?.total ?? legacyIds?.size ?? 0);
+  const asked = result.isPlaceholderData ? 0 : (matching.data?.total ?? legacyIds?.size ?? 0);
+  const count = local ? (onlyHere?.books.length ?? 0) : asked;
 
   // ----- The books
   const filtered = !!lists && isFiltered(search);
@@ -342,8 +355,8 @@ function Library() {
     const frame = requestAnimationFrame(() => setTopFirst(false));
     return () => cancelAnimationFrame(frame);
   }, []);
-  const asked = useBookList(query, !!data && !topFirst);
-  const { list: books, setMoving } = useStill(asked);
+  const listed = useBookList(query, !!data && !topFirst);
+  const { list: books, setMoving } = useStill(listed);
 
   const authors = useMemo(() => (author ? lists?.authors().items : undefined), [author, lists]);
   const allSeries = useSeriesList();
@@ -430,7 +443,7 @@ function Library() {
 
   let header: ReactElement;
   let shows = false;
-  if (text.trim() && away)
+  if (text.trim() && away && !local)
     header = (
       <View className="gap-1 px-4 pt-4">
         <Text variant="heading">Search needs a connection</Text>
@@ -450,8 +463,12 @@ function Library() {
           />
         ) : null}
         {lists ? <FilterChips search={search} onChange={change} /> : null}
-        {q ? <SearchResults q={q} result={result} count={count} search={search} /> : null}
-        {matching.isError && !older ? (
+        {onlyHere ? (
+          <PhoneSearchResults key={`${q} ${scope}`} q={q} found={onlyHere} search={search} />
+        ) : q && !local ? (
+          <SearchResults q={q} result={result} count={count} search={search} />
+        ) : null}
+        {matching.isError && !older && !local ? (
           <Button
             size="sm"
             variant="text"
@@ -617,7 +634,7 @@ function Library() {
         <BookGrid
           key={view.visit}
           books={shows ? books : null}
-          onShown={asked.onShown}
+          onShown={listed.onShown}
           setMoving={setMoving}
           layout={view.layout}
           header={header}
@@ -679,7 +696,9 @@ function Library() {
           <SearchField
             value={text}
             onChange={phone.view.type}
-            placeholder="Search books, authors and text"
+            placeholder={
+              local ? 'Search titles, authors and series' : 'Search books, authors and text'
+            }
           />
         </LibraryTop>
       </View>
@@ -689,9 +708,10 @@ function Library() {
       <BookSelectionBar
         total={text.trim() ? count : shows && !books.waiting ? books.total : 0}
         shelf={text.trim() ? undefined : thisShelf}
-        allNote={text.trim() ? SEARCH_SELECT_ALL_NOTE : undefined}
+        allNote={text.trim() && !local ? SEARCH_SELECT_ALL_NOTE : undefined}
         all={async (current) => {
           if (!text.trim()) return books.all(current);
+          if (local) return onlyHere?.books ?? [];
           if (legacyIds)
             return (
               await loadBookPages((offset, limit) => client.books({ offset, limit }), current)

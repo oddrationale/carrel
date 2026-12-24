@@ -106,9 +106,12 @@ describe('the trash', () => {
     expect(words).toContain(othersKeep(1).slice(1));
     await agreed('move_to_trash', both);
     expect(await titles(asOther)).toEqual([]);
-    const { summary } = await lastChange();
-    expect(summary.split('\n')[0]).toBe('Moved 2 books to the trash');
-    expect(summary.split('\n').slice(1).sort()).toEqual([DAYS, NIGHTS]);
+    // (Each is saved with its own line.)
+    const { items } = await asOwner('GET', '/access-tokens/activity');
+    expect(items.slice(0, 2).map((i: any) => i.summary)).toEqual([
+      `Moved ${NIGHTS} to the trash`,
+      `Moved ${DAYS} to the trash`,
+    ]);
 
     // Putting it back shares it again, so that is asked first, for all of them; a private book needs no question.
     const again = await asksFirst('restore_from_trash', both);

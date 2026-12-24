@@ -134,10 +134,19 @@ export async function updateBook(ctx: Ctx, id: string, req: PatchBookRequest): P
 export async function deleteBook(
   app: AppCtx,
   id: string,
-  expected?: { ownerId: string; before?: Date; check?: (tx: postgres.Sql) => Promise<void> },
+  expected?: {
+    ownerId: string;
+    before?: Date;
+    first?: (tx: postgres.Sql) => Promise<void>;
+    /** Once nothing else can change the book, and before anything goes. Fails when it may not. */
+    check?: (tx: postgres.Sql) => Promise<void>;
+    /** When it's gone, and before that is saved */
+    last?: (tx: postgres.Sql) => Promise<void>;
+  },
 ): Promise<void> {
   const { sql } = app;
   const [book, kept] = await movingFiles(app, async (tx, moves) => {
+    await expected?.first?.(tx);
     const book = (await lockBooks(tx, id)).get(id);
     // (It may have been restored just now.)
     if (!book?.deleted_at) throw notFound('That book isn’t in the trash.');
@@ -162,6 +171,7 @@ export async function deleteBook(
     await tx`insert into removed_folders (folder) values (${book.folder}) on conflict do nothing`;
     await tx`delete from books where id = ${id}::uuid`;
     await forgetAuthors(tx);
+    await expected?.last?.(tx);
     return [book, kept] as const;
   });
   // (What can't be cleared now is tried again each day: leaving.ts.)

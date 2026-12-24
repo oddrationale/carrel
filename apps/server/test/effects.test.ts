@@ -56,8 +56,9 @@ async function ask(
   });
   return { status: res.status, body: await res.json() };
 }
-const preview = (id: string, bearer = owner.writeToken) =>
-  ask(bearer, 'POST', '/preview', { body: { operation: 'deleteEdition', input: { id } } });
+const previewOf = (operation: string, id: string, bearer = owner.writeToken) =>
+  ask(bearer, 'POST', '/preview', { body: { operation, input: { id } } });
+const preview = (id: string, bearer = owner.writeToken) => previewOf('deleteEdition', id, bearer);
 const remove = (id: string, mark?: string, bearer = owner.writeToken) =>
   ask(bearer, 'DELETE', `/editions/${id}`, { mark });
 const rows = async () => {
@@ -265,6 +266,135 @@ it('Carrel itself never does it unasked', async () => {
   const job = forPerson(ctx, { id: owner.id, role: 'owner' }, { kind: 'server', task: 'job' });
   await expect(removeEdition(job, library.extra)).rejects.toThrow('has to be asked about');
   expect(await isThere(library.extra)).toBe(true);
+});
+
+// The same for each of the others, by a token.
+const replaced = () => ctx.sql`
+  insert into files (edition_id, name, rel_path, size_bytes, mime, sha256, replaced_at)
+  values (${library.audiobook}::uuid, 'one.mp3', 'one.mp3', 5, 'audio/mpeg', 'one', now())`;
+describe.each([
+  {
+    operation: 'trashBook',
+    request: () => ['DELETE', `/books/${library.book}`],
+    id: () => library.book,
+    tool: 'move_to_trash',
+    prepare: async () => {},
+  },
+  {
+    operation: 'restoreBook',
+    request: () => ['POST', `/trash/${library.book}/restore`],
+    id: () => library.book,
+    tool: 'restore_from_trash',
+    prepare: async () => {
+      await shareBook(owner.ctx, library.book);
+      await asOwner('DELETE', `/books/${library.book}`);
+    },
+  },
+  {
+    operation: 'deleteTrashedBook',
+    request: () => ['DELETE', `/trash/${library.trashed}`],
+    id: () => library.trashed,
+    tool: 'delete_for_good',
+    prepare: async () => {},
+  },
+  {
+    operation: 'deleteReplacedAudio',
+    request: () => ['DELETE', `/editions/${library.audiobook}/replaced`],
+    id: () => library.audiobook,
+    tool: 'remove_replaced_audio',
+    prepare: replaced,
+  },
+])('$operation', ({ operation, request, id, tool, prepare }) => {
+  beforeEach(async () => {
+    await prepare();
+  });
+  const doIt = (mark?: string, bearer = owner.writeToken) => {
+    const [method, url] = request();
+    return ask(bearer, method!, url!, { mark });
+  };
+
+  it('only happens with a mark that fits, and Recent changes has it', async () => {
+    const before = await rows();
+    const { status, body } = await previewOf(operation, id());
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ ask: true, effects: { operation } });
+    const without = await doIt();
+    expect(without).toMatchObject({ status: 409, body: { error: { code: 'not_agreed' } } });
+    expect(without.body.error.preview).toEqual(body);
+    expect((await doIt('000000000000')).body.error.code).toBe('changed');
+    expect((await doIt(undefined, owner.readToken)).status).toBe(403);
+    expect((await doIt(body.mark, other.writeToken)).status).toBe(404);
+    expect(await rows()).toEqual(before);
+
+    expect((await doIt(body.mark)).status).toBe(200);
+    expect((await lines()).at(-1)).toMatchObject({ tool, summary: effectWords(body.effects).done });
+  });
+
+  it('no longer fits when the book has another name by then', async () => {
+    const { mark } = (await previewOf(operation, id())).body;
+    await ctx.sql`update books set title = 'Another name'`;
+    expect((await doIt(mark)).body.error.code).toBe('changed');
+  });
+
+  it('changes nothing when its line can’t be written', async () => {
+    const { mark } = (await previewOf(operation, id())).body;
+    await ctx.sql`alter table token_activity add constraint no_lines check (false) not valid`;
+    try {
+      const before = await rows();
+      expect((await doIt(mark)).status).toBe(500);
+      expect(await rows()).toEqual(before);
+    } finally {
+      await ctx.sql`alter table token_activity drop constraint no_lines`;
+    }
+  });
+
+  it('needs no mark in the app, and keeps no line', async () => {
+    const before = (await lines()).length;
+    expect((await doIt(undefined, owner.session)).status).toBe(200);
+    expect(await lines()).toHaveLength(before);
+  });
+});
+
+it('what others have on a shared book of their own doesn’t change the question about the trash', async () => {
+  await shareBook(owner.ctx, library.book);
+  const was = (await previewOf('trashBook', library.book)).body;
+  await note(other, library.extra, 'Theirs alone');
+  await addTo(asOther, library.book, 'theirs.epub', 'Theirs alone');
+  expect((await previewOf('trashBook', library.book)).body).toEqual(was);
+});
+
+describe('when there is nothing to agree to', () => {
+  it('a private book comes back without a mark', async () => {
+    expect((await previewOf('restoreBook', library.trashed)).body.ask).toBe(false);
+    const back = await ask(owner.writeToken, 'POST', `/trash/${library.trashed}/restore`);
+    expect(back.status).toBe(200);
+  });
+
+  it('what is in the trash already is left there', async () => {
+    const { mark } = (await previewOf('trashBook', library.book)).body;
+    const trash = () => ask(owner.writeToken, 'DELETE', `/books/${library.book}`, { mark });
+    expect((await trash()).status).toBe(200);
+    const kept = (await lines()).length;
+    expect((await trash()).status).toBe(200);
+    expect(await lines()).toHaveLength(kept);
+    expect((await previewOf('trashBook', library.book)).body).toMatchObject({
+      ask: false,
+      effects: { already: true },
+    });
+  });
+
+  it('no older audio is no failure, and keeps no line', async () => {
+    const kept = (await lines()).length;
+    const url = `/editions/${library.audiobook}/replaced`;
+    expect((await ask(owner.writeToken, 'DELETE', url)).status).toBe(200);
+    expect(await lines()).toHaveLength(kept);
+  });
+});
+
+it('a token can look in the trash with Full access only, and can’t empty it', async () => {
+  expect((await ask(owner.writeToken, 'GET', '/trash')).status).toBe(200);
+  expect((await ask(owner.readToken, 'GET', '/trash')).status).toBe(403);
+  expect((await ask(owner.writeToken, 'DELETE', '/trash')).status).toBe(403);
 });
 
 describe('a second copy that needs a look', () => {

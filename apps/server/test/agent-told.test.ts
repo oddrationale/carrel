@@ -547,7 +547,7 @@ it('doesn’t say that removing older audio failed once it’s done', async () =
       throw new Error('The database is gone.');
     },
   });
-  const e = await removeReplacedAudio({ ...owner.ctx, sql }, library.audiobook);
+  const { edition: e } = await removeReplacedAudio({ ...owner.ctx, sql }, library.audiobook);
   expect(e.id).toBe(library.audiobook);
   expect(e.replacedFiles ?? []).toEqual([]);
 });

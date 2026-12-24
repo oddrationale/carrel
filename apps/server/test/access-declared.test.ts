@@ -213,12 +213,14 @@ describe('routes', () => {
     const removes = operations.filter(
       (o) => o['x-carrel'].effect === 'delete' && o['x-carrel'].access.token !== 'never',
     );
-    expect(ids(removes)).toEqual(['deleteEdition', 'removeBookFromShelf']);
+    expect(ids(removes)).toEqual(
+      [...ids(takes).filter((id) => id !== 'restoreBook'), 'removeBookFromShelf'].sort(),
+    );
   });
 
-  it('never let a token remove a book, change who sees one, change settings or make tokens', () => {
+  it('never let a token empty the trash, change who sees one, change settings or make tokens', () => {
     const closed =
-      /^(\w+ \/(settings|access-tokens|trash|auth|oauth|people|invitations)\b|DELETE \/(books|editions\/:id\/|derived|sources)|\w+ \/(books|editions)\/(:id\/)?(sharing|hiding)$)/;
+      /^(\w+ \/(settings|access-tokens|auth|oauth|people|invitations)\b|DELETE \/(trash$|derived|sources)|\w+ \/(books|editions)\/(:id\/)?(sharing|hiding)$)/;
     for (const r of routes.filter((x) => closed.test(x.key) && x.needs?.who !== 'anyone'))
       expect(r.needs!.token, r.key).toBe('never');
     expect(routes.filter((r) => /shar|hid/.test(r.path)).map((r) => r.key)).toEqual([

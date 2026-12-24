@@ -12,11 +12,12 @@
  * with the change, or neither is.
  */
 import { createHmac } from 'node:crypto';
-import type { Effects, PreviewResponse } from '@carrel/shared';
+import { effectWords, type BookSummary, type Effects, type PreviewResponse } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { isHere } from './people.js';
 import { recordActivity } from './tokens.js';
 import { forbidden, HttpError, unauthorized } from '../lib/http.js';
+import { cleanNames } from '../lib/names.js';
 
 export interface How {
   /** What the person agreed to, when it's sent along. Then it's always checked. */
@@ -110,8 +111,17 @@ export function mustBeAgreed(now: PersonCtx, how: How, c: Change): void {
  */
 export async function noteDone(
   now: PersonCtx,
-  line: { tool: string; summary: string; bookId?: string },
+  { tool, effects, bookId }: { tool: string; effects: Effects; bookId?: string },
 ): Promise<void> {
   const { by } = now.viewer;
-  if (by.kind === 'token') await recordActivity(now, by.token, { ...line, client: by.client });
+  if (by.kind !== 'token') return;
+  const summary = effectWords(cleanNames(effects)).done;
+  await recordActivity(now, by.token, { tool, summary, bookId, client: by.client });
 }
+
+/** What a question calls a book */
+export const namedBook = (b: Pick<BookSummary, 'id' | 'title' | 'authors'>) => ({
+  id: b.id,
+  title: b.title,
+  authors: b.authors.map((a) => a.name),
+});

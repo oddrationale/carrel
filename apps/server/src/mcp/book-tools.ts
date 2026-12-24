@@ -3,9 +3,8 @@
  * files (Needs a look). Who sees a book is in sharing-tools.ts.
  */
 import { z } from 'zod';
-import { effectWords, othersKeep, type BookSummary } from '@carrel/shared';
-import { changeBook, changeEdition } from '../services/access.js';
-import { bookDetail, getEdition, stateOfBooks, summariesByIds } from '../services/books.js';
+import { bookName, effectWords } from '@carrel/shared';
+import { bookDetail, summariesByIds } from '../services/books.js';
 import type { PersonCtx } from '../services/context.js';
 import { openLooks, resolveNeedsLook, type OpenLook } from '../services/catalog.js';
 import { removeEdition, removeReplacedAudio } from '../services/editions.js';
@@ -23,43 +22,47 @@ import { log } from '../lib/log.js';
 import { cleanNames } from '../lib/names.js';
 import {
   agreedCode,
-  asAsked,
+  agreedBooks,
   asQuestion,
   askAboutJoining,
   byline,
   mustAgree,
-  named,
-  staysHidden,
   takenOutAgain,
-  which,
 } from './agree.js';
 import { fullReadTool, noteChange, REPLACES, writeTool, type ToolEnv } from './env.js';
-import { bookLine, count, editionLine, fileSize, plain, quoted } from './format.js';
+import { bookLine, count, editionLine, plain, quoted } from './format.js';
 import { bookId, uuid } from './read-tools.js';
 
 const AT_ONCE = 100;
 const editionId = uuid.describe('An edition_id from get_book');
 
-const ifShared = (b: BookSummary) => (b.shared ? 'you share it' : '');
-
 /** One by one, so that a book that can't be done just now doesn't hold up the others. */
-async function each(books: BookSummary[], work: (id: string) => Promise<void>) {
-  const done: BookSummary[] = [];
+async function each<B extends { effects: { book: BookOf }; mark: string }>(
+  books: B[],
+  work: (id: string, how: { mark: string }) => Promise<void>,
+) {
+  const done: B['effects'][] = [];
   const left: string[] = [];
   let error: unknown;
-  for (const b of books)
+  for (const { effects, mark } of books)
     try {
-      await work(b.id);
-      done.push(b);
+      await work(effects.book.id, { mark });
+      done.push(effects);
     } catch (e) {
       error ??= e;
       const known = e instanceof HttpError;
-      if (!known) log.error('mcp: a book failed', { bookId: b.id, error: String(e) });
-      left.push(`${byline(b)}: ${known ? e.message : 'something went wrong on the server.'}`);
+      if (!known) log.error('mcp: a book failed', { bookId: effects.book.id, error: String(e) });
+      const why = !known
+        ? 'something went wrong on the server.'
+        : e.preview
+          ? 'it changed just now. Ask again about it, without a code.'
+          : e.message;
+      left.push(`${bookName(effects.book)}: ${why}`);
     }
   if (!done.length) throw error;
   return { done, left: left.length ? ['Not done:', ...left] : [] };
 }
+type BookOf = Parameters<typeof bookName>[0];
 
 export function registerBookTools(env: ToolEnv) {
   const { ctx } = env;
@@ -112,38 +115,14 @@ export function registerBookTools(env: ToolEnv) {
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
-      const ids = [...new Set(a.book_ids)];
-      const asked = await stateOfBooks(ctx, ids);
-      const already = new Set((await trashedByIds(ctx, ids)).map((b) => b.id));
-      const here = ids.filter((id) => !already.has(id));
-      // All of them first, so one that isn't theirs doesn't leave the rest half done.
-      for (const id of here) await changeBook(ctx, id);
-      const books = await summariesByIds(ctx, here);
-      if (!books.length) return 'Already in the trash.';
-      const one = books.length === 1;
-      const shared = books.filter((b) => b.shared);
-      mustAgree(env, 'move_to_trash', a.code, {
-        about: [...asked],
-        words: [
-          `${named(books)} ${one ? 'leaves your library.' : 'leave your library:'}`,
-          ...which(books, ifShared),
-          `${one ? 'It waits' : 'They wait'} in the trash with ${one ? 'its' : 'their'} places, flashcards and shelves, so you can put ${one ? 'it' : 'them'} back${days > 0 ? ` for ${days} days. Then ${one ? 'it’s' : 'they’re'} deleted for good` : ''}.`,
-          shared.length
-            ? `You share ${one ? 'it' : `${shared.length} of them`}. Nobody else here sees ${shared.length === 1 ? 'it' : 'those'} in the trash. Once deleted for good: ${othersKeep(shared.length).replace(/^W/, 'w')}`
-            : '',
-        ],
-      });
-      const { done, left } = await each(books, (id) => trashBook(ctx, id, asAsked(asked)(id)));
-      await noteChange(
-        env,
-        'move_to_trash',
-        `Moved ${named(done)} to the trash`,
-        done.length === 1 ? done[0]!.id : undefined,
-        which(done),
-      );
+      const already = new Set((await trashedByIds(ctx, a.book_ids)).map((b) => b.id));
+      const here = a.book_ids.filter((id) => !already.has(id));
+      if (!here.length) return 'Already in the trash.';
+      const books = await agreedBooks(env, 'move_to_trash', a.code, 'trashBook', here);
+      const { done, left } = await each(books, (id, how) => trashBook(ctx, id, how));
       return [
-        `Moved ${named(done)} to the trash.`,
-        `To put ${done.length === 1 ? 'it' : 'them'} back: restore_from_trash with book_ids: ${done.map((b) => b.id).join(', ')}`,
+        `${effectWords(done).done}.`,
+        `To put ${done.length === 1 ? 'it' : 'them'} back: restore_from_trash with book_ids: ${done.map((e) => e.book.id).join(', ')}`,
         ...left,
       ].join('\n');
     },
@@ -165,34 +144,13 @@ export function registerBookTools(env: ToolEnv) {
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
-      const asked = await stateOfBooks(ctx, a.book_ids);
-      const books = await inTrash(env, a.book_ids);
-      const seen = books.filter((b) => b.shared);
-      const others = books.filter((b) => !b.shared);
-      if (seen.length)
-        mustAgree(env, 'restore_from_trash', a.code, {
-          about: [...asked],
-          words: [
-            `You share ${named(seen)}${seen.length > 1 ? ':' : '.'}`,
-            ...which(seen),
-            `Back in your library, everyone on this server sees ${seen.length === 1 ? 'it' : 'them'} again and can read, listen to and download ${seen.length === 1 ? 'it' : 'them'}.`,
-            ...(await staysHidden(ctx, seen)),
-            others.length > 0 && `Only you see ${named(others)}${others.length > 1 ? ':' : '.'}`,
-            ...which(others),
-          ],
-        });
-      // (Also without a question: one that was private then may be shared by now.)
-      const { done, left } = await each(books, (id) => restoreBook(ctx, id, asAsked(asked)(id)));
-      await noteChange(
-        env,
-        'restore_from_trash',
-        `Put ${named(done)} back from the trash`,
-        done.length === 1 ? done[0]!.id : undefined,
-        which(done),
-      );
-      const shared = done.filter((b) => b.shared).length;
+      await allInTrash(env, a.book_ids);
+      const tool = 'restore_from_trash';
+      const books = await agreedBooks(env, tool, a.code, 'restoreBook', a.book_ids);
+      const { done, left } = await each(books, (id, how) => restoreBook(ctx, id, how));
+      const shared = done.filter((e) => e.seenBy === 'everyone').length;
       return [
-        `Put ${named(done)} back in the library.`,
+        `${effectWords(done).done}.`,
         shared
           ? `The user shares ${done.length === 1 ? 'it' : `${shared} of them`}, so everyone on this server sees ${shared === 1 ? 'it' : 'them'} again.`
           : '',
@@ -221,30 +179,11 @@ export function registerBookTools(env: ToolEnv) {
       asksEveryTime: true,
     },
     async (a) => {
-      const asked = await stateOfBooks(ctx, a.book_ids);
-      const books = await inTrash(env, a.book_ids);
-      const one = books.length === 1;
-      const shared = books.filter((b) => b.shared).length;
-      mustAgree(env, 'delete_for_good', a.code, {
-        about: [...asked],
-        words: [
-          `${named(books)} and ${one ? 'its' : 'their'} places, notes and flashcards are deleted, with Carrel’s ${one ? 'copy' : 'copies'} in the library folder. This can’t be undone.`,
-          ...which(books, (b) => (b.shared ? 'you shared it' : '')),
-          shared ? `You shared ${one ? 'it' : `${shared} of them`}. ${othersKeep(shared)}` : '',
-          'The original files in your sources aren’t touched.',
-        ],
-      });
-      const { done, left } = await each(books, (id) =>
-        deleteFromTrash(ctx, id, asAsked(asked)(id)),
-      );
-      await noteChange(
-        env,
-        'delete_for_good',
-        `Deleted ${named(done)} for good`,
-        undefined,
-        which(done),
-      );
-      return [`Deleted ${named(done)} for good.`, ...left].join('\n');
+      await allInTrash(env, a.book_ids);
+      const tool = 'delete_for_good';
+      const books = await agreedBooks(env, tool, a.code, 'deleteTrashedBook', a.book_ids);
+      const { done, left } = await each(books, (id, how) => deleteFromTrash(ctx, id, how));
+      return [`${effectWords(done).done}.`, ...left].join('\n');
     },
   );
 
@@ -291,28 +230,13 @@ export function registerBookTools(env: ToolEnv) {
       asksEveryTime: true,
     },
     async (a) => {
-      const { book_id } = await changeEdition(ctx, a.edition_id);
-      const now = await getEdition(ctx, a.edition_id);
-      if (!now.replacedFiles?.length) return `${quoted(now.title)} has no older audio.`;
-      let what = '';
-      await removeReplacedAudio(ctx, a.edition_id, async (now) => {
-        const about = [...(await stateOfBooks(now, [book_id]))];
-        const e = await getEdition(now, a.edition_id);
-        const old = e.replacedFiles ?? [];
-        const size = fileSize(old.reduce((n, f) => n + f.sizeBytes, 0));
-        const [book] = await summariesByIds(now, [book_id]);
-        what = `${count(old.length, 'older audio file')} of ${quoted(e.title)} in ${byline(book!)} (${size})`;
-        mustAgree(env, 'remove_replaced_audio', a.code, {
-          about: [e.id, about, old.map((f) => f.id)],
-          words: [
-            `${what} ${old.length === 1 ? 'is' : 'are'} deleted:`,
-            ...old.map((f) => quoted(f.name)),
-            'What plays now stays. This can’t be undone.',
-          ],
-        });
-      });
-      await noteChange(env, 'remove_replaced_audio', `Removed ${what}`, book_id);
-      return `Removed ${what}.`;
+      const tool = 'remove_replaced_audio';
+      const { effects } = await removeReplacedAudio(ctx, a.edition_id, { mark: a.code }).catch(
+        (e: unknown) => {
+          throw asQuestion(e, tool, a.code);
+        },
+      );
+      return `${effectWords(cleanNames(effects)).done}.`;
     },
   );
 
@@ -428,8 +352,8 @@ export function registerBookTools(env: ToolEnv) {
 /** For the answer when something is done. Someone may have put the book in the trash since: that's no failure. */
 const bookNow = (ctx: PersonCtx, id: string) => bookDetail(ctx, id).catch(() => null);
 
-/** The books, all of them in the user's trash. */
-async function inTrash({ ctx }: ToolEnv, ids: string[]): Promise<BookSummary[]> {
+/** Fails unless all of these books are in the user's trash. */
+async function allInTrash({ ctx }: ToolEnv, ids: string[]): Promise<void> {
   const books = await trashedByIds(ctx, [...new Set(ids)]);
   if (books.length < new Set(ids).size)
     throw notFound(
@@ -437,7 +361,6 @@ async function inTrash({ ctx }: ToolEnv, ids: string[]): Promise<BookSummary[]> 
         ? 'That book isn’t in the trash.'
         : 'Not all of these are in the trash, so nothing was changed. See list_trash.',
     );
-  return books;
 }
 
 function toDo(n: OpenLook): string {

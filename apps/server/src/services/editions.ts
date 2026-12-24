@@ -8,15 +8,15 @@ import path from 'node:path';
 import type postgres from 'postgres';
 import {
   editionName,
-  effectWords,
   type AddSegmentsRequest,
   type CreateEditionRequest,
   type DeleteEditionEffects,
+  type DeleteReplacedAudioEffects,
   type Edition,
   type EditionExtent,
   type PatchEditionRequest,
 } from '@carrel/shared';
-import type { Check, Ctx, PersonCtx } from './context.js';
+import type { Ctx, PersonCtx } from './context.js';
 import {
   addedBy,
   audienceOfEdition,
@@ -37,12 +37,12 @@ import { movingFiles } from './file-moves.js';
 import { absInLibrary, holdBookOf, lockBookOf, lockLooks, writeBookJson } from './library.js';
 import { getUpload, stageUploads, type StoredUpload } from './uploads.js';
 import { forgetEdition, itemsWithEdition, remapAudioDerived } from './derived.js';
-import { begins, holdAsker, mustBeAgreed, noteDone, type How } from './effects.js';
-import { bookDetail, getEdition, stateOfBooks } from './books.js';
+import { begins, holdAsker, mustBeAgreed, namedBook, noteDone, type How } from './effects.js';
+import { bookDetail, getEdition, stateOfBooks, summariesByIds } from './books.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
 import { log } from '../lib/log.js';
-import { cleanNames, inQuotes } from '../lib/names.js';
+import { inQuotes } from '../lib/names.js';
 import { safeSegment } from '../lib/normalize.js';
 import type {
   StoredChapter,
@@ -479,16 +479,27 @@ export async function addSegments(
   });
 }
 
-/** Delete audio that newer chapter audio replaced. */
+/** Delete audio that newer chapter audio replaced. An agent's person has to agree to it first. */
 export async function removeReplacedAudio(
   ctx: PersonCtx,
   editionId: string,
-  check?: Check,
-): Promise<Edition> {
-  const [bookId, left] = await movingFiles(ctx, async (q, moves) => {
+  how: How = {},
+): Promise<{ edition: Edition; effects: DeleteReplacedAudioEffects }> {
+  const [bookId, edition, effects] = await movingFiles(ctx, async (q, moves) => {
     const now = { ...ctx, sql: q };
+    await begins(now, how);
     const book = await lockBookOf(q, async () => (await changeEdition(now, editionId)).book_id);
-    await check?.(now);
+    await holdAsker(now);
+    // What the question names stays as it is until this is over.
+    await q`select 1 from editions where id = ${editionId}::uuid for update`;
+    await q`select 1 from files where edition_id = ${editionId}::uuid order by id for update`;
+    const effects = await effectsOfRemovingReplaced(now, editionId, book.id);
+    mustBeAgreed(now, how, {
+      effects,
+      ask: effects.files.length > 0,
+      input: { id: editionId },
+      state: [...(await stateOfBooks(now, [book.id]))],
+    });
     const rows = await q<{ rel_path: string; object_key: string | null }[]>`
       delete from files where edition_id = ${editionId}::uuid and replaced_at is not null returning rel_path, object_key`;
     for (const r of rows)
@@ -498,7 +509,10 @@ export async function removeReplacedAudio(
       update editions set size_bytes = (select coalesce(sum(size_bytes), 0) from files where edition_id = ${editionId}::uuid)
       where id = ${editionId}::uuid`;
     // (Looked up in here: once it's done, that the book just went to the trash is no failure.)
-    return [book.id, await getEdition(now, editionId)] as const;
+    const left = await getEdition(now, editionId);
+    if (effects.files.length)
+      await noteDone(now, { tool: 'remove_replaced_audio', effects, bookId: book.id });
+    return [book.id, left, effects] as const;
   });
   await writeBookJson(ctx, bookId).catch(() => {});
   void publish(
@@ -506,7 +520,25 @@ export async function removeReplacedAudio(
     { type: 'library', data: { reason: 'edition_changed', bookId } },
     audienceOfEdition(ctx, editionId),
   );
-  return left;
+  return { edition, effects };
+}
+
+async function effectsOfRemovingReplaced(
+  now: PersonCtx,
+  editionId: string,
+  bookId: string,
+): Promise<DeleteReplacedAudioEffects> {
+  const e = await getEdition(now, editionId);
+  const [book] = await summariesByIds(now, [bookId]);
+  return {
+    operation: 'deleteReplacedAudio',
+    book: namedBook(book!),
+    edition: { id: e.id, title: e.title },
+    files: (e.replacedFiles ?? [])
+      .map(({ id, name, sizeBytes }) => ({ id, name, sizeBytes }))
+      .sort((a, b) => (a.name === b.name ? (a.id < b.id ? -1 : 1) : a.name < b.name ? -1 : 1)),
+    undo: { how: 'none' },
+  };
 }
 
 // ---------------------------------------------------------------------------- patch, remove
@@ -661,7 +693,7 @@ async function effectsOfRemoving(
     some.sort((a, b) => (a.id < b.id ? -1 : 1));
   return {
     operation: 'deleteEdition',
-    book: { id: book.id, title: book.title, authors: book.authors.map((a) => a.name) },
+    book: namedBook(book),
     edition: {
       id: e.id,
       title: e.title,
@@ -729,12 +761,7 @@ export async function removeEdition(
         state: [...(await stateOfBooks(now, [book]))],
       });
     },
-    last: (now, book) =>
-      noteDone(now, {
-        tool: 'remove_edition',
-        summary: effectWords(cleanNames(effects)).done,
-        bookId: book,
-      }),
+    last: (now, book) => noteDone(now, { tool: 'remove_edition', effects, bookId: book }),
   });
   void publish(ctx.sql, { type: 'library', data: { reason: 'edition_removed', bookId } }, audience);
   log.info('edition removed', { bookId, editionId });

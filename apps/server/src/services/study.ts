@@ -6,9 +6,11 @@ import type {
   PatchCardRequest,
   ReviewItem,
   ReviewNextResponse,
+  ReviewReceipt,
   ReviewResponse,
   StudyStats,
   StudySummary,
+  UndoRequest,
 } from '@carrel/shared';
 import { addDays, formatDurationLabel, startOfDay } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
@@ -26,7 +28,7 @@ import {
   showsEdition,
   type Condition,
 } from './access.js';
-import { badRequest, HttpError, notFound } from '../lib/http.js';
+import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 import {
   previewIntervals,
   schedule,
@@ -35,6 +37,7 @@ import {
   type RatingName,
   type Schedule,
 } from '../lib/fsrs.js';
+import type { CardSchedule } from '../db/schema.js';
 import { getSettings } from './settings.js';
 import { studyDay, type StudyDay } from './study-day.js';
 
@@ -382,8 +385,8 @@ async function doneToday(ctx: PersonCtx, deckId: string | undefined, now: Date) 
   const [row] = await sql<{ total: number; first_try: number; again: number }[]>`
     with today as (
       select lr.card_id, lr.rating, lr.id,
-        row_number() over (partition by lr.card_id order by lr.id) as first_rank,
-        row_number() over (partition by lr.card_id order by lr.id desc) as last_rank
+        row_number() over (partition by lr.card_id order by lr.reviewed_at, lr.id) as first_rank,
+        row_number() over (partition by lr.card_id order by lr.reviewed_at desc, lr.id desc) as last_rank
       from ${live(ctx)} lr join cards c on c.id = lr.card_id
       where lr.reviewed_at >= ${start} ${deckFilter}
     )
@@ -408,6 +411,140 @@ export async function reviewNext(
   };
 }
 
+// ---------------------------------------------------------------------------- answers
+//
+// An answer goes by an id made on the device, so it can be sent again. Everything here holds the schedule of the card
+// first (`lockSchedule`): whatever happens to one card at the same moment happens one after the other.
+
+/** One of the viewer's answers to a card (or a void with the id of one that never arrived: see the table). */
+interface Answer {
+  id: number;
+  answer_id: string;
+  card_id: string;
+  kind: 'review' | 'void';
+  rating: number;
+  prev: Partial<CardSchedule> | null;
+  reviewed_at: Date;
+  undone: boolean;
+}
+
+async function answerOf(ctx: PersonCtx, answerId: string): Promise<Answer | undefined> {
+  const [row] = await ctx.sql<Answer[]>`
+    select r.id, r.answer_id, r.card_id, r.kind, r.rating, r.prev, r.reviewed_at, r.kind = 'void' or exists (
+        select 1 from card_reviews v where v.kind = 'void' and v.voids_id = r.id) as undone
+    from card_reviews r where r.answer_id = ${answerId}::uuid and ${ownReview(ctx, 'r')}`;
+  return row;
+}
+
+/** The answers to a card that count and come after this moment, or after this answer to it. */
+const answersAfter = (ctx: PersonCtx, cardId: string, after: Date | Answer) => ctx.sql<Answer[]>`
+  select lr.id, lr.rating, lr.prev, lr.reviewed_at from ${live(ctx)} lr
+  where lr.card_id = ${cardId}::uuid and ${
+    after instanceof Date
+      ? ctx.sql`lr.reviewed_at > ${after}`
+      : ctx.sql`(lr.reviewed_at, lr.id) > (select r.reviewed_at, r.id from card_reviews r where r.id = ${after.id})`
+  }
+  order by lr.reviewed_at, lr.id`;
+
+const sent = (s: Schedule): CardSchedule => ({
+  ...s,
+  due: s.due.toISOString(),
+  lastReview: s.lastReview ? s.lastReview.toISOString() : null,
+});
+
+/** The schedule before an answer. Undefined if it wasn't kept whole. */
+function before(answer: Pick<Answer, 'prev'> | undefined): Schedule | undefined {
+  const p = answer?.prev;
+  if (!p?.due || p.stability === undefined || p.reps === undefined) return undefined;
+  const { due, lastReview } = p;
+  return {
+    ...(p as CardSchedule),
+    due: new Date(due),
+    lastReview: lastReview ? new Date(lastReview) : null,
+  };
+}
+
+const RATING_NAMES = Object.fromEntries(
+  Object.entries(RATINGS).map(([name, n]) => [n, name]),
+) as Record<number, RatingName>;
+
+/**
+ * Work the card's schedule out again: from what it was, with these answers in their order. What was there before each
+ * of them is kept with it, for the next time. Answers from before `from` aren't touched, nor worked out again.
+ */
+async function replay(
+  ctx: PersonCtx,
+  cardId: string,
+  from: Schedule,
+  answers: Pick<Answer, 'id' | 'rating' | 'reviewed_at'>[],
+): Promise<void> {
+  let now = from;
+  for (const a of answers) {
+    await ctx.sql`update card_reviews r set state_before = ${now.state}, prev = ${ctx.sql.json(sent(now) as never)}
+      where r.id = ${a.id} and ${ownReview(ctx, 'r')}`;
+    now = schedule(now, RATING_NAMES[a.rating]!, a.reviewed_at);
+  }
+  await saveSchedule(ctx, cardId, now);
+}
+
+/** What the device says about an answer. Older apps say nothing: then it was given just now, and has no id. */
+export interface Given {
+  id?: string;
+  /** By the server's clock, as well as the device knows it */
+  at?: Date;
+}
+
+const otherAnswer = () =>
+  conflict('Another answer has this id already. Nothing was changed.', 'other_answer');
+
+/**
+ * When an answer was given. A device's clock can be wrong, so it's never later than now, nor from before the card was
+ * made. From then on that is its place among the others for good.
+ */
+async function whenGiven(ctx: PersonCtx, cardId: string, at: Date | undefined, now: Date) {
+  if (!at) return now;
+  const [card] = await ctx.sql<{ created_at: Date }[]>`
+    select created_at from cards where id = ${cardId}::uuid`;
+  const ms = Math.min(now.getTime(), Math.max(card!.created_at.getTime(), at.getTime()));
+  return new Date(ms);
+}
+
+async function addAnswer(
+  tx: PersonCtx,
+  cardId: string,
+  rating: RatingName,
+  durationMs: number,
+  given: Given,
+  now: Date,
+): Promise<ReviewReceipt> {
+  const current = await lockSchedule(tx, cardId);
+  const had = given.id && (await answerOf(tx, given.id));
+  if (had) {
+    if (had.card_id !== cardId || (had.kind === 'review' && had.rating !== RATINGS[rating]))
+      throw otherAnswer();
+    return receipt(had);
+  }
+  let at = await whenGiven(tx, cardId, given.at, now);
+  const later = [...(await answersAfter(tx, cardId, at))];
+  // (It can only go before an answer that says what the schedule was then. All of Carrel's own do.)
+  while (later.length && !before(later[0])) at = later.shift()!.reviewed_at;
+  const [added] = await tx.sql<Answer[]>`
+    insert into card_reviews (user_id, card_id, kind, rating, duration_ms, reviewed_at, named, answer_id)
+    values (${tx.viewer.userId}::uuid, ${cardId}::uuid, 'review', ${RATINGS[rating]}, ${Math.round(durationMs)}, ${at},
+      ${!!given.id}, ${given.id ?? tx.sql`gen_random_uuid()`})
+    on conflict (user_id, answer_id) do nothing returning *, false as undone`;
+  // (Sent for another card at the same moment.)
+  if (!added) throw otherAnswer();
+  await replay(tx, cardId, before(later[0]) ?? current, [added, ...later]);
+  return receipt(added);
+}
+
+const receipt = (a: Answer): ReviewReceipt => ({
+  id: a.answer_id,
+  answeredAt: a.reviewed_at.toISOString(),
+  undone: a.undone,
+});
+
 export async function reviewCard(
   ctx: PersonCtx,
   cardId: string,
@@ -415,52 +552,71 @@ export async function reviewCard(
   durationMs: number,
   deckId?: string,
   now = new Date(),
+  given: Given = {},
 ): Promise<ReviewResponse> {
   if (!(rating in RATINGS)) throw badRequest('Unknown rating.');
   await seeCard(ctx, cardId);
+  let review: ReviewReceipt | undefined;
   await inOne(ctx, async (tx) => {
-    const prev = await lockSchedule(tx, cardId);
-    const prevJson = {
-      ...prev,
-      due: prev.due.toISOString(),
-      lastReview: prev.lastReview ? prev.lastReview.toISOString() : null,
-    };
-    await tx.sql`
-      insert into card_reviews (user_id, card_id, kind, rating, state_before, prev, duration_ms, reviewed_at)
-      values (${ctx.viewer.userId}::uuid, ${cardId}::uuid, 'review', ${RATINGS[rating]}, ${prev.state},
-        ${tx.sql.json(prevJson as never)}, ${Math.round(durationMs)}, ${now})`;
-    await saveSchedule(tx, cardId, schedule(prev, rating, now));
+    review = await addAnswer(tx, cardId, rating, durationMs, given, now);
   });
   const n = await reviewNext(ctx, deckId, now);
-  return { next: n.item, remaining: n.remaining };
+  return { next: n.item, remaining: n.remaining, review };
 }
 
-/** Take back the viewer's last review, of whichever card. (Of one they can't see any more, not until they can.) */
-export async function undoLastReview(ctx: PersonCtx): Promise<Card> {
-  let cardId = '';
+/** Take back an answer that counts, with its card's schedule held. The later ones still count. */
+async function takeBack(tx: PersonCtx, answer: Answer): Promise<void> {
+  const from = before(answer);
+  if (!from) throw notFound('Nothing to undo.');
+  const later = await answersAfter(tx, answer.card_id, answer);
+  await tx.sql`insert into card_reviews (user_id, card_id, kind, voids_id)
+    values (${tx.viewer.userId}::uuid, ${answer.card_id}::uuid, 'void', ${answer.id})`;
+  await replay(tx, answer.card_id, from, later);
+}
+
+/**
+ * Take back this answer of the viewer's, wherever it was given. Afterwards it doesn't count: also when that was so
+ * already, and when it only arrives later.
+ */
+export async function undoReview(ctx: PersonCtx, { reviewId, cardId }: UndoRequest): Promise<Card> {
+  await seeCard(ctx, cardId);
   await inOne(ctx, async (tx) => {
-    const [last] = await tx.sql<
-      {
-        id: number;
-        card_id: string;
-        prev:
-          | (Omit<Schedule, 'due' | 'lastReview'> & { due: string; lastReview: string | null })
-          | null;
-      }[]
-    >`
-      select lr.id, lr.card_id, lr.prev from ${live(ctx)} lr order by lr.id desc limit 1`;
-    if (!last || !last.prev) throw notFound('Nothing to undo.');
-    cardId = last.card_id;
-    await seeCard(tx, cardId);
-    await tx.sql`insert into card_reviews (user_id, card_id, kind, voids_id)
-      values (${ctx.viewer.userId}::uuid, ${cardId}::uuid, 'void', ${last.id})`;
-    const { due, lastReview } = last.prev;
-    await saveSchedule(tx, cardId, {
-      ...last.prev,
-      due: new Date(due),
-      lastReview: lastReview ? new Date(lastReview) : null,
-    });
+    await lockSchedule(tx, cardId);
+    const answer = await answerOf(tx, reviewId);
+    if (answer) {
+      if (answer.card_id !== cardId) throw otherAnswer();
+      if (!answer.undone) await takeBack(tx, answer);
+      return;
+    }
+    const taken = await tx.sql`
+      insert into card_reviews (user_id, card_id, kind, named, answer_id)
+      values (${tx.viewer.userId}::uuid, ${cardId}::uuid, 'void', true, ${reviewId}::uuid)
+      on conflict (user_id, answer_id) do nothing returning id`;
+    if (!taken.length) throw otherAnswer();
   });
+  return cardById(ctx, cardId);
+}
+
+/**
+ * For apps from before level 26, whose Undo doesn't say what it means: the viewer's last answer from such an app, of
+ * whichever card. Not one from a newer app, which takes back its own. (Of a card they can't see any more, not until
+ * they can.)
+ */
+export async function undoLastReview(ctx: PersonCtx): Promise<Card> {
+  let cardId: string | undefined;
+  // (Again if someone else took it back just before.)
+  while (!cardId)
+    await inOne(ctx, async (tx) => {
+      const [last] = await tx.sql<{ answer_id: string; card_id: string }[]>`
+        select lr.answer_id, lr.card_id from ${live(ctx)} lr where not lr.named order by lr.id desc limit 1`;
+      if (!last) throw notFound('Nothing to undo.');
+      await seeCard(tx, last.card_id);
+      await lockSchedule(tx, last.card_id);
+      const answer = await answerOf(tx, last.answer_id);
+      if (!answer || answer.undone) return;
+      await takeBack(tx, answer);
+      cardId = last.card_id;
+    });
   return cardById(ctx, cardId);
 }
 

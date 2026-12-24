@@ -19,6 +19,7 @@
  *   --show                  print the first differences in full (titles and all)
  */
 import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -36,6 +37,7 @@ import postgres from 'postgres';
 import { connect, runMigrations } from '../../src/db/index.js';
 import { migrateUpTo } from '../old-library.js';
 import { hashToken, newToken } from '../../src/lib/auth.js';
+import { RATINGS, schedule, type RatingName } from '../../src/lib/fsrs.js';
 import { TOKEN_PREFIX } from '../../src/services/tokens.js';
 import { startPostgres, type ThrowawayPostgres } from '../postgres.js';
 import type { Answers, Questions } from './ask.js';
@@ -218,6 +220,10 @@ async function compareData(before: postgres.Sql, after: postgres.Sql, me: string
       } where t.${after(column)} is distinct from b.owner_id`,
     );
   await none(
+    'Every answer to a card has an id of its own',
+    after`select (count(*) - count(distinct (user_id, answer_id)))::int as n from card_reviews`,
+  );
+  await none(
     'Every deck and note is private',
     after`select (select count(*) from decks where shared_at is not null)::int
       + (select count(*) from derived_items where shared_at is not null)::int as n`,
@@ -279,6 +285,33 @@ async function compareStudy(before: postgres.Sql, after: postgres.Sql, me: strin
     await after`select count(*) filter (where kind = 'review')::int as reviews, count(*) filter (where kind = 'void')::int as undone,
     count(distinct reviewed_at::date)::int as days from card_reviews where user_id = ${me}::uuid`;
   say(`          (${n(r!.reviews)} reviews on ${n(r!.days)} days, ${n(r!.undone)} taken back)`);
+  await compareReplay(after, me);
+}
+
+/**
+ * When an answer arrives late or an older one is taken back, the ones after it are worked out again. How many of those
+ * there are would then give what they gave. (Only to know: made-up reviews have nothing to do with their schedules,
+ * and nothing is worked out again until then.)
+ */
+async function compareReplay(sql: postgres.Sql, me: string) {
+  const rows = await sql<{ rating: number; at: Date; prev: any; then: any }[]>`
+    select rating, reviewed_at as at, prev, coalesce(lead(prev) over (partition by card_id order by reviewed_at, r.id),
+        (select jsonb_build_object('stability', s.stability, 'difficulty', s.difficulty, 'state', s.state, 'reps', s.reps)
+          from card_states s where s.card_id = r.card_id and s.user_id = r.user_id)) as then
+    from card_reviews r where kind = 'review' and user_id = ${me}::uuid
+      and not exists (select 1 from card_reviews v where v.voids_id = r.id)`;
+  const names = Object.keys(RATINGS) as RatingName[];
+  const same = rows.filter(({ rating, at, prev, then }) => {
+    if (!prev?.due) return false;
+    const from = {
+      ...prev,
+      due: new Date(prev.due),
+      lastReview: prev.lastReview ? new Date(prev.lastReview) : null,
+    };
+    const got = schedule(from, names[rating - 1]!, at);
+    return (['stability', 'difficulty', 'state', 'reps'] as const).every((k) => got[k] === then[k]);
+  });
+  say(`          (${n(same.length)} of ${n(rows.length)} that count give the same again)`);
 }
 
 /** What the owner does next, in both: review, take back, put aside, reword, on cards of every kind. */
@@ -288,7 +321,17 @@ async function deeds(sql: postgres.Sql, me: string) {
       from cards c join books b on b.id = c.book_id where b.owner_id = ${me}::uuid and b.deleted_at is null) x
     where n <= 15 order by n, state, id`;
   const undo = { method: 'POST', url: '/review/undo' };
-  return cards.flatMap(({ id }, i) => {
+  // As apps from API level 26 do it: with an id. (After all the others: an undo without one is about those only.)
+  const named = cards.slice(0, 20).flatMap(({ id }, i) => {
+    const answer = {
+      method: 'POST',
+      url: `/review/${id}`,
+      body: { rating: i % 3 ? 'good' : 'again', durationMs: 2000 + i, id: randomUUID() },
+    };
+    const back = { ...undo, body: { reviewId: answer.body.id, cardId: id } };
+    return i % 2 ? [answer] : [answer, back];
+  });
+  const plain = cards.flatMap(({ id }, i) => {
     const rate = (rating: string) => ({
       method: 'POST',
       url: `/review/${id}`,
@@ -306,6 +349,7 @@ async function deeds(sql: postgres.Sql, me: string) {
       [change({ question: `Changed ${i}?` }), rate(rating), change({ suspended: true })],
     ][i % 7]!;
   });
+  return [...plain, ...named];
 }
 
 /** What the owner does with books and editions, in both. (A backup has no book files, so none are added.) */
@@ -556,6 +600,8 @@ const NEW_FIELDS = [
   '/trash → .body.items[].onlyYou',
   'act POST /books/:id/merge → .body.onlyYou',
   'act POST /editions/:id/separate → .body.onlyYou',
+  // What an answer to a card goes by (API level 26)
+  'act POST /review/:id → .body.review',
 ];
 
 /**

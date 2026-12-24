@@ -262,15 +262,15 @@ describe('cards on a book that several people read', () => {
 
   it('are taken back one’s own last review first, not the last there is', async () => {
     const card = await reviewed();
-    await refused(asOther('POST', '/review/undo'), 404);
+    await refused(asOther('POST', '/review/undo', {}), 404);
     const pips = await make(asOther, 'Pip’s?');
     await review(asOther, pips.id, 'again');
-    const undone = await asOwner('POST', '/review/undo');
+    const undone = await asOwner('POST', '/review/undo', {});
     expect(undone.card).toMatchObject({ id: card, state: 'new' });
-    await refused(asOwner('POST', '/review/undo'), 404);
+    await refused(asOwner('POST', '/review/undo', {}), 404);
     expect((await asOther('GET', '/study/stats')).reviewsToday).toBe(1);
-    expect((await asOther('POST', '/review/undo')).card).toMatchObject({ id: pips.id });
-    await refused(asOther('POST', '/review/undo'), 404);
+    expect((await asOther('POST', '/review/undo', {})).card).toMatchObject({ id: pips.id });
+    await refused(asOther('POST', '/review/undo', {}), 404);
     // What takes a review back is its reviewer's, too.
     expect(
       await ctx.sql`select 1 from card_reviews v join card_reviews r on r.id = v.voids_id where v.user_id <> r.user_id`,
@@ -387,7 +387,7 @@ describe('cards on a book that one can’t see any more', () => {
       () => asOther('DELETE', `/cards/${card.id}`),
       () => review(asOther, card.id, 'good'),
       // (The last thing they reviewed.)
-      () => asOther('POST', '/review/undo'),
+      () => asOther('POST', '/review/undo', {}),
     ])
       await refused(request(), 404);
     const agent = await connectAs(other.writeToken);
@@ -399,7 +399,7 @@ describe('cards on a book that one can’t see any more', () => {
     expect(await everyRow()).toEqual(all);
     // Its owner can go on with a card they have open, also from the trash.
     await review(asOwner, library.card, 'good');
-    await asOwner('POST', '/review/undo');
+    await asOwner('POST', '/review/undo', {});
 
     await ctx.sql`update books set shared_at = ${since}, deleted_at = null where id = ${library.book}::uuid`;
     expect(await studyOf(asOther, other)).toEqual(mine);

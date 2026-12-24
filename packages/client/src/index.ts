@@ -43,8 +43,8 @@ import type {
   PatchSettingsRequest,
   Progress,
   PutProgressRequest,
-  Rating,
   ReviewNextResponse,
+  ReviewRequest,
   ReviewResponse,
   ScanResponse,
   SearchQuery,
@@ -64,6 +64,7 @@ import type {
   StudyStats,
   StudySummary,
   TocResponse,
+  UndoRequest,
   UndoResponse,
   CoverSize,
   AddSegmentsRequest,
@@ -134,6 +135,7 @@ export {
 } from '@carrel/shared';
 export { loadBookPages } from './book-pages.js';
 export { isFromReader, readerLink } from './reader-links.js';
+export { createCardAnswers, newAnswerId } from './answers.js';
 export { createServerClock } from './clock.js';
 export type { Moment, ServerClock } from './clock.js';
 export { createPlaceKeeper, followReading } from './places.js';
@@ -249,6 +251,7 @@ const JSON_BODY = { 'Content-Type': 'application/json' };
 
 export function createClient(opts: ClientOptions) {
   const base = opts.baseUrl.replace(/\/+$/, '');
+  let heardLevel: number | undefined;
   const doFetch: typeof fetch = opts.fetch ?? ((...args) => globalThis.fetch(...args));
 
   /** Send a request with this app's headers; an answer that isn't ok throws an ApiError. */
@@ -286,7 +289,10 @@ export function createClient(opts: ClientOptions) {
       );
     }
     const serverLevel = parseApiLevel(res.headers.get(API_LEVEL_HEADER));
-    if (serverLevel !== undefined) opts.onServerLevel?.(serverLevel);
+    if (serverLevel !== undefined) {
+      heardLevel = serverLevel;
+      opts.onServerLevel?.(serverLevel);
+    }
     let data: unknown = undefined;
     if (text) {
       try {
@@ -651,13 +657,12 @@ export function createClient(opts: ClientOptions) {
     updateCard: (id: string, body: PatchCardRequest) => patch<Card>(`/cards/${enc(id)}`, body),
     deleteCard: (id: string) => del<OkResponse>(`/cards/${enc(id)}`),
     reviewNext: (deckId?: string) => get<ReviewNextResponse>('/review/next', { deckId }),
-    review: (cardId: string, rating: Rating, durationMs: number, deckId?: string) =>
-      post<ReviewResponse>(`/review/${enc(cardId)}`, {
-        rating,
-        durationMs,
-        ...(deckId ? { deckId } : {}),
-      }),
-    undoReview: () => post<UndoResponse>('/review/undo'),
+    /** To answer cards, use `createCardAnswers`: it makes the ids and knows what to take back. */
+    review: (cardId: string, body: ReviewRequest) =>
+      post<ReviewResponse>(`/review/${enc(cardId)}`, body),
+    undoReview: (body: UndoRequest) => post<UndoResponse>('/review/undo', body),
+    /** The server's API level, as far as it has said so. */
+    serverLevel: () => heardLevel,
   };
 }
 

@@ -736,7 +736,11 @@ export interface CardSchedule {
   lastReview: string | null;
 }
 
-/** Each person's reviews. Append-only. kind=review rows are grades; kind=void rows void an earlier review (Undo). */
+/**
+ * Each person's answers to cards (kind=review), and what takes one back (kind=void, Undo). Rows are only added, but
+ * for `state_before` and `prev`: when an answer arrives late, or an older one is taken back, those of the later
+ * answers to the card are worked out again. In order of `reviewed_at`, then `id`.
+ */
 export const cardReviews = pgTable(
   'card_reviews',
   {
@@ -745,6 +749,13 @@ export const cardReviews = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    /**
+     * What the answer goes by, made on the device: sent twice, it counts once. A void has the id of an answer that
+     * was taken back before it arrived (and no `voids_id`), or one of its own that says nothing.
+     */
+    answerId: uuid('answer_id').notNull().defaultRandom(),
+    /** The device made that id. Not so before API level 26, and an older app's Undo takes back only such answers. */
+    named: boolean('named').notNull().default(false),
     cardId: uuid('card_id')
       .notNull()
       .references(() => cards.id, { onDelete: 'cascade' }),
@@ -753,6 +764,7 @@ export const cardReviews = pgTable(
     rating: smallint('rating'),
     /** the card's state for them before this review (0 new, 1 learning, 2 review, 3 relearning) */
     stateBefore: smallint('state_before'),
+    /** and their whole schedule for it: where to start again when an answer from before this one arrives */
     prev: jsonb('prev').$type<CardSchedule>(),
     voidsId: big('voids_id'),
     durationMs: integer('duration_ms').notNull().default(0),
@@ -762,6 +774,7 @@ export const cardReviews = pgTable(
     index('card_reviews_card_idx').on(t.cardId),
     index('card_reviews_at_idx').on(t.reviewedAt),
     index('card_reviews_user_idx').on(t.userId, t.reviewedAt),
+    uniqueIndex('card_reviews_answer_idx').on(t.userId, t.answerId),
   ],
 );
 

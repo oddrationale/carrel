@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { BookOpen, Check, Pencil, Undo2, X } from 'lucide-react';
 import type { Rating, ReviewDone, ReviewItem } from '@carrel/shared';
-import { api, errorMessage, invalidateStudy, queryClient, qk } from '../lib/api';
+import { createCardAnswers, newAnswerId } from '@carrel/client';
+import { api, clock, errorMessage, invalidateStudy, queryClient, qk } from '../lib/api';
 import { reviewRoute } from '../router';
 import { CardEditor } from '../components/CardEditor';
 import { Spinner } from '../components/ui';
@@ -32,6 +33,7 @@ export function ReviewPage() {
   const [error, setError] = useState<string | null>(null);
   const lastBook = useRef<{ id: string; title: string } | null>(null);
   const shownAt = useRef(Date.now());
+  const [answers] = useState(() => createCardAnswers({ client: api, clock, newId: newAnswerId }));
   const answerRef = useRef<HTMLDivElement>(null);
   const questionRef = useRef<HTMLHeadingElement>(null);
 
@@ -70,7 +72,7 @@ export function ReviewPage() {
       if (!item || busy) return;
       setBusy(true);
       try {
-        const r = await api.review(item.card.id, rating, Date.now() - shownAt.current, deckId);
+        const r = await answers.answer(item.card.id, rating, Date.now() - shownAt.current, deckId);
         setReviewed((n) => n + 1);
         setCanUndo(true);
         if (r.next) show(r.next, r.remaining);
@@ -88,24 +90,23 @@ export function ReviewPage() {
         setBusy(false);
       }
     },
-    [item, busy, deckId, show, say],
+    [item, busy, answers, deckId, show, say],
   );
 
   const undo = useCallback(async () => {
     if (!canUndo || busy) return;
     setBusy(true);
     try {
-      await api.undoReview();
-      setReviewed((n) => Math.max(0, n - 1));
+      if (await answers.undo()) setReviewed((n) => Math.max(0, n - 1));
       setCanUndo(false);
       await loadNext();
       void invalidateStudy();
     } catch (e) {
-      say(errorMessage(e, 'Nothing to undo.'));
+      say(errorMessage(e));
     } finally {
       setBusy(false);
     }
-  }, [canUndo, busy, loadNext, say]);
+  }, [canUndo, busy, answers, loadNext, say]);
 
   const exit = useCallback(() => {
     if (deckId) void navigate({ to: '/study/decks/$deckId', params: { deckId } });

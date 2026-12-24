@@ -1,4 +1,5 @@
-import type { Rating, ReviewDone, ReviewItem } from '@carrel/client';
+import { createCardAnswers, type Rating, type ReviewDone, type ReviewItem } from '@carrel/client';
+import { uuid } from 'expo';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
@@ -39,7 +40,7 @@ export default function ReviewScreen() {
   const { deckId } = useLocalSearchParams<{ deckId?: string }>();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const snack = useSnackbar();
   const invalidate = useInvalidateStudy();
   const [item, setItem] = useState<ReviewItem | null>(null);
@@ -52,6 +53,11 @@ export default function ReviewScreen() {
   const [editing, setEditing] = useState(false);
   const [lastBook, setLastBook] = useState<{ id: string; title?: string } | null>(null);
   const shownAt = useRef(Date.now());
+  const using = useRef({ client, clock: phone.clock, newId: () => uuid.v4() });
+  useEffect(() => {
+    Object.assign(using.current, { client, clock: phone.clock });
+  }, [client, phone]);
+  const [answers] = useState(() => createCardAnswers(using.current));
 
   const load = useCallback(async () => {
     try {
@@ -85,7 +91,7 @@ export default function ReviewScreen() {
     if (!item || busy) return;
     setBusy(true);
     try {
-      const r = await client.review(
+      const r = await answers.answer(
         item.card.id,
         rating,
         Math.min(Date.now() - shownAt.current, 3_600_000),
@@ -112,11 +118,12 @@ export default function ReviewScreen() {
     if (busy) return;
     setBusy(true);
     try {
-      await client.undoReview();
-      setReviewed((n) => Math.max(0, n - 1));
+      const card = await answers.undo();
+      if (card) setReviewed((n) => Math.max(0, n - 1));
+      else snack.show('Nothing to undo.');
       await load();
-    } catch {
-      snack.show('Nothing to undo.');
+    } catch (e) {
+      snack.show(e instanceof Error ? e.message : 'Couldn’t undo that. Try again.');
     } finally {
       setBusy(false);
     }

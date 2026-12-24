@@ -1,5 +1,4 @@
 import {
-  booksAnswer,
   isGone,
   shareAsShown,
   shareMany,
@@ -44,7 +43,7 @@ export async function shareBooks(
       change(ids, async () => {
         unknown = true;
         try {
-          const answer = booksAnswer(await client.shareBooks(ids, ...rest), ids);
+          const answer = await client.shareBooks(ids, ...rest);
           unknown = false;
           return answer;
         } catch (e) {

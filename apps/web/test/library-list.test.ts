@@ -2,6 +2,7 @@ import { chromium, type Browser, type BrowserContextOptions, type Page } from 'p
 import { createServer, type ViteDevServer } from 'vite-plus';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 import type { BookFormat, SavedView } from '@carrel/shared';
+import { answer } from './answer';
 
 // Made-up data: a few books of one's own and two that are shared, in different formats, and no PDF among them.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -92,7 +93,7 @@ async function open(
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
     const method = request.method();
-    const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+    const json = (body: unknown, status = 200) => answer(route, { status, json: body });
     const oneView = pathname.match(/\/views\/([^/]+)$/);
     if (oneView) {
       const at = views.findIndex((v) => v.id === oneView[1]);
@@ -184,7 +185,7 @@ async function open(
       });
     }
     if (pathname.endsWith('/authors')) return json({ items: [] });
-    return route.fulfill({ status: 404, json: {} });
+    return answer(route, { status: 404, json: {} });
   });
   await page.goto(url + path);
   return { page, sent, asked, views, close: () => context.close() };

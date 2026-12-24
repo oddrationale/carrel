@@ -1,6 +1,7 @@
 import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite-plus';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
+import { answer } from './answer';
 
 // Made-up data: a shelf of one's own with one book on it, and an empty shared shelf.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -85,7 +86,7 @@ async function open(
     const request = route.request();
     const at = new URL(request.url());
     const { pathname, searchParams } = at;
-    const json = (body: unknown) => route.fulfill({ json: body });
+    const json = (body: unknown) => answer(route, { json: body });
     const toShelf = pathname.match(/\/shelves\/([^/]+)\/books$/);
     if (toShelf && request.method() === 'POST') {
       const body = request.postDataJSON() as { bookIds: string[] };
@@ -163,7 +164,7 @@ async function open(
       return json({ items: some, total: items.length });
     }
     if (pathname.endsWith('/authors')) return json({ items: [] });
-    return route.fulfill({ status: 404, json: {} });
+    return answer(route, { status: 404, json: {} });
   });
   await page.goto(url + path);
   return { page, sent, agreed, searched, close: () => context.close() };
@@ -398,7 +399,7 @@ test('when the shelf fails after sharing, it says what was shared and the shelf 
     let tries = 0;
     await page.route('**/shelves/*/books', (r) =>
       r.request().method() === 'POST' && !tries++
-        ? r.fulfill({ status: 503, json: { error: { code: 'busy', message: 'Try later.' } } })
+        ? answer(r, { status: 503, json: { error: { code: 'busy', message: 'Try later.' } } })
         : r.fallback(),
     );
     await tick(page, 'Anchors');
@@ -431,7 +432,7 @@ test('a book that is gone by the time it’s shared is left out of the shelf, an
       (r.request().postDataJSON() as { input: { bookIds: string[] } }).input.bookIds.includes(
         breakers!.id,
       )
-        ? r.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'Gone.' } } })
+        ? answer(r, { status: 404, json: { error: { code: 'not_found', message: 'Gone.' } } })
         : r.fallback(),
     );
     await page.getByRole('button', { name: 'Share 2 and add 2' }).click();

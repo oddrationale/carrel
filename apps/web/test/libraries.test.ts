@@ -1,6 +1,7 @@
 import { chromium, type Browser, type BrowserContextOptions } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite-plus';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
+import { answer } from './answer';
 
 // Made-up data: two people, each library with its own shelves.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -65,7 +66,7 @@ async function open(
   const page = await context.newPage();
   await page.route('**/api/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url());
-    const json = (body: unknown) => route.fulfill({ json: body });
+    const json = (body: unknown) => answer(route, { json: body });
     if (pathname.endsWith('/me'))
       return json({ user: { id: id(1), name: 'Jo', email: 'jo@example.test', role: 'member' } });
     if (pathname.endsWith('/settings'))
@@ -77,7 +78,7 @@ async function open(
       return json(alone ? { ...home, sharing: [], hasOtherPeople: false } : home);
     if (pathname.endsWith('/books')) return json({ items: [book], total: 1 });
     if (pathname.endsWith('/authors')) return json({ items: [] });
-    return route.fulfill({ status: 404, json: {} });
+    return answer(route, { status: 404, json: {} });
   });
   await page.goto(url + path);
   return { page, close: () => context.close() };

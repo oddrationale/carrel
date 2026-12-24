@@ -106,6 +106,25 @@ export function createApp(ctx: AppCtx) {
     }
   });
 
+  // The version check (packages/shared/src/version.ts). An app that sends no level isn't stopped. It comes first: by
+  // these headers an app knows that an answer is Carrel's, so no answer goes without them.
+  app.use('/api/v1/*', async (c, next) => {
+    const level = parseApiLevel(c.req.header(API_LEVEL_HEADER));
+    if (level !== undefined && level < MIN_APP_API_LEVEL && c.req.path !== '/api/v1/status')
+      c.res = c.json(
+        {
+          error: {
+            code: APP_TOO_OLD,
+            message: 'This version of Carrel is too old for your server. Please update it.',
+          },
+        },
+        426,
+      );
+    else await next();
+    c.header(API_LEVEL_HEADER, String(API_LEVEL));
+    c.header(SERVER_TIME_HEADER, String(Date.now()));
+  });
+
   // Requests anyone can send stay small.
   const small = bodyLimit({
     maxSize: 16 * 1024,
@@ -137,23 +156,6 @@ export function createApp(ctx: AppCtx) {
     isFile(c.req.method, c.req.path) ? next() : inMemory(c, next),
   );
 
-  // The version check (packages/shared/src/version.ts). An app that sends no level isn't stopped.
-  app.use('/api/v1/*', async (c, next) => {
-    const level = parseApiLevel(c.req.header(API_LEVEL_HEADER));
-    if (level !== undefined && level < MIN_APP_API_LEVEL && c.req.path !== '/api/v1/status')
-      c.res = c.json(
-        {
-          error: {
-            code: APP_TOO_OLD,
-            message: 'This version of Carrel is too old for your server. Please update it.',
-          },
-        },
-        426,
-      );
-    else await next();
-    c.header(API_LEVEL_HEADER, String(API_LEVEL));
-    c.header(SERVER_TIME_HEADER, String(Date.now()));
-  });
   app.use('/api/v1/*', authMiddleware(ctx, inUse));
   app.route('/api/v1', authRoutes(ctx, inUse));
   app.route('/api/v1', mediaRoutes(ctx));

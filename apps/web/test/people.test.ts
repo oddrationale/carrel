@@ -1,6 +1,7 @@
 import { chromium, type Browser, type BrowserContextOptions } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite-plus';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
+import { answer } from './answer';
 
 // Made-up people: Jo runs the server, Sam keeps two files to themselves in books that stay, Lee none.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -45,7 +46,7 @@ async function open(options: BrowserContextOptions = {}) {
   page.setDefaultTimeout(8_000);
   await page.route('**/api/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url());
-    const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+    const json = (body: unknown, status = 200) => answer(route, { status, json: body });
     if (pathname.endsWith('/me'))
       return json({ user: { id: id(1), name: 'Jo', email: 'jo@example.test', role: 'owner' } });
     if (pathname.endsWith('/settings'))

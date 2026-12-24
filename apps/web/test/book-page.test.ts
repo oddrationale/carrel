@@ -1,6 +1,7 @@
 import { chromium, type Browser, type BrowserContextOptions } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite-plus';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
+import { answer } from './answer';
 
 // Made-up data: Jo's shared book, with a file Sam added, one Lee added and Jo hid, and Jo's own notes.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -143,7 +144,7 @@ async function open(
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
-    const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+    const json = (body: unknown, status = 200) => answer(route, { status, json: body });
     // (A file is sent as it is, not as JSON.)
     if (pathname.endsWith('/uploads')) return json({ id: id(90), name: 'a.epub', sizeBytes: 4 });
     if (request.method() !== 'GET') {
@@ -477,7 +478,7 @@ test('the choice to share is for the books it was made for, and no others', asyn
   const { page, sent, close } = await open(`/books/${id(10)}`);
   try {
     await page.route('**/api/v1/books?*', (route) =>
-      route.fulfill({
+      answer(route, {
         json: {
           items: ['Alpha', 'Beta'].map((title, i) => ({
             ...book,
@@ -548,11 +549,11 @@ test('the choice to share doesn’t follow the dialog to the page one goes back 
     };
     const target = { ...book, id: id(12), title: 'Shared atlas', shared: true };
     await page.route('**/api/v1/books?*', (r) =>
-      r.fulfill({ json: { items: [target], total: 1 } }),
+      answer(r, { json: { items: [target], total: 1 } }),
     );
-    await page.route(`**/api/v1/books/${id(11)}`, (r) => r.fulfill({ json: made }));
-    await page.route(`**/api/v1/books/${id(12)}`, (r) => r.fulfill({ json: target }));
-    await page.route('**/api/v1/editions/*/separate', (r) => r.fulfill({ json: made }));
+    await page.route(`**/api/v1/books/${id(11)}`, (r) => answer(r, { json: made }));
+    await page.route(`**/api/v1/books/${id(12)}`, (r) => answer(r, { json: target }));
+    await page.route('**/api/v1/editions/*/separate', (r) => answer(r, { json: made }));
     await page.getByRole('button', { name: 'More for Made-up maps' }).click();
     await page.getByRole('menuitem', { name: 'Make it its own book…' }).click();
     await page.getByRole('button', { name: 'Make it its own book', exact: true }).click();
@@ -633,7 +634,7 @@ test('before a book is shared, what everyone will see is listed, and only that i
     // By the time it is said yes to, another file is there.
     const answers = [sharingOf('EPUB'), sharingOf('EPUB', 'PDF')];
     await page.route('**/api/v1/preview', (r) =>
-      r.fulfill({ json: answers.length > 1 ? answers.shift()! : answers[0] }),
+      answer(r, { json: answers.length > 1 ? answers.shift()! : answers[0] }),
     );
     await page.route('**/api/v1/books/sharing', (r) => {
       sent.push({
@@ -642,7 +643,7 @@ test('before a book is shared, what everyone will see is listed, and only that i
         body: r.request().postDataJSON(),
         agreed: r.request().headers()['carrel-agreed'],
       });
-      return r.fulfill({ json: { failed: [] } });
+      return answer(r, { json: { failed: [] } });
     });
     await page.getByRole('button', { name: 'More actions' }).click();
     await page.getByRole('menuitem', { name: 'Share with everyone here…' }).click();
@@ -674,7 +675,7 @@ test('after a rename, the question names the book by its title now', async () =>
     renamed.effects.books[0]!.files[0]!.title = 'A Second Voyage';
     const answers = [sharingOf('EPUB'), renamed];
     await page.route('**/api/v1/preview', (r) =>
-      r.fulfill({ json: answers.length > 1 ? answers.shift()! : answers[0] }),
+      answer(r, { json: answers.length > 1 ? answers.shift()! : answers[0] }),
     );
     await page.getByRole('button', { name: 'More actions' }).click();
     await page.getByRole('menuitem', { name: 'Share with everyone here…' }).click();
@@ -718,7 +719,7 @@ test.each([
       },
     });
     try {
-      await page.route('**/api/v1/preview', (r) => r.fulfill({ json: showingOf(seenBy) }));
+      await page.route('**/api/v1/preview', (r) => answer(r, { json: showingOf(seenBy) }));
       await page
         .getByRole('button', { name: /^More for/ })
         .last()
@@ -752,7 +753,7 @@ test('sharing a file that the book’s owner has hidden meanwhile doesn’t say 
   });
   try {
     await page.route('**/api/v1/preview', (r) =>
-      r.fulfill({
+      answer(r, {
         json: {
           ask: true,
           mark: 'mark-back',
@@ -769,7 +770,7 @@ test('sharing a file that the book’s owner has hidden meanwhile doesn’t say 
     );
     // Shared from another device since, and hidden there: the server has nothing left to do.
     await page.route('**/api/v1/editions/*/sharing', (r) =>
-      r.fulfill({
+      answer(r, {
         json: edition(41, { yours: true, format: 'pdf', shared: true, hiddenByOwner: true }),
       }),
     );
@@ -790,7 +791,7 @@ test('showing a file to everyone asks first, and says what with', async () => {
   const { page, sent, close } = await open(`/books/${id(10)}`);
   try {
     await page.route('**/api/v1/preview', (r) =>
-      r.fulfill({
+      answer(r, {
         json: {
           ask: true,
           mark: 'mark-show',
@@ -870,10 +871,10 @@ test('a study guide is shared from its page after the question, and removing it 
         shared = true;
         puts.push([r.request().postDataJSON(), r.request().headers()['carrel-agreed']]);
       }
-      return r.fulfill({ json: guide(shared ? { shared: true } : {}) });
+      return answer(r, { json: guide(shared ? { shared: true } : {}) });
     });
     await page.route('**/api/v1/preview', (r) =>
-      r.fulfill({
+      answer(r, {
         json: {
           ask: true,
           mark: 'mark-guide',
@@ -914,10 +915,10 @@ test('sharing a guide that the book’s owner hides is headed by their name, not
   });
   try {
     await page.route('**/api/v1/derived/**', (r) =>
-      r.fulfill({ json: guide({ hiddenByOwner: true }) }),
+      answer(r, { json: guide({ hiddenByOwner: true }) }),
     );
     await page.route('**/api/v1/preview', (r) =>
-      r.fulfill({
+      answer(r, {
         json: {
           ask: true,
           mark: 'mark-hidden',
@@ -955,7 +956,7 @@ test.each([
       shown: { ...book, ...(sharedBy ? { sharedBy } : {}) },
     });
     try {
-      await page.route('**/api/v1/derived/**', (r) => r.fulfill({ json: guide({ by: sam }) }));
+      await page.route('**/api/v1/derived/**', (r) => answer(r, { json: guide({ by: sam }) }));
       await page.getByText('Shared by Sam').waitFor();
       await page.getByText('What the guide says').waitFor();
       // Sam added it, so nothing says that the reader did.
@@ -986,7 +987,7 @@ test('a shared guide whose newest version is a PDF keeps its row, and opens or d
     expect(await rows.nth(0).innerText()).toContain('Everyone');
     expect(await rows.nth(1).innerText()).toContain('Shared by Sam');
     await page.route('**/api/v1/derived/**', (r) =>
-      r.fulfill({ json: guide({ format: 'pdf', body: undefined, shared: true }) }),
+      answer(r, { json: guide({ format: 'pdf', body: undefined, shared: true }) }),
     );
     await rows.nth(0).click();
     await page.getByRole('link', { name: 'Open it' }).waitFor();
@@ -1002,7 +1003,7 @@ test('an old link to a guide that has moved goes by the book it is in now', asyn
   // The link names one book, the guide is in another.
   const { page, close } = await open(`/books/${id(11)}/notes/${id(60)}`);
   try {
-    await page.route('**/api/v1/derived/**', (r) => r.fulfill({ json: guide() }));
+    await page.route('**/api/v1/derived/**', (r) => answer(r, { json: guide() }));
     await page.getByText(`Study guide · ${book.title}`).waitFor();
     await page.getByRole('button', { name: 'More actions' }).click();
     // Of the book it is in, which is shared: so it can be.

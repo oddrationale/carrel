@@ -1,3 +1,4 @@
+import { API_LEVEL, API_LEVEL_HEADER } from '@carrel/client';
 import { chromium } from 'playwright-core';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -66,6 +67,7 @@ test('a real media element recovers from an offline seek to another part', async
             }
             if (!path?.startsWith('/api/v1/')) return next();
             res.setHeader('Content-Type', 'application/json');
+            res.setHeader(API_LEVEL_HEADER, String(API_LEVEL));
             if (path.endsWith('/audio')) {
               return res.end(
                 JSON.stringify({

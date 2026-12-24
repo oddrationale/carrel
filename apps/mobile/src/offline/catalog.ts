@@ -47,9 +47,26 @@ export function createCatalog({
   let unwritten: { catalog: LibraryCatalog; about: About } | null = null;
   /** What was read, to look through. */
   let read: LibraryCatalog | null = null;
+  /** Whether the one on the phone could be read, or was just written. Null: nobody has looked since the start. */
+  let readable: boolean | null = null;
 
   const about = () => unwritten?.about ?? store.about();
-  const catalog = () => (read ??= unwritten?.catalog ?? store.read());
+  const open = () => {
+    const found = store.read();
+    readable = !!found;
+    return found;
+  };
+  const catalog = () => (read ??= unwritten?.catalog ?? open());
+
+  /**
+   * What to ask with. The server only says that nothing has changed then, so what is here has to be readable: a
+   * damaged file can have its old size. (It is opened for that once after a start or sign-in, not every time.)
+   */
+  const tag = () => {
+    const known = about();
+    if (!known?.tag) return undefined;
+    return unwritten || (readable ?? !!open()) ? known.tag : undefined;
+  };
 
   /** Whether the one on the phone has something that isn't in this one: it isn't to be seen any more. */
   const hasMoreThan = (next: LibraryCatalog) => {
@@ -64,6 +81,7 @@ export function createCatalog({
     try {
       store.replace(next, about);
       unwritten = null;
+      readable = true;
     } catch {
       try {
         if (isClosed() || !hasMoreThan(next)) return;
@@ -71,6 +89,7 @@ export function createCatalog({
         store.remove();
         store.replace(next, about);
         unwritten = null;
+        readable = true;
       } catch {
         // It is tried again the next time.
       }
@@ -111,7 +130,7 @@ export function createCatalog({
     const isMine = () => link === mine && !isClosed();
     try {
       if (unwritten) keep(unwritten.catalog, unwritten.about);
-      const answer = await mine.client.libraryCatalog(about()?.tag ?? undefined);
+      const answer = await mine.client.libraryCatalog(tag());
       if (!isMine()) return;
       quietUntil = now() + (answer ? PAUSE_MS : SHORT_PAUSE_MS);
       if (answer) take(answer.catalog, answer.tag);
@@ -162,6 +181,7 @@ export function createCatalog({
       stop();
       if (isClosed() || !client) return;
       link = { client };
+      readable = null;
       soon();
     },
     /** Something may have changed: the app is on screen again, the server says so, or it was changed here. */
@@ -174,7 +194,7 @@ export function createCatalog({
     },
     /** When the server last said that it is right. Null: there is none here. */
     get at(): number | null {
-      return about()?.at ?? null;
+      return unwritten || readable !== false ? (about()?.at ?? null) : null;
     },
     /** By title, as the server has them. Null: there is no catalog here. */
     books: () => catalog()?.books ?? null,

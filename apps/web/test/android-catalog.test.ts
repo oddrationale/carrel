@@ -234,6 +234,108 @@ describe('the library on the phone', () => {
   });
 });
 
+describe('a damaged file of the same size', () => {
+  const file = () => w.disk.all().find((f) => f.startsWith('catalog/ishmael/all-'))!;
+  const spoil = () => w.disk.put(file(), '\0'.repeat(w.disk.text(file())!.length));
+
+  it('is found at the next start and fetched again, when nothing has changed and nobody looks', async () => {
+    titled('ishmael', 'moby');
+    w.start('ishmael');
+    await soon();
+    w.phone.close();
+    spoil();
+    const asked = vi.spyOn(w.of('ishmael'), 'libraryCatalog');
+    w.start('ishmael');
+    await soon();
+    expect(asked.mock.calls).toEqual([[undefined]]);
+    w.start('ishmael', false);
+    expect(w.here).toEqual([line('moby')]);
+  });
+
+  it('is found after signing in again, and when a screen comes upon it', async () => {
+    titled('ishmael', 'moby');
+    w.start('ishmael');
+    await soon();
+    w.phone.connect(null);
+    spoil();
+    w.connect('ishmael');
+    await soon();
+    expect(w.here).toEqual([line('moby')]);
+
+    w.start('ishmael');
+    await soon();
+    spoil();
+    expect(w.here).toBeNull();
+    expect(w.phone.catalog.at).toBeNull();
+    w.phone.wake();
+    await later();
+    expect(w.here).toEqual([line('moby')]);
+  });
+
+  it('is asked for in whole until it comes', async () => {
+    titled('ishmael', 'moby');
+    w.start('ishmael');
+    await soon();
+    w.phone.close();
+    spoil();
+    const server = w.of('ishmael');
+    const asked = vi.spyOn(server, 'libraryCatalog');
+    server.down = offline;
+    w.start('ishmael');
+    await soon();
+    server.down = null;
+    w.phone.wake();
+    await later();
+    expect(asked.mock.calls).toEqual([[undefined], [undefined]]);
+    expect(w.here).toEqual([line('moby')]);
+  });
+
+  it('doesn’t lose which books the server still has to be asked about', async () => {
+    titled('ishmael', 'moby');
+    const server = w.of('ishmael');
+    const moby = server.books.get('moby')!;
+    w.start('ishmael');
+    w.phone.downloads.download(moby, 'moby-e');
+    await later();
+    w.phone.catalog.refresh();
+    await later();
+    // Their file of it was hidden, and the connection goes before the book itself could be asked about.
+    server.books.set('moby', {
+      ...moby,
+      editions: [{ ...moby.editions[0]!, id: 'moby-2', files: [] }],
+    });
+    const book = vi.spyOn(server.remote, 'book').mockRejectedValue(offline());
+    w.phone.catalog.refresh();
+    await later();
+    expect(w.phone.downloads.copy('moby-e')).not.toBeNull();
+    // (A start asks about every downloaded book anyway. So it is found while the app is open.)
+    spoil();
+    expect(w.here).toBeNull();
+    book.mockRestore();
+    w.phone.catalog.refresh();
+    await later();
+    expect(w.here).toHaveLength(1);
+    expect(w.phone.downloads.copy('moby-e')).toBeNull();
+  });
+
+  it('isn’t looked for again each time the app comes back', async () => {
+    titled('ishmael', 'moby');
+    w.start('ishmael');
+    await soon();
+    const read = vi.spyOn(w.disk, 'read');
+    w.start('ishmael');
+    const opened = () => read.mock.calls.filter(([f]) => f === file()).length;
+    await soon();
+    expect(opened()).toBe(1);
+    for (let i = 0; i < 5; i++) {
+      w.phone.wake();
+      await later();
+    }
+    expect(w.times('ishmael')).toBe(7);
+    expect(opened()).toBe(1);
+  });
+});
+
 describe('what isn’t theirs to see any more', () => {
   /** With a copy of `moby` on the phone. */
   async function downloaded() {

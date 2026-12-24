@@ -21,6 +21,7 @@ export interface About {
  */
 export interface CatalogStore {
   about(): About | null;
+  /** Null: there is none, or it can't be read. What `about` says stays, for the one that is fetched instead. */
   read(): LibraryCatalog | null;
   /** Fails when it can't be written. What was there stays then. */
   replace(catalog: LibraryCatalog, about: About): void;
@@ -117,10 +118,7 @@ export function createCatalogFile(disk: Disk, person: string): CatalogStore {
       try {
         const known = look();
         if (!known || disk.size(`${folder}/${known.file}`) !== known.size) return null;
-        const catalog = parse(disk.read(`${folder}/${known.file}`));
-        // (Damaged. As long as it counts, the server would only say that nothing has changed.)
-        if (!catalog) remove();
-        return catalog;
+        return parse(disk.read(`${folder}/${known.file}`));
       } catch {
         return null;
       }

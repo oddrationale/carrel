@@ -1,4 +1,4 @@
-import { otherTimeZone, timeZoneLabel, type PeopleResponse } from '@carrel/client';
+import { aboutLine, otherTimeZone, timeZoneLabel, type PeopleResponse } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
@@ -79,7 +79,6 @@ export default function SettingsScreen() {
   const s = settings.data;
   const zone = s?.timeZone;
   const here = useMemo(() => (zone ? otherTimeZone(zone) : undefined), [zone]);
-  const version = Constants.expoConfig?.version ?? '0.3.0';
   const tokenList = tokens.data?.items;
   const lastUsed = tokenList
     ?.map((t) => t.lastUsedAt)
@@ -308,7 +307,7 @@ export default function SettingsScreen() {
           </Text>
         ) : null}
         <Text variant="caption" muted className="px-4 pt-6">
-          Carrel {version.replace(/\.0$/, '')} · open source, MIT licence
+          {aboutLine(Constants.expoConfig?.version)}
         </Text>
       </LargeTitleScreen>
 

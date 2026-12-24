@@ -24,6 +24,7 @@ import {
   type Settings,
   type Theme,
 } from '@carrel/shared';
+import { ABOUT } from '../lib/about';
 import { api, errorMessage, qk } from '../lib/api';
 import { useRunsServer } from '../lib/me';
 import { applyTheme } from '../lib/theme';
@@ -371,9 +372,7 @@ export function SettingsPage() {
         </Link>
       </Section>
 
-      <p className="pt-8 pb-4 text-center text-caption text-text-muted">
-        Carrel 0.1 · open source, MIT licence
-      </p>
+      <p className="pt-8 pb-4 text-center text-caption text-text-muted">{ABOUT}</p>
     </div>
   );
 }

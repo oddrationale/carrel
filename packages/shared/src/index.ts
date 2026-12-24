@@ -4,6 +4,7 @@ export {
   formatInterval,
   pct,
   formatDurationLabel,
+  aboutLine,
   hasRetention,
   isAiMade,
   provenanceLine,

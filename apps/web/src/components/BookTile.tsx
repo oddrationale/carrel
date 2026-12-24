@@ -114,7 +114,14 @@ export function BookTile({
 }
 
 /** List row: thumbnail, title, author, formats and progress. */
-export function BookListRow({ book }: { book: BookSummary }) {
+export function BookListRow({
+  book,
+  series,
+}: {
+  book: BookSummary;
+  /** Says which series it is in, and which volume */
+  series?: boolean;
+}) {
   const p = book.progress;
   const taken = !!useBookSelection()?.destination?.taken.has(book.id);
   return (
@@ -129,6 +136,11 @@ export function BookListRow({ book }: { book: BookSummary }) {
           </span>
           <SharedMark book={book} full />
         </span>
+        {series && book.series && (
+          <span className="truncate text-caption text-text-muted">
+            {[book.series.name, volumeLabel(book)].filter(Boolean).join(' · ')}
+          </span>
+        )}
         {taken && <span className="text-caption font-medium text-text">On this shelf</span>}
       </div>
       {p && (

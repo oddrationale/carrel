@@ -1674,7 +1674,12 @@ function SearchResults({ q }: { q: string }) {
           <BookSelectionOrder items={data.books} scope={within}>
             <div className="-mx-4 grid lg:grid-cols-2">
               {data.books.map((b) => (
-                <BookListRow key={b.id} book={b} />
+                <BookListRow
+                  key={b.id}
+                  book={b}
+                  // (Its series may be what was found, and nothing else about it.)
+                  series={data.series?.some((s) => b.series && sameSeries(s.name, b.series.name))}
+                />
               ))}
             </div>
           </BookSelectionOrder>

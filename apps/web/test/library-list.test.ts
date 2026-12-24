@@ -462,6 +462,8 @@ test('finished books still show how far one got', async () => {
 test('a search names the series it finds, and there is no way to series when there are none', async () => {
   const first = await open('/?q=tides');
   try {
+    // A book found by its series says so.
+    await first.page.getByTestId('book-row').filter({ hasText: 'Tides · Book 2' }).waitFor();
     await first.page.getByRole('link', { name: 'Tides 2 books' }).click();
     await rows(first.page, 2);
     expect(where(first.page).get('q')).toBeNull();

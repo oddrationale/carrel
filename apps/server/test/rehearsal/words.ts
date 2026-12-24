@@ -93,8 +93,17 @@ export const NEW_WORDS: Record<string, Reworded> = {
     old: each(short, cards, more(/^“[^”]*”: ([\d,]+) cards?/)),
     now: (t) => t.replace(/(due now|not due until [\d-]+)$/gm, IN_REVIEW),
   },
-  // The link to a book is left out where nothing is cited.
+  // The link to a book is left out where nothing is cited, and what a scan found names the tools there are now.
   'tool job_status': {
-    old: each(short, books, (t) => t.replace(/\nIn the app: \S+\/books\/\S+$/, '')),
+    old: each(
+      short,
+      books,
+      (t) => t.replace(/\nIn the app: \S+\/books\/\S+$/, ''),
+      (t) =>
+        t
+          .replaceAll('list_books with sort "added"', 'search_library with sort "added"')
+          .replaceAll('list_needs_a_look', 'list_upkeep, needs_a_look')
+          .replaceAll('Correct it with update_book.', 'Correct it with update_details.'),
+    ),
   },
 };

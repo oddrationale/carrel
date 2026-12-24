@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { withSureLists, type Disk } from '../../mobile/src/offline/disk';
+import { withSureLists, type Disk } from '../../mobile/src/offline/disk.js';
 
 /**
  * What goes wrong at the operation with this number:

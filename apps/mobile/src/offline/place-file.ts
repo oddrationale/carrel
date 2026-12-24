@@ -131,6 +131,8 @@ export function createPlaceFile(disk: Disk, person: string, onFull?: () => void)
     get unsent() {
       return load().unsent.length;
     },
+    /** Of which editions. */
+    waiting: (): Set<string> => new Set(load().unsent.map(idOf)),
     /** From before everyone had their own file, once. `all`: there is nothing more to come. */
     takeOver(before: UnsavedPlace[], last: Record<string, Progress>, all: boolean): boolean {
       const p = load();

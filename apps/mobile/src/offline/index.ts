@@ -74,6 +74,11 @@ AppState.addEventListener('change', (state) => {
   if (state === 'active') phone.wake();
 });
 
+/** A request couldn't get through to the server: the library finds out whether it still can. */
+export function askedInVain() {
+  if (phone.catalog.reachable) phone.catalog.refreshNow();
+}
+
 /** Which editions can be put on the phone. */
 export const downloadable = (book: BookDetail): Edition[] =>
   splitEditions(book.editions).book.filter((e) => e.kind === 'audiobook' || readable(e));

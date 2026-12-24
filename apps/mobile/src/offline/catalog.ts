@@ -36,6 +36,8 @@ export interface CatalogState {
   reachable: boolean | null;
   /** It may have changed since, and the server hasn't answered yet. */
   behind: boolean;
+  /** That has been so for longer than a moment, so a list says it. Not while the server can't be reached. */
+  late: boolean;
   /** The server is too old to have a catalog. */
   tooOld: boolean;
 }
@@ -50,6 +52,10 @@ const PART_OF_TIME = 10;
 const LONGEST_PAUSE_MS = 60_000;
 /** After it couldn't be had, when nothing else asks. */
 const RETRY_MS = 30_000;
+/** How long it may be out of date before the lists say so. */
+const NOTICE_MS = 8_000;
+/** While books are being added it is right for a moment again and again. What the lists say doesn't come and go. */
+const HOLD_MS = 4_000;
 
 /** Whether Carrel itself answered with this error, also when it says that something went wrong there. */
 const answered = (error: unknown) =>
@@ -74,6 +80,10 @@ export function createCatalog({
   let quietUntil = 0;
   let reachable: boolean | null = null;
   let behind = false;
+  let late = false;
+  /** What `late` is about to be, and when. */
+  let lateNext = false;
+  let lateTimer: ReturnType<typeof setTimeout> | undefined;
   /** What couldn't be written. It counts all the same, until the app is closed. */
   let unwritten: { catalog: LibraryCatalog; about: About } | null = null;
   /** What was read, to look through. */
@@ -101,6 +111,7 @@ export function createCatalog({
       at: at(),
       reachable,
       behind,
+      late: late && !!library,
       tooOld: link?.tooOld ?? false,
     };
     const same =
@@ -111,6 +122,25 @@ export function createCatalog({
     for (const listener of listeners) listener();
   };
 
+  const setLate = (next: boolean, wait: number) => {
+    if (next === lateNext) return;
+    lateNext = next;
+    clearTimeout(lateTimer);
+    if (next === late) return;
+    if (!wait) {
+      late = next;
+      return;
+    }
+    lateTimer = setTimeout(() => {
+      late = next;
+      tell();
+    }, wait);
+  };
+  /** From now on an answer is waited for, unless there is nothing here yet, or the server can't be reached anyway. */
+  const startWaiting = () => {
+    if (reachable !== false && about()) setLate(true, NOTICE_MS);
+  };
+
   /**
    * What to ask with. The server only says that nothing has changed then, so what is here has to be readable: a
    * damaged file can have its old size. (It is opened for that once after a start or sign-in, not every time.)
@@ -118,7 +148,8 @@ export function createCatalog({
   const tag = () => {
     const known = about();
     if (!known?.tag) return undefined;
-    return unwritten || (readable ?? !!open()) ? known.tag : undefined;
+    if (readable === null && !unwritten) read = open() ?? read;
+    return unwritten || readable ? known.tag : undefined;
   };
 
   /** Whether the one on the phone has something that isn't in this one: it isn't to be seen any more. */
@@ -181,6 +212,7 @@ export function createCatalog({
     if (!mine) return;
     asking = true;
     again = null;
+    startWaiting();
     const isMine = () => link === mine && !isClosed();
     try {
       if (unwritten) keep(unwritten.catalog, unwritten.about);
@@ -194,6 +226,12 @@ export function createCatalog({
       reachable = true;
       // (Something may have changed while it was on its way.)
       behind = again !== null;
+      if (!behind) setLate(false, HOLD_MS);
+      else if (!late) {
+        // (It was right until just now.)
+        setLate(false, 0);
+        startWaiting();
+      }
       tell();
       for (const id of about()?.ask ?? []) {
         if (!(await check(id))) return;
@@ -204,10 +242,13 @@ export function createCatalog({
     } catch (error) {
       if (!isMine()) return;
       quietUntil = now() + PAUSE_MS;
+      // (Not at once: it would only fail again.)
+      if (again) again = 'soon';
       // (Until the next sign-in or start. An older server says it every time.)
       if ((error as { code?: string }).code === 'server_too_old') mine.tooOld = true;
       reachable = answered(error);
       behind = !mine.tooOld;
+      setLate(false, 0);
       tell();
     } finally {
       if (link === mine) {
@@ -237,6 +278,7 @@ export function createCatalog({
     if (!link || link.tooOld || isClosed()) return;
     if (!behind) {
       behind = true;
+      startWaiting();
       tell();
     }
     if (asking) again = again === 'now' ? again : when;
@@ -252,6 +294,7 @@ export function createCatalog({
     quietUntil = 0;
     reachable = null;
     behind = false;
+    setLate(false, 0);
   };
 
   return {
@@ -285,7 +328,7 @@ export function createCatalog({
     },
     state,
     /** Hear of a change of `state`. Returns how to stop that. */
-    subscribe(listener: () => void) {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },

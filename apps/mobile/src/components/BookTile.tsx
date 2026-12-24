@@ -1,4 +1,5 @@
 import { sharedLine, type BookSummary } from '@carrel/client';
+import { memo } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { useCoverSource } from '@/api/queries';
@@ -13,8 +14,12 @@ import { Icon } from './Icon';
 import { ProgressBar } from './ProgressBar';
 import { Text } from './Text';
 
+/** Without a connection: whether a book opens. */
+export const hereLine = (here: boolean | undefined) =>
+  here === undefined ? null : here ? 'On this phone' : 'Needs a connection';
+
 /** A cover with its title and author under it: the Library's shelves and the All books gallery. */
-export function BookTile({
+export const BookTile = memo(function BookTile({
   book,
   width,
   showProgress,
@@ -26,25 +31,36 @@ export function BookTile({
   selectable?: boolean;
 }) {
   const cover = useCoverSource();
-  const { active, checked, props } = useBookPress(book, selectable);
+  const { colors } = useTheme();
+  const { active, checked, here, props } = useBookPress(book, selectable);
   return (
     <Pressable
       {...props}
-      accessibilityLabel={[book.title, authorLine(book.authors), sharedLine(book)]
+      accessibilityLabel={[book.title, authorLine(book.authors), sharedLine(book), hereLine(here)]
         .filter(Boolean)
         .join(', ')}
       style={{ width }}
       className="gap-2"
     >
-      <Cover
-        title={book.title}
-        color={book.coverColor}
-        ink={book.coverInk}
-        source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)}
-        aspect={book.coverAspect}
-        width={width}
-        variant="shelf"
-      />
+      <View style={{ opacity: here === false ? 0.45 : 1 }}>
+        <Cover
+          title={book.title}
+          color={book.coverColor}
+          ink={book.coverInk}
+          source={cover(book.coverUrl ? `${book.coverUrl}&size=sm` : null)}
+          aspect={book.coverAspect}
+          width={width}
+          variant="shelf"
+        />
+      </View>
+      {here && !active ? (
+        <View
+          pointerEvents="none"
+          className="absolute right-1 top-1 z-10 rounded-full bg-surface p-1"
+        >
+          <Icon name="phone" size={16} color={colors.text} />
+        </View>
+      ) : null}
       {active && (
         <View pointerEvents="none" className="absolute right-1 top-1 z-10 rounded-md bg-surface">
           <CheckBox on={checked} />
@@ -52,7 +68,12 @@ export function BookTile({
       )}
       {showProgress ? <ProgressBar value={book.progress?.fraction ?? 0} className="mt-1" /> : null}
       <View>
-        <Text variant="caption" style={{ fontSize: 15, lineHeight: 20 }} numberOfLines={2}>
+        <Text
+          variant="caption"
+          muted={here === false}
+          style={{ fontSize: 15, lineHeight: 20 }}
+          numberOfLines={2}
+        >
           {book.title}
         </Text>
         <View className="flex-row items-center gap-1.5">
@@ -85,7 +106,7 @@ export function BookTile({
       </View>
     </Pressable>
   );
-}
+});
 
 function SharedSign() {
   const { colors } = useTheme();

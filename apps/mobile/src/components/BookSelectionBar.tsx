@@ -6,6 +6,8 @@ import { useSnackbar } from '@/ui/Snackbar';
 import { useBookSelection } from './BookSelection';
 import { Button, IconButton } from './Button';
 import { SharingSheet, type AskSharing } from './SharingSheet';
+import { useAway } from '@/api/library';
+import { NEEDS_CONNECTION } from './LibraryNote';
 import { ShelfSelectionSheet } from './ShelfSelectionSheet';
 import { Text } from './Text';
 
@@ -17,7 +19,7 @@ export function BookSelectionBar({
   bottom = 0,
 }: {
   total?: number;
-  all?: (current: () => boolean) => Promise<BookSummary[]>;
+  all?: (current: () => boolean) => Promise<readonly BookSummary[]>;
   allNote?: string;
   shelf?: Shelf;
   bottom?: number;
@@ -44,7 +46,7 @@ function ActiveBar({
   selection,
 }: {
   total: number;
-  all?: (current: () => boolean) => Promise<BookSummary[]>;
+  all?: (current: () => boolean) => Promise<readonly BookSummary[]>;
   allNote?: string;
   shelf?: Shelf;
   bottom: number;
@@ -59,6 +61,7 @@ function ActiveBar({
   const snack = useSnackbar();
   const home = useLibraryHome().data;
   const runsServer = useRunsServer();
+  const away = useAway();
   const people = usePeople(home?.ownCount !== undefined && home.hasOtherPeople === undefined).data;
   const canShare =
     home?.hasOtherPeople ??
@@ -77,7 +80,7 @@ function ActiveBar({
     setLoading(true);
     try {
       const books = await all(current);
-      if (current()) dispatch({ type: 'add', books });
+      if (current()) dispatch({ type: 'add', books: [...books] });
     } catch {
       if (current())
         snack.show('Couldn’t select these books. Check the connection, then try again.');
@@ -109,6 +112,11 @@ function ActiveBar({
           />
         ) : null}
       </View>
+      {away && (
+        <Text variant="caption" muted className="px-2 pb-1">
+          {NEEDS_CONNECTION}
+        </Text>
+      )}
       {!!total && allNote && (
         <Text variant="caption" muted className="px-2 pb-1">
           {allNote}
@@ -120,6 +128,7 @@ function ActiveBar({
             <Button
               size="sm"
               label="Share with everyone…"
+              disabled={away}
               onPress={() => setAsk({ share: true, books: share.applicable, note: share.note })}
             />
           ) : null}
@@ -127,14 +136,21 @@ function ActiveBar({
             <Button
               size="sm"
               label="Stop sharing…"
+              disabled={away}
               onPress={() => setAsk({ share: false, books: stop.applicable, note: stop.note })}
             />
           ) : null}
-          <Button size="sm" label="Add to a shelf…" onPress={() => setShelfAction('add')} />
+          <Button
+            size="sm"
+            label="Add to a shelf…"
+            disabled={away}
+            onPress={() => setShelfAction('add')}
+          />
           {canRemove ? (
             <Button
               size="sm"
               label="Take off this shelf…"
+              disabled={away}
               onPress={() => setShelfAction('remove')}
             />
           ) : null}

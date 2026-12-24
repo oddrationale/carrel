@@ -1,9 +1,6 @@
 import {
   allShelves,
-  ApiError,
-  bookListLetter,
   deleteShelfText,
-  loadBookPages,
   shelfSharedLine,
   type BookSort,
   type BooksQuery,
@@ -11,7 +8,7 @@ import {
   type Shelf,
 } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,20 +20,21 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  BOOKS_PAGE_SIZE,
-  useAllBooks,
-  useBookLetters,
-  useBookPages,
-  useInvalidateLibrary,
-  useSharing,
-  useShelves,
-} from '@/api/queries';
+  useAway,
+  useLibraryLists,
+  useBookList,
+  useHome,
+  useShelfLists,
+  type BookList,
+} from '@/api/library';
+import { useInvalidateLibrary } from '@/api/queries';
 import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
 import { BookSelectionBar } from '@/components/BookSelectionBar';
 import { BookRow } from '@/components/BookRow';
 import { BookTile, tileHeight } from '@/components/BookTile';
 import { Button, IconButton } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { LibraryFoot, NEEDS_CONNECTION, useAwayLine } from '@/components/LibraryNote';
 import { LETTER_STRIP_WIDTH, LetterStrip } from '@/components/LetterStrip';
 import { TopBar } from '@/components/Screen';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
@@ -45,6 +43,7 @@ import { ShelfNameSheet } from '@/components/ShelfSheets';
 import { Text } from '@/components/Text';
 import { plural } from '@/lib/format';
 import { KEYS, storage } from '@/lib/storage';
+import { offsetAfter } from '@/offline/library';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
@@ -87,7 +86,16 @@ function useBooksPrefs() {
   };
 }
 
-const FIRST_PAGE = [0];
+/** What is new waits while a finger or its swing moves the list. Another list doesn't. */
+function useStill(list: BookList) {
+  const [moving, setMoving] = useState(false);
+  const [shown, setShown] = useState(list);
+  const holds = moving && list.fromPhone && shown.fromPhone && shown.scope === list.scope;
+  if (list.fromPhone && shown !== list && !holds) setShown(list);
+  return { list: holds ? shown : list, setMoving };
+}
+
+const NO_LETTERS: BookList['letters'] = new Map();
 const VIEWABILITY = { itemVisiblePercentThreshold: 15, minimumViewTime: 80 };
 
 /** Every book, one's own, the shared ones, or an author's or a shelf's: as a gallery of covers or a list. */
@@ -106,41 +114,34 @@ export default function BooksScreen() {
   const prefs = useBooksPrefs();
   const { view, sort } = prefs;
   const { client, session } = useSession();
-  const sharing = useSharing();
+  const sharing = useHome().data?.sharing;
+  const away = useAway();
+  const awayLine = useAwayLine();
+  const { late } = useLibraryLists().state;
   const selection = useBookSelection();
   useBookSelectionBack();
   // Of the shared books: everyone's, or one person's, when several people share.
   const [by, setBy] = useState<string>();
   const me = session?.user.id;
-  const sharers = whose === 'shared' ? (sharing?.sharing ?? []) : [];
+  const sharers = whose === 'shared' ? (sharing ?? []) : [];
   const people = [
     ...sharers.filter((p) => p.id !== me),
     ...sharers.filter((p) => p.id === me).map((p) => ({ ...p, name: 'You' })),
   ];
   const one = people.find((p) => p.id === by)?.id;
   const query = { sort, author, shelf, ...(one ? { sharedBy: one } : { whose }) };
-  const scope = JSON.stringify(query);
-  const index = useBookLetters(query, prefs.loaded);
-  const olderServer = index.error instanceof ApiError && index.error.code === 'server_too_old';
-  const allBooks = useAllBooks(query, prefs.loaded && olderServer);
-  const [wanted, setWanted] = useState<{ scope: string; offsets: number[] }>();
-  const offsets = wanted?.scope === scope ? wanted.offsets : FIRST_PAGE;
-  const pages = useBookPages(query, offsets, prefs.loaded && !olderServer);
-  const first = pages[0]!;
-  const loadError = olderServer ? allBooks.isError : first.isError;
-  const total = olderServer ? allBooks.data?.length : first.data?.total;
+  const asked = useBookList(query, prefs.loaded);
+  const { list: books, setMoving } = useStill(asked);
+  const { scope, items, total } = books;
+  // (The list keeps the function it was made with.)
+  const onShown = useRef(asked.onShown);
+  useEffect(() => {
+    onShown.current = asked.onShown;
+  });
   const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
-      const visible = viewableItems.flatMap(({ index }) =>
-        index == null ? [] : [Math.floor(index / BOOKS_PAGE_SIZE) * BOOKS_PAGE_SIZE],
-      );
-      setWanted((previous) => {
-        const current = previous?.scope === scope ? previous.offsets : FIRST_PAGE;
-        const next = [...new Set([...current, ...visible])];
-        return next.length === current.length ? previous : { scope, offsets: next };
-      });
-    },
-    [scope],
+    ({ viewableItems }: { viewableItems: { index?: number | null }[] }) =>
+      onShown.current(viewableItems.flatMap(({ index }) => index ?? [])),
+    [],
   );
   const [sorting, setSorting] = useState(false);
   const snack = useSnackbar();
@@ -150,7 +151,7 @@ export default function BooksScreen() {
     setShelfSheet(null);
     selection?.dispatch({ type: 'start' });
   };
-  const shelves = useShelves().data;
+  const shelves = useShelfLists().data;
   const thisShelf = shelf ? allShelves(shelves).find((s) => s.id === shelf) : undefined;
   const addBooks = () =>
     router.push({
@@ -185,35 +186,8 @@ export default function BooksScreen() {
     ]);
   };
   const list = useRef<FlatList<BookSummary | undefined>>(null);
-  const items = useMemo(() => {
-    if (olderServer) return allBooks.data ?? [];
-    // Unloaded rows keep their places, so a letter can jump straight to its page.
-    const slots = Array.from({ length: total ?? 0 }, (): BookSummary | undefined => undefined);
-    pages.forEach((page, n) =>
-      page.data?.items.forEach((book, i) => {
-        const at = offsets[n]! + i;
-        if (at < slots.length) slots[at] = book;
-      }),
-    );
-    return slots;
-  }, [olderServer, allBooks.data, total, pages, offsets]);
-
-  /** Where each letter starts. Only for the sorts that go by letter, and only for a long list. */
-  const letters = useMemo(() => {
-    const at = new Map<string, number>();
-    if ((total ?? 0) < 30 || (sort !== 'title' && sort !== 'author')) return at;
-    if (!olderServer) return new Map(index.data?.letters.map((l) => [l.letter, l.offset]));
-    items.forEach((b, i) => {
-      if (!b) return;
-      const l = bookListLetter(sort, b.sortTitle, b.authors[0]?.name);
-      if (!at.has(l)) at.set(l, i);
-    });
-    return at;
-  }, [items, total, sort, olderServer, index.data]);
-  const missedPages = olderServer
-    ? []
-    : pages.slice(1).filter((page) => page.isError && !page.data);
-  const indexFailed = !olderServer && index.isError && (sort === 'title' || sort === 'author');
+  // Only for a long list.
+  const letters = (total ?? 0) < 30 ? NO_LETTERS : books.letters;
 
   const right = letters.size ? LETTER_STRIP_WIDTH + 4 : 16;
   const columns = view === 'list' ? 1 : Math.max(3, Math.floor((width - 16 - right) / 150));
@@ -222,11 +196,50 @@ export default function BooksScreen() {
   const row =
     view === 'list'
       ? Math.max(76, 16 + Math.ceil(68 * fontScale))
-      : tileHeight(tile, fontScale, index.data?.hasSharedBy ?? items.some((b) => b?.sharedBy)) + 16;
+      : tileHeight(tile, fontScale, books.hasSharedBy) + 16;
 
   useEffect(() => {
     list.current?.scrollToOffset({ offset: 0, animated: false });
   }, [sort, view, one]);
+
+  // Books that come or go above don't move what is on screen.
+  const offset = useRef(0);
+  const before = useRef({ scope, items, row, columns });
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = { scope, items, row, columns };
+    if (was.scope !== scope || was.columns !== columns) {
+      offset.current = 0;
+      return;
+    }
+    if (was.items === items || was.row !== row) return;
+    const next = offsetAfter(was.items, items, { offset: offset.current, row, columns });
+    if (next === offset.current) return;
+    offset.current = next;
+    list.current?.scrollToOffset({ offset: next, animated: false });
+  }, [scope, items, row, columns]);
+
+  const renderItem = useCallback(
+    ({ item }: { item: BookSummary | undefined }) => (
+      <View style={{ height: row }}>
+        {item ? (
+          view === 'list' ? (
+            <BookRow book={item} selectable />
+          ) : (
+            <BookTile book={item} width={tile} selectable />
+          )
+        ) : (
+          <View
+            accessible={false}
+            className="rounded-md bg-surface-2"
+            style={{ width: view === 'list' ? undefined : tile, height: row - 16 }}
+          />
+        )}
+      </View>
+    ),
+    [row, tile, view],
+  );
+  const foot = awayLine ? 0 : insets.bottom;
 
   return (
     <View className="flex-1 bg-bg">
@@ -249,8 +262,12 @@ export default function BooksScreen() {
         }
       />
       <View className="flex-row items-center justify-between px-4 pb-3">
-        <Text variant="caption" muted>
-          {[total == null ? ' ' : plural(total, 'book'), thisShelf?.shared && 'Shared']
+        <Text variant="caption" muted className="shrink">
+          {[
+            total == null ? ' ' : plural(total, 'book'),
+            thisShelf?.shared && 'Shared',
+            late && 'Updating your library…',
+          ]
             .filter(Boolean)
             .join(' · ')}
         </Text>
@@ -277,14 +294,11 @@ export default function BooksScreen() {
           ))}
         </ScrollView>
       ) : null}
-      {loadError && total == null ? (
+      {books.failed ? (
         <View className="gap-3 px-4 pt-6">
           <Text variant="heading">Couldn’t load your books</Text>
           <Text muted>Check that your server is reachable, then try again.</Text>
-          <Button
-            label="Try again"
-            onPress={() => void (olderServer ? allBooks.refetch() : first.refetch())}
-          />
+          <Button label="Try again" onPress={books.tryAgain} />
         </View>
       ) : total == null ? (
         <ActivityIndicator className="pt-10" />
@@ -299,28 +313,21 @@ export default function BooksScreen() {
             numColumns={columns}
             keyExtractor={(b, i) => `${i}:${b?.id ?? ''}`}
             getItemLayout={(_d, index) => ({ length: row, offset: row * index, index })}
+            onScroll={(e) => {
+              offset.current = e.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={16}
+            onScrollBeginDrag={() => setMoving(true)}
+            onScrollEndDrag={(e) => {
+              if (!e.nativeEvent.velocity?.y) setMoving(false);
+            }}
+            onMomentumScrollEnd={() => setMoving(false)}
             onViewableItemsChanged={onViewableItemsChanged}
             viewabilityConfig={VIEWABILITY}
-            renderItem={({ item }) => (
-              <View style={{ height: row }}>
-                {item ? (
-                  view === 'list' ? (
-                    <BookRow book={item} selectable />
-                  ) : (
-                    <BookTile book={item} width={tile} selectable />
-                  )
-                ) : (
-                  <View
-                    accessible={false}
-                    className="rounded-md bg-surface-2"
-                    style={{ width: view === 'list' ? undefined : tile, height: row - 16 }}
-                  />
-                )}
-              </View>
-            )}
+            renderItem={renderItem}
             columnWrapperStyle={columns > 1 ? { gap: 12, paddingLeft: 16 } : undefined}
             contentContainerStyle={{
-              paddingBottom: insets.bottom + 24,
+              paddingBottom: foot + 24,
               paddingRight: view === 'list' && letters.size ? LETTER_STRIP_WIDTH - 8 : 0,
             }}
             showsVerticalScrollIndicator={!letters.size}
@@ -338,6 +345,7 @@ export default function BooksScreen() {
                   <Button
                     label="Add books"
                     icon="plus"
+                    disabled={away}
                     onPress={shelf ? addBooks : () => router.push('/sources')}
                   />
                 ) : null}
@@ -357,34 +365,24 @@ export default function BooksScreen() {
               }}
             />
           ) : null}
-          {indexFailed || missedPages.length ? (
+          {books.missing ? (
             <View className="flex-row items-center gap-3 px-4 py-2">
               <Text muted>
-                {missedPages.length
+                {books.missing === 'books'
                   ? 'Some books couldn’t be loaded.'
                   : 'The letter strip couldn’t be loaded.'}
               </Text>
-              <Button
-                label="Try again"
-                variant="text"
-                onPress={() => {
-                  if (indexFailed) void index.refetch();
-                  for (const page of missedPages) void page.refetch();
-                }}
-              />
+              <Button label="Try again" variant="text" onPress={books.tryAgain} />
             </View>
           ) : null}
         </View>
       )}
+      <LibraryFoot />
       <BookSelectionBar
-        total={olderServer && allBooks.isPlaceholderData ? 0 : total}
+        total={books.waiting ? 0 : total}
         shelf={thisShelf}
-        bottom={insets.bottom}
-        all={(current) =>
-          olderServer && allBooks.data && !allBooks.isPlaceholderData
-            ? Promise.resolve(allBooks.data)
-            : loadBookPages((offset, limit) => client.books({ ...query, offset, limit }), current)
-        }
+        bottom={foot}
+        all={books.all}
       />
       <ChoiceSheet
         visible={sorting}
@@ -399,8 +397,9 @@ export default function BooksScreen() {
           visible={shelfSheet === 'menu'}
           onClose={() => setShelfSheet(null)}
           title={title ?? 'All books'}
+          note={away ? NEEDS_CONNECTION : undefined}
         >
-          <SheetAction icon="check" label="Select" onPress={select} />
+          <SheetAction icon="check" label="Select" disabled={away} onPress={select} />
         </Sheet>
       )}
       {shelf ? (
@@ -409,20 +408,26 @@ export default function BooksScreen() {
             visible={shelfSheet === 'menu'}
             onClose={() => setShelfSheet(null)}
             title={title ?? 'Shelf'}
-            note={thisShelf && shelfSharedLine(thisShelf)}
+            note={away ? NEEDS_CONNECTION : thisShelf && shelfSharedLine(thisShelf)}
           >
             <SheetAction
               icon="plus"
               label="Add books"
+              disabled={away}
               onPress={() => {
                 setShelfSheet(null);
                 addBooks();
               }}
             />
             {changeable ? (
-              <SheetAction icon="pencil" label="Rename" onPress={() => setShelfSheet('rename')} />
+              <SheetAction
+                icon="pencil"
+                label="Rename"
+                disabled={away}
+                onPress={() => setShelfSheet('rename')}
+              />
             ) : null}
-            <SheetAction icon="check" label="Select" onPress={select} />
+            <SheetAction icon="check" label="Select" disabled={away} onPress={select} />
             {changeable ? (
               <>
                 <View className="mx-6 border-t border-border" />
@@ -430,6 +435,7 @@ export default function BooksScreen() {
                   icon="trash"
                   label="Delete shelf"
                   danger
+                  disabled={away}
                   onPress={() => deleteShelf(changeable)}
                 />
               </>

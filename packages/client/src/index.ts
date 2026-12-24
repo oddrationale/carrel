@@ -115,7 +115,7 @@ import type {
 } from '@carrel/shared';
 
 export type * from '@carrel/shared';
-export { bookListLetter, libraryLists } from '@carrel/shared';
+export { bookListLetter, libraryLists, placeInBook } from '@carrel/shared';
 export { PASSAGE_BOOK_PAGE_SIZE } from '@carrel/shared';
 export { onlyTheirsLine } from '@carrel/shared';
 export {

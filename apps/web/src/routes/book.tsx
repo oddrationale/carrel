@@ -27,6 +27,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  changeWhoSees,
+  isLastShared,
+  LAST_SHARED,
+  LAST_SHARED_LEAVES,
+  nobodyElseSees,
+  showingOne,
+} from '@carrel/client';
+import {
   allShelves,
   canChangeBook,
   canChangeEdition,
@@ -64,7 +72,7 @@ import { Cover } from '../components/Cover';
 import { AddFileDialog } from '../components/AddFileDialog';
 import { BookPicker } from '../components/BookPicker';
 import { SharingDialog } from '../components/SharingDialog';
-import { showingFile, ShowFileDialog } from '../components/ShowFileDialog';
+import { ShowFileDialog } from '../components/ShowFileDialog';
 import { MenuButton } from '../components/Menu';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
@@ -81,9 +89,6 @@ import { libraryHomeOptions } from '../lib/library-queries';
 import { MovedSharing } from '../components/MovedSharing';
 import { ShelfNameDialog } from './library';
 import { goesPast } from './notes';
-
-/** The server's refusal to take the last file that others can open out of a shared book. */
-const isLastShared = (e: unknown) => e instanceof ApiError && e.code === 'last_shared';
 
 function stripHtml(s: string): string {
   const doc = new DOMParser().parseFromString(s, 'text/html');
@@ -759,7 +764,7 @@ function EditionFormat({
   /** Before others get to see the file, they are asked, with what the others will see. */
   const [showing, setShowing] = useState<'share' | 'show' | null>(null);
   const [changed, setChanged] = useState(false);
-  const changeWhoSees = useMutation({
+  const changeSharing = useMutation({
     mutationFn: ({
       what,
       agreed,
@@ -767,10 +772,7 @@ function EditionFormat({
       what: EditionSharing;
       /** What the server said it would do, when it was looked at first */
       agreed?: PreviewResponse;
-    }) =>
-      what === 'share' || what === 'keep'
-        ? api.shareEdition(edition.id, what === 'share', agreed?.mark)
-        : api.hideEdition(edition.id, what === 'hide', agreed?.mark),
+    }) => changeWhoSees(api, { type: 'file', id: edition.id }, what, agreed?.mark),
     onSuccess: (now, { what, agreed }) => {
       setShowing(null);
       const effects = agreed?.effects;
@@ -792,25 +794,18 @@ function EditionFormat({
       }
       // (Closed first: a snackbar isn't drawn over a dialog.)
       setShowing(null);
-      if (isLastShared(e))
-        setOnlyOne(
-          'This is the only file others can open in this book, so it can’t be hidden by itself. You can stop sharing the book instead.',
-        );
+      if (isLastShared(e)) setOnlyOne(LAST_SHARED);
       else say(errorMessage(e));
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
   });
   // This page may be an old one, so whether anyone else gets to see the file is asked of the server each time.
   const lookFirst = useMutation({
-    mutationFn: (what: 'share' | 'show') => api.previewChange(showingFile(edition.id, what)),
+    mutationFn: (what: 'share' | 'show') =>
+      api.previewChange(showingOne({ type: 'file', id: edition.id }, what)),
     onSuccess: (agreed, what) => {
-      const { effects } = agreed;
-      const nobodyElse =
-        (effects.operation === 'setEditionHidden' &&
-          (effects.seenBy === 'you' || effects.already)) ||
-        (effects.operation === 'setEditionSharing' && effects.already);
       // (The mark goes along all the same: the book may be shared by the time this arrives.)
-      if (nobodyElse) changeWhoSees.mutate({ what, agreed });
+      if (nobodyElseSees(agreed)) changeSharing.mutate({ what, agreed });
       else setShowing(what);
     },
     onError: (e) => say(errorMessage(e)),
@@ -818,7 +813,7 @@ function EditionFormat({
   const chooseWhoSees = (what: EditionSharing) => {
     setChanged(false);
     if (what === 'share' || what === 'show') lookFirst.mutate(what);
-    else changeWhoSees.mutate({ what });
+    else changeSharing.mutate({ what });
   };
   const setExtent = useMutation({
     mutationFn: (extent: 'full' | 'companion') =>
@@ -854,10 +849,7 @@ function EditionFormat({
     onError: (e) => {
       // (Closed first: a snackbar isn't drawn over a dialog.)
       setAsking(false);
-      if (isLastShared(e))
-        setOnlyOne(
-          'This is the only file others can open in this book, so it can’t leave the book by itself. You can stop sharing the book instead.',
-        );
+      if (isLastShared(e)) setOnlyOne(LAST_SHARED_LEAVES);
       else say(errorMessage(e));
     },
   });
@@ -1070,11 +1062,11 @@ function EditionFormat({
       )}
       {showing && (
         <ShowFileDialog
-          request={showingFile(edition.id, showing)}
+          one={{ type: 'file', id: edition.id }}
           what={showing}
           problem={changed ? 'It changed while you were looking. Look again.' : undefined}
-          busy={changeWhoSees.isPending}
-          onYes={(agreed) => changeWhoSees.mutate({ what: showing, agreed })}
+          busy={changeSharing.isPending}
+          onYes={(agreed) => changeSharing.mutate({ what: showing, agreed })}
           onClose={() => setShowing(null)}
         />
       )}

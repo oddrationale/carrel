@@ -1,6 +1,9 @@
 import {
+  canShareOne,
   derivedKindLabel,
   derivedSeenBy,
+  derivedSharing,
+  EDITION_SHARING,
   othersProvenanceLine,
   provenanceLine,
 } from '@carrel/client';
@@ -9,13 +12,18 @@ import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useAway } from '@/api/library';
 import { useBook, useDerived, useInvalidateLibrary } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
+import { NEEDS_CONNECTION } from '@/components/LibraryNote';
 import { Markdown } from '@/components/Markdown';
 import { TopBar } from '@/components/Screen';
-import { ChoiceSheet } from '@/components/Sheet';
+import { ChoiceSheet, Sheet } from '@/components/Sheet';
+import { SheetAction } from '@/components/SheetAction';
 import { Text } from '@/components/Text';
 import { WhoSees } from '@/components/WhoSees';
+import { useWhoSees } from '@/components/WhoSeesSheet';
+import { useHowSure } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
@@ -40,6 +48,15 @@ export default function NotesScreen() {
   const item = useDerived(id, version);
   const book = useBook(item.data?.bookId);
   const d = item.data;
+  const away = useAway();
+  const howSure = useHowSure();
+  const sure = !!d && !!book.data && howSure(d.bookId, [book.data, d]) === 'now';
+  const whoSees = useWhoSees({ book: book.data });
+  const [menuOpen, setMenuOpen] = useState(false);
+  const sharing =
+    d && book.data && canShareOne('item', client.serverLevel())
+      ? derivedSharing(book.data, d)
+      : undefined;
 
   const history = useMemo(
     () => [...(d?.history ?? [])].sort((a, b) => a.version - b.version),
@@ -51,11 +68,12 @@ export default function NotesScreen() {
   const pastYou = d?.reaches != null && d.reaches > furthest + 0.01;
 
   const remove = () => {
+    setMenuOpen(false);
     if (!d) return;
     Alert.alert(
       `Remove “${d.title}”?`,
       `${d.versions > 1 ? `All ${d.versions} versions are deleted.` : 'It’s deleted.'}${
-        d.shared && (book.data?.shared || book.data?.sharedBy)
+        !sure || (d.shared && (book.data?.shared || book.data?.sharedBy))
           ? ' Others here who can read it now lose it too.'
           : ''
       } This can’t be undone.`,
@@ -86,9 +104,11 @@ export default function NotesScreen() {
       <TopBar
         title={d ? derivedKindLabel(d.kind) : undefined}
         onBack={() => router.back()}
-        // (What someone else shared isn't theirs to remove.)
+        // (Someone else's can only be hidden, and only by the book's owner.)
         actions={
-          d && !d.by ? <IconButton icon="trash" label="Remove" onPress={remove} /> : undefined
+          d && (sharing || !d.by) ? (
+            <IconButton icon="more" label="More options" onPress={() => setMenuOpen(true)} />
+          ) : undefined
         }
       />
       {item.isLoading ? (
@@ -113,7 +133,9 @@ export default function NotesScreen() {
                 .filter(Boolean)
                 .join(' · ')}
             </Text>
-            {book.data ? <WhoSees book={book.data} seen={derivedSeenBy(book.data, d)} /> : null}
+            {book.data ? (
+              <WhoSees book={book.data} seen={derivedSeenBy(book.data, d)} by={d} />
+            ) : null}
             {history.length > 1 ? (
               <View className="flex-row items-center gap-2 pt-1">
                 <Text variant="caption" muted>
@@ -149,6 +171,30 @@ export default function NotesScreen() {
           </View>
         </ScrollView>
       )}
+      {d ? (
+        <Sheet
+          visible={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          title={d.title}
+          note={away ? NEEDS_CONNECTION : derivedKindLabel(d.kind)}
+        >
+          {sharing ? (
+            <SheetAction
+              icon={sharing === 'hide' ? 'eyeOff' : sharing === 'show' ? 'eye' : 'people'}
+              label={EDITION_SHARING[sharing].label}
+              disabled={away || !sure}
+              onPress={() => {
+                setMenuOpen(false);
+                whoSees.change({ type: 'item', id: d.id }, sharing);
+              }}
+            />
+          ) : null}
+          {d.by ? null : (
+            <SheetAction icon="trash" label="Remove…" danger disabled={away} onPress={remove} />
+          )}
+        </Sheet>
+      ) : null}
+      {whoSees.sheet}
       {d ? (
         <ChoiceSheet
           visible={versionsOpen}

@@ -1,6 +1,7 @@
 import type { CarrelClient, LibraryCatalog } from '@carrel/client';
 
 import type { About, CatalogStore } from './catalog-file';
+import type { Heard } from './heard';
 import { whyItFailed } from './why';
 
 /**
@@ -28,6 +29,8 @@ export interface CatalogOptions {
   onNew?: (catalog: LibraryCatalog, gone: boolean) => void;
   /** The server answered, also that nothing is new. */
   onAnswer?: () => void;
+  /** Called before the server is asked. */
+  onAsk?: () => Heard;
   now?: () => number;
 }
 
@@ -39,6 +42,8 @@ export interface CatalogState {
   library: LibraryCatalog | null;
   /** When the server last said that it is right. */
   at: number | null;
+  /** When that was asked for, if it was in this run of the app (heard.ts). */
+  heard: Heard | undefined;
   /** Whether the server answered when it was last asked. Null: not asked yet. */
   reachable: boolean | null;
   /** It may have changed since, and the server hasn't answered yet. */
@@ -76,6 +81,7 @@ export function createCatalog({
   check,
   onNew,
   onAnswer,
+  onAsk,
   now = Date.now,
 }: CatalogOptions) {
   /** The server, for one sign-in. Whatever waits for an answer holds the one it began with. */
@@ -88,6 +94,7 @@ export function createCatalog({
   let again: 'soon' | 'now' | null = null;
   let quietUntil = 0;
   let reachable: boolean | null = null;
+  let heard: Heard | undefined;
   let behind = false;
   let late = false;
   /** What `late` is about to be, and when. */
@@ -118,6 +125,7 @@ export function createCatalog({
     const now: CatalogState = {
       library,
       at: at(),
+      heard,
       reachable,
       behind,
       late: late && !!library,
@@ -230,12 +238,14 @@ export function createCatalog({
     try {
       if (unwritten) keep(unwritten.catalog, unwritten.about);
       const since = now();
+      const asked = onAsk?.();
       const answer = await mine.client.libraryCatalog(tag());
       if (!isMine()) return;
       const pause = answer ? (now() - since) * PART_OF_TIME : 0;
       quietUntil = now() + Math.min(Math.max(pause, PAUSE_MS), LONGEST_PAUSE_MS);
       if (answer) take(answer.catalog, answer.tag);
       else if (about()) note({ ...about()!, at: now() });
+      heard = asked;
       reachable = true;
       // (Something may have changed while it was on its way.)
       behind = again !== null;

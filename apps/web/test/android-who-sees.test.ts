@@ -1,0 +1,378 @@
+import { ApiError, editionSeenBy, type BookDetail, type OneShared } from '@carrel/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import {
+  createWhoSees,
+  NOT_KNOWN,
+  STILL_BUSY,
+  type WhoSeesOptions,
+} from '../../mobile/src/lib/who-sees';
+import { createHowSure, inWords, type Answer } from '../../mobile/src/offline/heard';
+import { openPhone, type Phone } from '../../mobile/src/offline/phone';
+import { folderDisk } from './folder-disk';
+import { makeServer, offline } from './phone-server';
+
+/** Whoever reads "Only you" has to be able to rely on it: a kept copy never proves it. */
+
+const soon = () => vi.advanceTimersByTimeAsync(1);
+const ONLY_YOU = 'Only you';
+const LAST_CHECKED = 'Only you, when last checked';
+const UNKNOWN = 'Not known until your server answers';
+
+describe('who sees a file, by what the phone has heard', () => {
+  let disk: ReturnType<typeof folderDisk>;
+  let server: ReturnType<typeof makeServer>;
+  let phone: Phone;
+  /** What the page of the book has: the last answer it got, or what is on the phone. */
+  let page: BookDetail & Answer;
+
+  /** One's own shared book, with a second file that others see or not. */
+  const book = (hidden: boolean) => {
+    const it = server.ebook('moby', 'PK Call me Ishmael.', { shared: true }, 'epub');
+    const [first] = it.editions;
+    const second = { ...first!, id: 'moby-2', files: [], ...(hidden ? { hidden: true } : {}) };
+    const next = { ...it, editions: [first!, second] };
+    server.books.set('moby', next);
+    return next;
+  };
+  const start = async (connected = true) => {
+    phone?.close();
+    disk.restart();
+    phone = openPhone({ disk, userId: 'ishmael' });
+    page = phone.downloads.book('moby') ?? page;
+    if (connected) connect();
+    await soon();
+  };
+  const client = {
+    book: (id: string) => server.remote.book(id),
+    progress: async () => null,
+    putProgress: () => Promise.reject(offline()),
+    libraryCatalog: (tag?: string) => server.libraryCatalog(tag),
+  };
+  const connect = () => phone.connect({ client, url: 'https://here', remote: server.remote });
+  const look = async () => {
+    page = await phone.book(client, 'moby').catch(() => page);
+  };
+  const said = () =>
+    inWords(
+      editionSeenBy(
+        page,
+        page.editions.find((e) => e.id === 'moby-2')!,
+      ).label,
+      phone.howSure.sure('moby', [page]),
+    );
+  /** What the lists go by. */
+  const inLists = () =>
+    phone.howSure.sure('moby', [{ id: 'library', heard: phone.catalog.state().heard }]);
+  /** The server is told to show it, and this is what comes back. */
+  const show = (answer: () => Promise<unknown> = async () => {}) =>
+    phone.howSure
+      .change(['moby'], async () => {
+        book(false);
+        return answer();
+      })
+      .catch(() => {});
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-24T10:00:00Z') });
+    disk = folderDisk();
+    server = makeServer(() => disk);
+    const it = book(true);
+    await start();
+    phone.downloads.download(it, 'moby-e');
+    await soon();
+    expect(phone.downloads.state('moby-e')?.ready).toBe(true);
+    await look();
+    expect(said()).toBe(ONLY_YOU);
+    expect(inLists()).toBe('now');
+  });
+  afterEach(() => {
+    phone.close();
+    disk.end();
+    vi.useRealTimers();
+  });
+
+  it('is only said plainly in the run of the app in which the server said so', async () => {
+    await start(false);
+    expect(said()).toBe(LAST_CHECKED);
+    expect(inLists()).toBe('kept');
+    connect();
+    await soon();
+    // (The lists have their answer, and the page is still what was kept.)
+    expect(said()).toBe(LAST_CHECKED);
+    expect(inLists()).toBe('now');
+    await look();
+    expect(said()).toBe(ONLY_YOU);
+  });
+
+  it('is only said plainly while the server can be reached', async () => {
+    server.down = offline;
+    phone.catalog.refreshNow();
+    await soon();
+    expect(said()).toBe(LAST_CHECKED);
+    expect(inLists()).toBe('kept');
+    server.down = null;
+    phone.catalog.refreshNow();
+    await soon();
+    expect(said()).toBe(ONLY_YOU);
+  });
+
+  it('isn’t said plainly when they have to sign in again, until the server has answered', async () => {
+    phone.connect(null);
+    expect(said()).toBe(LAST_CHECKED);
+    connect();
+    expect(said()).toBe(LAST_CHECKED);
+    await soon();
+    expect(said()).toBe(ONLY_YOU);
+  });
+
+  it('is as old as the last answer when a later question about it had none', async () => {
+    // (Nothing else has noticed yet, and with an older server nothing does.)
+    server.down = offline;
+    await look();
+    expect(said()).toBe(LAST_CHECKED);
+    expect(inLists()).toBe('now');
+    server.down = null;
+    await look();
+    expect(said()).toBe(ONLY_YOU);
+  });
+
+  it('isn’t known while it is changed, nor after that until the server is asked again', async () => {
+    for (const end of ['done', 'refused', 'lost'] as const) {
+      book(true);
+      await look();
+      phone.catalog.refreshNow();
+      await soon();
+      expect(said()).toBe(ONLY_YOU);
+      let go!: () => void;
+      const wait = new Promise<void>((r) => (go = r));
+      const changing = show(async () => {
+        await wait;
+        if (end === 'refused') throw new ApiError(409, 'changed', '');
+        if (end === 'lost') throw offline();
+      });
+      expect(said()).toBe(UNKNOWN);
+      expect(inLists()).toBe('unknown');
+      // Also with an answer that was asked for meanwhile: it can be from before it.
+      await look();
+      expect(said()).toBe(UNKNOWN);
+      go();
+      await changing;
+      expect(said()).toBe(UNKNOWN);
+      expect(inLists()).toBe('unknown');
+      await look();
+      expect(said()).toBe('Everyone');
+      phone.catalog.refreshNow();
+      await soon();
+      expect(inLists()).toBe('now');
+    }
+  });
+
+  it('isn’t taken from an answer that was on its way when it was changed', async () => {
+    const before = structuredClone(server.books.get('moby')!);
+    let go!: () => void;
+    const wait = new Promise<void>((r) => (go = r));
+    vi.spyOn(server.remote, 'book').mockImplementationOnce(async () => (await wait, before));
+    const looking = look();
+    const old = await server.libraryCatalog();
+    vi.spyOn(server, 'libraryCatalog').mockImplementationOnce(async () => (await wait, old));
+    phone.catalog.refreshNow();
+    await soon();
+    await show();
+    go();
+    await looking;
+    await soon();
+    expect(inLists()).toBe('unknown');
+    expect(editionSeenBy(page, page.editions[1]!).who).toBe('you');
+    expect(said()).toBe(UNKNOWN);
+  });
+
+  it('never says more after a restart, whatever could or couldn’t be written, and wherever it was changed', async () => {
+    // On a full phone, with an answer from before the change kept last, and by another device.
+    disk.full = true;
+    await show(() => Promise.reject(offline()));
+    server.down = offline;
+    await start();
+    expect(said()).toBe(LAST_CHECKED);
+    expect(inLists()).toBe('kept');
+    disk.full = false;
+    server.down = null;
+    phone.catalog.refreshNow();
+    await soon();
+    await look();
+    expect(said()).toBe('Everyone');
+  });
+
+  it('keeps nothing of this with the book', async () => {
+    await look();
+    expect(page.heard).toBeDefined();
+    expect(phone.downloads.book('moby')).not.toHaveProperty('heard');
+  });
+});
+
+it('is as sure as the oldest of the answers that say it together, and about that book only', async () => {
+  const howSure = createHowSure({ isReached: () => true });
+  const about = (id: string) => howSure.about(id, async () => ({ id }));
+  const [book, item] = [await about('moby'), await about('summary')];
+  expect(howSure.sure('moby', [book, item])).toBe('now');
+  expect(howSure.sure('moby', [book, { id: 'summary' }])).toBe('kept');
+  // (One that was kept from another run of the app says when it was asked for there.)
+  const { heard }: Answer = await createHowSure({ isReached: () => true }).about(
+    'moby',
+    async () => ({ id: 'moby' }),
+  );
+  expect(howSure.sure('moby', [{ ...book, heard: { ...heard!, at: 1000 } }])).toBe('kept');
+  await howSure.change(['moby', 'emma'], async () => {});
+  expect(howSure.sure('moby', [await about('moby'), item])).toBe('unknown');
+  expect(howSure.sure('emma', [{ id: 'emma' }])).toBe('unknown');
+  expect(howSure.sure('other', [book])).toBe('now');
+  expect(howSure.sure('moby', [await about('moby'), await about('summary')])).toBe('now');
+  // Two at once: it isn't known until both have ended.
+  let end!: () => void;
+  const long = howSure.change(['moby'], () => new Promise<void>((r) => (end = r)));
+  await howSure.change(['moby'], async () => {});
+  expect(howSure.sure('moby', [await about('moby')])).toBe('unknown');
+  end();
+  await long;
+  expect(howSure.sure('moby', [await about('moby')])).toBe('now');
+});
+
+describe('changing who sees something', () => {
+  const book = { id: 'b', title: 'Emma', editions: [] } as unknown as BookDetail;
+  const one: OneShared = { type: 'file', id: 'one' };
+  const other: OneShared = { type: 'file', id: 'other' };
+  const shows = (id: string, mark = `mark of ${id}`) => ({
+    ask: true,
+    mark,
+    effects: {
+      operation: 'setEditionSharing' as const,
+      book: { title: 'Emma', authors: [] },
+      edition: { id, title: id },
+      shared: true,
+      already: false,
+      undo: { how: 'opposite' as const },
+    },
+  });
+  /** Answers when told to. */
+  const later = <T>() => {
+    let yes!: (value: T) => void;
+    let no!: (error: unknown) => void;
+    const promise = new Promise<T>((a, b) => ((yes = a), (no = b)));
+    return { promise, yes, no };
+  };
+  const make = (client: Record<string, unknown>) => {
+    const changes: string[] = [];
+    const messages: string[] = [];
+    const lastShared: string[] = [];
+    const all = {
+      serverLevel: () => 28,
+      previewChange: vi.fn(async (r: { input: { id: string } }) => shows(r.input.id)),
+      shareEdition: vi.fn(async (id: string) => ({ id, shared: true })),
+      hideEdition: vi.fn(async (id: string) => ({ id, hidden: true })),
+      ...client,
+    };
+    const who = createWhoSees(() => ({
+      client: all as unknown as WhoSeesOptions['client'],
+      change: async (ids, run) => {
+        changes.push(`${ids.join()} begins`);
+        try {
+          return await run();
+        } finally {
+          changes.push('ends');
+        }
+      },
+      onLastShared: (note) => void lastShared.push(note),
+      say: (m) => void messages.push(m),
+      onSettled: () => void changes.push('all is asked again'),
+    }));
+    return { who, client: all, changes, messages, lastShared };
+  };
+
+  it('asks first, sends the mark of what was agreed to, and asks how everything is once that has ended', async () => {
+    const t = make({});
+    await t.who.change(book, one, 'share');
+    expect(t.who.asked).toMatchObject({ one, what: 'share', answer: { mark: 'mark of one' } });
+    expect(t.changes).toEqual([]);
+    await t.who.yes();
+    expect(t.client.shareEdition).toHaveBeenCalledWith('one', true, 'mark of one');
+    expect(t.changes).toEqual(['b begins', 'ends', 'all is asked again']);
+    expect(t.who.asked).toBeNull();
+    expect(t.messages).toEqual(['Everyone here sees it now.']);
+  });
+
+  it('says that it isn’t known when no answer came, or one that isn’t Carrel’s, and why it was refused', async () => {
+    const lost = make({ shareEdition: () => Promise.reject(offline()) });
+    await lost.who.change(book, one, 'share');
+    await lost.who.yes();
+    expect(lost.changes).toEqual(['b begins', 'ends', 'all is asked again']);
+    expect(lost.messages).toEqual([NOT_KNOWN]);
+    expect(lost.who.asked).toBeNull();
+
+    const other = make({ hideEdition: async () => ({ status: 'ok' }) });
+    await other.who.change(book, one, 'hide');
+    expect(other.messages).toEqual([NOT_KNOWN]);
+    const blocked = make({
+      hideEdition: () => Promise.reject(new ApiError(403, 'blocked', 'Blocked by a filter.')),
+    });
+    await blocked.who.change(book, one, 'hide');
+    expect(blocked.messages).toEqual([NOT_KNOWN]);
+
+    const refused = make({
+      hideEdition: () => Promise.reject(new ApiError(409, 'last_shared', 'The only one.')),
+    });
+    await refused.who.change(book, one, 'hide');
+    expect(refused.lastShared).toHaveLength(1);
+    expect(refused.messages).toEqual([]);
+  });
+
+  it('has one change at a time, so an earlier one never closes or replaces the question about another', async () => {
+    for (const end of ['done', 'last shared'] as const) {
+      const hiding = later<object>();
+      const t = make({ hideEdition: () => hiding.promise });
+      const first = t.who.change(book, one, 'hide');
+      await t.who.change(book, other, 'share');
+      expect(t.who.asked).toBeNull();
+      expect(t.messages).toEqual([STILL_BUSY]);
+      if (end === 'done') hiding.yes({ id: 'one', hidden: true });
+      else hiding.no(new ApiError(409, 'last_shared', ''));
+      await first;
+      await t.who.change(book, other, 'share');
+      expect(t.who.asked).toMatchObject({ one: other, answer: { mark: 'mark of other' } });
+    }
+  });
+
+  it('is asked again when it changed meanwhile, and sends nothing with the old mark', async () => {
+    let n = 0;
+    const t = make({
+      previewChange: async () => shows('one', `mark ${++n}`),
+      shareEdition: vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError(409, 'changed', ''))
+        .mockResolvedValue({ id: 'one', shared: true }),
+    });
+    await t.who.change(book, one, 'share');
+    await t.who.yes();
+    await vi.waitFor(() => expect(t.who.asked?.answer?.mark).toBe('mark 2'));
+    expect(t.who.asked?.problem).toMatch(/It changed/);
+    await t.who.yes();
+    expect(t.client.shareEdition).toHaveBeenLastCalledWith('one', true, 'mark 2');
+  });
+
+  it('does nothing with an answer to a question that was closed, or was about something else', async () => {
+    const [a, b] = [later<object>(), later<object>()];
+    const t = make({
+      previewChange: (r: { input: { id: string } }) => (r.input.id === 'one' ? a : b).promise,
+    });
+    const first = t.who.change(book, one, 'share');
+    t.who.close();
+    const second = t.who.change(book, other, 'share');
+    a.yes(shows('one'));
+    await first;
+    expect(t.who.asked).toMatchObject({ one: other });
+    expect(t.who.asked!.answer).toBeUndefined();
+    await t.who.yes();
+    expect(t.client.shareEdition).not.toHaveBeenCalled();
+    b.yes(shows('other'));
+    await second;
+    expect(t.who.asked!.answer).toEqual(shows('other'));
+  });
+});

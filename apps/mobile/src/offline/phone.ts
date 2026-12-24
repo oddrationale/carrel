@@ -23,6 +23,7 @@ import {
 } from './downloads';
 import { coversOnPhone, createCovers, finishCovers, removeCovers } from './covers';
 import { closable } from './disk';
+import { createHowSure, type Answer } from './heard';
 import {
   createLibraryView,
   folderOf,
@@ -112,6 +113,7 @@ export function openPhone({
     for (const book of downloads.books()) placeFile.know(book);
   };
   knowDownloads();
+  const howSure = createHowSure({ isReached: () => catalog.reachable === true });
   const catalog = createCatalog({
     store: createCatalogFile(access.disk, userId ?? ''),
     isClosed: () => access.closed,
@@ -119,6 +121,7 @@ export function openPhone({
     check: (id) => downloads.check(id),
     onNew: (next, gone) => covers.follow(next, gone),
     onAnswer: () => covers.answered(),
+    onAsk: howSure.ask,
     ...(now ? { now } : {}),
   });
   const covers = createCovers({
@@ -209,6 +212,7 @@ export function openPhone({
     places,
     catalog,
     covers,
+    howSure,
     view,
     /** Without a server when they have to sign in again: what is here still opens. */
     connect(next: { client: Asks; url: string; remote: Remote } | null) {
@@ -315,14 +319,15 @@ export function openPhone({
     async book(client: Pick<Asks, 'book'>, id: string): Promise<BookDetail> {
       let book: BookDetail;
       try {
-        book = await client.book(id);
+        book = await howSure.about(id, () => client.book(id));
       } catch (error) {
         if (!access.closed && whyItFailed(error) === 'gone') downloads.gone(id);
         throw error;
       }
       if (!access.closed) {
         heardPlaces(book);
-        downloads.saw(book);
+        const { heard: _, ...said }: BookDetail & Answer = book;
+        downloads.saw(said);
       }
       return book;
     },

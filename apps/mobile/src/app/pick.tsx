@@ -40,7 +40,7 @@ export default function PickScreen() {
   }>();
   const what = params.for;
   const insets = useSafeAreaInsets();
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const { colors } = useTheme();
   const cover = useCoverSource();
   const snack = useSnackbar();
@@ -78,7 +78,10 @@ export default function PickScreen() {
     setBusy(true);
     try {
       if (picked.some((b) => b.id === np.book?.bookId)) await stopPlayback();
-      await client.moveIntoBook(params.id, { bookIds: picked.map((b) => b.id) });
+      const bookIds = picked.map((b) => b.id);
+      await phone.howSure.change([params.id, ...bookIds], () =>
+        client.moveIntoBook(params.id, { bookIds }),
+      );
       await invalidate();
       router.back();
       snack.show(
@@ -111,7 +114,9 @@ export default function PickScreen() {
     setBusy(true);
     try {
       if (np.book?.bookId === params.id) await stopPlayback();
-      await client.moveIntoBook(into.id, { bookIds: [params.id], as });
+      await phone.howSure.change([into.id, params.id], () =>
+        client.moveIntoBook(into.id, { bookIds: [params.id], as }),
+      );
       setTarget(null);
       // The page underneath is of a book that isn't one any more.
       router.dismiss(1);

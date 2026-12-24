@@ -1,6 +1,7 @@
 import {
   ApiError,
   firstTimeZone,
+  wasRefused,
   type BookLettersQuery,
   type BooksQuery,
   type BookSummary,
@@ -287,11 +288,14 @@ export function useBook(id: string | undefined) {
     enabled: !!id,
     ...(here ? { initialData: here, initialDataUpdatedAt: 0 } : {}),
     // Live job progress comes over SSE (ServerEvents); poll as a fallback while one is running.
-    refetchInterval: (q) =>
-      !q.state.error &&
-      q.state.data?.jobs.some((j) => j.status === 'running' || j.status === 'queued')
+    refetchInterval: ({ state: { data, error } }) => {
+      // (Until the server has said who sees it now.)
+      if (data && !wasRefused(error) && phone.howSure.sure(data.id, [data]) !== 'now')
+        return 10_000;
+      return !error && data?.jobs.some((j) => j.status === 'running' || j.status === 'queued')
         ? 5000
-        : false,
+        : false;
+    },
   });
 }
 
@@ -402,12 +406,16 @@ export function useSearch(q: string, bookId?: string, limit = 20, transcripts = 
 }
 
 export function useDerived(id: string | undefined, version?: number) {
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const key = useKey();
   return useQuery({
     queryKey: [key, 'derived', id, version ?? null],
-    queryFn: () => client.derived(id!, version),
+    queryFn: () => phone.howSure.about(id!, () => client.derived(id!, version)),
     enabled: !!id,
+    refetchInterval: ({ state: { data, error } }) =>
+      data && !wasRefused(error) && phone.howSure.sure(data.bookId, [data]) !== 'now'
+        ? 10_000
+        : false,
   });
 }
 

@@ -201,6 +201,7 @@ export {
   sharedLine,
   editionSharedLine,
   editionSharing,
+  editionSharingDone,
   derivedSeenBy,
   editionAddedLine,
   editionSeenBy,
@@ -210,6 +211,7 @@ export {
   derivedSharing,
   EDITION_SHARING,
   effectWords,
+  STAYS_WITH_THEM,
   othersKeep,
   notesLostLine,
   notesOthersLose,
@@ -741,3 +743,5 @@ export function createClient(opts: ClientOptions) {
 }
 
 export type CarrelClient = ReturnType<typeof createClient>;
+
+export * from './share-preview.js';

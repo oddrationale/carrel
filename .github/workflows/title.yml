@@ -10,8 +10,10 @@ permissions:
   contents: read
 
 concurrency:
+  # A push and an edit often come together (Dependabot always does both). One after the other, so that the
+  # newest title has the last word; it takes seconds, so none is cancelled.
   group: title-${{ github.ref }}
-  cancel-in-progress: true
+  queue: max
 
 jobs:
   title:

@@ -205,7 +205,7 @@ export function summaryQuery(
       b.series_name, b.series_index,
       ${addedAt(ctx)} as added_at, ${sharedBook(ctx, 'b')} as shared,
       case when not ${ownBook(ctx, 'b')} then ${nameOf(ctx, sql`b.owner_id`)} end as shared_by,
-      coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position)
+      coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position, a.id)
                 from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), '[]'::json) as authors,
       array(select distinct ${formatOf(ctx)} from editions e where ${givesFormat(ctx)}) as files,
       ${readsAlong(ctx)} as read_along,
@@ -303,7 +303,7 @@ function bookList(ctx: PersonCtx, q: BookLettersQuery, among?: Condition) {
       ? sql`${addedAt(ctx)} desc, b.sort_title`
       : q.sort === 'author'
         ? sql`(select a.sort_name from book_authors ba join authors a on a.id = ba.author_id
-               where ba.book_id = b.id order by ba.position limit 1) nulls last, lower(b.sort_title)`
+               where ba.book_id = b.id order by ba.position, a.id limit 1) nulls last, lower(b.sort_title)`
         : q.sort === 'opened'
           ? sql`(select max(p.updated_at) from progress p join editions e on e.id = p.edition_id
                  where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e', 'b')}) desc nulls last, ${addedAt(ctx)} desc, b.sort_title`
@@ -350,7 +350,7 @@ export async function bookLetters(
   const author =
     sort === 'author'
       ? sql`(select a.name from book_authors ba join authors a on a.id = ba.author_id
-           where ba.book_id = b.id order by ba.position limit 1)`
+           where ba.book_id = b.id order by ba.position, a.id limit 1)`
       : sql`null`;
   const rows = await sql<{ sort_title: string; author: string | null; shared: boolean }[]>`
     select b.sort_title, ${author} as author, ${fromAnother} as shared
@@ -546,7 +546,10 @@ export function editionFromRow(r: EditionRow): Edition {
   return e;
 }
 
-/** Editions with the viewer's place in each, and which they chose. `where` says which, and that the viewer may see them. */
+/**
+ * Editions with the viewer's place in each, and which they chose. `where` says which, and that the viewer may see them.
+ * (Files added in one go have one time: by id then, so that the same book always has the same list.)
+ */
 async function editionRows(ctx: PersonCtx, where: Condition): Promise<EditionRow[]> {
   const { sql } = ctx;
   return sql<EditionRow[]>`
@@ -563,12 +566,12 @@ async function editionRows(ctx: PersonCtx, where: Condition): Promise<EditionRow
       coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'size_bytes', f.size_bytes, 'mime', f.mime,
                   'title', f.title, 'start_ms', f.start_ms, 'duration_ms', f.duration_ms, 'provenance', f.provenance,
                   'chapters', f.chapters, 'replaced', f.replaced_at is not null)
-                order by f.replaced_at nulls first, f.track_index, f.name) from files f
+                order by f.replaced_at nulls first, f.track_index, f.name, f.id) from files f
                 where f.edition_id = e.id and ${showsFile(ctx, 'f', 'e', 'b')}), '[]'::json) as files,
       (select row_to_json(x) from (select p.locator, p.fraction, p.label, p.updated_at, p.device
         from progress p where p.edition_id = e.id and ${ownPlace(ctx, 'p')}) x) as progress
     from editions e join books b on b.id = e.book_id where ${where}
-    order by case e.kind when 'ebook' then 0 else 1 end, e.created_at`;
+    order by case e.kind when 'ebook' then 0 else 1 end, e.created_at, e.id`;
 }
 
 /** For whoever shares books: the files of their own in each that others see then, and whether the apps open them. */
@@ -581,13 +584,6 @@ export async function filesForOthers(
   const rows = await editionRows(
     ctx,
     ctx.sql`e.book_id = any(${bookIds}::uuid[]) and ${inLibrary(ctx, 'b')} and ${fillsBook(ctx, 'e')}`,
-  );
-  // (Files added in one go have one time: by id then, so that the same books always have the same list and mark.)
-  rows.sort(
-    (a, b) =>
-      Number(a.kind !== 'ebook') - Number(b.kind !== 'ebook') ||
-      a.created_at.getTime() - b.created_at.getTime() ||
-      a.id.localeCompare(b.id),
   );
   for (const row of rows) {
     const e = editionFromRow(row);

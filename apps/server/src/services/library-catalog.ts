@@ -26,7 +26,7 @@ async function readCatalog(now: PersonCtx): Promise<LibraryCatalog> {
   const authors = await sql<{ id: string; name: string }[]>`
     select distinct on (b.id) b.id, a.sort_name as name
     from books b join book_authors ba on ba.book_id = b.id join authors a on a.id = ba.author_id
-    where ${inLibrary(now, 'b')} order by b.id, ba.position`;
+    where ${inLibrary(now, 'b')} order by b.id, ba.position, a.id`;
   const files = await sql<{ id: string; tag: string }[]>`
     select b.id, left(md5(string_agg(concat_ws(' ', e.id, e.version, f.all_of_it), ' ' order by e.id)), 8) as tag
     from books b join editions e on e.book_id = b.id

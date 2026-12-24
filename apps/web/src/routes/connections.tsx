@@ -165,9 +165,11 @@ function usedLine(t: AccessToken): string {
 }
 
 function ActivityRow({ item: a }: { item: TokenActivityItem }) {
+  // The lines after the first are what it takes to undo it: the books of a deleted shelf.
+  const [summary, ...books] = a.summary.split('\n');
   const body = (
     <>
-      <p className="text-body">{a.summary}</p>
+      <p className="text-body">{summary}</p>
       <p className="text-caption text-text-muted">
         {[a.bookTitle, a.client ?? a.tokenName, ago(a.createdAt)].filter(Boolean).join(' · ')}
       </p>
@@ -185,6 +187,16 @@ function ActivityRow({ item: a }: { item: TokenActivityItem }) {
   ) : (
     <div className="px-4 py-3" data-testid="activity-row">
       {body}
+      {books.length ? (
+        <details className="mt-1 text-caption">
+          <summary className="cursor-pointer text-text-muted">What was on it</summary>
+          <ul className="mt-1">
+            {books.map((b, i) => (
+              <li key={i}>{b}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </div>
   );
 }

@@ -1016,7 +1016,8 @@ export const MoveIntoBookRequest = z.object({
   as: EditionExtent.default('companion'),
   /**
    * Addition (level 22): when the book is shared, let everyone see the files that others couldn't see before. Without
-   * it they stay hidden from others. Not taken from a request with an access token.
+   * it they stay hidden from others. An access token can't send this request at all: an agent uses the MCP tool,
+   * which asks first.
    */
   share: z.boolean().optional(),
 });
@@ -1107,7 +1108,7 @@ export const ScanResponse = z.object({ job: Job });
 export const NeedsLookResponse = z.object({ items: z.array(NeedsLook) });
 export const NeedsLookActionRequest = z.object({
   action: z.enum(['merge', 'dismiss', 'keep_separate']),
-  /** Addition (level 22): with `merge`, as `share` when books are moved into another */
+  /** Addition (level 22): with `merge`, as `share` when books are moved into another. (Not for access tokens either.) */
   share: z.boolean().optional(),
 });
 

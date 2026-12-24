@@ -6,10 +6,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus
 import { shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
 import {
   agentSays,
+  app,
   asOther,
   asOwner,
   ctx,
   library,
+  ORIGIN,
   owner,
   other,
   reset,
@@ -147,6 +149,37 @@ describe('joining a book into a shared one', () => {
     });
     expect(said).toMatch(/^Moved\./);
     expect(said).toContain('The files marked hidden are seen only by them');
+    expect(await files(asOther)).toEqual(before);
+  });
+});
+
+describe('a request with an access token that says `share`', () => {
+  const send = (url: string, body: unknown) =>
+    app.request(`${ORIGIN}/api/v1${url}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${owner.writeToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('shows nothing to others, on any route that takes it', async () => {
+    const before = await files(asOther);
+    const upload = (await asOwner('POST', '/uploads?name=a.epub', epub('A', 'Pip', ['One.']))).id;
+    const added = await send(`/books/${library.book}/editions`, {
+      files: [{ upload }],
+      share: true,
+    });
+    expect(added.status).toBe(201);
+    const merged = await send(`/books/${library.book}/merge`, {
+      bookIds: [library.other],
+      share: true,
+    });
+    expect(merged.status).toBe(403);
+    const [look] = await ctx.sql<{ id: string }[]>`
+      insert into needs_look (user_id, book_id, candidate_book_id, kind, title, reason, source_label, action)
+      values (${owner.id}::uuid, ${library.other}::uuid, ${library.book}::uuid, 'uncertain_match', 'Doubt', 'Why',
+        'Books', 'merge') returning id`;
+    const settled = await send(`/needs-a-look/${look!.id}`, { action: 'merge', share: true });
+    expect(settled.status).toBe(403);
     expect(await files(asOther)).toEqual(before);
   });
 });

@@ -543,6 +543,17 @@ const NEW_FIELDS = [
   '/trash → .body.items[].series',
   'act POST /books/:id/merge → .body.series',
   'act POST /editions/:id/separate → .body.series',
+  // Of a shared book, how many of its files only its owner sees (API level 22)
+  '/library/home → .body.continue[].onlyYou',
+  '/library/home → .body.recentlyAdded[].onlyYou',
+  '/books → .body.items[].onlyYou',
+  '/books/:id → .body.onlyYou',
+  '/search → .body.books[].onlyYou',
+  '/search → .body.passageBooks[].onlyYou',
+  '/library/search-books → .body.items[].onlyYou',
+  '/trash → .body.items[].onlyYou',
+  'act POST /books/:id/merge → .body.onlyYou',
+  'act POST /editions/:id/separate → .body.onlyYou',
 ];
 
 /**

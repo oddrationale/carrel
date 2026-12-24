@@ -85,7 +85,7 @@ export const qk = {
   book: (id: string) => ['library', 'book', id] as const,
   authors: ['library', 'authors'] as const,
   shelves: ['library', 'shelves'] as const,
-  search: (q: string) => ['library', 'search', q] as const,
+  search: (q: string, scope: object = {}) => ['library', 'search', q, scope] as const,
   searchMore: (q: string, bookId: string) => ['library', 'search', q, bookId] as const,
   edition: (id: string) => ['edition', id] as const,
   toc: (id: string) => ['edition', id, 'toc'] as const,

@@ -936,6 +936,17 @@ export const MoveIntoBookRequest = z.object({
   as: EditionExtent.default('companion'),
 });
 export const ShelfBookRequest = z.object({ bookId: z.string() });
+/** How many books can be put on a shelf in one request. */
+export const SHELF_ADD_MAX = 200;
+/** Addition (level 19): `bookIds` puts several books on a shelf at once, all of them or none. */
+export const AddToShelfRequest = z
+  .object({
+    bookId: z.string().optional(),
+    bookIds: z.array(z.string().uuid().toLowerCase()).min(1).max(SHELF_ADD_MAX).optional(),
+  })
+  .refine((v) => (v.bookId === undefined) !== (v.bookIds === undefined), {
+    message: 'Give either bookId or bookIds.',
+  });
 
 export const TocResponse = z.object({ items: z.array(TocItem) });
 
@@ -971,10 +982,17 @@ export const SearchQuery = z.object({
   passageBooksOffset: z.coerce.number().int().min(0).optional(),
   /** Addition: "true" also returns transcript passages (they carry `audioMs`). */
   transcripts: z.enum(['true', 'false']).optional(),
+  /** Addition (level 19): only one's own books, or only shared ones, as for `GET /books`. */
+  whose: BooksOf.optional(),
+  /** Addition (level 19): only the books on this shelf. With `whose` too, only those that are both. */
+  shelf: z.string().uuid().toLowerCase().optional(),
 });
-export const SearchBooksQuery = SearchQuery.pick({ q: true, transcripts: true }).extend(
-  BooksQuery.pick({ limit: true, offset: true }).shape,
-);
+export const SearchBooksQuery = SearchQuery.pick({
+  q: true,
+  transcripts: true,
+  whose: true,
+  shelf: true,
+}).extend(BooksQuery.pick({ limit: true, offset: true }).shape);
 
 export const SourcesResponse = z.array(Source);
 export const CreateSourceRequest = z.object({
@@ -1522,6 +1540,7 @@ export type ShareBooksResponse = z.infer<typeof ShareBooksResponse>;
 export type ShareEditionRequest = z.infer<typeof ShareEditionRequest>;
 export type HideEditionRequest = z.infer<typeof HideEditionRequest>;
 export type ShelfBookRequest = z.infer<typeof ShelfBookRequest>;
+export type AddToShelfRequest = z.infer<typeof AddToShelfRequest>;
 export type TocResponse = z.infer<typeof TocResponse>;
 export type AudioResponse = z.infer<typeof AudioResponse>;
 export type AudioLinks = z.infer<typeof AudioLinks>;

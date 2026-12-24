@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import type { BookSort, BooksQuery } from '@carrel/shared';
 import { api, qk, queryClient, routeApi } from './api';
-import { readPref } from './prefs';
+import { readOwnPref } from './where-left';
 
 const PAGE = 60;
 
@@ -28,7 +28,7 @@ export function libraryPagesOptions(
 
 /** Start the cold requests alongside /me. Attach them to the cache only after the guard succeeds. */
 export function prepareLibraryHome(cold: boolean) {
-  const sort = readPref<BookSort>('library.sort', 'title');
+  const sort = readOwnPref<BookSort>('library.sort', 'title');
   const pages = libraryPagesOptions(sort);
   let homeRequest = cold ? routeApi.libraryHome().catch(() => undefined) : undefined;
   let pageRequest = cold

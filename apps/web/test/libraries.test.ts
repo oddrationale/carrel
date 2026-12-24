@@ -167,7 +167,7 @@ test('a shelf says which library it is in and who sees it', async () => {
     const crumb = main.getByRole('navigation', { name: 'Breadcrumb' });
     await crumb.getByRole('link', { name: 'My library' }).waitFor();
     expect(await main.getByTestId('shelf-sharing').innerText()).toBe('Only you see it');
-    await main.getByRole('button', { name: 'Add books' }).waitFor();
+    await main.getByRole('link', { name: 'Choose from library' }).waitFor();
 
     await main.getByRole('button', { name: 'Select', exact: true }).click();
     await main.getByRole('button', { name: 'Done', exact: true }).waitFor();
@@ -220,7 +220,7 @@ test('with nobody else there is one library, and nothing to tell apart', async (
   try {
     const nav = page.getByRole('navigation', { name: 'Libraries and shelves' });
     await nav.getByRole('button', { name: 'Shelves' }).waitFor();
-    await page.getByRole('main').getByRole('button', { name: 'Add books' }).waitFor();
+    await page.getByRole('main').getByRole('link', { name: 'Choose from library' }).waitFor();
     expect(await page.getByText('My library').count()).toBe(0);
     expect(await page.getByTestId('shelf-sharing').count()).toBe(0);
   } finally {

@@ -1,4 +1,4 @@
-import { Link, Outlet, useRouterState } from '@tanstack/react-router';
+import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Layers, Settings as SettingsIcon } from 'lucide-react';
 import { api, qk } from '../lib/api';
@@ -9,6 +9,7 @@ import { LIBRARY_NAMES, useLibraries, usePlace } from '../lib/libraries';
 import { MiniPlayer } from '../audio/MiniPlayer';
 import { useAudio } from '../audio/engine';
 import { meQuery } from '../lib/places';
+import { readLeft, resume } from '../lib/where-left';
 
 function useCounts() {
   const summary = useQuery({
@@ -89,6 +90,8 @@ function SideNav() {
 function BottomNav() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const onBook = path.startsWith('/books/');
+  const person = useQuery(meQuery).data?.user.id;
+  const navigate = useNavigate();
   return (
     <nav
       className="safe-x fixed inset-x-0 bottom-0 z-30 grid h-[var(--nav-h)] grid-cols-3 border-t border-border bg-surface pt-3 pb-[max(16px,var(--safe-bottom))] lg:hidden"
@@ -100,6 +103,15 @@ function BottomNav() {
         className="tab"
         activeOptions={{ exact: true, includeSearch: false }}
         {...(onBook ? { 'data-status': 'active' } : {})}
+        // From elsewhere, back to where one was in the library. From the library itself, to all of it.
+        onClick={(e) => {
+          if (path === '/' || e.metaKey || e.ctrlKey || e.shiftKey || !person) return;
+          const left = readLeft(person);
+          if (!left) return;
+          e.preventDefault();
+          resume(left);
+          void navigate({ to: '/', search: left.search });
+        }}
       >
         <span className="pill">
           <LibraryGlyph size={22} />

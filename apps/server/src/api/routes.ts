@@ -46,6 +46,7 @@ import {
   Settings,
   Shelf,
   ShelfBookRequest,
+  AddToShelfRequest,
   ShelvesResponse,
   Source,
   SourcesResponse,
@@ -331,12 +332,13 @@ export function apiRoutes() {
       method: 'post',
       path: '/shelves/{id}/books',
       operationId: 'addBookToShelf',
-      summary: 'Put a book on a shelf',
+      summary: 'Put books on a shelf',
       'x-carrel': { effect: 'add', idempotent: true },
       tags: ['shelves'],
       description:
-        'Put a book on a shelf. On a shared shelf anyone can, but only a shared book: otherwise it’s a 409, `not_shared`.',
-      request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
+        'Put a book (`bookId`), or several at once (`bookIds`), on a shelf. Several go on together or not at all. ' +
+        'One that is on it already stays. On a shared shelf anyone can, but only shared books: otherwise it’s a 409, `not_shared`.',
+      request: { params: IdParam, ...bodyOf(AddToShelfRequest) },
       responses: {
         200: json(OkResponse),
         409: json(
@@ -347,7 +349,8 @@ export function apiRoutes() {
       },
     }),
     async (c) => {
-      await addToShelf(ctxOf(c), c.req.valid('param').id, c.req.valid('json').bookId);
+      const { bookId, bookIds } = c.req.valid('json');
+      await addToShelf(ctxOf(c), c.req.valid('param').id, ...(bookIds ?? [bookId!]));
       return c.json(ok, 200);
     },
   );
@@ -507,6 +510,8 @@ export function apiRoutes() {
           offset: q.offset,
           passageBooksOffset: q.passageBooksOffset,
           transcripts: q.transcripts === 'true',
+          shelf: q.shelf,
+          whose: q.whose,
         }),
         200,
       );

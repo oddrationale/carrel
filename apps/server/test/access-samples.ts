@@ -37,7 +37,14 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     ],
   }),
   'GET /library/letters': () => ({ path: '/library/letters', other: 200 }),
-  'GET /library/search-books': (l) => ({ path: `/library/search-books?q=${l.mark}`, other: 200 }),
+  'GET /library/search-books': (l) => ({
+    path: `/library/search-books?q=${l.mark}`,
+    other: 200,
+    also: [
+      `/library/search-books?q=road&shelf=${l.shelf}`,
+      '/library/search-books?q=road&whose=mine',
+    ],
+  }),
   'GET /authors': () => ({ path: '/authors', other: 200 }),
   'GET /shelves': () => ({ path: '/shelves', other: 200 }),
   'GET /search': (l) => ({
@@ -47,6 +54,8 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
       `/search?q=road&bookId=${l.book}`,
       '/search?q=road&offset=1&limit=1',
       '/search?q=heard&transcripts=true',
+      `/search?q=road&shelf=${l.shelf}`,
+      '/search?q=road&whose=mine',
     ],
   }),
   'GET /decks': () => ({ path: '/decks', other: 200 }),

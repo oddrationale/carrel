@@ -463,6 +463,9 @@ export function createClient(opts: ClientOptions) {
     deleteShelf: (id: string) => del<OkResponse>(`/shelves/${enc(id)}`),
     addToShelf: (shelfId: string, bookId: string) =>
       post<OkResponse>(`/shelves/${enc(shelfId)}/books`, { bookId }),
+    /** All of them or none; at most `SHELF_ADD_MAX` (servers from level 19). */
+    addManyToShelf: (shelfId: string, bookIds: string[]) =>
+      post<OkResponse>(`/shelves/${enc(shelfId)}/books`, { bookIds }),
     removeFromShelf: (shelfId: string, bookId: string) =>
       del<OkResponse>(`/shelves/${enc(shelfId)}/books/${enc(bookId)}`),
 

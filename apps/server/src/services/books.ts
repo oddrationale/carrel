@@ -176,6 +176,23 @@ export async function summariesByIds(ctx: PersonCtx, ids: string[]): Promise<Boo
   return ids.map((id) => map.get(id)).filter((x): x is BookSummary => !!x);
 }
 
+/**
+ * What narrows books (`b`) to one shelf, or to one's own or the shared ones; to both when both are asked for.
+ * It only ever narrows what the person can see: a shelf they can't see has no books, like one that doesn't exist.
+ */
+export function narrowedTo(
+  ctx: PersonCtx,
+  q: Pick<BooksQuery, 'shelf' | 'whose'>,
+): Condition | null {
+  const { sql } = ctx;
+  const shelf = q.shelf
+    ? sql`exists(select 1 from shelf_books sb join shelves s on s.id = sb.shelf_id
+        where sb.book_id = b.id and s.id = ${q.shelf}::uuid and ${canSeeShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')})`
+    : null;
+  const whose = q.whose ? (q.whose === 'mine' ? ownBook(ctx, 'b') : sharedBook(ctx, 'b')) : null;
+  return shelf && whose ? sql`${shelf} and ${whose}` : (shelf ?? whose);
+}
+
 function bookList(ctx: PersonCtx, q: BookLettersQuery) {
   const { sql } = ctx;
   const conds: Condition[] = [];
@@ -188,12 +205,8 @@ function bookList(ctx: PersonCtx, q: BookLettersQuery) {
     conds.push(
       sql`exists(select 1 from book_authors ba where ba.book_id = b.id and ba.author_id = ${q.author}::uuid)`,
     );
-  if (q.shelf)
-    conds.push(
-      sql`exists(select 1 from shelf_books sb join shelves s on s.id = sb.shelf_id
-        where sb.book_id = b.id and s.id = ${q.shelf}::uuid and ${canSeeShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')})`,
-    );
-  if (q.whose) conds.push(q.whose === 'mine' ? ownBook(ctx, 'b') : sharedBook(ctx, 'b'));
+  const scope = narrowedTo(ctx, q);
+  if (scope) conds.push(scope);
   if (q.sharedBy) conds.push(sharedByPerson(ctx, 'b', q.sharedBy));
   let where: Condition | null = null;
   for (const c of conds) where = where ? sql`${where} and ${c}` : c;

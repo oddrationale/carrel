@@ -20,7 +20,9 @@ export function BookControl({
   const selection = useBookSelection();
   const order = useBookSelectionOrder();
   const active = selection?.state.active ?? false;
-  const checked = selection?.state.books.has(book.id) ?? false;
+  // On the shelf that books are being chosen for: it shows as ticked, and can't be chosen.
+  const taken = !!selection?.destination?.taken.has(book.id);
+  const checked = taken || (selection?.state.books.has(book.id) ?? false);
   const hold = useRef<{ x: number; y: number; timer: number } | undefined>(undefined);
   const held = useRef(false);
   const cancelHold = () => {
@@ -37,10 +39,11 @@ export function BookControl({
       data-testid={testId}
       role={active ? 'checkbox' : undefined}
       aria-checked={active ? checked : undefined}
+      aria-disabled={(active && taken) || undefined}
       onKeyDown={(event) => {
         if (!selection || !active || event.key !== ' ') return;
         event.preventDefault();
-        selection.select(book, event.shiftKey, order);
+        if (!taken) selection.select(book, event.shiftKey, order);
       }}
       onClick={(event) => {
         if (!selection) return;
@@ -49,7 +52,7 @@ export function BookControl({
           event.preventDefault();
         } else if (active || event.shiftKey) {
           event.preventDefault();
-          selection.select(book, event.shiftKey, order);
+          if (!taken) selection.select(book, event.shiftKey, order);
         }
       }}
       onPointerDown={(event) => {
@@ -60,7 +63,8 @@ export function BookControl({
           x: event.clientX,
           y: event.clientY,
           timer: window.setTimeout(() => {
-            if (!checked) selection.select(book, false, order);
+            // While choosing, holding another book takes all from the last one up to it, as Shift does.
+            if (!checked) selection.select(book, active, order);
             held.current = true;
           }, 450),
         };
@@ -95,9 +99,14 @@ export function BookControl({
       {link}
       <button
         type="button"
-        aria-label={`${checked ? 'Deselect' : 'Select'} ${book.title}`}
+        aria-label={
+          taken
+            ? `${book.title} is on this shelf already`
+            : `${checked ? 'Deselect' : 'Select'} ${book.title}`
+        }
         aria-pressed={checked}
-        className={`absolute z-[1] grid size-9 place-items-center rounded-full border shadow-sm ${row ? 'top-1/2 left-1 -translate-y-1/2' : 'top-1 right-1'} ${active ? '' : 'opacity-0 group-hover/select:opacity-100 group-focus-within/select:opacity-100'} ${checked ? 'border-primary-fill bg-primary-fill text-on-primary-fill' : 'border-outline bg-surface text-text-muted'}`}
+        disabled={taken}
+        className={`absolute z-[1] grid size-9 place-items-center rounded-full border shadow-sm ${row ? 'top-1/2 left-1 -translate-y-1/2' : 'top-1 right-1'} ${active ? '' : 'opacity-0 group-hover/select:opacity-100 group-focus-within/select:opacity-100'} ${taken ? 'border-outline bg-surface-2 text-text-muted' : checked ? 'border-primary-fill bg-primary-fill text-on-primary-fill' : 'border-outline bg-surface text-text-muted'}`}
         onClick={(event) => selection.select(book, event.shiftKey, order)}
       >
         {(!active || checked) && <Check size={19} aria-hidden />}

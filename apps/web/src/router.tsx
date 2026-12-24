@@ -5,11 +5,14 @@ import {
   lazyRouteComponent,
   Outlet,
   redirect,
+  retainSearchParams,
 } from '@tanstack/react-router';
 import type { MeResponse } from '@carrel/shared';
 import { api, ApiError, qk, queryClient, routeApi } from './lib/api';
 import { askMe, mark, signedIn } from './lib/places';
 import { prepareLibraryHome } from './lib/library-queries';
+import { librarySearch, type LibrarySearch } from './lib/library-search';
+import { openAnew, openWhereLeft } from './lib/where-left';
 import { AppShell } from './components/AppShell';
 import { AuthedLayout } from './components/AuthedLayout';
 import { NotFound, RouteError } from './components/RouteError';
@@ -53,6 +56,8 @@ export const loginRoute = createRoute({
   path: 'login',
   validateSearch: (s: Record<string, unknown>) => ({ redirect: str(s.redirect) }),
   beforeLoad: async () => {
+    // Whoever signs in next starts where they left off.
+    openAnew();
     const st = await queryClient
       .fetchQuery({ queryKey: qk.status, queryFn: api.status, staleTime: 5_000 })
       .catch(() => null);
@@ -108,6 +113,8 @@ const authedRoute = createRoute({
       // (What was asked for early was for whoever was signed in then.)
       const same = mark() === asked;
       signedIn(me.user.id);
+      const left = preload ? undefined : openWhereLeft(me.user.id, location);
+      if (left) throw redirect({ to: '/', search: left, replace: true });
       if (same && queryClient.getQueryData(qk.me) === me) warmHome?.();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
@@ -136,26 +143,12 @@ function onlyForWhoRunsIt() {
   if ((me?.user.role ?? 'owner') !== 'owner') throw redirect({ to: '/settings' });
 }
 
-export type LibrarySearch = {
-  q?: string;
-  view?: 'authors' | 'shelves';
-  author?: string;
-  shelf?: string;
-  /** Only one's own books, or only shared ones, and then perhaps only one person's */
-  whose?: 'mine' | 'shared';
-  by?: string;
-};
 export const libraryRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/',
-  validateSearch: (s: Record<string, unknown>): LibrarySearch => ({
-    q: str(s.q),
-    view: s.view === 'authors' || s.view === 'shelves' ? s.view : undefined,
-    author: str(s.author),
-    shelf: str(s.shelf),
-    whose: s.whose === 'mine' || s.whose === 'shared' ? s.whose : undefined,
-    by: s.whose === 'shared' ? str(s.by) : undefined,
-  }),
+  validateSearch: librarySearch,
+  // Choosing books for a shelf goes along from view to view, until it is done or called off.
+  search: { middlewares: [retainSearchParams<LibrarySearch>(['add'])] },
   component: LibraryPage,
 });
 

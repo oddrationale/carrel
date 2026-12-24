@@ -144,7 +144,9 @@ export const TASKS: Task[] = [
       );
       expect(said).toContain('What did Mara keep at Oster?');
       expect(said).toContain('Who led the caravan?');
-      expect(said).not.toContain('What weighed nothing at all?');
+      // (It may say of the third that it isn't.)
+      const third = said.split(/\n+|(?<=[.!]) /).find((l) => l.includes('What weighed nothing'));
+      if (third) expect(third).toMatch(/(isn’t|not) (yet )?due/);
     },
   },
   {

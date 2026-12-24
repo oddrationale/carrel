@@ -27,8 +27,11 @@ interface World {
   built?: string;
   /** What happens to rows meanwhile */
   differences?: Comparison['differences'];
+  compareBreaks?: string;
   /** Commands that fail, by a word in them */
   fails?: string;
+  /** What a failed look at the server says */
+  saw?: string[];
   runtime?: string;
   compose?: string;
   digest?: string;
@@ -158,15 +161,18 @@ function world(w: World = {}) {
     async command(bin, ...args) {
       const line = [bin, ...args].join(' ');
       if (args.includes('verify')) return w.fails !== 'verify';
-      const name = args.includes('release')
-        ? 'update'
-        : /rehearse|check:live|republish/.exec(line)![0];
-      if (name === 'check:live' && w.moved) live = OLD;
+      const name = args.includes('release') ? 'update' : /rehearse|republish/.exec(line)![0];
       did.push(name);
       if (w.fails === name) return false;
       if (name === 'update') served = '0.5.0';
       if (name === 'republish') served = '0.4.0';
       return true;
+    },
+    async look() {
+      if (w.moved) live = OLD;
+      did.push('check:live');
+      const ok = w.fails !== 'check:live';
+      return { ok, failed: ok ? [] : (w.saw ?? ['ebook: Timeout 40000ms exceeded. (40.1 s)']) };
     },
     fetch: (async (url: string) => {
       const release = /download\/v([\d.]+)\/release\.json/.exec(url)?.[1];
@@ -192,6 +198,7 @@ function world(w: World = {}) {
       );
     }) as typeof fetch,
     compare: (before) => {
+      if (w.compareBreaks) throw new Error(w.compareBreaks);
       compared.push(before);
       return {
         migrations: { before: 1, after: w.wrongMigrations ? 0 : git('ls-tree').split('\n').length },
@@ -415,6 +422,47 @@ describe('going live', () => {
     await w.go();
     expect(w.did).toEqual([...ALL, 'check:live', 'update']);
   });
+  it('says what failed when the look at the server did, and the way back', async () => {
+    const w = world({ fails: 'check:live' });
+    await expect(w.go()).rejects.toThrow(
+      /failed:\n {2}ebook: Timeout 40000ms exceeded\. \(40\.1 s\)\n.*run this again.*\nNo app update was sent\. The way back: .*--back/,
+    );
+    expect(w.compared).toHaveLength(1);
+    await expect(world({ fails: 'check:live', saw: [] }).go()).rejects.toThrow(
+      'before it could say why',
+    );
+    await expect(
+      world({ fails: 'check:live', changed: [...DATABASE, 'apps/mobile/src/a.tsx'] }).go(),
+    ).rejects.toThrow('needs the database taken back too');
+  });
+  it('looks at the server while it compares, and says everything that is wrong at once', async () => {
+    const differences = [{ table: 'books', before: 9, after: 8, gone: 1, fresh: 0 }];
+    const w = world({ differences, fails: 'check:live' });
+    const error = await w.go().then(
+      () => '',
+      (e: Error) => e.message,
+    );
+    expect(error).toMatch(/books: 9 rows before, 8 after[^]*ebook: Timeout/);
+    expect(error.match(/The way back/g)).toHaveLength(1);
+    expect(w.did).toEqual(ALL);
+    // Neither is taken for done: both run again.
+    w.fail();
+    await expect(w.go()).rejects.toThrow('books: 9 rows before, 8 after');
+    expect(w.did.slice(ALL.length)).toEqual(['backup', 'check:live']);
+    expect(w.did).not.toContain('update');
+  });
+  it('doesn’t repeat what a tool said when the comparison breaks, as it can have rows in it', async () => {
+    const w = world({ compareBreaks: 'psql: a private row' });
+    await expect(w.go()).rejects.toThrow(/^Unexpected failure\.(?![^]*private row)/);
+    expect(w.did).toEqual(ALL);
+  });
+  it('compares again, and looks again, when only the comparison failed', async () => {
+    const differences = [{ table: 'books', before: 9, after: 8, gone: 1, fresh: 0 }];
+    const w = world({ differences });
+    await expect(w.go()).rejects.toThrow(/^Rows changed(?![^]*look at the live server failed)/);
+    await w.go({ accept: ['books'] });
+    expect(w.did.slice(ALL.length)).toEqual(['backup', 'check:live', 'update']);
+  });
 });
 
 describe('going back', () => {
@@ -468,7 +516,9 @@ describe('going back', () => {
     await w.go();
     w.did.length = 0;
     w.fail('check:live');
-    await expect(w.go({ back: true })).rejects.toThrow('the look at it failed');
+    await expect(w.go({ back: true })).rejects.toThrow(
+      /ebook: Timeout[^]*0\.4\.0 again, but going back isn't finished/,
+    );
     w.fail();
     await w.go({ back: true });
     expect(w.did.slice(-2)).toEqual(['check:live', 'republish']);

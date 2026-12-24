@@ -24,6 +24,7 @@ import { backupRunning, formatDuration } from '../deploy.js';
 import { changesBetween, git, versionAt, type Changes, type Git } from './changes.js';
 import { compareBackups, judge, type Comparison } from './compare.js';
 import { REPO } from './github.js';
+import { whatFailed } from '../live/report.js';
 import { APP_BEFORE, type ReleaseFacts } from './publish.js';
 
 const MINUTE = 60_000;
@@ -64,8 +65,10 @@ export interface LiveDeps {
   /** An admin command's answer as data. Throws Stop with its message when it fails. */
   admin: <T>(...args: string[]) => Promise<T>;
   git: Git;
-  /** Runs a command with its output shown; whether it succeeded. */
+  /** Runs a command without showing its output; whether it succeeded. */
   command: (bin: string, ...args: string[]) => Promise<boolean>;
+  /** `mise run check:live`, and what it says about the checks that failed. */
+  look: () => Promise<{ ok: boolean; failed: string[] }>;
   fetch: typeof fetch;
   compare: (before: string, after: string) => Comparison;
   state: { read: (version: string) => State | null; write: (version: string, s: State) => void };
@@ -183,7 +186,7 @@ async function quiet(deps: LiveDeps) {
       );
     if (told !== what) deps.say(`Waiting for ${what}…`);
     told = what;
-    await deps.sleep(20_000);
+    await deps.sleep(5000);
   }
 }
 
@@ -204,7 +207,7 @@ async function backupDone(deps: LiveDeps) {
         'The server has been busy with a backup for 10 minutes, so nothing was deployed. Look with `mise run admin -- backups`, and run this again when it is done.',
       );
     if (!told) deps.say('Waiting for the server to finish a backup…');
-    await deps.sleep(5000);
+    await deps.sleep(2000);
   }
 }
 
@@ -276,6 +279,47 @@ async function moveServer(deps: LiveDeps, from: string, to: string, version: str
       `The server restarted, but says it is ${status?.version ?? 'unknown'}, not ${version}. Does the platform follow the branch "${BRANCH}", and is CARREL_IMAGE unset there? See the wiki, Deploying.`,
     );
   deps.say(`The server runs ${version}, after ${formatDuration(deps.now() - started)}.`);
+}
+
+/** A second backup, compared with the one from before the deploy. Throws when rows changed that shouldn't have. */
+async function compareRows(deps: LiveDeps, state: State, version: string, accept: string[]) {
+  const { say } = deps;
+  // Made by the worker, so this also shows that the worker runs.
+  say('Making a second backup, and comparing every row with the first…');
+  const { file: after } = await backUp(deps);
+  if (after === state.backup) throw new Stop('The two backups must be different.');
+  const c = deps.compare(state.backup!, after);
+  const { notes, problems } = judge(c, accept);
+  for (const n of notes) say(`  ${n}`);
+  // Not how many came: after going back, the database may have kept some.
+  const all = deps
+    .git('ls-tree', '--name-only', 'HEAD', 'apps/server/drizzle/')
+    .split('\n')
+    .filter((f) => f.endsWith('.sql')).length;
+  if (c.migrations.after !== all)
+    problems.push(`the database has had ${c.migrations.after} updates; ${version} has ${all}`);
+  if (problems.length) {
+    const work = state.backupAt ? await workSince(deps, state.backupAt) : [];
+    throw new Stop(
+      `Rows changed that shouldn't have:\n${problems.map((p) => `  ${p}`).join('\n')}\nBoth backups are kept (${basename(state.backup!)}, ${basename(after)}).${work.length ? ` The server also worked on something meanwhile (${work.join(', ')}), which may be all it is: look at what that did.` : ''} If the change is meant to be, or somebody just did that by hand, run this again with --accept=<table>.`,
+    );
+  }
+  say(`  Compared ${c.rows.toLocaleString('en-US')} rows in ${c.tables} tables.`);
+}
+
+/** Opens the main pages in a browser, and throws with what failed. */
+async function lookAtServer(deps: LiveDeps) {
+  deps.say('Looking at the server in a browser…');
+  const { ok, failed } = await deps.look();
+  if (!ok)
+    throw new Stop(
+      [
+        'The look at the live server failed:',
+        ...(failed.length ? failed : ['it ended before it could say why']).map((l) => `  ${l}`),
+        'When that can have been chance, run this again. Only what is missing is done.',
+      ].join('\n'),
+    );
+  deps.say('  Every page works, and no saved place changed.');
 }
 
 const describe = (c: Changes) =>
@@ -449,35 +493,19 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
     );
   }
 
-  if (!state.compared) {
-    // Made by the worker, so this also shows that the worker runs.
-    say('Making a second backup, and comparing every row with the first…');
-    const { file: after } = await backUp(deps);
-    if (after === state.backup) throw new Stop('The two backups must be different.');
-    const c = deps.compare(state.backup, after);
-    const { notes, problems } = judge(c, options.accept);
-    for (const n of notes) say(`  ${n}`);
-    // Not how many came: after going back, the database may have kept some.
-    const all = deps
-      .git('ls-tree', '--name-only', 'HEAD', 'apps/server/drizzle/')
-      .split('\n')
-      .filter((f) => f.endsWith('.sql')).length;
-    if (c.migrations.after !== all)
-      problems.push(`the database has had ${c.migrations.after} updates; ${version} has ${all}`);
-    if (problems.length) {
-      const work = state.backupAt ? await workSince(deps, state.backupAt) : [];
-      throw new Stop(
-        `Rows changed that shouldn't have:\n${problems.map((p) => `  ${p}`).join('\n')}\nBoth backups are kept (${basename(state.backup)}, ${basename(after)}).${work.length ? ` The server also worked on something meanwhile (${work.join(', ')}), which may be all it is: look at what that did.` : ''} If the change is meant to be, or somebody just did that by hand, run this again with --accept=<table>. Otherwise: ${HOW_BACK(changes)}`,
-      );
-    }
-    say(`  Compared ${c.rows.toLocaleString('en-US')} rows in ${c.tables} tables.`);
-    save({ compared: true });
+  // Both at the same time: neither changes what the other looks at. Each is seen through whatever the other
+  // finds, so that everything that is wrong is said at once; and a comparison that passed is remembered.
+  const checks = [
+    state.compared
+      ? Promise.resolve()
+      : compareRows(deps, state, version, options.accept).then(() => save({ compared: true })),
+    lookAtServer(deps),
+  ];
+  const wrong = (await Promise.allSettled(checks)).filter((c) => c.status === 'rejected');
+  if (wrong.length) {
+    const reasons = wrong.map((c) => sayable(c.reason));
+    throw new Stop(`${reasons.join('\n')}\nNo app update was sent. ${HOW_BACK(changes)}`);
   }
-
-  if (!(await deps.command('mise', 'run', 'check:live')))
-    throw new Stop(
-      `The look at the live server failed. Run this again. Otherwise: ${HOW_BACK(changes)}`,
-    );
   await healthy(deps, commit, version);
   if (app.publish) {
     if (deps.git('rev-parse', 'HEAD') !== commit || deps.git('status', '--porcelain'))
@@ -499,11 +527,11 @@ export async function goLive(deps: LiveDeps, options: Options): Promise<void> {
     for (let i = 0; ; i++) {
       const is = await servedUpdate(deps.fetch, eas, facts.android.runtimeVersion);
       if (is?.version === version) break;
-      if (i > 10)
+      if (i > 30)
         throw new Stop(
           `The update was published, but phones aren't offered it. Is the app in this checkout the one in the release (runtime ${short(facts.android.runtimeVersion)})?`,
         );
-      await deps.sleep(6000);
+      await deps.sleep(2000);
     }
     say('Phones are offered it: they load it at the next start, and use it at the one after.');
   }
@@ -570,9 +598,12 @@ export async function goBack(deps: LiveDeps, options: Options): Promise<void> {
   }
   deps.state.write(current, { ...state, back: 'started' });
   await moveServer(deps, live, to, version, down);
-  if (!(await deps.command('mise', 'run', 'check:live')))
-    throw new Stop(`The server runs ${version}, but the look at it failed.`);
-
+  await lookAtServer(deps).catch((e: unknown) => {
+    throw withAdvice(
+      e,
+      `The server runs ${version} again, but going back isn't finished: run this again.`,
+    );
+  });
   await healthy(deps, to, version);
   const update = state.update;
   if (changes.app) {
@@ -600,6 +631,12 @@ export async function goBack(deps: LiveDeps, options: Options): Promise<void> {
   deps.state.write(current, { ...state, back: 'done' });
   say(`Back at Carrel ${version}. Fix what was wrong on main; the fix becomes the next release.`);
 }
+
+/** The message of an error of our own. Another one can have rows of the database in it, or a login. */
+const sayable = (e: unknown) =>
+  e instanceof Stop || e instanceof ConfigError
+    ? e.message
+    : 'Unexpected failure. Check the current step privately.';
 
 const withAdvice = (e: unknown, advice: string) =>
   new Stop(`${e instanceof Error ? e.message : String(e)}\n${advice}`);
@@ -652,6 +689,18 @@ export function realDeps(config: AdminConfig): LiveDeps {
         const child = spawn(bin, args, { cwd: root, stdio: 'ignore' });
         child.on('error', fail);
         child.on('close', (code) => done(code === 0));
+      }),
+    look: () =>
+      new Promise((done, fail) => {
+        // This one prints nothing private as long as it isn't asked for titles (live/check.ts).
+        const child = spawn('mise', ['run', 'check:live'], {
+          cwd: root,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        let text = '';
+        child.stdout.setEncoding('utf8').on('data', (t: string) => (text += t));
+        child.on('error', fail);
+        child.on('close', (code) => done({ ok: code === 0, failed: whatFailed(text) }));
       }),
     fetch,
     compare: (before, after) => compareBackups(before, after, root),
@@ -717,12 +766,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       );
     }
   } catch (e) {
-    const known = e instanceof Stop || e instanceof ConfigError;
-    console.error(
-      hide(
-        `\nSTOPPED: ${known ? e.message : 'Unexpected failure. Check the current step privately.'}`,
-      ),
-    );
+    console.error(hide(`\nSTOPPED: ${sayable(e)}`));
     process.exitCode = 1;
   }
 }

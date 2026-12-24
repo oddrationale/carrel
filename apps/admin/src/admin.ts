@@ -216,7 +216,7 @@ const COMMANDS: Record<string, Command> = {
           throw new UsageError(`The backup failed: ${b.error ?? 'unknown error'}`, 1);
         if (now() > deadline)
           throw new UsageError('Gave up waiting for the backup after 30 minutes.', 1);
-        await sleep(2000);
+        await sleep(1000);
       }
     }
     const file = await downloadBackup(b, args.out ?? join(config.configDir, 'backups'), {

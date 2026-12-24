@@ -77,7 +77,7 @@ async function until<T>(
     if (found !== undefined) return found;
     if (deps.now() > end)
       throw new Stop(`Gave up waiting for ${what} after ${minutes} minutes. Run this again later.`);
-    await deps.sleep(20_000);
+    await deps.sleep(10_000);
   }
 }
 

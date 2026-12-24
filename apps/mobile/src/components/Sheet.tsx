@@ -24,7 +24,8 @@ export interface SheetProps {
   note?: string;
   /** Informational / instant-choice sheets get a Close ✕; forms use footers instead. */
   closeButton?: boolean;
-  children: ReactNode;
+  /** As a function: a list that is as long as it likes. It scrolls, with the heading it is given at its top. */
+  children: ReactNode | ((heading: ReactNode) => ReactNode);
   footer?: ReactNode;
   /**
    * What it says scrolls, title and all, when it is longer than the screen: with large text, long titles, or the phone
@@ -103,21 +104,27 @@ export function Sheet(props: SheetProps) {
 
   if (!mounted && !visible) return null;
   const { title, note, closeButton = true, children, footer, scroll } = visible ? props : kept;
-  const said = (
-    <>
-      <View className="gap-1 px-6 pb-3 pt-2">
-        <View className="min-h-12 flex-row items-center justify-between gap-2">
-          <Text variant="title" accessibilityRole="header" className="flex-1">
-            {title}
-          </Text>
-          {closeButton ? (
-            <View className="-mr-3">
-              <IconButton icon="close" label="Close" onPress={onClose} size={22} />
-            </View>
-          ) : null}
-        </View>
-        {note ? <Text muted>{note}</Text> : null}
+  const heading = (
+    <View className="gap-1 px-6 pb-3 pt-2">
+      <View className="min-h-12 flex-row items-center justify-between gap-2">
+        <Text variant="title" accessibilityRole="header" className="flex-1">
+          {title}
+        </Text>
+        {closeButton ? (
+          <View className="-mr-3">
+            <IconButton icon="close" label="Close" onPress={onClose} size={22} />
+          </View>
+        ) : null}
       </View>
+      {note ? <Text muted>{note}</Text> : null}
+    </View>
+  );
+  const list = typeof children === 'function';
+  const said = list ? (
+    children(heading)
+  ) : (
+    <>
+      {heading}
       {children}
     </>
   );
@@ -157,14 +164,18 @@ export function Sheet(props: SheetProps) {
               paddingBottom: 24 + insets.bottom,
               boxShadow: '0 -4px 24px rgba(0,0,0,0.12)',
               // (Some of the page stays to be seen, and to be tapped to close it.)
-              ...(scroll ? { maxHeight: screen - insets.top - 24 } : {}),
+              ...(scroll || list ? { maxHeight: screen - insets.top - 24 } : {}),
             }}
           >
             <View
               className="mb-3 mt-1 h-1 w-8 self-center rounded-full"
               style={{ backgroundColor: colors.outline }}
             />
-            {scroll ? <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>{said}</ScrollView> : said}
+            {scroll && !list ? (
+              <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>{said}</ScrollView>
+            ) : (
+              said
+            )}
             {footer ? <View className="flex-row flex-wrap gap-3 px-6 pt-4">{footer}</View> : null}
           </View>
         </Animated.View>

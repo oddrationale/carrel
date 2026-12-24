@@ -90,6 +90,25 @@ export async function lookAtSharing(
   return found;
 }
 
+/** From this level on, the server says which files of a book others will see. */
+const LISTS_FILES = 23;
+/** The same, or `null` from an older server that can't say: then an app asks without the list. */
+export async function askWhatOthersWillSee(
+  client: Pick<CarrelClient, 'previewChange' | 'serverLevel'>,
+  bookIds: string[],
+): Promise<Map<string, SharingBook> | null> {
+  // (Not known before the first answer.)
+  const tooOld = () => (client.serverLevel() ?? LISTS_FILES) < LISTS_FILES;
+  if (tooOld()) return null;
+  try {
+    const found = await lookAtSharing(client, bookIds);
+    return tooOld() ? null : found;
+  } catch (e) {
+    if (tooOld() || (e instanceof ApiError && e.code === 'server_too_old')) return null;
+    throw e;
+  }
+}
+
 class ChangedSince extends Error {}
 export const changedSince = (e: unknown) =>
   e instanceof ChangedSince || (wasRefused(e) && e.code === 'changed');

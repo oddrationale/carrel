@@ -1,5 +1,6 @@
 import { ApiError, editionSeenBy, type BookDetail, type OneShared } from '@carrel/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { shareBooks } from '../../mobile/src/lib/share-books';
 import {
   createWhoSees,
   NOT_KNOWN,
@@ -202,6 +203,15 @@ describe('who sees a file, by what the phone has heard', () => {
     expect(said()).toBe('Everyone');
   });
 
+  it('isn’t known of anything in a book that was shared, also what another device showed before that', async () => {
+    book(false);
+    await phone.howSure.change(['moby'], async () => {});
+    expect(editionSeenBy(page, page.editions[1]!).who).toBe('you');
+    expect(said()).toBe(UNKNOWN);
+    await look();
+    expect(said()).toBe('Everyone');
+  });
+
   it('keeps nothing of this with the book', async () => {
     await look();
     expect(page.heard).toBeDefined();
@@ -234,6 +244,67 @@ it('is as sure as the oldest of the answers that say it together, and about that
   end();
   await long;
   expect(howSure.sure('moby', [await about('moby')])).toBe('now');
+});
+
+describe('sharing whole books', () => {
+  const run = async (send: (ids: string[]) => Promise<unknown>, n = 1) => {
+    const howSure = createHowSure({ isReached: () => true });
+    const ids = Array.from({ length: n }, (_, i) => `b${i}`);
+    const before = howSure.ask();
+    const sureOf = (id: string) => howSure.sure(id, [{ id: 'library', heard: before }]);
+    const during: string[] = [];
+    const result = await shareBooks(
+      {
+        previewChange: () => Promise.reject(new Error('not asked')),
+        shareBooks: (some) => {
+          during.push(sureOf(some[0]!));
+          return send(some) as never;
+        },
+      },
+      ids,
+      true,
+      { shown: null, change: howSure.change, onProgress: () => {}, stopped: () => false },
+    );
+    return { during, result, after: ids.map(sureOf) };
+  };
+  const refuse = (status: number, code: string) => () =>
+    Promise.reject(new ApiError(status, code, ''));
+
+  it('leaves nothing said of those that were sent, and says when it isn’t known whether it was done', async () => {
+    const done = await run(async () => ({ failed: [] }));
+    expect(done).toMatchObject({ during: ['unknown'], after: ['unknown'] });
+    expect(done.result).toEqual({ done: ['b0'], left: [], unknown: false });
+    const refused = await run(refuse(409, 'changed'));
+    expect(refused.result).toMatchObject({ left: ['b0'], unknown: false });
+    // The first hundred went, the answer about the second got lost, and the rest was never sent.
+    let n = 0;
+    const lost = await run(
+      () => (n++ ? Promise.reject(offline()) : Promise.resolve({ failed: [] })),
+      250,
+    );
+    expect(lost.result).toMatchObject({ unknown: true, left: { length: 150 } });
+    expect(lost.after.map((s) => s === 'unknown').lastIndexOf(true)).toBe(199);
+  });
+
+  it('goes on being a change when no answer comes in time, for as long as one can still come', async () => {
+    vi.useFakeTimers();
+    try {
+      const waiting = run(() => new Promise(() => {}));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      const { result, after } = await waiting;
+      expect(result).toMatchObject({ left: ['b0'], unknown: true });
+      expect(after).toEqual(['unknown']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes a book for gone only when Carrel says so, and for shared too', async () => {
+    const gone = await run(refuse(404, 'not_found'));
+    expect(gone.result).toEqual({ done: [], left: [], unknown: false });
+    for (const other of [refuse(404, 'http_404'), refuse(403, 'blocked'), async () => ({})])
+      expect((await run(other)).result).toMatchObject({ done: [], left: ['b0'], unknown: true });
+  });
 });
 
 describe('changing who sees something', () => {

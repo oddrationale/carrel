@@ -2,6 +2,7 @@ import type { PreviewRequest } from '@carrel/shared';
 import { expect, test } from 'vite-plus/test';
 import {
   ApiError,
+  askWhatOthersWillSee,
   askWhoWillSee,
   booksAnswer,
   canShareOne,
@@ -11,6 +12,7 @@ import {
   isGone,
   isLastShared,
   nobodyElseSees,
+  shareAsShown,
   showingOne,
   wasRefused,
   type OneShared,
@@ -191,4 +193,54 @@ test('a book is gone, or shared, only when Carrel says so', () => {
   expect(booksAnswer({ failed: ['b'] }, ['a', 'b'])).toEqual({ failed: ['b'] });
   for (const answer of [undefined, '', {}, { failed: 'no' }, { failed: ['c'] }])
     expect(() => booksAnswer(answer, ['a', 'b'])).toThrow('Your server didn’t answer');
+});
+
+const others = (over: object = {}) => ({
+  id: 'b1',
+  ...book,
+  already: false,
+  hidden: [],
+  readAlongs: [],
+  files: [{ id: 'e1', title: 'Emma', label: 'EPUB', kind: 'ebook', opens: true }],
+  fingerprint: 'f1',
+  ...over,
+});
+const wouldShare = (books: object[], mark = 'm1') => ({
+  ask: true,
+  mark,
+  effects: { operation: 'setBookSharing', shared: true, books, undo: { how: 'opposite' } },
+});
+
+test('what others will see of a book is asked first, and an older server shares without the list', async () => {
+  const now = against(() => [200, wouldShare([others()])]);
+  expect((await askWhatOthersWillSee(now.client, ['b1']))?.get('b1')?.fingerprint).toBe('f1');
+
+  // It answers, but without the files: a list that leaves them out would say too little.
+  const some = against(() => [200, wouldShare([others({ files: undefined })])], 22);
+  expect(await askWhatOthersWillSee(some.client, ['b1'])).toBeNull();
+  // It has previews, but not of this.
+  const none = against(() => [400, { error: { code: 'invalid', message: 'No.' } }], 17);
+  expect(await askWhatOthersWillSee(none.client, ['b1'])).toBeNull();
+  expect(await askWhatOthersWillSee(none.client, ['b1'])).toBeNull();
+  expect(none.sent).toHaveLength(1);
+
+  const fails = against(() => [500, { error: { code: 'internal', message: 'Oh no.' } }]);
+  await expect(askWhatOthersWillSee(fails.client, ['b1'])).rejects.toThrow('Oh no.');
+});
+
+test('only what was on screen is shared, with the mark of the last look', async () => {
+  let inIt = others();
+  const { client, sent } = against(({ path }) =>
+    path.endsWith('/preview') ? [200, wouldShare([inIt], 'm2')] : [200, { failed: [] }],
+  );
+  const shown = (await askWhatOthersWillSee(client, ['b1']))!;
+  await shareAsShown(client, ['b1'], shown);
+  expect(sent.at(-1)).toMatchObject({ body: { bookIds: ['b1'], shared: true }, mark: 'm2' });
+
+  inIt = others({ fingerprint: 'f2' });
+  sent.length = 0;
+  const refused = await shareAsShown(client, ['b1'], shown).catch((e: unknown) => e);
+  expect(changedSince(refused)).toBe(true);
+  await expect(shareAsShown(client, ['b1'], new Map())).rejects.toThrow('It changed');
+  expect(sent.every((s) => s.path.endsWith('/preview'))).toBe(true);
 });

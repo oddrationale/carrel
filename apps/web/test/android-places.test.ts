@@ -66,6 +66,9 @@ beforeEach(() => {
   connected = true;
   const unreachable = async () => Promise.reject(offline());
   remote = {
+    server: 'https://a',
+    headers: () => ({}),
+    addressOf: (id) => id,
     book: unreachable,
     audio: unreachable,
     file: unreachable,

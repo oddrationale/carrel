@@ -149,6 +149,9 @@ function signIn(client: CarrelClient, who = 'ishmael') {
   }
   const none = async () => Promise.reject(new TypeError('offline'));
   const remote = {
+    server: 'https://a',
+    headers: () => ({}),
+    addressOf: (id: string) => id,
     book: none,
     audio: none,
     file: none,

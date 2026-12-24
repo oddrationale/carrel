@@ -19,6 +19,9 @@ export function remoteOf(
   // (As it is, not packed: a part of the file has to fit the rest, and its size has to be known.)
   const plain = () => ({ ...headers(), 'Accept-Encoding': 'identity' });
   return {
+    server: serverUrl,
+    headers,
+    addressOf,
     book: (id) => client.book(id),
     audio: (editionId) => client.audio(editionId),
     async file(id) {

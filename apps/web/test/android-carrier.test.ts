@@ -1,0 +1,228 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { createDownloads, type Downloads } from '../../mobile/src/offline/downloads';
+import { whyItFailed } from '../../mobile/src/offline/why';
+import { fakeCarrier, type FakeCarrier } from './fake-carrier';
+import { folderDisk, type FolderDisk } from './folder-disk';
+import { makeServer, offline } from './phone-server';
+
+let disk: FolderDisk;
+let server: ReturnType<typeof makeServer>;
+let carrier: FakeCarrier;
+let phone: Downloads;
+const starts = (person = 'ishmael') => createDownloads({ disk, person, why: whyItFailed, carrier });
+const step = (id: string) => phone.state(id)?.coming?.step;
+const handed = (...ids: string[]) =>
+  vi.waitFor(() => expect(carrier.entries().map((e) => e.id)).toEqual(ids));
+const got = () => server.asked.filter((a) => a.startsWith('get'));
+/** Android ends the app, and the download goes on. */
+const ended = async (meanwhile: () => void) => {
+  carrier.appEnds();
+  disk.ended = true;
+  await new Promise((r) => setTimeout(r));
+  meanwhile();
+  disk.restart();
+  phone = starts();
+};
+
+beforeEach(() => {
+  disk = folderDisk();
+  server = makeServer(() => disk);
+  carrier = fakeCarrier(server.files);
+  phone = starts();
+  phone.connect(server.remote);
+});
+afterEach(() => {
+  phone.close();
+  disk.end();
+});
+
+describe('a download that Android carries', () => {
+  it('is never fetched here as well, and opens when all of it is there', async () => {
+    phone.download(server.audiobook('moby', ['one', 'two']), 'moby-a');
+    await handed('moby-a');
+    expect(carrier.headers).toEqual({ Authorization: 'Bearer whale' });
+    carrier.work(2);
+    expect(phone.state('moby-a')).toMatchObject({
+      ready: false,
+      coming: { step: 'running', done: 2, total: 6 },
+    });
+    phone.wake();
+    carrier.work();
+    expect(phone.state('moby-a')?.ready).toBe(false);
+    carrier.work();
+    expect(phone.state('moby-a')).toEqual({ ready: true, bytes: 6 });
+    expect(got()).toEqual([]);
+    expect(phone.busy).toBe(false);
+  });
+
+  it('is there after it went on without the app, also without a connection', async () => {
+    phone.download(server.audiobook('moby', ['one', 'two']), 'moby-a');
+    await handed('moby-a');
+    carrier.work(2);
+    await ended(() => {
+      carrier.work();
+      carrier.work();
+    });
+    server.down = offline;
+    expect(phone.state('moby-a')?.ready).toBe(true);
+  });
+
+  it('goes on undisturbed when the app is opened in the middle', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+    await ended(() => carrier.work(4));
+    carrier.log = [];
+    phone.connect(server.remote);
+    expect(step('moby-e')).toBe('running');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(carrier.log).toEqual([]);
+    carrier.work();
+    expect(phone.state('moby-e')?.ready).toBe(true);
+  });
+
+  it('hands over everything at once, while the app is still open', async () => {
+    const book = server.audiobook('moby', ['one', 'two']);
+    phone.download(book, 'moby-e');
+    phone.download(book, 'moby-a');
+    await handed('moby-e', 'moby-a');
+    carrier.work(1);
+    expect([step('moby-e'), step('moby-a')]).toEqual(['running', 'queued']);
+  });
+
+  it('says what it waits for', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+    expect(phone.state('moby-e')?.coming).not.toHaveProperty('forWifi');
+    phone.wifiOnly = true;
+    expect(phone.state('moby-e')?.coming).toMatchObject({ step: 'waiting', forWifi: true });
+  });
+
+  it('has let go of the files before they are removed', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+    carrier.work(4);
+    phone.remove('moby-e');
+    expect(carrier.entries()).toEqual([]);
+    expect(disk.files()).toEqual([]);
+  });
+
+  it('leaves nothing when it was cancelled in the notification, but an older copy', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+    carrier.work();
+    phone.saw(server.ebook('moby', 'Call me Ahab, instead.'));
+    await handed('moby-e');
+    phone.download(server.ebook('pip', 'Pip the cabin boy'), 'pip-e');
+    await handed('moby-e', 'pip-e');
+    await ended(() => {
+      carrier.fail('moby-e', 'cancelled');
+      carrier.fail('pip-e', 'cancelled');
+    });
+    phone.connect(server.remote);
+    expect(phone.state('moby-e')).toEqual({ ready: true, bytes: 16 });
+    expect(phone.state('pip-e')).toBeNull();
+    expect(carrier.state().results).toEqual({});
+  });
+});
+
+describe('who it is for', () => {
+  beforeEach(async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+    carrier.work(4);
+  });
+
+  it('stops for good, with the sign-in, when they leave or someone else signs in', () => {
+    phone.close();
+    expect(carrier.entries()).toEqual([]);
+    expect(carrier.headers).toBeNull();
+    phone = starts('ahab');
+    phone.connect(server.remote);
+    expect(phone.books()).toEqual([]);
+    expect(carrier.entries()).toEqual([]);
+  });
+
+  it('stops when the server doesn’t take the sign-in any more, and keeps what has come', async () => {
+    carrier.fail('moby-e', 'ended');
+    expect(server.asked).toContain('ended');
+    phone.connect(null);
+    expect(carrier.headers).toBeNull();
+    expect(phone.state('moby-e')?.coming).toMatchObject({ step: 'waiting', done: 4 });
+    phone.connect(server.remote);
+    await handed('moby-e');
+    carrier.work();
+    expect(phone.state('moby-e')?.ready).toBe(true);
+  });
+
+  it('isn’t held up by someone who isn’t signed in', () => {
+    createDownloads({ disk, person: null, why: whyItFailed, carrier }).close();
+    expect(carrier.entries()).toHaveLength(1);
+  });
+});
+
+describe('when it can’t', () => {
+  it('fetches the file here if Android doesn’t take it', async () => {
+    carrier.answer = 'no';
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await vi.waitFor(() => expect(phone.state('moby-e')?.ready).toBe(true));
+    expect(got()).toEqual(['get moby-f from 0']);
+  });
+
+  it('keeps a file that was begun here away from Android until the next start', async () => {
+    carrier.answer = 'no';
+    server.dropAfter = 4;
+    phone.download(server.ebook('ahab', 'Call me Ishmael.'), 'ahab-e');
+    await vi.waitFor(() => expect(step('ahab-e')).toBe('waiting'));
+    carrier.answer = 'yes';
+    server.dropAfter = Infinity;
+    carrier.log = [];
+    phone.wake();
+    await vi.waitFor(() => expect(phone.state('ahab-e')?.ready).toBe(true));
+    expect(carrier.log).not.toContain('add ahab-e');
+  });
+
+  it('waits until the app is on the screen again', async () => {
+    carrier.answer = 'later';
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await vi.waitFor(() => expect(step('moby-e')).toBe('waiting'));
+    expect(got()).toEqual([]);
+    carrier.answer = 'yes';
+    phone.wake();
+    await handed('moby-e');
+  });
+
+  it('asks the server anew when it has another version by now', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+    carrier.work(4);
+    server.files.set('moby-f', 'Call me Pip, not');
+    carrier.fail('moby-e', 'changed');
+    await handed('moby-e');
+    carrier.work();
+    expect(phone.state('moby-e')?.ready).toBe(true);
+    expect(disk.files().filter((f) => f.endsWith('.part'))).toEqual([]);
+  });
+
+  it('doesn’t ask without a pause when it never fits', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+    carrier.fail('moby-e', 'changed');
+    await handed('moby-e');
+    server.asked = [];
+    carrier.fail('moby-e', 'changed');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(server.asked).toEqual([]);
+    expect(step('moby-e')).toBe('waiting');
+  });
+
+  it('says that the phone is full, or that it arrived damaged', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+    carrier.fail('moby-e', 'full');
+    expect(phone.state('moby-e')?.coming?.problem).toMatch('enough room');
+    phone.download(server.books.get('moby')!, 'moby-e');
+    await handed('moby-e');
+    carrier.fail('moby-e', 'damaged');
+    expect(phone.state('moby-e')?.coming?.problem).toMatch('damaged');
+  });
+});

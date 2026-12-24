@@ -4,9 +4,11 @@ import { Alert, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { IconButton } from '@/components/Button';
-import { KEEP_OPEN } from '@/components/OnPhoneSheet';
+import { ListRow } from '@/components/ListRow';
+import { comingNote } from '@/components/OnPhoneSheet';
 import { PhoneBooks } from '@/components/PhoneBooks';
 import { TopBar } from '@/components/Screen';
+import { SwitchVisual } from '@/components/Switch';
 import { Text } from '@/components/Text';
 import { bytes, plural } from '@/lib/format';
 import { onPhone } from '@/offline';
@@ -28,7 +30,7 @@ export default function DownloadsScreen() {
           <>
             <Text variant="caption" muted className="px-4 pb-3 pt-2">
               {`${plural(books.length, 'book')} · ${bytes(size)}. ${
-                coming ? KEEP_OPEN : 'You can open these without a connection.'
+                coming ? comingNote(offline) : 'You can open these without a connection.'
               }`}
             </Text>
             <PhoneBooks removable />
@@ -42,6 +44,18 @@ export default function DownloadsScreen() {
             </Text>
           </View>
         )}
+        {offline.goesOn ? (
+          <View className="pt-4">
+            <ListRow
+              title="Only on Wi-Fi"
+              caption="Downloads wait while you’re on mobile data."
+              trailing={<SwitchVisual on={offline.wifiOnly} />}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: offline.wifiOnly }}
+              onPress={() => (offline.wifiOnly = !offline.wifiOnly)}
+            />
+          </View>
+        ) : null}
         <OthersThings />
       </ScrollView>
     </View>

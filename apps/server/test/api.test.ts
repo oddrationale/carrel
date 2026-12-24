@@ -88,6 +88,8 @@ function makeMp3(file: string, title: string) {
   ]);
 }
 
+const DB = `carrel_api_${process.pid}`;
+let admin: postgres.Sql;
 let db: Database;
 let app: ReturnType<typeof createApp>;
 let ctx: AppCtx;
@@ -121,12 +123,10 @@ async function call(
 
 beforeAll(async () => {
   const url = new URL(inject('dbUrl'));
-  const admin = postgres(url.toString(), { max: 1, onnotice: () => {} });
-  const name = `carrel_api_${process.pid}`;
-  await admin.unsafe(`drop database if exists ${name} with (force)`);
-  await admin.unsafe(`create database ${name} template ${inject('templateDb')}`);
-  await admin.end();
-  url.pathname = `/${name}`;
+  admin = postgres(url.toString(), { max: 1, onnotice: () => {} });
+  await admin.unsafe(`drop database if exists ${DB} with (force)`);
+  await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
+  url.pathname = `/${DB}`;
   const dbUrl = url.toString();
   root = mkdtempSync(path.join(tmpdir(), 'carrel-test-'));
   const sources = path.join(root, 'sources');
@@ -173,6 +173,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.close();
+  await admin?.unsafe(`drop database if exists ${DB} with (force)`);
+  await admin?.end();
   if (root) rmSync(root, { recursive: true, force: true });
 });
 

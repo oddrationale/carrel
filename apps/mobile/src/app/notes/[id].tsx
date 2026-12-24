@@ -1,4 +1,9 @@
-import { derivedKindLabel, provenanceLine } from '@carrel/client';
+import {
+  derivedKindLabel,
+  derivedSeenBy,
+  othersProvenanceLine,
+  provenanceLine,
+} from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, View } from 'react-native';
@@ -10,6 +15,7 @@ import { Markdown } from '@/components/Markdown';
 import { TopBar } from '@/components/Screen';
 import { ChoiceSheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
+import { WhoSees } from '@/components/WhoSees';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
@@ -48,9 +54,11 @@ export default function NotesScreen() {
     if (!d) return;
     Alert.alert(
       `Remove “${d.title}”?`,
-      d.versions > 1
-        ? `All ${d.versions} versions are deleted. This can’t be undone.`
-        : 'It’s deleted. This can’t be undone.',
+      `${d.versions > 1 ? `All ${d.versions} versions are deleted.` : 'It’s deleted.'}${
+        d.shared && (book.data?.shared || book.data?.sharedBy)
+          ? ' Others here who can read it now lose it too.'
+          : ''
+      } This can’t be undone.`,
       [
         { text: 'Keep it', style: 'cancel' },
         {
@@ -78,7 +86,10 @@ export default function NotesScreen() {
       <TopBar
         title={d ? derivedKindLabel(d.kind) : undefined}
         onBack={() => router.back()}
-        actions={d ? <IconButton icon="trash" label="Remove" onPress={remove} /> : undefined}
+        // (What someone else shared isn't theirs to remove.)
+        actions={
+          d && !d.by ? <IconButton icon="trash" label="Remove" onPress={remove} /> : undefined
+        }
       />
       {item.isLoading ? (
         <ActivityIndicator className="pt-10" />
@@ -92,10 +103,17 @@ export default function NotesScreen() {
           <View className="gap-1 px-4 pt-2 pb-4">
             <Text variant="title">{d.title}</Text>
             <Text variant="caption" muted>
-              {[derivedKindLabel(d.kind), provenanceLine(shownInfo?.provenance ?? d.provenance)]
+              {[
+                derivedKindLabel(d.kind),
+                d.by && `Shared by ${d.by.name}`,
+                (d.by ? othersProvenanceLine : provenanceLine)(
+                  shownInfo?.provenance ?? d.provenance,
+                ),
+              ]
                 .filter(Boolean)
                 .join(' · ')}
             </Text>
+            {book.data ? <WhoSees book={book.data} seen={derivedSeenBy(book.data, d)} /> : null}
             {history.length > 1 ? (
               <View className="flex-row items-center gap-2 pt-1">
                 <Text variant="caption" muted>

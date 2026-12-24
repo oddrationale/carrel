@@ -1,3 +1,5 @@
+import { later } from './later';
+
 /**
  * Normalises what the user typed into a base URL: trims, adds https:// when no scheme is given
  * (http:// only for the emulator host / localhost), and drops trailing slashes and a pasted /api/v1.
@@ -36,10 +38,10 @@ export function displayHost(baseUrl: string): string {
 export function fetchWithTimeout(ms: number): typeof fetch {
   return (input, init) => {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), ms);
+    const inTime = later(() => ctrl.abort(), ms);
     const outer = init?.signal;
     if (outer) outer.addEventListener('abort', () => ctrl.abort());
-    return globalThis.fetch(input, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(t));
+    return globalThis.fetch(input, { ...init, signal: ctrl.signal }).finally(inTime);
   };
 }
 

@@ -13,7 +13,7 @@ import type { CopyState, Downloads } from '@/offline/downloads';
 import { useSession } from '@/session/SessionProvider';
 
 const KEEP_OPEN =
-  'Keep Carrel open while it downloads. If it’s closed or the connection goes, the download goes on from there the next time you open Carrel.';
+  'Keep Carrel open on the screen while it downloads. If you leave or lock the phone, it stops, and goes on from there when you come back.';
 
 /** While something is on its way. (Before Android 14, and when Android doesn't take it, the app does it itself.) */
 export const comingNote = ({ goesOn }: Downloads) =>

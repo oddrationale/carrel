@@ -1,12 +1,23 @@
 import { API_LEVEL_HEADER, type CarrelClient } from '@carrel/client';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { runDue } from '../../mobile/src/lib/later';
 import { queryKeyOf } from '../../mobile/src/lib/query-key';
 
 vi.mock('../../mobile/node_modules/expo-file-system', () => ({
   Directory: class {},
-  File: class {},
+  File: class {
+    parentDirectory = { create: () => {} };
+  },
   Paths: {},
+  // One whose connection has died, without anyone saying so.
+  DownloadTask: class {
+    constructor(_url: string, _to: unknown, { onProgress }: { onProgress: () => void }) {
+      arrives = onProgress;
+    }
+    downloadAsync = () => new Promise(() => {});
+  },
 }));
+let arrives: () => void;
 const { remoteOf } = await import('../../mobile/src/offline/remote');
 
 const me = vi.fn(async () => ({}));
@@ -15,7 +26,10 @@ const ask = (status: number, headers: Record<string, string>) => {
   const client = { me } as unknown as CarrelClient;
   return remoteOf(client, 'https://a', () => ({})).file('f');
 };
-afterEach(() => void vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('asking about a file', () => {
   const file = { ETag: '"abc"', 'Content-Length': '16', 'Content-Type': 'application/epub+zip' };
@@ -38,6 +52,34 @@ describe('asking about a file', () => {
   ])('doesn’t believe %s', async (_, headers) => {
     await expect(ask(200, headers)).rejects.toThrow('isn’t Carrel’s answer');
   });
+});
+
+it('gives up on a connection that went silent, also where timers stand still', async () => {
+  const at = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(at);
+  vi.stubGlobal('setTimeout', () => 0);
+  const ended = vi.fn();
+  remoteOf({ me } as unknown as CarrelClient, 'https://a', () => ({}))
+    .download({
+      id: 'f',
+      to: 'f.part',
+      from: 0,
+      tag: 'abc',
+      onProgress: () => {},
+      signal: new AbortController().signal,
+    })
+    .catch(ended);
+  const pass = async (seconds: number) => {
+    clock.mockReturnValue(at + seconds * 1000);
+    runDue();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+  await pass(19);
+  arrives();
+  await pass(38);
+  expect(ended).not.toHaveBeenCalled();
+  await pass(40);
+  expect(ended).toHaveBeenCalledOnce();
 });
 
 it('keeps what was loaded for one person apart from another’s', () => {

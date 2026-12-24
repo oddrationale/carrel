@@ -3,24 +3,29 @@ import {
   canChangeEdition,
   ApiError,
   derivedKindLabel,
+  derivedSeenBy,
   EDITION_SHARING,
   effectWords,
   editionProvenance,
-  editionSharedLine,
+  editionAddedLine,
+  editionSeenBy,
   editionSharing,
   editionName,
   extentLabel,
   isAiMade,
   isReadableDerived,
-  notesLostLine,
-  notesOthersLose,
+  ONLY_YOU,
   othersKeep,
+  separateWords,
   sharedLine,
   splitEditions,
   type BookDetail,
+  type DerivedItem,
   type Edition,
   type EditionSharing,
   type PreviewResponse,
+  type SeenBy,
+  type SharedDerivedItem,
 } from '@carrel/client';
 import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -65,6 +70,7 @@ import { SharingSheet, type AskSharing } from '@/components/SharingSheet';
 import { BookShelvesSheet } from '@/components/ShelfSheets';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
+import { useSaysWhoSees, WhoSees } from '@/components/WhoSees';
 import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
 import { readEdition } from '@/lib/read-edition';
@@ -113,8 +119,8 @@ function formatDetail(book: BookDetail, e: Edition) {
   const what = [extentLabel(e), editionProvenance(book, e), sizeLine(e), files, use]
     .filter(Boolean)
     .join(' · ');
-  // Whose it is and who sees it has a line of its own.
-  return [what, editionSharedLine(book, e)].filter(Boolean).join('\n');
+  // How it got here has a line of its own. (Who sees it stands under that: `WhoSees`.)
+  return [what, editionAddedLine(book, e)].filter(Boolean).join('\n');
 }
 
 /**
@@ -122,26 +128,32 @@ function formatDetail(book: BookDetail, e: Edition) {
  * a down arrow, because tapping it picks which file Read or Listen uses.
  */
 function FormatRow({
+  book,
   kind,
   name,
   caption,
   fraction,
   playing,
+  seen,
   onPress,
 }: {
+  book: BookDetail;
   kind: Edition['kind'];
   name: string;
   caption: string;
+  /** Who sees it */
+  seen: SeenBy;
   fraction?: number;
   playing?: boolean;
   onPress: () => void;
 }) {
   const { colors } = useTheme();
   const what = kind === 'ebook' ? 'Ebook' : 'Audiobook';
+  const says = useSaysWhoSees();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${what}, ${name}. ${caption}`}
+      accessibilityLabel={`${what}, ${name}. ${caption}${says(book) ? `. Seen by: ${seen.label}` : ''}`}
       accessibilityHint={`Shows this book’s ${what.toLowerCase()} files`}
       onPress={onPress}
       android_ripple={{ color: colors['surface-2'] }}
@@ -162,6 +174,7 @@ function FormatRow({
         <Text variant="caption" muted numberOfLines={1}>
           {caption}
         </Text>
+        <WhoSees book={book} seen={seen} />
       </View>
       <Icon name="chevronDown" size={20} color={colors['text-muted']} />
     </Pressable>
@@ -205,6 +218,7 @@ function FilesSheet({
         <Text variant="caption" muted>
           {formatDetail(book, e)}
         </Text>
+        <WhoSees book={book} seen={editionSeenBy(book, e)} />
       </View>
     );
     return (
@@ -351,6 +365,7 @@ export default function BookScreen() {
   const { colors } = useTheme();
   const { client, session, phone } = useSession();
   const canShare = !!useSharing();
+  const saysWhoSees = useSaysWhoSees();
   const snack = useSnackbar();
   const cover = useCoverSource();
   const invalidate = useInvalidateLibrary();
@@ -477,7 +492,11 @@ export default function BookScreen() {
   const audiobooks = own.filter((e) => e.kind === 'audiobook');
   const ebooks = own.filter((e) => e.kind === 'ebook');
   const loadedHere = np.book?.bookId === book.id && !st.idle;
-  const notes = (book.derived ?? []).filter(isReadableDerived);
+  // One's own, and then what others shared. (Those that are a file open in the browser only.)
+  const notes: (DerivedItem | SharedDerivedItem)[] = [
+    ...(book.derived ?? []),
+    ...(book.sharedDerived ?? []),
+  ].filter(isReadableDerived);
   const furthest = book.furthest ?? 0;
   const mine = canChangeBook(book);
   const shared = book.sharedBy
@@ -485,6 +504,7 @@ export default function BookScreen() {
     : book.shared
       ? 'You share this with everyone here'
       : undefined;
+  const onlyYou = !shared && saysWhoSees(book);
   /** What came with a shared book, or was shared on one */
   const seenByOthers = (e: Edition) =>
     e.yours ? !!e.shared : !!book.shared && !(e.hidden && !e.addedBy);
@@ -633,36 +653,29 @@ export default function BookScreen() {
 
   const separate = (e: Edition) => {
     setSheet(null);
-    const name = editionLabel(e, book.editions);
-    const lost = notesLostLine(book, notesOthersLose(book, e));
-    Alert.alert(
-      `Make “${name}” a book of its own?`,
-      ['It leaves this book and shows in your library by itself. Your place in it is kept.', lost]
-        .filter(Boolean)
-        .join('\n\n'),
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Make it a book',
-          onPress: async () => {
-            try {
-              if (np.book?.editionId === e.id && !st.idle) await stopPlayback();
-              const made = await client.separateEdition(e.id);
-              await invalidate();
-              snack.show(
-                `“${made.title}” is a book of its own now.${seenByOthers(e) ? ' Only you see it.' : ''}`,
-                {
-                  action: 'Open',
-                  onAction: () => router.push({ pathname: '/book/[id]', params: { id: made.id } }),
-                },
-              );
-            } catch (err) {
-              snack.show(err instanceof Error ? err.message : 'Couldn’t do that. Try again.');
-            }
-          },
+    const words = separateWords(book, e);
+    Alert.alert(words.title, words.text.join('\n\n'), [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: words.button,
+        onPress: async () => {
+          try {
+            if (np.book?.editionId === e.id && !st.idle) await stopPlayback();
+            const made = await client.separateEdition(e.id);
+            await invalidate();
+            snack.show(
+              `“${made.title}” is a book of its own now.${seenByOthers(e) ? ' Only you see it.' : ''}`,
+              {
+                action: 'Open',
+                onAction: () => router.push({ pathname: '/book/[id]', params: { id: made.id } }),
+              },
+            );
+          } catch (err) {
+            snack.show(err instanceof Error ? err.message : 'Couldn’t do that. Try again.');
+          }
         },
-      ],
-    );
+      },
+    ]);
   };
 
   const deckCaption =
@@ -760,6 +773,7 @@ export default function BookScreen() {
               <Meta icon="cloud" label="Streams from your server" />
             )}
             {shared ? <Meta icon="people" label={shared} /> : null}
+            {onlyYou ? <Meta icon="lock" label="Only you see this book" /> : null}
           </View>
         </View>
 
@@ -834,20 +848,24 @@ export default function BookScreen() {
         <View className="pt-3">
           {ebooks.length ? (
             <FormatRow
+              book={book}
               kind="ebook"
               name={editionLabel(ebook ?? ebooks[0]!, own)}
               caption={readCaption}
               fraction={ebook?.progress?.fraction}
+              seen={editionSeenBy(book, ebook ?? ebooks[0]!)}
               onPress={() => setSheet('ebook')}
             />
           ) : null}
           {audioEd ? (
             <FormatRow
+              book={book}
               kind="audiobook"
               name={editionLabel(audioEd, own)}
               caption={listenCaption}
               fraction={listenFraction}
               playing={playing}
+              seen={editionSeenBy(book, audioEd)}
               onPress={() => setSheet('audiobook')}
             />
           ) : null}
@@ -885,15 +903,22 @@ export default function BookScreen() {
               />
             }
             title={editionLabel(e, book.editions)}
-            caption={[
-              extentLabel(e),
-              e.kind === 'audiobook' ? 'Audio' : e.format === 'pdf' ? 'PDF' : 'Ebook',
-              isAiMade(e.provenance) ? 'AI-made' : null,
-              e.progress ? percent(e.progress.fraction) : sizeLine(e),
-              editionSharedLine(book, e),
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+            caption={
+              <>
+                <Text variant="caption" muted>
+                  {[
+                    extentLabel(e),
+                    e.kind === 'audiobook' ? 'Audio' : e.format === 'pdf' ? 'PDF' : 'Ebook',
+                    isAiMade(e.provenance) ? 'AI-made' : null,
+                    e.progress ? percent(e.progress.fraction) : sizeLine(e),
+                    editionAddedLine(book, e),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+                <WhoSees book={book} seen={editionSeenBy(book, e)} />
+              </>
+            }
             trailing={
               <View className="-mr-3">
                 <IconButton
@@ -915,9 +940,19 @@ export default function BookScreen() {
               leading={<Icon name="list" size={22} color={colors.text} />}
               title={d.title}
               caption={
-                ahead
-                  ? 'Goes past where you are'
-                  : `${derivedKindLabel(d.kind)}${isAiMade(d.provenance) ? ' · AI-made' : ''}`
+                <>
+                  <Text variant="caption" muted>
+                    {[
+                      'by' in d ? `Shared by ${d.by.name}` : null,
+                      ...(ahead
+                        ? ['Goes past where you are']
+                        : [derivedKindLabel(d.kind), isAiMade(d.provenance) ? 'AI-made' : null]),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                  <WhoSees book={book} seen={derivedSeenBy(book, d)} />
+                </>
               }
               chevron
               onPress={() => router.push({ pathname: '/notes/[id]', params: { id: d.id } })}
@@ -927,6 +962,7 @@ export default function BookScreen() {
         <ListRow
           leading={<Icon name="study" size={22} color={colors.text} />}
           title="Flashcards"
+          caption={<WhoSees book={book} seen={ONLY_YOU} />}
           value={deckCaption}
           chevron
           onPress={() => router.push({ pathname: '/deck/[id]', params: { id: book.deck.id } })}
@@ -934,6 +970,7 @@ export default function BookScreen() {
         <ListRow
           leading={<Icon name="quote" size={22} color={colors.text} />}
           title="Notes and highlights"
+          caption={<WhoSees book={book} seen={ONLY_YOU} />}
           value="None yet"
           chevron
           onPress={() => snack.show('Notes and highlights come in a later version.')}
@@ -1070,6 +1107,9 @@ export default function BookScreen() {
       >
         {acting ? (
           <>
+            <View className="px-6 pb-3">
+              <WhoSees book={book} seen={editionSeenBy(book, acting)} />
+            </View>
             <View className="mx-6 border-t border-border" />
             {acting.kind === 'audiobook' ? (
               <SheetAction

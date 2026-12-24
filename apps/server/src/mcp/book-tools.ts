@@ -23,6 +23,7 @@ import { log } from '../lib/log.js';
 import { cleanNames } from '../lib/names.js';
 import {
   agreedCode,
+  callFirst,
   agreedBooks,
   asQuestion,
   askAboutJoining,
@@ -112,7 +113,7 @@ export function registerBookTools(env: ToolEnv) {
       description:
         'Delete the user’s own books: they leave the library and wait in the trash with their places, flashcards, notes and shelves. ' +
         `To undo it, use restore_from_trash, or the user does it in Settings, Trash${days > 0 ? `, within ${days} days. After that they’re deleted for good` : ''}. ` +
-        'First tell the user which books these are, by name, and how many, and wait for their yes. If they share one, nobody else on the server sees it any more: say that too.',
+        callFirst,
       input: z.object({
         book_ids: z.array(bookId).min(1).max(AT_ONCE),
         code: agreedCode,
@@ -174,7 +175,8 @@ export function registerBookTools(env: ToolEnv) {
       title: 'Delete books in the trash for good',
       description:
         'Delete books that are in the trash for good, with Carrel’s copy of their files, their places, notes and flashcards. Nobody can undo this: to have a book again, its file has to be added again, and the rest is lost. ' +
-        'The original files in the user’s source folders stay. First tell the user the name of each book, how many they are and that it can’t be undone, and wait for their yes to exactly these. ' +
+        'The original files in the user’s source folders stay. ' +
+        `${callFirst} ` +
         'Never do it only to tidy up: books leave the trash by themselves' +
         (days > 0 ? ` after ${days} days.` : ' only when the user empties it.'),
       input: z.object({
@@ -201,7 +203,7 @@ export function registerBookTools(env: ToolEnv) {
       title: 'Remove an edition',
       description:
         'Delete one edition of a book, such as a second copy or an old narration: its files in Carrel, the places in it, its read-along and transcript, and the notes and other things made about its chapters. The book and its other editions stay. Nobody can undo this: the file has to be added again, and the rest is lost. ' +
-        'First tell the user which edition of which book it is, what goes with it, that everyone loses it when it’s shared, and that it can’t be undone, and wait for their yes. ' +
+        `${callFirst} ` +
         'A book’s only edition can’t be removed: use move_to_trash for the book.',
       input: z.object({ edition_id: editionId, code: agreedCode }),
       // (Again, it says there is no such edition.)
@@ -230,7 +232,7 @@ export function registerBookTools(env: ToolEnv) {
       title: 'Remove older audio',
       description:
         'Delete the audio that newer chapter audio replaced (add_chapter_audio with replace keeps it), to free up space. What plays now stays. Nobody can undo this: a chapter’s older recording can’t be put back afterwards. ' +
-        'First tell the user of which audiobook, how many files and how much space, and that it can’t be undone, and wait for their yes. get_download_links lists these files.',
+        `${callFirst} get_download_links lists these files.`,
       input: z.object({ edition_id: editionId, code: agreedCode }),
       annotations: { ...REPLACES, idempotentHint: true },
       asksEveryTime: true,

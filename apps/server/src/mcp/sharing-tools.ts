@@ -13,7 +13,7 @@ import { bookDetail } from '../services/books.js';
 import { hideEdition, shareBooks, shareEdition } from '../services/sharing.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { cleanNames } from '../lib/names.js';
-import { agreedCode, asQuestion } from './agree.js';
+import { agreedCode, asQuestion, callFirst } from './agree.js';
 import { REPLACES, writeTool, type ToolEnv } from './env.js';
 import { quoted } from './format.js';
 import { bookId, uuid } from './read-tools.js';
@@ -38,7 +38,7 @@ export function registerSharingTools(env: ToolEnv) {
         'Let everyone on this server see the user’s own books, or keep them to the user again. ' +
         'Sharing: everyone here can read, listen to and download them; the user’s notes, highlights, cards and places stay private. It can be undone here at any time, but not what people downloaded meanwhile. ' +
         'Stopping: only the user sees them. What other people added stays theirs, in books of their own; read-along between such a file and one of the user’s is deleted, and sharing again doesn’t bring that back. ' +
-        'First tell the user which books, by name, how many, and what the above means for other people, and wait for their yes.',
+        callFirst,
       input: z.object({
         book_ids: z.array(bookId).min(1).max(SHARE_AT_ONCE),
         shared: z.boolean().describe('true: everyone here sees them; false: only the user'),
@@ -80,7 +80,8 @@ export function registerSharingTools(env: ToolEnv) {
       description:
         'Change who sees a file that someone added to a shared book. For a file the user added to someone else’s book: share (everyone who sees the book sees it, and can read, listen to and download it) or keep (only the user sees it again). ' +
         'For a file that someone else added to the user’s book: hide (nobody sees it but the user and whoever added it) or show (everyone again). Each can be undone with its opposite, but for showing a hidden file of the user’s own: one that an agent added before they were asked, or whose adder has left the server. ' +
-        'What came with a book is shared when the book is: use set_book_sharing. First tell the user which file of which book it is and who will or won’t see it, and wait for their yes.',
+        'What came with a book is shared when the book is: use set_book_sharing. ' +
+        callFirst,
       input: z.object({
         edition_id: uuid.describe('An edition_id from get_book'),
         to: z.enum(['share', 'keep', 'hide', 'show']),

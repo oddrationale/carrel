@@ -1,3 +1,4 @@
+import { LIBRARY_NAMES } from '@carrel/shared';
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Layers, Settings as SettingsIcon } from 'lucide-react';
@@ -5,7 +6,7 @@ import { api, qk } from '../lib/api';
 import { LibraryGlyph, Wordmark } from './icons';
 import { HelpedNote } from './HelpedNote';
 import { LibraryNav } from './LibraryNav';
-import { LIBRARY_NAMES, useLibraries, usePlace } from '../lib/libraries';
+import { useLibraries, usePlace } from '../lib/libraries';
 import { MiniPlayer } from '../audio/MiniPlayer';
 import { useAudio } from '../audio/engine';
 import { meQuery } from '../lib/places';

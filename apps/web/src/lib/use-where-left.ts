@@ -1,5 +1,5 @@
+import { sameView, type LibrarySearch } from '@carrel/shared';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { sameView, type LibrarySearch } from './library-search';
 import { keepLeft, openedThere, readLeft, resumeTaken, resuming } from './where-left';
 
 /** How long to wait for enough books to scroll back down to where one was. */

@@ -1,9 +1,9 @@
 /**
  * What narrows the books being looked at, beyond the place one is in: their formats, who sees them and who added
- * them. It is part of the address, so it holds through a change of layout and is found again with the view.
+ * them. It is part of the view, so it holds through a change of layout and is found again with the view.
  */
-import type { BookFormat, BooksQuery, LibraryHome, SavedView, ViewFilters } from '@carrel/shared';
-import { formatsIn, type LibrarySearch } from './library-search';
+import { formatsIn, type LibrarySearch } from './library-search.js';
+import type { BookFormat, BooksQuery, LibraryHome, SavedView, ViewFilters } from './schemas.js';
 
 export const FORMAT_NAMES: Record<BookFormat, string> = {
   ebook: 'Ebook',
@@ -70,19 +70,19 @@ export function filterQuery(
   };
 }
 
-export interface Chip {
+export interface FilterChip {
   label: string;
   /** The address without this filter */
   without: LibrarySearch;
 }
 
 /** The filters that are on, each to be shown and taken off by itself. */
-export function chips(
+export function filterChips(
   search: LibrarySearch,
   me: string | undefined,
   people: LibraryHome['sharing'],
-): Chip[] {
-  const out: Chip[] = [];
+): FilterChip[] {
+  const out: FilterChip[] = [];
   for (const f of FORMAT_ORDER) {
     const wish = wishFor(search, f);
     if (wish === 'any') continue;

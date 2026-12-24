@@ -2,8 +2,8 @@
  * Carrel opens where one left it. For each person, on this device: which view of the library, its search and
  * filters, how far down it was, and how books are shown and sorted.
  */
+import { isFrontPage, librarySearch, sameView, type LibrarySearch } from '@carrel/shared';
 import { useQuery } from '@tanstack/react-query';
-import { isFrontPage, librarySearch, sameView, type LibrarySearch } from './library-search';
 import { mark, meQuery } from './places';
 import { readPref, usePref, writePref } from './prefs';
 

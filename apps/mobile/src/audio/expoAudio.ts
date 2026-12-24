@@ -32,6 +32,7 @@ type Recovery = {
   timer?: ReturnType<typeof setTimeout>;
   probe?: AbortController;
   preparing?: boolean;
+  nativePlaying?: boolean;
 };
 
 /**
@@ -111,8 +112,25 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     const durationMs =
       this.totalMs() || (this.tracks.length === 1 ? Math.round(s.duration * 1000) : 0);
     const ended = s.didJustFinish && s.currentIndex >= this.tracks.length - 1;
-    if (!s.error && (this.loading || this.seek || (this.state.error && !s.isLoaded))) return;
     const position = Math.round((t?.startMs ?? 0) + s.currentTime * 1000);
+    const r = this.recovery;
+    if (r?.preparing && !s.error && s.isLoaded && !s.isBuffering) {
+      // A freshly prepared playlist is paused. Only transitions reflect a system control.
+      if (s.playing !== (r.nativePlaying ?? false)) {
+        r.nativePlaying = s.playing;
+        this.wantsToPlay = s.playing;
+        const moved = !this.seek && !this.loading && position !== this.state.positionMs;
+        this.setState({
+          playing: s.playing,
+          waiting: false,
+          ...(moved ? { positionMs: position, positionUpdatedAt: Date.now() } : {}),
+        });
+      }
+      if (!r.probe && !this.loading && !this.seek && this.playlist)
+        void this.finishNativeAttempt(r, this.playlist);
+      return;
+    }
+    if (!s.error && (this.loading || this.seek || (this.state.error && !s.isLoaded))) return;
     const positionMs =
       ended && durationMs
         ? durationMs
@@ -124,11 +142,6 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       positionMs === this.state.positionMs ? this.state.positionUpdatedAt : Date.now();
     if (s.error && t && isNetworkError(s.error.code) && !isLocal(t.url)) {
       this.connectionLost(positionMs, positionUpdatedAt);
-      return;
-    }
-    const r = this.recovery;
-    if (r?.preparing && !s.error && s.isLoaded && !s.isBuffering) {
-      if (!r.probe && this.playlist) void this.finishNativeAttempt(r, this.playlist);
       return;
     }
     if (r?.preparing && s.error?.code === REFUSED && this.renew) {
@@ -169,9 +182,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     };
     if (s.error?.code === REFUSED && this.renew && Date.now() - this.loadedAt > 60_000) {
       this.setState({ positionMs: patch.positionMs, playing: false });
-      return void this.reload(this.state.positionMs, this.wantsToPlay).catch(() =>
-        this.fail(UNPLAYABLE),
-      );
+      return void this.reload(this.state.positionMs, this.wantsToPlay);
     }
     if (s.error) {
       this.clearRecovery();
@@ -346,6 +357,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     this.recovery.probe?.abort();
     this.recovery.probe = undefined;
     this.recovery.preparing = false;
+    this.recovery.nativePlaying = undefined;
     this.setState({
       positionMs,
       positionUpdatedAt,
@@ -406,18 +418,29 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     void this.checkFile(r);
   }
 
-  private async finishNativeAttempt(r: Recovery, pl: AudioPlaylist) {
+  private beginRecoveryCheck(r: Recovery) {
+    const playlist = this.playlist;
     const probe = new AbortController();
     r.probe = probe;
+    const isCurrent = () =>
+      this.recovery === r &&
+      this.playlist === playlist &&
+      r.probe === probe &&
+      !probe.signal.aborted;
+    return { probe, isCurrent };
+  }
+
+  private async finishNativeAttempt(r: Recovery, pl: AudioPlaylist) {
+    const { isCurrent } = this.beginRecoveryCheck(r);
     try {
       if (Date.now() >= r.until) return this.fail(CONNECTION_ERROR);
-      const remote = await this.beforeReconnect?.(r.since);
-      if (this.recovery !== r || this.playlist !== pl || probe.signal.aborted) return;
+      const remote = await this.beforeReconnect?.(r.since, isCurrent);
+      if (!isCurrent()) return;
       if (Date.now() >= r.until) return this.fail(CONNECTION_ERROR);
       if (remote !== undefined) {
         this.pause();
         await this.seekOn(pl, remote);
-        if (this.recovery !== r || this.playlist !== pl || probe.signal.aborted) return;
+        if (!isCurrent()) return;
       }
       this.clearRecovery();
       this.setState({
@@ -428,9 +451,9 @@ export class ExpoAudioPlayer implements CarrelPlayer {
         waiting: this.wantsToPlay,
         ...(remote !== undefined ? { positionMs: remote } : {}),
       });
-      if (this.wantsToPlay) pl.play();
+      if (this.playlist === pl && this.wantsToPlay) pl.play();
     } catch (err) {
-      if (this.recovery !== r || probe.signal.aborted) return;
+      if (!isCurrent()) return;
       if (err instanceof ApiError && err.status === 401) return this.fail(SIGN_IN);
       r.probe = undefined;
       this.connectionLost(this.state.positionMs, this.state.positionUpdatedAt);
@@ -441,8 +464,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     const [index] = this.locate(this.resumeAt!);
     let tracks: PlayerTrack[] = this.tracks;
     let artworkUrl = this.meta?.artworkUrl;
-    const probe = new AbortController();
-    r.probe = probe;
+    const { probe, isCurrent } = this.beginRecoveryCheck(r);
     const check = (url: string) =>
       probeFile(url, {
         method: 'HEAD',
@@ -451,25 +473,24 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       });
     try {
       let response = await check(tracks[index]!.url);
-      if (this.recovery !== r || probe.signal.aborted) return;
+      if (!isCurrent()) return;
       if (response.status === 401 && this.renew) {
         const fresh = await this.renew();
-        if (this.recovery !== r || probe.signal.aborted) return;
+        if (!isCurrent()) return;
         tracks = fresh.tracks;
         artworkUrl = fresh.artworkUrl;
         const track = tracks[index];
         if (!track) return this.fail(UNPLAYABLE);
         response = await check(track.url);
       }
-      if (this.recovery !== r || probe.signal.aborted) return;
+      if (!isCurrent()) return;
       if (response.status === 401) return this.fail(SIGN_IN);
       if (!response.ok) {
         if (response.status >= 500 || response.status === 429) return;
         return this.fail(UNPLAYABLE);
       }
-      const remote = await this.beforeReconnect?.(r.since);
-      if (this.recovery !== r || probe.signal.aborted || this.resumeAt === null || !this.meta)
-        return;
+      const remote = await this.beforeReconnect?.(r.since, isCurrent);
+      if (!isCurrent() || this.resumeAt === null || !this.meta) return;
       if (Date.now() >= r.until) return this.fail(CONNECTION_ERROR);
       const [current] = this.locate(this.resumeAt);
       // The listener may choose another part while a check is in flight.
@@ -526,7 +547,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     // Stopped, or something else was loaded in the meantime.
     if (this.playlist !== pl || !this.meta || this.resumeAt === null) return;
     if (fresh) this.meta = { ...this.meta, artworkUrl: fresh.artworkUrl };
-    await this.open(
+    const loading = this.open(
       fresh?.tracks ?? this.tracks,
       this.meta,
       {
@@ -536,6 +557,12 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       },
       true,
     );
+    const replacement = this.playlist;
+    try {
+      await loading;
+    } catch {
+      if (this.playlist === replacement) this.fail(UNPLAYABLE);
+    }
   }
 
   play() {
@@ -549,8 +576,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       this.setState({ waiting: true });
       return this.retryConnection();
     }
-    if (this.state.error)
-      return void this.reload(this.state.positionMs, true).catch(() => this.fail(UNPLAYABLE));
+    if (this.state.error) return void this.reload(this.state.positionMs, true);
     // At the end there's nothing left to play: start over. (By place too: a later status clears `ended`.)
     const total = this.totalMs();
     if (this.state.ended || (total > 0 && this.state.positionMs >= total - 250))
@@ -565,6 +591,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
 
   pause() {
     this.wantsToPlay = false;
+    if (this.recovery?.preparing) this.recovery.nativePlaying = false;
     this.playlist?.pause();
     if (this.state.waiting || this.state.playing) this.setState({ waiting: false, playing: false });
   }
@@ -579,14 +606,29 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     if (!pl || this.tracks.length === 0) return;
     const total = this.totalMs();
     const clamped = Math.max(0, total ? Math.min(ms, total - 500) : ms);
+    const recovery = this.recovery;
+    const checking = !!recovery?.probe;
+    if (recovery?.probe) {
+      recovery.probe.abort();
+      recovery.probe = undefined;
+    }
+    const since = this.state.positionUpdatedAt;
+    const failed = this.state.error !== null;
+    this.setState({
+      positionMs: clamped,
+      positionUpdatedAt: Date.now(),
+      ended: false,
+      interruptedAt: failed ? undefined : this.state.interruptedAt,
+    });
     if (this.resumeAt !== null) {
       this.resumeAt = clamped;
-      return this.setState({ positionMs: clamped, positionUpdatedAt: Date.now() });
+      if (checking) this.retryConnection();
+      return;
     }
-    if (this.state.error) return this.reload(clamped, this.wantsToPlay);
-    const since = this.state.positionUpdatedAt;
-    this.setState({ positionMs: clamped, positionUpdatedAt: Date.now(), ended: false });
+    if (failed) return this.reload(clamped, this.wantsToPlay);
     await this.seekOn(pl, clamped, since);
+    if (this.playlist === pl && recovery?.preparing && this.recovery === recovery && !this.seek)
+      this.onStatus(pl.currentStatus);
   }
 
   private async seekOn(

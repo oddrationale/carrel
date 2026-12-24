@@ -176,6 +176,12 @@ const settle = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
 let connected = true;
 let status = 200;
 const head = vi.fn(async (_url: string, _init: RequestInit) => {
@@ -217,12 +223,13 @@ describe('saving the listening place across a drop', () => {
       }
       return place;
     });
+    const get = vi.fn(async () => place);
     const client = {
       putProgress: put,
-      progress: async () => place,
+      progress: get,
       audioLinks: async () => ({ tracks: tracks(1), durationMs: 20 * MINUTE, chapters: [] }),
     } as unknown as CarrelClient;
-    return { place: () => place, put, client };
+    return { place: () => place, put, get, client };
   }
   const book: Pick<BookDetail, 'id' | 'title' | 'editions' | 'authors' | 'coverColor'> = {
     id: 'b',
@@ -331,6 +338,69 @@ describe('saving the listening place across a drop', () => {
     await stopPlayback();
     expect(lib.put).toHaveBeenCalledTimes(1);
     expect(lib.place()?.locator.audioMs).toBe(934_567);
+  });
+
+  it('saves a manual seek during a playback error with the time it was chosen', async () => {
+    const lib = library();
+    await playBook(lib.client, book, { editionId: 'a', autoplay: false });
+    FakePlaylist.all.at(-1)!.refuse();
+    expect(progressPlayer.getState().error).toBeTruthy();
+    vi.setSystemTime(Date.now() + 100);
+    await lib.client.putProgress('a', {
+      locator: { editionId: 'a', audioMs: 100_000 },
+      fraction: 0.1,
+      label: 'Part 1',
+      clientUpdatedAt: new Date().toISOString(),
+    });
+    vi.setSystemTime(Date.now() + 100);
+    const when = new Date().toISOString();
+    await progressPlayer.seekTo(200_000);
+    await stopPlayback();
+    expect(lib.place()).toMatchObject({ locator: { audioMs: 200_000 }, updatedAt: when });
+  });
+
+  it('keeps the new player’s pending save when reopening the same edition', async () => {
+    const lib = library();
+    await playBook(lib.client, book, { editionId: 'a', autoplay: false });
+    FakePlaylist.all.at(-1)!.disconnect();
+    const request = deferred<Place>();
+    lib.get.mockImplementationOnce(() => request.promise);
+    progressPlayer.retryConnection();
+    await settle();
+    vi.setSystemTime(Date.now() + 100);
+    const remote = {
+      editionId: 'a',
+      locator: { editionId: 'a', audioMs: 100_000 },
+      fraction: 0.1,
+      label: 'Part 1',
+      updatedAt: new Date().toISOString(),
+    };
+    await stopPlayback();
+    await playBook(lib.client, book, { editionId: 'a', autoplay: false });
+    connected = false;
+    vi.setSystemTime(Date.now() + 100);
+    await progressPlayer.seekTo(200_000);
+    await settle();
+    request.resolve(remote);
+    await settle();
+    connected = true;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(lib.place()?.locator.audioMs).toBe(200_000);
+  });
+
+  it('honors the sleep timer while reconciliation is waiting for progress', async () => {
+    const lib = library();
+    await playBook(lib.client, book, { editionId: 'a' });
+    setSleep({ mode: 'minutes', endsAt: Date.now() + MINUTE, minutes: 1 });
+    const request = deferred<null>();
+    lib.get.mockImplementationOnce(() => request.promise);
+    FakePlaylist.all.at(-1)!.disconnect();
+    progressPlayer.retryConnection();
+    await settle();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    request.resolve(null);
+    await settle();
+    expect(FakePlaylist.all.at(-1)?.playing).toBe(false);
   });
 
   it('saves and stays paused when the sleep timer ends before the connection comes back', async () => {
@@ -510,6 +580,75 @@ describe('while new links are on their way', () => {
 });
 
 describe('a dropped connection', () => {
+  describe.each(['file probe', 'link renewal', 'foreground progress', 'native progress'] as const)(
+    'while waiting for %s',
+    (stage) => {
+      it.each(['play', 'pause', 'seek', 'close'] as const)(
+        'honors %s before the answer',
+        async (action) => {
+          const response = deferred<Response>();
+          const place = deferred<number | undefined>();
+          const reconcile = vi.fn(async (): Promise<number | undefined> => undefined);
+          if (stage.endsWith('progress')) reconcile.mockImplementationOnce(() => place.promise);
+          if (stage === 'file probe') head.mockImplementationOnce(() => response.promise);
+          if (stage === 'link renewal')
+            head.mockResolvedValueOnce(new Response(null, { status: 401 }));
+          const t = await listening({ autoplay: action !== 'play', beforeReconnect: reconcile });
+          if (stage === 'link renewal') t.server('waits');
+          if (stage === 'native progress') {
+            t.player.setBackgrounded(true);
+            FakePlaylist.loaded = false;
+          }
+          t.first.disconnect();
+          t.player.retryConnection();
+          await settle();
+          if (stage === 'native progress') {
+            FakePlaylist.loaded = true;
+            t.latest().report();
+          }
+          if (action === 'play') t.player.play();
+          if (action === 'pause') t.player.pause();
+          if (action === 'seek') await t.player.seekTo(200_000);
+          if (action === 'close') t.player.unload();
+          // A seek makes the old answer obsolete, even if it carries a server place.
+          place.resolve(action === 'seek' ? 100_000 : undefined);
+          response.resolve(new Response(null, { status: 200 }));
+          await t.arrive();
+          if (action === 'close') expect(t.player.getState().idle).toBe(true);
+          else if (action === 'seek') expect(t.player.getState().positionMs).toBe(200_000);
+          else expect(t.latest().playing).toBe(action === 'play');
+        },
+      );
+    },
+  );
+
+  it('keeps a system Pause after system Play during native reconciliation', async () => {
+    const place = deferred<undefined>();
+    const t = await listening({ beforeReconnect: () => place.promise });
+    t.player.setBackgrounded(true);
+    FakePlaylist.loaded = false;
+    t.first.disconnect();
+    await settle();
+    const replacement = t.latest();
+    FakePlaylist.loaded = true;
+    replacement.report();
+    replacement.play();
+    replacement.report();
+    vi.setSystemTime(Date.now() + 5_000);
+    replacement.currentTime += 5;
+    replacement.pause();
+    replacement.report();
+    place.resolve(undefined);
+    await settle();
+    expect(replacement.playing).toBe(false);
+    expect(t.player.getState()).toMatchObject({
+      playing: false,
+      waiting: false,
+      positionMs: 725_000,
+      positionUpdatedAt: Date.now(),
+    });
+  });
+
   it('uses native load events while the screen is locked and JS timers are suspended', async () => {
     const saved = vi.fn(async () => undefined);
     const t = await listening({ beforeReconnect: saved });

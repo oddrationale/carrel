@@ -56,7 +56,7 @@ export interface LoadOptions {
   /** New links, for when these have run out. */
   renew?: () => Promise<{ tracks: PlayerTrack[]; artworkUrl?: string }>;
   /** Save the held place before resuming. A returned place belongs to a newer listener. */
-  beforeReconnect?: (since: number) => Promise<number | undefined>;
+  beforeReconnect?: (since: number, isCurrent: () => boolean) => Promise<number | undefined>;
 }
 
 export type PlayerEvent =

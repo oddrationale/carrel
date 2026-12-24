@@ -51,6 +51,7 @@ let lastChapter = -1;
 let onSaved: (() => void) | null = null;
 let savedRate = 1;
 let account = 0;
+let playbackLoad = 0;
 let sleepTimer: ReturnType<typeof setTimeout> | undefined;
 let sleepChapterEnd: number | undefined;
 let saveRetry: ReturnType<typeof setTimeout> | undefined;
@@ -292,11 +293,15 @@ export async function playBook(
   const autoplay = opts.autoplay ?? true;
   // Already loaded: only seek/play. After a playback error, load it again (a new player).
   if (store.book?.editionId === edition.id && !player.getState().idle) {
-    if (opts.startAtMs !== undefined) await player.seekTo(opts.startAtMs);
+    const seek = opts.startAtMs !== undefined ? player.seekTo(opts.startAtMs) : undefined;
     if (autoplay) player.play();
+    await seek;
     return;
   }
+  const load = ++playbackLoad;
+  const stillLoaded = () => load === playbackLoad;
   if (store.book && !player.getState().idle) await save(player.getState(), false);
+  if (!stillLoaded()) return;
   const links = () =>
     Promise.all([
       c.audioLinks(edition.id),
@@ -306,6 +311,7 @@ export async function playBook(
     links(),
     opts.startAtMs === undefined ? c.progress(edition.id) : Promise.resolve(null),
   ]);
+  if (!stillLoaded()) return;
   const held = pending.get(edition.id);
   const useHeld =
     held?.client === c &&
@@ -357,13 +363,11 @@ export async function playBook(
       rate: savedRate,
       renew: async () => {
         const [{ tracks }, cover] = await links();
-        if (store.book?.editionId === edition.id)
-          set({ book: { ...store.book, artworkUrl: cover } });
+        if (stillLoaded() && store.book) set({ book: { ...store.book, artworkUrl: cover } });
         return { tracks, artworkUrl: cover };
       },
-      beforeReconnect: async (since) => {
-        const session = account;
-        const stillHere = () => session === account && store.book?.editionId === edition.id;
+      beforeReconnect: async (since, isCurrent) => {
+        const stillHere = () => stillLoaded() && isCurrent();
         const newer = (p: Progress | null | undefined) => {
           if (!p || !isNewer(edition.id, p, since)) return;
           pending.delete(edition.id);
@@ -408,6 +412,7 @@ function pauseForSleep() {
 
 /** Stop playback. A normal close leaves a failed save queued for this sign-in. */
 export async function stopPlayback(saveFirst = true) {
+  playbackLoad++;
   const finalSave = saveFirst ? save(player.getState(), true, true).catch(() => {}) : undefined;
   if (!saveFirst) {
     account++;

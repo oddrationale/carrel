@@ -142,9 +142,12 @@ export class FileMoves {
     this.dropped.push(abs);
   }
 
-  /** Try again to clear files that were deleted. Returns those that are still there, though nothing names them. */
-  erase(app: AppCtx, files: string[]): Promise<string[]> {
-    return this.clearUnnamed(app, files, 3);
+  /**
+   * Try again to clear files that were deleted, in the caller's transaction. Returns those that are still there, though
+   * nothing names them.
+   */
+  erase(tx: postgres.Sql, files: string[]): Promise<string[]> {
+    return this.clearUnnamedIn(tx, files, 3);
   }
 
   /**
@@ -192,6 +195,15 @@ export class FileMoves {
    */
   private async clearUnnamed(app: AppCtx, files: string[], depth: number): Promise<string[]> {
     if (!files.length) return [];
+    return app.sql.begin((tx) => this.clearUnnamedIn(tx as unknown as postgres.Sql, files, depth));
+  }
+
+  private async clearUnnamedIn(
+    tx: postgres.Sql,
+    files: string[],
+    depth: number,
+  ): Promise<string[]> {
+    if (!files.length) return [];
     const folders = new Set<string>();
     for (const file of files) {
       for (
@@ -202,32 +214,30 @@ export class FileMoves {
         folders.add(dir);
     }
     const inThese = [...folders];
-    return app.sql.begin(async (tx) => {
-      await tx`select 1 from books where folder = any(${inThese}::text[]) order by id for no key update`;
-      const rows = await tx<{ folder: string; rel: string }[]>`
-        with touched as (select id,folder,cover_path,cover_sm_path from books where folder=any(${inThese}::text[]))
-        select folder, f.rel_path as rel from touched b join editions e on b.id=e.book_id
-          join files f on e.id=f.edition_id where f.object_key is null
-        union all select folder,v.rel_path from touched b join derived_items i on b.id=i.book_id
-          join derived_versions v on i.id=v.item_id where v.rel_path is not null
-        union all select folder, unnest(array[e.was_book->'cover'->>'lg', e.was_book->'cover'->>'sm'])
-          from touched b join editions e on b.id=e.book_id
-        union all select folder, unnest(array[cover_path,cover_sm_path,'book.json']) from touched`;
-      // By the name without regard to case, which some disks have none for.
-      const named = new Map<string, string[]>();
-      for (const r of rows.filter((r) => r.rel)) {
-        const at = path.resolve(this.root, r.folder, r.rel);
-        named.set(at.toLowerCase(), [...(named.get(at.toLowerCase()) ?? []), at]);
-      }
-      const unnamed: string[] = [];
-      for (const file of files) {
-        const at = path.resolve(file);
-        const alike = named.get(at.toLowerCase());
-        if (alike && (alike.includes(at) || (await isOneOf(at, alike)))) continue;
-        unnamed.push(file);
-      }
-      return this.clear(unnamed, depth);
-    });
+    await tx`select 1 from books where folder = any(${inThese}::text[]) order by id for no key update`;
+    const rows = await tx<{ folder: string; rel: string }[]>`
+      with touched as (select id,folder,cover_path,cover_sm_path from books where folder=any(${inThese}::text[]))
+      select folder, f.rel_path as rel from touched b join editions e on b.id=e.book_id
+        join files f on e.id=f.edition_id where f.object_key is null
+      union all select folder,v.rel_path from touched b join derived_items i on b.id=i.book_id
+        join derived_versions v on i.id=v.item_id where v.rel_path is not null
+      union all select folder, unnest(array[e.was_book->'cover'->>'lg', e.was_book->'cover'->>'sm'])
+        from touched b join editions e on b.id=e.book_id
+      union all select folder, unnest(array[cover_path,cover_sm_path,'book.json']) from touched`;
+    // By the name without regard to case, which some disks have none for.
+    const named = new Map<string, string[]>();
+    for (const r of rows.filter((r) => r.rel)) {
+      const at = path.resolve(this.root, r.folder, r.rel);
+      named.set(at.toLowerCase(), [...(named.get(at.toLowerCase()) ?? []), at]);
+    }
+    const unnamed: string[] = [];
+    for (const file of files) {
+      const at = path.resolve(file);
+      const alike = named.get(at.toLowerCase());
+      if (alike && (alike.includes(at) || (await isOneOf(at, alike)))) continue;
+      unnamed.push(file);
+    }
+    return this.clear(unnamed, depth);
   }
 }
 

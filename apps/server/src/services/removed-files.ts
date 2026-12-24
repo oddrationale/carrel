@@ -47,40 +47,54 @@ const isThere = (dir: string) =>
 
 /** Clear what is noted and still there. What can't be cleared stays noted, for the next time. */
 export async function finishRemoved(app: SystemCtx): Promise<void> {
-  const root = app.config.libraryDir;
-  // (The folder as it is now: it may have been renamed since, with what was still in it.)
-  const rows = await app.sql<Noted[]>`
-    select r.id, b.id as book_id, coalesce(b.folder, r.folder) as folder, r.path
-    from removed_files r left join books b on b.id = r.book_id order by r.id`;
-  const done: string[] = [];
-
-  const files = new Map<string, Noted[]>();
-  for (const r of rows)
-    if (r.path !== null) files.set(r.folder, [...(files.get(r.folder) ?? []), r]);
-  for (const [folder, noted] of files) {
+  const rows = await app.sql<
+    Noted[]
+  >`select id, book_id, folder, path from removed_files order by id`;
+  // By the book, and once that is gone by where it was.
+  const books = new Map<string, Noted[]>();
+  for (const r of rows) {
+    const key = r.book_id ?? r.folder;
+    books.set(key, [...(books.get(key) ?? []), r]);
+  }
+  for (const noted of books.values()) {
     try {
-      // Without the folder of a book that is there, it's the disk that is missing, not the files.
-      if (noted.some((r) => r.book_id) && !(await isThere(absInLibrary(root, folder)))) continue;
-      const at = (r: Noted) => absInLibrary(root, path.join(folder, r.path!));
-      const left = new Set(await new FileMoves(root).erase(app, noted.map(at)));
-      done.push(...noted.filter((r) => !left.has(at(r))).map((r) => r.id));
+      await app.sql.begin((tx) =>
+        clearNoted({ ...app, sql: tx as unknown as postgres.Sql }, noted),
+      );
     } catch (e) {
       log.warn('could not clear deleted files yet', { error: errorKind(e) });
     }
   }
+}
 
-  const json = new Map<string | null, string[]>();
-  for (const r of rows)
-    if (r.path === null) json.set(r.book_id, [...(json.get(r.book_id) ?? []), r.id]);
-  for (const [bookId, ids] of json) {
-    try {
-      // (A book that is gone takes its folder with it.)
-      if (bookId) await writeBookJson(app, bookId);
-      done.push(...ids);
-    } catch (e) {
-      log.warn('could not write book.json again yet', { error: errorKind(e) });
-    }
+/**
+ * What is noted of one book, in a transaction that holds the book all through: an edit of its title or author renames
+ * its folder, and the files go with it.
+ */
+async function clearNoted(app: SystemCtx, noted: Noted[]): Promise<void> {
+  const { sql: tx } = app;
+  const root = app.config.libraryDir;
+  const { book_id: bookId } = noted[0]!;
+  const [book] = bookId
+    ? await tx<{ folder: string }[]>`
+        select folder from books where id = ${bookId}::uuid for no key update`
+    : [];
+  // Without the folder of a book that is there, it's the disk that is missing, not the files.
+  if (book && !(await isThere(absInLibrary(root, book.folder)))) return;
+
+  const files = noted.filter((r) => r.path !== null);
+  const at = (r: Noted) => absInLibrary(root, path.join(book?.folder ?? r.folder, r.path!));
+  const left = new Set(await new FileMoves(root).erase(tx, files.map(at)));
+  const done = files.filter((r) => !left.has(at(r))).map((r) => r.id);
+
+  const json = noted.filter((r) => r.path === null).map((r) => r.id);
+  try {
+    // (A book that is gone takes its folder with it.)
+    if (book && json.length) await writeBookJson(app, bookId!);
+    done.push(...json);
+  } catch (e) {
+    log.warn('could not write book.json again yet', { error: errorKind(e) });
   }
 
-  if (done.length) await app.sql`delete from removed_files where id = any(${done}::bigint[])`;
+  if (done.length) await tx`delete from removed_files where id = any(${done}::bigint[])`;
 }

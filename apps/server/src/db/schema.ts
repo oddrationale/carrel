@@ -427,6 +427,9 @@ export const editions = pgTable(
     /**
      * Someone else added it, and it became the book's when their account was deleted. Whoever has the book may hide
      * it, but it isn't theirs to lose: it doesn't go with their account as their own hidden files do.
+     *
+     * Nothing was handed on unmarked before 22 January 2027: account removal shipped on 23 December 2026 and takes
+     * 30 days. A server that updates to this later also has it on its older hidden files (drizzle/0022).
      */
     handedDown: boolean('handed_down').notNull().default(false),
     /** As the one of a book: whenever who sees it or whose it is changes, or the book it's in. */

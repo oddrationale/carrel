@@ -3,6 +3,7 @@
  *
  * - Books they shared stay shared, and go to whoever runs the server. Files they shared on someone else's book go to
  *   that book's owner. Transcripts and read-along go with those.
+ * - Summaries and notes they shared stay as others read them (`keepAsRead`): the newest version and what made it.
  * - Files they had hidden on the books they shared are deleted for good: nobody but them could open those, so
  *   nobody gets them. (The people page says how many there are, before they're removed.) Not those that someone else
  *   added and left behind (`handed_down`). What is deleted stays noted until it's off the disk (removed-files.ts).
@@ -19,7 +20,7 @@ import type { PersonCtx, SystemCtx } from './context.js';
 import { forPerson } from './context.js';
 import { audienceOfBook } from './access.js';
 import { deleteBook } from './catalog.js';
-import { forgetNotes } from './derived.js';
+import { forgetNotes, keepAsRead } from './derived.js';
 import { dropEdition, eraseEdition } from './editions.js';
 import { movingFiles, type FileMoves } from './file-moves.js';
 import { keepUnshared } from './keep-own.js';
@@ -140,6 +141,8 @@ async function passOnBooks(ctx: SystemCtx, person: PersonCtx): Promise<void> {
       const [to] = await tx<{ id: string }[]>`select id from users where role = 'owner'`;
       const own = await keepUnshared(tx, moves, b, to!.id);
       await tx`update books set owner_id = ${to!.id}::uuid where id = ${book}::uuid`;
+      // (Before they change hands: afterwards they can't be told from the new owner's own.)
+      for (const f of await keepAsRead(tx, ctx.config.libraryDir, book, id)) moves.drop(f);
       await tx`update derived_items set owner_id = ${to!.id}::uuid
         where book_id = ${book}::uuid and owner_id = ${id}::uuid
           and (kind in (${TRANSCRIPT}, ${READ_ALONG}) or shared_at is not null)`;
@@ -150,6 +153,7 @@ async function passOnBooks(ctx: SystemCtx, person: PersonCtx): Promise<void> {
       await tx`update editions set added_by = null, shared_at = null
         where book_id = ${book}::uuid and added_by = ${to!.id}::uuid`;
       await settleOwn(tx, book, to!.id);
+      await noteRemoved(tx, ctx.config.libraryDir, moves, book);
       return own;
     });
     await finishRemoved(ctx);
@@ -170,7 +174,6 @@ async function eraseHidden(
     where book_id = ${book.id}::uuid and added_by is null and hidden_at is not null and not handed_down
     order by id`;
   for (const e of hidden) await eraseEdition(now, moves, e.id, book.folder);
-  if (hidden.length) await noteRemoved(now.sql, now.config.libraryDir, moves, book.id);
 }
 
 /**
@@ -187,14 +190,16 @@ async function passOnShared(ctx: SystemCtx, id: string): Promise<void> {
     select distinct i.book_id from derived_items i join books b on b.id = i.book_id
     where i.owner_id = ${id}::uuid and b.owner_id <> ${id}::uuid and i.shared_at is not null`;
   for (const { book_id: book } of added) {
-    await ctx.sql.begin(async (q) => {
-      const tx = q as unknown as postgres.Sql;
+    await movingFiles(ctx, async (tx, moves) => {
       const b = (await lockBooks(tx, book)).get(book);
       if (!b?.shared_at || b.owner_id === id) return;
+      for (const f of await keepAsRead(tx, ctx.config.libraryDir, book, id)) moves.drop(f);
+      await noteRemoved(tx, ctx.config.libraryDir, moves, book);
       await tx`update derived_items set owner_id = ${b.owner_id}::uuid
         where book_id = ${book}::uuid and owner_id = ${id}::uuid and shared_at is not null`;
       await settleOwn(tx, book, b.owner_id);
     });
+    await finishRemoved(ctx);
     await noteInFolder(ctx, book);
     await tellReaders(ctx, book);
   }

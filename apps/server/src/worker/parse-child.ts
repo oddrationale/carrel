@@ -1,4 +1,7 @@
-/** The process parse.ts starts: read one ebook, write what was found to stdout, and end. */
+/**
+ * The process parse.ts starts: load the parser, wait to be told of one ebook on stdin, write what was
+ * found to stdout, and end. It can be started before there is an ebook.
+ */
 import { writeFileSync } from 'node:fs';
 import { serialize } from 'node:v8';
 import type { ParseKind, ParseReply } from './parse.js';
@@ -15,19 +18,27 @@ for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => {});
 // Only the answer goes to stdout.
 console.log = console.error;
 
-const [kind, file, zip] = process.argv.slice(2) as [ParseKind, string, string];
+// Most ebooks are EPUBs, so that parser is loaded while waiting.
+const { parseEpub, epubStructure } = await import('./epub.js');
+
+const chunks: Buffer[] = [];
+for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+const request = Buffer.concat(chunks).toString('utf8');
 
 async function read(): Promise<unknown> {
+  const [kind, file, zip] = JSON.parse(request) as [ParseKind, string, ZipLimits | null];
   if (kind === 'pdf') return (await import('./pdf.js')).parsePdf(file);
-  const { parseEpub, epubStructure } = await import('./epub.js');
-  const limits = (JSON.parse(zip) as ZipLimits | null) ?? undefined;
+  const limits = zip ?? undefined;
   return kind === 'epub' ? parseEpub(file, limits) : epubStructure(file, limits);
 }
 
-let reply: ParseReply;
-try {
-  reply = { ok: await read() };
-} catch (e) {
-  reply = { error: String(e), tooBig: e instanceof TooBigError };
+// (Nothing to read: whoever started this ended, or had no book for it.)
+if (request) {
+  let reply: ParseReply;
+  try {
+    reply = { ok: await read() };
+  } catch (e) {
+    reply = { error: String(e), tooBig: e instanceof TooBigError };
+  }
+  process.stdout.write(serialize(reply));
 }
-process.stdout.write(serialize(reply));

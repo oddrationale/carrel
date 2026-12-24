@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import type { AppCtx } from '../src/services/context.js';
@@ -105,6 +105,12 @@ describe('Calibre folders', () => {
     expect(b.cover_path).toBe('cover.jpg');
     expect(existsSync(path.join(ctx.config.libraryDir, b.folder, 'cover.jpg'))).toBe(true);
     expect((await books())[0]!.cover_path).toBeNull();
+
+    // With nothing left to do, a scan doesn't take the files one at a time.
+    const begin = vi.spyOn(ctx.sql, 'begin');
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, skipped: 2 });
+    expect(begin).not.toHaveBeenCalled();
+    begin.mockRestore();
 
     // Its shape is kept, and measured later for covers saved before Carrel did that.
     const aspect = async () =>

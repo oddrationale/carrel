@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { open } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { clip, LONGEST } from '../lib/normalize.js';
 
@@ -64,6 +64,10 @@ async function imageInput(file: string): Promise<string[]> {
 
 /** Write to this very path: a "%" in it (from a title) isn't a pattern for numbering files. */
 const ONE_IMAGE = ['-update', '1'];
+
+/** How one JPEG is written, from a filtered picture to `outJpg`. */
+const jpeg = (outJpg: string) => ['-frames:v', '1', '-q:v', '3', ...ONE_IMAGE, outJpg];
+const atMost = (width: number) => `scale='min(${width},iw)':-2`;
 
 /** One image at a time: each can take a few hundred MB. */
 let last: Promise<unknown> = Promise.resolve();
@@ -245,19 +249,48 @@ export async function imageAspect(file: string): Promise<number | null> {
 export async function resizeImage(input: string, outJpg: string, width: number): Promise<boolean> {
   try {
     const args = ['-y', '-v', 'error', ...(await imageInput(input)), '-i', input];
-    args.push(
-      '-vf',
-      `scale='min(${width},iw)':-2`,
-      '-frames:v',
-      '1',
-      '-q:v',
-      '3',
-      ...ONE_IMAGE,
-      outJpg,
-    );
+    args.push('-vf', atMost(width), ...jpeg(outJpg));
     await inTurn(() => exec(process.env.FFMPEG_PATH ?? 'ffmpeg', args, { timeout: 60_000 }));
     return true;
   } catch {
     return false;
   }
+}
+
+/** Two sizes of an image as JPEGs, reading it once. False when it can't be made into both. */
+export async function resizeImagePair(
+  input: string,
+  large: { file: string; width: number },
+  small: { file: string; width: number },
+): Promise<boolean> {
+  try {
+    const args = ['-y', '-v', 'error', ...(await imageInput(input)), '-i', input];
+    args.push(
+      '-filter_complex',
+      `[0:v]split[a][b];[a]${atMost(large.width)}[large];[b]${atMost(small.width)}[small]`,
+    );
+    args.push('-map', '[large]', ...jpeg(large.file), '-map', '[small]', ...jpeg(small.file));
+    await inTurn(() => exec(process.env.FFMPEG_PATH ?? 'ffmpeg', args, { timeout: 60_000 }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A JPEG's width / height as its own header says it, or null when that isn't found. */
+export async function jpegAspect(file: string): Promise<number | null> {
+  const b = await readFile(file);
+  if (b.length < 4 || b.readUInt16BE(0) !== 0xffd8) return null;
+  // Segment by segment, up to the one that starts the frame.
+  for (let p = 2; p + 9 <= b.length && b[p] === 0xff; p += 2 + b.readUInt16BE(p + 2)) {
+    const marker = b[p + 1]!;
+    // (C4, C8 and CC are among the numbers of frames, and aren't one.)
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      const height = b.readUInt16BE(p + 5);
+      const width = b.readUInt16BE(p + 7);
+      return width && height ? Math.round((width / height) * 1000) / 1000 : null;
+    }
+    if (marker === 0xda) return null;
+  }
+  return null;
 }

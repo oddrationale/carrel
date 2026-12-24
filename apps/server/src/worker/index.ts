@@ -15,6 +15,7 @@ import {
   forgetTries,
   importUnit,
   measureCovers,
+  nothingNewIn,
   type AddedUnit,
   type ImportOutcome,
   type ImportResult,
@@ -134,35 +135,40 @@ export async function runScan(
         if ((await realpath(root)) !== root)
           throw new Error('This folder has changed. Add it again.');
         const units = await walkUnits(root);
+        // (As things were when the folder was looked through. What changes later is for the next scan.)
+        const unchanged = await nothingNewIn(sql, src.user_id, units);
         let last = 0;
         for (let i = 0; i < units.length; i++) {
           const u = units[i]!;
-          // What's in it is for the folder's person, as if they had sent the files themselves. Once they are
-          // removed, the rest waits.
-          const person = await personById(ctx, src.user_id);
-          if (!person) break;
-          try {
-            // Removing or reassigning this source waits for this one import, never the whole scan.
-            const r = await sql.begin(async (tx) => {
-              const [same] =
-                await tx`select 1 from sources where id=${src.id}::uuid and user_id=${person.id}::uuid and path=${src.path} for share`;
-              if (!same) return null;
-              for (const file of [...u.files.map((f) => f.path), u.calibreOpf, u.folderCover]) {
-                if (file && (await realpath(file)) !== file)
-                  throw new Error('This file has moved. Scan again.');
-              }
-              return importUnit(forPerson(ctx, person), u, { id: src.id, label: src.label });
-            });
-            if (!r) break;
-            counts[r.outcome]++;
-            note(src.user_id, r);
-          } catch (e) {
-            counts.unreadable++;
-            note(src.user_id, { outcome: 'unreadable' });
-            log.error('import failed', {
-              path: u.path,
-              error: e instanceof Error ? (e.stack ?? e.message) : String(e),
-            });
+          if (unchanged.has(u)) counts.skipped++;
+          else {
+            // What's in it is for the folder's person, as if they had sent the files themselves. Once they are
+            // removed, the rest waits.
+            const person = await personById(ctx, src.user_id);
+            if (!person) break;
+            try {
+              // Removing or reassigning this source waits for this one import, never the whole scan.
+              const r = await sql.begin(async (tx) => {
+                const [same] =
+                  await tx`select 1 from sources where id=${src.id}::uuid and user_id=${person.id}::uuid and path=${src.path} for share`;
+                if (!same) return null;
+                for (const file of [...u.files.map((f) => f.path), u.calibreOpf, u.folderCover]) {
+                  if (file && (await realpath(file)) !== file)
+                    throw new Error('This file has moved. Scan again.');
+                }
+                return importUnit(forPerson(ctx, person), u, { id: src.id, label: src.label });
+              });
+              if (!r) break;
+              counts[r.outcome]++;
+              note(src.user_id, r);
+            } catch (e) {
+              counts.unreadable++;
+              note(src.user_id, { outcome: 'unreadable' });
+              log.error('import failed', {
+                path: u.path,
+                error: e instanceof Error ? (e.stack ?? e.message) : String(e),
+              });
+            }
           }
           if (jobId && Date.now() - last > 1000) {
             last = Date.now();

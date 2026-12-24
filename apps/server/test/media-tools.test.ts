@@ -1,13 +1,27 @@
 /** What ffmpeg may open: audio and covers of the kinds books have, up to a size. */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 import type { AppCtx } from '../src/services/context.js';
 import { writeCovers } from '../src/worker/import.js';
-import { extractCover, ffprobe, imageAspect } from '../src/worker/media-tools.js';
+import {
+  extractCover,
+  ffprobe,
+  imageAspect,
+  jpegAspect,
+  resizeImage,
+} from '../src/worker/media-tools.js';
 
 let dir: string;
 const at = (name: string) => path.join(dir, name);
@@ -113,6 +127,39 @@ describe('covers', () => {
     const { names, files } = await cover('100%03d', png(3000, 4500));
     expect(names).toEqual({ lg: 'cover.jpg', sm: 'cover-sm.jpg', aspect: 0.667 });
     expect(files).toEqual(['cover-sm.jpg', 'cover.jpg']);
+  });
+  // (Odd sizes, wider than they are tall, and narrower than the small cover.)
+  it.each([
+    ['png', '1501x2251'],
+    ['jpg', '2000x1000'],
+    ['gif', '901x1351'],
+    ['webp', '640x961'],
+    ['bmp', '201x299'],
+  ])('come from one reading of a %s of %s', async (ext, size) => {
+    ffmpeg('-f', 'lavfi', '-i', `testsrc=s=${size}`, '-frames:v', '1', at(`in.${ext}`));
+    const folder = at(`from-${ext}`);
+    const names = await writeCovers({} as AppCtx, folder, { file: at(`in.${ext}`), ext });
+    // The large one is what making it alone gives.
+    expect(await resizeImage(at(`in.${ext}`), at(`alone-${ext}.jpg`), 1200)).toBe(true);
+    const lg = path.join(folder, 'cover.jpg');
+    expect(readFileSync(lg).equals(readFileSync(at(`alone-${ext}.jpg`)))).toBe(true);
+    const [width] = size.split('x').map(Number) as [number];
+    const widthOf = (file: string) => {
+      const args = ['-v', 'error', '-show_entries', 'stream=width', '-of', 'csv=p=0'];
+      return Number(execFileSync('ffprobe', args.concat(path.join(folder, file))));
+    };
+    expect([widthOf('cover.jpg'), widthOf('cover-sm.jpg')]).toEqual([
+      Math.min(1200, width),
+      Math.min(320, width),
+    ]);
+    expect(names).toEqual({ lg: 'cover.jpg', sm: 'cover-sm.jpg', aspect: await imageAspect(lg) });
+    expect(await jpegAspect(lg)).toBe(names!.aspect);
+  });
+  it('have no shape read from what is no JPEG', async () => {
+    writeFileSync(at('not.jpg'), png(9, 9));
+    expect(await jpegAspect(at('not.jpg'))).toBeNull();
+    writeFileSync(at('cut.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00]));
+    expect(await jpegAspect(at('cut.jpg'))).toBeNull();
   });
   it('are left out when the image is far too large', async () => {
     expect(await cover('huge', png(16_000, 16_000))).toEqual({ names: null, files: [] });

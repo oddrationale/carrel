@@ -230,7 +230,10 @@ export const DerivedItem = z.object({
    * the newest version, once the book is shared.
    */
   shared: z.boolean().optional(),
-  /** Addition (level 24): the book's owner hides it from everyone else */
+  /**
+   * Addition (level 24), of the person's own: the book's owner hides it from everyone else. It stays so when they stop
+   * sharing it and share it again, and is said also meanwhile.
+   */
   hiddenByOwner: z.boolean().optional(),
 });
 

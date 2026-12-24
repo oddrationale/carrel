@@ -933,3 +933,42 @@ test.each([
   },
   30_000,
 );
+
+test('a shared guide whose newest version is a PDF keeps its row, and opens or downloads from its page', async () => {
+  const pdf = { ...book.derived[0]!, format: 'pdf' };
+  const theirs = { ...pdf, id: id(61), title: 'Sam’s guide', by: sam };
+  const { page, close } = await open(`/books/${id(10)}`, {
+    shown: { ...book, derived: [{ ...pdf, shared: true }], sharedDerived: [theirs] },
+  });
+  try {
+    const rows = page.getByTestId('derived-row');
+    await rows.nth(1).waitFor();
+    expect(await rows.nth(0).innerText()).toContain('PDF');
+    expect(await rows.nth(0).innerText()).toContain('Everyone');
+    expect(await rows.nth(1).innerText()).toContain('Shared by Sam');
+    await page.route('**/api/v1/derived/**', (r) =>
+      r.fulfill({ json: guide({ format: 'pdf', body: undefined, shared: true }) }),
+    );
+    await rows.nth(0).click();
+    await page.getByRole('link', { name: 'Open it' }).waitFor();
+    expect(await page.getByRole('link', { name: 'Download' }).getAttribute('href')).toBe(
+      '/none?version=1',
+    );
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('an old link to a guide that has moved goes by the book it is in now', async () => {
+  // The link names one book, the guide is in another.
+  const { page, close } = await open(`/books/${id(11)}/notes/${id(60)}`);
+  try {
+    await page.route('**/api/v1/derived/**', (r) => r.fulfill({ json: guide() }));
+    await page.getByText(`Study guide · ${book.title}`).waitFor();
+    await page.getByRole('button', { name: 'More actions' }).click();
+    // Of the book it is in, which is shared: so it can be.
+    await page.getByRole('menuitem', { name: 'Share with everyone here' }).waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);

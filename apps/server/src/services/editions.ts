@@ -39,7 +39,12 @@ import { movingFiles } from './file-moves.js';
 import { absInLibrary, holdBookOf, lockBookOf, lockLooks, writeBookJson } from './library.js';
 import { getUpload, stageUploads, type StoredUpload } from './uploads.js';
 import { withStoredFile } from './storage.js';
-import { forgetEdition, itemsWithEdition, remapAudioDerived } from './derived.js';
+import {
+  forgetEdition,
+  itemsWithEdition,
+  readersOfWhatGoes,
+  remapAudioDerived,
+} from './derived.js';
 import { begins, holdAsker, mustBeAgreed, namedBook, noteDone, type How } from './effects.js';
 import { bookDetail, getEdition, stateOfBooks, summariesByIds } from './books.js';
 import { badRequest, conflict } from '../lib/http.js';
@@ -802,6 +807,7 @@ export async function removeEdition(
   still?: (now: PersonCtx) => Promise<void>,
 ): Promise<{ bookId: string; effects: DeleteEditionEffects }> {
   let audience: Audience = { people: [] };
+  let readers: Audience = { people: [] };
   let effects!: DeleteEditionEffects;
   const bookId = await dropEdition(ctx, editionId, {
     first: (now) => begins(now, how),
@@ -821,6 +827,7 @@ export async function removeEdition(
       await assertStaysOpenToOthers(now, editionId);
       await assertNoActiveJob(now, book);
       audience = await audienceOfEdition(now, editionId);
+      readers = await readersOfWhatGoes(now, editionId);
       effects = await effectsOfRemoving(now, editionId, book, audience);
       mustBeAgreed(now, how, {
         effects,
@@ -832,6 +839,13 @@ export async function removeEdition(
     last: (now, book) => noteDone(now, { tool: 'remove_edition', effects, bookId: book }),
   });
   void publish(ctx.sql, { type: 'library', data: { reason: 'edition_removed', bookId } }, audience);
+  // Notes made for a file can have readers who never saw it. (They hear of the notes, not of the file.)
+  if (!within(readers, audience))
+    void publish(
+      ctx.sql,
+      { type: 'library', data: { reason: 'derived_changed', bookId } },
+      readers,
+    );
   log.info('edition removed', { bookId, editionId });
   return { bookId, effects };
 }

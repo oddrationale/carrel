@@ -2,7 +2,7 @@
  * For the tests that no book file is lost when people's files move apart: the ways that happens, a library with its
  * files on disk or in the bucket, and each way stopped at every step.
  */
-import type postgres from 'postgres';
+import postgres from 'postgres';
 import {
   afterAll,
   afterEach,
@@ -127,8 +127,26 @@ export const inOnePiece = async (strays = false) => {
   await rowsAreRight();
 };
 
-/** Their context, with a database that fails at the `n`th thing asked in the transaction. (Clearing up is another.) */
-function failingAt(as: PersonCtx, n: number, asked: { n: number; begun?: boolean }): PersonCtx {
+/** What a transaction has asked of the database. */
+interface Asked {
+  n: number;
+  last?: string;
+  begun?: boolean;
+}
+
+/** A query as postgres.js makes it: `handler` sends it, when it's awaited. */
+interface Query {
+  strings: readonly string[];
+  handler: (query: Query) => void;
+  reject: (error: Error) => void;
+}
+
+/**
+ * Their context, with a database that fails the `n`th query of the transaction. (Clearing up is another.) Only
+ * what is sent counts: a piece of a query is never sent by itself, and failing where one is made is the same stop
+ * as at the query before it, many times over.
+ */
+function failingAt(as: PersonCtx, n: number, asked: Asked): PersonCtx {
   const sql = new Proxy(ctx.sql, {
     get(target, key) {
       if (key !== 'begin') return Reflect.get(target, key);
@@ -139,8 +157,16 @@ function failingAt(as: PersonCtx, n: number, asked: { n: number; begun?: boolean
           work(
             new Proxy(tx, {
               apply(t, self, args) {
-                if (++asked.n === n) throw new Error('Stopped here.');
-                return Reflect.apply(t as never, self, args);
+                const made = Reflect.apply(t as never, self, args) as Partial<Query>;
+                const send = made.handler;
+                // (What postgres.js keeps on the handler, its settings among it, stays on it.)
+                if (send)
+                  made.handler = Object.assign((query: Query) => {
+                    asked.last = query.strings.join(' … ').replace(/\s+/g, ' ').trim();
+                    if (++asked.n === n) query.reject(new Error('Stopped here.'));
+                    else send(query);
+                  }, send);
+                return made;
               },
             }),
           ),
@@ -148,6 +174,41 @@ function failingAt(as: PersonCtx, n: number, asked: { n: number; begun?: boolean
     },
   });
   return { ...as, sql: sql as postgres.Sql };
+}
+
+/** Where a test that goes step by step stands. */
+interface Stand {
+  step: number;
+  doing: string;
+  since: number;
+  from: number;
+  asked: Asked;
+}
+
+/** For a test that ran out of time: how far it was, and what the database and the bucket were waiting for. */
+async function whereItStands(at: Stand) {
+  const seconds = (from: number) => `${((Date.now() - from) / 1000).toFixed(1)} s`;
+  const told = [
+    `Stood at step ${at.step}, ${at.doing}: ${seconds(at.since)} in that, ${seconds(at.from)} in all.`,
+    `The last query of the change: ${at.asked.last?.slice(0, 300) ?? 'none yet'}`,
+    `Asked of the bucket and not answered: ${[...(s3.unanswered ?? [])].map((r) => `${r.method} ${r.url}`).join(', ') || 'nothing'}`,
+  ];
+  const sql = postgres(ctx.config.databaseUrl, { max: 1, connect_timeout: 5 });
+  try {
+    const sessions = await sql`
+      select pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) as blocked_by,
+        round(extract(epoch from clock_timestamp() - xact_start), 1)::text as seconds_in_transaction,
+        left(regexp_replace(query, '\\s+', ' ', 'g'), 200) as query
+      from pg_stat_activity
+      where datname = current_database() and pid <> pg_backend_pid()
+      order by xact_start`;
+    told.push(...sessions.map((s) => JSON.stringify(s)));
+  } catch (e) {
+    told.push(`(The database didn’t say: ${(e as Error).message})`);
+  } finally {
+    await sql.end({ timeout: 1 });
+  }
+  return told.join('\n');
 }
 
 /** A database that fails when all of a transaction is done but the saving. */
@@ -191,21 +252,42 @@ export const stoppedAnywhere = (where: Where) =>
       await done();
     });
 
-    it('stopped by the database at any step, changes nothing and works the next time', async () => {
+    it('stopped by the database at any step, changes nothing and works the next time', async ({
+      signal,
+      onTestFailed,
+    }) => {
+      const at: Stand = { step: 0, doing: '', since: 0, from: Date.now(), asked: { n: 0 } };
+      let told: Promise<string> | undefined;
+      const tell = () => (told ??= whereItStands(at));
+      // (The moment the time is up, before anything is cleared away.)
+      signal.addEventListener('abort', () => void tell());
+      onTestFailed(async () => console.error(await tell()));
+      const now = (doing: string) => Object.assign(at, { doing, since: Date.now() });
+
       const before = await everyRow();
       let steps = 0;
       for (let n = 1; ; n++) {
-        const asked = { n: 0 };
+        // (A test whose time is up goes on by itself, into the tests after it.)
+        signal.throwIfAborted();
+        const asked: Asked = { n: 0 };
+        Object.assign(at, { step: n, asked });
+        now('running the change');
         const stopped = await run(failingAt(who(), n, asked)).then(
           () => null,
           (e: Error) => e.message,
         );
-        if (stopped === null) break;
+        if (stopped === null) {
+          // (Nor did it go on past a stop.)
+          expect(asked.n).toBeLessThan(n);
+          break;
+        }
         expect(stopped).toBe('Stopped here.');
+        now('checking that nothing changed');
         await nothingChanged(before);
         steps = n;
       }
       expect(steps).toBeGreaterThan(5);
+      now('checking what is left');
       await done();
     });
 

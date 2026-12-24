@@ -1,5 +1,12 @@
-import { editionName } from './format.js';
-import type { BookDetail, BookSummary, Edition, Shelf, ShelvesResponse } from './schemas.js';
+import { derivedKindLabel, editionName } from './format.js';
+import type {
+  BookDetail,
+  BookSummary,
+  DerivedItem,
+  Edition,
+  Shelf,
+  ShelvesResponse,
+} from './schemas.js';
 
 /** What the apps say about sharing, the same in both, and sharing many books at once. */
 
@@ -175,9 +182,44 @@ export function movedSharing(
 const quotedList = (editions: Edition[]) =>
   editions.map((e) => `“${editionName(e)}”`).join(' and ');
 
+/**
+ * The person's summaries and notes that others read now and won't once this file is a book of its own: what was made
+ * only from it goes with it. (Their own items name every file they were made from.)
+ */
+export function notesOthersLose(
+  book: SharedBook & Pick<BookDetail, 'derived'>,
+  edition: Pick<Edition, 'id'>,
+): DerivedItem[] {
+  if (!book.shared && !book.sharedBy) return [];
+  return (book.derived ?? []).filter(
+    (i) =>
+      i.shared &&
+      ((i.sources.length === 1 && i.sources[0] === edition.id) ||
+        i.scope.editionId?.toLowerCase() === edition.id),
+  );
+}
+
+/** That others no longer read them, naming each. `name` puts a title or a person's name in quotes. */
+export function notesLostLine(
+  book: SharedBook,
+  lost: DerivedItem[],
+  name: (text: string) => string = (text) => `“${text}”`,
+): string | undefined {
+  if (!lost.length) return undefined;
+  const names = lost.map((i) => `your ${derivedKindLabel(i.kind).toLowerCase()} ${name(i.title)}`);
+  const all =
+    names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  // What the book's owner hid, only they read.
+  const who =
+    book.sharedBy && lost.every((i) => i.hiddenByOwner)
+      ? `${name(book.sharedBy.name)} no longer reads`
+      : 'Others here no longer read';
+  return `${who} ${all}: made from this file, ${lost.length === 1 ? 'it goes' : 'they go'} with it. What people downloaded by then stays with them.`;
+}
+
 /** What “Make it its own book” does and what is lost by it, before it does (#172). One paragraph each. */
 export function separateWords(
-  book: SharedBook & Pick<BookDetail, 'title' | 'editions' | 'readAlongs'>,
+  book: SharedBook & Pick<BookDetail, 'title' | 'editions' | 'readAlongs' | 'derived'>,
   edition: Edition,
 ) {
   const others = (ids: (string | undefined)[]) =>
@@ -206,6 +248,7 @@ export function separateWords(
       madeOfIt.length > 0 && `That ${quotedList(madeOfIt)} was made from it is forgotten.`,
       who &&
         `${who} sees it now, and loses it with their place in it. If someone synced it with a file of their own, that read-along is deleted too. What people downloaded by then stays with them.`,
+      notesLostLine(book, notesOthersLose(book, edition)),
     ].filter((line) => typeof line === 'string'),
     button: 'Make it its own book',
   };

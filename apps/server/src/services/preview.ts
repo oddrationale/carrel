@@ -31,8 +31,10 @@ const OPERATIONS: {
   setEditionHidden: (ctx, { id, hidden }, how) => hideEdition(ctx, id, hidden, how),
   setDerivedSharing: (ctx, { id, shared }, how) => shareDerived(ctx, id, shared, how),
   setDerivedHidden: (ctx, { id, hidden }, how) => hideDerived(ctx, id, hidden, how),
-  addDerivedVersion: (ctx, { id }, how) => previewItemChange(ctx, id, 'addDerivedVersion', how),
-  updateDerivedItem: (ctx, { id }, how) => previewItemChange(ctx, id, 'updateDerivedItem', how),
+  addDerivedVersion: (ctx, { id, title }, how) =>
+    previewItemChange(ctx, id, 'addDerivedVersion', how, title),
+  updateDerivedItem: (ctx, { id, title }, how) =>
+    previewItemChange(ctx, id, 'updateDerivedItem', how, title),
 };
 
 export const previewChange = async (

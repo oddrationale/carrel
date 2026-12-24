@@ -28,6 +28,7 @@ import type { AppCtx, PersonCtx } from './context.js';
 import {
   audienceOfDerived,
   canSeeEdition,
+  either,
   changeDerived,
   changeEdition,
   holdBook,
@@ -129,8 +130,9 @@ function itemFromRow(r: ItemRow): DerivedItem {
   };
   if (r.reaches != null) out.reaches = Number(r.reaches);
   if (r.from_other) return asShared(out, r);
-  if (r.own && r.shared_at && shareable(r.kind)) {
-    out.shared = true;
+  if (r.own && shareable(r.kind)) {
+    if (r.shared_at) out.shared = true;
+    // (Said also while it isn't shared: sharing it again doesn't undo the hiding.)
     if (r.hidden_at && r.owner_id !== r.book_owner) out.hiddenByOwner = true;
   }
   return out;
@@ -535,6 +537,7 @@ async function agreeToChange(
   item: ItemRow,
   operation: Changing,
   how: How,
+  title: string | undefined,
 ): Promise<ChangeDerivedEffects | null> {
   if (!shareable(item.kind)) return null;
   await holdAsker(now);
@@ -543,6 +546,7 @@ async function agreeToChange(
     operation,
     book: namedBook(book!),
     item: await seenItem(now, item.id),
+    ...(title !== undefined && title !== item.title ? { title } : {}),
     seenByOthers: !!item.shared_at && !!book!.shared,
     undo: { how: 'none' },
   };
@@ -561,12 +565,13 @@ export async function previewItemChange(
   id: string,
   operation: Changing,
   how: How,
+  title?: string,
 ): Promise<void> {
   await itemToChange(ctx, id);
   await ctx.sql.begin(async (tx) => {
     const [item] = await holdItem(ctx, tx, id);
     guardKind(item.kind);
-    await agreeToChange({ ...ctx, sql: asSql(tx) }, item, operation, how);
+    await agreeToChange({ ...ctx, sql: asSql(tx) }, item, operation, how, title);
   });
 }
 
@@ -587,7 +592,7 @@ export async function addDerivedVersion(
   const bookId = await movingFiles(ctx, async (tx, moves) => {
     const [now, book] = await holdItem(ctx, tx, id);
     const inTx = { ...ctx, sql: asSql(tx) };
-    const effects = await agreeToChange(inTx, now, 'addDerivedVersion', how);
+    const effects = await agreeToChange(inTx, now, 'addDerivedVersion', how, req.title);
     await addVersion(ctx, tx, now, req, {
       ...(req.title ? { title: req.title } : {}),
       ...(req.reaches !== undefined ? { reaches: req.reaches } : {}),
@@ -611,7 +616,7 @@ export async function patchDerived(
   const bookId = await ctx.sql.begin(async (tx) => {
     const [item, book] = await holdItem(ctx, tx, id);
     const inTx = { ...ctx, sql: asSql(tx) };
-    const effects = await agreeToChange(inTx, item, 'updateDerivedItem', how);
+    const effects = await agreeToChange(inTx, item, 'updateDerivedItem', how, req.title);
     await tx`
       update derived_items set updated_at = now(),
         title = coalesce(${req.title ?? null}, title),
@@ -682,6 +687,24 @@ const goesWithEdition = (ctx: PersonCtx, i: string, editionId: string): Conditio
   return sql`(${inItsBook(ctx, i, editionId)} and (((${editionId}::uuid = any(${sql(i)}.sources) or ${scoped}) and ${sql(i)}.kind in (${READ_ALONG}, ${TRANSCRIPT}))
     or (${scoped} and ${ownDerived(ctx, i)})))`;
 };
+
+/** Who reads any of these summaries and notes now: whom to tell before they go where those people can't follow. */
+export async function readersOf(ctx: PersonCtx, ids: string[]): Promise<Audience> {
+  let to: Audience = { people: [] };
+  for (const id of ids) to = either(to, await audienceOfDerived(ctx, id));
+  return to;
+}
+
+/** The same, of the summaries and notes that are deleted with an edition. */
+export async function readersOfWhatGoes(ctx: PersonCtx, editionId: string): Promise<Audience> {
+  const items = await ctx.sql<{ id: string }[]>`
+    select i.id from derived_items i where ${goesWithEdition(ctx, 'i', editionId)}
+      and i.kind not in (${READ_ALONG}, ${TRANSCRIPT})`;
+  return readersOf(
+    ctx,
+    items.map((i) => i.id),
+  );
+}
 
 /** Those of them that the viewer sees. (Someone else's read-along of it with a file of their own is theirs to know.) */
 export const itemsWithEdition = async (ctx: PersonCtx, editionId: string): Promise<DerivedItem[]> =>

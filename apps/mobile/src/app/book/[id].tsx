@@ -10,6 +10,8 @@ import {
   extentLabel,
   isAiMade,
   isReadableDerived,
+  notesLostLine,
+  notesOthersLose,
   othersKeep,
   sharedLine,
   splitEditions,
@@ -610,9 +612,12 @@ export default function BookScreen() {
   const separate = (e: Edition) => {
     setSheet(null);
     const name = editionLabel(e, book.editions);
+    const lost = notesLostLine(book, notesOthersLose(book, e));
     Alert.alert(
       `Make “${name}” a book of its own?`,
-      'It leaves this book and shows in your library by itself. Your place in it is kept.',
+      ['It leaves this book and shows in your library by itself. Your place in it is kept.', lost]
+        .filter(Boolean)
+        .join('\n\n'),
       [
         { text: 'Cancel', style: 'cancel' },
         {

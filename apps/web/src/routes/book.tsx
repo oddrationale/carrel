@@ -1219,10 +1219,20 @@ function RemoveBookEdition({
  * Everything made from the book or about it: condensed versions, excerpts, summaries, flashcards, notes.
  * The book itself is in the rows under Read and Listen.
  */
+/**
+ * What has a row under Study: what is read as text, and a PDF or EPUB to open. What is shared keeps its row whatever
+ * its newest version is, for its maker and for the others. (Read-along and transcripts go with their files.)
+ */
+const underStudy = (d: DerivedItem | SharedDerivedItem) =>
+  isReadableDerived(d) ||
+  (d.kind !== 'read_along' &&
+    d.kind !== 'transcript' &&
+    (d.format === 'pdf' || d.format === 'epub' || !!d.shared || 'by' in d));
+
 function StudySection({ book }: { book: BookDetail }) {
   const { companions } = splitEditions(book.editions);
   // One's own, and then what others shared.
-  const items = [...(book.derived ?? []), ...(book.sharedDerived ?? [])].filter(isReadableDerived);
+  const items = [...(book.derived ?? []), ...(book.sharedDerived ?? [])].filter(underStudy);
   const [adding, setAdding] = useState(false);
   const tick = useShareChoice();
   const closeAdding = () => (setAdding(false), tick.clear());
@@ -1474,6 +1484,7 @@ function DerivedRow({ book, item }: { book: BookDetail; item: DerivedItem | Shar
       ? ['Goes past where you are']
       : [
           derivedKindLabel(item.kind),
+          isReadableDerived(item) ? undefined : item.format.toUpperCase(),
           item.scope.chapter,
           isAiMade(item.provenance) ? 'AI-made' : undefined,
         ]),

@@ -165,6 +165,8 @@ export {
   derivedSharing,
   EDITION_SHARING,
   othersKeep,
+  notesLostLine,
+  notesOthersLose,
   movedSharing,
   onlyYouLine,
   sharingWords,

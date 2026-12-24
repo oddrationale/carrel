@@ -13,6 +13,8 @@ import { z } from 'zod';
 import {
   effectWords,
   movedSharing,
+  notesLostLine,
+  notesOthersLose,
   STAYS_WITH_THEM,
   type BookDetail,
   type BookSummary,
@@ -343,9 +345,11 @@ export async function askAboutSeparating(now: PersonCtx, id: string): Promise<Qu
   const madeFrom = book.editions.find((x) => x.id === e.sourceEditionId);
   const madeOfIt = book.editions.filter((x) => x.sourceEditionId === e.id);
   const others = await othersLose(now, book, e);
-  if (!synced.length && !madeFrom && !madeOfIt.length && !others) return null;
+  // (Also of a file that only the user sees, what they shared may be all that others have of it.)
+  const notes = notesOthersLose(book, e);
+  if (!synced.length && !madeFrom && !madeOfIt.length && !others && !notes.length) return null;
   return {
-    about: [id, about],
+    about: [id, about, notes.map((n) => n.id).sort()],
     words: [
       `${quoted(e.title)} leaves ${byline(book)} and becomes a book of its own, which only you see.`,
       synced.length > 0 &&
@@ -353,6 +357,7 @@ export async function askAboutSeparating(now: PersonCtx, id: string): Promise<Qu
       madeFrom && `That it was made from ${quoted(madeFrom.title)} is forgotten.`,
       madeOfIt.length > 0 && `That ${titles(madeOfIt)} was made from it is forgotten.`,
       others,
+      notesLostLine(book, notes, quoted),
     ],
   };
 }

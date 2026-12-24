@@ -1,7 +1,17 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, Ellipsis, Eye, EyeOff, Sparkles, Trash2, Users } from 'lucide-react';
+import {
+  ChevronLeft,
+  Download,
+  Ellipsis,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Sparkles,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import {
   derivedKindLabel,
   derivedSeenBy,
@@ -35,10 +45,18 @@ export function goesPast(item: { reaches?: number }, furthest: number | undefine
 
 /** A summary, chapter notes or another readable item made from a book. */
 export function NotesPage() {
-  const { bookId, itemId } = useParams({ from: '/authed/shell/books/$bookId/notes/$itemId' });
+  const { bookId: linked, itemId } = useParams({
+    from: '/authed/shell/books/$bookId/notes/$itemId',
+  });
   const { v } = useSearch({ from: '/authed/shell/books/$bookId/notes/$itemId' });
-  const book = useQuery({ queryKey: qk.book(bookId), queryFn: () => api.book(bookId) });
   const item = useQuery({ queryKey: qk.derived(itemId, v), queryFn: () => api.derived(itemId, v) });
+  // The book it's in now: it may have moved since the link to it was made.
+  const bookId = item.data?.bookId ?? linked;
+  const book = useQuery({
+    queryKey: qk.book(bookId),
+    queryFn: () => api.book(bookId),
+    enabled: !item.isPending,
+  });
   const router = useRouter();
   const back = () =>
     window.history.length > 1
@@ -137,6 +155,7 @@ function NotesView({
   );
   const prov = item.history.find((h) => h.version === item.shown)?.provenance ?? item.provenance;
   const when = item.history.find((h) => h.version === item.shown)?.createdAt ?? item.updatedAt;
+  const fileUrl = `${item.contentUrl}?version=${item.shown}`;
 
   return (
     <article className="mx-auto flex max-w-[760px] flex-col gap-6" aria-labelledby="notes-title">
@@ -228,12 +247,17 @@ function NotesView({
         item.body != null ? (
           <Markdown text={item.body} />
         ) : (
-          <p className="text-body text-text-muted">
-            This is kept as a file.{' '}
-            <a className="text-primary underline" href={`${item.contentUrl}?version=${item.shown}`}>
-              Open it
-            </a>
-          </p>
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-body text-text-muted">This is kept as a file.</p>
+            <div className="flex flex-wrap gap-2">
+              <a className="btn" href={fileUrl} target="_blank" rel="noopener">
+                <ExternalLink size={18} /> Open it
+              </a>
+              <a className="btn" href={fileUrl} download>
+                <Download size={18} /> Download
+              </a>
+            </div>
+          </div>
         )
       ) : (
         <div className="tonal-card flex flex-col items-start gap-3 p-5" data-testid="spoiler-gate">

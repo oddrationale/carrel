@@ -5,7 +5,12 @@
  */
 import { z } from 'zod';
 import { derivedKindLabel, fileSize } from './format.js';
-import { HideEditionRequest, ShareBooksRequest, ShareEditionRequest } from './schemas.js';
+import {
+  HideEditionRequest,
+  PatchDerivedRequest,
+  ShareBooksRequest,
+  ShareEditionRequest,
+} from './schemas.js';
 import { NOTHING_TO_SHARE, othersKeep, sharingWords } from './sharing.js';
 
 /** The request header with the mark of what the person agreed to. */
@@ -211,6 +216,8 @@ const changesDerived = <T extends 'addDerivedVersion' | 'updateDerivedItem'>(ope
     operation: z.literal(operation),
     book: NamedBook,
     item: SeenItem,
+    /** What it will be called, when the change renames it. The yes is for just that title. */
+    title: z.string().optional(),
     /** Whether anyone but this person reads it now */
     seenByOthers: z.boolean(),
     /** A new version keeps the one before; a title isn't kept */
@@ -237,6 +244,8 @@ export const Effects = z.discriminatedUnion('operation', [
 
 const input = z.object({ id: z.string().uuid().toLowerCase() });
 
+const Renaming = PatchDerivedRequest.pick({ title: true });
+
 /** The operation, by its `operationId`, and what it takes: what is in its path and its body, together. */
 export const PreviewRequest = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('deleteEdition'), input }),
@@ -261,9 +270,9 @@ export const PreviewRequest = z.discriminatedUnion('operation', [
     operation: z.literal('setDerivedHidden'),
     input: input.extend(HideEditionRequest.shape),
   }),
-  /** (What is saved doesn't change the question, so only which item it is.) */
-  z.object({ operation: z.literal('addDerivedVersion'), input }),
-  z.object({ operation: z.literal('updateDerivedItem'), input }),
+  /** (Of what is saved, only a new title changes the question.) */
+  z.object({ operation: z.literal('addDerivedVersion'), input: input.extend(Renaming.shape) }),
+  z.object({ operation: z.literal('updateDerivedItem'), input: input.extend(Renaming.shape) }),
 ]);
 
 export const PreviewResponse = z.object({
@@ -483,15 +492,20 @@ function itemHiddenWords(e: SetDerivedHiddenEffects): Draft {
 function itemChangeWords(e: ChangeDerivedEffects): Draft {
   const item = `${itemName(e.item)} in ${bookName(e.book)}`;
   const version = e.operation === 'addDerivedVersion';
-  const done = version ? `Saved a new version of ${item}` : `Changed the details of ${item}`;
+  const renamed = e.title === undefined ? '' : `, now called “${e.title}”`;
+  const done = `${version ? 'Saved a new version of' : 'Changed the details of'} ${item}${renamed}`;
+  const newName = e.title === undefined ? '' : ` It will be called “${e.title}”.`;
+  const forOthers = version
+    ? `What is saved now takes the place of what others read.${newName}`
+    : e.title === undefined
+      ? 'Its title, or how far into the book it reaches, changes for others too.'
+      : `It will be called “${e.title}”, for others too.`;
   return {
     title: e.seenByOthers ? 'Change what others read?' : 'Change this?',
     paragraphs: [
-      e.seenByOthers
-        ? `You share ${item}. ${version ? 'What is saved now takes the place of what others read.' : 'Its title, or how far into the book it reaches, changes for others too.'}`
-        : `Only you see ${item}.`,
+      e.seenByOthers ? `You share ${item}. ${forOthers}` : `Only you see ${item}.${newName}`,
       version
-        ? 'You keep the version before. Others don’t get it.'
+        ? `You keep the version before. Others don’t get it.${e.title === undefined ? '' : ' The title it has now isn’t kept.'}`
         : 'The title it has now isn’t kept.',
     ],
     done,

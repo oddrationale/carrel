@@ -26,7 +26,7 @@ import { log } from '../lib/log.js';
 import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/normalize.js';
 import { bookDetail } from './books.js';
 import { forgetAuthors, setBookAuthors } from './catalog.js';
-import { madeFromHere } from './derived.js';
+import { madeFromHere, readersOf } from './derived.js';
 import { assertNoActiveJob, assertStaysOpenToOthers, isOnlyEdition } from './editions.js';
 import { moveEditionFiles, movingFiles, type FileMoves } from './file-moves.js';
 import { keepOwn, moveItems, moveJobs, takeEditions, type Kept } from './keep-own.js';
@@ -309,7 +309,7 @@ export async function separateEdition(
   check?: Check,
 ): Promise<BookDetail> {
   const id = randomUUID();
-  const [from, audience, made] = await movingFiles(ctx, async (tx, moves) => {
+  const [from, audience, readers, made] = await movingFiles(ctx, async (tx, moves) => {
     const now = { ...ctx, sql: tx };
     const { book_id } = await changeEdition(now, editionId);
     const book = (await lockBooks(tx, book_id)).get(book_id);
@@ -360,6 +360,8 @@ export async function separateEdition(
           or lower(i.scope->>'editionId') = ${editionId})`;
     await takeEditions(tx, moves, [editionId], book, to);
     const noteIds = notes.map((n) => n.id);
+    // (Looked up while they're still where others read them.)
+    const readers = await readersOf(now, noteIds);
     await moveItems(tx, moves, noteIds, book, to);
     // (The new book isn't shared, so they aren't. What the viewer's notes name in the other book isn't answered, but
     // stays, so that it's there again when the two are joined. Their cards still open where they're from.)
@@ -369,13 +371,15 @@ export async function separateEdition(
     await tx`update needs_look set status = 'resolved', resolved_at = now()
       where status = 'open' and edition_id = ${editionId}::uuid`;
     // (Looked up before anyone else can change it again.)
-    return [book_id, audience, await bookDetail(now, id)] as const;
+    return [book_id, audience, readers, await bookDetail(now, id)] as const;
   });
   for (const b of [id, from])
     await writeBookJson(ctx, b).catch((err) =>
       log.warn('book.json write failed', { error: String(err) }),
     );
   void tellMoved(ctx, 'edition_separated', id, audience);
+  // Notes that go with the file can have readers who never saw it: the book they were in has changed for them.
+  if (!within(readers, audience)) void tellMoved(ctx, 'derived_changed', from, readers);
   log.info('edition made a book of its own', { bookId: id, from, editionId });
   return made;
 }

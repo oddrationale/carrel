@@ -7,12 +7,13 @@ import {
   type BookDetail,
   type DerivedItemDetail,
   type DerivedListResponse,
+  separateWords,
   type SetBookSharingEffects,
 } from '@carrel/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { deleteLeftPeople } from '../src/services/leaving.js';
 import { removePerson } from '../src/services/people.js';
-import { hideEdition, shareBook, stopSharingBook } from '../src/services/sharing.js';
+import { hideEdition, shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
 import {
   agentAgrees,
   agentSays,
@@ -21,15 +22,18 @@ import {
   asOwner,
   asThird,
   ctx,
+  hearing,
   ids,
   library,
   ORIGIN,
   other,
   owner,
   reset,
+  resetWithThree,
   startWorld,
   stopWorld,
 } from './access-world.js';
+import { addTo } from './added-world.js';
 import { system } from './people.js';
 
 beforeAll(() => startWorld('share_guides'));
@@ -156,6 +160,39 @@ describe('on someone else’s book', () => {
     await setHidden(asOwner, guide, false);
     expect(await sharedWith(asThird)).toEqual(['Pip’s guide']);
   });
+
+  it('says before it is shared again that the owner’s hiding holds', async () => {
+    await shareBook(owner.ctx, library.book);
+    const guide = await make(asOther, 'Pip’s guide');
+    await setShared(asOther, guide);
+    await setHidden(asOwner, guide);
+    await setShared(asOther, guide, false);
+    expect((await asOther('GET', `/derived/${guide}`)).hiddenByOwner).toBe(true);
+    const ask = { operation: 'setDerivedSharing', input: { id: guide, shared: true } };
+    expect((await asOther('POST', '/preview', ask)).effects).toMatchObject({ hiddenBy: 'Ishmael' });
+    const said = await agentSays(other, 'set_edition_sharing', {
+      item_id: guide,
+      to: 'share',
+    }).catch((e: Error) => e.message);
+    expect(said).toContain('Ishmael');
+    expect(said).not.toMatch(/Everyone who (sees|can see) the book/);
+    const after = (await setShared(asOther, guide)) as DerivedItemDetail;
+    expect(after.hiddenByOwner).toBe(true);
+    expect(await sharedWith(asThird)).toEqual([]);
+  });
+
+  it('says the same of a file', async () => {
+    await shareBook(owner.ctx, library.book);
+    const file = await addTo(asOther, library.book, 'c.epub', 'Pip’s copy');
+    await shareEdition(other.ctx, file, true);
+    await hideEdition(owner.ctx, file, true);
+    await shareEdition(other.ctx, file, false);
+    const { effects } = await asOther('POST', '/preview', {
+      operation: 'setEditionSharing',
+      input: { id: file, shared: true },
+    });
+    expect(effects).toMatchObject({ hiddenBy: 'Ishmael' });
+  });
 });
 
 describe('made from a file that others don’t see', () => {
@@ -250,6 +287,47 @@ describe('an agent', () => {
     }
   });
 
+  it('is asked about the new title, and its yes is for just that one', async () => {
+    const guide = await shared();
+    const update = { item_id: guide, markdown: 'Changed', title: 'Renamed' };
+    const said = await agentSays(owner, 'update_notes', update).catch((e: Error) => e.message);
+    expect(said).toContain('It will be called “Renamed”.');
+    const code = /and code: ([0-9a-f]{12})$/m.exec(said)?.[1];
+    expect(code).toBeDefined();
+    // Another title is another question.
+    const other = await agentSays(owner, 'update_notes', {
+      ...update,
+      title: 'Something else',
+      code,
+    }).catch((e: Error) => e.message);
+    expect(other).toContain('Nothing was changed');
+    expect((await asThird('GET', `/derived/${guide}`)).title).toBe('The guide');
+    await agentAgrees(owner, 'update_notes', update);
+    expect((await asThird('GET', `/derived/${guide}`)).title).toBe('Renamed');
+    const recent = JSON.stringify(await asOwner('GET', '/access-tokens/activity'));
+    expect(recent).toContain('“The guide”');
+    expect(recent).toContain('now called “Renamed”');
+  });
+
+  it('is asked about the new title over the API too', async () => {
+    const guide = await shared();
+    const ask = async (title: string) => {
+      const res = await withToken('PATCH', `/derived/${guide}`, { title });
+      return ((await res.json()) as { error: { preview: { mark: string; effects: unknown } } })
+        .error.preview;
+    };
+    const first = await ask('Renamed');
+    expect(first.effects).toMatchObject({ title: 'Renamed' });
+    const other = await withToken('PATCH', `/derived/${guide}`, { title: 'Another' }, first.mark);
+    expect(other.status).toBe(409);
+    // Looked at first, it is the same question.
+    const looked = await withToken('POST', '/preview', {
+      operation: 'updateDerivedItem',
+      input: { id: guide, title: 'Renamed' },
+    });
+    expect(((await looked.json()) as { mark: string }).mark).toBe(first.mark);
+  });
+
   it('shares and stops sharing with set_edition_sharing, after asking', async () => {
     await shareBook(owner.ctx, library.book);
     const guide = await make(asOwner, 'The guide');
@@ -277,6 +355,69 @@ describe('an agent', () => {
     expect(listed).toContain('that others shared on this book');
     expect(listed).toContain('shared by “Ishmael” · Made with a-model');
     expect(said + listed).not.toMatch(/by Carrel/);
+  });
+});
+
+describe('a file that becomes a book of its own', () => {
+  /** A hidden file of a shared book, with notes made only from it that others read */
+  const made = async (more: Record<string, unknown> = {}) => {
+    await shareBook(owner.ctx, library.book);
+    await hideEdition(owner.ctx, library.extra, true);
+    const guide = await make(asOwner, 'Only of the extra one', {
+      sources: [library.extra],
+      ...more,
+    });
+    await setShared(asOwner, guide);
+    expect(await sharedWith(asOther)).toEqual(['Only of the extra one']);
+    return guide;
+  };
+
+  it('has an agent ask when others stop reading notes with it, and names them', async () => {
+    await made();
+    const move = { edition_id: library.extra };
+    const said = await agentSays(owner, 'separate_edition', move).catch((e: Error) => e.message);
+    expect(said).toContain('Nothing was changed');
+    expect(said).toContain('your study guide “Only of the extra one”');
+    expect(await sharedWith(asOther)).toEqual(['Only of the extra one']);
+    await agentAgrees(owner, 'separate_edition', move);
+    expect(await sharedWith(asOther)).toEqual([]);
+  });
+
+  it.each([
+    [
+      'it becomes a book of its own',
+      {},
+      () => asOwner('POST', `/editions/${library.extra}/separate`),
+    ],
+    [
+      'it is removed',
+      { scope: { editionId: 'extra' } },
+      () => asOwner('DELETE', `/editions/${library.extra}`),
+    ],
+  ])('tells those who read its notes when %s', async (_, more, change) => {
+    // (Listening takes a world where each has a library.)
+    await resetWithThree();
+    await made('scope' in more ? { scope: { editionId: library.extra } } : {});
+    const heard = await hearing('owner', async (during) => {
+      await during(change);
+    });
+    expect(await sharedWith(asThird)).toEqual([]);
+    // Of the notes, in the book they were in. They never saw the file, so they hear nothing of it.
+    expect(heard.third.map((e) => e.data)).toEqual([
+      { reason: 'derived_changed', bookId: library.book },
+    ]);
+  });
+
+  it('names them in the app’s question too', async () => {
+    await made();
+    const book = await bookAs(asOwner);
+    const file = book.editions.find((e) => e.id === library.extra)!;
+    expect(separateWords(book, file).text.join(' ')).toContain(
+      'Others here no longer read your study guide “Only of the extra one”',
+    );
+    // A file that no shared notes were made from alone says nothing of notes.
+    const ebook = book.editions.find((e) => e.id === library.ebook)!;
+    expect(separateWords(book, ebook).text.join(' ')).not.toContain('study guide');
   });
 });
 

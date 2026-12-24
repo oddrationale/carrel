@@ -174,17 +174,26 @@ export function isReadableDerived(item: { kind: string; format: string }): boole
   );
 }
 
-const fold = (s: string) =>
-  s.normalize('NFD').replace(/\p{M}/gu, '').replace(/[’']/g, '').toLowerCase();
+/** As people type it: without accents and apostrophes, and with "Moby-Dick" and "Austen, Jane" as two words. */
+export const fold = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[’']/g, '')
+    .replace(/[-‐-―.,:;\s]+/g, ' ')
+    .toLowerCase()
+    .trim();
+
+/** The words typed, to look for in what `fold` made of a text. */
+export const wordsOf = (typed: string) => fold(typed).split(' ').filter(Boolean);
 
 /** Whether every word typed is in the book's title or authors (for picking a book from a list). */
 export function matchesBook(
   book: { title: string; authors: { name: string }[] },
   typed: string,
 ): boolean {
-  const words = fold(typed).split(/\s+/).filter(Boolean);
   const text = fold([book.title, ...book.authors.map((a) => a.name)].join(' '));
-  return words.every((w) => text.includes(w));
+  return wordsOf(typed).every((w) => text.includes(w));
 }
 
 /**

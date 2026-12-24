@@ -271,12 +271,17 @@ describe('the place in a book', () => {
     expect((await place(edition_id)).locator).toEqual({ editionId: edition_id, fraction: 0.75 });
     await says('set_place', { edition_id, percent: 25 });
     expect(await place(edition_id)).toMatchObject({ fraction: 0.25, label: 'Two' });
+    await says('set_place', { edition_id, percent: 41.7 });
+    await says('set_place', { edition_id, percent: 0 });
+    expect((await changes())[0].summary).toMatch(/it was at Two, 41\.7%$/);
   });
 
   it('moves to a time in an audiobook, exactly', async () => {
     const edition_id = library.audiobook;
     const said = await says('set_place', { edition_id, time: '0:45' });
     expect(said).toMatch(/now; it was at .*40%\.\nTo put it back: set_place with time: 0:24$/);
+    // (To the second here too: without the agent, this line is all there is to go back by.)
+    expect((await changes())[0].summary).toMatch(/, 0:45, 75%; it was at .*, 0:24, 40%$/);
     expect(await place(edition_id)).toMatchObject({
       fraction: 0.75,
       label: `${MARK} 1`,

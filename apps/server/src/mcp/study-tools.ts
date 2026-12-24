@@ -23,7 +23,7 @@ import { badRequest, conflict, notFound } from '../lib/http.js';
 import { chapterAt } from '../lib/progress.js';
 import { agreedCode, byline, mustAgree } from './agree.js';
 import { ADDS, noteChange, readTool, REPLACES, writeTool, type ToolEnv } from './env.js';
-import { clock, count, kindLabel, percent, plain, quoted } from './format.js';
+import { clock, count, kindLabel, plain, quoted } from './format.js';
 import { bookId, uuid } from './read-tools.js';
 
 const cardId = uuid.describe('A card_id from review_next or get_deck');
@@ -277,8 +277,13 @@ export function registerStudyTools(env: ToolEnv) {
       const saved = await putProgress(ctx, e.id, { ...to, clientUpdatedAt: at, device: env.agent });
       if (saved.updatedAt !== at)
         throw conflict('A device saved a newer place just now, so nothing was changed.');
-      const spot = (p: Pick<Place, 'label' | 'fraction'>) =>
-        [plain(p.label ?? ''), percent(p.fraction)].filter(Boolean).join(', ');
+      const audio = e.kind === 'audiobook';
+      const timeOf = (p: Pick<Place, 'locator' | 'fraction'>) =>
+        clock(p.locator.audioMs ?? p.fraction * (e.durationMs ?? 0));
+      const tenths = (p: Pick<Place, 'fraction'>) => Math.round(p.fraction * 1000) / 10;
+      // (Exact enough to go back there by hand: a whole percent of an audiobook can be many minutes.)
+      const spot = (p: { label?: string | undefined } & Pick<Place, 'locator' | 'fraction'>) =>
+        [plain(p.label ?? ''), audio && timeOf(p), `${tenths(p)}%`].filter(Boolean).join(', ');
       const was = before ? `it was at ${spot(before)}` : 'it had no place yet';
       await noteChange(
         env,
@@ -286,12 +291,7 @@ export function registerStudyTools(env: ToolEnv) {
         `Moved your place in ${quoted(e.title)} to ${spot(to)}; ${was}`,
         book_id,
       );
-      const audio = e.kind === 'audiobook';
-      const back =
-        before &&
-        (audio
-          ? `time: ${clock(before.locator.audioMs ?? before.fraction * (e.durationMs ?? 0))}`
-          : `percent: ${Math.round(before.fraction * 1000) / 10}`);
+      const back = before && (audio ? `time: ${timeOf(before)}` : `percent: ${tenths(before)}`);
       return [
         `${quoted(e.title)} opens at ${spot(to)} now; ${was}.`,
         back && `To put it back${audio ? '' : ' near there'}: set_place with ${back}`,

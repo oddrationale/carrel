@@ -1,6 +1,12 @@
 /** The trial of running reading operations of the API (src/mcp/api-reads): what can run, what comes out, what is kept. */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { OpenAPIHono } from '@hono/zod-openapi';
+import { connectedAgent, type ConnectedAgent } from '../src/api/auth.js';
+import type { AppEnv } from '../src/api/common.js';
+import { needs } from '../src/api/needs.js';
+import { loadConfig } from '../src/config.js';
+import { checkAccessToken } from '../src/services/tokens.js';
 import { pruneCounts, readCounts } from '../src/services/agent-reads.js';
 import { OPERATIONS, type Runs } from '../src/mcp/api-reads/list.js';
 import { toolNeeds } from '../src/mcp/env.js';
@@ -20,6 +26,7 @@ import {
 } from './access-world.js';
 import { samplesOf } from './access-samples.js';
 import { system } from './people.js';
+import { routesOf } from './routes-of.js';
 
 beforeAll(() => startWorld('api_reads'));
 afterAll(stopWorld);
@@ -40,16 +47,19 @@ const RUN = Object.entries(OPERATIONS).filter(
   (e): e is [string, Runs] => typeof e[1] === 'object' && 'gives' in e[1],
 );
 
-describe('the list', () => {
-  const operations = async () => {
-    const spec = (await (await app.request('/api/openapi.json')).json()) as any;
-    return new Map<string, any>(
-      Object.values<any>(spec.paths).flatMap((item) =>
-        Object.entries<any>(item).map(([method, o]) => [o.operationId, { ...o, method }] as const),
+/** Every operation of the API, by its name. */
+async function operations() {
+  const spec = (await (await app.request('/api/openapi.json')).json()) as any;
+  return new Map<string, any>(
+    Object.entries<any>(spec.paths).flatMap(([path, item]) =>
+      Object.entries<any>(item).map(
+        ([method, o]) => [o.operationId, { ...o, method, path }] as const,
       ),
-    );
-  };
+    ),
+  );
+}
 
+describe('the list', () => {
   it('has every operation of the API, so a new one is decided about here first', async () => {
     expect(Object.keys(OPERATIONS).sort()).toEqual([...(await operations()).keys()].sort());
   });
@@ -159,6 +169,81 @@ describe('running', () => {
     expect(await everyRow()).toEqual(before);
   });
 
+  it('refuses the rest at the route too, whatever the list says', async () => {
+    // Every route with what it needs, and behind that only this check: no list, and nothing of the route's own.
+    const all = routesOf(app).filter((r) => r.path.startsWith('/api/v1/'));
+    const routes = new OpenAPIHono<AppEnv & { Bindings: { agent: ConnectedAgent } }>();
+    routes.use('*', connectedAgent);
+    for (const r of all)
+      routes.on(r.method, [r.path], ...(r.needs ? [needs(r.needs)] : []), (c) => c.text('ran'));
+    routes.onError((e, c) => c.text(e.message, 403));
+
+    for (const token of [owner.readToken, owner.writeToken]) {
+      const who = (await checkAccessToken(ctx, token))!;
+      const ran: string[] = [];
+      for (const [name, o] of await operations()) {
+        const path = o.path.replace(/\{\w+\}/g, randomUUID());
+        const method = o.method.toUpperCase();
+        const res = await routes.request(path, { method }, { agent: { ctx: owner.ctx, who } });
+        // (404 would mean that nothing was asked.)
+        expect([200, 403], `${name} ${path}`).toContain(res.status);
+        if (res.status === 200) ran.push(name);
+      }
+      expect(ran).toEqual(expect.arrayContaining(RUN.map(([name]) => name)));
+      const marked = ran.filter((n) => OPERATIONS[n] === 'people' || OPERATIONS[n] === 'changes');
+      expect(marked).toEqual([]);
+      // Without a declaration of what it needs, a route is for people.
+      const undeclared = await routes.request(
+        '/api/v1/new',
+        {},
+        { agent: { ctx: owner.ctx, who } },
+      );
+      expect(undeclared.status).toBe(403);
+    }
+  });
+
+  it('gives someone else nothing of the owner’s books, places or jobs', async () => {
+    const { mark, book, ebook, audiobook, job, shelf } = library;
+    // It is all there for the owner, whose books are private.
+    expect(await says('listBooks', { audience: 'private' })).toContain(mark);
+    expect(await says('listSeries')).toContain('bookCount: ');
+    expect(await says('listJobs')).toContain(job);
+    const series = /name: “([^”]+)”/.exec(await says('listSeries'))![1]!;
+
+    for (const token of [other.readToken, other.writeToken]) {
+      const client = await connectAs(token);
+      const none = async (name: string, args?: Record<string, unknown>) => {
+        const { text } = await use(client, 'run_read_operation', run(name, args));
+        const what = `${name} ${JSON.stringify(args)} → ${text}`;
+        for (const x of [mark, series, book, ebook, audiobook, job, shelf]) {
+          expect(text, what).not.toContain(x);
+          // (An error may repeat the id that was sent.)
+          if (!JSON.stringify(args ?? {}).includes(x.slice(0, 8)))
+            expect(text, what).not.toContain(x.slice(0, 8));
+        }
+        return text;
+      };
+      for (const name of ['listSeries', 'listJobs']) expect(await none(name)).toBe('Nothing.');
+      for (const args of [
+        { audience: 'private' },
+        { audience: 'everyone' },
+        { has: 'ebook' },
+        { lacks: 'pdf' },
+        { series },
+        { has: 'ebook', q: mark },
+        { has: 'ebook', shelf_id: shelf },
+      ])
+        expect(await none('listBooks', args), JSON.stringify(args)).toBe('Nothing.');
+      for (const name of ['getEdition', 'getReadingProgress'])
+        for (const id of [ebook, audiobook]) {
+          expect(await none(name, { edition_id: id })).toBe('Edition not found.');
+          expect(await none(name, { edition_id: id.slice(0, 8) })).toMatch(/^There is no edition/);
+        }
+      expect(await none('getStudyStats')).toMatch(/reviewsToday: 0\nreviews30d: 0\n/);
+      expect(await none('getStudySummary')).not.toContain('“');
+    }
+  });
+
   it('takes only the arguments that it names', async () => {
     const client = await connectAs(owner.readToken);
     for (const [name, args, why] of [
@@ -170,6 +255,12 @@ describe('running', () => {
       ['listSeries', { k: 'x' }, /no arguments.*without k\./],
       ['getEdition', {}, /needs edition_id/],
       ['getEdition', { edition_id: '../../books' }, /id isn’t valid/],
+      ...['..', 'a/b', '%2e%2e', '../../../auth/session', `${library.ebook}/..`].flatMap(
+        (edition_id) =>
+          ['getEdition', 'getReadingProgress'].map(
+            (name) => [name, { edition_id }, /^That id isn’t valid\./] as const,
+          ),
+      ),
       ['getEdition', { edition_id: 5 }, /id isn’t valid/],
       ['getEdition', { edition_id: randomUUID() }, /not found|isn’t|no /i],
       ['getEdition', { id: library.ebook }, /takes edition_id\..*without id\./],
@@ -194,6 +285,62 @@ describe('running', () => {
     const none = run('getReadingProgress', { edition_id: randomUUID() });
     const { text, isError } = await use(client, 'run_read_operation', none);
     expect([text, isError]).toEqual(['Edition not found.', true]);
+  });
+
+  it('finds a series by the name that the list showed', async () => {
+    const { book, other: second } = library;
+    const call = async (one: string, two: string) => {
+      await ctx.sql`update books set series_name = ${one} where id = ${book}::uuid`;
+      await ctx.sql`update books set series_name = ${two} where id = ${second}::uuid`;
+      const list = await says('listSeries');
+      return [...list.matchAll(/name: “([^”]+)”/g)].map((m) => m[1]!);
+    };
+    const long = 'The long way round '.repeat(20);
+    for (const name of ['The "Lantern" Books', '“Lantern” and „Oar‟', long, `${long}"again"`]) {
+      const shown = await call(name, 'Another series');
+      const series = shown.find((s) => s !== 'Another series')!;
+      expect(series).not.toBe(name);
+      // As shown, and by its full name.
+      for (const sent of [series, name, series.toUpperCase()]) {
+        const said = await says('listBooks', { series: sent });
+        expect(said, sent).toContain('1 in all:');
+        expect(said, sent).toContain(book.slice(0, 8));
+      }
+    }
+    // Two that look the same are never taken for one another.
+    const client = await connectAs(owner.readToken);
+    for (const [one, two] of [
+      ['The "Lantern" Books', "The 'Lantern' Books"],
+      [`${long}north`, `${long}south`],
+    ] as const) {
+      const [shown, again] = await call(one, two);
+      expect(again).toBe(shown);
+      const { text, isError } = await use(
+        client,
+        'run_read_operation',
+        run('listBooks', { series: shown }),
+      );
+      expect(isError).toBe(true);
+      expect(text).toMatch(/^2 series are shown as “.*Ask the user for the full name/);
+      const said = await says('listBooks', { series: one });
+      expect(said).toContain('1 in all:');
+      expect(said).toContain(book.slice(0, 8));
+    }
+    expect(await says('listBooks', { series: 'No such series' })).toBe('Nothing.');
+  });
+
+  it('gives every day of study that the app shows', async () => {
+    await ctx.sql`
+      insert into card_reviews
+      select (jsonb_populate_record(r, jsonb_build_object(
+        'id', nextval('card_reviews_id_seq'), 'answer_id', gen_random_uuid(), 'reviewed_at', r.reviewed_at - n * interval '24 hours'))).*
+      from card_reviews r, generate_series(1, 130) n
+      where r.id = (select id from card_reviews where user_id = ${owner.id} and kind = 'review' limit 1)`;
+    const said = await says('getStudyStats');
+    const days = /^studyDays: (.*)$/m.exec(said)![1]!.split(', ');
+    expect(days.length).toBeGreaterThan(115);
+    expect(days.at(-1)).toMatch(/^20\d\d-\d\d-\d\d$/);
+    expect(new Date(days.at(-1)!).getTime()).toBeGreaterThan(Date.now() - 3 * 86_400_000);
   });
 
   it('gives what the list names, with short ids, and says whose words they are', async () => {
@@ -283,8 +430,9 @@ describe('what is kept', () => {
   });
 });
 
-it('is off by one setting', async () => {
-  ctx.config.agentApiReads = false;
+it('is off unless the setting turns it on', async () => {
+  expect(loadConfig({ AGENT_API_READS: 'true' }).agentApiReads).toBe(true);
+  ctx.config.agentApiReads = loadConfig({}).agentApiReads;
   try {
     const { tools } = await (await connectAs(owner.writeToken)).listTools();
     expect(tools.map((t) => t.name).filter((n) => n.endsWith('_read_operation'))).toEqual([]);

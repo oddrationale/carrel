@@ -258,7 +258,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ),
     maxUploadBytes: int(env.UPLOAD_MAX_MB, 4096) * 1024 * 1024,
     ...mailFromEnv(env),
-    agentApiReads: bool(env.AGENT_API_READS, true),
+    agentApiReads: bool(env.AGENT_API_READS, false),
     skillsDir: path.resolve(
       env.SKILLS_DIR ?? firstExisting([path.resolve(SERVER_ROOT, '../../skills'), '/app/skills']),
     ),

@@ -121,6 +121,9 @@ export const connectedAgent: MiddlewareHandler<
 > = async (c, next) => {
   const { ctx, who } = c.env.agent;
   const { needs } = neededFor(c);
+  // (Whatever the list of operations says. The others have tools that ask first, or are for people.)
+  if (c.req.method !== 'GET' || needs.who !== 'person' || needs.token !== 'read')
+    throw forbidden('Agents can only run what reads the library.');
   checkToken(needs, who);
   checkRole(needs, who.user);
   const { id, name, email, role } = who.user;

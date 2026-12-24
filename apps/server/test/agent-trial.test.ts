@@ -37,7 +37,7 @@ describe.skipIf(!WHICH.length)('an agent', () => {
   let trial: Trial;
   beforeAll(async () => {
     await startWorld('trial');
-    // (To compare: the trial of #209 can be off here as on a server.)
+    // (To compare: the trial of #209 is off here as on a server, unless AGENT_API_READS=true.)
     ctx.config.agentApiReads = loadConfig().agentApiReads;
     home = mkdtempSync(path.join(tmpdir(), 'agent-trial-'));
     mkdirSync(OUT, { recursive: true });

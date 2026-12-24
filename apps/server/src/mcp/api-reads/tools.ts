@@ -1,7 +1,7 @@
 /**
  * A trial (#209): two tools for what no other tool gives. One finds an operation of the API, one runs it, and only
  * operations that read. The app's own routes answer, with the same checks as for any access token, and only what
- * list.ts names comes out. AGENT_API_READS=false turns it off.
+ * list.ts names comes out. AGENT_API_READS=true turns it on.
  *
  * To take it out: delete this folder and services/agent-reads.ts, and what then doesn't compile or pass. Its counts are rows of `settings` whose
  * key starts with `agent-reads:`.
@@ -14,7 +14,7 @@ import { apiRoutes } from '../../api/routes.js';
 import { badRequest } from '../../lib/http.js';
 
 import { mustNotHave, readTool, toolNeeds, type ToolEnv } from '../env.js';
-import { moreFrom, quoted } from '../format.js';
+import { inQuotes, moreFrom, quoted } from '../format.js';
 import { idOf } from '../ids.js';
 import { countMissed, countRun, generalWords, wordsOf } from '../../services/agent-reads.js';
 import { OPERATIONS, type Runs, type Shown } from './list.js';
@@ -22,8 +22,8 @@ import { OPERATIONS, type Runs, type Shown } from './list.js';
 const AT_ONCE = 25;
 /** An answer ends before this many characters, and says how to get the rest. */
 const MOST = 12_000;
-/** So many authors, days or the like of one thing. */
-const IN_ONE = 40;
+/** So many names of one thing, such as its authors. Numbers and dates are short: all of the 120 study days fit. */
+const IN_ONE = { text: 40, value: 120 };
 
 const runs = (o: (typeof OPERATIONS)[string] | undefined): o is Runs =>
   typeof o === 'object' && 'gives' in o;
@@ -132,13 +132,36 @@ function partsOf(v: object, shows: Runs['shows'], at = ''): string[] {
     if (!some.length) return [];
     // (An id has the name that the other tools know it by.)
     const name = !as || as === 'text' || as === 'value' ? k : `${as}_id`;
-    const more = some.length > IN_ONE ? ` and ${some.length - IN_ONE} more` : '';
-    return [`${name}: ${some.slice(0, IN_ONE).join(', ')}${more}`];
+    const most = as === 'value' ? IN_ONE.value : IN_ONE.text;
+    const more = some.length > most ? ` and ${some.length - most} more` : '';
+    return [`${name}: ${some.slice(0, most).join(', ')}${more}`];
   });
 }
 function inside(v: object, shows: Runs['shows'], at: string): string {
   const parts = partsOf(v, shows, at);
   return parts.length > 1 ? `(${parts.join(' · ')})` : parts.join();
+}
+
+/** What the app's own routes answer to this person. */
+async function ask(env: ToolEnv, address: string): Promise<any> {
+  const res = await router().request(address, {}, { agent: { ctx: env.ctx, who: env.who } });
+  const body = (await res.json()) as any;
+  if (!res.ok) throw badRequest(String(body?.error?.message ?? 'That didn’t work.'));
+  return body;
+}
+
+/** The full name of a series, by how an answer shows it: that has other quotes, and ends after 200 characters. */
+async function seriesNamed(env: ToolEnv, sent: string): Promise<string> {
+  const key = (name: string) => inQuotes(name).toLowerCase();
+  const { items } = (await ask(env, pathOf('listSeries'))) as { items: { name: string }[] };
+  const same = items.map((s) => s.name).filter((name) => key(name) === key(sent));
+  if (same.length < 2) return same[0] ?? sent;
+  // Only a name that no answer shows like this says which one it is.
+  const full = sent.trim().toLowerCase();
+  if (full !== key(sent) && same.some((name) => name.toLowerCase() === full)) return sent;
+  throw badRequest(
+    `${same.length} series are shown as “${inQuotes(sent)}”. Ask the user for the full name, with its own quotes, or look for the books with search_library.`,
+  );
 }
 
 async function run(
@@ -149,12 +172,15 @@ async function run(
   offset: number,
 ) {
   const url = new URL(pathOf(name), 'http://carrel');
+  if (args.series) args = { ...args, series: await seriesNamed(env, args.series) };
   for (const [k, v] of Object.entries(args)) {
     const inApi = o.names?.[k] ?? k;
     const inPath = encodeURIComponent(`{${inApi}}`);
-    if (url.pathname.includes(inPath))
-      url.pathname = url.pathname.replace(inPath, encodeURIComponent(v));
-    else url.searchParams.set(inApi, v);
+    if (url.pathname.includes(inPath)) {
+      // (ids.ts has refused it by now. Only an id ever gets into a path.)
+      if (!UUID.test(v)) throw badRequest(`${k} isn’t an id.`);
+      url.pathname = url.pathname.replace(inPath, v);
+    } else url.searchParams.set(inApi, v);
   }
   if (url.pathname.includes('%7B')) {
     const missing = Object.entries(o.takes).map(([k, what]) => `${k}: ${what}`);
@@ -164,15 +190,7 @@ async function run(
     url.searchParams.set('limit', String(AT_ONCE));
     url.searchParams.set('offset', String(offset));
   }
-  const res = await router().request(
-    url.pathname + url.search,
-    {},
-    {
-      agent: { ctx: env.ctx, who: env.who },
-    },
-  );
-  const body = (await res.json()) as any;
-  if (!res.ok) throw badRequest(String(body?.error?.message ?? 'That didn’t work.'));
+  const body = await ask(env, url.pathname + url.search);
   const all = body?.items as unknown[] | undefined;
   if (!all) {
     const said = partsOf(body ?? {}, o.shows).join('\n');

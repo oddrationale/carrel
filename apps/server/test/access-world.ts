@@ -105,6 +105,7 @@ export async function startWorld(name: string) {
   root = mkdtempSync(path.join(tmpdir(), 'carrel-access-'));
   const config = {
     ...loadConfig({}),
+    agentApiReads: true,
     databaseUrl: url.toString(),
     publicUrl: ORIGIN,
     libraryDir: path.join(root, 'library'),

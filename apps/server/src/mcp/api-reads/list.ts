@@ -34,7 +34,7 @@ type Listed =
   | { tool: string; words: string }
   /** It changes something, or starts work. The tools for that ask first. */
   | 'changes'
-  /** For people in the apps: accounts, signing in, connections, the server, and what takes no access token. */
+  /** For people in the apps: accounts, signing in, connections, the server. `connectedAgent` refuses these by itself. */
   | 'people'
   /** Of use only to the apps: pictures, files, timings and the like. */
   | 'apps';
@@ -176,6 +176,8 @@ export const OPERATIONS: Record<string, Listed> = {
   downloadSkills: 'apps',
   // (Every book and shelf at once, for the copy the apps keep. Agents look with search_library.)
   getLibraryCatalog: 'apps',
+  // (The MCP address and the skills, which a connected agent has. Any token may read it.)
+  getConnectionInfo: 'apps',
 
   getServerStatus: 'people',
   getInvitation: 'people',
@@ -183,7 +185,6 @@ export const OPERATIONS: Record<string, Listed> = {
   getCurrentSession: 'people',
   listDevices: 'people',
   listPeopleAndInvitations: 'people',
-  getConnectionInfo: 'people',
   getConnectionRequest: 'people',
   listAccessTokens: 'people',
   listAgentActivity: 'people',

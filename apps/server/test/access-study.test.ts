@@ -25,6 +25,7 @@ import {
   third,
   use,
 } from './access-world.js';
+import { addTo } from './added-world.js';
 import { addNarration, MARK } from './full-library.js';
 import { system, type TestPerson } from './people.js';
 
@@ -515,9 +516,17 @@ describe('notes on a book someone shared', () => {
     ];
     expect(seen).toEqual([{ label: 'One' }, { label: 'One' }]);
     expect((await cardOf(asThird, inBook.id, card.deckId)).source).toEqual(inBook.source);
-    // Where a file was that is gone, or in another book, it says still.
+    // Where a file is that went to another book, it says still; not where one was that is gone.
+    const { id: to } = await asOwner('POST', `/editions/${library.extra}/separate`);
+    await addTo(asOwner, to, 'more.epub', 'More');
+    const own = await make(asOwner, 'Where now?', library.book, {
+      source: { label: 'Three', locator: { editionId: library.extra } },
+    });
+    expect(own.source.locator).toEqual({ editionId: library.extra });
+    await asOwner('DELETE', `/editions/${library.extra}`);
+    expect((await cardOf(asOwner, own.id, own.deckId)).source).toEqual({ label: 'Three' });
     await asOther('DELETE', `/editions/${added.edition}`);
-    expect((await cardOf(asThird, card.id, card.deckId)).source).toEqual(card.source);
+    expect((await cardOf(asThird, card.id, card.deckId)).source).toEqual({ label: 'One' });
   });
 
   it('stay when the book’s owner removes the edition they are about', async () => {

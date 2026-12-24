@@ -40,27 +40,6 @@ function leaveOut(tx: Tx, editionIds: string[], stay: boolean) {
   return tx`sources = ${sources}, scope = ${scope}`;
 }
 
-/** Notes of a person that go to another book with these editions, and are made from nothing else from now on. */
-export async function takeNotes(
-  tx: Tx,
-  moves: FileMoves,
-  itemIds: string[],
-  editionIds: string[],
-  from: Pick<LockedBook, 'folder'>,
-  to: NewHome,
-): Promise<void> {
-  await moveItems(tx, moves, itemIds, from, to);
-  // (The new book isn't shared, so they aren't.)
-  await tx`
-    update derived_items i set shared_at = null, ${leaveOut(tx, editionIds, true)}
-    where i.id = any(${itemIds}::uuid[])`;
-}
-
-/** A person's notes in the book that these editions went out of aren't made from them any more. */
-export const leaveNotes = (tx: Tx, bookId: string, person: string, editionIds: string[]) => tx`
-  update derived_items i set ${leaveOut(tx, editionIds, false)}
-  where i.book_id = ${bookId}::uuid and i.owner_id = ${person}::uuid`;
-
 /**
  * Take editions out of a book into another one of `to.owner`'s, with their files and what was made for them. A
  * read-along with an edition that stays goes. Nothing of anyone else's leads to these editions any more: not their
@@ -215,7 +194,10 @@ export async function keepOwn(tx: Tx, moves: FileMoves, book: LockedBook): Promi
       select i.id from derived_items i
       where i.book_id = ${book.id}::uuid and i.owner_id = ${person}::uuid and not ${withFiles(tx)}`;
     const noteIds = notes.map((n) => n.id);
-    await takeNotes(tx, moves, noteIds, editions, book, to);
+    await moveItems(tx, moves, noteIds, book, to);
+    await tx`
+      update derived_items i set shared_at = null, ${leaveOut(tx, editions, true)}
+      where i.id = any(${noteIds}::uuid[])`;
 
     await tx`
       update cards c set book_id = ${to.id}::uuid,
@@ -258,7 +240,9 @@ export async function keepUnshared(
   if (!editions.length) return null;
   const to = await sameBookFor(tx, moves, book, person);
   await takeEditions(tx, moves, editions, book, to);
-  await leaveNotes(tx, book.id, person, editions);
+  await tx`
+    update derived_items i set ${leaveOut(tx, editions, false)}
+    where i.book_id = ${book.id}::uuid and i.owner_id = ${person}::uuid`;
   await tx`
     update cards c set source = c.source - 'locator' from decks d
     where d.id = c.deck_id and c.book_id = ${book.id}::uuid and d.owner_id = ${person}::uuid

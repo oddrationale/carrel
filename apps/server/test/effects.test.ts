@@ -3,7 +3,7 @@
  * the line in Recent changes, which is saved with the change or not at all. (The same through the agent tools:
  * agent-books.test.ts and agent-told.test.ts.)
  */
-import { API_LEVEL, API_LEVEL_HEADER, effectWords } from '@carrel/shared';
+import { API_LEVEL, API_LEVEL_HEADER, effectWords, type DerivedScope } from '@carrel/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { forPerson } from '../src/services/context.js';
 import {
@@ -312,36 +312,113 @@ describe('an edition that went to a book of its own', () => {
     await addTo(asOwner, id, 'more.epub', 'More');
     return id;
   };
-  const about = (title: string, scope: string | null, sources: string[]) =>
+  const about = (title: string, scope: DerivedScope, sources: string[]) =>
     createDerived(owner.ctx, library.book, {
       kind: 'summary',
       title,
-      scope: scope ? { editionId: scope } : { chapter: 'One' },
+      scope,
       sources,
       format: 'markdown',
       body: 'Made up.',
       provenance: { madeBy: 'owner' },
     });
-  const madeFrom = async (id: string) =>
-    (
-      await ctx.sql`select book_id, sources, scope->>'editionId' as scope from derived_items where id = ${id}::uuid`
-    )[0];
-  /** From before separating cleared it: a note about the edition, in the book it isn't in any more. */
+  /** What the API says about a note, and what is stored. */
+  const told = async (id: string) => {
+    const { bookId, scope, sources } = await getDerived(owner.ctx, id);
+    return { bookId, scope, sources };
+  };
+  const stored = async (id: string) =>
+    (await ctx.sql`select scope, sources from derived_items where id = ${id}::uuid`)[0];
+  /** A note that names the edition everywhere it can, in the book that it isn't in any more. */
   const leftover = async () => {
     const book = await apart();
-    const { id } = await about('Left behind', null, [library.ebook]);
+    const { id } = await about('Left behind', {}, [library.ebook]);
     await ctx.sql`update derived_items set sources = ${[library.extra, library.ebook]}::uuid[],
       scope = ${ctx.sql.json({ editionId: library.extra, start: { editionId: library.extra } })} where id = ${id}::uuid`;
     return { id, book };
   };
 
-  it('no note leads from one of the two books to the other', async () => {
+  it('no note leads from one of the two books to the other, until they are joined again', async () => {
     const { extra, ebook, book } = library;
-    const stays = await about('From both', null, [extra, ebook]);
-    const goes = await about('About the one', extra, [ebook, extra]);
+    const [atExtra, atEbook] = [
+      { editionId: extra, para: 3 },
+      { editionId: ebook, para: 5 },
+    ];
+    const one = { editionId: ebook, start: atExtra, end: atEbook, chapter: 'One' };
+    const two = { editionId: extra, start: atExtra, end: atEbook };
+    const stays = await about('About the one that stays', one, [extra, ebook]);
+    const goes = await about('About the one that goes', two, [ebook, extra]);
     const to = await apart();
-    expect(await madeFrom(stays.id)).toEqual({ book_id: book, sources: [ebook], scope: null });
-    expect(await madeFrom(goes.id)).toEqual({ book_id: to, sources: [extra], scope: extra });
+    expect(await told(stays.id)).toEqual({
+      bookId: book,
+      scope: { editionId: ebook, end: atEbook, chapter: 'One' },
+      sources: [ebook],
+    });
+    expect(await told(goes.id)).toEqual({
+      bookId: to,
+      scope: { editionId: extra, start: atExtra },
+      sources: [extra],
+    });
+    // Neither a new version nor a new name forgets the rest.
+    for (const { id } of [stays, goes]) {
+      await addDerivedVersion(owner.ctx, id, {
+        format: 'markdown',
+        body: 'Better.',
+        provenance: { madeBy: 'owner' },
+      });
+      await patchDerived(owner.ctx, id, { title: 'Better' });
+    }
+    await mergeBooks(owner.ctx, to, book);
+    expect(await told(stays.id)).toEqual({ bookId: book, scope: one, sources: [extra, ebook] });
+    expect(await told(goes.id)).toEqual({ bookId: book, scope: two, sources: [ebook, extra] });
+  });
+
+  it('goes with the notes that show only it, also when they name another one', async () => {
+    const { id } = await about('From both', {}, [library.extra, library.ebook]);
+    await apart();
+    const { id: to } = await separateEdition(owner.ctx, library.ebook);
+    expect(await told(id)).toEqual({ bookId: to, scope: {}, sources: [library.ebook] });
+  });
+
+  it('is removed with a note about it, but not with one that only begins or ends in it', async () => {
+    const { extra, ebook } = library;
+    const begins = { editionId: ebook, start: { editionId: extra }, end: { editionId: ebook } };
+    const note = await about('Begins in it', begins, [ebook]);
+    const gone = await about('About it', { editionId: extra, start: { editionId: ebook } }, []);
+    const { body } = await preview(extra);
+    expect(body.effects.lost.notes.map((n: { id: string }) => n.id)).toEqual([gone.id]);
+    expect((await remove(extra, body.mark)).status).toBe(200);
+    const left = { scope: { editionId: ebook, end: { editionId: ebook } }, sources: [ebook] };
+    expect(await told(note.id)).toMatchObject(left);
+    expect(await stored(note.id)).toEqual(left);
+    // What the API says it's about is what the next question names.
+    const next = (await preview(ebook)).body.effects.lost.notes;
+    expect(next.map((n: { id: string }) => n.id)).toContain(note.id);
+  });
+
+  it('a note names only editions of its book, however their ids are written', async () => {
+    const { extra, ebook, book } = library;
+    const loud = ebook.toUpperCase();
+    const at = { editionId: loud, start: { editionId: loud }, end: { editionId: loud } };
+    const quiet = { editionId: ebook, start: { editionId: ebook }, end: { editionId: ebook } };
+    const { id } = await about('Loud', at, [ebook]);
+    expect(await stored(id)).toEqual({ scope: quiet, sources: [ebook] });
+    // (One that was saved like that before.)
+    await ctx.sql`update derived_items set scope = ${ctx.sql.json(at)} where id = ${id}::uuid`;
+    expect(await told(id)).toEqual({ bookId: book, scope: quiet, sources: [ebook] });
+    expect((await preview(ebook)).body.effects.lost.notes).toContainEqual({
+      id,
+      title: 'Loud',
+      kind: 'summary',
+    });
+    await apart();
+    for (const elsewhere of [extra, 'nothing'])
+      for (const scope of [
+        { editionId: elsewhere },
+        { start: { editionId: elsewhere } },
+        { end: { editionId: elsewhere } },
+      ])
+        await expect(about('Elsewhere', scope, [])).rejects.toMatchObject({ code: 'bad_source' });
   });
 
   it('is removed without a note in the old book, also when that still names it', async () => {

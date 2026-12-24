@@ -26,6 +26,7 @@ import type {
   Edition,
   JobsResponse,
   LibraryCatalog,
+  LibraryPlacesResponse,
   LibraryHome,
   LoginRequest,
   ConfirmEmailCodeRequest,
@@ -495,6 +496,8 @@ export function createClient(opts: ClientOptions) {
 
     // Library
     libraryCatalog,
+    /** Where they were last in each book. (Servers from level 28.) */
+    libraryPlaces: () => get<LibraryPlacesResponse>('/library/places'),
     libraryHome: () => get<LibraryHome>('/library/home'),
     books: (query?: BooksQuery) => get<BooksResponse>('/books', query as Query),
     bookLetters: (query?: BookLettersQuery) =>

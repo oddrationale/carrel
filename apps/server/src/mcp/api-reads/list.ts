@@ -176,6 +176,8 @@ export const OPERATIONS: Record<string, Listed> = {
   downloadSkills: 'apps',
   // (Every book and shelf at once, for the copy the apps keep. Agents look with search_library.)
   getLibraryCatalog: 'apps',
+  // (Beside it. Agents get the place in a book with library_overview, search_library and get_book.)
+  listLibraryPlaces: 'apps',
   // (The MCP address and the skills, which a connected agent has. Any token may read it.)
   getConnectionInfo: 'apps',
 

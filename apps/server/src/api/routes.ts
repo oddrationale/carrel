@@ -25,6 +25,7 @@ import {
   JobsQuery,
   JobsResponse,
   LibraryCatalog,
+  LibraryPlacesResponse,
   LibraryHome,
   NeedsLookActionRequest,
   NeedsLookResponse,
@@ -91,6 +92,7 @@ import {
   editionToc,
   getEdition,
   libraryHome,
+  libraryPlaces,
   listBooks,
 } from '../services/books.js';
 import {
@@ -188,6 +190,22 @@ export function apiRoutes() {
       if (hasTag(c.req.header('if-none-match'), tag)) return c.body(null, 304);
       return c.json(catalog, 200);
     },
+  );
+
+  r.openapi(
+    route(READ, {
+      method: 'get',
+      path: '/library/places',
+      operationId: 'listLibraryPlaces',
+      summary: 'Get where this person was last in each book',
+      'x-carrel': { effect: 'read', idempotent: true },
+      tags: ['library'],
+      description:
+        'Their own places, in the books they see now, the last opened first. It goes with the catalog, to fill lists: ' +
+        'to open a book, ask for the place in its edition.',
+      responses: { 200: json(LibraryPlacesResponse), ...errors },
+    }),
+    async (c) => c.json({ items: await libraryPlaces(ctxOf(c)) }, 200),
   );
 
   r.openapi(

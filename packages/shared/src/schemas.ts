@@ -1053,6 +1053,18 @@ export const LibraryCatalog = z.object({
   shelves: z.array(CatalogShelf),
 });
 
+/**
+ * Addition (level 28): where a person was last in a book, as lists show it: in whichever of its editions that was. An
+ * excerpt, adaptation or companion only counts when they see nothing else of the book.
+ */
+export const LibraryPlace = BookProgressSummary.extend({
+  bookId: id,
+  /** Whether they have finished it, in any of those editions. */
+  finished: z.boolean(),
+});
+/** Of every book they see and have opened, the last opened first. To fill lists: a book opens with its own. */
+export const LibraryPlacesResponse = z.object({ items: z.array(LibraryPlace) });
+
 const shelfName = z.string().trim().min(1).max(200);
 export const CreateShelfRequest = z.object({
   name: shelfName,
@@ -1753,6 +1765,8 @@ export type ShelvesResponse = z.infer<typeof ShelvesResponse>;
 export type CatalogBook = z.infer<typeof CatalogBook>;
 export type CatalogShelf = z.infer<typeof CatalogShelf>;
 export type LibraryCatalog = z.infer<typeof LibraryCatalog>;
+export type LibraryPlace = z.infer<typeof LibraryPlace>;
+export type LibraryPlacesResponse = z.infer<typeof LibraryPlacesResponse>;
 export type CreateShelfRequest = z.infer<typeof CreateShelfRequest>;
 export type PatchShelfRequest = z.infer<typeof PatchShelfRequest>;
 export type MoveIntoBookRequest = z.input<typeof MoveIntoBookRequest>;

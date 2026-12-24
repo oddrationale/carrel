@@ -361,6 +361,8 @@ export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
   create_shelf: () => ({ args: { name: 'Mine' }, other: 'nothing' }),
   add_to_shelf: (l) => ({ args: { shelf_id: l.shelf, book_ids: [l.other] }, other: 'error' }),
   remove_from_shelf: (l) => ({ args: { shelf_id: l.shelf, book_ids: [l.book] }, other: 'error' }),
+  rename_shelf: (l) => ({ args: { shelf_id: l.shelf, name: 'Mine' }, other: 'error' }),
+  delete_shelf: (l) => ({ args: { shelf_id: l.shelf }, other: 'error' }),
   save_notes: (l) => ({
     args: { book_id: l.book, kind: 'summary', title: 'Mine', markdown: 'Mine' },
     other: 'error',

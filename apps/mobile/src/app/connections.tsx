@@ -46,6 +46,8 @@ export default function ConnectionsScreen() {
   const info = useConnections();
   const tokens = useAccessTokens();
   const activity = useTokenActivity();
+  /** A change whose lines after the first say what it takes to undo it: the books of a deleted shelf. */
+  const [details, setDetails] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [scope, setScope] = useState<TokenScope>('write');
@@ -175,20 +177,38 @@ export default function ConnectionsScreen() {
             {changes.slice(0, 30).map((a) => (
               <ListRow
                 key={a.id}
-                title={a.summary}
+                title={a.summary.split('\n')[0]!}
                 caption={[a.bookTitle, a.client ?? a.tokenName, ago(a.createdAt)]
                   .filter(Boolean)
                   .join(' · ')}
                 onPress={
                   a.bookId && a.bookTitle
                     ? () => router.push({ pathname: '/book/[id]', params: { id: a.bookId! } })
-                    : undefined
+                    : a.summary.includes('\n')
+                      ? () => setDetails(a.summary)
+                      : undefined
                 }
               />
             ))}
           </>
         )}
       </ScrollView>
+
+      <Sheet
+        visible={details !== null}
+        onClose={() => setDetails(null)}
+        title="What was on it"
+        note={details?.split('\n')[0]}
+      >
+        <ScrollView style={{ maxHeight: 420 }} contentContainerClassName="gap-3 px-6">
+          {details
+            ?.split('\n')
+            .slice(1)
+            .map((b, i) => (
+              <Text key={i}>{b}</Text>
+            ))}
+        </ScrollView>
+      </Sheet>
 
       <Sheet
         visible={open}

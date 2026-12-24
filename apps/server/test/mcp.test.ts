@@ -470,6 +470,64 @@ describe('writing over MCP', () => {
     expect(await ok(client, 'list_shelves')).toContain('Austen (0 books)');
   });
 
+  it('renames a shelf', async () => {
+    const shelf = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Navy' }))![1];
+    expect(await ok(client, 'rename_shelf', { shelf_id: shelf, name: ' The navy ' })).toBe(
+      'Renamed the shelf “Navy” to “The navy”.',
+    );
+    expect(await ok(client, 'list_shelves')).toContain(`The navy (0 books) · shelf_id: ${shelf}`);
+    const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
+    expect(items[0]).toMatchObject({
+      tool: 'rename_shelf',
+      summary: 'Renamed the shelf “Navy” to “The navy”',
+    });
+    expect((await tool(client, 'rename_shelf', { shelf_id: shelf, name: ' ' })).isError).toBe(true);
+  });
+
+  it('deletes a shelf, keeps its books, and says how to make it again', async () => {
+    const { tools } = await client.listTools();
+    const spec = tools.find((t) => t.name === 'delete_shelf')!;
+    expect(spec.annotations).toMatchObject({ destructiveHint: true });
+    expect(spec.description).toContain('wait for their yes');
+    const shelf = /shelf_id: (\S+)/.exec(
+      await ok(client, 'create_shelf', { name: 'Captains' }),
+    )![1];
+    await ok(client, 'add_to_shelf', { shelf_id: shelf, book_ids: [bookId] });
+
+    const said = await ok(client, 'delete_shelf', { shelf_id: shelf });
+    expect(said).toContain(
+      'Deleted the shelf “Captains”. The books that were on it are as they were.',
+    );
+    expect(said).toContain(`book_ids: ${bookId}`);
+    expect(await ok(client, 'list_shelves')).not.toContain('Captains');
+    expect((await call('GET', `/api/v1/books/${bookId}`)).status).toBe(200);
+    const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
+    expect(items[0]).toMatchObject({
+      tool: 'delete_shelf',
+      client: 'Codex',
+      summary: 'Deleted the shelf “Captains” with 1 book\n“Persuasion” by Jane Austen',
+    });
+    expect((await tool(client, 'delete_shelf', { shelf_id: shelf })).text).toBe('Shelf not found.');
+  });
+
+  it('keeps every book of a long shelf it deletes', async () => {
+    const shelf = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Long' }))![1]!;
+    const [me] = await ctx.sql`select owner_id from books where id = ${bookId}`;
+    const made = await ctx.sql`
+      insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, deleted_at)
+      select ${me!.owner_id}, 'A long enough title, number ' || n, lpad(n::text, 3, '0'), '', '', 'long-' || n, '#164838',
+        case when n = 60 then now() end from generate_series(1, 60) n returning id`;
+    await ctx.sql`insert into shelf_books (shelf_id, book_id)
+      select ${shelf}, id from books where id in ${ctx.sql(made.map((b) => b.id))}`;
+    await ok(client, 'delete_shelf', { shelf_id: shelf });
+    const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
+    const lines = items[0].summary.split('\n');
+    expect(lines[0]).toBe('Deleted the shelf “Long” with 59 books');
+    expect(lines).toHaveLength(61);
+    expect(lines[60]).toBe('“A long enough title, number 60” (in the trash)');
+    await ctx.sql`delete from books where id in ${ctx.sql(made.map((b) => b.id))}`;
+  });
+
   it('records what the agent changed', async () => {
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
     expect(items[items.length - 1]).toMatchObject({

@@ -13,9 +13,11 @@ import { bookDetail, getEdition, summariesByIds } from '../services/books.js';
 import {
   addToShelf,
   createShelf,
+  deleteShelf,
   listShelves,
   patchBook,
   removeFromShelf,
+  renameShelf,
 } from '../services/catalog.js';
 import {
   addDerivedVersion,
@@ -35,7 +37,7 @@ import {
 import { requestBackup } from '../services/backups.js';
 import { requestScan } from '../services/sources.js';
 import { addCard, cardsChanged, deckOfBook, patchCard } from '../services/study.js';
-import { signLink } from '../services/tokens.js';
+import { recordActivity, signLink } from '../services/tokens.js';
 import { discardUpload, getUpload } from '../services/uploads.js';
 import {
   appLink,
@@ -226,7 +228,8 @@ export function registerWriteTools(env: ToolEnv) {
     if (!s) throw notFound('Shelf not found.');
     return s.name;
   };
-  const shelfBooks = z.object({ shelf_id: uuid, book_ids: z.array(uuid).min(1).max(200) });
+  const shelfId = uuid.describe('A shelf_id from list_shelves');
+  const shelfBooks = z.object({ shelf_id: shelfId, book_ids: z.array(uuid).min(1).max(200) });
 
   writeTool(
     env,
@@ -271,6 +274,64 @@ export function registerWriteTools(env: ToolEnv) {
         a.book_ids.length === 1 ? a.book_ids[0] : undefined,
       );
       return `Took ${count(a.book_ids.length, 'book')} off “${name}”.`;
+    },
+  );
+
+  writeTool(
+    env,
+    'rename_shelf',
+    {
+      title: 'Rename a shelf',
+      description: 'Give one of the user’s shelves another name. Its books stay on it.',
+      input: z.object({ shelf_id: shelfId, name: z.string().trim().min(1).max(200) }),
+      annotations: { idempotentHint: true },
+    },
+    async (a) => {
+      const was = await shelfName(a.shelf_id);
+      const s = await renameShelf(ctx, a.shelf_id, a.name);
+      if (s.name === was) return `The shelf is already called “${s.name}”.`;
+      await noteChange(env, 'rename_shelf', `Renamed the shelf “${was}” to “${s.name}”`);
+      return `Renamed the shelf “${was}” to “${s.name}”.`;
+    },
+  );
+
+  writeTool(
+    env,
+    'delete_shelf',
+    {
+      title: 'Delete a shelf',
+      description:
+        'Delete one of the user’s shelves. The books on it stay in the library. ' +
+        'First tell the user the shelf’s name and how many books are on it (list_shelves has both), and wait for their yes. ' +
+        'To take some books off and keep the shelf, use remove_from_shelf.',
+      input: z.object({ shelf_id: shelfId }),
+      annotations: { destructiveHint: true },
+    },
+    async (a) => {
+      const { name, books } = await deleteShelf(ctx, a.shelf_id, (now, was) =>
+        recordActivity(now, who, {
+          tool: 'delete_shelf',
+          client: env.agent,
+          summary: `Deleted the shelf “${was.name}” with ${count(was.books.filter((b) => !b.trashed).length, 'book')}`,
+          details: was.books
+            .map((b) =>
+              `“${b.title}”${b.authors ? ` by ${b.authors}` : ''}${b.trashed ? ' (in the trash)' : ''}`.replace(
+                /\s+/g,
+                ' ',
+              ),
+            )
+            .join('\n'),
+        }),
+      );
+      return [
+        `Deleted the shelf “${name}”.${books.length ? ' The books that were on it are as they were.' : ''}`,
+        'Recent changes in the app (Settings, Connections) says what was on it.',
+        books.length
+          ? `To make it again: create_shelf, then add_to_shelf with book_ids: ${books.map((b) => b.id).join(', ')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
     },
   );
 

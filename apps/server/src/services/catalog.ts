@@ -198,9 +198,40 @@ export async function renameShelf(ctx: PersonCtx, id: string, name: string): Pro
   return (await listShelves(ctx)).find((s) => s.id === id)!;
 }
 
-export async function deleteShelf(ctx: PersonCtx, id: string): Promise<void> {
-  await seeShelf(ctx, id);
-  await ctx.sql`delete from shelves where id = ${id}::uuid`;
+export interface DeletedShelf {
+  name: string;
+  /** What the viewer sees of it, their own books in the trash too */
+  books: { id: string; title: string; authors: string | null; trashed: boolean }[];
+}
+
+/**
+ * Delete a shelf. Its books stay. `keep` is told what was on it before it's gone, in the same transaction: when it
+ * can't write that down, nothing is deleted.
+ */
+export async function deleteShelf(
+  ctx: PersonCtx,
+  id: string,
+  keep?: (now: PersonCtx, was: DeletedShelf) => Promise<void>,
+): Promise<DeletedShelf> {
+  return ctx.sql.begin(async (q) => {
+    const tx = q as unknown as postgres.Sql;
+    const now = { ...ctx, sql: tx };
+    await seeShelf(now, id);
+    // (Nobody can put a book on it until this is over.)
+    const [shelf] = await tx<{ name: string }[]>`
+      select name from shelves where id = ${id}::uuid for update`;
+    if (!shelf) throw notFound('Shelf not found.');
+    const books = await tx<DeletedShelf['books']>`
+      select b.id, b.title, b.deleted_at is not null as trashed,
+        (select string_agg(a.name, ', ' order by ba.position) from book_authors ba
+          join authors a on a.id = ba.author_id where ba.book_id = b.id) as authors
+      from shelf_books sb join books b on b.id = sb.book_id
+      where sb.shelf_id = ${id}::uuid and ${canSeeBook(now, 'b')} order by b.sort_title, b.id`;
+    const was = { name: shelf.name, books: [...books] };
+    await keep?.(now, was);
+    await tx`delete from shelves where id = ${id}::uuid`;
+    return was;
+  }) as Promise<DeletedShelf>;
 }
 
 export async function addToShelf(ctx: PersonCtx, shelfId: string, bookId: string): Promise<void> {

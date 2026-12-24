@@ -98,7 +98,8 @@ export function offsetAfter(
 
 /** `start`: how far down the page is when the first book is right under what stays at the top. */
 export const atOf = (offset: number, start: number): At =>
-  offset >= start
+  // (At the very top one hasn't gone anywhere, also where the books begin there.)
+  offset > 0 && offset >= start
     ? { y: offset - start, inBooks: true }
     : { y: Math.max(0, offset), inBooks: false };
 export const offsetOf = (at: At, start: number): number =>

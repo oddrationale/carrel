@@ -31,6 +31,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAway, useBookList, useHome, useLibraryLists, useShelfLists } from '@/api/library';
 import { useQueryKey, useRunsServer } from '@/api/queries';
+import { renewLibrary } from '@/api/renew';
 import { FilterButton, FilterChips } from '@/components/BookFilters';
 import { BookGrid, useStill } from '@/components/BookGrid';
 import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
@@ -51,7 +52,7 @@ import { Segmented } from '@/components/Segmented';
 import { addBooksTo, ShelfMenu, ShelfSeenBy } from '@/components/ShelfMenu';
 import { Text } from '@/components/Text';
 import { useLibraryView, useOffline } from '@/offline/hooks';
-import { TOP, type Left } from '@/offline/library-view';
+import { isTop, type Left } from '@/offline/library-view';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -133,13 +134,8 @@ function EmptyLibrary({ trash }: { trash: number | undefined }) {
   );
 }
 
-const BAR = 64;
-/** Under the bar's upper part, and the search field under it. */
-const TITLE = 52;
-const TUCK = 28;
+const TITLE = 56;
 const SEARCH = 64;
-/** So far down the title is in the bar, and the search field right under it. */
-const LIFT = TITLE - TUCK;
 
 /** What stays at the top: the name of the place, which opens the libraries, and the search field. */
 function LibraryTop({
@@ -161,32 +157,18 @@ function LibraryTop({
 }) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const moved = y.interpolate({
-    inputRange: [0, LIFT],
-    outputRange: [0, -LIFT],
-    extrapolate: 'clamp',
-  });
-  const lift = y.interpolate({ inputRange: [8, LIFT], outputRange: [0, 1], extrapolate: 'clamp' });
-  const sink = y.interpolate({ inputRange: [0, 16], outputRange: [1, 0], extrapolate: 'clamp' });
-  const chevron = (size: number) =>
-    onOpen ? <Icon name="chevronDown" size={size} color={colors['text-muted']} /> : null;
+  const line = y.interpolate({ inputRange: [0, 16], outputRange: [0, 1], extrapolate: 'clamp' });
   return (
-    <View pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
-      <Animated.View
-        style={{
-          backgroundColor: colors.bg,
-          paddingTop: insets.top + BAR - TUCK,
-          transform: [{ translateY: moved }],
-        }}
-      >
-        <Animated.View style={{ height: TITLE, opacity: sink, marginRight: actions ? 56 : 0 }}>
+    <View className="absolute left-0 right-0 top-0 bg-bg" style={{ paddingTop: insets.top }}>
+      <View className="flex-row items-center pr-1" style={{ height: TITLE }}>
+        <View className="min-w-0 flex-1">
           <Pressable
             accessibilityRole={onOpen ? 'button' : 'header'}
             accessibilityLabel={name}
             accessibilityHint={onOpen && 'Shows your libraries and shelves'}
             disabled={!onOpen}
             onPress={onOpen}
-            className="flex-row items-center gap-2 self-start px-4"
+            className="min-h-12 flex-row items-center gap-2 self-start px-4"
           >
             <Text
               variant="display"
@@ -196,32 +178,13 @@ function LibraryTop({
             >
               {name}
             </Text>
-            {chevron(24)}
+            {onOpen ? <Icon name="chevronDown" size={24} color={colors['text-muted']} /> : null}
           </Pressable>
-        </Animated.View>
-        <View style={{ height: SEARCH }}>{children}</View>
-        <Animated.View className="h-px bg-border" style={{ opacity: lift, marginTop: -1 }} />
-      </Animated.View>
-      <View
-        pointerEvents="box-none"
-        className="absolute left-0 right-0 flex-row items-center px-1"
-        style={{ top: insets.top, height: BAR }}
-      >
-        <Animated.View
-          style={{ flex: 1, opacity: lift }}
-          // (The large one says it.)
-          importantForAccessibility="no-hide-descendants"
-          pointerEvents="none"
-        >
-          <View className="ml-3 flex-row items-center gap-1.5">
-            <Text variant="bar-title" numberOfLines={1} className="shrink">
-              {name}
-            </Text>
-            {chevron(20)}
-          </View>
-        </Animated.View>
+        </View>
         {actions}
       </View>
+      <View style={{ height: SEARCH }}>{children}</View>
+      <Animated.View className="h-px bg-border" style={{ opacity: line, marginTop: -1 }} />
     </View>
   );
 }
@@ -255,20 +218,14 @@ function Library() {
   // ----- Where one is
   /** Where one came from since Carrel was opened, for Back. */
   const [trail, setTrail] = useState<Left[]>([]);
-  /** How far down one was when the search began. */
-  const beforeSearch = useRef(TOP);
-  const go = (next: LibrarySearch, at = TOP) => {
-    beforeSearch.current = TOP;
-    set({ search: next, at });
-  };
   /** Another place. The filters are of the one that is left. */
   const goTo = (to: LibrarySearch) => {
     if (sameView(search, to)) return;
     const left = { search, at: phone.view.now.at };
     setTrail((t) => [...t.slice(-9), left]);
-    go(to);
+    phone.view.go(to);
   };
-  const change = (next: LibrarySearch) => set({ search: next });
+  const change = phone.view.narrow;
   const place = placeOf(search, libraries);
   const shelf = place.kind === 'shelf' ? place.id : undefined;
   const thisShelf = shelf ? allShelves(shelves.data).find((s) => s.id === shelf) : undefined;
@@ -276,7 +233,8 @@ function Library() {
   const whose = shelf || !two ? undefined : search.whose;
   const [libraryOpen, setLibraryOpen] = useState(false);
 
-  // Carrel doesn't open on a shelf that has been deleted since, nor on a search that has nobody to ask.
+  // Carrel doesn't open on a shelf that has been deleted since. Nor on a search that has nobody to ask: that is
+  // offered again when it can be answered.
   const [opened, setOpened] = useState<LibrarySearch | undefined>(() =>
     isFrontPage(search) && !view.at.inBooks ? undefined : search,
   );
@@ -284,12 +242,9 @@ function Library() {
   if (opened && opened !== search) setOpened(undefined);
   useEffect(() => {
     if (!opened) return;
-    if (shelfGone) go({});
-    else if (opened.q && away) {
-      setText('');
-      go({ ...opened, q: undefined, in: undefined });
-    }
-  }, [opened, shelfGone, away]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (shelfGone) phone.view.go({});
+    else if (opened.q && away) phone.view.postpone();
+  }, [opened, shelfGone, away, phone]);
 
   const others = data?.hasOtherPeople;
   useEffect(() => {
@@ -297,30 +252,7 @@ function Library() {
   }, [others, phone, set]);
 
   // ----- Searching
-  const [text, setText] = useState(search.q ?? '');
-  const searchFor = useCallback(
-    (words: string) => {
-      const { q: before, in: reach, ...rest } = phone.view.now.search;
-      if (words === (before ?? '')) return;
-      set(
-        words
-          ? { search: { ...rest, in: reach, q: words }, at: TOP }
-          : { search: rest, at: beforeSearch.current },
-      );
-    },
-    [phone, set],
-  );
-  const type = (next: string) => {
-    // (Not later: the books go with the first letter.)
-    if (next.trim() && !text.trim()) beforeSearch.current = phone.view.now.at;
-    setText(next);
-    // (At once: the books are back with it.)
-    if (!next.trim()) searchFor('');
-  };
-  useEffect(() => {
-    const timer = setTimeout(() => searchFor(text.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [text, searchFor]);
+  const { text } = view;
   const q = text.trim() ? (search.q ?? '') : '';
 
   const library = shelf
@@ -377,16 +309,21 @@ function Library() {
         ? { sharedBy: search.by }
         : {}),
   };
-  const asked = useBookList(query, !!data);
+  // When Carrel opens at the top of the front page, that is drawn first, and the books below it right after.
+  const [topFirst, setTopFirst] = useState(isFrontPage(search) && isTop(view.at));
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setTopFirst(false));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const asked = useBookList(query, !!data && !topFirst);
   const { list: books, setMoving } = useStill(asked);
 
   const back = () => {
-    if (text) return type('');
+    if (text) return phone.view.type('');
     const last = trail.at(-1);
     if (!last) return;
     setTrail(trail.slice(0, -1));
-    go(last.search, last.at);
-    setText(last.search.q ?? '');
+    phone.view.go(last.search, last.at);
   };
   const goesBack = !!text || trail.length > 0;
   const latest = useRef(back);
@@ -407,10 +344,7 @@ function Library() {
 
   const refresh = () => {
     phone.catalog.refreshNow();
-    return Promise.all([
-      qc.invalidateQueries({ queryKey: [key, 'library-home'] }),
-      qc.invalidateQueries({ queryKey: [key, 'search'] }),
-    ]);
+    return renewLibrary(qc, key);
   };
 
   const chips =
@@ -427,6 +361,18 @@ function Library() {
         ) : null}
         <Chip label="Authors" onPress={() => router.push('/authors')} />
       </ScrollView>
+    ) : null;
+
+  const { unanswered } = view;
+  const again =
+    unanswered && !away ? (
+      <View className="flex-row px-4 pb-3">
+        <Chip
+          icon="search"
+          label={`Search for “${unanswered.q}”`}
+          onPress={() => phone.view.go({ ...search, ...unanswered })}
+        />
+      </View>
     ) : null;
 
   let header: ReactElement;
@@ -487,6 +433,7 @@ function Library() {
     header = (
       <>
         <HelpedNote />
+        {again}
         {chips}
         <EmptyLibrary trash={data.trashCount} />
       </>
@@ -507,6 +454,7 @@ function Library() {
     header = (
       <>
         <HelpedNote />
+        {again}
         {chips}
         {home.isError && !lists && onPhone ? (
           <Text variant="caption" muted className="px-4 pt-2" accessibilityLiveRegion="polite">
@@ -574,7 +522,7 @@ function Library() {
         {lists ? <FilterChips search={search} onChange={change} /> : null}
         {books.failed ? (
           <BooksNotLoaded onAgain={books.tryAgain} />
-        ) : books.total == null ? (
+        ) : books.total == null && !topFirst ? (
           <ActivityIndicator className="pt-10" />
         ) : null}
       </>
@@ -585,7 +533,7 @@ function Library() {
     opened && !text && !selecting && data?.continue[0] ? (
       <ContinueLine book={data.continue[0]} onDismiss={() => setOpened(undefined)} />
     ) : null;
-  const pinned = insets.top + BAR + SEARCH;
+  const pinned = insets.top + TITLE + SEARCH;
 
   return (
     <View className="flex-1 bg-bg">
@@ -626,7 +574,7 @@ function Library() {
             )
           }
           y={y}
-          top={pinned + LIFT}
+          top={pinned}
           pinned={pinned}
           opensAt={view.at}
           onAt={phone.view.scrolled}
@@ -647,13 +595,17 @@ function Library() {
                 shelf={thisShelf}
                 onDeleted={() => {
                   setTrail((t) => t.filter((left) => left.search.shelf !== shelf));
-                  go({});
+                  phone.view.go({});
                 }}
               />
             ) : undefined
           }
         >
-          <SearchField value={text} onChange={type} placeholder="Search books, authors and text" />
+          <SearchField
+            value={text}
+            onChange={phone.view.type}
+            placeholder="Search books, authors and text"
+          />
         </LibraryTop>
       </View>
       {shows ? <BooksMissing books={books} /> : null}
@@ -681,7 +633,6 @@ function Library() {
         onClose={() => setLibraryOpen(false)}
         onGo={(to) => {
           setLibraryOpen(false);
-          setText('');
           goTo(to);
         }}
       />

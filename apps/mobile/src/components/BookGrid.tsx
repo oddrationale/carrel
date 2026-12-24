@@ -20,7 +20,7 @@ import {
 
 import type { BookList } from '@/api/library';
 import { atOf, offsetAfter, offsetInLayout, offsetOf } from '@/offline/library';
-import type { At, Layout } from '@/offline/library-view';
+import { isTop, type At, type Layout } from '@/offline/library-view';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { useBookSelection } from './BookSelection';
@@ -113,7 +113,7 @@ export function BookGrid({
   }, []);
 
   // Where one left off, as soon as the page is long enough for it. (Someone who starts to look around stays.)
-  const [opening, setOpening] = useState(opensAt?.y ? opensAt : null);
+  const [opening, setOpening] = useState(opensAt && !isTop(opensAt) ? opensAt : null);
   const content = useRef(0);
   const open = useCallback(() => {
     if (!opening || above === null || !height) return;

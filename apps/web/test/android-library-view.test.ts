@@ -1,6 +1,8 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { renewLibrary } from '../../mobile/src/api/renew';
 import { atOf, offsetInLayout, offsetOf } from '../../mobile/src/offline/library';
-import { TOP, type LibraryView } from '../../mobile/src/offline/library-view';
+import { isTop, TOP, type LibraryView } from '../../mobile/src/offline/library-view';
 import { openPhone } from '../../mobile/src/offline/phone';
 import { SmallFile } from '../../mobile/src/offline/small-file';
 import { folderDisk, type FolderDisk } from './folder-disk';
@@ -27,7 +29,8 @@ describe('how someone looks at their library', () => {
   it('begins on the front page, and stays where it was left', () => {
     const first = phoneOf(ada);
     expect(first.view.now).toMatchObject({ search: {}, at: TOP, layout: 'gallery', sort: 'title' });
-    first.view.set({ search: { shelf, has: 'ebook', by: undefined }, layout: 'list' });
+    first.view.go({ shelf, has: 'ebook', by: undefined });
+    first.view.set({ layout: 'list' });
     first.view.set({ sort: 'added', others: true, folded: ['mine'] });
     first.view.scrolled({ y: 1234, inBooks: true });
     first.close();
@@ -38,18 +41,20 @@ describe('how someone looks at their library', () => {
       layout: 'list',
       sort: 'added',
       others: true,
+      unanswered: null,
       folded: ['mine'],
       opened: [],
+      text: '',
       visit: 0,
     });
   });
 
   it('is each person’s own, and goes when they sign out', () => {
     const first = phoneOf(ada);
-    first.view.set({ search: { q: 'something of Ada’s' } });
+    first.view.go({ q: 'something of Ada’s' });
     first.close();
     const second = phoneOf(sam);
-    expect(second.view.now.search).toEqual({});
+    expect(second.view.now).toMatchObject({ search: {}, text: '' });
     second.view.set({ layout: 'list' });
     second.view.flush();
     expect(new Set(kept().map((f) => f.split('/')[1]))).toEqual(new Set([ada, sam]));
@@ -80,9 +85,9 @@ describe('how someone looks at their library', () => {
 
   it('says when one is put somewhere, but not for a filter or a finger', () => {
     const { view } = phoneOf(ada);
-    view.set({ search: { shelf }, at: { y: 90, inBooks: true } });
+    view.go({ shelf }, { y: 90, inBooks: true });
     expect(view.now).toMatchObject({ visit: 1, at: { y: 90 } });
-    view.set({ search: { shelf, has: 'pdf' } });
+    view.narrow({ shelf, has: 'pdf' });
     view.scrolled({ y: 95, inBooks: true });
     expect(view.now).toMatchObject({ visit: 1, at: { y: 95 } });
   });
@@ -121,6 +126,35 @@ describe('how someone looks at their library', () => {
     expect(kept()).toEqual([]);
   });
 
+  it('stays at the first book, which isn’t the top of the page', () => {
+    const first = phoneOf(ada);
+    first.view.scrolled({ y: 0, inBooks: true });
+    first.close();
+    const { at } = phoneOf(ada).view.now;
+    expect(at).toEqual({ y: 0, inBooks: true });
+    expect(isTop(at)).toBe(false);
+    expect(isTop(TOP)).toBe(true);
+    expect(isTop({ y: 1, inBooks: false })).toBe(false);
+  });
+
+  it('keeps the words of a search that couldn’t be asked', () => {
+    const first = phoneOf(ada);
+    first.view.go({ shelf, q: 'whale', in: 'all' });
+    first.view.postpone();
+    expect(first.view.now.text).toBe('');
+    first.close();
+    const { view } = phoneOf(ada);
+    const unanswered = { q: 'whale', in: 'all' as const };
+    expect(view.now).toMatchObject({ search: { shelf }, text: '', unanswered });
+    view.go({ ...view.now.search, ...unanswered });
+    expect(view.now).toMatchObject({ search: { shelf, ...unanswered }, text: 'whale' });
+    expect(view.now.unanswered).toBeNull();
+    // Nor are they offered any more once one has gone elsewhere.
+    view.postpone();
+    view.go({ whose: 'mine' });
+    expect(view.now.unanswered).toBeNull();
+  });
+
   it('takes only what it knows from a file, whichever version wrote it', () => {
     const write = (value: unknown) => new SmallFile(disk, `view/${ada}/library`).write(value);
     write({
@@ -129,6 +163,7 @@ describe('how someone looks at their library', () => {
       layout: 'shelf',
       sort: 'size',
       others: 'yes',
+      unanswered: { in: 'all' },
       folded: [1, 'mine'],
       opened: 'all',
     });
@@ -138,12 +173,104 @@ describe('how someone looks at their library', () => {
       layout: 'gallery',
       sort: 'title',
       others: false,
+      unanswered: null,
       folded: ['mine'],
       opened: [],
+      text: '',
       visit: 0,
     });
     write({ search: null, at: null });
     expect(phoneOf(ada).view.now).toMatchObject({ search: {}, at: TOP });
+  });
+});
+
+describe('the search field', () => {
+  const down = { y: 700, inBooks: true };
+  /** What is typed and what is searched for say the same. */
+  const agree = ({ text, search }: LibraryView) => text.trim() === (search.q ?? '');
+
+  it('asks a moment after the last letter, and goes back to where one was', async () => {
+    const { view } = phoneOf(ada);
+    view.go({ shelf, has: 'pdf' }, down);
+    view.type('wh');
+    // (The books are gone from the screen at once, and with them how far down.)
+    view.scrolled(TOP);
+    await vi.advanceTimersByTimeAsync(200);
+    view.type('whale ');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(view.now.search.q).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(view.now).toMatchObject({ search: { shelf, has: 'pdf', q: 'whale' }, text: 'whale ' });
+    view.narrow({ ...view.now.search, in: 'all', has: undefined });
+    expect(view.now.search).toEqual({ shelf, q: 'whale', in: 'all' });
+    view.type('');
+    expect(view.now).toMatchObject({ search: { shelf }, text: '', at: down });
+    expect(view.now.search).toEqual({ shelf });
+  });
+
+  it('never says anything else than the search, whichever way one leaves it', async () => {
+    for (const asked of [true, false])
+      for (const [way, leave] of Object.entries({
+        cleared: (view) => view.type(''),
+        'another place, or a shelf that is gone': (view) => view.go({}),
+        'back to another search': (view) => view.go({ q: 'sea' }, down),
+        'no connection': (view) => view.postpone(),
+      } satisfies Record<string, (view: ReturnType<typeof phoneOf>['view']) => void>)) {
+        const { view } = phoneOf(ada);
+        view.go({ shelf });
+        view.type('whale');
+        if (asked) await vi.advanceTimersByTimeAsync(250);
+        leave(view);
+        // (Nothing that was still to be asked comes after it.)
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(agree(view.now), `${way}, ${asked ? 'asked' : 'not asked yet'}`).toBe(true);
+        view.go({});
+      }
+  });
+
+  it('has the words of a search that was left open, and those of nobody else', () => {
+    const first = phoneOf(ada);
+    first.view.go({ q: 'whale' });
+    first.close();
+    const again = phoneOf(ada);
+    expect(again.view.now.text).toBe('whale');
+    again.signOut();
+    expect(phoneOf(sam).view.now.text).toBe('');
+    expect(phoneOf(ada).view.now).toMatchObject({ search: {}, text: '' });
+  });
+});
+
+describe('pulling to refresh', () => {
+  it('asks again for the books that came from the server, also those that couldn’t be loaded', async () => {
+    vi.useRealTimers();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const asked: string[] = [];
+    let fails = true;
+    const watch = (what: string[]) =>
+      new QueryObserver(qc, {
+        queryKey: ['me', ...what],
+        queryFn: async () => {
+          asked.push(what.join(' '));
+          if (fails) throw new Error('no');
+          return what;
+        },
+      }).subscribe(() => {});
+    const all = [
+      ['library-home'],
+      ['books', 'page'],
+      ['books', 'letters'],
+      ['shelves'],
+      ['search'],
+    ];
+    const stops = [...all, ['settings']].map(watch);
+    await vi.waitFor(() => expect(qc.isFetching()).toBe(0));
+    fails = false;
+    asked.length = 0;
+    await renewLibrary(qc, 'me');
+    expect(asked.sort()).toEqual(all.map((what) => what.join(' ')).sort());
+    expect(qc.getQueryData(['me', 'books', 'page'])).toEqual(['books', 'page']);
+    for (const stop of stops) stop();
+    qc.clear();
   });
 });
 
@@ -157,6 +284,8 @@ describe('how far down', () => {
     expect(atOf(120, 300)).toEqual({ y: 120, inBooks: false });
     expect(offsetOf({ y: 120, inBooks: false }, 300)).toBe(120);
     expect(offsetOf({ y: 280, inBooks: false }, 100)).toBe(100);
+    // Nothing above yet: whoever is at the top stays there when it comes.
+    expect(atOf(0, 0)).toEqual(TOP);
     // (Pulled down past the top.)
     expect(atOf(-30, 300)).toEqual(TOP);
   });

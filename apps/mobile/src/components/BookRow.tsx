@@ -7,7 +7,7 @@ import { authorLine } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { useBookPress } from './BookSelection';
-import { hereLine } from './BookTile';
+import { hereLine, PhoneSign } from './BookTile';
 import { CheckBox } from './CheckBox';
 import { Cover } from './Cover';
 import { Text } from './Text';
@@ -27,14 +27,13 @@ export const BookRow = memo(function BookRow({
   const cover = useListCover(book);
   const { colors } = useTheme();
   const { active, checked, here, props } = useBookPress(book, selectable, onPress);
-  // (With a line of its own it is about something else.)
-  const line =
-    caption ??
-    [hereLine(here), authorLine(book.authors), sharedLine(book)].filter(Boolean).join(' · ');
+  const line = caption ?? [authorLine(book.authors), sharedLine(book)].filter(Boolean).join(' · ');
   return (
     <Pressable
       {...props}
-      accessibilityLabel={[book.title, line].filter(Boolean).join(', ')}
+      accessibilityLabel={[book.title, line, caption === undefined && hereLine(here)]
+        .filter(Boolean)
+        .join(', ')}
       android_ripple={{ color: colors['surface-2'] }}
       className="min-h-18 flex-row items-center gap-4 px-4 py-2"
     >
@@ -59,6 +58,8 @@ export const BookRow = memo(function BookRow({
           {line}
         </Text>
       </View>
+      {/* (With a line of its own it is about something else.) */}
+      {here && !active && caption === undefined ? <PhoneSign /> : null}
     </Pressable>
   );
 });

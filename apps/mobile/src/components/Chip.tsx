@@ -39,7 +39,7 @@ export function Chip({
       }}
     >
       {icon ? <Icon name={icon} size={18} color={colors.text} /> : null}
-      <Text variant="caption" style={{ fontWeight: '500' }}>
+      <Text variant="caption" className="shrink" numberOfLines={1} style={{ fontWeight: '500' }}>
         {label}
       </Text>
       {closes ? <Icon name="close" size={16} color={colors.text} /> : null}

@@ -154,7 +154,7 @@ export function useBookList(query: Omit<BookLettersQuery, 'q'>, ready: boolean):
   const known = lists && (query.sort !== 'opened' || state.reachable === false) ? lists : null;
   const asked = useAskedBookList(query, ready && !known);
   const own = useMemo((): BookList | null => {
-    if (!known) return null;
+    if (!known || !ready) return null;
     const openedAt = (id: string) => {
       const place = here?.get(id);
       return place && Date.parse(place.updatedAt);
@@ -177,8 +177,8 @@ export function useBookList(query: Omit<BookLettersQuery, 'q'>, ready: boolean):
       onShown: () => {},
       all: () => Promise.resolve(items),
     };
-  }, [known, here, scope]);
-  return ready && own ? own : asked;
+  }, [known, here, scope, ready]);
+  return own ?? asked;
 }
 
 const FIRST_PAGE = [0];

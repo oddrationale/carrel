@@ -28,6 +28,10 @@ const book = (id) => ({
   addedAt: '2026-01-01',
   needsLook: false,
 });
+const passageBooks = Array.from({ length: 43 }, (_, i) => ({
+  ...book(`passage-${i + 1}`),
+  title: `Passage book ${i + 1}`,
+}));
 const { strToU8, zipSync } = createRequire(new URL('../../server/package.json', import.meta.url))(
   'fflate',
 );
@@ -115,6 +119,29 @@ const server = createServer(async (req, res) => {
     if (path === '/api/v1/library/home')
       return json({ continue: [], recentlyAdded: [book(id)], total: 1, needsLookCount: 0 });
     if (path === '/api/v1/books') return json({ items: [book(id)], total: 1 });
+    if (path === '/api/v1/search') {
+      const bookId = url.searchParams.get('bookId');
+      const offset = Number(url.searchParams.get('passageBooksOffset') ?? 0);
+      const matches = bookId ? passageBooks.filter((book) => book.id === bookId) : passageBooks;
+      return json({
+        books: [],
+        passages: bookId
+          ? [
+              {
+                bookId,
+                bookTitle: matches[0].title,
+                editionId: 'epub',
+                href: 'a.xhtml',
+                chapterLabel: 'The shore',
+                snippet: 'An invented <mark>shore</mark>.',
+                para: 1,
+              },
+            ]
+          : [],
+        passageTotalsByBook: matches.map((book) => ({ bookId: book.id, total: 1 })),
+        passageBooks: matches.slice(offset, offset + 20),
+      });
+    }
     if (path === '/api/v1/books/first')
       return json({
         ...book(id),
@@ -336,6 +363,34 @@ try {
   assert.equal(await location(), before);
   await chapter(openBook, 'Your saved chapter');
   await openBook.context().close();
+
+  requests.length = 0;
+  const search = await open('first');
+  await search.goto(origin + '/?q=shore');
+  const bookLink = (number) => search.locator(`a[href="/books/passage-${number}"]`);
+  const showMore = search.getByRole('button', { name: 'Show more books' });
+  await bookLink(20).waitFor();
+  assert.equal(await bookLink(21).count(), 0);
+  await showMore.click();
+  await bookLink(40).waitFor();
+  assert.equal(await bookLink(41).count(), 0);
+  await showMore.click();
+  await bookLink(43).waitFor();
+  assert.equal(await showMore.count(), 0);
+  assert.ok(!requests.some(({ path }) => path.startsWith('/api/v1/books/passage-')));
+  const urls = () =>
+    requests
+      .filter(({ path }) => path === '/api/v1/search')
+      .map(({ search }) => new URLSearchParams(search));
+  assert.deepEqual(
+    urls().map((query) => query.get('passageBooksOffset')),
+    ['0', '20', '40'],
+  );
+  assert.ok(urls().every((query) => !query.has('bookId')));
+  await bookLink(43).locator('..').getByRole('button', { name: 'Show passages' }).click();
+  await search.getByText('An invented shore.', { exact: false }).waitFor();
+  assert.equal(urls().at(-1)?.get('bookId'), 'passage-43');
+  await search.context().close();
 } finally {
   holdMe = undefined;
   await browser.close();

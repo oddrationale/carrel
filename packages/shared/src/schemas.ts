@@ -370,10 +370,14 @@ export const Passage = z.object({
   audioMs: z.number().optional(),
 });
 
+export const PASSAGE_BOOK_PAGE_SIZE = 20;
+
 export const SearchResult = z.object({
   books: z.array(BookSummary),
   passages: z.array(Passage),
   passageTotalsByBook: z.array(z.object({ bookId: z.string(), total: z.number() })),
+  /** When requested, summaries for one page of books with matching passages. */
+  passageBooks: z.array(BookSummary).optional(),
 });
 
 export const SourceKind = z.enum(['folder', 'calibre', 'libation']);
@@ -916,6 +920,8 @@ export const SearchQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   /** Addition: passage offset for "Show all N passages" paging */
   offset: z.coerce.number().int().min(0).optional(),
+  /** Zero-based offset into passage books, in preview order then by hit count. */
+  passageBooksOffset: z.coerce.number().int().min(0).optional(),
   /** Addition: "true" also returns transcript passages (they carry `audioMs`). */
   transcripts: z.enum(['true', 'false']).optional(),
 });

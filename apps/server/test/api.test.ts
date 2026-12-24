@@ -9,7 +9,7 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
 import { strToU8, zipSync } from 'fflate';
-import { API_LEVEL, MIN_APP_API_LEVEL } from '@carrel/shared';
+import { API_LEVEL, MIN_APP_API_LEVEL, PASSAGE_BOOK_PAGE_SIZE, SearchResult } from '@carrel/shared';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
@@ -601,5 +601,39 @@ describe('API smoke test', () => {
     expect(ids).toEqual([recent]);
     expect(ids).not.toContain(old);
     expect((await call('DELETE', '/api/v1/trash')).json).toEqual({ ok: true, deleted: 1 });
+  });
+
+  it('pages passage books and keeps exact counts for every matching book', async () => {
+    await ctx.sql`
+      with made as (
+        insert into books (owner_id, title, sort_title, norm_title, folder, cover_color)
+        select (select id from users where role = 'owner'), 'Fixture ' || i, 'Fixture ' || i,
+               'fixture ' || i, 'Test/Fixture/' || i, '#333'
+        from generate_series(1, 23) i returning id, title
+      ), ebooks as (
+        insert into editions (book_id, kind, format, title, content_hash)
+        select id, 'ebook', 'epub', title, id::text from made returning id, title
+      )
+      insert into text_segments (edition_id, spine_index, spine_href, para, chapter_label, text)
+      select e.id, 0, 'chapter.xhtml', p, 'Chapter', 'A spectroscope in an invented story.'
+      from ebooks e, generate_series(1, 100 + substring(e.title from '[0-9]+$')::int) p`;
+    const url = '/api/v1/search?q=spectroscope&limit=4';
+    const legacy = SearchResult.parse((await call('GET', url)).json);
+    const first = SearchResult.parse((await call('GET', url + '&passageBooksOffset=0')).json);
+    const next = SearchResult.parse(
+      (await call('GET', url + `&passageBooksOffset=${PASSAGE_BOOK_PAGE_SIZE}`)).json,
+    );
+    expect(legacy.passageBooks).toBeUndefined();
+    expect(first.passages).toEqual(legacy.passages);
+    expect(next.passages).toEqual(legacy.passages);
+    expect(first.passageTotalsByBook).toEqual(legacy.passageTotalsByBook);
+    expect(next.passageTotalsByBook).toEqual(legacy.passageTotalsByBook);
+    expect(first.passageTotalsByBook.reduce((sum, book) => sum + book.total, 0)).toBe(2576);
+    expect(first.passageBooks).toHaveLength(PASSAGE_BOOK_PAGE_SIZE);
+    expect(first.passageBooks?.[0]?.id).toBe(first.passages[0]?.bookId);
+    expect(next.passageBooks).toHaveLength(3);
+    expect(new Set([...first.passageBooks!, ...next.passageBooks!].map((b) => b.id))).toEqual(
+      new Set(legacy.passageTotalsByBook.map((b) => b.bookId)),
+    );
   });
 });

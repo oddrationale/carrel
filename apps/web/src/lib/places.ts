@@ -19,45 +19,38 @@ function read(key: string): UnsavedPlace | null {
   }
 }
 
-function kept(): [key: string, place: UnsavedPlace][] {
+function kept(): UnsavedPlace[] {
   try {
     return Object.keys(localStorage)
       .filter((key) => key.startsWith(PREFIX))
-      .map((key) => [key, read(key)] as const)
-      .filter((entry): entry is [string, UnsavedPlace] => entry[1] !== null);
+      .map(read)
+      .filter((place) => place !== null);
   } catch {
     return [];
   }
 }
 
-/** Those of this person for this edition from up to then, except the one with this key. */
-function clean({ userId, body }: UnsavedPlace, but?: string) {
-  for (const [key, place] of kept())
-    if (
-      key !== but &&
-      place.userId === userId &&
-      place.body.locator.editionId === body.locator.editionId &&
-      place.body.clientUpdatedAt <= body.clientUpdatedAt
-    )
-      localStorage.removeItem(key);
-}
+const keyOf = ({ body }: UnsavedPlace) =>
+  `${PREFIX}${body.locator.editionId}.${body.clientUpdatedAt}`;
 
-/**
- * Other tabs use it too, and nothing can be read and replaced in one go. So nothing is replaced: each place
- * has a key of its own, with its time, and older ones are taken away.
- */
+/** Other tabs use it too, and nothing can be read and replaced in one go. So each place has a key of its own. */
 const store: PlaceStore = {
-  all: () => kept().map(([, place]) => place),
-  set(place) {
-    const key = `${PREFIX}${place.body.locator.editionId}.${place.body.clientUpdatedAt}`;
+  all: kept,
+  add(place) {
     try {
-      localStorage.setItem(key, JSON.stringify(place));
+      localStorage.setItem(keyOf(place), JSON.stringify(place));
     } catch {
-      return; // no room, or not allowed: it is only kept while the page is open
+      // No room, or not allowed: it is only kept while the page is open.
     }
-    clean(place, key);
   },
-  remove: (place) => clean(place),
+  remove(place) {
+    const key = keyOf(place);
+    try {
+      if (read(key)?.userId === place.userId) localStorage.removeItem(key);
+    } catch {
+      /* not allowed */
+    }
+  },
 };
 
 const sender = apiWith(() => ({ signal: AbortSignal.timeout(15_000) }));

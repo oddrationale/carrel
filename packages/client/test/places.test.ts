@@ -22,16 +22,6 @@ const wait = (seconds: number) =>
 /** What stays on a device, whatever happens to the app. */
 function device() {
   const kept: UnsavedPlace[] = [];
-  const remove = (p: UnsavedPlace, but?: UnsavedPlace) => {
-    for (const other of kept.slice())
-      if (
-        other !== but &&
-        other.userId === p.userId &&
-        other.body.locator.editionId === p.body.locator.editionId &&
-        other.body.clientUpdatedAt <= p.body.clientUpdatedAt
-      )
-        kept.splice(kept.indexOf(other), 1);
-  };
   return {
     kept,
     /** What its own clock shows is this wrong, in seconds. */
@@ -40,12 +30,16 @@ function device() {
     slept: 0,
     store: {
       all: () => structuredClone(kept),
-      set(p: UnsavedPlace) {
-        const copy = structuredClone(p);
-        kept.push(copy);
-        remove(copy, copy);
+      add: (p: UnsavedPlace) => void kept.push(structuredClone(p)),
+      remove(p: UnsavedPlace) {
+        const at = kept.findIndex(
+          (other) =>
+            other.userId === p.userId &&
+            other.body.locator.editionId === p.body.locator.editionId &&
+            other.body.clientUpdatedAt === p.body.clientUpdatedAt,
+        );
+        if (at >= 0) kept.splice(at, 1);
       },
-      remove: (p: UnsavedPlace) => remove(p),
     },
   };
 }
@@ -87,10 +81,11 @@ const tick = async (ms = 0): Promise<void> => {
   await vi.advanceTimersByTimeAsync(ms);
 };
 
-/** The app, open on this device. */
+/** The app, open on this device. Its timer begins when it is opened, and counts while the device is awake. */
 function open(d: ReturnType<typeof device>, s: ReturnType<typeof server>) {
+  const [opened, sleptBefore] = [Date.now(), d.slept];
   const clock = createServerClock(
-    () => Date.now() - START - d.slept * 1000 + 5000,
+    () => Date.now() - opened - (d.slept - sleptBefore) * 1000 + 5000,
     () => Date.now() + d.off * 1000,
   );
   let others = 0;
@@ -415,6 +410,134 @@ describe('when a place was reached, by the server’s clock', () => {
     app.wake();
     await tick(1000);
     expect(Date.parse(s.places.get('e1')!.updatedAt)).toBe(evening);
+  });
+});
+
+describe('when a place was reached, after the app was closed before it could be sent', () => {
+  const HOUR = 3600;
+  /**
+   * The app is used at 0:00 (the first time shown), the device sleeps for eight hours, they read on without a
+   * connection at 8:00, and the app is closed. At 10:00 it is opened again, with a connection. Meanwhile
+   * someone's tablet, or their own, has saved a place at `other`. Resolves to what the server has then: the
+   * place, and its time in hours.
+   */
+  const night = async ({
+    off = [0, 0, 0],
+    heard = true,
+    other = 1,
+  }: {
+    /** How wrong the device's clock is, in hours: when the server was last heard, at the move, and later. */
+    off?: [number, number, number];
+    heard?: boolean;
+    other?: number;
+  }) => {
+    vi.setSystemTime(START);
+    const [d, s] = [device(), server()];
+    d.off = off[0] * HOUR;
+    const app = open(d, s);
+    if (heard) app.heard();
+    app.signedIn('ann');
+    s.places.set('e1', { ...placeAt(0.32), editionId: 'e1', updatedAt: iso(other * HOUR) });
+    s.status = 0;
+    d.slept = 8 * HOUR;
+    await tick(d.slept * 1000);
+    d.off = off[1] * HOUR;
+    await app.read(0.6);
+    void app.send('e1', true);
+    await tick();
+    app.signedOut();
+    await tick(2 * HOUR * 1000);
+    d.off = off[2] * HOUR;
+    s.status = 200;
+    const again = open(d, s);
+    again.signedIn('ann');
+    await tick(1000);
+    expect(d.kept).toEqual([]);
+    const { fraction, updatedAt } = s.places.get('e1')!;
+    return [fraction, (Date.parse(updatedAt) - START) / HOUR / 1000];
+  };
+
+  it('is right after a sleep of eight hours', async () => {
+    expect(await night({})).toEqual([0.6, 8]);
+    // Really later, on another device: that one stays.
+    expect(await night({ other: 9 })).toEqual([0.32, 9]);
+  });
+
+  it('is right with a clock that is wrong all the time', async () => {
+    for (const off of [-50, -1, 1, 50])
+      expect(await night({ off: [off, off, off] }), `${off}`).toEqual([0.6, 8]);
+  });
+
+  it('is right when the clock was set after the move', async () => {
+    for (const off of [-50, 1, 5, 50])
+      expect(await night({ off: [off, off, 0] }), `${off}`).toEqual([0.6, 8]);
+    for (const off of [-50, -1, -5, 50])
+      expect(await night({ off: [0, 0, off] }), `${off}`).toEqual([0.6, 8]);
+  });
+
+  it('is right when a clock that was far off was set before the move', async () => {
+    for (const off of [-50, 9, 50])
+      expect(await night({ off: [off, 0, 0] }), `${off}`).toEqual([0.6, 8]);
+  });
+
+  it('is early, never late, when it can’t be known whether the clock was set before or after', async () => {
+    // By as much as the clock was set. It still wins over a place from before that,
+    expect(await night({ off: [3, 0, 0] })).toEqual([0.6, 5]);
+    expect(await night({ off: [-1, -1, 0] })).toEqual([0.6, 7]);
+    // and only another device that has moved in between is believed instead.
+    expect(await night({ off: [3, 0, 0], other: 6 })).toEqual([0.32, 6]);
+  });
+
+  it('goes by the device’s clock when the server had never told its time', async () => {
+    expect(await night({ heard: false })).toEqual([0.6, 8]);
+    expect(await night({ heard: false, off: [5, 5, 5] })).toEqual([0.6, 8]);
+    // Set back since: the move seems yet to come. It isn't lost, and counts as made now.
+    expect(await night({ heard: false, off: [5, 5, 0] })).toEqual([0.6, 10]);
+  });
+
+  it('keeps the last move also when the clock is set back between two, or the app is closed twice', async () => {
+    const [d, s] = [device(), server()];
+    s.status = 0;
+    d.off = 5 * HOUR;
+    let app = open(d, s);
+    app.signedIn('ann');
+    await app.read(0.1);
+    d.off = 0;
+    await tick(60_000);
+    await app.read(0.2);
+    app.signedOut();
+    app = open(d, s);
+    app.signedIn('ann');
+    await tick(60_000);
+    await app.read(0.3);
+    app.signedOut();
+    s.status = 200;
+    app = open(d, s);
+    app.signedIn('ann');
+    await tick(1000);
+    expect(s.places.get('e1')).toMatchObject({ fraction: 0.3, updatedAt: iso(120) });
+    expect(d.kept).toEqual([]);
+  });
+
+  it('opens the book there, also when only the asking works', async () => {
+    const [d, s] = [device(), server()];
+    const app = open(d, s);
+    app.heard();
+    app.signedIn('ann');
+    s.status = 503;
+    d.slept = 8 * HOUR;
+    await tick(d.slept * 1000);
+    await app.read(0.6);
+    app.signedOut();
+    const again = open(d, s);
+    again.signedIn('ann');
+    const tablet = { ...placeAt(0.32), editionId: 'e1', updatedAt: iso(HOUR) };
+    const found = again.lookUp('e1', () => {
+      again.heard();
+      return Promise.resolve(tablet);
+    });
+    await tick();
+    expect(await found).toMatchObject({ fraction: 0.6, updatedAt: iso(8 * HOUR) });
   });
 });
 

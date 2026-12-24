@@ -8,22 +8,25 @@ import type { Moment, ServerClock } from './clock.js';
 
 export interface UnsavedPlace {
   userId: string;
-  /** `clientUpdatedAt` is when they moved there, by the server's clock. */
+  /** `clientUpdatedAt` is when they moved there, by the server's clock: not later than that. */
   body: PutProgressRequest;
+  /** The same by the device's clock, and how far that was behind. To set the time right after a restart. */
+  own: number;
+  diff: number | null;
 }
 
 /** What the reader knows of a place. The rest is up to the keeper. */
 export type PlaceToKeep = Omit<PutProgressRequest, 'clientUpdatedAt' | 'userId'>;
 
 /**
- * What stays on the device when the app is closed. Another window can write to it at the same moment, so a
- * place must never be replaced by one that was reached before it.
+ * What stays on the device when the app is closed. Another window can write to it at the same moment, so
+ * nothing in it is replaced: the keeper takes away what isn't needed any more.
  */
 export interface PlaceStore {
   /** Two windows can each have left one for the same edition. */
   all(): UnsavedPlace[];
-  set(place: UnsavedPlace): void;
-  /** And those from before it. Not a newer one. */
+  add(place: UnsavedPlace): void;
+  /** Only this one: of the same person, edition and time. */
   remove(place: UnsavedPlace): void;
 }
 
@@ -73,32 +76,65 @@ export function createPlaceKeeper({ store, clock, put, onOtherPerson }: PlaceKee
   let retry: ReturnType<typeof setTimeout> | undefined;
   let pause = RETRY_MS;
 
+  /** When it was reached, as well as that is known now. */
+  const bestTime = (place: UnsavedPlace): number => {
+    const moment = moments.get(place);
+    if (moment) return clock.timeOf(moment);
+    return clock.timeOfKept({ at: timeOf(place), own: place.own, diff: place.diff });
+  };
+
+  /**
+   * Which was reached last. While the server hasn't told its time, the times of two runs of the app can't be
+   * compared, and the device's clock is what there is. (It was set back if it shows a time to come.)
+   */
+  const isLater = (a: UnsavedPlace, b: UnsavedPlace) => {
+    if (clock.known) return bestTime(a) > bestTime(b);
+    const [one, other] = [moments.get(a), moments.get(b)];
+    if (one && other) return one.ticks > other.ticks;
+    const now = clock.now().own;
+    return a.own <= now && (a.own > b.own || b.own > now);
+  };
+
+  /** Takes away what was reached before this place. Another window can have left a later one. */
+  const clean = (place: UnsavedPlace) => {
+    for (const other of store.all())
+      if (
+        other.userId === place.userId &&
+        idOf(other) === idOf(place) &&
+        timeOf(other) !== timeOf(place) &&
+        !isLater(other, place)
+      )
+        store.remove(other);
+  };
+
   const settle = (place: UnsavedPlace) => {
     if (places.get(idOf(place)) === place) places.delete(idOf(place));
+    clean(place);
     store.remove(place);
   };
 
-  /** Also what other windows have left. The newest of each edition. */
+  /** Also what other windows, or the app before it was closed, have left. The newest of each edition. */
   const look = () => {
     for (const place of store.all()) {
       if (place.userId !== person) continue;
       const mine = places.get(idOf(place));
-      if (!mine || timeOf(place) > timeOf(mine)) places.set(idOf(place), place);
+      if (!mine || isLater(place, mine)) places.set(idOf(place), place);
     }
   };
 
   /** Sets the time right, by what is known of it now. Returns whether that changed it. */
   const setTime = (place: UnsavedPlace): boolean => {
-    const moment = moments.get(place);
-    if (!moment) return false;
     const before = timeOf(place);
-    const at = Math.round(clock.timeOf(moment));
+    const at = Math.round(bestTime(place));
     if (Math.abs(at - before) < CLOSE_MS) return false;
     const old = { ...place };
     place.body = { ...place.body, clientUpdatedAt: new Date(at).toISOString() };
+    // (From a guess to something that is known.)
+    place.diff ??= clock.now().diff;
     if (places.get(idOf(place)) === place) {
-      if (at < before) store.remove(old);
-      store.set(place);
+      store.add(place);
+      store.remove(old);
+      clean(place);
     }
     return true;
   };
@@ -120,7 +156,7 @@ export function createPlaceKeeper({ store, clock, put, onOtherPerson }: PlaceKee
       const offer = (body = place.body) =>
         put(idOf(place), { ...body, userId: place.userId }, leaving);
       // Before the first answer the time is only what this device says. That mustn't win over another place.
-      const unsure = !!moments.get(place) && !clock.known;
+      const unsure = place.diff === null && !clock.known;
       let progress = await offer(unsure ? { ...place.body, clientUpdatedAt: LONG_AGO } : undefined);
       // The answer had the server's time. At the start, or after a sleep, that is news.
       if ((setTime(place) || unsure) && person === place.userId) progress = await offer();
@@ -212,6 +248,8 @@ export function createPlaceKeeper({ store, clock, put, onOtherPerson }: PlaceKee
       const place = {
         userId: person,
         body: { ...body, clientUpdatedAt: new Date(moment.at).toISOString() },
+        own: moment.own,
+        diff: moment.diff,
       };
       moments.set(place, moment);
       setTime(place);
@@ -220,10 +258,11 @@ export function createPlaceKeeper({ store, clock, put, onOtherPerson }: PlaceKee
       if (other) {
         setTime(other);
         // Another window has a later one.
-        if (timeOf(other) > timeOf(place)) return;
+        if (isLater(other, place)) return;
       }
       places.set(idOf(place), place);
-      store.set(place);
+      store.add(place);
+      clean(place);
     },
     send,
     /** The connection may be back, or the app is on screen again. */
@@ -242,6 +281,8 @@ export function createPlaceKeeper({ store, clock, put, onOtherPerson }: PlaceKee
       if (sent) return sent;
       const saved = await read();
       const place = places.get(editionId);
+      // (The answer had the server's time.)
+      if (place) setTime(place);
       if (!place || (saved && Date.parse(saved.updatedAt) >= timeOf(place))) return saved;
       const { locator, fraction, label, clientUpdatedAt } = place.body;
       return { editionId, locator, fraction, label, updatedAt: clientUpdatedAt };

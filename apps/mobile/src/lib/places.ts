@@ -33,12 +33,12 @@ const idOf = (place: UnsavedPlace) => place.body.locator.editionId;
 
 const store: PlaceStore = {
   all: read,
-  // (There is only one window here, and it keeps nothing older than what it has.)
-  set: (place) => write([...read().filter((p) => idOf(p) !== idOf(place)), place]),
+  // (There is only one window here, and it adds nothing older than what it has.)
+  add: (place) => write([...read().filter((p) => idOf(p) !== idOf(place)), place]),
   remove(place) {
     const list = read();
     const rest = list.filter(
-      (p) => idOf(p) !== idOf(place) || p.body.clientUpdatedAt > place.body.clientUpdatedAt,
+      (p) => idOf(p) !== idOf(place) || p.body.clientUpdatedAt !== place.body.clientUpdatedAt,
     );
     if (rest.length < list.length) write(rest);
   },

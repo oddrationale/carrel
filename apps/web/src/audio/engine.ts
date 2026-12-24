@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ApiError } from '@carrel/client';
+import { ApiError, API_LEVEL_HEADER } from '@carrel/client';
 import type { AudioTrack, BookDetail, Chapter, Progress, PutProgressRequest } from '@carrel/shared';
 import { api, qk, queryClient } from '../lib/api';
 import { isIOS } from '../lib/ios';
@@ -72,6 +72,17 @@ function claimSound(yes: boolean) {
   const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
   const type = yes ? 'playback' : 'auto';
   if (isIOS && session && session.type !== type) session.type = type;
+}
+
+/**
+ * All of Carrel's answers have this header. One without it is from something in between, such as a proxy while the
+ * server restarts or the sign-in page of a Wi-Fi. That is no answer, so what was asked or sent has to wait.
+ */
+async function askCarrel(url: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(url, { credentials: 'include', ...init });
+  if (!res.headers.has(API_LEVEL_HEADER))
+    throw new ApiError(0, 'network_error', 'Your server didn’t answer.');
+  return res;
 }
 
 class AudioEngine {
@@ -654,10 +665,9 @@ class AudioEngine {
     );
     try {
       // MediaError has no HTTP status. HEAD checks the same file and cookie without downloading it.
-      const response = await fetch(track.url, {
+      const response = await askCarrel(track.url, {
         method: 'HEAD',
         cache: 'no-store',
-        credentials: 'include',
         signal: probe.signal,
       });
       if (r !== this.recovery) return;
@@ -937,9 +947,8 @@ class AudioEngine {
   }
 
   private async readPlace(editionId: string, signal: AbortSignal): Promise<Progress | null> {
-    const res = await fetch(this.placeUrl(editionId), {
+    const res = await askCarrel(this.placeUrl(editionId), {
       cache: 'no-store',
-      credentials: 'include',
       signal,
     });
     if (!res.ok) throw new ApiError(res.status, 'progress', 'Reading place unavailable.');
@@ -1039,9 +1048,8 @@ class AudioEngine {
     const { body, compareAfter } = pending;
     const at = Date.parse(body.clientUpdatedAt);
     const writtenAt = !signal && compareAfter !== null ? Math.min(compareAfter, at) : at;
-    const res = await fetch(this.placeUrl(editionId), {
+    const res = await askCarrel(this.placeUrl(editionId), {
       method: 'PUT',
-      credentials: 'include',
       keepalive,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...body, clientUpdatedAt: new Date(writtenAt).toISOString() }),

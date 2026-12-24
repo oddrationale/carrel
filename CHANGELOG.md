@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/oddrationale/carrel/compare/v0.10.1...v0.11.0) (2026-12-24)
+
+
+### New
+
+* PDFs open in the reader ([#174](https://github.com/oddrationale/carrel/issues/174)) ([68008d9](https://github.com/oddrationale/carrel/commit/68008d944ee335d936a771f91dbfe990f5bf0563))
+
 ## [0.10.1](https://github.com/oddrationale/carrel/compare/v0.10.0...v0.10.1) (2026-12-24)
 
 

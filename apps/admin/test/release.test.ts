@@ -112,6 +112,17 @@ describe('release notes', () => {
     expect(notes).toContain('installed apps update by themselves');
     expect(notes).not.toContain('New settings');
   });
+  it('say that the file is from an earlier release when nothing native changed', () => {
+    const android = { ...facts.android, version: '0.3.1', apk: 'carrel-0.3.1.apk' };
+    const none = { migrations: [], app: false, settings: [] };
+    const notes = readableNotes(body, { ...facts, android }, none, 'same');
+    expect(notes).toContain('installed apps update by themselves');
+    expect(notes).toContain('It is the one from 0.3.1, and updates itself to this version too.');
+    const own = { ...facts.android, version: '0.4.0' };
+    expect(readableNotes(body, { ...facts, android: own }, none, 'same')).toMatch(
+      /The file below is for a new phone\.\n$/,
+    );
+  });
   it('say so when the database, the settings or the app need something', () => {
     const notes = readableNotes(
       body,
@@ -332,7 +343,7 @@ describe('making a release', () => {
     const lines: string[] = [];
     const api = async (method: string, path: string, body?: unknown): Promise<unknown> => {
       if (method !== 'GET') calls.push(`${method} ${path}`);
-      if (path.endsWith('/dispatches')) return undefined;
+      if (path.endsWith('/dispatches') || path === '/issues/5/labels') return undefined;
       if (path === '/issues/5/comments') {
         comments.push({ author: { login: 'oddrationale' }, ...(body as { body: string }) });
         reviewed ||= !!options.reviewsWhenAsked;
@@ -474,6 +485,17 @@ describe('making a release', () => {
     await cut(deps, false);
     expect(calls).toEqual(['POST /actions/runs/1/approve', 'PUT /pulls/5/merge']);
     expect(lines.at(-1)).toContain('v0.4.0');
+  });
+  it('has a new Android app built when it is asked to', async () => {
+    const { deps, calls } = github();
+    await cut(deps, false, true);
+    expect(calls[0]).toBe('POST /issues/5/labels');
+    expect(calls.at(-1)).toBe('PUT /pulls/5/merge');
+    const late = github({ pull: false });
+    await expect(cut(late.deps, false, true)).rejects.toThrow('too late');
+    const dry = github();
+    await cut(dry.deps, true, true);
+    expect(dry.calls).toEqual([]);
   });
   it('never approves another repository’s runs', async () => {
     const w = github({ foreignRun: true });
@@ -685,7 +707,7 @@ it('a release is signed and published only when everything before it passed', ()
     /^ {4}needs: \[?(.+?)\]?$/m.exec(jobs.get(name)!)![1]!.split(', ');
   const main = { ref: 'refs/heads/main' };
   const inputs = { version: '0.4.0', ref: 'c'.repeat(40) };
-  type Results = Record<string, { result: string; outputs?: { passed: string } }>;
+  type Results = Record<string, { result: string; outputs?: Record<string, string> }>;
   const run = (name: string, results: Results, changes = {}, cancelled = false) => {
     // GitHub only knows the results of what a job names in `needs`.
     expect(Object.keys(results).toSorted()).toEqual(needs(name).toSorted());
@@ -718,12 +740,39 @@ it('a release is signed and published only when everything before it passed', ()
   expect(run('sign', all, { inputs: {} })).toBe(false);
   expect(run('sign', all, { github: { ref: 'refs/heads/other' } })).toBe(false);
 
-  expect(run('publish', { image: ok, sign: ok })).toBe(true);
-  expect(run('publish', { image: ok, sign: ok }, {}, true)).toBe(false);
-  for (const result of bad) {
-    expect(run('publish', { image: ok, sign: result })).toBe(false);
-    expect(run('publish', { image: result, sign: ok })).toBe(false);
+  // An app is built unless it is certain that the one from before will do; a dry run always builds one.
+  const from = { result: 'success', outputs: { from: '0.5.1' } };
+  const none = { result: 'success', outputs: { from: '' } };
+  expect(run('apk', { reuse: from })).toBe(false);
+  expect(run('apk', { reuse: from }, { inputs: {} })).toBe(true);
+  for (const reuse of [none, ...bad]) expect(run('apk', { reuse })).toBe(true);
+  expect(run('apk', { reuse: none }, {}, true)).toBe(false);
+
+  const fresh: Results = { ...all, fingerprint: ok, reuse: none, sign: ok };
+  const again: Results = { ...fresh, reuse: from, apk: skipped, sign: skipped };
+  for (const results of [fresh, again]) {
+    expect(run('publish', results)).toBe(true);
+    expect(run('publish', { ...results, proven: unsure, ci: ok })).toBe(true);
+    expect(run('publish', { ...results, proven: unsure })).toBe(false);
+    expect(run('publish', results, {}, true)).toBe(false);
+    expect(run('publish', results, { inputs: {} })).toBe(false);
+    expect(run('publish', results, { github: { ref: 'refs/heads/other' } })).toBe(false);
+    for (const part of ['image', 'try'])
+      for (const result of bad) expect(run('publish', { ...results, [part]: result })).toBe(false);
+    for (const ci of [{ result: 'failure' }, { result: 'cancelled' }])
+      expect(run('publish', { ...results, ci })).toBe(false);
   }
+  // Built or signed only halfway, also when there is an earlier one.
+  for (const reuse of [from, none, ...bad])
+    for (const apk of [ok, ...bad])
+      for (const sign of [ok, ...bad]) {
+        const signed = apk === ok && sign === ok;
+        const both = apk.result === 'skipped' && sign.result === 'skipped';
+        expect(
+          run('publish', { ...fresh, reuse, apk, sign }),
+          JSON.stringify({ reuse, apk, sign }),
+        ).toBe(signed || (both && reuse === from));
+      }
 });
 
 it('a release’s image is built without a cache, for both processors, and tried on both', () => {
@@ -774,4 +823,11 @@ it('only publishes the verified APK from the signing job', () => {
   expect(artifact(sign!, 'download')).toBe('build');
   expect(artifact(sign!, 'upload')).toBe('apk');
   expect(artifact(publish!, 'download')).toBe('apk');
+  // The app of an earlier release never meets the dependencies, and comes from that release each time.
+  const jobs = jobsOf('release');
+  for (const name of ['reuse', 'publish']) {
+    expect(jobs.get(name)).toContain('node apps/admin/src/release/reuse.ts "$FINGERPRINT"');
+    expect(jobs.get(name)).not.toMatch(/actions\/setup|pnpm/);
+  }
+  expect(jobs.get('reuse')).not.toMatch(/-artifact@|: write/);
 });

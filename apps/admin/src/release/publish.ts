@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { changesBetween, git, type Changes } from './changes.ts';
+import type { Android } from './reuse.ts';
 
 export interface ReleaseFacts {
   version: string;
@@ -15,6 +16,11 @@ export interface ReleaseFacts {
   /** Of the image for every platform together: sha256:… */
   digest: string;
   android: {
+    /**
+     * The release that the file was built for: an earlier one when nothing native changed since. Up to 0.5.1
+     * it isn't there, and the file is always the release's own.
+     */
+    version?: string;
     /** The app's fingerprint: which over-the-air updates it takes */
     runtimeVersion: string;
     versionCode: number;
@@ -43,6 +49,7 @@ export function readableNotes(
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   const newApp = previousRuntime !== facts.android.runtimeVersion;
+  const { version: built = facts.version } = facts.android;
   const updating = [
     `- **Server:** \`git fetch --tags && git switch --detach v${facts.version}\`, then \`docker compose up -d\` ([how to update](${WIKI}/Deploying#updating)). The image is \`${facts.image}:${facts.version}\`.`,
     changes.migrations.length
@@ -55,7 +62,7 @@ export function readableNotes(
       : []),
     newApp
       ? '- **Android:** this release needs a new app. Install the file below over the one you have; it doesn’t come by itself.'
-      : '- **Android:** installed apps update by themselves. The file below is for a new phone.',
+      : `- **Android:** installed apps update by themselves. The file below is for a new phone.${built === facts.version ? '' : ` It is the one from ${built}, and updates itself to this version too.`}`,
   ];
   return `${kept}\n\n### Updating\n\n${updating.join('\n')}\n`;
 }
@@ -68,10 +75,8 @@ async function main(notesFile: string) {
   };
   const apk = readdirSync('dist-apk').find((f) => f.endsWith('.apk'));
   if (!apk) throw new Error('no APK in dist-apk');
-  const android = JSON.parse(readFileSync('dist-apk/android.json', 'utf8')) as {
-    runtimeVersion: string;
-    versionCode: number;
-  };
+  // Written by look-into-apk.sh for a new app, and by reuse.ts for the one of an earlier release.
+  const android = JSON.parse(readFileSync('dist-apk/android.json', 'utf8')) as Required<Android>;
   const facts: ReleaseFacts = {
     version: need('VERSION'),
     commit: need('COMMIT'),
@@ -85,8 +90,9 @@ async function main(notesFile: string) {
         .digest('hex'),
     },
   };
-  if (apk !== `carrel-${facts.version}.apk`)
-    throw new Error(`${apk} isn't version ${facts.version}`);
+  const built = process.env.REUSED ? android.version : facts.version;
+  if (android.version !== built || apk !== `carrel-${built}.apk`)
+    throw new Error(`${apk} isn't version ${built}`);
   const previous = git('describe', '--tags', '--abbrev=0', '--match', 'v*', `${facts.commit}^`);
   const res = await fetch(
     `https://github.com/${need('GH_REPO')}/releases/download/${previous}/release.json`,

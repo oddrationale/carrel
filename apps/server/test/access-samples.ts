@@ -402,6 +402,30 @@ const TOOLS: Record<string, (l: FullLibrary) => ToolSample | ToolSample[]> = {
   ],
   get_download_links: (l) => ({ args: { edition_id: l.ebook }, other: 'error' }),
   job_status: (l) => ({ args: { job_id: l.job }, other: 'error' }),
+  find_read_operation: () => [
+    { args: { about: 'series' }, other: 'nothing' },
+    { args: { about: 'a dictionary' }, other: 'nothing' },
+  ],
+  // (Every operation it can run: api-reads.test.ts.)
+  run_read_operation: (l) => [
+    { args: { operation: 'listSeries' }, other: 'nothing' },
+    {
+      args: { operation: 'listBooks', arguments: { has: 'ebook', audience: 'private' } },
+      other: 'nothing',
+    },
+    {
+      args: { operation: 'listBooks', arguments: { has: 'ebook', shelf_id: l.shelf } },
+      other: 'nothing',
+    },
+    {
+      args: { operation: 'getReadingProgress', arguments: { edition_id: l.ebook } },
+      other: 'error',
+    },
+    { args: { operation: 'getEdition', arguments: { edition_id: l.ebook } }, other: 'error' },
+    { args: { operation: 'getStudyStats' }, other: 'nothing' },
+    { args: { operation: 'getStudySummary' }, other: 'nothing' },
+    { args: { operation: 'listJobs' }, other: 'nothing' },
+  ],
 
   add_cards: (l) => ({
     args: { book_id: l.book, cards: [{ question: 'Mine?', answer: 'Mine' }] },

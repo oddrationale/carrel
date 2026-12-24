@@ -222,6 +222,9 @@ const ALL_TOGETHER = [
   'settle_needs_a_look',
   'stop_job',
   'run_server_job',
+  'find_read_operation',
+  // (It refuses what an operation doesn’t take: api-reads.test.ts.)
+  'run_read_operation',
 ];
 
 it('never leaves out in silence what belongs to something else that a tool does', async () => {

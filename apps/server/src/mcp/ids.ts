@@ -5,6 +5,8 @@
  * book or a note, and links, stay as they are.
  */
 import type { PersonCtx } from '../services/context.js';
+import { badRequest } from '../lib/http.js';
+import { plain } from '../lib/names.js';
 import { ID_KINDS, readId, shortIds, wholeIds, type IdKind } from '../services/short-ids.js';
 
 /** What each argument that takes an id has the id of. 'whole': of work or an upload, which come and go. */
@@ -43,9 +45,10 @@ export async function withWholeIds<T>(ctx: PersonCtx, args: T, takes: TakesIds =
       continue;
     }
     const kind = takes[name] ?? TAKES[name];
-    // (test/short-ids.test.ts looks through the tools for one that isn't there.)
-    if (!kind) throw new Error(`Nothing says what ${name} is the id of.`);
-    const sent = [value].flat() as string[];
+    // (test/short-ids.test.ts looks through the tools for one that isn't there. An agent can only get here with what
+    // it calls an operation's argument: api-reads.)
+    if (!kind) throw badRequest(`Nothing takes a ${plain(name, 60)}.`);
+    const sent = [value].flat().map(String);
     const ids =
       kind === 'whole' ? sent.map((s) => readId(s, true)) : await wholeIds(ctx, kind, sent);
     out[name] = Array.isArray(value) ? ids : ids[0];

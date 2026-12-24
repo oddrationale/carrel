@@ -14,6 +14,7 @@ import { loadConfig } from '../src/config.js';
 import { callFirst } from '../src/mcp/agree.js';
 import { toolNeeds, type ToolEnv } from '../src/mcp/env.js';
 import { registerBookTools } from '../src/mcp/book-tools.js';
+import { registerApiReads } from '../src/mcp/api-reads/tools.js';
 import { registerReadTools } from '../src/mcp/read-tools.js';
 import { registerSharingTools } from '../src/mcp/sharing-tools.js';
 import { registerWriteTools } from '../src/mcp/write-tools.js';
@@ -264,6 +265,7 @@ describe('agent tools', () => {
     registerWriteTools(env);
     registerBookTools(env);
     registerSharingTools(env);
+    registerApiReads(env);
     return seen;
   };
   const names = (role: 'owner' | 'member', scope: 'read' | 'write') =>
@@ -294,6 +296,8 @@ describe('agent tools', () => {
     get_download_links: 'looks',
     job_status: 'looks',
     list_upkeep: 'looks',
+    find_read_operation: 'looks',
+    run_read_operation: 'looks',
     add_cards: 'adds',
     save_notes: 'adds',
     add_to_shelf: 'adds',
@@ -333,9 +337,11 @@ describe('agent tools', () => {
 
   it('take little of what an agent can keep in mind', () => {
     // An agent has all of this in every conversation. About four characters are a token.
-    const tokens = (scope: 'read' | 'write') => {
+    const trial = (name: string) => name.endsWith('_read_operation');
+    const tokens = (scope: 'read' | 'write', counted: (name: string) => boolean) => {
       let characters = 0;
       for (const [name, t] of tools('owner', scope)) {
+        if (!counted(name)) continue;
         const input = JSON.stringify(t.inputSchema['~standard'].jsonSchema.input({ target: '' }));
         characters += name.length + t.description.length + input.length;
         expect(input, name).not.toMatch(/\$schema|9007199254740991/);
@@ -343,8 +349,10 @@ describe('agent tools', () => {
       return characters / 4;
     };
     // (It was 11,600 and 2,100 with 45 tools. Long explanations belong in the skills or in a tool's answer.)
-    expect(tokens('write')).toBeLessThan(6500);
-    expect(tokens('read')).toBeLessThan(1200);
+    expect(tokens('write', (n) => !trial(n))).toBeLessThan(6500);
+    expect(tokens('read', (n) => !trial(n))).toBeLessThan(1200);
+    // The two of the trial (#209) come on top, for as long as it lasts.
+    expect(tokens('read', trial)).toBeLessThan(250);
   });
 });
 
@@ -364,6 +372,7 @@ describe('agent tools that can’t be undone or that others notice', () => {
       registerWriteTools,
       registerBookTools,
       registerSharingTools,
+      registerApiReads,
     ])
       register(env(seen));
     const asks = [...seen].filter(([, s]) => s._meta?.['anthropic/requiresUserInteraction']);

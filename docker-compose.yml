@@ -73,6 +73,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       MAIL_FROM: ${MAIL_FROM:-}
+      AGENT_API_READS: ${AGENT_API_READS:-true}
     volumes:
       - carrel-library:/data/library
       - ${SOURCES_PATH:-carrel-sources}:/data/sources

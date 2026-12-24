@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/oddrationale/carrel/compare/v0.14.0...v0.15.0) (2026-12-24)
+
+
+### New
+
+* **android:** Audiobooks can be kept on the phone and played without a connection ([#245](https://github.com/oddrationale/carrel/issues/245)) ([34ff1e2](https://github.com/oddrationale/carrel/commit/34ff1e2bdbeafb073700e634261cc8652ac78ad3))
+
 ## [0.14.0](https://github.com/oddrationale/carrel/compare/v0.13.1...v0.14.0) (2026-12-24)
 
 

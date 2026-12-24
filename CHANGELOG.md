@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0](https://github.com/oddrationale/carrel/compare/v0.5.1...v0.6.0) (2026-12-24)
+
+
+### New
+
+* **web:** Load the library and reader faster ([#145](https://github.com/oddrationale/carrel/issues/145)) ([323cb0e](https://github.com/oddrationale/carrel/commit/323cb0ee446f0a2337ceb713ada4bb0b40ac614e))
+
+
+### Fixed
+
+* **android:** Keep the saved place when loading it fails ([#148](https://github.com/oddrationale/carrel/issues/148)) ([f1b8a8d](https://github.com/oddrationale/carrel/commit/f1b8a8dd40ab411dfb5125c41c55e3abc0001af9))
+
 ## [0.5.1](https://github.com/oddrationale/carrel/compare/v0.5.0...v0.5.1) (2026-12-23)
 
 

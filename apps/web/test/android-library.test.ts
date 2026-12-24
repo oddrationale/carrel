@@ -132,13 +132,12 @@ describe('the books to go on with, beside what the server said', () => {
     });
     return () => void (answer = { asked, continue: continues });
   };
-  const read = (id: string, fraction: number) => {
-    const locator = { editionId: `${id}-e` };
+  const read = (id: string, fraction: number, edition = `${id}-e`) => {
+    const locator = { editionId: edition };
     phone.places.keep({ locator, fraction, label: `${fraction}` }, phone.places.moved());
     void phone.places.send(locator.editionId);
   };
-  const elsewhere = (id: string, fraction: number) => {
-    const editionId = `${id}-e`;
+  const elsewhere = (id: string, fraction: number, editionId = `${id}-e`) => {
     const updatedAt = new Date().toISOString();
     saved.set(editionId, { editionId, locator: { editionId }, fraction, label: '', updatedAt });
   };
@@ -239,6 +238,40 @@ describe('the books to go on with, beside what the server said', () => {
     expect(shown()).toEqual(['moby 0.02', 'typee 0.01']);
     ask()();
     expect(shown()).toEqual(['moby 0.02', 'typee 0.01']);
+  });
+
+  it('leave out one that was finished in another of its files before', async () => {
+    server.audiobook('moby', ['one', 'two']);
+    await phone.book(server.remote, 'moby');
+    read('moby', 1);
+    await pass();
+    ask()();
+    expect(shown()).toEqual([]);
+    // They listen to it now: the server says that it is finished, before that place gets there and after.
+    server.down = offline;
+    read('moby', 0.1, 'moby-a');
+    expect(shown()).toEqual([]);
+    server.down = null;
+    phone.wake();
+    await pass(60_000);
+    expect(phone.unsent).toBe(0);
+    expect(shown()).toEqual([]);
+    ask()();
+    expect(shown()).toEqual([]);
+    // Unless they began that one again on another device: then the server names the book.
+    elsewhere('moby', 0.2);
+    ask()();
+    await pass();
+    read('moby', 0.3, 'moby-a');
+    expect(phone.lastPlace('moby-e')!.fraction).toBe(1);
+    expect(shown()).toEqual(['moby 0.3']);
+    // Finished here meanwhile, while they went on in the other one elsewhere.
+    server.down = offline;
+    read('moby', 1, 'moby-a');
+    await pass();
+    elsewhere('moby', 0.4);
+    ask()();
+    expect(shown()).toEqual([]);
   });
 
   it('go by the server’s clock, whatever this phone’s says', async () => {

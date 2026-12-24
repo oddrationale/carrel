@@ -2,6 +2,9 @@ import { placeInBook, type BookSummary, type CatalogBook, type PlaceInBook } fro
 
 import type { Asked, Phone } from './phone';
 
+/** `before`: they have finished the book in a place that isn't among these, as far as this phone knows. */
+export type PlaceHere = PlaceInBook & { before?: boolean };
+
 /**
  * Of each book on this phone. (Of other books the server knows, not the phone.) `beside`: only those that the answer
  * to that can be without.
@@ -9,8 +12,8 @@ import type { Asked, Phone } from './phone';
 export function placesHere(
   phone: Pick<Phone, 'downloads' | 'withPlaces' | 'isNewTo'>,
   beside?: Asked,
-): Map<string, PlaceInBook> {
-  const places = new Map<string, PlaceInBook>();
+): Map<string, PlaceHere> {
+  const places = new Map<string, PlaceHere>();
   for (const book of phone.downloads.books()) {
     const { editions } = phone.withPlaces(book);
     const place = placeInBook(
@@ -21,7 +24,9 @@ export function placesHere(
           })
         : editions,
     );
-    if (place) places.set(book.id, place);
+    if (!place) continue;
+    const before = !place.finished && !!placeInBook(editions)?.finished;
+    places.set(book.id, before ? { ...place, before } : place);
   }
   return places;
 }
@@ -34,20 +39,24 @@ export function placesHere(
 export function booksToContinue(
   library: readonly CatalogBook[],
   named: readonly BookSummary[] | undefined,
-  here: ReadonlyMap<string, PlaceInBook>,
+  here: ReadonlyMap<string, PlaceHere>,
 ): BookSummary[] {
-  const places = new Map<string, PlaceInBook>(here);
+  const places = new Map<string, PlaceInBook>();
+  // (One that the server names isn't finished by what it knew, whatever this phone thought before.)
+  for (const [id, { before, ...place }] of here)
+    places.set(id, before ? { ...place, finished: true } : place);
   for (const { id, progress } of named ?? []) {
-    const known = places.get(id);
-    if (progress && !(known && Date.parse(known.updatedAt) > Date.parse(progress.updatedAt)))
-      places.set(id, { ...progress, finished: false });
+    if (!progress) continue;
+    const known = here.get(id);
+    const newer = known && Date.parse(known.updatedAt) > Date.parse(progress.updatedAt);
+    places.set(id, { ...(newer ? known : progress), finished: !!known?.finished });
   }
   return library
     .flatMap((book): BookSummary[] => {
       const place = places.get(book.id);
       if (!place) return [];
-      const { finished, ...progress } = place;
-      return finished ? [] : [{ ...book, progress }];
+      const { finished, kind, fraction, label, updatedAt } = place;
+      return finished ? [] : [{ ...book, progress: { kind, fraction, label, updatedAt } }];
     })
     .sort((a, b) => Date.parse(b.progress!.updatedAt) - Date.parse(a.progress!.updatedAt))
     .slice(0, 10);

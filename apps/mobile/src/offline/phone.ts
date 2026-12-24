@@ -213,7 +213,8 @@ export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
     isNewTo: ({ moment, waiting }: Asked, { editionId, updatedAt }: Progress): boolean =>
       waiting.has(editionId) ||
       placeFile.waiting().has(editionId) ||
-      Date.parse(updatedAt) >= clock.timeOf(moment),
+      // (A place has whole milliseconds.)
+      Date.parse(updatedAt) >= Math.floor(clock.timeOf(moment)),
     /** Asks for a book. What is on the phone follows the answer. */
     async book(client: Pick<Asks, 'book'>, id: string): Promise<BookDetail> {
       let book: BookDetail;

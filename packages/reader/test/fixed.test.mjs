@@ -329,7 +329,7 @@ async function main() {
         await on([3], 'the page after it');
       });
       await withBook('/long.epub', PHONE, {}, async ({ page, send, on, settle }) => {
-        step('turning quickly while the screen changes keeps up, and holds on to a few pages only');
+        step('turning quickly while the screen changes keeps up');
         for (let k = 0; k < 40; k++) {
           await page.keyboard.press(k % 5 === 4 ? 'ArrowLeft' : 'ArrowRight');
           if (k % 7 === 0) await page.setViewportSize(k % 2 ? WIDE : PHONE);
@@ -345,7 +345,19 @@ async function main() {
           await send({ type: 'goTo', href });
           await on(there, href);
         }
+
+        step('a turn that is still waiting isn’t made after a jump');
+        await page.evaluate(() => {
+          const { reader } = window.carrel;
+          void reader.turn('right');
+          void reader.turn('left'); // waits for the first
+          window.jumped = reader.goTo('p40.xhtml');
+        });
+        await page.evaluate(() => window.jumped);
         await settle(500);
+        await on([40], 'the page of the jump');
+
+        step('and holds on to a few pages only');
         const held = await page.evaluate(() => window.liveUrls.size);
         assert.ok(held <= 8, `${held} files held: five pages, their stylesheet and little else`);
         assert.equal(

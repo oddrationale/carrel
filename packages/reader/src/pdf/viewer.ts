@@ -70,8 +70,10 @@ export class PdfViewer {
   #busy = false;
   #drawing: PdfPage | null = null;
   #lastScroll = { top: 0, at: 0 };
+  /** When they last scrolled. (The scroll to where a jump put them isn't one of theirs.) */
+  #movedAt = -Infinity;
   /** When a key last made it scroll. */
-  #pushedAt = 0;
+  #pushedAt = -Infinity;
   #restUntil = 0;
   /** The last turn of the wheel, and whether it goes on by itself from before `halt` (a touchpad's does). */
   #wheel = { at: -Infinity, by: 0, coasting: false };
@@ -180,6 +182,7 @@ export class PdfViewer {
     this.#put = scrollTop;
     this.#read(this.layout.placeAt(scrollTop));
     const now = performance.now();
+    this.#movedAt = now;
     const rest = now < this.#restUntil;
     if (rest) this.#restUntil = now + 150;
     this.opts.onMove(rest);
@@ -196,7 +199,7 @@ export class PdfViewer {
   halt(): void {
     this.settle();
     const now = performance.now();
-    if (now - Math.max(this.#lastScroll.at, this.#pushedAt) < 300) this.#restUntil = now + 300;
+    if (now - Math.max(this.#movedAt, this.#pushedAt) < 300) this.#restUntil = now + 300;
     this.#wheel.coasting = now - this.#wheel.at < 150;
     this.el.scrollTo({ top: this.el.scrollTop, behavior: 'instant' });
   }

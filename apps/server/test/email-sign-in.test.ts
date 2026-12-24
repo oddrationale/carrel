@@ -15,6 +15,11 @@ import { makeRecoveryCode, pruneSignIn } from '../src/services/sign-in.js';
 import { ctx, other, owner, reset, startWorld, stopWorld, third } from './access-world.js';
 import { codeOf, FakeMail, headerOf, linkOf, textOf } from './fake-mail.js';
 import { system } from './people.js';
+import { allSent } from './sent-later.js';
+
+vi.mock('../src/api/send-mail.js', async (real) =>
+  (await import('./sent-later.js')).tracked(await real()),
+);
 
 const PASSWORD = 'the-old-password';
 const PASSWORD_HASH = hashPassword(PASSWORD);
@@ -34,6 +39,7 @@ beforeEach(async () => {
   vi.restoreAllMocks();
   await ctx.sql`update users set email = lower(name) || '@example.test'`;
   await reset();
+  await allSent();
   mail.reset();
   await ctx.sql`delete from settings`;
   await ctx.sql`delete from sign_in_codes`;

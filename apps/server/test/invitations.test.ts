@@ -24,6 +24,11 @@ import {
 } from './access-world.js';
 import { codeOf, FakeMail, headerOf, htmlOf, linkOf, textOf } from './fake-mail.js';
 import { MARK } from './full-library.js';
+import { allSent } from './sent-later.js';
+
+vi.mock('../src/api/send-mail.js', async (real) =>
+  (await import('./sent-later.js')).tracked(await real()),
+);
 
 const PASSWORD = 'a-harpoon-or-two';
 const ORIGIN = 'https://books.example.com';
@@ -43,6 +48,7 @@ beforeEach(async () => {
   vi.restoreAllMocks();
   await ctx.sql`delete from users where name not in ('Ishmael', 'Pip', 'Daggoo')`;
   await reset();
+  await allSent();
   mail.reset();
   await ctx.sql`delete from sign_in_codes`;
   await ctx.sql`update users set email_confirmed_at = now(), email_used_at = now()`;

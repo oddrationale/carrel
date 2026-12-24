@@ -69,24 +69,26 @@ export async function startPostgres(
   // Keep the write-ahead log well inside that memory.
   if (opts.inMemory) args.push('-c', 'max_wal_size=256MB');
   for (const s of opts.settings ?? []) args.push('-c', s);
-  execFileSync(bin, args, { stdio: ['ignore', 'ignore', 'inherit'], timeout: 300_000 });
-  const port = execFileSync(bin, ['port', name, '5432/tcp'], { encoding: 'utf8' })
-    .split('\n')[0]!
-    .split(':')
-    .at(-1)!;
-  const url = `postgres://carrel:carrel@127.0.0.1:${port}/carrel_test`;
-  try {
-    await waitReady(url);
-  } catch (e) {
-    execFileSync(bin, ['rm', '-f', name], { stdio: 'ignore' });
-    throw e;
-  }
+  // -v: the image keeps its data in a volume of its own, which `rm` otherwise leaves behind.
   const stop = () => {
     try {
-      execFileSync(bin, ['rm', '-f', name], { stdio: 'ignore', timeout: 60_000 });
+      execFileSync(bin, ['rm', '-f', '-v', name], { stdio: 'ignore', timeout: 60_000 });
     } catch {
       /* ignore */
     }
   };
+  let url: string;
+  try {
+    execFileSync(bin, args, { stdio: ['ignore', 'ignore', 'inherit'], timeout: 300_000 });
+    const port = execFileSync(bin, ['port', name, '5432/tcp'], { encoding: 'utf8' })
+      .split('\n')[0]!
+      .split(':')
+      .at(-1)!;
+    url = `postgres://carrel:carrel@127.0.0.1:${port}/carrel_test`;
+    await waitReady(url);
+  } catch (e) {
+    stop();
+    throw e;
+  }
   return { url, bin, name, stop };
 }

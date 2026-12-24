@@ -14,12 +14,12 @@ export interface Carrier {
   /** What waits tries again now. */
   wake(): void;
   state(): Carried;
-  /** A result was heard, and isn't told again. */
+  /** What a result says was done, and is written down. Until then it is told again. */
   heard(editionId: string): void;
-  /** Not where every byte costs. */
+  /** Not on mobile data. */
   wifiOnly: boolean;
-  /** Whether the phone is on such a connection now, for what the app fetches itself. */
-  isMetered(): boolean;
+  /** Whether the phone is on Wi-Fi now (or on a cable), for what the app fetches itself. */
+  isOnWifi(): boolean;
   subscribe(tell: () => void): () => void;
 }
 

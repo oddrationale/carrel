@@ -21,8 +21,7 @@ export interface FakeCarrier extends Carrier {
   answer: ReturnType<Carrier['add']>;
   isRunning: boolean;
   isWaiting: boolean;
-  /** Mobile data. */
-  metered: boolean;
+  onWifi: boolean;
   /** The sign-in it holds. */
   headers: Record<string, string> | null;
   entries(): Entry[];
@@ -45,8 +44,8 @@ export function fakeCarrier(files: Map<string, string>): FakeCarrier {
     isRunning: false,
     isWaiting: false,
     wifiOnly: false,
-    metered: false,
-    isMetered: () => fake.metered,
+    onWifi: true,
+    isOnWifi: () => fake.onWifi,
     headers: null,
     entries: () => entries,
     open(person, server, headers) {

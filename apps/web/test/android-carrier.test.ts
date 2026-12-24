@@ -125,6 +125,101 @@ describe('a download that Android carries', () => {
   });
 });
 
+describe('a cancel in the notification', () => {
+  const cancelled = () => ended(() => carrier.fail('moby-e', 'cancelled'));
+  const awhile = () => new Promise((r) => setTimeout(r, 20));
+  beforeEach(async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+  });
+
+  it('is told again until it is written down', async () => {
+    await cancelled();
+    // The phone is full, and the app is ended again before there is room.
+    disk.full = true;
+    const remove = disk.remove.bind(disk);
+    disk.remove = () => {
+      throw new Error('remove failed: EIO');
+    };
+    phone.connect(server.remote);
+    await awhile();
+    expect(carrier.state().results).toEqual({ 'moby-e': 'cancelled' });
+    disk.remove = remove;
+    await ended(() => disk.heal());
+    phone.connect(server.remote);
+    await awhile();
+    expect(phone.state('moby-e')).toBeNull();
+    expect(carrier.state().results).toEqual({});
+    expect(carrier.entries()).toEqual([]);
+  });
+
+  it('waits until the book’s index can be read', async () => {
+    await ended(() => {
+      carrier.fail('moby-e', 'cancelled');
+      disk.unreadable = disk
+        .all()
+        .find((f) => /book\.\d+\.json$/.test(f))!
+        .replace(/\d+\.json$/, '');
+    });
+    phone.connect(server.remote);
+    expect(carrier.state().results).toEqual({ 'moby-e': 'cancelled' });
+    disk.heal();
+    phone.wake();
+    await awhile();
+    expect(phone.state('moby-e')).toBeNull();
+    expect(carrier.state().results).toEqual({});
+    expect(carrier.entries()).toEqual([]);
+  });
+
+  it('doesn’t count any more when they ask for the book again', async () => {
+    disk.full = true;
+    carrier.fail('moby-e', 'cancelled');
+    disk.heal();
+    phone.download(server.books.get('moby')!, 'moby-e');
+    await handed('moby-e');
+    carrier.work();
+    expect(phone.state('moby-e')?.ready).toBe(true);
+  });
+});
+
+describe('a newer version that was cancelled', () => {
+  const audiobook = async () => {
+    phone.download(server.audiobook('moby', ['one', 'two']), 'moby-a');
+    await handed('moby-a');
+    carrier.work();
+    carrier.work();
+    phone.saw(server.audiobook('moby', ['one', 'two', 'three']));
+    await handed('moby-a');
+  };
+  const ebook = async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+    carrier.work();
+    // (Of the same size, so only its tag says so.)
+    server.files.set('moby-f', 'Call me Ishmael!');
+    await phone.check('moby');
+    await handed('moby-e');
+  };
+  it.each([
+    ['an audiobook, in the notification', 'moby-a', audiobook, 'carrier'],
+    ['an audiobook, in the app', 'moby-a', audiobook, 'app'],
+    ['an ebook, in the notification', 'moby-e', ebook, 'carrier'],
+    ['an ebook, in the app', 'moby-e', ebook, 'app'],
+  ] as const)('stays away until there is yet another one: %s', async (_, id, begin, where) => {
+    await begin();
+    if (where === 'app') phone.keepOld(id);
+    else carrier.fail(id, 'cancelled');
+    for (const again of [1, 2]) {
+      await phone.check('moby');
+      expect([again, carrier.entries(), phone.state(id)?.coming]).toEqual([again, [], undefined]);
+    }
+    if (id === 'moby-a') server.audiobook('moby', ['one', 'two', 'three', 'four']);
+    else server.files.set('moby-f', 'Call me Ishmael?');
+    await phone.check('moby');
+    await handed(id);
+  });
+});
+
 describe('who it is for', () => {
   beforeEach(async () => {
     phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
@@ -183,7 +278,7 @@ describe('when it can’t', () => {
 
   it('keeps to Wi-Fi with what is fetched here too, also in the middle of a file', async () => {
     carrier.answer = 'no';
-    carrier.metered = true;
+    carrier.onWifi = false;
     let letGo = () => {};
     server.hold = new Promise((r) => (letGo = r));
     phone.download(server.ebook('dagg', 'Call me Ishmael.'), 'dagg-e');
@@ -196,7 +291,7 @@ describe('when it can’t', () => {
     phone.wake();
     await new Promise((r) => setTimeout(r, 20));
     expect(got()).toHaveLength(1);
-    carrier.metered = false;
+    carrier.onWifi = true;
     phone.wake();
     await vi.waitFor(() => expect(phone.state('dagg-e')?.ready).toBe(true));
   });

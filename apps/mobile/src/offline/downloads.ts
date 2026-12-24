@@ -46,6 +46,11 @@ interface Kept {
   now?: Copy;
   /** On its way, or a newer version on its way. The other one stays until this is complete. */
   next?: Copy;
+  /**
+   * They cancelled this newer version, by its files: it isn't fetched again before there is yet another one. Empty:
+   * the one that the server has when it is asked next.
+   */
+  skip?: string;
 }
 interface BookRecord {
   version: 1;
@@ -141,6 +146,10 @@ const nameOf = (f: CopyFile) => `${safe(f.id)}-${safe(f.tag ?? '').slice(0, 16)}
 const isFileOf = (fileId: string) => (name: string) => name.startsWith(`${safe(fileId)}-`);
 const isSameTag = (a: string | undefined, b: string) =>
   a !== undefined && safe(a).slice(0, 16) === safe(b).slice(0, 16);
+/** Tells what `checkFiles` finds from what it found before. */
+const versionOf = ({ audio, files }: Copy) =>
+  (audio ? files?.map((f) => f.id).join() : files?.[0]?.tag && safe(files[0].tag).slice(0, 16)) ??
+  '';
 const extOf = (name: string) => /\.[A-Za-z0-9]{1,8}$/.exec(name)?.[0].toLowerCase() ?? '';
 /** The start of the file's SHA-256, if that is what the server's ETag is. */
 const checksumOf = (tag: string) => /^[0-9a-f]{32}$/.exec(tag)?.[0];
@@ -191,7 +200,7 @@ export function createDownloads({
   /** The file that is being fetched here right now. */
   let transfer: AbortController | null = null;
   /** For what isn't fetched by Android, which sees to it by itself. */
-  const needsWifi = () => !!carrier?.wifiOnly && carrier.isMetered();
+  const needsWifi = () => !!carrier?.wifiOnly && !carrier.isOnWifi();
   let retry: ReturnType<typeof setTimeout> | undefined;
   let pause = RETRY_MS;
   const problems = new Map<string, string>();
@@ -312,21 +321,25 @@ export function createDownloads({
     indexes.delete(bookId);
   };
 
-  const dropBook = (record: BookRecord) => {
+  /** Returns whether it stays away after the next start. */
+  const dropBook = (record: BookRecord): boolean => {
     const { id } = record.book;
     coverRevision++;
     books.delete(id);
     record.removed = true;
-    save(record);
+    const saved = save(record);
     unsaved.delete(id);
     if (open.has(id)) {
       const files = [...(record.trash ?? []), ...(record.cover ? [record.cover.file] : [])];
-      return void leaving.set(id, files);
+      leaving.set(id, files);
+      return saved;
     }
     try {
       clear(id);
+      return true;
     } catch {
       // The next start goes on with it.
+      return saved;
     }
   };
 
@@ -339,7 +352,7 @@ export function createDownloads({
   };
 
   /** The person said so, or Carrel doesn't have it for them any more. */
-  const dropEdition = (record: BookRecord, editionId: string) => {
+  const dropEdition = (record: BookRecord, editionId: string): boolean => {
     halt(editionId);
     problems.delete(editionId);
     const { now, next } = record.editions[editionId]!;
@@ -354,9 +367,12 @@ export function createDownloads({
     if (!Object.keys(record.editions).length) return dropBook(record);
     // On a full phone there is only room for the index once the files have gone.
     const saved = save(record);
-    if (open.has(record.book.id)) return void leaving.set(record.book.id, []);
+    if (open.has(record.book.id)) {
+      leaving.set(record.book.id, []);
+      return saved;
+    }
     emptyTrash(record, true);
-    if (!saved) save(record);
+    return saved || save(record);
   };
 
   /** Reads what is on the phone. Never fails: the app has to start. */
@@ -707,12 +723,14 @@ export function createDownloads({
     carried = carrier.state();
     let again = false;
     for (const [id, result] of Object.entries(carried.results)) {
-      carrier.heard(id);
       const record = bookOf(id);
-      const kept = record?.editions[id];
-      if (!record || !kept?.next) continue;
-      if (result === 'cancelled') cancel(record, id);
-      else if (result === 'full') problems.set(id, FULL);
+      if (result === 'cancelled') {
+        if (isCancelled(record, id)) carrier.heard(id);
+        continue;
+      }
+      carrier.heard(id);
+      if (!record?.editions[id]?.next) continue;
+      if (result === 'full') problems.set(id, FULL);
       else if (result === 'damaged') problems.set(id, DAMAGED);
       else if (result === 'ended') {
         waiting = true;
@@ -727,6 +745,7 @@ export function createDownloads({
         again = true;
       }
     }
+    if (Object.keys(carried.results).length) carried = carrier.state();
     for (const record of books.values())
       for (const [id, kept] of Object.entries(record.editions))
         if (current?.editionId !== id && isComplete(record.book.id, kept.next)) {
@@ -739,13 +758,23 @@ export function createDownloads({
     if (again) void run();
   };
 
-  /** Stops a download. A copy that opens stays. */
-  const cancel = (record: BookRecord, editionId: string) => {
+  /** In the notification, maybe while the app was closed. Returns whether that is done, and written down. */
+  const isCancelled = (record: BookRecord | undefined, editionId: string): boolean => {
+    // (Its index can't be read now, or only an older one.)
+    if (!record) return !unread && !lost.size;
+    if (indexOf(record.book.id).file.stale) return false;
+    if (record.editions[editionId]!.next) return cancel(record, editionId);
+    return !unsaved.has(record.book.id) || save(record);
+  };
+
+  /** Stops a download. A copy that opens stays. Returns whether that is written. */
+  const cancel = (record: BookRecord, editionId: string): boolean => {
     const kept = record.editions[editionId]!;
     if (!kept.now) return dropEdition(record, editionId);
-    if (!kept.next) return;
+    if (!kept.next) return true;
     halt(editionId);
     kept.now.stamp = kept.next.stamp;
+    kept.skip = versionOf(kept.next);
     const files = kept.next.files ?? [];
     delete kept.next;
     problems.delete(editionId);
@@ -753,7 +782,9 @@ export function createDownloads({
       record,
       files.map((f) => f.id),
     );
-    if (save(record)) emptyTrash(record);
+    if (!save(record)) return false;
+    emptyTrash(record);
+    return true;
   };
 
   const getEdition = async (record: BookRecord, editionId: string, from: Remote) => {
@@ -802,7 +833,13 @@ export function createDownloads({
   const upNext = () => {
     for (const record of books.values())
       for (const [id, kept] of Object.entries(record.editions))
-        if (kept.next && !problems.has(id) && !carried.ids.includes(id)) return { record, id };
+        if (
+          kept.next &&
+          !problems.has(id) &&
+          !carried.ids.includes(id) &&
+          carried.results[id] !== 'cancelled'
+        )
+          return { record, id };
     return undefined;
   };
 
@@ -885,10 +922,13 @@ export function createDownloads({
       halt(id);
       problems.delete(id);
       kept.next = { stamp, files: null };
+      delete kept.skip;
     }
     if (books.get(book.id) !== record) return;
     if (save(record)) emptyTrash(record);
   };
+
+  const isSkipped = ({ skip }: Kept, version: string) => skip === '' || skip === version;
 
   /** Whether the server has a newer version of what is on the phone. `follow` has looked at the book's details. */
   const checkFiles = async (
@@ -904,9 +944,15 @@ export function createDownloads({
       // (Chapters can be named or moved while the files stay the same.)
       const audio = withoutAddresses(await from.audio(editionId));
       if (!stillHere() || record.editions[editionId] !== kept) return;
-      const same = copy.files.map((f) => f.id).join();
-      if ([...new Set(audio.tracks.map((t) => t.fileId))].join() === same) copy.audio = audio;
-      else kept.next = { stamp: copy.stamp, files: null };
+      const version = [...new Set(audio.tracks.map((t) => t.fileId))].join();
+      if (version === versionOf(copy)) {
+        copy.audio = audio;
+        delete kept.skip;
+      } else if (isSkipped(kept, version)) kept.skip = version;
+      else {
+        kept.next = { stamp: copy.stamp, files: null };
+        delete kept.skip;
+      }
     } else {
       const { id: fileId, ext, tag: old } = copy.files[0]!;
       const { tag, size } = await from.file(fileId);
@@ -914,7 +960,12 @@ export function createDownloads({
       const listed = sizeOf(record, fileId) ?? 0;
       // (Not what the server itself says that it has.)
       if (size !== null && size !== listed) return;
-      kept.next = { stamp: copy.stamp, files: [{ id: fileId, size: listed, ext }] };
+      const version = safe(tag).slice(0, 16);
+      if (isSkipped(kept, version)) kept.skip = version;
+      else {
+        kept.next = { stamp: copy.stamp, files: [{ id: fileId, size: listed, ext }] };
+        delete kept.skip;
+      }
     }
     save(record);
   };
@@ -1124,6 +1175,12 @@ export function createDownloads({
       const kept = record.editions[editionId];
       if (!kept?.next && !kept?.now)
         record.editions[editionId] = { next: { stamp: stampOf(edition), files: null } };
+      else if (kept.skip !== undefined) delete kept.skip;
+      // (They want it after all.)
+      if (carried.results[editionId] === 'cancelled') {
+        carrier!.heard(editionId);
+        carried = carrier!.state();
+      }
       lost.delete(book.id);
       // What it had before, it has again. The files that are still open go when they are closed, unless this needs them.
       if (!old) {

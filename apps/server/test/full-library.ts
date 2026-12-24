@@ -289,6 +289,23 @@ export async function fillLibrary(
 
   const upload = async (name: string, bytes: Buffer | string) =>
     (await receiveUpload(ctx, name, new Blob([new Uint8Array(Buffer.from(bytes))]).stream())).id;
+  // (At the same time: tests fill hundreds of libraries, and each of these waits for the disk.)
+  const [audio, text, spans, lines] = await Promise.all([
+    upload(`${mark} sung.mp3`, sound(config.workDir, mark)),
+    upload(`${mark}.md`, `More about ${mark}`),
+    upload(
+      'spans.json',
+      JSON.stringify({
+        granularity: 'paragraph',
+        coverage: 1,
+        spans: [{ href: 'c1.xhtml', para: 1, startMs: 5000, endMs: 9000 }],
+      }),
+    ),
+    upload(
+      'lines.json',
+      JSON.stringify({ segments: [{ startMs: 0, endMs: 900, text: `${mark} again` }] }),
+    ),
+  ]);
   return {
     mark,
     person: me,
@@ -311,19 +328,9 @@ export async function fillLibrary(
     backup,
     device,
     invitation,
-    audio: await upload(`${mark} sung.mp3`, sound(config.workDir, mark)),
-    text: await upload(`${mark}.md`, `More about ${mark}`),
-    spans: await upload(
-      'spans.json',
-      JSON.stringify({
-        granularity: 'paragraph',
-        coverage: 1,
-        spans: [{ href: 'c1.xhtml', para: 1, startMs: 5000, endMs: 9000 }],
-      }),
-    ),
-    lines: await upload(
-      'lines.json',
-      JSON.stringify({ segments: [{ startMs: 0, endMs: 900, text: `${mark} again` }] }),
-    ),
+    audio,
+    text,
+    spans,
+    lines,
   };
 }

@@ -12,6 +12,7 @@ import {
   audienceOfEdition,
   changeBook,
   changeEdition,
+  either,
   fillsBook,
   followsBook,
   ownBook,
@@ -26,7 +27,7 @@ import { log } from '../lib/log.js';
 import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/normalize.js';
 import { bookDetail } from './books.js';
 import { forgetAuthors, setBookAuthors } from './catalog.js';
-import { madeFromHere } from './derived.js';
+import { madeFromHere, othersNaming, readersOf } from './derived.js';
 import { assertNoActiveJob, assertStaysOpenToOthers, isOnlyEdition } from './editions.js';
 import { moveEditionFiles, movingFiles, type FileMoves } from './file-moves.js';
 import { keepOwn, moveItems, moveJobs, takeEditions, type Kept } from './keep-own.js';
@@ -190,13 +191,13 @@ async function mergeOne(
   await moveEditionFiles(tx, moves, ids, from.folder, into.folder);
   const derived = await tx<{ id: string }[]>`
       select id from derived_items where book_id = ${fromBookId}::uuid`;
-  await moveItems(
-    tx,
-    moves,
-    derived.map((d) => d.id),
-    from,
-    into,
-  );
+  const derivedIds = derived.map((d) => d.id);
+  await moveItems(tx, moves, derivedIds, from, into);
+  // What others read in the one they still read in the other. Nothing else starts to be read by being moved: a choice
+  // made long ago, or for another book, isn't one for this one.
+  if (!locked.get(fromBookId)!.shared_at || !locked.get(intoBookId)!.shared_at)
+    await tx`update derived_items set shared_at = null, hidden_at = null
+      where id = any(${derivedIds}::uuid[]) and shared_at is not null`;
 
   // Keep what the book was, cover included, so it can be one again.
   const was: StoredWasBook = {
@@ -309,7 +310,7 @@ export async function separateEdition(
   check?: Check,
 ): Promise<BookDetail> {
   const id = randomUUID();
-  const [from, audience, made] = await movingFiles(ctx, async (tx, moves) => {
+  const [from, audience, readers, made] = await movingFiles(ctx, async (tx, moves) => {
     const now = { ...ctx, sql: tx };
     const { book_id } = await changeEdition(now, editionId);
     const book = (await lockBooks(tx, book_id)).get(book_id);
@@ -358,24 +359,32 @@ export async function separateEdition(
       select i.id from derived_items i where i.book_id = ${book_id}::uuid and i.kind not in (${READ_ALONG}, ${TRANSCRIPT})
         and ${ownDerived(ctx, 'i')} and (${madeFromHere(tx).sources} = array[${editionId}::uuid]
           or lower(i.scope->>'editionId') = ${editionId})`;
-    await takeEditions(tx, moves, [editionId], book, to);
     const noteIds = notes.map((n) => n.id);
+    // (Looked up while others' notes still name the file.)
+    const naming = await othersNaming(now, editionId);
+    await takeEditions(tx, moves, [editionId], book, to);
+    // (And while the notes that go with it are still where others read them.)
+    const readers = either(await readersOf(now, noteIds), naming);
     await moveItems(tx, moves, noteIds, book, to);
     // (The new book isn't shared, so they aren't. What the viewer's notes name in the other book isn't answered, but
     // stays, so that it's there again when the two are joined. Their cards still open where they're from.)
-    await tx`update derived_items set shared_at = null where id = any(${noteIds}::uuid[])`;
+    await tx`update derived_items set shared_at = null, hidden_at = null where id = any(${noteIds}::uuid[])`;
     await tx`update editions set extent = 'full' where id = ${editionId}::uuid`;
     await tx`update books b set updated_at = now() where b.id = ${book_id}::uuid and ${ownBook(ctx, 'b')}`;
     await tx`update needs_look set status = 'resolved', resolved_at = now()
       where status = 'open' and edition_id = ${editionId}::uuid`;
     // (Looked up before anyone else can change it again.)
-    return [book_id, audience, await bookDetail(now, id)] as const;
+    return [book_id, audience, readers, await bookDetail(now, id)] as const;
   });
   for (const b of [id, from])
     await writeBookJson(ctx, b).catch((err) =>
       log.warn('book.json write failed', { error: String(err) }),
     );
   void tellMoved(ctx, 'edition_separated', id, audience);
+  // Notes that go with the file can have readers who never saw it, and others' notes that name it stay without the
+  // name: the book they're in has changed for them.
+  // (Nothing of the file.)
+  if (!within(readers, audience)) void tellMoved(ctx, 'derived_changed', from, readers);
   log.info('edition made a book of its own', { bookId: id, from, editionId });
   return made;
 }

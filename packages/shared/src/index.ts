@@ -6,6 +6,7 @@ export {
   hasRetention,
   isAiMade,
   provenanceLine,
+  othersProvenanceLine,
   editionName,
   extentLabel,
   matchesBook,

@@ -161,8 +161,13 @@ export {
   sharedLine,
   editionSharedLine,
   editionSharing,
+  derivedSeenBy,
+  derivedSharing,
   EDITION_SHARING,
+  effectWords,
   othersKeep,
+  notesLostLine,
+  notesOthersLose,
   movedSharing,
   onlyYouLine,
   sharingWords,
@@ -330,13 +335,15 @@ export function createClient(opts: ClientOptions) {
   const put = <T>(path: string, body: unknown) => request<T>('PUT', path, body);
   const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, body);
   const del = <T>(path: string) => request<T>('DELETE', path);
-  /** A PUT that says what was agreed to, if there was a preview of it. */
-  const putAgreed = async <T>(path: string, body: unknown, mark?: string) =>
+  /** A change that says what was agreed to, if there was a preview of it. */
+  const sendAgreed = async <T>(method: string, path: string, body: unknown, mark?: string) =>
     (await send(path, {
-      method: 'PUT',
+      method,
       headers: { ...JSON_BODY, ...(mark ? { [AGREED_HEADER]: mark } : {}) },
       body: JSON.stringify(body),
     })) as T;
+  const putAgreed = <T>(path: string, body: unknown, mark?: string) =>
+    sendAgreed<T>('PUT', path, body, mark);
 
   /** POST /uploads with the file as the raw body. */
   const uploadFile = async (name: string, body: Blob | ArrayBuffer | Uint8Array) =>
@@ -558,10 +565,25 @@ export function createClient(opts: ClientOptions) {
       get<DerivedItemDetail>(`/derived/${enc(id)}`, { version }),
     createDerived: (bookId: string, body: CreateDerivedRequest) =>
       post<DerivedItemDetail>(`/books/${enc(bookId)}/derived`, body),
-    addDerivedVersion: (id: string, body: NewDerivedVersionRequest) =>
-      post<DerivedItemDetail>(`/derived/${enc(id)}/versions`, body),
-    updateDerived: (id: string, body: PatchDerivedRequest) =>
-      patch<DerivedItemDetail>(`/derived/${enc(id)}`, body),
+    /** `mark`: the preview's, needed with a token when others read it. */
+    addDerivedVersion: (id: string, body: NewDerivedVersionRequest, mark?: string) =>
+      sendAgreed<DerivedItemDetail>('POST', `/derived/${enc(id)}/versions`, body, mark),
+    updateDerived: (id: string, body: PatchDerivedRequest, mark?: string) =>
+      sendAgreed<DerivedItemDetail>('PATCH', `/derived/${enc(id)}`, body, mark),
+    /** Let everyone who sees the book read a summary or notes of one's own, or keep them to oneself again. */
+    shareDerived: (id: string, shared: boolean, mark?: string) =>
+      putAgreed<DerivedItemDetail>(
+        `/derived/${enc(id)}/sharing`,
+        { shared } satisfies ShareEditionRequest,
+        mark,
+      ),
+    /** Hide a summary or notes that someone else shared on one's own book, or show them again. */
+    hideDerived: (id: string, hidden: boolean, mark?: string) =>
+      putAgreed<DerivedItemDetail>(
+        `/derived/${enc(id)}/hiding`,
+        { hidden } satisfies HideEditionRequest,
+        mark,
+      ),
     deleteDerived: (id: string) => del<OkResponse>(`/derived/${enc(id)}`),
     deleteDerivedVersion: (id: string, version: number) =>
       del<DerivedItemDetail>(`/derived/${enc(id)}/versions/${version}`),

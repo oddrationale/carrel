@@ -170,6 +170,19 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     body: { segments: [{ upload: l.audio }] },
     other: 404,
   }),
+  // (A summary or notes is shared only on a shared book, and only others' are hidden.)
+  'PUT /derived/:id/sharing': (l) => ({
+    path: `/derived/${l.notes}/sharing`,
+    body: { shared: true },
+    other: 404,
+    owner: 400,
+  }),
+  'PUT /derived/:id/hiding': (l) => ({
+    path: `/derived/${l.notes}/hiding`,
+    body: { hidden: true },
+    other: 404,
+    owner: 400,
+  }),
   'PUT /editions/:id/alignment': (l) => ({
     path: `/editions/${l.audiobook}/alignment`,
     body: {

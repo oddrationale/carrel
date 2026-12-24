@@ -196,7 +196,7 @@ export async function keepOwn(tx: Tx, moves: FileMoves, book: LockedBook): Promi
     const noteIds = notes.map((n) => n.id);
     await moveItems(tx, moves, noteIds, book, to);
     await tx`
-      update derived_items i set shared_at = null, ${leaveOut(tx, editions, true)}
+      update derived_items i set shared_at = null, hidden_at = null, ${leaveOut(tx, editions, true)}
       where i.id = any(${noteIds}::uuid[])`;
 
     await tx`

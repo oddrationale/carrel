@@ -44,10 +44,14 @@ interface ProvenanceLike {
   agent?: string;
 }
 
-/** AI-made notes and summaries: the provenance names a model, or the agent that wrote them. */
+/** AI-made notes and summaries: the provenance names a model or the agent that wrote them, or says an agent did. */
 export function isAiMade(p: ProvenanceLike | undefined | null): boolean {
-  return !!(p?.model || p?.agent);
+  return !!(p?.model || p?.agent || p?.madeBy === 'librarian');
 }
+
+/** What is said of how someone else's shared item was made: the model, and neither who added it nor which agent. */
+export const othersProvenanceLine = (p: ProvenanceLike | undefined | null): string =>
+  p?.model ? `Made with ${p.model}` : '';
 
 /**
  * "Imported", "Added by you", "Made by Claude Code with claude-sonnet-5-5". Empty when unknown. When someone else than

@@ -42,7 +42,7 @@ itself.
 - **Remember what you read.** Spaced-repetition flashcards (FSRS) for each book, with calm stats:
   no streaks, no nagging.
 - **Share a server with your family.** Everyone you invite has a library of their own. Share the books you
-  choose with all of them; notes, flashcards and reading places stay private.
+  choose with all of them, and your notes on them one by one. Flashcards and reading places stay private.
 - **Find anything.** Search titles, authors and the full text of your books. Organise with shelves.
 
 <p align="center">

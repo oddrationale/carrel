@@ -6,6 +6,7 @@ import {
   editionProvenance,
   extentLabel,
   fileSize,
+  othersProvenanceLine,
   provenanceLine,
 } from '@carrel/shared';
 import { inQuotes, plain } from '../lib/names.js';
@@ -73,6 +74,8 @@ export function shelfLines(shelves: Shelf[]): string {
 const withCost = (s: string, p: Provenance | undefined): string =>
   p?.costUsd ? `${plain(s)}, cost $${p.costUsd.toFixed(2)}` : plain(s);
 export const madeLine = (p: Provenance | undefined): string => withCost(provenanceLine(p), p);
+/** For what someone else shared, which may be nothing. */
+export const othersMadeLine = (p: Provenance | undefined): string => plain(othersProvenanceLine(p));
 
 /** Whose file it is, when it isn't the book's own, and who else sees it. */
 function addedOf(e: Edition): string {

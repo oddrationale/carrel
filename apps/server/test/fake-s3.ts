@@ -8,11 +8,15 @@ export class FakeS3 {
   objects = new Map<string, Buffer>();
   uploads = new Map<string, Map<number, Buffer>>();
   requests: { method: string; url: string; auth: string }[] = [];
+  /** Asked, and not answered yet */
+  unanswered = new Set<IncomingMessage>();
   server: Server;
   port = 0;
 
   constructor() {
     this.server = createServer((req, res) => {
+      this.unanswered.add(req);
+      res.on('close', () => this.unanswered.delete(req));
       void this.handle(req).then(
         ({ status, body, headers }) => {
           res.writeHead(status, headers ?? {});

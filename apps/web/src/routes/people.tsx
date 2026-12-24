@@ -334,7 +334,8 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
       >
         <p className="text-body">
           They get a library of their own, with the books that people here share in it. Nobody sees
-          each other’s other books, and never each other’s places, notes or cards in Carrel.
+          each other’s other books or unshared notes, and never each other’s places or cards in
+          Carrel.
         </p>
         <div className="field">
           <label htmlFor="invite-name">Name</label>

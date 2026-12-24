@@ -225,6 +225,27 @@ export const DerivedItem = z.object({
   contentUrl: z.string(),
   createdAt: isoTime,
   updatedAt: isoTime,
+  /**
+   * Addition (level 24), of the person's own summaries and notes: they share it, so whoever sees the book can read
+   * the newest version, once the book is shared.
+   */
+  shared: z.boolean().optional(),
+  /**
+   * Addition (level 24), of the person's own: the book's owner hides it from everyone else. It stays so when they stop
+   * sharing it and share it again, and is said also meanwhile.
+   */
+  hiddenByOwner: z.boolean().optional(),
+});
+
+/**
+ * A summary or notes that someone else shared (level 24). Only the newest version is theirs to read: there is no
+ * history, and `provenance` says no more than who or what made it and with which model.
+ */
+export const SharedDerivedItem = DerivedItem.extend({
+  /** Who shared it */
+  by: Sharer,
+  /** For the book's owner: they hide it from everyone else */
+  hidden: z.boolean().optional(),
 });
 
 export const BookProgressSummary = z.object({
@@ -347,6 +368,11 @@ export const BookDetail = BookSummary.extend({
   readAlongs: z.array(ReadAlong).optional(),
   /** Addition: summaries, notes and other derived content (no content; GET /derived/:id). */
   derived: z.array(DerivedItem).optional(),
+  /**
+   * Addition (level 24): summaries and notes that others shared on this book. They are apart from `derived`, which
+   * apps from before take to be the person's own.
+   */
+  sharedDerived: z.array(SharedDerivedItem).optional(),
   /**
    * Addition: the furthest place reached in the book, 0..1 (for spoiler protection). Excerpts and
    * adaptations don't count, unless the book has nothing else.
@@ -1322,10 +1348,18 @@ export const DerivedItemDetail = DerivedItem.extend({
   /** The version returned */
   shown: z.number(),
   history: z.array(DerivedVersionInfo),
+  /** Addition (level 24), when it's someone else's: who shared it */
+  by: Sharer.optional(),
+  /** Addition (level 24), for the book's owner about someone else's: they hide it from everyone else */
+  hidden: z.boolean().optional(),
 });
 
 export const DerivedListQuery = z.object({ kind: z.string().optional() });
-export const DerivedListResponse = z.object({ items: z.array(DerivedItem) });
+export const DerivedListResponse = z.object({
+  items: z.array(DerivedItem),
+  /** Addition (level 24): what others shared on this book */
+  shared: z.array(SharedDerivedItem).optional(),
+});
 export const DerivedItemQuery = z.object({ version: z.coerce.number().int().min(1).optional() });
 
 export const NewDerivedVersionRequest = z.object({
@@ -1700,6 +1734,7 @@ export type DerivedScope = z.infer<typeof DerivedScope>;
 export type DerivedVersionInfo = z.infer<typeof DerivedVersionInfo>;
 export type DerivedItem = z.infer<typeof DerivedItem>;
 export type DerivedItemDetail = z.infer<typeof DerivedItemDetail>;
+export type SharedDerivedItem = z.infer<typeof SharedDerivedItem>;
 export type DerivedListResponse = z.infer<typeof DerivedListResponse>;
 export type NewDerivedVersionRequest = z.infer<typeof NewDerivedVersionRequest>;
 export type CreateDerivedRequest = z.infer<typeof CreateDerivedRequest>;

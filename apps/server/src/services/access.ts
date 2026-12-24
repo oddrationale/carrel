@@ -12,7 +12,9 @@
  * sharing.ts sets, and only for someone in the app). Whoever sees a book can add files, notes and cards of their
  * own to it. A file added to a shared book is private until whoever added it shares it with everyone who sees the
  * book: the owner's own too, which they can also hide again (`hidden_at`), as long as the book keeps something for
- * others to open. The book's owner can hide a file that someone else shared. Notes and flashcards, and how the cards go, are always private. A transcript
+ * others to open. The book's owner can hide a file that someone else shared. Summaries and notes work the same way:
+ * their maker's until they share them on a shared book, where the book's owner can hide another's. Flashcards, and how
+ * the cards go, are always private. A transcript
  * or read-along goes with the editions it's for. That someone runs the server (`role`) says nothing about whose
  * books they see.
  *
@@ -89,6 +91,8 @@ const shared = {
   book: ({ sql }, b) => sql`${sql(b)}.shared_at is not null`,
   /** The book's owner can hide one, which leaves it to whoever added it. */
   edition: ({ sql }, e) => sql`(${sql(e)}.shared_at is not null and ${sql(e)}.hidden_at is null)`,
+  /** Summaries and notes. The book's owner can hide one, which leaves it to its maker and them. */
+  derived: ({ sql }, i) => sql`(${sql(i)}.shared_at is not null and ${sql(i)}.hidden_at is null)`,
   /** Nobody's own. */
   shelf: ({ sql }, s) => sql`(${sql(s)}.user_id is null)`,
 } satisfies Record<string, Rule>;
@@ -216,7 +220,10 @@ export const addedByViewer = (ctx: Ctx, e: string): Condition =>
 export const offeredByAdder = (ctx: Ctx, e: string): Condition =>
   ctx.sql`(not ${followsBook(ctx, e)} and ${ctx.sql(e)}.shared_at is not null)`;
 
-/** Editions `e` that everyone who sees their book can open, the viewer or not. */
+/**
+ * Editions `e` that everyone who sees their book can open, the viewer or not. What was made from another one says
+ * something about it, so whoever shares that is told.
+ */
 export const openToAll = (ctx: Ctx, e: string): Condition =>
   ctx.sql`(${fillsBook(ctx, e)} or ${shared.edition(ctx, e)})`;
 
@@ -248,15 +255,25 @@ const goesWithEditions = ({ sql }: Ctx, i: string): Condition =>
 
 /**
  * Summaries, notes, transcripts and read-along `i` the viewer sees **of a book they can see**. Summaries and notes
- * are only ever their maker's. A transcript or read-along is seen by whoever sees every edition it's for, and only
- * by them: someone's private narration of a shared book would show in its read-along too.
+ * are their maker's, and others' once shared (`sharedByOthers`). A transcript or read-along is seen by whoever sees
+ * every edition it's for, and only by them: someone's private narration of a shared book would show in its
+ * read-along too.
  */
 export const showsDerived = (ctx: Ctx, i: string): Condition => ctx.sql`
   (case when ${goesWithEditions(ctx, i)} then cardinality(${ctx.sql(i)}.sources) > 0 and not exists (
       select 1 from unnest(${ctx.sql(i)}.sources) as source (id) where not exists (
         select 1 from editions de where de.id = source.id and de.book_id = ${ctx.sql(i)}.book_id
           and ${showsEdition(ctx, 'de')}))
-    else ${mine.derived(ctx, i)} end)`;
+    else (${mine.derived(ctx, i)} or ${sharedByOthers(ctx, i)}) end)`;
+
+/**
+ * Summaries and notes `i` that someone else shared, as far as the viewer sees them: on a book that is shared, and
+ * those its owner hid only if that's the viewer.
+ */
+export const sharedByOthers = (ctx: Ctx, i: string): Condition => ctx.sql`
+  (not ${goesWithEditions(ctx, i)} and not ${mine.derived(ctx, i)} and ${ctx.sql(i)}.shared_at is not null
+    and exists (select 1 from books sb where sb.id = ${ctx.sql(i)}.book_id and ${shared.book(ctx, 'sb')}
+      and (${shared.derived(ctx, i)} or ${mine.book(ctx, 'sb')})))`;
 
 /** Whether the viewer made it. Summaries and notes `i`. */
 export const ownDerived = (ctx: Ctx, i: string): Condition => mine.derived(ctx, i);
@@ -583,13 +600,34 @@ function both(a: Audience, b: Audience): Audience {
   return { people: a.people.filter((p) => b.people.includes(p)) };
 }
 
-/** Whoever made a summary or notes; for a transcript or read-along, whoever sees all of its editions. */
+/**
+ * Whoever made a summary or notes, and whoever sees it besides when they share it; for a transcript or read-along,
+ * whoever sees all of its editions.
+ */
 export async function audienceOfDerived(ctx: Ctx, itemId: string): Promise<Audience> {
-  const [i] = await ctx.sql<{ owner_id: string; sources: string[] | null }[]>`
-    select i.owner_id, case when ${goesWithEditions(ctx, 'i')} then i.sources end as sources
-    from derived_items i where i.id = ${itemId}::uuid`;
+  const [i] = await ctx.sql<
+    {
+      owner_id: string;
+      sources: string[] | null;
+      book_id: string;
+      book_owner: string;
+      offered: boolean;
+      hidden: boolean;
+    }[]
+  >`
+    select i.owner_id, case when ${goesWithEditions(ctx, 'i')} then i.sources end as sources, i.book_id,
+      b.owner_id as book_owner, i.shared_at is not null and ${shared.book(ctx, 'b')} as offered,
+      i.hidden_at is not null as hidden
+    from derived_items i join books b on b.id = i.book_id where i.id = ${itemId}::uuid`;
   if (!i) return { people: [] };
-  if (!i.sources) return { people: [i.owner_id] };
+  if (!i.sources) {
+    const own: Audience = { people: [i.owner_id] };
+    if (!i.offered) return own;
+    return either(
+      own,
+      i.hidden ? { people: [i.book_owner] } : await audienceOfBook(ctx, i.book_id),
+    );
+  }
   let to: Audience = i.sources.length ? EVERYONE : { people: [] };
   for (const e of i.sources) to = both(to, await audienceOfEdition(ctx, e));
   return to;

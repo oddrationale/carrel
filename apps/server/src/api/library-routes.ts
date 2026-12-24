@@ -73,7 +73,13 @@ import {
 import { getEdition } from '../services/books.js';
 import { previewChange } from '../services/preview.js';
 import { moveIntoBook, separateEdition } from '../services/move-editions.js';
-import { hideEdition, shareBooks, shareEdition } from '../services/sharing.js';
+import {
+  hideDerived,
+  hideEdition,
+  shareBooks,
+  shareDerived,
+  shareEdition,
+} from '../services/sharing.js';
 import {
   addDerivedVersion,
   createDerived,
@@ -517,8 +523,9 @@ export function libraryRoutes() {
       'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['sharing'],
       description:
-        'Let everyone on this server see books of yours, or keep them to yourself again. Notes, highlights, ' +
-        'flashcards and places are never shared. When you stop, whoever added files, notes or cards to a book ' +
+        'Let everyone on this server see books of yours, or keep them to yourself again. Highlights, ' +
+        'flashcards and places are never shared, and summaries and notes only one by one. When you stop, ' +
+        'whoever added files, notes or cards to a book ' +
         'goes on with those in a book of their own; sharing it again doesn’t bring them back. 404 or 403 when one ' +
         'of them isn’t yours, and then nothing changes. `failed` has those that couldn’t be changed just now. ' +
         '409 `not_agreed` or `changed` when the person has to agree first, ' +
@@ -576,6 +583,53 @@ export function libraryRoutes() {
       const { id } = c.req.valid('param');
       await hideEdition(ctxOf(c), id, c.req.valid('json').hidden, { mark: markOf(c) });
       return c.json(await getEdition(ctxOf(c), id), 200);
+    },
+  );
+
+  r.openapi(
+    route(WRITE_AGREED, {
+      method: 'put',
+      path: '/derived/{id}/sharing',
+      operationId: 'setDerivedSharing',
+      summary: 'Share a summary or notes of yours or make them private',
+      'x-carrel': { effect: 'delete', idempotent: true },
+      tags: ['sharing'],
+      description:
+        'Let everyone who sees the book read a summary, chapter notes or study guide of yours, or keep it to ' +
+        'yourself again. Others get the newest version only. 400 for a transcript or read-along, which go with ' +
+        'their files, and on a book only you see. ' +
+        '409 `not_agreed` or `changed` when the person has to agree first, ' +
+        'with what it does now and its mark in `error.preview`.',
+      request: { params: IdParam, ...bodyOf(ShareEditionRequest) },
+      responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    }),
+    async (c) => {
+      const { id } = c.req.valid('param');
+      await shareDerived(ctxOf(c), id, c.req.valid('json').shared, { mark: markOf(c) });
+      return c.json(await getDerived(ctxOf(c), id), 200);
+    },
+  );
+
+  r.openapi(
+    route(WRITE_AGREED, {
+      method: 'put',
+      path: '/derived/{id}/hiding',
+      operationId: 'setDerivedHidden',
+      summary: 'Hide what someone else shared on your book or show it again',
+      'x-carrel': { effect: 'delete', idempotent: true },
+      tags: ['sharing'],
+      description:
+        'Hide a summary or notes that someone else shared on your book, or show them again. Whoever made them ' +
+        'keeps them, and sees that they’re hidden from others. ' +
+        '409 `not_agreed` or `changed` when the person has to agree first, ' +
+        'with what it does now and its mark in `error.preview`.',
+      request: { params: IdParam, ...bodyOf(HideEditionRequest) },
+      responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    }),
+    async (c) => {
+      const { id } = c.req.valid('param');
+      await hideDerived(ctxOf(c), id, c.req.valid('json').hidden, { mark: markOf(c) });
+      return c.json(await getDerived(ctxOf(c), id), 200);
     },
   );
 
@@ -685,34 +739,46 @@ export function libraryRoutes() {
   );
 
   r.openapi(
-    route(WRITE, {
+    route(WRITE_AGREED, {
       method: 'post',
       path: '/derived/{id}/versions',
       operationId: 'addDerivedVersion',
       summary: 'Add a version of material made from a book',
       'x-carrel': { effect: 'add', idempotent: false },
       tags: ['derived'],
-      description: 'Make the item again: adds a version and keeps the old ones until removed.',
+      description:
+        'Make the item again: adds a version and keeps the old ones until removed. When others read it, what is ' +
+        'saved takes its place for them: 409 `not_agreed` or `changed` when the person has to agree first, ' +
+        'with what it does now and its mark in `error.preview`.',
       request: { params: IdParam, ...bodyOf(NewDerivedVersionRequest) },
-      responses: { 200: json(DerivedItemDetail), ...errors },
+      responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
     }),
-    async (c) =>
-      c.json(await addDerivedVersion(ctxOf(c), c.req.valid('param').id, c.req.valid('json')), 200),
+    async (c) => {
+      const { id } = c.req.valid('param');
+      const mark = markOf(c);
+      return c.json(await addDerivedVersion(ctxOf(c), id, c.req.valid('json'), { mark }), 200);
+    },
   );
 
   r.openapi(
-    route(WRITE, {
+    route(WRITE_AGREED, {
       method: 'patch',
       path: '/derived/{id}',
       operationId: 'updateDerivedItem',
       summary: 'Edit the details of material made from a book',
       'x-carrel': { effect: 'change', idempotent: true },
       tags: ['derived'],
+      description:
+        'Change the title, or how far into the book it reaches. When others read it: 409 `not_agreed` or ' +
+        '`changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
       request: { params: IdParam, ...bodyOf(PatchDerivedRequest) },
-      responses: { 200: json(DerivedItemDetail), ...errors },
+      responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
     }),
-    async (c) =>
-      c.json(await patchDerived(ctxOf(c), c.req.valid('param').id, c.req.valid('json')), 200),
+    async (c) => {
+      const { id } = c.req.valid('param');
+      const mark = markOf(c);
+      return c.json(await patchDerived(ctxOf(c), id, c.req.valid('json'), { mark }), 200);
+    },
   );
 
   r.openapi(

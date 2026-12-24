@@ -352,7 +352,8 @@ function InviteSheet({
       >
         <Text className="px-6">
           They get a library of their own, with the books that people here share in it. Nobody sees
-          each other’s other books, and never each other’s places, notes or cards in Carrel.
+          each other’s other books or unshared notes, and never each other’s places or cards in
+          Carrel.
         </Text>
         <View className="px-6">
           <TextField

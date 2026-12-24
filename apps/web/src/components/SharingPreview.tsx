@@ -1,4 +1,4 @@
-import { NOTHING_TO_SHARE, seenFileLine, staysHidden } from '@carrel/shared';
+import { NOTHING_TO_SHARE, seenFileLine, seenItemLine, staysHidden } from '@carrel/shared';
 import type { SharingBook } from '../lib/share-preview';
 
 /** What others would see of one book: its files, and what of it they won't. */
@@ -10,6 +10,15 @@ export function SeenOfBook({ book }: { book: SharingBook }) {
           {book.files.map((f) => (
             <li key={f.id} className="break-words">
               {seenFileLine(f, book.title)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!!book.items?.length && (
+        <ul className="text-caption text-text-muted" aria-label={`Also shared with ${book.title}`}>
+          {book.items.map((i) => (
+            <li key={i.id} className="break-words">
+              {seenItemLine(i)}
             </li>
           ))}
         </ul>

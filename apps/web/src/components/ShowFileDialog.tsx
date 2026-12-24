@@ -16,19 +16,26 @@ export const showingFile = (editionId: string, what: 'share' | 'show'): PreviewR
     ? { operation: 'setEditionSharing', input: { id: editionId, shared: true } }
     : { operation: 'setEditionHidden', input: { id: editionId, hidden: false } };
 
+/** The same for a summary or notes. */
+export const showingItem = (itemId: string, what: 'share' | 'show'): PreviewRequest =>
+  what === 'share'
+    ? { operation: 'setDerivedSharing', input: { id: itemId, shared: true } }
+    : { operation: 'setDerivedHidden', input: { id: itemId, hidden: false } };
+
 /**
- * Asks before others get to see a file: one shared on someone else's book, or one shown again. The server says who
- * will see what (`POST /preview`), and what is done carries that answer's mark.
+ * Asks before others get to see a file, a summary or notes: one of one's own being shared, or one shown again. The
+ * server says who will see what (`POST /preview`), and what is done carries that answer's mark.
  */
 export function ShowFileDialog({
-  editionId,
+  request,
   what,
   problem,
   busy,
   onYes,
   onClose,
 }: {
-  editionId: string;
+  /** `showingFile` or `showingItem` */
+  request: PreviewRequest;
   what: 'share' | 'show';
   /** Why the last try didn't do it. Said here: a snackbar isn't drawn over a dialog. */
   problem?: string | undefined;
@@ -37,8 +44,8 @@ export function ShowFileDialog({
   onClose: () => void;
 }) {
   const preview = useQuery({
-    queryKey: ['preview', what, editionId],
-    queryFn: () => api.previewChange(showingFile(editionId, what)),
+    queryKey: ['preview', request.operation, request.input],
+    queryFn: () => api.previewChange(request),
     ...PREVIEW_QUERY,
   });
   const words = preview.data && effectWords(preview.data.effects);
@@ -59,7 +66,7 @@ export function ShowFileDialog({
             onClick={() => preview.data && onYes(preview.data)}
             disabled={!preview.data || preview.isFetching || busy}
           >
-            {EDITION_SHARING[what].label}
+            {words?.yes ?? EDITION_SHARING[what].label}
           </button>
         </>
       }

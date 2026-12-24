@@ -484,13 +484,13 @@ describe('notes on a book someone shared', () => {
     expect((await asAgent()).isError).toBe(true);
     expect(await everyRow()).toEqual(all);
 
-    // Notes are never shared: the column that once said so (it goes with the next clean-up) changes nothing.
-    await ctx.sql`update derived_items set shared_at = now() where id in (${pips}::uuid, ${library.notes}::uuid)`;
-    expect(await whoSees(pips, 'Pip’s view')).toEqual(['other']);
+    // Shared by their maker, it's read by whoever sees the book, and still nobody else's to change.
+    await asOther('PUT', `/derived/${pips}/sharing`, { shared: true });
+    expect(await whoSees(pips, 'Pip’s view')).toEqual(['owner', 'other', 'third']);
     expect(await whoSees(library.notes, `${MARK} in short`)).toEqual(['owner']);
     const marked = await everyRow();
     for (const [method, url, body] of changes)
-      for (const as of [asOwner, asThird]) await refused(as(method, url, body), 404);
+      for (const as of [asOwner, asThird]) await refused(as(method, url, body), 403);
     expect((await asAgent()).isError).toBe(true);
     expect(await everyRow()).toEqual(marked);
   });

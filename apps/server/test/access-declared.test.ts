@@ -210,12 +210,18 @@ describe('routes', () => {
       expect(o.responses[409], o.operationId).toBeDefined();
       expect(o['x-carrel'].access.token, o.operationId).toBe('write');
     }
-    // A token removes nothing else for good. (A shelf only lets go of a book: the book stays.)
+    // A token removes nothing else for good. (A shelf only lets go of a book: the book stays. A new version or title
+    // of notes that others read is agreed to, and removes nothing.)
     const removes = operations.filter(
       (o) => o['x-carrel'].effect === 'delete' && o['x-carrel'].access.token !== 'never',
     );
     expect(ids(removes)).toEqual(
-      [...ids(takes).filter((id) => id !== 'restoreBook'), 'removeBookFromShelf'].sort(),
+      [
+        ...ids(takes).filter(
+          (id) => !['restoreBook', 'addDerivedVersion', 'updateDerivedItem'].includes(id),
+        ),
+        'removeBookFromShelf',
+      ].sort(),
     );
   });
 
@@ -232,6 +238,8 @@ describe('routes', () => {
       'PUT /books/sharing',
       'PUT /editions/:id/sharing',
       'PUT /editions/:id/hiding',
+      'PUT /derived/:id/sharing',
+      'PUT /derived/:id/hiding',
     ]);
     for (const r of sharing) expect(r.needs, r.key).toMatchObject({ token: 'write', mark: true });
   });

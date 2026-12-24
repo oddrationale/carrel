@@ -55,6 +55,7 @@ import { badRequest, notFound } from '../lib/http.js';
 import { addedText, laterChapters, whoSees } from './added.js';
 import {
   agreedCode,
+  asQuestion,
   callFirst,
   askAboutChapters,
   askAboutJoining,
@@ -508,13 +509,15 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Update a summary or notes',
       description:
-        'Save a new version of a summary or notes. The old version is kept, and the user can go back to it.',
+        'Save a new version of a summary or notes. The old version is kept, and the user can go back to it. ' +
+        'When the user shares it with others, they get the new version, so then nothing is saved at first: call it without a code before you ask the user, and the answer is what to show them.',
       input: z.object({
         item_id: uuid.describe('An item_id from get_book'),
         markdown: z.string().min(1).max(500_000),
         title: z.string().trim().min(1).max(500).optional(),
         model,
         cost_usd: cost,
+        code: agreedCode,
       }),
       // Adds: the version before stays, and the app opens it. A title it had is in Recent changes.
       annotations: { ...ADDS, idempotentHint: false },
@@ -523,18 +526,29 @@ export function registerWriteTools(env: ToolEnv) {
       const before = await getDerived(ctx, a.item_id);
       if (!/^(markdown|md|text)$/.test(before.format))
         throw badRequest('That item isn’t text that can be rewritten.');
-      const d = await addDerivedVersion(ctx, a.item_id, {
-        format: 'markdown',
-        body: a.markdown,
-        provenance: provenanceFrom(env, a),
-        ...(a.title ? { title: a.title } : {}),
+      // When others read it, the service asks first and writes the line for Recent changes itself.
+      const readByOthers =
+        !!before.shared && !!(await summariesByIds(ctx, [before.bookId]))[0]?.shared;
+      const d = await addDerivedVersion(
+        ctx,
+        a.item_id,
+        {
+          format: 'markdown',
+          body: a.markdown,
+          provenance: provenanceFrom(env, a),
+          ...(a.title ? { title: a.title } : {}),
+        },
+        { mark: a.code },
+      ).catch((e: unknown) => {
+        throw asQuestion(e, 'update_notes', a.code);
       });
-      await noteChange(
-        env,
-        'update_notes',
-        `Saved a new version of ${quoted(d.title)}${d.title === before.title ? '' : `, which was called ${quoted(before.title)}`}`,
-        d.bookId,
-      );
+      if (!readByOthers)
+        await noteChange(
+          env,
+          'update_notes',
+          `Saved a new version of ${quoted(d.title)}${d.title === before.title ? '' : `, which was called ${quoted(before.title)}`}`,
+          d.bookId,
+        );
       return `Saved version ${d.version} of ${quoted(d.title)}.\nRead it: ${appLink.item(ctx, d.bookId, d.id)}`;
     },
   );

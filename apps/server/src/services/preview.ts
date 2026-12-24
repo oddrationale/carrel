@@ -1,9 +1,10 @@
 /** What a change would do, by running it up to where it would start changing things (services/effects.ts). */
 import type { PreviewRequest, PreviewResponse } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
+import { previewItemChange } from './derived.js';
 import { removeEdition, removeReplacedAudio } from './editions.js';
 import { Previewed, type How } from './effects.js';
-import { hideEdition, shareBooks, shareEdition } from './sharing.js';
+import { hideDerived, hideEdition, shareBooks, shareDerived, shareEdition } from './sharing.js';
 import { deleteFromTrash, restoreBook, trashBook } from './trash.js';
 import { conflict } from '../lib/http.js';
 
@@ -28,6 +29,12 @@ const OPERATIONS: {
   setBookSharing: (ctx, { bookIds, shared }, how) => shareBooks(ctx, bookIds, shared, how),
   setEditionSharing: (ctx, { id, shared }, how) => shareEdition(ctx, id, shared, how),
   setEditionHidden: (ctx, { id, hidden }, how) => hideEdition(ctx, id, hidden, how),
+  setDerivedSharing: (ctx, { id, shared }, how) => shareDerived(ctx, id, shared, how),
+  setDerivedHidden: (ctx, { id, hidden }, how) => hideDerived(ctx, id, hidden, how),
+  addDerivedVersion: (ctx, { id, title }, how) =>
+    previewItemChange(ctx, id, 'addDerivedVersion', how, title),
+  updateDerivedItem: (ctx, { id, title }, how) =>
+    previewItemChange(ctx, id, 'updateDerivedItem', how, title),
 };
 
 export const previewChange = async (

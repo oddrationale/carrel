@@ -365,8 +365,8 @@ function Accept({
         )}
         <div className="rounded-[12px] bg-surface-2 px-4 py-3 text-caption" data-testid="who-sees">
           <p>
-            Your library is yours: nobody else here sees your books in Carrel until you share them,
-            and never your places, notes or cards. Books that others share show up in it too.
+            Your library is yours: nobody else here sees your books or notes in Carrel until you
+            share them, and never your places or cards. Books that others share show up in it too.
           </p>
           <p className="mt-2">
             Whoever runs this server looks after its files and backups, though, and can reach

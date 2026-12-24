@@ -821,3 +821,191 @@ test('showing a file to everyone asks first, and says what with', async () => {
     await close();
   }
 }, 30_000);
+
+/** A study guide of the made-up book, as `GET /derived/:id` gives it. */
+const guide = (more: Record<string, unknown> = {}) => ({
+  ...book.derived[0]!,
+  shown: 1,
+  body: 'What the guide says',
+  history: [
+    {
+      version: 1,
+      createdAt: added,
+      provenance: { madeBy: 'owner' },
+      format: 'markdown',
+      sizeBytes: 100,
+    },
+  ],
+  ...more,
+});
+
+test('what others shared is listed under Study with whose it is', async () => {
+  const theirs = { ...book.derived[0]!, id: id(61), title: 'Sam’s guide', by: sam };
+  const { page, close } = await open(`/books/${id(10)}`, {
+    shown: {
+      ...book,
+      derived: [{ ...book.derived[0]!, shared: true }],
+      sharedDerived: [theirs],
+    },
+  });
+  try {
+    const rows = page.getByTestId('derived-row');
+    await rows.nth(1).waitFor();
+    expect(await rows.nth(0).innerText()).toContain('Everyone');
+    expect(await rows.nth(1).innerText()).toContain('Shared by Sam');
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('a study guide is shared from its page after the question, and removing it says who loses it', async () => {
+  const { page, close } = await open(`/books/${id(10)}/notes/${id(60)}`);
+  try {
+    let shared = false;
+    const puts: unknown[] = [];
+    await page.route('**/api/v1/derived/**', (r) => {
+      if (r.request().method() === 'PUT') {
+        shared = true;
+        puts.push([r.request().postDataJSON(), r.request().headers()['carrel-agreed']]);
+      }
+      return r.fulfill({ json: guide(shared ? { shared: true } : {}) });
+    });
+    await page.route('**/api/v1/preview', (r) =>
+      r.fulfill({
+        json: {
+          ask: true,
+          mark: 'mark-guide',
+          effects: {
+            operation: 'setDerivedSharing',
+            book: { id: id(10), title: book.title, authors: ['R. Example'] },
+            item: { id: id(60), title: 'Made-up guide', kind: 'study_guide' },
+            shared: true,
+            already: false,
+            undo: { how: 'opposite' },
+          },
+        },
+      }),
+    );
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Share with everyone here' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Share this with everyone here?' });
+    await dialog.getByText('the study guide “Made-up guide”').waitFor();
+    expect(puts).toEqual([]);
+    await dialog.getByRole('button', { name: 'Share with everyone here' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    expect(puts).toEqual([[{ shared: true }, 'mark-guide']]);
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Stop sharing' }).waitFor();
+    await page.getByRole('menuitem', { name: 'Remove' }).click();
+    await page
+      .getByRole('dialog')
+      .getByText('Others here who can read it now lose it too.')
+      .waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('sharing a guide that the book’s owner hides is headed by their name, not by everyone', async () => {
+  const { page, close } = await open(`/books/${id(10)}/notes/${id(60)}`, {
+    shown: { ...book, sharedBy: sam },
+  });
+  try {
+    await page.route('**/api/v1/derived/**', (r) =>
+      r.fulfill({ json: guide({ hiddenByOwner: true }) }),
+    );
+    await page.route('**/api/v1/preview', (r) =>
+      r.fulfill({
+        json: {
+          ask: true,
+          mark: 'mark-hidden',
+          effects: {
+            operation: 'setDerivedSharing',
+            book: { id: id(10), title: book.title, authors: ['R. Example'] },
+            item: { id: id(60), title: 'Made-up guide', kind: 'study_guide' },
+            shared: true,
+            hiddenBy: 'Sam',
+            already: false,
+            undo: { how: 'opposite' },
+          },
+        },
+      }),
+    );
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Share with everyone here' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Share this with “Sam”?' });
+    await dialog.getByRole('button', { name: 'Share', exact: true }).waitFor();
+    expect(await dialog.getByRole('button').allInnerTexts()).not.toContain(
+      'Share with everyone here',
+    );
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test.each([
+  ['the book’s owner can hide it', undefined, ['Hide from everyone else']],
+  ['nobody else can do anything with it', lee, []],
+] as const)(
+  'of a guide that someone else shared, %s',
+  async (_, sharedBy, actions) => {
+    const { page, close } = await open(`/books/${id(10)}/notes/${id(60)}`, {
+      shown: { ...book, ...(sharedBy ? { sharedBy } : {}) },
+    });
+    try {
+      await page.route('**/api/v1/derived/**', (r) => r.fulfill({ json: guide({ by: sam }) }));
+      await page.getByText('Shared by Sam').waitFor();
+      await page.getByText('What the guide says').waitFor();
+      // Sam added it, so nothing says that the reader did.
+      expect(await page.getByText('Added by you').count()).toBe(0);
+      const more = page.getByRole('button', { name: 'More actions' });
+      expect(await more.count()).toBe(actions.length);
+      if (actions.length) {
+        await more.click();
+        expect(await page.getByRole('menuitem').allInnerTexts()).toEqual([...actions]);
+      }
+    } finally {
+      await close();
+    }
+  },
+  30_000,
+);
+
+test('a shared guide whose newest version is a PDF keeps its row, and opens or downloads from its page', async () => {
+  const pdf = { ...book.derived[0]!, format: 'pdf' };
+  const theirs = { ...pdf, id: id(61), title: 'Sam’s guide', by: sam };
+  const { page, close } = await open(`/books/${id(10)}`, {
+    shown: { ...book, derived: [{ ...pdf, shared: true }], sharedDerived: [theirs] },
+  });
+  try {
+    const rows = page.getByTestId('derived-row');
+    await rows.nth(1).waitFor();
+    expect(await rows.nth(0).innerText()).toContain('PDF');
+    expect(await rows.nth(0).innerText()).toContain('Everyone');
+    expect(await rows.nth(1).innerText()).toContain('Shared by Sam');
+    await page.route('**/api/v1/derived/**', (r) =>
+      r.fulfill({ json: guide({ format: 'pdf', body: undefined, shared: true }) }),
+    );
+    await rows.nth(0).click();
+    await page.getByRole('link', { name: 'Open it' }).waitFor();
+    expect(await page.getByRole('link', { name: 'Download' }).getAttribute('href')).toBe(
+      '/none?version=1',
+    );
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('an old link to a guide that has moved goes by the book it is in now', async () => {
+  // The link names one book, the guide is in another.
+  const { page, close } = await open(`/books/${id(11)}/notes/${id(60)}`);
+  try {
+    await page.route('**/api/v1/derived/**', (r) => r.fulfill({ json: guide() }));
+    await page.getByText(`Study guide · ${book.title}`).waitFor();
+    await page.getByRole('button', { name: 'More actions' }).click();
+    // Of the book it is in, which is shared: so it can be.
+    await page.getByRole('menuitem', { name: 'Share with everyone here' }).waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);

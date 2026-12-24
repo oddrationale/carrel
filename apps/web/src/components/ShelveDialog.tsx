@@ -7,7 +7,8 @@ import {
   type BookSummary,
   type Shelf,
 } from '@carrel/shared';
-import { ApiError, errorMessage, invalidateLibrary, queryClient } from '../lib/api';
+import { isGone } from '@carrel/client';
+import { errorMessage, invalidateLibrary, queryClient } from '../lib/api';
 import { plural } from '../lib/format';
 import {
   CHANGED_SINCE,
@@ -98,7 +99,7 @@ export function ShelveDialog({
           share.map((b) => b.id),
           {
             send: (some, givenUp) => shareAsShown(some, shown!, givenUp),
-            isGone: (e) => e instanceof ApiError && (e.status === 404 || e.status === 403),
+            isGone,
           },
         );
         setSharedNow((before) => new Set([...before, ...r.done]));

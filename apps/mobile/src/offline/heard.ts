@@ -1,0 +1,97 @@
+/**
+ * How sure it is who sees something. A kept copy never proves that: it can have been changed here since, on another
+ * device, or by an agent while this phone was away. So "Only you" is only said plainly from an answer that Carrel gave
+ * in this run of the app, asked for after the last change made here, and while the server can be reached. This is the
+ * one place that says whether it is so.
+ */
+
+/** With an answer: when it was asked for. (It can be kept with the answer: in the next run it counts for nothing.) */
+export interface Heard {
+  run: string;
+  at: number;
+}
+/** What the server said about something, or a kept copy of it. */
+export interface Answer {
+  id: string;
+  heard?: Heard;
+}
+
+/**
+ * `now`: as it is. `kept`: as it was when the server was last asked. `unknown`: it was changed here since, or that is
+ * under way, or its answer was lost.
+ */
+export type Sure = 'now' | 'kept' | 'unknown';
+
+/** Who sees something, in words that are true of it. */
+export const inWords = (label: string, sure: Sure): string =>
+  sure === 'now'
+    ? label
+    : sure === 'kept'
+      ? `${label}, when last checked`
+      : 'Not known until your server answers';
+
+export type HowSure = ReturnType<typeof createHowSure>;
+
+export function createHowSure({ isReached }: { isReached: () => boolean }) {
+  const run = `${Date.now()}-${Math.random()}`;
+  let at = 0;
+  /** By book: when it was last changed here. */
+  const changed = new Map<string, number>();
+  /** By book: how many changes are under way. */
+  const changing = new Map<string, number>();
+  /** By what was asked about: the last time that no answer came. */
+  const missed = new Map<string, number>();
+  let revision = 0;
+  const listeners = new Set<() => void>();
+  const tell = () => {
+    revision++;
+    for (const listener of listeners) listener();
+  };
+
+  return {
+    /** Before something is asked, for the answer to carry. */
+    ask: (): Heard => ({ run, at: ++at }),
+    /** Asks about one thing. The answer says when it was asked for. */
+    about: async <T extends { id: string }>(id: string, ask: () => Promise<T>): Promise<T> => {
+      const heard: Heard = { run, at: ++at };
+      try {
+        return { ...(await ask()), heard };
+      } catch (error) {
+        missed.set(id, heard.at);
+        tell();
+        throw error;
+      }
+    },
+    /** Does something that can change who sees these books, or anything of them. */
+    change: async <T>(bookIds: readonly string[], act: () => Promise<T>): Promise<T> => {
+      for (const id of bookIds) changing.set(id, (changing.get(id) ?? 0) + 1);
+      tell();
+      try {
+        return await act();
+      } finally {
+        // (Also what was asked for meanwhile can be from before it.)
+        at++;
+        for (const id of bookIds) {
+          changing.set(id, changing.get(id)! - 1);
+          changed.set(id, at);
+        }
+        tell();
+      }
+    },
+    /** Of something of this book that is said by these answers together. */
+    sure(bookId: string, answers: readonly Answer[]): Sure {
+      const times = answers.map(({ heard }) => (heard?.run === run ? heard.at : 0));
+      const oldest = Math.min(...times);
+      if (changing.get(bookId) || oldest < (changed.get(bookId) ?? 0)) return 'unknown';
+      const unanswered = answers.some(({ id }, i) => (missed.get(id) ?? 0) > times[i]!);
+      return !oldest || unanswered || !isReached() ? 'kept' : 'now';
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    get revision() {
+      return revision;
+    },
+  };
+}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { isGone } from '@carrel/client';
 import { shareMany, sharingWords, type ManyShared } from '@carrel/shared';
-import { api, ApiError, errorMessage, queryClient } from '../lib/api';
+import { api, errorMessage, queryClient } from '../lib/api';
 import { plural } from '../lib/format';
 import {
   CHANGED_SINCE,
@@ -84,7 +85,7 @@ export function SharingDialog({
     const r = await shareMany(ids, {
       send: (some, givenUp) =>
         share ? shareAsShown(some, agreed.current, givenUp) : api.shareBooks(some, false),
-      isGone: (e) => e instanceof ApiError && (e.status === 404 || e.status === 403),
+      isGone,
       onProgress: (n) => setNow(done.length + n),
       stopped: () => stop.current,
     });

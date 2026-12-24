@@ -40,6 +40,7 @@ import {
 const NONE: CatalogState = {
   library: null,
   at: null,
+  heard: undefined,
   reachable: null,
   behind: false,
   late: false,

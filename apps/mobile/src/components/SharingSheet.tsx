@@ -1,20 +1,24 @@
 import {
   ApiError,
-  shareMany,
+  askWhatOthersWillSee,
+  CHANGED_SINCE,
+  changedSince,
   sharingWords,
   type BookSummary,
-  type ManyShared,
+  type SharingBook,
 } from '@carrel/client';
-import { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, View } from 'react-native';
 
 import { useInvalidateLibrary } from '@/api/queries';
 import { plural } from '@/lib/format';
+import { NOT_KNOWN, shareBooks, type BooksShared } from '@/lib/share-books';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
 import { Button } from './Button';
 import { ProgressBar } from './ProgressBar';
+import { EveryoneWillSee } from './SharingPreview';
 import { Sheet } from './Sheet';
 import { Text } from './Text';
 
@@ -31,8 +35,8 @@ const message = (e: unknown) =>
     : 'Your server didn’t answer. Check the connection, then try again.';
 
 /**
- * Says what sharing one's books means, or stopping, before it happens. Then it does that, however many they are, and
- * says how it went. Closed while `ask` is null.
+ * Says what sharing one's books means, or stopping, before it happens; before sharing, it lists what everyone will see.
+ * Then it does that, however many they are, and says how it went. Closed while `ask` is null.
  */
 export function SharingSheet({
   ask,
@@ -46,7 +50,7 @@ export function SharingSheet({
   onDone?: () => void;
   onChanged?: (ids: string[]) => void;
 }) {
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const invalidate = useInvalidateLibrary();
   const snack = useSnackbar();
   // The library behind this is read again while it goes on, and this keeps what was asked.
@@ -55,38 +59,79 @@ export function SharingSheet({
   const [stopping, setStopping] = useState(false);
   const [done, setDone] = useState<string[]>([]);
   const [now, setNow] = useState(0);
-  const [result, setResult] = useState<ManyShared | null>(null);
+  const [result, setResult] = useState<BooksShared | null>(null);
+  /** What others would see of each book. `null`: the server is from before it could say. Not there while it's asked. */
+  const [shown, setShown] = useState<Map<string, SharingBook> | null | undefined>();
+  const [lookError, setLookError] = useState<unknown>();
+  const [problem, setProblem] = useState<string>();
   const stop = useRef(false);
+  /** Counts what was asked: an answer to an earlier question is for nobody. */
+  const turn = useRef(0);
   useEffect(() => () => void (stop.current = true), []);
   if (ask && ask !== kept) {
     setKept(ask);
     setDone([]);
     setResult(null);
+    setShown(undefined);
+    setLookError(undefined);
+    setProblem(undefined);
   }
+  const look = useCallback(
+    (ids: string[]) => {
+      const mine = ++turn.current;
+      setShown(undefined);
+      setLookError(undefined);
+      askWhatOthersWillSee(client, ids).then(
+        (found) => mine === turn.current && setShown(found),
+        (e: unknown) => mine === turn.current && setLookError(e ?? true),
+      );
+    },
+    [client],
+  );
+  useEffect(() => {
+    if (ask?.share) look(ask.books.map((b) => b.id));
+  }, [ask, look]);
   if (!kept) return null;
   const { books, share } = kept;
-  const total = books.length;
-  const words = sharingWords(books, share);
+  const todo = books.filter((b) => !done.includes(b.id));
+  const seen = shown ? todo.flatMap((b) => shown.get(b.id) ?? []) : undefined;
+  /** Those that will be sent: all of them, but for what the server says can't be shared. */
+  const sent =
+    share && seen ? todo.filter((b) => shown?.has(b.id) && !shown.get(b.id)!.cannot) : todo;
+  const nothing = share && !!seen && !sent.length;
+  /** By the title it has now, which may not be the one it had when this was opened. */
+  const titled = (some: AskSharing['books']) =>
+    some.map((b) => ({ ...b, title: shown?.get(b.id)?.title ?? b.title }));
+  const total =
+    running || result ? done.length + (result?.left.length ?? sent.length) : books.length;
+  const words = sharingWords(titled(sent.length ? sent : books), share);
 
   const run = async (ids: string[]) => {
     stop.current = false;
     setStopping(false);
     setRunning(true);
+    setProblem(undefined);
     setNow(done.length);
-    const r = await shareMany(ids, {
-      send: (some) => client.shareBooks(some, share),
-      isGone: (e) => e instanceof ApiError && (e.status === 404 || e.status === 403),
+    const r = await shareBooks(client, ids, share, {
+      shown,
+      change: phone.howSure.change,
       onProgress: (n) => setNow(done.length + n),
       stopped: () => stop.current,
     });
     const every = [...done, ...r.done];
+    // It's something else by now: the list is read again and shown, before anything more.
+    const changed = changedSince(r.error);
     setRunning(false);
     setDone(every);
-    setResult(r);
+    setResult(changed ? null : r);
     if (r.done.length) onChanged?.(r.done);
     void invalidate();
+    if (changed) {
+      setProblem(CHANGED_SINCE);
+      return look(books.filter((b) => !every.includes(b.id)).map((b) => b.id));
+    }
     if (r.left.length) return;
-    const did = books.filter((b) => every.includes(b.id));
+    const did = titled(books.filter((b) => every.includes(b.id)));
     onClose();
     snack.show(
       did.length
@@ -104,23 +149,43 @@ export function SharingSheet({
   const error =
     !running && result?.error !== undefined ? (
       <Text tone="danger" accessibilityRole="alert">
-        {message(result.error)}
+        {result.unknown ? NOT_KNOWN : message(result.error)}
       </Text>
     ) : null;
+
+  const said = (
+    <>
+      {problem ? (
+        <Text tone="danger" accessibilityRole="alert">
+          {problem}
+        </Text>
+      ) : null}
+      {kept.note ? <Text>{kept.note}</Text> : null}
+      {nothing ? null : words.text.map((t) => <Text key={t}>{t}</Text>)}
+      {error}
+    </>
+  );
 
   return (
     <Sheet
       visible={!!ask}
       onClose={() => {
-        if (!running) onClose();
+        if (running) return;
+        turn.current += 1;
+        onClose();
       }}
       closeButton={false}
+      scroll
       title={
         running && many
           ? `${words.doing}…`
           : left.length
-            ? `${done.length} of ${plural(total, 'book')} ${done.length === 1 ? 'is' : 'are'} ${share ? 'shared' : 'private again'}`
-            : words.title
+            ? result?.unknown
+              ? `It isn’t known whether all are ${share ? 'shared' : 'private again'}`
+              : `${done.length} of ${plural(total, 'book')} ${done.length === 1 ? 'is' : 'are'} ${share ? 'shared' : 'private again'}`
+            : nothing
+              ? 'Nothing to share'
+              : words.title
       }
       footer={
         <View className="flex-1 flex-row flex-wrap justify-end gap-3">
@@ -136,54 +201,89 @@ export function SharingSheet({
           ) : (
             <>
               <Button
-                label={left.length ? 'Close' : 'Cancel'}
+                label={left.length || nothing ? 'Close' : 'Cancel'}
                 disabled={running}
                 onPress={onClose}
               />
-              <Button
-                label={
-                  !left.length ? words.button : share ? 'Share the rest' : 'Go on with the rest'
-                }
-                variant="primary"
-                loading={running}
-                onPress={() => void run(left.length ? left : books.map((b) => b.id))}
-              />
+              {nothing ? null : lookError !== undefined ? (
+                <Button
+                  label="Try again"
+                  variant="primary"
+                  onPress={() => look(todo.map((b) => b.id))}
+                />
+              ) : (
+                <Button
+                  label={
+                    !left.length ? words.button : share ? 'Share the rest' : 'Go on with the rest'
+                  }
+                  variant="primary"
+                  loading={running}
+                  disabled={share && shown === undefined}
+                  onPress={() => void run(left.length ? left : sent.map((b) => b.id))}
+                />
+              )}
             </>
           )}
         </View>
       }
     >
-      <View className="gap-3 px-6">
-        {running && many ? (
-          <>
-            <Text accessibilityLiveRegion="polite">{`${now} of ${plural(total, 'book')}`}</Text>
-            <ProgressBar value={now / total} />
-          </>
-        ) : left.length ? (
-          <>
-            {error}
-            <Text>{left.length === 1 ? 'This one is as it was:' : 'These are as they were:'}</Text>
-            <View>
-              {leftBooks.slice(0, 5).map((b) => (
-                <Text key={b.id} muted numberOfLines={1}>
-                  {b.title}
-                </Text>
-              ))}
-              {leftBooks.length > 5 ? (
-                <Text muted>{`and ${leftBooks.length - 5} more`}</Text>
-              ) : null}
-            </View>
-          </>
-        ) : (
-          <>
-            {kept.note ? <Text>{kept.note}</Text> : null}
-            {words.text.map((t) => (
-              <Text key={t}>{t}</Text>
+      {running && many ? (
+        <View className="gap-3 px-6">
+          <Text accessibilityLiveRegion="polite">{`${now} of ${plural(total, 'book')}`}</Text>
+          <ProgressBar value={now / total} />
+        </View>
+      ) : left.length ? (
+        <View className="gap-3 px-6">
+          {error}
+          <Text>
+            {result?.unknown
+              ? `${left.length === 1 ? 'This one' : 'These'} may not be done yet:`
+              : left.length === 1
+                ? 'This one is as it was:'
+                : 'These are as they were:'}
+          </Text>
+          <View>
+            {leftBooks.slice(0, 5).map((b) => (
+              <Text key={b.id} muted numberOfLines={1}>
+                {b.title}
+              </Text>
             ))}
-            {error}
-          </>
-        )}
-      </View>
+            {leftBooks.length > 5 ? <Text muted>{`and ${leftBooks.length - 5} more`}</Text> : null}
+          </View>
+        </View>
+      ) : seen?.some((b) => !b.already) ? (
+        (heading) => (
+          <EveryoneWillSee
+            books={seen}
+            above={
+              <>
+                {heading}
+                <View className="gap-3 px-6">{said}</View>
+              </>
+            }
+          />
+        )
+      ) : (
+        <View className="gap-3 px-6">
+          {said}
+          {seen ? (
+            <Text>
+              {seen.length
+                ? 'Everyone here sees that already.'
+                : `${total === 1 ? 'That book isn’t' : 'Those books aren’t'} in your library any more.`}
+            </Text>
+          ) : lookError !== undefined ? (
+            <Text tone="danger" accessibilityRole="alert">
+              {message(lookError)}
+            </Text>
+          ) : share && shown === undefined ? (
+            <View className="flex-row items-center gap-3" accessibilityLiveRegion="polite">
+              <ActivityIndicator />
+              <Text muted>Checking what everyone will see…</Text>
+            </View>
+          ) : null}
+        </View>
+      )}
     </Sheet>
   );
 }

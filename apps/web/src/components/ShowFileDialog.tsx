@@ -1,41 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
-import {
-  EDITION_SHARING,
-  effectWords,
-  type PreviewRequest,
-  type PreviewResponse,
-} from '@carrel/shared';
+import { showingOne, type OneShared } from '@carrel/client';
+import { EDITION_SHARING, effectWords, type PreviewResponse } from '@carrel/shared';
 import { api, errorMessage } from '../lib/api';
 import { PREVIEW_QUERY } from '../lib/share-preview';
 import { Dialog } from './Dialog';
 import { Spinner } from './ui';
-
-/** The change that lets others see a file, as `POST /preview` takes it. */
-export const showingFile = (editionId: string, what: 'share' | 'show'): PreviewRequest =>
-  what === 'share'
-    ? { operation: 'setEditionSharing', input: { id: editionId, shared: true } }
-    : { operation: 'setEditionHidden', input: { id: editionId, hidden: false } };
-
-/** The same for a summary or notes. */
-export const showingItem = (itemId: string, what: 'share' | 'show'): PreviewRequest =>
-  what === 'share'
-    ? { operation: 'setDerivedSharing', input: { id: itemId, shared: true } }
-    : { operation: 'setDerivedHidden', input: { id: itemId, hidden: false } };
 
 /**
  * Asks before others get to see a file, a summary or notes: one of one's own being shared, or one shown again. The
  * server says who will see what (`POST /preview`), and what is done carries that answer's mark.
  */
 export function ShowFileDialog({
-  request,
+  one,
   what,
   problem,
   busy,
   onYes,
   onClose,
 }: {
-  /** `showingFile` or `showingItem` */
-  request: PreviewRequest;
+  one: OneShared;
   what: 'share' | 'show';
   /** Why the last try didn't do it. Said here: a snackbar isn't drawn over a dialog. */
   problem?: string | undefined;
@@ -43,6 +26,7 @@ export function ShowFileDialog({
   onYes: (answer: PreviewResponse) => void;
   onClose: () => void;
 }) {
+  const request = showingOne(one, what);
   const preview = useQuery({
     queryKey: ['preview', request.operation, request.input],
     queryFn: () => api.previewChange(request),

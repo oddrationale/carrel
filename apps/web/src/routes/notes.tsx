@@ -12,6 +12,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { changeWhoSees } from '@carrel/client';
 import {
   derivedKindLabel,
   derivedSeenBy,
@@ -27,7 +28,7 @@ import {
   type PreviewResponse,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
-import { showingItem, ShowFileDialog } from '../components/ShowFileDialog';
+import { ShowFileDialog } from '../components/ShowFileDialog';
 import { WhoSees } from '../components/WhoSees';
 import { Markdown } from '../components/Markdown';
 import { MenuButton } from '../components/Menu';
@@ -120,9 +121,7 @@ function NotesView({
   });
   const changeWhoReads = useMutation({
     mutationFn: ({ what, agreed }: { what: EditionSharing; agreed?: PreviewResponse }) =>
-      what === 'share' || what === 'keep'
-        ? api.shareDerived(item.id, what === 'share', agreed?.mark)
-        : api.hideDerived(item.id, what === 'hide', agreed?.mark),
+      changeWhoSees(api, { type: 'item', id: item.id }, what, agreed?.mark),
     onSuccess: (now, { what }) => {
       setShowing(null);
       // (As it is now: the book's owner may have hidden it since it was looked at.)
@@ -306,7 +305,7 @@ function NotesView({
       </Dialog>
       {showing && (
         <ShowFileDialog
-          request={showingItem(item.id, showing)}
+          one={{ type: 'item', id: item.id }}
           what={showing}
           problem={changed ? 'It changed while you were looking. Look again.' : undefined}
           busy={changeWhoReads.isPending}

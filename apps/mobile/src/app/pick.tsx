@@ -1,4 +1,4 @@
-import { matchesBook, movedSharing, type BookSummary } from '@carrel/client';
+import { matchesBook, type BookSummary } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
@@ -15,6 +15,7 @@ import { useAllBooks, useBook, useCoverSource, useInvalidateLibrary } from '@/ap
 import { Button } from '@/components/Button';
 import { CheckBox } from '@/components/CheckBox';
 import { Cover } from '@/components/Cover';
+import { useMovedSharing } from '@/components/MovedSharing';
 import { TopBar } from '@/components/Screen';
 import { SearchField } from '@/components/SearchField';
 import { Sheet } from '@/components/Sheet';
@@ -40,7 +41,7 @@ export default function PickScreen() {
   }>();
   const what = params.for;
   const insets = useSafeAreaInsets();
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const { colors } = useTheme();
   const cover = useCoverSource();
   const snack = useSnackbar();
@@ -57,6 +58,10 @@ export default function PickScreen() {
   const [picked, setPicked] = useState<BookSummary[]>([]);
   const [target, setTarget] = useState<BookSummary | null>(null);
   const [busy, setBusy] = useState(false);
+  const moved = useMovedSharing(
+    what === 'study' ? picked : what === 'move' && book ? [book] : [],
+    what === 'study' ? book : target,
+  );
 
   const sections = useMemo(() => {
     const out = new Set(what === 'shelf' ? onShelf.data?.map((b) => b.id) : [params.id]);
@@ -78,7 +83,10 @@ export default function PickScreen() {
     setBusy(true);
     try {
       if (picked.some((b) => b.id === np.book?.bookId)) await stopPlayback();
-      await client.moveIntoBook(params.id, { bookIds: picked.map((b) => b.id) });
+      const bookIds = picked.map((b) => b.id);
+      await phone.howSure.change([params.id, ...bookIds], () =>
+        client.moveIntoBook(params.id, { bookIds, ...(moved.share ? { share: true } : {}) }),
+      );
       await invalidate();
       router.back();
       snack.show(
@@ -111,7 +119,13 @@ export default function PickScreen() {
     setBusy(true);
     try {
       if (np.book?.bookId === params.id) await stopPlayback();
-      await client.moveIntoBook(into.id, { bookIds: [params.id], as });
+      await phone.howSure.change([into.id, params.id], () =>
+        client.moveIntoBook(into.id, {
+          bookIds: [params.id],
+          as,
+          ...(moved.share ? { share: true } : {}),
+        }),
+      );
       setTarget(null);
       // The page underneath is of a book that isn't one any more.
       router.dismiss(1);
@@ -131,7 +145,6 @@ export default function PickScreen() {
     setPicked((p) => (p.some((x) => x.id === b.id) ? p.filter((x) => x.id !== b.id) : [...p, b]));
   };
 
-  const moved = what === 'study' && book ? movedSharing(picked, book) : undefined;
   const note =
     what === 'study'
       ? 'Workbooks, guides and other books that go with this one. They move here and leave the list of books. You can make each a book of its own again.'
@@ -234,7 +247,7 @@ export default function PickScreen() {
             className="gap-3 border-t border-border bg-bg px-4 pt-3"
             style={{ paddingBottom: 12 + insets.bottom }}
           >
-            {moved ? <Text variant="caption">{moved}</Text> : null}
+            {moved.line}
             <Button
               label={`Add ${plural(picked.length, 'book')}`}
               variant="primary"
@@ -266,11 +279,7 @@ export default function PickScreen() {
           disabled={busy}
           onPress={() => target && void moveInto(target, 'full')}
         />
-        {target && book && movedSharing([book], target) ? (
-          <Text variant="caption" className="px-6 pt-3">
-            {movedSharing([book], target)}
-          </Text>
-        ) : null}
+        {target && moved.line ? <View className="px-6 pt-3">{moved.line}</View> : null}
         {busy ? <ActivityIndicator className="pt-2" /> : null}
       </Sheet>
     </View>

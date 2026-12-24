@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, KeyboardAvoidingView, Modal, Pressable, View } from 'react-native';
+import {
+  Animated,
+  Easing,
+  KeyboardAvoidingView,
+  Modal,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/theme/ThemeProvider';
@@ -15,8 +24,14 @@ export interface SheetProps {
   note?: string;
   /** Informational / instant-choice sheets get a Close ✕; forms use footers instead. */
   closeButton?: boolean;
-  children: ReactNode;
+  /** As a function: a list that is as long as it likes. It scrolls, with the heading it is given at its top. */
+  children: ReactNode | ((heading: ReactNode) => ReactNode);
   footer?: ReactNode;
+  /**
+   * What it says scrolls, title and all, when it is longer than the screen: with large text, long titles, or the phone
+   * on its side. The footer stays in reach.
+   */
+  scroll?: boolean;
 }
 
 /** How long the page dims before the sheet starts to move, and how long each part takes. */
@@ -37,6 +52,7 @@ export function Sheet(props: SheetProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
+  const { height: screen } = useWindowDimensions();
   const [mounted, setMounted] = useState(visible);
   const [height, setHeight] = useState(0);
   const [kept, setKept] = useState(props);
@@ -87,7 +103,31 @@ export function Sheet(props: SheetProps) {
   }, [mounted, visible, measured, reduced, dim, up]);
 
   if (!mounted && !visible) return null;
-  const { title, note, closeButton = true, children, footer } = visible ? props : kept;
+  const { title, note, closeButton = true, children, footer, scroll } = visible ? props : kept;
+  const heading = (
+    <View className="gap-1 px-6 pb-3 pt-2">
+      <View className="min-h-12 flex-row items-center justify-between gap-2">
+        <Text variant="title" accessibilityRole="header" className="flex-1">
+          {title}
+        </Text>
+        {closeButton ? (
+          <View className="-mr-3">
+            <IconButton icon="close" label="Close" onPress={onClose} size={22} />
+          </View>
+        ) : null}
+      </View>
+      {note ? <Text muted>{note}</Text> : null}
+    </View>
+  );
+  const list = typeof children === 'function';
+  const said = list ? (
+    children(heading)
+  ) : (
+    <>
+      {heading}
+      {children}
+    </>
+  );
   return (
     <Modal
       visible
@@ -120,26 +160,22 @@ export function Sheet(props: SheetProps) {
           <View
             accessibilityViewIsModal
             className="rounded-t-xl bg-surface pt-2"
-            style={{ paddingBottom: 24 + insets.bottom, boxShadow: '0 -4px 24px rgba(0,0,0,0.12)' }}
+            style={{
+              paddingBottom: 24 + insets.bottom,
+              boxShadow: '0 -4px 24px rgba(0,0,0,0.12)',
+              // (Some of the page stays to be seen, and to be tapped to close it.)
+              ...(scroll || list ? { maxHeight: screen - insets.top - 24 } : {}),
+            }}
           >
             <View
               className="mb-3 mt-1 h-1 w-8 self-center rounded-full"
               style={{ backgroundColor: colors.outline }}
             />
-            <View className="gap-1 px-6 pb-3 pt-2">
-              <View className="min-h-12 flex-row items-center justify-between gap-2">
-                <Text variant="title" accessibilityRole="header" className="flex-1">
-                  {title}
-                </Text>
-                {closeButton ? (
-                  <View className="-mr-3">
-                    <IconButton icon="close" label="Close" onPress={onClose} size={22} />
-                  </View>
-                ) : null}
-              </View>
-              {note ? <Text muted>{note}</Text> : null}
-            </View>
-            {children}
+            {scroll && !list ? (
+              <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>{said}</ScrollView>
+            ) : (
+              said
+            )}
             {footer ? <View className="flex-row flex-wrap gap-3 px-6 pt-4">{footer}</View> : null}
           </View>
         </Animated.View>

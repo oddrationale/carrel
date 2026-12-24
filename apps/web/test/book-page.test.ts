@@ -181,6 +181,8 @@ async function open(
       );
     if (pathname.endsWith('/preview')) return json({ ask: true, mark: 'mark-1', effects });
     if (pathname.endsWith(`/books/${id(10)}/editions`)) return json(edition(91));
+    if (/\/editions\/[^/]+\/(sharing|hiding)$/.test(pathname))
+      return json({ id: pathname.split('/').at(-2), ...request.postDataJSON() });
     if (pathname.includes('/editions/')) return json({ ok: true });
     if (pathname.endsWith('/merge')) return json(shown);
     if (pathname.endsWith('/jobs')) return json({ items: [] });

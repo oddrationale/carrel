@@ -3,6 +3,7 @@ import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } fr
 
 import { useSession } from '../session/SessionProvider';
 import { onPhone } from '.';
+import type { Answer, Sure } from './heard';
 
 /** The downloads of whoever is signed in. Renders again whenever something about them changes. */
 export function useOffline() {
@@ -29,6 +30,19 @@ export function useOpensHere(bookId: string | undefined): boolean | undefined {
     const book = downloads.book(bookId);
     return !!book && onPhone(downloads, book).ready;
   });
+}
+
+/** How sure it is who sees something of a book, by the answers that say so (heard.ts). Renders again when that changes. */
+export function useHowSure(): (bookId: string, answers: readonly Answer[]) => Sure {
+  const { catalog, howSure } = useSession().phone;
+  const reachable = useSyncExternalStore(catalog.subscribe, () => catalog.reachable);
+  const revision = useSyncExternalStore(howSure.subscribe, () => howSure.revision);
+  // (A new one each time there can be something new to say.)
+  return useCallback(
+    (bookId, answers) => howSure.sure(bookId, answers),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [howSure, revision, reachable],
+  );
 }
 
 /** Renders again when the screen comes back, with where they are by then: `phone.withPlaces`. */

@@ -1261,6 +1261,7 @@ function StudySection({ book }: { book: BookDetail }) {
         multiple
         busy={add.isPending}
         onPick={(picked) => add.mutate(picked)}
+        onPickedChange={() => setShare(false)}
       />
     </section>
   );

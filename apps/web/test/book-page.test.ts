@@ -182,6 +182,7 @@ async function open(
     if (pathname.endsWith('/preview')) return json({ ask: true, mark: 'mark-1', effects });
     if (pathname.endsWith(`/books/${id(10)}/editions`)) return json(edition(91));
     if (pathname.includes('/editions/')) return json({ ok: true });
+    if (pathname.endsWith('/merge')) return json(shown);
     if (pathname.endsWith('/jobs')) return json({ items: [] });
     return json({}, 404);
   });
@@ -465,6 +466,44 @@ test('merging into a shared book asks whether to share what moves into it', asyn
     await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     expect(sent.map((s) => s.body)).toEqual([{ action: 'merge', share: true }]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('the choice to share is for the books it was made for, and no others', async () => {
+  const { page, sent, close } = await open(`/books/${id(10)}`);
+  try {
+    await page.route('**/api/v1/books?*', (route) =>
+      route.fulfill({
+        json: {
+          items: ['Alpha', 'Beta'].map((title, i) => ({
+            ...book,
+            id: id(11 + i),
+            title,
+            shared: false,
+          })),
+          total: 2,
+        },
+      }),
+    );
+    await page.getByTestId('add-to-study').click();
+    const picker = page.getByTestId('book-picker');
+    const box = page.getByRole('checkbox', { name: /Share (it|them) with everyone here/ });
+    await picker.getByText('Alpha').click();
+    await box.check();
+    // Another book picked with it: the tick was for Alpha alone.
+    await picker.getByText('Beta').click();
+    expect(await box.isChecked()).toBe(false);
+    await box.check();
+    await picker.getByText('Alpha').click();
+    await picker.getByText('Beta').click();
+    await box.waitFor({ state: 'detached' });
+    await picker.getByText('Beta').click();
+    expect(await box.isChecked()).toBe(false);
+    await page.getByRole('button', { name: 'Add 1 book' }).click();
+    await page.getByRole('dialog', { name: 'Add to Study' }).waitFor({ state: 'detached' });
+    expect(sent.map((s) => s.body)).toEqual([{ bookIds: [id(12)] }]);
   } finally {
     await close();
   }

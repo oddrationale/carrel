@@ -33,6 +33,8 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
   const choose = (chosen: File[]) => {
     if (!chosen.length) return;
     const { books, others } = booksOf(chosen);
+    // (A tick made for other files isn't for these.)
+    if (files.length) setShare(false);
     setFiles([]);
     if (others.length) return setError(`Not a kind of file Carrel knows: ${others[0].name}.`);
     if (books.length > 1)

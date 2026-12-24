@@ -367,8 +367,11 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
     staleTime: 60_000,
   });
   const [asking, setAsking] = useState<'merge' | 'remove' | null>(null);
-  /** When merging: let everyone see what joins a shared book */
-  const [share, setShare] = useState(false);
+  /** When merging: let everyone see what joins a shared book. It was chosen for these two books and no others. */
+  const [sharedFor, setSharedFor] = useState<string>();
+  const pair = `${item.bookId} ${item.candidateBookId}`;
+  const share = sharedFor === pair;
+  const setShare = (on: boolean) => setSharedFor(on ? pair : undefined);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: qk.needs });
     void qc.invalidateQueries({ queryKey: ['library'] });
@@ -448,7 +451,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
           <button
             type="button"
             className="btn btn-sm btn-text"
-            onClick={() => setAsking('merge')}
+            onClick={() => (setShare(false), setAsking('merge'))}
             disabled={act.isPending}
           >
             Merge…

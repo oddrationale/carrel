@@ -99,7 +99,7 @@ export function registerReadTools(env: ToolEnv) {
         listShelves(ctx),
       ]);
       const here = new Set(home.continue.map((b) => b.id));
-      const fresh = home.recentlyAdded.filter((b) => !here.has(b.id)).slice(0, 5);
+      const fresh = home.recentlyAdded.slice(0, 8).filter((b) => !here.has(b.id));
       return [
         `${count(home.total, 'book')} in the library${home.total > home.ownCount! ? `, ${home.total - home.ownCount!} of them shared by other people` : ''}.`,
         home.continue.length
@@ -415,7 +415,7 @@ export function registerReadTools(env: ToolEnv) {
           );
         }
         const end = a.offset + r.passages.length;
-        out.push(moreFrom(end, total));
+        if (end < total) out.push(moreFrom(end, total));
       }
       return out.join('\n');
     },

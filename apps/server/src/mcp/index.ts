@@ -20,6 +20,7 @@ import { clientName } from './format.js';
 import { registerAccountTools } from './account-tools.js';
 import { registerBookTools } from './book-tools.js';
 import { registerReadTools } from './read-tools.js';
+import { registerServerTools } from './server-tools.js';
 import { registerSharingTools } from './sharing-tools.js';
 import { registerStudyTools } from './study-tools.js';
 import { registerWriteTools } from './write-tools.js';
@@ -125,6 +126,7 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
       registerSharingTools(env);
       registerStudyTools(env);
       registerAccountTools(env);
+      registerServerTools(env);
       return server;
     },
     {

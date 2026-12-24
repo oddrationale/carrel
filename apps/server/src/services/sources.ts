@@ -2,11 +2,12 @@ import { readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
 import type { Job, Source, CreateSourceRequest } from '@carrel/shared';
-import { forPerson, type AppCtx, type Ctx, type PersonCtx } from './context.js';
+import { forPerson, type AppCtx, type Check, type Ctx, type PersonCtx } from './context.js';
 import { audienceOfJob, canSeeBook, checkRunsServer, ownJob, whoRunsServer } from './access.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
 import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
+import { inQuotes } from '../lib/names.js';
 
 interface SourceRow {
   id: string;
@@ -145,7 +146,11 @@ export async function overlapping(
 }
 
 /** Watch a folder. What's in it is added to the library of the person given, or of whoever adds it. */
-export async function addSource(ctx: PersonCtx, req: CreateSourceRequest): Promise<Source> {
+export async function addSource(
+  ctx: PersonCtx,
+  req: CreateSourceRequest,
+  check?: Check,
+): Promise<Source> {
   checkRunsServer(ctx);
   const person = req.personId ?? ctx.viewer.userId;
   const { abs, rel } = await resolveSourcePath(ctx.config.sourcesDir, req.path);
@@ -159,12 +164,14 @@ export async function addSource(ctx: PersonCtx, req: CreateSourceRequest): Promi
     if (!active) throw notFound('Nobody here has that id.');
     const [same] = await tx`select 1 from sources where path = ${rel}`;
     if (same) throw conflict('That folder is already a source.', 'already_exists');
-    const other = await overlapping({ ...ctx, sql: tx as unknown as postgres.Sql }, abs, person);
+    const now = { ...ctx, sql: tx as unknown as postgres.Sql };
+    const other = await overlapping(now, abs, person);
     if (other)
       throw conflict(
-        `That folder overlaps with “${other.label}”, whose books go to ${other.person}. Two people’s folders can’t be inside each other. Choose another folder, or remove that source first.`,
+        `That folder overlaps with “${inQuotes(other.label)}”, whose books go to ${inQuotes(other.person)}. Two people’s folders can’t be inside each other. Choose another folder, or remove that source first.`,
         'overlaps',
       );
+    await check?.(now);
     const [s] = await tx<{ id: string }[]>`
       insert into sources (user_id, path, kind, label) values (${person}::uuid, ${rel}, ${kind}, ${label})
       returning id`;
@@ -174,9 +181,11 @@ export async function addSource(ctx: PersonCtx, req: CreateSourceRequest): Promi
   return getSource(ctx, id);
 }
 
-export async function deleteSource(ctx: PersonCtx, id: string): Promise<void> {
+export async function deleteSource(ctx: PersonCtx, id: string, check?: Check): Promise<void> {
   checkRunsServer(ctx);
   await ctx.sql.begin(async (tx) => {
+    await tx`select 1 from sources where id = ${id}::uuid for update`;
+    await check?.({ ...ctx, sql: tx as unknown as postgres.Sql });
     const res = await tx`delete from sources where id = ${id}::uuid`;
     if (res.count === 0) throw notFound('Source not found.');
     // Imported books stay in the library; forget the seen-file cache so re-adding rescans.
@@ -278,7 +287,7 @@ export async function requestScan(ctx: Ctx, sourceId?: string): Promise<Job> {
     const src = await getSource(ctx, sourceId);
     if (src.person!.removed)
       throw conflict(
-        `${src.person!.name} was removed, so this folder isn’t scanned.`,
+        `${inQuotes(src.person!.name)} was removed, so this folder isn’t scanned.`,
         'person_removed',
       );
     label = `Scanning ${src.label}`;

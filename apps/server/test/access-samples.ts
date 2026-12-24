@@ -434,6 +434,12 @@ export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
   list_recent_changes: () => ({ args: {}, other: 'nothing' }),
   // (What everyone starts with, so it changes nothing for someone else.)
   update_settings: () => ({ args: { new_cards_per_day: 20 }, other: 'nothing' }),
+  list_people: () => ({ args: {}, other: 'error' }),
+  // (Whoever runs it stays. agent-server.test.ts removes someone else.)
+  remove_person: (l) => ({ args: { person_id: l.person }, other: 'error', own: 'error' }),
+  list_source_folders: () => ({ args: {}, other: 'error' }),
+  add_source_folder: (l) => ({ args: { path: `${l.mark} new` }, other: 'error' }),
+  remove_source_folder: (l) => ({ args: { source_id: l.source }, other: 'error' }),
   scan_library: () => ({ args: {}, other: 'error' }),
   back_up: () => ({ args: {}, other: 'error' }),
 };

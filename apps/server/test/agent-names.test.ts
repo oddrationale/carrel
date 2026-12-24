@@ -123,6 +123,8 @@ const NASTY_SAMPLES: Record<string, () => Promise<Record<string, unknown>>> = {
     await ctx.sql`update editions set hidden_at = now() where id = ${library.extra}::uuid`;
     return { edition_id: library.extra, to: 'show' };
   },
+  add_source_folder: async () => ({ ...TOOLS.add_source_folder!(library).args, name: NASTY }),
+  remove_person: async () => ({ person_id: other.id }),
   undo_last_review: async () => {
     await reviewCard(owner.ctx, library.card, 'good', 0);
     return { card_id: library.card };

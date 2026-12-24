@@ -8,7 +8,7 @@
  */
 import type postgres from 'postgres';
 import type { PersonOnServer } from '@carrel/shared';
-import type { AppCtx, PersonCtx, Role, SystemCtx } from './context.js';
+import type { AppCtx, Check, PersonCtx, Role, SystemCtx } from './context.js';
 import { checkRunsServer, whoRunsServer } from './access.js';
 import { publish } from '../lib/events.js';
 import { conflict, notFound } from '../lib/http.js';
@@ -97,7 +97,7 @@ async function lockPerson(tx: postgres.TransactionSql, id: string) {
   return u;
 }
 
-export async function removePerson(ctx: PersonCtx, id: string): Promise<void> {
+export async function removePerson(ctx: PersonCtx, id: string, check?: Check): Promise<void> {
   checkRunsServer(ctx);
   await ctx.sql.begin(async (tx) => {
     const u = await lockPerson(tx, id);
@@ -107,6 +107,7 @@ export async function removePerson(ctx: PersonCtx, id: string): Promise<void> {
         'runs_server',
       );
     if (u.removed_at) return;
+    await check?.({ ...ctx, sql: tx as unknown as postgres.Sql });
     await tx`update users set removed_at = clock_timestamp() where id = ${id}::uuid`;
     await signOutEverywhere(tx, id);
     // What hasn't started doesn't. A job that is running ends as it would have.

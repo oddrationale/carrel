@@ -152,6 +152,14 @@ export const writeTool = <I extends z.ZodObject>(
   handler: Handler<I>,
 ) => register(env, WRITE, name, spec, { readOnlyHint: false, ...spec.annotations }, handler);
 
+/** A tool that only looks at the server itself: only for whoever runs it, with Full access. */
+export const ownerReadTool = <I extends z.ZodObject>(
+  env: ToolEnv,
+  name: string,
+  spec: ToolSpec<I>,
+  handler: Handler<I>,
+) => register(env, OWNER_WRITE, name, spec, LOOKS, handler);
+
 /** A tool about the server itself: only for whoever runs it, with Full access. */
 export const ownerTool = <I extends z.ZodObject>(
   env: ToolEnv,

@@ -1014,11 +1014,15 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Scan for new books',
       description:
         'Look in the source folders for new books and add them. Runs in the background; the result names what was added. To add a file you have, use add_book.',
-      input: z.object({}),
+      input: z.object({
+        source_id: uuid
+          .optional()
+          .describe('Only this folder, from list_source_folders; leave it out for all'),
+      }),
       annotations: { ...ADDS, idempotentHint: true },
     },
-    async (_a, sctx) => {
-      const job = await requestScan(ctx);
+    async (a, sctx) => {
+      const job = await requestScan(ctx, a.source_id);
       await noteChange(env, 'scan_library', 'Started a scan for new books');
       return startedWork(env, sctx, job.id, job.label);
     },

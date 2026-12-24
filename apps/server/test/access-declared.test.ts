@@ -13,6 +13,7 @@ import { toolNeeds, type ToolEnv } from '../src/mcp/env.js';
 import { registerAccountTools } from '../src/mcp/account-tools.js';
 import { registerBookTools } from '../src/mcp/book-tools.js';
 import { registerReadTools } from '../src/mcp/read-tools.js';
+import { registerServerTools } from '../src/mcp/server-tools.js';
 import { registerSharingTools } from '../src/mcp/sharing-tools.js';
 import { registerStudyTools } from '../src/mcp/study-tools.js';
 import { registerWriteTools } from '../src/mcp/write-tools.js';
@@ -124,6 +125,7 @@ describe('agent tools', () => {
     registerSharingTools(env);
     registerStudyTools(env);
     registerAccountTools(env);
+    registerServerTools(env);
     return seen;
   };
   const names = (role: 'owner' | 'member', scope: 'read' | 'write') =>
@@ -136,7 +138,12 @@ describe('agent tools', () => {
     expect(names('owner', 'read')).toEqual(read);
     expect(names('member', 'read')).toEqual(read);
     expect(all.filter((n) => !names('member', 'write').includes(n))).toEqual([
+      'add_source_folder',
       'back_up',
+      'list_people',
+      'list_source_folders',
+      'remove_person',
+      'remove_source_folder',
       'scan_library',
     ]);
     // access.test.ts uses every one of them as someone else.
@@ -161,7 +168,9 @@ describe('agent tools', () => {
     expect(kinds.looks.filter((n) => toolNeeds.get(n)!.token === 'write').sort()).toEqual([
       'account_overview',
       'list_needs_a_look',
+      'list_people',
       'list_recent_changes',
+      'list_source_folders',
       'list_trash',
     ]);
     // By the specification, “not destructive” means that it only adds. A tool that changes, moves or takes away
@@ -182,6 +191,7 @@ describe('agent tools', () => {
       'update_notes',
     ]);
     expect(kinds.replaces.sort()).toEqual([
+      'add_source_folder',
       'back_up',
       'delete_cards',
       'delete_for_good',
@@ -191,7 +201,9 @@ describe('agent tools', () => {
       'move_to_trash',
       'remove_edition',
       'remove_from_shelf',
+      'remove_person',
       'remove_replaced_audio',
+      'remove_source_folder',
       'rename_shelf',
       'restore_from_trash',
       'separate_edition',
@@ -227,6 +239,7 @@ describe('agent tools that can’t be undone or that others notice', () => {
       registerSharingTools,
       registerStudyTools,
       registerAccountTools,
+      registerServerTools,
     ])
       register(env(seen));
     const asks = [...seen].filter(([, s]) => s._meta?.['anthropic/requiresUserInteraction']);
@@ -235,6 +248,7 @@ describe('agent tools that can’t be undone or that others notice', () => {
       'delete_for_good',
       'delete_notes',
       'remove_edition',
+      'remove_person',
       'remove_replaced_audio',
       'set_book_sharing',
       'set_edition_sharing',

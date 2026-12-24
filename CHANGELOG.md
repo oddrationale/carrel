@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.17.0](https://github.com/oddrationale/carrel/compare/v0.16.0...v0.17.0) (2026-12-24)
+
+
+### New
+
+* **android:** A dropped download is tried again while an audiobook plays, and says when it stops ([#292](https://github.com/oddrationale/carrel/issues/292)) ([dd98f67](https://github.com/oddrationale/carrel/commit/dd98f67ecf6a57d0d3e7e62c2a87ad7e5f062feb))
+* **android:** Before books are shared, the app lists what everyone will see ([#293](https://github.com/oddrationale/carrel/issues/293)) ([8ffa850](https://github.com/oddrationale/carrel/commit/8ffa850f26242f1f85b50ab76d98b601795364e6))
+* **android:** Both libraries and their shelves in one tab, which opens where you left off ([#277](https://github.com/oddrationale/carrel/issues/277)) ([a0a4628](https://github.com/oddrationale/carrel/commit/a0a46281c14637738abe927e5afc7bc553cfbfdf))
+* **android:** Covers in lists also show without a connection ([#276](https://github.com/oddrationale/carrel/issues/276)) ([e706179](https://github.com/oddrationale/carrel/commit/e7061797698cfe56a237120a0ab3891024f1627f))
+* **android:** Lists know how far you are in every book, also from another device and offline ([#287](https://github.com/oddrationale/carrel/issues/287)) ([13a343a](https://github.com/oddrationale/carrel/commit/13a343a47f6a0dfcf20d97f4e6c3a4f90c4f933e))
+* **android:** Lists say what each book has and who sees it, and series are found by name ([#278](https://github.com/oddrationale/carrel/issues/278)) ([e6b024c](https://github.com/oddrationale/carrel/commit/e6b024cc5df3dd8fe44f189377498a76859bbab4))
+* **android:** Saved views open in the app, and can be saved, renamed and deleted ([#279](https://github.com/oddrationale/carrel/issues/279)) ([ac6b82e](https://github.com/oddrationale/carrel/commit/ac6b82ee40b722961bafc4059f0f0993ae6c34f5))
+* **android:** Single files, summaries and notes can be shared and hidden, and it asks first ([#294](https://github.com/oddrationale/carrel/issues/294)) ([6eaba64](https://github.com/oddrationale/carrel/commit/6eaba64e9066b549b858db990614dbaaa5723748))
+* **android:** The book page says who sees each file and each thing made from the book ([#288](https://github.com/oddrationale/carrel/issues/288)) ([edca17d](https://github.com/oddrationale/carrel/commit/edca17dc9477549371076eef4d2ba4fb9173fb58))
+* **android:** The library, shelves and authors also show without a connection ([#273](https://github.com/oddrationale/carrel/issues/273)) ([8fc99b8](https://github.com/oddrationale/carrel/commit/8fc99b895c4b5c4351a9a96e3279f2a71d104316))
+* Apps can fetch where someone was last in each book ([#275](https://github.com/oddrationale/carrel/issues/275)) ([14d50ca](https://github.com/oddrationale/carrel/commit/14d50ca1c3de7ab1542eb2d321f275fc6e124483))
+
 ## [0.16.0](https://github.com/oddrationale/carrel/compare/v0.15.0...v0.16.0) (2026-12-24)
 
 

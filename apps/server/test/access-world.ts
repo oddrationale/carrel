@@ -13,7 +13,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { connect, type Database } from '../src/db/index.js';
-import { EventHub, publish, type LiveEvent } from '../src/lib/events.js';
+import { EventHub, announced, publish, type LiveEvent } from '../src/lib/events.js';
 import { toolNeeds } from '../src/mcp/env.js';
 import { mayHear } from '../src/services/access.js';
 import type { AppCtx } from '../src/services/context.js';
@@ -261,8 +261,9 @@ async function quiet(): Promise<boolean> {
 
 /**
  * Some of what a request starts goes on after its answer: telling people, writing book.json. Wait until it
- * has been quiet for a moment (or for a second, should something never let go), and then until every live
- * update sent so far has arrived. They go by way of the database, in the order they were sent.
+ * has been quiet for a moment (or for a second, should something never let go), then until every announcement on
+ * its way is sent, and then until all of those have arrived. They go by way of the database, in the order they
+ * were sent.
  */
 export const settle = async () => {
   const start = Date.now();
@@ -271,6 +272,7 @@ export const settle = async () => {
     await sleep(5);
     if (!(await quiet())) since = Date.now();
   }
+  await announced();
   const tag = `settle-${randomUUID()}`;
   let arrived!: () => void;
   const done = new Promise<void>((r) => (arrived = r));
@@ -432,7 +434,8 @@ export async function hearing(
         heard[n].push(e);
     }),
   );
-  // Live updates arrive in the order they were sent, so after this one there are no more to wait for.
+  // Live updates arrive in the order they were sent, so once those on their way are sent, there are no more to wait
+  // for after this one.
   stops.push(
     ctx.hub!.subscribe(
       (to) => 'people' in to && to.people[0] === 'nobody',
@@ -440,6 +443,7 @@ export async function hearing(
     ),
   );
   const flush = async () => {
+    await announced();
     const done = new Promise<void>((resolve) => (flushed = resolve));
     await publish(ctx.sql, { type: 'library', data: {} } as never, { people: ['nobody'] });
     await done;

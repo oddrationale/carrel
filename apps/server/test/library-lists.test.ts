@@ -1,0 +1,252 @@
+/**
+ * The lists that an app works out from its catalog say what the server's own answers say: for three people who share
+ * some books and shelves, in every order, place and filter.
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  libraryLists,
+  type AuthorsResponse,
+  type BookLettersQuery,
+  type BookLettersResponse,
+  type BooksResponse,
+  type LibraryCatalog,
+  type LibraryHome,
+  type SeriesResponse,
+  type ShelvesResponse,
+} from '@carrel/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { putAlignment } from '../src/services/derived.js';
+import { shareBook } from '../src/services/sharing.js';
+import {
+  asOther,
+  asOwner,
+  asThird,
+  ctx,
+  ids,
+  library,
+  other,
+  otherLibrary,
+  owner,
+  resetWithThree,
+  startWorld,
+  stopWorld,
+  thirdLibrary,
+} from './access-world.js';
+
+type As = typeof asOwner;
+const PEOPLE = { owner: asOwner, other: asOther, third: asThird };
+
+/** A further book of someone's, with its own author, files and place in a series. */
+async function book(
+  as: 'owner' | 'other',
+  title: string,
+  author: string | null,
+  {
+    formats = ['epub'],
+    series,
+    shared,
+    daysAgo = 0,
+  }: {
+    formats?: ('epub' | 'pdf' | 'mp3')[];
+    series?: [string, number | null];
+    shared?: boolean;
+    daysAgo?: number;
+  } = {},
+): Promise<string> {
+  const { sql } = ctx;
+  const [b] = await sql<{ id: string }[]>`
+    insert into books (owner_id, title, sort_title, norm_title, folder, cover_color, series_name, series_index, created_at)
+    values (${ids[as]}, ${title}, ${title.replace(/^The /, '')}, ${title.toLowerCase()}, ${`more/${randomUUID()}`}, '#334455',
+      ${series?.[0] ?? null}, ${series?.[1] ?? null}, now() - ${daysAgo + 1} * interval '1 day') returning id`;
+  for (const f of formats) {
+    const [e] = await sql<{ id: string }[]>`
+      insert into editions (book_id, kind, format, title, content_hash) values (${b!.id},
+        ${f === 'mp3' ? 'audiobook' : 'ebook'}, ${f}, ${title}, ${randomUUID()}) returning id`;
+    await sql`insert into files (edition_id, name, rel_path, size_bytes, mime, sha256)
+      values (${e!.id}, ${`file.${f}`}, ${`file.${f}`}, 1, 'any', ${randomUUID()})`;
+  }
+  if (author) {
+    const [a] = await sql<{ id: string }[]>`
+      insert into authors (name, sort_name, norm_name)
+      values (${author}, ${author.split(' ').pop()!}, ${author.toLowerCase()})
+      on conflict (norm_name) do update set name = excluded.name returning id`;
+    await sql`insert into book_authors (book_id, author_id, position) values (${b!.id}, ${a!.id}, 0)`;
+  }
+  if (shared) await shareBook((as === 'owner' ? owner : other).ctx, b!.id);
+  return b!.id;
+}
+
+let sharedShelf: string;
+
+beforeAll(async () => {
+  await startWorld('lists');
+  await resetWithThree();
+  await shareBook(owner.ctx, library.book);
+  const ebb = await book('owner', 'Ebbtide', 'Ann Winter', {
+    series: ['The Harbour', 2],
+    shared: true,
+    daysAgo: 3,
+  });
+  await book('owner', 'The Zenith', 'Bert Adams', { series: ['the harbour ', 1], daysAgo: 1 });
+  await book('owner', 'appendix', 'Ann Winter', { series: ['The Harbour', null], daysAgo: 9 });
+  await book('owner', 'Élan', null, { formats: ['pdf'], daysAgo: 5 });
+  await book('owner', '1984 and after', 'Cher', { formats: ['mp3'], shared: true, daysAgo: 7 });
+  const tide = await book('other', 'Tideline', 'Ann Winter', {
+    formats: ['epub', 'mp3'],
+    series: ['Alderney', 1],
+    shared: true,
+    daysAgo: 4,
+  });
+  await book('other', 'Zenith', 'Bert Adams', { formats: ['pdf', 'epub'], daysAgo: 2 });
+  // Two books of one name are always in the same order.
+  await book('owner', 'Twice', 'Ann Winter', { daysAgo: 6 });
+  await book('owner', 'Twice', 'Ann Winter', { daysAgo: 6, shared: true });
+
+  // A file that only the person who added it sees, with a read-along to it.
+  const [theirs] = await ctx.sql<{ id: string }[]>`
+    insert into editions (book_id, kind, format, title, content_hash, duration_ms, added_by)
+    values (${library.book}, 'audiobook', 'mp3', 'Theirs', ${randomUUID()}, 1000, ${ids.other}) returning id`;
+  await putAlignment(other.ctx, theirs!.id, {
+    ebookEditionId: library.ebook,
+    granularity: 'paragraph',
+    coverage: 1,
+    spans: [{ href: 'c1.xhtml', para: 0, startMs: 0, endMs: 500 }],
+    provenance: { madeBy: 'owner' },
+  });
+
+  sharedShelf = (await asOther('POST', '/shelves', { name: 'For all of us', shared: true })).id;
+  for (const id of [ebb, tide, library.book])
+    await asOther('POST', `/shelves/${sharedShelf}/books`, { bookId: id });
+});
+afterAll(stopWorld);
+
+/** Someone's catalog, and the lists in it. */
+async function listsOf(as: As) {
+  const catalog: LibraryCatalog = await as('GET', '/library/catalog');
+  const me = await as('GET', '/me');
+  return { catalog, lists: libraryLists(catalog, { id: me.user.id, name: me.user.name }) };
+}
+const search = (query: object) => new URLSearchParams(query as Record<string, string>).toString();
+const byId = <T extends { id: string }>(items: readonly T[]) =>
+  [...items].sort((a, b) => (a.id < b.id ? -1 : 1));
+
+/** Every place, each with a few ways to narrow it. */
+function queries(catalog: LibraryCatalog): BookLettersQuery[] {
+  const places: BookLettersQuery[] = [
+    {},
+    { whose: 'mine' },
+    { whose: 'shared' },
+    ...Object.values(ids).map((sharedBy) => ({ sharedBy })),
+    ...catalog.shelves.map((s) => ({ shelf: s.id })),
+    { shelf: otherLibrary.shelf },
+    { shelf: thirdLibrary.shelf, whose: 'shared' },
+    ...[...new Set(catalog.books.flatMap((b) => b.authors.map((a) => a.id)))].map((author) => ({
+      author,
+    })),
+    { author: randomUUID() },
+    { series: 'the harbour' },
+    { series: ' THE HARBOUR' },
+    { series: 'Harbour' },
+  ];
+  const narrow: BookLettersQuery[] = [
+    {},
+    { has: 'pdf' },
+    { has: 'ebook,audiobook' },
+    { has: 'readalong' },
+    { has: 'audiobook', lacks: 'ebook' },
+    { lacks: 'pdf,readalong' },
+    { audience: 'everyone' },
+    { audience: 'private' },
+  ];
+  return places.flatMap((p) => narrow.map((n) => ({ ...p, ...n })));
+}
+
+describe.each(Object.keys(PEOPLE) as (keyof typeof PEOPLE)[])('for %s', (name) => {
+  const as = PEOPLE[name];
+
+  it.each([undefined, 'title', 'author', 'added', 'opened'] as const)(
+    'every list has the server’s books, by %s',
+    { timeout: 60_000 },
+    async (sort) => {
+      const { catalog, lists } = await listsOf(as);
+      // (When they were opened isn't in the catalog: here it is what the server's order says.)
+      const opened: BooksResponse = await as('GET', '/books?limit=500&sort=opened');
+      const places = opened.items.filter((b) => b.progress).map((b) => b.id);
+      const openedAt = (id: string) => {
+        const i = places.indexOf(id);
+        return i < 0 ? undefined : places.length - i;
+      };
+      let shown = 0;
+      for (const place of queries(catalog)) {
+        const query = { ...place, ...(sort ? { sort } : {}) };
+        const what = JSON.stringify(query);
+        const theirs: BooksResponse = await as('GET', `/books?limit=500&${search(query)}`);
+        const letters: BookLettersResponse = await as('GET', `/library/letters?${search(query)}`);
+        const { items, ...rest } = lists.list(query, openedAt);
+        expect(
+          items.map((b) => b.title),
+          what,
+        ).toEqual(theirs.items.map((b) => b.title));
+        expect(
+          items.map((b) => b.id),
+          what,
+        ).toEqual(theirs.items.map((b) => b.id));
+        expect(rest, what).toEqual(letters);
+        shown += items.length;
+      }
+      expect(shown).toBeGreaterThan(50);
+    },
+  );
+
+  it('authors, series, shelves and the front page are the server’s', async () => {
+    const { catalog, lists } = await listsOf(as);
+    const authors: AuthorsResponse = await as('GET', '/authors');
+    // (By last name, where the server goes by how its files write them.)
+    expect(byId(lists.authors().items)).toEqual(byId(authors.items));
+    const series: SeriesResponse = await as('GET', '/series');
+    const key = (s: { name: string; bookCount: number }) => [s.name.toLowerCase(), s.bookCount];
+    expect(lists.series().map(key)).toEqual(series.items.map(key));
+    const shelves: ShelvesResponse = await as('GET', '/shelves');
+    const mine = lists.shelves();
+    expect(mine.items).toMatchObject(shelves.items);
+    expect(mine.shared).toMatchObject(shelves.shared!);
+    expect(mine.items.length + mine.shared!.length).toBe(catalog.shelves.length);
+    const home: LibraryHome = await as('GET', '/library/home');
+    const { recentlyAdded, ...rest } = lists.home();
+    expect(home).toMatchObject(rest);
+    expect(recentlyAdded.map((b) => b.id)).toEqual(home.recentlyAdded.map((b) => b.id));
+  });
+});
+
+it('names are in the order people look for them', () => {
+  const author = (name: string) => ({ id: name, name });
+  const book = (name: string, series: string) =>
+    ({ id: name, title: name, authors: [author(name)], series: { name: series } }) as never;
+  const lists = libraryLists(
+    {
+      books: [
+        book('Émile Zola', 'The Tide'),
+        book('Cher', 'an Island'),
+        book('Ursula de Ruiter', 'Émigrés'),
+        book('Ann Ćosić', 'Zeal'),
+        book('Bo Cosic', 'eel'),
+      ],
+      shelves: [],
+    },
+    { id: 'me', name: 'Me' },
+  );
+  expect(lists.authors().items.map((a) => a.name)).toEqual([
+    'Cher',
+    'Ann Ćosić',
+    'Bo Cosic',
+    'Ursula de Ruiter',
+    'Émile Zola',
+  ]);
+  expect(lists.series().map((s) => s.name)).toEqual([
+    'eel',
+    'Émigrés',
+    'an Island',
+    'The Tide',
+    'Zeal',
+  ]);
+});

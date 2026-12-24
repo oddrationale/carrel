@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/oddrationale/carrel/compare/v0.11.0...v0.12.0) (2026-12-24)
+
+
+### New
+
+* Agents with Full access can delete, restore and share books ([#171](https://github.com/oddrationale/carrel/issues/171)) ([7556af2](https://github.com/oddrationale/carrel/commit/7556af2f7902e164522696fc1f89f1d0e9369c59))
+
+
+### Fixed
+
+* A jump in the reader isn't undone by an earlier page turn, nor does it win over a later scroll ([#203](https://github.com/oddrationale/carrel/issues/203)) ([aae4fa0](https://github.com/oddrationale/carrel/commit/aae4fa0d08d19220b3a4c3710445eb1b846298cb))
+
 ## [0.11.0](https://github.com/oddrationale/carrel/compare/v0.10.1...v0.11.0) (2026-12-24)
 
 

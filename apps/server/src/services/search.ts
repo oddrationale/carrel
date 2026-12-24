@@ -1,7 +1,7 @@
-import type { SearchResult } from '@carrel/shared';
+import { PASSAGE_BOOK_PAGE_SIZE, type SearchResult } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { editionInLibrary, inLibrary, partOfBook } from './access.js';
-import { summariesByIds } from './books.js';
+import { summaryFromRow, summaryQuery, type SummaryRow } from './books.js';
 
 const START = '\u0001';
 const STOP = '\u0002';
@@ -27,76 +27,117 @@ export function markSnippet(raw: string): string {
 export async function search(
   ctx: PersonCtx,
   q: string,
-  opts: { bookId?: string; limit?: number; offset?: number; transcripts?: boolean } = {},
+  opts: {
+    bookId?: string;
+    limit?: number;
+    offset?: number;
+    passageBooksOffset?: number;
+    transcripts?: boolean;
+  } = {},
 ): Promise<SearchResult> {
   const { sql } = ctx;
   const query = q.trim();
   const limit = opts.limit ?? 20;
   const offset = opts.offset ?? 0;
-  if (!query) return { books: [], passages: [], passageTotalsByBook: [] };
+  const wantPassageBooks = opts.passageBooksOffset != null;
+  if (!query)
+    return {
+      books: [],
+      passages: [],
+      passageTotalsByBook: [],
+      ...(wantPassageBooks ? { passageBooks: [] } : {}),
+    };
 
-  // Books by title/author: substring or trigram similarity.
-  let books: SearchResult['books'] = [];
-  if (!opts.bookId) {
-    const like = `%${query.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
-    const ids = await sql<{ id: string }[]>`
-      select b.id, greatest(
+  const like = `%${query.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+  const bookFilter = opts.bookId ? sql`and e.book_id = ${opts.bookId}::uuid` : sql``;
+  // Only passages the viewer can open, and none of a file they hid.
+  const visible = sql`and ${editionInLibrary(ctx, 'e')} and ${partOfBook(ctx, 'e')}
+    ${opts.transcripts ? sql`` : sql`and s.start_ms is null`}`;
+  const passageOrder = opts.bookId
+    ? sql`spine_index, para, edition_id, id`
+    : sql`rank desc, edition_id, spine_index, para, id`;
+  const headlineOptions = `StartSel=${START}, StopSel=${STOP}, MaxWords=35, MinWords=15, ShortWord=2, MaxFragments=1, FragmentDelimiter=" … "`;
+  const summaries = summaryQuery(
+    ctx,
+    sql`b.id in (select id from title_hits union select book_id from passage_books)`,
+    sql`b.id`,
+    20 + PASSAGE_BOOK_PAGE_SIZE,
+  );
+
+  // Scan matching text once. Only the requested passages need snippets, and only the displayed
+  // books need summary rows. The counts cover every visible match, even when no passages are returned.
+  const [result] = await sql<
+    {
+      books: SummaryRow[];
+      passage_books: SummaryRow[];
+      passages: {
+        book_id: string;
+        book_title: string;
+        edition_id: string;
+        chapter_label: string;
+        spine_href: string;
+        para: number;
+        start_ms: number | null;
+        snippet: string;
+      }[];
+      totals: { book_id: string; total: number }[];
+    }[]
+  >`
+    with q as (select websearch_to_tsquery('english', ${query}) as tsq),
+    title_hits as materialized (
+      select b.id, b.sort_title, greatest(
           similarity(b.title, ${query}), word_similarity(${query}, b.title),
           coalesce((select max(greatest(similarity(a.name, ${query}), word_similarity(${query}, a.name)))
                     from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), 0),
           case when b.title ilike ${like} then 1 else 0 end) as score
       from books b
-      where ${inLibrary(ctx, 'b')} and (b.title ilike ${like}
+      where ${!opts.bookId} and ${inLibrary(ctx, 'b')} and (b.title ilike ${like}
          or b.title % ${query} or ${query} <% b.title
          or exists (select 1 from book_authors ba join authors a on a.id = ba.author_id
                     where ba.book_id = b.id and (a.name ilike ${like} or a.name % ${query} or ${query} <% a.name)))
-      order by score desc, b.sort_title
-      limit 20`;
-    books = await summariesByIds(
-      ctx,
-      ids.map((r) => r.id),
-    );
-  }
-
-  const bookFilter = opts.bookId ? sql`and e.book_id = ${opts.bookId}::uuid` : sql``;
-  // Only passages the viewer can open, and none of a file they hid.
-  const visible = sql`and ${editionInLibrary(ctx, 'e')} and ${partOfBook(ctx, 'e')}
-    ${opts.transcripts ? sql`` : sql`and s.start_ms is null`}`;
-  const passages = await sql<
-    {
-      book_id: string;
-      book_title: string;
-      edition_id: string;
-      chapter_label: string;
-      spine_href: string;
-      para: number;
-      start_ms: number | null;
-      snippet: string;
-    }[]
-  >`
-    with q as (select websearch_to_tsquery('english', ${query}) as tsq),
-    hits as (
-      select s.id, s.edition_id, s.spine_index, s.spine_href, s.para, s.chapter_label, s.text, s.start_ms, e.book_id,
-             ts_rank_cd(s.tsv, q.tsq) as rank
+      order by score desc, b.sort_title, b.id
+      limit 20
+    ),
+    matched as materialized (
+      select s.id, s.edition_id, s.spine_index, s.para, e.book_id,
+             ${opts.bookId ? sql`0::real` : sql`ts_rank_cd(s.tsv, q.tsq)`} as rank
       from text_segments s join editions e on e.id = s.edition_id, q
       where s.tsv @@ q.tsq ${bookFilter} ${visible}
-      order by ${opts.bookId ? sql`s.spine_index, s.para` : sql`rank desc, s.edition_id, s.spine_index, s.para`}
-      limit ${limit} offset ${offset}
-    )
-    select h.book_id, b.title as book_title, h.edition_id, h.chapter_label, h.spine_href, h.para, h.start_ms,
-      ts_headline('english', h.text, q.tsq,
-        ${`StartSel=${START}, StopSel=${STOP}, MaxWords=35, MinWords=15, ShortWord=2, MaxFragments=1, FragmentDelimiter=" … "`}) as snippet
-    from hits h join books b on b.id = h.book_id, q
-    order by ${opts.bookId ? sql`h.spine_index, h.para` : sql`h.rank desc, h.edition_id, h.spine_index, h.para`}`;
-
-  const totals = await sql<{ book_id: string; total: number }[]>`
-    select e.book_id, count(*)::int as total
-    from text_segments s join editions e on e.id = s.edition_id
-    where s.tsv @@ websearch_to_tsquery('english', ${query}) ${bookFilter} ${visible}
-    group by e.book_id order by total desc`;
+    ),
+    hits as materialized (
+      select h.*, row_number() over (order by ${passageOrder}) as position
+      from (
+        select * from matched order by ${passageOrder} limit ${limit} offset ${offset}
+      ) h
+    ),
+    totals as materialized (
+      select book_id, count(*)::int as total from matched group by book_id
+    ),
+    passage_books as materialized (
+      select t.book_id, h.first_hit, t.total
+      from totals t
+      left join (select book_id, min(position) as first_hit from hits group by book_id) h using (book_id)
+      where ${wantPassageBooks && !opts.bookId}
+      order by h.first_hit nulls last, t.total desc, t.book_id
+      limit ${PASSAGE_BOOK_PAGE_SIZE} offset ${opts.passageBooksOffset ?? 0}
+    ),
+    summaries as materialized (${summaries})
+    select
+      coalesce((select json_agg(s order by h.score desc, h.sort_title, h.id)
+        from summaries s join title_hits h using (id)), '[]'::json) as books,
+      coalesce((select json_agg(s order by p.first_hit nulls last, p.total desc, p.book_id)
+        from summaries s join passage_books p on p.book_id = s.id), '[]'::json) as passage_books,
+      coalesce((select json_agg(to_jsonb(p) - 'position' order by p.position) from (
+        select h.book_id, b.title as book_title, s.edition_id, s.chapter_label, s.spine_href,
+          s.para, s.start_ms, h.position, ts_headline('english', s.text, q.tsq, ${headlineOptions}) as snippet
+        from hits h join text_segments s on s.id = h.id join books b on b.id = h.book_id, q
+      ) p), '[]'::json) as passages,
+      coalesce((select json_agg(t order by t.total desc, t.book_id) from totals t), '[]'::json) as totals`;
+  const { books, passage_books: passageBooks, passages, totals } = result!;
 
   return {
-    books,
+    books: books.map(summaryFromRow),
+    ...(wantPassageBooks ? { passageBooks: passageBooks.map(summaryFromRow) } : {}),
     passages: passages.map((p) => ({
       bookId: p.book_id,
       bookTitle: p.book_title,

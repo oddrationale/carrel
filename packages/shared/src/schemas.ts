@@ -370,10 +370,14 @@ export const Passage = z.object({
   audioMs: z.number().optional(),
 });
 
+export const PASSAGE_BOOK_PAGE_SIZE = 20;
+
 export const SearchResult = z.object({
   books: z.array(BookSummary),
   passages: z.array(Passage),
   passageTotalsByBook: z.array(z.object({ bookId: z.string(), total: z.number() })),
+  /** When requested, summaries for one page of books with matching passages. */
+  passageBooks: z.array(BookSummary).optional(),
 });
 
 export const SourceKind = z.enum(['folder', 'calibre', 'libation']);
@@ -847,6 +851,20 @@ export const BooksQuery = z.object({
 });
 
 export const BooksResponse = z.object({ items: z.array(BookSummary), total: z.number() });
+export const BookLettersQuery = BooksQuery.omit({ limit: true, offset: true });
+export const BookLettersResponse = z.object({
+  total: z.number().int().nonnegative(),
+  /** Whether the list has books shared by another person. */
+  hasSharedBy: z.boolean(),
+  /** Each letter's first position and number of books in the filtered, sorted list. */
+  letters: z.array(
+    z.object({
+      letter: z.string(),
+      offset: z.number().int().nonnegative(),
+      count: z.number().int().positive(),
+    }),
+  ),
+});
 
 export const PatchBookRequest = z.object({
   title: z.string().trim().min(1).max(1000).optional(),
@@ -916,6 +934,8 @@ export const SearchQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   /** Addition: passage offset for "Show all N passages" paging */
   offset: z.coerce.number().int().min(0).optional(),
+  /** Zero-based offset into passage books, in preview order then by hit count. */
+  passageBooksOffset: z.coerce.number().int().min(0).optional(),
   /** Addition: "true" also returns transcript passages (they carry `audioMs`). */
   transcripts: z.enum(['true', 'false']).optional(),
 });
@@ -1448,6 +1468,8 @@ export type BookSort = z.infer<typeof BookSort>;
 export type BooksOf = z.infer<typeof BooksOf>;
 export type BooksQuery = z.input<typeof BooksQuery>;
 export type BooksResponse = z.infer<typeof BooksResponse>;
+export type BookLettersQuery = z.input<typeof BookLettersQuery>;
+export type BookLettersResponse = z.infer<typeof BookLettersResponse>;
 export type PatchBookRequest = z.infer<typeof PatchBookRequest>;
 export type CoverSize = z.infer<typeof CoverSize>;
 export type AuthorsResponse = z.infer<typeof AuthorsResponse>;

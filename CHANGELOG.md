@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/oddrationale/carrel/compare/v0.6.0...v0.7.0) (2026-12-24)
+
+
+### New
+
+* **search:** Load matching books a page at a time ([#149](https://github.com/oddrationale/carrel/issues/149)) ([803a25a](https://github.com/oddrationale/carrel/commit/803a25a116058fce2b799787b8014615980a8d77))
+
 ## [0.6.0](https://github.com/oddrationale/carrel/compare/v0.5.1...v0.6.0) (2026-12-24)
 
 

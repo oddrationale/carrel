@@ -11,7 +11,7 @@ import org.json.JSONObject
  * them, so it can stay when their sign-in goes: without it the app would ask for the book again. (Not by server. The
  * same one can have another address by now, and a person's number is only theirs.)
  */
-class Cancelled(private val file: File) {
+class Cancelled(private val file: File, private val onStored: () -> Unit = {}) {
   private val all = mutableMapOf<String, MutableSet<String>>()
   private var isSaved = true
 
@@ -56,15 +56,18 @@ class Cancelled(private val file: File) {
   fun save() {
     if (isSaved) return
     if (all.isEmpty()) {
-      isSaved = file.delete() || !file.exists()
+      val was = file.exists()
+      isSaved = !was || file.delete()
+      if (was && isSaved) onStored()
       return
     }
     try {
       writeWhole(file, JSONObject(all.mapValues { JSONArray(it.value) }).toString())
       isSaved = true
     } catch (_: IOException) {
-      // Later.
+      return // Later.
     }
+    onStored()
   }
 }
 

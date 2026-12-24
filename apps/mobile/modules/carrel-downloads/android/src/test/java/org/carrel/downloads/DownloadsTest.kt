@@ -298,6 +298,92 @@ class DownloadsTest {
     assertEquals(mapOf("pip" to "cancelled"), Queue(listFile()).results())
   }
 
+  private class PhoneOff : Error()
+
+  /**
+   * The list and the cancels are two files, and the phone can go off after any change to either, or have no room
+   * for one of them or both. Whatever it is: Moby was cancelled, and comes back only when someone asks for it.
+   */
+  @Test
+  fun `wherever the phone goes off, only a book that is asked for again comes back`() {
+    val moby = Entry("moby", "moby", listOf(item("moby")))
+    val pip = Entry("pip", "pip", listOf(item("pip")))
+    val noList = File("${listFile().path}.new")
+    val noCancels = File("${cancelledFile().path}.new")
+    // What they asked for last. (A cancel counts from the first change on the phone.)
+    var asked = false
+    fun want(queue: Queue) {
+      asked = true
+      queue.add(moby)
+    }
+    fun cancel(queue: Queue) {
+      asked = false
+      queue.cancel("moby")
+    }
+    val steps =
+      mapOf<String, (Queue) -> Unit>(
+        "nothing" to {},
+        "cancel" to { cancel(it) },
+        "heard" to { it.heard("moby") },
+        "remove" to { it.remove("moby") },
+        "clear" to { it.clear() },
+        "forget" to { it.forget("ishmael") },
+        "forget, clear" to { it.forget("ishmael"); it.clear() },
+        "clear, forget" to { it.clear(); it.forget("ishmael") },
+        "add" to { want(it) },
+        "add, cancel" to { want(it); cancel(it) },
+        "add, cancel, heard" to { want(it); cancel(it); it.heard("moby") },
+      )
+    var stops = 0
+    // Before it: still in the list as well (the phone went off in the middle of the cancel), or not any more.
+    val fulls = listOf(listOf(), listOf(noList), listOf(noCancels), listOf(noList, noCancels))
+    for (torn in listOf(true, false)) {
+      for (full in fulls) {
+        for ((name, step) in steps) {
+          var at = 0
+          do {
+            at++
+            for (f in listOf(noList, noCancels, listFile(), cancelledFile())) f.delete()
+            queue = Queue(listFile()).apply { open("ishmael", "https://a") }
+            assertTrue(queue.add(moby) && queue.add(pip))
+            val list = listFile().readText()
+            queue.cancel("moby")
+            if (torn) listFile().writeText(list)
+            full.forEach { it.mkdir() }
+
+            var left = at
+            asked = false
+            val wentOff =
+              try {
+                val now = Queue(listFile()) { if (--left == 0) throw PhoneOff() }
+                now.open("ishmael", "https://a")
+                step(now)
+                false
+              } catch (_: PhoneOff) {
+                true
+              }
+            if (wentOff) stops++
+            val case = "$name, torn: $torn, full: ${full.map { it.name }}, off after change $at: $wentOff"
+
+            full.forEach { it.delete() }
+            repeat(3) {
+              queue = Queue(listFile()).apply { open("ishmael", "https://a") }
+              if (!asked) assertFalse(case, "moby" in queue.ids())
+              // (The app adds it again when it is neither coming nor cancelled.)
+              if (asked) assertFalse(case, "moby" in queue.results())
+              if (asked && !wentOff && full.isEmpty()) assertTrue(case, "moby" in queue.ids())
+              if (full.isEmpty() && "clear" !in name) assertTrue(case, "pip" in queue.ids())
+              // The app hears of it, and the phone is started again.
+              queue.results().keys.forEach(queue::heard)
+            }
+            assertEquals(case, emptyMap<String, String>(), queue.results())
+          } while (wentOff)
+        }
+      }
+    }
+    assertTrue("$stops", stops > 50)
+  }
+
   @Test
   fun `a cancel is forgotten when they want it after all, or sign out`() {
     add("moby", item("moby"))

@@ -30,7 +30,7 @@ import {
   startWorld,
   stopWorld,
 } from './access-world.js';
-import { filesAreRight, inTurn } from './added-world.js';
+import { filesAreRight, inTurn, waiting } from './added-world.js';
 
 beforeAll(() => startWorld('moves_at_once'));
 afterAll(stopWorld);
@@ -339,7 +339,7 @@ describe('at the same time', () => {
     expect(code(gone)).toBe('job_in_progress');
     await noJobs();
     const [trashed, late] = await inTurn(trash, await queue());
-    expect(trashed).toBeUndefined();
+    expect(trashed).toBe(true);
     expect(code(late)).toBe('not_found');
     expect(await listJobs(owner.ctx, true)).toEqual([]);
   });
@@ -350,7 +350,7 @@ describe('at the same time', () => {
     await noJobs();
     const [settled, gone] = await inTurn(() => join(item), trash);
     expect(settled).not.toBeInstanceOf(Error);
-    expect(gone).toBeUndefined();
+    expect(gone).toBe(true);
     expect(await editionsOf(library.book)).toHaveLength(4);
 
     await resetWithThree();
@@ -424,4 +424,24 @@ it('looking at a book changes nothing, and the first card makes its deck', async
   expect(before).toMatchObject(now);
   await asOwner('POST', '/cards', { bookId: library.other, question: 'First?', answer: 'Yes' });
   expect((await asOwner('GET', `/decks/${b.deck.id}`)).cards).toHaveLength(1);
+});
+
+it('a card can be answered while it is being deleted', async () => {
+  const { id } = await asOwner('POST', '/cards', {
+    bookId: library.book,
+    question: 'Why?',
+    answer: 'So',
+  });
+  const answer = () => asOwner('POST', `/review/${id}`, { rating: 'good', durationMs: 5 });
+  await answer();
+  let both: Promise<unknown>[] = [];
+  await ctx.sql.begin(async (tx) => {
+    await tx`select 1 from card_states where card_id = ${id}::uuid for update`;
+    both = [answer().catch((e: unknown) => e)];
+    await waiting(1);
+    both.push(asOwner('DELETE', `/cards/${id}`).catch((e: unknown) => e));
+    await waiting(2);
+  });
+  for (const one of await Promise.all(both)) expect(one).not.toBeInstanceOf(Error);
+  expect(await ctx.sql`select 1 from cards where id = ${id}::uuid`).toHaveLength(0);
 });

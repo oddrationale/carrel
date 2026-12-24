@@ -3,12 +3,13 @@ import {
   Backup,
   BackupsResponse,
   EmptyTrashResponse,
+  NotAgreedBody,
   OkResponse,
   StorageStatus,
   TrashResponse,
 } from '@carrel/shared';
-import { IN_APP, rawGet, OWNER, OWNER_WRITE, route } from './needs.js';
-import { errors, IdParam, json, newRouter, ctxOf } from './common.js';
+import { IN_APP, rawGet, OWNER, OWNER_WRITE, route, WRITE, WRITE_AGREED } from './needs.js';
+import { errors, IdParam, json, markOf, newRouter, ctxOf } from './common.js';
 import { sendFile } from './send-file.js';
 import { deleteFromTrash, emptyTrash, listTrash, restoreBook } from '../services/trash.js';
 import { storageStatus } from '../services/storage.js';
@@ -22,7 +23,8 @@ export function dataRoutes() {
 
   // ---------------------------------------------------------------- Trash
   r.openapi(
-    route(IN_APP, {
+    // (Full access: Read only doesn't mention the trash to whoever approves it.)
+    route(WRITE, {
       method: 'get',
       path: '/trash',
       operationId: 'listTrash',
@@ -34,36 +36,38 @@ export function dataRoutes() {
     async (c) => c.json(await listTrash(ctxOf(c)), 200),
   );
   r.openapi(
-    route(IN_APP, {
+    route(WRITE_AGREED, {
       method: 'post',
       path: '/trash/{id}/restore',
       operationId: 'restoreBook',
       summary: 'Put a book back in the library',
       'x-carrel': { effect: 'change', idempotent: true },
       tags: ['trash'],
-      description: 'Puts a book back in the library with its places, cards and shelves.',
+      description:
+        'Puts a book back in the library with its places, cards and shelves. 409 `not_agreed` or `changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
       request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...errors },
+      responses: { 200: json(OkResponse), 409: json(NotAgreedBody, 'Conflict'), ...errors },
     }),
     async (c) => {
-      await restoreBook(ctxOf(c), c.req.valid('param').id);
+      await restoreBook(ctxOf(c), c.req.valid('param').id, { mark: markOf(c) });
       return c.json(ok, 200);
     },
   );
   r.openapi(
-    route(IN_APP, {
+    route(WRITE_AGREED, {
       method: 'delete',
       path: '/trash/{id}',
       operationId: 'deleteTrashedBook',
       summary: 'Delete a book in the trash for good',
       'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['trash'],
-      description: 'Deletes a book in the trash for good, with its copy in the library folder.',
+      description:
+        'Deletes a book in the trash for good, with its copy in the library folder. 409 `not_agreed` or `changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
       request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...errors },
+      responses: { 200: json(OkResponse), 409: json(NotAgreedBody, 'Conflict'), ...errors },
     }),
     async (c) => {
-      await deleteFromTrash(ctxOf(c), c.req.valid('param').id);
+      await deleteFromTrash(ctxOf(c), c.req.valid('param').id, { mark: markOf(c) });
       return c.json(ok, 200);
     },
   );
@@ -73,7 +77,11 @@ export function dataRoutes() {
       path: '/trash',
       operationId: 'emptyTrash',
       summary: 'Delete all books in the trash for good',
-      'x-carrel': { effect: 'delete', idempotent: false },
+      'x-carrel': {
+        effect: 'delete',
+        idempotent: false,
+        peopleOnly: 'Deletes books without naming them.',
+      },
       tags: ['trash'],
       description: 'Empties the trash: deletes every book in it for good.',
       responses: { 200: json(EmptyTrashResponse), ...errors },

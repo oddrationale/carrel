@@ -414,18 +414,25 @@ export function libraryRoutes() {
   );
 
   r.openapi(
-    route(IN_APP, {
+    route(WRITE_AGREED, {
       method: 'delete',
       path: '/editions/{id}/replaced',
       operationId: 'deleteReplacedAudio',
       summary: 'Delete replaced audiobook tracks for good',
       'x-carrel': { effect: 'delete', idempotent: false },
       tags: ['editions'],
-      description: 'Delete the audio that newer chapter audio replaced.',
+      description:
+        'Delete the audio that newer chapter audio replaced. 409 `not_agreed` or `changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
       request: { params: IdParam },
-      responses: { 200: json(Edition), ...errors },
+      responses: { 200: json(Edition), 409: json(NotAgreedBody, 'Conflict'), ...errors },
     }),
-    async (c) => c.json(await removeReplacedAudio(ctxOf(c), c.req.valid('param').id), 200),
+    async (c) => {
+      const how = { mark: markOf(c) };
+      return c.json(
+        (await removeReplacedAudio(ctxOf(c), c.req.valid('param').id, how)).edition,
+        200,
+      );
+    },
   );
 
   r.openapi(

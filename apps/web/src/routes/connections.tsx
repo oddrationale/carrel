@@ -192,7 +192,8 @@ function ActivityRow({ item: a }: { item: TokenActivityItem }) {
       {books.length ? (
         <details className="mt-1 text-caption">
           <summary className="cursor-pointer text-text-muted">{detailsLabel(a.tool)}</summary>
-          <ul className="mt-1">
+          {/* (It can be a hundred of them.) */}
+          <ul className="mt-1 max-h-80 overflow-y-auto" tabIndex={0}>
             {books.map((b, i) => (
               <li key={i}>{b}</li>
             ))}

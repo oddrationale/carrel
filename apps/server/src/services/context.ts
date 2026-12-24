@@ -67,3 +67,9 @@ export interface SystemCtx extends AppCtx {
 export function forPerson(app: AppCtx, person: { id: string; role: Role }): PersonCtx {
   return { ...app, viewer: { kind: 'person', userId: person.id, role: person.role } };
 }
+
+/**
+ * Runs inside the work's transaction, once nothing else can change what the work is about and before it changes
+ * anything. It throws when the work may not go on: an agent's person has to hear something first (mcp/agree.ts).
+ */
+export type Check = (now: PersonCtx) => Promise<void>;

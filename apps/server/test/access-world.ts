@@ -331,6 +331,17 @@ export async function use(client: Client, name: string, args: Record<string, unk
   }
 }
 
+/** The code for the user's yes, out of a tool's first answer. */
+export const codeIn = (text: string) =>
+  text.startsWith('Nothing was changed') ? /and code: ([0-9a-f]{12})$/m.exec(text)?.[1] : undefined;
+
+/** The same as `use`, by an agent whose user says yes when it asks. */
+export async function useAgreed(client: Client, name: string, args: Record<string, unknown>) {
+  const first = await use(client, name, args);
+  const code = first.isError && codeIn(first.text);
+  return code ? use(client, name, { ...args, code }) : first;
+}
+
 /** Every agent tool. (They say what they need when an agent of the owner's connects.) */
 export async function tools() {
   const client = await connectAs(owner.writeToken);
@@ -342,6 +353,13 @@ export async function tools() {
 /** What someone's agent is told; throws it when it's an error. */
 export async function agentSays(p: TestPerson, name: string, args: Record<string, unknown>) {
   const { text, isError } = await use(await connectAs(p.writeToken), name, args);
+  if (isError) throw new Error(text);
+  return text;
+}
+
+/** The same when the user says yes. */
+export async function agentAgrees(p: TestPerson, name: string, args: Record<string, unknown>) {
+  const { text, isError } = await useAgreed(await connectAs(p.writeToken), name, args);
   if (isError) throw new Error(text);
   return text;
 }

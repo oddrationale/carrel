@@ -28,6 +28,7 @@ import {
   thirdLibrary,
   tools,
   use,
+  useAgreed,
   world,
   type Name,
 } from './access-world.js';
@@ -155,7 +156,7 @@ describe('changing a shared shelf', () => {
     for (const [i, name] of NAMES.entries()) {
       const client = await connectAs(world(name).p.writeToken);
       for (const [tool, t] of Object.entries(TOOLS)) {
-        const a = await use(client, tool, { shelf_id: shelf, ...t.args() });
+        const a = await useAgreed(client, tool, { shelf_id: shelf, ...t.args() });
         expect(a.isError, `${name}, ${tool}: ${a.text}`).toBe(!t.may[i]);
         if (a.isError) expect(a.text).toContain('Only the person who made this shelf');
         else expect(a.text).toContain('the shared shelf “For everyone”');
@@ -252,9 +253,9 @@ it('says what an agent makes, and for whom', async () => {
   expect(shared.text).toContain('Everyone on this server sees it');
   const list = (await use(await connectAs(third.readToken), 'list_shelves', {})).text;
   expect(list).toContain(
-    'Shelves of the shared library, which everyone on this server sees:\n- For everyone (1 book) · made by Pip · the user can’t rename or delete it',
+    'Shelves of the shared library, which everyone on this server sees:\n- “For everyone” (1 book) · made by Pip · the user can’t rename or delete it',
   );
-  expect(list).toContain('- Ours (0 books)');
+  expect(list).toContain('- “Ours” (0 books)');
   expect(list).not.toContain('Mine');
   const book = await use(await connectAs(third.readToken), 'get_book', { book_id: library.book });
   expect(book.text).toContain('On shelves of the shared library: For everyone');
@@ -294,13 +295,19 @@ it('never shows or counts a private book, whatever is in the table', async () =>
     const client = await connectAs(p.writeToken);
     const says = async (tool: string, args: object = {}) =>
       (await use(client, tool, args as Record<string, unknown>)).text;
-    expect(await says('list_shelves')).toContain('For everyone (1 book)');
-    expect(await says('library_overview')).toContain('For everyone (1 book)');
+    expect(await says('list_shelves')).toContain('“For everyone” (1 book)');
+    expect(await says('library_overview')).toContain('“For everyone” (1 book)');
     expect(await says('list_books', { shelf_id: shelf })).toMatch(/^1 book:/);
     expect(await says('get_book', { book_id: l.other })).not.toContain('For everyone');
   }
   // Nor when it is deleted: whoever does that hears only of what they saw on it, and of their own in the trash.
-  const said = await use(await connectAs(owner.writeToken), 'delete_shelf', { shelf_id: shelf });
+  const client = await connectAs(owner.writeToken);
+  const asked = await use(client, 'delete_shelf', { shelf_id: shelf });
+  expect(asked.text).toMatch(
+    /^Nothing was changed.*“For everyone” with 1 book is deleted. It goes for everyone/s,
+  );
+  expect(await shows('other')).toEqual([library.book]);
+  const said = await useAgreed(client, 'delete_shelf', { shelf_id: shelf });
   expect(said.text).toContain('create_shelf with shared: true');
   for (const id of hidden) expect(said.text).not.toContain(id);
   expect((await asOwner('GET', '/access-tokens/activity')).items[0].summary).toBe(

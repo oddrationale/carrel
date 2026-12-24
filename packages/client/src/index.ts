@@ -141,6 +141,7 @@ export {
   inlineText,
   connectedBy,
   connectHint,
+  detailsLabel,
   scopeDetail,
   scopeLabel,
   readOnFrom,

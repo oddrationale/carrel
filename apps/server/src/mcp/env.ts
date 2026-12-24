@@ -9,13 +9,14 @@ import {
   declaresTasksExtension,
   type TasksExtension,
 } from '@modelcontextprotocol/server/ext/tasks';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { Provenance } from '@carrel/shared';
 import type { PersonCtx } from '../services/context.js';
 import { OWNER_WRITE, READ, WRITE, type Needs } from '../api/needs.js';
 import { recordActivity, type TokenIdentity } from '../services/tokens.js';
 import { HttpError } from '../lib/http.js';
 import { log } from '../lib/log.js';
+import { plain } from './format.js';
 
 export interface ToolEnv {
   /** Works for the person whose token it is */
@@ -34,6 +35,11 @@ interface ToolSpec<I extends z.ZodObject> {
   title: string;
   description: string;
   input: I;
+  /**
+   * For what can't be undone or changes what other people see: Claude Code then asks the person before every call, also
+   * where they told it not to ask for this server (https://code.claude.com/docs/en/mcp). Other apps go by the labels.
+   */
+  asksEveryTime?: true;
 }
 
 /**
@@ -86,6 +92,7 @@ function register<I extends z.ZodObject>(
       title: spec.title,
       description: spec.description,
       inputSchema: spec.input,
+      ...(spec.asksEveryTime ? { _meta: { 'anthropic/requiresUserInteraction': true } } : {}),
       annotations: annotations satisfies Required<Omit<ToolAnnotations, 'title'>>,
     },
     // The SDK types callbacks by the schema's inferred output, which TypeScript can't follow through a generic.
@@ -121,7 +128,18 @@ export const readTool = <I extends z.ZodObject>(
   handler: Handler<I>,
 ) => register(env, READ, name, spec, LOOKS, handler);
 
-/** A tool that changes the library: only exists for read-and-write tokens. */
+/**
+ * A tool that only looks at what Read only doesn't mention (connect.ts), such as the trash: it takes Full access,
+ * because people who approved Read only weren't told about it.
+ */
+export const fullReadTool = <I extends z.ZodObject>(
+  env: ToolEnv,
+  name: string,
+  spec: ToolSpec<I>,
+  handler: Handler<I>,
+) => register(env, WRITE, name, spec, LOOKS, handler);
+
+/** A tool that changes something: only exists with Full access. */
 export const writeTool = <I extends z.ZodObject>(
   env: ToolEnv,
   name: string,
@@ -129,7 +147,7 @@ export const writeTool = <I extends z.ZodObject>(
   handler: Handler<I>,
 ) => register(env, WRITE, name, spec, { readOnlyHint: false, ...spec.annotations }, handler);
 
-/** A tool about the server itself: only for whoever runs it, with a read-and-write token. */
+/** A tool about the server itself: only for whoever runs it, with Full access. */
 export const ownerTool = <I extends z.ZodObject>(
   env: ToolEnv,
   name: string,
@@ -138,10 +156,21 @@ export const ownerTool = <I extends z.ZodObject>(
 ) => register(env, OWNER_WRITE, name, spec, { readOnlyHint: false, ...spec.annotations }, handler);
 
 /** Keep a line about what a tool changed (Settings, Connections, Recent activity). */
-export async function noteChange(env: ToolEnv, tool: string, summary: string, bookId?: string) {
-  await recordActivity(env.ctx, env.who, { tool, summary, bookId, client: env.agent }).catch((e) =>
-    log.warn('could not record token activity', { tool, error: String(e) }),
-  );
+export async function noteChange(
+  env: ToolEnv,
+  tool: string,
+  summary: string,
+  bookId?: string,
+  /** What it takes to undo it, or which ones they were, a line each */
+  details?: string[],
+) {
+  await recordActivity(env.ctx, env.who, {
+    tool,
+    summary: plain(summary, 500),
+    bookId,
+    client: env.agent,
+    details: details?.map((d) => plain(d, 1000)).join('\n'),
+  }).catch((e) => log.warn('could not record token activity', { tool, error: String(e) }));
 }
 
 export interface ProvenanceArgs {

@@ -36,6 +36,7 @@ import {
   madeLine,
   percent,
   plainSnippet,
+  quoted,
 } from './format.js';
 import { readTool, type ToolEnv } from './env.js';
 import { workStatus } from './tasks.js';
@@ -166,7 +167,7 @@ export function registerReadTools(env: ToolEnv) {
         (d) => d.kind !== 'read_along' && d.kind !== 'transcript',
       );
       const out = [
-        `“${b.title}” by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''}`,
+        `${quoted(b.title)} by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''}`,
         b.series
           ? `Series: ${b.series.name}${b.series.index != null ? ` #${b.series.index}` : ''}`
           : '',
@@ -192,7 +193,7 @@ export function registerReadTools(env: ToolEnv) {
           ? `\nSummaries and notes:\n${notes
               .map(
                 (d) =>
-                  `- ${kindLabel(d.kind)}: “${d.title}”${d.scope.chapter ? ` (${d.scope.chapter})` : ''} · version ${d.version} · ${madeLine(d.provenance)} · item_id: ${d.id}`,
+                  `- ${kindLabel(d.kind)}: ${quoted(d.title)}${d.scope.chapter ? ` (${d.scope.chapter})` : ''} · version ${d.version} · ${madeLine(d.provenance)} · item_id: ${d.id}`,
               )
               .join('\n')}`
           : '\nNo summaries or notes yet.',
@@ -290,7 +291,7 @@ export function registerReadTools(env: ToolEnv) {
       const last = paragraphs[paragraphs.length - 1]!;
       const b = await seeBook(ctx, a.book_id);
       return [
-        `“${b.title}”, ${c.label || `section ${c.index}`} (chapter ${c.index} of ${chapters.length}), paragraphs ${first.n}–${last.n} of ${c.paragraphs}`,
+        `${quoted(b.title)}, ${c.label || `section ${c.index}`} (chapter ${c.index} of ${chapters.length}), paragraphs ${first.n}–${last.n} of ${c.paragraphs}`,
         `edition_id: ${e.id} · ${inApp(appLink.passage(ctx, e.id, first))}`,
         apart
           ? apartNote(apart)
@@ -364,7 +365,7 @@ export function registerReadTools(env: ToolEnv) {
           const w = where.get(`${p.editionId} ${p.href} ${p.para}`);
           const f = furthest.get(p.bookId) ?? 0;
           out.push(
-            `- “${p.bookTitle}”, ${p.chapterLabel || 'untitled section'}${w ? ` (chapter ${w.chapter}, paragraph ${w.n})` : ''}${p.audioMs !== undefined ? ` at ${clock(p.audioMs)}` : ''}` +
+            `- ${quoted(p.bookTitle)}, ${p.chapterLabel || 'untitled section'}${w ? ` (chapter ${w.chapter}, paragraph ${w.n})` : ''}${p.audioMs !== undefined ? ` at ${clock(p.audioMs)}` : ''}` +
               `${apart.has(p.editionId) ? ` · from an ${apart.get(p.editionId)}` : w && f > 0 && past(w.at, f) ? ' · past the reader’s place' : ''}\n  ${plainSnippet(p.snippet)}\n` +
               `  ${appLink.passage(ctx, p.editionId, { href: p.href, ...(w ? { text: w.text } : {}), ...(p.audioMs !== undefined ? { startMs: p.audioMs } : {}) })}\n` +
               `  book_id: ${p.bookId} · edition_id: ${p.editionId}`,
@@ -392,7 +393,7 @@ export function registerReadTools(env: ToolEnv) {
     async (a) => {
       const d = await getDerived(ctx, a.item_id, a.version);
       return [
-        `${kindLabel(d.kind)}: “${d.title}” · version ${d.shown} of ${d.history.length} · ${madeLine(d.history.find((h) => h.version === d.shown)?.provenance)}`,
+        `${kindLabel(d.kind)}: ${quoted(d.title)} · version ${d.shown} of ${d.history.length} · ${madeLine(d.history.find((h) => h.version === d.shown)?.provenance)}`,
         `book_id: ${d.bookId} · ${inApp(appLink.item(ctx, d.bookId, d.id))}`,
         '',
         d.body === undefined

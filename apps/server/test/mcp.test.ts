@@ -477,7 +477,7 @@ describe('writing over MCP', () => {
     await ok(client, 'add_to_shelf', { shelf_id: shelf, book_ids: [bookId] });
     expect(await ok(client, 'list_books', { shelf_id: shelf })).toContain('Persuasion');
     await ok(client, 'remove_from_shelf', { shelf_id: shelf, book_ids: [bookId] });
-    expect(await ok(client, 'list_shelves')).toContain('Austen (0 books)');
+    expect(await ok(client, 'list_shelves')).toContain('“Austen” (0 books)');
   });
 
   it('renames a shelf', async () => {
@@ -485,7 +485,7 @@ describe('writing over MCP', () => {
     expect(await ok(client, 'rename_shelf', { shelf_id: shelf, name: ' The navy ' })).toBe(
       'Renamed the shelf “Navy” to “The navy”.',
     );
-    expect(await ok(client, 'list_shelves')).toContain(`The navy (0 books) · shelf_id: ${shelf}`);
+    expect(await ok(client, 'list_shelves')).toContain(`“The navy” (0 books) · shelf_id: ${shelf}`);
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
     expect(items[0]).toMatchObject({
       tool: 'rename_shelf',
@@ -542,7 +542,9 @@ describe('writing over MCP', () => {
     const ids = /with book_ids: (.+)/.exec(said)![1]!.split(', ');
     expect(ids).toHaveLength(59);
     expect(ids).not.toContain(trashed);
-    expect(said).toContain('One book on it is in the trash. The user has to restore it in the app');
+    expect(said).toContain(
+      'One book on it is in the trash. restore_from_trash has to put it back before',
+    );
     expect(said).toContain(`“A long enough title, number 60” (book_id: ${trashed})`);
     const again = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Long' }))![1];
     await ok(client, 'add_to_shelf', { shelf_id: again, book_ids: ids });
@@ -612,6 +614,18 @@ describe('writing over MCP', () => {
     const url = links.split('\n')[old + 1]!.trim();
     expect(url).toContain(`/files/${before}?k=`);
     expect((await app.request(url)).status).toBe(200);
+    // It goes only when the user says so.
+    const older = { edition_id: audioId };
+    const asked = await tool(client, 'remove_replaced_audio', older);
+    expect(asked.isError).toBe(true);
+    expect(asked.text).toMatch(/Nothing was changed.*1 older audio file of .* is deleted:/s);
+    expect((await app.request(url)).status).toBe(200);
+    const code = /and code: (\S+)/.exec(asked.text)![1]!;
+    expect(await ok(client, 'remove_replaced_audio', { ...older, code })).toMatch(
+      /^Removed 1 older audio file of /,
+    );
+    expect((await app.request(url)).status).toBe(404);
+    expect(await ok(client, 'remove_replaced_audio', older)).toContain('has no older audio');
 
     // No transcript yet: chapters only.
     expect(await ok(client, 'get_contents', { book_id: bookId, edition_id: audioId })).toContain(

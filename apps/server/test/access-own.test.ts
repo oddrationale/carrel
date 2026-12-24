@@ -21,7 +21,7 @@ import {
   stopWorld,
   tokenOf,
   tools,
-  use,
+  useAgreed,
   world,
 } from './access-world.js';
 
@@ -71,8 +71,9 @@ describe.each(['owner', 'third'] as const)('%s, using their own library', (name)
         const { p, l, marks } = world(name);
         const before = await everything(p.id);
         const client = await connectAs(p.writeToken);
-        const a = await during(() => use(client, tool, TOOLS[tool]!(l).args));
-        const refused = name !== 'owner' && forTheServer(needs);
+        const s = TOOLS[tool]!(l);
+        const a = await during(() => useAgreed(client, tool, s.args));
+        const refused = s.own === 'error' || (name !== 'owner' && forTheServer(needs));
         expect(a.isError, `${tool}: ${a.text}`).toBe(refused);
         if (forTheServer(needs)) {
           if (!refused) await resetWithThree();
@@ -85,7 +86,12 @@ describe.each(['owner', 'third'] as const)('%s, using their own library', (name)
     });
     for (const n of NAMES)
       if (n === name) expect(heard[n].length, n).toBeGreaterThan(10);
-      else expect(heard[n], n).toEqual([]);
+      // (But for the one time a book is shared with them.)
+      else
+        expect(
+          heard[n].map((e) => (e.data as any).reason),
+          n,
+        ).toEqual(['book_shared']);
   });
 
   it('gets the same answers when the others’ things are deleted: counts, order and settings too', async () => {
@@ -119,7 +125,7 @@ describe.each(['owner', 'third'] as const)('%s, using their own library', (name)
         }
       }
       for (const t of reads) {
-        const a = await use(client, t.name, t.args);
+        const a = await useAgreed(client, t.name, t.args);
         expect(a.isError, `${t.name}: ${a.text}`).toBe(false);
         out[t.name] = a.text;
       }

@@ -31,7 +31,7 @@ export const READ: Needs = { who: 'person', token: 'read' };
 export const READ_MEDIA: Needs = { ...READ, sessionInUrl: true };
 /** Adds to or corrects the library: apps, and agents whose token may change things. */
 export const WRITE: Needs = { who: 'person', token: 'write' };
-/** Only someone in the app: removing, settings, tokens, reviews. */
+/** Only someone in the app: removing, settings, tokens, reviews. (Agents with Full access have tools for some of it.) */
 export const IN_APP: Needs = { who: 'person', token: 'never' };
 /** Only the person who runs the server, in the app. */
 export const OWNER: Needs = { who: 'owner', token: 'never' };

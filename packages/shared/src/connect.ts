@@ -29,3 +29,7 @@ export const scopeDetail = (scope: 'read' | 'write', runsServer: boolean) =>
         .filter(Boolean)
         .join('\n')
     : 'Look things up in your books, notes, shelves and cards. It can’t change anything.';
+
+/** Over the lines that some of the Recent changes keep after the first (TokenActivityItem.summary): what they list. */
+export const detailsLabel = (tool: string) =>
+  tool === 'delete_shelf' ? 'What was on it' : 'Which books';

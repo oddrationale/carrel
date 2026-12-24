@@ -1,9 +1,9 @@
-import type { TrashItem, TrashResponse } from '@carrel/shared';
+import type { BookSummary, TrashItem, TrashResponse } from '@carrel/shared';
 import type postgres from 'postgres';
-import type { Ctx, PersonCtx, SystemCtx } from './context.js';
+import type { Check, Ctx, PersonCtx, SystemCtx } from './context.js';
 import { audienceOfBook, changeBook, ownBook } from './access.js';
 import { notFound } from '../lib/http.js';
-import { publish, type Audience } from '../lib/events.js';
+import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { summaryFromRow, summaryQuery } from './books.js';
 import { deleteBook } from './catalog.js';
@@ -18,25 +18,31 @@ const DAY_MS = 86_400_000;
  * places, cards and shelves stay until the trash is emptied, so restoring brings everything back. The same goes for
  * what others have on a shared book, which they don't see meanwhile.
  */
-export async function trashBook(ctx: PersonCtx, id: string): Promise<void> {
+export async function trashBook(ctx: PersonCtx, id: string, check?: Check): Promise<void> {
   if (await inTrash(ctx, id)) return;
   await changeBook(ctx, id);
-  const audience = (await ctx.sql.begin(async (q) => {
-    const now = { ...ctx, sql: q as unknown as postgres.Sql };
-    // (So no job for it can be queued between the look for one and the trash.)
-    await lockBooks(now.sql, id);
+  const audience = await alone(ctx, id, async (now) => {
     await changeBook(now, id);
     await assertNoActiveJob(now, id);
+    await check?.(now);
     const to = await audienceOfBook(now, id);
     await now.sql`update books set deleted_at = now() where id = ${id}::uuid`;
     return to;
-  })) as Audience;
+  });
   void publish(
     ctx.sql,
     { type: 'library', data: { reason: 'book_trashed', bookId: id } },
     audience,
   );
 }
+
+/** Do something with a book in a transaction, once nothing else can change it. */
+const alone = <T>(ctx: PersonCtx, id: string, work: (now: PersonCtx) => Promise<T>): Promise<T> =>
+  ctx.sql.begin(async (q) => {
+    const tx = q as unknown as postgres.Sql;
+    await lockBooks(tx, id);
+    return work({ ...ctx, sql: tx });
+  }) as Promise<T>;
 
 /** Whether a book is in the viewer's trash. */
 async function inTrash(ctx: Ctx, id: string): Promise<boolean> {
@@ -45,12 +51,18 @@ async function inTrash(ctx: Ctx, id: string): Promise<boolean> {
   return !!b;
 }
 
-export async function restoreBook(ctx: PersonCtx, id: string): Promise<void> {
-  const { sql } = ctx;
-  if (!(await inTrash(ctx, id))) throw notFound('That book isn’t in the trash.');
-  await sql`update books set deleted_at = null, updated_at = now() where id = ${id}::uuid`;
+export async function restoreBook(ctx: PersonCtx, id: string, check?: Check): Promise<void> {
+  const isThere = async (now: PersonCtx) => {
+    if (!(await inTrash(now, id))) throw notFound('That book isn’t in the trash.');
+  };
+  await isThere(ctx);
+  await alone(ctx, id, async (now) => {
+    await isThere(now);
+    await check?.(now);
+    await now.sql`update books set deleted_at = null, updated_at = now() where id = ${id}::uuid`;
+  });
   void publish(
-    sql,
+    ctx.sql,
     { type: 'library', data: { reason: 'book_restored', bookId: id } },
     audienceOfBook(ctx, id),
   );
@@ -69,10 +81,23 @@ export async function listTrash(ctx: PersonCtx): Promise<TrashResponse> {
   return { items, days: config.trashDays };
 }
 
+/** Those of these books that are in the viewer's trash. */
+export async function trashedByIds(ctx: PersonCtx, ids: string[]): Promise<BookSummary[]> {
+  if (!ids.length) return [];
+  const { sql } = ctx;
+  const which = sql`b.id = any(${ids}::uuid[])`;
+  return (await summaryQuery(ctx, which, sql`b.sort_title`, ids.length, 0, true)).map(
+    summaryFromRow,
+  );
+}
+
 /** Delete one book in the trash for good. */
-export async function deleteFromTrash(ctx: PersonCtx, id: string): Promise<void> {
+export async function deleteFromTrash(ctx: PersonCtx, id: string, check?: Check): Promise<void> {
   if (!(await inTrash(ctx, id))) throw notFound('That book isn’t in the trash.');
-  await deleteBook(ctx, id, { ownerId: ctx.viewer.userId });
+  await deleteBook(ctx, id, {
+    ownerId: ctx.viewer.userId,
+    ...(check ? { check: (sql) => check({ ...ctx, sql }) } : {}),
+  });
 }
 
 /** Delete every book in the viewer's trash for good, or only those trashed before `before`. Returns how many. */

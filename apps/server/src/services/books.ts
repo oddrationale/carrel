@@ -637,3 +637,18 @@ export async function furthestInBook(ctx: PersonCtx, id: string): Promise<number
       and ${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}`;
   return Number(r?.f ?? 0);
 }
+
+/**
+ * What a question about these books was about: when any of it is different later, the answer to it doesn't count any
+ * more (mcp/agree.ts). It has only what the viewer sees, also in their trash, so that it says nothing of the rest.
+ */
+export async function stateOfBooks(ctx: PersonCtx, ids: string[]): Promise<Map<string, string>> {
+  const rows = await ctx.sql<{ id: string }[]>`
+    select b.id, b.title, b.owner_id, b.shared_at is not null as shared, b.deleted_at::text as trashed,
+      array(select concat_ws(' ', e.id, e.shared_at is not null, e.hidden_at is not null,
+          (select md5(string_agg(concat_ws(' ', f.id, f.replaced_at is not null), ',' order by f.id))
+            from files f where f.edition_id = e.id))
+        from editions e where e.book_id = b.id and ${showsEdition(ctx, 'e')} order by e.id) as editions
+    from books b where b.id = any(${ids}::uuid[]) and ${canSeeBook(ctx, 'b')} order by b.id`;
+  return new Map(rows.map((r) => [r.id, JSON.stringify(r)]));
+}

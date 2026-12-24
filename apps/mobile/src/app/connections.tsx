@@ -1,10 +1,12 @@
 import {
   connectedBy,
   connectHint,
+  detailsLabel,
   scopeDetail,
   scopeLabel,
   type AccessToken,
   type CreateAccessTokenResponse,
+  type TokenActivityItem,
   type TokenScope,
 } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
@@ -54,8 +56,8 @@ export default function ConnectionsScreen() {
   const activity = useTokenActivity();
   // (While it isn't known, say it: too much is better than too little here.)
   const runsServer = (useMe().data?.user.role ?? 'owner') === 'owner';
-  /** A change whose lines after the first say what it takes to undo it: the books of a deleted shelf. */
-  const [details, setDetails] = useState<string | null>(null);
+  /** A change whose lines after the first say what it takes to undo it: the books of a deleted shelf, or which went to the trash. */
+  const [details, setDetails] = useState<TokenActivityItem | null>(null);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [scope, setScope] = useState<TokenScope>('write');
@@ -193,7 +195,7 @@ export default function ConnectionsScreen() {
                   a.bookId && a.bookTitle
                     ? () => router.push({ pathname: '/book/[id]', params: { id: a.bookId! } })
                     : a.summary.includes('\n')
-                      ? () => setDetails(a.summary)
+                      ? () => setDetails(a)
                       : undefined
                 }
               />
@@ -205,12 +207,12 @@ export default function ConnectionsScreen() {
       <Sheet
         visible={details !== null}
         onClose={() => setDetails(null)}
-        title="What was on it"
-        note={details?.split('\n')[0]}
+        title={details ? detailsLabel(details.tool) : ''}
+        note={details?.summary.split('\n')[0]}
       >
         <ScrollView style={{ maxHeight: 420 }} contentContainerClassName="gap-3 px-6">
-          {details
-            ?.split('\n')
+          {details?.summary
+            .split('\n')
             .slice(1)
             .map((b, i) => (
               <Text key={i}>{b}</Text>

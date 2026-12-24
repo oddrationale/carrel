@@ -334,6 +334,8 @@ export interface ToolSample {
   args: Record<string, unknown>;
   /** What someone else gets: an answer without anything of the owner's, or an error */
   other: 'nothing' | 'error';
+  /** Whose it is gets an error too: their library has nothing it can be done with (another test does it) */
+  own?: 'error';
 }
 
 export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
@@ -396,6 +398,28 @@ export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
     args: { audiobook_edition_id: l.audiobook, upload_id: l.lines },
     other: 'error',
   }),
+  list_trash: () => ({ args: {}, other: 'nothing' }),
+  move_to_trash: (l) => ({ args: { book_ids: [l.other] }, other: 'error' }),
+  restore_from_trash: (l) => ({ args: { book_ids: [l.trashed] }, other: 'error' }),
+  delete_for_good: (l) => ({ args: { book_ids: [l.trashed] }, other: 'error' }),
+  remove_edition: (l) => ({ args: { edition_id: l.extra }, other: 'error' }),
+  remove_replaced_audio: (l) => ({
+    args: { edition_id: l.audiobook },
+    other: 'error',
+  }),
+  set_book_sharing: (l) => ({
+    args: { book_ids: [l.book], shared: true },
+    other: 'error',
+  }),
+  // (Nobody else added anything. sharing.test.ts has files that people added.)
+  set_edition_sharing: (l) => ({
+    args: { edition_id: l.extra, to: 'share' },
+    other: 'error',
+    own: 'error',
+  }),
+  list_needs_a_look: () => ({ args: {}, other: 'nothing' }),
+  settle_needs_a_look: (l) => ({ args: { item_id: l.look, as: 'leave_as_is' }, other: 'error' }),
+  stop_job: (l) => ({ args: { job_id: l.job }, other: 'error' }),
   scan_library: () => ({ args: {}, other: 'error' }),
   back_up: () => ({ args: {}, other: 'error' }),
 };

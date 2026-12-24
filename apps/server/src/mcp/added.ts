@@ -6,7 +6,7 @@ import type { LibraryResult } from '../services/library-jobs.js';
 import { appLink } from '../services/text.js';
 import type { AddedUnit } from '../worker/import.js';
 import type { ScanResult } from '../worker/index.js';
-import { bookLine, count, editionLine } from './format.js';
+import { bookLine, count, editionLine, quoted } from './format.js';
 
 async function doubts(ctx: PersonCtx, a: AddedUnit): Promise<string[]> {
   const out: string[] = [];
@@ -16,13 +16,13 @@ async function doubts(ctx: PersonCtx, a: AddedUnit): Promise<string[]> {
     );
   if (a.secondCopy)
     out.push(
-      'The book already had an edition in this format, so this may be a second copy. It’s listed under Needs a look in the app.',
+      'The book already had an edition in this format, so this may be a second copy. Ask the user which to keep (list_needs_a_look).',
     );
   if (a.maybeSameAs) {
     const [other] = await summariesByIds(ctx, [a.maybeSameAs]);
     if (other)
       out.push(
-        `It might be the same book as “${other.title}” (book_id: ${other.id}). The user can merge them under Needs a look in the app.`,
+        `It might be the same book as ${quoted(other.title)} (book_id: ${other.id}). Ask the user, then settle it (list_needs_a_look).`,
       );
   }
   return out;
@@ -34,7 +34,7 @@ export function whoSees(book: BookSummary | undefined, e: Edition): string {
   return e.yours
     ? e.shared
       ? 'Everyone who sees the book sees it.'
-      : 'Only the user sees it. They can share it in the app, on the book’s page.'
+      : 'Only the user sees it. If they want others to see it: set_edition_sharing.'
     : 'The user shares this book, so everyone on this server sees what was added.';
 }
 
@@ -84,9 +84,7 @@ export async function scanText(ctx: PersonCtx, r: ScanResult): Promise<string> {
       ? `Added ${count(r.forOthers, 'item')} from other people’s folders to their own libraries.`
       : '',
     r.copies ? `${count(r.copies, 'second copy', 'second copies')} left out.` : '',
-    r.unreadable
-      ? `${count(r.unreadable, 'file')} couldn’t be read (listed under Needs a look in the app).`
-      : '',
+    r.unreadable ? `${count(r.unreadable, 'file')} couldn’t be read (see list_needs_a_look).` : '',
   ]
     .filter(Boolean)
     .join('\n');

@@ -13,7 +13,7 @@ import type {
   EditionExtent,
   PatchEditionRequest,
 } from '@carrel/shared';
-import type { Ctx, PersonCtx } from './context.js';
+import type { Check, Ctx, PersonCtx } from './context.js';
 import {
   addedBy,
   audienceOfEdition,
@@ -452,10 +452,15 @@ export async function addSegments(
 }
 
 /** Delete audio that newer chapter audio replaced. */
-export async function removeReplacedAudio(ctx: PersonCtx, editionId: string): Promise<Edition> {
+export async function removeReplacedAudio(
+  ctx: PersonCtx,
+  editionId: string,
+  check?: Check,
+): Promise<Edition> {
   const bookId = await movingFiles(ctx, async (q, moves) => {
     const now = { ...ctx, sql: q };
-    const book = await holdBookOf(q, async () => (await changeEdition(now, editionId)).book_id);
+    const book = await lockBookOf(q, async () => (await changeEdition(now, editionId)).book_id);
+    await check?.(now);
     const rows = await q<{ rel_path: string; object_key: string | null }[]>`
       delete from files where edition_id = ${editionId}::uuid and replaced_at is not null returning rel_path, object_key`;
     for (const r of rows)
@@ -587,7 +592,11 @@ export async function dropEdition(
  * it. The book's only edition can't be removed (move the book to the trash instead). Imported
  * files in the sources stay untouched and aren't imported again.
  */
-export async function removeEdition(ctx: PersonCtx, editionId: string): Promise<void> {
+export async function removeEdition(
+  ctx: PersonCtx,
+  editionId: string,
+  check?: Check,
+): Promise<void> {
   let audience: Audience = { people: [] };
   const bookId = await dropEdition(ctx, editionId, undefined, async (now, book) => {
     if (await isOnlyEdition(now, editionId))
@@ -596,6 +605,7 @@ export async function removeEdition(ctx: PersonCtx, editionId: string): Promise<
         'last_edition',
       );
     await assertNoActiveJob(now, book);
+    await check?.(now);
     audience = await audienceOfEdition(now, editionId);
   });
   void publish(ctx.sql, { type: 'library', data: { reason: 'edition_removed', bookId } }, audience);

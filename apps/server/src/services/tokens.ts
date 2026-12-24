@@ -1,8 +1,10 @@
 /**
  * Access tokens: how outside agents (Claude Code, Codex) and scripts connect. Apps that sign in with
  * OAuth instead (services/oauth.ts) are rows here too, so they're listed and revoked the same way. The owner makes one in
- * Settings, Connections; it is shown once and only its hash is stored. A token reads the library, or
- * reads and changes it, but never reaches settings, other tokens, backups' contents or removals.
+ * Settings, Connections; it is shown once and only its hash is stored. A token reads the library (Read only), or
+ * also changes it (Full access: scope `write`). REST routes say which they take (api/needs.ts), and removing and sharing
+ * are only in the agent tools (mcp/), which ask first and are kept in Recent changes. Nothing with a token makes or
+ * changes tokens, invites people, reaches the contents of a backup, or changes how someone signs in.
  *
  * File links are short-lived signed URLs (`?k=`) for one file, so an agent's shell can download or upload it
  * without ever seeing the token. The Android app uses them too, for what can't send its session.

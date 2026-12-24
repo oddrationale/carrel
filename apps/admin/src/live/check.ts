@@ -20,6 +20,7 @@ import { ConfigError, loadConfig, type AdminConfig } from '../config.js';
 import { fileSessionStore } from '../session.js';
 import { epubs, findLayouts, isRecent, pickAudiobook, pickReadAlong } from './choose.js';
 import { DEVICE_NAME, LOGIN, LOGOUT, startGuard, type Guard } from './guard.js';
+import { KEPT, keep, line, type Mark } from './report.js';
 import { comparePlaces, formatChange, placesOf, type Places } from './places.js';
 import {
   audiobook,
@@ -42,14 +43,13 @@ Looks at the live server in a headless browser without changing anything, in abo
 
 Server and login: CARREL_URL, CARREL_EMAIL and CARREL_PASSWORD, or admin.env (see mise run admin -- --help).
 Without a password, or when the server doesn't take any, it uses the session of \`mise run admin -- sign-in\`.
-Screenshots: data/live-check/ (they show the library).`;
+Screenshots: data/live-check/ (they show the library). Those of a look that failed are kept in
+data/live-check-failed/, with everything it said.`;
 
 /** After this the check stops, signs out and fails. */
 const LIMIT_MS = 4 * 60_000;
 const root = process.env.CARREL_ROOT ?? resolve(fileURLToPath(import.meta.url), '../../../../..');
 const OUT = join(root, 'data/live-check');
-
-type Mark = 'pass' | 'FAIL' | 'skip';
 
 export interface CheckOptions {
   titles: boolean;
@@ -61,7 +61,7 @@ export interface CheckOptions {
 /** Returns whether everything passed. */
 export async function checkLive(config: AdminConfig, opts: CheckOptions): Promise<boolean> {
   const started = Date.now();
-  const lines: { mark: Mark; name: string; detail: string }[] = [];
+  const lines: { mark: Mark; name: string }[] = [];
   const secrets: [string, string][] = [
     ...(config.password ? [[config.password, '<password>'] as [string, string]] : []),
     [config.email, '<email>'],
@@ -76,9 +76,8 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
     return text;
   };
   const add = (mark: Mark, name: string, detail = '') => {
-    const line = { mark, name, detail: hide(detail) };
-    lines.push(line);
-    opts.out(`${line.mark}  ${line.name}${line.detail ? `: ${line.detail}` : ''}`);
+    lines.push({ mark, name });
+    opts.out(line(mark, name, hide(detail)));
   };
   const report = (r: TabResult) =>
     add(r.ok ? 'pass' : 'FAIL', r.name, `${r.detail} (${(r.ms / 1000).toFixed(1)} s)`);
@@ -263,8 +262,7 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
   const skipped = lines.filter((l) => l.mark === 'skip').length;
   opts.out(
     `\n${failed ? `FAILED: ${failed} of ${lines.length}` : `PASSED: all ${lines.length - skipped}`}` +
-      `${skipped ? `, ${skipped} skipped` : ''}, in ${Math.round((Date.now() - started) / 1000)} s. ` +
-      `Screenshots: ${OUT}`,
+      `${skipped ? `, ${skipped} skipped` : ''}, in ${Math.round((Date.now() - started) / 1000)} s.`,
   );
   return failed === 0;
 }
@@ -391,11 +389,19 @@ async function main(argv: string[]): Promise<number> {
     setTimeout(() => stop(new Error('it took too long')), LIMIT_MS).unref();
   });
   stopped.catch(() => {});
+  const said: string[] = [];
   const ok = await checkLive(config, {
     titles: argv.includes('--titles'),
-    out: (t) => console.log(t),
+    out: (t) => {
+      said.push(t);
+      console.log(t);
+    },
     stopped,
   });
+  // The next look starts with an empty folder.
+  console.log(
+    ok ? `Screenshots: ${OUT}` : `${KEPT}the screenshots and all of this are in ${keep(OUT, said)}`,
+  );
   return ok ? 0 : 1;
 }
 

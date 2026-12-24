@@ -114,7 +114,7 @@ jobs:
     steps: *build-image
 
   # Both under one name: <version>.
-  image:
+  join-image:
     if: inputs.version != ''
     needs: [image-amd64, image-arm64]
     runs-on: ubuntu-24.04
@@ -135,7 +135,7 @@ jobs:
   # What was pushed starts, on both kinds of processor.
   try:
     if: inputs.version != ''
-    needs: image
+    needs: join-image
     strategy:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
@@ -145,7 +145,7 @@ jobs:
       contents: read
       packages: read
     env:
-      DIGEST: ${{ needs.image.outputs.digest }}
+      DIGEST: ${{ needs.join-image.outputs.digest }}
     steps:
       - *checkout
       - *released
@@ -153,7 +153,7 @@ jobs:
       - run: scripts/ci/try-image.sh "$IMAGE@$DIGEST"
 
   # What is native in the app at this commit, as one number.
-  fingerprint:
+  app-fingerprint:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -172,7 +172,7 @@ jobs:
   # Whether the app of the release before is this one too. Whenever that isn't certain, a new one is built. A
   # dry run only says what it found. Without dependencies, like every job that touches a signed app.
   reuse:
-    needs: fingerprint
+    needs: app-fingerprint
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -186,7 +186,7 @@ jobs:
       - id: look
         run: node apps/admin/src/release/reuse.ts "$FINGERPRINT"
         env:
-          FINGERPRINT: ${{ needs.fingerprint.outputs.android }}
+          FINGERPRINT: ${{ needs.app-fingerprint.outputs.android }}
           COMMIT: ${{ inputs.ref || github.sha }}
           VERSION: ${{ inputs.version || '999.0.0' }}
           GH_TOKEN: ${{ github.token }}
@@ -230,10 +230,10 @@ jobs:
     # when one before it was, so everything is named here.
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && inputs.version != '' &&
-      needs.image.result == 'success' && needs.try.result == 'success' && needs.apk.result == 'success' &&
+      needs.join-image.result == 'success' && needs.try.result == 'success' && needs.apk.result == 'success' &&
       (needs.ci.result == 'success' || (needs.ci.result == 'skipped' &&
       needs.proven.result == 'success' && needs.proven.outputs.passed == 'true'))
-    needs: [proven, ci, image, try, apk]
+    needs: [proven, ci, join-image, try, apk]
     environment: signing
     permissions: {}
     runs-on: ubuntu-24.04
@@ -273,13 +273,13 @@ jobs:
   publish:
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && inputs.version != '' &&
-      needs.image.result == 'success' && needs.try.result == 'success' &&
+      needs.join-image.result == 'success' && needs.try.result == 'success' &&
       (needs.ci.result == 'success' || (needs.ci.result == 'skipped' &&
       needs.proven.result == 'success' && needs.proven.outputs.passed == 'true')) &&
       ((needs.apk.result == 'success' && needs.sign.result == 'success') ||
       (needs.apk.result == 'skipped' && needs.sign.result == 'skipped' &&
       needs.reuse.result == 'success' && needs.reuse.outputs.from != ''))
-    needs: [proven, ci, image, try, fingerprint, reuse, apk, sign]
+    needs: [proven, ci, join-image, try, app-fingerprint, reuse, apk, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -289,7 +289,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
-      DIGEST: ${{ needs.image.outputs.digest }}
+      DIGEST: ${{ needs.join-image.outputs.digest }}
       COMMIT: ${{ inputs.ref }}
     steps:
       - *checkout
@@ -303,7 +303,7 @@ jobs:
       - if: needs.sign.result == 'skipped'
         run: node apps/admin/src/release/reuse.ts "$FINGERPRINT" "$FROM"
         env:
-          FINGERPRINT: ${{ needs.fingerprint.outputs.android }}
+          FINGERPRINT: ${{ needs.app-fingerprint.outputs.android }}
           FROM: ${{ needs.reuse.outputs.from }}
       - *login
       - name: Notes and release.json

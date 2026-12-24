@@ -28,8 +28,9 @@ permissions:
   contents: read
 
 concurrency:
-  # (A release's own run and the weekly one are left alone by what is merged meanwhile.)
-  group: ci-${{ (inputs.ref || inputs.uncached) && github.run_id || github.ref }}
+  # Only a newer commit of the same pull request takes the place of a run. On main each merge gets its own
+  # result, also when the next one follows at once, and so do a release and the weekly run.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -134,10 +135,11 @@ jobs:
         run: scripts/ci/rehearse.sh HEAD^1
 
   # The one check that main asks for. It has to run whatever happens to the parts: GitHub takes a required
-  # check that was skipped for one that passed.
+  # check that was skipped for one that passed. When the whole run is cancelled, this is cancelled with it, and
+  # that doesn't count as passed. (`always()` would run it all the same, and report a failure that is none.)
   test:
     if: >-
-      always() && (
+      !cancelled() && (
       github.event_name != 'push' || inputs.ref != '' ||
       !startsWith(github.event.head_commit.message, 'chore(main): release ') ||
       github.event.head_commit.author.username != 'github-actions[bot]')
@@ -184,7 +186,7 @@ jobs:
 
   # Whether the app's fingerprint stays the same: a new one cuts installed apps off from over-the-air updates
   # until they have the new APK. Not required by the ruleset, so that somebody can take on an update that
-  # changes it on purpose; an update never merges itself with it red.
+  # changes it on purpose; an update never merges itself when it changes.
   fingerprint:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -195,7 +197,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 2 # the pull request's merge commit and main, its first parent
       - uses: ./.github/actions/setup
+      # Dependabot's commit is the merge commit's second parent.
+      - id: update
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        run: git log -1 --format=%B HEAD^2 | node apps/admin/src/updates/waits.ts >> "$GITHUB_OUTPUT"
       - run: scripts/ci/android-fingerprint.sh HEAD^1
         env:
-          # Others may change it on purpose (and are told); an update never may.
-          FAIL_ON_CHANGE: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && '1' || '0' }}
+          # Others may change it on purpose (and are told). An update that could merge itself never may; one that
+          # waits for somebody anyway, such as a new Expo SDK, is told too, instead of failing at every rebase.
+          FAIL_ON_CHANGE: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && steps.update.outputs.waits != 'true' && '1' || '0' }}

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
@@ -12,6 +13,7 @@ import {
   REQUIRED_JOBS,
   WAITING,
   waitingReason,
+  waitsAnyway,
   type CiRun,
   type PullRequest,
 } from '../src/updates/policy.js';
@@ -147,6 +149,44 @@ describe('updates that wait', () => {
       routine.replace(/^- dependency-name.*\n(?: {2}.*\n)+/gm, ''),
     ])
       expect(reasonsToWait(npm(text))).toEqual(["its list of updates can't be read"]);
+  });
+});
+
+describe('an update that changes the Android app’s fingerprint', () => {
+  it('may do so in CI only when it waits for somebody anyway', () => {
+    const expo = message(['expo', '58.1.4', '59.0.3', 'major']);
+    const svg = message(
+      ['hono', '5.0.3', '5.1.0', 'minor'],
+      ['react-native-svg', '15.0.0', '15.0.1', 'patch'],
+    );
+    for (const text of [expo, svg, message(['x', '1.0.0', '2.0.0', 'major'])]) {
+      expect(waitsAnyway(text)).toBe(true);
+      expect(reasonsToWait(npm(text))).not.toEqual([]);
+    }
+    // It could merge itself, or can't be read: then CI has to fail.
+    for (const text of [
+      routine,
+      '',
+      'chore(deps): bump expo',
+      expo.replace('- dep', '- odd\n- dep'),
+    ])
+      expect(waitsAnyway(text)).toBe(false);
+  });
+
+  it('is told so by ci.yml', () => {
+    const ci = read('.github/workflows/ci.yml');
+    expect(ci).toContain(
+      'git log -1 --format=%B HEAD^2 | node apps/admin/src/updates/waits.ts >> "$GITHUB_OUTPUT"',
+    );
+    expect(ci).toContain("steps.update.outputs.waits != 'true' && '1' || '0' }}");
+    const say = (input: string) =>
+      execFileSync('node', [join(root, 'apps/admin/src/updates/waits.ts')], {
+        input,
+        encoding: 'utf8',
+      });
+    expect(say(message(['expo', '58.1.4', '59.0.3', 'major']))).toBe('waits=true\n');
+    expect(say(routine)).toBe('waits=false\n');
+    expect(say('')).toBe('waits=false\n');
   });
 });
 

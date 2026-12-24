@@ -220,6 +220,29 @@ export function notDependabots(pr: PullRequest): string | null {
   return null;
 }
 
+/** Why these updates wait for somebody, whatever CI says. */
+function updateReasons(kind: Kind, updates: Update[]): string[] {
+  const reasons: string[] = [];
+  for (const { name, version, level } of updates) {
+    const why = kind === 'npm' ? waitingReason(name) : undefined;
+    if (why) reasons.push(`\`${name}\` ${why}`);
+    else if (level === 'major') reasons.push(`\`${name}\` is a major update`);
+    else if (level === 'unknown') reasons.push(`\`${name}\`: the size of the update isn't clear`);
+    else if (level === 'minor' && /^v?0\./.test(version))
+      reasons.push(`\`${name}\` is a 0.x version, where a minor update may break things`);
+  }
+  return reasons;
+}
+
+/**
+ * Whether an update of npm packages waits for somebody, going by its commit message alone. ci.yml asks this, to
+ * fail an update that changes the Android app's fingerprint only when it could merge itself otherwise.
+ */
+export function waitsAnyway(message: string): boolean {
+  const updates = readUpdates(message);
+  return !!updates && updateReasons('npm', updates).length > 0;
+}
+
 /** Why a pull request of Dependabot's has to wait for somebody; empty when it may merge itself. */
 export function reasonsToWait(pr: PullRequest): string[] {
   const foreign = notDependabots(pr);
@@ -248,15 +271,7 @@ export function reasonsToWait(pr: PullRequest): string[] {
   const updates = readUpdates(commit.message);
   if (!updates) return ["its list of updates can't be read"];
   const reasons = kind === 'actions' ? actionReasons(pr.files) : [];
-  for (const { name, version, level } of updates) {
-    const why = kind === 'npm' ? waitingReason(name) : undefined;
-    if (why) reasons.push(`\`${name}\` ${why}`);
-    else if (level === 'major') reasons.push(`\`${name}\` is a major update`);
-    else if (level === 'unknown') reasons.push(`\`${name}\`: the size of the update isn't clear`);
-    else if (level === 'minor' && /^v?0\./.test(version))
-      reasons.push(`\`${name}\` is a 0.x version, where a minor update may break things`);
-  }
-  return [...new Set(reasons)];
+  return [...new Set([...reasons, ...updateReasons(kind, updates)])];
 }
 
 /**

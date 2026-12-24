@@ -251,8 +251,8 @@ const published = (gh: GitHub, version: string) =>
   );
 
 /**
- * The run that builds this release, if it failed. It isn't always the one of the release's own commit: when that
- * one had to wait and something else was merged, GitHub cancels it, and the next one builds the release.
+ * The run that builds this release, if it failed. It isn't always the one of the release's own commit: any run
+ * since the merge that gets to it first builds the release.
  */
 async function failedBuild(gh: GitHub, since: string): Promise<Run | undefined> {
   const runs = await runsOf(

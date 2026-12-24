@@ -945,7 +945,14 @@ it('the check "test" passes only when every part of the tests ran and passed', (
   expect(parts).toEqual(['test-server', 'test-others', 'test-rehearsal']);
   const gate = jobs.get('test')!;
   // GitHub takes a required check that was skipped for one that passed.
-  expect(conditionOf(gate)).toMatch(/^always\(\) && \(/);
+  // So it runs whatever the parts did, unless the whole run is cancelled: then GitHub cancels it as well, and a
+  // cancelled check doesn't count as passed.
+  const condition = conditionOf(gate)!;
+  expect(condition).toMatch(/^!cancelled\(\) && \(/);
+  expect(condition).not.toMatch(/always\(\)|success\(\)|failure\(\)|needs\./);
+  const pull = { github: { event_name: 'pull_request' }, inputs: {} };
+  expect(decide(condition, pull)).toBe(true);
+  expect(decide(condition, pull, true)).toBe(false);
   expect(gate).toContain(`\n    needs: [${parts.join(', ')}]\n`);
   const results = [...gate.matchAll(/^ {10}([A-Z]+): \$\{\{ needs\.([a-z-]+)\.result \}\}$/gm)];
   expect(results.map((r) => r[2])).toEqual(parts);
@@ -965,6 +972,16 @@ it('the check "test" passes only when every part of the tests ran and passed', (
   expect(jobs.get('test-others')).toContain(
     "--filter './apps/*' --filter './packages/*' --filter '!@carrel/server' test\n",
   );
+});
+
+it('only a newer commit of the same pull request cancels a run of CI', () => {
+  const group = /^ {2}group: ci-\$\{\{ (.+) \}\}$/m.exec(read('.github/workflows/ci.yml'))![1];
+  expect(group).toBe("github.event_name == 'pull_request' && github.ref || github.run_id");
+  for (const file of ['title', 'release-please']) {
+    const text = read(`.github/workflows/${file}.yml`);
+    expect(text).toMatch(/^ {2}queue: max( #.*)?$/m);
+    expect(text).not.toContain('cancel-in-progress: true');
+  }
 });
 
 it('CI skips only the commit of a release on main, which release.yml looks after', () => {

@@ -63,8 +63,9 @@ class Queue(private val file: File) {
     if (at >= 0) entries[at] = entry else entries.add(entry)
     val old = results.remove(entry.id)
     try {
+      // (They want it after all. First this: with both on the phone, the cancel is what counts.)
+      if (owner?.let { cancelled.remove(it, entry.id) } == false) throw IOException("It can't be written.")
       write()
-      owner?.let { cancelled.remove(it, entry.id) }
       return true
     } catch (_: IOException) {
       entries.clear()
@@ -233,6 +234,10 @@ class Queue(private val file: File) {
     for (i in 0 until list.length()) entryOf(list.getJSONObject(i))?.let { entries.add(it) }
     val told = all.optJSONObject("results") ?: JSONObject()
     for (id in told.keys()) results[id] = told.getString(id)
+    // (Cancelled, and the phone went off before this list could say so.)
+    val gone = cancelled.of(owner)
+    for (e in entries.filter { it.id in gone }) e.items.forEach { File(it.part).delete() }
+    entries.removeAll { it.id in gone }
   }
 
   private fun write() {

@@ -35,12 +35,15 @@ class Cancelled(private val file: File) {
     save()
   }
 
-  fun remove(person: String, id: String) {
-    val theirs = all[person] ?: return
-    if (!theirs.remove(id)) return
-    if (theirs.isEmpty()) all.remove(person)
-    isSaved = false
+  /** Returns whether it is gone from the phone as well. */
+  fun remove(person: String, id: String): Boolean {
+    val theirs = all[person]
+    if (theirs != null && theirs.remove(id)) {
+      if (theirs.isEmpty()) all.remove(person)
+      isSaved = false
+    }
     save()
+    return isSaved
   }
 
   fun forget(person: String) {

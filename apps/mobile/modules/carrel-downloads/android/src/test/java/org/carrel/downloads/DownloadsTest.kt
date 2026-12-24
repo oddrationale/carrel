@@ -253,6 +253,47 @@ class DownloadsTest {
   }
 
   @Test
+  fun `a cancel counts when the phone goes off before the list is written`() {
+    val moby = add("moby", item("moby"))
+    add("pip", item("pip"))
+    part(moby.items[0], 1000)
+    val list = listFile().readText()
+    queue.cancel("moby")
+    part(moby.items[0], 1000)
+    listFile().writeText(list)
+    queue = Queue(listFile())
+    assertEquals(listOf("pip"), queue.ids())
+    assertEquals("pip", queue.next(queue.begin())!!.entry.id)
+    assertFalse(File(moby.items[0].part).exists())
+    assertEquals(mapOf("moby" to "cancelled"), queue.results())
+  }
+
+  @Test
+  fun `a book that was cancelled and is asked for again is fetched, also after a restart`() {
+    add("moby", item("moby"))
+    queue.cancel("moby")
+    add("moby", item("moby"))
+    queue = Queue(listFile())
+    queue.open("ishmael", "https://a")
+    assertEquals(emptyMap<String, String>(), queue.results())
+    assertEquals("moby", queue.next(queue.begin())!!.entry.id)
+  }
+
+  @Test
+  fun `it isn't taken while the cancel can't be removed from the phone`() {
+    val moby = add("moby", item("moby"))
+    add("pip", item("pip"))
+    queue.cancel("moby")
+    queue.cancel("pip")
+    val full = File("${cancelledFile().path}.new").apply { mkdir() }
+    assertFalse(queue.add(moby))
+    assertTrue(Queue(listFile()).isEmpty())
+    full.delete()
+    assertTrue(queue.add(moby))
+    assertEquals(mapOf("pip" to "cancelled"), Queue(listFile()).results())
+  }
+
+  @Test
   fun `a cancel is forgotten when they want it after all, or sign out`() {
     add("moby", item("moby"))
     add("pip", item("pip"))

@@ -22,6 +22,7 @@ const ICONS = {
   ],
   chevronRight: [{ d: 'M9.5 6l6 6-6 6' }],
   chevronDown: [{ d: 'M6 9.5l6 6 6-6' }],
+  chevronUp: [{ d: 'M6 14.5l6-6 6 6' }],
   back: [{ d: 'M14.5 6l-6 6 6 6' }],
   arrowUp: [{ d: 'M12 19V5M6 11l6-6 6 6' }],
   /** A clock with an arrow back round it: earlier chats. */

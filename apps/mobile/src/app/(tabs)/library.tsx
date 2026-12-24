@@ -145,7 +145,7 @@ function EmptyLibrary({ trash }: { trash: number | undefined }) {
         {trash ? (
           <Button label="Open the trash" onPress={() => router.push('/trash')} />
         ) : (
-          <Button label="Add books" onPress={() => router.push('/sources')} />
+          <Button label="Upload books" onPress={() => router.push('/sources')} />
         )}
       </View>
     </View>
@@ -541,7 +541,7 @@ function Library() {
             {data.ownCount === 0 ? (
               <Text variant="caption" muted className="px-4 pt-6">
                 Books that people here share show up in your library. You can add your own too,
-                under Settings → Add books. Only you see those, until you share them.
+                under Settings → Upload books. Only you see those, until you share them.
               </Text>
             ) : null}
             <View className="h-4" />
@@ -637,7 +637,7 @@ function Library() {
                 </Text>
                 {thisShelf || whose === 'mine' ? (
                   <Button
-                    label="Add books"
+                    label={thisShelf ? 'Add books' : 'Upload books'}
                     icon="plus"
                     disabled={away}
                     onPress={() => (thisShelf ? addBooksTo(thisShelf) : router.push('/sources'))}

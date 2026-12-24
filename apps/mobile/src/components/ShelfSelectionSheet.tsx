@@ -66,7 +66,7 @@ export function ShelfSelectionSheet({
     <Sheet
       visible
       title={
-        shelf ? (adding ? `Add to ${shelf.name}?` : `Take off ${shelf.name}?`) : 'Add to a shelf'
+        shelf ? (adding ? `Add to ${shelf.name}?` : `Take off ${shelf.name}?`) : 'Add to shelf'
       }
       onClose={() => !running && onClose()}
       footer={

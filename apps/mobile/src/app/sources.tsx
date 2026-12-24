@@ -112,7 +112,7 @@ export default function SourcesScreen() {
 
   return (
     <View className="flex-1 bg-bg">
-      <TopBar title="Add books" onBack={() => router.back()} />
+      <TopBar title="Upload books" onBack={() => router.back()} />
       <ScrollView
         contentContainerStyle={{
           paddingBottom: insets.bottom + 24 + (hasMini ? MINI_PLAYER_SPACE : 0),
@@ -130,8 +130,8 @@ export default function SourcesScreen() {
         {session ? (
           <View className="gap-4 px-4 pt-2">
             <Text>
-              You can add books in a browser, on this phone or on a computer. Open{' '}
-              {displayHost(session.serverUrl)} there, sign in, and choose Add books in Settings.
+              You can upload books in a browser, on this phone or on a computer. Open{' '}
+              {displayHost(session.serverUrl)} there, sign in, and choose Upload books in Settings.
             </Text>
             <Button
               label="Open in browser"

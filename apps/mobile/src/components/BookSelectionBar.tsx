@@ -1,10 +1,13 @@
 import { booksForShelf, sharingSelection, type BookSummary, type Shelf } from '@carrel/client';
 import { useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useAllBooks, useLibraryHome, usePeople, useRunsServer } from '@/api/queries';
+import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 import { useBookSelection } from './BookSelection';
 import { Button, IconButton } from './Button';
+import { Icon } from './Icon';
+import { SelectedBooks } from './SelectedBooks';
 import { SharingSheet, type AskSharing } from './SharingSheet';
 import { useAway } from '@/api/library';
 import { NEEDS_CONNECTION } from './LibraryNote';
@@ -56,9 +59,11 @@ function ActiveBar({
   const picked = [...state.books.values()];
   const [loading, setLoading] = useState(false);
   const loadingRef = useRef(false);
+  const [listing, setListing] = useState(false);
   const [ask, setAsk] = useState<AskSharing | null>(null);
   const [shelfAction, setShelfAction] = useState<'add' | 'remove'>();
   const snack = useSnackbar();
+  const { colors } = useTheme();
   const home = useLibraryHome().data;
   const runsServer = useRunsServer();
   const away = useAway();
@@ -97,11 +102,23 @@ function ActiveBar({
     >
       <View className="min-h-12 flex-row flex-wrap items-center gap-x-2">
         <IconButton icon="close" label="Stop selecting" onPress={end} />
-        <Text
-          variant="body-strong"
-          className="flex-1"
-          accessibilityLiveRegion="polite"
-        >{`${picked.length} selected`}</Text>
+        <View className="flex-1 flex-row">
+          <Pressable
+            accessibilityRole={picked.length ? 'button' : undefined}
+            accessibilityHint={picked.length ? 'Shows which books these are' : undefined}
+            disabled={!picked.length}
+            onPress={() => setListing(true)}
+            android_ripple={{ color: colors['surface-2'] }}
+            className="min-h-12 flex-row items-center gap-1 rounded-[10px] px-1"
+          >
+            <Text variant="body-strong" accessibilityLiveRegion="polite">
+              {`${picked.length} selected`}
+            </Text>
+            {picked.length ? (
+              <Icon name="chevronUp" size={18} color={colors['text-muted']} />
+            ) : null}
+          </Pressable>
+        </View>
         {!!total && all ? (
           <Button
             variant="text"
@@ -127,7 +144,7 @@ function ActiveBar({
           {canShare && share.applicable.length ? (
             <Button
               size="sm"
-              label="Share with everyone…"
+              label="Share with everyone here…"
               disabled={away}
               onPress={() => setAsk({ share: true, books: share.applicable, note: share.note })}
             />
@@ -142,20 +159,29 @@ function ActiveBar({
           ) : null}
           <Button
             size="sm"
-            label="Add to a shelf…"
+            label="Add to shelf…"
             disabled={away}
             onPress={() => setShelfAction('add')}
           />
           {canRemove ? (
             <Button
               size="sm"
-              label="Take off this shelf…"
+              label="Take off shelf…"
               disabled={away}
               onPress={() => setShelfAction('remove')}
             />
           ) : null}
         </View>
       )}
+      <SelectedBooks
+        books={picked}
+        visible={listing && picked.length > 0}
+        onRemove={(id) => {
+          dispatch({ type: 'remove', ids: [id] });
+          if (picked.length === 1) setListing(false);
+        }}
+        onClose={() => setListing(false)}
+      />
       <SharingSheet
         ask={ask}
         onClose={() => setAsk(null)}

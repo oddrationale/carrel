@@ -68,6 +68,12 @@ export function ServerEvents() {
           phone.wake();
           invalidate('book');
           invalidate('me');
+          // Pages that say the server can't be reached.
+          void qc.refetchQueries({
+            queryKey: [key],
+            type: 'active',
+            predicate: (q) => q.state.status === 'error',
+          });
         },
       },
     );

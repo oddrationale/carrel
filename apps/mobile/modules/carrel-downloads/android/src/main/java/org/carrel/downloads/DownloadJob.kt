@@ -8,6 +8,7 @@ import android.app.job.JobParameters
 import android.app.job.JobService
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -42,10 +43,9 @@ class DownloadJob : JobService() {
     // (Android wants to see one within seconds.)
     show(null, waiting = false)
     val run = queue.begin()
-    val fetcher = Fetcher()
-    this.fetcher = fetcher
+    fetcher = fetcherOn(params.network)
     carrier.job = this
-    thread(name = "carrel-downloads") { work(params, run, fetcher) }
+    thread(name = "carrel-downloads") { work(params, run) }
     carrier.onChange?.invoke()
     return true
   }
@@ -56,15 +56,22 @@ class DownloadJob : JobService() {
     this.params = null
     val more = queue.stopped()
     leave()
+    carrier.finished()
     carrier.onChange?.invoke()
     return more
   }
 
-  /** From Wi-Fi to mobile, or back: what is open now would hang. */
+  /** From Wi-Fi to mobile, or back. */
   override fun onNetworkChanged(params: JobParameters) {
-    fetcher?.stop()
+    val old = fetcher
+    fetcher = fetcherOn(params.network)
+    old?.close()
     hurry()
   }
+
+  /** Only on the network Android gave this job: another one can be mobile data, with "Only on Wi-Fi" on. */
+  private fun fetcherOn(network: Network?): Fetcher? =
+    network?.let { Fetcher(it.socketFactory, { name -> it.getAllByName(name).toList() }) }
 
   /** Doesn't wait any longer to try again. */
   fun hurry() = pause.withLock {
@@ -90,15 +97,15 @@ class DownloadJob : JobService() {
   }
 
   private fun leave() {
-    fetcher?.stop()
+    fetcher?.close()
     hurry()
     if (carrier.job === this) carrier.job = null
   }
 
-  private fun work(params: JobParameters, run: Int, fetcher: Fetcher) {
+  private fun work(params: JobParameters, run: Int) {
     var again = false
     try {
-      again = !fetchAll(params, run, fetcher)
+      again = !fetchAll(run)
     } catch (e: Exception) {
       Log.e(Carrier.TAG, "The download broke off", e)
       queue.rest(run)
@@ -113,7 +120,7 @@ class DownloadJob : JobService() {
   }
 
   /** False: it is to be tried again later. */
-  private fun fetchAll(params: JobParameters, run: Int, fetcher: Fetcher): Boolean {
+  private fun fetchAll(run: Int): Boolean {
     var tries = 0
     var quietSince = SystemClock.elapsedRealtime()
     var damaged: Item? = null
@@ -129,14 +136,14 @@ class DownloadJob : JobService() {
       show(entry, waiting = tries > 0)
       var got = false
       val outcome =
-        fetcher.get(item, headers, queue.gate(run, entry)) {
+        fetcher?.get(item, headers, queue.gate(run, entry)) {
           if (!got) {
             got = true
             tries = 0
           }
           quietSince = SystemClock.elapsedRealtime()
           tell(entry)
-        }
+        } ?: Outcome.LATER
       if (!queue.isCurrent(run)) return true
       when (outcome) {
         Outcome.DONE -> {
@@ -146,16 +153,13 @@ class DownloadJob : JobService() {
         Outcome.STOPPED -> {}
         Outcome.DAMAGED -> {
           // Once can happen.
-          if (damaged == item) queue.fail(run, entry.id, "damaged")
+          if (damaged == item) queue.fail(run, entry, "damaged")
           damaged = item
         }
-        Outcome.GONE -> queue.fail(run, entry.id, "gone")
-        Outcome.CHANGED -> queue.fail(run, entry.id, "changed")
-        Outcome.FULL -> queue.fail(run, entry.id, "full")
-        Outcome.ENDED -> {
-          queue.end(run)
-          carrier.finished()
-        }
+        Outcome.GONE -> queue.fail(run, entry, "gone")
+        Outcome.CHANGED -> queue.fail(run, entry, "changed")
+        Outcome.FULL -> queue.fail(run, entry, "full")
+        Outcome.ENDED -> carrier.refused(run, headers)
         Outcome.LATER -> {
           if (SystemClock.elapsedRealtime() - quietSince > PATIENCE_MS) {
             queue.rest(run)

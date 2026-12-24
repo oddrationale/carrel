@@ -23,6 +23,7 @@ class Carrier private constructor(private val context: Context) {
   // (Not backed up: another phone has neither the files nor the key.)
   val queue = Queue(File(context.noBackupFilesDir, "downloads.json"))
   val vault = Vault(File(context.noBackupFilesDir, "downloads.key"))
+  private val signIn = SignIn(queue, vault)
   private val settings = context.getSharedPreferences("carrel.downloads", Context.MODE_PRIVATE)
 
   /** JavaScript, while the app is open. */
@@ -102,11 +103,13 @@ class Carrier private constructor(private val context: Context) {
     if (queue.isRunning()) job?.hurry() else schedule()
   }
 
-  /** The job has got through the queue. With nothing left to fetch, the sign-in isn't kept. */
+  /** The job is over, or Android stopped it. */
   @Synchronized
-  fun finished() {
-    if (queue.isEmpty()) vault.clear()
-  }
+  fun finished() = signIn.wipeIfDone()
+
+  /** The server doesn't take these any more. */
+  @Synchronized
+  fun refused(run: Int, headers: Map<String, String>) = signIn.refused(run, headers)
 
   /** The queue was emptied: no sign-in, and no job. */
   private fun drop() {

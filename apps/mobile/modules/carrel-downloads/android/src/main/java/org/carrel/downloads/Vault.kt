@@ -4,6 +4,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -16,23 +18,24 @@ import org.json.JSONObject
  * app, and the app's own copy can only be read from JavaScript. The file isn't backed up, and only this phone's
  * keystore has the key to it.
  */
-class Vault(private val file: File) {
+class Vault(private val file: File, private val seal: Seal = KeystoreSeal()) {
   private var known: Map<String, String>? = null
 
   @Synchronized
   fun put(headers: Map<String, String>) {
     if (headers == known && file.exists()) return
-    val cipher = Cipher.getInstance(KIND)
-    cipher.init(Cipher.ENCRYPT_MODE, key())
-    val sealed = cipher.doFinal(JSONObject(headers).toString().toByteArray())
+    val sealed = seal.close(JSONObject(headers).toString().toByteArray())
     val next = File("${file.path}.new")
-    FileOutputStream(next).use {
-      it.write(cipher.iv.size)
-      it.write(cipher.iv)
-      it.write(sealed)
-      it.fd.sync()
+    try {
+      FileOutputStream(next).use {
+        it.write(sealed)
+        it.fd.sync()
+      }
+      if (!next.renameTo(file)) throw IOException("The sign-in can't be kept for downloads.")
+    } catch (e: IOException) {
+      next.delete()
+      throw e
     }
-    if (!next.renameTo(file)) throw java.io.IOException("The sign-in can't be kept for downloads.")
     known = headers
   }
 
@@ -41,12 +44,7 @@ class Vault(private val file: File) {
   fun get(): Map<String, String>? {
     known?.let { return it }
     return try {
-      val bytes = file.readBytes()
-      val ivSize = bytes[0].toInt()
-      val cipher = Cipher.getInstance(KIND)
-      cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 1, ivSize))
-      val at = 1 + ivSize
-      val all = JSONObject(String(cipher.doFinal(bytes, at, bytes.size - at)))
+      val all = JSONObject(String(seal.open(file.readBytes())))
       all.keys().asSequence().associateWith { all.getString(it) }.also { known = it }
     } catch (_: Exception) {
       null
@@ -58,6 +56,59 @@ class Vault(private val file: File) {
     known = null
     file.delete()
     File("${file.path}.new").delete()
+  }
+}
+
+/** When the sign-in goes. Only the `Carrier` calls this, one thing at a time. */
+class SignIn(private val queue: Queue, private val vault: Vault) {
+  init {
+    // (The phone can have gone off between the last download and this.)
+    wipeIfDone()
+  }
+
+  /** With nothing left to fetch, it isn't kept. */
+  fun wipeIfDone() {
+    if (queue.isEmpty()) vault.clear()
+  }
+
+  /** The server didn't take these. If there is a newer sign-in by now, that is still good. */
+  fun refused(run: Int, headers: Map<String, String>) {
+    if (vault.get() != headers) return
+    queue.end(run)
+    wipeIfDone()
+  }
+}
+
+interface Seal {
+  fun close(bytes: ByteArray): ByteArray
+
+  fun open(sealed: ByteArray): ByteArray
+}
+
+/** With a key that never leaves this phone's keystore. */
+class KeystoreSeal : Seal {
+  override fun close(bytes: ByteArray): ByteArray =
+    try {
+      closeWith(key(), bytes)
+    } catch (_: GeneralSecurityException) {
+      // (A keystore can lose a key, or keep one that doesn't work. A new one is as good: this is written anew.)
+      KeyStore.getInstance(STORE).apply { load(null) }.deleteEntry(ALIAS)
+      closeWith(key(), bytes)
+    }
+
+  private fun closeWith(key: SecretKey, bytes: ByteArray): ByteArray {
+    val cipher = Cipher.getInstance(KIND)
+    cipher.init(Cipher.ENCRYPT_MODE, key)
+    val sealed = cipher.doFinal(bytes)
+    return byteArrayOf(cipher.iv.size.toByte()) + cipher.iv + sealed
+  }
+
+  override fun open(sealed: ByteArray): ByteArray {
+    val ivSize = sealed[0].toInt()
+    val cipher = Cipher.getInstance(KIND)
+    cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 1, ivSize))
+    val at = 1 + ivSize
+    return cipher.doFinal(sealed, at, sealed.size - at)
   }
 
   private fun key(): SecretKey {

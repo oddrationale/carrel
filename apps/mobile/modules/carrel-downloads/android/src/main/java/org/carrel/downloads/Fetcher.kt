@@ -3,9 +3,12 @@ package org.carrel.downloads
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.InetAddress
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import okhttp3.Call
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -35,19 +38,38 @@ interface Gate {
 
 /** Gets one file at a time. */
 class Fetcher(
-  private val client: OkHttpClient =
-    OkHttpClient.Builder()
-      .connectTimeout(20, TimeUnit.SECONDS)
-      .readTimeout(30, TimeUnit.SECONDS)
-      .build(),
+  sockets: SocketFactory? = null,
+  /** The addresses of a name. */
+  look: ((String) -> List<InetAddress>)? = null,
   /** Room to leave on the phone. */
   private val spare: Long = 25L * 1024 * 1024,
 ) {
+  private val client =
+    OkHttpClient.Builder()
+      .connectTimeout(20, TimeUnit.SECONDS)
+      .readTimeout(30, TimeUnit.SECONDS)
+      .apply {
+        if (sockets != null) socketFactory(sockets)
+        if (look != null)
+          dns(
+            object : Dns {
+              override fun lookup(hostname: String) = look(hostname)
+            }
+          )
+      }
+      .build()
   @Volatile private var call: Call? = null
+  @Volatile private var isClosed = false
 
   /** Breaks off what is on its way. */
   fun stop() {
     call?.cancel()
+  }
+
+  /** The same, and nothing is asked with this one any more. */
+  fun close() {
+    isClosed = true
+    stop()
   }
 
   fun get(item: Item, headers: Map<String, String>, gate: Gate, onBytes: (Long) -> Unit): Outcome =
@@ -90,8 +112,9 @@ class Fetcher(
     call = asked
     // (It can have been taken back just before there was something to stop.)
     if (gate.ifMine {} == null) return Outcome.STOPPED
+    if (isClosed) return Outcome.LATER
     asked.execute().use { answer ->
-      refusal(answer)?.let { return it }
+      refusal(answer, headers)?.let { return it }
       if (tagOf(answer) != item.tag) return Outcome.CHANGED
       val from = if (answer.code == 206) startOf(answer) else 0L
       // (Never bytes from another place than where they go.)
@@ -119,7 +142,7 @@ class Fetcher(
     }
   }
 
-  private fun refusal(answer: Response): Outcome? {
+  private fun refusal(answer: Response, headers: Map<String, String>): Outcome? {
     // The page of a hotel, or a proxy without the server behind it, can answer with any number.
     val carrel = answer.header(LEVEL_HEADER) != null
     val page = answer.header("Content-Type").orEmpty().startsWith("text/html", ignoreCase = true)
@@ -127,9 +150,9 @@ class Fetcher(
     if (answer.code == 200 || answer.code == 206) return null
     val says = answer.peekBody(2048).string()
     // (Sent on to another address, it was asked without the sign-in: OkHttp doesn't take that along.)
-    val sentOn = answer.priorResponse != null
+    val withSignIn = headers.all { (name, value) -> answer.request.header(name) == value }
     return when {
-      answer.code == 401 && !sentOn && "\"unauthorized\"" in says -> Outcome.ENDED
+      answer.code == 401 && withSignIn && "\"unauthorized\"" in says -> Outcome.ENDED
       answer.code == 404 && "\"not_found\"" in says -> Outcome.GONE
       else -> Outcome.LATER
     }

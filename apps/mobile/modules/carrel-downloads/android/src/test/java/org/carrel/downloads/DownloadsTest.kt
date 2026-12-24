@@ -236,7 +236,7 @@ class DownloadsTest {
   @Test
   fun `a file that is there already isn't fetched, and the end of the queue is the end of the run`() {
     val moby = add("moby", item("moby-1"), item("moby-2"))
-    add("pip", item("pip"))
+    val pip = add("pip", item("pip"))
     File(folder.root, "books").mkdirs()
     File(moby.items[0].path).writeBytes(whale)
     val run = queue.begin()
@@ -244,7 +244,7 @@ class DownloadsTest {
     assertEquals(50, queue.percent("moby"))
     File(moby.items[1].path).writeBytes(whale)
     assertEquals("pip", queue.next(run)!!.entry.id)
-    queue.fail(run, "pip", "gone")
+    queue.fail(run, pip, "gone")
     assertNull(queue.next(run))
     assertFalse(queue.isRunning())
   }
@@ -280,5 +280,102 @@ class DownloadsTest {
     } finally {
       other.shutdown()
     }
+  }
+
+  @Test
+  fun `an ended sign-in counts after a redirect on the same server`() {
+    server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", server.url("/elsewhere/moby")))
+    server.enqueue(error(401, "unauthorized"))
+    assertEquals(Outcome.ENDED, get(add("moby", item("moby"))))
+  }
+
+  @Test
+  fun `an answer about the old version doesn't take out the new one`() {
+    val old = add("moby", item("moby"))
+    val run = queue.begin()
+    val new = add("moby", item("moby", ByteArray(500) { 7 }))
+    queue.fail(run, old, "changed")
+    assertEquals(new, queue.next(run)?.entry)
+    assertTrue(queue.results().isEmpty())
+    queue.fail(run, new, "gone")
+    assertEquals(mapOf("moby" to "gone"), queue.results())
+  }
+
+  /** Stands in for the phone's keystore. */
+  private class Backwards : Seal {
+    var isLost = false
+
+    override fun close(bytes: ByteArray) = bytes.reversedArray()
+
+    override fun open(sealed: ByteArray) =
+      if (isLost) throw java.security.KeyStoreException("lost") else sealed.reversedArray()
+  }
+
+  private val key = Backwards()
+  private val vaultFile by lazy { File(folder.root, "downloads.key") }
+  private val first = mapOf("Authorization" to "Bearer first")
+  private val second = mapOf("Authorization" to "Bearer second")
+
+  @Test
+  fun `a late refusal of the old sign-in leaves the new one alone`() {
+    val vault = Vault(vaultFile, key)
+    add("moby", item("moby"))
+    val signIn = SignIn(queue, vault)
+    val run = queue.begin()
+    vault.put(first)
+    vault.put(second)
+    signIn.refused(run, first)
+    assertEquals(listOf("moby"), queue.ids())
+    assertEquals(second, vault.get())
+    signIn.refused(run, second)
+    assertEquals(mapOf("moby" to "ended"), queue.results())
+    assertNull(vault.get())
+    assertFalse(vaultFile.exists())
+  }
+
+  @Test
+  fun `a sign-in left behind goes at the next start, unless there is something to fetch`() {
+    Vault(vaultFile, key).put(first)
+    add("moby", item("moby"))
+    SignIn(queue, Vault(vaultFile, key))
+    assertEquals(first, Vault(vaultFile, key).get())
+    queue.remove("moby")
+    SignIn(queue, Vault(vaultFile, key))
+    assertFalse(vaultFile.exists())
+  }
+
+  @Test
+  fun `a sign-in that can't be kept leaves nothing behind`() {
+    vaultFile.mkdirs()
+    File(vaultFile, "in the way").writeText("")
+    assertTrue(runCatching { Vault(vaultFile, key).put(first) }.isFailure)
+    assertFalse(File("${vaultFile.path}.new").exists())
+  }
+
+  @Test
+  fun `without its key the sign-in can't be read, and nothing breaks`() {
+    Vault(vaultFile, key).put(first)
+    key.isLost = true
+    assertNull(Vault(vaultFile, key).get())
+  }
+
+  @Test
+  fun `it asks over the network it was given, and not after that is gone`() {
+    val asked = mutableListOf<String>()
+    val fetcher =
+      Fetcher(
+        javax.net.SocketFactory.getDefault(),
+        { name -> asked.add(name); listOf(java.net.InetAddress.getLoopbackAddress()) },
+        spare = 0,
+      )
+    val moby = add("moby", item("moby").let { it.copy(url = "http://carrel.example:${server.port}/files/moby") })
+    val run = queue.begin()
+    fun get() = fetcher.get(moby.items[0], first, queue.gate(run, moby)) {}
+    server.enqueue(error(503, "busy"))
+    assertEquals(Outcome.LATER, get())
+    assertEquals(listOf("carrel.example"), asked)
+    fetcher.close()
+    assertEquals(Outcome.LATER, get())
+    assertEquals(1, server.requestCount)
   }
 }

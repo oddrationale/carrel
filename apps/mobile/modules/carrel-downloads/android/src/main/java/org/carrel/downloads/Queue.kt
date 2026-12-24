@@ -173,11 +173,11 @@ class Queue(private val file: File) {
 
   @Synchronized fun isCurrent(mine: Int): Boolean = mine == run
 
-  /** This one can't be fetched. */
+  /** This one can't be fetched. (Not what took its place in the meantime.) */
   @Synchronized
-  fun fail(mine: Int, id: String, why: String) {
-    if (mine != run || !entries.removeAll { it.id == id }) return
-    results[id] = why
+  fun fail(mine: Int, entry: Entry, why: String) {
+    if (mine != run || !entries.removeAll { it === entry }) return
+    results[entry.id] = why
     writeAnyhow()
   }
 

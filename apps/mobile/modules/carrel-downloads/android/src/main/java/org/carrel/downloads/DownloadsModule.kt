@@ -1,5 +1,6 @@
 package org.carrel.downloads
 
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -47,6 +48,11 @@ class DownloadsModule : Module() {
           "isWaiting" to (carrier.job?.isWaiting ?: false),
           "results" to carrier.queue.results(),
         )
+      }
+      Function("isMetered") {
+        appContext.reactContext
+          ?.getSystemService(ConnectivityManager::class.java)
+          ?.isActiveNetworkMetered ?: false
       }
       Property("wifiOnly").get { carrier.wifiOnly }.set { value: Boolean -> carrier.wifiOnly = value }
     }

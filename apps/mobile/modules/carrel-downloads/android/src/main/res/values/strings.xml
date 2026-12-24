@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="carrel_downloads_channel">Downloads</string>
+    <string name="carrel_downloads_running">Downloading · %1$d%%</string>
+    <string name="carrel_downloads_waiting">Waiting for a connection · %1$d%%</string>
+    <string name="carrel_downloads_getting_ready">Getting ready to download</string>
+    <string name="carrel_downloads_cancel">Cancel</string>
+    <plurals name="carrel_downloads_next">
+        <item quantity="one">%1$d more after this</item>
+        <item quantity="other">%1$d more after this</item>
+    </plurals>
+</resources>

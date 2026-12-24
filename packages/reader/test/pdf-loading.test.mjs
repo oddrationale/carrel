@@ -61,6 +61,45 @@ async function open(body, { params = {}, answer, ranges, start } = {}) {
  */
 const locked = (name) => readFileSync(new URL(`${name}.pdf`, import.meta.url));
 
+/**
+ * A book of which nothing more arrives between choosing something in the contents (`choose`) and `found`,
+ * which resolves when the reader has gone there or has decided not to.
+ */
+async function openWithOutline() {
+  const pages = Array.from({ length: 200 }, () => ({ filler: 70_000 }));
+  // (With a place on the page, that page has to be loaded to know where it is.)
+  const outline = [150, 120, 90, 60].map((page) => ({ title: `Page ${page}`, page, y: 300 }));
+  let arrives = Promise.resolve();
+  const t = await open(makePdf({ pages, outline }), {
+    answer: async (_req, res) => {
+      await arrives;
+      return res.destroyed;
+    },
+  });
+  await t.page.evaluate(() => {
+    window.pagesOf = () => document.querySelector('.carrel-pdf');
+  });
+  await t.drawn(1);
+  const entries = await t.waitFor(async () => (await t.msgs('toc'))[1]?.items, 'the contents');
+  return {
+    ...t,
+    last: async () => (await t.msgs('relocate')).at(-1).page,
+    choose: async () => {
+      let arrive;
+      arrives = new Promise((done) => (arrive = done));
+      await t.page.evaluate((href) => {
+        window.found = window.carrel.reader.goTo(href);
+      }, entries.shift().href);
+      return {
+        found: async () => {
+          arrive();
+          await t.page.evaluate(() => window.found);
+        },
+      };
+    },
+  };
+}
+
 const tests = {
   async 'a large book opens in the middle without being downloaded'() {
     for (const tree of ['flat', 'deep']) {
@@ -311,57 +350,36 @@ const tests = {
   },
 
   async 'what they do last counts, however long an earlier jump takes'() {
-    const pages = Array.from({ length: 200 }, () => ({ filler: 70_000 }));
-    // (With a place on the page, that page has to be loaded to know where it is.)
-    const outline = [150, 120, 90].map((page) => ({ title: `Page ${page}`, page, y: 300 }));
-    let slow = false;
-    const t = await open(makePdf({ pages, outline }), {
-      answer: async (_req, res) => {
-        if (!slow) return false;
-        await new Promise((r) => setTimeout(r, 900));
-        return res.destroyed;
-      },
-    });
-    await t.drawn(1);
-    const entries = await t.waitFor(async () => (await t.msgs('toc'))[1]?.items, 'the contents');
-    const last = async () => (await t.msgs('relocate')).at(-1).page;
+    const t = await openWithOutline();
     const later = {
       'another jump': () => t.send({ type: 'goToPage', page: 2 }),
-      'a scroll': () =>
-        t.page.evaluate(() => (document.querySelector('.carrel-pdf').scrollTop += 100)),
+      'a scroll': () => t.page.evaluate(() => void (window.pagesOf().scrollTop += 100)),
+      'a scroll the browser hasn’t told yet': () =>
+        t.page.evaluate(() => {
+          addEventListener('scroll', (e) => e.stopImmediatePropagation(), { capture: true });
+          window.pagesOf().scrollTop += 100;
+        }),
     };
-    for (const [i, [what, act]] of Object.entries(later).entries()) {
-      slow = true;
-      await t.send({ type: 'goTo', href: entries[i].href });
-      await t.page.waitForTimeout(150);
+    for (const [what, act] of Object.entries(later)) {
+      const jump = await t.choose();
       await act();
-      await t.page.waitForTimeout(2200);
-      assert.ok((await last()) <= 3, `${what}: page ${await last()}`);
-      slow = false;
+      await jump.found();
+      assert.ok((await t.last()) <= 3, `${what}: page ${await t.last()}`);
+      // A scroll without a wheel, finger or key soon after another one counts as the rest of that.
+      await t.page.waitForTimeout(400);
     }
-    // A scroll that was still going on when they chose doesn't count as one of theirs.
-    await t.page.keyboard.press('PageDown');
-    await t.page.waitForTimeout(60);
-    await t.send({ type: 'goTo', href: entries[2].href });
-    await t.waitFor(async () => (await last()) >= 90, 'the last jump');
     await t.close();
   },
 
   async 'a scroll that was going on doesn’t stop a jump, but new input does'() {
-    const pages = Array.from({ length: 200 }, () => ({ filler: 70_000 }));
-    const outline = [145, 120, 90].map((page) => ({ title: `Page ${page}`, page, y: 300 }));
-    let slow = false;
-    const t = await open(makePdf({ pages, outline }), {
-      answer: async (_req, res) => {
-        if (!slow) return false;
-        await new Promise((r) => setTimeout(r, 900));
-        return res.destroyed;
-      },
-    });
-    await t.drawn(1);
-    const entries = await t.waitFor(async () => (await t.msgs('toc'))[1]?.items, 'the contents');
-    const last = async () => (await t.msgs('relocate')).at(-1).page;
+    const t = await openWithOutline();
     await t.page.mouse.move(195, 420);
+    /** Page Down scrolls for a while: until it has begun, but hasn't ended. */
+    const scrolling = async () => {
+      const before = await t.page.evaluate(() => window.pagesOf().scrollTop);
+      await t.page.keyboard.press('PageDown');
+      await t.page.waitForFunction((top) => window.pagesOf().scrollTop !== top, before);
+    };
     const input = {
       'Page Down': () => t.page.keyboard.press('PageDown'),
       'the wheel': () => t.page.mouse.wheel(0, 100),
@@ -378,17 +396,17 @@ const tests = {
             );
         }),
     };
-    for (const [i, [what, act]] of Object.entries(input).entries()) {
-      await t.page.keyboard.press('PageDown');
-      await t.page.waitForTimeout(80);
-      slow = true;
-      await t.send({ type: 'goTo', href: entries[i].href });
-      await t.page.waitForTimeout(70);
+    for (const [what, act] of Object.entries(input)) {
+      await scrolling();
+      const jump = await t.choose();
       await act();
-      await t.page.waitForTimeout(2200);
-      assert.ok((await last()) < 10, `${what}: page ${await last()}`);
-      slow = false;
+      await jump.found();
+      assert.ok((await t.last()) < 10, `${what}: page ${await t.last()}`);
     }
+    await scrolling();
+    const jump = await t.choose();
+    await jump.found();
+    await t.waitFor(async () => (await t.last()) >= 60, 'the last jump');
     await t.close();
   },
 

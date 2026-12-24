@@ -184,6 +184,8 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     viewer?.halt();
     const mine = ++moves;
     const place = await find().catch(() => null);
+    // On a busy device the browser may not have told their last scroll yet.
+    if (!gone) viewer?.settle();
     if (!place || gone || mine !== moves) return false;
     goToPlace(place);
     return true;

@@ -377,7 +377,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
 
   let turning = false;
   let nextTurn: 1 | -1 | 0 = 0;
-  /** Paginated: turn one page. A turn asked for while one is animating follows it. */
+  /** Paginated: turn one page. A turn asked for while one is animating follows it, unless they go elsewhere. */
   const turnPage = async (dir: 1 | -1): Promise<void> => {
     clearPlace();
     userMoved();
@@ -396,6 +396,11 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     const again = nextTurn;
     nextTurn = 0;
     if (again && !destroyed) await turnPage(again);
+  };
+  const jump = host.goTo.bind(host);
+  host.goTo = (target) => {
+    nextTurn = 0; // it was meant for the page they are leaving
+    return jump(target);
   };
   /** Right-to-left books turn the other way. */
   const towards = (side: 'left' | 'right'): 1 | -1 =>

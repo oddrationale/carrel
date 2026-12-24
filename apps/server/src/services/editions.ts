@@ -29,12 +29,12 @@ import {
   type EditionRef,
 } from './access.js';
 import { movingFiles } from './file-moves.js';
-import { absInLibrary, holdBookOf, writeBookJson } from './library.js';
+import { absInLibrary, holdBookOf, lockBookOf, writeBookJson } from './library.js';
 import { getUpload, stageUploads, type StoredUpload } from './uploads.js';
 import { forgetEdition, remapAudioDerived } from './derived.js';
 import { getEdition } from './books.js';
 import { badRequest, conflict } from '../lib/http.js';
-import { publish } from '../lib/events.js';
+import { publish, type Audience } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { safeSegment } from '../lib/normalize.js';
 import type { StoredChapter, StoredLocator, StoredProvenance } from '../db/schema.js';
@@ -557,10 +557,13 @@ export async function dropEdition(
   editionId: string,
   /** The book it's in; fails when the viewer may not remove it */
   bookOf = async (now: PersonCtx) => (await changeEdition(now, editionId)).book_id,
+  /** Once nothing else can change the book, and before anything goes. Fails when it may not. */
+  check?: (now: PersonCtx, bookId: string) => Promise<void>,
 ): Promise<string> {
   const bookId = await movingFiles(ctx, async (q, moves) => {
     const now = { ...ctx, sql: q };
-    const book = await holdBookOf(q, () => bookOf(now));
+    const book = await lockBookOf(q, () => bookOf(now));
+    await check?.(now, book.id);
     const files = await q<{ rel_path: string }[]>`
       select rel_path from files where edition_id = ${editionId}::uuid and object_key is null for update`;
     for (const f of files)
@@ -585,15 +588,16 @@ export async function dropEdition(
  * files in the sources stay untouched and aren't imported again.
  */
 export async function removeEdition(ctx: PersonCtx, editionId: string): Promise<void> {
-  const e = await changeEdition(ctx, editionId);
-  if (await isOnlyEdition(ctx, editionId))
-    throw conflict(
-      'This is the book’s only edition. Move the book to the trash instead.',
-      'last_edition',
-    );
-  await assertNoActiveJob(ctx, e.book_id);
-  const audience = await audienceOfEdition(ctx, editionId);
-  const bookId = await dropEdition(ctx, editionId);
+  let audience: Audience = { people: [] };
+  const bookId = await dropEdition(ctx, editionId, undefined, async (now, book) => {
+    if (await isOnlyEdition(now, editionId))
+      throw conflict(
+        'This is the book’s only edition. Move the book to the trash instead.',
+        'last_edition',
+      );
+    await assertNoActiveJob(now, book);
+    audience = await audienceOfEdition(now, editionId);
+  });
   void publish(ctx.sql, { type: 'library', data: { reason: 'edition_removed', bookId } }, audience);
   log.info('edition removed', { bookId, editionId });
 }

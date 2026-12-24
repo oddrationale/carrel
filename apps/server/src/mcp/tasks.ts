@@ -3,7 +3,12 @@
  * so tasks survive restarts and show in the apps. Backups have their own table and work the same way.
  * Clients that don't know tasks poll the same thing with the `job_status` tool.
  */
-import type { CallToolResult, ServerContext } from '@modelcontextprotocol/server';
+import {
+  ProtocolError,
+  ProtocolErrorCode,
+  type CallToolResult,
+  type ServerContext,
+} from '@modelcontextprotocol/server';
 import {
   TasksExtension,
   type CreateTaskParams,
@@ -16,8 +21,10 @@ import type { Job } from '@carrel/shared';
 import { forPerson, type AppCtx, type PersonCtx } from '../services/context.js';
 import { personById } from '../services/people.js';
 import { backupStatus } from '../services/backups.js';
-import { cancelLibraryJob, type LibraryResult } from '../services/library-jobs.js';
+import { stopLibraryJob, type LibraryResult } from '../services/library-jobs.js';
 import { seeJobResult } from '../services/sources.js';
+import { recordActivity, type TokenIdentity } from '../services/tokens.js';
+import { log } from '../lib/log.js';
 import type { ScanResult } from '../worker/index.js';
 import { addedText, scanText } from './added.js';
 
@@ -99,8 +106,17 @@ async function fromJob(ctx: PersonCtx, job: Job, result: JobResult): Promise<Wor
   };
 }
 
+/** Whose connection it is, and what it may do. */
+export interface TaskCaller {
+  who: TokenIdentity;
+  agent: string;
+}
+
 class JobTaskStore implements TaskStore {
-  constructor(private app: AppCtx) {}
+  constructor(
+    private app: AppCtx,
+    private caller: TaskCaller,
+  ) {}
 
   /** The context of whoever is asking, as they are now. */
   private async asCaller(principal: string | null | undefined): Promise<PersonCtx | null> {
@@ -156,8 +172,21 @@ class JobTaskStore implements TaskStore {
     const ctx = await this.asCaller(access?.principal);
     const w = ctx && (await workStatus(ctx, taskId));
     if (!ctx || !w) return false;
+    const { who, agent } = this.caller;
+    if (who.scope !== 'write')
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        'This connection is Read only, so it can’t stop anything.',
+      );
     // Only additions that haven't started can be stopped; anything else runs to its end.
-    await cancelLibraryJob(ctx, taskId).catch(() => undefined);
+    const r = await stopLibraryJob(ctx, taskId).catch(() => undefined);
+    if (r?.stopped)
+      await recordActivity(ctx, who, {
+        tool: 'stop_job',
+        summary: `Stopped: ${r.job.label}`,
+        bookId: r.job.bookId,
+        client: agent,
+      }).catch((e) => log.warn('could not record token activity', { error: String(e) }));
     return true;
   }
 }
@@ -167,8 +196,9 @@ export const principalOf = (ctx: ServerContext): string | undefined => {
   return typeof id === 'string' ? id : undefined;
 };
 
-export const tasksExtension = (app: AppCtx) =>
-  new TasksExtension(new JobTaskStore(app), {
+/** For one request: what may be done with a task goes by the connection it comes from. */
+export const tasksExtension = (app: AppCtx, caller: TaskCaller) =>
+  new TasksExtension(new JobTaskStore(app, caller), {
     principal: principalOf,
     defaultTtlMs: null,
     defaultPollIntervalMs: POLL_MS,

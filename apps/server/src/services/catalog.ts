@@ -39,19 +39,20 @@ import {
   sortTitle,
 } from '../lib/normalize.js';
 import { bookDetail, notAboutTrashed } from './books.js';
-import { dropEdition } from './editions.js';
+import { removeEdition } from './editions.js';
 import { movingFiles } from './file-moves.js';
 import { keepOwn } from './keep-own.js';
 import {
   absInLibrary,
   clearRemovedFolder,
   lockBooks,
+  lockLooks,
   moveBookFolder,
   writeBookJson,
 } from './library.js';
 import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
-import { mergeBooks } from './move-editions.js';
+import { joinBooks } from './move-editions.js';
 import type postgres from 'postgres';
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -79,8 +80,12 @@ export async function setBookAuthors(sql: Sql, bookId: string, names: string[]):
     seen.add(id);
     await q`insert into book_authors (book_id, author_id, position) values (${bookId}::uuid, ${id}::uuid, ${pos++})`;
   }
-  await q`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
+  await forgetAuthors(q);
 }
+
+/** Authors who have no book any more. */
+export const forgetAuthors = (q: postgres.Sql) =>
+  q`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
 
 export async function patchBook(
   ctx: PersonCtx,
@@ -95,6 +100,9 @@ export async function updateBook(ctx: Ctx, id: string, req: PatchBookRequest): P
   const { sql } = ctx;
   await changeBook(ctx, id);
   await sql.begin(async (tx) => {
+    await lockBooks(tx, id);
+    // (Again: it may be gone by now.)
+    await changeBook({ ...ctx, sql: tx as unknown as postgres.Sql }, id);
     if (req.title !== undefined) {
       await tx`update books set title = ${req.title}, sort_title = ${sortTitle(req.title)}, norm_title = ${normalizeTitle(req.title)}
         where id = ${id}::uuid`;
@@ -144,13 +152,14 @@ export async function deleteBook(
         if (!here) throw notFound('That book isn’t in the trash.');
       }
     }
+    await lockLooks(tx, [id]);
     const kept = await keepOwn(tx, moves, book);
     // Keep the source-file records so the next scan doesn't import the book again.
     await tx`update source_files set status = 'removed', edition_id = null, removed_for = ${book.owner_id}::uuid
       where edition_id in (select id from editions where book_id = ${id}::uuid)`;
     await tx`insert into removed_folders (folder) values (${book.folder}) on conflict do nothing`;
     await tx`delete from books where id = ${id}::uuid`;
-    await tx`delete from authors a where not exists (select 1 from book_authors ba where ba.author_id = a.id)`;
+    await forgetAuthors(tx);
     return [book, kept] as const;
   });
   // (What can't be cleared now is tried again each day: leaving.ts.)
@@ -330,11 +339,15 @@ export async function removeFromShelf(
   ...bookIds: string[]
 ): Promise<string[]> {
   // (From a shared shelf only what shows there: nothing says that someone's book in the trash was on it.)
-  const rows = await ctx.sql<{ book_id: string; shared: boolean }[]>`
-    delete from shelf_books sb using shelves s, books b
-    where s.id = sb.shelf_id and b.id = sb.book_id and s.id = ${shelfId}::uuid and b.id = any(${bookIds}::uuid[])
-      and ((${ownShelf(ctx, 's')} and ${staysOnShelf(ctx, 's', 'b')}) or (${sharedShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')}))
-    returning sb.book_id, ${sharedShelf(ctx, 's')} as shared`;
+  const rows = await onShelves(ctx, async (now) => {
+    // (The books first, as in `lockBooks`: one that is just being moved takes its places on shelves along.)
+    await now.sql`select 1 from books where id = any(${bookIds}::uuid[]) order by id for key share`;
+    return now.sql<{ book_id: string; shared: boolean }[]>`
+      delete from shelf_books sb using shelves s, books b
+      where s.id = sb.shelf_id and b.id = sb.book_id and s.id = ${shelfId}::uuid and b.id = any(${bookIds}::uuid[])
+        and ((${ownShelf(now, 's')} and ${staysOnShelf(now, 's', 'b')}) or (${sharedShelf(now, 's')} and ${showsOnShelf(now, 's', 'b')}))
+      returning sb.book_id, ${sharedShelf(now, 's')} as shared`;
+  });
   if (rows[0]) tellShelf(ctx, rows[0]);
   return rows.map((r) => r.book_id);
 }
@@ -394,15 +407,9 @@ export async function resolveNeedsLook(
   if (action === 'merge') {
     if (n.kind === 'uncertain_match') {
       if (!n.book_id || !n.candidate_book_id) throw badRequest('Nothing to merge.');
-      const audience = await audienceOfBook(ctx, n.book_id, n.candidate_book_id);
-      await mergeBooks(ctx, n.book_id, n.candidate_book_id);
-      void publish(
-        sql,
-        { type: 'library', data: { reason: 'books_merged', bookId: n.candidate_book_id } },
-        audience,
-      );
+      await joinBooks(ctx, n.candidate_book_id, [n.book_id], 'full');
     } else if (n.kind === 'duplicate') {
-      if (n.edition_id) await dropEdition(ctx, n.edition_id);
+      if (n.edition_id) await removeEdition(ctx, n.edition_id);
     }
     await sql`update needs_look set status = 'resolved', resolved_at = now() where id = ${id}::uuid`;
   } else {

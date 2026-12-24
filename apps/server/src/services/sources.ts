@@ -2,10 +2,11 @@ import { readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
 import type { Job, Source, CreateSourceRequest } from '@carrel/shared';
-import type { AppCtx, Ctx, PersonCtx } from './context.js';
-import { audienceOfJob, checkRunsServer, ownJob, whoRunsServer } from './access.js';
+import { forPerson, type AppCtx, type Ctx, type PersonCtx } from './context.js';
+import { audienceOfJob, canSeeBook, checkRunsServer, ownJob, whoRunsServer } from './access.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
 import { publish } from '../lib/events.js';
+import { log } from '../lib/log.js';
 
 interface SourceRow {
   id: string;
@@ -216,6 +217,10 @@ export function jobFromRow(r: JobRow): Job {
   return j;
 }
 
+/** The book of a job `j`, when the viewer sees it. (Selected after the job's own columns, which it then stands for.) */
+const bookSeen = (ctx: Ctx) => ctx.sql`
+  (select jb.id from books jb where jb.id = j.book_id and ${canSeeBook(ctx, 'jb')}) as book_id`;
+
 /** Active jobs of one book the viewer started, oldest first. */
 export async function activeJobsForBook(ctx: Ctx, bookId: string): Promise<Job[]> {
   const rows = await ctx.sql<JobRow[]>`
@@ -226,7 +231,7 @@ export async function activeJobsForBook(ctx: Ctx, bookId: string): Promise<Job[]
 
 export async function listJobs(ctx: Ctx, active: boolean): Promise<Job[]> {
   const rows = await ctx.sql<JobRow[]>`
-    select * from jobs j where ${ownJob(ctx, 'j')}
+    select j.*, ${bookSeen(ctx)} from jobs j where ${ownJob(ctx, 'j')}
       ${active ? ctx.sql`and j.status in ('queued', 'running')` : ctx.sql``}
     order by j.created_at desc limit 50`;
   return rows.map(jobFromRow);
@@ -243,13 +248,24 @@ export async function seeJobResult(
   id: string,
 ): Promise<{ job: Job; result: unknown } | undefined> {
   const [r] = await ctx.sql<(JobRow & { result: unknown })[]>`
-    select * from jobs j where j.id = ${id}::uuid and ${ownJob(ctx, 'j')}`;
+    select j.*, ${bookSeen(ctx)} from jobs j where j.id = ${id}::uuid and ${ownJob(ctx, 'j')}`;
   return r && { job: jobFromRow(r), result: r.result };
 }
 
-/** Tell whoever a job runs for how it's going. */
-export async function announceJob(app: AppCtx, id: string): Promise<void> {
-  const [r] = await app.sql<JobRow[]>`select * from jobs where id = ${id}::uuid`;
+/** Tell whoever a job runs for how it's going. (What they miss, they see when they look: it never fails the work.) */
+export const announceJob = (app: AppCtx, id: string): Promise<void> =>
+  tellOfJob(app, id).catch((e) => log.warn('could not announce a job', { id, error: String(e) }));
+
+async function tellOfJob(app: AppCtx, id: string): Promise<void> {
+  const [whose] = await app.sql<{ user_id: string | null }[]>`
+    select user_id from jobs where id = ${id}::uuid`;
+  if (!whose) return;
+  // (A job without a person is about the server, not a book.)
+  const [r] = await app.sql<JobRow[]>`select j.*, ${
+    whose.user_id
+      ? bookSeen(forPerson(app, { id: whose.user_id, role: 'member' }))
+      : app.sql`null::uuid as book_id`
+  } from jobs j where j.id = ${id}::uuid`;
   if (r) await publish(app.sql, { type: 'job', data: jobFromRow(r) }, audienceOfJob(r.user_id));
 }
 

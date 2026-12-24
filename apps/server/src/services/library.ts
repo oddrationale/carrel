@@ -170,6 +170,19 @@ export interface LockedBook {
 /**
  * Keep these books to this transaction: nothing is added to them, and none of their files moves, until it's over.
  * Whatever changes which book a file is in, or a book's folder, starts here. A book that is gone isn't in the answer.
+ *
+ * **The order of locks**, so that two transactions don't wait for each other. New code follows it:
+ *
+ * 1. books, all of them at once in the order of their ids (`lockBooks`; `holdBookOf` when something is only added)
+ * 2. people (`users`): also by adding or changing a row that names one
+ * 3. what Carrel wasn't sure of (`needs_look`), of all these books at once (`lockLooks`)
+ * 4. shelves, in the order of their ids, `for key share`
+ * 5. what is inside a book: editions, files, notes, decks, cards, jobs. Two transactions that change them in more
+ *    than one book, or take them away, have the books first.
+ *
+ * (A shelf held `for key share` before its books, as when they're put on it, is fine as well: those two never wait for
+ * each other, and who renames or deletes the shelf itself takes no book. Removing a person still takes them first and
+ * then their waiting jobs; if that ever meets a move of the same books, the database refuses one of the two, whole.)
  */
 export const lockBooks = async (
   tx: postgres.Sql | postgres.TransactionSql,
@@ -185,6 +198,14 @@ export const lockBooks = async (
   );
 
 /**
+ * Keep everything that needs a look about these books, or that might be one of them. It is about two books, so whoever
+ * joins or deletes one of them could meet someone who does that with the other.
+ */
+export const lockLooks = (tx: postgres.Sql, bookIds: string[]) => tx`
+  select 1 from needs_look where book_id = any(${bookIds}::uuid[]) or candidate_book_id = any(${bookIds}::uuid[])
+  order by id for update`;
+
+/**
  * Hold the book something is in, whichever that is by now, while something is added to it: until this transaction is
  * over it can't be moved or deleted, nor its folder. `bookOf` says which book, and fails when the thing is gone.
  */
@@ -196,6 +217,18 @@ export async function holdBookOf(
     const id = await bookOf();
     const [b] = await (tx as postgres.Sql)<{ id: string; folder: string }[]>`
       select id, folder from books where id = ${id}::uuid for key share`;
+    if (b && (await bookOf()) === id) return b;
+  }
+}
+
+/** The same to take something out of it, as nothing else does at that time: until it's over the book is only for this. */
+export async function lockBookOf(
+  tx: postgres.Sql | postgres.TransactionSql,
+  bookOf: () => Promise<string>,
+): Promise<LockedBook> {
+  for (;;) {
+    const id = await bookOf();
+    const b = (await lockBooks(tx, id)).get(id);
     if (b && (await bookOf()) === id) return b;
   }
 }

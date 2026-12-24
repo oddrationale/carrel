@@ -1,12 +1,14 @@
 import type { TrashItem, TrashResponse } from '@carrel/shared';
+import type postgres from 'postgres';
 import type { Ctx, PersonCtx, SystemCtx } from './context.js';
 import { audienceOfBook, changeBook, ownBook } from './access.js';
 import { notFound } from '../lib/http.js';
-import { publish } from '../lib/events.js';
+import { publish, type Audience } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { summaryFromRow, summaryQuery } from './books.js';
 import { deleteBook } from './catalog.js';
 import { assertNoActiveJob } from './editions.js';
+import { lockBooks } from './library.js';
 import { isHere } from './people.js';
 
 const DAY_MS = 86_400_000;
@@ -17,13 +19,23 @@ const DAY_MS = 86_400_000;
  * what others have on a shared book, which they don't see meanwhile.
  */
 export async function trashBook(ctx: PersonCtx, id: string): Promise<void> {
-  const { sql } = ctx;
   if (await inTrash(ctx, id)) return;
   await changeBook(ctx, id);
-  await assertNoActiveJob(ctx, id);
-  const audience = await audienceOfBook(ctx, id);
-  await sql`update books set deleted_at = now() where id = ${id}::uuid`;
-  void publish(sql, { type: 'library', data: { reason: 'book_trashed', bookId: id } }, audience);
+  const audience = (await ctx.sql.begin(async (q) => {
+    const now = { ...ctx, sql: q as unknown as postgres.Sql };
+    // (So no job for it can be queued between the look for one and the trash.)
+    await lockBooks(now.sql, id);
+    await changeBook(now, id);
+    await assertNoActiveJob(now, id);
+    const to = await audienceOfBook(now, id);
+    await now.sql`update books set deleted_at = now() where id = ${id}::uuid`;
+    return to;
+  })) as Audience;
+  void publish(
+    ctx.sql,
+    { type: 'library', data: { reason: 'book_trashed', bookId: id } },
+    audience,
+  );
 }
 
 /** Whether a book is in the viewer's trash. */

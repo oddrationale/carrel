@@ -41,7 +41,7 @@ import { notFound } from '../lib/http.js';
 import { isHere } from './people.js';
 import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress.js';
 import { activeJobsForBook } from './sources.js';
-import { deckCounts, ensureDeck, ownDeckOf } from './study.js';
+import { deckCounts, ownDeckOf } from './study.js';
 import { derivedForBook, readAlongsForBook } from './derived.js';
 import type { StoredChapter, StoredProvenance } from '../db/schema.js';
 
@@ -545,10 +545,9 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
       series_name: string | null;
       series_index: number | null;
       tags: string[];
-      own: boolean;
     }[]
   >`
-    select b.description, b.series_name, b.series_index, b.tags, ${ownBook(ctx, 'b')} as own
+    select b.description, b.series_name, b.series_index, b.tags
     from books b where b.id = ${id}::uuid`;
   const eds = await editionsOfBook(ctx, id);
   const editions = eds.map(editionFromRow);
@@ -558,9 +557,9 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
     where b.id = ${id}::uuid and ${canSeeShelf(ctx, 's')} and ${showsOnShelf(ctx, 's', 'b')} order by s.name, s.id`;
   const shelfNames = (shared: boolean) =>
     shelves.filter((s) => s.shared === shared).map(({ id, name }) => ({ id, name }));
-  // (Both apps open a deck to make a first card in. One's own book gets an empty one here; on someone else's the
-  // book's own id stands for it until there is a card: `getDeck` in study.ts.)
-  const deckId = (b?.own ? await ensureDeck(ctx, id) : await ownDeckOf(ctx, id)) ?? id;
+  // (Both apps open a deck to make a first card in. Until there is one, the book's own id stands for it: `getDeck` in
+  // study.ts. Looking at a book changes nothing.)
+  const deckId = (await ownDeckOf(ctx, id)) ?? id;
   const counts = (await deckCounts(ctx, [deckId])).get(deckId) ?? {
     total: 0,
     due: 0,

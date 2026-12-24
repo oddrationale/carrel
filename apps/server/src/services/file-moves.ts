@@ -3,6 +3,7 @@
  * database says it is, wherever it stops: a file first gets its new place next to the old one, then the rows
  * change in one transaction, and only when that is saved does the old place go. Stopped before that, the old rows
  * and places are still right; stopped after, so are the new ones. What can be left behind is a second name for a file.
+ * No name of a file goes before the database was asked, with its book held, that no row has it (`clearUnnamed`).
  */
 import { randomUUID } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
@@ -138,6 +139,15 @@ export class FileMoves {
     this.old.push(abs);
   }
 
+  /**
+   * What has a place in this folder by now keeps it, also when it isn't saved: something else may use it as soon as
+   * this is over, and a second name for a file does no harm. (Moved again, it's the place it gets.)
+   */
+  leaveIn(folder: string): void {
+    const dir = absInLibrary(this.root, folder) + path.sep;
+    this.made = this.made.filter((f) => !f.startsWith(dir));
+  }
+
   /** Folders that end up empty go too, down to those `depth` deep: an author's (1), a book's (2), one inside it (3). */
   private async clear(files: string[], depth: number): Promise<void> {
     const root = path.resolve(this.root);
@@ -153,13 +163,23 @@ export class FileMoves {
     for (const d of [...dirs].sort((a, b) => b.length - a.length)) await rmdir(d).catch(() => {});
   }
 
-  undo = (): Promise<void> => this.clear(this.made, 1);
-  async finish(app?: AppCtx): Promise<void> {
-    if (!app || !this.old.length) return this.clear(this.old, 3);
-    // Even after a successful commit an older import may have given two rows the same name.
-    // If the check itself fails, keep the extra copies.
+  /** It wasn't saved: take back the new places. */
+  undo = (app: AppCtx): Promise<void> => this.clearUnnamed(app, this.made, 1);
+
+  /** It's saved: clear the old places. */
+  finish = (app?: AppCtx): Promise<void> =>
+    app ? this.clearUnnamed(app, this.old, 3) : this.clear(this.old, 3);
+
+  /**
+   * Clear those of these files that no row names. By now anyone else may have moved something: the same file to the
+   * same place, or back to where it was. So the books in these folders are kept from other moves meanwhile, and a
+   * file that one of them has stays. When that can't be found out, all of them stay: a second name for a file does
+   * no harm.
+   */
+  private async clearUnnamed(app: AppCtx, files: string[], depth: number): Promise<void> {
+    if (!files.length) return;
     const folders = new Set<string>();
-    for (const file of this.old) {
+    for (const file of files) {
       for (
         let dir = path.dirname(path.relative(this.root, file));
         dir !== '.';
@@ -167,20 +187,28 @@ export class FileMoves {
       )
         folders.add(dir);
     }
-    const rows = await app.sql<{ folder: string; rel: string }[]>`
-      with touched as (select id,folder,cover_path,cover_sm_path from books where folder=any(${[...folders]}::text[]))
-      select folder, f.rel_path as rel from touched b join editions e on b.id=e.book_id
-        join files f on e.id=f.edition_id where f.object_key is null
-      union all select folder,v.rel_path from touched b join derived_items i on b.id=i.book_id
-        join derived_versions v on i.id=v.item_id where v.rel_path is not null
-      union all select folder, unnest(array[cover_path,cover_sm_path,'book.json']) from touched`;
-    const named = new Set(
-      rows.filter((r) => r.rel).map((r) => path.resolve(this.root, r.folder, r.rel).toLowerCase()),
-    );
-    await this.clear(
-      this.old.filter((file) => !named.has(file.toLowerCase())),
-      3,
-    );
+    const inThese = [...folders];
+    await app.sql.begin(async (tx) => {
+      await tx`select 1 from books where folder = any(${inThese}::text[]) order by id for no key update`;
+      const rows = await tx<{ folder: string; rel: string }[]>`
+        with touched as (select id,folder,cover_path,cover_sm_path from books where folder=any(${inThese}::text[]))
+        select folder, f.rel_path as rel from touched b join editions e on b.id=e.book_id
+          join files f on e.id=f.edition_id where f.object_key is null
+        union all select folder,v.rel_path from touched b join derived_items i on b.id=i.book_id
+          join derived_versions v on i.id=v.item_id where v.rel_path is not null
+        union all select folder, unnest(array[e.was_book->'cover'->>'lg', e.was_book->'cover'->>'sm'])
+          from touched b join editions e on b.id=e.book_id
+        union all select folder, unnest(array[cover_path,cover_sm_path,'book.json']) from touched`;
+      const named = new Set(
+        rows
+          .filter((r) => r.rel)
+          .map((r) => path.resolve(this.root, r.folder, r.rel).toLowerCase()),
+      );
+      await this.clear(
+        files.filter((file) => !named.has(file.toLowerCase())),
+        depth,
+      );
+    });
   }
 }
 
@@ -200,7 +228,12 @@ export async function movingFiles<T>(
     })) as T;
   } catch (e) {
     // When only the last word of the database is missing, it may have been saved: then both places stay.
-    if (!worked) await moves.undo();
+    if (!worked)
+      await moves.undo(app).catch((error: unknown) =>
+        log.warn('could not check new file names after a move that failed', {
+          error: String(error),
+        }),
+      );
     throw e;
   }
   await moves

@@ -153,14 +153,18 @@ describe('a first card on a book someone shared', () => {
     await refused(make(asOther, 'Mine?'), 404);
   });
 
-  it('is there from the start on one’s own book, in the same deck each time', async () => {
-    await ctx.sql`delete from decks where book_id = ${library.other}::uuid`;
-    const mine = await open(asOwner, library.other);
-    expect(mine.counts).toMatchObject({ total: 0 });
-    expect(mine.id).not.toBe(library.other);
-    expect((await open(asOwner, library.other)).id).toBe(mine.id);
-    await ctx.sql`delete from decks where book_id = ${library.other}::uuid`;
-    expect((await asOwner('GET', `/decks/${library.other}`)).deck.id).not.toBe(library.other);
+  it('works the same on one’s own book: looking makes no deck, the first card does', async () => {
+    await ctx.sql`delete from decks where book_id = ${library.book}::uuid`;
+    const all = await everyRow();
+    expect(await open(asOwner, library.book)).toMatchObject({
+      id: library.book,
+      counts: { total: 0 },
+      deck: { cards: [] },
+    });
+    expect(await everyRow()).toEqual(all);
+    const card = await make(asOwner, 'Mine first?');
+    expect((await open(asOwner, library.book)).id).toBe(card.deckId);
+    expect((await asOwner('GET', `/decks/${library.book}`)).deck.id).toBe(card.deckId);
   });
 });
 

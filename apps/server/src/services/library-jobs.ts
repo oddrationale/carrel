@@ -3,9 +3,11 @@
  * survives a restart and shows in the apps. Small additions run right away instead. MCP tasks are
  * these jobs seen over MCP (src/mcp/tasks.ts).
  */
+import type postgres from 'postgres';
 import type { AddSegmentsRequest, CreateEditionRequest, Job } from '@carrel/shared';
 import { forPerson, type AppCtx, type PersonCtx, type SystemCtx } from './context.js';
 import { changeEdition, ownJob, seeBook } from './access.js';
+import { holdBookOf } from './library.js';
 import { personById } from './people.js';
 import { addBook, type AddBookRequest } from './add-book.js';
 import { addSegments, createEdition } from './editions.js';
@@ -70,24 +72,34 @@ export async function doLibraryWork(
 export async function startLibraryJob(ctx: PersonCtx, w: LibraryWork): Promise<Job> {
   if (w.op === 'add_book') {
     const name = (await getUpload(ctx, w.req.files[0]!)).name;
-    return queueJob(ctx, w, `Adding ${name}`, null);
+    return queueJob(ctx, w, async () => ({ label: `Adding ${name}`, bookId: null }));
   }
-  const book = await seeBook(
-    ctx,
-    w.op === 'add_edition' ? w.bookId : (await changeEdition(ctx, w.editionId)).book_id,
-  );
-  const label = `Adding ${w.op === 'add_edition' ? 'an edition of' : 'chapter audio to'} ${book.title}`;
-  return queueJob(ctx, w, label, book.id);
+  const bookOf = async (now: PersonCtx) =>
+    seeBook(
+      now,
+      w.op === 'add_edition' ? w.bookId : (await changeEdition(now, w.editionId)).book_id,
+    );
+  await bookOf(ctx);
+  return queueJob(ctx, w, async (tx) => {
+    const now = { ...ctx, sql: tx };
+    // (Before the person, as everything that takes both: `lockBooks` in library.ts.)
+    await holdBookOf(tx, async () => (await bookOf(now)).id);
+    const book = await bookOf(now);
+    return {
+      label: `Adding ${w.op === 'add_edition' ? 'an edition of' : 'chapter audio to'} ${book.title}`,
+      bookId: book.id,
+    };
+  });
 }
 
 async function queueJob(
   ctx: PersonCtx,
   w: LibraryWork,
-  label: string,
-  bookId: string | null,
+  about: (tx: postgres.Sql) => Promise<{ label: string; bookId: string | null }>,
 ): Promise<Job> {
   const { sql } = ctx;
   const row = await sql.begin(async (tx) => {
+    const { label, bookId } = await about(tx as unknown as postgres.Sql);
     // Count and insert under the same lock. Removal takes it before cancelling queued work.
     const [here] =
       await tx`select 1 from users where id=${ctx.viewer.userId}::uuid and removed_at is null for update`;
@@ -209,10 +221,18 @@ export async function uncountRunningJobs(ctx: SystemCtx): Promise<void> {
 }
 
 /** Stop a job. Only an import that hasn't started can be stopped: once files are being moved it runs to the end. */
-export async function cancelLibraryJob(ctx: PersonCtx, jobId: string): Promise<Job> {
+export const cancelLibraryJob = async (ctx: PersonCtx, jobId: string): Promise<Job> =>
+  (await stopLibraryJob(ctx, jobId)).job;
+
+/** The same, and whether this is what stopped it: it may have been over already. */
+export async function stopLibraryJob(
+  ctx: PersonCtx,
+  jobId: string,
+): Promise<{ job: Job; stopped: boolean }> {
   const before = await seeJob(ctx, jobId);
   if (!before) throw notFound('Job not found.');
-  if (['done', 'failed', 'cancelled'].includes(before.status)) return before;
+  if (['done', 'failed', 'cancelled'].includes(before.status))
+    return { job: before, stopped: false };
   if (before.kind !== 'import') throw badRequest('This job can’t be stopped.', 'not_cancellable');
   const rows = await ctx.sql`
     update jobs set status = 'cancelled', finished_at = now()
@@ -222,5 +242,5 @@ export async function cancelLibraryJob(ctx: PersonCtx, jobId: string): Promise<J
   if (!rows.length && job.status === 'running')
     throw conflict('This job is already being finished and can’t be stopped.', 'too_late');
   if (rows.length) void announceJob(ctx, jobId);
-  return job;
+  return { job, stopped: rows.length > 0 };
 }

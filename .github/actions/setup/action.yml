@@ -19,10 +19,6 @@ runs:
     # `mise run` would first install everything else in mise.toml: Java, the Android SDK and more.
     - run: echo MISE_TASK_RUN_AUTO_INSTALL=false >> "$GITHUB_ENV"
       shell: bash
-    - if: env.CI_CACHE == 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.local/share/pnpm/store
-        key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+    # Without a cache: downloading all packages takes 4 to 7 seconds, bringing back a saved store 8 to 9.
     - run: pnpm install --frozen-lockfile
       shell: bash

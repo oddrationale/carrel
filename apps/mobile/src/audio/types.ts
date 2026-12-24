@@ -34,6 +34,8 @@ export interface PlayerState {
   reconnecting: boolean;
   /** Last listening time before this interruption, even if the listener sought while offline. */
   interruptedAt?: number;
+  /** They went to another place and it isn't there yet. The last listening time before that. */
+  seekingSince?: number;
   /** Current track has loaded enough to play. */
   loaded: boolean;
   trackIndex: number;
@@ -52,6 +54,8 @@ export interface PlayerState {
 export interface LoadOptions {
   startAtMs?: number;
   autoplay?: boolean;
+  /** It was playing already, from somewhere else: at the end it doesn't start over. */
+  goesOn?: boolean;
   rate?: number;
   /** New links, for when these have run out. */
   renew?: () => Promise<{ tracks: PlayerTrack[]; artworkUrl?: string }>;

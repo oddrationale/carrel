@@ -164,8 +164,8 @@ const signOut = () => void phone.signOut();
 const MINUTE = 60_000;
 /** Two tracks of ten minutes, with links numbered by how often they were asked for. */
 const tracks = (n: number) => [
-  { url: `/files/a?k=${n}`, startMs: 0, durationMs: 10 * MINUTE },
-  { url: `/files/b?k=${n}`, startMs: 10 * MINUTE, durationMs: 10 * MINUTE },
+  { fileId: 'one', url: `/files/a?k=${n}`, startMs: 0, durationMs: 10 * MINUTE },
+  { fileId: 'two', url: `/files/b?k=${n}`, startMs: 10 * MINUTE, durationMs: 10 * MINUTE },
 ];
 const meta = (n: number) => ({ title: 'A book', artist: 'Chapter 1', artworkUrl: `/cover?k=${n}` });
 
@@ -338,6 +338,7 @@ describe('saving the listening place across a drop', () => {
     await playBook(old, book, { editionId: 'a', autoplay: false });
     connected = false;
     await progressPlayer.seekTo(30_000);
+    FakePlaylist.all.at(-1)!.report();
     await settle();
     expect(old.put).toHaveBeenCalledTimes(1);
     signOut();
@@ -347,6 +348,7 @@ describe('saving the listening place across a drop', () => {
     connected = false;
     expect(progressPlayer.getState().positionMs).toBe(0);
     await progressPlayer.seekTo(10_000);
+    FakePlaylist.all.at(-1)!.report();
     await settle();
     connected = true;
     await vi.advanceTimersByTimeAsync(20_000);
@@ -442,6 +444,7 @@ describe('saving the listening place across a drop', () => {
     connected = false;
     vi.advanceTimersByTime(100);
     await progressPlayer.seekTo(200_000);
+    FakePlaylist.all.at(-1)!.report();
     await settle();
     request.resolve(remote);
     await settle();
@@ -480,6 +483,106 @@ describe('saving the listening place across a drop', () => {
     await settle();
     expect(FakePlaylist.all.at(-1)?.playing).toBe(false);
     expect(lib.place()?.locator.audioMs).toBe(18_000);
+  });
+});
+
+describe('a jump in a stream', () => {
+  /** Playing at 0:30. Then someone listens on another device, up to 15:34. */
+  const elsewhere = async () => {
+    const lib = library();
+    await playBook(lib, book, { editionId: 'a' });
+    const player = FakePlaylist.all.at(-1)!;
+    player.currentTime = 30;
+    player.report();
+    vi.advanceTimersByTime(100);
+    await lib.client.putProgress('a', {
+      locator: { editionId: 'a', audioMs: 934_567 },
+      fraction: 0.75,
+      label: 'Part 2',
+      clientUpdatedAt: new Date().toISOString(),
+    });
+    lib.put.mockClear();
+    vi.advanceTimersByTime(100);
+    return { lib, player };
+  };
+  const reconnect = async () => {
+    progressPlayer.retryConnection();
+    await settle();
+  };
+
+  it('is kept at once, and sent when the player is there', async () => {
+    const { lib, player } = await elsewhere();
+    await progressPlayer.seekTo(145_000);
+    const when = new Date().toISOString();
+    expect(phone.lastPlace('a')).toMatchObject({ locator: { audioMs: 145_000 } });
+    player.report({ isBuffering: true });
+    // (Nor when the app goes to the background meanwhile, or something else sends what waits.)
+    for (const tell of screens) tell('background');
+    await settle();
+    expect(lib.put).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(2000);
+    player.report();
+    await settle();
+    expect(lib.place()).toMatchObject({ locator: { audioMs: 145_000 }, updatedAt: when });
+  });
+
+  it.each([
+    ['in the app', () => progressPlayer.seekTo(145_000)],
+    [
+      'on the lock screen',
+      async () => {
+        const player = FakePlaylist.all.at(-1)!;
+        player.currentTime = 145;
+        player.report({ isBuffering: true });
+      },
+    ],
+  ])('%s, after the connection was lost, leaves a later place alone', async (_, jump) => {
+    const { lib, player } = await elsewhere();
+    await jump();
+    // Whatever sends what waits.
+    phone.wake();
+    await settle();
+    vi.advanceTimersByTime(5000);
+    player.disconnect();
+    await settle();
+    await reconnect();
+    expect(lib.put).not.toHaveBeenCalled();
+    expect(lib.place()?.locator.audioMs).toBe(934_567);
+    expect(progressPlayer.getState()).toMatchObject({ positionMs: 934_567, playing: false });
+  });
+
+  it('leaves a later place alone after a restart too', async () => {
+    const { lib, player } = await elsewhere();
+    connected = false;
+    player.disconnect();
+    await progressPlayer.seekTo(145_000);
+    await settle();
+    disk.ended = true;
+    phone.close();
+    disk.restart();
+    connected = true;
+    const again = signIn(lib.client);
+    expect(again.phone.lastPlace('a')).toMatchObject({ locator: { audioMs: 145_000 } });
+    await settle();
+    expect(lib.put).not.toHaveBeenCalled();
+    expect(again.phone.unsent).toBe(0);
+    expect(again.phone.lastPlace('a')).toMatchObject({ locator: { audioMs: 934_567 } });
+  });
+
+  it('isn’t sent any more once they have left', async () => {
+    const { lib, player } = await elsewhere();
+    connected = false;
+    player.disconnect();
+    await progressPlayer.seekTo(145_000);
+    connected = true;
+    const there = deferred<null>();
+    lib.get.mockImplementationOnce(() => there.promise);
+    phone.wake();
+    await settle();
+    library('queequeg');
+    there.resolve(null);
+    await settle();
+    expect(lib.put).not.toHaveBeenCalled();
   });
 });
 
@@ -670,6 +773,157 @@ describe('an audiobook on the phone', () => {
     expect(FakePlaylist.all.length).toBe(players);
   });
 
+  const stuck = () => latest().report({ isBuffering: true, playing: false });
+
+  it('does what was asked for just before it takes over', async () => {
+    await playBook(library(), book, { editionId: 'a' });
+    download();
+    await listen(30);
+    stuck();
+    void progressPlayer.seekTo(12 * MINUTE);
+    await settle();
+    expect(latest().sources[0]).toBe('file:///phone/one.mp3');
+    expect(progressPlayer.getState().positionMs).toBe(12 * MINUTE);
+
+    await stopPlayback();
+    copies.clear();
+    await playBook(library(), book, { editionId: 'a', startAtMs: 30_000 });
+    download();
+    stuck();
+    progressPlayer.pause();
+    await settle();
+    expect(latest().playing).toBe(false);
+    expect(progressPlayer.getState()).toMatchObject({ playing: false, waiting: false });
+    // And Play still finds the copy.
+    latest().report({ isBuffering: true, playing: false });
+    progressPlayer.play();
+    await settle();
+    expect(latest().sources[0]).toBe('file:///phone/one.mp3');
+    expect(latest().playing).toBe(true);
+  });
+
+  it('stays paused when the chapter that was to be the last has just ended', async () => {
+    const lib = library();
+    lib.client.audioLinks = async () =>
+      ({
+        tracks: tracks(1),
+        durationMs: 20 * MINUTE,
+        chapters: [
+          { index: 0, title: 'Loomings', startMs: 0, endMs: 5 * MINUTE },
+          { index: 1, title: 'The Carpet-Bag', startMs: 5 * MINUTE, endMs: 20 * MINUTE },
+        ],
+      }) as never;
+    await playBook(lib, book, { editionId: 'a', startAtMs: 5 * MINUTE - 1000 });
+    setSleep({ mode: 'chapter' });
+    download();
+    latest().currentTime = 5 * 60 - 0.1;
+    stuck();
+    await settle();
+    expect(latest().playing).toBe(false);
+    expect(progressPlayer.getState()).toMatchObject({ playing: false, waiting: false });
+  });
+
+  it('takes over in the last second without starting the book again', async () => {
+    await playBook(library(), book, { editionId: 'a', startAtMs: 15 * MINUTE });
+    download();
+    latest().currentTime = 599.5;
+    stuck();
+    await settle();
+    expect(latest().sources[0]).toBe('file:///phone/one.mp3');
+    expect(progressPlayer.getState().positionMs).toBe(20 * MINUTE - 500);
+    // Whoever opens a finished book starts it again.
+    await stopPlayback();
+    await playBook(library(), book, { editionId: 'a', startAtMs: 20 * MINUTE });
+    expect(progressPlayer.getState().positionMs).toBe(0);
+  });
+
+  it('takes over also after another book couldn’t be opened', async () => {
+    const lib = library();
+    const links = lib.client.audioLinks;
+    lib.client.audioLinks = async (id) => {
+      if (id === 'other') throw new TypeError('offline');
+      return links(id);
+    };
+    await playBook(lib, book, { editionId: 'a' });
+    await listen(30);
+    const other = { ...book, id: 'o', editions: [{ ...book.editions[0]!, id: 'other' }] };
+    await expect(playBook(lib, other)).rejects.toThrow('offline');
+    download();
+    stuck();
+    await settle();
+    expect(latest().sources[0]).toBe('file:///phone/one.mp3');
+    expect(progressPlayer.getState().positionMs).toBe(30_000);
+  });
+
+  /** The audiobook on the server and on the phone changes: a new chapter of two minutes, or a new recording. */
+  const change = (...files: [string, number][]) => {
+    let startMs = 0;
+    const next = files.map(([fileId, minutes]) => {
+      const track = { fileId, url: '', startMs, durationMs: minutes * MINUTE };
+      startMs += track.durationMs;
+      return track;
+    });
+    copies.set('a', {
+      audio: { tracks: next, durationMs: startMs, chapters: [] } as unknown as AudioResponse,
+      files: files.map(([id]) => ({ id, uri: `file:///phone/${id}.mp3` })),
+    });
+    for (const tell of downloads) tell();
+  };
+
+  it('doesn’t take over with a copy that has other times', async () => {
+    await playBook(library(), book, { editionId: 'a', startAtMs: 12 * MINUTE });
+    change(['preface', 2], ['one', 10], ['two', 10]);
+    stuck();
+    await settle();
+    expect(latest().sources[0]).toBe('/files/a?k=1');
+    // Nor with the same files, when one is longer by now.
+    change(['one', 11], ['two', 10]);
+    stuck();
+    await settle();
+    expect(latest().sources[0]).toBe('/files/a?k=1');
+  });
+
+  it('keeps the place in the file when the audiobook changes while an older copy plays', async () => {
+    download();
+    let lib = library();
+    await playBook(lib, book, { editionId: 'a', startAtMs: 12 * MINUTE });
+    change(['preface', 2], ['one', 10], ['two', 10]);
+    await listen(11);
+    expect(latest().sources).toHaveLength(2);
+    // To the server by the new times.
+    expect(lib.place()!.locator.audioMs).toBeGreaterThan(14 * MINUTE + 9000);
+    expect(lib.place()!.locator.audioMs).toBeLessThan(14 * MINUTE + 11_000);
+    expect(lib.place()!.fraction).toBeCloseTo((14 * MINUTE + 10_000) / (22 * MINUTE), 2);
+    expect(Object.keys(lib.place()!.locator).sort()).toEqual(['audioMs', 'editionId']);
+
+    // The same without a connection and after a restart.
+    connected = false;
+    await listen(10);
+    restart();
+    lib = library();
+    await playBook(lib, book, { editionId: 'a', autoplay: false });
+    expect(latest().sources).toHaveLength(3);
+    const at = progressPlayer.getState().positionMs;
+    expect(at).toBeGreaterThan(14 * MINUTE + 15_000);
+    expect(at).toBeLessThan(14 * MINUTE + 22_000);
+  });
+
+  it('starts at a new recording of the chapter that was playing', async () => {
+    download();
+    connected = false;
+    await playBook(library(), book, { editionId: 'a', startAtMs: 12 * MINUTE });
+    await listen(12);
+    change(['preface', 2], ['one', 10], ['two-again', 9]);
+    restart();
+    const lib = library();
+    await playBook(lib, book, { editionId: 'a', autoplay: false });
+    expect(progressPlayer.getState().positionMs).toBe(12 * MINUTE);
+    connected = true;
+    phone.wake();
+    await settle();
+    expect(lib.place()?.locator.audioMs).toBe(12 * MINUTE);
+  });
+
   it('goes on when the sign-in ends, and a stream doesn’t', async () => {
     const lib = library();
     await playBook(lib, book, { editionId: 'a' });
@@ -703,6 +957,19 @@ describe('an audiobook on the phone', () => {
     const back = library();
     await settle();
     expect(back.place()).toMatchObject({ locator: { audioMs: 3000 } });
+  });
+
+  it('doesn’t play for someone who has left, also from the phone', async () => {
+    download();
+    const lib = library();
+    const next = library('queequeg');
+    await playBook(lib, book, { editionId: 'a', startAtMs: MINUTE });
+    expect(FakePlaylist.all).toHaveLength(0);
+    // Nor moves what plays for the next one.
+    await playBook(next, book, { editionId: 'a' });
+    await playBook(lib, book, { editionId: 'a', startAtMs: MINUTE });
+    expect(FakePlaylist.all).toHaveLength(1);
+    expect(progressPlayer.getState().positionMs).toBe(0);
   });
 
   it('doesn’t start what was asked for before someone else signed in', async () => {

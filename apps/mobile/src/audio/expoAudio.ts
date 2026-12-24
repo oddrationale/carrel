@@ -17,6 +17,8 @@ import {
 } from './types';
 
 const SKIP_SECONDS = 30;
+/** Farther than that from one status to the next: a button on the lock screen or the headphones. */
+const JUMP_MS = 4000;
 const RETRY_FOR_MS = 5 * 60_000;
 const MAX_RETRY_DELAY_MS = 15_000;
 const probeFile = fetchWithTimeout(5_000);
@@ -179,6 +181,13 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       ended: ended || (this.state.ended && !s.playing && positionMs === durationMs),
       reconnecting: this.recovery !== null,
       interruptedAt: this.recovery?.since,
+      seekingSince:
+        (s.isLoaded || ended) && !s.isBuffering && !s.error
+          ? undefined
+          : (this.state.seekingSince ??
+            (Math.abs(positionMs - this.state.positionMs) > JUMP_MS
+              ? this.state.positionUpdatedAt
+              : undefined)),
     };
     if (s.error?.code === REFUSED && this.renew && Date.now() - this.loadedAt > 60_000) {
       this.setState({ positionMs: patch.positionMs, playing: false });
@@ -277,7 +286,8 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     const total = this.totalMs();
     const requested = opts.startAtMs ?? 0;
     // A recovery at the very end of a file still starts at the held place.
-    const startAtMs = !reconnect && total && requested >= total - 1000 ? 0 : requested;
+    const startAtMs =
+      !reconnect && !opts.goesOn && total && requested >= total - 1000 ? 0 : requested;
     const previousTime = this.state.positionUpdatedAt;
     const pl = this.createPlaylist(this.tracks);
     this.setState({
@@ -351,7 +361,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     this.resumeAt = positionMs;
     this.recovery ??= {
       until: Date.now() + RETRY_FOR_MS,
-      since: this.seek?.since ?? this.state.positionUpdatedAt,
+      since: this.state.seekingSince ?? this.seek?.since ?? this.state.positionUpdatedAt,
       delay: 1000,
     };
     this.recovery.probe?.abort();
@@ -619,6 +629,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       positionUpdatedAt: Date.now(),
       ended: false,
       interruptedAt: failed ? undefined : this.state.interruptedAt,
+      seekingSince: failed ? undefined : (this.state.seekingSince ?? since),
     });
     if (this.resumeAt !== null) {
       this.resumeAt = clamped;
@@ -626,7 +637,13 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       return;
     }
     if (failed) return this.reload(clamped, this.wantsToPlay);
-    await this.seekOn(pl, clamped, since);
+    try {
+      await this.seekOn(pl, clamped, since);
+    } catch (error) {
+      // Another player has taken over, and starts there.
+      if (this.playlist !== pl) return;
+      throw error;
+    }
     if (this.playlist === pl && recovery?.preparing && this.recovery === recovery && !this.seek)
       this.onStatus(pl.currentStatus);
   }

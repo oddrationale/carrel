@@ -444,6 +444,67 @@ describe('the server’s side', () => {
   });
 });
 
+describe('an audiobook that got a chapter after its page was opened', () => {
+  it('counts that chapter too when it looks for room', async () => {
+    const old = server.audiobook('moby', ['one', 'two']);
+    server.audiobook('moby', ['one', 'two', 'a much longer third'], 2);
+    disk.room = 100 * 1024 * 1024 + 10;
+    phone.download(old, 'moby-a');
+    await step('moby-a', 'problem');
+    expect(phone.state('moby-a')?.coming).toMatchObject({
+      done: 0,
+      total: 25,
+      problem: 'There isn’t enough room on this phone. 25 B more is needed, and 100 MB is free.',
+    });
+    disk.room *= 2;
+    phone.download(old, 'moby-a');
+    await settled('moby-a');
+    expect(textOf('moby-a')).toEqual(['one', 'two', 'a much longer third']);
+  });
+});
+
+describe('an audiobook that is removed while it plays', () => {
+  it('goes when it is closed, also when its ebook was downloaded meanwhile', async () => {
+    const book = server.audiobook('moby', ['one', 'two']);
+    phone.download(book, 'moby-a');
+    await settled('moby-a');
+    const close = phone.hold('moby-a');
+    phone.remove('moby-a');
+    phone.download(book, 'moby-e');
+    await settled('moby-e');
+    expect(disk.files()).toHaveLength(3);
+    close();
+    expect(textOf('moby-e')).toEqual(['text of moby']);
+    expect(disk.files()).toHaveLength(1);
+  });
+
+  it('goes at the next start when the app is ended first', async () => {
+    const book = server.audiobook('moby', ['one', 'two']);
+    phone.download(book, 'moby-a');
+    await settled('moby-a');
+    phone.hold('moby-a');
+    phone.remove('moby-a');
+    phone.download(book, 'moby-e');
+    await settled('moby-e');
+    restart(false);
+    expect(disk.files()).toHaveLength(1);
+  });
+
+  it('stays when it is downloaded again', async () => {
+    const book = server.audiobook('moby', ['one', 'two']);
+    phone.download(book, 'moby-a');
+    await settled('moby-a');
+    const close = phone.hold('moby-a');
+    phone.remove('moby-a');
+    phone.download(book, 'moby-a');
+    await settled('moby-a');
+    close();
+    expect(textOf('moby-a')).toEqual(['one', 'two']);
+    // It was all still there.
+    expect(server.asked.filter((what) => what.startsWith('get'))).toHaveLength(2);
+  });
+});
+
 describe('while the person has to sign in again', () => {
   it('keeps the books, and goes on after that', async () => {
     const book = server.audiobook('moby', ['one', 'two']);

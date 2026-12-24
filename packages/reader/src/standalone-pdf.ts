@@ -4,7 +4,7 @@ import type { PdfFit, PdfPictures, PdfProblem, PdfRelocateEvent, PdfTocItem } fr
 import type { ReaderLocator, ReaderTheme } from './types.js';
 
 export type PdfOutMessage =
-  | { type: 'ready'; title: string; sectionCount: number; pageCount: number; layout: 'pdf' }
+  | { type: 'ready'; sectionCount: number; pageCount: number; layout: 'pdf' }
   | { type: 'relocate'; [k: string]: unknown }
   | { type: 'move'; [k: string]: unknown }
   | { type: 'toc'; items: PdfTocItem[] }
@@ -72,9 +72,9 @@ export function startPdf(page: {
         renewing.add(end);
         post({ type: 'renewLink' });
       }),
-    onReady: ({ title, pageCount }) => {
+    onReady: ({ pageCount }) => {
       page.showStatus('');
-      post({ type: 'ready', title, sectionCount: pageCount, pageCount, layout: 'pdf' });
+      post({ type: 'ready', sectionCount: pageCount, pageCount, layout: 'pdf' });
     },
     onToc: (items) => post({ type: 'toc', items }),
     onRelocate: (e) => post({ type: 'relocate', ...place(e) }),

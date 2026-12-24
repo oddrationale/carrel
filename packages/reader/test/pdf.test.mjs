@@ -88,7 +88,7 @@ try {
     const t = await open({ edition: 'e1' });
     await t.drawn();
     const [ready] = await t.msgs('ready');
-    assert.deepEqual([ready.title, ready.pageCount, ready.layout], ['Made up', 60, 'pdf']);
+    assert.deepEqual([ready.pageCount, ready.layout], [60, 'pdf']);
     assert.deepEqual((await t.last()).locator, { editionId: 'e1', href: '#page=1', fraction: 0 });
     assert.match(
       await t.page.locator('.page[data-page="1"] .text').innerText(),

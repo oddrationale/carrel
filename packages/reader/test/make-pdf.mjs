@@ -28,6 +28,7 @@ export const stripes = (
  * - image: `{ width, height, filter, data, at: [x, y, w, h] }`
  * - filler: this many random bytes beside the page, to make the file as large as a real one
  * `tree`: how the pages hang together: 'flat' (all under one parent) or 'deep' (ten to a branch).
+ * `apart`: this many random bytes before and after the title, so that it is in a part of the file of its own.
  * `outline`: `[{ title, page, y, name, items }]`. `names`: `{ name: page }`.
  */
 export function makePdf({
@@ -37,6 +38,7 @@ export function makePdf({
   names = {},
   title = '',
   catalog = '',
+  apart = 0,
 } = {}) {
   const list = Array.from(
     typeof pages === 'number' ? { length: pages } : pages,
@@ -167,7 +169,9 @@ export function makePdf({
     extra += ` /Names << /Dests << /Names [${named.map(([name, page]) => `${text(name)} ${dest({ page })}`).join(' ')}] >> >>`;
   object(root, `<< /Type /Catalog /Pages ${top} 0 R ${extra} >>`);
   const info = take();
+  if (apart) object(take(), '', randomBytes(apart));
   object(info, `<< /Title ${text(title)} >>`);
+  if (apart) object(take(), '', randomBytes(apart));
 
   const start = length;
   write(`xref\n0 ${next}\n0000000000 65535 f \n`);

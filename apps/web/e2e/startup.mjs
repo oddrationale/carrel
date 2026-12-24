@@ -531,7 +531,7 @@ try {
   }
 
   // Leaving in the middle of a scroll saves where it was, not where it was a moment before.
-  for (const leave of ['Back', 'browser', 'hide']) {
+  for (const leave of ['Back', 'browser', 'browser, later', 'hide']) {
     pdfPlace = saved;
     const quick = await open('first');
     await quick.goto(origin + '/books/scanned');
@@ -542,7 +542,9 @@ try {
       if (how === 'Back') document.querySelector('[aria-label="Back to the book"]').click();
       else if (how === 'hide') dispatchEvent(new PageTransitionEvent('pagehide'));
       else {
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        // (Later, the reader has heard of the scroll by itself. Before that, only leaving can ask it.)
+        if (how === 'browser, later')
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         history.back();
       }
     }, leave);

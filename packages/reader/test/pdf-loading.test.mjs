@@ -347,6 +347,101 @@ const tests = {
     await t.close();
   },
 
+  async 'a scroll that was going on doesn’t stop a jump, but new input does'() {
+    const pages = Array.from({ length: 200 }, () => ({ filler: 70_000 }));
+    const outline = [145, 120, 90].map((page) => ({ title: `Page ${page}`, page, y: 300 }));
+    let slow = false;
+    const t = await open(makePdf({ pages, outline }), {
+      answer: async (_req, res) => {
+        if (!slow) return false;
+        await new Promise((r) => setTimeout(r, 900));
+        return res.destroyed;
+      },
+    });
+    await t.drawn(1);
+    const entries = await t.waitFor(async () => (await t.msgs('toc'))[1]?.items, 'the contents');
+    const last = async () => (await t.msgs('relocate')).at(-1).page;
+    await t.page.mouse.move(195, 420);
+    const input = {
+      'Page Down': () => t.page.keyboard.press('PageDown'),
+      'the wheel': () => t.page.mouse.wheel(0, 100),
+      'a finger': () =>
+        t.page.evaluate(() => {
+          const target = document.querySelector('.page');
+          const at = (clientY) => [new Touch({ identifier: 1, target, clientX: 200, clientY })];
+          for (const [type, y] of [
+            ['touchstart', 500],
+            ['touchmove', 470],
+          ])
+            target.dispatchEvent(
+              new TouchEvent(type, { touches: at(y), changedTouches: at(y), bubbles: true }),
+            );
+        }),
+    };
+    for (const [i, [what, act]] of Object.entries(input).entries()) {
+      await t.page.keyboard.press('PageDown');
+      await t.page.waitForTimeout(80);
+      slow = true;
+      await t.send({ type: 'goTo', href: entries[i].href });
+      await t.page.waitForTimeout(70);
+      await act();
+      await t.page.waitForTimeout(2200);
+      assert.ok((await last()) < 10, `${what}: page ${await last()}`);
+      slow = false;
+    }
+    await t.close();
+  },
+
+  async 'it is open before anything they do is told, whatever else has yet to come'() {
+    const body = makePdf({ pages: 40, title: 'Late', apart: 300_000 });
+    const info = body.indexOf('/Title (Late)');
+    const t = await open(body, {
+      answer: ({ headers }) => {
+        const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(headers.range ?? '') ?? [];
+        // (Never answered.)
+        return !!from && Number(from) <= info && info <= Number(to) && Number(from) > 0;
+      },
+    });
+    assert.equal(t.outcome.type, 'ready');
+    await t.drawn(1);
+    await t.page.evaluate(() => (document.querySelector('.carrel-pdf').scrollTop += 900));
+    await t.waitFor(async () => (await t.msgs('relocate')).at(-1).moved, 'the move');
+    const told = await t.page.evaluate(() => window.__msgs.map(({ type }) => type));
+    assert.ok(told.indexOf('ready') < told.indexOf('relocate'), told.join());
+    assert.ok(told.indexOf('ready') < told.indexOf('move'), told.join());
+    await t.close();
+  },
+
+  async 'a part that is missing before there is a page to see: it can’t be opened'() {
+    const pages = Array.from({ length: 60 }, () => ({ filler: 70_000 }));
+    const body = makePdf({ pages });
+    // The page itself, and then only what is on it.
+    const at = (text) => body.indexOf(text, body.length / 2);
+    const page = body.indexOf('/Type /Page /Parent', body.length / 2);
+    assert.ok(at('/Type /Page /Parent') === page && page > 0);
+    const wanted = body.subarray(0, page).toString('latin1').split('/Type /Page /Parent').length;
+    const start = body.lastIndexOf('/Filter /FlateDecode', page);
+    for (const [what, lost] of [
+      ['the page', page],
+      ['what is on it', start],
+    ]) {
+      const t = await open(body, {
+        start: wanted,
+        answer: ({ headers }, res) => {
+          const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(headers.range ?? '') ?? [];
+          if (!Number(from) || Number(from) > lost || Number(to) < lost) return false;
+          res.writeHead(404).end();
+          return true;
+        },
+      });
+      const error = await t.waitFor(async () => (await t.msgs('error'))[0], `${what}: the error`);
+      assert.equal(error.problem, 'missing', what);
+      assert.equal(await t.text(), error.message);
+      assert.equal(await t.page.locator('.page').count(), 0);
+      await t.close();
+    }
+  },
+
   async 'losing the end, which is fetched ahead, doesn’t matter'() {
     const body = makePdf({ pages: Array.from({ length: 60 }, () => ({ filler: 70_000 })) });
     let lost = 0;

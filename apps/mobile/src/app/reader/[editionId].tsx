@@ -40,7 +40,7 @@ import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
 import { percent } from '@/lib/format';
-import { readerPlaceState } from '@/lib/reader-place';
+import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
 import { ReadAlongBar } from '@/readalong/ReadAlongBar';
 import { useReadAlong, type ReaderPlace } from '@/readalong/useReadAlong';
@@ -197,6 +197,8 @@ export default function ReaderScreen() {
   const visiting = useRef(linkedPlace);
   const visited = useRef<number | null>(null);
   const savedOnce = useRef(false);
+  /** Where the reader is, by its last message. */
+  const newest = useRef<Relocate['locator'] | null>(null);
   /** Opening the page again, where it was. */
   const resume = useRef<Relocate['locator'] | null>(null);
 
@@ -272,7 +274,7 @@ export default function ReaderScreen() {
 
   /** Loads the page again, at the place where it was. */
   const openAgain = () => {
-    resume.current = loc?.locator ?? resume.current;
+    resume.current = newest.current ?? resume.current;
     setError(null);
     setRemedy(null);
     setReady(false);
@@ -410,6 +412,7 @@ export default function ReaderScreen() {
       );
       return;
     }
+    newest.current = placeAfter(newest.current, msg);
     if (ra.onMessage(msg)) return;
     switch (msg.type) {
       case 'ready':

@@ -129,6 +129,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       onWaiting: (waiting) => viewer?.setLate(waiting ? 'Waiting for the connection…' : ''),
       onLost: (error) => {
         if (gone) return;
+        if (!viewer?.hasPage && !seen) return fail(error);
         // What is on screen stays there: only what comes next is missing.
         viewer?.setLate(error.message);
       },
@@ -140,9 +141,12 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     // (Right here: whatever else goes wrong from now on, it is closed with the reader.)
     open = opened;
     givenAtFirst = opened.source.given;
+    if (patient) opened.reading();
     return opened;
   };
   let givenAtFirst = 0;
+  /** There has been a page to look at. */
+  let seen = false;
 
   /** Where a link or an entry of the contents leads. */
   const placeOf = async (dest: Dest | null): Promise<PdfPlace | null> => {
@@ -281,14 +285,14 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
   const start = async () => {
     const opening = openFile();
     opening.catch(() => {});
-    const [{ doc }, at] = await Promise.all([opening, opts.start]);
+    const [{ doc, failed, reading }, at] = await Promise.all([opening, opts.start]);
     if (gone) return;
     current = Promise.resolve(doc);
     const pageCount = doc.numPages;
     const place = placeFor(at, pageCount) ?? { page: 1, y: 0 };
     const [pdfjs, page] = await Promise.all([
       loadPdfjs(),
-      doc.getPage(place.page).catch(() => null),
+      Promise.race([doc.getPage(place.page).catch(() => null), failed]),
     ]);
     if (gone) return;
     const viewport = page?.getViewport({ scale: 1 });
@@ -311,7 +315,11 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       },
       onTap: (e) => opts.onTap?.(e),
       onZoom: (e) => opts.onZoom?.(e),
-      onBreak: reopenWhenHeavy,
+      onInput: () => void moves++,
+      onBreak: (idle) => {
+        seen ||= !!viewer?.hasPage;
+        reopenWhenHeavy(idle);
+      },
       onDest: (dest) => void follow(() => placeOf(dest)),
       onDownload: opts.onDownload && (() => opts.onDownload!()),
       onAction: (name) =>
@@ -326,14 +334,17 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
           return page && page >= 1 && page <= pageCount ? { page, y: 0 } : null;
         }),
     });
+    reading();
+    // (Before anything they do is told, and without waiting for anything else in the file.)
+    opts.onReady?.({ pageCount });
     viewer.show(place);
-    const info = (await ask((d) => d.getMetadata()).catch(() => null))?.info as
-      | { Title?: unknown }
-      | undefined;
-    if (gone) return;
-    opts.onReady?.({ title: typeof info?.Title === 'string' ? info.Title : '', pageCount });
     tell();
     void readOutline().catch(() => opts.onToc?.([]));
+  };
+
+  const fail = (error: PdfError) => {
+    destroy();
+    opts.onError?.(error);
   };
 
   const ready = start().catch((cause: unknown) => {
@@ -342,8 +353,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       cause instanceof PdfError
         ? cause
         : new PdfError('failed', 'Something went wrong while opening the PDF.', { cause });
-    destroy();
-    opts.onError?.(error);
+    fail(error);
     throw error;
   });
   ready.catch(() => {});

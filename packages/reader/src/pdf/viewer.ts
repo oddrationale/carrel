@@ -27,6 +27,8 @@ export interface ViewerOptions extends Pick<
    * scroll from before `halt`.
    */
   onMove(rest?: boolean): void;
+  /** A wheel, finger, key or the scroll bar: they are moving by themselves now. */
+  onInput(): void;
   /** The pages were laid out again, so another one may be in view, without the reader moving. */
   onArrange(): void;
   onTap(e: TapEvent): void;
@@ -71,6 +73,8 @@ export class PdfViewer {
   /** When a key last made it scroll. */
   #pushedAt = 0;
   #restUntil = 0;
+  /** The last turn of the wheel, and whether it goes on by itself from before `halt` (a touchpad's does). */
+  #wheel = { at: -Infinity, by: 0, coasting: false };
   #speed = 0;
   #retry: ReturnType<typeof setTimeout> | undefined;
   #tapTimer: ReturnType<typeof setTimeout> | undefined;
@@ -118,7 +122,13 @@ export class PdfViewer {
     ) => this.el.addEventListener(type, listener, { signal, ...options });
     on('scroll', () => this.#onScroll(), { passive: true });
     on('click', (e) => this.#onClick(e));
-    on('pointerdown', (e) => (this.#touch = e.pointerType !== 'mouse'), { passive: true });
+    on('pointerdown', (e) => {
+      this.#touch = e.pointerType !== 'mouse';
+      // (On the element itself, but not on what is in it: the scroll bar.)
+      const box = this.el.getBoundingClientRect();
+      const { clientWidth, clientHeight } = this.el;
+      if (e.clientX - box.left > clientWidth || e.clientY - box.top > clientHeight) this.#input();
+    });
     on('wheel', (e) => this.#onWheel(e), { passive: false });
     on('touchstart', (e) => this.#onTouchStart(e), { passive: false });
     on('touchmove', (e) => this.#onTouchMove(e), { passive: false });
@@ -175,11 +185,19 @@ export class PdfViewer {
     this.opts.onMove(rest);
   }
 
+  /** Whatever was still going on, from here on it is them. */
+  #input(): void {
+    this.#restUntil = 0;
+    this.#wheel.coasting = false;
+    this.opts.onInput();
+  }
+
   /** Stops a scroll that is still going on by itself. The browser may still tell the last of it afterwards. */
   halt(): void {
     this.settle();
     const now = performance.now();
     if (now - Math.max(this.#lastScroll.at, this.#pushedAt) < 300) this.#restUntil = now + 300;
+    this.#wheel.coasting = now - this.#wheel.at < 150;
     this.el.scrollTo({ top: this.el.scrollTop, behavior: 'instant' });
   }
 
@@ -341,6 +359,7 @@ export class PdfViewer {
   scroll(direction: 1 | -1, unit: 'page' | 'line'): void {
     const { layout } = this;
     if (unit === 'page' && layout.fit === 'page' && layout.zoom <= 1) return this.step(direction);
+    this.#input();
     this.#pushedAt = performance.now();
     this.el.scrollBy({
       top: direction * (unit === 'page' ? this.el.clientHeight * 0.9 : 84),
@@ -349,6 +368,7 @@ export class PdfViewer {
   }
 
   step(direction: 1 | -1): void {
+    this.#input();
     const page = this.page + direction;
     if (page < 1 || page > this.layout.pageCount) {
       this.el.scrollTop = direction > 0 ? this.layout.height : 0;
@@ -383,6 +403,11 @@ export class PdfViewer {
   reload(): void {
     for (const page of this.#pages.values()) page.reload();
     this.#update();
+  }
+
+  /** Whether there is a page to see, or one that says why not. */
+  get hasPage(): boolean {
+    return [...this.#pages.values()].some((page) => !page.isEmpty);
   }
 
   get isDrawing(): boolean {
@@ -528,7 +553,16 @@ export class PdfViewer {
 
   #onWheel(e: WheelEvent): void {
     // (Browsers also say a pinch on a touchpad this way.)
-    if (!e.ctrlKey && !e.metaKey) return;
+    if (!e.ctrlKey && !e.metaKey) {
+      const now = performance.now();
+      const by = Math.abs(e.deltaY) + Math.abs(e.deltaX);
+      const { at, by: before, coasting } = this.#wheel;
+      // What a touchpad sends after the fingers have left it has no pauses and only gets less.
+      const fresh = !coasting || now - at > 150 || by > before * 1.5;
+      if (fresh) this.#input();
+      this.#wheel = { at: now, by, coasting: !fresh };
+      return;
+    }
     e.preventDefault();
     const box = this.el.getBoundingClientRect();
     const lines = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 24 : 1;
@@ -598,6 +632,7 @@ export class PdfViewer {
   }
 
   #onTouchMove(e: TouchEvent): void {
+    if (e.touches.length === 1) this.#input();
     if (!this.#pinch?.distance || e.touches.length < 2) return;
     if (e.cancelable) e.preventDefault();
     const [x, y, distance] = this.#fingers(e);

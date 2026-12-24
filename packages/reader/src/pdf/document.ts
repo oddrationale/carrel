@@ -18,6 +18,10 @@ export const isSmall = () =>
 export interface OpenPdf {
   doc: PDFDocumentProxy;
   source: PdfSource;
+  /** Rejects when a part that is needed can't be had. Until `reading`. */
+  failed: Promise<never>;
+  /** It is open and shown: from now on, wait for what doesn't come (and tell `onLost` what never will). */
+  reading(): void;
   close(): void;
 }
 
@@ -37,7 +41,7 @@ export async function openPdf(
     assetsUrl: string;
     /** The source, as soon as it is there: opening can be given up. */
     onSource?: (source: PdfSource) => void;
-    /** A part can't be had any more, after the PDF was opened. */
+    /** A part can't be had any more, after `reading`. */
     onLost?: (error: PdfError) => void;
   },
 ): Promise<OpenPdf> {
@@ -130,6 +134,7 @@ export async function openPdf(
   }, 1000);
 
   const close = () => {
+    clearInterval(watch);
     source.close();
     void task.destroy().catch(() => {});
   };
@@ -138,9 +143,12 @@ export async function openPdf(
     if (!(doc.numPages > 0)) throw new PdfError('damaged', DAMAGED);
     if (doc.numPages > MAX_PAGES)
       throw new PdfError('too-large', 'It has more pages than Carrel can show.');
-    opened = true;
-    source.patient = true;
-    return { doc, source, close };
+    const reading = () => {
+      opened = true;
+      source.patient = true;
+      clearInterval(watch);
+    };
+    return { doc, source, failed, reading, close };
   } catch (error) {
     close();
     if (error instanceof PdfError) throw error;
@@ -154,7 +162,5 @@ export async function openPdf(
         },
       );
     throw new PdfError('damaged', DAMAGED, { cause: error });
-  } finally {
-    clearInterval(watch);
   }
 }

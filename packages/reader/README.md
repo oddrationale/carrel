@@ -139,7 +139,7 @@ const reader = createPdfReader(containerEl, {
                                             // shown. Save the place only when e.moved: opening and zooming aren't reading
   onMove(e) {},                             // the same at every scroll event, for a host that can't call flush()
   onToc(items) {},                          // [{ label, href, level, page? }], again when the pages are known
-  onZoom({ fit, zoom, percent }) {}, onTap({ x, y }) {}, onReady({ title, pageCount }) {},
+  onZoom({ fit, zoom, percent }) {}, onTap({ x, y }) {}, onReady({ pageCount }) {},
   onFollow(from) {},                        // a link in the PDF was followed: offer the way back
   onError(e) {},                            // e.problem: password, damaged, missing, connection, signed-out, too-large, failed
   renewUrl: async () => newUrl,             // when the address has run out
@@ -261,7 +261,7 @@ also go out as `window.parent.postMessage(msg, '*')`.
 | `spanOnScreen` | `onScreen`, `id` (echoed). Reply to the `spanOnScreen` command |
 | `error` | `message` |
 
-For a PDF, `ready` has `layout: 'pdf'` and `pageCount`, `toc` items have `page`, `relocate` has `page` and
+For a PDF, `ready` has `layout: 'pdf'`, `pageCount` and no `title`, `toc` items have `page`, `relocate` has `page` and
 `pageCount`, `moved` (false when the book was only opened or zoomed: nothing to save) and no `cfi`, `error` has `problem` (see above), and there are:
 
 | `type` | fields |
@@ -269,6 +269,7 @@ For a PDF, `ready` has `layout: 'pdf'` and `pageCount`, `toc` items have `page`,
 | `move` | As `relocate`, at every scroll event. Only remember it, to save it when the page is closed |
 | `zoom` | `fit`, `zoom` (1 is fitted), `percent` |
 | `follow` | `page`, `href`: where the reader was when they followed a link in the PDF |
+| `download` | They asked for the file itself, because a picture in it is too large to show |
 | `renewLink` | The link to the file has run out. Answer with `setSrc` |
 
 ### Commands to the reader

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { readOnFrom } from '@carrel/shared';
 import { api, qk } from './api';
@@ -75,9 +75,10 @@ export function useSavePlace(editionId: string, bookId: string | undefined, flus
     return () => {
       window.removeEventListener('pagehide', onHide);
       document.removeEventListener('visibilitychange', onVis);
-      void saveNow(false);
     };
   }, [saveNow]);
+  // While the pages are still there. Afterwards the reader can't tell where it was.
+  useLayoutEffect(() => () => void saveNow(false), [saveNow]);
 
   /** The book is being opened: at the saved place, or (`visit`) at a link to somewhere in it. */
   const begin = useCallback((visit: boolean) => {

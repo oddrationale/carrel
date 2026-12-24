@@ -66,7 +66,7 @@ export interface PdfReaderOptions {
   onMove?(e: PdfRelocateEvent): void;
   /** Once with the titles, and again when it is known which page each is on. */
   onToc?(items: PdfTocItem[]): void;
-  onReady?(info: { title: string; pageCount: number }): void;
+  onReady?(info: { pageCount: number }): void;
   onError?(error: Error & { problem: PdfProblem }): void;
   /** A tap on the page that wasn't on a link and isn't the first of two. */
   onTap?(e: TapEvent): void;

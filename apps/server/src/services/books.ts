@@ -190,7 +190,8 @@ export function summaryQuery(
   ctx: PersonCtx,
   where: Condition | null,
   order: Condition,
-  limit: number,
+  /** null for all of them */
+  limit: number | null,
   offset = 0,
   trashed = false,
 ) {
@@ -273,6 +274,9 @@ const allOf = ({ sql }: Ctx, conds: Condition[]): Condition | null => {
   return all;
 };
 
+/** A list by title. The id keeps books of the same title in one order. */
+export const byTitle = ({ sql }: Ctx): Condition => sql`lower(b.sort_title), b.id`;
+
 /** A series is read in its own order, unless another is asked for. */
 const inSeriesOrder = (q: BookLettersQuery) => q.series !== undefined && !q.sort;
 
@@ -303,8 +307,8 @@ function bookList(ctx: PersonCtx, q: BookLettersQuery, among?: Condition) {
         : q.sort === 'opened'
           ? sql`(select max(p.updated_at) from progress p join editions e on e.id = p.edition_id
                  where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e', 'b')}) desc nulls last, ${addedAt(ctx)} desc, b.sort_title`
-          : sql`lower(b.sort_title)`;
-  const order = sql`${sort}, b.id`;
+          : null;
+  const order = sort ? sql`${sort}, b.id` : byTitle(ctx);
   const visible = sql`${inLibrary(ctx, 'b')} ${where ? sql`and ${where}` : sql``}`;
   return { where, order, visible };
 }

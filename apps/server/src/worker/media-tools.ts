@@ -260,6 +260,19 @@ export async function resizeImage(input: string, outJpg: string, width: number):
   }
 }
 
+/** An image as a WebP of the given width, which takes less than half of what a JPEG does. Whatever `out` is called. */
+export async function resizeToWebp(input: string, out: string, width: number): Promise<boolean> {
+  try {
+    const args = ['-y', '-v', 'error', ...(await imageInput(input)), '-i', input];
+    args.push('-vf', atMost(width), '-frames:v', '1', '-c:v', 'libwebp', '-quality', '75');
+    args.push('-f', 'webp', out);
+    await inTurn(() => exec(process.env.FFMPEG_PATH ?? 'ffmpeg', args, { timeout: 60_000 }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Two sizes of an image as JPEGs, reading it once. False when it can't be made into both. */
 export async function resizeImagePair(
   input: string,

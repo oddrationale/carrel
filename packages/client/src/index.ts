@@ -25,6 +25,7 @@ import type {
   DecksResponse,
   Edition,
   JobsResponse,
+  LibraryCatalog,
   LibraryHome,
   LoginRequest,
   ConfirmEmailCodeRequest,
@@ -259,6 +260,8 @@ export function createClient(opts: ClientOptions) {
   async function send(
     path: string,
     init: { method: string; headers?: Record<string, string>; body?: BodyInit },
+    /** What it came with, for the few answers where that matters */
+    onAnswer?: (answer: { status: number; headers: Headers }) => void,
   ): Promise<unknown> {
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -302,7 +305,9 @@ export function createClient(opts: ClientOptions) {
         data = text;
       }
     }
-    if (res.ok) return data;
+    onAnswer?.(res);
+    // (Unchanged since the tag that was sent. Nothing else here sends one.)
+    if (res.ok || res.status === 304) return data;
     const err =
       data && typeof data === 'object' && 'error' in data
         ? (data as { error?: { code?: string; message?: string } }).error
@@ -352,6 +357,29 @@ export function createClient(opts: ClientOptions) {
     })) as T;
   const putAgreed = <T>(path: string, body: unknown, mark?: string) =>
     sendAgreed<T>('PUT', path, body, mark);
+
+  /**
+   * Every book and shelf at once, with the tag to ask with next time; null when nothing changed since `tag`. Fails
+   * when the answer isn't whole, so what isn't in it is gone. (Servers from level 27.)
+   */
+  async function libraryCatalog(
+    tag?: string,
+  ): Promise<{ tag: string | null; catalog: LibraryCatalog } | null> {
+    let status = 0;
+    let newTag: string | null = null;
+    const catalog = (await send(
+      '/library/catalog',
+      { method: 'GET', headers: tag ? { 'If-None-Match': tag } : {} },
+      (answer) => {
+        status = answer.status;
+        newTag = answer.headers.get('ETag');
+      },
+    )) as LibraryCatalog | undefined;
+    if (status === 304 && tag) return null;
+    if (!Array.isArray(catalog?.books) || !Array.isArray(catalog.shelves))
+      throw new ApiError(status, 'bad_answer', 'Your server’s answer wasn’t complete. Try again.');
+    return { tag: newTag, catalog };
+  }
 
   /** POST /uploads with the file as the raw body. */
   const uploadFile = async (name: string, body: Blob | ArrayBuffer | Uint8Array) =>
@@ -466,6 +494,7 @@ export function createClient(opts: ClientOptions) {
       put<OkResponse>('/auth/passwords', { on, ...(leaveOut ? { leaveOut } : {}) }),
 
     // Library
+    libraryCatalog,
     libraryHome: () => get<LibraryHome>('/library/home'),
     books: (query?: BooksQuery) => get<BooksResponse>('/books', query as Query),
     bookLetters: (query?: BookLettersQuery) =>

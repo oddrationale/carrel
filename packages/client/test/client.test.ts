@@ -167,3 +167,55 @@ describe('createClient', () => {
     ).rejects.toMatchObject({ code: 'not_found' });
   });
 });
+
+describe('the catalog', () => {
+  const catalog = { books: [], shelves: [] };
+  /** A server that gives these answers, one after the other. */
+  function answering(...answers: (() => Response)[]) {
+    const sent: Record<string, string>[] = [];
+    const fetch = (async (_url: unknown, init: RequestInit = {}) => {
+      sent.push(init.headers as Record<string, string>);
+      return answers.shift()!();
+    }) as typeof globalThis.fetch;
+    return { sent, api: createClient({ baseUrl: 'http://carrel.test', fetch }) };
+  }
+
+  it('comes with its tag, and is null when nothing changed since', async () => {
+    const { api, sent } = answering(
+      () => new Response(JSON.stringify(catalog), { headers: { ETag: 'W/"one"' } }),
+      () => new Response(null, { status: 304, headers: { ETag: 'W/"one"' } }),
+    );
+    expect(await api.libraryCatalog()).toEqual({ tag: 'W/"one"', catalog });
+    expect(sent[0]).not.toHaveProperty('If-None-Match');
+    expect(await api.libraryCatalog('W/"one"')).toBeNull();
+    expect(sent[1]).toMatchObject({ 'If-None-Match': 'W/"one"' });
+  });
+
+  it('fails when the answer isn’t whole, or isn’t Carrel’s', async () => {
+    for (const body of [
+      '',
+      '{}',
+      '{"books":[]}',
+      '{"books":[',
+      '<html>Sign in to this Wi-Fi</html>',
+      'null',
+    ]) {
+      const { api } = answering(() => new Response(body));
+      await expect(api.libraryCatalog(), body).rejects.toMatchObject({ code: 'bad_answer' });
+    }
+    // Unchanged, though it wasn't asked.
+    const { api } = answering(() => new Response(null, { status: 304 }));
+    await expect(api.libraryCatalog()).rejects.toMatchObject({ code: 'bad_answer' });
+  });
+
+  it('says that an older server has none', async () => {
+    const { api } = answering(
+      () =>
+        new Response('{"error":{"code":"not_found","message":"No such endpoint."}}', {
+          status: 404,
+          headers: { [API_LEVEL_HEADER]: '26' },
+        }),
+    );
+    await expect(api.libraryCatalog()).rejects.toMatchObject({ code: 'server_too_old' });
+  });
+});

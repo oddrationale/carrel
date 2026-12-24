@@ -93,7 +93,9 @@ export function mediaRoutes(app: AppCtx) {
       summary: 'Get a book’s cover image',
       'x-carrel': { effect: 'read', idempotent: true },
       tags: ['media'],
-      description: 'Cover image. 404 means: draw the typographic placeholder.',
+      description:
+        'Cover image: at most 1200 pixels wide, with `size=sm` 320 and with `size=xs` 240 (WebP, made when it is ' +
+        'first asked for). 404 means: draw the typographic placeholder.',
       request: {
         params: z.object({ id: uuid }),
         query: z.object({
@@ -103,7 +105,13 @@ export function mediaRoutes(app: AppCtx) {
         }),
       },
       responses: {
-        200: { description: 'Image', content: { 'image/jpeg': { schema: z.string() } } },
+        200: {
+          description: 'Image',
+          content: {
+            'image/jpeg': { schema: z.string() },
+            'image/webp': { schema: z.string() },
+          },
+        },
         404: err,
       },
     },
@@ -111,7 +119,7 @@ export function mediaRoutes(app: AppCtx) {
       const id = c.req.param('id');
       if (!uuid.safeParse(id).success)
         return c.json({ error: { code: 'not_found', message: 'No cover.' } }, 404);
-      const size = c.req.query('size') === 'sm' ? 'sm' : 'lg';
+      const size = CoverSize.catch('lg').parse(c.req.query('size'));
       const file = await coverFile(ctxOf(c), id, size);
       if (!file) return c.json({ error: { code: 'not_found', message: 'No cover.' } }, 404);
       return sendFile(c, file, { mime: mimeFor(file), cacheControl: 'private, max-age=86400' });

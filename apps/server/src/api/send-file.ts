@@ -37,6 +37,12 @@ export function parseRange(
   return { start, end };
 }
 
+/** Whether an If-None-Match header names this tag: whoever asks has what they would get. */
+export function hasTag(ifNoneMatch: string | undefined, etag: string): boolean {
+  const plain = (t: string) => t.trim().replace(/^W\//, '');
+  return !!ifNoneMatch?.split(',').some((t) => t.trim() === '*' || plain(t) === plain(etag));
+}
+
 function toWeb(stream: NodeJS.ReadableStream): ReadableStream {
   return Readable.toWeb(stream as Readable) as unknown as ReadableStream;
 }
@@ -95,14 +101,7 @@ async function send(
       `inline; filename*=UTF-8''${encodeURIComponent(opts.downloadName)}`;
   }
 
-  const inm = c.req.header('if-none-match');
-  if (
-    inm &&
-    inm
-      .split(',')
-      .map((s) => s.trim())
-      .some((t) => t === etag || t === '*' || t.replace(/^W\//, '') === etag.replace(/^W\//, ''))
-  ) {
+  if (hasTag(c.req.header('if-none-match'), etag)) {
     return new Response(null, { status: 304, headers });
   }
 

@@ -50,6 +50,7 @@ import {
   resizeImagePair,
   type ProbeResult,
 } from './media-tools.js';
+import { SMALLEST_COVER } from '../services/smallest-cover.js';
 import {
   chapterTitleFrom,
   isGenericFolderName,
@@ -511,6 +512,7 @@ export async function writeCovers(
   } else return null;
   const lg = path.join(bookFolderAbs, 'cover.jpg');
   const sm = path.join(bookFolderAbs, 'cover-sm.jpg');
+  await rm(path.join(bookFolderAbs, SMALLEST_COVER), { force: true });
   const both = await resizeImagePair(orig, { file: lg, width: 1200 }, { file: sm, width: 320 });
   // When the two can't be made together, the large one alone will do for both.
   if (!both) await rm(sm, { force: true });

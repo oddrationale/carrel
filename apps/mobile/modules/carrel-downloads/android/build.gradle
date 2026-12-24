@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'org.carrel'
+version = '1.0.0'
+
+android {
+  namespace "org.carrel.downloads"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  implementation 'com.squareup.okhttp3:okhttp:4.9.2'
+
+  testImplementation 'com.squareup.okhttp3:mockwebserver:4.9.2'
+  testImplementation 'junit:junit:4.13.2'
+  // (The one in the Android SDK does nothing outside a phone.)
+  testImplementation 'org.json:json:20240303'
+}

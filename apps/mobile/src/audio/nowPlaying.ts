@@ -54,7 +54,12 @@ let account = 0;
 let sleepTimer: ReturnType<typeof setTimeout> | undefined;
 let sleepChapterEnd: number | undefined;
 let saveRetry: ReturnType<typeof setTimeout> | undefined;
-type ListeningPlace = { body: PutProgressRequest; client: CarrelClient; notify: boolean };
+type ListeningPlace = {
+  body: PutProgressRequest;
+  client: CarrelClient;
+  notify: boolean;
+  interruptedAt?: number;
+};
 type Progress = Awaited<ReturnType<CarrelClient['putProgress']>>;
 type PutProgressRequest = Parameters<CarrelClient['putProgress']>[1];
 const pending = new Map<string, ListeningPlace>();
@@ -118,6 +123,7 @@ async function save(state: PlayerState, notify: boolean, recovering = false) {
     pending.set(b.editionId, {
       client,
       notify,
+      interruptedAt: state.interruptedAt,
       body: {
         locator: { editionId: b.editionId, audioMs: ms },
         fraction: Math.max(0, Math.min(1, ms / duration)),
@@ -126,6 +132,8 @@ async function save(state: PlayerState, notify: boolean, recovering = false) {
       },
     });
   }
+  const held = pending.get(b.editionId);
+  if (held) held.interruptedAt ??= state.interruptedAt;
   if (state.reconnecting && !recovering) return;
   lastSavedAt = Date.now();
   try {
@@ -155,11 +163,11 @@ async function sendPlace(id: string) {
   }
   const place = pending.get(id);
   if (!place) return;
-  const job = place.client.putProgress(id, place.body);
+  const job = sendIfCurrent(id, place, session);
   sending.set(id, job);
   try {
     const result = await job;
-    if (session !== account) return;
+    if (session !== account || !result) return;
     if (pending.get(id) === place) pending.delete(id);
     const at = Date.parse(place.body.clientUpdatedAt);
     if (
@@ -184,6 +192,19 @@ async function sendPlace(id: string) {
     if (sending.get(id) === job) sending.delete(id);
     retryPlaces();
   }
+}
+
+function isNewer(id: string, progress: Progress, since: number) {
+  return Date.parse(progress.updatedAt) > Math.max(since, accepted.get(id) ?? 0);
+}
+
+async function sendIfCurrent(id: string, place: ListeningPlace, session: number) {
+  if (place.interruptedAt !== undefined) {
+    const remote = await place.client.progress(id);
+    if (session !== account || pending.get(id) !== place) return;
+    if (remote && isNewer(id, remote, place.interruptedAt)) return remote;
+  }
+  return place.client.putProgress(id, place.body);
 }
 
 export function saveListeningNow() {
@@ -285,8 +306,14 @@ export async function playBook(
     links(),
     opts.startAtMs === undefined ? c.progress(edition.id) : Promise.resolve(null),
   ]);
+  const held = pending.get(edition.id);
+  const useHeld =
+    held?.client === c &&
+    (!progress ||
+      !isNewer(edition.id, progress, held.interruptedAt ?? Date.parse(held.body.clientUpdatedAt)));
   const startAtMs =
     opts.startAtMs ??
+    (useHeld ? held.body.locator.audioMs : undefined) ??
     progress?.locator.audioMs ??
     (book.listening?.editionId === edition.id ? book.listening.locator.audioMs : undefined) ??
     0;
@@ -338,8 +365,7 @@ export async function playBook(
         const session = account;
         const stillHere = () => session === account && store.book?.editionId === edition.id;
         const newer = (p: Progress | null | undefined) => {
-          if (!p || Date.parse(p.updatedAt) <= Math.max(since, accepted.get(edition.id) ?? 0))
-            return;
+          if (!p || !isNewer(edition.id, p, since)) return;
           pending.delete(edition.id);
           const ms = p.locator.audioMs ?? Math.round(p.fraction * next.durationMs);
           lastSavedMs = ms;
@@ -380,17 +406,20 @@ function pauseForSleep() {
   player.pause();
 }
 
-/** Stop and forget (sign-out, book deleted). */
+/** Stop playback. A normal close leaves a failed save queued for this sign-in. */
 export async function stopPlayback(saveFirst = true) {
-  if (saveFirst) await save(player.getState(), false);
-  account++;
-  clearTimeout(saveRetry);
-  saveRetry = undefined;
-  pending.clear();
-  sending.clear();
-  accepted.clear();
-  client = null;
+  const finalSave = saveFirst ? save(player.getState(), true, true).catch(() => {}) : undefined;
+  if (!saveFirst) {
+    account++;
+    clearTimeout(saveRetry);
+    saveRetry = undefined;
+    pending.clear();
+    sending.clear();
+    accepted.clear();
+    client = null;
+  }
   setSleep({ mode: 'off' });
-  player.unload();
   set({ book: null });
+  player.unload();
+  await finalSave;
 }

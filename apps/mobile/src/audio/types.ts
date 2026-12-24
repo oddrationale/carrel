@@ -32,6 +32,8 @@ export interface PlayerState {
   waiting: boolean;
   /** A streamed track stopped and the player is checking the connection. */
   reconnecting: boolean;
+  /** Last listening time before this interruption, even if the listener sought while offline. */
+  interruptedAt?: number;
   /** Current track has loaded enough to play. */
   loaded: boolean;
   trackIndex: number;

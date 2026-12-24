@@ -285,6 +285,54 @@ describe('saving the listening place across a drop', () => {
     expect(next.place()?.locator.audioMs).toBe(10_000);
   });
 
+  it('flushes an offline seek when Stop and close beats the next player retry', async () => {
+    const lib = library();
+    await playBook(lib.client, book, { editionId: 'a' });
+    connected = false;
+    FakePlaylist.all.at(-1)!.disconnect();
+    await progressPlayer.seekTo(145_123);
+    const when = new Date().toISOString();
+    connected = true;
+    await stopPlayback();
+    expect(progressPlayer.getState().idle).toBe(true);
+    expect(lib.place()).toMatchObject({ locator: { audioMs: 145_123 }, updatedAt: when });
+  });
+
+  it('retains the listening place when the server is still unreachable at close', async () => {
+    const lib = library();
+    await playBook(lib.client, book, { editionId: 'a' });
+    connected = false;
+    FakePlaylist.all.at(-1)!.disconnect();
+    await progressPlayer.seekTo(145_123);
+    const when = new Date().toISOString();
+    await stopPlayback();
+    expect(progressPlayer.getState().idle).toBe(true);
+    expect(lib.place()).toBeNull();
+    connected = true;
+    await playBook(lib.client, book, { editionId: 'a', autoplay: false });
+    expect(progressPlayer.getState().positionMs).toBe(145_123);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(lib.place()).toMatchObject({ locator: { audioMs: 145_123 }, updatedAt: when });
+  });
+
+  it('keeps a newer device’s place when closing after an offline seek', async () => {
+    const lib = library();
+    await playBook(lib.client, book, { editionId: 'a' });
+    FakePlaylist.all.at(-1)!.disconnect();
+    vi.setSystemTime(Date.now() + 100);
+    await lib.client.putProgress('a', {
+      locator: { editionId: 'a', audioMs: 934_567 },
+      fraction: 0.75,
+      label: 'Part 2',
+      clientUpdatedAt: new Date().toISOString(),
+    });
+    vi.setSystemTime(Date.now() + 100);
+    await progressPlayer.seekTo(145_123);
+    await stopPlayback();
+    expect(lib.put).toHaveBeenCalledTimes(1);
+    expect(lib.place()?.locator.audioMs).toBe(934_567);
+  });
+
   it('saves and stays paused when the sleep timer ends before the connection comes back', async () => {
     const lib = library();
     await playBook(lib.client, book, { editionId: 'a' });
@@ -472,12 +520,17 @@ describe('a dropped connection', () => {
     const attempt = t.latest();
     expect(attempt).not.toBe(t.first);
     expect(attempt.playing).toBe(false);
-    // Time passes in Media3 without the JavaScript timer queue running.
-    vi.setSystemTime(Date.now() + 6_000);
+    // Native failures may be quick. Move the clock without running any JS timers.
+    vi.setSystemTime(Date.now() + 500);
     attempt.disconnect();
     await settle();
+    const next = t.latest();
+    expect(next).not.toBe(attempt);
+    vi.setSystemTime(Date.now() + 500);
+    next.disconnect();
+    await settle();
     const ready = t.latest();
-    expect(ready).not.toBe(attempt);
+    expect(ready).not.toBe(next);
     expect(ready.playing).toBe(false);
     FakePlaylist.loaded = true;
     ready.report();
@@ -486,6 +539,29 @@ describe('a dropped connection', () => {
     expect(ready.currentTime).toBe(120);
     expect(saved).toHaveBeenCalledTimes(1);
     expect(head).not.toHaveBeenCalled();
+  });
+
+  it('pauses the native player if another device wins while Play is pending', async () => {
+    let adopt!: (position: number) => void;
+    const t = await listening({
+      beforeReconnect: () => new Promise((resolve) => (adopt = resolve)),
+    });
+    t.player.setBackgrounded(true);
+    FakePlaylist.loaded = false;
+    t.first.disconnect();
+    await settle();
+    const replacement = t.latest();
+    FakePlaylist.loaded = true;
+    replacement.report();
+    t.player.play();
+    expect(replacement.playing).toBe(false);
+    replacement.play(); // Lock-screen Play reaches Media3 directly.
+    replacement.report();
+    adopt(934_567);
+    await settle();
+    replacement.report();
+    expect(replacement.playing).toBe(false);
+    expect(t.player.getState()).toMatchObject({ playing: false, positionMs: 934_567 });
   });
 
   it.each([5000, 3 * MINUTE])('goes on at the held place after %i ms offline', async (duration) => {

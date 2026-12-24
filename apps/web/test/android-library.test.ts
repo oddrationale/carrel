@@ -2,7 +2,7 @@
  * What the Android app's library screens work out themselves: which books to go on with, of when the library is, and
  * how a list stays where it is when books come and go.
  */
-import type { BookDetail, BookSummary, CatalogBook } from '@carrel/client';
+import type { BookDetail, BookSummary, CatalogBook, Edition } from '@carrel/client';
 import { describe, expect, it } from 'vite-plus/test';
 import { asOf, booksToContinue, offsetAfter, placesHere } from '../../mobile/src/offline/library';
 
@@ -16,10 +16,14 @@ const place = (minute: number, fraction = 0.3) => ({
 const book = (id: string) => ({ id, title: id }) as CatalogBook;
 const named = (id: string, minute: number, fraction?: number) =>
   ({ ...book(id), progress: place(minute, fraction) }) as BookSummary;
-const phoneWith = (books: Record<string, ReturnType<typeof place>[]>) => {
+type Place = ReturnType<typeof place> & Pick<Edition, 'extent'>;
+const phoneWith = (books: Record<string, (Place | undefined)[]>) => {
   const all = Object.entries(books).map(
     ([id, places]) =>
-      ({ id, editions: places.map((p) => ({ progress: p, kind: p.kind })) }) as never,
+      ({
+        id,
+        editions: places.map((p) => ({ progress: p, kind: 'ebook', extent: p?.extent })),
+      }) as never,
   );
   return { downloads: { books: () => all }, withPlaces: (b: BookDetail) => b } as never;
 };
@@ -31,6 +35,26 @@ describe('the books to go on with', () => {
   it('are those on the phone when the server says nothing', () => {
     const here = placesHere(phoneWith({ a: [place(1)], b: [place(5), place(3)], c: [] }));
     expect(lines(booksToContinue(library, undefined, here))).toEqual(['b At 5', 'a At 1']);
+  });
+
+  it('go by the book itself, not by an excerpt or companion of it', () => {
+    const but = (extent: 'full' | 'companion' | 'excerpt', p: ReturnType<typeof place>) => ({
+      ...p,
+      extent,
+    });
+    const phone = phoneWith({
+      a: [place(1), but('companion', place(9, 1))],
+      b: [but('full', place(2)), but('excerpt', place(8))],
+      // Not begun, though what goes with it is.
+      c: [undefined, but('companion', place(7))],
+      // There is nothing else of this one.
+      d: [but('excerpt', place(3))],
+    });
+    expect(lines(booksToContinue(library, undefined, placesHere(phone)))).toEqual([
+      'd At 3',
+      'b At 2',
+      'a At 1',
+    ]);
   });
 
   it('go by the newer place, wherever it is from', () => {

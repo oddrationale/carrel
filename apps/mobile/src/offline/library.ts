@@ -1,28 +1,16 @@
-import type { BookProgressSummary, BookSummary, CatalogBook } from '@carrel/client';
+import { placeInBook, type BookSummary, type CatalogBook, type PlaceInBook } from '@carrel/client';
 
 import type { Phone } from './phone';
-
-/** From here on a book counts as finished, as on the server. */
-const FINISHED = 0.995;
-
-/** Where someone was last in a book, and whether they have finished it in any of its editions. */
-export type PlaceInBook = BookProgressSummary & { finished: boolean };
 
 /** Of each book on this phone. (Of other books the server knows, not the phone.) */
 export function placesHere(
   phone: Pick<Phone, 'downloads' | 'withPlaces'>,
 ): Map<string, PlaceInBook> {
   const places = new Map<string, PlaceInBook>();
-  for (const book of phone.downloads.books())
-    for (const { kind, progress } of phone.withPlaces(book).editions) {
-      if (!progress) continue;
-      const { fraction, label, updatedAt } = progress;
-      const known = places.get(book.id);
-      const finished = fraction >= FINISHED || !!known?.finished;
-      if (!known || Date.parse(known.updatedAt) < Date.parse(updatedAt))
-        places.set(book.id, { kind, fraction, label, updatedAt, finished });
-      else known.finished = finished;
-    }
+  for (const book of phone.downloads.books()) {
+    const place = placeInBook(phone.withPlaces(book).editions);
+    if (place) places.set(book.id, place);
+  }
   return places;
 }
 

@@ -1,5 +1,11 @@
 import type postgres from 'postgres';
-import { BookFormat, bookListLetter, editionName } from '@carrel/shared';
+import {
+  BookFormat,
+  bookListLetter,
+  editionName,
+  editionsThatCount,
+  inViewersBook,
+} from '@carrel/shared';
 import type {
   BookDetail,
   BookSummary,
@@ -131,20 +137,8 @@ export const countsAsBook = (ctx: Ctx, book?: string): Condition => ctx.sql`(e.e
   or not exists (select 1 from editions fe where fe.book_id = e.book_id and fe.extent = 'full'
     and ${partOfBook(ctx, 'fe', book)}))`;
 
-/**
- * Whether a loaded edition is part of the book for whoever loaded it: `partOfBook` for those the viewer sees. The one
- * they see and isn't is another person's file that they hid as the book's owner. A file of their own that they keep
- * from others is theirs like any other.
- */
-export const inViewersBook = (e: Pick<Edition, 'hidden' | 'addedBy'>): boolean =>
-  !(e.hidden && e.addedBy);
-
-/** `countsAsBook` for a book's loaded editions. */
-export function editionsThatCount(editions: Edition[]): Edition[] {
-  const open = editions.filter(inViewersBook);
-  const full = open.filter((e) => !e.extent);
-  return full.length ? full : open;
-}
+// (For a book's loaded editions, with the same meaning: the apps go by these too.)
+export { editionsThatCount, inViewersBook };
 
 /** For editions (alias e): which format each is. A PDF is told apart from other ebooks. */
 const formatOf = ({ sql }: Ctx): Condition => sql`(case when e.kind = 'audiobook' then 'audiobook'

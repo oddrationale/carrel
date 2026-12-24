@@ -5,7 +5,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   libraryLists,
+  placeInBook,
   type AuthorsResponse,
+  type BookDetail,
   type BookLettersQuery,
   type BookLettersResponse,
   type BooksResponse,
@@ -215,6 +217,78 @@ describe.each(Object.keys(PEOPLE) as (keyof typeof PEOPLE)[])('for %s', (name) =
     const { recentlyAdded, ...rest } = lists.home();
     expect(home).toMatchObject(rest);
     expect(recentlyAdded.map((b) => b.id)).toEqual(home.recentlyAdded.map((b) => b.id));
+  });
+});
+
+describe('the place in a book', () => {
+  /** A file of a book, with how far each has got in it, and when. (The book's own unless `by` added it.) */
+  const file = async (
+    bookId: string,
+    { by, hidden, extent = 'full' }: { by?: 'other'; hidden?: boolean; extent?: string },
+    places: Partial<Record<keyof typeof PEOPLE, [fraction: number, minute: number]>>,
+  ) => {
+    const { sql } = ctx;
+    const [e] = await sql<{ id: string }[]>`
+      insert into editions (book_id, kind, format, title, content_hash, extent, added_by, shared_at, hidden_at)
+      values (${bookId}, 'ebook', 'epub', ${extent}, ${randomUUID()}, ${extent}, ${by ? ids[by] : null},
+        ${by ? new Date() : null}, ${hidden ? new Date() : null}) returning id`;
+    for (const [who, [fraction, minute]] of Object.entries(places))
+      await sql`insert into progress (user_id, edition_id, locator, fraction, label, updated_at)
+        values (${ids[who as keyof typeof PEOPLE]}, ${e!.id}, '{}', ${fraction}, ${`${extent} ${minute}`},
+          ${new Date(Date.UTC(2026, 11, 24, 10, minute))})`;
+  };
+
+  it('is the server’s, from the editions with the places in them', async () => {
+    const make = (title: string) => book('owner', title, null, { formats: [] });
+    const everyone = (fraction: number, minute: number) => ({
+      owner: [fraction, minute] as [number, number],
+      other: [fraction, minute] as [number, number],
+    });
+    const withCompanion = await make('With a companion');
+    await file(withCompanion, {}, everyone(0.3, 1));
+    await file(withCompanion, { extent: 'companion' }, everyone(1, 20));
+    const notBegun = await make('Only its excerpt was begun');
+    await file(notBegun, {}, {});
+    await file(notBegun, { extent: 'excerpt' }, everyone(0.4, 21));
+    const nothingElse = await make('Nothing but an excerpt and an adaptation');
+    await file(nothingElse, { extent: 'excerpt' }, everyone(0.2, 3));
+    await file(nothingElse, { extent: 'adaptation' }, everyone(0.5, 2));
+    const finished = await make('Finished before, in another file');
+    await file(finished, {}, everyone(0.996, 4));
+    await file(finished, {}, everyone(0.1, 5));
+    // The owner hid another person's file: it is still that person's book, and nobody else's.
+    const hidden = await make('With a hidden file of someone else');
+    await file(hidden, {}, everyone(0.6, 6));
+    await file(hidden, { by: 'other', hidden: true }, everyone(1, 22));
+    // Only the owner sees the full text: for others the excerpt is the book.
+    const ownText = await make('With a full text that the owner keeps');
+    await file(ownText, { hidden: true }, everyone(0.7, 7));
+    await file(ownText, { extent: 'excerpt' }, everyone(0.8, 23));
+
+    const books = [withCompanion, notBegun, nothingElse, finished, hidden, ownText];
+    for (const id of books) await shareBook(owner.ctx, id);
+
+    const seen: Record<string, (string | undefined)[]> = {};
+    for (const [name, as] of Object.entries(PEOPLE)) {
+      const all: BooksResponse = await as('GET', '/books?limit=500');
+      const home: LibraryHome = await as('GET', '/library/home');
+      const going: [string, string][] = [];
+      for (const summary of all.items) {
+        const detail: BookDetail = await as('GET', `/books/${summary.id}`);
+        const place = placeInBook(detail.editions);
+        const { finished, ...progress } = place ?? { finished: false };
+        expect(place ? progress : undefined, `${name}: ${summary.title}`).toEqual(summary.progress);
+        if (place && !finished) going.push([place.updatedAt, summary.id]);
+      }
+      going.sort(([a], [b]) => (a < b ? 1 : -1));
+      expect(home.continue.map((b) => b.id)).toEqual(going.map(([, id]) => id));
+      seen[name] = books.map((id) => all.items.find((b) => b.id === id)!.progress?.label);
+    }
+    expect(seen).toEqual({
+      owner: ['full 1', undefined, 'excerpt 3', 'full 5', 'full 6', 'full 7'],
+      other: ['full 1', undefined, 'excerpt 3', 'full 5', 'full 22', 'excerpt 23'],
+      third: Array.from({ length: 6 }),
+    });
   });
 });
 

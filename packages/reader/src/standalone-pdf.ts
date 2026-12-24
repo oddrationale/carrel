@@ -1,6 +1,13 @@
 /** The part of the standalone page for PDFs, loaded only for them. See standalone.ts and README.md. */
 import { createPdfReader, pdfKey } from './pdf/index.js';
-import type { PdfFit, PdfPictures, PdfProblem, PdfRelocateEvent, PdfTocItem } from './pdf/index.js';
+import type {
+  PdfAssets,
+  PdfFit,
+  PdfPictures,
+  PdfProblem,
+  PdfRelocateEvent,
+  PdfTocItem,
+} from './pdf/index.js';
 import type { ReaderLocator, ReaderTheme } from './types.js';
 
 export type PdfOutMessage =
@@ -37,6 +44,7 @@ export function startPdf(page: {
   start: ReaderLocator | null;
   theme: ReaderTheme;
   fetch: typeof fetch;
+  assets: PdfAssets | undefined;
   ownBook(raw: string): string | null;
   setPageTheme(theme: ReaderTheme): void;
   showStatus(text: string): void;
@@ -54,6 +62,8 @@ export function startPdf(page: {
   const reader = createPdfReader(page.root, {
     bookUrl: page.src,
     assetsUrl: new URL('./', location.href).href,
+    // (Both come from the app then.)
+    ...(page.assets ? { assets: page.assets, local: true } : {}),
     fetch: page.fetch,
     start: page.start,
     theme: page.theme,

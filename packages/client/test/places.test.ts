@@ -273,13 +273,29 @@ describe('keeping reading places until the server has them', () => {
     await tick();
     await Promise.all([first, ...rest]);
     expect(s.got.map((p) => p.fraction)).toEqual([0.1, 0.3]);
-    s.status = 404;
+    Object.assign(s, { status: 404, code: 'not_found' });
     await app.read(0.5);
     void app.send('e1');
     await tick(3600_000);
     expect(s.got).toHaveLength(3);
     expect(d.kept).toEqual([]);
   });
+
+  it.each(['http_403', '', undefined])(
+    'keeps a place that something on the way refuses (%s), until Carrel has it',
+    async (code) => {
+      const { d, s, app } = setUp();
+      Object.assign(s, { status: 403, code });
+      await app.read(0.5);
+      void app.send('e1');
+      await tick(3600_000);
+      expect(d.kept.map((p) => p.body.fraction)).toEqual([0.5]);
+      s.status = 200;
+      await tick(3600_000);
+      expect(s.places.get('e1')?.fraction).toBe(0.5);
+      expect(d.kept).toEqual([]);
+    },
+  );
 
   it('keeps the later of two windows’ places, whichever is saved last', async () => {
     const { d, s, app: one } = setUp();

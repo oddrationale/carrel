@@ -11,17 +11,16 @@ import {
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
-import { places } from '@/lib/places';
+import { queryKeyOf } from '@/lib/query-key';
+import { useOfflineCovers } from '@/offline/hooks';
 import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
 
 /**
- * TanStack Query hooks over @carrel/client. Keys start with the server URL so data from
- * different servers never mixes; the cache is cleared on sign-out (see app/_layout.tsx).
+ * TanStack Query hooks over @carrel/client. The cache is cleared when a sign-in ends (see app/_layout.tsx).
  */
 function useKey() {
-  const { session } = useSession();
-  return session?.serverUrl ?? 'signed-out';
+  return queryKeyOf(useSession().session);
 }
 
 export function useServerStatus() {
@@ -216,11 +215,15 @@ export function useDecks() {
   return useQuery({ queryKey: [key, 'decks'], queryFn: () => client.decks() });
 }
 
-/** Cover image source with the bearer header (falls back to the placeholder on 404). */
+/** Cover image source with the bearer header (falls back to the placeholder on 404), or from the phone. */
 export function useCoverSource() {
   const { session } = useSession();
+  const downloads = useOfflineCovers();
   return (coverUrl: string | undefined | null) => {
     if (!coverUrl || !session) return null;
+    const here = downloads.coverAt(coverUrl);
+    if (here) return { uri: here };
+    if (session.ended) return null;
     const uri = /^https?:\/\//.test(coverUrl) ? coverUrl : `${session.serverUrl}${coverUrl}`;
     return { uri, headers: { ...LEVEL_HEADERS, Authorization: `Bearer ${session.token}` } };
   };
@@ -241,14 +244,19 @@ export function isActiveJob(j: Job) {
 }
 
 export function useBook(id: string | undefined) {
-  const { client } = useSession();
+  // (The phone of whoever asks: someone else can be signed in when the answer comes.)
+  const { client, phone } = useSession();
   const key = useKey();
+  // A book on the phone shows at once, also when the server never answers.
+  const here = id ? phone.downloads.book(id) : undefined;
   return useQuery({
     queryKey: [key, 'book', id],
-    queryFn: () => client.book(id!),
+    queryFn: () => phone.book(client, id!),
     enabled: !!id,
+    ...(here ? { initialData: here, initialDataUpdatedAt: 0 } : {}),
     // Live job progress comes over SSE (ServerEvents); poll as a fallback while one is running.
     refetchInterval: (q) =>
+      !q.state.error &&
       q.state.data?.jobs.some((j) => j.status === 'running' || j.status === 'queued')
         ? 5000
         : false,
@@ -333,19 +341,13 @@ export function useAudio(editionId: string | undefined) {
   });
 }
 
+/** Where the server says to open it. */
 export function useProgress(editionId: string | undefined) {
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const key = useKey();
   return useQuery({
     queryKey: [key, 'progress', editionId],
-    queryFn: () =>
-      places.lookUp(editionId!, () =>
-        client.progress(editionId!).catch((err: unknown) => {
-          if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old')
-            return null;
-          throw err;
-        }),
-      ),
+    queryFn: () => phone.lookUpPlace(client, editionId!),
     enabled: !!editionId,
     staleTime: 0,
     refetchOnWindowFocus: false,

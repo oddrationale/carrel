@@ -8,6 +8,7 @@ import {
   Stack,
   ThemeProvider as NavThemeProvider,
 } from 'expo-router';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef } from 'react';
@@ -18,8 +19,10 @@ import { configureAudio } from '@/audio';
 import { setOnProgressSaved, stopPlayback } from '@/audio/nowPlaying';
 import { BookSelectionProvider } from '@/components/BookSelection';
 import { UpdateNeeded } from '@/components/UpdateNeeded';
+import { setOnPhoneFull } from '@/offline';
+import { useOffline } from '@/offline/hooks';
 import { useAppTooOld } from '@/session/appVersion';
-import { SnackbarProvider } from '@/ui/Snackbar';
+import { SnackbarProvider, useSnackbar } from '@/ui/Snackbar';
 import { SessionProvider, useSession } from '@/session/SessionProvider';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
@@ -81,6 +84,8 @@ function RootStack() {
     <NavThemeProvider value={navTheme}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       {status === 'signedIn' ? <ServerEvents /> : null}
+      <AwakeWhileDownloading />
+      <TellWhenFull />
       <BookSelectionProvider key={session ? `${session.serverUrl}:${session.user.id}` : status}>
         <Stack
           screenOptions={{
@@ -97,6 +102,7 @@ function RootStack() {
           <Stack.Screen name="book/[id]" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="books" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="pick" options={{ animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="downloads" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="shelves" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="authors" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="reader/[editionId]" options={{ animation: 'slide_from_right' }} />
@@ -114,6 +120,28 @@ function RootStack() {
   );
 }
 
+/** Android stops the app soon after the screen goes off, and with it a download. */
+function AwakeWhileDownloading() {
+  const { busy } = useOffline();
+  useEffect(() => {
+    if (!busy) return;
+    void activateKeepAwakeAsync('downloads').catch(() => {});
+    return () => void deactivateKeepAwake('downloads').catch(() => {});
+  }, [busy]);
+  return null;
+}
+
+function TellWhenFull() {
+  const snack = useSnackbar();
+  useEffect(() => {
+    setOnPhoneFull(() =>
+      snack.show('This phone is full, so your place can’t be kept on it. Make some room.'),
+    );
+    return () => setOnPhoneFull(null);
+  }, [snack]);
+  return null;
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
@@ -122,6 +150,11 @@ export default function RootLayout() {
           <SessionProvider
             onSignedOut={() => {
               void stopPlayback(false);
+              queryClient.clear();
+            }}
+            onSessionEnded={() => {
+              void stopPlayback(false);
+              // (Someone else can sign in next. What is on the phone doesn't come from here.)
               queryClient.clear();
             }}
             onServerChanged={() => {

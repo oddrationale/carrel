@@ -1,5 +1,4 @@
 import {
-  ApiError,
   canChangeBook,
   canChangeEdition,
   derivedKindLabel,
@@ -51,6 +50,7 @@ import { Chip } from '@/components/Chip';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
 import { ListRow } from '@/components/ListRow';
+import { copyLine, OnPhoneSheet } from '@/components/OnPhoneSheet';
 import { ProgressBar } from '@/components/ProgressBar';
 import { TopBar } from '@/components/Screen';
 import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
@@ -63,6 +63,9 @@ import { TextField } from '@/components/TextField';
 import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
 import { readEdition } from '@/lib/read-edition';
+import { downloadable, onPhone } from '@/offline';
+import { useOffline, usePlacesHere } from '@/offline/hooks';
+import { whyItFailed } from '@/offline/why';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
@@ -341,21 +344,23 @@ export default function BookScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { client, session } = useSession();
+  const { client, session, phone } = useSession();
   const canShare = !!useSharing();
   const snack = useSnackbar();
   const cover = useCoverSource();
   const invalidate = useInvalidateLibrary();
   const q = useBook(id);
   // A book can go while its page is open: its owner deleted it, or stopped sharing it.
-  const gone = q.error instanceof ApiError && q.error.isNotFound;
-  const book = gone ? undefined : q.data;
+  const gone = !!q.error && whyItFailed(q.error) === 'gone';
+  const offline = useOffline();
+  usePlacesHere();
+  const book = gone || !q.data ? undefined : phone.withPlaces(q.data);
   const audioEd = book ? listenEdition(book) : undefined;
   const ebook = book ? readEdition(book) : undefined;
   const np = useNowPlaying();
   const st = usePlayerState();
   const [sheet, setSheet] = useState<
-    null | 'menu' | 'edition' | 'audiobook' | 'ebook' | 'edit' | 'shelves'
+    null | 'menu' | 'edition' | 'audiobook' | 'ebook' | 'edit' | 'shelves' | 'phone'
   >(null);
   const [acting, setActing] = useState<Edition | null>(null);
   const [ask, setAsk] = useState<AskSharing | null>(null);
@@ -666,6 +671,29 @@ export default function BookScreen() {
     else openEdition(e);
   };
 
+  const copies = onPhone(offline, book);
+  const has = (e?: Edition) => !!e && !!offline.state(e.id)?.ready;
+  const herePart =
+    audioEd && !has(audioEd) && ebook
+      ? 'Ebook on this phone'
+      : ebook && !has(ebook) && has(audioEd)
+        ? 'Audiobook on this phone'
+        : 'On this phone';
+  const phoneLabel = copies.coming
+    ? copies.coming.step === 'problem'
+      ? 'The download stopped'
+      : copyLine(
+          {
+            ready: false,
+            bytes: 0,
+            coming: { ...copies.coming, done: copies.done, total: copies.total },
+          },
+          session?.ended,
+        )
+    : copies.ready
+      ? herePart
+      : 'Download';
+
   return (
     <View className="flex-1 bg-bg">
       <TopBar
@@ -692,7 +720,11 @@ export default function BookScreen() {
             <Text muted>{[authorLine(book.authors), book.year].filter(Boolean).join(' · ')}</Text>
             <View className="mt-1" />
             {book.readAlong ? <Meta icon="sync" label="Read-along ready" /> : null}
-            <Meta icon="cloud" label="Streams from your server" />
+            {copies.ready ? (
+              <Meta icon="phone" label={`${herePart} · ${bytes(copies.bytes)}`} />
+            ) : (
+              <Meta icon="cloud" label="Streams from your server" />
+            )}
             {shared ? <Meta icon="people" label={shared} /> : null}
           </View>
         </View>
@@ -722,6 +754,22 @@ export default function BookScreen() {
             </View>
           ) : null}
         </View>
+
+        {copies.any || downloadable(book).length ? (
+          <View className="px-4 pt-2">
+            <Button
+              label={phoneLabel}
+              icon={copies.ready && !copies.coming ? 'phone' : 'download'}
+              variant="text"
+              size="sm"
+              block
+              onPress={() => setSheet('phone')}
+            />
+            {copies.coming && copies.total ? (
+              <ProgressBar value={copies.done / copies.total} className="mb-1" />
+            ) : null}
+          </View>
+        ) : null}
 
         {jump ? (
           <View className="mx-4 mt-3 flex-row items-center rounded-md bg-tonal">
@@ -951,6 +999,12 @@ export default function BookScreen() {
         ) : null}
       </Sheet>
 
+      <OnPhoneSheet
+        book={book}
+        visible={sheet === 'phone'}
+        onClose={() => setSheet(null)}
+        nameOf={(e) => editionLabel(e, book.editions)}
+      />
       <FilesSheet
         book={book}
         kind="ebook"

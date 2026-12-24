@@ -33,6 +33,7 @@ import { CheckBox } from '@/components/CheckBox';
 import { BookRow } from '@/components/BookRow';
 import { BookTile } from '@/components/BookTile';
 import { Button, IconButton } from '@/components/Button';
+import { PhoneBooks } from '@/components/PhoneBooks';
 import { Chip } from '@/components/Chip';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
@@ -45,6 +46,7 @@ import { Snippet } from '@/components/Snippet';
 import { Text } from '@/components/Text';
 import { playBook } from '@/audio/nowPlaying';
 import { clock } from '@/lib/format';
+import { useOffline } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -359,6 +361,38 @@ function SearchResults({
   );
 }
 
+/** Without the server, or before it has answered: what is here can be opened, whatever the network does. */
+function OnlyThePhone({
+  ended,
+  looking,
+  onAgain,
+}: {
+  ended: boolean;
+  looking: boolean;
+  onAgain: () => void;
+}) {
+  return (
+    <>
+      <SectionHeader title="On this phone" />
+      <PhoneBooks />
+      <View className="gap-3 px-4 pt-5">
+        <Text variant="caption" muted>
+          {ended
+            ? 'You have to sign in again to see the rest of your library. The books on this phone still open.'
+            : looking
+              ? 'Looking for the rest of your library…'
+              : 'Your server can’t be reached now, so the rest of your library isn’t shown.'}
+        </Text>
+        {ended ? (
+          <Button label="Sign in again" onPress={() => router.push('/sign-in')} />
+        ) : (
+          <Button label="Try again" loading={looking} onPress={onAgain} />
+        )}
+      </View>
+    </>
+  );
+}
+
 export default function LibraryScreen() {
   const { width } = useWindowDimensions();
   const home = useLibraryHome();
@@ -366,7 +400,9 @@ export default function LibraryScreen() {
   const sharing = useSharing();
   const qc = useQueryClient();
   const key = useQueryKey();
-  const { client } = useSession();
+  const { client, session } = useSession();
+  const offline = useOffline();
+  const onPhone = offline.books().length > 0;
   const selection = useBookSelection();
   useBookSelectionBack();
   const [menu, setMenu] = useState(false);
@@ -448,6 +484,9 @@ export default function LibraryScreen() {
               />
             </>
           ) : null}
+          {onPhone ? (
+            <Chip label="On this phone" onPress={() => router.push('/downloads')} />
+          ) : null}
           <Chip label="Shelves" onPress={() => router.push('/shelves')} />
           <Chip label="Authors" onPress={() => router.push('/authors')} />
         </View>
@@ -463,6 +502,12 @@ export default function LibraryScreen() {
               />
             ) : null}
           </>
+        ) : onPhone && !data ? (
+          <OnlyThePhone
+            ended={!!session?.ended}
+            looking={home.isFetching}
+            onAgain={() => void home.refetch()}
+          />
         ) : home.isLoading ? (
           <ActivityIndicator className="pt-10" />
         ) : home.isError && !data ? (
@@ -499,6 +544,11 @@ export default function LibraryScreen() {
           </View>
         ) : data ? (
           <>
+            {home.isError && onPhone ? (
+              <Text variant="caption" muted className="px-4 pt-2">
+                Your server can’t be reached now. What is under “On this phone” still opens.
+              </Text>
+            ) : null}
             {data.continue.length ? (
               <>
                 <SectionHeader title="Continue" />

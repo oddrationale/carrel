@@ -45,11 +45,22 @@ export interface PdfZoomEvent {
   percent: number;
 }
 
+export interface PdfAssets {
+  /** An address of the worker that this page may start it from. */
+  worker(): Promise<string>;
+  /** What is in this file of dist/pdfjs-<version>/, such as "cmaps/Adobe-Japan1-UCS2.bcmap". */
+  read(name: string): Promise<Uint8Array<ArrayBuffer>>;
+}
+
 export interface PdfReaderOptions {
   /** The PDF's address. Only the parts that are needed are fetched, when the server answers Range requests. */
   bookUrl: string;
   /** Where this package's dist/ is served, such as `/reader/`: PDF.js loads its worker and fonts from there. */
   assetsUrl: string;
+  /** Instead of `assetsUrl`, when there is no server to load them from. */
+  assets?: PdfAssets;
+  /** The file is on this device, so it can be read whether there is a network or not. */
+  local?: boolean;
   /** Where to open, possibly while it is still being looked up. Omit to open at the first page. */
   start?: ReaderLocator | null | Promise<ReaderLocator | null>;
   theme?: ReaderTheme;

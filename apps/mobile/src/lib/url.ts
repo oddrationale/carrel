@@ -42,3 +42,13 @@ export function fetchWithTimeout(ms: number): typeof fetch {
     return globalThis.fetch(input, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(t));
   };
 }
+
+/** Refuses a web page as an answer: the sign-in page of a hotel's or airplane's Wi-Fi, which isn't Carrel's. */
+export function noWebPages(using: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const res = await using(input, init);
+    if (/^text\/html/i.test(res.headers.get('Content-Type') ?? ''))
+      throw new Error('This isn’t Carrel’s answer.');
+    return res;
+  };
+}

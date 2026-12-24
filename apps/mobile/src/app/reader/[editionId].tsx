@@ -1,4 +1,11 @@
-import { followReading, isFromReader, readerLink, type Locator, type Moment } from '@carrel/client';
+import {
+  followReading,
+  isFromReader,
+  readerLink,
+  type Locator,
+  type Moment,
+  type Progress,
+} from '@carrel/client';
 import { dark, light, type Palette } from '@carrel/ui-tokens';
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -40,9 +47,14 @@ import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
 import { percent } from '@/lib/format';
-import { places } from '@/lib/places';
 import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
+import {
+  answerReader,
+  loadPhoneReader,
+  PHONE_READER,
+  type PhoneReader,
+} from '@/offline/reader-page';
 import { ReadAlongBar } from '@/readalong/ReadAlongBar';
 import { useReadAlong, type ReaderPlace } from '@/readalong/useReadAlong';
 import { deviceName, useSession } from '@/session/SessionProvider';
@@ -159,20 +171,26 @@ export default function ReaderScreen() {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const { colors } = useTheme();
-  const { session, client } = useSession();
+  const { session, client, phone } = useSession();
+  const { downloads, places } = phone;
   const snack = useSnackbar();
   const qc = useQueryClient();
   const key = useQueryKey();
-  const book = useBook(params.bookId);
+  const book = useBook(params.bookId ?? downloads.bookOfEdition(editionId)?.id);
   const edition = book.data?.editions.find((e) => e.id === editionId);
   const pdf = edition?.format === 'pdf';
+  /** The copy on this phone, if there is one now. It stays until the book is closed. */
+  const [local] = useState(() => downloads.copy(editionId)?.files[0]);
+  useEffect(() => (local ? downloads.hold(editionId) : undefined), [local, downloads, editionId]);
+  const [phoneReader, setPhoneReader] = useState<PhoneReader | null>(null);
   const status = useServerStatus();
-  const serverTooOld = pdf && !!status.data && (status.data.apiLevel ?? 1) < PDF_API_LEVEL;
+  const serverTooOld =
+    !local && pdf && !!status.data && (status.data.apiLevel ?? 1) < PDF_API_LEVEL;
   const hasHit = !!(params.href && params.q);
   const linkedPlace = !!(params.start || params.href);
   // Latch the first URL. Later refetches must not reload the page or stop a book that is open.
   const [uri, setUri] = useState<string | null>(null);
-  const progress = useProgress(linkedPlace || uri ? undefined : editionId);
+  const progress = useProgress(linkedPlace || local || uri ? undefined : editionId);
   const prefs = useReaderPrefs();
   const web = useRef<WebView>(null);
 
@@ -203,6 +221,11 @@ export default function ReaderScreen() {
   const newest = useRef<Relocate['locator'] | null>(null);
   /** Opening the page again, where it was. */
   const resume = useRef<Relocate['locator'] | null>(null);
+  /** Where this phone was last. A book on the phone opens there, without waiting for the server. */
+  const [lastHere] = useState(() => (local && !linkedPlace ? phone.lastPlace(editionId) : null));
+  const onScreen = useRef(true);
+  /** The places that were on this screen, or were offered. */
+  const known = useRef<number[]>([lastHere?.fraction ?? 0]);
 
   const pal = paletteFor(prefs.theme);
   /** Text selected in a book with a synced audiobook: "Listen from here" is offered. */
@@ -213,7 +236,7 @@ export default function ReaderScreen() {
 
   // Build the URL once (theme and size changes go over the bridge so the page doesn't reload).
   // Wait for a fresh fetch: cached progress from an earlier visit may be behind what was saved since.
-  const placeState = readerPlaceState(!!uri, linkedPlace || !!resume.current, progress);
+  const placeState = readerPlaceState(!!uri, linkedPlace || !!local || !!resume.current, progress);
   const placeUnavailable = placeState === 'failed';
   const openingError = serverTooOld
     ? 'Your Carrel server needs an update before it can show PDFs.'
@@ -223,18 +246,27 @@ export default function ReaderScreen() {
   const [src, setSrc] = useState<string | null>(null);
   const [linkAttempt, setLinkAttempt] = useState(0);
   useEffect(() => {
-    if (!file || uri || (pdf && status.isPending)) return;
+    if (uri) return;
     let gone = false;
+    if (local) {
+      loadPhoneReader().then(
+        (reader) => !gone && setPhoneReader(reader),
+        () => !gone && setError('The reader couldn’t be loaded. Close Carrel and open it again.'),
+      );
+      return () => void (gone = true);
+    }
+    if (!file || (pdf && status.isPending)) return;
     client.fileLink(file).then(
       (link) => !gone && setSrc(link),
       (e) => !gone && setError(e instanceof Error ? e.message : 'The book couldn’t be opened.'),
     );
     return () => void (gone = true);
-  }, [client, file, uri, linkAttempt, pdf, status.isPending]);
+  }, [client, file, uri, linkAttempt, pdf, status.isPending, local]);
   const candidate = useMemo(() => {
-    if (uri || !session || !src || placeState !== 'ready' || !prefs.loaded) return null;
+    if (uri || !session || placeState !== 'ready' || !prefs.loaded) return null;
+    if (local ? !phoneReader || !edition : !src) return null;
     const p = new URLSearchParams({
-      src,
+      ...(local ? { src: 'book', size: String(local.size) } : { src: src! }),
       edition: editionId,
       theme: prefs.theme,
       fontSize: String(prefs.size),
@@ -255,13 +287,16 @@ export default function ReaderScreen() {
       p.set('start', params.start);
     } else if (params.href) {
       p.set('start', JSON.stringify({ href: params.href }));
-    } else if (progress.data?.locator) {
-      const { editionId: _e, ...l } = progress.data.locator;
-      p.set('start', JSON.stringify(l));
+    } else {
+      const last = local ? lastHere : progress.data;
+      if (last?.locator) {
+        const { editionId: _e, ...l } = last.locator;
+        p.set('start', JSON.stringify(l));
+      }
     }
-    return `${session.serverUrl}/reader/?${p.toString()}`;
+    return `${local ? PHONE_READER : `${session.serverUrl}/reader/`}?${p.toString()}`;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uri, session, src, placeState, prefs.loaded]);
+  }, [uri, session, src, placeState, prefs.loaded, phoneReader, edition]);
   useEffect(() => {
     if (!uri && candidate) setUri(candidate);
   }, [uri, candidate]);
@@ -350,6 +385,7 @@ export default function ReaderScreen() {
     if (!pending.current) return;
     const { place: r, at } = pending.current;
     pending.current = null;
+    known.current.push(r.fraction);
     places.keep(
       {
         locator: { ...r.locator, editionId },
@@ -359,9 +395,33 @@ export default function ReaderScreen() {
       },
       at,
     );
-  }, [editionId]);
+  }, [places, editionId]);
   // The session can end before the moment to save has come.
-  useEffect(() => places.beforeEnd(keep), [keep]);
+  useEffect(() => places.beforeEnd(keep), [places, keep]);
+
+  /** A book on the phone was opened without asking the server. If that has a later place, they may go there. */
+  const offerPlace = useCallback(
+    (found: Progress | null) => {
+      if (!local || linkedPlace || !onScreen.current || !found) return;
+      if (lastHere && Date.parse(found.updatedAt) <= Date.parse(lastHere.updatedAt)) return;
+      if (known.current.some((f) => Math.abs(f - found.fraction) < 0.0001)) return;
+      known.current.push(found.fraction);
+      snack.show(`Last read on ${found.device ?? 'another device'}: ${found.label}`, {
+        action: 'Go there',
+        onAction: () => {
+          const { editionId: _e, ...locator } = found.locator;
+          send({ type: 'goTo', locator });
+        },
+      });
+    },
+    [local, linkedPlace, lastHere, snack, send],
+  );
+  // (`dataUpdatedAt`: the server has answered, so it can be asked.)
+  const answered = ready ? book.dataUpdatedAt : 0;
+  useEffect(() => {
+    if (!local || linkedPlace || !answered) return;
+    void phone.lookUpPlace(client, editionId).then(offerPlace, () => {});
+  }, [local, linkedPlace, answered, client, phone, editionId, offerPlace]);
 
   const flush = useCallback(async () => {
     keep();
@@ -369,21 +429,23 @@ export default function ReaderScreen() {
     if (!saved) return;
     qc.setQueryData([key, 'progress', editionId], saved);
     savedOnce.current = true;
-  }, [editionId, keep, qc, key]);
+    offerPlace(saved);
+  }, [places, editionId, keep, qc, key, offerPlace]);
 
   // Save on blur/unmount and when the app goes to the background.
   useFocusEffect(
-    useCallback(
-      () => () => {
+    useCallback(() => {
+      onScreen.current = true;
+      return () => {
+        onScreen.current = false;
         void flush().then(() => {
           if (savedOnce.current) {
             for (const k of ['book', 'library-home', 'progress'])
               void qc.invalidateQueries({ queryKey: [key, k] });
           }
         });
-      },
-      [flush, qc, key],
-    ),
+      };
+    }, [flush, qc, key]),
   );
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
@@ -414,6 +476,13 @@ export default function ReaderScreen() {
       setError(
         'Your server has a newer reader. Update Carrel on this phone, then open the book again.',
       );
+      return;
+    }
+    if (msg.type === 'readFile') {
+      if (local && phoneReader)
+        void answerReader(msg, { book: local.uri, pdfjs: phoneReader.pdfjs }).then((script) =>
+          web.current?.injectJavaScript(script),
+        );
       return;
     }
     newest.current = placeAfter(newest.current, msg);
@@ -476,7 +545,8 @@ export default function ReaderScreen() {
         break;
       case 'error':
         setError(typeof msg.message === 'string' ? msg.message : 'The book couldn’t be opened.');
-        if (pdf)
+        if (local) setRemedy('again');
+        else if (pdf)
           setRemedy(
             msg.problem === 'connection' || msg.problem === 'signed-out' ? 'again' : 'download',
           );
@@ -583,7 +653,7 @@ export default function ReaderScreen() {
         {uri && !openingError ? (
           <AndroidWebView
             ref={web}
-            source={{ uri }}
+            source={local ? { html: phoneReader!.html, baseUrl: uri } : { uri }}
             onMessage={onMessage}
             originWhitelist={['*']}
             onShouldStartLoadWithRequest={({ url }) => {
@@ -937,6 +1007,13 @@ export default function ReaderScreen() {
         <ScrollView style={{ maxHeight: height * 0.5 }} keyboardShouldPersistTaps="handled">
           {searchQ && search.isFetching && !search.data ? (
             <ActivityIndicator className="py-4" />
+          ) : null}
+          {searchQ && search.isError && !search.data ? (
+            <Text muted className="px-6 py-2">
+              {session?.ended
+                ? 'Sign in again to search in this book.'
+                : 'Searching in a book needs your server, and it can’t be reached now.'}
+            </Text>
           ) : null}
           {searchQ && search.data ? (
             search.data.passages.length ? (

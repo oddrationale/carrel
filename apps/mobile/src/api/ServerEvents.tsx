@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { openEventStream } from '@/lib/sse';
+import { queryKeyOf } from '@/lib/query-key';
 import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
 
@@ -15,15 +16,15 @@ import { isActiveJob, useFirstTimeZone, useInvalidateLibrary } from './queries';
  * agent or another device changed. (Book pages also poll while a job runs, in case the stream is down.)
  */
 export function ServerEvents() {
-  const { session, client } = useSession();
+  const { session, client, phone } = useSession();
   const qc = useQueryClient();
-  const key = session?.serverUrl ?? 'signed-out';
+  const key = queryKeyOf(session);
   const invalidateLibrary = useInvalidateLibrary();
   const active = useForeground();
   useFirstTimeZone();
 
   useEffect(() => {
-    if (!session || !active) return;
+    if (!session || session.ended || !active) return;
     const invalidate = (k: string, extra?: unknown) =>
       void qc.invalidateQueries({ queryKey: extra === undefined ? [key, k] : [key, k, extra] });
 
@@ -63,8 +64,16 @@ export function ServerEvents() {
         onRefused: () => void client.me().catch(() => {}),
         // After a reconnect, catch up on anything missed.
         onOpen: () => {
+          // The server is there again: what waits on the phone can go, and downloads go on.
+          phone.wake();
           invalidate('book');
           invalidate('me');
+          // Pages that say the server can't be reached.
+          void qc.refetchQueries({
+            queryKey: [key],
+            type: 'active',
+            predicate: (q) => q.state.status === 'error' && q.state.fetchStatus === 'idle',
+          });
         },
       },
     );
@@ -72,7 +81,7 @@ export function ServerEvents() {
       clearTimeout(timer);
       stream.close();
     };
-  }, [session, active, client, qc, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [session, active, client, phone, qc, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return null;
 }

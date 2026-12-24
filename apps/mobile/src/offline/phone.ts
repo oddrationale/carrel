@@ -1,0 +1,236 @@
+import {
+  ApiError,
+  createPlaceKeeper,
+  createServerClock,
+  type BookDetail,
+  type CarrelClient,
+  type Progress,
+} from '@carrel/client';
+
+import type { Disk } from './disk';
+import {
+  booksOnPhone,
+  createDownloads,
+  finishRemovals,
+  removeBooks,
+  type Remote,
+} from './downloads';
+import { closable } from './disk';
+import {
+  createPlaceFile,
+  placesOnPhone,
+  removePlaces,
+  shareOut,
+  type PlacesBefore,
+} from './place-file';
+import { whyItFailed } from './why';
+
+type Asks = Pick<CarrelClient, 'book' | 'progress' | 'putProgress'>;
+
+export interface PhoneOptions {
+  disk: Disk;
+  /** Nobody: there is nothing, and it stays that way. */
+  userId: string | null;
+  before?: PlacesBefore;
+  /** A place can't be kept. */
+  onFull?: () => void;
+  now?: () => number;
+}
+
+export type Phone = ReturnType<typeof openPhone>;
+
+const safely = (run: () => void) => {
+  try {
+    run();
+  } catch {
+    // The next start tries again.
+  }
+};
+
+/**
+ * Everything on this phone that is one person's: their books, their places and what is still to be sent. It is
+ * made for them when they sign in, and closed when they leave or someone else signs in. Whatever waits for an
+ * answer holds on to the one it began with, and a closed one does nothing any more: it neither writes, nor
+ * removes, nor asks. So nothing here ever has to look up who is signed in now.
+ */
+export function openPhone({ disk, userId, before, onFull, now }: PhoneOptions) {
+  if (userId !== null) {
+    safely(() => finishRemovals(disk));
+    safely(() => void shareOut(disk, before));
+  }
+  const access = closable(disk);
+  if (userId === null) access.close();
+  const clock = createServerClock();
+  let server: { client: Asks; url: string } | null = null;
+
+  const placeFile = createPlaceFile(access.disk, userId ?? '', () => {
+    if (!access.closed) onFull?.();
+  });
+  const heardPlaces = (book: BookDetail) => {
+    for (const { progress } of book.editions) if (progress) placeFile.heard(progress);
+  };
+  const downloads = createDownloads({
+    disk,
+    person: userId,
+    why: whyItFailed,
+    onBook: heardPlaces,
+    ...(now ? { now } : {}),
+  });
+  /** Reading places on their way to the server. */
+  const places = createPlaceKeeper({
+    store: placeFile.store,
+    clock,
+    put: async (editionId, body) => {
+      if (!server) throw new Error('Not signed in');
+      return server.client.putProgress(editionId, body);
+    },
+    onSaved: (progress) => placeFile.heard(progress, true),
+  });
+
+  /** They were to be removed, and something couldn't be. */
+  let othersStay = false;
+
+  const close = () => {
+    if (access.closed) return;
+    // (An open book has its last move kept now.)
+    places.signedOut();
+    downloads.close();
+    access.close();
+    server = null;
+  };
+
+  return {
+    userId,
+    /** They have left, or someone else has signed in. */
+    get closed() {
+      return access.closed;
+    },
+    clock,
+    downloads,
+    places,
+    /** Without a server when they have to sign in again: what is here still opens. */
+    connect(next: { client: Asks; url: string; remote: Remote } | null) {
+      if (access.closed || userId === null) return;
+      // (Another server can have another time.)
+      if (next && server && server.url !== next.url) clock.reset();
+      if (next) server = next;
+      else if (server) server = { ...server, client: NOBODY };
+      downloads.connect(next?.remote ?? null);
+      if (places.person === userId) places.wake();
+      else places.signedIn(userId);
+    },
+    /** The connection may be back, or the app is on screen again. */
+    wake() {
+      if (access.closed) return;
+      places.wake();
+      downloads.wake();
+    },
+    /** Where they were last, as far as this phone knows. */
+    lastPlace: (editionId: string) => placeFile.last(editionId),
+    /** How many places wait for the server. */
+    get unsent() {
+      return placeFile.unsent;
+    },
+    /** Asks for a book. What is on the phone follows the answer. */
+    async book(client: Asks, id: string): Promise<BookDetail> {
+      let book: BookDetail;
+      try {
+        book = await client.book(id);
+      } catch (error) {
+        if (!access.closed && whyItFailed(error) === 'gone') downloads.gone(id);
+        throw error;
+      }
+      if (!access.closed) {
+        heardPlaces(book);
+        downloads.saw(book);
+      }
+      return book;
+    },
+    /** Where the server says to open it, after it got what was waiting here. Null when it hasn't been opened. */
+    lookUpPlace: (client: Asks, editionId: string): Promise<Progress | null> =>
+      places.lookUp(editionId, async () => {
+        if (access.closed) throw new Error('Someone else can be signed in by now.');
+        try {
+          const progress = await client.progress(editionId);
+          if (!access.closed && progress) placeFile.heard(progress);
+          return progress;
+        } catch (err) {
+          if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old')
+            return null;
+          throw err;
+        }
+      }),
+    /** The book with the places of this phone, where those are later than what the server said. */
+    withPlaces(book: BookDetail): BookDetail {
+      let changed = false;
+      const editions = book.editions.map((e) => {
+        const here = placeFile.last(e.id);
+        if (!here || (e.progress && Date.parse(e.progress.updatedAt) >= Date.parse(here.updatedAt)))
+          return e;
+        changed = true;
+        return { ...e, progress: here };
+      });
+      return changed ? { ...book, editions } : book;
+    },
+    /** What others who have signed in on this phone left here, in bytes. It waits for them. Null: nothing. */
+    leftByOthers(): number | null {
+      try {
+        const theirs = othersThan(disk, userId);
+        if (theirs.length) return theirs.reduce((n, { bytes }) => n + bytes, 0);
+      } catch {
+        // Not now.
+      }
+      return othersStay ? 0 : null;
+    },
+    /** Returns whether none of it can come back. */
+    removeOthers(): boolean {
+      if (access.closed) return false;
+      othersStay = true;
+      try {
+        // (What older apps kept for everyone together can have more of theirs.)
+        const all = shareOut(disk, before);
+        const others = new Set(othersThan(disk, userId).map((o) => o.person));
+        const gone = [...others].map((person) => removeAll(disk, person, before)).every(Boolean);
+        othersStay = !all || !gone;
+      } catch {
+        // It can be tried again.
+      }
+      return !othersStay;
+    },
+    /** For good: someone else signs in, or nobody. What is here waits for them. */
+    close,
+    /** They have signed out: nothing of theirs stays. Returns whether none of it can come back. */
+    signOut(): boolean {
+      places.forget();
+      close();
+      return userId === null || removeAll(disk, userId, before);
+    },
+  };
+}
+
+/** (The one who has to sign in again asks nothing.) */
+const NOBODY: Asks = {
+  book: () => Promise.reject(new Error('Not signed in')),
+  progress: () => Promise.reject(new Error('Not signed in')),
+  putProgress: () => Promise.reject(new Error('Not signed in')),
+};
+
+const othersThan = (disk: Disk, userId: string | null) =>
+  [...booksOnPhone(disk), ...placesOnPhone(disk)].filter((o) => o.person !== userId);
+
+/** The places first: those could be sent. */
+function removeAll(disk: Disk, person: string, before?: PlacesBefore): boolean {
+  let shared = false;
+  safely(() => void (shared = shareOut(disk, before)));
+  const placesGone = removePlaces(disk, person, shared);
+  // (A second time: a phone can be busy for a moment.)
+  for (let tries = 0; tries < 2; tries++) {
+    try {
+      removeBooks(disk, person);
+      return placesGone;
+    } catch {
+      // What was reached is marked, and goes at the next start.
+    }
+  }
+  return false;
+}

@@ -105,8 +105,7 @@ function why(e: unknown): string {
   return lostConnection(e) ? 'The connection didn’t come back.' : errorMessage(e);
 }
 const lostConnection = (e: unknown) =>
-  e instanceof ApiError &&
-  (e.status === 0 || e.status === 408 || (e.status !== 413 && e.code.startsWith('http_')));
+  e instanceof ApiError && (e.status === 0 || e.status === 408);
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

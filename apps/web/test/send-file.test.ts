@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, test } from 'vite-plus/test';
-import { ApiError } from '@carrel/client';
-import { keyOf, pace, sendFile, type Sent, type Wire } from '../src/lib/send-file';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
+import { API_LEVEL_HEADER, ApiError } from '@carrel/client';
+import { keyOf, overHttp, pace, sendFile, type Sent, type Wire } from '../src/lib/send-file';
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -119,14 +119,10 @@ describe('sending a file', () => {
     expect(await send(f, s.wire)).toBe('whole');
   });
 
-  test('it bears a proxy’s errors while the server restarts, but gives up in the end', async () => {
-    for (const status of [502, 503, 504, 404]) {
-      const s = serverWith({
-        trouble: (n) => (n < 5 ? { error: new ApiError(status, `http_${status}`, '') } : undefined),
-      });
-      const f = fileOf(2 * MB);
-      await same(f, s.content(await send(f, s.wire)));
-    }
+  test('it bears it when nothing answers while the server restarts, but gives up in the end', async () => {
+    const back = serverWith({ trouble: (n) => (n < 5 ? {} : undefined) });
+    const f = fileOf(2 * MB);
+    await same(f, back.content(await send(f, back.wire)));
     const s = serverWith({ trouble: () => ({}) });
     await expect(send(fileOf(2 * MB), s.wire)).rejects.toMatchObject({ status: 0 });
     // Several minutes of patience.
@@ -213,5 +209,54 @@ describe('sending a file', () => {
       return put(...a);
     };
     await expect(send(f, s.wire)).rejects.toMatchObject({ code: 'file_gone' });
+  });
+});
+
+describe('a request over HTTP', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** What a request comes to when it's answered with this. */
+  function putAnswered(status: number, text: string, carrels: boolean) {
+    vi.stubGlobal(
+      'XMLHttpRequest',
+      class {
+        upload = {};
+        status = status;
+        responseText = text;
+        onloadend = () => {};
+        open() {}
+        setRequestHeader() {}
+        getResponseHeader = (name: string) => (carrels && name === API_LEVEL_HEADER ? '1' : null);
+        send() {
+          this.onloadend();
+        }
+      },
+    );
+    const signal = new AbortController().signal;
+    return overHttp.put({ id: 'u', at: 0 }, new Blob(['x']), () => {}, signal);
+  }
+  const refusal = (code: string) => JSON.stringify({ error: { code, message: 'No.' } });
+
+  test('takes what the server says', async () => {
+    await expect(putAnswered(200, '{"id":"u"}', true)).resolves.toEqual({ id: 'u' });
+    for (const [status, code] of [
+      [401, 'unauthorized'],
+      [404, 'not_found'],
+      [413, 'too_large'],
+    ] as const)
+      await expect(putAnswered(status, refusal(code), true)).rejects.toMatchObject({
+        status,
+        code,
+      });
+  });
+
+  test('takes nothing from what is in between, but for how much it lets through', async () => {
+    for (const status of [200, 401, 403, 404, 502, 503])
+      for (const text of ['<html>', '{"id":"u"}', refusal('not_found')])
+        await expect(putAnswered(status, text, false)).rejects.toMatchObject({
+          status: 0,
+          code: 'network_error',
+        });
+    await expect(putAnswered(413, '<html>', false)).rejects.toMatchObject({ code: 'http_413' });
   });
 });

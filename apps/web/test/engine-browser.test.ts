@@ -55,6 +55,7 @@ test('a real media element recovers from an offline seek to another part', async
               const start = Number(req.headers.range?.match(/^bytes=(\d+)-/)?.[1] ?? 0);
               const part = wave.subarray(start);
               res.writeHead(req.headers.range ? 206 : 200, {
+                [API_LEVEL_HEADER]: String(API_LEVEL),
                 'Accept-Ranges': 'bytes',
                 'Cache-Control': 'no-store',
                 'Content-Type': 'audio/wav',

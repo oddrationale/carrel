@@ -4,6 +4,7 @@
  * it asks how far the server got and goes on from there.
  */
 import type { UploadProgress } from '@carrel/shared';
+import { API_LEVEL_HEADER } from '@carrel/client';
 import { api, ApiError } from './api';
 
 const KB = 1024;
@@ -51,13 +52,11 @@ function learn(moved: number, ms: number, failed: boolean) {
   pace.bytes = Math.round(Math.max(LEAST, Math.min(tenSeconds, limit, pace.most)));
 }
 
-/** Not from Carrel but from what is in front of it, such as a proxy while the server restarts. */
-const fromProxy = (e: ApiError) => e.code.startsWith('http_');
-
 /** Whether the same request can go better in a while. */
 function passes(e: unknown): boolean {
   if (!(e instanceof ApiError)) return false;
-  if (e.status === 413 && fromProxy(e) && pace.most > LEAST) {
+  // Too large for what is in front of Carrel, such as a proxy.
+  if (e.code === 'http_413' && pace.most > LEAST) {
     pace.most = Math.max(LEAST, Math.min(pace.bytes, pace.most) / 4);
     pace.bytes = Math.min(pace.bytes, pace.most);
     return true;
@@ -65,7 +64,6 @@ function passes(e: unknown): boolean {
   return (
     [0, 408, 425].includes(e.status) ||
     ['wrong_offset', 'not_complete', 'upload_failed'].includes(e.code) ||
-    (e.status === 404 && fromProxy(e)) ||
     (e.status >= 500 && e.code !== 'disk_full')
   );
 }
@@ -195,12 +193,15 @@ export const overHttp: Wire = {
         } catch {
           /* not from Carrel */
         }
-        if (x.status >= 200 && x.status < 300 && body?.id) return resolve(body);
-        const { code, message } = body?.error ?? {};
+        // Without this header it is from something in between, and that is no answer. But a proxy knows its own limit.
+        const carrel = x.getResponseHeader(API_LEVEL_HEADER) !== null;
+        if (!carrel && x.status !== 413) return reject(new ApiError(0, 'network_error', ''));
+        if (carrel && x.status >= 200 && x.status < 300 && body?.id) return resolve(body);
+        const { code, message } = (carrel && body?.error) || {};
         reject(
           new ApiError(
             x.status,
-            code ?? (x.status ? `http_${x.status}` : 'network_error'),
+            code ?? `http_${x.status}`,
             message ?? (x.status === 413 ? 'That file is larger than this server accepts.' : ''),
           ),
         );

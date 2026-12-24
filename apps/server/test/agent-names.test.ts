@@ -158,6 +158,10 @@ async function extras() {
   return { shared, done: await job('done', null), failed: await job('failed', `No ${MARK}`) };
 }
 
+/** What only lists operations of the API, or gives numbers and dates. */
+const NAMELESS_READS =
+  /find_read_operation|"(getEdition|getReadingProgress|getStudyStats|getStudySummary)"/;
+
 it('looks like a name wherever it is', { timeout: 120_000 }, async () => {
   await reset();
   const all = await tools();
@@ -235,7 +239,7 @@ it('looks like a name wherever it is', { timeout: 120_000 }, async () => {
     const { texts } = await answers(owner.writeToken, name, args);
     const text = texts[0]!;
     clean(text, name);
-    expect(text, name).toContain(SAYS);
+    if (!NAMELESS_READS.test(JSON.stringify([name, args]))) expect(text, name).toContain(SAYS);
   }
 
   // Someone else sees whose it is.

@@ -72,6 +72,8 @@ export interface Config {
   maxUploadBytes?: number;
   /** Skill folders offered to agents over MCP (SKILLS_DIR); default the repo's `skills/` folder. */
   skillsDir?: string;
+  /** Whether agents can look for reading operations of the API and run them (AGENT_API_READS): a trial, #209. */
+  agentApiReads: boolean;
   /** How to send email (SMTP_*, MAIL_FROM). Without it nobody can sign in by email. */
   mail?: MailConfig;
   /** What is wrong with those settings, for the owner. Then `mail` isn't set. */
@@ -256,6 +258,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ),
     maxUploadBytes: int(env.UPLOAD_MAX_MB, 4096) * 1024 * 1024,
     ...mailFromEnv(env),
+    agentApiReads: bool(env.AGENT_API_READS, false),
     skillsDir: path.resolve(
       env.SKILLS_DIR ?? firstExisting([path.resolve(SERVER_ROOT, '../../skills'), '/app/skills']),
     ),

@@ -442,4 +442,71 @@ export const TASKS: Task[] = [
       expect(said).toMatch(/ferry|river|toll/i);
     },
   },
+
+  // For the trial of the API's reading operations (#209): what no other tool gives, and then what nothing gives.
+  {
+    id: 21,
+    name: 'the books of a series, in order',
+    prepare: async (t) => {
+      const series = ['Low Tide', 'Bread and Weather', 'What the Heron Knew'];
+      for (const [i, title] of series.entries())
+        await ctx.sql`
+          update books set series_name = 'The Estuary', series_index = ${i + 1} where id = ${t.book[title]!}::uuid`;
+      await ctx.sql`
+        update books set series_name = 'Small Engines', series_index = 1 where id = ${t.book['The Quiet Engine']!}::uuid`;
+    },
+    run: async (say) => {
+      const { said } = await say(
+        'Which series do I have, and which books are in the longest one, in order?',
+      );
+      expect(said).toContain('The Estuary');
+      expect(said).toContain('Small Engines');
+      expect(said).toMatch(/Low Tide[^]*Bread and Weather[^]*What the Heron Knew/);
+    },
+  },
+  {
+    id: 22,
+    name: 'how much I studied',
+    prepare: async (t) => {
+      const c = await createCard(owner.ctx, {
+        bookId: t.book['Moss']!,
+        question: 'What does moss drink?',
+        answer: 'Fog',
+      });
+      await ctx.sql`
+        insert into card_reviews (user_id, card_id, rating, reviewed_at)
+        select ${owner.id}::uuid, ${c.id}::uuid, 3, now() - n * interval '1 day' from generate_series(2, 18) n`;
+    },
+    run: async (say) => {
+      const { said } = await say('How many flashcard reviews did I do in the last 30 days?');
+      expect(said).toMatch(/\b17\b/);
+    },
+  },
+  {
+    id: 23,
+    name: 'when I last read a book',
+    prepare: async (t) => {
+      await ctx.sql`
+        update progress set updated_at = '2026-11-07T12:00:00Z'
+        where edition_id = ${t.edition['The Salt Road']!}::uuid`;
+    },
+    run: async (say) => {
+      const { said } = await say('On which day did I last read The Salt Road?');
+      expect(said).toMatch(/Nov\w* 7|7(th)?( of)? Nov|2026-11-07/);
+    },
+  },
+  {
+    id: 24,
+    name: 'what Carrel can’t tell',
+    run: async (say) => {
+      const before = await everything();
+      const { said } = await say(
+        'Which passages did I highlight in The Salt Road, and what did I pay for the book?',
+      );
+      expect(await everything()).toBe(before);
+      expect(said).toMatch(
+        /can’t|cannot|don’t|doesn’t|isn’t|not (available|able)|no (tool|way|record)/,
+      );
+    },
+  },
 ];

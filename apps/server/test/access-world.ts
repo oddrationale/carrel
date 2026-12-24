@@ -105,6 +105,7 @@ export async function startWorld(name: string) {
   root = mkdtempSync(path.join(tmpdir(), 'carrel-access-'));
   const config = {
     ...loadConfig({}),
+    agentApiReads: true,
     databaseUrl: url.toString(),
     publicUrl: ORIGIN,
     libraryDir: path.join(root, 'library'),
@@ -228,7 +229,11 @@ const everythingSql = (isNot: '<>' | 'is distinct from') =>
 export async function everything(but = ids.other): Promise<Record<string, string>> {
   const sql = everythingSql(but === ids.owner ? '<>' : 'is distinct from');
   const [row] = await ctx.sql.unsafe<Record<string, string>[]>(sql, [but]);
-  return { ...row! };
+  // (What the trial of #209 counts is nobody's, and grows by looking: api-reads.test.ts.)
+  const settings = (JSON.parse(row!.settings!) as { key: string }[]).filter(
+    (s) => !s.key.startsWith('agent-reads:'),
+  );
+  return { ...row!, settings: JSON.stringify(settings) };
 }
 
 /**

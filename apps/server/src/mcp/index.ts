@@ -18,6 +18,7 @@ import { callerKey } from '../api/auth.js';
 import type { AppEnv } from '../api/common.js';
 import { clientName } from './format.js';
 import { registerBookTools } from './book-tools.js';
+import { registerApiReads } from './api-reads/tools.js';
 import { registerReadTools } from './read-tools.js';
 import { registerSharingTools } from './sharing-tools.js';
 import { registerWriteTools } from './write-tools.js';
@@ -121,6 +122,7 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
       registerWriteTools(env);
       registerBookTools(env);
       registerSharingTools(env);
+      registerApiReads(env);
       return server;
     },
     {

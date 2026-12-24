@@ -19,8 +19,8 @@ import {
   StatusResponse,
 } from '@carrel/shared';
 import { timingSafeEqual } from 'node:crypto';
-import { forPerson, type AppCtx } from '../services/context.js';
-import { ANYONE, IN_APP, neededFor, route } from './needs.js';
+import { forPerson, type AppCtx, type PersonCtx } from '../services/context.js';
+import { ANYONE, IN_APP, neededFor, route, type Needs } from './needs.js';
 import { hashPassword, hashToken, RateLimiter, verifyPassword } from '../lib/auth.js';
 import { addressKey, clientAddress } from '../lib/client-address.js';
 import { knownBrowser, newBrowserKey } from '../lib/known-browser.js';
@@ -42,7 +42,12 @@ import {
   type AppEnv,
   type AuthUser,
 } from './common.js';
-import { checkAccessToken, checkLink, TOKEN_PREFIX } from '../services/tokens.js';
+import {
+  checkAccessToken,
+  checkLink,
+  TOKEN_PREFIX,
+  type TokenIdentity,
+} from '../services/tokens.js';
 import {
   changePassword,
   checkSession,
@@ -96,6 +101,43 @@ export function onlyOwnPages(app: AppCtx, c: Context) {
     );
 }
 
+function checkRole(needs: Needs, user: Pick<Person, 'role'>) {
+  if (needs.who === 'owner' && user.role !== 'owner')
+    throw forbidden('Only the person who runs this server can do this.');
+}
+
+function checkToken(needs: Needs, who: TokenIdentity) {
+  if (needs.token === 'never') throw forbidden('Access tokens can’t do this. Use the Carrel app.');
+  if (needs.token === 'write' && who.scope !== 'write')
+    throw forbidden('This access token can only read. Make one that can also change things.');
+}
+
+/**
+ * The same for an agent that is connected already and runs an operation through a tool (mcp/api-reads): who it is
+ * comes with the request inside this process, never from its headers.
+ */
+export const connectedAgent: MiddlewareHandler<
+  AppEnv & { Bindings: { agent: ConnectedAgent } }
+> = async (c, next) => {
+  const { ctx, who } = c.env.agent;
+  const { needs } = neededFor(c);
+  // (Whatever the list of operations says. The others have tools that ask first, or are for people.)
+  if (c.req.method !== 'GET' || needs.who !== 'person' || needs.token !== 'read')
+    throw forbidden('Agents can only run what reads the library.');
+  checkToken(needs, who);
+  checkRole(needs, who.user);
+  const { id, name, email, role } = who.user;
+  c.set('user', { id, name, email, role });
+  c.set('accessToken', who);
+  c.set('ctx', ctx);
+  c.set('credential', { kind: 'token', id: who.tokenId });
+  await next();
+};
+export interface ConnectedAgent {
+  ctx: PersonCtx;
+  who: TokenIdentity;
+}
+
 /** `inUse` learns where signed-in devices are. */
 export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareHandler<AppEnv> {
   const badTokens = new RateLimiter(30, 60_000);
@@ -103,8 +145,7 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
     const { needs, pattern } = neededFor(c);
     if (needs.who === 'anyone') return next();
     const go = (user: Person, credential: Credential) => {
-      if (needs.who === 'owner' && user.role !== 'owner')
-        throw forbidden('Only the person who runs this server can do this.');
+      checkRole(needs, user);
       c.set('user', { id: user.id, name: user.name, email: user.email, role: user.role });
       const agent = c.get('accessToken');
       c.set(
@@ -160,10 +201,7 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
           throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait a minute.');
         throw unauthorized('This access token isn’t valid. It may have been revoked.');
       }
-      if (needs.token === 'never')
-        throw forbidden('Access tokens can’t do this. Use the Carrel app.');
-      if (needs.token === 'write' && who.scope !== 'write')
-        throw forbidden('This access token can only read. Make one that can also change things.');
+      checkToken(needs, who);
       c.set('accessToken', who);
       return go(who.user, { kind: 'token', id: who.tokenId });
     }

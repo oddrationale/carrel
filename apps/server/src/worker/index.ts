@@ -32,6 +32,7 @@ import {
   uncountRunningJobs,
 } from '../services/library-jobs.js';
 import { pruneActivity } from '../services/tokens.js';
+import { pruneCounts } from '../services/agent-reads.js';
 import { pruneOAuth } from '../services/oauth.js';
 import { pruneSignIn } from '../services/sign-in.js';
 import { finishFolderMoves } from '../services/library.js';
@@ -365,6 +366,7 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
       // Uploads that were never added to a book.
       await cleanupUploads(asSystem(app, 'clean-up'));
       await pruneActivity(asSystem(app, 'clean-up'));
+      await pruneCounts(asSystem(app, 'clean-up'));
       await pruneOAuth(asSystem(app, 'clean-up'));
       await pruneSignIn(asSystem(app, 'clean-up'));
     },

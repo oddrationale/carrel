@@ -4,6 +4,7 @@
  * `restore <file|latest> [--force]` replaces the database with a backup (stop the server and worker first).
  * `sign-in-link [email]` prints a link and a code that sign someone in once, for when they can't otherwise.
  * `passwords-on` turns passwords on again, after the owner turned them off.
+ * `agent-reads` shows which operations of the API agents ran, and what they looked for and didn't find.
  */
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -15,6 +16,7 @@ import { EventHub } from './lib/events.js';
 import { log } from './lib/log.js';
 import type { AppCtx } from './services/context.js';
 import { asSystem } from './services/system-viewer.js';
+import { readCounts } from './services/agent-reads.js';
 import { createApp } from './api/app.js';
 import { startWorker } from './worker/index.js';
 import { closeParser } from './worker/parse.js';
@@ -134,6 +136,21 @@ async function turnPasswordsOn() {
   }
 }
 
+/** For deciding about the trial (#209). */
+async function agentReads() {
+  const database = connect(config.databaseUrl, { max: 1 });
+  try {
+    const { ran, missed } = await readCounts(asSystem({ sql: database.sql, config }, 'clean-up'));
+    const lines = (some: { what: string; n: number }[]) =>
+      some.map((r) => `  ${String(r.n).padStart(5)}  ${r.what}`).join('\n') || '  Nothing yet.';
+    console.log(
+      `\nOperations that agents ran:\n${lines(ran)}\n\nWhat they looked for and didn’t find, by word:\n${lines(missed)}\n`,
+    );
+  } finally {
+    await database.close();
+  }
+}
+
 /** What the owner should know about email: in the log, as in Settings. */
 async function checkMail(ctx: AppCtx) {
   if (config.mailProblem) log.warn(config.mailProblem);
@@ -157,10 +174,11 @@ async function main() {
   if (process.argv[2] === 'storage-to-disk') return storageToDisk();
   if (process.argv[2] === 'sign-in-link') return signInLink(process.argv[3]);
   if (process.argv[2] === 'passwords-on') return turnPasswordsOn();
+  if (process.argv[2] === 'agent-reads') return agentReads();
   const role = (process.argv[2] ?? 'server') as Role;
   if (!['server', 'worker', 'all'].includes(role)) {
     console.error(
-      `Unknown role "${role}". Use: server | worker | all | restore | storage-to-disk | sign-in-link | passwords-on`,
+      `Unknown role "${role}". Use: server | worker | all | restore | storage-to-disk | sign-in-link | passwords-on | agent-reads`,
     );
     process.exit(2);
   }

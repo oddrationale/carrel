@@ -16,6 +16,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { afterAll, beforeAll, describe, it } from 'vite-plus/test';
+import { loadConfig } from '../src/config.js';
 import { app, ctx, owner, reset, startWorld, stopWorld } from './access-world.js';
 import { fillTrial, type Trial } from './agent-trial-library.js';
 import { TASKS, type Task, type Turn } from './agent-trial-tasks.js';
@@ -36,6 +37,8 @@ describe.skipIf(!WHICH.length)('an agent', () => {
   let trial: Trial;
   beforeAll(async () => {
     await startWorld('trial');
+    // (To compare: the trial of #209 is off here as on a server, unless AGENT_API_READS=true.)
+    ctx.config.agentApiReads = loadConfig().agentApiReads;
     home = mkdtempSync(path.join(tmpdir(), 'agent-trial-'));
     mkdirSync(OUT, { recursive: true });
     server = serve({ fetch: nobodyClicks, port: 0, hostname: '127.0.0.1' });

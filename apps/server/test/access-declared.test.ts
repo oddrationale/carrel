@@ -10,6 +10,7 @@ import { McpServer, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { toolNeeds, type ToolEnv } from '../src/mcp/env.js';
+import { registerAccountTools } from '../src/mcp/account-tools.js';
 import { registerBookTools } from '../src/mcp/book-tools.js';
 import { registerReadTools } from '../src/mcp/read-tools.js';
 import { registerSharingTools } from '../src/mcp/sharing-tools.js';
@@ -122,6 +123,7 @@ describe('agent tools', () => {
     registerBookTools(env);
     registerSharingTools(env);
     registerStudyTools(env);
+    registerAccountTools(env);
     return seen;
   };
   const names = (role: 'owner' | 'member', scope: 'read' | 'write') =>
@@ -157,7 +159,9 @@ describe('agent tools', () => {
     }
     // Read only says “your books, notes, shelves and cards”. What else there is to look at takes Full access.
     expect(kinds.looks.filter((n) => toolNeeds.get(n)!.token === 'write').sort()).toEqual([
+      'account_overview',
       'list_needs_a_look',
+      'list_recent_changes',
       'list_trash',
     ]);
     // By the specification, “not destructive” means that it only adds. A tool that changes, moves or takes away
@@ -200,6 +204,7 @@ describe('agent tools', () => {
       'update_book',
       'update_card',
       'update_edition',
+      'update_settings',
     ]);
   });
 });
@@ -221,6 +226,7 @@ describe('agent tools that can’t be undone or that others notice', () => {
       registerBookTools,
       registerSharingTools,
       registerStudyTools,
+      registerAccountTools,
     ])
       register(env(seen));
     const asks = [...seen].filter(([, s]) => s._meta?.['anthropic/requiresUserInteraction']);

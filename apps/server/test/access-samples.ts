@@ -430,6 +430,10 @@ export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
     other: 'error',
   }),
   set_place: (l) => ({ args: { edition_id: l.ebook, percent: 50 }, other: 'error' }),
+  account_overview: () => ({ args: {}, other: 'nothing' }),
+  list_recent_changes: () => ({ args: {}, other: 'nothing' }),
+  // (What everyone starts with, so it changes nothing for someone else.)
+  update_settings: () => ({ args: { new_cards_per_day: 20 }, other: 'nothing' }),
   scan_library: () => ({ args: {}, other: 'error' }),
   back_up: () => ({ args: {}, other: 'error' }),
 };

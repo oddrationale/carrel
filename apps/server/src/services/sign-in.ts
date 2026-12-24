@@ -84,8 +84,8 @@ export async function createSession(
   return made.count ? token : null;
 }
 
-/** Where someone is signed in: this device first, then the last used. */
-export async function listDevices(ctx: PersonCtx, current: string): Promise<Device[]> {
+/** Where someone is signed in: this device first (an agent has none), then the last used. */
+export async function listDevices(ctx: PersonCtx, current?: string): Promise<Device[]> {
   const rows = await ctx.sql<
     {
       id: string;
@@ -97,7 +97,7 @@ export async function listDevices(ctx: PersonCtx, current: string): Promise<Devi
   >`
     select id, device_name, kind, created_at, last_seen_at from sessions
     where user_id = ${ctx.viewer.userId}::uuid and ${unexpired(ctx)}
-    order by id = ${current}::uuid desc, last_seen_at desc`;
+    order by id = ${current ?? null}::uuid desc, last_seen_at desc`;
   return rows.map((r) => ({
     id: r.id,
     name: r.device_name || (r.kind === 'web' ? 'A browser' : 'A phone'),

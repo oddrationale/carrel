@@ -218,6 +218,24 @@ describe('where they were last in each book', () => {
     expect(shown()).toEqual(['moby 0.1']);
   });
 
+  it('is still of its book when the download it was reached in goes, also when nobody asked for that book since', async () => {
+    await phone.book(server.remote, 'moby');
+    await askNow();
+    phone.downloads.download(server.books.get('moby')!, 'moby-e');
+    await pass(5000);
+    expect(phone.downloads.copy('moby-e')).not.toBeNull();
+    server.down = offline;
+    start();
+    read('moby-e', 0.3);
+    expect(shown()).toEqual(['moby 0.3']);
+    phone.downloads.remove('moby-e');
+    expect(phone.downloads.books()).toEqual([]);
+    expect(shown()).toEqual(['moby 0.3']);
+    start();
+    expect(phone.unsent).toBe(1);
+    expect(shown()).toEqual(['moby 0.3']);
+  });
+
   it('is the same object until something changes', async () => {
     elsewhere('moby-e', 0.2);
     await askNow();
@@ -244,13 +262,32 @@ describe('a book that was finished', () => {
     expect(shown()).toEqual(['moby 1 finished']);
   });
 
-  it('is begun again when they go on in it here', async () => {
+  it('stays finished when the other kind may have been finished too, until the server says', async () => {
+    // (This phone has never heard of the place in the audiobook.)
+    elsewhere('moby-a', 1);
+    await pass();
     elsewhere('moby-e', 1);
     await pass();
     await askNow();
     server.down = offline;
     read('moby-e', 0.1);
+    expect(shown()).toEqual(['moby 0.1 finished']);
+    saved.delete('moby-a');
+    server.down = null;
+    phone.wake();
+    await pass(60_000);
+    await askNow();
     expect(shown()).toEqual(['moby 0.1']);
+  });
+
+  it('is begun again when they go on in its only file here', async () => {
+    await phone.book(server.remote, 'typee');
+    elsewhere('typee-e', 1);
+    await pass();
+    await askNow();
+    server.down = offline;
+    read('typee-e', 0.1);
+    expect(shown()).toEqual(['typee 0.1']);
   });
 
   it('stays finished when it may be another of its ebooks that they go on in', async () => {

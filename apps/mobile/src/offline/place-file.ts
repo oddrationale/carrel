@@ -37,7 +37,7 @@ export interface InBook {
   kind: Edition['kind'];
   /** Whether a place in it is a place in the book (`editionsThatCount`). */
   counts: boolean;
-  /** No other of those is of its kind. */
+  /** It is the only one of those: whoever finished the book, finished this. */
   alone: boolean;
 }
 const same = (a: InBook, b: InBook) =>
@@ -48,8 +48,7 @@ export function inBook({ id, editions }: BookDetail): [editionId: string, InBook
   const count = editionsThatCount(editions);
   return editions.map((e) => {
     const counts = count.includes(e);
-    const alone = counts && count.every((o) => o === e || o.kind !== e.kind);
-    return [e.id, { bookId: id, kind: e.kind, counts, alone }];
+    return [e.id, { bookId: id, kind: e.kind, counts, alone: counts && count.length === 1 }];
   });
 }
 
@@ -75,7 +74,7 @@ export function createPlaceFile(disk: Disk, person: string, onFull?: () => void)
   let told = false;
   /** Goes up with every change. */
   let revision = 0;
-  /** The books that were asked for since the start. */
+  /** The books that were asked for since the start, or are on the phone. */
   const books = new Map<string, InBook>();
   const bookOf = (editionId: string) => books.get(editionId) ?? places.of?.[editionId];
 
@@ -163,7 +162,7 @@ export function createPlaceFile(disk: Disk, person: string, onFull?: () => void)
       setLast(p, progress);
       save();
     },
-    /** A book was asked for: which book the places in its editions are in. */
+    /** What is known of a book now: that the places in its editions are in it. Kept when its download goes. */
     know(book: BookDetail) {
       const p = load();
       let news = false;

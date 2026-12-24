@@ -131,16 +131,12 @@ export function placesInBooks(
       places.set(bookId, { ...theirs, finished: theirs.finished || finishedHere });
       continue;
     }
-    // The server says that they had finished it, not in which file. That stays so, unless it is sure that they have
-    // gone on from here in that one.
-    const inAnother = mine.some((p) => !isNew(p) && finishedAt(p.progress.fraction));
-    const wentOn =
-      !!theirs &&
-      finishedAt(theirs.fraction) &&
-      news.some((p) => p.alone && p.kind === theirs.kind);
+    // The server says that they had finished it, not in which file. That stays so until it says otherwise, unless no
+    // other file can have been the one.
+    const wentOn = last.alone && mine.length === 1 && last.kind === theirs?.kind;
     const { fraction, label, updatedAt } = last.progress;
     const place: BookProgressSummary = { kind: last.kind, fraction, label, updatedAt };
-    const finished = finishedHere || (!!theirs?.finished && (inAnother || !wentOn));
+    const finished = finishedHere || (!!theirs?.finished && !wentOn);
     places.set(bookId, { ...place, finished });
   }
   return places;

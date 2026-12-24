@@ -32,7 +32,6 @@ import {
 } from './library-view';
 import {
   createPlaceFile,
-  inBook,
   placesOnPhone,
   removePlaces,
   shareOut,
@@ -108,6 +107,11 @@ export function openPhone({
     onBook: heardPlaces,
     ...(now ? { now } : {}),
   });
+  /** Before one of them is removed: places in it stay, and still are in that book then. */
+  const knowDownloads = () => {
+    for (const book of downloads.books()) placeFile.know(book);
+  };
+  knowDownloads();
   const catalog = createCatalog({
     store: createCatalogFile(access.disk, userId ?? ''),
     isClosed: () => access.closed,
@@ -224,6 +228,8 @@ export function openPhone({
       if (access.closed) return;
       places.wake();
       downloads.wake();
+      // (Those that couldn't be read before.)
+      knowDownloads();
       catalog.refresh();
     },
     /** Where they were last, as far as this phone knows. */
@@ -289,16 +295,14 @@ export function openPhone({
     placesOfBooks(): ReadonlyMap<string, PlaceInBook> | null {
       const { now: answer } = told;
       if (!answer) return null;
-      const books = downloads.books();
-      // (Not how far a download is: that changes all the time.)
-      const by = [answer, placeFile.revision, ...books];
+      // (Not the downloads: how far one is changes all the time.)
+      const by = [answer, placeFile.revision];
       if (ofBooks?.by.length === by.length && by.every((x, i) => x === ofBooks!.by[i]))
         return ofBooks.places;
-      const here = new Map(books.flatMap(inBook));
       const waiting = placeFile.waiting();
       const mine = placeFile.all.flatMap((progress): PlaceFromHere[] => {
         const { editionId } = progress;
-        const book = here.get(editionId) ?? placeFile.bookOf(editionId);
+        const book = placeFile.bookOf(editionId);
         if (!book?.counts) return [];
         const { bookId, kind, alone } = book;
         return [{ bookId, kind, alone, progress, unsent: waiting.has(editionId) }];

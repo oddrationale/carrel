@@ -78,9 +78,9 @@ export function registerSharingTools(env: ToolEnv) {
     {
       title: 'Change who sees an edition',
       description:
-        'Change who sees a file that someone added to a shared book. For a file the user added to someone else’s book: share (everyone who sees the book sees it, and can read, listen to and download it) or keep (only the user sees it again). ' +
-        'For a file that someone else added to the user’s book: hide (nobody sees it but the user and whoever added it) or show (everyone again). Each can be undone with its opposite, but for showing a hidden file of the user’s own: one that an agent added before they were asked, or whose adder has left the server. ' +
-        'What came with a book is shared when the book is: use set_book_sharing. ' +
+        'Change who sees one file on a shared book. For a file the user added to someone else’s book: share (everyone who sees the book sees it, and can read, listen to and download it) or keep (only the user sees it again). ' +
+        'For a file on a book the user shares, their own or one that someone added: hide (only the user sees it, and whoever added it) or show (everyone here). Each can be undone with its opposite. A book keeps at least one of the user’s own files that others can open. ' +
+        'To share a book, or stop: set_book_sharing. ' +
         callFirst,
       input: z.object({
         edition_id: uuid.describe('An edition_id from get_book'),
@@ -101,7 +101,7 @@ export function registerSharingTools(env: ToolEnv) {
         throw badRequest(
           can
             ? `Who sees this file can only be changed with ${can}: ${e.yours ? 'the user added it to someone else’s book' : 'someone else added it to the user’s book'}.`
-            : 'The user can’t change who sees this file by itself. It came with the book, or it isn’t theirs on a book that isn’t theirs.',
+            : 'The user can’t change who sees this file by itself: they don’t share the book, or it isn’t theirs on someone else’s.',
         );
       const how = { mark: a.code };
       const did = await (
@@ -113,18 +113,13 @@ export function registerSharingTools(env: ToolEnv) {
       });
       // (Someone else did it since.)
       if (did.already) return 'It’s like that already.';
-      const again = did.undo.how === 'opposite';
       return [
         did.operation === 'setEditionSharing' && did.hiddenBy !== undefined
           ? `${quoted(did.hiddenBy)} sees it now. Nobody else does until they show it.`
           : did.operation === 'setEditionHidden' && !did.hidden && did.seenBy === 'you'
             ? 'It isn’t hidden any more, but only the user sees it for now: they don’t share the book. When they do, everyone here sees it too.'
-            : again
-              ? EDITION_SHARING[a.to].done
-              : 'Everyone here sees it now.',
-        again
-          ? `To undo it: set_edition_sharing with to: ${UNDO[a.to]}.`
-          : 'It can’t be hidden by itself again.',
+            : EDITION_SHARING[a.to].done,
+        `To undo it: set_edition_sharing with to: ${UNDO[a.to]}.`,
       ].join(' ');
     },
   );

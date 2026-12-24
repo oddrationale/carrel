@@ -293,6 +293,12 @@ export function registerBookTools(env: ToolEnv) {
       input: z.object({
         item_id: uuid.describe('An item_id from list_needs_a_look'),
         as: z.enum(['same_book', 'leave_as_is']),
+        share_with_everyone: z
+          .boolean()
+          .default(false)
+          .describe(
+            'Only when the book it joins is shared, and the user wants everyone here to get what only they could see',
+          ),
         code: agreedCode,
       }),
       // (Again, it says there is no such item.)
@@ -311,14 +317,17 @@ export function registerBookTools(env: ToolEnv) {
       const [from, into] = await summariesByIds(ctx, [n.bookId, n.candidateBookId]);
       if (!from || !into) throw notFound('One of the two books isn’t in the library any more.');
       let shelves: string[] = [];
-      await resolveNeedsLook(ctx, n.id, 'merge', async (now) => {
-        const j = await askAboutJoining(now, [from.id], into.id, a.as);
-        shelves = j.shelves;
-        if (j.question)
-          mustAgree(env, 'settle_needs_a_look', a.code, {
-            ...j.question,
-            about: [n.id, j.question.about],
-          });
+      await resolveNeedsLook(ctx, n.id, 'merge', {
+        share: a.share_with_everyone,
+        check: async (now) => {
+          const j = await askAboutJoining(now, [from.id], into.id, a.as, a.share_with_everyone);
+          shelves = j.shelves;
+          if (j.question)
+            mustAgree(env, 'settle_needs_a_look', a.code, {
+              ...j.question,
+              about: [n.id, j.question.about],
+            });
+        },
       });
       await noteChange(
         env,

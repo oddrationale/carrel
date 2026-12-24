@@ -558,6 +558,8 @@ interface KnownFile {
   mtime_ms: number;
   sha256: string | null;
   status: string;
+  /** The edition it was added to */
+  edition_id: string | null;
   /** The book it was added to has no cover */
   lacks_cover: boolean;
 }
@@ -565,7 +567,7 @@ interface KnownFile {
 /** What earlier scans noted of these files, as far as it counts for this person. */
 async function knownFiles(sql: postgres.Sql, userId: string, paths: string[]) {
   const rows = await sql<KnownFile[]>`
-    select f.path, f.size_bytes, f.mtime_ms, f.sha256, f.status,
+    select f.path, f.size_bytes, f.mtime_ms, f.sha256, f.status, f.edition_id,
       exists (select 1 from editions e join books b on b.id = e.book_id
               where e.id = f.edition_id and b.cover_path is null and b.deleted_at is null) as lacks_cover
     from source_files f where f.path = any(${paths})
@@ -729,6 +731,7 @@ export async function importUnit(
       sourcePath: unit.path,
       name: displayName,
       provenance: { madeBy: 'import' },
+      follows: known.map((k) => k.edition_id).filter((id) => id !== null),
     });
     await recordSourceFiles(sql, unit, source.id, 'imported', shas, added.editionId);
     return { outcome: 'imported', added };
@@ -761,8 +764,8 @@ export interface NewUnit {
   name: string;
   provenance: StoredProvenance;
   editionId?: string;
-  /** An agent adds it, and the person wasn't asked whether others may see it: see `hiddenAtFirst` in access.ts */
-  unasked?: boolean | undefined;
+  /** What the same file in a source folder was before: see `hiddenAtFirst` in access.ts */
+  follows?: string[];
 }
 
 /**
@@ -892,7 +895,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
           select 1 from books where id = ${bookId}::uuid and folder = ${folderRel} and deleted_at is null for key share`;
         if (!now) throw new Error('The book this file belongs to was moved or removed.');
         const [e] = await q<{ hidden: boolean }[]>`
-          select ${hiddenAtFirst({ ...ctx, sql: q }, bookId, !!n.unasked)} is not null as hidden`;
+          select ${hiddenAtFirst({ ...ctx, sql: q }, bookId, false, n.follows)} is not null as hidden`;
         hidden = e!.hidden;
         // Fill gaps on the existing book from this edition, unless others don't see that.
         if (!hidden)

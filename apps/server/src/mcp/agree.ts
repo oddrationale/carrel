@@ -158,20 +158,23 @@ export async function askAboutJoining(
   fromIds: string[],
   intoId: string,
   as: string,
+  /** Let everyone see what only the user saw, when the book they join is shared */
+  share = false,
 ): Promise<Joining> {
-  const about = [as, ...(await stateOfBooks(now, [intoId, ...fromIds]))];
+  const about = [as, share, ...(await stateOfBooks(now, [intoId, ...fromIds]))];
   const [into] = await summariesByIds(now, [intoId]);
   if (!into) throw notFound('Book not found.');
   const from = await summariesByIds(now, fromIds);
   const shelves = await whatShelvesDo(now, from, into, as === 'same_book');
-  const changed = from.filter((b) => !!b.shared !== !!into.shared);
+  // (Into a shared book, others see nothing more unless that was asked for.)
+  const changed = from.filter((b) => !!b.shared !== !!into.shared && (!into.shared || share));
   if (!changed.length) return { question: null, shelves };
   const one = from.length === 1;
   const it = (some: BookSummary[]) => (some.length === 1 ? 'it' : 'them');
   // What is hidden stays that in a shared book too.
   const inside = await whatIsHidden(now, fromIds);
   const opens = (b: BookSummary) =>
-    !!into.shared && !b.shared && !!inside.get(b.id)?.some((e) => !e.hidden);
+    share && !!into.shared && !b.shared && !!inside.get(b.id)?.some((e) => !e.hidden);
   const seen = (b: BookSummary) =>
     into.shared
       ? b.shared

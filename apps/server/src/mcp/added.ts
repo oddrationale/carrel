@@ -34,7 +34,7 @@ export function whoSees(book: BookSummary | undefined, e: Edition): string {
   if (!book?.shared) return '';
   if (e.hidden)
     return (
-      'The user shares this book, but wasn’t asked whether others may see this file. So it’s hidden: only the user sees it. ' +
+      'The user shares this book. As with every new file there, only they see it. ' +
       `If they want everyone here to see it: set_edition_sharing with edition_id: ${e.id} and to: show.`
     );
   return e.yours

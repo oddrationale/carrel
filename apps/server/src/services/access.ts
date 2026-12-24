@@ -10,8 +10,9 @@
  * Every book belongs to someone (`books.owner_id`), and so do places, shelves, settings, sources and what
  * needs a look. A book is private until it's shared with everyone on the server (`shared_at`, which only
  * sharing.ts sets, and only for someone in the app). Whoever sees a book can add files, notes and cards of their
- * own to it. A file is private until whoever added it shares it with everyone who sees the book; the book's owner
- * can hide a file that someone shared. Notes and flashcards, and how the cards go, are always private. A transcript
+ * own to it. A file added to a shared book is private until whoever added it shares it with everyone who sees the
+ * book: the owner's own too, which they can also hide again (`hidden_at`), as long as the book keeps something for
+ * others to open. The book's owner can hide a file that someone else shared. Notes and flashcards, and how the cards go, are always private. A transcript
  * or read-along goes with the editions it's for. That someone runs the server (`role`) says nothing about whose
  * books they see.
  *
@@ -92,7 +93,7 @@ const shared = {
   shelf: ({ sql }, s) => sql`(${sql(s)}.user_id is null)`,
 } satisfies Record<string, Rule>;
 
-/** Editions the book owns, including a hidden file inherited from someone who left. */
+/** Editions the book owns (the owner's own), hidden from others or not. */
 export const followsBook: Rule = ({ sql }, e) => sql`${sql(e)}.added_by is null`;
 
 /**
@@ -103,16 +104,20 @@ export const addedBy = (ctx: PersonCtx, bookId: string): Condition => ctx.sql`
   (select nullif(${ctx.viewer.userId}::uuid, ab.owner_id) from books ab where ab.id = ${bookId}::uuid)`;
 
 /**
- * For `editions.hidden_at` of a new edition. One that comes with the viewer's own book is there for everyone who sees
- * the book at once. When an agent adds it and they weren't asked about that (`unasked`), it's hidden until they show
- * it. Ask with the book held: it may have been shared a moment ago.
+ * For `editions.hidden_at` of a new edition: on a book the viewer shares it's hidden from others until they show it,
+ * unless they said to share it (`share`). A newer version of a file that others see is seen too: `follows` has the
+ * editions that the same file in a source folder was before. Ask with the book held: it may have been shared a moment
+ * ago.
  */
 export const hiddenAtFirst = (
   ctx: PersonCtx,
   bookId: string,
-  unasked: boolean,
+  share: boolean,
+  follows: string[] = [],
 ): Condition => ctx.sql`
-  (select case when ${unasked} and ${mine.book(ctx, 'hb')} and ${shared.book(ctx, 'hb')} then now() end
+  (select case when ${!share} and ${mine.book(ctx, 'hb')} and ${shared.book(ctx, 'hb')}
+      and not exists (select 1 from editions was where was.id = any(${follows}::uuid[]) and was.book_id = hb.id
+        and ${visibleWithBook(ctx, 'was')}) then now() end
     from books hb where hb.id = ${bookId}::uuid)`;
 
 /** Runs the server: sources, scans, storage and backups. It says nothing about whose books someone sees. */
@@ -158,7 +163,12 @@ const visibleWithBook: Rule = (ctx, e) =>
  * finds, and what counts as their place in it. `showsEdition` is wider.
  */
 export const partOfBook = (ctx: Ctx, e: string): Condition =>
-  ctx.sql`(${visibleWithBook(ctx, e)} or ${mine.edition(ctx, e)} or ${shared.edition(ctx, e)})`;
+  ctx.sql`(${visibleWithBook(ctx, e)} or ${mine.edition(ctx, e)} or ${shared.edition(ctx, e)} or ${ownHidden(ctx, e)})`;
+
+/** Editions `e` of the viewer's own book that they keep from others: part of the book for them like any other. */
+export const ownHidden = (ctx: Ctx, e: string): Condition => ctx.sql`
+  (${ctx.sql(e)}.hidden_at is not null and ${followsBook(ctx, e)}
+    and exists (select 1 from books kb where kb.id = ${ctx.sql(e)}.book_id and ${mine.book(ctx, 'kb')}))`;
 
 /**
  * Editions `e` the viewer sees **of a book they can see**. Only for a query that has checked the book;
@@ -357,6 +367,39 @@ export async function changeEdition(ctx: Ctx, id: string): Promise<EditionRef> {
   const e = await editionRef(ctx, id, editionInLibrary(ctx, 'e'));
   if (!e.own) throw notYours('edition');
   return e;
+}
+
+/**
+ * Whether others would find nothing of the book's own to open in a shared book without this edition: `gone` from it, or
+ * else hidden. Excerpts, adaptations and companions count only when the book has nothing in full. What others added
+ * doesn't count, since they can take that away again.
+ */
+export async function leavesNothing(ctx: Ctx, editionId: string, gone: boolean): Promise<boolean> {
+  const { sql } = ctx;
+  const counts = (e: string) => sql`(${sql(e)}.extent = 'full' or not exists (
+    select 1 from editions full_one where full_one.book_id = ${sql(e)}.book_id and ${followsBook(ctx, 'full_one')}
+      and full_one.extent = 'full' ${gone ? sql`and full_one.id <> ${editionId}::uuid` : sql``}))`;
+  const [last] = await sql`
+    select 1 from editions e join books b on b.id = e.book_id
+    where e.id = ${editionId}::uuid and ${shared.book(ctx, 'b')} and ${visibleWithBook(ctx, 'e')} and ${counts('e')}
+      ${
+        // (Without any other file of its own, taking this one out is a matter of the book itself.)
+        gone
+          ? sql`and exists (select 1 from editions other where other.book_id = e.book_id and other.id <> e.id
+              and ${followsBook(ctx, 'other')})`
+          : sql``
+      }
+      and not exists (select 1 from editions o where o.book_id = e.book_id and o.id <> e.id
+        and ${visibleWithBook(ctx, 'o')} and ${counts('o')})`;
+  return !!last;
+}
+
+/** Whether a book has files of its own, but none that others would find when it's shared. */
+export async function nothingToShare(ctx: Ctx, bookId: string): Promise<boolean> {
+  const [b] = await ctx.sql`
+    select 1 from editions e where e.book_id = ${bookId}::uuid and ${followsBook(ctx, 'e')}
+    having count(*) > 0 and count(*) filter (where ${visibleWithBook(ctx, 'e')}) = 0`;
+  return !!b;
 }
 
 /**

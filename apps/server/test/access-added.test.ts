@@ -268,14 +268,16 @@ describe('adding to a book that someone shares', () => {
     const jpg = path.join(ctx.config.workDir, 'red.jpg');
     const red = ['-f', 'lavfi', '-i', 'color=red:s=300x450', '-frames:v', '1', jpg];
     execFileSync('ffmpeg', ['-y', '-v', 'error', ...red]);
-    const cover = async (as: typeof asOwner, title: string) => {
+    const cover = async (as: typeof asOwner, title: string, share?: boolean) => {
       const file = epub(title, 'Pip', ['Red.'], readFileSync(jpg));
       const { id } = await as('POST', '/uploads?name=red.epub', file);
-      await as('POST', `/books/${library.other}/editions`, { files: [{ upload: id }] });
+      await as('POST', `/books/${library.other}/editions`, { files: [{ upload: id }], share });
       return !!(await asOwner('GET', `/books/${library.other}`)).coverUrl;
     };
     expect(await cover(asOther, 'Pip’s red')).toBe(false);
-    expect(await cover(asOwner, 'Red')).toBe(true);
+    // (Nor does one the owner adds and doesn't share: everyone would see what's on it.)
+    expect(await cover(asOwner, 'Kept red')).toBe(false);
+    expect(await cover(asOwner, 'Red', true)).toBe(true);
     await inOnePiece();
   });
 
@@ -719,10 +721,10 @@ describe('a file that someone shared on another’s book', () => {
       await expect(shareEdition(p.ctx, added.copy, false)).rejects.toThrow('Only the person');
       await expect(shareEdition(p.ctx, added.draft, true)).rejects.toThrow('not found');
     }
-    // What came with the book goes with it.
+    // What came with the book goes with it, though its owner can hide it (sharing.test.ts).
     for (const p of [owner, other])
-      for (const change of [shareEdition, hideEdition])
-        await expect(change(p.ctx, library.ebook, true)).rejects.toThrow('came with the book');
+      await expect(shareEdition(p.ctx, library.ebook, true)).rejects.toThrow('came with the book');
+    await expect(hideEdition(other.ctx, library.ebook, true)).rejects.toThrow('Only the person');
     expect(await everyRow()).toEqual(rows);
 
     expect(
@@ -842,7 +844,7 @@ describe('when its owner joins the book with another', () => {
 
   it('files of the same name in both keep apart', async () => {
     await shareBook(owner.ctx, library.other);
-    await addTo(asOwner, library.other, 'c.epub', 'Pip’s copy');
+    await addTo(asOwner, library.other, 'c.epub', 'Pip’s copy', { share: true });
     await join(library.book, library.other);
     expect(
       (await finds(asOther, library.book)).files.filter((f: string) => f === 'Pip’s copy'),

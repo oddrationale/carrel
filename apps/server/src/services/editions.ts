@@ -22,6 +22,7 @@ import {
   audienceOfEdition,
   changeEdition,
   followsBook,
+  leavesNothing,
   hiddenAtFirst,
   holdBook,
   onlyMe,
@@ -189,8 +190,6 @@ export async function createEdition(
   req: CreateEditionRequest,
   /** The new edition's id (a job uses its own, so a resumed job can tell it already finished) */
   editionId: string = randomUUID(),
-  /** An agent adds it, and the person wasn't asked whether others may see it: see `hiddenAtFirst` */
-  unasked = false,
 ): Promise<Edition> {
   const { sql, config } = ctx;
   const seen = await seeBook(ctx, bookId);
@@ -271,7 +270,7 @@ export async function createEdition(
       const [made] = await q<{ hidden: boolean }[]>`
         insert into editions (id, book_id, added_by, hidden_at, kind, format, title, narrators, duration_ms, size_bytes, page_count, toc, chapters, spine,
           content_hash, provenance, source_edition_id, extent)
-        values (${editionId}::uuid, ${bookId}::uuid, ${addedBy(now, bookId)}, ${hiddenAtFirst(now, bookId, unasked)}, ${kind}, ${format}, ${title}, ${narrators}, ${parsed.durationMs ?? null},
+        values (${editionId}::uuid, ${bookId}::uuid, ${addedBy(now, bookId)}, ${hiddenAtFirst(now, bookId, !!req.share)}, ${kind}, ${format}, ${title}, ${narrators}, ${parsed.durationMs ?? null},
           ${ups.reduce((n, u) => n + u.sizeBytes, 0)}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
           ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${contentHash}, ${q.json(provenance as never)},
           (select e.id from editions e where e.id = ${req.sourceEditionId ?? null}::uuid and e.book_id = ${bookId}::uuid), ${extent})
@@ -626,6 +625,18 @@ export async function isOnlyEdition(ctx: Ctx, editionId: string): Promise<boolea
   return !!only;
 }
 
+/**
+ * A shared book keeps something of its own that others can open. (Stopping sharing is the person's to choose, and
+ * never done for them.)
+ */
+export async function assertStaysOpenToOthers(ctx: Ctx, editionId: string): Promise<void> {
+  if (await leavesNothing(ctx, editionId, true))
+    throw conflict(
+      'This is the only file others can open in this book. Stop sharing the book first, or show another file.',
+      'last_shared',
+    );
+}
+
 /** Take an edition out of its book, with its files and what was made for it. Returns the book. */
 export async function dropEdition(
   ctx: PersonCtx,
@@ -754,6 +765,7 @@ export async function removeEdition(
           'This is the book’s only edition. Move the book to the trash instead.',
           'last_edition',
         );
+      await assertStaysOpenToOthers(now, editionId);
       await assertNoActiveJob(now, book);
       audience = await audienceOfEdition(now, editionId);
       effects = await effectsOfRemoving(now, editionId, book, audience);

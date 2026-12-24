@@ -10,10 +10,13 @@ type SharedEdition = Pick<Edition, 'addedBy' | 'yours' | 'shared' | 'hidden' | '
 export const sharedLine = (book: SharedBook): string | undefined =>
   book.sharedBy ? `Shared by ${book.sharedBy.name}` : book.shared ? 'Shared by you' : undefined;
 
+/** Of a file of one's own on a shared book that others don't see: never shown, or hidden since. */
+const ONLY_YOU_SEE_IT = 'Only you see it';
+
 /** Whose a file on a shared book is, and who sees it. Nothing for what came with the book. */
 export function editionSharedLine(book: SharedBook, edition: SharedEdition): string | undefined {
   const by = edition.addedBy && `Added by ${edition.addedBy.name}`;
-  if (edition.hidden) return [by, 'You hid this from others'].filter(Boolean).join(' · ');
+  if (edition.hidden) return by ? `${by} · You hid this from others` : ONLY_YOU_SEE_IT;
   if (!edition.yours) return by;
   const who = !edition.shared
     ? 'Only you see it'
@@ -55,7 +58,7 @@ export function editionSeenBy(book: SharedBook, edition: SharedEdition): SeenBy 
 /** How a file got onto a book, where that isn't with the book itself. Who sees it is `editionSeenBy`'s to say. */
 export function editionAddedLine(book: SharedBook, edition: SharedEdition): string | undefined {
   const by = edition.addedBy && `Added by ${edition.addedBy.name}`;
-  if (edition.hidden) return [by, 'You hid this from others'].filter(Boolean).join(' · ');
+  if (edition.hidden) return by ? `${by} · You hid this from others` : ONLY_YOU_SEE_IT;
   if (!edition.yours) return by;
   return edition.hiddenByOwner
     ? `You added this · Hidden from others by ${book.sharedBy?.name ?? 'the book’s owner'}`
@@ -63,21 +66,24 @@ export function editionAddedLine(book: SharedBook, edition: SharedEdition): stri
 }
 
 export type EditionSharing = 'share' | 'keep' | 'hide' | 'show';
-/** What someone can do about who sees a file: their own on someone else's book, or someone else's on theirs. */
+/**
+ * What someone can do about who sees a file: share or keep their own on someone else's book, and hide or show any on a
+ * book they share, their own or one that was added to it.
+ */
 export function editionSharing(
   book: SharedBook,
   edition: SharedEdition,
 ): EditionSharing | undefined {
   if (edition.yours) return edition.shared ? 'keep' : 'share';
   if (edition.hidden) return 'show';
-  if (edition.addedBy && !book.sharedBy) return 'hide';
+  if (!book.sharedBy && (edition.addedBy || book.shared)) return 'hide';
   return undefined;
 }
 export const EDITION_SHARING: Record<EditionSharing, { label: string; done: string }> = {
   share: { label: 'Share with everyone here', done: 'Everyone here sees it now.' },
   keep: { label: 'Stop sharing', done: 'Only you see it now.' },
   hide: { label: 'Hide from everyone else', done: 'Hidden from everyone else.' },
-  show: { label: 'Show to everyone again', done: 'Everyone here sees it again.' },
+  show: { label: 'Show to everyone here', done: 'Everyone here sees it now.' },
 };
 
 /**

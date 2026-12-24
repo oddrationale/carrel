@@ -21,6 +21,7 @@ import {
   editionInLibrary,
   hidByOwner,
   hidByViewer,
+  ownHidden,
   followsBook,
   inLibrary,
   offeredByAdder,
@@ -68,6 +69,7 @@ export interface SummaryRow {
   /** Which of ebook, pdf and audiobook it has files of */
   files: BookFormat[];
   read_along: boolean;
+  only_you: number;
   needs_look: boolean;
   progress: {
     kind: 'ebook' | 'audiobook';
@@ -104,6 +106,7 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
   if (r.cover_path && r.cover_aspect) s.coverAspect = Number(r.cover_aspect);
   if (r.shared) s.shared = true;
   if (r.shared_by) s.sharedBy = r.shared_by;
+  if (r.only_you) s.onlyYou = r.only_you;
   if (r.progress) {
     s.progress = {
       kind: r.progress.kind,
@@ -192,6 +195,7 @@ export function summaryQuery(
                 from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), '[]'::json) as authors,
       array(select distinct ${formatOf(ctx)} from editions e where ${givesFormat(ctx)}) as files,
       ${readsAlong(ctx)} as read_along,
+      (select count(*) from editions e where e.book_id = b.id and ${sharedBook(ctx, 'b')} and ${ownHidden(ctx, 'e')})::int as only_you,
       exists(select 1 from needs_look n where (n.book_id = b.id or n.candidate_book_id = b.id) and n.status = 'open'
         and ${ownNeedsLook(ctx, 'n')}) as needs_look,
       (select row_to_json(x) from (

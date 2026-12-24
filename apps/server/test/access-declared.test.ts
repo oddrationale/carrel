@@ -466,7 +466,8 @@ describe('the viewer', () => {
           /set (?:shared_at|hidden_at) = (?!null)|(?:shared|hidden)At:/.test(s.text),
       )
       .map((s) => s.file);
-    expect(setters.sort()).toEqual(['services/sharing.ts']);
+    // (Joining books hides what would otherwise come to be seen by others, and never shows anything.)
+    expect(setters.sort()).toEqual(['services/move-editions.ts', 'services/sharing.ts']);
   });
 
   it('isn’t gone around: routes and tools leave the database to the services', () => {

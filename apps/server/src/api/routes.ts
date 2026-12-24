@@ -756,7 +756,8 @@ export function apiRoutes() {
       },
     }),
     async (c) => {
-      await resolveNeedsLook(ctxOf(c), c.req.valid('param').id, c.req.valid('json').action);
+      const { action, share } = c.req.valid('json');
+      await resolveNeedsLook(ctxOf(c), c.req.valid('param').id, action, { share });
       return c.json(ok, 200);
     },
   );

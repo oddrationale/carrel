@@ -301,10 +301,11 @@ describe('what needs a look', () => {
     const pair = { book_id: library.other, candidate_book_id: library.book };
     const item_id = await look('uncertain_match', pair);
     await shareBook(owner.ctx, library.book);
-    expect(await asksFirst('settle_needs_a_look', { item_id, as: 'same_book' })).toContain(
+    const all = { share_with_everyone: true };
+    expect(await asksFirst('settle_needs_a_look', { item_id, as: 'same_book', ...all })).toContain(
       `Everyone here sees “${MARK} Nights”, so they will see “${MARK} Days” too.\nThey can read, listen to and download it.`,
     );
-    await agreed('settle_needs_a_look', { item_id, as: 'same_book' });
+    await agreed('settle_needs_a_look', { item_id, as: 'same_book', ...all });
     expect(await titles()).toEqual([`${MARK} Nights`]);
     expect((await lastChange()).summary).toBe(`Moved ${DAYS} into ${NIGHTS}`);
     await expect(says('settle_needs_a_look', { item_id, as: 'leave_as_is' })).rejects.toThrow(
@@ -473,7 +474,7 @@ describe('what the user is told', () => {
       more.push((await asOwner('POST', '/books', { files: [id] })).book.id);
     }
     await shareBook(owner.ctx, library.book);
-    const args = { book_id: library.book, from_book_ids: more };
+    const args = { book_id: library.book, from_book_ids: more, share_with_everyone: true };
     const words = await asksFirst('move_into_book', args);
     for (const n of [1, 2, 3, 4, 5]) expect(words).toContain(`\n“Workbook ${n} by `);
     expect(words).toContain('They can read, listen to and download them.');
@@ -498,10 +499,13 @@ describe('what the user is told', () => {
 
   it('asks before a new edition of a shared book', async () => {
     const files = [{ upload_id: await sendEpub(asOwner, 'New') }];
-    const args = { book_id: library.book, files, title: 'Plain English' };
+    const all = { share_with_everyone: true };
+    const args = { book_id: library.book, files, title: 'Plain English', ...all };
     await shareBook(owner.ctx, library.book);
     const words = await asksFirst('add_edition', args);
-    expect(words).toContain(`You share ${NIGHTS}. “Plain English” is added to it, so everyone`);
+    expect(words).toContain(
+      `You share ${NIGHTS}. “Plain English” is added to it for everyone on this server to see too`,
+    );
     expect(await agreed('add_edition', args)).toContain('Added an edition');
     const editions = (await asOther('GET', `/books/${library.book}`)).editions;
     expect(editions.map((e: any) => e.title)).toContain('Plain English');

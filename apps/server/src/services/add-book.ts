@@ -29,8 +29,6 @@ export interface AddBookRequest {
   provenance: Provenance;
   /** Who added it, for Needs a look */
   label: string;
-  /** An agent adds it, and the person wasn't asked whether others may see it: see `hiddenAtFirst` in access.ts */
-  unasked?: boolean;
 }
 
 const extOf = (name: string) => path.extname(name).toLowerCase();
@@ -127,7 +125,6 @@ export async function addBook(
       name: ups[0]!.name,
       provenance: req.provenance,
       editionId,
-      unasked: req.unasked,
     });
     for (const u of ups) await discardUpload(ctx, u.id);
     return added;

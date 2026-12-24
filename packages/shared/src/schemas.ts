@@ -263,6 +263,8 @@ export const BookSummary = z.object({
   shared: z.boolean().optional(),
   /** Addition: whose it is, when it's someone else's. Only they can change or remove it. */
   sharedBy: Sharer.optional(),
+  /** Addition (level 22): of a book you share, how many of its files only you see. Absent when none. */
+  onlyYou: z.number().int().positive().optional(),
   /** Addition (level 20): what of the book the person asking can open. */
   formats: z.array(BookFormat).optional(),
   /** Addition (level 21): in lists too. (A book's own answer had it before.) */
@@ -1012,6 +1014,11 @@ export const MoveIntoBookRequest = z.object({
    * Study; full = the same book in another format.
    */
   as: EditionExtent.default('companion'),
+  /**
+   * Addition (level 22): when the book is shared, let everyone see the files that others couldn't see before. Without
+   * it they stay hidden from others. Not taken from a request with an access token.
+   */
+  share: z.boolean().optional(),
 });
 export const ShelfBookRequest = z.object({ bookId: z.string() });
 /** How many books can be put on a shelf in one request. */
@@ -1100,6 +1107,8 @@ export const ScanResponse = z.object({ job: Job });
 export const NeedsLookResponse = z.object({ items: z.array(NeedsLook) });
 export const NeedsLookActionRequest = z.object({
   action: z.enum(['merge', 'dismiss', 'keep_separate']),
+  /** Addition (level 22): with `merge`, as `share` when books are moved into another */
+  share: z.boolean().optional(),
 });
 
 export const JobsQuery = z.object({ active: z.string().optional() });
@@ -1268,6 +1277,11 @@ export const CreateEditionRequest = z.object({
   chapterAudio: z.boolean().optional(),
   /** Addition: defaults to that of the edition it was made from, else full */
   extent: EditionExtent.optional(),
+  /**
+   * Addition (level 22): on a book you share, let everyone see it. Without it a new file there is hidden from others.
+   * Not taken from a request with an access token: showing it asks first.
+   */
+  share: z.boolean().optional(),
 });
 
 export const AddSegmentsRequest = z.object({

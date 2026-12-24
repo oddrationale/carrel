@@ -85,12 +85,12 @@ describe('a file that an agent adds', () => {
     expect((await editionsFor(asOther, book)).map((e) => e.title)).not.toContain(title);
     const e = (await editionsFor(asOwner, book)).find((x) => x.title === title);
     expect(e).toMatchObject({ hidden: true });
-    expect(said).toContain('it’s hidden: only the user sees it');
+    expect(said).toContain('As with every new file there, only they see it.');
     expect(said).toContain(`set_edition_sharing with edition_id: ${e.id} and to: show`);
     const show = { edition_id: e.id, to: 'show' };
     const words = await asked('set_edition_sharing', show);
     expect(words).toMatch(/Everyone who sees the book will see “.*”, and can read/);
-    expect(words).toContain('You can’t hide it by itself again');
+    expect(words).toContain('You can hide it again at any time.');
     expect(await agreed('set_edition_sharing', show)).toMatch(/^Everyone here sees it now\./);
     expect((await editionsFor(asOther, book)).map((x) => x.title)).toContain(title);
   }
@@ -147,7 +147,8 @@ describe('a file that an agent adds', () => {
 
   it('is there for everyone when the user agreed to that, also when the worker adds it', async () => {
     await shareBook(owner.ctx, library.book);
-    const args = { book_id: library.book, files: await many(), title: 'Aloud' };
+    const all = { share_with_everyone: true };
+    const args = { book_id: library.book, files: await many(), title: 'Aloud', ...all };
     const job_id = jobIn(await agreed('add_edition', args));
     await runLibraryJob(system(ctx), job_id);
     expect(await says('job_status', { job_id })).toContain('everyone on this server sees');
@@ -187,22 +188,26 @@ describe('a file that an agent adds', () => {
     await isHidden(id, 'Again', await says('job_status', { job_id }));
   });
 
-  it('is hidden with a token of its own too, and not when the person adds it in the app', async () => {
+  it('is hidden with a token of its own too, and in the app unless the person shares it', async () => {
     await shareBook(owner.ctx, library.book);
-    const add = async (as: string, title: string) => {
+    const add = async (as: string, title: string, share?: boolean) => {
       const upload = await sendEpub(asOwner, title);
       const res = await app.request(`${ORIGIN}/api/v1/books/${library.book}/editions`, {
         method: 'POST',
         headers: { authorization: `Bearer ${as}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ files: [{ upload }], title }),
+        body: JSON.stringify({ files: [{ upload }], title, share }),
       });
       expect(res.status).toBe(201);
     };
     await add(owner.writeToken, 'By a script');
-    await add(owner.session, 'By hand');
+    // (A token shares nothing this way: an agent asks, with set_edition_sharing or add_edition.)
+    await add(owner.writeToken, 'Shared by a script', true);
+    await add(owner.session, 'Kept by hand');
+    await add(owner.session, 'By hand', true);
     const seen = (await editionsFor(asOther, library.book)).map((e) => e.title);
     expect(seen).toContain('By hand');
-    expect(seen).not.toContain('By a script');
+    for (const kept of ['By a script', 'Shared by a script', 'Kept by hand'])
+      expect(seen).not.toContain(kept);
   });
 });
 
@@ -253,7 +258,8 @@ describe('chapter audio for an audiobook that others see', () => {
   it('isn’t asked about again after the user agreed to the whole edition', async () => {
     await shareBook(owner.ctx, library.book);
     const files = await chapters();
-    const add = { book_id: library.book, files, title: 'Aloud', chapter_audio: true };
+    const all = { share_with_everyone: true };
+    const add = { book_id: library.book, files, title: 'Aloud', chapter_audio: true, ...all };
     const codeOf = (said: string) => /takes the code ([0-9a-f]{12})/.exec(said)![1]!;
     let said = await agreed('add_edition', add);
     let id = /edition_id: (\S+)/.exec(said)![1]!;
@@ -346,7 +352,7 @@ describe('a hidden file', () => {
       .id as string;
     await ctx.sql`update editions set hidden_at = now() where book_id = ${own}::uuid`;
     await shareBook(owner.ctx, library.other);
-    const move = { book_id: library.other, from_book_ids: [own] };
+    const move = { book_id: library.other, from_book_ids: [own], share_with_everyone: true };
     const words = await asked('move_into_book', move);
     expect(words).toContain('“Own” in “Own by Pip” stays hidden from others until you show it.');
     expect(words).not.toMatch(/they will see|can read, listen to and download/);
@@ -359,7 +365,11 @@ describe('a hidden file', () => {
     const extra = (await editionsFor(asOwner, library.book)).find((e) => e.id === library.extra);
     await hide(library.extra);
     await shareBook(owner.ctx, library.other);
-    const move = { book_id: library.other, from_book_ids: [library.book] };
+    const move = {
+      book_id: library.other,
+      from_book_ids: [library.book],
+      share_with_everyone: true,
+    };
     const words = await asked('move_into_book', move);
     const [will] = new RegExp(`Of ${NIGHTS}, they will see .*`).exec(words)!;
     expect(will).toContain(`“${MARK} Nights by ear”`);
@@ -387,9 +397,8 @@ describe('a hidden file', () => {
     await ctx.sql`update editions set hidden_at = now() where book_id = ${own}::uuid`;
     await ctx.sql`update books set cover_path = null, cover_sm_path = null where id = ${library.other}::uuid`;
     await shareBook(owner.ctx, library.other);
-    expect(
-      await asked('move_into_book', { book_id: library.other, from_book_ids: [own] }),
-    ).toContain(
+    const move = { book_id: library.other, from_book_ids: [own], share_with_everyone: true };
+    expect(await asked('move_into_book', move)).toContain(
       `${DAYS} has no cover, so it takes that of “Own by Pip”, and everyone here will see`,
     );
   });
@@ -497,6 +506,7 @@ describe('moving books into another', () => {
     const words = await asked('move_into_book', {
       book_id: library.book,
       from_book_ids: [open, own],
+      share_with_everyone: true,
     });
     expect(words).toContain(`2 books become part of ${NIGHTS}, and stop being books of their own:`);
     expect(words).toContain('\n“Open by Pip” · everyone here sees it already\n');

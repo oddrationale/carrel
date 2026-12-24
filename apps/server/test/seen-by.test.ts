@@ -105,9 +105,12 @@ describe('who a file is said to be seen by', () => {
   });
 
   it('is true of a file the owner adds to their shared book', async () => {
-    const mine = await addTo(asOwner, library.book, 'e.epub', 'Owner’s second copy');
+    const kept = await addTo(asOwner, library.book, 'e.epub', 'Owner’s second copy');
+    const shown = await addTo(asOwner, library.book, 'f.epub', 'Owner’s third', { share: true });
     const said = await labelsAreTrue();
-    expect(said[`reader ${mine}`]).toBe('Everyone');
+    expect(said[`owner ${kept}`]).toBe('Only you');
+    expect(said[`reader ${kept}`]).toBeUndefined();
+    expect(said[`reader ${shown}`]).toBe('Everyone');
   });
 
   it('is true of a book that isn’t shared any more, and of what moved out of it', async () => {

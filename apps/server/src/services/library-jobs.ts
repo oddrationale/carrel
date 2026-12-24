@@ -24,18 +24,19 @@ const MANY_FILES = 10;
 export const MOST_WAITING = 50;
 
 /**
- * Whether others may see what is added at once: the person adds it in the app, or agreed to it when an agent asked. It
- * goes with a job, since a book may be shared by the time that runs. Without it a new edition is hidden from others at
- * first (`hiddenAtFirst` in access.ts), and chapter audio isn't added to what they see. That goes for a job from
- * before this was written down too: nothing on it tells the app from a script with an access token.
+ * Whether others may have chapter audio that is added to a file they see: the person adds it in the app, or agreed to it
+ * when an agent asked. It goes with a job, since a book may be shared by the time that runs. Without it nothing is added
+ * to what they see. That goes for a job from before this was written down too: nothing on it tells the app from a
+ * script with an access token. (A new edition of a shared book is hidden from others unless the request says to share
+ * it: `hiddenAtFirst` in access.ts.)
  */
 interface Agreed {
   agreed?: boolean;
 }
 
 export type LibraryWork =
-  | { op: 'add_book'; req: AddBookRequest & Agreed }
-  | ({ op: 'add_edition'; bookId: string; req: CreateEditionRequest } & Agreed)
+  | { op: 'add_book'; req: AddBookRequest }
+  | { op: 'add_edition'; bookId: string; req: CreateEditionRequest }
   | ({ op: 'add_chapter_audio'; editionId: string; req: AddSegmentsRequest } & Agreed);
 
 /** What a library job did, kept in its row (`result`). */
@@ -75,14 +76,13 @@ export async function doLibraryWork(
     if (made) return { editionId: jobId, ...(w.op === 'add_edition' ? agreedTo(w) : {}) };
   }
   if (w.op === 'add_book') {
-    const { agreed, ...req } = w.req;
-    const book = await addBook(ctx, { ...req, unasked: !agreed }, jobId);
+    const book = await addBook(ctx, w.req, jobId);
     return { editionId: book.editionId, book };
   }
-  const e = await createEdition(ctx, w.bookId, w.req, jobId, !w.agreed);
+  const e = await createEdition(ctx, w.bookId, w.req, jobId);
   return { editionId: e.id, ...agreedTo(w) };
 }
-const agreedTo = (w: Agreed) => (w.agreed ? { agreed: true } : {});
+const agreedTo = (w: { req: CreateEditionRequest }) => (w.req.share ? { agreed: true } : {});
 
 export async function startLibraryJob(ctx: PersonCtx, w: LibraryWork): Promise<Job> {
   if (w.op === 'add_book') {

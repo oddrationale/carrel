@@ -126,7 +126,9 @@ export const SetEditionHiddenEffects = z.object({
   already: z.boolean(),
   /** Who sees the book. With `you`, nothing changes for others until it's shared. */
   seenBy: bookSeenBy,
-  /** `none`: nobody else added it, so once it's shown it's part of the book, and can't be hidden by itself again */
+  /** Addition (level 22): it's this person's own file, which nobody else added */
+  yours: z.boolean().optional(),
+  /** `none` came from servers before level 22, where a file of one's own couldn't be hidden again */
   undo: z.object({ how: z.enum(['opposite', 'none']) }),
 });
 
@@ -345,19 +347,20 @@ function editionSharingWords(e: SetEditionSharingEffects): Draft {
 function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
   const file = `“${e.edition.title}” in ${bookName(e.book)}`;
   const what = `the edition “${e.edition.title}” of ${bookName(e.book)}`;
-  const again = e.undo.how === 'opposite' ? ' again' : '';
   const seen = e.seenBy === 'everyone';
   const done = e.hidden
     ? `Hid ${what} from others`
     : seen
-      ? `Showed ${what} to everyone${again}`
+      ? `Showed ${what} to everyone`
       : `Stopped hiding ${what}: others see it when the book is shared`;
   if (e.already) return alreadySo(done);
   if (e.hidden)
     return {
       title: 'Hide this file?',
       paragraphs: [
-        `Nobody will see ${file} but you and whoever added it. You can show it again at any time.`,
+        e.yours
+          ? `Only you will see ${file}. Others who had it lose it until you show it again, which you can at any time.`
+          : `Nobody will see ${file} but you and whoever added it. You can show it again at any time.`,
         STAYS_WITH_THEM,
       ],
       done,
@@ -366,11 +369,9 @@ function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
     title: 'Show this file?',
     paragraphs: [
       seen
-        ? `Everyone who sees the book will see ${file}${again}, and ${USE}.`
+        ? `Everyone who sees the book will see ${file}, and ${USE}.`
         : `Only you see ${bookName(e.book)} now, so nothing changes for others yet. When you share the book, everyone here will see “${e.edition.title}” too, and ${USE}.`,
-      again
-        ? `You can hide it again at any time. ${STAYS_WITH_THEM}`
-        : `You can’t hide it by itself again: it becomes part of your book. After that you can only stop sharing the whole book, make the file a book of its own, or delete it. ${STAYS_WITH_THEM}`,
+      `You can hide it again at any time. ${STAYS_WITH_THEM}`,
     ],
     done,
   };

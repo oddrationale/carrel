@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.17.1](https://github.com/oddrationale/carrel/compare/v0.17.0...v0.17.1) (2026-12-24)
+
+
+### Fixed
+
+* A listening place is kept when a proxy or a Wi-Fi’s sign-in page answers for the server ([#305](https://github.com/oddrationale/carrel/issues/305)) ([c971f38](https://github.com/oddrationale/carrel/commit/c971f384c16cdf7ec6125adef540c0e37f31585e))
+* A mail server that is too slow is reported as not answering, not as unsafe ([#302](https://github.com/oddrationale/carrel/issues/302)) ([6f66fc1](https://github.com/oddrationale/carrel/commit/6f66fc11d12d74db01cf17306e0cb0805432de5a))
+* A proxy’s or a Wi-Fi sign-in page’s answer is no longer taken for your server’s ([#303](https://github.com/oddrationale/carrel/issues/303)) ([e962994](https://github.com/oddrationale/carrel/commit/e962994dae4acf052768d267510bde15d2d1aa04))
+* The web app shows its real version ([#307](https://github.com/oddrationale/carrel/issues/307)) ([8cbac31](https://github.com/oddrationale/carrel/commit/8cbac31ded7e8e0578cf4b9dd801f9542ac2207b))
+* **web:** Nothing says “Only you” about something others may see by now ([#301](https://github.com/oddrationale/carrel/issues/301)) ([4ef9371](https://github.com/oddrationale/carrel/commit/4ef9371dd83755a8dad46763a327913bf2bfdc4c))
+
 ## [0.17.0](https://github.com/oddrationale/carrel/compare/v0.16.0...v0.17.0) (2026-12-24)
 
 

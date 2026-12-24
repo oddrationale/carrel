@@ -1,6 +1,6 @@
 import '../global.css';
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   DarkTheme,
   DefaultTheme,
@@ -19,7 +19,7 @@ import { configureAudio } from '@/audio';
 import { setOnListenedElsewhere, setOnProgressSaved, stopStreaming } from '@/audio/nowPlaying';
 import { BookSelectionProvider } from '@/components/BookSelection';
 import { UpdateNeeded } from '@/components/UpdateNeeded';
-import { setOnPhoneFull } from '@/offline';
+import { askedInVain, setOnPhoneFull } from '@/offline';
 import { useOffline } from '@/offline/hooks';
 import { useAppTooOld } from '@/session/appVersion';
 import { SnackbarProvider, useSnackbar } from '@/ui/Snackbar';
@@ -28,6 +28,7 @@ import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 const queryClient = new QueryClient({
+  queryCache: new QueryCache({ onError: askedInVain }),
   defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
 });
 configureAudio();

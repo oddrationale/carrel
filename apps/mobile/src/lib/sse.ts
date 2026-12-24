@@ -8,6 +8,8 @@ export interface EventStream {
 }
 
 const MAX_TEXT = 512 * 1024;
+/** The server says something every 25 seconds. A phone that loses its network isn't told that the stream is dead. */
+const SILENT_MS = 40_000;
 
 export function openEventStream(
   url: string,
@@ -25,6 +27,7 @@ export function openEventStream(
   let closed = false;
   let retry: ReturnType<typeof setTimeout> | null = null;
   let delay = 2000;
+  let silence: ReturnType<typeof setTimeout> | undefined;
 
   const connect = () => {
     if (closed) return;
@@ -37,6 +40,15 @@ export function openEventStream(
     x.setRequestHeader('Accept', 'text/event-stream');
     x.setRequestHeader('Cache-Control', 'no-cache');
     for (const [k, v] of Object.entries(opts.headers ?? {})) x.setRequestHeader(k, v);
+    const heard = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => {
+        if (x !== xhr) return;
+        schedule(0);
+        x.abort();
+        opts.onLost?.();
+      }, SILENT_MS);
+    };
     const read = () => {
       const text = x.responseText ?? '';
       if (text.length <= seen) return;
@@ -66,8 +78,8 @@ export function openEventStream(
         }
       }
       if (seen > MAX_TEXT) {
-        x.abort();
         schedule(0);
+        x.abort();
       }
     };
     x.onreadystatechange = () => {
@@ -78,6 +90,7 @@ export function openEventStream(
           delay = 2000;
           opts.onOpen?.();
         }
+        heard();
         read();
       }
       if (x.readyState === 4) {
@@ -93,6 +106,7 @@ export function openEventStream(
 
   const schedule = (ms: number) => {
     if (closed || retry) return;
+    clearTimeout(silence);
     xhr = null;
     retry = setTimeout(() => {
       retry = null;
@@ -105,6 +119,7 @@ export function openEventStream(
     close() {
       closed = true;
       if (retry) clearTimeout(retry);
+      clearTimeout(silence);
       const x = xhr;
       xhr = null;
       x?.abort();

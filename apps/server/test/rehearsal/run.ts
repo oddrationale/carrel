@@ -794,6 +794,8 @@ try {
       ...(await both({ acts, urls: q.urls.filter((u) => cards.test(u)), tools: [] })),
       // (When a card was last changed is by the database's clock.)
       ['.updatedAt'],
+      // (An answer that was sent without an id gets one of its own from each version.)
+      new Set(JSON.stringify([was, q, acts]).match(UUID)),
     );
     await compareStudy(before.sql, after.sql, me.id);
 

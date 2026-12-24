@@ -123,7 +123,7 @@ const src = srcParam && ownBook(srcParam);
  * Send the link's key as a header. Each time the book is opened it has another one, and an address that
  * stays the same is what lets the browser keep the book instead of downloading it again.
  */
-const fetchBook: typeof fetch = (input, init) => {
+const fetchFromServer: typeof fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
   const key = url.searchParams.get('k');
   if (!key) return fetch(url, init);
@@ -132,6 +132,8 @@ const fetchBook: typeof fetch = (input, init) => {
   headers.set('X-Carrel-Link', key);
   return fetch(url, { ...init, headers });
 };
+
+const fetchBook: typeof fetch = (src && window.carrelPhone?.fetchBook(src)) || fetchFromServer;
 
 const parseStart = (raw: string | null): ReaderLocator | null => {
   if (!raw) return null;
@@ -413,6 +415,7 @@ async function openPdf(bookUrl: string) {
       start: parseStart(params.get('start')),
       theme,
       fetch: fetchBook,
+      assets: window.carrelPhone?.pdfAssets,
       ownBook,
       setPageTheme,
       showStatus,

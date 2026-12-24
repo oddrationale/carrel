@@ -20,6 +20,7 @@ const tests = [
   'fonts',
   'pdf',
   'pdf-loading',
+  'phone',
 ];
 const testTasks = Object.fromEntries(
   tests.map((name) => [

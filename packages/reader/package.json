@@ -25,10 +25,12 @@
       "import": "./dist/lib/pdf/index.js",
       "default": "./dist/lib/pdf/index.js"
     },
+    "./phone/reader.html": "./dist/phone/reader.html",
+    "./phone/pdfjs.bin": "./dist/phone/pdfjs.bin",
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "vp build && tsc -p tsconfig.lib.json && node scripts/copy-lib-assets.mjs && node scripts/build-pdfjs.mjs",
+    "build": "vp build && tsc -p tsconfig.lib.json && node scripts/copy-lib-assets.mjs && node scripts/build-pdfjs.mjs && node scripts/build-phone.mjs",
     "dev": "vp dev",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

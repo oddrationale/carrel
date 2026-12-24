@@ -37,6 +37,8 @@ export interface PlaceKeeperOptions {
   put: (editionId: string, body: PutProgressRequest, leaving: boolean) => Promise<Progress>;
   /** The server says that someone else is signed in by now. */
   onOtherPerson?: () => void;
+  /** The server has answered a place that was kept, with what counts now. Nothing waits for that edition then. */
+  onSaved?: (progress: Progress) => void;
 }
 
 const RETRY_MS = 15_000;
@@ -64,7 +66,13 @@ const isRefused = (error: unknown) => {
 
 export type PlaceKeeper = ReturnType<typeof createPlaceKeeper>;
 
-export function createPlaceKeeper({ store, clock, put, onOtherPerson }: PlaceKeeperOptions) {
+export function createPlaceKeeper({
+  store,
+  clock,
+  put,
+  onOtherPerson,
+  onSaved,
+}: PlaceKeeperOptions) {
   const places = new Map<string, UnsavedPlace>();
   /** When the places of this run were reached. What is known of it can still get better. */
   const moments = new WeakMap<UnsavedPlace, Moment>();
@@ -161,7 +169,9 @@ export function createPlaceKeeper({ store, clock, put, onOtherPerson }: PlaceKee
       if ((setTime(place) || unsure) && person === place.userId) progress = await offer();
       settle(place);
       pause = RETRY_MS;
-      return person === place.userId ? progress : null;
+      if (person !== place.userId) return null;
+      if (!places.has(idOf(place))) onSaved?.(progress);
+      return progress;
     } catch (error) {
       if (isRefused(error)) settle(place);
       else retryLater();

@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { openEventStream } from '@/lib/sse';
+import { offline } from '@/offline';
+import { places } from '@/lib/places';
 import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
 
@@ -23,7 +25,7 @@ export function ServerEvents() {
   useFirstTimeZone();
 
   useEffect(() => {
-    if (!session || !active) return;
+    if (!session || session.ended || !active) return;
     const invalidate = (k: string, extra?: unknown) =>
       void qc.invalidateQueries({ queryKey: extra === undefined ? [key, k] : [key, k, extra] });
 
@@ -63,6 +65,9 @@ export function ServerEvents() {
         onRefused: () => void client.me().catch(() => {}),
         // After a reconnect, catch up on anything missed.
         onOpen: () => {
+          // The server is there again: what waits on the phone can go, and downloads go on.
+          places.wake();
+          offline.wake();
           invalidate('book');
           invalidate('me');
         },

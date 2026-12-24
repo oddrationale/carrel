@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { PDFJS_DIR, PDFJS_VERSION } from './assets.js';
 import { CHUNK, DAMAGED, PdfError, PdfSource, type SourceOptions } from './source.js';
+import type { PdfAssets } from './types.js';
 
 export type Pdfjs = typeof import('pdfjs-dist');
 
@@ -33,12 +34,23 @@ const MAX_PAGES = 20_000;
 /** With nothing on its way for this long, PDF.js isn't going to finish. */
 const STUCK_MS = 45_000;
 
+const FOLDERS = { cMapUrl: 'cmaps', standardFontDataUrl: 'standard_fonts', wasmUrl: 'wasm' };
+
+/** What PDF.js gets its files with, when they don't have an address. */
+const readerOf = (assets: PdfAssets) =>
+  class {
+    fetch({ kind, filename }: { kind: keyof typeof FOLDERS; filename: string }) {
+      return assets.read(`${FOLDERS[kind]}/${filename}`);
+    }
+  };
+
 export async function openPdf(
   loading: Promise<Pdfjs>,
   opts: Omit<SourceOptions, 'maxWhole'> & {
     /** Go on trying for as long as it takes. */
     patient?: boolean;
     assetsUrl: string;
+    assets?: PdfAssets;
     /** The source, as soon as it is there: opening can be given up. */
     onSource?: (source: PdfSource) => void;
     /** A part can't be had any more, after `reading`. */
@@ -57,9 +69,10 @@ export async function openPdf(
   let lastNews = performance.now();
 
   let pdfjs: Pdfjs;
+  let worker: string | undefined;
   try {
     // (Both at once: the reader's own code and the first part of the file.)
-    [pdfjs] = await Promise.all([loading, source.open()]);
+    [pdfjs, worker] = await Promise.all([loading, opts.assets?.worker(), source.open()]);
     if (pdfjs.version !== PDFJS_VERSION)
       throw new PdfError('failed', 'The PDF reader couldn’t be loaded. Try again.');
     source.signal.throwIfAborted();
@@ -69,7 +82,7 @@ export async function openPdf(
   }
 
   const assets = new URL(`${PDFJS_DIR}/`, new URL(opts.assetsUrl, document.baseURI)).href;
-  pdfjs.GlobalWorkerOptions.workerSrc = `${assets}pdf.worker.mjs`;
+  pdfjs.GlobalWorkerOptions.workerSrc = worker ?? `${assets}pdf.worker.mjs`;
 
   class Transport extends pdfjs.PDFDataRangeTransport {
     override requestDataRange(begin: number, end: number) {
@@ -108,6 +121,7 @@ export async function openPdf(
     standardFontDataUrl: `${assets}standard_fonts/`,
     iccUrl: `${assets}iccs/`,
     wasmUrl: `${assets}wasm/`,
+    ...(opts.assets ? { useWorkerFetch: false, BinaryDataFactory: readerOf(opts.assets) } : {}),
     // A picture with more pixels than the second number (four bytes each) is made smaller. On a phone a page
     // of A4 scanned at 300 dots per inch (8.7 million) stays whole. But most kinds are decoded whole first,
     // so one with more than the first number, which would fill the memory, is left out.

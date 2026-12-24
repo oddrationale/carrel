@@ -22,9 +22,10 @@ import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { GroupLabel, ListRow, Tag } from '@/components/ListRow';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
+import { offline, onPhone, placeFile, useOffline } from '@/offline';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme, type ThemePreference } from '@/theme/ThemeProvider';
-import { ago } from '@/lib/format';
+import { ago, bytes } from '@/lib/format';
 import { displayHost, normalizeServerUrl } from '@/lib/url';
 import { connectError } from '@/lib/connectError';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -48,7 +49,10 @@ function peopleLine(d: PeopleResponse) {
 }
 
 export default function SettingsScreen() {
-  const { session, signOut, moveServer, setServerUrl } = useSession();
+  const { session, signOut, endSession, moveServer, setServerUrl } = useSession();
+  useOffline();
+  const books = offline.books();
+  const booksSize = books.reduce((n, b) => n + onPhone(b).bytes, 0);
   const { preference, setPreference } = useTheme();
   const qc = useQueryClient();
   const status = useServerStatus();
@@ -125,7 +129,7 @@ export default function SettingsScreen() {
           {
             text: 'Sign in',
             // Remember the new address first, so the connect screen offers it.
-            onPress: () => void setServerUrl(url).then(signOut),
+            onPress: () => void setServerUrl(url).then(moveAway),
           },
         ],
       );
@@ -136,8 +140,25 @@ export default function SettingsScreen() {
     }
   }
 
+  /** What is on the phone stays: it can be the same server, at another address. */
+  async function moveAway() {
+    await endSession();
+    setSheet(null);
+    if (offline.books().length) router.push('/sign-in');
+  }
+
   function confirmSignOut() {
-    Alert.alert('Sign out?', `This phone will forget ${host}. Your library stays on the server.`, [
+    const unsent = session ? placeFile.unsent(session.user.id) : 0;
+    const message = [
+      `This phone will forget ${host}. Your library stays on the server.`,
+      books.length
+        ? `The ${plural(books.length, 'book')} on this phone (${bytes(booksSize)}) will be removed from it.`
+        : null,
+      unsent
+        ? `Your place in ${plural(unsent, 'book')} hasn’t reached the server yet and will be lost. To keep it, connect first.`
+        : null,
+    ];
+    Alert.alert('Sign out?', message.filter(Boolean).join('\n\n'), [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Sign out', style: 'destructive', onPress: () => void signOut() },
     ]);
@@ -159,13 +180,24 @@ export default function SettingsScreen() {
                 className={`h-2 w-2 rounded-full ${connected ? 'bg-primary' : status.isError ? 'bg-warning' : 'bg-track'}`}
               />
               <Text variant="caption" muted numberOfLines={1} className="flex-shrink">
-                {connected ? 'Connected' : status.isError ? 'Can’t reach' : 'Checking'} · {host}
+                {session?.ended
+                  ? 'Signed out'
+                  : connected
+                    ? 'Connected'
+                    : status.isError
+                      ? 'Can’t reach'
+                      : 'Checking'}{' '}
+                · {host}
               </Text>
             </View>
           }
           chevron
           onPress={openServer}
         />
+
+        {session?.ended ? (
+          <ListRow title="Sign in again" tone="primary" onPress={() => router.push('/sign-in')} />
+        ) : null}
 
         {people.data ? (
           <ListRow
@@ -191,6 +223,16 @@ export default function SettingsScreen() {
           }
           chevron
           onPress={() => router.push('/sources')}
+        />
+        <ListRow
+          title="Downloads"
+          caption={
+            books.length
+              ? `${plural(books.length, 'book')} on this phone · ${bytes(booksSize)}`
+              : 'No books on this phone'
+          }
+          chevron
+          onPress={() => router.push('/downloads')}
         />
         {home.data?.trashCount !== undefined ? (
           <ListRow
@@ -250,7 +292,7 @@ export default function SettingsScreen() {
         />
         <ListRow title="Sign out" tone="danger" onPress={confirmSignOut} />
 
-        {settings.isError ? (
+        {settings.isError && !session?.ended ? (
           <Text variant="caption" tone="danger" className="px-4 pt-4">
             Couldn’t load settings from the server. Pull down to try again.
           </Text>

@@ -4,6 +4,7 @@ import {
   type BookLettersQuery,
   type BooksQuery,
   type BookSummary,
+  type CarrelClient,
   type Job,
   type PatchSettingsRequest,
   type Settings,
@@ -12,6 +13,8 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { useEffect } from 'react';
 
 import { places } from '@/lib/places';
+import { heardBook, offline, placeFile, useOfflineCovers } from '@/offline';
+import { whyItFailed } from '@/offline/why';
 import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
 
@@ -21,7 +24,8 @@ import { useSession } from '@/session/SessionProvider';
  */
 function useKey() {
   const { session } = useSession();
-  return session?.serverUrl ?? 'signed-out';
+  // (Nothing that was loaded with a sign-in shows after it has ended, except what is on the phone.)
+  return session && !session.ended ? session.serverUrl : 'signed-out';
 }
 
 export function useServerStatus() {
@@ -216,11 +220,15 @@ export function useDecks() {
   return useQuery({ queryKey: [key, 'decks'], queryFn: () => client.decks() });
 }
 
-/** Cover image source with the bearer header (falls back to the placeholder on 404). */
+/** Cover image source with the bearer header (falls back to the placeholder on 404), or from the phone. */
 export function useCoverSource() {
   const { session } = useSession();
+  useOfflineCovers();
   return (coverUrl: string | undefined | null) => {
     if (!coverUrl || !session) return null;
+    const here = offline.coverAt(coverUrl);
+    if (here) return { uri: here };
+    if (session.ended) return null;
     const uri = /^https?:\/\//.test(coverUrl) ? coverUrl : `${session.serverUrl}${coverUrl}`;
     return { uri, headers: { ...LEVEL_HEADERS, Authorization: `Bearer ${session.token}` } };
   };
@@ -243,12 +251,25 @@ export function isActiveJob(j: Job) {
 export function useBook(id: string | undefined) {
   const { client } = useSession();
   const key = useKey();
+  // A book on the phone shows at once, also when the server never answers.
+  const here = id ? offline.book(id) : undefined;
   return useQuery({
     queryKey: [key, 'book', id],
-    queryFn: () => client.book(id!),
+    queryFn: async () => {
+      try {
+        const book = await client.book(id!);
+        heardBook(book);
+        return book;
+      } catch (error) {
+        if (whyItFailed(error) === 'gone') offline.gone(id!);
+        throw error;
+      }
+    },
     enabled: !!id,
+    ...(here ? { initialData: here, initialDataUpdatedAt: 0 } : {}),
     // Live job progress comes over SSE (ServerEvents); poll as a fallback while one is running.
     refetchInterval: (q) =>
+      !q.state.error &&
       q.state.data?.jobs.some((j) => j.status === 'running' || j.status === 'queued')
         ? 5000
         : false,
@@ -333,19 +354,26 @@ export function useAudio(editionId: string | undefined) {
   });
 }
 
+/** Where the server says to open it, after it got what was waiting here. Null when it hasn't been opened. */
+export function lookUpPlace(client: CarrelClient, editionId: string) {
+  return places.lookUp(editionId, async () => {
+    try {
+      const progress = await client.progress(editionId);
+      if (places.person && progress) placeFile.heard(places.person, progress);
+      return progress;
+    } catch (err) {
+      if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old') return null;
+      throw err;
+    }
+  });
+}
+
 export function useProgress(editionId: string | undefined) {
   const { client } = useSession();
   const key = useKey();
   return useQuery({
     queryKey: [key, 'progress', editionId],
-    queryFn: () =>
-      places.lookUp(editionId!, () =>
-        client.progress(editionId!).catch((err: unknown) => {
-          if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old')
-            return null;
-          throw err;
-        }),
-      ),
+    queryFn: () => lookUpPlace(client, editionId!),
     enabled: !!editionId,
     staleTime: 0,
     refetchOnWindowFocus: false,

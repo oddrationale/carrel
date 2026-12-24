@@ -122,6 +122,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     const opened = await openPdf(loadPdfjs(), {
       url: opts.bookUrl,
       assetsUrl: opts.assetsUrl,
+      ...(opts.assets ? { assets: opts.assets } : {}),
       fetch: opts.fetch ?? ((input, init) => fetch(input, init)),
       ...(opts.renewUrl ? { renewUrl: () => opts.renewUrl!() } : {}),
       patient,

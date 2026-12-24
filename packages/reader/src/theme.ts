@@ -62,11 +62,19 @@ export const lineHeightFor = (fontSize: number) => Math.round((fontSize * 28) / 
 export const SIDE_PADDING = 24;
 export const maxInlineSizeFor = (fontSize: number) => Math.round(fontSize * 36 + SIDE_PADDING * 2);
 
+/** In the page inside the Android app the font itself is in the address. Every chapter would get a copy. */
+const short = ({ href }: URL): string => {
+  const [head = '', data] = href.startsWith('data:') ? href.split(';base64,') : [];
+  if (!data) return href;
+  const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  return URL.createObjectURL(new Blob([bytes], { type: head.slice(5) }));
+};
+
 export const fontUrls = {
-  roman: new URL('../fonts/Literata-Latin.woff2', import.meta.url).href,
-  italic: new URL('../fonts/Literata-Latin-Italic.woff2', import.meta.url).href,
-  extendedRoman: new URL('../fonts/Literata-Extended.woff2', import.meta.url).href,
-  extendedItalic: new URL('../fonts/Literata-Extended-Italic.woff2', import.meta.url).href,
+  roman: short(new URL('../fonts/Literata-Latin.woff2', import.meta.url)),
+  italic: short(new URL('../fonts/Literata-Latin-Italic.woff2', import.meta.url)),
+  extendedRoman: short(new URL('../fonts/Literata-Extended.woff2', import.meta.url)),
+  extendedItalic: short(new URL('../fonts/Literata-Extended-Italic.woff2', import.meta.url)),
 };
 
 const LATIN = 'U+0-FF,U+300-36F,U+2000-206F,U+20AC,U+2122,U+2212,U+2215,U+FEFF,U+FFFD';

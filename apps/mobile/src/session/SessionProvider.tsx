@@ -13,16 +13,23 @@ import {
 
 import { clock, places, placesSignedIn } from '@/lib/places';
 import { KEYS, storage } from '@/lib/storage';
-import { fetchWithTimeout } from '@/lib/url';
+import { fetchWithTimeout, noWebPages } from '@/lib/url';
+import { hasBooks, offline, phoneSignedIn, phoneSignedOut } from '@/offline';
 
-import { setAppTooOld } from './appVersion';
+import { LEVEL_HEADERS, setAppTooOld } from './appVersion';
 
 export type CarrelClient = ReturnType<typeof createClient>;
 
 interface Session {
   serverUrl: string;
+  /** Empty when `ended`. */
   token: string;
   user: User;
+  /**
+   * The server doesn't take the sign-in any more, and there are books on the phone. Those stay and still open;
+   * everything else waits until they have signed in again.
+   */
+  ended?: boolean;
 }
 
 interface SessionContextValue {
@@ -43,7 +50,10 @@ interface SessionContextValue {
   signInWithCode: (baseUrl: string, code: string, newPassword?: string) => Promise<User>;
   /** With the 6 digits from an email, and what asking for it returned. */
   signInWithEmailCode: (baseUrl: string, request: string, code: string) => Promise<User>;
+  /** Also takes their books and places from this phone. */
   signOut: () => Promise<void>;
+  /** Gives up the sign-in on this phone, but not what is on it: to sign in at another address. */
+  endSession: () => Promise<void>;
   /**
    * Point this phone at a new address for the same server (a new domain, say).
    * Keeps the sign-in when the server accepts the current token there; otherwise
@@ -59,19 +69,34 @@ export function deviceName(): string {
   return Device.modelName || Device.deviceName || 'Android phone';
 }
 
-const timeoutFetch = fetchWithTimeout(15000);
+const timeoutFetch = noWebPages(fetchWithTimeout(15000));
+
+/** What every request gets while the session has ended, without asking the server. */
+const signInAgain: typeof fetch = async () =>
+  new Response(
+    JSON.stringify({
+      error: { code: 'unauthorized', message: 'Sign in again to do this.' },
+    }),
+    { status: 401, headers: { 'Content-Type': 'application/json' } },
+  );
 
 export function clientFor(
   baseUrl: string,
   getToken?: () => string | null,
   onUnauthorized?: () => void,
+  using: typeof fetch = timeoutFetch,
 ) {
   return createClient({
     baseUrl,
     getToken,
     credentials: 'omit',
-    fetch: timeoutFetch,
-    onUnauthorized: onUnauthorized ? () => onUnauthorized() : undefined,
+    fetch: using,
+    // (Only if Carrel says so itself, and not something between it and the phone.)
+    onUnauthorized: onUnauthorized
+      ? (err) => {
+          if (err.code === 'unauthorized') onUnauthorized();
+        }
+      : undefined,
     // (Only the server they are signed in to: another one can have another time.)
     onServerTime: onUnauthorized ? (time) => clock.heard(time) : undefined,
     onTooOld: () => setAppTooOld(true),
@@ -81,10 +106,13 @@ export function clientFor(
 export function SessionProvider({
   children,
   onSignedOut,
+  onSessionEnded,
   onServerChanged,
 }: {
   children: ReactNode;
   onSignedOut?: () => void;
+  /** They have to sign in again, but stay where they are: there are books on the phone. */
+  onSessionEnded?: () => void;
   /** The signed-in server moved to a new address: drop anything tied to the old one. */
   onServerChanged?: () => void;
 }) {
@@ -97,34 +125,59 @@ export function SessionProvider({
   const clearLocal = useCallback(async () => {
     tokenRef.current = null;
     places.signedOut();
+    offline.ended();
     setSession(null);
     setStatus('signedOut');
     onSignedOut?.();
     await Promise.all([storage.remove(KEYS.token), storage.remove(KEYS.user)]).catch(() => {});
   }, [onSignedOut]);
 
+  /** Without a sign-in, but with this person's books. Their places are kept until it is there again. */
+  const beginEnded = useCallback((serverUrl: string, user: User) => {
+    tokenRef.current = null;
+    phoneSignedIn(user.id, null);
+    placesSignedIn(user.id, clientFor(serverUrl, undefined, undefined, signInAgain), serverUrl);
+    setSession({ serverUrl, token: '', user, ended: true });
+    setStatus('signedIn');
+  }, []);
+
+  /** The server doesn't take the sign-in any more. (`token`: there can be a newer one by now.) */
+  const sessionEnded = useCallback(
+    async ({ serverUrl, token, user }: Session) => {
+      if (tokenRef.current !== token) return;
+      if (!hasBooks()) return clearLocal();
+      beginEnded(serverUrl, user);
+      onSessionEnded?.();
+      // (Without a token and with a user: that is how the next start knows.)
+      await storage.remove(KEYS.token).catch(() => {});
+    },
+    [beginEnded, clearLocal, onSessionEnded],
+  );
+
   const begin = useCallback(
     (next: Session) => {
       tokenRef.current = next.token;
       const { serverUrl, user } = next;
-      placesSignedIn(
-        user.id,
-        clientFor(
-          serverUrl,
-          () => tokenRef.current,
-          () => void clearLocal(),
-        ),
+      const using = clientFor(
         serverUrl,
+        () => next.token,
+        () => void sessionEnded(next),
       );
+      phoneSignedIn(user.id, {
+        client: using,
+        url: serverUrl,
+        headers: () => ({ ...LEVEL_HEADERS, ...using.authHeaders() }),
+      });
+      placesSignedIn(user.id, using, serverUrl);
       setServerUrlState(serverUrl);
       setSession(next);
       setStatus('signedIn');
     },
-    [clearLocal],
+    [sessionEnded],
   );
 
   // Once, when the app starts. (What `begin` depends on stays the same as long as the app runs.)
-  const beginRef = useRef(begin);
+  const beginRef = useRef({ begin, beginEnded });
   useEffect(() => {
     void (async () => {
       try {
@@ -135,10 +188,14 @@ export function SessionProvider({
         ]);
         setServerUrlState(url);
         if (url && token && user) {
-          beginRef.current({ serverUrl: url, token, user });
-        } else {
-          setStatus('signedOut');
+          beginRef.current.begin({ serverUrl: url, token, user });
+          return;
         }
+        if (url && user) {
+          phoneSignedIn(user.id, null);
+          if (hasBooks()) return beginRef.current.beginEnded(url, user);
+        }
+        setStatus('signedOut');
       } catch {
         setStatus('signedOut');
       }
@@ -153,12 +210,13 @@ export function SessionProvider({
         },
       });
     }
+    if (session.ended) return clientFor(session.serverUrl, undefined, undefined, signInAgain);
     return clientFor(
       session.serverUrl,
-      () => tokenRef.current,
-      () => void clearLocal(),
+      () => session.token,
+      () => void sessionEnded(session),
     );
-  }, [session, clearLocal]);
+  }, [session, sessionEnded]);
 
   const setServerUrl = useCallback(async (url: string, name?: string) => {
     setServerUrlState(url);
@@ -218,20 +276,29 @@ export function SessionProvider({
     [signedIn],
   );
 
+  /** Best effort: revoke the token on the server. What happens on the phone doesn't depend on it. */
+  const revoke = useCallback(async () => {
+    if (!session || session.ended) return;
+    await clientFor(session.serverUrl, () => session.token)
+      .logout()
+      .catch(() => undefined);
+  }, [session]);
+
   const signOut = useCallback(async () => {
-    if (session) {
-      // Best effort: revoke the token on the server, but sign out locally regardless.
-      await clientFor(session.serverUrl, () => tokenRef.current)
-        .logout()
-        .catch(() => undefined);
-    }
+    await revoke();
     places.forget();
+    phoneSignedOut();
     await clearLocal();
-  }, [session, clearLocal]);
+  }, [revoke, clearLocal]);
+
+  const endSession = useCallback(async () => {
+    await revoke();
+    if (session && !session.ended) await sessionEnded(session);
+  }, [revoke, session, sessionEnded]);
 
   const moveServer = useCallback(
     async (url: string) => {
-      if (!session) return 'signInNeeded' as const;
+      if (!session || session.ended) return 'signInNeeded' as const;
       const token = session.token;
       try {
         const me = await clientFor(url, () => token).me();
@@ -263,6 +330,7 @@ export function SessionProvider({
       signInWithCode,
       signInWithEmailCode,
       signOut,
+      endSession,
       moveServer,
     }),
     [
@@ -276,6 +344,7 @@ export function SessionProvider({
       signInWithCode,
       signInWithEmailCode,
       signOut,
+      endSession,
       moveServer,
     ],
   );

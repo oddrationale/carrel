@@ -9,5 +9,5 @@
     "sourceMap": true
   },
   "include": ["src"],
-  "exclude": ["src/standalone.ts", "src/standalone-pdf.ts"]
+  "exclude": ["src/standalone.ts", "src/standalone-pdf.ts", "src/phone.ts", "src/phone-page.ts"]
 }

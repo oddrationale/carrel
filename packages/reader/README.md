@@ -1,11 +1,13 @@
 # @carrel/reader
 
 Carrel's reader. EPUBs are built on [foliate-js](https://github.com/johnfactotum/foliate-js) (vendored, MIT,
-see `vendor/foliate-js/README-VENDOR.md`). It ships in two forms:
+see `vendor/foliate-js/README-VENDOR.md`). It ships in three forms:
 
 1. **A library** (`createReader`) with no framework dependency, used directly by the web app.
 2. **A standalone page**, `dist/reader.html` (also copied to `dist/index.html`). The server serves it at
    `/reader/` for the Android WebView. It also works in an iframe or a plain browser.
+3. **The same page inside the Android app**, `dist/phone/`, for books on the phone. See
+   [The page in the app](#the-page-in-the-app).
 
 Layout is a scrolled flow within each section, or pages (`flow: 'paginated'`): one column on a phone, two
 on a wide screen, turned by a swipe, the wheel, the arrow keys or a tap near the left or right edge. Text is Literata 18/28 (bundled, OFL), with a
@@ -75,7 +77,7 @@ need `playwright-core` (`PLAYWRIGHT_CORE=/path/to/playwright-core`) and Chromium
 (`CHROMIUM=/path/to/chrome`, or the default `~/.cache/ms-playwright/chromium-*`; `mise run setup:browser`).
 `render.test.mjs` uses Moby-Dick (Gutenberg), `read-along` and `pages*` Standard Ebooks' *Alice's Adventures in
 Wonderland*; both are downloaded once into `~/.cache/carrel/test-books/`. `fixed.test.mjs`, `hostile.test.mjs` and `loading.test.mjs` make their own books, and
-`pdf.test.mjs` and `pdf-loading.test.mjs` their own PDFs (`make-pdf.mjs`).
+`pdf.test.mjs` and `pdf-loading.test.mjs` their own PDFs (`make-pdf.mjs`). `phone.test.mjs` makes both.
 The pages are served with the server's own content policy (`apps/server/src/api/csp.ts`). `read-along.test.mjs`
 imports the server's `apps/server/src/worker/epub.ts` directly (Node 24 strips the types) to check
 that every paragraph the server extracts is found with the same text at the same index here.
@@ -316,3 +318,38 @@ reading, and saving it could undo what was read on another device. Reopening wit
 
 A page served by an older server ignores commands it doesn't know, so an app that waits for a reply needs a
 short timeout.
+
+## The page in the app
+
+For a book that is on the phone, the Android app shows its own copy of the page. The page then always fits the
+app, whatever version the server is, and needs no connection. `scripts/build-phone.mjs` (part of the build) makes
+`dist/phone/`:
+
+- `reader.html`: the page in one file, with its scripts, styles and fonts.
+- `pdfjs.bin`: PDF.js's worker, character maps, fonts and decoders, one after the other. The page knows where each
+  part is, and asks for one when a PDF needs it.
+
+Both go out with the app's JavaScript, so an update over the air can change them. Messages, commands and the
+parameters in the address are those of the standalone page, plus `size` (the book's size in bytes) and `src=book`.
+The address is `https://reader.carrel.invalid/reader/`. Nothing is there, and nobody can own a `.invalid` name.
+
+The page can't open files. It asks the app for bytes, and the app answers:
+
+| | |
+|---|---|
+| Page to app | `{ type: 'readFile', id, file, begin, end }`, where `file` is `book` or `pdfjs` |
+| App to page | `window.carrelPhone.receive({ id, data })` with the bytes in base64, or `{ id, failed: true }` |
+
+**A book is untrusted, so keep it this way:**
+
+- The app only knows those two names. It gives out the book that is open and the parts of PDF.js, whatever is
+  asked. No path, name or address of a file is ever part of the question. Never add one.
+- The WebView has no access to files: don't turn on `allowFileAccess`, `allowFileAccessFromFileURLs` or
+  `allowUniversalAccessFromFileURLs`.
+- The page's content policy allows one script, by its hash, and no address on the network. The frames that show
+  the chapters inherit it, so a script in a book doesn't run and nothing in a book can call home.
+- The page has no session, no key and no link to the server. Its address belongs to no server, so there are no
+  cookies either.
+
+`test/phone.test.mjs` opens an EPUB, a PDF and a hostile book this way, and checks what happens when the app
+answers with an error or too few bytes.

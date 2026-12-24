@@ -70,7 +70,7 @@ import { Segmented } from '@/components/Segmented';
 import { addBooksTo, ShelfMenu, ShelfSeenBy } from '@/components/ShelfMenu';
 import { Text } from '@/components/Text';
 import { useLibraryView, useOffline } from '@/offline/hooks';
-import { isTop, type Left } from '@/offline/library-view';
+import { hasPlaces, isTop, type Left } from '@/offline/library-view';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -167,7 +167,7 @@ function LibraryTop({
   name: string;
   /** Short enough for the large title. */
   large: boolean;
-  /** Without shelves or a second library there is nothing to open. */
+  /** Without shelves, views or a second library there is nothing to open. */
   onOpen?: () => void;
   y: Animated.Value;
   actions?: ReactNode;
@@ -183,7 +183,7 @@ function LibraryTop({
           <Pressable
             accessibilityRole={onOpen ? 'button' : 'header'}
             accessibilityLabel={name}
-            accessibilityHint={onOpen && 'Shows your libraries and shelves'}
+            accessibilityHint={onOpen && 'Shows your libraries, shelves and views'}
             disabled={!onOpen}
             onPress={onOpen}
             className="min-h-12 flex-row items-center gap-2 self-start px-4"
@@ -656,7 +656,7 @@ function Library() {
           name={placeName(place, two)}
           large={!two}
           onOpen={
-            two || libraries.own.length || libraries.shared.length
+            hasPlaces(libraries, lists ? view : { views: [], search: {} })
               ? () => setLibraryOpen(true)
               : undefined
           }

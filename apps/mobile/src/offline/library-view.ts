@@ -62,6 +62,21 @@ const words = (kept: unknown) => {
   return q ? { q, ...(reach ? { in: reach } : {}) } : null;
 };
 
+/**
+ * Whether there is anywhere else to go in the library: another library, a shelf or a saved view. Also from what is left
+ * of a view of an author or a series that was deleted elsewhere, or nothing would lead back to all books.
+ */
+export const hasPlaces = (
+  libraries: { two: boolean; own: readonly unknown[]; shared: readonly unknown[] },
+  { views, search }: Pick<LibraryView, 'views' | 'search'>,
+) =>
+  libraries.two ||
+  !!libraries.own.length ||
+  !!libraries.shared.length ||
+  !!views.length ||
+  !!search.author ||
+  search.series !== undefined;
+
 /** What of a view is kept. (Anything can be in a file, also from another version of the app.) */
 function whole(kept: Partial<LibraryView> | undefined, before: Partial<LibraryView>): LibraryView {
   const search = kept?.search && typeof kept.search === 'object' ? kept.search : {};

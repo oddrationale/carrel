@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { viewSearch } from '@carrel/shared';
 import { renewLibrary } from '../../mobile/src/api/renew';
 import { atOf, offsetInLayout, offsetOf } from '../../mobile/src/offline/library';
-import { isTop, TOP, type LibraryView } from '../../mobile/src/offline/library-view';
+import { hasPlaces, isTop, TOP, type LibraryView } from '../../mobile/src/offline/library-view';
 import { openPhone } from '../../mobile/src/offline/phone';
 import { SmallFile } from '../../mobile/src/offline/small-file';
 import { folderDisk, type FolderDisk } from './folder-disk';
@@ -334,6 +334,42 @@ describe('saved views', () => {
     view.isSaved({ ...saved, id: 'v5', name: 'Later' });
     expect(view.now.views).toHaveLength(4);
     expect(view.now.search).toEqual({ whose: 'shared' });
+  });
+
+  it('can be reached by someone alone, without a shelf, also without a connection', () => {
+    const alone = { two: false, own: [], shared: [] };
+    const { view, close } = phoneOf(ada);
+    expect(hasPlaces(alone, view.now)).toBe(false);
+    expect(hasPlaces({ ...alone, own: [{}] }, view.now)).toBe(true);
+    expect(hasPlaces({ ...alone, two: true }, view.now)).toBe(true);
+    // From the moment the first one is saved,
+    view.go({ has: 'pdf' });
+    expect(hasPlaces(alone, view.now)).toBe(false);
+    view.isSaved({ id: 'v3', name: 'PDFs', filters: { has: 'pdf' } });
+    expect(hasPlaces(alone, view.now)).toBe(true);
+    // when it was left and Carrel is opened with only what the phone kept,
+    view.go({});
+    close();
+    const later = phoneOf(ada).view;
+    expect(hasPlaces(alone, later.now)).toBe(true);
+    // and until the last one is deleted.
+    later.hearViews([]);
+    expect(hasPlaces(alone, later.now)).toBe(false);
+  });
+
+  it('of an author or a series still lead back to all books when the last one is deleted elsewhere', () => {
+    const alone = { two: false, own: [], shared: [] };
+    for (const filters of [{ author: sam }, { series: 'Far Harbour' }]) {
+      const { view } = phoneOf(ada);
+      const only = { id: 'v1', name: 'Far Harbour', filters };
+      view.hearViews([only]);
+      view.go(viewSearch(only));
+      view.hearViews([]);
+      expect(view.now.search).toEqual(filters);
+      expect(hasPlaces(alone, view.now)).toBe(true);
+      view.go({});
+      expect(hasPlaces(alone, view.now)).toBe(false);
+    }
   });
 
   it('that can’t be read are left out', () => {

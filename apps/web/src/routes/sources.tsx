@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
@@ -13,7 +13,15 @@ import {
   TriangleAlert,
   Trash2,
 } from 'lucide-react';
-import type { Job, NeedsLook, PersonOnServer, Source } from '@carrel/shared';
+import {
+  editionName,
+  movedSharing,
+  type BookDetail,
+  type Job,
+  type NeedsLook,
+  type PersonOnServer,
+  type Source,
+} from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
@@ -21,7 +29,9 @@ import { MenuButton } from '../components/Menu';
 import { SendBooks } from '../components/SendBooks';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, ProgressBar, Spinner } from '../components/ui';
-import { ago, authorLine, plural } from '../lib/format';
+import { RemoveEditionDialog } from '../components/RemoveEditionDialog';
+import { ago, authorLine, bytes, plural } from '../lib/format';
+import { libraryHomeOptions } from '../lib/library-queries';
 import { useRunsServer } from '../lib/me';
 
 /** Settings → Upload books: files from this device, and for whoever runs the server, the folders it watches. */
@@ -349,19 +359,48 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
     retry: false,
     staleTime: 60_000,
   });
+  const [asking, setAsking] = useState<'merge' | 'remove' | null>(null);
   const act = useMutation({
     mutationFn: (action: 'merge' | 'dismiss') => api.resolveNeedsALook(item.id, action),
     onSuccess: (_r, action) => {
+      setAsking(null);
       void qc.invalidateQueries({ queryKey: qk.needs });
       void qc.invalidateQueries({ queryKey: ['library'] });
       say(
-        action === 'merge'
-          ? `Merged into ${candidate.data?.title ?? item.title}.`
-          : 'Dismissed. It stays in your library as it is.',
+        action === 'dismiss'
+          ? 'Dismissed. It stays in your library as it is.'
+          : item.kind === 'duplicate'
+            ? 'Removed the second copy.'
+            : `Merged into ${candidate.data?.title ?? item.title}.`,
       );
     },
-    onError: (e) => say(e instanceof ApiError ? errorMessage(e) : 'That didn’t work. Try again.'),
+    onError: (e) => {
+      // Someone or something else was here first: an agent, another device.
+      if (e instanceof ApiError && (e.code === 'settled' || e.status === 404)) {
+        setAsking(null);
+        say('That was dealt with already.');
+      } else {
+        say(e instanceof ApiError ? errorMessage(e) : 'That didn’t work. Try again.');
+        // The question stays open, so it is asked about again.
+        void qc.invalidateQueries({ queryKey: ['preview'] });
+      }
+      void qc.invalidateQueries({ queryKey: qk.needs });
+    },
   });
+  const removes = item.action === 'merge' && item.kind === 'duplicate';
+  const copy = book.data?.editions.find((e) => e.id === item.editionId);
+  // The copy that stays is of the same kind and format, and came with the book.
+  const stays =
+    book.data?.editions.filter(
+      (e) =>
+        copy &&
+        e.id !== copy.id &&
+        e.kind === copy.kind &&
+        e.format === copy.format &&
+        !e.extent &&
+        !e.addedBy &&
+        !e.yours,
+    ) ?? [];
   return (
     <div
       className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:flex-nowrap"
@@ -375,27 +414,50 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
         </span>
       )}
       <div className="min-w-0 flex-1">
-        <p className="truncate text-body" title={item.title}>
+        <p className="text-body sm:truncate" title={item.title}>
           {item.title}
         </p>
         <p className="flex items-center gap-1.5 text-caption text-warning">
           <TriangleAlert size={15} className="flex-none" /> {item.reason}
         </p>
-        <p className="truncate text-caption text-text-muted">
+        <p className="text-caption text-text-muted sm:truncate">
           {item.caption ?? `From ${item.sourceLabel}`}
         </p>
       </div>
-      <div className="ml-14 flex gap-1 sm:ml-0">
-        {item.action === 'merge' && (
+      {/* On a phone the buttons have a line of their own, under the explanation. */}
+      <div className="flex flex-wrap gap-1 max-sm:w-full max-sm:pl-14">
+        {item.action === 'merge' && !removes && (
           <button
             type="button"
             className="btn btn-sm btn-text"
-            onClick={() => act.mutate('merge')}
+            onClick={() => setAsking('merge')}
             disabled={act.isPending}
           >
-            Merge
+            Merge…
           </button>
         )}
+        {removes &&
+          (item.editionId ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-text"
+              onClick={() => setAsking('remove')}
+              disabled={act.isPending || !book.data}
+            >
+              Remove this copy…
+            </button>
+          ) : (
+            // Without knowing which copy would go, the book is the place to choose.
+            item.bookId && (
+              <Link
+                to="/books/$bookId"
+                params={{ bookId: item.bookId }}
+                className="btn btn-sm btn-text"
+              >
+                Open the book
+              </Link>
+            )
+          ))}
         <button
           type="button"
           className="btn btn-sm btn-text !text-text-muted"
@@ -405,7 +467,141 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
           Dismiss
         </button>
       </div>
+      {asking === 'merge' && (
+        <MergeDialog
+          from={book}
+          into={candidate}
+          busy={act.isPending}
+          onMerge={() => act.mutate('merge')}
+          onClose={() => setAsking(null)}
+        />
+      )}
+      {asking === 'remove' && (
+        <RemoveEditionDialog
+          editionId={item.editionId}
+          title="Remove this copy?"
+          keep="Cancel"
+          remove="Remove this copy"
+          unavailable={
+            !copy
+              ? 'That copy isn’t in this book any more.'
+              : !stays.length
+                ? 'The other copy isn’t in this book any more, so there is no second copy to remove.'
+                : undefined
+          }
+          busy={act.isPending}
+          onRemove={() => act.mutate('merge')}
+          onClose={() => setAsking(null)}
+        >
+          <p className="text-body font-medium">
+            The other copy stays:{' '}
+            {stays
+              .map((e) => `${e.files[0]?.name ?? editionName(e)} (${bytes(e.sizeBytes)})`)
+              .join(', ')}
+            .
+          </p>
+        </RemoveEditionDialog>
+      )}
     </div>
+  );
+}
+
+function MergeDialog({
+  from,
+  into,
+  busy,
+  onMerge,
+  onClose,
+}: {
+  from: UseQueryResult<BookDetail>;
+  into: UseQueryResult<BookDetail>;
+  busy: boolean;
+  onMerge: () => void;
+  onClose: () => void;
+}) {
+  const home = useQuery(libraryHomeOptions);
+  const both = from.data && into.data ? { from: from.data, into: into.data } : undefined;
+  return (
+    <Dialog
+      open
+      title="Merge these two books?"
+      onClose={onClose}
+      width={600}
+      footer={
+        <>
+          <span className="flex-1" />
+          <button type="button" className="btn" onClick={onClose} data-autofocus>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={onMerge}
+            disabled={!both || busy}
+          >
+            Merge
+          </button>
+        </>
+      }
+    >
+      {both ? (
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-4">
+            <MergeSide book={both.into} role="Stays" />
+            <MergeSide book={both.from} role="Goes into it" />
+          </div>
+          <p className="text-body">
+            Files, reading places, flashcards and notes come together in the book that stays, which
+            keeps its title, author and cover. Shelves that had the other book have this one
+            instead.
+          </p>
+          {(home.data?.hasOtherPeople !== false || both.from.shared || both.into.shared) && (
+            <p className="text-body" data-testid="merge-sharing">
+              {movedSharing([both.from], both.into) ??
+                (both.into.shared
+                  ? 'Everyone here sees both now, and will see the one.'
+                  : 'Only you see both now, and that stays so.')}
+            </p>
+          )}
+          <p className="text-body">
+            There is no undo. A file can be made its own book again, but shelves, sharing and
+            flashcards don’t go back with it.
+          </p>
+          <p className="text-body">
+            {both.from.readAlong || both.into.readAlong
+              ? 'The read-along you have stays.'
+              : 'Merging doesn’t make a read-along.'}
+          </p>
+        </div>
+      ) : from.isError || into.isError ? (
+        <p className="text-body" role="alert">
+          One of the two books couldn’t be loaded. {errorMessage(from.error ?? into.error)}
+        </p>
+      ) : (
+        <PageLoading />
+      )}
+    </Dialog>
+  );
+}
+
+function MergeSide({ book, role }: { book: BookDetail; role: string }) {
+  return (
+    <section className="flex min-w-0 flex-col gap-2" aria-label={`${role}: ${book.title}`}>
+      <p className="group-label">{role}</p>
+      <Cover book={book} hug className="w-14 self-start sm:w-20" />
+      <div>
+        <p className="text-body font-medium break-words">{book.title}</p>
+        <p className="text-caption break-words text-text-muted">{authorLine(book.authors)}</p>
+      </div>
+      <ul className="flex flex-col gap-1 text-caption text-text-muted" aria-label="Files">
+        {book.editions.map((e) => (
+          <li key={e.id} className="break-words">
+            {e.kind === 'audiobook' ? 'Audiobook · ' : ''}
+            {editionName(e)} · {bytes(e.sizeBytes)}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

@@ -90,12 +90,15 @@ import {
   deleteShelf,
   renameShelf,
   listAuthors,
-  listNeedsLook,
+  openLooks,
   shelvesForApp,
   patchBook,
   removeFromShelf,
   resolveNeedsLook,
 } from '../services/catalog.js';
+import { seeEdition } from '../services/access.js';
+import type { PersonCtx } from '../services/context.js';
+import { HttpError } from '../lib/http.js';
 import { getProgress, putProgress } from '../services/progress.js';
 import { audioManifest, workFile } from '../services/work-file.js';
 import { trashBook } from '../services/trash.js';
@@ -130,6 +133,16 @@ const ShelfBookParam = z.object({
   id: z.string().uuid().toLowerCase(),
   bookId: z.string().uuid().toLowerCase(),
 });
+
+/** Whether the viewer can open this edition, saying nothing about why not. */
+const canOpen = (ctx: PersonCtx, id: string): Promise<boolean> =>
+  seeEdition(ctx, id).then(
+    () => true,
+    (e) => {
+      if (e instanceof HttpError && e.status === 404) return false;
+      throw e;
+    },
+  );
 
 export function apiRoutes() {
   const r = newRouter();
@@ -634,7 +647,16 @@ export function apiRoutes() {
       tags: ['sources'],
       responses: { 200: json(NeedsLookResponse), ...errors },
     }),
-    async (c) => c.json({ items: await listNeedsLook(ctxOf(c)) }, 200),
+    async (c) => {
+      const ctx = ctxOf(c);
+      const items = await Promise.all(
+        (await openLooks(ctx)).map(async ({ editionId, ...item }) =>
+          // Which copy `merge` would delete, only of one that the person can see.
+          editionId && (await canOpen(ctx, editionId)) ? { ...item, editionId } : item,
+        ),
+      );
+      return c.json({ items }, 200);
+    },
   );
   r.openapi(
     route(IN_APP, {

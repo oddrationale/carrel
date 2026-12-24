@@ -419,6 +419,8 @@ export const NeedsLook = z.object({
   sourceLabel: z.string(),
   action: NeedsLookAction.optional(),
   candidateBookId: z.string().optional(),
+  /** Addition: the second copy that `merge` would delete, on an item of kind `duplicate`, if you can see it. */
+  editionId: z.string().optional(),
   /** Addition: caption such as "EPUB, from Books" */
   caption: z.string().optional(),
   /** Addition */

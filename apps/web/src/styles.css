@@ -764,6 +764,9 @@
   }
   .dialog-foot {
     display: flex;
+    /* On a narrow phone the buttons go on to a second line rather than off the screen. */
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: 8px;
     padding: 12px 24px 24px;

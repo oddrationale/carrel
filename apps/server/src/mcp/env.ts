@@ -34,7 +34,31 @@ interface ToolSpec<I extends z.ZodObject> {
   title: string;
   description: string;
   input: I;
-  annotations?: ToolAnnotations;
+}
+
+/**
+ * What a tool that changes things does, for the apps that decide by it whether to ask first (Claude, ChatGPT, Codex)
+ * or whether a call may be sent again after the connection broke (Claude Code). They are hints: what a connection may
+ * do is checked here, whatever they say. Every tool says all of them, because what is left out counts as the worst.
+ * https://modelcontextprotocol.io/specification/2026-07-28/schema#toolannotations
+ */
+export interface Labels {
+  /**
+   * false only for what adds: `ADDS`. Changing, moving and taking away are `REPLACES`, also when that is only one of
+   * the things the tool can do. Some apps then ask every time. A tool that keeps what was there, where the user can get
+   * at it, adds; it says so where it's registered.
+   */
+  destructiveHint: boolean;
+  /** Whether the same call again leaves everything as it is, even if it then says there was nothing to do. */
+  idempotentHint: boolean;
+  /** Whether it reaches beyond this server, such as by sending an email. */
+  openWorldHint: boolean;
+}
+export const ADDS = { destructiveHint: false, openWorldHint: false };
+export const REPLACES = { destructiveHint: true, openWorldHint: false };
+
+interface ChangingToolSpec<I extends z.ZodObject> extends ToolSpec<I> {
+  annotations: Labels;
 }
 type Handler<I extends z.ZodObject> = (
   args: z.output<I>,
@@ -50,7 +74,7 @@ function register<I extends z.ZodObject>(
   needs: Needs,
   name: string,
   spec: ToolSpec<I>,
-  annotations: ToolAnnotations,
+  annotations: Labels & { readOnlyHint: boolean },
   handler: Handler<I>,
 ) {
   toolNeeds.set(name, needs);
@@ -62,7 +86,7 @@ function register<I extends z.ZodObject>(
       title: spec.title,
       description: spec.description,
       inputSchema: spec.input,
-      annotations: { ...annotations, openWorldHint: false, ...spec.annotations },
+      annotations: annotations satisfies Required<Omit<ToolAnnotations, 'title'>>,
     },
     // The SDK types callbacks by the schema's inferred output, which TypeScript can't follow through a generic.
     (async (args: z.output<I>, sctx: ServerContext) => {
@@ -82,31 +106,36 @@ function register<I extends z.ZodObject>(
   );
 }
 
+const LOOKS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
 /** A tool that only looks things up. */
 export const readTool = <I extends z.ZodObject>(
   env: ToolEnv,
   name: string,
   spec: ToolSpec<I>,
   handler: Handler<I>,
-) => register(env, READ, name, spec, { readOnlyHint: true }, handler);
-
-const ADDS: ToolAnnotations = { readOnlyHint: false, destructiveHint: false };
+) => register(env, READ, name, spec, LOOKS, handler);
 
 /** A tool that changes the library: only exists for read-and-write tokens. */
 export const writeTool = <I extends z.ZodObject>(
   env: ToolEnv,
   name: string,
-  spec: ToolSpec<I>,
+  spec: ChangingToolSpec<I>,
   handler: Handler<I>,
-) => register(env, WRITE, name, spec, ADDS, handler);
+) => register(env, WRITE, name, spec, { readOnlyHint: false, ...spec.annotations }, handler);
 
 /** A tool about the server itself: only for whoever runs it, with a read-and-write token. */
 export const ownerTool = <I extends z.ZodObject>(
   env: ToolEnv,
   name: string,
-  spec: ToolSpec<I>,
+  spec: ChangingToolSpec<I>,
   handler: Handler<I>,
-) => register(env, OWNER_WRITE, name, spec, ADDS, handler);
+) => register(env, OWNER_WRITE, name, spec, { readOnlyHint: false, ...spec.annotations }, handler);
 
 /** Keep a line about what a tool changed (Settings, Connections, Recent activity). */
 export async function noteChange(env: ToolEnv, tool: string, summary: string, bookId?: string) {

@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
 import { afterAll, describe, expect, it } from 'vite-plus/test';
-import { McpServer } from '@modelcontextprotocol/server';
+import { McpServer, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { toolNeeds, type ToolEnv } from '../src/mcp/env.js';
@@ -108,16 +108,18 @@ describe('routes', () => {
 });
 
 describe('agent tools', () => {
-  const names = (role: 'owner' | 'member', scope: 'read' | 'write') => {
-    const seen: string[] = [];
+  const tools = (role: 'owner' | 'member', scope: 'read' | 'write') => {
+    const seen = new Map<string, { annotations?: ToolAnnotations }>();
     const server = new McpServer({ name: 'test', version: '1' });
-    server.registerTool = ((name: string) => void seen.push(name)) as never;
+    server.registerTool = ((name: string, spec: object) => void seen.set(name, spec)) as never;
     const viewer = { kind: 'person' as const, userId: 'someone', role };
     const env = { ctx: { ...app, viewer }, who: { scope }, agent: 'test', server } as ToolEnv;
     registerReadTools(env);
     registerWriteTools(env);
-    return seen.sort();
+    return seen;
   };
+  const names = (role: 'owner' | 'member', scope: 'read' | 'write') =>
+    [...tools(role, scope).keys()].sort();
 
   it('all say what they need, and are only offered to whom may use them', () => {
     const all = names('owner', 'write');
@@ -131,6 +133,49 @@ describe('agent tools', () => {
     ]);
     // access.test.ts uses every one of them as someone else.
     expect(Object.keys(TOOLS).sort()).toEqual(all);
+  });
+
+  it('say what they do, all four labels, and the truth', () => {
+    const HINTS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const;
+    const kinds: Record<'looks' | 'adds' | 'replaces', string[]> = {
+      looks: [],
+      adds: [],
+      replaces: [],
+    };
+    for (const [name, { annotations: a }] of tools('owner', 'write')) {
+      for (const h of HINTS) expect(a?.[h], `${name} doesn’t say its ${h}`).toBeTypeOf('boolean');
+      expect(a!.readOnlyHint, name).toBe(toolNeeds.get(name)!.token === 'read');
+      kinds[a!.readOnlyHint ? 'looks' : a!.destructiveHint ? 'replaces' : 'adds'].push(name);
+      // Something that only looks is never both.
+      if (a!.readOnlyHint) expect([a!.destructiveHint, a!.idempotentHint]).toEqual([false, true]);
+    }
+    // By the specification, “not destructive” means that it only adds. A tool that changes, moves or takes away
+    // what was there belongs in `replaces`, and one that keeps what was there says so where it's registered.
+    expect(kinds.adds.sort()).toEqual([
+      'add_book',
+      'add_cards',
+      'add_chapter_audio',
+      'add_edition',
+      'add_read_along',
+      'add_to_shelf',
+      'add_transcript',
+      'create_shelf',
+      'create_upload_link',
+      'save_notes',
+      'scan_library',
+      'update_notes',
+    ]);
+    expect(kinds.replaces.sort()).toEqual([
+      'back_up',
+      'delete_shelf',
+      'move_into_book',
+      'remove_from_shelf',
+      'rename_shelf',
+      'separate_edition',
+      'update_book',
+      'update_card',
+      'update_edition',
+    ]);
   });
 });
 

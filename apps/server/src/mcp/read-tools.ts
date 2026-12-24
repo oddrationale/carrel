@@ -469,6 +469,7 @@ export function registerReadTools(env: ToolEnv) {
       description:
         'Links to download an edition’s files (the EPUB or PDF, or an audiobook’s tracks) with your own HTTP client, such as curl. ' +
         'They work for an hour and need no token. Keep them private. ' +
+        'Audio that a newer recording replaced comes last, as long as it’s kept. ' +
         'Also a work file for scripts, as JSON: an ebook’s numbered paragraphs, or an audiobook’s tracks, chapters and transcript.',
       input: z.object({
         edition_id: uuid,
@@ -478,17 +479,17 @@ export function registerReadTools(env: ToolEnv) {
     },
     async (a) => {
       const e = await getEdition(ctx, a.edition_id);
-      const files = e.files.slice(a.offset, a.offset + a.limit);
+      const old = new Set((e.replacedFiles ?? []).map((f) => f.id));
+      const all = [...e.files, ...(e.replacedFiles ?? [])];
+      const files = all.slice(a.offset, a.offset + a.limit);
       const end = a.offset + files.length;
       return [
         `Files of ${editionLine(e)}`,
         ...files.map((f) => {
           const { key } = signLink(ctx, env.who.tokenId, 'file', f.id);
-          return `- ${f.name} (${(f.sizeBytes / 1024 / 1024).toFixed(1)} MB, ${f.mime})\n  ${base(env)}/api/v1/files/${f.id}?k=${key}`;
+          return `- ${f.name} (${(f.sizeBytes / 1024 / 1024).toFixed(1)} MB, ${f.mime})${old.has(f.id) ? ' · replaced by a newer recording' : ''}\n  ${base(env)}/api/v1/files/${f.id}?k=${key}`;
         }),
-        end < e.files.length
-          ? `${e.files.length} files in all. More: call again with offset=${end}.`
-          : '',
+        end < all.length ? `${all.length} files in all. More: call again with offset=${end}.` : '',
         `Work file (JSON for scripts):\n  ${base(env)}/api/v1/editions/${e.id}/work-file?k=${signLink(ctx, env.who.tokenId, 'work', e.id).key}`,
         'Example: curl -fsS -o "file name" "<link>"',
       ]

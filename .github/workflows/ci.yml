@@ -91,9 +91,8 @@ jobs:
         with:
           tools: node pnpm vp ffmpeg postgres python
       - run: pnpm run build:packages
-      # A worker for every processor: they often wait for the database. (Vitest leaves one free.)
       # Every file goes to exactly one part, and the parts take about as long (apps/server/test/parts.ts).
-      - run: pnpm --filter @carrel/server test --shard="$PART/$PARTS" --maxWorkers=100%
+      - run: pnpm --filter @carrel/server test --shard="$PART/$PARTS"
         env:
           PART: ${{ matrix.part }}
           PARTS: ${{ strategy.job-total }}

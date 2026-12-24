@@ -64,10 +64,11 @@ export async function makeLibrary(sql: postgres.Sql, books: number): Promise<voi
       const audio = medium === 'audiobook';
       const only = `where n % ${every} = ${kind === 'narrated' ? 2 : 0}`;
       await q(`insert into editions (id, book_id, kind, format, title, narrators, duration_ms, size_bytes, toc, chapters, spine,
-          source_id, provenance, content_hash)
+          source_id, provenance, content_hash, created_at)
         select ${id(kind, 'n')}, b.id, '${medium}', '${format}', b.title, ${audio ? `'{Pip}'` : `'{}'`}, ${audio ? 12_000_000 : 'null'},
           1000000 + n, ${audio ? `'[]'` : toc}, ${audio ? chapters : `'[]'`}, ${audio ? `'[]'` : spine},
-          ${id('source', audio ? "'2'" : "'1'")}, '{"madeBy": "import"}', '${kind}' || n
+          ${id('source', audio ? "'2'" : "'1'")}, '{"madeBy": "import"}', '${kind}' || n,
+          now() - n * interval '1 minute' + interval '${every} seconds'
         from generate_series(1, ${books}) n join books b on b.id = ${id('book', 'n')} ${only}`);
       await q(`insert into files (id, edition_id, name, rel_path, size_bytes, mime, sha256, duration_ms, start_ms)
         select ${id(`${kind} file`, 'n')}, ${id(kind, 'n')}, n || '.${format}', n || '.${format}', 1000000 + n,

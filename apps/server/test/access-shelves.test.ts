@@ -252,7 +252,9 @@ it('says what an agent makes, and for whom', async () => {
   const shared = await use(client, 'create_shelf', { name: 'Ours', shared: true });
   expect(shared.text).toContain('Made the shared shelf “Ours”. shelf_id: ');
   expect(shared.text).toContain('Everyone on this server sees it');
-  const list = (await use(await connectAs(third.readToken), 'list_shelves', {})).text;
+  const list = (
+    await use(await connectAs(third.readToken), 'library_overview', { show: 'shelves' })
+  ).text;
   expect(list).toContain(
     'Shelves of the shared library, which everyone on this server sees:\n- “For everyone” (1 book) · made by Pip · the user can’t rename or delete it',
   );
@@ -296,9 +298,11 @@ it('never shows or counts a private book, whatever is in the table', async () =>
     const client = await connectAs(p.writeToken);
     const says = async (tool: string, args: object = {}) =>
       (await use(client, tool, args as Record<string, unknown>)).text;
-    expect(await says('list_shelves')).toContain('“For everyone” (1 book)');
+    expect(await says('library_overview', { show: 'shelves' })).toContain(
+      '“For everyone” (1 book)',
+    );
     expect(await says('library_overview')).toContain('“For everyone” (1 book)');
-    expect(await says('list_books', { shelf_id: shelf })).toMatch(/^1 book:/);
+    expect(await says('search_library', { shelf_id: shelf })).toMatch(/^1 book:/);
     expect(await says('get_book', { book_id: l.other })).not.toContain('For everyone');
   }
   // Nor when it is deleted: whoever does that hears only of what they saw on it, and of their own in the trash.
@@ -339,7 +343,7 @@ it('leaves everyone’s own shelves to them, with a shared book on each', async 
     const client = await connectAs(p.readToken);
     const said = [
       ...(await Promise.all(urls.map(async (u) => JSON.stringify(await AS[name]('GET', u))))),
-      (await use(client, 'list_shelves', {})).text,
+      (await use(client, 'library_overview', { show: 'shelves' })).text,
       (await use(client, 'library_overview', {})).text,
       (await use(client, 'get_book', { book_id: library.book })).text,
     ].join('\n');

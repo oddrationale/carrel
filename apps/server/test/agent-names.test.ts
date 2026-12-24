@@ -20,7 +20,7 @@ import {
   tools,
   use,
 } from './access-world.js';
-import { TOOLS } from './access-samples.js';
+import { samplesOf } from './access-samples.js';
 import { MARK } from './full-library.js';
 import { epub } from './make-epub.js';
 
@@ -104,25 +104,31 @@ async function answers(token: string, tool: string, args: Record<string, unknown
 
 const title = NASTY;
 /** Where the sample brings a clean name of its own, or can't be done: a nasty one, on what it can be done with. */
-const NASTY_SAMPLES: Record<string, () => Promise<Record<string, unknown>>> = {
-  create_shelf: async () => ({ name: NASTY }),
-  rename_shelf: async () => ({ shelf_id: library.shelf, name: `${NASTY} 2` }),
-  save_notes: async () => ({ ...TOOLS.save_notes!(library).args, title }),
-  update_notes: async () => ({ ...TOOLS.update_notes!(library).args, title }),
-  update_book: async () => ({ book_id: library.book, title }),
-  update_edition: async () => ({ edition_id: library.ebook, title }),
-  add_edition: async () => ({ ...TOOLS.add_edition!(library).args, title }),
-  add_book: async () => {
-    const name = encodeURIComponent(`${NASTY}.epub`);
-    const file = epub(NASTY, NASTY, ['One.']);
-    return { upload_ids: [(await asOwner('POST', `/uploads?name=${name}`, file)).id] };
-  },
-  set_edition_sharing: async () => {
-    await shareBook(owner.ctx, library.book);
-    await ctx.sql`update editions set hidden_at = now() where id = ${library.extra}::uuid`;
-    return { edition_id: library.extra, to: 'show' };
-  },
-};
+const NASTY_SAMPLES: [tool: string, args: () => Promise<Record<string, unknown>>][] = [
+  ['create_shelf', async () => ({ name: NASTY })],
+  ['rename_shelf', async () => ({ shelf_id: library.shelf, name: `${NASTY} 2` })],
+  ['save_notes', async () => ({ ...samplesOf('save_notes', library)[0]!.args, title })],
+  ['update_notes', async () => ({ ...samplesOf('update_notes', library)[0]!.args, title })],
+  ['update_book', async () => ({ book_id: library.book, title })],
+  ['update_edition', async () => ({ edition_id: library.ebook, title })],
+  ['add_edition', async () => ({ ...samplesOf('add_edition', library)[0]!.args, title })],
+  [
+    'add_book',
+    async () => {
+      const name = encodeURIComponent(`${NASTY}.epub`);
+      const file = epub(NASTY, NASTY, ['One.']);
+      return { upload_ids: [(await asOwner('POST', `/uploads?name=${name}`, file)).id] };
+    },
+  ],
+  [
+    'set_edition_sharing',
+    async () => {
+      await shareBook(owner.ctx, library.book);
+      await ctx.sql`update editions set hidden_at = now() where id = ${library.extra}::uuid`;
+      return { edition_id: library.extra, to: 'show' };
+    },
+  ],
+];
 /** Done, their answers name nothing. (set_edition_sharing does in its question and in Recent changes.) */
 const NAMELESS = [
   'add_read_along',
@@ -158,21 +164,28 @@ it('looks like a name wherever it is', { timeout: 120_000 }, async () => {
   await reset();
   const all = await tools();
   const named: string[] = [];
-  for (const { name } of all.filter((t) => t.needs.token === 'write')) {
+  const writes = all.filter((t) => t.needs.token === 'write').map((t) => t.name);
+  const samples = writes.flatMap((name) => [
+    ...NASTY_SAMPLES.filter(([tool]) => tool === name).map(([, args]) => ({ name, args })),
+    // (Every reset makes other ids.)
+    ...samplesOf(name, library).flatMap((s, i) =>
+      s.own === 'error' ? [] : { name, args: async () => samplesOf(name, library)[i]!.args },
+    ),
+  ]);
+  for (const { name, args: make } of samples) {
     await reset();
     await extras();
     await makeNasty();
-    const args = (await NASTY_SAMPLES[name]?.()) ?? TOOLS[name]!(library).args;
+    const args = await make();
     const { texts, done } = await answers(owner.writeToken, name, args);
     for (const text of texts) clean(text, name);
     // (Else it was refused, or the name in it was a clean one, and nothing was looked at.)
     expect(done, `${name}: ${texts.at(-1)}`).toBeDefined();
     if (done!.includes(SAYS)) named.push(name);
     const changes = await ctx.sql<{ summary: string }[]>`
-      select summary from token_activity where tool = ${name} and summary not like ${`Saved ${MARK}%`}`;
+      select summary from token_activity where summary not like ${`Saved ${MARK}%`}`;
     for (const c of changes) clean(c.summary, `${name}, in Recent changes`);
   }
-  const writes = all.filter((t) => t.needs.token === 'write').map((t) => t.name);
   expect(writes.filter((n) => !named.includes(n)).sort()).toEqual(NAMELESS);
 
   await reset();
@@ -203,10 +216,10 @@ it('looks like a name wherever it is', { timeout: 120_000 }, async () => {
   ])
     expect(names, c).toContain(c);
   const more: [string, Record<string, unknown>][] = [
-    ['get_contents', { book_id: library.book }],
+    ['read_text', { book_id: library.book }],
     ['read_text', { book_id: library.book, chapter: 1, edition_id: library.audiobook }],
     ['get_download_links', { edition_id: library.audiobook }],
-    ['list_books', { shelf_id: library.shelf }],
+    ['search_library', { shelf_id: library.shelf }],
     ['job_status', { job_id: done }],
     ['job_status', { job_id: failed }],
     // Refused, with the name of what it's about.
@@ -217,8 +230,10 @@ it('looks like a name wherever it is', { timeout: 120_000 }, async () => {
     ],
   ];
   const reads = all.filter((t) => t.needs.token === 'read');
-  const samples = reads.map(({ name }) => [name, TOOLS[name]!(library).args] as const);
-  for (const [name, args] of [...samples, ...more]) {
+  const looks = reads.flatMap(({ name }) =>
+    samplesOf(name, library).map((s) => [name, s.args] as const),
+  );
+  for (const [name, args] of [...looks, ...more]) {
     const { texts } = await answers(owner.writeToken, name, args);
     const text = texts[0]!;
     clean(text, name);
@@ -228,7 +243,7 @@ it('looks like a name wherever it is', { timeout: 120_000 }, async () => {
   // Someone else sees whose it is.
   await shareBook(owner.ctx, library.book);
   expect((await asOther('GET', '/books')).items).toHaveLength(1);
-  for (const [name, args] of samples) {
+  for (const [name, args] of looks) {
     const { texts } = await answers(other.writeToken, name, args);
     clean(texts[0]!, `${name}, for someone else`);
   }

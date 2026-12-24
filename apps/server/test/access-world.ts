@@ -18,7 +18,7 @@ import { toolNeeds } from '../src/mcp/env.js';
 import { mayHear } from '../src/services/access.js';
 import type { AppCtx } from '../src/services/context.js';
 import { listAccessTokens } from '../src/services/tokens.js';
-import { ROUTES, TOOLS, type RouteSample } from './access-samples.js';
+import { ROUTES, SAMPLED_TOOLS, type RouteSample } from './access-samples.js';
 import { epub } from './make-epub.js';
 import { emptyServer, fillLibrary, MARK, type FullLibrary } from './full-library.js';
 import { addAccount, withAccess, type TestPerson } from './people.js';
@@ -357,7 +357,7 @@ export async function useAgreed(client: Client, name: string, args: Record<strin
 export async function tools() {
   const client = await connectAs(owner.writeToken);
   const names = (await client.listTools()).tools.map((t) => t.name);
-  expect(names.sort()).toEqual(Object.keys(TOOLS).sort());
+  expect(names.sort()).toEqual(SAMPLED_TOOLS.toSorted());
   return names.map((name) => ({ name, needs: toolNeeds.get(name)! }));
 }
 

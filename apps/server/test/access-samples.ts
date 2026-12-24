@@ -377,21 +377,28 @@ export interface ToolSample {
   own?: 'error';
 }
 
-export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
-  library_overview: () => ({ args: {}, other: 'nothing' }),
-  list_books: (l) => ({ args: { query: l.mark }, other: 'nothing' }),
-  list_authors: () => ({ args: {}, other: 'nothing' }),
-  search_library: (l) => ({ args: { query: 'road', book_id: l.book }, other: 'nothing' }),
-  list_shelves: () => ({ args: {}, other: 'nothing' }),
-  list_decks: () => ({ args: {}, other: 'nothing' }),
+/** Every tool with something for each of the things it does. */
+const TOOLS: Record<string, (l: FullLibrary) => ToolSample | ToolSample[]> = {
+  library_overview: () =>
+    ['overview', 'authors', 'shelves', 'decks'].map((show) => ({
+      args: { show },
+      other: 'nothing',
+    })),
+  search_library: (l) => [
+    { args: { query: 'road', book_id: l.book }, other: 'nothing' },
+    { args: { query: l.mark, books_only: true }, other: 'nothing' },
+    // (Not all of it, since the answer repeats what isn’t there.)
+    { args: { titles: [l.mark.slice(0, -1)] }, other: 'nothing' },
+  ],
   get_book: (l) => ({ args: { book_id: l.book }, other: 'error' }),
-  get_contents: (l) => ({
-    args: { book_id: l.book, edition_id: l.audiobook },
-    other: 'error',
-  }),
-  read_text: (l) => ({ args: { book_id: l.book, chapter: 1 }, other: 'error' }),
-  get_notes: (l) => ({ args: { item_id: l.notes }, other: 'error' }),
-  get_deck: (l) => ({ args: { book_id: l.book }, other: 'error' }),
+  read_text: (l) => [
+    { args: { book_id: l.book, chapter: 1 }, other: 'error' },
+    { args: { book_id: l.book, edition_id: l.audiobook }, other: 'error' },
+  ],
+  get_study_material: (l) => [
+    { args: { item_id: l.notes }, other: 'error' },
+    { args: { book_id: l.book }, other: 'error' },
+  ],
   get_download_links: (l) => ({ args: { edition_id: l.ebook }, other: 'error' }),
   job_status: (l) => ({ args: { job_id: l.job }, other: 'error' }),
 
@@ -462,3 +469,8 @@ export const TOOLS: Record<string, (l: FullLibrary) => ToolSample> = {
   scan_library: () => ({ args: {}, other: 'error' }),
   back_up: () => ({ args: {}, other: 'error' }),
 };
+
+export const SAMPLED_TOOLS = Object.keys(TOOLS);
+/** `what` tells one from the other. */
+export const samplesOf = (tool: string, l: FullLibrary): (ToolSample & { what: string })[] =>
+  [TOOLS[tool]!(l)].flat().map((s) => ({ ...s, what: `${tool} ${JSON.stringify(s.args)}` }));

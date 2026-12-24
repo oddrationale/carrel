@@ -332,12 +332,41 @@ describe.each([
 
   it('finds, lists and reads', async () => {
     expect(await ok(client, 'library_overview')).toContain('Persuasion');
-    expect(await ok(client, 'list_books', { query: 'austen' })).toContain(short(bookId));
-    expect(await ok(client, 'list_authors')).toContain('Jane Austen (1 book)');
+    expect(await ok(client, 'search_library', { query: 'austen', books_only: true })).toContain(
+      short(bookId),
+    );
+    expect(await ok(client, 'library_overview', { show: 'authors' })).toContain(
+      'Jane Austen (1 book)',
+    );
+    // Several titles at once: under theirs, with more in it than the title, and not there.
+    const titles = await ok(client, 'search_library', {
+      titles: ['persuasion', 'Persuasion, by Jane Austen', 'Emma'],
+    });
+    const line = `  [${short(bookId)}] “Persuasion” by Jane Austen`;
+    expect(titles).toMatch(/^“persuasion”:\n/);
+    expect(titles).toContain(
+      `“Persuasion, by Jane Austen” isn’t there under that title. These come near:\n${line}`,
+    );
+    expect(titles).toMatch(/\n“Emma”: not in the library\.$/);
+    expect(titles.split(line)).toHaveLength(3);
+    // What can't go together is refused, not left out.
+    for (const args of [
+      { titles: ['Emma'], query: 'Emma' },
+      { titles: ['Emma'], sort: 'title' },
+      { book_id: bookId, sort: 'added' },
+      { book_id: bookId, query: 'the', whose: 'mine' },
+      { query: 'austen', author: 'Jane Austen' },
+    ])
+      expect(
+        await client.callTool({ name: 'search_library', arguments: args }),
+        JSON.stringify(args),
+      ).toMatchObject({
+        isError: true,
+      });
     const book = await ok(client, 'get_book', { book_id: bookId });
     expect(book).toContain(short(ebookId));
     expect(book).toContain(modern ? 'furthest place is 50%' : 'hasn’t started');
-    const contents = await ok(client, 'get_contents', { book_id: bookId });
+    const contents = await ok(client, 'read_text', { book_id: bookId });
     expect(contents).toMatch(/1\. Chapter 1 · [\d,]+ characters, 3\d paragraphs/);
     expect(contents).toContain('3. Chapter 3');
 
@@ -374,7 +403,7 @@ describe.each([
       clientUpdatedAt: new Date().toISOString(),
     });
     expect(put.status, put.text).toBe(200);
-    const contents = await ok(client, 'get_contents', { book_id: bookId });
+    const contents = await ok(client, 'read_text', { book_id: bookId });
     expect(contents).toContain('furthest place is 50%');
     expect(contents).toMatch(/3\. Chapter 3 .*not reached yet/);
     expect(contents).not.toMatch(/1\. Chapter 1 .*not reached yet/);
@@ -430,7 +459,7 @@ describe('writing over MCP', () => {
       label: 'Chapter 1',
       locator: { editionId: ebookId, para: 1 },
     });
-    expect(await ok(client, 'get_deck', { book_id: bookId })).toContain(short(card.id));
+    expect(await ok(client, 'get_study_material', { book_id: bookId })).toContain(short(card.id));
     await ok(client, 'update_card', { card_id: card.id, answer: 'Only the Baronetage' });
     const bad = await tool(client, 'add_cards', {
       book_id: bookId,
@@ -459,8 +488,10 @@ describe('writing over MCP', () => {
     expect(d.reaches).toBeGreaterThan(0.5);
     expect(d.reaches).toBeLessThan(1);
     await ok(client, 'update_notes', { item_id: id, markdown: 'Second.' });
-    expect(await ok(client, 'get_notes', { item_id: id })).toContain('Second.');
-    expect(await ok(client, 'get_notes', { item_id: id, version: 1 })).toContain('Vanity.');
+    expect(await ok(client, 'get_study_material', { item_id: id })).toContain('Second.');
+    expect(await ok(client, 'get_study_material', { item_id: id, version: 1 })).toContain(
+      'Vanity.',
+    );
     // Text has versions, a title doesn't: Recent changes keeps the one it had.
     await ok(client, 'update_notes', { item_id: id, markdown: 'Third.', title: 'Vanity' });
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
@@ -478,9 +509,11 @@ describe('writing over MCP', () => {
   it('keeps shelves', async () => {
     const shelf = /shelf_id: (\S+)/.exec(await ok(client, 'create_shelf', { name: 'Austen' }))![1];
     await ok(client, 'add_to_shelf', { shelf_id: shelf, book_ids: [bookId] });
-    expect(await ok(client, 'list_books', { shelf_id: shelf })).toContain('Persuasion');
+    expect(await ok(client, 'search_library', { shelf_id: shelf })).toContain('Persuasion');
     await ok(client, 'remove_from_shelf', { shelf_id: shelf, book_ids: [bookId] });
-    expect(await ok(client, 'list_shelves')).toContain('“Austen” (0 books)');
+    expect(await ok(client, 'library_overview', { show: 'shelves' })).toContain(
+      '“Austen” (0 books)',
+    );
   });
 
   it('renames a shelf', async () => {
@@ -488,7 +521,9 @@ describe('writing over MCP', () => {
     expect(await ok(client, 'rename_shelf', { shelf_id: shelf, name: ' The navy ' })).toBe(
       'Renamed the shelf “Navy” to “The navy”.',
     );
-    expect(await ok(client, 'list_shelves')).toContain(`“The navy” (0 books) · shelf_id: ${shelf}`);
+    expect(await ok(client, 'library_overview', { show: 'shelves' })).toContain(
+      `“The navy” (0 books) · shelf_id: ${shelf}`,
+    );
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
     expect(items[0]).toMatchObject({
       tool: 'rename_shelf',
@@ -512,7 +547,7 @@ describe('writing over MCP', () => {
       'Deleted the shelf “Captains”. The books that were on it are as they were.',
     );
     expect(said).toContain(`book_ids: ${short(bookId)}`);
-    expect(await ok(client, 'list_shelves')).not.toContain('Captains');
+    expect(await ok(client, 'library_overview', { show: 'shelves' })).not.toContain('Captains');
     expect((await call('GET', `/api/v1/books/${bookId}`)).status).toBe(200);
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
     expect(items[0]).toMatchObject({
@@ -633,7 +668,7 @@ describe('writing over MCP', () => {
     expect(await ok(client, 'remove_replaced_audio', older)).toContain('has no older audio');
 
     // No transcript yet: chapters only.
-    expect(await ok(client, 'get_contents', { book_id: bookId, edition_id: audioId })).toContain(
+    expect(await ok(client, 'read_text', { book_id: bookId, edition_id: audioId })).toContain(
       '2. Chapter 2',
     );
     writeFileSync(
@@ -807,7 +842,7 @@ describe('writing over MCP', () => {
     expect(home.continue.map((x: any) => x.id)).toContain(bookId);
 
     // Reading it: no "not reached yet" marks that would come from the book’s own place.
-    const contents = await ok(client, 'get_contents', { book_id: bookId, edition_id: notesId });
+    const contents = await ok(client, 'read_text', { book_id: bookId, edition_id: notesId });
     expect(contents).toContain('This edition is an adaptation');
     expect(contents).not.toContain('not reached yet');
     expect(await ok(client, 'search_library', { query: 'Wentworth' })).toContain(
@@ -1045,6 +1080,7 @@ describe('writing over MCP', () => {
         'from_chapter',
         'to_chapter',
         'item_id',
+        'book_id',
         'chapter_notes',
         'study_guide',
       ]);

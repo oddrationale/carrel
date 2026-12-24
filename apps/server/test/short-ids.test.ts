@@ -18,7 +18,7 @@ import {
   useAgreed,
   UUIDS,
 } from './access-world.js';
-import { TOOLS } from './access-samples.js';
+import { SAMPLED_TOOLS, samplesOf } from './access-samples.js';
 import type { TestPerson } from './people.js';
 
 beforeAll(() => startWorld('short_ids'));
@@ -42,7 +42,7 @@ async function addBook(p: TestPerson, id: string, title: string) {
 describe('a short id', () => {
   it('is what answers have, and does as well as the whole one', async () => {
     const short = library.book.slice(0, 8);
-    const list = await says('list_books');
+    const list = await says('search_library');
     expect(list).toContain(short);
     expect(list).not.toContain(library.book);
     const whole = await says('get_book', { book_id: library.book });
@@ -63,12 +63,14 @@ describe('a short id', () => {
     const [look] = await ctx.sql<{ id: string }[]>`
       insert into needs_look (user_id, kind, title, reason, source_label)
       values (${owner.id}::uuid, 'unreadable', 'Torn', 'It ends early', 'Uploads') returning id`;
-    expect(await says('list_authors')).toContain(`author_id: ${s(author!.id)}`);
+    expect(await says('library_overview', { show: 'authors' })).toContain(
+      `author_id: ${s(author!.id)}`,
+    );
     for (const [tool, args] of [
-      ['list_books', { author_id: s(author!.id) }],
-      ['list_books', { shelf_id: s(library.shelf) }],
+      ['search_library', { author_id: s(author!.id) }],
+      ['search_library', { shelf_id: s(library.shelf) }],
       ['get_download_links', { edition_id: s(library.ebook) }],
-      ['get_notes', { item_id: s(note!.id) }],
+      ['get_study_material', { item_id: s(note!.id) }],
       ['update_card', { card_id: s(card!.id), question: 'And then?' }],
       ['add_to_shelf', { shelf_id: s(library.shelf), book_ids: [s(library.other)] }],
       ['settle_needs_a_look', { item_id: s(look!.id), as: 'leave_as_is' }],
@@ -79,7 +81,7 @@ describe('a short id', () => {
   it('is longer when two would be the same, and is never a guess', async () => {
     const twin = like(library.book);
     await addBook(owner, twin, 'Its twin');
-    const list = await says('list_books');
+    const list = await says('search_library');
     expect(list).toContain(library.book.slice(0, 13));
     expect(list).toContain(twin.slice(0, 13));
     const which = await use(agent, 'get_book', { book_id: twin.slice(0, 8) });
@@ -102,7 +104,7 @@ describe('a short id', () => {
     const theirs = like(library.book);
     await addBook(other, theirs, 'Private');
     const short = theirs.slice(0, 8);
-    expect(await says('list_books')).toMatch(new RegExp(`${short}(?!-)`));
+    expect(await says('search_library')).toMatch(new RegExp(`${short}(?!-)`));
     expect(await says('get_book', { book_id: short })).toContain(library.book);
     const nothing = async (id: string) => says('get_book', { book_id: id });
     const [seen, unknown] = [theirs.slice(0, 13), like(theirs, 9).slice(0, 13)];
@@ -143,25 +145,30 @@ describe('a short id', () => {
 });
 
 it('is in every answer, but for links, work and uploads', async () => {
-  for (const [name, sample] of Object.entries(TOOLS)) {
-    await reset();
-    agent = await connectAs(owner.writeToken);
-    const { text } = await useAgreed(agent, name, sample(library).args);
-    expect(text, name).not.toContain('\u0001');
-    expect(text.replace(/https?:\S+|job_id: \S+/g, '').match(UUIDS), `${name}: ${text}`).toBeNull();
-  }
+  for (const name of SAMPLED_TOOLS)
+    for (const i of samplesOf(name, library).keys()) {
+      await reset();
+      agent = await connectAs(owner.writeToken);
+      const { args, what } = samplesOf(name, library)[i]!;
+      const { text } = await useAgreed(agent, name, args);
+      expect(text, what).not.toContain('\u0001');
+      expect(
+        text.replace(/https?:\S+|job_id: \S+/g, '').match(UUIDS),
+        `${what}: ${text}`,
+      ).toBeNull();
+    }
 });
 
 it('keeps a list of 50 books short', async () => {
   await ctx.sql`
     insert into books (owner_id, title, sort_title, norm_title, folder, cover_color)
     select ${owner.id}::uuid, 'The Clockmaker of Street ' || n, n, n, 'street-' || n, '#333' from generate_series(1, 60) n`;
-  const list = await says('list_books', { limit: 50 });
+  const list = await says('search_library', { limit: 50 });
   expect(list.match(/^\[[0-9a-f]{8}\] “/gm)).toHaveLength(50);
   expect(list).toMatch(/\n\d+ more: call again with offset=50\.$/);
   // (It was 5,100 characters with whole ids and their name in each line.)
   expect(list.length).toBeLessThan(3300);
-  expect((await says('list_books')).match(/^\[/gm)).toHaveLength(25);
+  expect((await says('search_library')).match(/^\[/gm)).toHaveLength(25);
 });
 
 it('leaves a book’s own words alone', async () => {

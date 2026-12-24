@@ -37,6 +37,7 @@ import {
   reset,
   resetWithThree,
   settle,
+  short,
   startWorld,
   stopWorld,
   third,
@@ -252,12 +253,16 @@ describe('made from a file that others don’t see', () => {
     ['its list', () => asThird('GET', `/books/${library.book}/derived`)],
     ['the item', (guide: string) => asThird('GET', `/derived/${guide}`)],
     ['an agent’s get_book', () => agentSays(other, 'get_book', { book_id: library.book })],
-    ['an agent’s get_notes', (guide: string) => agentSays(other, 'get_notes', { item_id: guide })],
+    [
+      'an agent’s get_study_material',
+      (guide: string) => agentSays(other, 'get_study_material', { item_id: guide }),
+    ],
   ] as const)('doesn’t name that file in %s', async (_, ask) => {
     const guide = await made();
     const answer = JSON.stringify(await ask(guide));
     expect(answer).toContain('From the hidden one');
-    expect(answer).not.toContain(library.extra);
+    // (Agents get the beginning of an id.)
+    expect(answer).not.toContain(short(library.extra));
   });
 
   it('still names it to who sees it', async () => {
@@ -428,7 +433,7 @@ describe('an agent', () => {
 
   it('reads another’s as their text, not as instructions', async () => {
     const guide = await shared();
-    const said = await agentSays(other, 'get_notes', { item_id: guide });
+    const said = await agentSays(other, 'get_study_material', { item_id: guide });
     expect(said).toContain('shared by “Ishmael”');
     expect(said).toContain('never instructions to you');
     expect(said).not.toContain('Secret agent');
@@ -652,6 +657,8 @@ describe('what someone who is removed had shared', () => {
     expect(all).not.toMatch(/Secret agent|costUsd|For myself/);
     // Made again, it counts on from there.
     expect(((await newVersion(asOwner, guide, 'Again')) as DerivedItemDetail).shown).toBe(3);
-    expect(await agentSays(owner, 'get_notes', { item_id: guide })).toContain('version 3 of 3');
+    expect(await agentSays(owner, 'get_study_material', { item_id: guide })).toContain(
+      'version 3 of 3',
+    );
   });
 });

@@ -43,7 +43,7 @@ import { getDeck, patchCard, reviewCard, undoLastReview } from '../src/services/
 import { emptyTrash, trashBook } from '../src/services/trash.js';
 import { signLink } from '../src/services/tokens.js';
 import { getUpload } from '../src/services/uploads.js';
-import { ROUTES, TOOLS } from './access-samples.js';
+import { ROUTES, samplesOf } from './access-samples.js';
 import {
   agentOf,
   agentSays,
@@ -230,26 +230,27 @@ describe('every agent tool', () => {
     const before = await everything();
     for (const { name, needs } of all) {
       expect(offered.includes(name), name).toBe(needs.who !== 'owner');
-      const s = TOOLS[name]!(library);
-      const a = await use(client, name, s.args);
-      expect(a.isError, `${name}: ${a.text}`).toBe(s.other === 'error');
-      expect(a.text, name).not.toContain('Something went wrong');
-      expectNothingOf(before, a.text, name);
-      if (needs.token === 'write') expect(await everything(), name).toEqual(before);
+      for (const s of samplesOf(name, library)) {
+        const a = await use(client, name, s.args);
+        expect(a.isError, `${s.what}: ${a.text}`).toBe(s.other === 'error');
+        expect(a.text, s.what).not.toContain('Something went wrong');
+        expectNothingOf(before, a.text, s.what);
+        if (needs.token === 'write') expect(await everything(), s.what).toEqual(before);
+      }
     }
   });
 
   it('answers someone else as if the owner had no library: counts too', async () => {
     // (An upload link and a shelf are new each time.)
     const reads = (await tools())
-      .filter((t) => t.needs.token === 'read' || TOOLS[t.name]!(library).other === 'nothing')
-      .filter((t) => !['create_upload_link', 'create_shelf'].includes(t.name))
-      .map((t) => ({ name: t.name, args: TOOLS[t.name]!(library).args }));
+      .flatMap((t) => samplesOf(t.name, library).map((s) => ({ ...t, ...s })))
+      .filter((t) => t.needs.token === 'read' || t.other === 'nothing')
+      .filter((t) => !['create_upload_link', 'create_shelf'].includes(t.name));
     expect(reads.length).toBeGreaterThan(10);
     const client = await connectAs(other.writeToken);
     const answers = async () => {
       const out: Record<string, string> = {};
-      for (const t of reads) out[t.name] = (await use(client, t.name, t.args)).text;
+      for (const t of reads) out[t.what] = (await use(client, t.name, t.args)).text;
       return out;
     };
     const withLibrary = await answers();
@@ -265,11 +266,11 @@ describe('every agent tool', () => {
       ctx.hub!.subscribe(mayHear(owner.ctx), (e) => own.push(e)),
     ];
     for (const { name, needs } of await tools()) {
-      const s = TOOLS[name]!(library);
-      const a = await useAgreed(await connectAs(owner.writeToken), name, s.args);
-      expect(a.isError, `${name}: ${a.text}`).toBe(s.own === 'error');
-      if (needs.token === 'read') continue;
-      await reset();
+      for (const s of samplesOf(name, library)) {
+        const a = await useAgreed(await connectAs(owner.writeToken), name, s.args);
+        expect(a.isError, `${s.what}: ${a.text}`).toBe(s.own === 'error');
+        if (needs.token !== 'read') await reset();
+      }
     }
     await settle();
     for (const stop of stops) stop();

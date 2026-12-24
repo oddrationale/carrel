@@ -1,5 +1,6 @@
 import {
   PASSAGE_BOOK_PAGE_SIZE,
+  type BooksQuery,
   type BookSummary,
   type SearchBooksQuery,
   type SearchResult,
@@ -8,8 +9,10 @@ import {
 import type { PersonCtx } from './context.js';
 import { editionInLibrary, inLibrary, partOfBook } from './access.js';
 import {
+  listBooks,
   narrowedTo,
   seriesKey,
+  summariesByIds,
   summaryFromRow,
   summaryQuery,
   type Narrowing,
@@ -43,6 +46,15 @@ function scopeOf(ctx: PersonCtx, q: Narrowing) {
     book: sql`and b.id in (select id from scope)`,
     edition: sql`and e.book_id in (select id from scope)`,
   };
+}
+
+/** How well they match, 1 at best. */
+function bookScore({ sql }: PersonCtx, query: string, like: string) {
+  return sql`greatest(
+    similarity(b.title, ${query}), word_similarity(${query}, b.title),
+    coalesce((select max(greatest(similarity(a.name, ${query}), word_similarity(${query}, a.name)))
+              from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), 0),
+    case when b.title ilike ${like} or b.series_name ilike ${like} then 1 else 0 end)`;
 }
 
 const likeQuery = (query: string) => `%${query.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
@@ -80,6 +92,55 @@ export async function searchBooks(
     select (select count(*)::int from matches) as total,
       coalesce((select json_agg(s order by lower(s.sort_title), s.id) from (${summaries}) s), '[]'::json) as items`;
   return { items: result!.items.map(summaryFromRow), total: result!.total };
+}
+
+/** All the books that `search` finds by title or author, in its order unless another is asked for, and page by page. */
+export function listFound(ctx: PersonCtx, { q = '', ...rest }: BooksQuery) {
+  const query = q.trim();
+  if (!query) return listBooks(ctx, rest);
+  const like = likeQuery(query);
+  return listBooks(ctx, rest, {
+    among: bookMatch(ctx, query, like),
+    first: ctx.sql`${bookScore(ctx, query, like)} desc, b.sort_title, b.id`,
+  });
+}
+
+/** How many books `booksByTitle` answers for a title. */
+const NEAR = 5;
+
+/**
+ * For each title, the books with it in theirs, or else some that come near: also when what was asked for has more in
+ * it than the title, such as the author.
+ */
+export async function booksByTitle(
+  ctx: PersonCtx,
+  titles: string[],
+  only: Narrowing = {},
+): Promise<{ title: string; found: boolean; books: BookSummary[] }[]> {
+  const narrowed = narrowedTo(ctx, only);
+  const rows = await ctx.sql<{ n: number; id: string; found: boolean }[]>`
+    select t.n::int, m.id, m.found
+    from unnest(${titles}::text[], ${titles.map(likeQuery)}::text[]) with ordinality as t(title, has, n)
+    cross join lateral (
+      select b.id, b.title ilike t.has as found, similarity(b.title, t.title) as score
+      from books b
+      where ${inLibrary(ctx, 'b')} ${narrowed ? ctx.sql`and ${narrowed}` : ctx.sql``}
+        and (b.title ilike t.has or b.title % t.title or b.title <% t.title)
+      order by found desc, score desc, b.sort_title, b.id limit ${NEAR}
+    ) m
+    order by t.n, m.found desc, m.score desc`;
+  const books = new Map(
+    (await summariesByIds(ctx, [...new Set(rows.map((r) => r.id))])).map((b) => [b.id, b]),
+  );
+  return titles.map((title, i) => {
+    const its = rows.filter((r) => r.n === i + 1);
+    const found = its.some((r) => r.found);
+    return {
+      title,
+      found,
+      books: its.filter((r) => r.found === found).flatMap((r) => books.get(r.id) ?? []),
+    };
+  });
 }
 
 export function escapeHtml(s: string): string {
@@ -184,11 +245,7 @@ export async function search(
   >`
     with ${scope.books} q as (select websearch_to_tsquery('english', ${query}) as tsq),
     title_hits as materialized (
-      select b.id, b.sort_title, greatest(
-          similarity(b.title, ${query}), word_similarity(${query}, b.title),
-          coalesce((select max(greatest(similarity(a.name, ${query}), word_similarity(${query}, a.name)))
-                    from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), 0),
-          case when b.title ilike ${like} or b.series_name ilike ${like} then 1 else 0 end) as score
+      select b.id, b.sort_title, ${bookScore(ctx, query, like)} as score
       from books b
       where ${!opts.bookId} and ${bookMatch(ctx, query, like)} ${scope.book}
       order by score desc, b.sort_title, b.id

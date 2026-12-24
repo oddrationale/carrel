@@ -1,6 +1,7 @@
 import type { AudioResponse, BookDetail, Edition } from '@carrel/client';
 
 import { bytes } from '../lib/format';
+import { later } from '../lib/later';
 import { closable, type Disk } from './disk';
 import { SmallFile } from './small-file';
 
@@ -167,7 +168,7 @@ export function createDownloads({
   /** What is being fetched now. */
   let current: { editionId: string; stop: AbortController } | null = null;
   let waiting = false;
-  let retry: ReturnType<typeof setTimeout> | undefined;
+  let noRetry = () => {};
   let pause = RETRY_MS;
   const problems = new Map<string, string>();
   const damaged = new Map<string, number>();
@@ -661,11 +662,8 @@ export function createDownloads({
   };
 
   const retryLater = () => {
-    clearTimeout(retry);
-    retry = setTimeout(() => {
-      retry = undefined;
-      void run();
-    }, pause);
+    noRetry();
+    noRetry = later(() => void run(), pause);
     pause = Math.min(pause * 2, RETRY_MAX_MS);
   };
 
@@ -789,8 +787,7 @@ export function createDownloads({
     link = null;
     current?.stop.abort();
     current = null;
-    clearTimeout(retry);
-    retry = undefined;
+    noRetry();
     waiting = false;
     pause = RETRY_MS;
     clearTimeout(refreshLater);
@@ -836,8 +833,7 @@ export function createDownloads({
   };
 
   const wake = () => {
-    clearTimeout(retry);
-    retry = undefined;
+    noRetry();
     pause = RETRY_MS;
     waiting = false;
     if (access.closed) return;

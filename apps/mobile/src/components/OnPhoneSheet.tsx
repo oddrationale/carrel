@@ -12,7 +12,7 @@ import type { CopyState } from '@/offline/downloads';
 import { useSession } from '@/session/SessionProvider';
 
 export const KEEP_OPEN =
-  'Keep Carrel open while it downloads. If it’s closed or the connection goes, the download goes on from there the next time you open Carrel.';
+  'Keep Carrel open on the screen while it downloads. If you leave or lock the phone, it stops, and goes on from there when you come back.';
 
 /** "Downloading · 42%", "On this phone · 412 MB" */
 export function copyLine({ ready, bytes: size, coming }: CopyState, ended?: boolean): string {

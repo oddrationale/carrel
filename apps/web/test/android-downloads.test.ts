@@ -1,5 +1,6 @@
 import { ApiError } from '@carrel/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { runDue } from '../../mobile/src/lib/later';
 import { createDownloads, type Downloads } from '../../mobile/src/offline/downloads';
 import { SmallFile } from '../../mobile/src/offline/small-file';
 import { whyItFailed } from '../../mobile/src/offline/why';
@@ -103,6 +104,41 @@ describe('a download', () => {
     await settled('moby-e');
     expect(textOf('moby-e')).toEqual(['Call me Ishmael.']);
     expect(server.asked).toContain('get moby-f from 6');
+  });
+
+  it('is tried again by whoever runs in the background, where timers stand still', async () => {
+    // (Nothing here waits by a timer: the clock is only set.)
+    const clock = vi.spyOn(Date, 'now');
+    const at = Date.now();
+    const pass = (seconds: number) => clock.mockReturnValue(at + seconds * 1000);
+    vi.stubGlobal('setTimeout', () => 0);
+    try {
+      pass(0);
+      server.dropAfter = 6;
+      phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+      while (phone.state('moby-e')?.coming?.step !== 'waiting') await Promise.resolve();
+      const tries = () => server.asked.filter((a) => a.startsWith('get ')).length;
+      expect(tries()).toBe(1);
+      pass(4);
+      runDue();
+      expect(tries()).toBe(1);
+      server.dropAfter = Infinity;
+      pass(6);
+      runDue();
+      runDue();
+      for (let i = 0; i < 200; i++) await Promise.resolve();
+    } finally {
+      vi.unstubAllGlobals();
+      clock.mockRestore();
+    }
+    await settled('moby-e');
+    expect(server.asked.filter((a) => a.startsWith('get '))).toEqual([
+      'get moby-f from 0',
+      'get moby-f from 6',
+    ]);
+    // Nothing waits any more.
+    runDue();
+    expect(phone.busy).toBe(false);
   });
 
   it('starts a file anew when it is another version by now', async () => {

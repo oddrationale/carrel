@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
 
 import { configureAudioSession, ExpoAudioPlayer } from './expoAudio';
 import type { CarrelPlayer, PlayerState } from './types';
@@ -6,11 +7,15 @@ import type { CarrelPlayer, PlayerState } from './types';
 export * from './types';
 
 /** The app-wide player (one audiobook at a time). */
-export const player: CarrelPlayer = new ExpoAudioPlayer();
+const engine = new ExpoAudioPlayer();
+export const player: CarrelPlayer = engine;
 
 /** Call once at startup (app/_layout.tsx). */
 export function configureAudio() {
   configureAudioSession();
+  AppState.addEventListener('change', (state) => {
+    engine.setBackgrounded(state !== 'active');
+  });
 }
 
 /** Subscribe a component to the player's state. */

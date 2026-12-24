@@ -5,6 +5,7 @@ import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { player, usePlayButton, usePlayerState } from '@/audio';
+import { WAITING_FOR_CONNECTION } from '@/audio/expoAudio';
 import {
   chapterAt,
   setRate,
@@ -236,9 +237,9 @@ export default function PlayerScreen() {
             <Text variant="time-lg" muted>
               {clock(into)}
             </Text>
-            {button.loading ? (
+            {st.reconnecting || button.loading ? (
               <Text variant="caption" muted accessibilityLiveRegion="polite">
-                Loading…
+                {st.reconnecting ? WAITING_FOR_CONNECTION : 'Loading…'}
               </Text>
             ) : null}
             <Text variant="time-lg" muted>

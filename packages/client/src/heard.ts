@@ -1,8 +1,8 @@
 /**
  * How sure it is who sees something. A kept copy never proves that: it can have been changed here since, on another
- * device, or by an agent while this phone was away. So "Only you" is only said plainly from an answer that Carrel gave
+ * device, or by an agent while this one was away. So "Only you" is only said plainly from an answer that Carrel gave
  * in this run of the app, asked for after the last change made here, and while the server can be reached. This is the
- * one place that says whether it is so.
+ * one place that says whether it is so, for the web app and the Android app.
  */
 
 /** With an answer: when it was asked for. (It can be kept with the answer: in the next run it counts for nothing.) */
@@ -30,6 +30,10 @@ export const inWords = (label: string, sure: Sure): string =>
       ? `${label}, when last checked`
       : 'Not known until your server answers';
 
+/** After a change to one file of a book, or to one thing about it, that got no answer from Carrel. */
+export const NOT_KNOWN =
+  'Your server didn’t answer, so it isn’t known whether this was done. The book’s page says it once there is an answer.';
+
 export type HowSure = ReturnType<typeof createHowSure>;
 
 export function createHowSure({ isReached }: { isReached: () => boolean }) {
@@ -52,7 +56,10 @@ export function createHowSure({ isReached }: { isReached: () => boolean }) {
     /** Before something is asked, for the answer to carry. */
     ask: (): Heard => ({ run, at: ++at }),
     /** Asks about one thing. The answer says when it was asked for. */
-    about: async <T extends { id: string }>(id: string, ask: () => Promise<T>): Promise<T> => {
+    about: async <T extends object>(
+      id: string,
+      ask: () => Promise<T>,
+    ): Promise<T & { heard: Heard }> => {
       const heard: Heard = { run, at: ++at };
       try {
         return { ...(await ask()), heard };

@@ -12,7 +12,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { changeWhoSees } from '@carrel/client';
+import { changedSince, changeWhoSees, NOT_KNOWN, wasRefused } from '@carrel/client';
 import {
   derivedKindLabel,
   derivedSeenBy,
@@ -28,6 +28,7 @@ import {
   type PreviewResponse,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
+import { howSure, useHowSure } from '../lib/how-sure';
 import { ShowFileDialog } from '../components/ShowFileDialog';
 import { WhoSees } from '../components/WhoSees';
 import { Markdown } from '../components/Markdown';
@@ -105,7 +106,9 @@ function NotesView({
   const [showing, setShowing] = useState<'share' | 'show' | null>(null);
   const [changed, setChanged] = useState(false);
   const sharing = book && derivedSharing(book, item);
-  const readByOthers = !!(item.shared && (book?.shared || book?.sharedBy));
+  const sure = useHowSure()(item.bookId, book ? [book, item] : [item]) === 'now';
+  // (While it isn't sure who reads it, somebody may.)
+  const readByOthers = !sure || !!(item.shared && (book?.shared || book?.sharedBy));
   const navigate = useNavigate();
   const qc = useQueryClient();
   const say = useSnack();
@@ -121,7 +124,9 @@ function NotesView({
   });
   const changeWhoReads = useMutation({
     mutationFn: ({ what, agreed }: { what: EditionSharing; agreed?: PreviewResponse }) =>
-      changeWhoSees(api, { type: 'item', id: item.id }, what, agreed?.mark),
+      howSure.change([item.bookId], () =>
+        changeWhoSees(api, { type: 'item', id: item.id }, what, agreed?.mark),
+      ),
     onSuccess: (now, { what }) => {
       setShowing(null);
       // (As it is now: the book's owner may have hidden it since it was looked at.)
@@ -134,13 +139,13 @@ function NotesView({
     },
     onError: (e) => {
       // It's something else by now: the question stays, and is asked again as things are.
-      if (e instanceof ApiError && e.code === 'changed') {
+      if (changedSince(e)) {
         setChanged(true);
         return void qc.invalidateQueries({ queryKey: ['preview'] });
       }
       // (Closed first: a snackbar isn't drawn over a dialog.)
       setShowing(null);
-      say(errorMessage(e));
+      say(wasRefused(e) ? errorMessage(e) : NOT_KNOWN);
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
   });
@@ -171,6 +176,7 @@ function NotesView({
                   <button
                     role="menuitem"
                     type="button"
+                    disabled={!sure}
                     onClick={() => (close(), chooseWhoReads(sharing))}
                   >
                     {sharing === 'hide' ? (
@@ -221,7 +227,7 @@ function NotesView({
               .filter(Boolean)
               .join(' · ')}
           </span>
-          {book && <WhoSees book={book} seen={derivedSeenBy(book, item)} />}
+          {book && <WhoSees book={book} seen={derivedSeenBy(book, item)} by={item} />}
         </p>
         {item.versions > 1 && (
           <div className="flex flex-wrap gap-2" role="group" aria-label="Versions">

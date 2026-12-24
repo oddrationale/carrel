@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { changeWhoSees } from '@carrel/client';
 import type { BookDetail } from '@carrel/shared';
 import { addFile, type Added } from '../lib/add-file';
 import { api, ApiError, errorMessage, queryClient } from '../lib/api';
+import { howSure } from '../lib/how-sure';
 import { bytes } from '../lib/format';
 import { isIOS } from '../lib/ios';
 import { sendFile } from '../lib/send-file';
@@ -75,7 +77,8 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
         // (On one's own shared book it's said with the file; on someone else's, it is shared after.)
         addEdition: (uploads) =>
           api.addEdition(book.id, { files: uploads, ...(ownShare ? { share: true } : {}) }),
-        shareEdition: (id) => api.shareEdition(id, true),
+        shareEdition: (id) =>
+          howSure.change([book.id], () => changeWhoSees(api, { type: 'file', id }, 'share')),
         removeEdition: (id) => api.removeEdition(id),
         cancelled: () => closed.current,
       });
@@ -93,13 +96,15 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
       return say('The file was added before you cancelled. You can remove it from its ⋯ menu.');
     onClose();
     say(
-      done.couldNotShare
+      done.notShared === 'refused'
         ? 'Added, but it couldn’t be shared. Only you see it.'
-        : done.shared || ownShare
-          ? 'Added. Everyone here sees it.'
-          : book.sharedBy || book.shared
-            ? 'Added. Only you see it.'
-            : 'Added.',
+        : done.notShared
+          ? 'Added, but it isn’t known whether it was shared. The book’s page says it once there is an answer.'
+          : done.shared || ownShare
+            ? 'Added. Everyone here sees it.'
+            : book.sharedBy || book.shared
+              ? 'Added. Only you see it.'
+              : 'Added.',
     );
   };
 

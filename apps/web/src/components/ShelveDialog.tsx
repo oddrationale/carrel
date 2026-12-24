@@ -1,13 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import {
-  NOTHING_TO_SHARE,
-  shareMany,
-  sharingWords,
-  type BookSummary,
-  type Shelf,
-} from '@carrel/shared';
-import { isGone } from '@carrel/client';
+import { NOTHING_TO_SHARE, sharingWords, type BookSummary, type Shelf } from '@carrel/shared';
+import { BOOKS_NOT_KNOWN } from '@carrel/client';
 import { errorMessage, invalidateLibrary, queryClient } from '../lib/api';
 import { plural } from '../lib/format';
 import {
@@ -16,7 +10,7 @@ import {
   lookAtSharing,
   PREVIEW_QUERY,
   sameAsSeen,
-  shareAsShown,
+  shareBooks,
   type SharingBook,
 } from '../lib/share-preview';
 import { putOnShelf, whyNotShelved } from '../lib/shelving';
@@ -95,12 +89,9 @@ export function ShelveDialog({
     let lost = '';
     try {
       if (share.length) {
-        const r = await shareMany(
+        const r = await shareBooks(
           share.map((b) => b.id),
-          {
-            send: (some, givenUp) => shareAsShown(some, shown!, givenUp),
-            isGone,
-          },
+          shown!,
         );
         setSharedNow((before) => new Set([...before, ...r.done]));
         void queryClient.invalidateQueries({ queryKey: ['study'] });
@@ -123,7 +114,9 @@ export function ShelveDialog({
         if (r.left.length) {
           const why = r.error === undefined ? '' : ` ${errorMessage(r.error)}`;
           setError(
-            `${plural(r.left.length, 'book')} couldn’t be shared, so nothing was added to the shelf.${why}`,
+            r.unknown
+              ? `Nothing was added to the shelf. ${BOOKS_NOT_KNOWN}`
+              : `${plural(r.left.length, 'book')} couldn’t be shared, so nothing was added to the shelf.${why}`,
           );
           return;
         }

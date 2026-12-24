@@ -14,8 +14,8 @@ import {
   shelvesFor,
   type Shelf,
 } from '@carrel/shared';
+import { shareAsShown } from '@carrel/client';
 import { api } from '../src/lib/api';
-import { shareAsShown } from '../src/lib/share-preview';
 
 const Ishmael = { id: 'i', name: 'Ishmael' };
 const Pip = { id: 'p', name: 'Pip' };
@@ -171,7 +171,7 @@ describe('sharing many books', () => {
     const write = vi.spyOn(api, 'shareBooks').mockResolvedValue({ failed: [] });
     let sending: Promise<unknown> | undefined;
     const r = await shareMany(ids(2), {
-      send: (some, givenUp) => (sending = shareAsShown(some, new Map(), givenUp)),
+      send: (some, givenUp) => (sending = shareAsShown(api, some, new Map(), givenUp)),
       isGone,
       giveUpAfter: 10,
     });

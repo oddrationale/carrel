@@ -1,7 +1,9 @@
 import {
   ApiError,
+  createHowSure,
   createPlaceKeeper,
   createServerClock,
+  type Answer,
   type BookDetail,
   type CarrelClient,
   type LibraryPlace,
@@ -23,7 +25,6 @@ import {
 } from './downloads';
 import { coversOnPhone, createCovers, finishCovers, removeCovers } from './covers';
 import { closable } from './disk';
-import { createHowSure, type Answer } from './heard';
 import {
   createLibraryView,
   folderOf,

@@ -1,15 +1,19 @@
 import { describe, expect, test } from 'vite-plus/test';
+import { ApiError } from '@carrel/client';
 import { addFile } from '../src/lib/add-file';
 import { booksFound } from '../src/lib/every-book';
 
 /** A server that writes down what it's asked, and someone who cancels during one of the steps. */
-function adding(cancelDuring?: string, { failing = [] as string[], share = true } = {}) {
+function adding(
+  cancelDuring?: string,
+  { failing = [] as string[], refused = undefined as Error | undefined, share = true } = {},
+) {
   const asked: string[] = [];
   let cancelled = false;
   const step = async (what: string) => {
     asked.push(what);
     if (what === cancelDuring) cancelled = true;
-    if (failing.includes(what)) throw new Error(what);
+    if (failing.includes(what)) throw refused ?? new Error(what);
   };
   const result = addFile(['one', 'two'], {
     share,
@@ -38,7 +42,12 @@ describe('adding a file to a book', () => {
     expect(await adding(undefined, { failing: ['share e'] })).toMatchObject({
       state: 'added',
       shared: false,
-      couldNotShare: true,
+      notShared: 'unknown',
+    });
+    const refused = new ApiError(403, 'forbidden', 'No.');
+    expect(await adding(undefined, { failing: ['share e'], refused })).toMatchObject({
+      shared: false,
+      notShared: 'refused',
     });
   });
 

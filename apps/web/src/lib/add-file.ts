@@ -1,7 +1,9 @@
+import { wasRefused } from '@carrel/client';
 import type { Edition } from '@carrel/shared';
 
 export type Added =
-  | { state: 'added'; shared: boolean; couldNotShare?: boolean }
+  /** `notShared`: it was to be, and that was refused, or no answer came. */
+  | { state: 'added'; shared: boolean; notShared?: 'refused' | 'unknown' }
   /** Nothing was added, or it was taken out again. */
   | { state: 'cancelled' }
   /** Cancelled too late, and it couldn't be taken out again. */
@@ -49,10 +51,10 @@ export async function addFile<F>(
     );
   if (cancelled()) return undo();
   if (!share) return { state: 'added', shared: false };
-  const shared = await shareEdition(id).then(
-    () => true,
-    () => false,
+  const notShared = await shareEdition(id).then(
+    () => undefined,
+    (e) => (wasRefused(e) ? 'refused' : 'unknown'),
   );
   if (cancelled()) return undo();
-  return { state: 'added', shared, ...(shared ? {} : { couldNotShare: true }) };
+  return { state: 'added', shared: !notShared, ...(notShared && { notShared }) };
 }

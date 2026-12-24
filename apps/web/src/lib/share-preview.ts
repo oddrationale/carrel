@@ -2,6 +2,7 @@ import { useState } from 'react';
 import * as preview from '@carrel/client';
 import { sameAsSeen, type SharingBook } from '@carrel/client';
 import { api } from './api';
+import { howSure } from './how-sure';
 
 export {
   CHANGED_SINCE,
@@ -39,8 +40,16 @@ export function useReadDifferently(shown: Map<string, SharingBook> | undefined) 
   return [differs, () => setDiffers(false)] as const;
 }
 
-export const shareAsShown = (
+/** Shares these books, as long as they are still what was `shown`. Without that, it stops sharing them. */
+export const shareBooks = (
   bookIds: string[],
-  shown: Map<string, SharingBook>,
-  givenUp?: () => boolean,
-) => preview.shareAsShown(api, bookIds, shown, givenUp);
+  shown: ReadonlyMap<string, SharingBook> | undefined,
+  how: { onProgress?: (done: number) => void; stopped?: () => boolean } = {},
+) =>
+  preview.shareBooks(api, bookIds, !!shown, {
+    shown,
+    change: howSure.change,
+    onProgress: () => {},
+    stopped: () => false,
+    ...how,
+  });

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type {
   BookDetail,
+  CoverSize,
   NeedsLook,
   PatchBookRequest,
   Series,
@@ -52,6 +53,7 @@ import {
   moveBookFolder,
   writeBookJson,
 } from './library.js';
+import { smallestCover } from './smallest-cover.js';
 import { publish } from '../lib/events.js';
 import { errorKind, log } from '../lib/log.js';
 import { inQuotes } from '../lib/names.js';
@@ -211,7 +213,7 @@ export async function listSeries(ctx: PersonCtx): Promise<Series[]> {
 export async function coverFile(
   ctx: PersonCtx,
   bookId: string,
-  size: 'sm' | 'lg',
+  size: CoverSize,
 ): Promise<string | null> {
   const [b] = await ctx.sql<
     { folder: string; cover_path: string | null; cover_sm_path: string | null }[]
@@ -219,9 +221,10 @@ export async function coverFile(
     select b.folder, b.cover_path, b.cover_sm_path from books b
     where b.id = ${bookId}::uuid and ${canSeeBook(ctx, 'b')}`;
   if (!b) return null;
-  const rel = size === 'sm' ? (b.cover_sm_path ?? b.cover_path) : b.cover_path;
+  const rel = size === 'lg' ? b.cover_path : (b.cover_sm_path ?? b.cover_path);
   if (!rel) return null;
-  return absInLibrary(ctx.config.libraryDir, path.join(b.folder, rel));
+  const file = absInLibrary(ctx.config.libraryDir, path.join(b.folder, rel));
+  return size === 'xs' ? smallestCover(file) : file;
 }
 
 // ---------------------------------------------------------------------------

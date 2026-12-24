@@ -994,7 +994,11 @@ export const PatchBookRequest = z.object({
   description: z.string().max(100_000).nullable().optional(),
 });
 
-export const CoverSize = z.enum(['sm', 'lg']);
+/**
+ * How wide a cover is at most: `lg` 1200, `sm` 320 and `xs` 240 pixels. `xs` is an addition (level 27) for lists on a
+ * phone and for keeping many covers there. A server below that level sends the large one for it, so don't ask it.
+ */
+export const CoverSize = z.enum(['sm', 'lg', 'xs']);
 export const CoverQuery = z.object({ size: CoverSize.optional() });
 
 export const AuthorsResponse = z.object({
@@ -1018,6 +1022,37 @@ export const ShelvesResponse = z.object({
   /** Addition: the shared library's shelves. */
   shared: z.array(Shelf).optional(),
 });
+
+// ---------------------------------------------------------------- Catalog (addition, level 27)
+
+/**
+ * A book as lists show it. Without the place in it: that changes with every page, and the catalog would never stay
+ * the same.
+ */
+export const CatalogBook = BookSummary.omit({ progress: true }).extend({
+  /** What it goes by in a list by author: the first author's name, last name first. Absent without authors. */
+  authorSort: z.string().optional(),
+  /**
+   * Another one as soon as the person sees other files of the book, or a newer version of one, also when it looks the
+   * same in a list. For a phone that keeps some of them: it then asks for the book itself.
+   */
+  filesTag: z.string(),
+});
+export const CatalogShelf = Shelf.extend({
+  /** The books on it that the person sees, in the order of `books`. */
+  bookIds: z.array(id),
+});
+/**
+ * Every book and shelf a person sees, as of one moment. What isn't in it isn't there for them: it was deleted, isn't
+ * shared any more, or never was theirs to see.
+ */
+export const LibraryCatalog = z.object({
+  /** In the order of a list by title. */
+  books: z.array(CatalogBook),
+  /** One's own shelves by name, and then those of the shared library. */
+  shelves: z.array(CatalogShelf),
+});
+
 const shelfName = z.string().trim().min(1).max(200);
 export const CreateShelfRequest = z.object({
   name: shelfName,
@@ -1715,6 +1750,9 @@ export type CoverSize = z.infer<typeof CoverSize>;
 export type AuthorsResponse = z.infer<typeof AuthorsResponse>;
 export type Shelf = z.infer<typeof Shelf>;
 export type ShelvesResponse = z.infer<typeof ShelvesResponse>;
+export type CatalogBook = z.infer<typeof CatalogBook>;
+export type CatalogShelf = z.infer<typeof CatalogShelf>;
+export type LibraryCatalog = z.infer<typeof LibraryCatalog>;
 export type CreateShelfRequest = z.infer<typeof CreateShelfRequest>;
 export type PatchShelfRequest = z.infer<typeof PatchShelfRequest>;
 export type MoveIntoBookRequest = z.input<typeof MoveIntoBookRequest>;

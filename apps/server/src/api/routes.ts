@@ -24,6 +24,7 @@ import {
   Job,
   JobsQuery,
   JobsResponse,
+  LibraryCatalog,
   LibraryHome,
   NeedsLookActionRequest,
   NeedsLookResponse,
@@ -83,6 +84,7 @@ import {
   ctxOf,
   type AppEnv,
 } from './common.js';
+import { hasTag } from './send-file.js';
 import {
   bookDetail,
   bookLetters,
@@ -104,6 +106,7 @@ import {
   removeFromShelf,
   resolveNeedsLook,
 } from '../services/catalog.js';
+import { catalogTag, libraryCatalog } from '../services/library-catalog.js';
 import { getProgress, putProgress } from '../services/progress.js';
 import { audioManifest, workFile } from '../services/work-file.js';
 import { trashBook } from '../services/trash.js';
@@ -156,6 +159,35 @@ export function apiRoutes() {
       responses: { 200: json(LibraryHome), ...errors },
     }),
     async (c) => c.json(await libraryHome(ctxOf(c)), 200),
+  );
+
+  r.openapi(
+    route(READ, {
+      method: 'get',
+      path: '/library/catalog',
+      operationId: 'getLibraryCatalog',
+      summary: 'Get every book and shelf at once, to keep a copy',
+      'x-carrel': { effect: 'read', idempotent: true },
+      tags: ['library'],
+      description:
+        'All books and shelves this person sees, as of one moment. What isn’t in it isn’t there for them any more. ' +
+        'Reading places aren’t part of it. Send the `ETag` of the last answer as `If-None-Match`: when nothing ' +
+        'changed, the answer is a 304 without content.',
+      responses: {
+        200: json(LibraryCatalog),
+        304: { description: 'Nothing changed' },
+        401: errors[401],
+      },
+    }),
+    async (c) => {
+      const catalog = await libraryCatalog(ctxOf(c));
+      const tag = catalogTag(catalog);
+      c.header('ETag', tag);
+      // (It's one person's. A copy may be kept, and is asked about every time.)
+      c.header('Cache-Control', 'private, no-cache');
+      if (hasTag(c.req.header('if-none-match'), tag)) return c.body(null, 304);
+      return c.json(catalog, 200);
+    },
   );
 
   r.openapi(

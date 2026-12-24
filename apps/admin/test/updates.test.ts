@@ -336,9 +336,9 @@ describe('the files that go with the policy', () => {
 
   it('requires exactly the jobs CI has', () => {
     const jobs = read('.github/workflows/ci.yml').split('\njobs:\n')[1]!;
-    expect(new Set([...jobs.matchAll(/^ {2}([a-z-]+):$/gm)].map((m) => m[1]))).toEqual(
-      new Set(REQUIRED_JOBS),
-    );
+    const names = [...jobs.matchAll(/^ {2}([a-z-]+):$/gm)].map((m) => m[1]!);
+    // `test` stands for its parts, `test-…` (release.test.ts).
+    expect(new Set(names.filter((n) => !n.startsWith('test-')))).toEqual(new Set(REQUIRED_JOBS));
   });
 
   it('pins other people’s actions to a commit, everywhere', () => {

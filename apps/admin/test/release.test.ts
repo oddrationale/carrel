@@ -585,6 +585,39 @@ it('the rules on GitHub ask for the jobs that exist', () => {
   expect(rules.bypass_actors).toEqual([]);
 });
 
+it('the check "test" passes only when every part of the tests ran and passed', () => {
+  const jobs = new Map(
+    read('.github/workflows/ci.yml')
+      .split('\njobs:\n')[1]!
+      .split(/^(?= {2}[a-z-]+:$)/m)
+      .map((text) => [/^ {2}([a-z-]+):$/m.exec(text)?.[1] ?? '', text] as const),
+  );
+  const parts = [...jobs.keys()].filter((name) => name.startsWith('test-'));
+  expect(parts).toEqual(['test-server', 'test-others']);
+  const gate = jobs.get('test')!;
+  // GitHub takes a required check that was skipped for one that passed.
+  expect(gate).toContain('\n    if: always()\n');
+  expect(gate).toContain(`\n    needs: [${parts.join(', ')}]\n`);
+  const results = [...gate.matchAll(/^ {10}([A-Z]+): \$\{\{ needs\.([a-z-]+)\.result \}\}$/gm)];
+  expect(results.map((r) => r[2])).toEqual(parts);
+  expect(/^ {10}(\[ .*)$/m.exec(gate)![1]).toBe(
+    results.map((r) => `[ "$${r[1]}" = success ]`).join(' && '),
+  );
+  for (const [name, text] of jobs)
+    if (REQUIRED.includes(name) && name !== 'test') expect(text).not.toMatch(/^ {4}(if|needs):/m);
+
+  // A part that is left out would leave its test files out without a word.
+  const server = jobs.get('test-server')!;
+  const numbers = /^ {8}part: \[(.+)\]$/m.exec(server)![1]!.split(', ').map(Number);
+  expect(numbers).toEqual(numbers.map((_, i) => i + 1));
+  expect(server).toContain('--shard="$PART/$PARTS"');
+  expect(server).toContain('PARTS: ${{ strategy.job-total }}');
+  // What the server's parts leave to the other job, and nothing else.
+  expect(jobs.get('test-others')).toContain(
+    "--filter './apps/*' --filter './packages/*' --filter '!@carrel/server' test\n",
+  );
+});
+
 it('looks for the release pull request under the name release-please gives it', () => {
   const { packages } = JSON.parse(read('release-please-config.json')) as {
     packages: Record<string, { 'package-name': string }>;

@@ -8,6 +8,7 @@ import { MOMENT, patient } from '../src/release/again.js';
 import { gitHub, GitHubError, Unreachable, type GitHub } from '../src/release/github.js';
 import {
   codexState,
+  mergePull,
   REQUIRED,
   versionOnly,
   readiness,
@@ -309,6 +310,83 @@ describe('whether a pull request may merge itself', () => {
     ).toEqual([]);
     for (const name of ['invitations', 'leaving', 'people'])
       expect(sensitiveIn([`apps/server/src/services/${name}.ts`])).not.toEqual([]);
+  });
+});
+
+describe('merging a pull request', () => {
+  const HEAD = 'a'.repeat(40);
+  const result = (status: string, message = status, more = {}) => ({
+    status,
+    details: { message, ...more },
+  });
+  const pending = result('pending', 'Merge request enqueued.', { uuid: 'u-1' });
+  /** GitHub that answers the merge with the first of these, and each look at it with the next. */
+  function world(answers: unknown[], { base = 'main', head = HEAD } = {}) {
+    const calls: string[] = [];
+    const bodies: unknown[] = [];
+    const waits: number[] = [];
+    const gh = {
+      api: async (method: string, path: string, body?: unknown) => {
+        calls.push(`${method} ${path}`);
+        if (path === '/pulls/5') return { base: { ref: base }, head: { sha: head } };
+        if (body) bodies.push(body);
+        const next = answers.length > 1 ? answers.shift() : answers[0];
+        if (next instanceof Error) throw next;
+        return next;
+      },
+    } as unknown as GitHub;
+    const run = () => mergePull(gh, 5, HEAD, async (ms) => void waits.push(ms));
+    return { run, calls, bodies, waits };
+  }
+  const PUT = 'PUT /pulls/5/merge-async';
+  const LOOK = 'GET /pulls/5/merge-async/u-1';
+
+  it('asks for exactly the commit that was checked, and waits until it is merged', async () => {
+    const w = world([pending, pending, result('merged')]);
+    await w.run();
+    expect(w.calls).toEqual(['GET /pulls/5', PUT, LOOK, LOOK]);
+    // Above all without bypass_rules.
+    expect(w.bodies).toEqual([
+      { sha: HEAD, merge_method: 'squash', merge_action: 'direct_merge', commit_message: '' },
+    ]);
+  });
+  it('takes it when GitHub says at once that it is merged', async () => {
+    const w = world([result('merged')]);
+    await w.run();
+    expect(w.calls).toEqual(['GET /pulls/5', PUT]);
+  });
+  it('asks for nothing when it is on top of another one, or has another commit by now', async () => {
+    const stacked = world([pending], { base: 'feat/below' });
+    await expect(stacked.run()).rejects.toThrow('is for feat/below, not for main');
+    const pushed = world([pending], { head: 'b'.repeat(40) });
+    await expect(pushed.run()).rejects.toThrow('another commit');
+    for (const w of [stacked, pushed]) expect(w.calls).toEqual(['GET /pulls/5']);
+  });
+  it('says why it failed, and never that it is merged when it is only in line', async () => {
+    const conflict = 'Merge conflict: the pull request could not be merged.';
+    await expect(world([pending, result('failed', conflict)]).run()).rejects.toThrow(
+      `Not merged. GitHub says: ${conflict}`,
+    );
+    for (const answers of [[result('enqueued')], [pending, result('enqueued')]])
+      await expect(world(answers).run()).rejects.toThrow('Not merged yet (enqueued)');
+    // Without the id there is nothing to look at.
+    await expect(world([result('pending')]).run()).rejects.toThrow('Not merged yet (pending)');
+  });
+  it('stops looking after some minutes', async () => {
+    const w = world([pending]);
+    await expect(w.run()).rejects.toThrow('Not merged yet (pending)');
+    expect(w.waits.reduce((a, b) => a + b)).toBeGreaterThan(2 * 60_000);
+    expect(w.waits.reduce((a, b) => a + b)).toBeLessThan(5 * 60_000);
+  });
+  it('asks only once, and says that it may have arrived when there is no answer', async () => {
+    for (const e of [new Unreachable('no answer'), new GitHubError(502, 'answered 502')]) {
+      const w = world([e]);
+      await expect(w.run()).rejects.toThrow('may be merged all the same');
+      expect(w.calls).toEqual(['GET /pulls/5', PUT]);
+      await expect(world([pending, e]).run()).rejects.toThrow('may be merged all the same');
+    }
+    const refused = world([new GitHubError(403, 'Resource not accessible')]);
+    await expect(refused.run()).rejects.toThrow(/^Resource not accessible$/);
   });
 });
 
@@ -762,6 +840,27 @@ describe('asking GitHub', () => {
     const missing = world(404);
     await expect(missing.gh.api('GET', '/x')).rejects.toThrow('answered 404');
     expect(missing.asked()).toBe(1);
+  });
+  it('passes on what GitHub says about an error', async () => {
+    const said = async (text: string) => {
+      const fetcher = async () => new Response(text, { status: 403 });
+      const e: unknown = await gitHub(fetcher as typeof fetch, '')
+        .api('PUT', '/x')
+        .catch((e: unknown) => e);
+      expect(e).toMatchObject({ status: 403 });
+      return (e as Error).message.replace(/^GitHub answered 403 for PUT \S+\/x/, '');
+    };
+    expect(await said('{"message":"Use the asynchronous merge endpoint instead."}')).toBe(
+      ': Use the asynchronous merge endpoint instead.',
+    );
+    expect(
+      await said('{"message":"Validation Failed","errors":[{"message":"One\\nis open."},"Two."]}'),
+    ).toBe(': Validation Failed One is open. Two.');
+    expect(await said('{"status":"failed","details":{"message":"It is closed."}}')).toBe(
+      ': It is closed.',
+    );
+    for (const text of ['', '<html>Bad gateway</html>', 'null', '{}'])
+      expect(await said(text)).toBe('');
   });
 });
 

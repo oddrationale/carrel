@@ -36,7 +36,7 @@ import {
   within,
   type EditionRef,
 } from './access.js';
-import { movingFiles } from './file-moves.js';
+import { movingFiles, type FileMoves } from './file-moves.js';
 import { absInLibrary, holdBookOf, lockBookOf, lockLooks, writeBookJson } from './library.js';
 import { getUpload, stageUploads, type StoredUpload } from './uploads.js';
 import { withStoredFile } from './storage.js';
@@ -717,20 +717,7 @@ export async function dropEdition(
     await first?.(now);
     const book = await lockBookOf(q, () => bookOf(now));
     await check?.(now, book.id);
-    const files = await q<{ rel_path: string }[]>`
-      select rel_path from files where edition_id = ${editionId}::uuid and object_key is null for update`;
-    for (const f of files)
-      moves.drop(absInLibrary(ctx.config.libraryDir, path.join(book.folder, f.rel_path)));
-    // Keep the source-file records so the next scan doesn't import this edition again.
-    await q`update source_files set status = 'removed', edition_id = null, removed_for = ${ctx.viewer.userId}::uuid
-      where edition_id = ${editionId}::uuid`;
-    for (const f of await forgetEdition(ctx, q, editionId)) moves.drop(f);
-    const [gone] = await q<{ was: StoredWasBook | null }[]>`
-      delete from editions where id = ${editionId}::uuid returning was_book as was`;
-    // The cover it had as a book of its own. (It stays when another file of that book is here still.)
-    const cover = gone?.was?.cover;
-    for (const rel of cover ? new Set([cover.lg, cover.sm]) : [])
-      moves.drop(absInLibrary(ctx.config.libraryDir, path.join(book.folder, rel)));
+    await eraseEdition(now, moves, editionId, book.folder);
     await last?.(now, book.id);
     return book.id;
   });
@@ -739,6 +726,32 @@ export async function dropEdition(
     log.warn('book.json write failed', { error: String(err) }),
   );
   return bookId;
+}
+
+/**
+ * Delete one edition with its files and what was made for it, as part of `movingFiles`, on whose connection `now`
+ * asks. The caller holds the book it's in, whose folder this is, and saves that when it's done.
+ */
+export async function eraseEdition(
+  now: PersonCtx,
+  moves: FileMoves,
+  editionId: string,
+  folder: string,
+): Promise<void> {
+  const { sql: q, config } = now;
+  const files = await q<{ rel_path: string }[]>`
+    select rel_path from files where edition_id = ${editionId}::uuid and object_key is null for update`;
+  for (const f of files) moves.drop(absInLibrary(config.libraryDir, path.join(folder, f.rel_path)));
+  // Keep the source-file records so the next scan doesn't import this edition again.
+  await q`update source_files set status = 'removed', edition_id = null, removed_for = ${now.viewer.userId}::uuid
+    where edition_id = ${editionId}::uuid`;
+  for (const f of await forgetEdition(now, q, editionId)) moves.drop(f);
+  const [gone] = await q<{ was: StoredWasBook | null }[]>`
+    delete from editions where id = ${editionId}::uuid returning was_book as was`;
+  // The cover it had as a book of its own. (It stays when another file of that book is here still.)
+  const cover = gone?.was?.cover;
+  for (const rel of cover ? new Set([cover.lg, cover.sm]) : [])
+    moves.drop(absInLibrary(config.libraryDir, path.join(folder, rel)));
 }
 
 /** What removing this edition does, for whoever removes it. All it names is held by now. */

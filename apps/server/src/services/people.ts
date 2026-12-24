@@ -55,14 +55,26 @@ export async function listPeople(ctx: PersonCtx): Promise<PersonOnServer[]> {
       confirmed: boolean;
       seen: Date | null;
       size: number;
+      only_files: number;
+      only_size: number;
       removed_at: Date | null;
     })[]
   >`
     select u.id, u.name, u.email, u.role, u.removed_at, u.email_confirmed_at is not null as confirmed,
       (select max(s.last_seen_at) from sessions s where s.user_id = u.id) as seen,
       (select coalesce(sum(f.size_bytes), 0)::float8 from files f join editions e on e.id = f.edition_id
-        join books b on b.id = e.book_id where coalesce(e.added_by, b.owner_id) = u.id) as size
-    from users u order by u.removed_at is not null, u.role <> 'owner', u.created_at`;
+        join books b on b.id = e.book_id where coalesce(e.added_by, b.owner_id) = u.id) as size,
+      alone.files as only_files, alone.size as only_size
+    from users u cross join lateral (
+      -- Files in books that stay which nobody else can open: kept to themselves on someone else's book, or hidden
+      -- on their own shared one. They're deleted with the account (leaving.ts). Only how many and how big: whoever
+      -- runs the server mustn't learn what they are.
+      select count(distinct e.id)::int as files, coalesce(sum(f.size_bytes), 0)::float8 as size
+      from editions e join books b on b.id = e.book_id left join files f on f.edition_id = e.id
+      where (e.added_by = u.id and e.shared_at is null)
+        or (b.owner_id = u.id and b.shared_at is not null and b.deleted_at is null
+          and e.added_by is null and e.hidden_at is not null)
+    ) alone order by u.removed_at is not null, u.role <> 'owner', u.created_at`;
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
@@ -71,6 +83,7 @@ export async function listPeople(ctx: PersonCtx): Promise<PersonOnServer[]> {
     emailConfirmed: r.confirmed,
     ...(r.seen ? { lastSeenAt: r.seen.toISOString() } : {}),
     sizeBytes: r.size,
+    ...(r.only_files ? { onlyTheirs: { files: r.only_files, sizeBytes: r.only_size } } : {}),
     ...(r.removed_at
       ? {
           removedAt: r.removed_at.toISOString(),

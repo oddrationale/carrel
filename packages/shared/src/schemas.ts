@@ -747,6 +747,11 @@ export const PersonOnServer = z.object({
   lastSeenAt: isoTime.optional(),
   /** What the files they added take, in bytes */
   sizeBytes: z.number(),
+  /**
+   * Files in books that stay which only they can open (level 25). Those are deleted for good with their account.
+   * How many and how big, never which; absent when there are none.
+   */
+  onlyTheirs: z.object({ files: z.number().int(), sizeBytes: z.number() }).optional(),
   /** Set once they are removed. Until `keptUntil` everything of theirs is kept and they can be brought back. */
   removedAt: isoTime.optional(),
   keptUntil: isoTime.optional(),

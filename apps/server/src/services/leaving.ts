@@ -3,6 +3,8 @@
  *
  * - Books they shared stay shared, and go to whoever runs the server. Files they shared on someone else's book go to
  *   that book's owner. Transcripts and read-along go with those.
+ * - Files they had hidden on the books they shared are deleted for good: nobody but them could open those, so
+ *   nobody gets them. (The people page says how many there are, before they're removed.)
  * - Everything else of theirs is deleted for good: their other books, with places, notes and cards, what they added
  *   to other people's books for themselves, their shelves and settings, and at last their account.
  *
@@ -17,8 +19,8 @@ import { forPerson } from './context.js';
 import { audienceOfBook } from './access.js';
 import { deleteBook } from './catalog.js';
 import { forgetNotes } from './derived.js';
-import { dropEdition } from './editions.js';
-import { movingFiles } from './file-moves.js';
+import { dropEdition, eraseEdition } from './editions.js';
+import { movingFiles, type FileMoves } from './file-moves.js';
 import { keepUnshared } from './keep-own.js';
 import { clearRemovedFolder, lockBooks, writeBookJson } from './library.js';
 import { retention } from './people.js';
@@ -78,7 +80,7 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
     await tx`delete from sources where user_id = ${id}::uuid`;
   });
 
-  await passOnBooks(ctx, id);
+  await passOnBooks(ctx, person);
   await passOnEditions(ctx, id);
   // (Before their own files go, which takes their notes about those.)
   await passOnShared(ctx, id);
@@ -118,7 +120,8 @@ const tellReaders = (ctx: SystemCtx, book: string) =>
   );
 
 /** Books they shared go to whoever runs the server, with what was made for them. (Not from their trash: those nobody sees.) */
-async function passOnBooks(ctx: SystemCtx, id: string): Promise<void> {
+async function passOnBooks(ctx: SystemCtx, person: PersonCtx): Promise<void> {
+  const id = person.viewer.userId;
   const shared = await ctx.sql<{ id: string }[]>`
     select id from books where owner_id = ${id}::uuid and shared_at is not null and deleted_at is null`;
   for (const { id: book } of shared) {
@@ -128,12 +131,15 @@ async function passOnBooks(ctx: SystemCtx, id: string): Promise<void> {
       const [to] = await tx<{ id: string }[]>`select id from users where role = 'owner'`;
       const own = await keepUnshared(tx, moves, b, to!.id);
       await tx`update books set owner_id = ${to!.id}::uuid where id = ${book}::uuid`;
-      // What the new owner had shared on it comes with their book now.
-      await tx`update editions set added_by = null, shared_at = null
-        where book_id = ${book}::uuid and added_by = ${to!.id}::uuid`;
       await tx`update derived_items set owner_id = ${to!.id}::uuid
         where book_id = ${book}::uuid and owner_id = ${id}::uuid
           and (kind in (${TRANSCRIPT}, ${READ_ALONG}) or shared_at is not null)`;
+      // What they had hidden goes now, in the same step: the new owner could open it otherwise. (After the line
+      // above: summaries and notes they shared stay, also those about such a file.)
+      await eraseHidden({ ...person, sql: tx }, moves, b);
+      // What the new owner had shared on it comes with their book now.
+      await tx`update editions set added_by = null, shared_at = null
+        where book_id = ${book}::uuid and added_by = ${to!.id}::uuid`;
       await settleOwn(tx, book, to!.id);
       return own;
     });
@@ -141,6 +147,19 @@ async function passOnBooks(ctx: SystemCtx, id: string): Promise<void> {
     if (kept) await noteInFolder(ctx, kept.bookId);
     await tellReaders(ctx, book);
   }
+}
+
+/** Delete the files of their own book that they had hidden, so that nobody else could open them. */
+async function eraseHidden(
+  now: PersonCtx,
+  moves: FileMoves,
+  book: { id: string; folder: string },
+): Promise<void> {
+  const hidden = await now.sql<{ id: string }[]>`
+    select id from editions
+    where book_id = ${book.id}::uuid and added_by is null and hidden_at is not null
+    order by id`;
+  for (const e of hidden) await eraseEdition(now, moves, e.id, book.folder);
 }
 
 /**

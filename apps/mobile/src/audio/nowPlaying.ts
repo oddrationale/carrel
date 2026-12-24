@@ -9,6 +9,7 @@ import {
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
+import { runDue } from '../lib/later';
 import { KEYS, storage } from '../lib/storage';
 import type { Phone } from '../offline/phone';
 import { audioPlace, msIn, sameTracks } from '../offline/timeline';
@@ -257,6 +258,8 @@ player.subscribe((e) => {
     void save(s, show);
   } else if (s.playing && Date.now() - lastSavedAt > 10_000) void save(s, false);
   goOnFromPhone(s);
+  // (Without timers in the background, a download that lost its connection would wait until the app is opened.)
+  runDue();
   // Sleep timer.
   const sl = store.sleep;
   if (

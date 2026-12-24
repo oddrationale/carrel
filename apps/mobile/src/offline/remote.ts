@@ -1,6 +1,7 @@
 import { ApiError, API_LEVEL_HEADER, type CarrelClient } from '@carrel/client';
 import { DownloadTask, File } from 'expo-file-system';
 
+import { later } from '../lib/later';
 import { fetchWithTimeout } from '../lib/url';
 import type { Remote } from './downloads';
 import { phoneDisk } from './phone-disk';
@@ -42,10 +43,10 @@ export function remoteOf(
       file.parentDirectory.create({ intermediates: true, idempotent: true });
       // The phone itself waits a minute before it sees that a connection is dead.
       const stop = new AbortController();
-      let quiet: ReturnType<typeof setTimeout> | undefined;
+      let heard = () => {};
       const alive = () => {
-        clearTimeout(quiet);
-        quiet = setTimeout(() => stop.abort(), QUIET_MS);
+        heard();
+        heard = later(() => stop.abort(), QUIET_MS);
       };
       const cancel = () => stop.abort();
       signal.addEventListener('abort', cancel, { once: true });
@@ -73,7 +74,7 @@ export function remoteOf(
       try {
         await Promise.race([from ? task.resumeAsync() : task.downloadAsync(), stopped]);
       } finally {
-        clearTimeout(quiet);
+        heard();
         signal.removeEventListener('abort', cancel);
       }
     },

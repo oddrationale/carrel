@@ -43,6 +43,7 @@ import {
   SearchQuery,
   SearchBooksQuery,
   SearchResult,
+  SeriesResponse,
   Settings,
   Shelf,
   ShelfBookRequest,
@@ -96,6 +97,7 @@ import {
   renameShelf,
   listAuthors,
   listNeedsLook,
+  listSeries,
   shelvesForApp,
   patchBook,
   removeFromShelf,
@@ -245,6 +247,19 @@ export function apiRoutes() {
       responses: { 200: json(AuthorsResponse), ...errors },
     }),
     async (c) => c.json({ items: await listAuthors(ctxOf(c)) }, 200),
+  );
+
+  r.openapi(
+    route(READ, {
+      method: 'get',
+      path: '/series',
+      operationId: 'listSeries',
+      summary: 'List series and their book counts',
+      'x-carrel': { effect: 'read', idempotent: true },
+      tags: ['library'],
+      responses: { 200: json(SeriesResponse), ...errors },
+    }),
+    async (c) => c.json({ items: await listSeries(ctxOf(c)) }, 200),
   );
 
   // ---------------------------------------------------------------- Shelves

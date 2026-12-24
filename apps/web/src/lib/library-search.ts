@@ -5,8 +5,10 @@ export type LibrarySearch = {
   q?: string;
   /** How far the search reaches, when that isn't the place one is in */
   in?: 'library' | 'all';
-  view?: 'authors' | 'shelves';
+  view?: 'authors' | 'shelves' | 'series';
   author?: string;
+  /** A series, by name */
+  series?: string;
   shelf?: string;
   /** Only one's own books, or only shared ones */
   whose?: 'mine' | 'shared';
@@ -35,8 +37,9 @@ const formatList = (v: unknown) => formatsIn(v).join(',') || undefined;
 export const librarySearch = (s: Record<string, unknown>): LibrarySearch => ({
   q: str(s.q),
   in: str(s.q) && (s.in === 'library' || s.in === 'all') ? s.in : undefined,
-  view: s.view === 'authors' || s.view === 'shelves' ? s.view : undefined,
+  view: s.view === 'authors' || s.view === 'shelves' || s.view === 'series' ? s.view : undefined,
   author: str(s.author),
+  series: str(s.series),
   shelf: str(s.shelf),
   whose: s.whose === 'mine' || s.whose === 'shared' ? s.whose : undefined,
   by: str(s.by),
@@ -54,6 +57,7 @@ const PARTS = [
   'in',
   'view',
   'author',
+  'series',
   'shelf',
   'whose',
   'by',
@@ -69,3 +73,7 @@ export const sameView = (a: LibrarySearch, b: LibrarySearch) =>
 
 /** The page Carrel has always opened on: all books, unsearched. */
 export const isFrontPage = (search: LibrarySearch) => sameView(search, {});
+
+/** Whether two names are of one series, as the server takes them. */
+export const sameSeries = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();

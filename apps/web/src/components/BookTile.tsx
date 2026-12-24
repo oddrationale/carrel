@@ -4,7 +4,7 @@ import { BookControl } from './BookControl';
 import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
 import { ProgressBar } from './ui';
-import { authorLine, pct } from '../lib/format';
+import { authorLine, pct, volumeLabel } from '../lib/format';
 
 export function Formats({
   book,
@@ -50,10 +50,13 @@ export function BookTile({
   book,
   showProgress = false,
   coverVariant = 'shelf',
+  series,
 }: {
   book: BookSummary;
   showProgress?: boolean;
   coverVariant?: 'full' | 'shelf';
+  /** It is among its series, and says which volume it is */
+  series?: boolean;
 }) {
   const p = book.progress;
   const taken = !!useBookSelection()?.destination?.taken.has(book.id);
@@ -84,6 +87,9 @@ export function BookTile({
         </div>
       )}
       <div className="flex min-w-0 flex-col">
+        {series && volumeLabel(book) && (
+          <span className="text-caption text-text-muted">{volumeLabel(book)}</span>
+        )}
         <span className="clamp2 text-[15px] leading-5 font-medium group-hover:underline group-hover:decoration-1 group-hover:underline-offset-2">
           {book.title}
         </span>
@@ -108,7 +114,14 @@ export function BookTile({
 }
 
 /** List row: thumbnail, title, author, formats and progress. */
-export function BookListRow({ book }: { book: BookSummary }) {
+export function BookListRow({
+  book,
+  series,
+}: {
+  book: BookSummary;
+  /** Says which series it is in, and which volume */
+  series?: boolean;
+}) {
   const p = book.progress;
   const taken = !!useBookSelection()?.destination?.taken.has(book.id);
   return (
@@ -123,6 +136,11 @@ export function BookListRow({ book }: { book: BookSummary }) {
           </span>
           <SharedMark book={book} full />
         </span>
+        {series && book.series && (
+          <span className="truncate text-caption text-text-muted">
+            {[book.series.name, volumeLabel(book)].filter(Boolean).join(' · ')}
+          </span>
+        )}
         {taken && <span className="text-caption font-medium text-text">On this shelf</span>}
       </div>
       {p && (

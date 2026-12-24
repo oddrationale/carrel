@@ -8,7 +8,7 @@ import type { BookFormat, BookSummary } from '@carrel/shared';
 import { BookControl } from './BookControl';
 import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
-import { authorLine, pct } from '../lib/format';
+import { authorLine, pct, volumeLabel } from '../lib/format';
 import { FORMAT_NAMES, FORMAT_ORDER } from '../lib/filters';
 import { libraryHomeOptions } from '../lib/library-queries';
 import { useLibraries } from '../lib/libraries';
@@ -32,14 +32,14 @@ function useColumns() {
   };
 }
 
-export function BookList({ items }: { items: BookSummary[] }) {
+export function BookList({ items, series }: { items: BookSummary[]; series?: boolean }) {
   const wide = useMedia('(min-width: 768px)');
   const columns = useColumns();
   if (!wide)
     return (
       <div className="-mx-4 flex flex-col">
         {items.map((book) => (
-          <ShortRow key={book.id} book={book} columns={columns} />
+          <ShortRow key={book.id} book={book} columns={columns} series={series} />
         ))}
       </div>
     );
@@ -51,9 +51,9 @@ export function BookList({ items }: { items: BookSummary[] }) {
   ].join(' ');
   return (
     <div className="-mx-4 flex flex-col" data-testid="book-columns">
-      <ColumnHeadings columns={columns} template={template} />
+      <ColumnHeadings columns={columns} template={template} series={series} />
       {items.map((book) => (
-        <Row key={book.id} book={book} columns={columns} template={template} />
+        <Row key={book.id} book={book} columns={columns} template={template} series={series} />
       ))}
     </div>
   );
@@ -61,7 +61,15 @@ export function BookList({ items }: { items: BookSummary[] }) {
 
 type Columns = ReturnType<typeof useColumns>;
 
-function ColumnHeadings({ columns, template }: { columns: Columns; template: string }) {
+function ColumnHeadings({
+  columns,
+  template,
+  series,
+}: {
+  columns: Columns;
+  template: string;
+  series?: boolean;
+}) {
   const { sort, setSort } = useListSort();
   const by = (value: 'title' | 'author', label: string) => (
     <button
@@ -82,8 +90,14 @@ function ColumnHeadings({ columns, template }: { columns: Columns; template: str
     >
       {/* (In line with the titles, past the covers.) */}
       <span className="flex gap-5 pl-12">
-        {by('title', 'Title')}
-        {by('author', 'Author')}
+        {series ? (
+          <span className="flex min-h-10 items-center">In series order</span>
+        ) : (
+          <>
+            {by('title', 'Title')}
+            {by('author', 'Author')}
+          </>
+        )}
       </span>
       {columns.formats.map((f) => (
         <span key={f} className="text-center" aria-hidden>
@@ -102,14 +116,20 @@ function ColumnHeadings({ columns, template }: { columns: Columns; template: str
 
 const useTaken = (book: BookSummary) => !!useBookSelection()?.destination?.taken.has(book.id);
 
+/** Under a title: the author, and in a series which volume it is. */
+const byline = (book: BookSummary, series?: boolean) =>
+  [series && volumeLabel(book), authorLine(book.authors)].filter(Boolean).join(' · ');
+
 function Row({
   book,
   columns,
   template,
+  series,
 }: {
   book: BookSummary;
   columns: Columns;
   template: string;
+  series?: boolean;
 }) {
   const taken = useTaken(book);
   const p = book.progress;
@@ -127,7 +147,7 @@ function Row({
         </span>
         <span className="flex min-w-0 flex-col">
           <span className="truncate text-body">{book.title}</span>
-          <span className="truncate text-caption text-text-muted">{authorLine(book.authors)}</span>
+          <span className="truncate text-caption text-text-muted">{byline(book, series)}</span>
           {taken && <span className="text-caption font-medium">On this shelf</span>}
         </span>
       </span>
@@ -164,7 +184,15 @@ function Row({
   );
 }
 
-function ShortRow({ book, columns }: { book: BookSummary; columns: Columns }) {
+function ShortRow({
+  book,
+  columns,
+  series,
+}: {
+  book: BookSummary;
+  columns: Columns;
+  series?: boolean;
+}) {
   const taken = useTaken(book);
   const p = book.progress;
   const facts = [
@@ -177,7 +205,7 @@ function ShortRow({ book, columns }: { book: BookSummary; columns: Columns }) {
       <Cover book={book} variant="thumb" size="sm" className="w-10" />
       <span className="grow">
         <span className="truncate text-body">{book.title}</span>
-        <span className="truncate text-caption text-text-muted">{authorLine(book.authors)}</span>
+        <span className="truncate text-caption text-text-muted">{byline(book, series)}</span>
         {/* (A line breaks between facts, never inside one.) */}
         <span className="text-caption text-text-muted">
           {facts.map((fact, i) => (

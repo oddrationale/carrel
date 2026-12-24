@@ -3,6 +3,7 @@ import type {
   BookDetail,
   NeedsLook,
   PatchBookRequest,
+  Series,
   Sharer,
   Shelf,
   ShelvesResponse,
@@ -39,7 +40,7 @@ import {
   normalizeTitle,
   sortTitle,
 } from '../lib/normalize.js';
-import { bookDetail, notAboutTrashed } from './books.js';
+import { bookDetail, notAboutTrashed, seriesKey } from './books.js';
 import { removeEdition } from './editions.js';
 import { movingFiles } from './file-moves.js';
 import { keepOwn } from './keep-own.js';
@@ -194,6 +195,16 @@ export async function listAuthors(ctx: PersonCtx) {
     from authors a join book_authors ba on ba.author_id = a.id
       join books b on b.id = ba.book_id and ${inLibrary(ctx, 'b')}
     group by a.id order by a.sort_name`;
+}
+
+/** The series of the books the viewer sees, by name, without a leading "The". */
+export async function listSeries(ctx: PersonCtx): Promise<Series[]> {
+  const rows = await ctx.sql<Series[]>`
+    select min(btrim(b.series_name)) as name, count(*)::int as "bookCount" from books b
+    where ${inLibrary(ctx, 'b')} and btrim(b.series_name) <> ''
+    group by ${seriesKey(ctx, ctx.sql`b.series_name`)}
+    order by regexp_replace(${seriesKey(ctx, ctx.sql`min(b.series_name)`)}, '^(the|a|an) ', ''), 1`;
+  return [...rows];
 }
 
 /** A book's cover, also in the trash (which shows covers). */

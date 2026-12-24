@@ -57,6 +57,8 @@ export interface SummaryRow {
   cover_aspect: number | null;
   cover_color: string;
   cover_ink: string;
+  series_name: string | null;
+  series_index: number | null;
   added_at: Date;
   updated_at: Date;
   shared: boolean;
@@ -94,6 +96,10 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
     needsLook: r.needs_look,
   };
   if (r.year != null) s.year = r.year;
+  if (r.series_name?.trim()) {
+    s.series = { name: r.series_name.trim() };
+    if (r.series_index != null) s.series.index = Number(r.series_index);
+  }
   if (r.cover_path) s.coverUrl = `${API}/books/${r.id}/cover?v=${new Date(r.updated_at).getTime()}`;
   if (r.cover_path && r.cover_aspect) s.coverAspect = Number(r.cover_aspect);
   if (r.shared) s.shared = true;
@@ -156,6 +162,11 @@ const nameOf = ({ sql }: PersonCtx, whose: Condition): Condition =>
   sql`(select json_build_object('id', u.id, 'name', u.name) from users u where u.id = ${whose})`;
 
 /**
+ * A series is known by its name, however it is capitalized. For a column or value that holds one.
+ */
+export const seriesKey = ({ sql }: Ctx, name: Condition): Condition => sql`lower(btrim(${name}))`;
+
+/**
  * Shared SELECT for BookSummary rows: the books the viewer sees, as they see them. `where`/`order` are sql
  * fragments. Books in the trash are left out unless `trashed` is set, which lists only the viewer's.
  */
@@ -174,6 +185,7 @@ export function summaryQuery(
   const counts = sql`${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}`;
   return sql<SummaryRow[]>`
     select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_aspect, b.cover_color, b.cover_ink, b.updated_at, b.deleted_at,
+      b.series_name, b.series_index,
       ${addedAt(ctx)} as added_at, ${sharedBook(ctx, 'b')} as shared,
       case when not ${ownBook(ctx, 'b')} then ${nameOf(ctx, sql`b.owner_id`)} end as shared_by,
       coalesce((select json_agg(json_build_object('id', a.id, 'name', a.name) order by ba.position)
@@ -240,23 +252,32 @@ const allOf = ({ sql }: Ctx, conds: Condition[]): Condition | null => {
   return all;
 };
 
+/** A series is read in its own order, unless another is asked for. */
+const inSeriesOrder = (q: BookLettersQuery) => q.series !== undefined && !q.sort;
+
 function bookList(ctx: PersonCtx, q: BookLettersQuery) {
   const { sql } = ctx;
   const conds: Condition[] = [];
   if (q.q && q.q.trim()) {
     const like = `%${q.q.trim().replace(/[\\%_]/g, (m) => '\\' + m)}%`;
-    conds.push(sql`(b.title ilike ${like} or exists(select 1 from book_authors ba join authors a on a.id = ba.author_id
-      where ba.book_id = b.id and a.name ilike ${like}))`);
+    conds.push(sql`(b.title ilike ${like} or b.series_name ilike ${like}
+      or exists(select 1 from book_authors ba join authors a on a.id = ba.author_id
+        where ba.book_id = b.id and a.name ilike ${like}))`);
   }
   if (q.author)
     conds.push(
       sql`exists(select 1 from book_authors ba where ba.book_id = b.id and ba.author_id = ${q.author}::uuid)`,
     );
+  if (q.series !== undefined)
+    conds.push(
+      sql`${seriesKey(ctx, sql`b.series_name`)} = ${seriesKey(ctx, sql`${q.series}::text`)}`,
+    );
   const scope = narrowedTo(ctx, q);
   if (scope) conds.push(scope);
   const where = allOf(ctx, conds);
-  const sort =
-    q.sort === 'added'
+  const sort = inSeriesOrder(q)
+    ? sql`b.series_index nulls last, lower(b.sort_title)`
+    : q.sort === 'added'
       ? sql`${addedAt(ctx)} desc, b.sort_title`
       : q.sort === 'author'
         ? sql`(select a.sort_name from book_authors ba join authors a on a.id = ba.author_id
@@ -292,7 +313,8 @@ export async function bookLetters(
 ): Promise<BookLettersResponse> {
   const { sql } = ctx;
   const { order, visible } = bookList(ctx, q);
-  const sort = q.sort ?? 'title';
+  // (No letters to jump to in a series' own order.)
+  const sort = inSeriesOrder(q) ? undefined : (q.sort ?? 'title');
   const fromAnother = sql`not ${ownBook(ctx, 'b')}`;
   if (sort !== 'title' && sort !== 'author') {
     const [row] = await sql<{ total: number; shared: boolean }[]>`
@@ -339,8 +361,11 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
     cont.map((r) => r.id),
   );
   const recent = await summaryQuery(ctx, null, sql`${addedAt(ctx)} desc, b.sort_title`, 20);
-  const [counts] = await sql<{ total: number; own: number; trashed: number; others: boolean }[]>`
-    select count(*) filter (where ${inLibrary(ctx, 'b')})::int as total,
+  const [counts] = await sql<
+    { total: number; own: number; trashed: number; others: boolean; series: boolean }[]
+  >`
+    select coalesce(bool_or(${inLibrary(ctx, 'b')} and btrim(b.series_name) <> ''), false) as series,
+      count(*) filter (where ${inLibrary(ctx, 'b')})::int as total,
       count(*) filter (where ${inLibrary(ctx, 'b')} and ${ownBook(ctx, 'b')})::int as own,
       count(*) filter (where b.deleted_at is not null and ${ownBook(ctx, 'b')})::int as trashed,
       exists(select 1 from users u where u.id <> ${ctx.viewer.userId}::uuid and ${isHere(ctx, 'u')}) as others
@@ -370,6 +395,7 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
     hasOtherPeople: counts?.others ?? false,
     formats: BookFormat.options.filter((f) => found.some((x) => x.format === f)),
     hasProgress: read?.any ?? false,
+    hasSeries: counts?.series ?? false,
   };
 }
 
@@ -614,12 +640,10 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
   const [b] = await sql<
     {
       description: string | null;
-      series_name: string | null;
-      series_index: number | null;
       tags: string[];
     }[]
   >`
-    select b.description, b.series_name, b.series_index, b.tags
+    select b.description, b.tags
     from books b where b.id = ${id}::uuid`;
   const eds = await editionsOfBook(ctx, id);
   const editions = eds.map(editionFromRow);
@@ -675,10 +699,6 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
     furthest,
   };
   if (b?.description) detail.description = b.description;
-  if (b?.series_name) {
-    detail.series = { name: b.series_name };
-    if (b.series_index != null) detail.series.index = b.series_index;
-  }
   if (reading) detail.reading = reading;
   if (listening) detail.listening = listening;
 

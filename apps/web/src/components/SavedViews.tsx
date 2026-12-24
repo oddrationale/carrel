@@ -15,7 +15,7 @@ import { meQuery } from '../lib/places';
 import { usePref } from '../lib/prefs';
 import { useListSort, viewsOptions } from '../lib/views';
 import { isFiltered, sameAsView, viewFilters, viewSearch } from '../lib/filters';
-import type { LibrarySearch } from '../lib/library-search';
+import { sameSeries, type LibrarySearch } from '../lib/library-search';
 import { Dialog } from './Dialog';
 import { MenuButton } from './Menu';
 import { useSnack } from './Snackbar';
@@ -177,25 +177,34 @@ export function SavedViewBar() {
     queryFn: api.authors,
     enabled: !!view?.filters.author,
   });
+  const allSeries = useQuery({
+    queryKey: qk.series,
+    queryFn: api.series,
+    enabled: !!view?.filters.series,
+  });
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const say = useSnack();
   if (!view) return null;
-  const { shelf, author, addedBy } = view.filters;
+  const { shelf, author, series, addedBy } = view.filters;
   const known = (q: { data?: unknown; isFetching: boolean }) => !!q.data && !q.isFetching;
   const gone =
     shelf && known(shelves) && !allShelves(shelves.data).some((s) => s.id === shelf)
       ? 'The shelf this view looks at has been deleted.'
       : author && known(authors) && !authors.data!.items.some((a) => a.id === author)
         ? 'There are no books by this view’s author any more.'
-        : addedBy &&
-            addedBy !== me &&
-            known(home) &&
-            !home.data!.sharing?.some((p) => p.id === addedBy)
-          ? 'The person this view looks for shares no books here any more.'
-          : undefined;
+        : series &&
+            known(allSeries) &&
+            !allSeries.data!.items.some((s) => sameSeries(s.name, series))
+          ? 'There are no books in this view’s series any more.'
+          : addedBy &&
+              addedBy !== me &&
+              known(home) &&
+              !home.data!.sharing?.some((p) => p.id === addedBy)
+            ? 'The person this view looks for shares no books here any more.'
+            : undefined;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">

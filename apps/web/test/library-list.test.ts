@@ -26,6 +26,9 @@ const BOOKS = [
   book(3, 'Currents', ['ebook', 'audiobook'], true),
   book(4, 'Driftwood', ['audiobook'], true, true),
 ];
+// Two of them are volumes of a series, the second by title being the first volume.
+Object.assign(BOOKS[0]!, { series: { name: 'Tides', index: 2 } });
+Object.assign(BOOKS[1]!, { series: { name: 'Tides', index: 1 } });
 const MINE = id(30);
 const GONE = id(31);
 const view = (n: number, name: string, filters: SavedView['filters']): SavedView => ({
@@ -63,12 +66,14 @@ async function open(
     saved = [] as SavedView[],
     layout = 'list',
     finished = false,
+    hasSeries = true,
   }: {
     options?: BrowserContextOptions;
     saved?: SavedView[];
     layout?: 'list' | 'grid';
     /** Every book that was started is finished, so none is there to continue */
     finished?: boolean;
+    hasSeries?: boolean;
   } = {},
 ) {
   const context = await browser.newContext(options);
@@ -137,16 +142,36 @@ async function open(
         hasOtherPeople: true,
         formats: ['ebook', 'audiobook'],
         hasProgress: finished,
+        hasSeries,
       });
+    if (pathname.endsWith('/series'))
+      return json({ items: hasSeries ? [{ name: 'Tides', bookCount: 2 }] : [] });
+    if (pathname.endsWith('/search'))
+      return json({
+        series: [{ name: 'Tides', bookCount: 2 }],
+        books: BOOKS.slice(0, 2),
+        passages: [],
+        passageTotalsByBook: [],
+        passageBooks: [],
+      });
+    if (pathname.endsWith('/search-books')) return json({ items: BOOKS.slice(0, 2), total: 2 });
     if (pathname.endsWith('/books')) {
       asked.push(searchParams);
+      // (The shelf of this id has only the first of them.)
+      const shelf = searchParams.get('shelf');
       const has = searchParams.get('has')?.split(',') ?? [];
       const lacks = searchParams.get('lacks')?.split(',') ?? [];
+      const series = searchParams.get('series');
       const items = BOOKS.filter(
-        (b) =>
+        (b: (typeof BOOKS)[number] & { series?: { name: string; index: number } }) =>
+          (!series || b.series?.name === series) &&
+          (shelf !== MINE || !series || b === BOOKS[0]) &&
           has.every((f) => b.formats.includes(f as BookFormat)) &&
           !lacks.some((f) => b.formats.includes(f as BookFormat)),
       );
+      // (In the series' order, as the server gives them when no order is asked for.)
+      if (series && !searchParams.get('sort'))
+        items.sort((a: any, b: any) => a.series.index - b.series.index);
       const read = {
         kind: 'ebook',
         fraction: 1,
@@ -398,12 +423,83 @@ test('a saved view keeps its order however it is opened', async () => {
   }
 }, 30_000);
 
+test('a series is listed, opens in its own order and can be selected as a whole', async () => {
+  const { page, asked, close } = await open('/');
+  try {
+    await page.getByRole('link', { name: 'Series', exact: true }).click();
+    await page.getByRole('link', { name: 'Tides 2 books' }).click();
+    await rows(page, 2);
+    expect(await titles(page)).toEqual(['Breakers', 'Anchors']);
+    expect(where(page).get('series')).toBe('Tides');
+    expect(asked.at(-1)!.get('sort')).toBeNull();
+    expect(await page.getByRole('combobox', { name: 'Sort by' }).count()).toBe(0);
+    expect(await page.getByTestId('book-row').first().innerText()).toContain('Book 1 · R. Example');
+
+    // Filters narrow it like any list.
+    await page.getByRole('button', { name: 'Filter' }).click();
+    await wish(page, 'Ebook', 'Has');
+    await page.getByRole('button', { name: 'Done' }).click();
+    await rows(page, 1);
+    await page.getByRole('button', { name: 'Remove filter: Ebook' }).click();
+    await rows(page, 2);
+
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await page.getByRole('button', { name: 'Select all 2' }).click();
+    expect(await page.getByTestId('selected-count').textContent()).toBe('2 selected');
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('a saved view that narrows in several ways shows, counts and selects only those books', async () => {
+  // (The app doesn't make such a view itself, but the API takes one.)
+  const filters = { series: 'Tides', shelf: MINE, author: id(20), whose: 'mine' as const };
+  const whole = await open(
+    `/?series=Tides&shelf=${MINE}&author=${id(20)}&whose=mine&saved=${id(41)}`,
+    { saved: [view(1, 'Tides at sea', filters)] },
+  );
+  try {
+    await rows(whole.page, 1);
+    const last = whole.asked.at(-1)!;
+    expect(
+      Object.fromEntries(['series', 'shelf', 'author', 'whose'].map((k) => [k, last.get(k)])),
+    ).toEqual(filters);
+    await whole.page.getByRole('heading', { name: 'Tides · 1' }).waitFor();
+    await whole.page.getByRole('button', { name: 'Select', exact: true }).click();
+    await whole.page.getByRole('button', { name: 'Select all 1' }).click();
+    expect(await whole.page.getByTestId('selected-count').textContent()).toBe('1 selected');
+  } finally {
+    await whole.close();
+  }
+}, 30_000);
+
 test('finished books still show how far one got', async () => {
   const { page, close } = await open('/?whose=mine', { finished: true });
   try {
     await rows(page, 4);
     await expect.poll(() => page.getByTestId('book-columns').innerText()).toContain('Read');
     expect(await page.getByTestId('book-row').first().innerText()).toContain('100%');
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('a search names the series it finds, and there is no way to series when there are none', async () => {
+  const first = await open('/?q=tides');
+  try {
+    // A book found by its series says so.
+    await first.page.getByTestId('book-row').filter({ hasText: 'Tides · Book 2' }).waitFor();
+    await first.page.getByRole('link', { name: 'Tides 2 books' }).click();
+    await rows(first.page, 2);
+    expect(where(first.page).get('q')).toBeNull();
+    expect(where(first.page).get('series')).toBe('Tides');
+  } finally {
+    await first.close();
+  }
+  const { page, close } = await open('/?whose=mine', { hasSeries: false });
+  try {
+    await rows(page, 4);
+    expect(await page.getByRole('link', { name: 'Series', exact: true }).count()).toBe(0);
   } finally {
     await close();
   }

@@ -11,10 +11,11 @@ export const libraryHomeOptions = queryOptions({
 });
 
 export function libraryPagesOptions(
-  sort: BookSort,
+  /** Without one, a series comes in its own order */
+  sort: BookSort | undefined,
   filters: Pick<
     BooksQuery,
-    'whose' | 'sharedBy' | 'author' | 'shelf' | 'has' | 'lacks' | 'audience'
+    'whose' | 'sharedBy' | 'author' | 'series' | 'shelf' | 'has' | 'lacks' | 'audience'
   > = {},
 ) {
   const query = { sort, ...filters };

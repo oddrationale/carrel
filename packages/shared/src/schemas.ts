@@ -234,6 +234,12 @@ export const BookProgressSummary = z.object({
   updatedAt: isoTime,
 });
 
+/** The series a book is in, and which volume of it. */
+export const BookSeries = z.object({ name: z.string(), index: z.number().optional() });
+/** A series and how many of its books the person asking can see. */
+export const Series = z.object({ name: z.string(), bookCount: z.number() });
+export const SeriesResponse = z.object({ items: z.array(Series) });
+
 export const BookSummary = z.object({
   id,
   title: z.string(),
@@ -259,6 +265,8 @@ export const BookSummary = z.object({
   sharedBy: Sharer.optional(),
   /** Addition (level 20): what of the book the person asking can open. */
   formats: z.array(BookFormat).optional(),
+  /** Addition (level 21): in lists too. (A book's own answer had it before.) */
+  series: BookSeries.optional(),
 });
 
 export const Jump = z.object({
@@ -309,7 +317,6 @@ export const ReadAlong = z.object({
 
 export const BookDetail = BookSummary.extend({
   description: z.string().optional(),
-  series: z.object({ name: z.string(), index: z.number().optional() }).optional(),
   editions: z.array(Edition),
   tags: z.array(z.string()),
   /** One's own shelves that it is on. */
@@ -392,6 +399,8 @@ export const SearchResult = z.object({
   passageTotalsByBook: z.array(z.object({ bookId: z.string(), total: z.number() })),
   /** When requested, summaries for one page of books with matching passages. */
   passageBooks: z.array(BookSummary).optional(),
+  /** Addition (level 21): series whose names match, each with all of its books counted. */
+  series: z.array(Series).optional(),
 });
 
 export const SourceKind = z.enum(['folder', 'calibre', 'libation']);
@@ -795,6 +804,8 @@ export const LibraryHome = z.object({
   formats: z.array(BookFormat).optional(),
   /** Addition (level 20): whether the person has a place in any book here, finished ones too. */
   hasProgress: z.boolean().optional(),
+  /** Addition (level 21): whether any book here is in a series. */
+  hasSeries: z.boolean().optional(),
 });
 
 // ---------------------------------------------------------------- Trash (addition)
@@ -885,6 +896,8 @@ export const BooksQuery = z.object({
   whose: BooksOf.optional(),
   /** Addition: only the books this person shares. */
   sharedBy: z.string().uuid().toLowerCase().optional(),
+  /** Addition (level 21): only the books of this series. Without `sort`, in the series' order. */
+  series: z.string().max(1000).optional(),
   ...bookFilters,
   sort: BookSort.optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
@@ -917,6 +930,8 @@ export const ViewFilters = z.object({
   whose: BooksOf.optional(),
   shelf: z.string().uuid().toLowerCase().optional(),
   author: z.string().uuid().toLowerCase().optional(),
+  /** Addition (level 21): a series, by name */
+  series: z.string().max(1000).optional(),
   /** Whose books: the person who added them */
   addedBy: z.string().uuid().toLowerCase().optional(),
   ...bookFilters,
@@ -1596,6 +1611,9 @@ export type BooksOf = z.infer<typeof BooksOf>;
 export type BookFormat = z.infer<typeof BookFormat>;
 export type BookAudience = z.infer<typeof BookAudience>;
 export type ViewFilters = z.infer<typeof ViewFilters>;
+export type BookSeries = z.infer<typeof BookSeries>;
+export type Series = z.infer<typeof Series>;
+export type SeriesResponse = z.infer<typeof SeriesResponse>;
 export type SavedView = z.infer<typeof SavedView>;
 export type ViewsResponse = z.infer<typeof ViewsResponse>;
 export type SaveViewRequest = z.infer<typeof SaveViewRequest>;

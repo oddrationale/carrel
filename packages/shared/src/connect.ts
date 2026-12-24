@@ -10,7 +10,7 @@ export const connectHint = (signIn: boolean) =>
 export const connectedBy = (kind: 'token' | 'app' | undefined) =>
   kind === 'app' ? 'OAuth' : 'Access token';
 
-/** `write` is called Full access: the person's agent can do what they can do in the app. */
+/** `write` is called Full access: the person's agent can do what they can do with their books in the app. */
 export const scopeLabel = (scope: 'read' | 'write') =>
   scope === 'write' ? 'Full access' : 'Read only';
 
@@ -22,9 +22,10 @@ export const scopeLabel = (scope: 'read' | 'write') =>
 export const scopeDetail = (scope: 'read' | 'write', runsServer: boolean) =>
   scope === 'write'
     ? [
-        'Do what you can do in the app: look things up, add, change and delete books, notes and cards, share books, and change settings.',
-        runsServer && 'You run this server, so also remove people and change its source folders.',
-        'It’s told to ask you before it deletes or shares something. It can’t invite people, connect other agents or change how you sign in.',
+        'Look things up, add, change and delete books, notes and cards, and share books.',
+        runsServer &&
+          'You run this server, so also look for new files in its folders and make backups.',
+        'It’s told to ask you before it deletes or shares something. It can’t invite or remove people, connect other agents or change how you sign in.',
       ]
         .filter(Boolean)
         .join('\n')

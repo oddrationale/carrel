@@ -390,6 +390,7 @@ export function editionFromRow(r: EditionRow): Edition {
   };
   if (r.duration_ms != null) e.durationMs = Number(r.duration_ms);
   if (r.page_count != null) e.pageCount = r.page_count;
+  if (r.created_at) e.addedAt = iso(r.created_at);
   if (r.progress) e.progress = progressFromRow(r.id, r.progress);
   const p = r.provenance;
   if (p?.model && p.voiceName && p.provider && NARRATION_PROVIDERS.has(p.provider))

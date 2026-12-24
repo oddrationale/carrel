@@ -103,6 +103,8 @@ import type {
   NewBookResponse,
   OneTimeCode,
   PeopleResponse,
+  PreviewRequest,
+  PreviewResponse,
 } from '@carrel/shared';
 
 export type * from '@carrel/shared';
@@ -171,6 +173,7 @@ export {
 export type { EditionSharing, ManyShared, MdBlock, MdInline } from '@carrel/shared';
 
 import {
+  AGREED_HEADER,
   API_LEVEL,
   API_LEVEL_HEADER,
   APP_TOO_OLD,
@@ -497,7 +500,14 @@ export function createClient(opts: ClientOptions) {
       put<Edition>(`/editions/${enc(id)}/hiding`, { hidden } satisfies HideEditionRequest),
     updateEdition: (id: string, body: PatchEditionRequest) =>
       patch<Edition>(`/editions/${enc(id)}`, body),
-    removeEdition: (id: string) => del<OkResponse>(`/editions/${enc(id)}`),
+    /** What a change would do, without doing it (`effectWords` has the words). */
+    previewChange: (body: PreviewRequest) => post<PreviewResponse>('/preview', body),
+    /** `mark`: the preview's, so that nothing goes if it's something else by now. */
+    removeEdition: async (id: string, mark?: string) =>
+      (await send(`/editions/${enc(id)}`, {
+        method: 'DELETE',
+        ...(mark ? { headers: { [AGREED_HEADER]: mark } } : {}),
+      })) as OkResponse,
     addSegments: (id: string, body: AddSegmentsRequest) =>
       post<Edition>(`/editions/${enc(id)}/segments`, body),
     removeReplacedAudio: (id: string) => del<Edition>(`/editions/${enc(id)}/replaced`),

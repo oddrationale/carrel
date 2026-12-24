@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { bookName, effectWords, type OfBooks } from '@carrel/shared';
 import { bookDetail, summariesByIds } from '../services/books.js';
 import type { PersonCtx } from '../services/context.js';
-import { openLooks, resolveNeedsLook, type OpenLook } from '../services/catalog.js';
+import { listNeedsLook, resolveNeedsLook, type OpenLook } from '../services/catalog.js';
 import { removeEdition, removeReplacedAudio } from '../services/editions.js';
 import type { How, Together } from '../services/effects.js';
 import { stopLibraryJob } from '../services/library-jobs.js';
@@ -257,7 +257,7 @@ export function registerBookTools(env: ToolEnv) {
       input: z.object({}),
     },
     async () => {
-      const items = await openLooks(ctx);
+      const items = await listNeedsLook(ctx);
       if (!items.length) return 'Nothing needs a look.';
       const ids = items
         .flatMap((n) => [n.bookId, n.candidateBookId])
@@ -297,7 +297,7 @@ export function registerBookTools(env: ToolEnv) {
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
-      const n = (await openLooks(ctx)).find((x) => x.id === a.item_id);
+      const n = (await listNeedsLook(ctx)).find((x) => x.id === a.item_id);
       if (!n) throw notFound('There is no such item. It may be settled already.');
       if (a.as === 'leave_as_is') {
         await resolveNeedsLook(ctx, n.id, 'dismiss');
@@ -374,7 +374,7 @@ function toDo(n: OpenLook): string {
   if (n.kind === 'uncertain_match' && n.candidateBookId)
     return `If it’s the same book: settle_needs_a_look with same_book. If not, ${leave}`;
   if (n.kind === 'duplicate' && n.editionId)
-    return `To delete the second copy: remove_edition with edition_id ${n.editionId}. To keep both, ${leave}`;
+    return `To remove this copy, which deletes it: remove_edition with edition_id ${n.editionId}. The other copy stays. To keep both, ${leave}`;
   if (n.kind === 'missing_details') return `Correct its details with update_book. Then ${leave}`;
   return `Nothing has to be done: ${leave}`;
 }

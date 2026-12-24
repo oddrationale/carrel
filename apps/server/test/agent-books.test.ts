@@ -281,10 +281,15 @@ describe('what needs a look', () => {
     expect(said).toContain(`remove_edition with edition_id ${library.extra}`);
     expect(said).toContain('settle_needs_a_look with same_book');
     expect(said).toContain('update_book');
-    // The apps' list is as it was.
-    const { items } = await asOwner('GET', '/needs-a-look');
+    // The apps are told which copy too, and only for a copy.
+    const { items }: { items: { kind: string; editionId?: string }[] } = await asOwner(
+      'GET',
+      '/needs-a-look',
+    );
     expect(items).toHaveLength(5);
-    for (const i of items) expect(i).not.toHaveProperty('editionId');
+    expect(items.flatMap((i) => (i.editionId ? [[i.kind, i.editionId]] : []))).toEqual([
+      ['duplicate', library.extra],
+    ]);
 
     await agreed('remove_edition', { edition_id: library.extra });
     expect(await says('list_needs_a_look')).toMatch(/^4 things need a look/);

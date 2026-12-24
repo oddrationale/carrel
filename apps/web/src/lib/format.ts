@@ -59,6 +59,13 @@ export function ago(iso: string | undefined, now = Date.now()): string {
   });
 }
 
+/** "January 22, 2026 at 2:05 PM", as this device writes it: tells apart two things of one day. */
+export const dateAndTime = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, {
+    dateStyle: 'long',
+    timeStyle: 'short',
+  });
+
 /** "January 22" */
 export const day = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });

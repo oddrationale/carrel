@@ -1497,6 +1497,7 @@ function SearchResults({ q }: { q: string }) {
                   className="btn btn-sm btn-text self-start"
                   disabled={res.isFetching || res.isPlaceholderData}
                   onClick={() => void res.fetchNextPage()}
+                  data-more-books
                 >
                   {res.isFetchingNextPage ? 'Loading…' : 'Show more books'}
                 </button>

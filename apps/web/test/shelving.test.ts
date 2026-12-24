@@ -59,7 +59,13 @@ afterAll(async () => {
   await server?.close();
 });
 
-async function open(path: string, options: BrowserContextOptions = DESKTOP, books = BOOKS) {
+async function open(
+  path: string,
+  options: BrowserContextOptions = DESKTOP,
+  books = BOOKS,
+  /** Books with one passage each in what any search finds */
+  hits: typeof BOOKS = [],
+) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
@@ -100,7 +106,21 @@ async function open(path: string, options: BrowserContextOptions = DESKTOP, book
     if (pathname.endsWith('/library/home')) return json(home);
     if (pathname.endsWith('/search')) {
       searched.push(at);
-      return json({ books: [], passages: [], passageTotalsByBook: [], passageBooks: [] });
+      const from = Number(searchParams.get('passageBooksOffset') ?? 0);
+      return json({
+        books: [],
+        passages: hits.map((b) => ({
+          bookId: b.id,
+          bookTitle: b.title,
+          editionId: id(5),
+          href: 'one.xhtml',
+          para: 0,
+          snippet: 'the <mark>tide</mark> came in',
+          chapterLabel: 'One',
+        })),
+        passageTotalsByBook: hits.map((b) => ({ bookId: b.id, total: 1 })),
+        passageBooks: hits.slice(from, from + 20),
+      });
     }
     if (pathname.endsWith('/books')) {
       const shelf = searchParams.get('shelf');
@@ -347,6 +367,33 @@ test('the scroll place comes back too, also past the first page of books', async
     await page.goto(`${url}/`);
     await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 2, y);
     expect(where(page).get('whose')).toBe('mine');
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('in search too, past the first books that have the words in them', async () => {
+  const many = Array.from({ length: 50 }, (_, i) =>
+    book(10 + i, `Volume ${String(i).padStart(3, '0')}`, false),
+  );
+  const { page, close } = await open('/?q=tide', DESKTOP, many, many);
+  try {
+    await page.getByRole('button', { name: 'Show more books' }).click();
+    // On the second page of them
+    await page.getByText('Volume 035', { exact: true }).scrollIntoViewIfNeeded();
+    const y = await page.evaluate(() => window.scrollY);
+    expect(y).toBeGreaterThan(2000);
+    await page.waitForFunction(
+      (y) =>
+        Object.entries(localStorage).some(
+          ([key, value]) => key.startsWith('carrel.left.') && JSON.parse(value).y === Math.round(y),
+        ),
+      y,
+    );
+
+    await page.goto(`${url}/`);
+    await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 2, y);
+    expect(where(page).get('q')).toBe('tide');
   } finally {
     await close();
   }

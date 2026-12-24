@@ -139,6 +139,15 @@ export class FileMoves {
     this.old.push(abs);
   }
 
+  /**
+   * What has a place in this folder by now keeps it, also when it isn't saved: something else may use it as soon as
+   * this is over, and a second name for a file does no harm. (Moved again, it's the place it gets.)
+   */
+  leaveIn(folder: string): void {
+    const dir = absInLibrary(this.root, folder) + path.sep;
+    this.made = this.made.filter((f) => !f.startsWith(dir));
+  }
+
   /** Folders that end up empty go too, down to those `depth` deep: an author's (1), a book's (2), one inside it (3). */
   private async clear(files: string[], depth: number): Promise<void> {
     const root = path.resolve(this.root);

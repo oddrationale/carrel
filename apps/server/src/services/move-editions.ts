@@ -160,6 +160,8 @@ async function mergeAll<T>(
     const folders: string[] = [];
     const kept: Kept[] = [];
     for (const id of fromBookIds) {
+      // (When this one fails, those before it may be moved again right away: their new names aren't taken back then.)
+      if (folders.length) moves.leaveIn(locked.get(intoBookId)!.folder);
       const one = await mergeOne(now, moves, locked, id, intoBookId, as);
       folders.push(one.folder);
       kept.push(...one.kept);

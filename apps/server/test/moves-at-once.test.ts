@@ -185,16 +185,29 @@ describe('the files of a move', () => {
   });
 
   it('are cleared when nobody has them', async () => {
-    const folder = (
-      await ctx.sql<{ folder: string }[]>`
-      select folder from books where id = ${library.book}::uuid`
-    )[0]!.folder;
-    const at = path.join(ctx.config.libraryDir, folder);
+    // It fails at the very end, when the files have their new names.
+    await ctx.sql`create function refuse() returns trigger language plpgsql as $$ begin raise 'Not now.'; end $$`;
+    await ctx.sql`create trigger refuse before delete on books for each row execute function refuse()`;
+    const moved = moveIntoBook(owner.ctx, library.other, [library.book], 'full');
+    await expect(moved).rejects.toThrow('Not now.');
+    await ctx.sql`drop function refuse cascade`;
+    await filesAreRight();
+  });
+
+  it('stay for the books before one that failed, and are used the next time', async () => {
+    const [b] = await ctx.sql<{ folder: string }[]>`
+      select folder from books where id = ${library.book}::uuid`;
+    const at = path.join(ctx.config.libraryDir, b!.folder);
     await asOwner('POST', `/trash/${library.trashed}/restore`);
     renameSync(at, `${at} away`);
-    const both = [library.trashed, library.book];
-    await expect(moveIntoBook(owner.ctx, library.other, both, 'full')).rejects.toThrow();
+    const move = () =>
+      moveIntoBook(owner.ctx, library.other, [library.trashed, library.book], 'full');
+    await expect(move()).rejects.toThrow('folder of a book is missing');
     renameSync(`${at} away`, at);
+    // (A second name for the file of the first one.)
+    await expect(filesAreRight()).rejects.toThrow();
+    await filesAreRight({ strays: true });
+    expect((await move()).editions).toHaveLength(5);
     await filesAreRight();
   });
 });
@@ -312,6 +325,19 @@ describe('at the same time', () => {
     ]);
     expect(taken).toEqual([]);
     expect(code(put)).toBe('not_found');
+  });
+
+  it('a book doesn’t go to the trash while a file is on its way to it, nor the other way round', async () => {
+    const trash = () => trashBook(owner.ctx, library.book);
+    await noJobs();
+    const [job, gone] = await inTurn(await queue(), trash);
+    expect(job).toMatchObject({ bookId: library.book });
+    expect(code(gone)).toBe('job_in_progress');
+    await noJobs();
+    const [trashed, late] = await inTurn(trash, await queue());
+    expect(trashed).toBeUndefined();
+    expect(code(late)).toBe('not_found');
+    expect(await listJobs(owner.ctx, true)).toEqual([]);
   });
 
   it('a book can go to the trash right after others came into it', async () => {

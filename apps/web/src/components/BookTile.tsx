@@ -4,7 +4,7 @@ import { BookControl } from './BookControl';
 import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
 import { ProgressBar } from './ui';
-import { authorLine, pct } from '../lib/format';
+import { authorLine, pct, volumeLabel } from '../lib/format';
 
 export function Formats({
   book,
@@ -50,10 +50,13 @@ export function BookTile({
   book,
   showProgress = false,
   coverVariant = 'shelf',
+  series,
 }: {
   book: BookSummary;
   showProgress?: boolean;
   coverVariant?: 'full' | 'shelf';
+  /** It is among its series, and says which volume it is */
+  series?: boolean;
 }) {
   const p = book.progress;
   const taken = !!useBookSelection()?.destination?.taken.has(book.id);
@@ -84,6 +87,9 @@ export function BookTile({
         </div>
       )}
       <div className="flex min-w-0 flex-col">
+        {series && volumeLabel(book) && (
+          <span className="text-caption text-text-muted">{volumeLabel(book)}</span>
+        )}
         <span className="clamp2 text-[15px] leading-5 font-medium group-hover:underline group-hover:decoration-1 group-hover:underline-offset-2">
           {book.title}
         </span>

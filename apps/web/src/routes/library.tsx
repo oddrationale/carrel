@@ -25,6 +25,7 @@ import {
   Users,
   X,
   Library as LibraryIcon,
+  ListOrdered,
   Headphones,
 } from 'lucide-react';
 import type {
@@ -33,6 +34,7 @@ import type {
   BookSummary,
   Passage,
   SearchQuery,
+  Series,
   Shelf,
 } from '@carrel/shared';
 import {
@@ -76,7 +78,7 @@ import { isIOS } from '../lib/ios';
 import { useRunsServer } from '../lib/me';
 import { useOwnPref, type Left } from '../lib/where-left';
 import { useKeepPlace } from '../lib/use-where-left';
-import { isFrontPage, sameView, type LibrarySearch } from '../lib/library-search';
+import { isFrontPage, sameSeries, sameView, type LibrarySearch } from '../lib/library-search';
 import { authorLine, clock, plural } from '../lib/format';
 import { audio } from '../audio/engine';
 import { meQuery } from '../lib/places';
@@ -233,6 +235,16 @@ function LibraryContent() {
               >
                 Shelves
               </Link>
+              {(home.data?.hasSeries || view === 'series' || search.series) && (
+                <Link
+                  to="/"
+                  search={view === 'series' ? {} : { view: 'series' }}
+                  className="chip"
+                  aria-pressed={view === 'series' || !!search.series}
+                >
+                  Series
+                </Link>
+              )}
               <Link
                 to="/"
                 search={view === 'authors' ? {} : { view: 'authors' }}
@@ -247,7 +259,7 @@ function LibraryContent() {
           {q && <SearchReach />}
         </div>
         {target && <ChoosingFor shelf={target} />}
-        {(q || (view !== 'authors' && view !== 'shelves')) && (
+        {(q || !view) && (
           <>
             <SavedViewBar />
             {(isFiltered(search) || search.saved) && (
@@ -261,6 +273,11 @@ function LibraryContent() {
 
       {q ? (
         <SearchResults q={q} />
+      ) : view === 'series' ? (
+        <>
+          <SeriesView />
+          <BookSelectionBar />
+        </>
       ) : view === 'authors' ? (
         <>
           <AuthorsView />
@@ -271,6 +288,8 @@ function LibraryContent() {
           <ShelvesView whose={search.whose} />
           <BookSelectionBar />
         </>
+      ) : search.series !== undefined ? (
+        <FilteredBooks kind="series" id={search.series} />
       ) : search.author ? (
         <FilteredBooks kind="author" id={search.author} />
       ) : search.shelf ? (
@@ -739,16 +758,25 @@ function LayoutToggle() {
   );
 }
 
-function BooksView({ items, scope }: { items: BookSummary[]; scope: string }) {
+function BooksView({
+  items,
+  scope,
+  series,
+}: {
+  items: BookSummary[];
+  scope: string;
+  /** They are one series, in its order */
+  series?: boolean;
+}) {
   const [layout] = useOwnPref<'grid' | 'list'>('library.layout', 'grid');
   return (
     <BookSelectionOrder items={items} scope={scope}>
       {layout === 'list' ? (
-        <BookList items={items} />
+        <BookList items={items} series={series} />
       ) : (
         <div className="book-grid">
           {items.map((book) => (
-            <BookTile key={book.id} book={book} showProgress />
+            <BookTile key={book.id} book={book} showProgress series={series} />
           ))}
         </div>
       )}
@@ -943,9 +971,9 @@ function AllBooks({
 }
 
 // ---------------------------------------------------------------------------------------------
-function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: string }) {
-  // (An address may have it in capitals. The server's ids have none, and they are compared.)
-  const id = given.toLowerCase();
+function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series'; id: string }) {
+  // (An address may have it in capitals. The server's ids have none, and they are compared. A series goes by name.)
+  const id = kind === 'series' ? given : given.toLowerCase();
   const navigate = useNavigate();
   const say = useSnack();
   const qc = useQueryClient();
@@ -954,6 +982,11 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
     queryFn: api.authors,
     enabled: kind === 'author',
   });
+  const series = useQuery({
+    queryKey: qk.series,
+    queryFn: api.series,
+    enabled: kind === 'series',
+  });
   const shelves = useQuery({
     queryKey: qk.shelves,
     queryFn: api.shelves,
@@ -961,18 +994,23 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
   });
   const search = libraryRoute.useSearch();
   const me = useQuery(meQuery).data?.user.id;
-  const { sort, ready } = useListSort();
+  const list = useListSort();
+  // A series has an order of its own.
+  const sort = kind === 'series' ? undefined : list.sort;
   const query: BooksQuery = {
-    ...(kind === 'author' ? { author: id } : { shelf: id }),
+    ...(kind === 'author' ? { author: id } : kind === 'series' ? { series: id } : { shelf: id }),
     ...filterQuery(search, me),
   };
   const books = useInfiniteQuery({
     ...libraryPagesOptions(sort, query),
-    enabled: ready,
-    // While filters or sorting change, the books stay in sight. Never those of another shelf or author.
+    enabled: kind === 'series' || list.ready,
+    // While filters or sorting change, the books stay in sight. Never those of another shelf, author or series.
     placeholderData: (previous, last) => {
-      const before = last?.queryKey[2] as { shelf?: string; author?: string } | undefined;
-      return before && before.shelf === query.shelf && before.author === query.author
+      const before = last?.queryKey[2] as BooksQuery | undefined;
+      return before &&
+        before.shelf === query.shelf &&
+        before.author === query.author &&
+        before.series === query.series
         ? previous
         : undefined;
     },
@@ -980,7 +1018,12 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
   const items = books.data?.pages.flatMap((p) => p.items) ?? [];
   const count = books.data?.pages[0].total ?? 0;
   const shelf = kind === 'shelf' ? allShelves(shelves.data).find((s) => s.id === id) : undefined;
-  const name = kind === 'author' ? authors.data?.items.find((a) => a.id === id)?.name : shelf?.name;
+  const name =
+    kind === 'author'
+      ? authors.data?.items.find((a) => a.id === id)?.name
+      : kind === 'series'
+        ? (series.data?.items.find((s) => sameSeries(s.name, id))?.name ?? id)
+        : shelf?.name;
   const home = useQuery(libraryHomeOptions);
   const two = hasTwoLibraries(home.data, shelves.data);
   const library = shelf?.shared ? 'shared' : 'mine';
@@ -1036,10 +1079,10 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
         ) : (
           <Link
             to="/"
-            search={{ view: kind === 'author' ? 'authors' : 'shelves' }}
+            search={{ view: LISTS[kind].view }}
             className="hover:text-text hover:underline"
           >
-            {kind === 'author' ? 'Authors' : 'Shelves'}
+            {LISTS[kind].name}
           </Link>
         )}
       </nav>
@@ -1069,7 +1112,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
               <Plus size={18} aria-hidden /> Choose from library
             </Link>
           )}
-          <SortSelect />
+          {kind !== 'series' && <SortSelect />}
           <FilterButton />
           <span className="flex items-center gap-2">
             <LayoutToggle />
@@ -1107,9 +1150,15 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
       ) : books.isError && !books.data ? (
         <EmptyState title="These books couldn’t be loaded">{errorMessage(books.error)}</EmptyState>
       ) : items.length ? (
-        <BooksView items={items} scope={JSON.stringify({ ...query, sort })} />
+        <BooksView
+          items={items}
+          scope={JSON.stringify({ ...query, sort })}
+          series={kind === 'series'}
+        />
       ) : isFiltered(search) ? (
         <NothingMatches />
+      ) : kind === 'series' ? (
+        <EmptyState title="No books in this series" />
       ) : kind === 'author' ? (
         <EmptyState title="No books by this author" />
       ) : (
@@ -1165,6 +1214,61 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf'; id: stri
         />
       )}
     </section>
+  );
+}
+
+/** Where each kind of page is listed */
+const LISTS = {
+  author: { view: 'authors', name: 'Authors' },
+  series: { view: 'series', name: 'Series' },
+  shelf: { view: 'shelves', name: 'Shelves' },
+} as const;
+
+function SeriesView() {
+  const series = useQuery({ queryKey: qk.series, queryFn: api.series });
+  if (series.isPending) return <PageLoading />;
+  if (series.isError)
+    return (
+      <EmptyState title="The series couldn’t be loaded">{errorMessage(series.error)}</EmptyState>
+    );
+  const items = series.data.items;
+  if (!items.length) return <EmptyState title="No series yet" />;
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby="series-h">
+      <h2 id="series-h" className="text-title">
+        Series <span className="font-normal text-text-muted">· {items.length}</span>
+      </h2>
+      <div className="-mx-4 grid gap-x-8 sm:grid-cols-2 xl:grid-cols-3">
+        {items.map((s) => (
+          <SeriesRow key={s.name} series={s} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** A series, to open. The filters that are on go along. */
+function SeriesRow({ series }: { series: Series }) {
+  return (
+    <Link
+      to="/"
+      search={({ has, lacks, audience, by }) => ({
+        has,
+        lacks,
+        audience,
+        by,
+        series: series.name,
+      })}
+      className="row"
+    >
+      <span className="lead">
+        <ListOrdered size={20} strokeWidth={1.75} aria-hidden />
+      </span>
+      <span className="grow">
+        <span className="truncate">{series.name}</span>
+      </span>
+      <span className="trail">{plural(series.bookCount, 'book')}</span>
+    </Link>
   );
 }
 
@@ -1546,6 +1650,18 @@ function SearchResults({ q }: { q: string }) {
         >
           Try loading the result count again
         </button>
+      )}
+      {!!data.series?.length && (
+        <section aria-labelledby="found-series-h">
+          <h2 id="found-series-h" className="group-label">
+            Series
+          </h2>
+          <div className="-mx-4 grid lg:grid-cols-2">
+            {data.series.map((s) => (
+              <SeriesRow key={s.name} series={s} />
+            ))}
+          </div>
+        </section>
       )}
       {data.books.length > 0 && (
         <section aria-labelledby="books-h">

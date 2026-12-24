@@ -531,6 +531,18 @@ const NEW_FIELDS = [
   '/books/:id → .body.formats',
   'act POST /books/:id/merge → .body.formats',
   'act POST /editions/:id/separate → .body.formats',
+  // Series in lists and search, and whether there are any (API level 21)
+  '/library/home → .body.continue[].series',
+  '/library/home → .body.recentlyAdded[].series',
+  '/library/home → .body.hasSeries',
+  '/books → .body.items[].series',
+  '/search → .body.books[].series',
+  '/search → .body.passageBooks[].series',
+  '/search → .body.series',
+  '/library/search-books → .body.items[].series',
+  '/trash → .body.items[].series',
+  'act POST /books/:id/merge → .body.series',
+  'act POST /editions/:id/separate → .body.series',
 ];
 
 /**

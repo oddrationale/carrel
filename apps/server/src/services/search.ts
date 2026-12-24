@@ -3,11 +3,13 @@ import {
   type BookSummary,
   type SearchBooksQuery,
   type SearchResult,
+  type Series,
 } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { editionInLibrary, inLibrary, partOfBook } from './access.js';
 import {
   narrowedTo,
+  seriesKey,
   summaryFromRow,
   summaryQuery,
   type Narrowing,
@@ -17,9 +19,13 @@ import {
 const START = '\u0001';
 const STOP = '\u0002';
 
+const seriesMatch = (ctx: PersonCtx, query: string, like: string) =>
+  ctx.sql`(b.series_name ilike ${like} or b.series_name % ${query} or ${query} <% b.series_name)`;
+
 function bookMatch(ctx: PersonCtx, query: string, like: string) {
   return ctx.sql`${inLibrary(ctx, 'b')} and (b.title ilike ${like}
     or b.title % ${query} or ${query} <% b.title
+    or ${seriesMatch(ctx, query, like)}
     or exists (select 1 from book_authors ba join authors a on a.id = ba.author_id
                where ba.book_id = b.id and (a.name ilike ${like} or a.name % ${query} or ${query} <% a.name)))`;
 }
@@ -94,6 +100,29 @@ export function markSnippet(raw: string): string {
     .trim();
 }
 
+/**
+ * The series whose names match and that have a book where one searches. Each counts all of its books, as opening it
+ * shows them all.
+ */
+function seriesFound(
+  ctx: PersonCtx,
+  opts: { bookId?: string },
+  query: string,
+  like: string,
+  inScope: ReturnType<typeof scopeOf>['book'],
+) {
+  const { sql } = ctx;
+  const key = seriesKey(ctx, sql`b.series_name`);
+  return sql`coalesce((select json_agg(json_build_object('name', s.name, 'bookCount', s.n) order by s.score desc, lower(s.name))
+    from (
+      select min(btrim(b.series_name)) as name, count(*)::int as n,
+        max(word_similarity(${query}, b.series_name)) as score
+      from books b
+      where ${!opts.bookId} and ${inLibrary(ctx, 'b')} and ${key} in (
+        select ${key} from books b where ${inLibrary(ctx, 'b')} and ${seriesMatch(ctx, query, like)} ${inScope})
+      group by ${key} order by score desc, 1 limit 5) s), '[]'::json)`;
+}
+
 export async function search(
   ctx: PersonCtx,
   q: string,
@@ -150,6 +179,7 @@ export async function search(
         snippet: string;
       }[];
       totals: { book_id: string; total: number }[];
+      series: Series[];
     }[]
   >`
     with ${scope.books} q as (select websearch_to_tsquery('english', ${query}) as tsq),
@@ -158,7 +188,7 @@ export async function search(
           similarity(b.title, ${query}), word_similarity(${query}, b.title),
           coalesce((select max(greatest(similarity(a.name, ${query}), word_similarity(${query}, a.name)))
                     from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), 0),
-          case when b.title ilike ${like} then 1 else 0 end) as score
+          case when b.title ilike ${like} or b.series_name ilike ${like} then 1 else 0 end) as score
       from books b
       where ${!opts.bookId} and ${bookMatch(ctx, query, like)} ${scope.book}
       order by score desc, b.sort_title, b.id
@@ -198,10 +228,12 @@ export async function search(
           s.para, s.start_ms, h.position, ts_headline('english', s.text, q.tsq, ${headlineOptions}) as snippet
         from hits h join text_segments s on s.id = h.id join books b on b.id = h.book_id, q
       ) p), '[]'::json) as passages,
-      coalesce((select json_agg(t order by t.total desc, t.book_id) from totals t), '[]'::json) as totals`;
-  const { books, passage_books: passageBooks, passages, totals } = result!;
+      coalesce((select json_agg(t order by t.total desc, t.book_id) from totals t), '[]'::json) as totals,
+      ${seriesFound(ctx, opts, query, like, scope.book)} as series`;
+  const { books, passage_books: passageBooks, passages, totals, series } = result!;
 
   return {
+    ...(series.length ? { series } : {}),
     books: books.map(summaryFromRow),
     ...(wantPassageBooks ? { passageBooks: passageBooks.map(summaryFromRow) } : {}),
     passages: passages.map((p) => ({

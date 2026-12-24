@@ -371,6 +371,7 @@ describe('everyone has a library of their own', () => {
       '/library/letters',
       '/library/home',
       '/authors',
+      '/series',
       '/search?q=mine&passageBooksOffset=0',
       '/jobs',
     ]));

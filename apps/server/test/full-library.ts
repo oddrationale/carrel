@@ -166,8 +166,8 @@ export async function fillLibrary(
     mkdirSync(path.join(config.libraryDir, folder), { recursive: true });
     writeFileSync(path.join(config.libraryDir, folder, 'cover.jpg'), `${mark} cover`);
     return one(sql`
-      insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, cover_path, description, deleted_at)
-      values (${me}::uuid, ${title}, ${title}, ${title.toLowerCase()}, ${norm}, ${folder}, '#333', 'cover.jpg', ${`${mark} is far`},
+      insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, cover_path, description, series_name, series_index, deleted_at)
+      values (${me}::uuid, ${title}, ${title}, ${title.toLowerCase()}, ${norm}, ${folder}, '#333', 'cover.jpg', ${`${mark} is far`}, ${`${mark} Saga`}, 1,
         ${deleted ? new Date() : null}) returning id`);
   };
   const insertEdition = async (bookId: string, title: string, kind: 'ebook' | 'audiobook') => {

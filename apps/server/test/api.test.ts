@@ -478,7 +478,8 @@ describe('API smoke test', () => {
     expect(next.json.item.card.id).toBe(cardId);
     expect(next.json.item.intervals.again).toBe('10 min');
     const r = await call('POST', `/api/v1/review/${cardId}`, { rating: 'again', durationMs: 1200 });
-    expect(r.json).toEqual({ next: null, remaining: 0 });
+    expect(r.json).toEqual({ next: null, remaining: 0, review: expect.any(Object) });
+    expect(r.json.review).toMatchObject({ id: expect.any(String), undone: false });
     const deck = await call('GET', `/api/v1/decks/${c.json.deckId}`);
     const card = deck.json.cards[0];
     expect(card.state).toBe('learning');

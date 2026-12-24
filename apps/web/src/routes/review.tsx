@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { BookOpen, Check, Pencil, Undo2, X } from 'lucide-react';
 import type { Rating, ReviewDone, ReviewItem } from '@carrel/shared';
-import { api, errorMessage, invalidateStudy, queryClient, qk } from '../lib/api';
+import { createCardAnswers, newAnswerId } from '@carrel/client';
+import { api, clock, errorMessage, invalidateStudy, queryClient, qk } from '../lib/api';
 import { reviewRoute } from '../router';
 import { CardEditor } from '../components/CardEditor';
 import { Spinner } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
 import { plural } from '../lib/format';
+import { places } from '../lib/places';
+import { unsureAnswer } from '../lib/unsure-answer';
 
 const GRADES: { rating: Rating; label: string; key: string }[] = [
   { rating: 'again', label: 'Again', key: '1' },
@@ -32,6 +35,15 @@ export function ReviewPage() {
   const [error, setError] = useState<string | null>(null);
   const lastBook = useRef<{ id: string; title: string } | null>(null);
   const shownAt = useRef(Date.now());
+  const [answers] = useState(() =>
+    createCardAnswers({
+      client: api,
+      clock,
+      newId: newAnswerId,
+      userId: places.person ?? '',
+      store: unsureAnswer,
+    }),
+  );
   const answerRef = useRef<HTMLDivElement>(null);
   const questionRef = useRef<HTMLHeadingElement>(null);
 
@@ -46,19 +58,21 @@ export function ReviewPage() {
     }
   }, []);
 
+  /** If it fails, no card is left to answer: the one that was there can have its answer already. */
   const loadNext = useCallback(async () => {
-    const r = await api.reviewNext(deckId);
-    setDone(r.done);
-    show(r.item, r.remaining);
-    if (!r.item) setPhase('done');
-  }, [deckId, show]);
-
-  useEffect(() => {
-    loadNext().catch((e) => {
+    try {
+      const r = await answers.next(deckId);
+      setDone(r.done);
+      show(r.item, r.remaining);
+      if (!r.item) setPhase('done');
+    } catch (e) {
+      setItem(null);
       setError(errorMessage(e));
       setPhase('error');
-    });
-  }, [loadNext]);
+    }
+  }, [answers, deckId, show]);
+
+  useEffect(() => void loadNext(), [loadNext]);
 
   useEffect(() => {
     if (phase === 'card')
@@ -70,16 +84,11 @@ export function ReviewPage() {
       if (!item || busy) return;
       setBusy(true);
       try {
-        const r = await api.review(item.card.id, rating, Date.now() - shownAt.current, deckId);
+        const r = await answers.answer(item.card.id, rating, Date.now() - shownAt.current, deckId);
         setReviewed((n) => n + 1);
         setCanUndo(true);
         if (r.next) show(r.next, r.remaining);
-        else {
-          const n = await api.reviewNext(deckId);
-          setDone(n.done);
-          setItem(null);
-          setPhase('done');
-        }
+        else await loadNext();
         void invalidateStudy();
         void queryClient.invalidateQueries({ queryKey: qk.book(item.card.bookId) });
       } catch (e) {
@@ -88,24 +97,28 @@ export function ReviewPage() {
         setBusy(false);
       }
     },
-    [item, busy, deckId, show, say],
+    [item, busy, answers, deckId, show, loadNext, say],
   );
 
   const undo = useCallback(async () => {
     if (!canUndo || busy) return;
     setBusy(true);
     try {
-      await api.undoReview();
-      setReviewed((n) => Math.max(0, n - 1));
+      if (await answers.undo()) setReviewed((n) => Math.max(0, n - 1));
       setCanUndo(false);
       await loadNext();
       void invalidateStudy();
     } catch (e) {
-      say(errorMessage(e, 'Nothing to undo.'));
+      say(errorMessage(e));
     } finally {
       setBusy(false);
     }
-  }, [canUndo, busy, loadNext, say]);
+  }, [canUndo, busy, answers, loadNext, say]);
+
+  const retry = async () => {
+    setPhase('loading');
+    await loadNext();
+  };
 
   const exit = useCallback(() => {
     if (deckId) void navigate({ to: '/study/decks/$deckId', params: { deckId } });
@@ -203,9 +216,9 @@ export function ReviewPage() {
         )}
         {phase === 'error' && (
           <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
-            <p className="text-heading">Review couldn’t start</p>
+            <p className="text-heading">Couldn’t load your cards</p>
             <p className="muted">{error}</p>
-            <button type="button" className="btn btn-primary" onClick={() => location.reload()}>
+            <button type="button" className="btn btn-primary" onClick={() => void retry()}>
               Try again
             </button>
           </div>

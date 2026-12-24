@@ -1,4 +1,5 @@
-import type { Rating, ReviewDone, ReviewItem } from '@carrel/client';
+import { createCardAnswers, type Rating, type ReviewDone, type ReviewItem } from '@carrel/client';
+import { uuid } from 'expo';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
@@ -12,6 +13,7 @@ import { ProgressBar } from '@/components/ProgressBar';
 import { Text } from '@/components/Text';
 import { plural } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
+import { unsureAnswer } from '@/lib/unsureAnswer';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -39,7 +41,7 @@ export default function ReviewScreen() {
   const { deckId } = useLocalSearchParams<{ deckId?: string }>();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { client } = useSession();
+  const { client, phone, session } = useSession();
   const snack = useSnackbar();
   const invalidate = useInvalidateStudy();
   const [item, setItem] = useState<ReviewItem | null>(null);
@@ -52,10 +54,22 @@ export default function ReviewScreen() {
   const [editing, setEditing] = useState(false);
   const [lastBook, setLastBook] = useState<{ id: string; title?: string } | null>(null);
   const shownAt = useRef(Date.now());
+  const userId = session?.user.id ?? '';
+  const using = useRef({
+    client,
+    clock: phone.clock,
+    newId: () => uuid.v4(),
+    userId,
+    store: unsureAnswer,
+  });
+  useEffect(() => {
+    Object.assign(using.current, { client, clock: phone.clock, userId });
+  }, [client, phone, userId]);
+  const [answers] = useState(() => createCardAnswers(using.current));
 
   const load = useCallback(async () => {
     try {
-      const r = await client.reviewNext(deckId);
+      const r = await answers.next(deckId);
       setRemaining(r.remaining);
       setDone(r.done);
       setRevealed(false);
@@ -71,7 +85,7 @@ export default function ReviewScreen() {
     } catch {
       setPhase('error');
     }
-  }, [client, deckId]);
+  }, [answers, deckId]);
 
   useEffect(() => {
     void load();
@@ -85,7 +99,7 @@ export default function ReviewScreen() {
     if (!item || busy) return;
     setBusy(true);
     try {
-      const r = await client.review(
+      const r = await answers.answer(
         item.card.id,
         rating,
         Math.min(Date.now() - shownAt.current, 3_600_000),
@@ -112,14 +126,20 @@ export default function ReviewScreen() {
     if (busy) return;
     setBusy(true);
     try {
-      await client.undoReview();
-      setReviewed((n) => Math.max(0, n - 1));
+      const card = await answers.undo();
+      if (card) setReviewed((n) => Math.max(0, n - 1));
+      else snack.show('Nothing to undo.');
       await load();
-    } catch {
-      snack.show('Nothing to undo.');
+    } catch (e) {
+      snack.show(e instanceof Error ? e.message : 'Couldn’t undo that. Try again.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const retry = () => {
+    setPhase('loading');
+    void load();
   };
 
   const total = reviewed + remaining;
@@ -152,7 +172,7 @@ export default function ReviewScreen() {
         <View className="gap-3 px-6 pt-10">
           <Text variant="heading">Couldn’t load your cards</Text>
           <Text muted>Check that your server is reachable.</Text>
-          <Button label="Try again" onPress={() => void load()} />
+          <Button label="Try again" onPress={retry} />
         </View>
       ) : null}
 

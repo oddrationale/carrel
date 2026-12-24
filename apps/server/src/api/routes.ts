@@ -58,6 +58,7 @@ import {
   StudyStats,
   StudySummary,
   TocResponse,
+  UndoRequest,
   UndoResponse,
   parseApiLevel,
 } from '@carrel/shared';
@@ -129,6 +130,7 @@ import {
   studyStats,
   studySummary,
   undoLastReview,
+  undoReview,
 } from '../services/study.js';
 
 const ok = { ok: true as const };
@@ -936,12 +938,23 @@ export function apiRoutes() {
       method: 'post',
       path: '/review/undo',
       operationId: 'undoReview',
-      summary: 'Undo the most recent flashcard review',
+      summary: 'Undo a flashcard review',
+      description:
+        'With `reviewId` and `cardId`: that answer doesn’t count any more, also if it only arrives later, and the ' +
+        'card’s schedule is worked out again from the others. Doing it again changes nothing. Without a body: the ' +
+        'last answer that was sent without an id.',
       'x-carrel': { effect: 'change', idempotent: false },
       tags: ['study'],
-      responses: { 200: json(UndoResponse), ...errors },
+      request: optionalBodyOf(z.union([UndoRequest, z.object({}).strict()])),
+      responses: { 200: json(UndoResponse), 409: json(ApiErrorBody, 'Conflict'), ...errors },
     }),
-    async (c) => c.json({ card: await undoLastReview(ctxOf(c)) }, 200),
+    async (c) => {
+      const which = c.req.valid('json') as UndoRequest | undefined;
+      const card = which?.reviewId
+        ? await undoReview(ctxOf(c), which)
+        : await undoLastReview(ctxOf(c));
+      return c.json({ card }, 200);
+    },
   );
   r.openapi(
     route(IN_APP, {
@@ -949,20 +962,25 @@ export function apiRoutes() {
       path: '/review/{cardId}',
       operationId: 'reviewCard',
       summary: 'Record a flashcard review and set its next due date',
+      description:
+        'With an `id` it can be sent again: it counts once. Answers from several devices all count, in the order ' +
+        'they were given. 409 `other_answer` when the id was used for another card or rating.',
       'x-carrel': { effect: 'change', idempotent: false },
       tags: ['study'],
       request: { params: CardParam, ...bodyOf(ReviewRequest) },
-      responses: { 200: json(ReviewResponse), ...errors },
+      responses: { 200: json(ReviewResponse), 409: json(ApiErrorBody, 'Conflict'), ...errors },
     }),
     async (c) => {
-      const body = c.req.valid('json');
+      const { rating, durationMs, deckId, id, answeredAt } = c.req.valid('json');
       return c.json(
         await reviewCard(
           ctxOf(c),
           c.req.valid('param').cardId,
-          body.rating,
-          body.durationMs,
-          body.deckId,
+          rating,
+          durationMs,
+          deckId,
+          new Date(),
+          { id, at: answeredAt === undefined ? undefined : new Date(answeredAt) },
         ),
         200,
       );

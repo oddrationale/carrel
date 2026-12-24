@@ -9,12 +9,12 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { newSchedule, schedule } from '../src/lib/fsrs.js';
 import { forPerson, type Role } from '../src/services/context.js';
 import {
   getDeck,
   listDecks,
   patchCard,
-  reviewCard,
   reviewNext,
   studyStats,
   undoLastReview,
@@ -86,6 +86,19 @@ const personOf = async (id: string) => {
   return forPerson({ sql: db.sql, config }, u!, IN_A_TEST);
 };
 
+/** A first review by the first person, as the version with this migration saved it. */
+const reviewedThen = async (card: string) => {
+  const { sql } = db;
+  const [had] = await sql`select due from card_states where card_id = ${card}`;
+  const prev = { ...newSchedule(had!.due), lastReview: null };
+  const s = schedule(prev, 'good', new Date());
+  await sql`insert into card_reviews (user_id, card_id, kind, rating, state_before, prev, duration_ms)
+    values (${OLD.first}, ${card}, 'review', 3, 0, ${sql.json(prev as never)}, 900)`;
+  await sql`update card_states set state = ${s.state}, due = ${s.due}, stability = ${s.stability}, difficulty = ${s.difficulty},
+      scheduled_days = ${s.scheduledDays}, learning_steps = ${s.learningSteps}, reps = ${s.reps}, last_review = ${s.lastReview}
+    where card_id = ${card}`;
+};
+
 describe('migration 0015', () => {
   it('gives everything to whoever has the book, copies every schedule, and changes nothing else', async () => {
     const { sql } = db;
@@ -135,6 +148,8 @@ describe('migration 0015', () => {
 
   it('leaves each with the cards, reviews and undo they had', async () => {
     await toThis();
+    // (Today's code needs the later ones too.)
+    await runMigrations(url, config.migrationsDir);
     const [first, later] = [await personOf(OLD.first), await personOf(OLD.later)];
     const now = new Date(Date.UTC(2026, 9, 14, 12));
 
@@ -216,7 +231,7 @@ describe('migration 0015', () => {
     const applied = await migrations();
     await toThis();
     const first = await personOf(OLD.first);
-    await reviewCard(first, uuid(60), 'good', 900);
+    await reviewedThen(uuid(60));
     await patchCard(first, uuid(60), { suspended: true });
     const after = (await sql`select * from card_states where card_id = ${uuid(60)}`)[0]!;
     expect(after.suspended).toBe(true);

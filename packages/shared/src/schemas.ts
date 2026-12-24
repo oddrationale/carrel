@@ -1196,11 +1196,38 @@ export const ReviewRequest = z.object({
     .max(24 * 3600 * 1000),
   /** Addition: limit `next` to this deck (same as ?deckId on /review/next) */
   deckId: z.string().optional(),
+  /**
+   * Addition (level 26): an id for this answer, made on the device. Sent again with it, the answer counts once and
+   * gets the same `review` back. 409 `other_answer` if it was used for another card or rating.
+   */
+  id: z.string().uuid().toLowerCase().optional(),
+  /**
+   * Addition (level 26): when it was given by the server's clock (`Carrel-Time`), if not just now. Answers count in
+   * that order, whichever arrives first. It's never taken for later than now, nor for older than the card.
+   */
+  answeredAt: z.string().datetime({ offset: true }).optional(),
+});
+
+/** What became of an answer. */
+export const ReviewReceipt = z.object({
+  /** Also for one that came without: `POST /review/undo` takes it back by this. */
+  id: z.string(),
+  answeredAt: isoTime,
+  /** It was taken back, and doesn't count. */
+  undone: z.boolean(),
 });
 
 export const ReviewResponse = z.object({
   next: ReviewItem.nullable(),
   remaining: z.number(),
+  /** Addition (level 26) */
+  review: ReviewReceipt.optional(),
+});
+
+/** Addition (level 26): which answer to take back, and of which card. */
+export const UndoRequest = z.object({
+  reviewId: z.string().uuid().toLowerCase(),
+  cardId: z.string().uuid().toLowerCase(),
 });
 
 export const UndoResponse = z.object({ card: Card });
@@ -1720,7 +1747,9 @@ export type Rating = z.infer<typeof Rating>;
 export type ReviewDone = z.infer<typeof ReviewDone>;
 export type ReviewNextResponse = z.infer<typeof ReviewNextResponse>;
 export type ReviewRequest = z.infer<typeof ReviewRequest>;
+export type ReviewReceipt = z.infer<typeof ReviewReceipt>;
 export type ReviewResponse = z.infer<typeof ReviewResponse>;
+export type UndoRequest = z.infer<typeof UndoRequest>;
 export type UndoResponse = z.infer<typeof UndoResponse>;
 export type LibraryEvent = z.infer<typeof LibraryEvent>;
 export type ProvenanceMadeBy = z.infer<typeof ProvenanceMadeBy>;

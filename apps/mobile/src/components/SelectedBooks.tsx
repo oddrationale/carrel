@@ -6,19 +6,28 @@ import { authorLine, plural } from '@/lib/format';
 import { IconButton } from './Button';
 import { Sheet } from './Sheet';
 import { Text } from './Text';
+import { useListSays } from './useListSays';
 
 /** What is selected, by title, also what a search or a filter has put out of sight. */
 export function SelectedBooks({
   books,
   visible,
+  onlyMine,
   onRemove,
   onClose,
 }: {
   books: BookSummary[];
   visible: boolean;
+  /** Mark those that aren't shared, where that matters. */
+  onlyMine?: boolean;
   onRemove: (id: string) => void;
   onClose: () => void;
 }) {
+  const says = useListSays();
+  const lineOf = (b: BookSummary) =>
+    [authorLine(b.authors), onlyMine && !b.shared && says(b) && 'Only you see it']
+      .filter(Boolean)
+      .join(' · ');
   return (
     <Sheet visible={visible} onClose={onClose} title={`${plural(books.length, 'book')} selected`}>
       {(heading) => (
@@ -26,6 +35,7 @@ export function SelectedBooks({
           {heading}
           <FlatList
             data={books}
+            extraData={says}
             keyExtractor={(b) => b.id}
             style={{ flexGrow: 0, flexShrink: 1 }}
             renderItem={({ item: b }) => (
@@ -34,9 +44,9 @@ export function SelectedBooks({
                   <Text variant="body-strong" numberOfLines={1}>
                     {b.title}
                   </Text>
-                  {b.authors.length ? (
+                  {lineOf(b) ? (
                     <Text variant="caption" muted numberOfLines={1}>
-                      {authorLine(b.authors)}
+                      {lineOf(b)}
                     </Text>
                   ) : null}
                 </View>

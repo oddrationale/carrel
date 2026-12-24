@@ -27,8 +27,7 @@ export default function ChooseScreen() {
     [lists, asked, id],
   );
   const { state, dispatch, end, destination, setDestination } = useBookSelection()!;
-  // (A shared shelf takes only shared books, so it begins where those are.)
-  const [view] = useState(() => phone.viewBeside(shelf?.shared ? { whose: 'shared' } : {}));
+  const [view] = useState(() => phone.viewBeside({}));
 
   useEffect(() => {
     setDestination(shelf && { shelf, taken });

@@ -459,7 +459,7 @@ export function Library() {
       </Text>
       {target.shared ? (
         <Text variant="caption" muted>
-          Everyone here sees this shelf, and it takes only shared books.
+          Everyone here sees this shelf. You’ll be asked before anything of yours is shared.
         </Text>
       ) : null}
     </View>

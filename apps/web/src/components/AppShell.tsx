@@ -1,11 +1,11 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Layers, Settings as SettingsIcon } from 'lucide-react';
-import type { Shelf, ShelvesResponse } from '@carrel/shared';
 import { api, qk } from '../lib/api';
 import { LibraryGlyph, Wordmark } from './icons';
 import { HelpedNote } from './HelpedNote';
-import { SharedMark } from './SharedMark';
+import { LibraryNav } from './LibraryNav';
+import { LIBRARY_NAMES, useLibraries, usePlace } from '../lib/libraries';
 import { MiniPlayer } from '../audio/MiniPlayer';
 import { useAudio } from '../audio/engine';
 import { meQuery } from '../lib/places';
@@ -17,27 +17,14 @@ function useCounts() {
     staleTime: 30_000,
   });
   const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
-  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
-  return {
-    due: summary.data?.due ?? 0,
-    needs: home.data?.needsLookCount ?? 0,
-    shelves: firstShelves(shelves.data),
-  };
-}
-
-/** A dozen to go to quickly: one's own, and a few shared ones even when there are many of those. */
-function firstShelves(all: ShelvesResponse | undefined): Shelf[] {
-  const shared = all?.shared ?? [];
-  const own = (all?.items ?? []).slice(0, 12 - Math.min(shared.length, 4));
-  return [...own, ...shared.slice(0, 12 - own.length)];
+  return { due: summary.data?.due ?? 0, needs: home.data?.needsLookCount ?? 0 };
 }
 
 function SideNav() {
-  const { due, needs, shelves } = useCounts();
+  const { due, needs } = useCounts();
   const me = useQuery(meQuery);
-  const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
-  const path = useRouterState({ select: (s) => s.location.pathname });
-  const shelfActive = path === '/' ? (search.shelf as string | undefined) : undefined;
+  const libraries = useLibraries();
+  const place = usePlace(libraries);
   return (
     <aside
       className="sticky top-0 hidden h-dvh w-[248px] flex-none flex-col gap-6 overflow-y-auto border-r border-border bg-surface px-4 pt-[calc(24px+var(--safe-top))] pb-[calc(24px+var(--safe-bottom))] lg:flex dark:bg-[#141417]"
@@ -56,12 +43,22 @@ function SideNav() {
           to="/"
           search={{}}
           className="navlink"
-          activeOptions={{ exact: true, includeSearch: false }}
-          {...(path.startsWith('/books/') ? { 'data-status': 'active' } : {})}
+          activeOptions={{ exact: true, includeSearch: true }}
+          {...(place?.kind === 'all'
+            ? { 'data-status': 'active', 'aria-current': 'page' as const }
+            : {})}
         >
           <LibraryGlyph size={20} />
-          Library
+          {libraries.two ? LIBRARY_NAMES.all : 'Library'}
         </Link>
+      </nav>
+      {/* Only the libraries scroll, so Study and Settings stay in reach beside any number of shelves. */}
+      <div className="-mx-4 flex min-h-[160px] flex-1 flex-col overflow-y-auto px-4">
+        <nav className="flex flex-col gap-4 empty:hidden" aria-label="Libraries and shelves">
+          <LibraryNav />
+        </nav>
+      </div>
+      <nav className="flex flex-col gap-1">
         <Link to="/study" className="navlink" activeOptions={{ exact: false }}>
           <Layers size={20} strokeWidth={1.75} />
           Study
@@ -77,34 +74,7 @@ function SideNav() {
           )}
         </Link>
       </nav>
-      {shelves.length > 0 && (
-        <nav className="flex flex-col gap-1" aria-label="Shelves">
-          <Link
-            to="/"
-            search={{ view: 'shelves' }}
-            className="px-3 pb-1 text-label text-text-muted hover:text-text"
-          >
-            Shelves
-          </Link>
-          {shelves.slice(0, 12).map((s) => (
-            <Link
-              key={s.id}
-              to="/"
-              search={{ shelf: s.id }}
-              className="navlink !min-h-10 !text-[14px]"
-              aria-current={shelfActive === s.id ? 'page' : undefined}
-              activeOptions={{ includeSearch: true, exact: true }}
-              activeProps={{}}
-              data-status={shelfActive === s.id ? 'active' : undefined}
-            >
-              <span className="truncate">{s.name}</span>
-              {s.shared && <SharedMark />}
-              <span className="count">{s.bookCount}</span>
-            </Link>
-          ))}
-        </nav>
-      )}
-      <div className="mt-auto px-3 text-caption text-text-muted">
+      <div className="px-3 text-caption text-text-muted">
         {me.data?.user && (
           <>
             <p className="truncate text-text">{me.data.user.name}</p>

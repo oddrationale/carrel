@@ -16,11 +16,13 @@ this repo, or fetch `https://raw.githubusercontent.com/wiki/oddrationale/carrel/
 | --- | --- |
 | [Product-overview](https://github.com/oddrationale/carrel/wiki/Product-overview) | need what a feature is meant to do, and for whom |
 | [Technical-design](https://github.com/oddrationale/carrel/wiki/Technical-design) | touch architecture, data model, jobs, auth or storage |
+| [Offline-sync](https://github.com/oddrationale/carrel/wiki/Offline-sync) | work on offline storage, reading places, queued changes or review sync |
 | [First-build-plan](https://github.com/oddrationale/carrel/wiki/First-build-plan) | need the original API contract and module boundaries |
 | [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) | change the API: every addition is listed there |
 | [AI-agent](https://github.com/oddrationale/carrel/wiki/AI-agent) | work on the MCP server, skills, agents or the AI plan |
 | [Narration-and-read-along](https://github.com/oddrationale/carrel/wiki/Narration-and-read-along) | work on narration or read-along |
 | [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions) | write UI or copy: screens, wording, tokens, behaviour |
+| [Library-redesign](https://github.com/oddrationale/carrel/wiki/Library-redesign) | work on library views, shelves, book pages or sharing |
 | [Design-assets](https://github.com/oddrationale/carrel/wiki/Design-assets) | need the prototype, screenshots or design-system files |
 | [Deploying](https://github.com/oddrationale/carrel/wiki/Deploying) | change the Docker image, compose file or settings, or go back a version |
 | [Development](https://github.com/oddrationale/carrel/wiki/Development) | set up, run, test or release |

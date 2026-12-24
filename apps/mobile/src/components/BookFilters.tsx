@@ -137,6 +137,16 @@ function FilterSheet({
   );
 }
 
+/** In place of books, when the filters leave none. */
+export function NoneMatch({ search, onChange }: Props) {
+  return (
+    <View className="gap-3 px-4 pt-4">
+      <Text variant="heading">No books match these filters</Text>
+      <Button label="Clear filters" onPress={() => onChange(unfiltered(search))} />
+    </View>
+  );
+}
+
 /** The filters that are on, each with a way to take it off. */
 export function FilterChips({ search, onChange }: Props) {
   const people = useHome().data?.sharing;

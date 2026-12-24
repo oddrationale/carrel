@@ -11,7 +11,6 @@ import {
   sameView,
   searchResultIds,
   SEARCH_SELECT_ALL_NOTE,
-  unfiltered,
   type BookSummary,
   type LibrarySearch,
 } from '@carrel/client';
@@ -32,7 +31,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAway, useBookList, useHome, useLibraryLists, useShelfLists } from '@/api/library';
 import { useQueryKey, useRunsServer } from '@/api/queries';
 import { renewLibrary } from '@/api/renew';
-import { FilterButton, FilterChips } from '@/components/BookFilters';
+import { FilterButton, FilterChips, NoneMatch } from '@/components/BookFilters';
 import { BookGrid, useStill } from '@/components/BookGrid';
 import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
 import { BookSelectionBar } from '@/components/BookSelectionBar';
@@ -397,7 +396,7 @@ function Library() {
           />
         ) : null}
         {lists ? <FilterChips search={search} onChange={change} /> : null}
-        {q ? <SearchResults q={q} result={result} count={count} /> : null}
+        {q ? <SearchResults q={q} result={result} count={count} search={search} /> : null}
         {matching.isError && !older ? (
           <Button
             size="sm"
@@ -547,10 +546,7 @@ function Library() {
           header={header}
           empty={
             filtered ? (
-              <View className="gap-3 px-4 pt-4">
-                <Text variant="heading">No books match these filters</Text>
-                <Button label="Clear filters" onPress={() => change(unfiltered(search))} />
-              </View>
+              <NoneMatch search={search} onChange={change} />
             ) : (
               <View className="gap-4 px-4 pt-4">
                 <Text muted>

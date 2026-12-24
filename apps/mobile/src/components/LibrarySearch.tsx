@@ -1,8 +1,10 @@
 import {
   PASSAGE_BOOK_PAGE_SIZE,
+  sameSeries,
   searchBooksHeading,
   type BookSummary,
   type CarrelClient,
+  type LibrarySearch,
   type Passage,
   type SearchQuery,
 } from '@carrel/client';
@@ -13,7 +15,8 @@ import { ActivityIndicator, Pressable, View } from 'react-native';
 
 import { useCoverSource, useQueryKey, useSearch } from '@/api/queries';
 import { playBook } from '@/audio/nowPlaying';
-import { clock } from '@/lib/format';
+import { clock, plural } from '@/lib/format';
+import { openSeries } from '@/lib/open-series';
 import type { Phone } from '@/offline/phone';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -26,7 +29,7 @@ import { Button } from './Button';
 import { CheckBox } from './CheckBox';
 import { Cover } from './Cover';
 import { Icon } from './Icon';
-import { GroupLabel } from './ListRow';
+import { GroupLabel, ListRow } from './ListRow';
 import { Snippet } from './Snippet';
 import { Text } from './Text';
 
@@ -189,10 +192,13 @@ export function SearchResults({
   q,
   result,
   count,
+  search,
 }: {
   q: string;
   result: ReturnType<typeof useLibrarySearch>;
   count: number;
+  /** Its filters go along to a series. */
+  search: LibrarySearch;
 }) {
   const pages = result.data?.pages;
   const data = pages?.[0];
@@ -235,7 +241,8 @@ export function SearchResults({
   }
   if (!data) return <ActivityIndicator className="pt-10" />;
   const textTotal = data.passageTotalsByBook.reduce((n, t) => n + t.total, 0);
-  if (!data.books.length && !textTotal) {
+  const series = data.series ?? [];
+  if (!data.books.length && !textTotal && !series.length) {
     return (
       <View className="gap-1 px-4 pt-8">
         <Text variant="heading">Nothing matches “{q}”</Text>
@@ -247,6 +254,20 @@ export function SearchResults({
   }
   return (
     <View style={{ opacity: result.isPlaceholderData ? 0.7 : 1 }}>
+      {series.length ? (
+        <>
+          <GroupLabel>Series</GroupLabel>
+          {series.map((s) => (
+            <ListRow
+              key={s.name}
+              title={s.name}
+              caption={plural(s.bookCount, 'book')}
+              chevron
+              onPress={() => openSeries(s.name, search)}
+            />
+          ))}
+        </>
+      ) : null}
       {data.books.length ? (
         <>
           <View className="flex-row items-end pr-1">
@@ -256,7 +277,13 @@ export function SearchResults({
             <SelectButton />
           </View>
           {data.books.map((b) => (
-            <BookRow key={b.id} book={b} selectable />
+            <BookRow
+              key={b.id}
+              book={b}
+              // (Its series may be what was found, and nothing else about it.)
+              series={series.some((s) => b.series && sameSeries(s.name, b.series.name))}
+              selectable
+            />
           ))}
         </>
       ) : null}

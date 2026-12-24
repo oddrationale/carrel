@@ -1,9 +1,9 @@
-import { sharedLine, type BookSummary } from '@carrel/client';
+import type { BookSummary } from '@carrel/client';
 import { memo } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { useListCover } from '@/api/queries';
-import { authorLine } from '@/lib/format';
+import { rowLines, type RowSays } from '@/lib/book-row';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { useBookPress } from './BookSelection';
@@ -12,26 +12,28 @@ import { CheckBox } from './CheckBox';
 import { Cover } from './Cover';
 import { Text } from './Text';
 
-/** Book list row: 40dp typographic thumb, title, author (prototype search "Books" rows). */
+/** Book list row: 40dp typographic thumb, title, author, and a line of what else there is to say. */
 export const BookRow = memo(function BookRow({
   book,
   caption,
+  facts,
+  series,
+  volume,
   onPress,
   selectable = false,
 }: {
   book: BookSummary;
-  caption?: string;
   onPress?: () => void;
   selectable?: boolean;
-}) {
+} & RowSays) {
   const cover = useListCover(book);
   const { colors } = useTheme();
   const { active, checked, here, props } = useBookPress(book, selectable, onPress);
-  const line = caption ?? [authorLine(book.authors), sharedLine(book)].filter(Boolean).join(' · ');
+  const lines = rowLines(book, { caption, facts, series, volume });
   return (
     <Pressable
       {...props}
-      accessibilityLabel={[book.title, line, caption === undefined && hereLine(here)]
+      accessibilityLabel={[book.title, ...lines, caption === undefined && hereLine(here)]
         .filter(Boolean)
         .join(', ')}
       android_ripple={{ color: colors['surface-2'] }}
@@ -51,12 +53,14 @@ export const BookRow = memo(function BookRow({
         />
       </View>
       <View className="min-w-0 flex-1">
-        <Text variant="body-strong" muted={here === false} numberOfLines={2}>
+        <Text variant="body-strong" muted={here === false} numberOfLines={lines.length > 1 ? 1 : 2}>
           {book.title}
         </Text>
-        <Text variant="caption" muted numberOfLines={1}>
-          {line}
-        </Text>
+        {lines.map((line) => (
+          <Text key={line} variant="caption" muted numberOfLines={1}>
+            {line}
+          </Text>
+        ))}
       </View>
       {/* (With a line of its own it is about something else.) */}
       {here && !active && caption === undefined ? <PhoneSign /> : null}

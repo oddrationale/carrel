@@ -27,6 +27,7 @@ import { useBookSelection } from './BookSelection';
 import { BookRow } from './BookRow';
 import { BookTile, tileHeight } from './BookTile';
 import { LETTER_STRIP_WIDTH, LetterStrip, letterStripHeight } from './LetterStrip';
+import { useBookFacts } from './useBookFacts';
 
 /** What is new waits while a finger or its swing moves the list. Another list doesn't. */
 export function useStill(list: BookList) {
@@ -51,6 +52,7 @@ export function BookGrid({
   onShown,
   setMoving,
   layout,
+  volumes = false,
   header,
   empty,
   y,
@@ -66,6 +68,8 @@ export function BookGrid({
   onShown: (indexes: number[]) => void;
   setMoving: (moving: boolean) => void;
   layout: Layout;
+  /** They are one series: says which volume each is. */
+  volumes?: boolean;
   header?: ReactElement;
   empty?: ReactElement;
   /** How far down the page is, for what lies over it. */
@@ -82,6 +86,7 @@ export function BookGrid({
   const { width, fontScale } = useWindowDimensions();
   const { colors } = useTheme();
   const selection = useBookSelection();
+  const facts = useBookFacts();
   const list = useRef<FlatList<Row>>(null);
   const items = books?.items ?? NONE;
   const total = books?.total ?? 0;
@@ -217,15 +222,15 @@ export function BookGrid({
             />
           ) : layout === 'list' ? (
             <View key={book.id} className="flex-1">
-              <BookRow book={book} selectable />
+              <BookRow book={book} facts={facts(book)} volume={volumes} selectable />
             </View>
           ) : (
-            <BookTile key={book.id} book={book} width={tile} selectable />
+            <BookTile key={book.id} book={book} width={tile} volume={volumes} selectable />
           ),
         )}
       </View>
     ),
-    [row, tile, layout, right],
+    [row, tile, layout, right, facts, volumes],
   );
   const [refreshing, setRefreshing] = useState(false);
 

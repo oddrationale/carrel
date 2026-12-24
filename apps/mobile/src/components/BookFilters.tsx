@@ -8,7 +8,7 @@ import {
   withWish,
   type LibrarySearch,
 } from '@carrel/client';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { useHome } from '@/api/library';
@@ -148,11 +148,11 @@ export function NoneMatch({ search, onChange }: Props) {
 }
 
 /** The filters that are on, each with a way to take it off. */
-export function FilterChips({ search, onChange }: Props) {
+export function FilterChips({ search, onChange, children }: Props & { children?: ReactNode }) {
   const people = useHome().data?.sharing;
   const me = useSession().session?.user.id;
   const on = filterChips(search, me, people);
-  if (!on.length) return null;
+  if (!on.length && !children) return null;
   return (
     <View className="flex-row flex-wrap items-center gap-2 px-4 pb-3" accessibilityLabel="Filters">
       {on.map((chip) => (
@@ -173,6 +173,7 @@ export function FilterChips({ search, onChange }: Props) {
           onPress={() => onChange(unfiltered(search))}
         />
       ) : null}
+      {children}
     </View>
   );
 }

@@ -490,6 +490,7 @@ export function useInvalidateLibrary(by: 'here' | 'server' = 'here') {
         'book',
         'authors',
         'shelves',
+        'views',
         'sources',
         'needs-a-look',
         'trash',

@@ -1,5 +1,6 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { viewSearch } from '@carrel/shared';
 import { renewLibrary } from '../../mobile/src/api/renew';
 import { atOf, offsetInLayout, offsetOf } from '../../mobile/src/offline/library';
 import { isTop, TOP, type LibraryView } from '../../mobile/src/offline/library-view';
@@ -42,6 +43,7 @@ describe('how someone looks at their library', () => {
       sort: 'added',
       others: true,
       unanswered: null,
+      views: [],
       folded: ['mine'],
       opened: [],
       text: '',
@@ -174,6 +176,7 @@ describe('how someone looks at their library', () => {
       sort: 'title',
       others: false,
       unanswered: null,
+      views: [],
       folded: ['mine'],
       opened: [],
       text: '',
@@ -262,6 +265,87 @@ describe('the search field', () => {
   });
 });
 
+describe('saved views', () => {
+  const far = { id: 'v1', name: 'Far Harbour to hear', sort: 'added' as const };
+  const heard = [
+    { ...far, filters: { series: 'Far Harbour', author: sam, has: 'audiobook' } },
+    {
+      id: 'v2',
+      name: 'Mine alone',
+      filters: { whose: 'mine' as const, audience: 'private' as const },
+    },
+  ];
+
+  it('are kept with the one they are in, and open again without a connection', () => {
+    const first = phoneOf(ada);
+    first.view.hearViews(heard);
+    first.view.go(viewSearch(heard[0]!), { y: 300, inBooks: true });
+    first.view.narrow({ ...first.view.now.search, sort: 'author' });
+    first.close();
+    const { now } = phoneOf(ada).view;
+    expect(now.views).toEqual(heard);
+    expect(now.search).toEqual({
+      saved: 'v1',
+      series: 'Far Harbour',
+      author: sam,
+      has: 'audiobook',
+      sort: 'author',
+    });
+    expect(now.at).toEqual({ y: 300, inBooks: true });
+    // They are a person's own.
+    expect(phoneOf(sam).view.now.views).toEqual([]);
+  });
+
+  it('are what the server last said: from one deleted elsewhere only its filters stay', () => {
+    const { view } = phoneOf(ada);
+    view.hearViews(heard);
+    view.go({ ...viewSearch(heard[1]!), sort: 'author' });
+    let told = 0;
+    view.subscribe(() => told++);
+    // (Nothing new is nothing to draw again.)
+    view.hearViews(structuredClone(heard));
+    expect(told).toBe(0);
+    view.hearViews([heard[0]!]);
+    expect(told).toBe(1);
+    expect(view.now.views).toEqual([heard[0]]);
+    expect(view.now.search).toEqual({ whose: 'mine', audience: 'private' });
+  });
+
+  it('leave one where one is when it is saved, in the view’s own order', () => {
+    const { view } = phoneOf(ada);
+    view.hearViews(heard);
+    view.go({ whose: 'mine', has: 'pdf' }, { y: 90, inBooks: true });
+    const { visit } = view.now;
+    const saved = { id: 'v3', name: 'PDFs', filters: { whose: 'mine' as const, has: 'pdf' } };
+    view.isSaved(saved);
+    expect(view.now).toMatchObject({
+      search: { whose: 'mine', has: 'pdf', saved: 'v3' },
+      at: { y: 90, inBooks: true },
+      visit,
+    });
+    expect(view.now.views).toHaveLength(3);
+    // Saved again, under the same name, it takes the place of the one before.
+    view.narrow({ ...view.now.search, has: 'pdf,audiobook', sort: 'author' });
+    view.isSaved({ ...saved, filters: { whose: 'mine', has: 'pdf,audiobook' } });
+    expect(view.now.views).toHaveLength(3);
+    expect(view.now.search).toEqual({ whose: 'mine', has: 'pdf,audiobook', saved: 'v3' });
+    // Whoever went elsewhere while it was being saved stays there.
+    view.go({ whose: 'shared' });
+    view.isSaved({ ...saved, id: 'v5', name: 'Later' });
+    expect(view.now.views).toHaveLength(4);
+    expect(view.now.search).toEqual({ whose: 'shared' });
+  });
+
+  it('that can’t be read are left out', () => {
+    const { view } = phoneOf(ada);
+    view.hearViews(heard);
+    view.flush();
+    const file = new SmallFile<object>(disk, `view/${ada}/library`);
+    file.write({ ...file.look()[0], views: [heard[1], { id: 'v4' }, null, 'x'] });
+    expect(phoneOf(ada).view.now.views).toEqual([heard[1]]);
+  });
+});
+
 describe('pulling to refresh', () => {
   it('asks again for the books that came from the server, also those that couldn’t be loaded', async () => {
     vi.useRealTimers();
@@ -282,6 +366,7 @@ describe('pulling to refresh', () => {
       ['books', 'page'],
       ['books', 'letters'],
       ['shelves'],
+      ['views'],
       ['search'],
     ];
     const stops = [...all, ['settings']].map(watch);

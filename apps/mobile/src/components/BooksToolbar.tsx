@@ -6,10 +6,12 @@ import { useAway, useLibraryLists, type BookList } from '@/api/library';
 import { plural } from '@/lib/format';
 import { SORT_ORDERS, type LibraryView } from '@/offline/library-view';
 import { useLibraryView } from '@/offline/hooks';
+import { useTheme } from '@/theme/ThemeProvider';
 
 import { useBookSelection } from './BookSelection';
 import { Button, IconButton } from './Button';
 import { Chip } from './Chip';
+import { Icon, type IconName } from './Icon';
 import { ChoiceSheet } from './Sheet';
 import { Text } from './Text';
 
@@ -41,24 +43,31 @@ export function SelectButton() {
 /** How many books there are, how they are shown and sorted, and a way to choose several. */
 export function BooksToolbar({
   title,
+  icon,
   total,
   about,
   sorts = SORT_ORDERS,
+  order,
   children,
 }: {
   /** What these books are, where the top of the page doesn't say it. */
   title?: string;
+  icon?: IconName;
   /** Undefined: not known yet. */
   total: number | undefined;
   /** More about them, after how many there are. */
   about?: ReactNode;
   /** None: they have an order of their own. */
   sorts?: readonly BookSort[];
+  /** When it isn't the one of all lists. */
+  order?: { sort: BookSort; onChange: (sort: BookSort) => void };
   /** Beside the order. */
   children?: ReactNode;
 }) {
-  const [{ layout, sort }, set] = useLibraryView();
+  const [{ layout, sort: own }, set] = useLibraryView();
+  const sort = order?.sort ?? own;
   const { late } = useLibraryLists().state;
+  const { colors } = useTheme();
   const selecting = !!useBookSelection()?.state.active;
   const [sorting, setSorting] = useState(false);
   const ordered = sorts.length > 0 && total !== 0;
@@ -67,9 +76,17 @@ export function BooksToolbar({
       <View className="min-h-12 flex-row items-center pl-4 pr-1">
         <View className="min-w-0 flex-1">
           {title ? (
-            <Text variant="heading" accessibilityRole="header">
-              {title}
-            </Text>
+            <View className="flex-row items-center gap-2">
+              {icon ? <Icon name={icon} size={20} color={colors['text-muted']} /> : null}
+              <Text
+                variant="heading"
+                accessibilityRole="header"
+                className="shrink"
+                numberOfLines={icon ? 2 : undefined}
+              >
+                {title}
+              </Text>
+            </View>
           ) : null}
           <Text variant="caption" muted accessibilityLiveRegion="polite">
             {[total == null ? ' ' : plural(total, 'book'), late && 'Updating your library…']
@@ -99,7 +116,7 @@ export function BooksToolbar({
         title="Sort by"
         options={sorts.map((value) => ({ value, label: SORTS[value].label }))}
         value={sort}
-        onChange={(next) => set({ sort: next })}
+        onChange={(next) => (order ? order.onChange(next) : set({ sort: next }))}
       />
     </View>
   );

@@ -1,13 +1,15 @@
 import {
   hasTwoLibraries,
   LIBRARY_NAMES,
+  viewSearch,
   type LibrarySearch,
   type Place,
+  type SavedView,
   type Shelf,
 } from '@carrel/client';
 import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
-import { useHome, useShelfLists } from '@/api/library';
+import { useHome, useLibraryLists, useShelfLists } from '@/api/library';
 import { plural } from '@/lib/format';
 import { useLibraryView } from '@/offline/hooks';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -19,6 +21,7 @@ import { Text } from './Text';
 /** The shelves of a group that show until one asks for all of them: enough that both libraries are in sight. */
 const SHOWN = 6;
 const NONE: Shelf[] = [];
+const NO_VIEWS: SavedView[] = [];
 
 /** The two libraries and their shelves. With nobody else on the server and nothing shared there is only one. */
 export function useLibraries() {
@@ -89,20 +92,51 @@ function Row({
 export function LibrariesSheet({
   visible,
   place,
+  saved,
   onGo,
   onClose,
 }: {
   visible: boolean;
   place: Place;
-  onGo: (to: Pick<LibrarySearch, 'whose' | 'shelf'>) => void;
+  /** The view one is in */
+  saved?: string;
+  onGo: (to: LibrarySearch) => void;
   onClose: () => void;
 }) {
   const { height } = useWindowDimensions();
   const { colors } = useTheme();
   const { two, own, shared, total, ownCount, sharedCount } = useLibraries();
-  const [{ folded, opened }, set] = useLibraryView();
+  const [{ folded, opened, views: kept }, set] = useLibraryView();
+  const views = useLibraryLists().lists ? kept : NO_VIEWS;
   const toggle = (list: string[], key: string) =>
     list.includes(key) ? list.filter((k) => k !== key) : [...list, key];
+
+  const heading = (key: string, title: string, inside: string) => {
+    const isFolded = folded.includes(key);
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: !isFolded }}
+        onPress={() => set({ folded: toggle(folded, key) })}
+        android_ripple={{ color: colors['surface-2'] }}
+        className="mx-3 min-h-12 flex-row items-center gap-3 rounded-md px-3"
+      >
+        <Icon
+          name={isFolded ? 'chevronRight' : 'chevronDown'}
+          size={20}
+          color={colors['text-muted']}
+        />
+        <Text variant="body-strong" className="min-w-0 flex-1" numberOfLines={1}>
+          {title}
+        </Text>
+        {isFolded && inside ? (
+          <Text variant="caption" muted>
+            {inside}
+          </Text>
+        ) : null}
+      </Pressable>
+    );
+  };
 
   const group = (
     key: 'mine' | 'shared' | 'shelves',
@@ -121,27 +155,7 @@ export function LibrariesSheet({
     );
     return (
       <View className="pt-3">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: !isFolded }}
-          onPress={() => set({ folded: toggle(folded, key) })}
-          android_ripple={{ color: colors['surface-2'] }}
-          className="mx-3 min-h-12 flex-row items-center gap-3 rounded-md px-3"
-        >
-          <Icon
-            name={isFolded ? 'chevronRight' : 'chevronDown'}
-            size={20}
-            color={colors['text-muted']}
-          />
-          <Text variant="body-strong" className="min-w-0 flex-1" numberOfLines={1}>
-            {title}
-          </Text>
-          {isFolded && shelves.length ? (
-            <Text variant="caption" muted>
-              {plural(shelves.length, 'shelf', 'shelves')}
-            </Text>
-          ) : null}
-        </Pressable>
+        {heading(key, title, shelves.length ? plural(shelves.length, 'shelf', 'shelves') : '')}
         {key !== 'shelves' && !isFolded ? (
           <Row
             inset
@@ -192,6 +206,23 @@ export function LibrariesSheet({
           </>
         ) : own.length ? (
           group('shelves', 'Shelves', own)
+        ) : null}
+        {views.length ? (
+          <View className="pt-3">
+            {heading('views', 'Views', '')}
+            {views
+              .filter((v) => !folded.includes('views') || v.id === saved)
+              .map((v) => (
+                <Row
+                  key={v.id}
+                  inset
+                  label={v.name}
+                  count={undefined}
+                  current={v.id === saved}
+                  onPress={() => onGo(viewSearch(v))}
+                />
+              ))}
+          </View>
         ) : null}
       </ScrollView>
     </Sheet>

@@ -420,14 +420,17 @@ describe('a damaged file of the same size', () => {
     await soon();
     expect(w.here).toEqual([line('moby')]);
 
-    w.start('ishmael');
+    // One that just came, and that nobody has looked at yet.
+    titled('ahab', 'whale');
+    w.start('ahab');
     await soon();
-    spoil();
+    const his = w.disk.all().find((f) => f.startsWith('catalog/ahab/all-'))!;
+    w.disk.put(his, '\0'.repeat(w.disk.text(his)!.length));
     expect(w.here).toBeNull();
     expect(w.phone.catalog.at).toBeNull();
     w.phone.wake();
     await later();
-    expect(w.here).toEqual([line('moby')]);
+    expect(w.here).toEqual([line('whale')]);
   });
 
   it('is asked for in whole until it comes', async () => {

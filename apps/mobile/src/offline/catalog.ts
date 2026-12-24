@@ -118,7 +118,8 @@ export function createCatalog({
   const tag = () => {
     const known = about();
     if (!known?.tag) return undefined;
-    return unwritten || (readable ?? !!open()) ? known.tag : undefined;
+    if (readable === null && !unwritten) read = open() ?? read;
+    return unwritten || readable ? known.tag : undefined;
   };
 
   /** Whether the one on the phone has something that isn't in this one: it isn't to be seen any more. */

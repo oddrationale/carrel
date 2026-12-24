@@ -6,4 +6,7 @@
  * PDF.js, then a number to raise when the patch in that script changes.
  */
 export const PDFJS_VERSION = '6.5.438';
-export const PDFJS_DIR = `pdfjs-${PDFJS_VERSION}-1`;
+export const PDFJS_DIR = `pdfjs-${PDFJS_VERSION}-2`;
+
+/** What the patched worker calls the picture it left out because it is too large (see the same script). */
+export const LEFT_OUT = 'carrel_left_out';

@@ -73,6 +73,8 @@ export interface PdfReaderOptions {
   onZoom?(e: PdfZoomEvent): void;
   /** A link in the PDF was followed: where the reader was, to offer the way back. */
   onFollow?(from: PdfRelocateEvent): void;
+  /** Someone wants the file itself, because a picture in it is too large to show. Omit to not offer it. */
+  onDownload?(): void;
   fetch?: typeof fetch;
   /** Called when the address stops working (a signed link runs out): resolves to a new one. */
   renewUrl?(): Promise<string>;

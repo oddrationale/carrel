@@ -12,6 +12,8 @@ export type PdfOutMessage =
   | { type: 'zoom'; fit: PdfFit; zoom: number; percent: number }
   | { type: 'follow'; page: number; href: string }
   | { type: 'renewLink' }
+  /** They asked for the file itself. */
+  | { type: 'download' }
   | { type: 'error'; message: string; problem: PdfProblem };
 
 type PdfCommand =
@@ -81,6 +83,7 @@ export function startPdf(page: {
     onTap: (e) => post({ type: 'tap', ...e }),
     onZoom: (e) => post({ type: 'zoom', ...e }),
     onFollow: (from) => post({ type: 'follow', page: from.page, href: from.locator.href }),
+    onDownload: () => post({ type: 'download' }),
     onError: (error) => {
       page.showStatus(error.message);
       post({ type: 'error', message: error.message, problem: error.problem });

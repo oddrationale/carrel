@@ -34,7 +34,18 @@ const book = makePdf({
   catalog: '/OpenAction << /S /JavaScript /JS (window.hacked = 1) >>',
 });
 
-const server = await serve({ files: { '/book.pdf': book } });
+// One line of a picture is cheap to make, and PDF.js goes by what the file says its size is.
+const huge = makePdf({
+  pages: [
+    {
+      lines: ['Words above a picture'],
+      image: { ...stripes(8, 1), width: 6400, height: 6400, at: [66, 60, 300, 300] },
+    },
+    {},
+  ],
+});
+
+const server = await serve({ files: { '/book.pdf': book, '/huge.pdf': huge } });
 const browser = await loadPlaywright().chromium.launch({ executablePath: findChromium() });
 const failures = [];
 
@@ -394,8 +405,28 @@ try {
     await t.close();
   }
 
+  step('a picture too large for this device: the page says so, and offers the download');
+  {
+    const t = await open({ src: '/huge.pdf' });
+    await t.drawn();
+    const note = t.page.locator('.page[data-page="1"] .left-out');
+    await note.waitFor();
+    assert.match(await note.innerText(), /This picture is too large to show on this device/);
+    assert.deepEqual(await t.colour(1, 0.5, 0.7), [222, 222, 222]);
+    assert.deepEqual(await t.colour(1, 0.05, 0.7), [255, 255, 255]);
+    const { bottom } = await note
+      .locator('p')
+      .evaluate((p) => ({ bottom: p.getBoundingClientRect().bottom - innerHeight }));
+    assert.ok(bottom <= 0, `on the screen, not ${bottom} below it`);
+    await note.getByRole('button', { name: 'Download the book' }).tap();
+    await t.waitFor(async () => (await t.msgs('download'))[0], 'asked for the file');
+    assert.equal(await t.page.locator('.page[data-page="2"] .left-out').count(), 0);
+    if (process.env.SHOTS) await t.page.screenshot({ path: `${process.env.SHOTS}/left-out.png` });
+    await t.close();
+  }
+
   step('nothing came from elsewhere, and EPUBs don’t load any of it');
-  assert.ok(server.requests.every((p) => /^\/(reader|book\.pdf)/.test(p)));
+  assert.ok(server.requests.every((p) => /^\/(reader|(book|huge)\.pdf)/.test(p)));
   {
     const t = await openPage(browser, failures);
     const from = server.requests.length;

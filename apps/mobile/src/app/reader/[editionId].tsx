@@ -434,6 +434,9 @@ export default function ReaderScreen() {
             () => send({ type: 'setSrc' }), // (It asks again.)
           );
         break;
+      case 'download':
+        download();
+        break;
       case 'follow': {
         const { page, href } = msg as unknown as { page: number; href: string };
         snack.show('Followed a link', {

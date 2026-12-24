@@ -13,7 +13,7 @@ const FLING = 4;
 
 export interface ViewerOptions extends Pick<
   PageContext,
-  'pdfjs' | 'doc' | 'look' | 'onDest' | 'onAction'
+  'pdfjs' | 'doc' | 'look' | 'onDest' | 'onAction' | 'onDownload'
 > {
   root: HTMLElement;
   pageCount: number;
@@ -86,6 +86,7 @@ export class PdfViewer {
       look: opts.look,
       onDest: opts.onDest,
       onAction: opts.onAction,
+      onDownload: opts.onDownload,
       maxDensity: opts.small ? 2 : 3,
       maxPixels: opts.small ? 4_000_000 : 8_000_000,
       maxDetailPixels: opts.small ? 4_000_000 : 16_000_000,
@@ -498,7 +499,7 @@ export class PdfViewer {
 
   #onClick(e: MouseEvent): void {
     const target = e.target as Element;
-    if (target.closest('.link')) {
+    if (target.closest('.link, .left-out')) {
       this.#lastTap = null;
       return;
     }

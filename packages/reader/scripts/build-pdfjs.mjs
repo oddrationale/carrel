@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { minify } from 'vite-plus';
-import { PDFJS_DIR, PDFJS_VERSION } from '../src/pdf/assets.ts';
+import { LEFT_OUT, PDFJS_DIR, PDFJS_VERSION } from '../src/pdf/assets.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const from = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
@@ -90,14 +90,39 @@ patch(
       if (obj instanceof Ref && depth < ${MAX_OUTLINE_DEPTH} && !processed.has(obj)) {`,
 );
 
+// A picture over `maxImageSize` is left out, and only the console hears of it. Tell the page too, and draw a
+// grey box in its place (not for a mask or a picture with one: what is under it is meant to be seen).
+patch(
+  `      const msg = "Image exceeded maximum allowed size and was removed.";
+      if (!ignoreErrors) {
+        throw new Error(msg);
+      }
+      warn(msg);`,
+  `      const msg = "Image exceeded maximum allowed size and was removed.";
+      if (!ignoreErrors) {
+        throw new Error(msg);
+      }
+      warn(msg);
+      this.handler.send("obj", [${JSON.stringify(LEFT_OUT)}, this.pageProxyId, "Image", null]);
+      if (!dict.get("IM", "ImageMask") && !dict.has("SMask") && !dict.has("Mask")) {
+        const layer = dict.has("OC") ? await this.parseMarkedContentProps(dict.get("OC"), resources) : undefined;
+        operatorList.addImageOps(OPS.paintInlineImageXObject, [{
+          width: 1,
+          height: 1,
+          kind: ImageKind.RGB_24BPP,
+          data: new Uint8ClampedArray([222, 222, 222])
+        }], layer);
+      }`,
+);
+
 const { code, errors } = await minify('pdf.worker.mjs', worker, { module: true });
 if (errors?.length) throw new Error(errors.map((e) => e.message).join('\n'));
 mkdirSync(out, { recursive: true });
 writeFileSync(
   resolve(out, 'pdf.worker.mjs'),
   `/* PDF.js ${version}, Copyright Mozilla Foundation, Apache License 2.0 (see LICENSE).
-   Changed for Carrel: finds pages in a flat page tree without reading the others, and doesn't read
-   a contents list without end (packages/reader/scripts/build-pdfjs.mjs). */\n${code}\n`,
+   Changed for Carrel: finds pages in a flat page tree without reading the others, doesn't read a
+   contents list without end, and says when a picture was too large to show (packages/reader/scripts/build-pdfjs.mjs). */\n${code}\n`,
 );
 
 cpSync(resolve(from, 'LICENSE'), resolve(out, 'LICENSE'));

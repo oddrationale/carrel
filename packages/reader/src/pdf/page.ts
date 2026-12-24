@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import type { ReaderTheme } from '../types.js';
+import { LEFT_OUT } from './assets.js';
 import { freeCanvas, recolour } from './colours.js';
 import type { Pdfjs } from './document.js';
 import type { Box, Size } from './layout.js';
@@ -22,6 +23,7 @@ export interface PageContext {
   onSize(page: number, size: Size): void;
   onDest(dest: Dest): void;
   onAction(name: string): void;
+  onDownload?: (() => void) | undefined;
 }
 
 interface Part {
@@ -68,6 +70,7 @@ export class PdfPage {
   #task: RenderTask | null = null;
   #text: TextLayer | null = null;
   #note = document.createElement('div');
+  #leftOut: HTMLElement | null = null;
   #box: Box = { left: 0, top: 0, width: 0, height: 0 };
   #scale = 1;
   /** The page's own size in points, once it is known. An odd page is shown shorter than it says it is. */
@@ -214,6 +217,7 @@ export class PdfPage {
       freeCanvas(old);
       this.#note.hidden = true;
       this.#note.style.display = 'none';
+      if (page.objs.has(LEFT_OUT)) this.#sayLeftOut();
       if (this.ctx.thrifty) page.cleanup();
     } catch (error) {
       if (this.#gone || isCancelled(error)) return;
@@ -227,6 +231,25 @@ export class PdfPage {
     if (this.#canvas) return;
     this.#note.textContent = `Page ${this.number} can’t be shown.`;
     this.#note.removeAttribute('aria-hidden');
+  }
+
+  /** A picture on this page takes more memory than this device may have for it. */
+  #sayLeftOut(): void {
+    if (this.#leftOut) return;
+    const box = (this.#leftOut = document.createElement('div'));
+    box.className = 'left-out';
+    const words = document.createElement('p');
+    words.textContent = 'This picture is too large to show on this device.';
+    box.append(words);
+    const { onDownload } = this.ctx;
+    if (onDownload) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Download the book';
+      button.addEventListener('click', () => onDownload());
+      words.append(' ', button);
+    }
+    this.el.append(box);
   }
 
   async #render(

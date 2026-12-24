@@ -31,6 +31,21 @@ export const pdfCss = `
   position: absolute; inset: 0; display: grid; place-items: center; padding: 24px;
   text-align: center; font-size: 14px; user-select: none; -webkit-user-select: none;
 }
+/* At the lower edge of what is on screen of the page, wherever the picture is on it. */
+.carrel-pdf .page > .left-out {
+  position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end;
+  pointer-events: none; z-index: 3;
+}
+.carrel-pdf .left-out p {
+  position: sticky; left: 16px; bottom: 16px; box-sizing: border-box; width: fit-content; max-width: min(360px, 100% - 32px);
+  margin: 16px; padding: 4px 16px; border-radius: 12px; background: #2b2b2f; color: #f4f4f2;
+  text-align: left; pointer-events: auto;
+}
+.carrel-pdf .left-out button {
+  display: block; min-height: 48px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer;
+  font: 600 14px/20px ${SANS}; text-decoration: underline; text-underline-offset: 3px;
+}
+.carrel-pdf .left-out button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .carrel-pdf .page > .link {
   position: absolute; display: block; box-sizing: border-box; margin: 0; padding: 0; border: 0;
   background: none; border-radius: 2px; cursor: pointer; z-index: 2; appearance: none;

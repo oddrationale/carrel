@@ -102,6 +102,12 @@ export default function PdfReaderView({
       onZoom: setZoom,
       onFollow: (from) =>
         setWayBack({ href: from.locator.href, label: `Back to page ${from.page}` }),
+      onDownload: () => {
+        const a = document.createElement('a');
+        a.href = fileUrl;
+        a.download = fileName;
+        a.click();
+      },
       onReady: () => {
         setReady(true);
         if (visiting) saveAfter.current = Date.now();

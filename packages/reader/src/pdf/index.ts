@@ -313,6 +313,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       onZoom: (e) => opts.onZoom?.(e),
       onBreak: reopenWhenHeavy,
       onDest: (dest) => void follow(() => placeOf(dest)),
+      onDownload: opts.onDownload && (() => opts.onDownload!()),
       onAction: (name) =>
         void follow(async () => {
           const now = viewer!.page;

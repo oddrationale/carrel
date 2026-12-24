@@ -39,7 +39,8 @@ standalone page (`format=pdf`):
 - Memory is limited, most of all on phones (a touch screen, or less than 4 GB): two pixels for one of CSS, at
   most 4 million pixels for any canvas (elsewhere three, 8 million, and 16 million for the sharp part), and
   pictures of more than 12 million pixels are made smaller. That is enough for a page of A4 scanned at 300 dots
-  per inch. A picture of more than 40 million is left out. PDF.js keeps all of the file it was given, so after
+  per inch. A picture of more than 40 million is left out: the page says so and offers the download
+  (`onDownload`; the standalone page posts `download`). PDF.js keeps all of the file it was given, so after
   24 MB (elsewhere 256 MB) the document is closed and opened again while the pages stay on the screen.
 - The file is read in pieces with Range requests: the first and last 128 KB, and then what the pages on the
   screen need. A server without ranges sends the whole file, which works up to 32 MB on a phone and 256 MB
@@ -48,8 +49,8 @@ standalone page (`format=pdf`):
   of more than 20,000 pages is `too-large`.
 - `node scripts/build-pdfjs.mjs` (part of the build) puts PDF.js's worker, character maps, fonts and decoders into
   `dist/pdfjs-<version>/`, which the server keeps in the browser's cache for good. It changes the worker in a
-  few places, so that opening a long book doesn't read every page's entry first and that a contents list
-  ends after 5,000 entries and 12 levels, and stops the build when
+  few places, so that opening a long book doesn't read every page's entry first, that a contents list ends
+  after 5,000 entries and 12 levels, and that a page hears of a picture that was left out, and stops the build when
   a new version of PDF.js no longer has those places. Then look at them again, and raise the number after the
   version in `src/pdf/assets.ts` when the changes themselves change.
 - Nothing in a PDF runs: scripts, forms, attachments and launch actions are ignored. Links go to a page, or

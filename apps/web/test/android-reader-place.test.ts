@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { readerPlaceState } from '../../mobile/src/lib/reader-place';
+import { placeAfter, readerPlaceState } from '../../mobile/src/lib/reader-place';
 
 describe('opening an ebook on Android', () => {
   const settled = { isFetchedAfterMount: true, fetchStatus: 'idle' } as const;
@@ -22,5 +22,18 @@ describe('opening an ebook on Android', () => {
   it('allows links and keeps a book open even if progress could not be read', () => {
     expect(readerPlaceState(false, true, failure)).toBe('ready');
     expect(readerPlaceState(true, false, failure)).toBe('ready');
+  });
+});
+
+describe('opening the page again on Android', () => {
+  it('goes back to the newest place, also when the page ended while it scrolled', () => {
+    const at = (page: number) => ({ href: `#page=${page}` });
+    const place = [
+      { type: 'relocate', locator: at(3) },
+      { type: 'move', locator: at(4) },
+      { type: 'move', locator: at(5) },
+      { type: 'zoom' },
+    ].reduce(placeAfter<ReturnType<typeof at>>, null);
+    expect(place).toEqual(at(5));
   });
 });

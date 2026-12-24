@@ -56,6 +56,8 @@ function cacheFor(rel: string): string {
   if (/\.html?$/.test(rel)) return 'no-cache';
   if (
     /(^|\/)assets\//.test(rel) ||
+    // PDF.js, in a folder with its version (packages/reader/src/pdf/assets.ts).
+    /^pdfjs-[^/]+\//.test(rel) ||
     /[.-][0-9a-zA-Z_-]{8,}\.(js|css|woff2?|png|svg|jpg|webp)$/.test(rel)
   ) {
     return 'public, max-age=31536000, immutable';

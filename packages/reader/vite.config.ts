@@ -18,6 +18,8 @@ const tests = [
   'hostile',
   'loading',
   'fonts',
+  'pdf',
+  'pdf-loading',
 ];
 const testTasks = Object.fromEntries(
   tests.map((name) => [

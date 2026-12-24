@@ -26,14 +26,21 @@ const AndroidWebView = WebView as unknown as React.ComponentType<
 
 import { usePlayerState } from '@/audio';
 import { setRate } from '@/audio/nowPlaying';
-import { useBook, useProgress, useQueryKey, useSearch } from '@/api/queries';
+import { useBook, useProgress, useQueryKey, useSearch, useServerStatus } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Icon } from '@/components/Icon';
+import {
+  DarkenPictures,
+  PdfContentsSheet,
+  PdfSizeControls,
+  type PdfFit,
+  type PdfTocItem,
+} from '@/components/PdfSheets';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
 import { percent } from '@/lib/format';
-import { readerPlaceState } from '@/lib/reader-place';
+import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
 import { ReadAlongBar } from '@/readalong/ReadAlongBar';
 import { useReadAlong, type ReaderPlace } from '@/readalong/useReadAlong';
@@ -49,11 +56,9 @@ const READER_MESSAGES = 1;
 const SIZES = [14, 16, 18, 20, 22, 24, 28];
 const SPEEDS = [0.8, 1, 1.2, 1.5, 2];
 
-interface TocItem {
-  label: string;
-  href: string;
-  level: number;
-}
+/** Servers from this level on have a reader for PDFs. */
+const PDF_API_LEVEL = 13;
+
 interface Relocate {
   locator: Locator & { cfi?: string; href?: string };
   fraction: number;
@@ -61,6 +66,11 @@ interface Relocate {
   chapterTitle: string;
   /** Unknown in a book with a fixed layout. */
   minutesLeftInChapter?: number | null;
+  /** In a PDF. */
+  page?: number;
+  pageCount?: number;
+  /** In a PDF: they scrolled or went somewhere. Opening the book or zooming isn't reading. */
+  moved?: boolean;
 }
 
 function paletteFor(t: ReaderTheme): Palette {
@@ -81,17 +91,23 @@ function useReaderPrefs() {
   const [theme, setThemeState] = useState<ReaderTheme | null>(null);
   const [size, setSizeState] = useState<number | null>(null);
   const [flow, setFlowState] = useState<ReaderFlow>('scrolled');
+  const [pdfFit, setPdfFitState] = useState<PdfFit | null>(null);
+  const [darkenPictures, setDarkenState] = useState(false);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     void Promise.all([
       storage.get(KEYS.readerTheme),
       storage.get(KEYS.readerFontSize),
       storage.get(KEYS.readerFlow),
+      storage.get(KEYS.readerPdfFit),
+      storage.get(KEYS.readerPdfPictures),
     ])
-      .then(([t, s, f]) => {
+      .then(([t, s, f, fit, pictures]) => {
         if (t === 'light' || t === 'sepia' || t === 'dark') setThemeState(t);
         if (s && SIZES.includes(Number(s))) setSizeState(Number(s));
         if (f === 'paginated') setFlowState(f);
+        if (fit === 'page' || fit === 'width') setPdfFitState(fit);
+        if (pictures === 'invert') setDarkenState(true);
       })
       .finally(() => setLoaded(true));
   }, []);
@@ -100,6 +116,8 @@ function useReaderPrefs() {
     theme: theme ?? (scheme === 'dark' ? 'dark' : 'light'),
     size: size ?? 18,
     flow,
+    pdfFit,
+    darkenPictures,
     setTheme: (t: ReaderTheme) => {
       setThemeState(t);
       storage.set(KEYS.readerTheme, t).catch(() => {});
@@ -111,6 +129,14 @@ function useReaderPrefs() {
     setFlow: (f: ReaderFlow) => {
       setFlowState(f);
       storage.set(KEYS.readerFlow, f).catch(() => {});
+    },
+    setPdfFit: (f: PdfFit) => {
+      setPdfFitState(f);
+      storage.set(KEYS.readerPdfFit, f).catch(() => {});
+    },
+    setDarkenPictures: (on: boolean) => {
+      setDarkenState(on);
+      storage.set(KEYS.readerPdfPictures, on ? 'invert' : 'keep').catch(() => {});
     },
   };
 }
@@ -138,6 +164,9 @@ export default function ReaderScreen() {
   const key = useQueryKey();
   const book = useBook(params.bookId);
   const edition = book.data?.editions.find((e) => e.id === editionId);
+  const pdf = edition?.format === 'pdf';
+  const status = useServerStatus();
+  const serverTooOld = pdf && !!status.data && (status.data.apiLevel ?? 1) < PDF_API_LEVEL;
   const hasHit = !!(params.href && params.q);
   const linkedPlace = !!(params.start || params.href);
   // Latch the first URL. Later refetches must not reload the page or stop a book that is open.
@@ -147,12 +176,15 @@ export default function ReaderScreen() {
   const web = useRef<WebView>(null);
 
   const [chrome, setChrome] = useState(true);
-  const [toc, setToc] = useState<TocItem[]>([]);
+  const [toc, setToc] = useState<PdfTocItem[] | null>(null);
+  const [zoom, setZoom] = useState<{ fit: PdfFit; zoom: number; percent: number } | null>(null);
   const [loc, setLoc] = useState<Relocate | null>(null);
   const [ready, setReady] = useState(false);
   /** The book has pages of its own (a picture book, a comic): settings for text don't apply. */
   const [fixed, setFixed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** What can be done about the error. */
+  const [remedy, setRemedy] = useState<null | 'download' | 'again'>(null);
   const [sheet, setSheet] = useState<null | 'chapters' | 'text' | 'search' | 'speed'>(null);
   const [searchText, setSearchText] = useState(params.q ? '' : '');
   const [searchQ, setSearchQ] = useState('');
@@ -165,6 +197,10 @@ export default function ReaderScreen() {
   const visiting = useRef(linkedPlace);
   const visited = useRef<number | null>(null);
   const savedOnce = useRef(false);
+  /** Where the reader is, by its last message. */
+  const newest = useRef<Relocate['locator'] | null>(null);
+  /** Opening the page again, where it was. */
+  const resume = useRef<Relocate['locator'] | null>(null);
 
   const pal = paletteFor(prefs.theme);
   /** Text selected in a book with a synced audiobook: "Listen from here" is offered. */
@@ -175,22 +211,24 @@ export default function ReaderScreen() {
 
   // Build the URL once (theme and size changes go over the bridge so the page doesn't reload).
   // Wait for a fresh fetch: cached progress from an earlier visit may be behind what was saved since.
-  const placeState = readerPlaceState(!!uri, linkedPlace, progress);
+  const placeState = readerPlaceState(!!uri, linkedPlace || !!resume.current, progress);
   const placeUnavailable = placeState === 'failed';
-  const openingError = error ?? (placeUnavailable ? 'Your saved place couldn’t be loaded.' : null);
+  const openingError = serverTooOld
+    ? 'Your Carrel server needs an update before it can show PDFs.'
+    : (error ?? (placeUnavailable ? 'Your saved place couldn’t be loaded.' : null));
   const file = edition?.files[0]?.id;
   // The page can't send this phone's sign-in, so it gets a link to this book alone.
   const [src, setSrc] = useState<string | null>(null);
   const [linkAttempt, setLinkAttempt] = useState(0);
   useEffect(() => {
-    if (!file || uri) return;
+    if (!file || uri || (pdf && status.isPending)) return;
     let gone = false;
     client.fileLink(file).then(
       (link) => !gone && setSrc(link),
       (e) => !gone && setError(e instanceof Error ? e.message : 'The book couldn’t be opened.'),
     );
     return () => void (gone = true);
-  }, [client, file, uri, linkAttempt]);
+  }, [client, file, uri, linkAttempt, pdf, status.isPending]);
   const candidate = useMemo(() => {
     if (uri || !session || !src || placeState !== 'ready' || !prefs.loaded) return null;
     const p = new URLSearchParams({
@@ -200,7 +238,15 @@ export default function ReaderScreen() {
       fontSize: String(prefs.size),
       flow: prefs.flow,
     });
-    if (hasHit) {
+    if (pdf) {
+      p.set('format', 'pdf');
+      if (prefs.pdfFit) p.set('fit', prefs.pdfFit);
+      p.set('pictures', prefs.darkenPictures ? 'invert' : 'keep');
+    }
+    if (resume.current) {
+      const { editionId: _e, ...l } = resume.current;
+      p.set('start', JSON.stringify(l));
+    } else if (hasHit) {
       p.set('href', params.href!);
       p.set('q', params.q!);
     } else if (params.start) {
@@ -224,6 +270,27 @@ export default function ReaderScreen() {
       setLinkAttempt((attempt) => attempt + 1);
     }
     void progress.refetch();
+  };
+
+  /** Loads the page again, at the place where it was. */
+  const openAgain = () => {
+    resume.current = newest.current ?? resume.current;
+    setError(null);
+    setRemedy(null);
+    setReady(false);
+    setSrc(null);
+    setUri(null);
+    setLinkAttempt((attempt) => attempt + 1);
+  };
+
+  const download = () => {
+    if (!file) return;
+    client
+      .fileLink(file)
+      .then((link) => Linking.openURL(link))
+      .catch((e: unknown) =>
+        snack.show(e instanceof Error ? e.message : 'The file couldn’t be downloaded.'),
+      );
   };
 
   const send = useCallback((cmd: Record<string, unknown>) => {
@@ -257,10 +324,10 @@ export default function ReaderScreen() {
   useEffect(() => {
     if (ra.error) snack.show(ra.error);
   }, [ra.error, snack]);
-  const showChrome = chrome || ra.on;
-  const paged = fixed || prefs.flow === 'paginated';
+  const showChrome = chrome || ra.on || !!openingError;
+  const paged = fixed || pdf || prefs.flow === 'paginated';
   // Pages mustn't be laid out again each time the bars come and go, so there the bars lie over the page.
-  const overlay = paged && !ra.on;
+  const overlay = paged && !ra.on && !openingError;
   // Once the book is open the bars get out of the way of the page they cover.
   useEffect(() => {
     if (!ready || !overlay) return;
@@ -285,7 +352,7 @@ export default function ReaderScreen() {
       const saved = await client.putProgress(editionId, {
         locator: { ...r.locator, editionId },
         fraction: r.fraction,
-        label: r.chapterLabel || r.chapterTitle || 'Reading',
+        label: r.page ? `Page ${r.page}` : r.chapterLabel || r.chapterTitle || 'Reading',
         clientUpdatedAt: new Date().toISOString(),
         device: deviceName(),
       });
@@ -317,6 +384,20 @@ export default function ReaderScreen() {
     return () => sub.remove();
   }, [flush]);
 
+  /** They are here now: saved in a moment, or when they leave. */
+  const reached = (r: Relocate) => {
+    if (visiting.current) {
+      const settling = !ready || Date.now() < quietUntil.current;
+      if (settling || visited.current === null) visited.current = r.fraction;
+      if (!readOnFrom(visited.current, r.fraction)) return;
+      visiting.current = false;
+    }
+    if (Date.now() < quietUntil.current) return;
+    pending.current = r;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), 2000);
+  };
+
   const onMessage = (e: WebViewMessageEvent) => {
     if (!uri || !isFromReader(e.nativeEvent.url, uri)) return;
     let msg: { type: string; [k: string]: unknown };
@@ -331,6 +412,7 @@ export default function ReaderScreen() {
       );
       return;
     }
+    newest.current = placeAfter(newest.current, msg);
     if (ra.onMessage(msg)) return;
     switch (msg.type) {
       case 'ready':
@@ -339,27 +421,48 @@ export default function ReaderScreen() {
         setFixed(msg.layout === 'fixed');
         // The first relocates only echo where we opened; don't write them back (another device may
         // have moved on since). Opening at a search hit is a visit, not a new reading place.
-        quietUntil.current = Date.now() + (hasHit ? 2500 : 1500);
+        quietUntil.current = pdf ? 0 : Date.now() + (hasHit ? 2500 : 1500);
         break;
       case 'toc':
-        setToc((msg.items as TocItem[]) ?? []);
+        setToc((msg.items as PdfTocItem[]) ?? []);
         break;
+      case 'zoom':
+        setZoom(msg as unknown as { fit: PdfFit; zoom: number; percent: number });
+        break;
+      case 'renewLink':
+        // The link to the file runs out after a while, and a PDF is loaded as it is read.
+        if (file)
+          client.fileLink(file).then(
+            (link) => send({ type: 'setSrc', src: link }),
+            () => send({ type: 'setSrc' }), // (It asks again.)
+          );
+        break;
+      case 'download':
+        download();
+        break;
+      case 'follow': {
+        const { page, href } = msg as unknown as { page: number; href: string };
+        snack.show('Followed a link', {
+          action: `Back to page ${page}`,
+          onAction: () => send({ type: 'goTo', href }),
+        });
+        break;
+      }
       case 'relocate': {
         const r = msg as unknown as Relocate;
         setLoc(r);
-        if (overlay && ready && Date.now() > quietUntil.current) setChrome(false);
-        if (visiting.current) {
-          const settling = !ready || Date.now() < quietUntil.current;
-          if (settling || visited.current === null) visited.current = r.fraction;
-          if (!readOnFrom(visited.current, r.fraction)) break;
-          visiting.current = false;
+        if (pdf && !r.moved) {
+          visited.current ??= r.fraction;
+          break;
         }
-        if (Date.now() < quietUntil.current) break;
-        pending.current = r;
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => void flush(), 2000);
+        if (overlay && ready && Date.now() > quietUntil.current) setChrome(false);
+        reached(r);
         break;
       }
+      case 'move':
+        // While a PDF scrolls, many times a second: only remembered, so that leaving saves the last place.
+        reached(msg as unknown as Relocate);
+        break;
       case 'matchResult':
         if (!msg.found) snack.show('Couldn’t find that passage on this page. It may be nearby.');
         break;
@@ -375,6 +478,10 @@ export default function ReaderScreen() {
         break;
       case 'error':
         setError(typeof msg.message === 'string' ? msg.message : 'The book couldn’t be opened.');
+        if (pdf)
+          setRemedy(
+            msg.problem === 'connection' || msg.problem === 'signed-out' ? 'again' : 'download',
+          );
         break;
     }
   };
@@ -400,8 +507,9 @@ export default function ReaderScreen() {
             <IconButton icon="back" label="Back" color={pal.text} onPress={() => router.back()} />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${title}, ${chapterLabel}. Chapters`}
+              accessibilityLabel={`${title}, ${chapterLabel}. ${pdf ? 'Contents' : 'Chapters'}`}
               onPress={() => setSheet('chapters')}
+              disabled={!!openingError}
               className="min-h-12 min-w-0 flex-1 justify-center pl-1"
             >
               <Text variant="body-strong" numberOfLines={1} tone="none" style={{ color: pal.text }}>
@@ -416,7 +524,9 @@ export default function ReaderScreen() {
                 >
                   {chapterLabel || ' '}
                 </Text>
-                <Icon name="chevronDown" size={16} color={pal['text-muted']} />
+                {openingError ? null : (
+                  <Icon name="chevronDown" size={16} color={pal['text-muted']} />
+                )}
               </View>
             </Pressable>
             {ra.available ? (
@@ -435,25 +545,36 @@ export default function ReaderScreen() {
                 )}
               </Pressable>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Text and theme"
-              onPress={() => setSheet('text')}
-              className="h-12 w-12 items-center justify-center"
-            >
-              <Text
-                tone="none"
-                style={{ color: pal.text, fontSize: 20, lineHeight: 24, fontWeight: '600' }}
-              >
-                Aa
-              </Text>
-            </Pressable>
-            <IconButton
-              icon="search"
-              label="Search in book"
-              color={pal.text}
-              onPress={() => setSheet('search')}
-            />
+            {openingError ? null : pdf ? (
+              <IconButton
+                icon="zoom"
+                label="Page size and colour"
+                color={pal.text}
+                onPress={() => setSheet('text')}
+              />
+            ) : (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Text and theme"
+                  onPress={() => setSheet('text')}
+                  className="h-12 w-12 items-center justify-center"
+                >
+                  <Text
+                    tone="none"
+                    style={{ color: pal.text, fontSize: 20, lineHeight: 24, fontWeight: '600' }}
+                  >
+                    Aa
+                  </Text>
+                </Pressable>
+                <IconButton
+                  icon="search"
+                  label="Search in book"
+                  color={pal.text}
+                  onPress={() => setSheet('search')}
+                />
+              </>
+            )}
           </View>
         </View>
       ) : overlay ? null : (
@@ -483,6 +604,11 @@ export default function ReaderScreen() {
             setSupportMultipleWindows={false}
             style={{ flex: 1, backgroundColor: pal.bg }}
             containerStyle={{ backgroundColor: pal.bg }}
+            onRenderProcessGone={() => {
+              // Android ends the page when memory runs out. It would stay blank.
+              setError('The page was closed because your phone ran out of memory.');
+              setRemedy('again');
+            }}
             onError={(ev) => {
               if (!ready) setError(ev.nativeEvent.description || 'The reader couldn’t load.');
             }}
@@ -512,7 +638,17 @@ export default function ReaderScreen() {
             <Text tone="none" style={{ color: pal['text-muted'] }}>
               {openingError}
             </Text>
-            {placeUnavailable ? (
+            {remedy === 'again' ? (
+              <Button label="Open again" onPress={openAgain} />
+            ) : remedy === 'download' || serverTooOld ? (
+              <>
+                <Text tone="none" style={{ color: pal['text-muted'] }}>
+                  You can download it to open it in another app.
+                </Text>
+                <Button label="Download" onPress={download} />
+                <Button label="Back to the book" onPress={() => router.back()} />
+              </>
+            ) : placeUnavailable ? (
               <Button label="Try again" onPress={retryPlace} disabled={progress.isFetching} />
             ) : (
               <Button label="Back to the book" onPress={() => router.back()} />
@@ -566,18 +702,24 @@ export default function ReaderScreen() {
               tone="none"
               style={{ color: pal['text-muted'], fontWeight: '400' }}
             >
-              {loc ? `${percent(loc.fraction)} of book` : ' '}
+              {!loc
+                ? ' '
+                : loc.page
+                  ? `Page ${loc.page} of ${loc.pageCount}`
+                  : `${percent(loc.fraction)} of book`}
             </Text>
             <Text
               variant="label"
               tone="none"
               style={{ color: pal['text-muted'], fontWeight: '400' }}
             >
-              {loc?.minutesLeftInChapter != null
-                ? loc.minutesLeftInChapter < 1
-                  ? 'Less than a minute left in chapter'
-                  : `About ${Math.round(loc.minutesLeftInChapter)} min left in chapter`
-                : ' '}
+              {loc?.page
+                ? `${percent(loc.fraction)} of book`
+                : loc?.minutesLeftInChapter != null
+                  ? loc.minutesLeftInChapter < 1
+                    ? 'Less than a minute left in chapter'
+                    : `About ${Math.round(loc.minutesLeftInChapter)} min left in chapter`
+                  : ' '}
             </Text>
           </View>
         </View>
@@ -586,14 +728,29 @@ export default function ReaderScreen() {
       )}
       {overlay ? <View style={{ height: insets.bottom }} /> : null}
 
+      <PdfContentsSheet
+        visible={pdf && sheet === 'chapters'}
+        onClose={() => setSheet(null)}
+        toc={toc}
+        page={loc?.page}
+        pageCount={loc?.pageCount}
+        onPage={(page) => {
+          setSheet(null);
+          send({ type: 'goToPage', page });
+        }}
+        onPick={(href) => {
+          setSheet(null);
+          send({ type: 'goTo', href });
+        }}
+      />
       <Sheet
-        visible={sheet === 'chapters'}
+        visible={!pdf && sheet === 'chapters'}
         onClose={() => setSheet(null)}
         title="Chapters"
-        note={toc.length ? `${toc.length} in the table of contents` : undefined}
+        note={toc?.length ? `${toc.length} in the table of contents` : undefined}
       >
         <ScrollView style={{ maxHeight: height * 0.6 }}>
-          {toc.length ? (
+          {toc?.length ? (
             toc.map((t, i) => {
               const on =
                 !!currentHref &&
@@ -632,10 +789,19 @@ export default function ReaderScreen() {
       <Sheet
         visible={sheet === 'text'}
         onClose={() => setSheet(null)}
-        title={fixed ? 'Page' : 'Text'}
+        title={fixed || pdf ? 'Page' : 'Text'}
       >
         <View className="gap-5 px-6">
-          {fixed ? null : (
+          {pdf ? (
+            <PdfSizeControls
+              zoom={zoom}
+              onZoom={(factor) => send({ type: 'zoomBy', factor })}
+              onFit={(fit) => {
+                prefs.setPdfFit(fit);
+                send({ type: 'setFit', fit });
+              }}
+            />
+          ) : fixed ? null : (
             <>
               <View className="gap-2">
                 <Text variant="caption" style={{ fontWeight: '500' }}>
@@ -737,6 +903,15 @@ export default function ReaderScreen() {
               })}
             </View>
           </View>
+          {pdf && prefs.theme === 'dark' ? (
+            <DarkenPictures
+              on={prefs.darkenPictures}
+              onChange={(on) => {
+                prefs.setDarkenPictures(on);
+                send({ type: 'setPictures', pictures: on ? 'invert' : 'keep' });
+              }}
+            />
+          ) : null}
         </View>
       </Sheet>
 

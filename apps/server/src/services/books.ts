@@ -501,8 +501,9 @@ export async function editionToc(ctx: PersonCtx, id: string): Promise<TocRespons
 
 /**
  * The edition of each kind that Read and Listen open: the viewer's pick, else the one with the most
- * recent place, else the first. Only editions the apps can open count (EPUB ebooks, audiobooks with audio);
- * recorded audiobooks come before AI narrations. Excerpts and adaptations open only when the viewer
+ * recent place, else the first. Only editions the apps can open count (EPUB and PDF ebooks, audiobooks with
+ * audio). An EPUB comes before a PDF, which can't fit its text to the screen, and recorded audiobooks come
+ * before AI narrations. Excerpts and adaptations open only when the viewer
  * picked one or there's nothing else of that kind.
  */
 export function choosePreferred(editions: Edition[]): { ebook?: string; audiobook?: string } {
@@ -511,7 +512,7 @@ export function choosePreferred(editions: Edition[]): { ebook?: string; audioboo
       (e) =>
         e.kind === kind &&
         !e.hidden &&
-        (kind === 'ebook' ? e.format === 'epub' : e.files.length > 0),
+        (kind === 'ebook' ? e.format === 'epub' || e.format === 'pdf' : e.files.length > 0),
     );
     const picked = all.find((e) => e.preferred);
     if (picked) return picked.id;
@@ -523,7 +524,7 @@ export function choosePreferred(editions: Edition[]): { ebook?: string; audioboo
     return (
       byPlace[0] ??
       (kind === 'ebook'
-        ? open[0]
+        ? (open.find((e) => e.format === 'epub') ?? open[0])
         : (open.find((e) => !e.narration && !e.provenance?.model) ?? open[open.length - 1]))
     )?.id;
   };

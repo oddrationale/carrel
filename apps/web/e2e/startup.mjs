@@ -6,14 +6,18 @@ import { createRequire } from 'node:module';
 import { extname } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import { makePdf } from '../../../packages/reader/test/make-pdf.mjs';
 
 const dist = new URL('../dist/', import.meta.url);
+const readerDist = new URL('../../../packages/reader/dist/', import.meta.url);
 const requests = [];
+const assets = [];
 let dropStudyChunk = false;
 let keepItMissing = false;
 let documents = 0;
 let holdMe;
 let holdEdition;
+let holdPlace;
 let editionStatus = 200;
 let placeStatus = 200;
 const user = (id) => ({ id, name: id, email: `${id}@example.test`, role: 'member' });
@@ -86,9 +90,34 @@ const savedPlace = {
   label: 'Your saved chapter',
   updatedAt: '2026-01-01',
 };
+const pdf = makePdf({ pages: 40 });
+const pdfEdition = {
+  ...edition,
+  id: 'pdf',
+  bookId: 'scanned',
+  format: 'pdf',
+  sizeBytes: pdf.length,
+  files: [
+    {
+      id: 'pdf-file',
+      name: 'test.pdf',
+      mime: 'application/pdf',
+      url: '/api/v1/files/pdf-file',
+      sizeBytes: pdf.length,
+    },
+  ],
+};
+let pdfPlace = {
+  locator: { editionId: 'pdf', href: '#page=12&y=0.25', fraction: 0.3 },
+  fraction: 0.3,
+  label: 'Page 12',
+  updatedAt: '2026-01-01',
+};
 const types = {
   '.html': 'text/html',
   '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.wasm': 'application/wasm',
   '.css': 'text/css',
   '.woff2': 'font/woff2',
 };
@@ -150,10 +179,11 @@ const server = createServer(async (req, res) => {
         passageBooks: matches.slice(offset, offset + 20),
       });
     }
-    if (path === '/api/v1/books/first')
+    if (path === '/api/v1/books/first' || path === '/api/v1/books/scanned')
       return json({
         ...book(id),
-        editions: [edition],
+        id: path.split('/').at(-1),
+        editions: [path.endsWith('/scanned') ? pdfEdition : edition],
         tags: [],
         shelves: [],
         jobs: [],
@@ -180,6 +210,31 @@ const server = createServer(async (req, res) => {
       });
       return res.end(epub);
     }
+    if (path === '/api/v1/editions/pdf') return json(pdfEdition);
+    if (path === '/api/v1/progress/pdf') {
+      if (req.method === 'PUT') {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        pdfPlace = { ...JSON.parse(Buffer.concat(chunks).toString()), updatedAt: '2026-01-02' };
+        return json(pdfPlace);
+      }
+      if (holdPlace) await holdPlace;
+      return placeStatus === 200
+        ? json(pdfPlace)
+        : json({ error: { message: 'Unavailable' } }, placeStatus);
+    }
+    if (path === '/api/v1/files/pdf-file') {
+      const [, from, to] = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '') ?? [];
+      const first = from ? Number(from) : to ? pdf.length - Number(to) : 0;
+      const last = from && to ? Math.min(Number(to), pdf.length - 1) : pdf.length - 1;
+      res.writeHead(req.headers.range ? 206 : 200, {
+        'Content-Type': 'application/pdf',
+        'Accept-Ranges': 'bytes',
+        'Content-Length': last - first + 1,
+        ...(req.headers.range && { 'Content-Range': `bytes ${first}-${last}/${pdf.length}` }),
+      });
+      return res.end(pdf.subarray(first, last + 1));
+    }
     if (path === '/api/v1/settings')
       return json({ theme: 'system', newCardsPerDay: 10, timeZone: 'UTC' });
     if (path === '/api/v1/study/summary') return json({ due: 0, fromBooks: [] });
@@ -199,12 +254,15 @@ const server = createServer(async (req, res) => {
     return json({ items: [] });
   }
   let asset = path;
+  assets.push(path);
   if (!extname(path)) {
     documents++;
     if (documents === 2 && !keepItMissing) dropStudyChunk = false;
     asset = '/index.html';
   }
-  const file = new URL('.' + asset, dist);
+  const file = path.startsWith('/reader/')
+    ? new URL('.' + path.slice('/reader'.length), readerDist)
+    : new URL('.' + asset, dist);
   if ((dropStudyChunk && /^\/assets\/study-[^/]+\.js$/.test(path)) || !existsSync(file)) {
     res.writeHead(404, { 'Cache-Control': 'no-store' });
     return res.end();
@@ -372,6 +430,152 @@ try {
   await chapter(openBook, 'Your saved chapter');
   await openBook.context().close();
 
+  // Nothing so far was a PDF, so nothing of the PDF reader was loaded.
+  const pdfParts = () => assets.filter((path) => /pdf/i.test(path));
+  assert.deepEqual(pdfParts(), []);
+
+  const pdfWrites = () =>
+    requests.filter(({ method, path }) => method === 'PUT' && path === '/api/v1/progress/pdf');
+  const hide = (page) => page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
+  const footer = (page, text) =>
+    page.getByTestId('reader-footer').filter({ hasText: text }).waitFor();
+
+  /** Waits until so many documents are open: each has a worker of its own. */
+  const workers = async (page, count) => {
+    for (let i = 0; page.workers().length !== count; i++) {
+      assert.ok(i < 50, `${page.workers().length} workers, not ${count}`);
+      await setTimeout(100);
+    }
+  };
+
+  // As for an EPUB: when the saved place can't be looked up, the beginning doesn't replace it.
+  requests.length = 0;
+  editionStatus = 200;
+  for (const fromBook of [true, false]) {
+    placeStatus = 503;
+    const lookup = Promise.withResolvers();
+    holdPlace = lookup.promise;
+    const reader = await open('first');
+    if (fromBook) {
+      // (The edition is known already, so the reader and the lookup start at the same time.)
+      await reader.goto(origin + '/books/scanned');
+      await reader.getByRole('link', { name: 'Read', exact: true }).click();
+    } else await reader.goto(origin + '/read/pdf');
+    // The PDF is open before the answer comes, and is closed again.
+    await workers(reader, 1);
+    holdPlace = undefined;
+    lookup.resolve();
+    await reader.getByText('Your saved place couldn’t be loaded.', { exact: true }).waitFor();
+    await workers(reader, 0);
+    await hide(reader);
+    await setTimeout(1600);
+    assert.equal(pdfWrites().length, 0, 'a failed lookup saves nothing');
+    placeStatus = 200;
+    await reader.getByRole('button', { name: 'Try again', exact: true }).click();
+    await footer(reader, 'Page 12 of 40');
+    await hide(reader);
+    await setTimeout(1600);
+    assert.equal(pdfWrites().length, 0, 'opening at the saved place saves nothing');
+    await workers(reader, 1);
+    if (fromBook) {
+      await reader.getByRole('button', { name: 'Back to the book' }).click();
+      await workers(reader, 0);
+    }
+    await reader.context().close();
+  }
+  assert.ok(pdfParts().some((path) => path.endsWith('/pdf.worker.mjs')));
+
+  // A link to a page is a visit: the place stays until they read on from there.
+  const placeGate = Promise.withResolvers();
+  holdPlace = placeGate.promise;
+  const visit = await open('first');
+  await visit.goto(origin + `/read/pdf?href=${encodeURIComponent('#page=30')}`);
+  await footer(visit, 'Page 30 of 40');
+  await hide(visit);
+  await setTimeout(300);
+  assert.equal(pdfWrites().length, 0, 'opening a link is a visit');
+  // The way back is offered as soon as the place is known, also when that is later.
+  holdPlace = undefined;
+  placeGate.resolve();
+  await visit.getByRole('button', { name: 'Back to your place · Page 12' }).click();
+  await footer(visit, 'Page 12 of 40');
+  await visit.context().close();
+
+  // Opening, and looking at it in another size, isn't reading: not the first time, and not when the file was
+  // replaced by a shorter one that doesn't have the page.
+  const saved = pdfPlace;
+  const longer = { href: '#page=75&y=0.5', fraction: 0.75, editionId: 'pdf' };
+  for (const { place, page } of [
+    { place: null, page: 1 },
+    { place: { ...saved, locator: longer, fraction: 0.75, label: 'Page 75' }, page: 31 },
+    { place: saved, page: 12 },
+  ]) {
+    pdfPlace = place;
+    requests.length = 0;
+    const looking = await open('first');
+    await looking.goto(origin + '/read/pdf');
+    await footer(looking, `Page ${page} of 40`);
+    if (place === saved) {
+      for (const name of ['Zoom out', 'Zoom in', 'Zoom in'])
+        await looking.getByRole('button', { name }).first().click();
+      await looking.getByTestId('view-button').click();
+      await looking.getByRole('button', { name: 'Fit page' }).click();
+      await looking.keyboard.press('Escape');
+    }
+    await setTimeout(300);
+    await looking.getByRole('button', { name: 'Back to the book' }).click();
+    await workers(looking, 0);
+    await setTimeout(1600);
+    assert.equal(pdfWrites().length, 0, `only looking at page ${page} saves nothing`);
+    await looking.context().close();
+  }
+
+  // Leaving in the middle of a scroll saves where it was, not where it was a moment before.
+  for (const leave of ['Back', 'browser', 'browser, later', 'hide']) {
+    pdfPlace = saved;
+    const quick = await open('first');
+    await quick.goto(origin + '/books/scanned');
+    await quick.getByRole('link', { name: 'Read', exact: true }).click();
+    await footer(quick, 'Page 12 of 40');
+    await quick.evaluate(async (how) => {
+      // (In a frame, so that leaving is quicker than the news of the scroll.)
+      await new Promise((r) => requestAnimationFrame(r));
+      document.querySelector('.carrel-pdf').scrollTop += 2500;
+      if (how === 'Back') document.querySelector('[aria-label="Back to the book"]').click();
+      else if (how === 'hide') dispatchEvent(new PageTransitionEvent('pagehide'));
+      else {
+        // (Later, the reader has heard of the scroll by itself. Before that, only leaving can ask it.)
+        if (how === 'browser, later')
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        history.back();
+      }
+    }, leave);
+    await setTimeout(400);
+    assert.match(pdfPlace.locator.href, /^#page=1[45]/, leave);
+    assert.match(pdfPlace.label, /^Page 1[45]$/, leave);
+    await quick.context().close();
+  }
+  pdfPlace = saved;
+
+  // Reading on saves the page, in a form that opens there again.
+  requests.length = 0;
+  const pdfReader = await open('first');
+  await pdfReader.goto(origin + '/read/pdf');
+  await footer(pdfReader, 'Page 12 of 40');
+  await pdfReader.getByRole('button', { name: 'Contents', exact: true }).click();
+  await pdfReader.getByLabel('Go to page').fill('21');
+  await pdfReader.getByRole('button', { name: 'Go', exact: true }).click();
+  await footer(pdfReader, 'Page 21 of 40');
+  await hide(pdfReader);
+  await setTimeout(300);
+  assert.equal(pdfWrites().length, 1, 'saved when the page closes, and once');
+  assert.match(pdfPlace.locator.href, /^#page=21(&|$)/);
+  assert.equal(pdfPlace.label, 'Page 21');
+  assert.ok(pdfPlace.fraction > 0.45 && pdfPlace.fraction < 0.55);
+  await pdfReader.reload();
+  await footer(pdfReader, 'Page 21 of 40');
+  await pdfReader.context().close();
+
   requests.length = 0;
   const search = await open('first');
   await search.goto(origin + '/?q=shore');
@@ -425,6 +629,7 @@ try {
   await selecting.context().close();
 } finally {
   holdMe = undefined;
+  holdPlace = undefined;
   await browser.close();
   server.close();
   server.closeAllConnections();

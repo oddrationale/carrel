@@ -61,6 +61,7 @@ import { EmptyState, PageLoading, ProgressBar, Spinner } from '../components/ui'
 import { PlayGlyph } from '../components/icons';
 import { audio, chapterInfo, useAudio } from '../audio/engine';
 import { authorLine, bytes, left, pct, plural } from '../lib/format';
+import { pickEbook, readable } from '../lib/editions';
 import { readerRoute } from '../router';
 import { SharedMark } from '../components/SharedMark';
 import { ShelfNameDialog } from './library';
@@ -137,15 +138,7 @@ export function pickAudiobook(book: BookDetail, loadedId: string | null): Editio
   );
 }
 
-/** The EPUB that Read opens: the chosen one, else the first. */
-export function pickEbook(book: BookDetail): Edition | undefined {
-  const all = splitEditions(book.editions).book.filter(
-    (e) => e.kind === 'ebook' && e.format === 'epub',
-  );
-  return all.find((e) => e.id === book.preferred?.ebook) ?? all[0];
-}
-
-const openable = (e: Edition) => (e.kind === 'ebook' ? e.format === 'epub' : e.files.length > 0);
+const openable = (e: Edition) => (e.kind === 'ebook' ? readable(e) : e.files.length > 0);
 
 function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
   const a = useAudio();
@@ -688,13 +681,11 @@ function EditionFormat({
     edition.pageCount ? plural(edition.pageCount, 'page') : undefined,
   ].filter(Boolean);
   const note =
-    edition.format === 'pdf'
-      ? 'Download to read; there’s no PDF reader yet.'
-      : choosable && opens
-        ? edition.kind === 'audiobook'
-          ? 'Listen plays this one.'
-          : 'Read opens this one.'
-        : undefined;
+    choosable && opens
+      ? edition.kind === 'audiobook'
+        ? 'Listen plays this one.'
+        : 'Read opens this one.'
+      : undefined;
   const update = useMutation({
     mutationFn: (preferred: boolean) => api.updateEdition(edition.id, { preferred }),
     onSuccess: (_e, preferred) => {

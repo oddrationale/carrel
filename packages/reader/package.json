@@ -2,7 +2,7 @@
   "name": "@carrel/reader",
   "version": "0.1.0",
   "private": true,
-  "description": "Carrel EPUB reader: framework-free createReader() on top of foliate-js, plus a standalone reader.html bundle for the Android WebView.",
+  "description": "Carrel's readers: createReader() for EPUBs on top of foliate-js and createPdfReader() on top of PDF.js, plus a standalone reader.html bundle for the Android WebView.",
   "license": "MIT",
   "files": [
     "dist",
@@ -20,12 +20,20 @@
       "import": "./dist/lib/index.js",
       "default": "./dist/lib/index.js"
     },
+    "./pdf": {
+      "types": "./dist/lib/pdf/index.d.ts",
+      "import": "./dist/lib/pdf/index.js",
+      "default": "./dist/lib/pdf/index.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "vp build && tsc -p tsconfig.lib.json && node scripts/copy-lib-assets.mjs",
+    "build": "vp build && tsc -p tsconfig.lib.json && node scripts/copy-lib-assets.mjs && node scripts/build-pdfjs.mjs",
     "dev": "vp dev",
     "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "typescript": "^5.9",

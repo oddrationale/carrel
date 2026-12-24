@@ -167,6 +167,10 @@ describe('library bucket', () => {
     expect(Buffer.from(await part.arrayBuffer())).toEqual(a.bytes.subarray(100, 200));
     const end = await get(a.fileId, { range: 'bytes=4990-' });
     expect(Buffer.from(await end.arrayBuffer())).toEqual(a.bytes.subarray(4990));
+    // (Where a PDF says what is where.)
+    const last = await get(a.fileId, { range: 'bytes=-20' });
+    expect([last.status, last.headers.get('content-range')]).toEqual([206, 'bytes 4980-4999/5000']);
+    expect(Buffer.from(await last.arrayBuffer())).toEqual(a.bytes.subarray(4980));
     expect((await get(a.fileId, { range: 'bytes=9000-' })).status).toBe(416);
     const etag = whole.headers.get('etag')!;
     expect((await get(a.fileId, { 'if-none-match': etag })).status).toBe(304);

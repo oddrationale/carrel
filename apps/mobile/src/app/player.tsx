@@ -25,6 +25,7 @@ import { Text } from '@/components/Text';
 import { TranscriptSheet } from '@/components/TranscriptSheet';
 import { clock, hoursMinutes, minutesLeft } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
+import { readEdition } from '@/lib/read-edition';
 import { useTheme } from '@/theme/ThemeProvider';
 
 const SPEEDS = [0.8, 1, 1.2, 1.5, 2];
@@ -417,7 +418,7 @@ export default function PlayerScreen() {
           <Icon name="book" size={22} color={colors.text} />
           <Text variant="body-strong">Go to book</Text>
         </Pressable>
-        {detail.data?.editions.some((e) => e.kind === 'ebook' && e.format === 'epub') ? (
+        {detail.data && readEdition(detail.data) ? (
           <Pressable
             accessibilityRole="button"
             onPress={() => {

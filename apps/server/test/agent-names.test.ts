@@ -141,6 +141,7 @@ const NAMELESS = [
   'set_edition_sharing',
   'undo_last_review',
   'update_card',
+  'update_settings',
 ];
 
 /** More than the samples: what other people called things, and what goes wrong. */

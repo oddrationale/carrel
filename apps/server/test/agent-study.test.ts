@@ -258,17 +258,27 @@ describe('the place in a book', () => {
     );
     const at = await place(edition_id);
     expect(at).toMatchObject({ fraction: 0.5, label: 'Three' });
-    // The top of a document opens by its address, a place inside one only by the fraction.
-    expect(at.locator).toEqual({ editionId: edition_id, fraction: 0.5, href: 'c1.xhtml' });
+    // The document and the paragraph say where: the reader counts fractions in another way.
+    expect(at.locator).toEqual({
+      editionId: edition_id,
+      fraction: 0.5,
+      href: 'c1.xhtml',
+      para: 0,
+    });
     expect((await changes())[0]).toMatchObject({
       summary: `Moved your place in “${MARK} Nights” to Three, 50%; it was at ${MARK} 1, 40%`,
       bookId: library.book,
     });
 
     await says('set_place', { edition_id, chapter: 2 });
-    expect((await place(edition_id)).locator).toEqual({ editionId: edition_id, fraction: 0.2 });
+    expect((await place(edition_id)).locator).toEqual({
+      editionId: edition_id,
+      fraction: 0.2,
+      href: 'c0.xhtml',
+      para: 1,
+    });
     await says('set_place', { edition_id, chapter: 3, paragraph: 2 });
-    expect((await place(edition_id)).locator).toEqual({ editionId: edition_id, fraction: 0.75 });
+    expect((await place(edition_id)).locator).toMatchObject({ href: 'c1.xhtml', para: 1 });
     await says('set_place', { edition_id, percent: 25 });
     expect(await place(edition_id)).toMatchObject({ fraction: 0.25, label: 'Two' });
     await says('set_place', { edition_id, percent: 41.7 });

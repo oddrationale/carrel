@@ -224,9 +224,9 @@ export async function textPlace(
     with p as (${numbered(ctx, editionId)})
     select coalesce(sum(len), 0)::float8 as before from p where chapter = ${chapter} and n < ${paragraph}`;
   const fraction = c.start + (r!.before / (c.characters || 1)) * (c.end - c.start);
-  // The reader opens an href at the top of that document, and a place inside it by the fraction alone.
-  const { para, href, ...at } = locator!;
-  return { label, fraction, locator: { ...at, fraction, ...(para === 0 && href ? { href } : {}) } };
+  // The document and the paragraph say exactly where. (The fraction is for progress bars: the reader counts it by the
+  // size of the files, not by their text.)
+  return { label, fraction, locator: { ...locator!, fraction } };
 }
 
 // ---------------------------------------------------------------------------- links into the app

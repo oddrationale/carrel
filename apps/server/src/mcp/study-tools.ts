@@ -250,7 +250,7 @@ export function registerStudyTools(env: ToolEnv) {
       title: 'Move the reading or listening place',
       description:
         'Move the user’s place in one edition, when they say where they are, such as after reading on paper. Give one of chapter, time or percent. ' +
-        'A chapter’s start and a time are exact; a paragraph or percent of an ebook lands near there. The answer says where the place was and how to put it back. ' +
+        'A chapter, a paragraph and a time are exact; a percent of an ebook lands near there. The answer says where the place was and how to put it back. ' +
         'Only the user’s own place moves. What counts as a spoiler goes by it: notes about the chapters before it show. A device that has the book open can save its own place again.',
       input: z.object({
         edition_id: uuid.describe('An edition_id from get_book'),

@@ -114,6 +114,9 @@ module.exports = function withCarrelAndroid(config, props = {}) {
     'android.enableShrinkResourcesInReleaseBuilds': true,
     'expo.gif.enabled': false,
     'expo.webp.enabled': false,
+    // Expo 59 aims at Android 17, which then asks people before the app may reach a server at a home
+    // address (ACCESS_LOCAL_NETWORK). Carrel doesn't ask for that yet, so it aims at 16 as before.
+    'android.targetSdkVersion': 36,
     ...props.gradleProperties,
   });
   config = withNetworkSecurity(config, hosts);

@@ -293,15 +293,24 @@ describe('when it can’t', () => {
   it('fetches the file here if Android doesn’t take it', async () => {
     carrier.answer = 'no';
     phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
-    expect(phone.goesOn).toBe(true);
-    let letGo = () => {};
-    server.hold = new Promise((r) => (letGo = r));
     // (The app says to keep it open as long as it does this itself.)
-    await vi.waitFor(() => expect(phone.goesOn).toBe(false));
-    letGo();
+    expect(phone.goesOn).toBe(false);
     await vi.waitFor(() => expect(phone.state('moby-e')?.ready).toBe(true));
     expect(phone.goesOn).toBe(true);
     expect(got()).toEqual(['get moby-f from 0']);
+  });
+
+  it('only says the app can be closed once Android has it', async () => {
+    expect(phone.goesOn).toBe(true);
+    carrier.answer = 'later';
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    expect(phone.goesOn).toBe(false);
+    await vi.waitFor(() => expect(carrier.log).toContain('add moby-e'));
+    expect(phone.goesOn).toBe(false);
+    carrier.answer = 'yes';
+    phone.wake();
+    await handed('moby-e');
+    await vi.waitFor(() => expect(phone.goesOn).toBe(true));
   });
 
   it('keeps a file that was begun here away from Android until the next start', async () => {

@@ -182,8 +182,6 @@ export function createDownloads({
   // (Whoever isn't signed in has no say in it.)
   const carrier = person === null ? null : android;
   let carried: Carried = { ids: [], isRunning: false, isWaiting: false, results: {} };
-  /** Editions that Android didn't take, or that were begun here: they need the app to stay open. */
-  const doneHere = new Set<string>();
   /** Books that were removed, and that isn't on the phone yet: they would be back after the next start. */
   const unremoved = new Map<string, BookRecord>();
   /** Editions of which Android said that the server has another version, since they last went well. */
@@ -825,10 +823,8 @@ export function createDownloads({
         write(record);
       }
       const copy = kept.next!;
-      if (carrier && (await handOver(carrier, record, editionId, from, stop)))
-        return void doneHere.delete(editionId);
+      if (carrier && (await handOver(carrier, record, editionId, from, stop))) return;
       if (!here()) return;
-      doneHere.add(editionId);
       for (const f of copy.files!) {
         if (isWhole(record.book.id, f)) continue;
         roomFor(record.book.id, copy);
@@ -855,6 +851,7 @@ export function createDownloads({
     }
   };
 
+  /** What is still to be handed to Android, or fetched here. */
   const upNext = () => {
     for (const record of books.values())
       for (const [id, kept] of Object.entries(record.editions))
@@ -1336,9 +1333,9 @@ export function createDownloads({
     },
     /** Whether Android can download while the app is closed. */
     inBackground: carrier !== null,
-    /** Whether everything that is on its way goes on when the app is closed now. */
+    /** Whether everything that is on its way goes on when the app is closed now: Android has it. */
     get goesOn() {
-      return carrier !== null && ![...doneHere].some((id) => bookOf(id)?.editions[id]?.next);
+      return carrier !== null && !upNext();
     },
     get wifiOnly() {
       return carrier?.wifiOnly ?? false;

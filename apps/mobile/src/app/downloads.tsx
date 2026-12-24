@@ -22,9 +22,10 @@ const back = () => (router.canGoBack() ? router.back() : router.replace('/librar
 export default function DownloadsScreen() {
   const insets = useSafeAreaInsets();
   const offline = useOffline();
+  const { session } = useSession();
   const books = offline.books();
   const size = books.reduce((n, b) => n + onPhone(offline, b).bytes, 0);
-  const coming = books.some((b) => onPhone(offline, b).coming);
+  const coming = !session?.ended && books.some((b) => onPhone(offline, b).coming);
   return (
     <View className="flex-1 bg-bg">
       <TopBar title="On this phone" onBack={back} />

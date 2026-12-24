@@ -244,9 +244,14 @@ export function libraryRoutes() {
         },
       };
       if (await isBigWork(ctx, work)) return c.json({ job: await startLibraryJob(ctx, work) }, 201);
-      const { bookId, newBook } = (await doLibraryWork(ctx, work)).book!;
+      const done = await doLibraryWork(ctx, work);
+      const { bookId, newBook } = done.book!;
       const { title } = await seeBook(ctx, bookId);
-      return c.json({ book: { id: bookId, title, joined: !newBook } }, 201);
+      const onlyYou = !newBook && !!(await getEdition(ctx, done.editionId)).hidden;
+      return c.json(
+        { book: { id: bookId, title, joined: !newBook, ...(onlyYou ? { onlyYou } : {}) } },
+        201,
+      );
     },
   );
 

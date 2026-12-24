@@ -17,6 +17,7 @@ import {
   stopWorld,
 } from './access-world.js';
 import { addTo } from './added-world.js';
+import { epub } from './make-epub.js';
 
 beforeAll(() => startWorld('private_files'));
 afterAll(stopWorld);
@@ -52,6 +53,18 @@ describe('a file added to a shared book', () => {
     await hide(kept, false);
     expect(await files(asOther)).toContain(kept);
     expect(await inList(asOwner)).not.toHaveProperty('onlyYou');
+  });
+
+  it('that was sent to the library and joins it says that only its owner sees it', async () => {
+    const own = async (text: string) => {
+      const file = epub('Workbook', 'Pip', [text]);
+      const upload = (await asOwner('POST', '/uploads?name=w.epub', file)).id;
+      return (await asOwner('POST', '/books', { files: [upload] })).book;
+    };
+    const first = await own('One.');
+    expect(first).not.toHaveProperty('onlyYou');
+    await shareBook(owner.ctx, first.id);
+    expect(await own('Two.')).toMatchObject({ id: first.id, joined: true, onlyYou: true });
   });
 
   it('counts for nothing in a book that isn’t shared', async () => {

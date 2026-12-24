@@ -1259,7 +1259,15 @@ export const NewBookRequest = z.object({ files: z.array(z.string()).min(1).max(2
 /** One of the two: many or large files are added by a job. */
 export const NewBookResponse = z.object({
   /** `joined`: it belonged to a book already in the library, and is another edition of that now */
-  book: z.object({ id, title: z.string(), joined: z.boolean() }).optional(),
+  book: z
+    .object({
+      id,
+      title: z.string(),
+      joined: z.boolean(),
+      /** It joined a book you share, and only you see it until you show it (level 22) */
+      onlyYou: z.boolean().optional(),
+    })
+    .optional(),
   job: Job.optional(),
 });
 

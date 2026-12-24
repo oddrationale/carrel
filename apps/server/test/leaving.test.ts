@@ -8,7 +8,6 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -462,33 +461,6 @@ describe('deleted files that can’t be cleared at once', () => {
     expect(existsSync(path.join(`${from} again`, path.relative(from, file)))).toBe(false);
     expect(await jsonOf(gift)).not.toContain(secret);
     expect(await ctx.sql`select 1 from removed_files`).toHaveLength(0);
-  });
-});
-
-describe('a server that skips updates until files may have been handed on unmarked', () => {
-  beforeEach(() => prepare('on disk'));
-
-  it('keeps the hidden files that are old enough to be such', async () => {
-    const drizzle = path.join(import.meta.dirname, '../drizzle');
-    const name = readdirSync(drizzle).find((f) => f.startsWith('0022_'))!;
-    const statement = readFileSync(path.join(drizzle, name), 'utf8')
-      .split('--> statement-breakpoint')
-      .find((s) => s.includes('UPDATE "editions"'))!;
-    const updateOn = (day: string) =>
-      ctx.sql.unsafe(statement.replaceAll('now()', `timestamptz '${day}'`));
-    const titles = async (which: ReturnType<typeof ctx.sql>) =>
-      (await ctx.sql`select title from editions where ${which} order by title`).map((e) => e.title);
-    await ctx.sql`update editions set created_at = '2027-01-01'`;
-
-    // In time, and too new to have been anyone else's who has been gone 30 days.
-    await updateOn('2027-01-21');
-    await updateOn('2027-01-25');
-    expect(await titles(ctx.sql`handed_down`)).toEqual([]);
-
-    await updateOn('2027-03-01');
-    const hidden = await titles(ctx.sql`added_by is null and hidden_at is not null`);
-    expect(hidden).not.toEqual([]);
-    expect(await titles(ctx.sql`handed_down`)).toEqual(hidden);
   });
 });
 

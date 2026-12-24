@@ -13,7 +13,13 @@ import { useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAccessTokens, useConnections, useQueryKey, useTokenActivity } from '@/api/queries';
+import {
+  useAccessTokens,
+  useConnections,
+  useMe,
+  useQueryKey,
+  useTokenActivity,
+} from '@/api/queries';
 import { Button } from '@/components/Button';
 import { Code } from '@/components/Code';
 import { Icon } from '@/components/Icon';
@@ -46,6 +52,8 @@ export default function ConnectionsScreen() {
   const info = useConnections();
   const tokens = useAccessTokens();
   const activity = useTokenActivity();
+  // (While it isn't known, say it: too much is better than too little here.)
+  const runsServer = (useMe().data?.user.role ?? 'owner') === 'owner';
   /** A change whose lines after the first say what it takes to undo it: the books of a deleted shelf. */
   const [details, setDetails] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -113,8 +121,8 @@ export default function ConnectionsScreen() {
       <TopBar title="Connections" onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
         <Text muted className="px-4 pt-2">
-          Let an AI agent you already use look things up in your library, make flashcards and write
-          notes.
+          Let an AI agent you already use look things up in your library, make flashcards, write
+          notes and look after your books.
         </Text>
 
         {loadError ? (
@@ -245,7 +253,11 @@ export default function ConnectionsScreen() {
             <Code label="the token">{made.token}</Code>
           </ScrollView>
         ) : (
-          <View className="gap-3">
+          <ScrollView
+            style={{ maxHeight: 420 }}
+            contentContainerClassName="gap-3"
+            keyboardShouldPersistTaps="handled"
+          >
             <View className="px-6">
               <TextField
                 label="Name"
@@ -270,7 +282,7 @@ export default function ConnectionsScreen() {
                   title={scopeLabel(s)}
                   caption={
                     <Text variant="caption" muted>
-                      {scopeDetail(s)}
+                      {scopeDetail(s, runsServer)}
                     </Text>
                   }
                   trailing={
@@ -282,7 +294,7 @@ export default function ConnectionsScreen() {
                 />
               ))}
             </View>
-          </View>
+          </ScrollView>
         )}
       </Sheet>
     </View>

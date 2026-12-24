@@ -63,7 +63,7 @@ export function ConnectPage() {
       </AuthFrame>
     );
   const app = asked.data?.app;
-  if (!app) return <PageLoading />;
+  if (!app || me.isPending) return <PageLoading />;
   // After approving, keep the buttons off while the browser leaves.
   const busy = decide.isPending || decide.isSuccess || switchAccount.isPending;
 

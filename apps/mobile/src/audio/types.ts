@@ -30,12 +30,18 @@ export interface PlayerState {
   buffering: boolean;
   /** Play was pressed, but there is no sound yet: the audio is still on its way. */
   waiting: boolean;
+  /** A streamed track stopped and the player is checking the connection. */
+  reconnecting: boolean;
+  /** Last listening time before this interruption, even if the listener sought while offline. */
+  interruptedAt?: number;
   /** Current track has loaded enough to play. */
   loaded: boolean;
   trackIndex: number;
   trackCount: number;
   /** Global position / duration in ms. durationMs is 0 until known. */
   positionMs: number;
+  /** Time the last listening position was actually reached or selected. */
+  positionUpdatedAt: number;
   durationMs: number;
   rate: number;
   /** Reached the end of the last track. */
@@ -49,6 +55,8 @@ export interface LoadOptions {
   rate?: number;
   /** New links, for when these have run out. */
   renew?: () => Promise<{ tracks: PlayerTrack[]; artworkUrl?: string }>;
+  /** Save the held place before resuming. A returned place belongs to a newer listener. */
+  beforeReconnect?: (since: number, isCurrent: () => boolean) => Promise<number | undefined>;
 }
 
 export type PlayerEvent =
@@ -80,10 +88,12 @@ export const IDLE_STATE: PlayerState = {
   playing: false,
   buffering: false,
   waiting: false,
+  reconnecting: false,
   loaded: false,
   trackIndex: 0,
   trackCount: 0,
   positionMs: 0,
+  positionUpdatedAt: 0,
   durationMs: 0,
   rate: 1,
   ended: false,

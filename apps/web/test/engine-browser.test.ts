@@ -1,4 +1,7 @@
 import { chromium } from 'playwright-core';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite-plus';
 import { expect, test } from 'vite-plus/test';
@@ -20,9 +23,15 @@ wave.writeUInt16LE(16, 34);
 wave.write('data', 36);
 wave.writeUInt32LE(wave.length - 44, 40);
 
-test('a real media element recovers from an offline seek to another part', async () => {
+test('a real media element recovers from an offline seek to another part', async ({
+  onTestFinished,
+}) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'carrel-player-test-'));
+  onTestFinished(() => rm(cacheDir, { recursive: true, force: true }));
   const server = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
+    cacheDir,
+    optimizeDeps: { noDiscovery: true, include: ['react', '@tanstack/react-query'] },
     server: { host: '127.0.0.1', port: 0, ws: false },
     plugins: [
       {

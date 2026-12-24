@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
 
 import { player, usePlayButton, usePlayerState } from '@/audio';
+import { WAITING_FOR_CONNECTION } from '@/audio/expoAudio';
 import { chapterAt, useNowPlaying } from '@/audio/nowPlaying';
 import { useCoverSource } from '@/api/queries';
 import { minutesLeft } from '@/lib/format';
@@ -34,9 +35,9 @@ export function MiniPlayer() {
   // "1. Loomings" when chapters have names; plain "Chapter 3" when that is all the title says.
   const named = chapter ? chapter.title.replace(/^Chapter\s+\w+\s*[:.·-]?\s*/i, '') : '';
   const where = chapter ? (named ? `${index + 1}. ${named}` : chapter.title) : book.author;
-  const caption = button.loading
-    ? 'Loading…'
-    : `${where} · ${minutesLeft((chEnd - st.positionMs) / (st.rate || 1))}`;
+  const place = `${where} · ${minutesLeft((chEnd - st.positionMs) / (st.rate || 1))}`;
+  const caption =
+    st.error ?? (st.reconnecting ? WAITING_FOR_CONNECTION : button.loading ? 'Loading…' : place);
   return (
     // zIndex: expo-router's TabSlot gives the focused screen zIndex 1, which would swallow touches.
     <View className="px-3 pb-2" style={{ zIndex: 2 }}>

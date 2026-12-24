@@ -1,7 +1,13 @@
-import { splitEditions, type BookDetail, type CarrelClient, type Chapter } from '@carrel/client';
+import {
+  ApiError,
+  splitEditions,
+  type BookDetail,
+  type CarrelClient,
+  type Chapter,
+} from '@carrel/client';
 import { useSyncExternalStore } from 'react';
 
-import { KEYS, storage } from '@/lib/storage';
+import { KEYS, storage } from '../lib/storage';
 
 import { player } from './index';
 import type { PlayerState } from './types';
@@ -44,6 +50,22 @@ let wasPlaying = false;
 let lastChapter = -1;
 let onSaved: (() => void) | null = null;
 let savedRate = 1;
+let account = 0;
+let playbackLoad = 0;
+let sleepTimer: ReturnType<typeof setTimeout> | undefined;
+let sleepChapterEnd: number | undefined;
+let saveRetry: ReturnType<typeof setTimeout> | undefined;
+type ListeningPlace = {
+  body: PutProgressRequest;
+  client: CarrelClient;
+  notify: boolean;
+  interruptedAt?: number;
+};
+type Progress = Awaited<ReturnType<CarrelClient['putProgress']>>;
+type PutProgressRequest = Parameters<CarrelClient['putProgress']>[1];
+const pending = new Map<string, ListeningPlace>();
+const sending = new Map<string, Promise<Progress | undefined>>();
+const accepted = new Map<string, number>();
 
 storage
   .get(KEYS.playbackRate)
@@ -91,26 +113,99 @@ export function chapterAt(
   return { chapter: chapters[lo]!, index: lo };
 }
 
-async function save(state: PlayerState, notify: boolean) {
+async function save(state: PlayerState, notify: boolean, recovering = false) {
   const b = store.book;
-  if (!b || !client || state.idle) return;
+  if (!b || !client || state.idle || !state.positionUpdatedAt) return;
   const ms = Math.round(state.positionMs);
-  if (Math.abs(ms - lastSavedMs) < 500 && !notify) return;
-  lastSavedAt = Date.now();
-  lastSavedMs = ms;
-  const duration = state.durationMs || b.durationMs || 1;
-  const { chapter } = chapterAt(b.chapters, ms);
-  try {
-    await client.putProgress(b.editionId, {
-      locator: { editionId: b.editionId, audioMs: ms },
-      fraction: Math.max(0, Math.min(1, ms / duration)),
-      label: chapter?.title ?? 'Audiobook',
-      clientUpdatedAt: new Date().toISOString(),
+  if (ms !== lastSavedMs && (notify || Math.abs(ms - lastSavedMs) >= 500)) {
+    lastSavedMs = ms;
+    const duration = state.durationMs || b.durationMs || 1;
+    const { chapter } = chapterAt(b.chapters, ms);
+    pending.set(b.editionId, {
+      client,
+      notify,
+      interruptedAt: state.interruptedAt,
+      body: {
+        locator: { editionId: b.editionId, audioMs: ms },
+        fraction: Math.max(0, Math.min(1, ms / duration)),
+        label: chapter?.title ?? 'Audiobook',
+        clientUpdatedAt: new Date(state.positionUpdatedAt).toISOString(),
+      },
     });
-    if (notify) onSaved?.();
-  } catch {
-    // Offline or signed out: the next save will catch up.
   }
+  const held = pending.get(b.editionId);
+  if (held) held.interruptedAt ??= state.interruptedAt;
+  if (state.reconnecting && !recovering) return;
+  lastSavedAt = Date.now();
+  try {
+    return await sendPlace(b.editionId);
+  } catch (err) {
+    if (recovering) throw err;
+  }
+}
+
+function retryPlaces() {
+  if (saveRetry !== undefined || !pending.size) return;
+  saveRetry = setTimeout(() => {
+    saveRetry = undefined;
+    for (const id of pending.keys()) {
+      if (id !== store.book?.editionId || !player.getState().reconnecting)
+        void sendPlace(id).catch(() => {});
+    }
+  }, 15_000);
+}
+
+async function sendPlace(id: string) {
+  const session = account;
+  let ongoing: Promise<Progress | undefined> | undefined;
+  while ((ongoing = sending.get(id))) {
+    await ongoing.catch(() => {});
+    if (session !== account) return;
+  }
+  const place = pending.get(id);
+  if (!place) return;
+  const job = sendIfCurrent(id, place, session);
+  sending.set(id, job);
+  try {
+    const result = await job;
+    if (session !== account || !result) return;
+    if (pending.get(id) === place) pending.delete(id);
+    const at = Date.parse(place.body.clientUpdatedAt);
+    if (
+      Date.parse(result.updatedAt) === at &&
+      result.locator.audioMs === place.body.locator.audioMs
+    )
+      accepted.set(id, Math.max(at, accepted.get(id) ?? 0));
+    if (place.notify) onSaved?.();
+    return result;
+  } catch (err) {
+    if (
+      session === account &&
+      err instanceof ApiError &&
+      err.status >= 400 &&
+      err.status < 500 &&
+      err.status !== 429 &&
+      pending.get(id) === place
+    )
+      pending.delete(id);
+    throw err;
+  } finally {
+    if (sending.get(id) === job) sending.delete(id);
+    retryPlaces();
+  }
+}
+
+function isNewer(id: string, progress: Progress, since: number) {
+  return Date.parse(progress.updatedAt) > Math.max(since, accepted.get(id) ?? 0);
+}
+
+async function sendIfCurrent(id: string, place: ListeningPlace, session: number) {
+  if (place.interruptedAt !== undefined) {
+    const remote = await place.client.progress(id);
+    if (session !== account || pending.get(id) !== place) return;
+    if (remote && isNewer(id, remote, place.interruptedAt)) return remote;
+  }
+  return place.client.putProgress(id, place.body);
 }
 
 export function saveListeningNow() {
@@ -133,18 +228,18 @@ player.subscribe((e) => {
       artworkUrl: b.artworkUrl,
     });
   }
-  if (s.playing && Date.now() - lastSavedAt > 10_000) void save(s, false);
-  if (wasPlaying && !s.playing) void save(s, true);
+  const paused = wasPlaying && !s.playing;
   wasPlaying = s.playing;
+  if (s.playing && Date.now() - lastSavedAt > 10_000) void save(s, false);
+  if (paused || (!s.playing && !s.waiting && s.positionMs !== lastSavedMs)) void save(s, true);
   // Sleep timer.
   const sl = store.sleep;
-  if (s.playing && sl.mode === 'minutes' && Date.now() >= sl.endsAt) {
-    player.pause();
-    set({ sleep: { mode: 'off' } });
-  } else if (s.playing && sl.mode === 'chapter' && chapter && s.positionMs >= chapter.endMs - 400) {
-    player.pause();
-    set({ sleep: { mode: 'off' } });
-  }
+  if (
+    (s.playing || s.waiting) &&
+    ((sl.mode === 'minutes' && Date.now() >= sl.endsAt) ||
+      (sl.mode === 'chapter' && sleepChapterEnd != null && s.positionMs >= sleepChapterEnd - 400))
+  )
+    pauseForSleep();
 });
 
 type PlayableBook = Pick<
@@ -197,12 +292,16 @@ export async function playBook(
   client = c;
   const autoplay = opts.autoplay ?? true;
   // Already loaded: only seek/play. After a playback error, load it again (a new player).
-  if (store.book?.editionId === edition.id && !player.getState().idle && !player.getState().error) {
-    if (opts.startAtMs !== undefined) await player.seekTo(opts.startAtMs);
+  if (store.book?.editionId === edition.id && !player.getState().idle) {
+    const seek = opts.startAtMs !== undefined ? player.seekTo(opts.startAtMs) : undefined;
     if (autoplay) player.play();
+    await seek;
     return;
   }
+  const load = ++playbackLoad;
+  const stillLoaded = () => load === playbackLoad;
   if (store.book && !player.getState().idle) await save(player.getState(), false);
+  if (!stillLoaded()) return;
   const links = () =>
     Promise.all([
       c.audioLinks(edition.id),
@@ -210,10 +309,17 @@ export async function playBook(
     ]);
   const [[audio, artworkUrl], progress] = await Promise.all([
     links(),
-    opts.startAtMs === undefined ? c.progress(edition.id).catch(() => null) : Promise.resolve(null),
+    opts.startAtMs === undefined ? c.progress(edition.id) : Promise.resolve(null),
   ]);
+  if (!stillLoaded()) return;
+  const held = pending.get(edition.id);
+  const useHeld =
+    held?.client === c &&
+    (!progress ||
+      !isNewer(edition.id, progress, held.interruptedAt ?? Date.parse(held.body.clientUpdatedAt)));
   const startAtMs =
     opts.startAtMs ??
+    (useHeld ? held.body.locator.audioMs : undefined) ??
     progress?.locator.audioMs ??
     (book.listening?.editionId === edition.id ? book.listening.locator.audioMs : undefined) ??
     0;
@@ -238,9 +344,10 @@ export async function playBook(
     durationMs: audio.durationMs,
   };
   lastChapter = -1;
-  lastSavedMs = -1;
+  lastSavedMs = audio.durationMs && startAtMs >= audio.durationMs - 1000 ? 0 : startAtMs;
   lastSavedAt = Date.now();
-  set({ book: next, sleep: { mode: 'off' } });
+  setSleep({ mode: 'off' });
+  set({ book: next });
   const { chapter } = chapterAt(next.chapters, startAtMs);
   await player.load(
     audio.tracks,
@@ -256,9 +363,26 @@ export async function playBook(
       rate: savedRate,
       renew: async () => {
         const [{ tracks }, cover] = await links();
-        if (store.book?.editionId === edition.id)
-          set({ book: { ...store.book, artworkUrl: cover } });
+        if (stillLoaded() && store.book) set({ book: { ...store.book, artworkUrl: cover } });
         return { tracks, artworkUrl: cover };
+      },
+      beforeReconnect: async (since, isCurrent) => {
+        const stillHere = () => stillLoaded() && isCurrent();
+        const newer = (p: Progress | null | undefined) => {
+          if (!p || !isNewer(edition.id, p, since)) return;
+          pending.delete(edition.id);
+          const ms = p.locator.audioMs ?? Math.round(p.fraction * next.durationMs);
+          lastSavedMs = ms;
+          return ms;
+        };
+        await sending.get(edition.id)?.catch(() => {});
+        if (!stillHere()) return;
+        const remote = await c.progress(edition.id);
+        if (!stillHere()) return;
+        const elsewhere = newer(remote);
+        if (elsewhere !== undefined) return elsewhere;
+        const saved = await save(player.getState(), true, true);
+        if (stillHere()) return newer(saved);
       },
     },
   );
@@ -271,12 +395,36 @@ export function setRate(rate: number) {
 }
 
 export function setSleep(sleep: SleepTimer) {
+  clearTimeout(sleepTimer);
+  sleepChapterEnd =
+    sleep.mode === 'chapter'
+      ? chapterAt(store.book?.chapters ?? [], player.getState().positionMs).chapter?.endMs
+      : undefined;
   set({ sleep });
+  if (sleep.mode === 'minutes')
+    sleepTimer = setTimeout(pauseForSleep, Math.max(0, sleep.endsAt - Date.now()));
 }
 
-/** Stop and forget (sign-out, book deleted). */
+function pauseForSleep() {
+  setSleep({ mode: 'off' });
+  player.pause();
+}
+
+/** Stop playback. A normal close leaves a failed save queued for this sign-in. */
 export async function stopPlayback(saveFirst = true) {
-  if (saveFirst) await save(player.getState(), false);
+  playbackLoad++;
+  const finalSave = saveFirst ? save(player.getState(), true, true).catch(() => {}) : undefined;
+  if (!saveFirst) {
+    account++;
+    clearTimeout(saveRetry);
+    saveRetry = undefined;
+    pending.clear();
+    sending.clear();
+    accepted.clear();
+    client = null;
+  }
+  setSleep({ mode: 'off' });
+  set({ book: null });
   player.unload();
-  set({ book: null, sleep: { mode: 'off' } });
+  await finalSave;
 }

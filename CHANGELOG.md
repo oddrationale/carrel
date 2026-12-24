@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/oddrationale/carrel/compare/v0.7.0...v0.8.0) (2026-12-24)
+
+
+### New
+
+* **android:** Load All books a page at a time ([#151](https://github.com/oddrationale/carrel/issues/151)) ([aff3dbe](https://github.com/oddrationale/carrel/commit/aff3dbe80b5f81b638a2b247fd227f9a78317c2c))
+
+
+### Faster
+
+* Adding ebooks with covers is more than twice as fast ([#153](https://github.com/oddrationale/carrel/issues/153)) ([d4f31a4](https://github.com/oddrationale/carrel/commit/d4f31a414b5ab72c806618bceab3d0b1cb31d665))
+
 ## [0.7.0](https://github.com/oddrationale/carrel/compare/v0.6.0...v0.7.0) (2026-12-24)
 
 

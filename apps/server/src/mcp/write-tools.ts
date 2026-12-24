@@ -435,11 +435,13 @@ export function registerWriteTools(env: ToolEnv) {
       description:
         'Save something you wrote about a book (a summary, chapter notes, a study guide) as Markdown, so the user can read it in the app. ' +
         'Say which chapters it covers: the app hides notes about chapters the reader hasn’t reached. ' +
-        'To redo notes, send their item_id with the new text: the old version is kept, and the user can go back to it. ' +
+        'To redo notes, send only their item_id and the new text, without the book and chapters: the old version is kept, and the user can go back to it. ' +
         'When the user shares them with others, those get the new version, so then nothing is saved at first: call it without a code before you ask the user, and the answer is what to show them.',
       input: z.object({
-        book_id: anId.optional().describe('The book, for new notes'),
-        item_id: anId.optional().describe('Notes to redo, from get_book'),
+        book_id: anId.optional().describe('For new notes only'),
+        item_id: anId
+          .optional()
+          .describe('For notes to redo, instead of book_id, kind and chapters'),
         kind: CreateDerivedRequest.shape.kind
           .optional()
           .describe('summary, chapter_notes, study_guide or another short name in lower_case'),

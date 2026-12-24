@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   ChevronDown,
   ChevronLeft,
@@ -23,8 +23,8 @@ import {
   type SearchHit,
 } from '@carrel/reader';
 import { readOnFrom, type BookDetail, type Progress } from '@carrel/shared';
-import { api, errorMessage, qk } from '../lib/api';
-import { readerRoute } from '../router';
+import { api, ApiError, errorMessage, qk } from '../lib/api';
+import { readerRoute, type ReaderSearch } from '../router';
 import { usePref } from '../lib/prefs';
 import { useIsDark } from '../lib/theme';
 import { isIOS, setStatusBarColor } from '../lib/ios';
@@ -67,12 +67,46 @@ const SIZES = [14, 16, 18, 20, 22, 24, 26, 28];
 
 type Panel = null | 'toc' | 'search' | 'text';
 
+function progressOptions(editionId: string) {
+  return {
+    queryKey: qk.progress(editionId),
+    queryFn: () =>
+      api.progress(editionId).catch((err: unknown) => {
+        if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old') return null;
+        throw err;
+      }),
+    staleTime: 0,
+    gcTime: 0,
+  };
+}
+
+function linkedPlace({ cfi, href, fraction }: ReaderSearch) {
+  return cfi || href || fraction != null ? { cfi, href, fraction } : undefined;
+}
+
+function fromBookCache(qc: QueryClient, editionId: string) {
+  for (const [key, book] of qc.getQueriesData<BookDetail>({ queryKey: ['library', 'book'] })) {
+    const edition = book?.editions.find((e) => e.id === editionId);
+    const state = qc.getQueryState(key);
+    if (
+      book &&
+      edition &&
+      state &&
+      !state.isInvalidated &&
+      Date.now() - state.dataUpdatedAt < 15_000
+    )
+      return { ...edition, bookId: book.id };
+  }
+}
+
 export function ReaderPage() {
   const { editionId } = useParams({ from: '/authed/read/$editionId' });
   const search = readerRoute.useSearch();
+  const qc = useQueryClient();
   const edition = useQuery({
     queryKey: qk.edition(editionId),
     queryFn: () => api.edition(editionId),
+    initialData: () => fromBookCache(qc, editionId),
   });
   const bookId = edition.data?.bookId;
   const book = useQuery({
@@ -82,25 +116,36 @@ export function ReaderPage() {
   });
   // The saved place is read once per open (fresh), so a reload restores exactly where we left off.
   const saved = useQuery({
-    queryKey: qk.progress(editionId),
-    queryFn: () => api.progress(editionId),
-    staleTime: 0,
-    gcTime: 0,
+    ...progressOptions(editionId),
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 
-  if (edition.isError) {
+  const placeFailed = !linkedPlace(search) && saved.isLoadingError;
+  if (edition.isLoadingError || placeFailed) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
         <p className="text-title">This book couldn’t be opened</p>
-        <p className="muted">{errorMessage(edition.error)}</p>
-        <Link to="/" search={{}} className="btn btn-primary">
+        <p className="muted">
+          {placeFailed ? 'Your saved place couldn’t be loaded.' : errorMessage(edition.error)}
+        </p>
+        {placeFailed && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void saved.refetch()}
+            disabled={saved.isFetching}
+          >
+            Try again
+          </button>
+        )}
+        <Link to="/" search={{}} className={placeFailed ? 'btn' : 'btn btn-primary'}>
           Go to Library
         </Link>
       </div>
     );
   }
-  if (!edition.data || saved.isPending) return <ReaderFrame loading />;
+  if (!edition.data) return <ReaderFrame loading />;
   const file =
     edition.data.files.find((f) => /epub/.test(f.mime) || f.name.toLowerCase().endsWith('.epub')) ??
     edition.data.files[0];
@@ -113,6 +158,7 @@ export function ReaderPage() {
       book={book.data}
       fileUrl={file.url}
       saved={saved.data ?? null}
+      waitingForPlace={saved.isPending}
       search={search}
     />
   );
@@ -133,6 +179,7 @@ function ReaderView({
   book,
   fileUrl,
   saved,
+  waitingForPlace,
   search,
 }: {
   editionId: string;
@@ -141,7 +188,8 @@ function ReaderView({
   book?: BookDetail;
   fileUrl: string;
   saved: Progress | null;
-  search: { href?: string; q?: string; cfi?: string; fraction?: number; along?: 1 };
+  waitingForPlace: boolean;
+  search: ReaderSearch;
 }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -274,18 +322,18 @@ function ReaderView({
     const el = host.current;
     if (!el) return;
     const hit = search.href && search.q ? { href: search.href, q: search.q } : null;
-    const explicit = search.cfi || search.href || search.fraction != null;
-    const start = hit
-      ? { href: hit.href }
-      : explicit
-        ? { cfi: search.cfi, href: search.href, fraction: search.fraction }
-        : saved?.locator
-          ? { cfi: saved.locator.cfi, href: saved.locator.href, fraction: saved.locator.fraction }
-          : null;
+    const target = hit ? { href: hit.href } : linkedPlace(search);
+    const start =
+      target ??
+      (waitingForPlace
+        ? qc
+            .fetchQuery({ ...progressOptions(editionId), staleTime: Infinity })
+            .then((progress) => progress?.locator ?? null)
+        : (saved?.locator ?? null));
     // A search hit or citation is a visit: the saved place stays until they read on from it.
-    let visiting = !!hit;
+    let visiting = !!target;
     let visited: number | null = null;
-    saveAfter.current = hit ? Number.POSITIVE_INFINITY : 0;
+    saveAfter.current = target ? Number.POSITIVE_INFINITY : 0;
     setFromHit(!!hit);
     const r = createReader(el, {
       bookUrl: fileUrl,
@@ -336,7 +384,7 @@ function ReaderView({
           window.setTimeout(() => {
             saveAfter.current = Date.now();
           }, 1200);
-        }
+        } else if (target) saveAfter.current = Date.now();
       })
       .catch((err: Error) => setError(err?.message || 'The book couldn’t be opened.'));
     return () => {

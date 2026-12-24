@@ -16,6 +16,7 @@ const tests = [
   'fixed',
   'hostile',
   'loading',
+  'fonts',
 ];
 const testTasks = Object.fromEntries(
   tests.map((name) => [

@@ -63,9 +63,15 @@ export const SIDE_PADDING = 24;
 export const maxInlineSizeFor = (fontSize: number) => Math.round(fontSize * 36 + SIDE_PADDING * 2);
 
 export const fontUrls = {
-  roman: new URL('../fonts/Literata.woff2', import.meta.url).href,
-  italic: new URL('../fonts/Literata-Italic.woff2', import.meta.url).href,
+  roman: new URL('../fonts/Literata-Latin.woff2', import.meta.url).href,
+  italic: new URL('../fonts/Literata-Latin-Italic.woff2', import.meta.url).href,
+  extendedRoman: new URL('../fonts/Literata-Extended.woff2', import.meta.url).href,
+  extendedItalic: new URL('../fonts/Literata-Extended-Italic.woff2', import.meta.url).href,
 };
+
+const LATIN = 'U+0-FF,U+300-36F,U+2000-206F,U+20AC,U+2122,U+2212,U+2215,U+FEFF,U+FFFD';
+const EXTENDED =
+  'U+100-2FF,U+370-1FFF,U+2070-20AB,U+20AD-2121,U+2123-2211,U+2213-2214,U+2216-FEFE,U+FF00-FFFC,U+FFFE-10FFFF';
 
 const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
@@ -83,12 +89,26 @@ export function bookCss(
 @font-face {
   font-family: "Carrel Literata";
   src: url("${fontUrls.roman}") format("woff2");
-  font-weight: 200 900; font-style: normal; font-display: block;
+  font-weight: 200 900; font-style: normal; font-display: swap;
+  unicode-range: ${LATIN};
 }
 @font-face {
   font-family: "Carrel Literata";
   src: url("${fontUrls.italic}") format("woff2");
-  font-weight: 200 900; font-style: italic; font-display: block;
+  font-weight: 200 900; font-style: italic; font-display: swap;
+  unicode-range: ${LATIN};
+}
+@font-face {
+  font-family: "Carrel Literata";
+  src: url("${fontUrls.extendedRoman}") format("woff2");
+  font-weight: 200 900; font-style: normal; font-display: swap;
+  unicode-range: ${EXTENDED};
+}
+@font-face {
+  font-family: "Carrel Literata";
+  src: url("${fontUrls.extendedItalic}") format("woff2");
+  font-weight: 200 900; font-style: italic; font-display: swap;
+  unicode-range: ${EXTENDED};
 }
 html {
   color-scheme: ${p.scheme};

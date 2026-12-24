@@ -255,16 +255,21 @@ class AudioEngine {
     opts: { startMs?: number; book?: BookDetail },
     token: number,
   ) {
-    const edition = await api.edition(editionId);
-    const [audio, book, progress] = await Promise.all([
+    const knownBook = opts.book;
+    const knownEdition = knownBook?.editions.find((e) => e.id === editionId);
+    const loadEdition =
+      knownBook && knownEdition
+        ? Promise.resolve({ ...knownEdition, bookId: knownBook.id })
+        : api.edition(editionId);
+    const [edition, audio, book, progress] = await Promise.all([
+      loadEdition,
       api.audio(editionId),
-      opts.book ??
-        (edition.bookId
-          ? queryClient.fetchQuery({
-              queryKey: qk.book(edition.bookId),
-              queryFn: () => api.book(edition.bookId!),
-            })
-          : null),
+      knownBook ??
+        loadEdition.then(({ bookId }) =>
+          bookId
+            ? queryClient.fetchQuery({ queryKey: qk.book(bookId), queryFn: () => api.book(bookId) })
+            : null,
+        ),
       opts.startMs == null ? api.progress(editionId).catch(() => null) : Promise.resolve(null),
     ]);
     if (token !== this.loadToken) return;

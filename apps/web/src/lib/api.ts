@@ -24,16 +24,23 @@ export const pageIsOld = (() => {
   };
 })();
 
-/** Same-origin client; the httpOnly `carrel_session` cookie carries auth. */
-export const api = createClient({
+const sameOrigin = {
   baseUrl: '',
-  credentials: 'include',
-  onUnauthorized: () => onUnauthorized?.(),
+  credentials: 'include' as const,
   onTooOld: () => pageIsOld.set(),
-  onServerLevel: (level) => {
+  onServerLevel: (level: number) => {
     if (level > API_LEVEL) pageIsOld.set();
   },
+};
+
+/** Same-origin client; the httpOnly `carrel_session` cookie carries auth. */
+export const api = createClient({
+  ...sameOrigin,
+  onUnauthorized: () => onUnauthorized?.(),
 });
+
+/** A route checking a session or warming data decides for itself what a failure means. */
+export const routeApi = createClient(sameOrigin);
 
 export { ApiError };
 

@@ -1,5 +1,6 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { bodyLimit } from 'hono/body-limit';
+import { compress } from 'hono/compress';
 import { secureHeaders } from 'hono/secure-headers';
 import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
@@ -37,6 +38,20 @@ export function createApp(ctx: AppCtx) {
   ctx.streams ??= new OpenStreams(ctx);
   if (ctx.config.mail) ctx.mailer ??= new Mailer(ctx.config.mail);
   const inUse = new RecentAddresses();
+
+  // Stream and media endpoints keep their original bytes and validators. On static text,
+  // let the 200 and 304 carry the same Vary header, even for small assets.
+  const compression = compress({
+    threshold: 0,
+    contentTypeFilter:
+      /^(?:application\/(?:json|manifest\+json|javascript)|text\/(?:html|css|javascript))(?:;|$)/i,
+  });
+  app.use('*', (c, next) =>
+    c.req.header('range') ||
+    /^\/(?:mcp|api\/v1\/(?:events|files\/[^/]+|books\/[^/]+\/cover))$/.test(c.req.path)
+      ? next()
+      : compression(c, next),
+  );
 
   // Runs outside secureHeaders, so these win.
   app.use('*', async (c, next) => {

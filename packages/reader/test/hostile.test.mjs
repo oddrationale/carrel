@@ -71,7 +71,7 @@ function silence() {
   return wav;
 }
 
-const FONT = 'Literata-Italic.woff2';
+const FONT = 'Literata-Latin-Italic.woff2';
 const PICTURE =
   '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>';
 

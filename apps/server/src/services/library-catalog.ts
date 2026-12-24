@@ -28,8 +28,10 @@ async function readCatalog(now: PersonCtx): Promise<LibraryCatalog> {
     from books b join book_authors ba on ba.book_id = b.id join authors a on a.id = ba.author_id
     where ${inLibrary(now, 'b')} order by b.id, ba.position`;
   const files = await sql<{ id: string; tag: string }[]>`
-    select b.id, left(md5(string_agg(e.id::text, ' ' order by e.id)), 8) as tag
+    select b.id, left(md5(string_agg(concat_ws(' ', e.id, e.version, f.all_of_it), ' ' order by e.id)), 8) as tag
     from books b join editions e on e.book_id = b.id
+      left join (select edition_id, string_agg(id || ':' || size_bytes, ' ' order by id) as all_of_it
+        from files where replaced_at is null group by edition_id) f on f.edition_id = e.id
     where ${inLibrary(now, 'b')} and ${showsEdition(now, 'e')} group by b.id`;
   const shelves = await listShelves(now);
   const places = await sql<{ shelf: string; ids: string[] }[]>`

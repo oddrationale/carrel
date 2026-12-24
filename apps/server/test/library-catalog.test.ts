@@ -26,6 +26,7 @@ import {
   third,
   thirdLibrary,
 } from './access-world.js';
+import { sound } from './full-library.js';
 import { addTo, gather, place, type Added } from './added-world.js';
 
 beforeAll(() => startWorld('catalog'));
@@ -81,10 +82,16 @@ async function catalogOf(name: Name) {
   }
   for (const b of catalog.books) {
     const { editions } = await as('GET', `/books/${b.id}`);
-    const files = editions.map((e: any) => e.id).sort();
-    expect(b.filesTag).toBe(
-      files.length ? createHash('md5').update(files.join(' ')).digest('hex').slice(0, 8) : '',
-    );
+    // What the book's page says of each: which one, its version, and its files with their sizes.
+    const files = editions
+      .map((e: any) =>
+        [e.id, e.version ?? 1, ...e.files.map((f: any) => `${f.id}:${f.sizeBytes}`).sort()].join(
+          ' ',
+        ),
+      )
+      .sort();
+    const tag = createHash('md5').update(files.join(' ')).digest('hex').slice(0, 8);
+    expect(b.filesTag).toBe(files.length ? tag : '');
   }
   return { ...a, catalog };
 }
@@ -212,6 +219,17 @@ describe('with a book that three people have things on', () => {
       () => asOther('PUT', `/editions/${had.copy}/sharing`, { shared: true }),
       ['owner', 'third'],
     );
+  });
+
+  it('has another tag when a file has a new part, or a newer one', async () => {
+    const upload = (word: string) =>
+      asOther('POST', `/uploads?name=${word}.mp3`, sound(ctx.config.workDir, word));
+    const part = async (word: string, more = {}) =>
+      asOther('POST', `/editions/${had.audio}/segments`, {
+        segments: [{ upload: (await upload(word)).id, ...more }],
+      });
+    await changes('a new part', () => part('Two'), NAMES);
+    await changes('instead of it', () => part('Better', { replace: 1 }), NAMES);
   });
 
   it('stays the same for others when study material is written, shared or hidden', async () => {

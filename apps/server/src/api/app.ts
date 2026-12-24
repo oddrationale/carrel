@@ -89,7 +89,7 @@ export function createApp(ctx: AppCtx) {
       cors({
         origin: ctx.config.corsOrigins,
         credentials: true,
-        exposeHeaders: [API_LEVEL_HEADER, SERVER_TIME_HEADER],
+        exposeHeaders: [API_LEVEL_HEADER, SERVER_TIME_HEADER, 'ETag'],
       }),
     );
   }

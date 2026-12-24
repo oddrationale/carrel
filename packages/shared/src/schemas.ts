@@ -1033,8 +1033,8 @@ export const CatalogBook = BookSummary.omit({ progress: true }).extend({
   /** What it goes by in a list by author: the first author's name, last name first. Absent without authors. */
   authorSort: z.string().optional(),
   /**
-   * Another one as soon as the person sees other files of the book, also when it looks the same in a list. For a phone
-   * that keeps some of them: it then asks for the book itself.
+   * Another one as soon as the person sees other files of the book, or a newer version of one, also when it looks the
+   * same in a list. For a phone that keeps some of them: it then asks for the book itself.
    */
   filesTag: z.string(),
 });

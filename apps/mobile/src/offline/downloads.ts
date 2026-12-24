@@ -1,20 +1,25 @@
 import type { AudioResponse, BookDetail, Edition } from '@carrel/client';
 
 import { bytes } from '../lib/format';
-import { placesOf, readSafely, writeSafely, type Disk } from './disk';
+import { closable, type Disk } from './disk';
+import { SmallFile } from './small-file';
 
 /**
- * The books on this phone. Each has a folder with its files and `book.json`, which says what belongs there:
+ * One person's books on this phone. Each has a folder with its files and an index (small-file.ts), which says
+ * what belongs there:
  *
- *   books/<person>/<book>/book.json            what the server said of the book, and the copies of its editions
+ *   books/<person>/<book>/book.<n>.json        what the server said of the book, and the copies of its editions
  *   books/<person>/<book>/<file>-<version>.…   a whole file: its size and checksum are right
  *   books/<person>/<book>/….part               one that is on its way; it goes on from there
  *
  * A file gets its name only once it is whole, so whether a copy is complete can always be seen from the files.
  *
  * Nothing goes from the phone, or is replaced, because of an error, a doubt or a full phone. It goes when the
- * person says so, or when Carrel itself says that this very thing isn't there for them any more.
- * Nothing here knows about Expo or React: phone.ts does.
+ * person says so, or when Carrel itself says that this very thing isn't there for them any more. So the index
+ * names what is to go (`trash`), and nothing else is ever removed. A whole file that no index knows is taken in.
+ *
+ * This belongs to the person it was opened for, until it is closed. Whatever is still going on then changes
+ * nothing any more. Nothing here knows about Expo or React: phone.ts and index.ts do.
  */
 export interface CopyFile {
   id: string;
@@ -44,6 +49,10 @@ interface BookRecord {
   /** `of`: the address it is from, which changes with the cover. */
   cover?: { file: string; of: string };
   editions: Record<string, Kept>;
+  /** Files that aren't needed any more. They go as soon as this is written, and the book isn't open. */
+  trash?: string[];
+  /** The whole book is to go. */
+  removed?: true;
 }
 
 /** `waiting`: for a connection. It goes on by itself. */
@@ -75,11 +84,13 @@ export interface Remote {
     onProgress: () => void;
     signal: AbortSignal;
   }): Promise<void>;
-  cover(url: string, to: string): Promise<void>;
+  cover(url: string): Promise<Uint8Array>;
 }
 
 export interface DownloadsOptions {
   disk: Disk;
+  /** Nobody: there is nothing, and it stays that way. */
+  person: string | null;
   /** `gone`: Carrel says that it isn't there (any more) for this person. `ended`: they have to sign in again. */
   why: (error: unknown) => 'gone' | 'ended' | 'connection';
   /** Called with every answer about a book. */
@@ -88,9 +99,8 @@ export interface DownloadsOptions {
 }
 
 const ROOT = 'books';
-const INDEX = 'book.json';
-/** What the index becomes when the book is removed: the rest of the folder can go, also at the next start. */
-const REMOVED = 'removed';
+/** The index before it had numbers. */
+const OLD_INDEX = ['book.json.new', 'book.json', 'book.json.old'];
 /** Room to leave on the phone, so that it goes on working. */
 const SPARE_BYTES = 100 * 1024 * 1024;
 const RETRY_MS = 5_000;
@@ -114,6 +124,10 @@ const stampOf = (e: Edition) =>
 const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '');
 /** Sixteen characters tell versions of one file apart. */
 const nameOf = (f: CopyFile) => `${safe(f.id)}-${safe(f.tag ?? '').slice(0, 16)}${f.ext}`;
+/** By its name on the phone. */
+const isFileOf = (fileId: string) => (name: string) => name.startsWith(`${safe(fileId)}-`);
+const isSameTag = (a: string | undefined, b: string) =>
+  a !== undefined && safe(a).slice(0, 16) === safe(b).slice(0, 16);
 const extOf = (name: string) => /\.[A-Za-z0-9]{1,8}$/.exec(name)?.[0].toLowerCase() ?? '';
 /** The start of the file's SHA-256, if that is what the server's ETag is. */
 const checksumOf = (tag: string) => /^[0-9a-f]{32}$/.exec(tag)?.[0];
@@ -126,14 +140,28 @@ const canBe = (ext: string, start: string) => {
   return true;
 };
 
+const isFull = (error: unknown) => /ENOSPC|no space left/i.test(String(error));
+
 export type Downloads = ReturnType<typeof createDownloads>;
 
-export function createDownloads({ disk, why, onBook, now = Date.now }: DownloadsOptions) {
-  let person: string | null = null;
-  let remote: Remote | null = null;
-  /** A new one for each sign-in: what was started before it has no say any more. */
-  let turn = {};
+export function createDownloads({
+  disk: storage,
+  person,
+  why,
+  onBook,
+  now = Date.now,
+}: DownloadsOptions) {
+  const access = closable(storage);
+  const { disk } = access;
+  if (person === null) access.close();
+  const root = `${ROOT}/${safe(person ?? '')}`;
+  /**
+   * The server, for one sign-in. Everything that waits for an answer holds the one it began with, and stops when
+   * that isn't this one any more.
+   */
+  let link: { from: Remote } | null = null;
   const books = new Map<string, BookRecord>();
+  const indexes = new Map<string, { file: SmallFile<BookRecord>; written: string | null }>();
   /** What is being fetched now. */
   let current: { editionId: string; stop: AbortController } | null = null;
   let waiting = false;
@@ -141,8 +169,10 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
   let pause = RETRY_MS;
   const problems = new Map<string, string>();
   const damaged = new Map<string, number>();
-  /** Open now. Their files stay until they are closed. */
+  /** By book: how often it is open now. Its files stay until it is closed. */
   const open = new Map<string, number>();
+  /** Books that were removed while they were open, as a whole or one edition. */
+  const leaving = new Set<string>();
   let refreshedAt = -Infinity;
   let refreshing = false;
   let refreshAgain = false;
@@ -151,7 +181,7 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
   const unsaved = new Set<string>();
   /** Folders with a book in them whose index can't be read. The server knows what it was. */
   const lost = new Set<string>();
-  let unread = false;
+  let unread = person !== null;
   let revision = 0;
   let coverRevision = 0;
   const listeners = new Set<() => void>();
@@ -164,8 +194,7 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     for (const tell of listeners) tell();
   };
 
-  const folderOf = (bookId: string) => `${ROOT}/${safe(person!)}/${safe(bookId)}`;
-  const recordOf = (bookId: string) => `${folderOf(bookId)}/${INDEX}`;
+  const folderOf = (bookId: string) => `${root}/${safe(bookId)}`;
   const pathOf = (bookId: string, f: CopyFile) => `${folderOf(bookId)}/${nameOf(f)}`;
   const isWhole = (bookId: string, f: CopyFile) =>
     f.tag !== undefined && disk.size(pathOf(bookId, f)) === f.size;
@@ -177,164 +206,253 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     return undefined;
   };
 
+  const indexOf = (bookId: string) => {
+    let index = indexes.get(bookId);
+    if (!index) {
+      const file = new SmallFile<BookRecord>(disk, `${folderOf(bookId)}/book`, OLD_INDEX);
+      indexes.set(bookId, (index = { file, written: null }));
+    }
+    return index;
+  };
+
+  const write = (record: BookRecord) => {
+    const { id } = record.book;
+    const index = indexOf(id);
+    const text = JSON.stringify(record);
+    unsaved.add(id);
+    if (index.written === text) return void unsaved.delete(id);
+    // (If it can't be read back, it may not be there after the next start.)
+    if (!index.file.write(record)) return;
+    index.written = text;
+    unsaved.delete(id);
+  };
+
   /** Returns whether it is written. If not, what is in memory counts until the app is closed. */
   const save = (record: BookRecord): boolean => {
-    const { id } = record.book;
     try {
-      writeSafely(disk, recordOf(id), record);
-      unsaved.delete(id);
-      return true;
+      write(record);
     } catch {
-      unsaved.add(id);
-      return false;
+      // `wake` tries again.
+    }
+    return !unsaved.has(record.book.id);
+  };
+
+  const list = (bookId: string): string[] => {
+    try {
+      return disk.list(folderOf(bookId));
+    } catch {
+      return [];
     }
   };
 
-  /**
-   * Takes away what no copy of the book needs, except while the book is open. Not before the index says so too,
-   * unless that needs the room (`now`).
-   */
-  const tidy = (record: BookRecord, now = false) => {
-    if (Object.keys(record.editions).some((id) => open.has(id))) return;
-    if (unsaved.has(record.book.id) && !now) return;
-    const needed = new Set(placesOf(INDEX));
-    if (record.cover) needed.add(record.cover.file);
+  const neededOf = (record: BookRecord) => {
+    const needed = new Set<string>(record.cover ? [record.cover.file] : []);
     for (const { now, next } of Object.values(record.editions))
-      for (const f of [...(now?.files ?? []), ...(next?.files ?? [])]) {
-        needed.add(nameOf(f));
-        needed.add(`${nameOf(f)}.part`);
+      for (const f of [...(now?.files ?? []), ...(next?.files ?? [])])
+        needed.add(nameOf(f)).add(`${nameOf(f)}.part`);
+    return needed;
+  };
+
+  /** Everything there is of these files, except what is needed. */
+  const discard = (record: BookRecord, fileIds: Iterable<string>, more: string[] = []) => {
+    const names = [...list(record.book.id), ...more];
+    const needed = neededOf(record);
+    const trash = new Set(record.trash);
+    for (const id of fileIds)
+      for (const name of names.filter(isFileOf(id))) if (!needed.has(name)) trash.add(name);
+    record.trash = [...trash];
+  };
+
+  /** `anyway`: also when the index can't be written, which may need the room. Only if the person said so. */
+  const emptyTrash = (record: BookRecord, anyway = false) => {
+    const { id } = record.book;
+    if (!record.trash?.length || open.has(id) || (!anyway && unsaved.has(id))) return;
+    const needed = neededOf(record);
+    record.trash = record.trash.filter((name) => {
+      if (needed.has(name)) return false;
+      try {
+        disk.remove(`${folderOf(id)}/${name}`);
+        return false;
+      } catch {
+        // The next time.
+        return true;
       }
-    // What an edition needs isn't known until the server was asked. Until then all of its files can be of use.
-    const maybe = Object.entries(record.editions)
-      .filter(([, { next }]) => next && !next.files)
-      .flatMap(([id]) => record.book.editions.find((e) => e.id === id)?.files ?? [])
-      .map((f) => `${safe(f.id)}-`);
-    const folder = folderOf(record.book.id);
-    try {
-      for (const name of disk.list(folder))
-        if (!needed.has(name) && !maybe.some((start) => name.startsWith(start)))
-          disk.remove(`${folder}/${name}`);
-    } catch {
-      // The next start tries again.
-    }
+    });
   };
 
-  const dropBook = (bookId: string) => {
-    const record = books.get(bookId);
-    if (!record) return;
+  const clear = (bookId: string) => {
+    clearFolder(disk, folderOf(bookId), indexOf(bookId).file);
+    indexes.delete(bookId);
+  };
+
+  const dropBook = (record: BookRecord) => {
+    const { id } = record.book;
     coverRevision++;
-    books.delete(bookId);
-    unsaved.delete(bookId);
-    const folder = folderOf(bookId);
+    books.delete(id);
+    record.removed = true;
+    save(record);
+    unsaved.delete(id);
+    if (open.has(id)) return void leaving.add(id);
     try {
-      // First what says that it is there: if the app ends now, the next start takes away the rest.
-      const index = placesOf(recordOf(bookId)).find((path) => disk.size(path) !== null);
-      if (index) disk.move(index, `${folder}/${REMOVED}`);
-      if (!Object.keys(record.editions).some((id) => open.has(id))) disk.remove(folder);
+      clear(id);
     } catch {
-      // The next start tries again.
+      // The next start goes on with it.
     }
   };
 
+  /** The person said so, or Carrel doesn't have it for them any more. */
   const dropEdition = (record: BookRecord, editionId: string) => {
     if (current?.editionId === editionId) current.stop.abort();
     problems.delete(editionId);
-    if (Object.keys(record.editions).every((id) => id === editionId)) {
-      dropBook(record.book.id);
-    } else {
-      delete record.editions[editionId];
-      // On a full phone there is only room for the index once the file has gone.
-      if (!save(record)) {
-        tidy(record, true);
-        save(record);
-      }
-      tidy(record);
-    }
+    const { now, next } = record.editions[editionId]!;
+    const files = [...(now?.files ?? []), ...(next?.files ?? [])];
+    const listed = record.book.editions.find((e) => e.id === editionId)?.files ?? [];
+    delete record.editions[editionId];
+    if (!Object.keys(record.editions).length) return dropBook(record);
+    discard(
+      record,
+      [...files, ...listed].map((f) => f.id),
+      files.map(nameOf),
+    );
+    // On a full phone there is only room for the index once the files have gone.
+    const saved = save(record);
+    if (open.has(record.book.id)) return void leaving.add(record.book.id);
+    emptyTrash(record, true);
+    if (!saved) save(record);
   };
 
-  /** Reads what is on the phone, and takes away what a removal has left. Never fails: the app has to start. */
+  /** Reads what is on the phone. Never fails: the app has to start. */
   const load = () => {
     coverRevision++;
-    books.clear();
-    unsaved.clear();
-    lost.clear();
-    unread = false;
-    const mine = `${ROOT}/${safe(person!)}`;
-    try {
-      for (const id of disk.list(mine)) loadBook(id, `${mine}/${id}`);
-    } catch {
-      unread = true;
+    // (A second time: a phone can be busy for a moment.)
+    for (let tries = 0; tries < 2 && (unread || lost.size); tries++) {
+      try {
+        for (const id of disk.list(root)) if (!books.has(id)) loadBook(id);
+        unread = false;
+      } catch {
+        // `wake` tries again.
+      }
     }
   };
 
-  const loadBook = (id: string, folder: string) => {
+  const loadBook = (id: string) => {
+    lost.delete(id);
+    indexes.delete(id);
+    const { file } = indexOf(id);
     try {
-      if (disk.size(`${folder}/${REMOVED}`) !== null) return disk.remove(folder);
-      const record = readSafely<BookRecord>(disk, `${folder}/${INDEX}`);
+      const names = disk.list(folderOf(id));
+      const [record] = file.look();
       // (Written by a newer app: left alone.)
       if (record && record.version > 1) return;
-      if (record?.version !== 1 || !record.book?.id || !record.editions) {
-        if (disk.list(folder).length) lost.add(id);
+      if (record?.removed && !file.stale) {
+        books.delete(id);
+        try {
+          clear(id);
+        } catch {
+          // The next start goes on with it.
+        }
         return;
       }
-      books.set(record.book.id, record);
+      if (record?.version !== 1 || record.removed || !record.book?.id || !record.editions) {
+        if (names.length && !books.has(id)) lost.add(id);
+        return;
+      }
+      // There is a newer index, which can't be read now. By that one, what was trash can be needed again.
+      if (file.stale) record.trash = [];
+      else indexOf(id).written = JSON.stringify(record);
+      books.set(id, record);
       for (const [editionId, kept] of Object.entries(record.editions)) {
         // (Complete, but the app was ended before it could say so.)
-        if (isComplete(record.book.id, kept.next)) finish(record, editionId);
+        if (isComplete(id, kept.next)) {
+          if (file.stale) record.editions[editionId] = { now: kept.next };
+          else finish(record, editionId);
+        }
         // Something has taken a file away. It is fetched again.
-        else if (kept.now && !isComplete(record.book.id, kept.now)) {
+        else if (kept.now && !isComplete(id, kept.now)) {
           kept.next ??= kept.now;
           delete kept.now;
-          save(record);
         }
       }
-      tidy(record);
+      takeIn(record, names);
+      if (file.stale) return;
+      const covers = names.filter(
+        (name) => name.startsWith('cover-') && name !== record.cover?.file,
+      );
+      if (covers.length) record.trash = [...new Set([...(record.trash ?? []), ...covers])];
+      if (save(record)) emptyTrash(record);
     } catch {
       // It can't be read now. That says nothing about the book.
       if (!books.has(id)) lost.add(id);
     }
   };
 
-  /** The files of these books are there, but not what they are. The next download goes on from them. */
-  const findLost = async (from: Remote) => {
-    const mine = turn;
-    for (const id of lost) {
-      const folder = folderOf(id);
-      loadBook(id, folder);
-      if (books.has(id)) {
-        lost.delete(id);
-        continue;
-      }
+  /** A whole file that the index doesn't know. The next refresh compares it with the server's. */
+  const takeIn = (record: BookRecord, names: string[]) => {
+    const { id } = record.book;
+    for (const edition of record.book.editions) {
+      const f = edition.files[0];
+      if (edition.kind === 'audiobook' || !f || record.editions[edition.id]?.now) continue;
+      const ext = extOf(f.name);
+      const name = names.find(
+        (n) =>
+          isFileOf(f.id)(n) &&
+          n.endsWith(ext) &&
+          !n.endsWith('.part') &&
+          !record.trash?.includes(n) &&
+          disk.size(`${folderOf(id)}/${n}`) === f.sizeBytes &&
+          canBe(ext, disk.start(`${folderOf(id)}/${n}`, 1024)),
+      );
+      if (!name) continue;
+      const tag = name.slice(safe(f.id).length + 1, name.length - ext.length);
+      const found = { stamp: stampOf(edition), files: [{ id: f.id, size: f.sizeBytes, ext, tag }] };
+      const next = record.editions[edition.id]?.next;
+      record.editions[edition.id] = {
+        now: found,
+        ...(next && next.stamp !== found.stamp ? { next } : {}),
+      };
+    }
+  };
+
+  /** The files of these books are there, but not what they are. */
+  const findLost = async (mine: NonNullable<typeof link>) => {
+    // (Not `lost` itself: looking at one takes it out, and can put it back.)
+    const ids = [...lost];
+    for (const id of ids) {
+      loadBook(id);
+      if (!lost.has(id)) continue;
       let book: BookDetail;
       try {
-        book = await from.book(id);
+        book = await mine.from.book(id);
       } catch (error) {
+        if (link !== mine) return;
         if (why(error) !== 'gone') throw error;
-        if (mine !== turn) return;
+        // Carrel says that it isn't there for them any more.
         lost.delete(id);
-        if (!books.has(id)) disk.remove(folder);
+        clear(id);
         continue;
       }
-      if (mine !== turn) return;
-      lost.delete(id);
-      if (books.has(id) || book?.id !== id || !Array.isArray(book.editions)) continue;
-      const names = disk.list(folder);
-      const editions: BookRecord['editions'] = {};
+      if (link !== mine) return;
+      if (!lost.has(id) || books.has(id) || !isBook(book, id)) continue;
+      const names = disk.list(folderOf(id));
+      const record: BookRecord = { version: 1, book, editions: {} };
+      takeIn(record, names);
+      // (The rest of it is still missing, or what an audiobook's parts are. What is there isn't fetched again.)
       for (const e of book.editions)
-        if (e.files.some((f) => names.some((name) => name.startsWith(`${safe(f.id)}-`))))
-          editions[e.id] = { next: { stamp: stampOf(e), files: null } };
-      if (!Object.keys(editions).length) continue;
-      const record: BookRecord = { version: 1, book, editions };
+        if (!record.editions[e.id] && e.files.some((f) => names.some(isFileOf(f.id))))
+          record.editions[e.id] = { next: { stamp: stampOf(e), files: null } };
+      if (!Object.keys(record.editions).length) continue;
+      lost.delete(id);
       books.set(id, record);
       save(record);
     }
   };
 
   const finish = (record: BookRecord, editionId: string) => {
-    const kept = record.editions[editionId]!;
-    record.editions[editionId] = { now: kept.next! };
-    save(record);
-    tidy(record);
+    const { now, next } = record.editions[editionId]!;
+    record.editions[editionId] = { now: next! };
+    const old = now?.files ?? [];
+    discard(record, new Set([...old, ...next!.files!].map((f) => f.id)), old.map(nameOf));
+    if (save(record)) emptyTrash(record);
   };
 
   const plan = async (record: BookRecord, editionId: string, from: Remote): Promise<Copy> => {
@@ -389,10 +507,10 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     const listed = sizeOf(record, f.id);
     if (replaces && listed && size !== null && size !== listed) throw new Doubt();
     if (f.tag !== tag || (size !== null && size !== f.size)) {
-      if (f.tag !== undefined && f.tag !== tag) disk.remove(`${pathOf(bookId, f)}.part`);
+      if (f.tag !== undefined && !isSameTag(f.tag, tag)) disk.remove(`${pathOf(bookId, f)}.part`);
       f.tag = tag;
       if (size !== null) f.size = size;
-      if (!save(record)) throw new Problem(FULL);
+      write(record);
       if (isWhole(bookId, f)) return;
     }
     const part = `${pathOf(bookId, f)}.part`;
@@ -453,7 +571,7 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
         const next = await plan(record, editionId, from);
         if (!here()) return;
         kept.next = next;
-        if (!save(record)) throw new Problem(FULL);
+        write(record);
       }
       const copy = kept.next!;
       for (const f of copy.files!) {
@@ -472,11 +590,9 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
         // The next refresh looks again.
         delete record.editions[editionId]?.next;
         save(record);
-        tidy(record);
       } else if (error instanceof Problem) problems.set(editionId, error.message);
       // (The phone filled up while it was written.)
-      else if (/ENOSPC|no space left/i.test(String(error)) || disk.free() < SPARE_BYTES / 4)
-        problems.set(editionId, FULL);
+      else if (isFull(error) || disk.free() < SPARE_BYTES / 4) problems.set(editionId, FULL);
       else throw error;
     } finally {
       if (current === mine) current = null;
@@ -493,24 +609,25 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
 
   let running: object | null = null;
   const run = async () => {
-    const mine = turn;
-    if (running === mine || !remote) return;
+    const mine = link;
+    if (!mine || running === mine) return;
     running = mine;
     try {
-      for (let next = upNext(); next && remote; next = upNext()) {
+      for (let next = upNext(); next; next = upNext()) {
         const { record, id } = next;
         try {
-          await getEdition(record, id, remote);
-          if (mine !== turn) return;
+          await getEdition(record, id, mine.from);
+          if (link !== mine) return;
           pause = RETRY_MS;
           waiting = false;
         } catch (error) {
-          if (mine !== turn) return;
+          if (link !== mine) return;
           const reason = why(error);
           if (reason === 'gone') {
             // Its files have changed, or it isn't there for this person any more. The server knows.
-            if (await check(record, id)) continue;
-            if (mine !== turn) return;
+            const answered = await check(record, mine, id);
+            if (link !== mine) return;
+            if (answered) continue;
           }
           waiting = true;
           changed();
@@ -535,15 +652,18 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
   const getCover = async (record: BookRecord, from: Remote) => {
     const of = record.book.coverUrl;
     if (!of || record.cover?.of === of) return;
-    const file = `cover-${now().toString(36)}`;
-    const mine = turn;
+    const { id } = record.book;
+    const mine = link;
     try {
-      await from.cover(of, `${folderOf(record.book.id)}/${file}`);
-      if (mine !== turn || books.get(record.book.id) !== record) return;
+      const image = await from.cover(of);
+      if (link !== mine || books.get(id) !== record) return;
+      const file = `cover-${now().toString(36)}`;
+      const old = record.cover?.file;
+      disk.write(`${folderOf(id)}/${file}`, image);
       record.cover = { file, of };
+      if (old && old !== file) record.trash = [...(record.trash ?? []), old];
       coverRevision++;
-      save(record);
-      tidy(record);
+      if (save(record)) emptyTrash(record);
       changed();
     } catch {
       // The book opens without one too.
@@ -552,9 +672,7 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
 
   /** What the server says about the book now. The copies on the phone follow. */
   const follow = (record: BookRecord, book: BookDetail) => {
-    // (The sign-in page of a hotel is an answer too.)
-    if (book?.id !== record.book.id || !Array.isArray(book.editions))
-      throw new Error('This isn’t Carrel’s answer.');
+    if (!isBook(book, record.book.id)) throw new Error('This isn’t Carrel’s answer.');
     record.book = book;
     for (const [id, kept] of Object.entries(record.editions)) {
       const edition = book.editions.find((e) => e.id === id);
@@ -569,8 +687,7 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
       kept.next = { stamp, files: null };
     }
     if (books.get(book.id) !== record) return;
-    save(record);
-    tidy(record);
+    if (save(record)) emptyTrash(record);
   };
 
   /** Whether the server has a newer version of what is on the phone. `follow` has looked at the book's details. */
@@ -593,7 +710,7 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     } else {
       const { id: fileId, ext, tag: old } = copy.files[0]!;
       const { tag, size } = await from.file(fileId);
-      if (!stillHere() || record.editions[editionId] !== kept || tag === old) return;
+      if (!stillHere() || record.editions[editionId] !== kept || isSameTag(old, tag)) return;
       const listed = sizeOf(record, fileId) ?? 0;
       // (Not what the server itself says that it has.)
       if (size !== null && size !== listed) return;
@@ -606,11 +723,14 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
    * Asks about one book. Returns whether the server answered. `failed`: the edition with a file that the server
    * didn't have.
    */
-  const check = async (record: BookRecord, failed?: string): Promise<boolean> => {
-    const from = remote!;
-    const mine = turn;
+  const check = async (
+    record: BookRecord,
+    mine: NonNullable<typeof link>,
+    failed?: string,
+  ): Promise<boolean> => {
+    const { from } = mine;
     const { id } = record.book;
-    const stillHere = () => mine === turn && books.get(id) === record;
+    const stillHere = () => link === mine && books.get(id) === record;
     try {
       const book = await from.book(id);
       if (!stillHere()) return true;
@@ -646,7 +766,7 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
   };
 
   const stopAll = () => {
-    turn = {};
+    link = null;
     current?.stop.abort();
     current = null;
     clearTimeout(retry);
@@ -655,13 +775,13 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     pause = RETRY_MS;
     clearTimeout(refreshLater);
     refreshLater = undefined;
-    remote = null;
     refreshing = false;
     refreshAgain = false;
   };
 
   const refresh = async (force = false) => {
-    if (!remote) return;
+    const mine = link;
+    if (!mine) return;
     // (The one that is going on can still fail.)
     if (refreshing) return void (refreshAgain = true);
     const wait = refreshedAt + REFRESH_MS - now();
@@ -672,17 +792,14 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
       }, wait);
       return;
     }
-    const mine = turn;
     refreshing = true;
     refreshAgain = false;
     try {
-      if (lost.size) await findLost(remote);
-      if (mine !== turn) return;
+      if (lost.size) await findLost(mine);
+      if (link !== mine) return;
       for (const record of books.values()) {
-        if (books.get(record.book.id) !== record) continue;
-        const answered = await check(record);
-        if (mine !== turn) return;
-        if (!answered) return;
+        const answered = await check(record, mine);
+        if (link !== mine || !answered) return;
       }
       refreshedAt = now();
       changed();
@@ -690,7 +807,7 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     } catch {
       // The server can't be reached. The next time.
     } finally {
-      if (mine === turn) {
+      if (link === mine) {
         refreshing = false;
         // (At once if this one failed, otherwise when it is time.)
         if (refreshAgain) void refresh();
@@ -703,10 +820,12 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     retry = undefined;
     pause = RETRY_MS;
     waiting = false;
-    if (person && unread) load();
-    for (const id of unsaved) {
-      const record = books.get(id);
-      if (record && save(record)) tidy(record);
+    if (access.closed) return;
+    if (unread || lost.size) load();
+    for (const [id, record] of books) {
+      // (Not while it is being changed.)
+      if (indexOf(id).file.stale && !(current && record.editions[current.editionId])) loadBook(id);
+      else if (unsaved.has(id) && save(record)) emptyTrash(record);
     }
     void run();
     void refresh();
@@ -735,7 +854,7 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
       ? 'problem'
       : current?.editionId === editionId
         ? 'running'
-        : waiting || !remote
+        : waiting || !link
           ? 'waiting'
           : 'queued';
     const total = files?.reduce((n, f) => n + f.size, 0) || edition?.sizeBytes || 0;
@@ -744,86 +863,37 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     return state;
   };
 
-  const othersFolders = () =>
-    disk
-      .list(ROOT)
-      .filter((name) => name !== safe(person ?? ''))
-      .map((name) => `${ROOT}/${name}`);
-
+  load();
   return {
-    /** What is on the phone for this person can be used from here on, with or without the server. */
-    signedIn(userId: string, from: Remote | null) {
+    /** The server can be asked from here on, or not any more: the books stay, and still open. */
+    connect(from: Remote | null) {
       stopAll();
-      if (person !== userId) {
-        person = userId;
-        problems.clear();
-        refreshedAt = -Infinity;
-        // (What anyone else has here stays, and isn't shown: they can have to sign in again.)
-        load();
-      }
-      remote = from;
+      if (access.closed) return;
+      link = from && { from };
       changed();
       void run();
       void refresh();
     },
-    /** The session has ended by itself. The books stay, and still open. */
-    ended() {
+    /** For good. */
+    close() {
       stopAll();
-      changed();
-    },
-    /** What others have on this phone, in bytes. Null: nothing. */
-    others(): number | null {
-      try {
-        const folders = othersFolders();
-        if (!folders.length) return null;
-        const paths = folders.flatMap((mine) =>
-          disk
-            .list(mine)
-            .flatMap((book) => disk.list(`${mine}/${book}`).map((f) => `${mine}/${book}/${f}`)),
-        );
-        return paths.reduce((n, path) => n + (disk.size(path) ?? 0), 0);
-      } catch {
-        return null;
-      }
-    },
-    removeOthers() {
-      for (const folder of othersFolders()) disk.remove(folder);
-      changed();
-    },
-    /** They have signed out: their books go from the phone. */
-    forget() {
-      stopAll();
-      const mine = person;
-      person = null;
-      coverRevision++;
-      books.clear();
-      problems.clear();
-      open.clear();
-      unsaved.clear();
-      lost.clear();
-      try {
-        if (mine) disk.remove(`${ROOT}/${safe(mine)}`);
-      } catch {
-        // Only they would see it, and could remove it then.
-      }
+      access.close();
       changed();
     },
     download(book: BookDetail, editionId: string) {
-      if (!person) return;
+      if (access.closed) return;
       const edition = book.editions.find((e) => e.id === editionId);
       if (!edition) return;
       problems.delete(editionId);
       const old = books.get(book.id);
       const record: BookRecord = old ?? { version: 1, book, editions: {} };
       const kept = record.editions[editionId];
-      if (!kept?.next && !isComplete(book.id, kept?.now))
+      if (!kept?.next && !kept?.now)
         record.editions[editionId] = { next: { stamp: stampOf(edition), files: null } };
-      try {
-        disk.remove(`${folderOf(book.id)}/${REMOVED}`);
-      } catch {
-        // Then it isn't there after the next start.
-      }
       lost.delete(book.id);
+      leaving.delete(book.id);
+      // What it had before, it has again.
+      if (!old) indexOf(book.id).file.look();
       // Not even this fits.
       if (!save(record)) problems.set(editionId, FULL);
       books.set(book.id, record);
@@ -845,10 +915,14 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
       if (!record || !kept?.now || !kept.next) return;
       if (current?.editionId === editionId) current.stop.abort();
       kept.now.stamp = kept.next.stamp;
+      const files = kept.next.files ?? [];
       delete kept.next;
       problems.delete(editionId);
-      save(record);
-      tidy(record);
+      discard(
+        record,
+        files.map((f) => f.id),
+      );
+      if (save(record)) emptyTrash(record);
       changed();
     },
     /** The connection may be back, or the app is on screen again. */
@@ -871,20 +945,24 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     },
     /** While a book is open its files stay, whatever happens. Returns how to say that it is closed. */
     hold(editionId: string) {
-      open.set(editionId, (open.get(editionId) ?? 0) + 1);
-      const bookId = bookOf(editionId)?.book.id;
-      const mine = person;
+      const id = bookOf(editionId)?.book.id;
+      if (!id) return () => {};
+      open.set(id, (open.get(id) ?? 0) + 1);
+      let held = true;
       return () => {
-        const left = (open.get(editionId) ?? 1) - 1;
-        if (left > 0) return void open.set(editionId, left);
-        open.delete(editionId);
-        if (!bookId || person !== mine) return;
-        const record = books.get(bookId);
+        if (!held) return;
+        held = false;
+        const left = open.get(id)! - 1;
+        if (left > 0) return void open.set(id, left);
+        open.delete(id);
+        const removed = leaving.delete(id);
+        const record = books.get(id);
+        if (record) return emptyTrash(record, removed);
+        if (!removed) return;
         try {
-          if (record) tidy(record);
-          else disk.remove(folderOf(bookId));
+          clear(id);
         } catch {
-          // The next start tries again.
+          // The next start goes on with it.
         }
       };
     },
@@ -920,9 +998,15 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     state(editionId: string): CopyState | null {
       const known = states.get(editionId);
       if (known !== undefined) return known;
-      const state = readState(editionId);
-      states.set(editionId, state);
-      return state;
+      try {
+        const state = readState(editionId);
+        states.set(editionId, state);
+        return state;
+      } catch {
+        // The phone can't say now how far it is.
+        const kept = bookOf(editionId)?.editions[editionId];
+        return kept ? { ready: !!kept.now, bytes: 0 } : null;
+      }
     },
     /** Whether anything is being fetched. */
     get busy() {
@@ -944,4 +1028,63 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
 
 function withoutAddresses(audio: AudioResponse): AudioResponse {
   return { ...audio, tracks: audio.tracks.map((t) => ({ ...t, url: '' })) };
+}
+
+/** (The sign-in page of a hotel is an answer too.) */
+const isBook = (book: BookDetail | undefined, id: string) =>
+  book?.id === id && Array.isArray(book.editions);
+
+/** Who has books here, and how much room they take. */
+export function booksOnPhone(disk: Disk): { person: string; bytes: number }[] {
+  return disk.list(ROOT).flatMap((person) => {
+    const mine = `${ROOT}/${person}`;
+    const paths = disk
+      .list(mine)
+      .flatMap((book) => disk.list(`${mine}/${book}`).map((f) => `${mine}/${book}/${f}`));
+    if (!paths.length) return [];
+    return [{ person, bytes: paths.reduce((n, path) => n + (disk.size(path) ?? 0), 0) }];
+  });
+}
+
+/** The index goes last: until then it says that the rest is to go. */
+function clearFolder(disk: Disk, folder: string, index: SmallFile<BookRecord>) {
+  for (const name of disk.list(folder))
+    if (!/^book\.(\d+\.)?json/.test(name)) disk.remove(`${folder}/${name}`);
+  index.remove();
+  disk.remove(folder);
+}
+
+/** Goes on with what an earlier removal couldn't, for everyone. */
+export function finishRemovals(disk: Disk) {
+  for (const person of disk.list(ROOT)) {
+    const mine = `${ROOT}/${person}`;
+    for (const id of disk.list(mine)) {
+      const index = new SmallFile<BookRecord>(disk, `${mine}/${id}/book`, OLD_INDEX);
+      if (index.look()[0]?.removed && !index.stale) clearFolder(disk, `${mine}/${id}`, index);
+    }
+    if (!disk.list(mine).length) disk.remove(mine);
+  }
+}
+
+/** All of someone's. Fails when something stays; each book that was reached is marked, and goes at the next start. */
+export function removeBooks(disk: Disk, person: string) {
+  const mine = `${ROOT}/${safe(person)}`;
+  let failure: unknown;
+  for (const id of disk.list(mine)) {
+    const folder = `${mine}/${id}`;
+    const index = new SmallFile<BookRecord>(disk, `${folder}/book`, OLD_INDEX);
+    try {
+      const book = { id } as BookDetail;
+      index.write({ version: 1, book, editions: {}, removed: true }, true);
+    } catch {
+      // (A full phone.) Then it is up to removing them.
+    }
+    try {
+      clearFolder(disk, folder, index);
+    } catch (error) {
+      failure = error;
+    }
+  }
+  if (failure) throw failure;
+  disk.remove(mine);
 }

@@ -6,126 +6,81 @@ import {
   type UnsavedPlace,
 } from '@carrel/client';
 import * as SecureStore from 'expo-secure-store';
-import { useFocusEffect } from 'expo-router';
-import { useCallback, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import { readable } from '../lib/read-edition';
 import { KEYS } from '../lib/storage';
-import { createDownloads } from './downloads';
+import type { Downloads } from './downloads';
+import { openPhone, type Phone } from './phone';
 import { phoneDisk } from './phone-disk';
-import { createPlaceFile } from './place-file';
+import type { PlacesBefore } from './place-file';
 import { remoteOf } from './remote';
-import { whyItFailed } from './why';
 
-/** Books and places on this phone, for whoever is signed in. */
-let person: string | null = null;
+export type { Phone } from './phone';
 
 /** Until 0.12 the places that the server didn't have yet were with the sign-in. */
-const before = {
-  take(): UnsavedPlace[] {
+const before: PlacesBefore = {
+  take() {
+    let text: string | null;
     try {
-      const list: unknown = JSON.parse(SecureStore.getItem(KEYS.unsavedPlaces) ?? '[]');
+      text = SecureStore.getItem(KEYS.unsavedPlaces);
+    } catch {
+      return null;
+    }
+    try {
+      const list: unknown = JSON.parse(text ?? '[]');
       return Array.isArray(list) ? (list as UnsavedPlace[]) : [];
     } catch {
       return [];
     }
   },
-  clear: () => void SecureStore.deleteItemAsync(KEYS.unsavedPlaces).catch(() => {}),
+  clear: () => SecureStore.setItem(KEYS.unsavedPlaces, '[]'),
 };
 
 let onFull: (() => void) | null = null;
 /** Where a person is told that their place can't be kept. */
 export const setOnPhoneFull = (tell: (() => void) | null) => void (onFull = tell);
 
-export const placeFile = createPlaceFile(phoneDisk, { before, onFull: () => onFull?.() });
-export const offline = createDownloads({ disk: phoneDisk, why: whyItFailed, onBook: heardPlaces });
+/** When nobody is signed in. */
+export const nobodysPhone = openPhone({ disk: phoneDisk, userId: null });
 
-/** What the server says about a book has its places too. */
-function heardPlaces(book: BookDetail) {
-  if (!person) return;
-  for (const { progress } of book.editions) if (progress) placeFile.heard(person, progress);
+/** The one that is open. Only to close it, and to wake it up: everything else is given the one it works with. */
+let phone = nobodysPhone;
+
+/** What is on this phone for this person. The one of whoever was signed in before is closed. */
+export function phoneOf(userId: string): Phone {
+  if (phone.userId === userId) return phone;
+  phone.close();
+  phone = openPhone({ disk: phoneDisk, userId, before, onFull: () => onFull?.() });
+  return phone;
 }
 
-/** The server has answered about a book. */
-export function heardBook(book: BookDetail) {
-  heardPlaces(book);
-  offline.saw(book);
+/** Whether nobody else has signed in since. */
+export const isOpen = (which: Phone) => phone === which;
+
+/** Nobody is signed in any more. */
+export function closePhone(which: Phone) {
+  which.close();
+  if (phone === which) phone = nobodysPhone;
 }
 
-/** The book with the places of this phone, where those are later than what the server said. */
-export function withPlaces(book: BookDetail): BookDetail {
-  const who = person;
-  if (!who) return book;
-  let changed = false;
-  const editions = book.editions.map((e) => {
-    const here = placeFile.last(who, e.id);
-    if (!here || (e.progress && Date.parse(e.progress.updatedAt) >= Date.parse(here.updatedAt)))
-      return e;
-    changed = true;
-    return { ...e, progress: here };
-  });
-  return changed ? { ...book, editions } : book;
-}
-
-/** With a `client`, or without one when they have to sign in again: what is on the phone still opens. */
-export function phoneSignedIn(
-  userId: string,
-  server: { client: CarrelClient; url: string; headers: () => Record<string, string> } | null,
-) {
-  person = userId;
-  placeFile.signedIn(userId);
-  offline.signedIn(userId, server && remoteOf(server.client, server.url, server.headers));
-}
-
-/** They have signed out: nothing of theirs stays. */
-export function phoneSignedOut() {
-  person = null;
-  placeFile.forget();
-  offline.forget();
-}
-
-/** What others who have signed in on this phone left here, in bytes. It waits for them. Null: nothing. */
-export function leftByOthers(): number | null {
-  const size = offline.others();
-  return size === null && placeFile.hasOthers ? 0 : size;
-}
-
-export function removeWhatOthersLeft() {
-  offline.removeOthers();
-  placeFile.removeOthers();
-}
-
-/** Also those on their way. */
-export const hasBooks = () => offline.books().length > 0;
+export const connectionOf = (
+  client: CarrelClient,
+  url: string,
+  headers: () => Record<string, string>,
+) => ({ client, url, remote: remoteOf(client, url, headers) });
 
 AppState.addEventListener('change', (state) => {
-  if (state === 'active') offline.wake();
+  if (state === 'active') phone.wake();
 });
-
-/** Renders again whenever something about the downloads changes. */
-export function useOffline() {
-  useSyncExternalStore(offline.subscribe, () => offline.revision);
-  return offline;
-}
-
-export function useOfflineCovers() {
-  useSyncExternalStore(offline.subscribe, () => offline.coverRevision);
-}
-
-/** Renders again when the screen comes back, with where they are by then: withPlaces. */
-export function usePlacesHere() {
-  const [, again] = useState(0);
-  useFocusEffect(useCallback(() => again((n) => n + 1), []));
-}
 
 /** Which editions can be put on the phone. */
 export const downloadable = (book: BookDetail): Edition[] =>
   splitEditions(book.editions).book.filter(readable);
 
 /** What a book takes on the phone, and how it stands. */
-export function onPhone(book: Pick<BookDetail, 'editions'>) {
-  const states = book.editions.flatMap((e) => offline.state(e.id) ?? []);
+export function onPhone(downloads: Downloads, book: Pick<BookDetail, 'editions'>) {
+  const states = book.editions.flatMap((e) => downloads.state(e.id) ?? []);
   const coming = states.flatMap((s) => (s.coming ? [s.coming] : []));
   return {
     any: states.length > 0,

@@ -1,4 +1,10 @@
-import { ApiError, createClient, type AuthResponse, type User } from '@carrel/client';
+import {
+  ApiError,
+  createClient,
+  type AuthResponse,
+  type ServerClock,
+  type User,
+} from '@carrel/client';
 import * as Device from 'expo-device';
 import {
   createContext,
@@ -11,10 +17,9 @@ import {
   type ReactNode,
 } from 'react';
 
-import { clock, places, placesSignedIn } from '@/lib/places';
 import { KEYS, storage } from '@/lib/storage';
 import { fetchWithTimeout, noWebPages } from '@/lib/url';
-import { hasBooks, offline, phoneSignedIn, phoneSignedOut } from '@/offline';
+import { closePhone, connectionOf, isOpen, nobodysPhone, phoneOf, type Phone } from '@/offline';
 
 import { LEVEL_HEADERS, setAppTooOld } from './appVersion';
 
@@ -30,12 +35,17 @@ interface Session {
    * everything else waits until they have signed in again.
    */
   ended?: boolean;
+  /** What is on this phone for them. Whatever waits for an answer holds on to this one. */
+  phone: Phone;
 }
+type SignIn = Omit<Session, 'phone'>;
 
 interface SessionContextValue {
   /** null until storage has been read. */
   status: 'loading' | 'signedOut' | 'signedIn';
   session: Session | null;
+  /** The books and places on this phone of whoever is signed in. */
+  phone: Phone;
   /** Server chosen on the connect screen (kept after sign-out so the user doesn't retype it). */
   serverUrl: string | null;
   /** What that server calls itself, when it was just looked up. */
@@ -50,8 +60,8 @@ interface SessionContextValue {
   signInWithCode: (baseUrl: string, code: string, newPassword?: string) => Promise<User>;
   /** With the 6 digits from an email, and what asking for it returned. */
   signInWithEmailCode: (baseUrl: string, request: string, code: string) => Promise<User>;
-  /** Also takes their books and places from this phone. */
-  signOut: () => Promise<void>;
+  /** Also takes their books and places from this phone. Returns whether all of that has gone. */
+  signOut: () => Promise<boolean>;
   /** Gives up the sign-in on this phone, but not what is on it: to sign in at another address. */
   endSession: () => Promise<void>;
   /**
@@ -83,7 +93,7 @@ const signInAgain: typeof fetch = async () =>
 export function clientFor(
   baseUrl: string,
   getToken?: () => string | null,
-  onUnauthorized?: () => void,
+  signedIn?: { onUnauthorized: () => void; clock: ServerClock },
   using: typeof fetch = timeoutFetch,
 ) {
   return createClient({
@@ -92,13 +102,13 @@ export function clientFor(
     credentials: 'omit',
     fetch: using,
     // (Only if Carrel says so itself, and not something between it and the phone.)
-    onUnauthorized: onUnauthorized
+    onUnauthorized: signedIn
       ? (err) => {
-          if (err.code === 'unauthorized') onUnauthorized();
+          if (err.code === 'unauthorized') signedIn.onUnauthorized();
         }
       : undefined,
     // (Only the server they are signed in to: another one can have another time.)
-    onServerTime: onUnauthorized ? (time) => clock.heard(time) : undefined,
+    onServerTime: signedIn ? (time) => signedIn.clock.heard(time) : undefined,
     onTooOld: () => setAppTooOld(true),
   });
 }
@@ -122,30 +132,32 @@ export function SessionProvider({
   const [serverName, setServerName] = useState<string | null>(null);
   const tokenRef = useRef<string | null>(null);
 
-  const clearLocal = useCallback(async () => {
-    tokenRef.current = null;
-    places.signedOut();
-    offline.ended();
-    setSession(null);
-    setStatus('signedOut');
-    onSignedOut?.();
-    await Promise.all([storage.remove(KEYS.token), storage.remove(KEYS.user)]).catch(() => {});
-  }, [onSignedOut]);
+  const clearLocal = useCallback(
+    async (phone: Phone) => {
+      tokenRef.current = null;
+      closePhone(phone);
+      setSession(null);
+      setStatus('signedOut');
+      onSignedOut?.();
+      await Promise.all([storage.remove(KEYS.token), storage.remove(KEYS.user)]).catch(() => {});
+    },
+    [onSignedOut],
+  );
 
   /** Without a sign-in, but with this person's books. Their places are kept until it is there again. */
   const beginEnded = useCallback((serverUrl: string, user: User) => {
     tokenRef.current = null;
-    phoneSignedIn(user.id, null);
-    placesSignedIn(user.id, clientFor(serverUrl, undefined, undefined, signInAgain), serverUrl);
-    setSession({ serverUrl, token: '', user, ended: true });
+    const phone = phoneOf(user.id);
+    phone.connect(null);
+    setSession({ serverUrl, token: '', user, ended: true, phone });
     setStatus('signedIn');
   }, []);
 
   /** The server doesn't take the sign-in any more. (`token`: there can be a newer one by now.) */
   const sessionEnded = useCallback(
-    async ({ serverUrl, token, user }: Session) => {
+    async ({ serverUrl, token, user, phone }: Session) => {
       if (tokenRef.current !== token) return;
-      if (!hasBooks()) return clearLocal();
+      if (!phone.downloads.books().length) return clearLocal(phone);
       beginEnded(serverUrl, user);
       onSessionEnded?.();
       // (Without a token and with a user: that is how the next start knows.)
@@ -155,20 +167,16 @@ export function SessionProvider({
   );
 
   const begin = useCallback(
-    (next: Session) => {
-      tokenRef.current = next.token;
-      const { serverUrl, user } = next;
-      const using = clientFor(
-        serverUrl,
-        () => next.token,
-        () => void sessionEnded(next),
-      );
-      phoneSignedIn(user.id, {
-        client: using,
-        url: serverUrl,
-        headers: () => ({ ...LEVEL_HEADERS, ...using.authHeaders() }),
+    ({ serverUrl, token, user }: SignIn) => {
+      tokenRef.current = token;
+      const phone = phoneOf(user.id);
+      const next: Session = { serverUrl, token, user, phone };
+      const using = clientFor(serverUrl, () => token, {
+        onUnauthorized: () => void sessionEnded(next),
+        clock: phone.clock,
       });
-      placesSignedIn(user.id, using, serverUrl);
+      const headers = () => ({ ...LEVEL_HEADERS, ...using.authHeaders() });
+      phone.connect(connectionOf(using, serverUrl, headers));
       setServerUrlState(serverUrl);
       setSession(next);
       setStatus('signedIn');
@@ -192,8 +200,9 @@ export function SessionProvider({
           return;
         }
         if (url && user) {
-          phoneSignedIn(user.id, null);
-          if (hasBooks()) return beginRef.current.beginEnded(url, user);
+          const phone = phoneOf(user.id);
+          if (phone.downloads.books().length) return beginRef.current.beginEnded(url, user);
+          closePhone(phone);
         }
         setStatus('signedOut');
       } catch {
@@ -211,11 +220,10 @@ export function SessionProvider({
       });
     }
     if (session.ended) return clientFor(session.serverUrl, undefined, undefined, signInAgain);
-    return clientFor(
-      session.serverUrl,
-      () => session.token,
-      () => void sessionEnded(session),
-    );
+    return clientFor(session.serverUrl, () => session.token, {
+      onUnauthorized: () => void sessionEnded(session),
+      clock: session.phone.clock,
+    });
   }, [session, sessionEnded]);
 
   const setServerUrl = useCallback(async (url: string, name?: string) => {
@@ -285,11 +293,14 @@ export function SessionProvider({
   }, [session]);
 
   const signOut = useCallback(async () => {
+    const phone = session?.phone;
     await revoke();
-    places.forget();
-    phoneSignedOut();
-    await clearLocal();
-  }, [revoke, clearLocal]);
+    // (Someone else can have signed in while that took its time.)
+    if (!phone || !isOpen(phone)) return true;
+    const gone = phone.signOut();
+    await clearLocal(phone);
+    return gone;
+  }, [session, revoke, clearLocal]);
 
   const endSession = useCallback(async () => {
     await revoke();
@@ -309,6 +320,8 @@ export function SessionProvider({
         }
         throw e;
       }
+      // (That took a while.)
+      if (tokenRef.current !== token) return 'signInNeeded' as const;
       await storage.set(KEYS.serverUrl, url);
       onServerChanged?.();
       begin({ ...session, serverUrl: url });
@@ -321,6 +334,7 @@ export function SessionProvider({
     () => ({
       status,
       session,
+      phone: session?.phone ?? nobodysPhone,
       serverUrl,
       serverName,
       setServerUrl,

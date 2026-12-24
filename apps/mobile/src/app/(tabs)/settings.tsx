@@ -23,7 +23,8 @@ import { GroupLabel, ListRow, Tag } from '@/components/ListRow';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { queryKeyOf } from '@/lib/query-key';
-import { offline, onPhone, placeFile, useOffline } from '@/offline';
+import { onPhone } from '@/offline';
+import { useOffline } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme, type ThemePreference } from '@/theme/ThemeProvider';
 import { ago, bytes } from '@/lib/format';
@@ -50,10 +51,10 @@ function peopleLine(d: PeopleResponse) {
 }
 
 export default function SettingsScreen() {
-  const { session, signOut, endSession, moveServer, setServerUrl } = useSession();
-  useOffline();
+  const { session, phone, signOut, endSession, moveServer, setServerUrl } = useSession();
+  const offline = useOffline();
   const books = offline.books();
-  const booksSize = books.reduce((n, b) => n + onPhone(b).bytes, 0);
+  const booksSize = books.reduce((n, b) => n + onPhone(offline, b).bytes, 0);
   const { preference, setPreference } = useTheme();
   const qc = useQueryClient();
   const status = useServerStatus();
@@ -148,8 +149,16 @@ export default function SettingsScreen() {
     if (offline.books().length) router.push('/sign-in');
   }
 
+  async function leave() {
+    if (await signOut()) return;
+    Alert.alert(
+      'Some of it is still on this phone',
+      'Your phone wouldn’t remove all of your books and places. Sign in and out again to try once more.',
+    );
+  }
+
   function confirmSignOut() {
-    const unsent = session ? placeFile.unsent(session.user.id) : 0;
+    const unsent = phone.unsent;
     const message = [
       `This phone will forget ${host}. Your library stays on the server.`,
       books.length
@@ -161,7 +170,7 @@ export default function SettingsScreen() {
     ];
     Alert.alert('Sign out?', message.filter(Boolean).join('\n\n'), [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: () => void signOut() },
+      { text: 'Sign out', style: 'destructive', onPress: () => void leave() },
     ]);
   }
 

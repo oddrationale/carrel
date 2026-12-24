@@ -5,17 +5,17 @@ import type { Disk } from './disk';
 /** (Not the cache folder: Android empties that when room gets short.) */
 const root = new Directory(Paths.document, 'carrel');
 const file = (path: string) => new File(root, ...path.split('/'));
-const folder = (path: string) => new Directory(root, ...path.split('/'));
+const folder = (path: string) => (path ? new Directory(root, ...path.split('/')) : root);
 
 export const phoneDisk: Disk = {
   read(path) {
     const f = file(path);
     return f.exists ? f.textSync() : null;
   },
-  write(path, text) {
+  write(path, content) {
     const f = file(path);
     f.parentDirectory.create({ intermediates: true, idempotent: true });
-    f.writeSync(text);
+    f.writeSync(content);
   },
   move: (from, to) => file(from).moveSync(file(to), { overwrite: true }),
   remove(path) {

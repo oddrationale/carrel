@@ -63,7 +63,8 @@ import { TextField } from '@/components/TextField';
 import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
 import { readEdition } from '@/lib/read-edition';
-import { downloadable, offline, onPhone, useOffline, usePlacesHere, withPlaces } from '@/offline';
+import { downloadable, onPhone } from '@/offline';
+import { useOffline, usePlacesHere } from '@/offline/hooks';
 import { whyItFailed } from '@/offline/why';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -343,7 +344,7 @@ export default function BookScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { client, session } = useSession();
+  const { client, session, phone } = useSession();
   const canShare = !!useSharing();
   const snack = useSnackbar();
   const cover = useCoverSource();
@@ -351,9 +352,9 @@ export default function BookScreen() {
   const q = useBook(id);
   // A book can go while its page is open: its owner deleted it, or stopped sharing it.
   const gone = !!q.error && whyItFailed(q.error) === 'gone';
-  useOffline();
+  const offline = useOffline();
   usePlacesHere();
-  const book = gone || !q.data ? undefined : withPlaces(q.data);
+  const book = gone || !q.data ? undefined : phone.withPlaces(q.data);
   const audioEd = book ? listenEdition(book) : undefined;
   const ebook = book ? readEdition(book) : undefined;
   const np = useNowPlaying();
@@ -670,7 +671,7 @@ export default function BookScreen() {
     else openEdition(e);
   };
 
-  const copies = onPhone(book);
+  const copies = onPhone(offline, book);
   const has = (e?: Edition) => !!e && !!offline.state(e.id)?.ready;
   const herePart =
     audioEd && !has(audioEd) && ebook

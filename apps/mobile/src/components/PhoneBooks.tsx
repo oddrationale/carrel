@@ -4,7 +4,8 @@ import { View } from 'react-native';
 import { BookRow } from '@/components/BookRow';
 import { IconButton } from '@/components/Button';
 import { authorLine, bytes, percent } from '@/lib/format';
-import { offline, onPhone, usePlacesHere, useOffline, withPlaces } from '@/offline';
+import { onPhone } from '@/offline';
+import { useOffline, usePlacesHere } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 
 import { confirmRemoval, copyLine } from './OnPhoneSheet';
@@ -17,13 +18,13 @@ const latest = (book: BookDetail) =>
 
 /** The books on this phone, the last opened first. Without asking the server anything. */
 export function PhoneBooks({ removable }: { removable?: boolean }) {
-  const { session } = useSession();
-  useOffline();
+  const { session, phone } = useSession();
+  const offline = useOffline();
   usePlacesHere();
   const items = offline
     .books()
     .map((b) => {
-      const book = withPlaces(b);
+      const book = phone.withPlaces(b);
       return { book, place: latest(book) };
     })
     .sort(
@@ -32,7 +33,7 @@ export function PhoneBooks({ removable }: { removable?: boolean }) {
         a.book.title.localeCompare(b.book.title),
     );
   return items.map(({ book, place }) => {
-    const { ready, bytes: size, coming, done, total } = onPhone(book);
+    const { ready, bytes: size, coming, done, total } = onPhone(offline, book);
     const caption = coming
       ? copyLine({ ready, bytes: size, coming: { ...coming, done, total } }, session?.ended)
       : [

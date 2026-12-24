@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,12 +15,33 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Disk } from '../../mobile/src/offline/disk';
 
-/** The Android app's storage, on a folder of this computer. */
-export function folderDisk() {
+/**
+ * What goes wrong at the operation with this number:
+ * - `fails`: only that one does. A write is cut off.
+ * - `cut`: the same with a write, but it doesn't say so.
+ * - `ends`: Android ends the app there. Nothing happens any more, until `restart`.
+ * - `full`: from there on nothing can be written, until `heal`.
+ * - `unreadable`: what is read there can't be read any more, until `heal`.
+ */
+export type Trouble = 'fails' | 'cut' | 'ends' | 'full' | 'unreadable';
+
+/** The Android app's storage, on a folder of this computer. `like`: with a copy of what is there. */
+export function folderDisk(like?: { root: string }) {
   const root = mkdtempSync(join(tmpdir(), 'carrel-phone-'));
+  if (like) cpSync(like.root, root, { recursive: true });
   const at = (path: string) => join(root, path);
-  const step = () => {
-    if (disk.stepsLeft-- <= 0) throw new Error('the app was ended');
+  let trouble: { kind: Trouble; at: number } | null = null;
+  const step = (op: string, path: string) => {
+    if (disk.ended) throw new Error('the app was ended');
+    const now = ++disk.steps === trouble?.at ? trouble.kind : null;
+    if (now) disk.hit = `${op} ${path}`;
+    if (now === 'full') disk.full = true;
+    if (now === 'unreadable' && op === 'read') disk.unreadable = path;
+    if (now === 'cut') return op === 'write' ? 'cut' : undefined;
+    if (now !== 'fails' && now !== 'ends') return;
+    disk.ended = now === 'ends';
+    if (op === 'write') return 'half';
+    throw new Error(`${op} failed: EIO`);
   };
   const disk = {
     root,
@@ -27,57 +49,92 @@ export function folderDisk() {
     full: false,
     /** Taking this away is enough to write again. */
     makesRoom: null as string | null,
-    /** Android ends the app when this file is written: half of it is there. */
-    diesAt: null as string | null,
-    /** Or after this many steps that change something: from then on nothing happens any more. */
-    stepsLeft: Infinity,
-    /** This can't be read now. */
+    /** What starts like this can't be read now. */
     unreadable: null as string | null,
+    ended: false,
+    steps: 0,
+    /** Where the trouble came. */
+    hit: null as string | null,
+    troubleAt(kind: Trouble, n: number) {
+      trouble = { kind, at: n };
+      disk.steps = 0;
+      disk.hit = null;
+    },
+    /** The app starts again. What lasts, stays. */
+    restart() {
+      trouble = null;
+      disk.ended = false;
+    },
+    heal() {
+      disk.unreadable = null;
+      disk.full = false;
+    },
+
     read(path: string) {
+      step('read', path);
       if (disk.unreadable && path.startsWith(disk.unreadable)) throw new Error('read failed: EIO');
       return existsSync(at(path)) ? readFileSync(at(path), 'utf8') : null;
     },
-    write(path: string, text: string) {
-      step();
-      if (disk.full) throw new Error('write failed: ENOSPC (No space left on device)');
+    write(path: string, content: string | Uint8Array) {
+      const half = step('write', path);
       mkdirSync(dirname(at(path)), { recursive: true });
-      if (disk.diesAt && path.startsWith(disk.diesAt)) {
-        writeFileSync(at(path), text.slice(0, text.length / 2));
-        throw new Error('the app was ended');
-      }
-      writeFileSync(at(path), text);
+      if (half || disk.full) writeFileSync(at(path), content.slice(0, content.length / 2));
+      else writeFileSync(at(path), content);
+      if (disk.full) throw new Error('write failed: ENOSPC (No space left on device)');
+      if (half === 'half') throw new Error('write failed: EIO');
     },
     // (As Expo does it on Android.)
     move(from: string, to: string) {
       if (existsSync(at(to))) {
-        step();
+        step('remove', to);
         rmSync(at(to), { recursive: true });
       }
-      step();
+      step('move', to);
       renameSync(at(from), at(to));
     },
     remove(path: string) {
-      step();
+      step('remove', path);
       rmSync(at(path), { recursive: true, force: true });
       // What was taken away makes room.
       if (disk.full && path === disk.makesRoom) disk.full = false;
     },
-    list: (path: string) => (existsSync(at(path)) ? readdirSync(at(path)) : []),
-    size: (path: string) => (existsSync(at(path)) ? statSync(at(path)).size : null),
-    start: (path: string, length: number) =>
-      readFileSync(at(path)).subarray(0, length).toString('latin1'),
-    sha256: async (path: string) =>
-      createHash('sha256')
+    list(path: string) {
+      step('list', path);
+      return existsSync(at(path)) ? readdirSync(at(path)).sort() : [];
+    },
+    size(path: string) {
+      step('size', path);
+      return existsSync(at(path)) ? statSync(at(path)).size : null;
+    },
+    start(path: string, length: number) {
+      step('start', path);
+      return readFileSync(at(path)).subarray(0, length).toString('latin1');
+    },
+    async sha256(path: string) {
+      step('sha256', path);
+      return createHash('sha256')
         .update(readFileSync(at(path)))
-        .digest('hex'),
-    free: () => disk.room,
+        .digest('hex');
+    },
+    free: () => (disk.full ? 0 : disk.room),
     uri: (path: string) => `file://${at(path)}`,
-    /** Every file, for looking at what is left. (Not the small ones that are there in case of trouble.) */
-    files: () =>
+
+    /** For the tests, without any trouble. */
+    text: (path: string) => (existsSync(at(path)) ? readFileSync(at(path), 'utf8') : null),
+    put(path: string, content: string) {
+      mkdirSync(dirname(at(path)), { recursive: true });
+      writeFileSync(at(path), content);
+    },
+    /** Every file. */
+    all: () =>
       (existsSync(root) ? (readdirSync(root, { recursive: true }) as string[]) : [])
-        .filter((f) => statSync(join(root, f)).isFile() && !/\.old$|^reserve$/.test(f))
+        .filter((f) => statSync(join(root, f)).isFile())
         .sort(),
+    /** The same, without the small numbered ones and the reserve. */
+    files: () => disk.all().filter((f) => !/\.\d+\.json$|^reserve$/.test(f)),
     end: () => rmSync(root, { recursive: true, force: true }),
   };
   return disk satisfies Disk;
 }
+
+export type FolderDisk = ReturnType<typeof folderDisk>;

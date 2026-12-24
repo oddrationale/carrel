@@ -33,14 +33,7 @@ const AndroidWebView = WebView as unknown as React.ComponentType<
 
 import { usePlayerState } from '@/audio';
 import { setRate } from '@/audio/nowPlaying';
-import {
-  lookUpPlace,
-  useBook,
-  useProgress,
-  useQueryKey,
-  useSearch,
-  useServerStatus,
-} from '@/api/queries';
+import { useBook, useProgress, useQueryKey, useSearch, useServerStatus } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import {
@@ -54,10 +47,8 @@ import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
 import { percent } from '@/lib/format';
-import { places } from '@/lib/places';
 import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
-import { offline, placeFile } from '@/offline';
 import {
   answerReader,
   loadPhoneReader,
@@ -180,16 +171,17 @@ export default function ReaderScreen() {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const { colors } = useTheme();
-  const { session, client } = useSession();
+  const { session, client, phone } = useSession();
+  const { downloads, places } = phone;
   const snack = useSnackbar();
   const qc = useQueryClient();
   const key = useQueryKey();
-  const book = useBook(params.bookId ?? offline.bookOfEdition(editionId)?.id);
+  const book = useBook(params.bookId ?? downloads.bookOfEdition(editionId)?.id);
   const edition = book.data?.editions.find((e) => e.id === editionId);
   const pdf = edition?.format === 'pdf';
   /** The copy on this phone, if there is one now. It stays until the book is closed. */
-  const [local] = useState(() => offline.copy(editionId)?.files[0]);
-  useEffect(() => (local ? offline.hold(editionId) : undefined), [local, editionId]);
+  const [local] = useState(() => downloads.copy(editionId)?.files[0]);
+  useEffect(() => (local ? downloads.hold(editionId) : undefined), [local, downloads, editionId]);
   const [phoneReader, setPhoneReader] = useState<PhoneReader | null>(null);
   const status = useServerStatus();
   const serverTooOld =
@@ -230,9 +222,7 @@ export default function ReaderScreen() {
   /** Opening the page again, where it was. */
   const resume = useRef<Relocate['locator'] | null>(null);
   /** Where this phone was last. A book on the phone opens there, without waiting for the server. */
-  const [lastHere] = useState(() =>
-    local && !linkedPlace && session ? placeFile.last(session.user.id, editionId) : null,
-  );
+  const [lastHere] = useState(() => (local && !linkedPlace ? phone.lastPlace(editionId) : null));
   const onScreen = useRef(true);
   /** The places that were on this screen, or were offered. */
   const known = useRef<number[]>([lastHere?.fraction ?? 0]);
@@ -405,9 +395,9 @@ export default function ReaderScreen() {
       },
       at,
     );
-  }, [editionId]);
+  }, [places, editionId]);
   // The session can end before the moment to save has come.
-  useEffect(() => places.beforeEnd(keep), [keep]);
+  useEffect(() => places.beforeEnd(keep), [places, keep]);
 
   /** A book on the phone was opened without asking the server. If that has a later place, they may go there. */
   const offerPlace = useCallback(
@@ -430,8 +420,8 @@ export default function ReaderScreen() {
   const answered = ready ? book.dataUpdatedAt : 0;
   useEffect(() => {
     if (!local || linkedPlace || !answered) return;
-    void lookUpPlace(client, editionId).then(offerPlace, () => {});
-  }, [local, linkedPlace, answered, client, editionId, offerPlace]);
+    void phone.lookUpPlace(client, editionId).then(offerPlace, () => {});
+  }, [local, linkedPlace, answered, client, phone, editionId, offerPlace]);
 
   const flush = useCallback(async () => {
     keep();
@@ -440,7 +430,7 @@ export default function ReaderScreen() {
     qc.setQueryData([key, 'progress', editionId], saved);
     savedOnce.current = true;
     offerPlace(saved);
-  }, [editionId, keep, qc, key, offerPlace]);
+  }, [places, editionId, keep, qc, key, offerPlace]);
 
   // Save on blur/unmount and when the app goes to the background.
   useFocusEffect(

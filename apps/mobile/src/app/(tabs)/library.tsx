@@ -46,7 +46,7 @@ import { Snippet } from '@/components/Snippet';
 import { Text } from '@/components/Text';
 import { playBook } from '@/audio/nowPlaying';
 import { clock } from '@/lib/format';
-import { offline, useOffline } from '@/offline';
+import { useOffline } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -401,7 +401,7 @@ export default function LibraryScreen() {
   const qc = useQueryClient();
   const key = useQueryKey();
   const { client, session } = useSession();
-  useOffline();
+  const offline = useOffline();
   const onPhone = offline.books().length > 0;
   const selection = useBookSelection();
   useBookSelectionBack();

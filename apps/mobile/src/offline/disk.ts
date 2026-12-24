@@ -1,16 +1,18 @@
 /**
  * What downloads and places need of the phone's storage. The app has it on expo-file-system (phone-disk.ts),
- * the tests on an ordinary folder. Paths are relative to a folder that only this app can read.
+ * the tests on an ordinary folder. Paths are relative to a folder that only this app can read. Everything here
+ * can fail, and Android can end the app between any two of them.
  */
 export interface Disk {
   /** Null when it isn't there. */
   read(path: string): string | null;
-  /** Makes the folders on the way. */
-  write(path: string, text: string): void;
+  /** Makes the folders on the way. It can stop halfway. */
+  write(path: string, content: string | Uint8Array): void;
   /** Takes the place of what is there. On Android that is deleted first, so there can be neither for a moment. */
   move(from: string, to: string): void;
   /** A file, or a folder with all that is in it. */
   remove(path: string): void;
+  /** Nothing when it isn't there. */
   list(folder: string): string[];
   /** Null when it isn't there. */
   size(path: string): number | null;
@@ -23,51 +25,25 @@ export interface Disk {
   uri(path: string): string;
 }
 
-const NEW = '.new';
-const OLD = '.old';
-/** Where a small file can be, by which was written last. */
-export const placesOf = (path: string) => [path + NEW, path, path + OLD];
-
-/**
- * Writes a small file so that a whole one is there at any moment: Android can end the app in the middle, and a
- * battery can run out before the phone has really written the last one. So the one before stays too.
- */
-export function writeSafely(disk: Disk, path: string, value: unknown) {
-  disk.write(path + NEW, JSON.stringify(value));
-  putInPlace(disk, path);
-}
-
-function putInPlace(disk: Disk, path: string) {
-  if (disk.size(path) !== null) disk.move(path, path + OLD);
-  disk.move(path + NEW, path);
-}
-
-/**
- * The last whole one that `writeSafely` wrote. `null`: there is nothing. `undefined`: there is something, but it
- * is broken. Throws when the phone can't read it now, which says nothing about what is in it.
- */
-export function readSafely<T>(disk: Disk, path: string): T | null | undefined {
-  let found = false;
-  for (const p of placesOf(path)) {
-    const text = disk.read(p);
-    if (text === null) continue;
-    found = true;
-    let value: unknown;
-    try {
-      value = JSON.parse(text);
-    } catch {
-      // Half written. The one before is whole.
-      continue;
-    }
-    if (!value || typeof value !== 'object') continue;
-    if (p === path + NEW) {
-      try {
-        putInPlace(disk, path);
-      } catch {
-        // It is read from there the next time too.
-      }
-    }
-    return value as T;
-  }
-  return found ? undefined : null;
+/** The same storage for one person. Once it is closed, nothing that is still going on changes anything there. */
+export function closable(disk: Disk) {
+  let closed = false;
+  const only =
+    <A extends unknown[]>(run: (...a: A) => void) =>
+    (...a: A) => {
+      if (closed) throw new Error('Someone else can be signed in by now.');
+      run(...a);
+    };
+  return {
+    disk: {
+      ...disk,
+      write: only((path: string, content: string | Uint8Array) => disk.write(path, content)),
+      move: only((from: string, to: string) => disk.move(from, to)),
+      remove: only((path: string) => disk.remove(path)),
+    } satisfies Disk,
+    get closed() {
+      return closed;
+    },
+    close: () => void (closed = true),
+  };
 }

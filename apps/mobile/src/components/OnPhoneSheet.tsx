@@ -6,7 +6,8 @@ import { ProgressBar } from '@/components/ProgressBar';
 import { Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
 import { bytes, percent } from '@/lib/format';
-import { downloadable, offline, useOffline } from '@/offline';
+import { downloadable } from '@/offline';
+import { useOffline } from '@/offline/hooks';
 import type { CopyState } from '@/offline/downloads';
 import { useSession } from '@/session/SessionProvider';
 
@@ -54,7 +55,7 @@ export function OnPhoneSheet({
   nameOf: (e: Edition) => string;
 }) {
   const { session } = useSession();
-  useOffline();
+  const offline = useOffline();
   const can = new Set(downloadable(book));
   const editions = book.editions.filter((e) => can.has(e) || offline.state(e.id));
   const states = editions.map((e) => offline.state(e.id));

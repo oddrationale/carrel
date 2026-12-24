@@ -9,15 +9,17 @@ import { PhoneBooks } from '@/components/PhoneBooks';
 import { TopBar } from '@/components/Screen';
 import { Text } from '@/components/Text';
 import { bytes, plural } from '@/lib/format';
-import { leftByOthers, offline, onPhone, removeWhatOthersLeft, useOffline } from '@/offline';
+import { onPhone } from '@/offline';
+import { useOffline } from '@/offline/hooks';
+import { useSession } from '@/session/SessionProvider';
 
 /** What is on this phone, and how much room it takes. */
 export default function DownloadsScreen() {
   const insets = useSafeAreaInsets();
-  useOffline();
+  const offline = useOffline();
   const books = offline.books();
-  const size = books.reduce((n, b) => n + onPhone(b).bytes, 0);
-  const coming = books.some((b) => onPhone(b).coming);
+  const size = books.reduce((n, b) => n + onPhone(offline, b).bytes, 0);
+  const coming = books.some((b) => onPhone(offline, b).coming);
   return (
     <View className="flex-1 bg-bg">
       <TopBar title="On this phone" onBack={() => router.back()} />
@@ -48,8 +50,9 @@ export default function DownloadsScreen() {
 
 /** What someone else left here waits until they sign in again. Nothing of it is shown but the room it takes. */
 function OthersThings() {
+  const { phone } = useSession();
   const [, again] = useState(0);
-  const size = leftByOthers();
+  const size = phone.leftByOthers();
   if (size === null) return null;
   const room = size ? ` (${bytes(size)})` : '';
   const ask = () =>
@@ -62,7 +65,7 @@ function OthersThings() {
           text: 'Remove',
           style: 'destructive',
           onPress: () => {
-            removeWhatOthersLeft();
+            phone.removeOthers();
             again((n) => n + 1);
           },
         },

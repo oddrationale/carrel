@@ -4,8 +4,6 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { openEventStream } from '@/lib/sse';
-import { offline } from '@/offline';
-import { places } from '@/lib/places';
 import { queryKeyOf } from '@/lib/query-key';
 import { LEVEL_HEADERS } from '@/session/appVersion';
 import { useSession } from '@/session/SessionProvider';
@@ -18,7 +16,7 @@ import { isActiveJob, useFirstTimeZone, useInvalidateLibrary } from './queries';
  * agent or another device changed. (Book pages also poll while a job runs, in case the stream is down.)
  */
 export function ServerEvents() {
-  const { session, client } = useSession();
+  const { session, client, phone } = useSession();
   const qc = useQueryClient();
   const key = queryKeyOf(session);
   const invalidateLibrary = useInvalidateLibrary();
@@ -67,8 +65,7 @@ export function ServerEvents() {
         // After a reconnect, catch up on anything missed.
         onOpen: () => {
           // The server is there again: what waits on the phone can go, and downloads go on.
-          places.wake();
-          offline.wake();
+          phone.wake();
           invalidate('book');
           invalidate('me');
         },
@@ -78,7 +75,7 @@ export function ServerEvents() {
       clearTimeout(timer);
       stream.close();
     };
-  }, [session, active, client, qc, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [session, active, client, phone, qc, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return null;
 }

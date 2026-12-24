@@ -81,16 +81,13 @@ export function remoteOf(
         signal.removeEventListener('abort', cancel);
       }
     },
-    async cover(url, to) {
+    async cover(url) {
       const address = /^https?:\/\//.test(url) ? url : `${serverUrl}${url}`;
       const res = await ask(address, { headers: headers() });
       const carrel = res.headers.get(API_LEVEL_HEADER) !== null;
       if (!res.ok || !carrel || !res.headers.get('Content-Type')?.startsWith('image/'))
         throw new Error('No cover.');
-      const image = new Uint8Array(await res.arrayBuffer());
-      const file = new File(phoneDisk.uri(to));
-      file.parentDirectory.create({ intermediates: true, idempotent: true });
-      await file.write(image);
+      return new Uint8Array(await res.arrayBuffer());
     },
   };
 }

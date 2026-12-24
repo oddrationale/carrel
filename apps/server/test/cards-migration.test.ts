@@ -9,7 +9,6 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
-import { bookDetail } from '../src/services/books.js';
 import { forPerson, type Role } from '../src/services/context.js';
 import {
   getDeck,
@@ -148,7 +147,7 @@ describe('migration 0015', () => {
       [uuid(63), 'relearning', false],
       [uuid(64), 'review', true],
     ]);
-    expect((await bookDetail(first, OLD.whale)).deck.id).toBe(OLD.deck);
+    expect(deck.bookId).toBe(OLD.whale);
     // (The deck in the trash has no cards, and the empty one isn't listed.)
     expect((await listDecks(first)).map((d) => d.id)).toEqual([OLD.deck]);
     expect((await studyStats(first, now)).reviews30d).toBe(2);

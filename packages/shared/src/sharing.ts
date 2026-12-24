@@ -35,7 +35,7 @@ export interface SeenBy {
   label: string;
 }
 const EVERYONE: SeenBy = { who: 'everyone', label: 'Everyone' };
-/** Also of summaries, notes, flashcards and highlights, which are never anyone else's to see. */
+/** Also of flashcards and highlights, which are never anyone else's to see. */
 export const ONLY_YOU: SeenBy = { who: 'you', label: 'Only you' };
 const youAnd = (other: { name: string }): SeenBy => ({
   who: 'two',
@@ -53,6 +53,34 @@ export function editionSeenBy(book: SharedBook, edition: SharedEdition): SeenBy 
   // Hidden by the person looking, on their own book: whoever added it still sees it.
   if (edition.hidden) return edition.addedBy ? youAnd(edition.addedBy) : ONLY_YOU;
   return EVERYONE;
+}
+
+/** A summary or notes, the person's own or (with `by`) one that someone else shared */
+type StudyItem = {
+  kind: string;
+  shared?: boolean | undefined;
+  hiddenByOwner?: boolean | undefined;
+  by?: { name: string } | undefined;
+  hidden?: boolean | undefined;
+};
+
+export function derivedSeenBy(book: SharedBook, item: StudyItem): SeenBy {
+  // Someone else's, which only the owner of the book still sees when they hide it.
+  if (item.by) return item.hidden ? youAnd(item.by) : EVERYONE;
+  if (!item.shared || (!book.shared && !book.sharedBy)) return ONLY_YOU;
+  if (item.hiddenByOwner) return book.sharedBy ? youAnd(book.sharedBy) : ONLY_YOU;
+  return EVERYONE;
+}
+
+/**
+ * What someone can do about who reads a summary or notes: share or stop sharing their own, and on their own book hide
+ * or show one that someone else shared. A transcript or read-along goes with its files instead.
+ */
+export function derivedSharing(book: SharedBook, item: StudyItem): EditionSharing | undefined {
+  if (item.kind === 'read_along' || item.kind === 'transcript') return undefined;
+  if (item.by) return book.sharedBy ? undefined : item.hidden ? 'show' : 'hide';
+  if (item.shared) return 'keep';
+  return book.shared || book.sharedBy ? 'share' : undefined;
 }
 
 /** How a file got onto a book, where that isn't with the book itself. Who sees it is `editionSeenBy`'s to say. */
@@ -193,7 +221,8 @@ export function sharingWords(books: { title: string }[], share: boolean) {
         title: `Share ${what}?`,
         text: [
           `Everyone on this server will see ${it} and can read, listen to and download ${it}.`,
-          `Your notes, highlights, cards and reading ${one ? 'place' : 'places'} stay private.`,
+          // (Notes shared one by one before stay shared, and a screen that lists them says which.)
+          `Your highlights, cards, reading ${one ? 'place' : 'places'} and any notes you haven’t shared stay private.`,
           'You can stop sharing at any time.',
         ],
         button: 'Share',

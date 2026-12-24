@@ -190,13 +190,13 @@ async function mergeOne(
   await moveEditionFiles(tx, moves, ids, from.folder, into.folder);
   const derived = await tx<{ id: string }[]>`
       select id from derived_items where book_id = ${fromBookId}::uuid`;
-  await moveItems(
-    tx,
-    moves,
-    derived.map((d) => d.id),
-    from,
-    into,
-  );
+  const derivedIds = derived.map((d) => d.id);
+  await moveItems(tx, moves, derivedIds, from, into);
+  // What others read in the one they still read in the other. Nothing else starts to be read by being moved: a choice
+  // made long ago, or for another book, isn't one for this one.
+  if (!locked.get(fromBookId)!.shared_at || !locked.get(intoBookId)!.shared_at)
+    await tx`update derived_items set shared_at = null, hidden_at = null
+      where id = any(${derivedIds}::uuid[]) and shared_at is not null`;
 
   // Keep what the book was, cover included, so it can be one again.
   const was: StoredWasBook = {
@@ -363,7 +363,7 @@ export async function separateEdition(
     await moveItems(tx, moves, noteIds, book, to);
     // (The new book isn't shared, so they aren't. What the viewer's notes name in the other book isn't answered, but
     // stays, so that it's there again when the two are joined. Their cards still open where they're from.)
-    await tx`update derived_items set shared_at = null where id = any(${noteIds}::uuid[])`;
+    await tx`update derived_items set shared_at = null, hidden_at = null where id = any(${noteIds}::uuid[])`;
     await tx`update editions set extent = 'full' where id = ${editionId}::uuid`;
     await tx`update books b set updated_at = now() where b.id = ${book_id}::uuid and ${ownBook(ctx, 'b')}`;
     await tx`update needs_look set status = 'resolved', resolved_at = now()

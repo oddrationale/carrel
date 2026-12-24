@@ -872,8 +872,15 @@ export const derivedItems = pgTable(
     ownerId: uuid('owner_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    /** Not used: notes are always private. It goes with the next clean-up of the tables. */
+    /**
+     * Set while its maker shares it with everyone who sees the book: summaries and notes only. A transcript or
+     * read-along goes with its editions, and never has it.
+     */
     sharedAt: ts('shared_at'),
+    /** Set while the book's owner keeps a shared one out of everyone else's way. */
+    hiddenAt: ts('hidden_at'),
+    /** As the one of a book: whenever who sees it or whose it is changes, or the book it's in. */
+    accessVersion: integer('access_version').notNull().default(0),
     /** summary | chapter_notes | study_guide | transcript | read_along | … (open-ended) */
     kind: text('kind').notNull(),
     title: text('title').notNull(),

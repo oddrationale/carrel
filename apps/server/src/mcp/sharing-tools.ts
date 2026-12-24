@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import {
   bookName,
+  derivedSharing,
   EDITION_SHARING,
   editionSharing,
   effectWords,
@@ -10,7 +11,14 @@ import {
 } from '@carrel/shared';
 import { seeEdition } from '../services/access.js';
 import { bookDetail } from '../services/books.js';
-import { hideEdition, shareBooks, shareEdition } from '../services/sharing.js';
+import { getDerived } from '../services/derived.js';
+import {
+  hideDerived,
+  hideEdition,
+  shareBooks,
+  shareDerived,
+  shareEdition,
+} from '../services/sharing.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { cleanNames } from '../lib/names.js';
 import { agreedCode, asQuestion, callFirst } from './agree.js';
@@ -36,7 +44,7 @@ export function registerSharingTools(env: ToolEnv) {
       title: 'Share books or stop sharing them',
       description:
         'Let everyone on this server see the user’s own books, or keep them to the user again. ' +
-        'Sharing: everyone here can read, listen to and download them; the user’s notes, highlights, cards and places stay private. It can be undone here at any time, but not what people downloaded meanwhile. ' +
+        'Sharing: everyone here can read, listen to and download them; the user’s highlights, cards, places and notes stay private, except summaries and notes they chose to share one by one, which the question lists. It can be undone here at any time, but not what people downloaded meanwhile. ' +
         'Stopping: only the user sees them. What other people added stays theirs, in books of their own; read-along between such a file and one of the user’s is deleted, and sharing again doesn’t bring that back. ' +
         callFirst,
       input: z.object({
@@ -76,14 +84,17 @@ export function registerSharingTools(env: ToolEnv) {
     env,
     'set_edition_sharing',
     {
-      title: 'Change who sees an edition',
+      title: 'Change who sees an edition or notes',
       description:
-        'Change who sees one file on a shared book. For a file the user added to someone else’s book: share (everyone who sees the book sees it, and can read, listen to and download it) or keep (only the user sees it again). ' +
-        'For a file on a book the user shares, their own or one that someone added: hide (only the user sees it, and whoever added it) or show (everyone here). Each can be undone with its opposite. A book keeps at least one of the user’s own files that others can open. ' +
-        'To share a book, or stop: set_book_sharing. ' +
+        'Change who sees one file, or one summary or notes, on a shared book: give edition_id or item_id. ' +
+        'For a file the user added to someone else’s book: share (everyone who sees the book sees it, and can read, listen to and download it) or keep (only the user sees it again). ' +
+        'For a file on a book the user shares, their own or one that someone added: hide (only the user sees it, and whoever added it) or show (everyone here). A book keeps at least one of the user’s own files that others can open. ' +
+        'For a summary, chapter notes or study guide of the user’s: share (everyone who sees the book can read the newest version) or keep. For one that someone else shared on the user’s book: hide or show. ' +
+        'Each can be undone with its opposite while the book is shared. To share a book, or stop: set_book_sharing. ' +
         callFirst,
       input: z.object({
-        edition_id: uuid.describe('An edition_id from get_book'),
+        edition_id: uuid.optional().describe('An edition_id from get_book'),
+        item_id: uuid.optional().describe('An item_id from get_book, for a summary or notes'),
         to: z.enum(['share', 'keep', 'hide', 'show']),
         code: agreedCode,
       }),
@@ -91,9 +102,13 @@ export function registerSharingTools(env: ToolEnv) {
       asksEveryTime: true,
     },
     async (a) => {
-      const { book_id } = await seeEdition(ctx, a.edition_id);
+      if (!a.edition_id === !a.item_id)
+        throw badRequest('Give edition_id or item_id, one of them.');
+      if (a.item_id) return changeItem(a.item_id, a.to, a.code);
+      const editionId = a.edition_id!;
+      const { book_id } = await seeEdition(ctx, editionId);
       const book = await bookDetail(ctx, book_id);
-      const e = book.editions.find((x) => x.id === a.edition_id);
+      const e = book.editions.find((x) => x.id === editionId);
       if (!e) throw notFound('Edition not found.');
       const can = editionSharing(book, e);
       if (can && UNDO[can] === a.to) return 'It’s like that already.';
@@ -125,4 +140,35 @@ export function registerSharingTools(env: ToolEnv) {
       ].join(' ');
     },
   );
+
+  /** The same for a summary or notes, which are shared by themselves. */
+  async function changeItem(id: string, to: EditionSharing, code: string | undefined) {
+    const item = await getDerived(ctx, id);
+    const book = await bookDetail(ctx, item.bookId);
+    const can = derivedSharing(book, item);
+    if (can && UNDO[can] === to) return 'It’s like that already.';
+    if (can !== to)
+      throw badRequest(
+        can
+          ? `Who reads this can only be changed with ${can}: ${item.by ? 'someone else shared it on the user’s book' : 'it’s the user’s own'}.`
+          : 'The user can’t change who reads this: it’s a transcript or read-along, which goes with its files; or only they see the book; or it’s someone else’s on a book that isn’t the user’s.',
+      );
+    const how = { mark: code };
+    const did = await (
+      to === 'share' || to === 'keep'
+        ? shareDerived(ctx, id, to === 'share', how)
+        : hideDerived(ctx, id, to === 'hide', how)
+    ).catch((x: unknown) => {
+      throw asQuestion(x, 'set_edition_sharing', code);
+    });
+    if (did.already) return 'It’s like that already.';
+    return [
+      did.operation === 'setDerivedSharing' && did.hiddenBy !== undefined
+        ? `${quoted(did.hiddenBy)} can read it now. Nobody else can until they show it.`
+        : `${effectWords(cleanNames(did)).done}.`,
+      ...(did.undo.how === 'opposite'
+        ? [`To undo it: set_edition_sharing with to: ${UNDO[to]}.`]
+        : []),
+    ].join(' ');
+  }
 }

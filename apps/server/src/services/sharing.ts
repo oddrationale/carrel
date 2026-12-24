@@ -1,6 +1,6 @@
 /**
- * Sharing books, and the files people add to them, with everyone on this server. Notes and flashcards are never
- * shared.
+ * Sharing books, the files people add to them, and their summaries and notes, with everyone on this server.
+ * Flashcards are never shared.
  *
  * Someone in the app does this, or a token with Full access, whose person has to agree first (effects.ts). Nothing else
  * leads here (test/access-declared.test.ts). Tools that would change who sees something in passing ask first too
@@ -12,16 +12,21 @@ import type postgres from 'postgres';
 import {
   NOTHING_TO_SHARE,
   type BookDetail,
+  type DerivedItemDetail,
   type Edition,
   type SetBookSharingEffects,
+  type SetDerivedHiddenEffects,
+  type SetDerivedSharingEffects,
   type SetEditionHiddenEffects,
   type SetEditionSharingEffects,
 } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import {
   audienceOfBook,
+  audienceOfDerived,
   audienceOfEdition,
   changeBook,
+  changeDerived,
   changeEdition,
   either,
   nothingToShare,
@@ -42,7 +47,7 @@ import {
   summariesByIds,
   whatIsHidden,
 } from './books.js';
-import { syncedWithAdded } from './derived.js';
+import { getDerived, itemsForOthers, seenItem, shareable, syncedWithAdded } from './derived.js';
 import {
   begins,
   holdAsker,
@@ -92,6 +97,7 @@ async function whatSharingDoes(now: PersonCtx, ids: string[], shared: boolean): 
   // What others see of those that become shared, and which of them have nothing for others.
   const toShare = shared ? books.filter((b) => !b.shared).map((b) => b.id) : [];
   const files = await filesForOthers(now, toShare);
+  const chosen = await itemsForOthers(now, toShare);
   const cannot = new Map<string, Awaited<ReturnType<typeof nothingToShare>>>();
   for (const id of toShare) cannot.set(id, await nothingToShare(now, id));
   return {
@@ -111,6 +117,7 @@ async function whatSharingDoes(now: PersonCtx, ids: string[], shared: boolean): 
                 fingerprint: markOf(now, ['book', state.get(b.id)], null),
               }
             : {}),
+          ...(chosen.has(b.id) ? { items: chosen.get(b.id)! } : {}),
           ...(cannot.get(b.id) ? { cannot: cannot.get(b.id)! } : {}),
         }))
         .sort((a, b) => order(a).localeCompare(order(b), 'en')),
@@ -454,3 +461,108 @@ export async function hideEdition(
   if (!on) await coverFromShown(ctx, id);
   return done;
 }
+
+/**
+ * Change who reads a summary or notes, as `changeWhoSees` does for an edition: with the book held, so that nothing
+ * moves them meanwhile, and after an agent's person agreed to it.
+ */
+async function changeWhoReads<E extends SetDerivedSharingEffects | SetDerivedHiddenEffects>(
+  ctx: PersonCtx,
+  id: string,
+  how: How,
+  c: {
+    input: object;
+    /** Fails when the viewer can't */
+    effects: (now: PersonCtx, book: BookDetail, item: DerivedItemDetail) => Promise<E>;
+    set: (tx: postgres.Sql) => Promise<unknown>;
+  },
+): Promise<E> {
+  const { bookId, to, effects } = (await ctx.sql.begin(async (q) => {
+    const tx = q as unknown as postgres.Sql;
+    const now = { ...ctx, sql: tx };
+    await begins(now, how);
+    const { id: bookId } = await lockBookOf(tx, async () => (await getDerived(now, id)).bookId);
+    await holdAsker(now);
+    await tx`select 1 from derived_items where id = ${id}::uuid for update`;
+    // (Again, now that nobody else can change it.)
+    const item = await getDerived(now, id);
+    const effects = await c.effects(now, await bookDetail(now, bookId), item);
+    // (Again, there is nothing to agree to any more.)
+    if (effects.already && !how.preview) return { bookId, to: null, effects };
+    mustBeAgreed(now, how, {
+      effects,
+      ask: !effects.already,
+      input: { id, ...c.input },
+      state: [...(await stateOfBooks(now, [bookId]))],
+    });
+    const before = await audienceOfDerived(now, id);
+    await c.set(tx);
+    const after = await audienceOfDerived(now, id);
+    await noteDone(now, { tool: 'set_edition_sharing', effects, bookId });
+    return { bookId, to: either(before, after), effects };
+  })) as { bookId: string; to: Audience | null; effects: E };
+  if (to) {
+    await writeBookJson(ctx, bookId).catch(() => {});
+    tell(ctx, 'derived_changed', to, bookId);
+  }
+  return effects;
+}
+
+/** Let everyone who sees the book read a summary or notes of the viewer's, or take that back. It doesn't undo hiding. */
+export const shareDerived = (
+  ctx: PersonCtx,
+  id: string,
+  on: boolean,
+  how: How = {},
+): Promise<SetDerivedSharingEffects> =>
+  changeWhoReads<SetDerivedSharingEffects>(ctx, id, how, {
+    input: { shared: on },
+    effects: async (now, book, item) => {
+      if (!shareable(item.kind))
+        throw badRequest('A transcript or read-along is shared with its files, not by itself.');
+      await changeDerived(now, id);
+      const onShared = !!(book.shared || book.sharedBy);
+      if (on && !onShared)
+        throw badRequest(
+          'Only you see this book, so nobody else would see this. Share the book first.',
+        );
+      return {
+        operation: 'setDerivedSharing',
+        book: namedBook(book),
+        item: await seenItem(now, id),
+        shared: on,
+        already: !!item.shared === on,
+        ...(on && item.hiddenByOwner && book.sharedBy ? { hiddenBy: book.sharedBy.name } : {}),
+        // (On a book that isn't shared any more, it can't be shared again by itself.)
+        undo: { how: !on && !onShared ? 'none' : 'opposite' },
+      };
+    },
+    set: (tx) => tx`
+      update derived_items set shared_at = ${on ? tx`coalesce(shared_at, now())` : null} where id = ${id}::uuid`,
+  });
+
+/** Keep what someone else shared on the viewer's book from everyone but the two of them, or undo that. */
+export const hideDerived = (
+  ctx: PersonCtx,
+  id: string,
+  on: boolean,
+  how: How = {},
+): Promise<SetDerivedHiddenEffects> =>
+  changeWhoReads<SetDerivedHiddenEffects>(ctx, id, how, {
+    input: { hidden: on },
+    effects: async (now, book, item) => {
+      await changeBook(now, book.id);
+      if (!item.by) throw badRequest('This is yours. Stop sharing it instead.');
+      return {
+        operation: 'setDerivedHidden',
+        book: namedBook(book),
+        item: await seenItem(now, id),
+        madeBy: item.by.name,
+        hidden: on,
+        already: !!item.hidden === on,
+        undo: { how: 'opposite' },
+      };
+    },
+    set: (tx) => tx`
+      update derived_items set hidden_at = ${on ? tx`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`,
+  });

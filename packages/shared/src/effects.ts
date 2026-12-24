@@ -37,7 +37,13 @@ export const DeleteEditionEffects = z.object({
     place: z.boolean(),
     transcript: z.boolean(),
     readAlongWith: z.array(Named),
-    notes: z.array(Named.extend({ kind: z.string() })),
+    notes: z.array(
+      Named.extend({
+        kind: z.string(),
+        /** Addition (level 24): this person shares it, and someone else reads it now */
+        shared: z.boolean().optional(),
+      }),
+    ),
   }),
   undo: z.object({ how: z.literal('none') }),
 });
@@ -85,7 +91,13 @@ export const DeleteReplacedAudioEffects = z.object({
   undo: z.object({ how: z.literal('none') }),
 });
 
-/** Several books in one request: one question, one mark. */
+/** Summaries or notes of this person's that others see when a book is shared */
+export const SeenItem = Named.extend({
+  kind: z.string(),
+  /** It was made from a file that others don't see there */
+  fromUnseen: z.boolean().optional(),
+});
+
 /** A file of a book that is being shared, as everyone here will see it */
 export const SeenFile = Named.extend({
   /** "EPUB", "Read by Jim Dale" */
@@ -126,6 +138,8 @@ export const SetBookSharingEffects = z.object({
        * nothing by itself. It's another one when anything changed, also inside a file.
        */
       fingerprint: z.string().optional(),
+      /** Addition (level 24), when it's shared: what this person shared of their own on it before */
+      items: z.array(SeenItem).optional(),
       /** Addition (level 23), when it's shared: why it can't be. Others would find nothing to open in it. */
       cannot: z.enum(['no_files', 'all_hidden', 'cannot_open']).optional(),
     }),
@@ -165,6 +179,46 @@ export const SetEditionHiddenEffects = z.object({
   undo: z.object({ how: z.enum(['opposite', 'none']) }),
 });
 
+/** Summaries or notes of this person's, on a book they see */
+export const SetDerivedSharingEffects = z.object({
+  operation: z.literal('setDerivedSharing'),
+  book: NamedBook,
+  item: SeenItem,
+  /** true: everyone who sees the book can read it then; false: only this person */
+  shared: z.boolean(),
+  already: z.boolean(),
+  /** Who has hidden it, by name: whose book it is. Then only they see it besides this person. */
+  hiddenBy: z.string().optional(),
+  /** `none`: the book isn't shared any more, so it can't be shared again by itself */
+  undo: z.object({ how: z.enum(['opposite', 'none']) }),
+});
+
+/** Someone else's summary or notes on this person's book */
+export const SetDerivedHiddenEffects = z.object({
+  operation: z.literal('setDerivedHidden'),
+  book: NamedBook,
+  item: SeenItem,
+  /** Who shared it, by name */
+  madeBy: z.string(),
+  hidden: z.boolean(),
+  already: z.boolean(),
+  undo: z.object({ how: z.literal('opposite') }),
+});
+
+/** A change to summaries or notes that others can read: what they read changes with it */
+const changesDerived = <T extends 'addDerivedVersion' | 'updateDerivedItem'>(operation: T) =>
+  z.object({
+    operation: z.literal(operation),
+    book: NamedBook,
+    item: SeenItem,
+    /** Whether anyone but this person reads it now */
+    seenByOthers: z.boolean(),
+    /** A new version keeps the one before; a title isn't kept */
+    undo: z.object({ how: z.literal('none') }),
+  });
+export const AddDerivedVersionEffects = changesDerived('addDerivedVersion');
+export const UpdateDerivedItemEffects = changesDerived('updateDerivedItem');
+
 /** One of these for each operation that can be looked at first. More are added. */
 export const Effects = z.discriminatedUnion('operation', [
   DeleteEditionEffects,
@@ -175,6 +229,10 @@ export const Effects = z.discriminatedUnion('operation', [
   SetBookSharingEffects,
   SetEditionSharingEffects,
   SetEditionHiddenEffects,
+  SetDerivedSharingEffects,
+  SetDerivedHiddenEffects,
+  AddDerivedVersionEffects,
+  UpdateDerivedItemEffects,
 ]);
 
 const input = z.object({ id: z.string().uuid().toLowerCase() });
@@ -195,6 +253,17 @@ export const PreviewRequest = z.discriminatedUnion('operation', [
     operation: z.literal('setEditionHidden'),
     input: input.extend(HideEditionRequest.shape),
   }),
+  z.object({
+    operation: z.literal('setDerivedSharing'),
+    input: input.extend(ShareEditionRequest.shape),
+  }),
+  z.object({
+    operation: z.literal('setDerivedHidden'),
+    input: input.extend(HideEditionRequest.shape),
+  }),
+  /** (What is saved doesn't change the question, so only which item it is.) */
+  z.object({ operation: z.literal('addDerivedVersion'), input }),
+  z.object({ operation: z.literal('updateDerivedItem'), input }),
 ]);
 
 export const PreviewResponse = z.object({
@@ -221,6 +290,12 @@ export type DeleteTrashedBookEffects = z.infer<typeof DeleteTrashedBookEffects>;
 export type DeleteReplacedAudioEffects = z.infer<typeof DeleteReplacedAudioEffects>;
 export type SetBookSharingEffects = z.infer<typeof SetBookSharingEffects>;
 export type SeenFile = z.infer<typeof SeenFile>;
+export type SeenItem = z.infer<typeof SeenItem>;
+export type SetDerivedSharingEffects = z.infer<typeof SetDerivedSharingEffects>;
+export type SetDerivedHiddenEffects = z.infer<typeof SetDerivedHiddenEffects>;
+export type ChangeDerivedEffects =
+  | z.infer<typeof AddDerivedVersionEffects>
+  | z.infer<typeof UpdateDerivedItemEffects>;
 export type SetEditionSharingEffects = z.infer<typeof SetEditionSharingEffects>;
 export type SetEditionHiddenEffects = z.infer<typeof SetEditionHiddenEffects>;
 export type PreviewRequest = z.infer<typeof PreviewRequest>;
@@ -270,6 +345,10 @@ function wordsOf(e: Effects): Draft {
   if (e.operation === 'setBookSharing') return bookSharingWords(e);
   if (e.operation === 'setEditionSharing') return editionSharingWords(e);
   if (e.operation === 'setEditionHidden') return editionHiddenWords(e);
+  if (e.operation === 'setDerivedSharing') return itemSharingWords(e);
+  if (e.operation === 'setDerivedHidden') return itemHiddenWords(e);
+  if (e.operation === 'addDerivedVersion' || e.operation === 'updateDerivedItem')
+    return itemChangeWords(e);
   return booksWords([e]);
 }
 
@@ -290,6 +369,8 @@ function editionWords(e: DeleteEditionEffects): Draft {
       `${name} is deleted from ${bookName(e.book)}${goes.length ? `, with ${goes.join('; ')}` : ''}.`,
       e.seenBy !== 'you' &&
         `${who} sees it now, and loses it with their place in it. If someone synced it with a file of their own, that read-along is deleted too. ${STAYS_WITH_THEM}`,
+      lost.notes.some((n) => n.shared) &&
+        `Others here read ${quoted(lost.notes.filter((n) => n.shared))} of yours now, and lose ${lost.notes.filter((n) => n.shared).length === 1 ? 'it' : 'them'} too.`,
       'This can’t be undone.',
       edition.imported &&
         'The original in your sources isn’t touched, and Carrel won’t import it again.',
@@ -338,6 +419,85 @@ const getsAlong = (e: { edition: z.infer<typeof EditionWith> }) => {
   return !!along && `Its ${along} ${along.includes(' and ') ? 'go' : 'goes'} with it.`;
 };
 
+/** “the study guide “Emma”” */
+const itemName = (i: { kind: string; title: string }) =>
+  `the ${derivedKindLabel(i.kind).toLowerCase()} “${i.title}”`;
+const FROM_UNSEEN = 'made from a file that others don’t see';
+/** The line for something of one's own that others read along with the book, in the list of what they will see */
+export const seenItemLine = (i: SeenItem): string =>
+  `Your ${derivedKindLabel(i.kind).toLowerCase()} “${i.title}”${i.fromUnseen ? `, ${FROM_UNSEEN}` : ''}`;
+
+function itemSharingWords(e: SetDerivedSharingEffects): Draft {
+  const item = `${itemName(e.item)} in ${bookName(e.book)}`;
+  const done = `${e.shared ? 'Shared' : 'Stopped sharing'} ${itemName(e.item)} of ${bookName(e.book)}`;
+  if (e.already) return alreadySo(done);
+  if (!e.shared)
+    return {
+      title: 'Stop sharing this?',
+      paragraphs: [
+        e.undo.how === 'none'
+          ? `The book isn’t shared, so only you see ${item}. It stays that way when the book is shared again, until you share it.`
+          : `Only you will see ${item}. You can share it again at any time.`,
+        STAYS_WITH_THEM,
+      ],
+      done,
+    };
+  return {
+    title: 'Share this with everyone here?',
+    paragraphs: [
+      e.hiddenBy === undefined
+        ? `Everyone who sees the book will be able to read ${item}.`
+        : `“${e.hiddenBy}”, whose book it is, will be able to read ${item}. They hide it from everyone else, who can read it as soon as they show it.`,
+      !!e.item.fromUnseen &&
+        `It was ${FROM_UNSEEN}. They will be able to read what it says about that file.`,
+      'Others only get the newest version. If you save another, they get that one.',
+      `You can stop at any time. ${STAYS_WITH_THEM}`,
+    ],
+    done,
+  };
+}
+
+function itemHiddenWords(e: SetDerivedHiddenEffects): Draft {
+  const item = `“${e.madeBy}”’s ${derivedKindLabel(e.item.kind).toLowerCase()} “${e.item.title}” in ${bookName(e.book)}`;
+  const done = `${e.hidden ? 'Hid' : 'Showed'} ${item}`;
+  if (e.already) return alreadySo(done);
+  return e.hidden
+    ? {
+        title: 'Hide this from everyone else?',
+        paragraphs: [
+          `Nobody will see ${item} but you and whoever made it. You can show it again at any time.`,
+          STAYS_WITH_THEM,
+        ],
+        done,
+      }
+    : {
+        title: 'Show this to everyone?',
+        paragraphs: [
+          `Everyone who sees the book will be able to read ${item}.`,
+          `You can hide it again at any time. ${STAYS_WITH_THEM}`,
+        ],
+        done,
+      };
+}
+
+function itemChangeWords(e: ChangeDerivedEffects): Draft {
+  const item = `${itemName(e.item)} in ${bookName(e.book)}`;
+  const version = e.operation === 'addDerivedVersion';
+  const done = version ? `Saved a new version of ${item}` : `Changed the details of ${item}`;
+  return {
+    title: e.seenByOthers ? 'Change what others read?' : 'Change this?',
+    paragraphs: [
+      e.seenByOthers
+        ? `You share ${item}. ${version ? 'What is saved now takes the place of what others read.' : 'Its title, or how far into the book it reaches, changes for others too.'}`
+        : `Only you see ${item}.`,
+      version
+        ? 'You keep the version before. Others don’t get it.'
+        : 'The title it has now isn’t kept.',
+    ],
+    done,
+  };
+}
+
 function bookSharingWords(e: SetBookSharingEffects): Draft {
   const books = toChange(e).filter((b) => !b.cannot);
   const stuck = toChange(e).filter((b) => b.cannot);
@@ -348,6 +508,7 @@ function bookSharingWords(e: SetBookSharingEffects): Draft {
     const done = e.shared ? 'Everyone here sees that already' : 'Only you see that already';
     return { title: done, paragraphs: [`${done}.`], done };
   }
+  const chosen = books.filter((b) => b.items?.length);
   const words = sharingWords(
     books.map((b) => ({ title: bookName(b).slice(1, -1) })),
     e.shared,
@@ -364,6 +525,10 @@ function bookSharingWords(e: SetBookSharingEffects): Draft {
           (b) =>
             `Everyone will see in ${bookName(b)}: ${b.files!.map((f) => seenFileLine(f, b.title)).join('; ')}.`,
         ),
+      ...chosen.map(
+        (b) =>
+          `You chose before to share these of yours, so everyone will be able to read them too, in ${bookName(b)}: ${b.items!.map((i) => `${itemName(i)}${i.fromUnseen ? `, ${FROM_UNSEEN}` : ''}`).join('; ')}.`,
+      ),
       ...books.filter((b) => b.hidden.length).map((b) => staysHidden(b.hidden, b)),
       ...cannot,
       !e.shared &&

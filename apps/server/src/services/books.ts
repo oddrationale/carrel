@@ -49,7 +49,7 @@ import { isHere } from './people.js';
 import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress.js';
 import { activeJobsForBook } from './sources.js';
 import { deckCounts, ownDeckOf } from './study.js';
-import { derivedForBook, readAlongsForBook } from './derived.js';
+import { apartShared, derivedForBook, readAlongsForBook } from './derived.js';
 import { READ_ALONG, TRANSCRIPT, type StoredChapter, type StoredProvenance } from '../db/schema.js';
 
 const API = '/api/v1';
@@ -715,6 +715,15 @@ export function choosePreferred(editions: Edition[]): { ebook?: string; audioboo
   return out;
 }
 
+/**
+ * A book's summaries, notes and the rest: the viewer's own and what goes with its files, and apart from them what
+ * others shared, which apps from before would take for the viewer's own.
+ */
+async function studyMaterial(ctx: PersonCtx, id: string) {
+  const { items, shared } = apartShared(await derivedForBook(ctx, id));
+  return { derived: items, ...(shared.length ? { sharedDerived: shared } : {}) };
+}
+
 export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail> {
   const { sql } = ctx;
   const [summary] = await summariesByIds(ctx, [id]);
@@ -777,7 +786,7 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
     readAlong,
     preferred,
     readAlongs,
-    derived: await derivedForBook(ctx, id),
+    ...(await studyMaterial(ctx, id)),
     furthest,
   };
   if (b?.description) detail.description = b.description;
@@ -838,7 +847,7 @@ export async function stateOfBooks(ctx: PersonCtx, ids: string[]): Promise<Map<s
           (select md5(string_agg(concat_ws(' ', f.id, f.replaced_at is not null), ',' order by f.id))
             from files f where f.edition_id = e.id and ${showsFile(ctx, 'f', 'e', 'b')}))
         from editions e where e.book_id = b.id and ${showsEdition(ctx, 'e')} order by e.id) as editions,
-      array(select concat_ws(' ', i.id, (select string_agg(v.id::text, ' ' order by v.version) from derived_versions v where v.item_id = i.id))
+      array(select concat_ws(' ', i.id, i.access_version, (select string_agg(v.id::text, ' ' order by v.version) from derived_versions v where v.item_id = i.id))
         from derived_items i where i.book_id = b.id and ${showsDerived(ctx, 'i')} order by i.id) as items
     from books b where b.id = any(${ids}::uuid[]) and ${canSeeBook(ctx, 'b')} order by b.id`;
   return new Map(rows.map((r) => [r.id, JSON.stringify(r)]));

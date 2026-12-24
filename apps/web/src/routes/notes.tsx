@@ -1,9 +1,24 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, Ellipsis, EyeOff, Sparkles, Trash2 } from 'lucide-react';
-import { derivedKindLabel, isAiMade, provenanceLine, type DerivedItemDetail } from '@carrel/shared';
+import { ChevronLeft, Ellipsis, Eye, EyeOff, Sparkles, Trash2, Users } from 'lucide-react';
+import {
+  derivedKindLabel,
+  derivedSeenBy,
+  derivedSharing,
+  EDITION_SHARING,
+  editionSharingDone,
+  isAiMade,
+  othersProvenanceLine,
+  provenanceLine,
+  type BookDetail,
+  type DerivedItemDetail,
+  type EditionSharing,
+  type PreviewResponse,
+} from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
+import { showingItem, ShowFileDialog } from '../components/ShowFileDialog';
+import { WhoSees } from '../components/WhoSees';
 import { Markdown } from '../components/Markdown';
 import { MenuButton } from '../components/Menu';
 import { Dialog } from '../components/Dialog';
@@ -50,8 +65,7 @@ export function NotesPage() {
     <NotesView
       key={`${itemId}-${item.data.shown}`}
       item={item.data}
-      bookTitle={book.data?.title ?? ''}
-      furthest={book.data?.furthest}
+      book={book.data}
       onBack={back}
     />
   );
@@ -59,17 +73,20 @@ export function NotesPage() {
 
 function NotesView({
   item,
-  bookTitle,
-  furthest,
+  book,
   onBack,
 }: {
   item: DerivedItemDetail;
-  bookTitle: string;
-  furthest?: number;
+  book: BookDetail | undefined;
   onBack: () => void;
 }) {
-  const [shown, setShown] = useState(!goesPast(item, furthest));
+  const [shown, setShown] = useState(!goesPast(item, book?.furthest));
   const [confirm, setConfirm] = useState(false);
+  /** Before others get to read it, they are asked, with what the others will see. */
+  const [showing, setShowing] = useState<'share' | 'show' | null>(null);
+  const [changed, setChanged] = useState(false);
+  const sharing = book && derivedSharing(book, item);
+  const readByOthers = !!(item.shared && (book?.shared || book?.sharedBy));
   const navigate = useNavigate();
   const qc = useQueryClient();
   const say = useSnack();
@@ -83,6 +100,38 @@ function NotesView({
     },
     onError: (e) => say(errorMessage(e)),
   });
+  const changeWhoReads = useMutation({
+    mutationFn: ({ what, agreed }: { what: EditionSharing; agreed?: PreviewResponse }) =>
+      what === 'share' || what === 'keep'
+        ? api.shareDerived(item.id, what === 'share', agreed?.mark)
+        : api.hideDerived(item.id, what === 'hide', agreed?.mark),
+    onSuccess: (now, { what }) => {
+      setShowing(null);
+      // (As it is now: the book's owner may have hidden it since it was looked at.)
+      say(
+        editionSharingDone(
+          what,
+          now.hiddenByOwner ? (book?.sharedBy?.name ?? 'the book’s owner') : undefined,
+        ),
+      );
+    },
+    onError: (e) => {
+      // It's something else by now: the question stays, and is asked again as things are.
+      if (e instanceof ApiError && e.code === 'changed') {
+        setChanged(true);
+        return void qc.invalidateQueries({ queryKey: ['preview'] });
+      }
+      // (Closed first: a snackbar isn't drawn over a dialog.)
+      setShowing(null);
+      say(errorMessage(e));
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
+  });
+  const chooseWhoReads = (what: EditionSharing) => {
+    setChanged(false);
+    if (what === 'share' || what === 'show') setShowing(what);
+    else changeWhoReads.mutate({ what });
+  };
   const ai = isAiMade(
     item.history.find((h) => h.version === item.shown)?.provenance ?? item.provenance,
   );
@@ -95,22 +144,45 @@ function NotesView({
         <button type="button" className="iconbtn" onClick={onBack} aria-label="Back">
           <ChevronLeft size={24} />
         </button>
-        <MenuButton label="More actions" icon={<Ellipsis size={24} />}>
-          {(close) => (
-            <button
-              role="menuitem"
-              type="button"
-              className="danger"
-              onClick={() => (close(), setConfirm(true))}
-            >
-              <Trash2 size={20} strokeWidth={1.75} /> Remove
-            </button>
-          )}
-        </MenuButton>
+        {/* (Someone else's can only be hidden, and only by the book's owner.) */}
+        {(sharing || !item.by) && (
+          <MenuButton label="More actions" icon={<Ellipsis size={24} />}>
+            {(close) => (
+              <>
+                {sharing && (
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => (close(), chooseWhoReads(sharing))}
+                  >
+                    {sharing === 'hide' ? (
+                      <EyeOff size={20} strokeWidth={1.75} />
+                    ) : sharing === 'show' ? (
+                      <Eye size={20} strokeWidth={1.75} />
+                    ) : (
+                      <Users size={20} strokeWidth={1.75} />
+                    )}
+                    {EDITION_SHARING[sharing].label}
+                  </button>
+                )}
+                {!item.by && (
+                  <button
+                    role="menuitem"
+                    type="button"
+                    className="danger"
+                    onClick={() => (close(), setConfirm(true))}
+                  >
+                    <Trash2 size={20} strokeWidth={1.75} /> Remove
+                  </button>
+                )}
+              </>
+            )}
+          </MenuButton>
+        )}
       </div>
       <header className="flex flex-col gap-2">
         <p className="text-caption text-text-muted">
-          {derivedKindLabel(item.kind)} · {bookTitle}
+          {derivedKindLabel(item.kind)} · {book?.title}
           {item.scope.chapter ? ` · ${item.scope.chapter}` : ''}
         </p>
         <h1 id="notes-title" className="text-title md:text-display" style={{ textWrap: 'balance' }}>
@@ -123,8 +195,15 @@ function NotesView({
             </span>
           )}
           <span>
-            {provenanceLine(prov)} · {dateLabel(when)}
+            {[
+              item.by && `Shared by ${item.by.name}`,
+              item.by ? othersProvenanceLine(prov) : provenanceLine(prov),
+              dateLabel(when),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </span>
+          {book && <WhoSees book={book} seen={derivedSeenBy(book, item)} />}
         </p>
         {item.versions > 1 && (
           <div className="flex flex-wrap gap-2" role="group" aria-label="Versions">
@@ -197,9 +276,20 @@ function NotesView({
       >
         <p className="text-body">
           “{item.title}”{item.versions > 1 ? ` and its ${item.versions} versions` : ''} will be
-          deleted. This can’t be undone.
+          deleted. {readByOthers && 'Others here who can read it now lose it too. '}This can’t be
+          undone.
         </p>
       </Dialog>
+      {showing && (
+        <ShowFileDialog
+          request={showingItem(item.id, showing)}
+          what={showing}
+          problem={changed ? 'It changed while you were looking. Look again.' : undefined}
+          busy={changeWhoReads.isPending}
+          onYes={(agreed) => changeWhoReads.mutate({ what: showing, agreed })}
+          onClose={() => setShowing(null)}
+        />
+      )}
     </article>
   );
 }

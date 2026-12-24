@@ -777,7 +777,12 @@ async function effectsOfRemoving(
       notes: inOrder(
         items
           .filter((d) => !['read_along', 'transcript'].includes(d.kind))
-          .map(({ id, title, kind }) => ({ id, title, kind })),
+          .map(({ id, title, kind, shared }) => ({
+            id,
+            title,
+            kind,
+            ...(shared && (book.shared || book.sharedBy) ? { shared: true } : {}),
+          })),
       ),
     },
     undo: { how: 'none' },

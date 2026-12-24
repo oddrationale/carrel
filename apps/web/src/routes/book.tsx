@@ -31,6 +31,7 @@ import {
   canChangeBook,
   canChangeEdition,
   derivedKindLabel,
+  derivedSeenBy,
   EDITION_SHARING,
   editionAddedLine,
   editionName,
@@ -54,6 +55,7 @@ import {
   type Edition,
   type EditionSharing,
   type PreviewResponse,
+  type SharedDerivedItem,
 } from '@carrel/shared';
 import { ShelfChoices } from '../components/ShelfChoices';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
@@ -1068,7 +1070,7 @@ function EditionFormat({
       )}
       {showing && (
         <ShowFileDialog
-          editionId={edition.id}
+          request={showingFile(edition.id, showing)}
           what={showing}
           problem={changed ? 'It changed while you were looking. Look again.' : undefined}
           busy={changeWhoSees.isPending}
@@ -1219,7 +1221,8 @@ function RemoveBookEdition({
  */
 function StudySection({ book }: { book: BookDetail }) {
   const { companions } = splitEditions(book.editions);
-  const items = (book.derived ?? []).filter(isReadableDerived);
+  // One's own, and then what others shared.
+  const items = [...(book.derived ?? []), ...(book.sharedDerived ?? [])].filter(isReadableDerived);
   const [adding, setAdding] = useState(false);
   const tick = useShareChoice();
   const closeAdding = () => (setAdding(false), tick.clear());
@@ -1462,17 +1465,21 @@ function MoveIntoDialog({
   );
 }
 
-function DerivedRow({ book, item }: { book: BookDetail; item: DerivedItem }) {
+function DerivedRow({ book, item }: { book: BookDetail; item: DerivedItem | SharedDerivedItem }) {
   const past = goesPast(item, book.furthest);
-  const sub = past
-    ? 'Goes past where you are'
-    : [
-        derivedKindLabel(item.kind),
-        item.scope.chapter,
-        isAiMade(item.provenance) ? 'AI-made' : undefined,
-      ]
-        .filter(Boolean)
-        .join(' · ');
+  const by = 'by' in item ? `Shared by ${item.by.name}` : undefined;
+  const sub = [
+    by,
+    ...(past
+      ? ['Goes past where you are']
+      : [
+          derivedKindLabel(item.kind),
+          item.scope.chapter,
+          isAiMade(item.provenance) ? 'AI-made' : undefined,
+        ]),
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <Link
       to="/books/$bookId/notes/$itemId"
@@ -1488,7 +1495,7 @@ function DerivedRow({ book, item }: { book: BookDetail; item: DerivedItem }) {
           <span className="block truncate text-body">{item.title}</span>
           <span className="block truncate text-caption text-text-muted">{sub}</span>
         </span>
-        <WhoSees book={book} seen={ONLY_YOU} />
+        <WhoSees book={book} seen={derivedSeenBy(book, item)} />
       </span>
       <ChevronRight size={20} className="text-text-muted" />
     </Link>

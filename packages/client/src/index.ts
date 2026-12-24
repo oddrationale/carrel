@@ -161,6 +161,8 @@ export {
   sharedLine,
   editionSharedLine,
   editionSharing,
+  derivedSeenBy,
+  derivedSharing,
   EDITION_SHARING,
   othersKeep,
   movedSharing,
@@ -562,6 +564,20 @@ export function createClient(opts: ClientOptions) {
       post<DerivedItemDetail>(`/derived/${enc(id)}/versions`, body),
     updateDerived: (id: string, body: PatchDerivedRequest) =>
       patch<DerivedItemDetail>(`/derived/${enc(id)}`, body),
+    /** Let everyone who sees the book read a summary or notes of one's own, or keep them to oneself again. */
+    shareDerived: (id: string, shared: boolean, mark?: string) =>
+      putAgreed<DerivedItemDetail>(
+        `/derived/${enc(id)}/sharing`,
+        { shared } satisfies ShareEditionRequest,
+        mark,
+      ),
+    /** Hide a summary or notes that someone else shared on one's own book, or show them again. */
+    hideDerived: (id: string, hidden: boolean, mark?: string) =>
+      putAgreed<DerivedItemDetail>(
+        `/derived/${enc(id)}/hiding`,
+        { hidden } satisfies HideEditionRequest,
+        mark,
+      ),
     deleteDerived: (id: string) => del<OkResponse>(`/derived/${enc(id)}`),
     deleteDerivedVersion: (id: string, version: number) =>
       del<DerivedItemDetail>(`/derived/${enc(id)}/versions/${version}`),

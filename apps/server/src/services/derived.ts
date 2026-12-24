@@ -8,6 +8,7 @@ import path from 'node:path';
 import type postgres from 'postgres';
 import type {
   AlignmentResponse,
+  ChangeDerivedEffects,
   CreateDerivedRequest,
   DerivedItem,
   DerivedItemDetail,
@@ -18,6 +19,8 @@ import type {
   PutAlignmentRequest,
   PutTranscriptRequest,
   ReadAlong,
+  SeenItem,
+  SharedDerivedItem,
   TranscriptResponse,
   TranscriptSegment,
 } from '@carrel/shared';
@@ -29,13 +32,17 @@ import {
   changeEdition,
   holdBook,
   inLibrary,
+  openToAll,
   ownDerived,
   seeBook,
   seeEdition,
+  sharedByOthers,
   showsDerived,
   showsEdition,
   type Condition,
 } from './access.js';
+import { stateOfBooks, summariesByIds } from './books.js';
+import { holdAsker, mustBeAgreed, namedBook, noteDone, type How } from './effects.js';
 import { movingFiles, type FileMoves } from './file-moves.js';
 import { absInLibrary, holdBookOf, writeBookJson } from './library.js';
 import { discardUpload, getUpload } from './uploads.js';
@@ -76,6 +83,15 @@ interface ItemRow {
   provenance: StoredProvenance;
   format: string;
   size_bytes: number;
+  /** The viewer's own */
+  own: boolean;
+  /** Someone else shared it */
+  from_other: boolean;
+  by: { id: string; name: string };
+  book_owner: string;
+  owner_id: string;
+  shared_at: Date | null;
+  hidden_at: Date | null;
 }
 
 /** Tell the apps of whoever sees the item, and keep book.json's list of derived content current. */
@@ -112,8 +128,33 @@ function itemFromRow(r: ItemRow): DerivedItem {
     updatedAt: iso(r.updated_at),
   };
   if (r.reaches != null) out.reaches = Number(r.reaches);
+  if (r.from_other) return asShared(out, r);
+  if (r.own && r.shared_at && shareable(r.kind)) {
+    out.shared = true;
+    if (r.hidden_at && r.owner_id !== r.book_owner) out.hiddenByOwner = true;
+  }
   return out;
 }
+
+/** Summaries, notes and the like, which are shared by themselves. A transcript or read-along goes with its files. */
+export const shareable = (kind: string) => kind !== READ_ALONG && kind !== TRANSCRIPT;
+
+/**
+ * Someone else's, which is theirs to read as it is now and no more: not the versions before, what it cost or which
+ * agent made it.
+ */
+const asShared = (item: DerivedItem, r: ItemRow): SharedDerivedItem => ({
+  ...item,
+  versions: 1,
+  provenance: whatMadeIt(item.provenance),
+  by: r.by,
+  ...(r.hidden_at ? { hidden: true } : {}),
+});
+
+const whatMadeIt = ({ madeBy, model }: Provenance): Provenance => ({
+  madeBy,
+  ...(model ? { model } : {}),
+});
 
 /** The editions that the scope of item `i` names, each with where it does. */
 const namedIn = (sql: postgres.Sql, i: string) => sql`(values
@@ -135,8 +176,8 @@ export function madeFrom(sql: postgres.Sql, stays: (id: Condition) => Condition)
 }
 
 /**
- * The same with the editions of the book it's in, which is all that anyone gets to see. The row still names one that
- * became a book of its own, so that it's there again when the two are joined.
+ * The same with the editions of the book it's in. The row still names one that became a book of its own, so that it's
+ * there again when the two are joined. What anyone is answered has fewer still (`itemRows`).
  */
 export const madeFromHere = (sql: postgres.Sql) =>
   madeFrom(
@@ -145,18 +186,27 @@ export const madeFromHere = (sql: postgres.Sql) =>
   );
 
 /**
- * Items with their newest version. `where` says which, and that the viewer may see them: summaries and notes only
- * their maker does, and a transcript or read-along shows only with all of its editions. An edition of another book
- * isn't named (`madeFromHere`).
+ * Items with their newest version. `where` says which, and that the viewer may see them: summaries and notes are their
+ * maker's until shared, and a transcript or read-along shows only with all of its editions. Editions of the book are
+ * named to whoever sees them, and to whoever made the item: a shared one may have been made from a file that others
+ * don't see.
  */
 function itemRows(ctx: PersonCtx, where: Condition, q: Sql = ctx.sql) {
   const sql = asSql(q);
-  const made = madeFromHere(sql);
+  const now = { ...ctx, sql };
+  const made = madeFrom(
+    sql,
+    (id) => sql`(${id} in (select ie.id::text from editions ie
+      where ie.book_id = i.book_id and (${ownDerived(now, 'i')} or ${showsEdition(now, 'ie')})))`,
+  );
   return sql<ItemRow[]>`
-    select i.id, i.book_id, i.kind, i.title, i.reaches, i.created_at, i.updated_at,
+    select i.id, i.book_id, i.kind, i.title, i.reaches, i.created_at, i.updated_at, i.owner_id, i.shared_at, i.hidden_at,
       ${made.scope} as scope, ${made.sources} as sources,
       v.version, v.provenance, v.format, v.size_bytes,
-      (select count(*) from derived_versions x where x.item_id = i.id)::int as versions
+      (select count(*) from derived_versions x where x.item_id = i.id)::int as versions,
+      ${ownDerived(now, 'i')} as own, ${sharedByOthers(now, 'i')} as from_other,
+      (select ob.owner_id from books ob where ob.id = i.book_id) as book_owner,
+      (select json_build_object('id', u.id, 'name', u.name) from users u where u.id = i.owner_id) as by
     from derived_items i
     join lateral (select * from derived_versions v where v.item_id = i.id order by v.version desc limit 1) v on true
     where ${where}
@@ -205,9 +255,58 @@ export async function derivedForBook(
   return rows.map(itemFromRow);
 }
 
+/** What others shared, told apart from the rest of `derivedForBook`. */
+export function apartShared(all: DerivedItem[]) {
+  const items: DerivedItem[] = [];
+  const shared: SharedDerivedItem[] = [];
+  for (const item of all)
+    if ('by' in item) shared.push(item as SharedDerivedItem);
+    else items.push(item);
+  return { items, shared };
+}
+
 export async function listDerived(ctx: PersonCtx, bookId: string, kind?: string) {
   await seeBook(ctx, bookId);
-  return { items: await derivedForBook(ctx, bookId, kind) };
+  const { items, shared } = apartShared(await derivedForBook(ctx, bookId, kind));
+  return { items, ...(shared.length ? { shared } : {}) };
+}
+
+/**
+ * What of the viewer's own others read on these books as soon as they're shared, because they said so, with whether it
+ * was made from a file that others don't see. The caller has checked the books.
+ */
+export async function itemsForOthers(
+  ctx: PersonCtx,
+  bookIds: string[],
+): Promise<Map<string, SeenItem[]>> {
+  const rows = await ctx.sql<
+    { book_id: string; id: string; title: string; kind: string; unseen: boolean }[]
+  >`
+    select i.book_id, i.id, i.title, i.kind, ${madeFromUnseen(ctx)} as unseen from derived_items i
+    where i.book_id = any(${bookIds}::uuid[]) and i.shared_at is not null and ${ownDerived(ctx, 'i')}
+      and i.kind not in (${READ_ALONG}, ${TRANSCRIPT})
+    order by i.kind, i.created_at, i.id`;
+  const out = new Map<string, SeenItem[]>();
+  for (const { book_id, unseen, ...item } of rows)
+    out.set(book_id, [
+      ...(out.get(book_id) ?? []),
+      { ...item, ...(unseen ? { fromUnseen: true } : {}) },
+    ]);
+  return out;
+}
+
+/** Whether item `i` was made from, or is about, a file of its book that others don't see. */
+const madeFromUnseen = (ctx: PersonCtx): Condition => ctx.sql`
+  exists (select 1 from editions ue where ue.book_id = i.book_id
+    and (ue.id = any(i.sources) or ue.id::text in (select named.id from ${namedIn(ctx.sql, 'i')}))
+    and not ${openToAll(ctx, 'ue')})`;
+
+/** An item as a question about who reads it, or about changing it, calls it. */
+export async function seenItem(ctx: PersonCtx, id: string): Promise<SeenItem> {
+  const [r] = await ctx.sql<{ id: string; title: string; kind: string; unseen: boolean }[]>`
+    select i.id, i.title, i.kind, ${madeFromUnseen(ctx)} as unseen from derived_items i where i.id = ${id}::uuid`;
+  const { unseen, ...item } = r!;
+  return { ...item, ...(unseen ? { fromUnseen: true } : {}) };
 }
 
 interface VersionRow {
@@ -233,13 +332,20 @@ async function versionRow(app: AppCtx, itemId: string, version?: number): Promis
   return v;
 }
 
+/** A version of an item the viewer sees: of someone else's, only the newest. */
+function versionSeen(ctx: PersonCtx, item: ItemRow, version?: number) {
+  if (item.from_other && version && version !== item.version)
+    throw notFound('That version wasn’t found.');
+  return versionRow(ctx, item.id, version);
+}
+
 export async function getDerived(
   ctx: PersonCtx,
   id: string,
   version?: number,
 ): Promise<DerivedItemDetail> {
   const item = await itemOrThrow(ctx, id);
-  const v = await versionRow(ctx, id, version);
+  const v = await versionSeen(ctx, item, version);
   const history = await ctx.sql<
     {
       version: number;
@@ -248,14 +354,17 @@ export async function getDerived(
       format: string;
       size_bytes: number;
     }[]
-  >`select version, created_at, provenance, format, size_bytes from derived_versions where item_id = ${id}::uuid order by version desc`;
+  >`select version, created_at, provenance, format, size_bytes from derived_versions where item_id = ${id}::uuid
+    ${item.from_other ? ctx.sql`and version = ${item.version}` : ctx.sql``} order by version desc`;
   const out: DerivedItemDetail = {
     ...itemFromRow(item),
     shown: v.version,
     history: history.map((h) => ({
       version: h.version,
       createdAt: iso(h.created_at),
-      provenance: h.provenance as Provenance,
+      provenance: item.from_other
+        ? whatMadeIt(h.provenance as Provenance)
+        : (h.provenance as Provenance),
       format: h.format,
       sizeBytes: Number(h.size_bytes),
     })),
@@ -273,7 +382,7 @@ export async function derivedContent(
   { body: string; mime: string; name: string } | { file: string; mime: string; name: string }
 > {
   const item = await itemOrThrow(ctx, id);
-  const v = await versionRow(ctx, id, version);
+  const v = await versionSeen(ctx, item, version);
   const ext = v.format === 'markdown' ? 'md' : v.format;
   // oxlint-disable-next-line no-control-regex -- control characters can't go in file names
   const name = `${item.title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim() || item.kind}.${ext}`;
@@ -414,20 +523,77 @@ async function addVersion(
     where id = ${item.id}::uuid`;
 }
 
+/** Changes to a summary or notes, which whoever reads them gets too. */
+type Changing = ChangeDerivedEffects['operation'];
+
+/**
+ * Go on only when the person did this themselves, or agreed to it: what others read changes with it. With the item's
+ * book held. Answers what it does, or nothing for what goes with its files.
+ */
+async function agreeToChange(
+  now: PersonCtx,
+  item: ItemRow,
+  operation: Changing,
+  how: How,
+): Promise<ChangeDerivedEffects | null> {
+  if (!shareable(item.kind)) return null;
+  await holdAsker(now);
+  const [book] = await summariesByIds(now, [item.book_id]);
+  const effects: ChangeDerivedEffects = {
+    operation,
+    book: namedBook(book!),
+    item: await seenItem(now, item.id),
+    seenByOthers: !!item.shared_at && !!book!.shared,
+    undo: { how: 'none' },
+  };
+  mustBeAgreed(now, how, {
+    effects,
+    ask: effects.seenByOthers,
+    input: { id: item.id },
+    state: [...(await stateOfBooks(now, [item.book_id]))],
+  });
+  return effects;
+}
+
+/** What `addDerivedVersion` or `patchDerived` would do, for POST /preview. It stops before anything changes. */
+export async function previewItemChange(
+  ctx: PersonCtx,
+  id: string,
+  operation: Changing,
+  how: How,
+): Promise<void> {
+  await itemToChange(ctx, id);
+  await ctx.sql.begin(async (tx) => {
+    const [item] = await holdItem(ctx, tx, id);
+    guardKind(item.kind);
+    await agreeToChange({ ...ctx, sql: asSql(tx) }, item, operation, how);
+  });
+}
+
+/** (Only what an agent did goes into Recent changes, and only where others read it: see `noteDone`.) */
+const noteChanged = (now: PersonCtx, effects: ChangeDerivedEffects | null, bookId: string) =>
+  effects?.seenByOthers
+    ? noteDone(now, { tool: 'update_notes', effects, bookId })
+    : Promise.resolve();
+
 export async function addDerivedVersion(
   ctx: PersonCtx,
   id: string,
   req: NewDerivedVersionRequest,
+  how: How = {},
 ): Promise<DerivedItemDetail> {
   const item = await itemToChange(ctx, id);
   guardKind(item.kind);
   const bookId = await movingFiles(ctx, async (tx, moves) => {
     const [now, book] = await holdItem(ctx, tx, id);
+    const inTx = { ...ctx, sql: asSql(tx) };
+    const effects = await agreeToChange(inTx, now, 'addDerivedVersion', how);
     await addVersion(ctx, tx, now, req, {
       ...(req.title ? { title: req.title } : {}),
       ...(req.reaches !== undefined ? { reaches: req.reaches } : {}),
       to: { folder: book.folder, moves },
     });
+    await noteChanged(inTx, effects, book.id);
     return book.id;
   });
   if (req.upload) await discardUpload(ctx, req.upload);
@@ -439,14 +605,22 @@ export async function patchDerived(
   ctx: PersonCtx,
   id: string,
   req: PatchDerivedRequest,
+  how: How = {},
 ): Promise<DerivedItemDetail> {
-  const item = await itemToChange(ctx, id);
-  await ctx.sql`
-    update derived_items set updated_at = now(),
-      title = coalesce(${req.title ?? null}, title),
-      reaches = ${req.reaches !== undefined ? req.reaches : ctx.sql`reaches`}
-    where id = ${id}::uuid`;
-  changed(ctx, item.book_id, audienceOfDerived(ctx, id));
+  await itemToChange(ctx, id);
+  const bookId = await ctx.sql.begin(async (tx) => {
+    const [item, book] = await holdItem(ctx, tx, id);
+    const inTx = { ...ctx, sql: asSql(tx) };
+    const effects = await agreeToChange(inTx, item, 'updateDerivedItem', how);
+    await tx`
+      update derived_items set updated_at = now(),
+        title = coalesce(${req.title ?? null}, title),
+        reaches = ${req.reaches !== undefined ? req.reaches : tx`reaches`}
+      where id = ${id}::uuid`;
+    await noteChanged(inTx, effects, book.id);
+    return book.id;
+  });
+  changed(ctx, bookId as string, audienceOfDerived(ctx, id));
   return getDerived(ctx, id);
 }
 

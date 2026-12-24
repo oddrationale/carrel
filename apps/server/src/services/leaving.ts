@@ -11,6 +11,7 @@
  * theirs. A book's files are only deleted by the ways that owners delete them themselves (`deleteBook`, `dropEdition`),
  * which see to what others have in it.
  */
+import type postgres from 'postgres';
 import type { PersonCtx, SystemCtx } from './context.js';
 import { forPerson } from './context.js';
 import { audienceOfBook } from './access.js';
@@ -79,6 +80,8 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
 
   await passOnBooks(ctx, id);
   await passOnEditions(ctx, id);
+  // (Before their own files go, which takes their notes about those.)
+  await passOnShared(ctx, id);
 
   for (const e of await sql<{ id: string }[]>`select id from editions where added_by = ${theirs}`)
     await dropEdition(person, e.id, {
@@ -129,11 +132,40 @@ async function passOnBooks(ctx: SystemCtx, id: string): Promise<void> {
       await tx`update editions set added_by = null, shared_at = null
         where book_id = ${book}::uuid and added_by = ${to!.id}::uuid`;
       await tx`update derived_items set owner_id = ${to!.id}::uuid
-        where book_id = ${book}::uuid and owner_id = ${id}::uuid and kind in (${TRANSCRIPT}, ${READ_ALONG})`;
+        where book_id = ${book}::uuid and owner_id = ${id}::uuid
+          and (kind in (${TRANSCRIPT}, ${READ_ALONG}) or shared_at is not null)`;
+      await settleOwn(tx, book, to!.id);
       return own;
     });
     await noteInFolder(ctx, book);
     if (kept) await noteInFolder(ctx, kept.bookId);
+    await tellReaders(ctx, book);
+  }
+}
+
+/**
+ * The book's owner can't hide what is their own from others, only not share it: what they had hidden while it was
+ * someone else's stays unread that way.
+ */
+const settleOwn = (tx: postgres.Sql, book: string, owner: string) => tx`
+  update derived_items set shared_at = null, hidden_at = null
+  where book_id = ${book}::uuid and owner_id = ${owner}::uuid and hidden_at is not null`;
+
+/** Summaries and notes they shared on someone else's book stay with it, as the book owner's. */
+async function passOnShared(ctx: SystemCtx, id: string): Promise<void> {
+  const added = await ctx.sql<{ book_id: string }[]>`
+    select distinct i.book_id from derived_items i join books b on b.id = i.book_id
+    where i.owner_id = ${id}::uuid and b.owner_id <> ${id}::uuid and i.shared_at is not null`;
+  for (const { book_id: book } of added) {
+    await ctx.sql.begin(async (q) => {
+      const tx = q as unknown as postgres.Sql;
+      const b = (await lockBooks(tx, book)).get(book);
+      if (!b?.shared_at || b.owner_id === id) return;
+      await tx`update derived_items set owner_id = ${b.owner_id}::uuid
+        where book_id = ${book}::uuid and owner_id = ${id}::uuid and shared_at is not null`;
+      await settleOwn(tx, book, b.owner_id);
+    });
+    await noteInFolder(ctx, book);
     await tellReaders(ctx, book);
   }
 }

@@ -553,7 +553,8 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
   /** What the server says about the book now. The copies on the phone follow. */
   const follow = (record: BookRecord, book: BookDetail) => {
     // (The sign-in page of a hotel is an answer too.)
-    if (book?.id !== record.book.id || !Array.isArray(book.editions)) throw new Error('This isn’t Carrel’s answer.');
+    if (book?.id !== record.book.id || !Array.isArray(book.editions))
+      throw new Error('This isn’t Carrel’s answer.');
     record.book = book;
     for (const [id, kept] of Object.entries(record.editions)) {
       const edition = book.editions.find((e) => e.id === id);
@@ -703,7 +704,7 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
     pause = RETRY_MS;
     waiting = false;
     if (person && unread) load();
-    for (const id of [...unsaved]) {
+    for (const id of unsaved) {
       const record = books.get(id);
       if (record && save(record)) tidy(record);
     }
@@ -776,7 +777,9 @@ export function createDownloads({ disk, why, onBook, now = Date.now }: Downloads
         const folders = othersFolders();
         if (!folders.length) return null;
         const paths = folders.flatMap((mine) =>
-          disk.list(mine).flatMap((book) => disk.list(`${mine}/${book}`).map((f) => `${mine}/${book}/${f}`)),
+          disk
+            .list(mine)
+            .flatMap((book) => disk.list(`${mine}/${book}`).map((f) => `${mine}/${book}/${f}`)),
         );
         return paths.reduce((n, path) => n + (disk.size(path) ?? 0), 0);
       } catch {

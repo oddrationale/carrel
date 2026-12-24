@@ -35,7 +35,11 @@ describe('asking about a file', () => {
 });
 
 it('keeps what was loaded for one person apart from another’s', () => {
-  const session = (id: string, ended?: boolean) => ({ serverUrl: 'https://a', user: { id }, ended });
+  const session = (id: string, ended?: boolean) => ({
+    serverUrl: 'https://a',
+    user: { id },
+    ended,
+  });
   const keys = [session('ishmael'), session('ahab'), session('ishmael', true)].map(queryKeyOf);
   expect(new Set(keys).size).toBe(3);
   expect(queryKeyOf(null)).toBe(queryKeyOf(session('ahab', true)));

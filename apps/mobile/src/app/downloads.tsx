@@ -51,7 +51,7 @@ function OthersThings() {
   const [, again] = useState(0);
   const size = leftByOthers();
   if (size === null) return null;
-  const room = size ? `, ${bytes(size)}` : '';
+  const room = size ? ` (${bytes(size)})` : '';
   const ask = () =>
     Alert.alert(
       'Remove what someone else left here?',
@@ -71,7 +71,7 @@ function OthersThings() {
   return (
     <View className="flex-row items-center pr-1 pt-6">
       <Text variant="caption" muted className="flex-1 pl-4">
-        {`Someone else’s${room}. It’s kept for when they sign in here again.`}
+        {`What someone else left here${room} is kept until they sign in again.`}
       </Text>
       <IconButton
         icon="trash"

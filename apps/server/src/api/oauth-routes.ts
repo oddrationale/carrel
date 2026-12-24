@@ -1,5 +1,6 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
 import {
+  ApiErrorBody,
   OAuthDecisionRequest,
   OAuthDecisionResponse,
   OAuthRequestQuery,
@@ -103,6 +104,13 @@ export function oauthApiRoutes(app: AppCtx) {
     route(IN_APP, {
       method: 'get',
       path: '/oauth/request',
+      operationId: 'getConnectionRequest',
+      summary: 'See which app is asking to connect and what it can be given',
+      'x-carrel': {
+        effect: 'read',
+        idempotent: true,
+        peopleOnly: 'Shows an app’s request for access before approval.',
+      },
       tags: ['connections'],
       description: 'Which app is asking to connect, and what it can be given.',
       request: { query: OAuthRequestQuery },
@@ -118,10 +126,17 @@ export function oauthApiRoutes(app: AppCtx) {
     route(IN_APP, {
       method: 'post',
       path: '/oauth/request',
+      operationId: 'decideConnectionRequest',
+      summary: 'Approve or refuse an app’s request to connect',
+      'x-carrel': { effect: 'add', idempotent: false, peopleOnly: 'Can give an app access.' },
       tags: ['connections'],
       description: 'Approve or refuse the app. Send the browser to `redirectTo` afterwards.',
       request: bodyOf(OAuthDecisionRequest),
-      responses: { 200: json(OAuthDecisionResponse), ...errors },
+      responses: {
+        200: json(OAuthDecisionResponse),
+        409: json(ApiErrorBody, 'Revoke an unused connection before adding another (`too_many`).'),
+        ...errors,
+      },
     }),
     async (c) => {
       // SameSite cookies stop other sites; this also stops other hosts on the same domain.

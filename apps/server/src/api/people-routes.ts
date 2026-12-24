@@ -49,6 +49,13 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     route(OWNER, {
       method: 'get',
       path: '/people',
+      operationId: 'listPeopleAndInvitations',
+      summary: 'List accounts, removed people and open invitations',
+      'x-carrel': {
+        effect: 'read',
+        idempotent: true,
+        peopleOnly: 'Shows account and invitation details for the server.',
+      },
       tags: ['people'],
       description: 'Everyone with an account, the ones who were removed, and open invitations.',
       responses: { 200: json(PeopleResponse), ...refused },
@@ -64,6 +71,13 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     route(OWNER, {
       method: 'delete',
       path: '/people/{id}',
+      operationId: 'removePerson',
+      summary: 'Remove someone’s access to this server',
+      'x-carrel': {
+        effect: 'delete',
+        idempotent: true,
+        peopleOnly: 'Takes away access to the server.',
+      },
       tags: ['people'],
       description:
         'Remove someone. They are signed out at once, with their agents and links. Everything of theirs is kept for ' +
@@ -81,6 +95,13 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     route(OWNER, {
       method: 'post',
       path: '/people/{id}/restore',
+      operationId: 'restorePerson',
+      summary: 'Give a removed person access to the server again',
+      'x-carrel': {
+        effect: 'change',
+        idempotent: true,
+        peopleOnly: 'Restores access to the server.',
+      },
       tags: ['people'],
       description:
         'Bring someone back within 30 days. They find everything as it was, and sign in again.',
@@ -97,6 +118,13 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     route(OWNER, {
       method: 'post',
       path: '/people/{id}/sign-in-link',
+      operationId: 'createPersonSignInLink',
+      summary: 'Make a one-time sign-in link for another person',
+      'x-carrel': {
+        effect: 'add',
+        idempotent: false,
+        peopleOnly: 'Makes a link that can sign in as someone else.',
+      },
       tags: ['people'],
       description:
         'A one-time code with which someone else signs in, and can choose a new password. It works for a day. They ' +
@@ -119,6 +147,13 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     route(OWNER, {
       method: 'post',
       path: '/invitations',
+      operationId: 'createInvitation',
+      summary: 'Make or resend an invitation to the server',
+      'x-carrel': {
+        effect: 'add',
+        idempotent: false,
+        peopleOnly: 'Invites someone to the server.',
+      },
       tags: ['people'],
       description:
         'Invite someone, who gets an account with a library of their own by accepting. The answer has a code and ' +
@@ -157,6 +192,13 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     route(OWNER, {
       method: 'delete',
       path: '/invitations/{id}',
+      operationId: 'withdrawInvitation',
+      summary: 'Withdraw an invitation to the server',
+      'x-carrel': {
+        effect: 'delete',
+        idempotent: true,
+        peopleOnly: 'Ends an invitation’s access.',
+      },
       tags: ['people'],
       description: 'Take an invitation back: its code and link stop working.',
       request: { params: IdParam },
@@ -179,6 +221,13 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     route(ANYONE, {
       method: 'post',
       path: '/auth/invitation',
+      operationId: 'getInvitation',
+      summary: 'Look up what an invitation asks for',
+      'x-carrel': {
+        effect: 'read',
+        idempotent: true,
+        peopleOnly: 'Starts the invitation sign-in process.',
+      },
       tags: ['auth'],
       description: 'What an invitation asks for. This doesn’t use it.',
       request: bodyOf(LookAtInvitationRequest),
@@ -197,6 +246,13 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     route(ANYONE, {
       method: 'post',
       path: '/auth/invitation/email',
+      operationId: 'sendInvitationEmailCode',
+      summary: 'Send a code to confirm the email address for an invitation',
+      'x-carrel': {
+        effect: 'add',
+        idempotent: false,
+        peopleOnly: 'Verifies an address before giving someone access.',
+      },
       tags: ['auth'],
       description:
         'Send a 6-digit code to the address someone with an invitation wants to use. The answer is the same when ' +
@@ -232,6 +288,13 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     route(ANYONE, {
       method: 'post',
       path: '/auth/invitation/accept',
+      operationId: 'acceptInvitation',
+      summary: 'Accept an invitation, create an account and sign in',
+      'x-carrel': {
+        effect: 'add',
+        idempotent: true,
+        peopleOnly: 'Creates an account and signs in a device.',
+      },
       tags: ['auth'],
       description:
         'Make the account an invitation is for, and sign this device in to it. That uses the invitation. When ' +

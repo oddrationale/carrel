@@ -31,6 +31,7 @@ import { mediaRoutes } from './media.js';
 import { CSP, cspFor } from './csp.js';
 import { serveStaticDir } from './static.js';
 import type { AppEnv } from './common.js';
+import { registerSecurity } from './openapi.js';
 
 export function createApp(ctx: AppCtx) {
   const app = new OpenAPIHono<AppEnv>();
@@ -173,14 +174,20 @@ export function createApp(ctx: AppCtx) {
   );
 
   app.get('/api/openapi.json', needs(ANYONE));
+  registerSecurity(app);
   app.doc31('/api/openapi.json', {
     openapi: '3.1.0',
     info: {
       title: 'Carrel API',
       version: VERSION,
       description:
-        'Self-hosted ebook and audiobook library. Auth: `Authorization: Bearer <token>`, the `carrel_session` cookie, ' +
-        'or a signed link (`?k=`) for one file. `?t=<token>` on media and SSE URLs is for apps from before level 2. Access tokens (`crl_…`) reach the parts that read and add to the library. Errors are `{ error: { code, message } }`.',
+        'Self-hosted ebook and audiobook library. The security alternatives and `x-carrel.access` give the route’s requirements. ' +
+        '`who` is `anyone` (public), `person` (signed in) or `owner` (runs the server). `token` is `read` (Read only or Full access), ' +
+        '`write` (Full access) or `never` (no access token). Item permissions still apply. ' +
+        '`peopleOnly` gives a reason for reserving an operation for people, or is false. ' +
+        'An operation’s `effect` is `read`, `add`, `change` or `delete`. `delete` includes taking something away for good or from other people. ' +
+        '`idempotent` means an identical repeat after success has the same intended effect. The response can differ. ' +
+        'Errors are `{ error: { code, message } }`.',
     },
     servers: [{ url: '/' }],
   });

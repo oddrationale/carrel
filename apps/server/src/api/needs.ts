@@ -5,10 +5,12 @@
  *
  * This is about the route. Whether someone may see or change a certain book is decided in services/access.ts.
  */
-import { createRoute, type RouteConfig } from '@hono/zod-openapi';
-import type { Context, MiddlewareHandler } from 'hono';
+import { createRoute, type OpenAPIHono } from '@hono/zod-openapi';
+import type { Context, Handler, MiddlewareHandler } from 'hono';
 import { matchedRoutes } from 'hono/route';
 import type { LinkPurpose } from '../services/tokens.js';
+import type { AppEnv } from './common.js';
+import { operationDoc, type OperationConfig } from './openapi.js';
 
 export interface Needs {
   /** anyone: no sign-in. person: someone signed in. owner: the person who runs the server. */
@@ -48,11 +50,20 @@ export function needs(n: Needs): MiddlewareHandler {
 }
 
 /** `createRoute` with what the route needs. */
-export function route<P extends string, R extends Omit<RouteConfig, 'path'> & { path: P }>(
+export function route<P extends string, R extends OperationConfig<P>>(n: Needs, config: R) {
+  return createRoute<P, R>({ ...config, ...operationDoc(n, config), middleware: needs(n) });
+}
+
+/** Documents a stream or file without installing the OpenAPI request validators. */
+export function rawGet<P extends string, R extends OperationConfig<P> & { method: 'get' }>(
+  router: OpenAPIHono<AppEnv>,
   n: Needs,
   config: R,
+  handler: Handler<AppEnv, ReturnType<ReturnType<typeof createRoute<P, R>>['getRoutingPath']>>,
 ) {
-  return createRoute<P, R>({ ...config, middleware: needs(n) });
+  const spec = createRoute<P, R>(config);
+  router.openAPIRegistry.registerPath({ ...config, ...operationDoc(n, config) });
+  router.get(spec.getRoutingPath(), needs(n), handler);
 }
 
 export const needsOf = (handler: object): Needs | undefined => declared.get(handler);

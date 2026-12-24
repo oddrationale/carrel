@@ -3,11 +3,12 @@
  * files (Needs a look). Who sees a book is in sharing-tools.ts.
  */
 import { z } from 'zod';
-import { bookName, effectWords } from '@carrel/shared';
+import { bookName, effectWords, type OfBooks } from '@carrel/shared';
 import { bookDetail, summariesByIds } from '../services/books.js';
 import type { PersonCtx } from '../services/context.js';
 import { openLooks, resolveNeedsLook, type OpenLook } from '../services/catalog.js';
 import { removeEdition, removeReplacedAudio } from '../services/editions.js';
+import type { How, Together } from '../services/effects.js';
 import { stopLibraryJob } from '../services/library-jobs.js';
 import { appLink } from '../services/text.js';
 import {
@@ -36,17 +37,21 @@ import { bookId, uuid } from './read-tools.js';
 const AT_ONCE = 100;
 const editionId = uuid.describe('An edition_id from get_book');
 
-/** One by one, so that a book that can't be done just now doesn't hold up the others. */
-async function each<B extends { effects: { book: BookOf }; mark: string }>(
+/**
+ * One by one, so that a book that can't be done just now doesn't hold up the others. In Recent changes it's one line,
+ * with the books that were done.
+ */
+async function each<B extends { effects: OfBooks; mark: string }>(
   books: B[],
-  work: (id: string, how: { mark: string }) => Promise<void>,
+  work: (id: string, how: How) => Promise<void>,
 ) {
   const done: B['effects'][] = [];
   const left: string[] = [];
+  const together: Together = { done };
   let error: unknown;
   for (const { effects, mark } of books)
     try {
-      await work(effects.book.id, { mark });
+      await work(effects.book.id, { mark, together });
       done.push(effects);
     } catch (e) {
       error ??= e;
@@ -62,7 +67,6 @@ async function each<B extends { effects: { book: BookOf }; mark: string }>(
   if (!done.length) throw error;
   return { done, left: left.length ? ['Not done:', ...left] : [] };
 }
-type BookOf = Parameters<typeof bookName>[0];
 
 export function registerBookTools(env: ToolEnv) {
   const { ctx } = env;

@@ -19,7 +19,7 @@ import {
   type BookSummary,
   type DerivedItem,
   type Edition,
-  type Effects,
+  type OfBooks,
 } from '@carrel/shared';
 import { audienceOfEdition, changeEdition, onlyMe, within } from '../services/access.js';
 import { bookDetail, stateOfBooks, summariesByIds, whatIsHidden } from '../services/books.js';
@@ -84,7 +84,6 @@ export function asQuestion(e: unknown, tool: string, code: string | undefined): 
   return askFirst(tool, code, effectWords(cleanNames(effects)).paragraphs.join('\n'), mark);
 }
 
-type OfBooks = Extract<Effects, { operation: 'trashBook' | 'restoreBook' | 'deleteTrashedBook' }>;
 /**
  * The same change to one or more books, asked about together when any of them has to be. One that can't be done fails
  * all of it, before anything changes. Answers what it does to each and the mark for it: each is checked again on its own.

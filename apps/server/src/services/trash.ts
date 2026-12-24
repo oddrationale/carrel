@@ -56,7 +56,7 @@ export async function trashBook(ctx: PersonCtx, id: string, how: How = {}): Prom
     await assertNoActiveJob(now, id);
     const to = await audienceOfBook(now, id);
     await now.sql`update books set deleted_at = now() where id = ${id}::uuid`;
-    await noteDone(now, { tool: 'move_to_trash', effects, bookId: id });
+    await noteDone(now, { tool: 'move_to_trash', effects, bookId: id }, how);
     return to;
   });
   if (audience)
@@ -128,7 +128,7 @@ export async function restoreBook(ctx: PersonCtx, id: string, how: How = {}): Pr
       state: await stateOf(now, id),
     });
     await now.sql`update books set deleted_at = null, updated_at = now() where id = ${id}::uuid`;
-    await noteDone(now, { tool: 'restore_from_trash', effects, bookId: id });
+    await noteDone(now, { tool: 'restore_from_trash', effects, bookId: id }, how);
   });
   void publish(
     ctx.sql,
@@ -180,7 +180,7 @@ export async function deleteFromTrash(ctx: PersonCtx, id: string, how: How = {})
       };
       mustBeAgreed(now, how, { effects, ask: true, input: { id }, state: await stateOf(now, id) });
     },
-    last: (sql) => noteDone({ ...ctx, sql }, { tool: 'delete_for_good', effects }),
+    last: (sql) => noteDone({ ...ctx, sql }, { tool: 'delete_for_good', effects }, how),
   });
 }
 

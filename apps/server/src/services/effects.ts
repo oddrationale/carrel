@@ -12,10 +12,16 @@
  * with the change, or neither is.
  */
 import { createHmac } from 'node:crypto';
-import { effectWords, type BookSummary, type Effects, type PreviewResponse } from '@carrel/shared';
+import {
+  effectWords,
+  type BookSummary,
+  type Effects,
+  type OfBooks,
+  type PreviewResponse,
+} from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { isHere } from './people.js';
-import { recordActivity } from './tokens.js';
+import { extendActivity, recordActivity } from './tokens.js';
 import { forbidden, HttpError, unauthorized } from '../lib/http.js';
 import { cleanNames } from '../lib/names.js';
 
@@ -24,6 +30,16 @@ export interface How {
   mark?: string | undefined;
   /** Only say what it would do */
   preview?: true;
+  /** When it was agreed to together with others, that are done one by one */
+  together?: Together;
+}
+
+/** One line for all of these in Recent changes, about those that are done. */
+export interface Together {
+  /** Those that are done and saved by now. Whoever does them one by one keeps this. */
+  done: OfBooks[];
+  /** The line, once there is one */
+  line?: number;
 }
 
 /** Thrown out of the transaction of a preview, so that nothing after it runs (services/preview.ts catches it). */
@@ -107,16 +123,21 @@ export function mustBeAgreed(now: PersonCtx, how: How, c: Change): void {
 
 /**
  * The line in the person's Recent changes about what a token did: last in the same transaction. When it can't be
- * written, nothing was changed either. (What they do themselves isn't kept.)
+ * written, nothing was changed either. (What they do themselves isn't kept.) Of several that were agreed to together,
+ * each adds itself to the line of the first, so it's right wherever they stop.
  */
 export async function noteDone(
   now: PersonCtx,
   { tool, effects, bookId }: { tool: string; effects: Effects; bookId?: string },
+  { together }: How = {},
 ): Promise<void> {
   const { by } = now.viewer;
   if (by.kind !== 'token') return;
-  const summary = effectWords(cleanNames(effects)).done;
-  await recordActivity(now, by.token, { tool, summary, bookId, client: by.client });
+  const said = effectWords(cleanNames(together ? [...together.done, effects as OfBooks] : effects));
+  const told = { summary: said.done, details: said.which.join('\n') };
+  if (together?.line && (await extendActivity(now, together.line, told))) return;
+  const line = await recordActivity(now, by.token, { ...told, tool, bookId, client: by.client });
+  if (together) together.line = line;
 }
 
 /** What a question calls a book */

@@ -106,12 +106,10 @@ describe('the trash', () => {
     expect(words).toContain(othersKeep(1).slice(1));
     await agreed('move_to_trash', both);
     expect(await titles(asOther)).toEqual([]);
-    // (Each is saved with its own line.)
+    // (One line for what was agreed to in one go, saved with each of them.)
     const { items } = await asOwner('GET', '/access-tokens/activity');
-    expect(items.slice(0, 2).map((i: any) => i.summary)).toEqual([
-      `Moved ${NIGHTS} to the trash`,
-      `Moved ${DAYS} to the trash`,
-    ]);
+    expect(items[0].summary.split('\n')).toEqual(['Moved 2 books to the trash', DAYS, NIGHTS]);
+    expect(items.filter((i: any) => i.tool === 'move_to_trash')).toHaveLength(1);
 
     // Putting it back shares it again, so that is asked first, for all of them; a private book needs no question.
     const again = await asksFirst('restore_from_trash', both);
@@ -135,6 +133,19 @@ describe('the trash', () => {
     expect(said).toContain(`Not done:\n${DAYS}: This book has a job in progress.`);
     expect((await lastChange()).summary).toBe(`Moved ${NIGHTS} to the trash`);
     expect(await titles()).toEqual([`${MARK} Days`]);
+  });
+
+  it('names every book that was deleted for good, also a hundred at once', async () => {
+    const many = await ctx.sql<{ id: string }[]>`
+      insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, deleted_at)
+      select ${ids.owner}::uuid, 'Old ' || n, 'old ' || n, 'old ' || n, '', 'Nobody/Old ' || n, '#333', now()
+      from generate_series(1, 100) n returning id`;
+    await agreed('delete_for_good', { book_ids: many.map((b) => b.id) });
+    const { items } = await asOwner('GET', '/access-tokens/activity');
+    const [first, ...names] = items[0].summary.split('\n');
+    expect(first).toBe('Deleted 100 books for good');
+    expect(names.sort()).toEqual(many.map((_, i) => `“Old ${i + 1} by Unknown author”`).sort());
+    expect(items[1]?.tool).not.toBe('delete_for_good');
   });
 
   it('is emptied book by book, only of what is in it', async () => {

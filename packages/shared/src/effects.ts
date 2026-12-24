@@ -130,6 +130,8 @@ export interface EffectWords {
   paragraphs: string[];
   /** What was done, in a line without a full stop */
   done: string;
+  /** The books when `done` only counts them */
+  which: string[];
 }
 
 type Book = z.infer<typeof NamedBook>;
@@ -137,7 +139,8 @@ type Book = z.infer<typeof NamedBook>;
 export const bookName = (b: Book) => `“${b.title} by ${b.authors.join(', ') || 'Unknown author'}”`;
 const quoted = (some: { title: string }[]) => some.map((x) => `“${x.title}”`).join(', ');
 
-type OfBooks = TrashBookEffects | RestoreBookEffects | DeleteTrashedBookEffects;
+/** What can be asked about for several books together */
+export type OfBooks = TrashBookEffects | RestoreBookEffects | DeleteTrashedBookEffects;
 type OfOne = DeleteEditionEffects | DeleteReplacedAudioEffects;
 
 /**
@@ -146,10 +149,12 @@ type OfOne = DeleteEditionEffects | DeleteReplacedAudioEffects;
  */
 export function effectWords(e: OfOne | OfBooks | OfBooks[]): EffectWords {
   const words = Array.isArray(e) ? booksWords(e) : wordsOf(e);
-  return { ...words, paragraphs: words.paragraphs.filter((p) => typeof p === 'string') };
+  const paragraphs = words.paragraphs.filter((p) => typeof p === 'string');
+  const which = Array.isArray(e) && e.length > 1 ? e.map((x) => bookName(x.book)) : [];
+  return { ...words, paragraphs, which };
 }
 
-type Draft = Omit<EffectWords, 'paragraphs'> & { paragraphs: (string | false)[] };
+type Draft = Omit<EffectWords, 'paragraphs' | 'which'> & { paragraphs: (string | false)[] };
 
 function wordsOf(e: Effects): Draft {
   if (e.operation === 'deleteEdition') return editionWords(e);

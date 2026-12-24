@@ -745,3 +745,4 @@ export function createClient(opts: ClientOptions) {
 export type CarrelClient = ReturnType<typeof createClient>;
 
 export * from './share-preview.js';
+export * from './audience.js';

@@ -1,4 +1,4 @@
-import type { CarrelClient, LibraryCatalog } from '@carrel/client';
+import type { CarrelClient, CatalogBook, LibraryCatalog } from '@carrel/client';
 
 import type { About, CatalogStore } from './catalog-file';
 import { whyItFailed } from './why';
@@ -86,6 +86,8 @@ export function createCatalog({
   let asking = false;
   /** Whether to ask once more after this answer, and how soon. */
   let again: 'soon' | 'now' | null = null;
+  /** Counts what `change` did: an answer that was asked for before isn't about how things are now. */
+  let changes = 0;
   let quietUntil = 0;
   let reachable: boolean | null = null;
   let behind = false;
@@ -230,11 +232,13 @@ export function createCatalog({
     try {
       if (unwritten) keep(unwritten.catalog, unwritten.about);
       const since = now();
+      const changesThen = changes;
       const answer = await mine.client.libraryCatalog(tag());
       if (!isMine()) return;
       const pause = answer ? (now() - since) * PART_OF_TIME : 0;
       quietUntil = now() + Math.min(Math.max(pause, PAUSE_MS), LONGEST_PAUSE_MS);
-      if (answer) take(answer.catalog, answer.tag);
+      if (changes !== changesThen) again = 'now';
+      else if (answer) take(answer.catalog, answer.tag);
       else if (about()) note({ ...about()!, at: now() });
       reachable = true;
       // (Something may have changed while it was on its way.)
@@ -326,6 +330,20 @@ export function createCatalog({
     refresh: () => ask('soon'),
     /** It was changed here, or the connection was lost: that is to be seen at once. */
     refreshNow: () => ask('now'),
+    /**
+     * One book of it, by what the server said about that book alone. (It has to give the whole of it again after
+     * that, also when nothing else has changed.)
+     */
+    change(bookId: string, by: (book: CatalogBook) => CatalogBook) {
+      const known = isClosed() ? null : catalog();
+      changes++;
+      const book = known?.books.find((b) => b.id === bookId);
+      const next = book && by(book);
+      if (!known || !next || JSON.stringify(next) === JSON.stringify(book)) return;
+      read = { ...known, books: known.books.map((b) => (b === book ? next : b)) };
+      keep(read, { ...about()!, tag: null });
+      tell();
+    },
     /** For good. */
     close() {
       stop();

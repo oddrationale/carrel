@@ -1,9 +1,9 @@
 import {
   canShareOne,
   derivedKindLabel,
-  derivedSeenBy,
   derivedSharing,
   EDITION_SHARING,
+  isUnsure,
   othersProvenanceLine,
   provenanceLine,
 } from '@carrel/client';
@@ -21,7 +21,7 @@ import { TopBar } from '@/components/Screen';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { SheetAction } from '@/components/SheetAction';
 import { Text } from '@/components/Text';
-import { WhoSees } from '@/components/WhoSees';
+import { itemSeenBy, WhoSees } from '@/components/WhoSees';
 import { useWhoSees } from '@/components/WhoSeesSheet';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -70,7 +70,7 @@ export default function NotesScreen() {
     Alert.alert(
       `Remove “${d.title}”?`,
       `${d.versions > 1 ? `All ${d.versions} versions are deleted.` : 'It’s deleted.'}${
-        d.shared && (book.data?.shared || book.data?.sharedBy)
+        (d.shared || isUnsure(d)) && (book.data?.shared || book.data?.sharedBy)
           ? ' Others here who can read it now lose it too.'
           : ''
       } This can’t be undone.`,
@@ -130,7 +130,7 @@ export default function NotesScreen() {
                 .filter(Boolean)
                 .join(' · ')}
             </Text>
-            {book.data ? <WhoSees book={book.data} seen={derivedSeenBy(book.data, d)} /> : null}
+            {book.data ? <WhoSees book={book.data} seen={itemSeenBy(book.data, d)} /> : null}
             {history.length > 1 ? (
               <View className="flex-row items-center gap-2 pt-1">
                 <Text variant="caption" muted>
@@ -177,7 +177,7 @@ export default function NotesScreen() {
             <SheetAction
               icon={sharing === 'hide' ? 'eyeOff' : sharing === 'show' ? 'eye' : 'people'}
               label={EDITION_SHARING[sharing].label}
-              disabled={away}
+              disabled={away || isUnsure(d)}
               onPress={() => {
                 setMenuOpen(false);
                 whoSees.change({ type: 'item', id: d.id }, sharing);

@@ -1,6 +1,7 @@
 import {
   ApiError,
   firstTimeZone,
+  isUnsure,
   type BookLettersQuery,
   type BooksQuery,
   type BookSummary,
@@ -287,11 +288,19 @@ export function useBook(id: string | undefined) {
     enabled: !!id,
     ...(here ? { initialData: here, initialDataUpdatedAt: 0 } : {}),
     // Live job progress comes over SSE (ServerEvents); poll as a fallback while one is running.
-    refetchInterval: (q) =>
-      !q.state.error &&
-      q.state.data?.jobs.some((j) => j.status === 'running' || j.status === 'queued')
+    refetchInterval: (q) => {
+      const { data, error } = q.state;
+      // (Until the server has said who sees it now, also when it doesn't answer at first.)
+      if (
+        [...(data?.editions ?? []), ...(data?.derived ?? []), ...(data?.sharedDerived ?? [])].some(
+          isUnsure,
+        )
+      )
+        return 10_000;
+      return !error && data?.jobs.some((j) => j.status === 'running' || j.status === 'queued')
         ? 5000
-        : false,
+        : false;
+    },
   });
 }
 
@@ -408,6 +417,7 @@ export function useDerived(id: string | undefined, version?: number) {
     queryKey: [key, 'derived', id, version ?? null],
     queryFn: () => client.derived(id!, version),
     enabled: !!id,
+    refetchInterval: (q) => (q.state.data && isUnsure(q.state.data) ? 10_000 : false),
   });
 }
 

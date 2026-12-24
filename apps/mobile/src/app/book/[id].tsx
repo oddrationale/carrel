@@ -3,18 +3,16 @@ import {
   canChangeEdition,
   ApiError,
   derivedKindLabel,
-  derivedSeenBy,
   EDITION_SHARING,
   effectWords,
   editionProvenance,
-  editionAddedLine,
-  editionSeenBy,
   editionSharing,
   editionName,
   extentLabel,
   isAiMade,
   isLastShared,
   isReadableDerived,
+  isUnsure,
   LAST_SHARED_LEAVES,
   ONLY_YOU,
   othersKeep,
@@ -26,12 +24,11 @@ import {
   type Edition,
   type EditionSharing,
   type PreviewResponse,
-  type SeenBy,
   type SharedDerivedItem,
 } from '@carrel/client';
 import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -74,7 +71,7 @@ import { SharingSheet, type AskSharing } from '@/components/SharingSheet';
 import { BookShelvesSheet } from '@/components/ShelfSheets';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
-import { useSaysWhoSees, WhoSees } from '@/components/WhoSees';
+import { addedLine, fileSeenBy, itemSeenBy, useSaysWhoSees, WhoSees } from '@/components/WhoSees';
 import { useWhoSees } from '@/components/WhoSeesSheet';
 import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
@@ -125,7 +122,7 @@ function formatDetail(book: BookDetail, e: Edition) {
     .filter(Boolean)
     .join(' · ');
   // How it got here has a line of its own. (Who sees it stands under that: `WhoSees`.)
-  return [what, editionAddedLine(book, e)].filter(Boolean).join('\n');
+  return [what, addedLine(book, e)].filter(Boolean).join('\n');
 }
 
 /**
@@ -147,7 +144,7 @@ function FormatRow({
   name: string;
   caption: string;
   /** Who sees it */
-  seen: SeenBy;
+  seen: ComponentProps<typeof WhoSees>['seen'];
   fraction?: number;
   playing?: boolean;
   onPress: () => void;
@@ -223,7 +220,7 @@ function FilesSheet({
         <Text variant="caption" muted>
           {formatDetail(book, e)}
         </Text>
-        <WhoSees book={book} seen={editionSeenBy(book, e)} />
+        <WhoSees book={book} seen={fileSeenBy(book, e)} />
       </View>
     );
     return (
@@ -387,12 +384,16 @@ export default function BookScreen() {
   const [sheet, setSheet] = useState<
     null | 'menu' | 'edition' | 'audiobook' | 'ebook' | 'edit' | 'shelves' | 'phone'
   >(null);
-  const [acting, setActing] = useState<Edition | null>(null);
+  const [opened, setActing] = useState<Edition | null>(null);
+  // (As it is now: its sheet can be open while the book is looked at again.)
+  const acting = opened && (book?.editions.find((e) => e.id === opened.id) ?? opened);
   const [ask, setAsk] = useState<AskSharing | null>(null);
   const away = useAway();
   const whoSees = useWhoSees({
     book,
-    onLastShared: (note) => book && setAsk({ books: [book], share: false, note }),
+    // (Not over something else that they have opened since.)
+    onLastShared: (note) =>
+      book && !sheet && !ask ? setAsk({ books: [book], share: false, note }) : snack.show(note),
   });
   const [, force] = useState(0);
   const [starting, setStarting] = useState(false);
@@ -859,7 +860,7 @@ export default function BookScreen() {
               name={editionLabel(ebook ?? ebooks[0]!, own)}
               caption={readCaption}
               fraction={ebook?.progress?.fraction}
-              seen={editionSeenBy(book, ebook ?? ebooks[0]!)}
+              seen={fileSeenBy(book, ebook ?? ebooks[0]!)}
               onPress={() => setSheet('ebook')}
             />
           ) : null}
@@ -871,7 +872,7 @@ export default function BookScreen() {
               caption={listenCaption}
               fraction={listenFraction}
               playing={playing}
-              seen={editionSeenBy(book, audioEd)}
+              seen={fileSeenBy(book, audioEd)}
               onPress={() => setSheet('audiobook')}
             />
           ) : null}
@@ -917,12 +918,12 @@ export default function BookScreen() {
                     e.kind === 'audiobook' ? 'Audio' : e.format === 'pdf' ? 'PDF' : 'Ebook',
                     isAiMade(e.provenance) ? 'AI-made' : null,
                     e.progress ? percent(e.progress.fraction) : sizeLine(e),
-                    editionAddedLine(book, e),
+                    addedLine(book, e),
                   ]
                     .filter(Boolean)
                     .join(' · ')}
                 </Text>
-                <WhoSees book={book} seen={editionSeenBy(book, e)} />
+                <WhoSees book={book} seen={fileSeenBy(book, e)} />
               </>
             }
             trailing={
@@ -957,7 +958,7 @@ export default function BookScreen() {
                       .filter(Boolean)
                       .join(' · ')}
                   </Text>
-                  <WhoSees book={book} seen={derivedSeenBy(book, d)} />
+                  <WhoSees book={book} seen={itemSeenBy(book, d)} />
                 </>
               }
               chevron
@@ -1129,7 +1130,7 @@ export default function BookScreen() {
         {acting ? (
           <>
             <View className="px-6 pb-3">
-              <WhoSees book={book} seen={editionSeenBy(book, acting)} />
+              <WhoSees book={book} seen={fileSeenBy(book, acting)} />
             </View>
             <View className="mx-6 border-t border-border" />
             {acting.kind === 'audiobook' ? (
@@ -1166,7 +1167,7 @@ export default function BookScreen() {
                 icon={acts === 'hide' ? 'eyeOff' : acts === 'show' ? 'eye' : 'people'}
                 label={EDITION_SHARING[acts].label}
                 onPress={() => changeSharing(acting, acts)}
-                disabled={away}
+                disabled={away || isUnsure(acting)}
               />
             ) : null}
             {can && acting.replacedFiles?.length ? (
@@ -1198,7 +1199,7 @@ export default function BookScreen() {
             {can && book.editions.length > 1 ? (
               <SheetAction
                 icon="book"
-                disabled={away}
+                disabled={away || isUnsure(acting)}
                 label="Make it its own book…"
                 onPress={() => separate(acting)}
               />

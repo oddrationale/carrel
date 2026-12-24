@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.9.0](https://github.com/oddrationale/carrel/compare/v0.8.0...v0.9.0) (2026-12-24)
+
+
+### New
+
+* A connection for an agent is Read only or Full access ([#169](https://github.com/oddrationale/carrel/issues/169)) ([c90b69f](https://github.com/oddrationale/carrel/commit/c90b69f923eaf3e79878609e2c1602c777c4361a))
+* Agents can rename and delete shelves ([#163](https://github.com/oddrationale/carrel/issues/163)) ([75ae986](https://github.com/oddrationale/carrel/commit/75ae986efc71e79102ce1ba2c69746d821336979))
+* Select several books right in the library ([#170](https://github.com/oddrationale/carrel/issues/170)) ([d916d7d](https://github.com/oddrationale/carrel/commit/d916d7dee94196d04d52945fb5f9739df2085c2d))
+* Tools for agents say whether they look, add or change ([#165](https://github.com/oddrationale/carrel/issues/165)) ([849981c](https://github.com/oddrationale/carrel/commit/849981c2a94a84dd849fdbdbd86ed885ccc78915))
+
+
+### Fixed
+
+* **web:** Audiobooks go on by themselves when the connection is back ([#167](https://github.com/oddrationale/carrel/issues/167)) ([ffe5257](https://github.com/oddrationale/carrel/commit/ffe5257c062bad9e0561b72425e92f9878095bfa))
+
 ## [0.8.0](https://github.com/oddrationale/carrel/compare/v0.7.0...v0.8.0) (2026-12-24)
 
 

@@ -48,6 +48,7 @@ import type {
   ReviewResponse,
   ScanResponse,
   SearchQuery,
+  SearchBooksQuery,
   SearchResult,
   Settings,
   SetupRequest,
@@ -106,6 +107,17 @@ import type {
 
 export type * from '@carrel/shared';
 export { bookListLetter } from '@carrel/shared';
+export { PASSAGE_BOOK_PAGE_SIZE } from '@carrel/shared';
+export {
+  booksForShelf,
+  changeBookSelection,
+  emptyBookSelection,
+  searchBooksHeading,
+  searchResultIds,
+  SEARCH_SELECT_ALL_NOTE,
+  sharingSelection,
+} from '@carrel/shared';
+export { loadBookPages } from './book-pages.js';
 export { isFromReader, readerLink } from './reader-links.js';
 export {
   hasRetention,
@@ -227,7 +239,12 @@ export function createClient(opts: ClientOptions) {
       // (The connection can also go while the answer comes in.)
       text = await res.text();
     } catch (e) {
-      throw new ApiError(0, 'network_error', e instanceof Error ? e.message : 'Network error', e);
+      throw new ApiError(
+        0,
+        'network_error',
+        'Your server didn’t answer. Check the connection, then try again.',
+        e,
+      );
     }
     const serverLevel = parseApiLevel(res.headers.get(API_LEVEL_HEADER));
     if (serverLevel !== undefined) opts.onServerLevel?.(serverLevel);
@@ -398,6 +415,8 @@ export function createClient(opts: ClientOptions) {
     books: (query?: BooksQuery) => get<BooksResponse>('/books', query as Query),
     bookLetters: (query?: BookLettersQuery) =>
       get<BookLettersResponse>('/library/letters', query as Query),
+    searchBooks: (query: SearchBooksQuery) =>
+      get<BooksResponse>('/library/search-books', query as Query),
     book: (id: string) => get<BookDetail>(`/books/${enc(id)}`),
     updateBook: (id: string, body: PatchBookRequest) =>
       patch<BookDetail>(`/books/${enc(id)}`, body),

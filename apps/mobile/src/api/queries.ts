@@ -181,10 +181,10 @@ export function useSources() {
 }
 
 /** Who has a library here, for whoever runs the server. Servers from before level 6 don't have it: null. */
-export function usePeople() {
+export function usePeople(when = true) {
   const { client } = useSession();
   const key = useKey();
-  const enabled = useRunsServer();
+  const enabled = useRunsServer() && when;
   return useQuery({
     queryKey: [key, 'people'],
     queryFn: () =>

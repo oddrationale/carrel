@@ -38,6 +38,7 @@ import {
   ScanRequest,
   ScanResponse,
   SearchQuery,
+  SearchBooksQuery,
   SearchResult,
   Settings,
   Shelf,
@@ -76,7 +77,7 @@ import { getProgress, putProgress } from '../services/progress.js';
 import { audioManifest, workFile } from '../services/work-file.js';
 import { trashBook } from '../services/trash.js';
 import { cancelLibraryJob } from '../services/library-jobs.js';
-import { search } from '../services/search.js';
+import { search, searchBooks } from '../services/search.js';
 import {
   addSource,
   browse,
@@ -383,6 +384,17 @@ export function apiRoutes() {
         200,
       );
     },
+  );
+
+  r.openapi(
+    route(READ, {
+      method: 'get',
+      path: '/library/search-books',
+      tags: ['library'],
+      request: { query: SearchBooksQuery },
+      responses: { 200: json(BooksResponse), ...errors },
+    }),
+    async (c) => c.json(await searchBooks(ctxOf(c), c.req.valid('query')), 200),
   );
 
   // ---------------------------------------------------------------- Sources

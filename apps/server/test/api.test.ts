@@ -240,6 +240,7 @@ describe('API smoke test', () => {
     await runScan(system(ctx), null, sources.json[0].id);
     const home = await call('GET', '/api/v1/library/home');
     expect(home.json.total).toBe(1);
+    expect(home.json.hasOtherPeople).toBe(false);
     const b = home.json.recentlyAdded[0];
     expect(b).toMatchObject({
       hasEbook: true,
@@ -669,6 +670,35 @@ describe('API smoke test', () => {
     expect(new Set([...first.passageBooks!, ...next.passageBooks!].map((b) => b.id))).toEqual(
       new Set(legacy.passageTotalsByBook.map((b) => b.bookId)),
     );
+  });
+
+  it('lists every book matching a search once, including title matches past the preview', async () => {
+    await ctx.sql`
+      with made as (
+        insert into books (owner_id, title, sort_title, norm_title, folder, cover_color)
+        select (select id from users where role = 'owner'), title, title, lower(title), 'Test/' || title, '#333'
+        from (
+          select 'Seaglass ' || i as title from generate_series(1, 35) i
+          union all select 'Coastlines'
+        ) b returning id, title
+      ), editions_added as (
+        insert into editions (book_id, kind, format, title, content_hash)
+        select id, 'ebook', 'epub', title, id::text from made where title in ('Coastlines', 'Seaglass 5')
+        returning id
+      )
+      insert into text_segments (edition_id, spine_index, spine_href, para, chapter_label, text)
+      select id, 0, 'chapter.xhtml', 1, 'Chapter', 'The seaglass stood out.'
+      from editions_added`;
+    const query = '/api/v1/library/search-books?q=seaglass&limit=24';
+    const first = (await call('GET', query)).json;
+    const next = (await call('GET', `${query}&offset=24`)).json;
+    const preview = (await call('GET', '/api/v1/search?q=seaglass')).json;
+    expect(preview.books).toHaveLength(20);
+    expect(first.total).toBe(36);
+    expect(first.items[0].title).toBe('Coastlines');
+    expect(first.items).toHaveLength(24);
+    expect(next.items).toHaveLength(12);
+    expect(new Set([...first.items, ...next.items].map((book) => book.id)).size).toBe(36);
   });
 
   it('indexes letters at the same offsets as the sorted, filtered book list', async () => {

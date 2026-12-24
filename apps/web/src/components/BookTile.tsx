@@ -1,6 +1,6 @@
-import { Link } from '@tanstack/react-router';
 import { BookOpen, Headphones, Users } from 'lucide-react';
 import { sharedLine, type BookSummary } from '@carrel/shared';
+import { BookControl } from './BookControl';
 import { Cover } from './Cover';
 import { ProgressBar } from './ui';
 import { authorLine, pct } from '../lib/format';
@@ -56,11 +56,10 @@ export function BookTile({
 }) {
   const p = book.progress;
   return (
-    <Link
-      to="/books/$bookId"
-      params={{ bookId: book.id }}
+    <BookControl
+      book={book}
       className="group flex min-w-0 flex-col gap-2 rounded-md focus-visible:outline-offset-4"
-      data-testid="book-tile"
+      testId="book-tile"
     >
       <Cover
         book={book}
@@ -101,7 +100,7 @@ export function BookTile({
           </span>
         )}
       </div>
-    </Link>
+    </BookControl>
   );
 }
 
@@ -109,12 +108,7 @@ export function BookTile({
 export function BookListRow({ book }: { book: BookSummary }) {
   const p = book.progress;
   return (
-    <Link
-      to="/books/$bookId"
-      params={{ bookId: book.id }}
-      className="row row-tall"
-      data-testid="book-row"
-    >
+    <BookControl book={book} className="row row-tall" testId="book-row" row>
       <Cover book={book} variant="thumb" size="sm" className="w-10" />
       <div className="grow">
         <span className="truncate text-body">{book.title}</span>
@@ -135,6 +129,6 @@ export function BookListRow({ book }: { book: BookSummary }) {
       <span className="trail">
         <Formats book={book} />
       </span>
-    </Link>
+    </BookControl>
   );
 }

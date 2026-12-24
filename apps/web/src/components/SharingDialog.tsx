@@ -17,9 +17,13 @@ export function SharingDialog({
   share,
   onClose,
   onDone,
+  note,
+  onChanged,
 }: {
   books: Book[];
   share: boolean;
+  note?: string;
+  onChanged?: (ids: string[]) => void;
   onClose: () => void;
   /** All of them are done. */
   onDone?: () => void;
@@ -52,6 +56,7 @@ export function SharingDialog({
     setRunning(false);
     setDone(every);
     setResult(r);
+    if (r.done.length) onChanged?.(r.done);
     void queryClient.invalidateQueries({ queryKey: ['library'] });
     void queryClient.invalidateQueries({ queryKey: ['study'] });
     if (r.left.length) return;
@@ -162,6 +167,7 @@ export function SharingDialog({
       }
     >
       <div className="flex flex-col gap-3 text-body">
+        {note && <p>{note}</p>}
         {words.text.map((t) => (
           <p key={t}>{t}</p>
         ))}

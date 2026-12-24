@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
   keepPreviousData,
@@ -25,13 +25,26 @@ import {
   Headphones,
 } from 'lucide-react';
 import type { BookSort, BooksQuery, BookSummary, Passage } from '@carrel/shared';
-import { canChangeBook, PASSAGE_BOOK_PAGE_SIZE } from '@carrel/shared';
+import {
+  PASSAGE_BOOK_PAGE_SIZE,
+  searchBooksHeading,
+  searchResultIds,
+  SEARCH_SELECT_ALL_NOTE,
+} from '@carrel/shared';
+import { ApiError, loadBookPages } from '@carrel/client';
 import { api, errorMessage, qk } from '../lib/api';
 import { libraryHomeOptions, libraryPagesOptions } from '../lib/library-queries';
 import { libraryRoute } from '../router';
 import { BookListRow, BookTile } from '../components/BookTile';
 import { Cover } from '../components/Cover';
-import { SelectBooks } from '../components/SelectBooks';
+import { BookControl } from '../components/BookControl';
+import { BookSelectionBar } from '../components/BookSelectionBar';
+import {
+  BookSelectionOrder,
+  BookSelectionProvider,
+  useBookSelection,
+} from '../components/BookSelection';
+import { everyBook } from '../lib/every-book';
 import { EmptyState, PageLoading } from '../components/ui';
 import { BookPicker } from '../components/BookPicker';
 import { Dialog } from '../components/Dialog';
@@ -64,6 +77,15 @@ function useDebounced<T>(value: T, ms: number): T {
 
 // ---------------------------------------------------------------------------------------------
 export function LibraryPage() {
+  return (
+    <BookSelectionProvider>
+      <LibraryContent />
+    </BookSelectionProvider>
+  );
+}
+
+function LibraryContent() {
+  const active = useBookSelection()?.state.active;
   const search = libraryRoute.useSearch();
   const navigate = useNavigate({ from: '/' });
   const [text, setText] = useState(search.q ?? '');
@@ -100,17 +122,18 @@ export function LibraryPage() {
   const view = search.view;
   const home = useQuery(libraryHomeOptions);
   // (An empty library has a button of its own, and a shelf's "Add books" is about books already here.)
-  const canAdd = !!home.data?.total && !q && !search.shelf && !search.select;
+  const canAdd = !!home.data?.total && !q && !search.shelf;
   const addBooks = canAdd && (
     <Link to="/settings/sources" className="btn btn-sm btn-tonal">
       <Plus size={18} /> Add books
     </Link>
   );
   // Once anything is shared, one can look at only that or only one's own.
-  const filters = !!home.data?.sharing?.length || !!search.whose;
+  const filters =
+    (home.data?.hasOtherPeople !== false && !!home.data?.sharing?.length) || !!search.whose;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className={`flex flex-col gap-6 ${active ? 'pb-28' : ''}`}>
       <header className="flex flex-col gap-5">
         <div className="flex items-center justify-between gap-3 lg:hidden">
           <h1 className="text-display">Library</h1>
@@ -139,7 +162,7 @@ export function LibraryPage() {
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape' && text) {
+                if (e.key === 'Escape' && text && !active) {
                   e.preventDefault();
                   setText('');
                 }
@@ -157,7 +180,7 @@ export function LibraryPage() {
               </button>
             )}
           </form>
-          {!q && !search.select && (
+          {!q && (
             <div className="flex flex-wrap gap-2">
               {filters &&
                 (['mine', 'shared'] as const).map((whose) => (
@@ -193,18 +216,18 @@ export function LibraryPage() {
         </div>
       </header>
 
-      {search.select ? (
-        <SelectBooks
-          among={{ author: search.author, shelf: search.shelf }}
-          q={q}
-          onClose={() => void navigate({ search: (s) => ({ ...s, select: undefined }) })}
-        />
-      ) : q ? (
+      {q ? (
         <SearchResults q={q} />
       ) : view === 'authors' ? (
-        <AuthorsView />
+        <>
+          <AuthorsView />
+          <BookSelectionBar />
+        </>
       ) : view === 'shelves' ? (
-        <ShelvesView />
+        <>
+          <ShelvesView />
+          <BookSelectionBar />
+        </>
       ) : search.author ? (
         <FilteredBooks kind="author" id={search.author} />
       ) : search.shelf ? (
@@ -219,50 +242,70 @@ export function LibraryPage() {
 }
 
 // ---------------------------------------------------------------------------------------------
+function WithSelectionBar({ children }: { children: ReactNode }) {
+  return (
+    <>
+      {children}
+      <BookSelectionBar />
+    </>
+  );
+}
+
 function Home() {
   const runs = useRunsServer();
   const home = useQuery(libraryHomeOptions);
-  if (home.isPending) return <PageLoading />;
+  if (home.isPending)
+    return (
+      <WithSelectionBar>
+        <PageLoading />
+      </WithSelectionBar>
+    );
   if (home.isError)
     return (
-      <EmptyState title="Your library couldn’t be loaded">{errorMessage(home.error)}</EmptyState>
+      <WithSelectionBar>
+        <EmptyState title="Your library couldn’t be loaded">{errorMessage(home.error)}</EmptyState>
+      </WithSelectionBar>
     );
   const h = home.data;
   if (h.total === 0 && (h.trashCount ?? 0) > 0) {
     return (
-      <EmptyState
-        icon={<LibraryIcon size={28} />}
-        title="Your library is empty"
-        action={
-          <div className="flex flex-wrap justify-center gap-2">
-            <Link to="/settings/sources" className="btn btn-primary">
-              Add books
-            </Link>
-            <Link to="/settings/trash" className="btn">
-              Open the trash
-            </Link>
-          </div>
-        }
-      >
-        {plural(h.trashCount ?? 0, 'book is', 'books are')} in the trash.
-      </EmptyState>
+      <WithSelectionBar>
+        <EmptyState
+          icon={<LibraryIcon size={28} />}
+          title="Your library is empty"
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link to="/settings/sources" className="btn btn-primary">
+                Add books
+              </Link>
+              <Link to="/settings/trash" className="btn">
+                Open the trash
+              </Link>
+            </div>
+          }
+        >
+          {plural(h.trashCount ?? 0, 'book is', 'books are')} in the trash.
+        </EmptyState>
+      </WithSelectionBar>
     );
   }
   if (h.total === 0) {
     return (
-      <EmptyState
-        icon={<LibraryIcon size={28} />}
-        title="No books yet"
-        action={
-          <Link to="/settings/sources" className="btn btn-primary">
-            Add books
-          </Link>
-        }
-      >
-        {runs === false
-          ? 'Add EPUBs, PDFs or audiobooks that you have on this device.'
-          : 'Add EPUBs, PDFs or audiobooks from this device, or put them in a watched folder on your server.'}
-      </EmptyState>
+      <WithSelectionBar>
+        <EmptyState
+          icon={<LibraryIcon size={28} />}
+          title="No books yet"
+          action={
+            <Link to="/settings/sources" className="btn btn-primary">
+              Add books
+            </Link>
+          }
+        >
+          {runs === false
+            ? 'Add EPUBs, PDFs or audiobooks that you have on this device.'
+            : 'Add EPUBs, PDFs or audiobooks from this device, or put them in a watched folder on your server.'}
+        </EmptyState>
+      </WithSelectionBar>
     );
   }
   return (
@@ -273,13 +316,15 @@ function Home() {
           <h2 id="continue-h" className="text-title">
             Continue
           </h2>
-          <div className="scroller -mx-1 px-1">
-            {h.continue.map((b) => (
-              <div key={b.id} className="w-[148px] flex-none sm:w-[168px]">
-                <BookTile book={b} showProgress coverVariant="full" />
-              </div>
-            ))}
-          </div>
+          <BookSelectionOrder items={h.continue}>
+            <div className="scroller -mx-1 px-1">
+              {h.continue.map((b) => (
+                <div key={b.id} className="w-[148px] flex-none sm:w-[168px]">
+                  <BookTile book={b} showProgress coverVariant="full" />
+                </div>
+              ))}
+            </div>
+          </BookSelectionOrder>
         </section>
       )}
       {h.recentlyAdded.length > 0 && (
@@ -289,13 +334,15 @@ function Home() {
               Recently added
             </h2>
           </div>
-          <div className="scroller -mx-1 px-1">
-            {h.recentlyAdded.map((b) => (
-              <div key={b.id} className="w-[112px] flex-none sm:w-[132px]">
-                <BookTile book={b} />
-              </div>
-            ))}
-          </div>
+          <BookSelectionOrder items={h.recentlyAdded}>
+            <div className="scroller -mx-1 px-1">
+              {h.recentlyAdded.map((b) => (
+                <div key={b.id} className="w-[112px] flex-none sm:w-[132px]">
+                  <BookTile book={b} />
+                </div>
+              ))}
+            </div>
+          </BookSelectionOrder>
         </section>
       )}
       {h.ownCount === 0 && (
@@ -318,21 +365,18 @@ const SORTS: { value: BookSort; label: string }[] = [
 
 /** Leads to choosing several books, among those one is looking at. */
 function SelectMenuItem({ close }: { close: () => void }) {
-  const navigate = useNavigate({ from: '/' });
+  const selection = useBookSelection();
   return (
     <button
       role="menuitem"
       type="button"
-      onClick={() => (close(), void navigate({ search: (s) => ({ ...s, select: true }) }))}
+      onClick={() => (close(), selection?.dispatch({ type: 'start' }))}
     >
-      <ListChecks size={20} strokeWidth={1.75} /> Select books to share…
+      <ListChecks size={20} strokeWidth={1.75} /> Select
     </button>
   );
 }
 function SelectMenu() {
-  const home = useQuery(libraryHomeOptions);
-  // (Without books of one's own there are none to share.)
-  if (!home.data?.ownCount) return null;
   return (
     <MenuButton label="More for these books" icon={<Ellipsis size={22} />}>
       {(close) => <SelectMenuItem close={close} />}
@@ -368,21 +412,33 @@ function LayoutToggle() {
   );
 }
 
-function BooksView({ items }: { items: BookSummary[] }) {
+function BooksView({ items, scope }: { items: BookSummary[]; scope: string }) {
   const [layout] = usePref<'grid' | 'list'>('library.layout', 'grid');
-  if (layout === 'list')
-    return (
-      <div className="-mx-4 flex flex-col">
-        {items.map((b) => (
-          <BookListRow key={b.id} book={b} />
-        ))}
-      </div>
-    );
   return (
-    <div className="book-grid">
-      {items.map((b) => (
-        <BookTile key={b.id} book={b} showProgress />
-      ))}
+    <BookSelectionOrder items={items} scope={scope}>
+      {layout === 'list' ? (
+        <div className="-mx-4 flex flex-col">
+          {items.map((book) => (
+            <BookListRow key={book.id} book={book} />
+          ))}
+        </div>
+      ) : (
+        <div className="book-grid">
+          {items.map((book) => (
+            <BookTile key={book.id} book={book} showProgress />
+          ))}
+        </div>
+      )}
+    </BookSelectionOrder>
+  );
+}
+
+function ShowMoreBooks({ loading, onClick }: { loading: boolean; onClick: () => void }) {
+  return (
+    <div className="flex justify-center pt-2">
+      <button type="button" className="btn" disabled={loading} onClick={onClick}>
+        Show more
+      </button>
     </div>
   );
 }
@@ -391,31 +447,42 @@ function BooksView({ items }: { items: BookSummary[] }) {
 function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
   const home = useQuery(libraryHomeOptions);
   const me = useQuery({ queryKey: qk.me, queryFn: api.me });
-  if (home.isPending) return <PageLoading />;
+  if (home.isPending)
+    return (
+      <WithSelectionBar>
+        <PageLoading />
+      </WithSelectionBar>
+    );
   if (home.isError)
     return (
-      <EmptyState title="Your library couldn’t be loaded">{errorMessage(home.error)}</EmptyState>
+      <WithSelectionBar>
+        <EmptyState title="Your library couldn’t be loaded">{errorMessage(home.error)}</EmptyState>
+      </WithSelectionBar>
     );
   const { ownCount = 0, sharing = [] } = home.data;
   if (whose === 'mine')
     return ownCount ? (
       <AllBooks title="Your books" total={ownCount} query={{ whose }} />
     ) : (
-      <EmptyState
-        icon={<LibraryIcon size={28} />}
-        title="No books of your own yet"
-        action={
-          <Link to="/settings/sources" className="btn btn-primary">
-            Add books
-          </Link>
-        }
-      >
-        Only you see the books that you add, until you share them.
-      </EmptyState>
+      <WithSelectionBar>
+        <EmptyState
+          icon={<LibraryIcon size={28} />}
+          title="No books of your own yet"
+          action={
+            <Link to="/settings/sources" className="btn btn-primary">
+              Add books
+            </Link>
+          }
+        >
+          Only you see the books that you add, until you share them.
+        </EmptyState>
+      </WithSelectionBar>
     );
   if (!sharing.length)
     return (
-      <EmptyState title="Nothing is shared here now">Your own books are under Mine.</EmptyState>
+      <WithSelectionBar>
+        <EmptyState title="Nothing is shared here now">Your own books are under Mine.</EmptyState>
+      </WithSelectionBar>
     );
   const mine = me.data?.user?.id;
   const people = [
@@ -466,14 +533,12 @@ function AllBooks({
     placeholderData: keepPreviousData,
   });
   const items = books.data?.pages.flatMap((p) => p.items) ?? [];
+  const count = books.data?.pages[0].total ?? total;
   return (
     <section aria-labelledby="all-h" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="all-h" className="text-title">
-          {title}{' '}
-          <span className="font-normal text-text-muted">
-            · {books.data?.pages[0].total ?? total}
-          </span>
+          {title} <span className="font-normal text-text-muted">· {count}</span>
         </h2>
         <div className="flex items-center gap-2">
           <label className="sr-only" htmlFor="sort">
@@ -507,19 +572,25 @@ function AllBooks({
           <SelectMenu />
         </div>
       </div>
-      {books.isPending ? <PageLoading /> : books.data ? <BooksView items={items} /> : null}
+      {books.isPending ? (
+        <PageLoading />
+      ) : books.data ? (
+        <BooksView items={items} scope={JSON.stringify({ ...query, sort })} />
+      ) : null}
       {books.hasNextPage && (
-        <div className="flex justify-center pt-2">
-          <button
-            type="button"
-            className="btn"
-            disabled={books.isFetchingNextPage}
-            onClick={() => void books.fetchNextPage()}
-          >
-            Show more
-          </button>
-        </div>
+        <ShowMoreBooks
+          loading={books.isFetchingNextPage}
+          onClick={() => void books.fetchNextPage()}
+        />
       )}
+      <BookSelectionBar
+        total={books.isPlaceholderData ? 0 : count}
+        all={(current) =>
+          items.length === count && !books.isPlaceholderData
+            ? Promise.resolve(items)
+            : everyBook({ ...query, sort }, current)
+        }
+      />
     </section>
   );
 }
@@ -539,11 +610,10 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
     queryFn: api.shelves,
     enabled: kind === 'shelf',
   });
-  const query =
-    kind === 'author'
-      ? { author: id, sort: 'title' as const, limit: 500 }
-      : { shelf: id, sort: 'title' as const, limit: 500 };
-  const books = useQuery({ queryKey: qk.books(query), queryFn: () => api.books(query) });
+  const query = kind === 'author' ? { author: id } : { shelf: id };
+  const books = useInfiniteQuery(libraryPagesOptions('title', query));
+  const items = books.data?.pages.flatMap((p) => p.items) ?? [];
+  const count = books.data?.pages[0].total ?? 0;
   const name =
     kind === 'author'
       ? authors.data?.items.find((a) => a.id === id)?.name
@@ -551,6 +621,11 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
   const [confirm, setConfirm] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
+  const members = useQuery({
+    queryKey: qk.books({ shelf: id, every: true }),
+    queryFn: () => everyBook({ shelf: id }),
+    enabled: adding && kind === 'shelf',
+  }).data;
   const add = useMutation({
     mutationFn: async (picked: BookSummary[]) => {
       for (const b of picked) await api.addToShelf(id, b.id);
@@ -585,7 +660,7 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-title">
           {name ?? '…'}{' '}
-          {books.data && <span className="font-normal text-text-muted">· {books.data.total}</span>}
+          {books.data && <span className="font-normal text-text-muted">· {count}</span>}
         </h2>
         <div className="flex items-center gap-2">
           {kind === 'shelf' && (
@@ -624,13 +699,26 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
       </div>
       {books.isPending ? (
         <PageLoading />
-      ) : books.data?.items.length ? (
-        <BooksView items={books.data.items} />
+      ) : items.length ? (
+        <BooksView items={items} scope={id} />
       ) : (
         <EmptyState title="No books on this shelf yet">
           Add books here, or from a book’s ⋯ menu.
         </EmptyState>
       )}
+      {books.hasNextPage && (
+        <ShowMoreBooks
+          loading={books.isFetchingNextPage}
+          onClick={() => void books.fetchNextPage()}
+        />
+      )}
+      <BookSelectionBar
+        total={count}
+        all={(current) =>
+          items.length === count ? Promise.resolve(items) : everyBook(query, current)
+        }
+        shelf={kind === 'shelf' ? shelves.data?.items.find((item) => item.id === id) : undefined}
+      />
       <Dialog
         open={confirm}
         onClose={() => setConfirm(false)}
@@ -665,7 +753,7 @@ function FilteredBooks({ kind, id }: { kind: 'author' | 'shelf'; id: string }) {
             open={adding}
             onClose={() => setAdding(false)}
             title={`Add to ${name ?? 'the shelf'}`}
-            without={books.data?.items.map((b) => b.id) ?? []}
+            without={(members ?? items).map((b) => b.id)}
             multiple
             busy={add.isPending}
             onPick={(picked) => add.mutate(picked)}
@@ -845,6 +933,7 @@ export function ShelfNameDialog({
 
 // ---------------------------------------------------------------------------------------------
 function SearchResults({ q }: { q: string }) {
+  const selection = useBookSelection();
   const res = useInfiniteQuery({
     queryKey: [...qk.search(q), 'pages'],
     queryFn: ({ pageParam }) =>
@@ -894,15 +983,50 @@ function SearchResults({ q }: { q: string }) {
     });
   }, [data, pages]);
 
-  if (res.isPending) return <PageLoading />;
-  if (!data) return <EmptyState title="Search didn’t work">{errorMessage(res.error)}</EmptyState>;
+  const search = { q, transcripts: 'true' as const };
+  const matching = useQuery({
+    queryKey: [...qk.search(q), 'selection'],
+    queryFn: () => api.searchBooks({ ...search, limit: 1 }),
+    enabled: !!selection?.state.active && !!data && !res.isPlaceholderData,
+  });
+  const older = matching.error instanceof ApiError && matching.error.code === 'server_too_old';
+  const legacyIds = older && data ? searchResultIds(data) : undefined;
+  const count = res.isPlaceholderData ? 0 : (matching.data?.total ?? legacyIds?.size ?? 0);
+  const bar = (
+    <BookSelectionBar
+      total={count}
+      allNote={SEARCH_SELECT_ALL_NOTE}
+      all={async (current) =>
+        legacyIds
+          ? (await everyBook({}, current)).filter((book) => legacyIds.has(book.id))
+          : loadBookPages((offset, limit) => api.searchBooks({ ...search, offset, limit }), current)
+      }
+    />
+  );
+  if (res.isPending)
+    return (
+      <>
+        <PageLoading />
+        {bar}
+      </>
+    );
+  if (!data)
+    return (
+      <>
+        <EmptyState title="Search didn’t work">{errorMessage(res.error)}</EmptyState>
+        {bar}
+      </>
+    );
   const textTotal = data.passageTotalsByBook.reduce((s, t) => s + t.total, 0);
   if (!data.books.length && !textTotal) {
     return (
-      <EmptyState icon={<Search size={26} />} title={`Nothing matches “${q}”`}>
-        Try another word, or check the spelling. Search looks in titles, authors and the text of
-        your ebooks.
-      </EmptyState>
+      <>
+        <EmptyState icon={<Search size={26} />} title={`Nothing matches “${q}”`}>
+          Try another word, or check the spelling. Search looks in titles, authors and the text of
+          your ebooks.
+        </EmptyState>
+        {bar}
+      </>
     );
   }
   return (
@@ -910,53 +1034,69 @@ function SearchResults({ q }: { q: string }) {
       className={`flex max-w-[920px] flex-col gap-2 ${res.isPlaceholderData ? 'opacity-60' : ''}`}
       data-testid="search-results"
     >
+      {bar}
+      {matching.isError && !older && (
+        <button
+          type="button"
+          className="btn btn-sm btn-text self-start"
+          onClick={() => void matching.refetch()}
+        >
+          Try loading the result count again
+        </button>
+      )}
       {data.books.length > 0 && (
         <section aria-labelledby="books-h">
           <div className="flex items-center justify-between">
             <h2 id="books-h" className="group-label">
-              Books · {data.books.length}
+              {searchBooksHeading(data.books.length, count)}
             </h2>
-            {data.books.some(canChangeBook) && (
-              <Link to="/" search={{ q, select: true }} className="btn btn-sm btn-text">
-                Select
-              </Link>
-            )}
+            <SelectMenu />
           </div>
-          <div className="-mx-4 grid lg:grid-cols-2">
-            {data.books.map((b) => (
-              <BookListRow key={b.id} book={b} />
-            ))}
-          </div>
+          <BookSelectionOrder items={data.books} scope={q}>
+            <div className="-mx-4 grid lg:grid-cols-2">
+              {data.books.map((b) => (
+                <BookListRow key={b.id} book={b} />
+              ))}
+            </div>
+          </BookSelectionOrder>
         </section>
       )}
       {textTotal > 0 && (
         <section aria-labelledby="text-h">
-          <h2 id="text-h" className="group-label">
-            In the text · {textTotal}
-          </h2>
-          <div className="flex flex-col gap-4">
-            {groups.map((g) => (
-              <PassageGroup
-                key={`${q}:${g.bookId}`}
-                q={q}
-                group={g}
-                pendingSearch={res.isPlaceholderData}
-              />
-            ))}
-            {res.isFetchNextPageError && (
-              <p className="text-caption text-text-muted">More books couldn’t be loaded.</p>
-            )}
-            {res.hasNextPage && (
-              <button
-                type="button"
-                className="btn btn-sm btn-text self-start"
-                disabled={res.isFetching || res.isPlaceholderData}
-                onClick={() => void res.fetchNextPage()}
-              >
-                {res.isFetchingNextPage ? 'Loading…' : 'Show more books'}
-              </button>
-            )}
+          <div className="flex items-center justify-between">
+            <h2 id="text-h" className="group-label">
+              In the text · {textTotal}
+            </h2>
+            {!data.books.length && <SelectMenu />}
           </div>
+          <BookSelectionOrder
+            scope={q}
+            items={groups.flatMap((group) => (group.book ? [group.book] : []))}
+          >
+            <div className="flex flex-col gap-4">
+              {groups.map((g) => (
+                <PassageGroup
+                  key={`${q}:${g.bookId}`}
+                  q={q}
+                  group={g}
+                  pendingSearch={res.isPlaceholderData}
+                />
+              ))}
+              {res.isFetchNextPageError && (
+                <p className="text-caption text-text-muted">More books couldn’t be loaded.</p>
+              )}
+              {res.hasNextPage && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-text self-start"
+                  disabled={res.isFetching || res.isPlaceholderData}
+                  onClick={() => void res.fetchNextPage()}
+                >
+                  {res.isFetchingNextPage ? 'Loading…' : 'Show more books'}
+                </button>
+              )}
+            </div>
+          </BookSelectionOrder>
         </section>
       )}
     </div>
@@ -1025,28 +1165,36 @@ function PassageGroup({
   const passages = opened?.passages ?? group.passages;
   const total = opened?.total ?? group.total;
   const more = total - passages.length;
+  const title = (
+    <>
+      {b ? (
+        <Cover book={b} variant="thumb" size="sm" className="w-7" />
+      ) : (
+        <span className="skeleton h-[42px] w-7" />
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-body-strong">{group.title || b?.title}</span>
+        {b && (
+          <span className="block truncate text-caption text-text-muted">
+            {authorLine(b.authors)}
+          </span>
+        )}
+      </span>
+      <span className="text-caption text-text-muted">{plural(total, 'passage')}</span>
+    </>
+  );
+  const titleClass = 'flex items-center gap-3 border-b border-border px-4 py-3 hover:bg-surface-2';
   return (
     <div className="card overflow-hidden">
-      <Link
-        to="/books/$bookId"
-        params={{ bookId: group.bookId }}
-        className="flex items-center gap-3 border-b border-border px-4 py-3 hover:bg-surface-2"
-      >
-        {b ? (
-          <Cover book={b} variant="thumb" size="sm" className="w-7" />
-        ) : (
-          <span className="skeleton h-[42px] w-7" />
-        )}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-body-strong">{group.title || b?.title}</span>
-          {b && (
-            <span className="block truncate text-caption text-text-muted">
-              {authorLine(b.authors)}
-            </span>
-          )}
-        </span>
-        <span className="text-caption text-text-muted">{plural(total, 'passage')}</span>
-      </Link>
+      {b ? (
+        <BookControl book={b} className={titleClass}>
+          {title}
+        </BookControl>
+      ) : (
+        <Link to="/books/$bookId" params={{ bookId: group.bookId }} className={titleClass}>
+          {title}
+        </Link>
+      )}
       <ul className="flex flex-col">
         {passages.map((p, i) => (
           <li key={`${p.editionId}-${p.href}-${p.para}-${i}`}>

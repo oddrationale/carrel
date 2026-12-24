@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.16.0](https://github.com/oddrationale/carrel/compare/v0.15.0...v0.16.0) (2026-12-24)
+
+
+### New
+
+* Agents can look for what the API can read, and run it (a trial) ([#270](https://github.com/oddrationale/carrel/issues/270)) ([dae539e](https://github.com/oddrationale/carrel/commit/dae539e2629057b933356d3d772382503efb8e7c))
+* Agents get shorter answers, with short ids ([#236](https://github.com/oddrationale/carrel/issues/236)) ([376794c](https://github.com/oddrationale/carrel/commit/376794c5d9d21df162d1626279591ffc0872409f))
+* Agents look things up with seven tools instead of thirteen ([#240](https://github.com/oddrationale/carrel/issues/240)) ([727b654](https://github.com/oddrationale/carrel/commit/727b6548342635ab269583ddeab7ef8135cff16c))
+* Agents work with 25 tools instead of 45 ([#241](https://github.com/oddrationale/carrel/issues/241)) ([dbe3ab5](https://github.com/oddrationale/carrel/commit/dbe3ab562d88fe30a23f53cd98c272e49777d5ae))
+* **android:** The app keeps a copy of the library on the phone ([#265](https://github.com/oddrationale/carrel/issues/265)) ([014f26b](https://github.com/oddrationale/carrel/commit/014f26b1b791080742b625d3f1dc6c68d9f64f72))
+* Apps can fetch the whole library at once, and smaller covers ([#264](https://github.com/oddrationale/carrel/issues/264)) ([a5bc401](https://github.com/oddrationale/carrel/commit/a5bc4019f64db30a22579dca5f8870af624b604a))
+* Before sharing, see everything others will see ([#256](https://github.com/oddrationale/carrel/issues/256)) ([58eea18](https://github.com/oddrationale/carrel/commit/58eea18ed05dad040c7882ff9f9e85f394bb68fa))
+* Card answers count once, also when sent again, and Undo takes back exactly that one ([#263](https://github.com/oddrationale/carrel/issues/263)) ([b3bce41](https://github.com/oddrationale/carrel/commit/b3bce415d89b21bdb247e86157b0e063ca58f742))
+* Files added or rewritten on a shared book stay private until you share them ([#254](https://github.com/oddrationale/carrel/issues/254)) ([738fe59](https://github.com/oddrationale/carrel/commit/738fe5934a392ccc82bc13b0dfcc1215e7f2178d))
+* Files someone kept hidden are deleted with their account, and you are told first ([#259](https://github.com/oddrationale/carrel/issues/259)) ([8978a03](https://github.com/oddrationale/carrel/commit/8978a0336159869e2e6ed09ac2b7d3642a23f02b))
+* Fill a shelf from your library, and Carrel opens where you left it ([#242](https://github.com/oddrationale/carrel/issues/242)) ([ecc0a38](https://github.com/oddrationale/carrel/commit/ecc0a38921f7865081c4bbcc1ab08653fcff0c4f))
+* Series can be browsed, searched and selected as a whole ([#252](https://github.com/oddrationale/carrel/issues/252)) ([5bbc591](https://github.com/oddrationale/carrel/commit/5bbc5913a6229040c07e949f5ae3f5c0eec5cc29))
+* Summaries, chapter notes and study guides can be shared one by one ([#257](https://github.com/oddrationale/carrel/issues/257)) ([032b444](https://github.com/oddrationale/carrel/commit/032b4449fa7b4a8bfada8411d15235f3808d1ca8))
+* The library list shows what each book has, filters it and saves views ([#247](https://github.com/oddrationale/carrel/issues/247)) ([cca42dd](https://github.com/oddrationale/carrel/commit/cca42ddab7f6faf5b79e7b0af7ca618666df2b46))
+
+
+### Fixed
+
+* A book's files and authors keep their order when they were added at the same moment ([#267](https://github.com/oddrationale/carrel/issues/267)) ([859132e](https://github.com/oddrationale/carrel/commit/859132e20ecb6390802d4a67f0535f5e265caf5e))
+* Agents ask before deleting or sharing in Carrel's own words ([#249](https://github.com/oddrationale/carrel/issues/249)) ([21108a7](https://github.com/oddrationale/carrel/commit/21108a705366583e5653e01b8bec215206552b2f))
+
 ## [0.15.0](https://github.com/oddrationale/carrel/compare/v0.14.0...v0.15.0) (2026-12-24)
 
 

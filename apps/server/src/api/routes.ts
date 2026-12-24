@@ -634,7 +634,14 @@ export function apiRoutes() {
       'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['sources'],
       request: { params: IdParam, ...bodyOf(NeedsLookActionRequest) },
-      responses: { 200: json(OkResponse), ...errors },
+      responses: {
+        200: json(OkResponse),
+        409: json(
+          ApiErrorBody,
+          'It was settled in another way meanwhile (`settled`), or can’t be done now: `last_edition`, `job_in_progress`',
+        ),
+        ...errors,
+      },
     }),
     async (c) => {
       await resolveNeedsLook(ctxOf(c), c.req.valid('param').id, c.req.valid('json').action);

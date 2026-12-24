@@ -107,14 +107,31 @@ function itemFromRow(r: ItemRow): DerivedItem {
   return out;
 }
 
+/** What item `i` is made from and about, with only those editions that `stays` says yes to. (It gets an id as text.) */
+export function madeFrom(sql: postgres.Sql, stays: (id: Condition) => Condition) {
+  return {
+    sources: sql`array(select s.id from unnest(i.sources) with ordinality as s (id, n)
+      where ${stays(sql`s.id::text`)} order by s.n)`,
+    scope: sql`case when exists (select 1 from unnest(array[i.scope->>'editionId', i.scope->'start'->>'editionId',
+        i.scope->'end'->>'editionId']) as named (id) where named.id is not null and not ${stays(sql`named.id`)})
+      then i.scope - 'editionId' - 'start' - 'end' else i.scope end`,
+  };
+}
+
 /**
  * Items with their newest version. `where` says which, and that the viewer may see them: summaries and notes only
- * their maker does, and a transcript or read-along shows only with all of its editions.
+ * their maker does, and a transcript or read-along shows only with all of its editions. An edition that went to another
+ * book isn't named, also when the row still does.
  */
 function itemRows(ctx: PersonCtx, where: Condition, q: Sql = ctx.sql) {
   const sql = asSql(q);
+  const made = madeFrom(
+    sql,
+    (id) => sql`${id} in (select ie.id::text from editions ie where ie.book_id = i.book_id)`,
+  );
   return sql<ItemRow[]>`
-    select i.id, i.book_id, i.kind, i.title, i.reaches, i.created_at, i.updated_at, i.scope, i.sources,
+    select i.id, i.book_id, i.kind, i.title, i.reaches, i.created_at, i.updated_at,
+      ${made.scope} as scope, ${made.sources} as sources,
       v.version, v.provenance, v.format, v.size_bytes,
       (select count(*) from derived_versions x where x.item_id = i.id)::int as versions
     from derived_items i
@@ -454,6 +471,10 @@ export async function deleteDerivedVersion(
   return getDerived(ctx, id);
 }
 
+/** Items `i` of the book an edition is in: nothing in another book changes with it. */
+const inItsBook = ({ sql }: AppCtx, i: string, editionId: string): Condition =>
+  sql`${sql(i)}.book_id = (select ib.book_id from editions ib where ib.id = ${editionId}::uuid)`;
+
 /**
  * Items `i` that are deleted with an edition: read-along and transcripts made for it, and what the viewer made about a
  * part of it, of any kind. The one place that says so: for what they're told before, and for doing it.
@@ -461,8 +482,8 @@ export async function deleteDerivedVersion(
 const goesWithEdition = (ctx: PersonCtx, i: string, editionId: string): Condition => {
   const { sql } = ctx;
   const scoped = sql`${sql(i)}.scope->>'editionId' = ${editionId}`;
-  return sql`(((${editionId}::uuid = any(${sql(i)}.sources) or ${scoped}) and ${sql(i)}.kind in (${READ_ALONG}, ${TRANSCRIPT}))
-    or (${scoped} and ${ownDerived(ctx, i)}))`;
+  return sql`(${inItsBook(ctx, i, editionId)} and (((${editionId}::uuid = any(${sql(i)}.sources) or ${scoped}) and ${sql(i)}.kind in (${READ_ALONG}, ${TRANSCRIPT}))
+    or (${scoped} and ${ownDerived(ctx, i)})))`;
 };
 
 /** Those of them that the viewer sees. (Someone else's read-along of it with a file of their own is theirs to know.) */
@@ -487,16 +508,21 @@ export const syncedWithAdded = (ctx: PersonCtx, bookIds: string[]) => ctx.sql<
     where i.book_id = e.book_id and i.kind = ${READ_ALONG} and e.id = any(i.sources) and ${showsDerived(ctx, 'i')})
   order by e.created_at, e.id`;
 
-/** Remove what an edition's removal leaves behind; items about more than it just stop naming it. Returns files to delete. */
+/**
+ * Remove what an edition's removal leaves behind, while the edition is still there; items about more than it just stop
+ * naming it. Only in its book: that's the one the caller holds. (What still names it in another one, from before
+ * `separateEdition` cleared that, isn't answered: `itemRows`.) Returns files to delete.
+ */
 export async function forgetEdition(ctx: PersonCtx, q: Sql, editionId: string): Promise<string[]> {
   const sql = asSql(q);
   const where = goesWithEdition({ ...ctx, sql }, 'i', editionId);
   const files = await versionFiles(q, where, ctx.config.libraryDir);
   await sql`delete from derived_items i where ${where}`;
+  const here = inItsBook({ ...ctx, sql }, 'i', editionId);
   await sql`update derived_items i set scope = scope - 'editionId' - 'start' - 'end'
-    where scope->>'editionId' = ${editionId}`;
-  await sql`update derived_items set sources = array_remove(sources, ${editionId}::uuid)
-    where ${editionId}::uuid = any(sources)`;
+    where scope->>'editionId' = ${editionId} and ${here}`;
+  await sql`update derived_items i set sources = array_remove(sources, ${editionId}::uuid)
+    where ${editionId}::uuid = any(sources) and ${here}`;
   return files;
 }
 

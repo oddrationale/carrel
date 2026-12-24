@@ -75,7 +75,7 @@ import {
   WHOSE,
 } from './access-world.js';
 import { addNarration, emptyLibrary, MARK, type FullLibrary } from './full-library.js';
-import { system, withAccess, type TestPerson } from './people.js';
+import { IN_A_TEST, system, withAccess, type TestPerson } from './people.js';
 
 beforeAll(() => startWorld('access'));
 afterAll(stopWorld);
@@ -368,7 +368,7 @@ describe('whose the library is', () => {
   beforeEach(reset);
 
   it('has nothing to do with who runs the server', async () => {
-    const as = (id: string, role: Role) => forPerson(ctx, { id, role }, { kind: 'app' });
+    const as = (id: string, role: Role) => forPerson(ctx, { id, role }, IN_A_TEST);
     for (const role of ['owner', 'member'] as const) {
       expect((await listBooks(as(ids.owner, role), {})).total, role).toBe(2);
       expect((await listBooks(as(ids.other, role), {})).total, role).toBe(0);

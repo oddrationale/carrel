@@ -199,40 +199,59 @@ export const lockBooks = async (
   );
 
 /**
- * Keep everything that needs a look about these books, or that might be one of them. It is about two books, so whoever
- * joins or deletes one of them could meet someone who does that with the other.
+ * Keep everything that needs a look about these books or a file in them, or that might be one of them. It is about two
+ * books, so whoever joins or deletes one of them could meet someone who does that with the other. (Also what was settled
+ * before a file went to another book: it goes with the file.)
  */
 export const lockLooks = (tx: postgres.Sql, bookIds: string[]) => tx`
   select 1 from needs_look where book_id = any(${bookIds}::uuid[]) or candidate_book_id = any(${bookIds}::uuid[])
+    or edition_id in (select id from editions where book_id = any(${bookIds}::uuid[]))
   order by id for update`;
+
+/**
+ * Take hold of the book something is in, whichever that is by now. When it went to another one meanwhile, the first is
+ * let go before waiting for the next (that is what the savepoint does): two books are only ever held in the order of
+ * `lockBooks`, and this can't know the second one in time.
+ */
+async function bookOfNow<B>(
+  tx: postgres.Sql | postgres.TransactionSql,
+  bookOf: () => Promise<string>,
+  take: (id: string) => Promise<B | undefined>,
+): Promise<B> {
+  const moved = new Error('It is in another book by now.');
+  for (;;) {
+    const id = await bookOf();
+    try {
+      return (await (tx as postgres.TransactionSql).savepoint(async () => {
+        const book = await take(id);
+        if (!book || (await bookOf()) !== id) throw moved;
+        return book;
+      })) as B;
+    } catch (e) {
+      if (e !== moved) throw e;
+    }
+  }
+}
 
 /**
  * Hold the book something is in, whichever that is by now, while something is added to it: until this transaction is
  * over it can't be moved or deleted, nor its folder. `bookOf` says which book, and fails when the thing is gone.
  */
-export async function holdBookOf(
+export const holdBookOf = (
   tx: postgres.Sql | postgres.TransactionSql,
   bookOf: () => Promise<string>,
-): Promise<{ id: string; folder: string }> {
-  for (;;) {
-    const id = await bookOf();
+): Promise<{ id: string; folder: string }> =>
+  bookOfNow(tx, bookOf, async (id) => {
     const [b] = await (tx as postgres.Sql)<{ id: string; folder: string }[]>`
       select id, folder from books where id = ${id}::uuid for key share`;
-    if (b && (await bookOf()) === id) return b;
-  }
-}
+    return b;
+  });
 
 /** The same to take something out of it, as nothing else does at that time: until it's over the book is only for this. */
-export async function lockBookOf(
+export const lockBookOf = (
   tx: postgres.Sql | postgres.TransactionSql,
   bookOf: () => Promise<string>,
-): Promise<LockedBook> {
-  for (;;) {
-    const id = await bookOf();
-    const b = (await lockBooks(tx, id)).get(id);
-    if (b && (await bookOf()) === id) return b;
-  }
-}
+): Promise<LockedBook> => bookOfNow(tx, bookOf, async (id) => (await lockBooks(tx, id)).get(id));
 
 const isThere = (p: string) =>
   stat(p).then(

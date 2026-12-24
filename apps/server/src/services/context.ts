@@ -36,12 +36,12 @@ export type Role = 'owner' | 'member';
 
 /**
  * Who does it for a person. It decides whether they still have to be asked (services/effects.ts):
- * - app: they do it themselves, signed in. The app asked them.
+ * - app: they do it themselves, signed in (`session` is its row's id). The app asked them.
  * - token: an agent or a script, with a token or connection of theirs.
  * - server: Carrel itself, for something they asked for before. It may not start what they have to be asked about.
  */
 export type By =
-  | { kind: 'app' }
+  | { kind: 'app'; session: string }
   | { kind: 'token'; token: TokenIdentity; client?: string | undefined }
   | { kind: 'server'; task: 'setup' | 'job' | 'announce' | 'scan' | 'leaving' };
 

@@ -114,7 +114,7 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
           user,
           agent
             ? { kind: 'token', token: agent, client: agent.lastClient ?? undefined }
-            : { kind: 'app' },
+            : { kind: 'app', session: credential.id },
         ),
       );
       c.set('credential', credential);

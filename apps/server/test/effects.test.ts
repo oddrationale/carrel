@@ -6,8 +6,14 @@
 import { API_LEVEL, API_LEVEL_HEADER, effectWords } from '@carrel/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { forPerson } from '../src/services/context.js';
-import { createDerived, patchDerived } from '../src/services/derived.js';
+import {
+  addDerivedVersion,
+  createDerived,
+  getDerived,
+  patchDerived,
+} from '../src/services/derived.js';
 import { patchEdition, removeEdition } from '../src/services/editions.js';
+import { mergeBooks, separateEdition } from '../src/services/move-editions.js';
 import { shareBook } from '../src/services/sharing.js';
 import {
   app,
@@ -23,9 +29,9 @@ import {
   startWorld,
   stopWorld,
 } from './access-world.js';
-import { addTo, inTurn, place, waiting } from './added-world.js';
+import { addTo, filesAreRight, inTurn, place, waiting } from './added-world.js';
 import { MARK } from './full-library.js';
-import type { TestPerson } from './people.js';
+import { withAccess, type TestPerson } from './people.js';
 
 beforeAll(() => startWorld('effects'));
 afterAll(stopWorld);
@@ -101,8 +107,10 @@ describe('a preview', () => {
       `is deleted from “${MARK} Nights by ${MARK} Author”`,
     );
     expect(await rows()).toEqual(before);
-    // The app gets the same.
-    expect((await preview(library.ebook, owner.session)).body).toEqual(body);
+    // The app gets the same, with a mark of its own.
+    const inTheApp = (await preview(library.ebook, owner.session)).body;
+    expect(inTheApp).toEqual({ ...body, mark: expect.stringMatching(/^[0-9a-f]{12}$/) });
+    expect(await rows()).toEqual(before);
   });
 
   it('fails as the change would', async () => {
@@ -147,6 +155,18 @@ describe('with a token', () => {
       book_id: library.book,
     });
     expect((await remove(library.extra, body.mark)).status).toBe(404);
+  });
+
+  it('a mark fits only for the token or the device that got it', async () => {
+    const again = await withAccess(ctx, owner.id);
+    const all = [owner.writeToken, again.writeToken, owner.session, again.session];
+    const marks: string[] = [];
+    for (const one of all) marks.push((await preview(library.extra, one)).body.mark);
+    expect(new Set(marks).size).toBe(all.length);
+    for (const [i, one] of all.entries())
+      for (const mark of marks.filter((_, k) => k !== i))
+        expect((await remove(library.extra, mark, one)).body.error.code).toBe('changed');
+    expect((await remove(library.extra, marks[0], all[0]!)).status).toBe(200);
   });
 
   it('the mark no longer fits when anything they were told is different', async () => {
@@ -264,6 +284,11 @@ describe('a second copy that needs a look', () => {
   const settleIt = (id: string, action: string) =>
     ask(owner.session, 'POST', `/needs-a-look/${id}`, { body: { action } });
 
+  it('can answer that it can’t be done, and the API says so', async () => {
+    const { paths } = (await (await app.request('/api/openapi.json')).json()) as any;
+    expect(Object.keys(paths['/api/v1/needs-a-look/{id}'].post.responses)).toContain('409');
+  });
+
   it('is removed and settled together', async () => {
     const id = await doubt();
     expect((await settleIt(id, 'merge')).status).toBe(200);
@@ -280,16 +305,111 @@ describe('a second copy that needs a look', () => {
   });
 });
 
+describe('an edition that went to a book of its own', () => {
+  /** `library.extra` there, with another file so that it can be removed. */
+  const apart = async () => {
+    const { id } = await separateEdition(owner.ctx, library.extra);
+    await addTo(asOwner, id, 'more.epub', 'More');
+    return id;
+  };
+  const about = (title: string, scope: string | null, sources: string[]) =>
+    createDerived(owner.ctx, library.book, {
+      kind: 'summary',
+      title,
+      scope: scope ? { editionId: scope } : { chapter: 'One' },
+      sources,
+      format: 'markdown',
+      body: 'Made up.',
+      provenance: { madeBy: 'owner' },
+    });
+  const madeFrom = async (id: string) =>
+    (
+      await ctx.sql`select book_id, sources, scope->>'editionId' as scope from derived_items where id = ${id}::uuid`
+    )[0];
+  /** From before separating cleared it: a note about the edition, in the book it isn't in any more. */
+  const leftover = async () => {
+    const book = await apart();
+    const { id } = await about('Left behind', null, [library.ebook]);
+    await ctx.sql`update derived_items set sources = ${[library.extra, library.ebook]}::uuid[],
+      scope = ${ctx.sql.json({ editionId: library.extra, start: { editionId: library.extra } })} where id = ${id}::uuid`;
+    return { id, book };
+  };
+
+  it('no note leads from one of the two books to the other', async () => {
+    const { extra, ebook, book } = library;
+    const stays = await about('From both', null, [extra, ebook]);
+    const goes = await about('About the one', extra, [ebook, extra]);
+    const to = await apart();
+    expect(await madeFrom(stays.id)).toEqual({ book_id: book, sources: [ebook], scope: null });
+    expect(await madeFrom(goes.id)).toEqual({ book_id: to, sources: [extra], scope: extra });
+  });
+
+  it('is removed without a note in the old book, also when that still names it', async () => {
+    const { id, book } = await leftover();
+    expect(await getDerived(owner.ctx, id)).toMatchObject({ sources: [library.ebook], scope: {} });
+    const { body } = await preview(library.extra);
+    expect(body.effects.book.id).toBe(book);
+    expect(body.effects.lost.notes).toEqual([]);
+    await addDerivedVersion(owner.ctx, id, {
+      format: 'markdown',
+      body: 'Better.',
+      provenance: { madeBy: 'owner' },
+    });
+    expect((await remove(library.extra, body.mark)).status).toBe(200);
+    expect(await getDerived(owner.ctx, id)).toMatchObject({ body: 'Better.', versions: 2 });
+  });
+
+  it('is removed without waiting for anything in the old book', async () => {
+    const { id } = await leftover();
+    let removing: Promise<unknown> | undefined;
+    let how = '';
+    await ctx.sql.begin(async (tx) => {
+      await tx`select 1 from derived_items where id = ${id}::uuid for update`;
+      removing = removeEdition(owner.ctx, library.extra);
+      how = await Promise.race([
+        removing.then(() => 'went ahead'),
+        waiting(1).then(() => 'waited'),
+      ]);
+    });
+    await removing;
+    expect(how).toBe('went ahead');
+  });
+});
+
+describe('the cover an edition had as a book of its own', () => {
+  const covers = async () =>
+    (
+      await ctx.sql`select 1 from editions where book_id = ${library.book}::uuid and was_book->'cover'->>'lg' is not null`
+    ).length;
+
+  it('goes with the last of its files', async () => {
+    await addTo(asOwner, library.other, 'second.epub', 'Second');
+    await mergeBooks(owner.ctx, library.other, library.book);
+    const came = await ctx.sql<{ id: string }[]>`
+      select id from editions where book_id = ${library.book}::uuid and was_book is not null`;
+    expect(came).toHaveLength(2);
+    expect(await covers()).toBe(2);
+    for (const { id } of came) {
+      await removeEdition(owner.ctx, id);
+      await settle();
+      await filesAreRight();
+    }
+  });
+});
+
 describe('while an edition is being removed', () => {
   /** Something else that begins once the question is worked out: whether it waited for the end, and how it ended. */
-  const meanwhile = async (work: () => Promise<unknown>) => {
+  const meanwhile = async (
+    work: () => Promise<unknown>,
+    remover: () => Promise<unknown> = () => removeEdition(owner.ctx, library.extra),
+  ) => {
     let removing: Promise<unknown> | undefined;
     let other: Promise<unknown> | undefined;
     let how = '';
     await ctx.sql.begin(async (tx) => {
       // (What is taken away first.)
       await tx`select 1 from files where edition_id = ${library.extra}::uuid for update`;
-      removing = removeEdition(owner.ctx, library.extra);
+      removing = remover();
       await waiting(1);
       other = work().catch((e: unknown) => e);
       how = await Promise.race([other.then(() => 'went ahead'), waiting(2).then(() => 'waited')]);
@@ -310,6 +430,29 @@ describe('while an edition is being removed', () => {
     expect((await meanwhile(rename)).how).toBe('waited');
   });
 
+  it('the token stays as it is', async () => {
+    const { mark } = (await preview(library.extra)).body;
+    const onlyRead = async () => {
+      await ctx.sql`update access_tokens set scope = 'read' where user_id = ${owner.id}::uuid`;
+    };
+    const removal = async () =>
+      expect(await remove(library.extra, mark)).toMatchObject({ status: 200 });
+    expect((await meanwhile(onlyRead, removal)).how).toBe('waited');
+  });
+
+  it('choosing which one opens waits, and both go through', async () => {
+    await patchEdition(owner.ctx, library.extra, { preferred: true });
+    const choose = () => patchEdition(owner.ctx, library.audiobook, { preferred: true });
+    const { how, ended } = await meanwhile(choose);
+    expect(how).toBe('waited');
+    expect(ended).toMatchObject({ id: library.audiobook, preferred: true });
+  });
+
+  it('it can’t be chosen any more', async () => {
+    const choose = () => patchEdition(owner.ctx, library.extra, { preferred: true });
+    expect((await meanwhile(choose)).ended).toMatchObject({ code: 'not_found' });
+  });
+
   it('a first place in it is told that it isn’t there', async () => {
     await ctx.sql`delete from progress where edition_id = ${library.extra}::uuid`;
     const { how, ended } = await meanwhile(() =>
@@ -320,4 +463,30 @@ describe('while an edition is being removed', () => {
     expect(how).toBe('waited');
     expect(ended).toMatchObject({ status: 404, body: { error: { code: 'not_found' } } });
   });
+});
+
+it.each([
+  ['removing it', () => removeEdition(owner.ctx, library.extra)],
+  ['choosing it', () => patchEdition(owner.ctx, library.extra, { preferred: true })],
+])('%s lets go of a book that the edition just left', async (_what, work) => {
+  const [from, to] = [library.book, library.other];
+  let late: Promise<unknown> | undefined;
+  let next: Promise<unknown> | undefined;
+  await ctx.sql.begin(async (tx) => {
+    await tx`select 1 from books where id = ${from}::uuid for update`;
+    late = work().catch((e: unknown) => e);
+    await waiting(1);
+    // Someone else who has the book it goes to, and needs the one it leaves.
+    next = ctx.sql.begin(async (another) => {
+      await another`select 1 from books where id = ${to}::uuid for update`;
+      await another`select 1 from books where id = ${from}::uuid for update`;
+    });
+    next.catch(() => {});
+    await waiting(2);
+    // (Without the check of the book it goes to, which would wait for them.)
+    await tx`set local session_replication_role = replica`;
+    await tx`update editions set book_id = ${to}::uuid where id = ${library.extra}::uuid`;
+  });
+  await next;
+  expect(await late).not.toBeInstanceOf(Error);
 });

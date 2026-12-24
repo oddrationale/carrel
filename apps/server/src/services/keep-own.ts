@@ -11,6 +11,7 @@ import path from 'node:path';
 import type postgres from 'postgres';
 import { READ_ALONG, TRANSCRIPT } from '../db/schema.js';
 import { log } from '../lib/log.js';
+import { madeFrom } from './derived.js';
 import { moveDerivedFiles, moveEditionFiles, type FileMoves } from './file-moves.js';
 import { bookFolderFor, type LockedBook } from './library.js';
 
@@ -33,15 +34,32 @@ const withFiles = (tx: Tx) => tx`i.kind in (${TRANSCRIPT}, ${READ_ALONG})`;
 
 /** Of what notes `i` are made from, only these editions (`stay`), or all but these. */
 function leaveOut(tx: Tx, editionIds: string[], stay: boolean) {
-  const goes = (id: postgres.PendingQuery<postgres.Row[]>) =>
-    stay ? tx`not (${id} = any(${editionIds}::text[]))` : tx`${id} = any(${editionIds}::text[])`;
-  return tx`
-    sources = array(select s.id from unnest(i.sources) with ordinality as s (id, n)
-      where not ${goes(tx`s.id::text`)} order by s.n),
-    scope = case when exists (select 1 from unnest(array[i.scope->>'editionId', i.scope->'start'->>'editionId',
-        i.scope->'end'->>'editionId']) as named (id) where named.id is not null and ${goes(tx`named.id`)})
-      then i.scope - 'editionId' - 'start' - 'end' else i.scope end`;
+  const { sources, scope } = madeFrom(tx, (id) =>
+    stay ? tx`(${id} = any(${editionIds}::text[]))` : tx`(not ${id} = any(${editionIds}::text[]))`,
+  );
+  return tx`sources = ${sources}, scope = ${scope}`;
 }
+
+/** Notes of a person that go to another book with these editions, and are made from nothing else from now on. */
+export async function takeNotes(
+  tx: Tx,
+  moves: FileMoves,
+  itemIds: string[],
+  editionIds: string[],
+  from: Pick<LockedBook, 'folder'>,
+  to: NewHome,
+): Promise<void> {
+  await moveItems(tx, moves, itemIds, from, to);
+  // (The new book isn't shared, so they aren't.)
+  await tx`
+    update derived_items i set shared_at = null, ${leaveOut(tx, editionIds, true)}
+    where i.id = any(${itemIds}::uuid[])`;
+}
+
+/** A person's notes in the book that these editions went out of aren't made from them any more. */
+export const leaveNotes = (tx: Tx, bookId: string, person: string, editionIds: string[]) => tx`
+  update derived_items i set ${leaveOut(tx, editionIds, false)}
+  where i.book_id = ${bookId}::uuid and i.owner_id = ${person}::uuid`;
 
 /**
  * Take editions out of a book into another one of `to.owner`'s, with their files and what was made for them. A
@@ -197,10 +215,7 @@ export async function keepOwn(tx: Tx, moves: FileMoves, book: LockedBook): Promi
       select i.id from derived_items i
       where i.book_id = ${book.id}::uuid and i.owner_id = ${person}::uuid and not ${withFiles(tx)}`;
     const noteIds = notes.map((n) => n.id);
-    await moveItems(tx, moves, noteIds, book, to);
-    await tx`
-      update derived_items i set shared_at = null, ${leaveOut(tx, editions, true)}
-      where i.id = any(${noteIds}::uuid[])`;
+    await takeNotes(tx, moves, noteIds, editions, book, to);
 
     await tx`
       update cards c set book_id = ${to.id}::uuid,
@@ -243,9 +258,7 @@ export async function keepUnshared(
   if (!editions.length) return null;
   const to = await sameBookFor(tx, moves, book, person);
   await takeEditions(tx, moves, editions, book, to);
-  await tx`
-    update derived_items i set ${leaveOut(tx, editions, false)}
-    where i.book_id = ${book.id}::uuid and i.owner_id = ${person}::uuid`;
+  await leaveNotes(tx, book.id, person, editions);
   await tx`
     update cards c set source = c.source - 'locator' from decks d
     where d.id = c.deck_id and c.book_id = ${book.id}::uuid and d.owner_id = ${person}::uuid

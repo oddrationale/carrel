@@ -6,9 +6,10 @@
  * - With a token it goes on only with the mark of just these facts. Without it the answer is the facts and the mark.
  * - A preview always stops here, before anything changed, with the same answer.
  *
- * Nothing is kept between the two calls: the mark is worked out again. It can't prove that the person said yes, only
- * that whoever asks was told what this does now. The line for their Recent changes is saved together with the change,
- * or neither is.
+ * Nothing is kept between the two calls: the mark is worked out again. It fits only for the token, connection or
+ * signed-in device that got it, so what was said to one agent is no yes for another. It can't prove that the person
+ * said yes, only that whoever asks was told what this does now. The line for their Recent changes is saved together
+ * with the change, or neither is.
  */
 import { createHmac } from 'node:crypto';
 import type { Effects, PreviewResponse } from '@carrel/shared';
@@ -38,7 +39,8 @@ export async function begins(now: PersonCtx, how: How): Promise<void> {
 
 /**
  * Keep whoever asks as they are until this is over: the person still has their account, and the token still works
- * and may change things. After the books and before all else (the order of locks is at `lockBooks` in library.ts).
+ * and may change things, also when it's changed to read only just now. After the books and before all else (the order of
+ * locks is at `lockBooks` in library.ts).
  */
 export async function holdAsker(now: PersonCtx): Promise<void> {
   const { sql } = now;
@@ -49,7 +51,7 @@ export async function holdAsker(now: PersonCtx): Promise<void> {
   if (by.kind !== 'token') return;
   const [token] = await sql<{ scope: string }[]>`
     select scope from access_tokens where id = ${by.token.tokenId}::uuid and user_id = ${userId}::uuid
-    for key share`;
+    for share`;
   if (!token) throw unauthorized('This access token isn’t valid. It may have been revoked.');
   if (token.scope !== 'write') throw forbidden('This access token can only read.');
 }
@@ -64,9 +66,15 @@ export interface Change {
   state: unknown;
 }
 
+/** Which token, connection or signed-in device asks. */
+export function whoAsks({ viewer: { userId, by } }: PersonCtx): string[] {
+  if (by.kind === 'token') return [userId, by.kind, by.token.tokenId];
+  return [userId, by.kind, by.kind === 'app' ? by.session : by.task];
+}
+
 const markOf = (now: PersonCtx, c: Change): string =>
   createHmac('sha256', `carrel-agreed:${now.config.sessionSecret}`)
-    .update(JSON.stringify([1, now.viewer.userId, c.input, c.effects, c.state]))
+    .update(JSON.stringify([1, whoAsks(now), c.input, c.effects, c.state]))
     .digest('hex')
     .slice(0, 12);
 

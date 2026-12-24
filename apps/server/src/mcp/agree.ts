@@ -24,6 +24,7 @@ import { audienceOfEdition, changeEdition, onlyMe, within } from '../services/ac
 import { bookDetail, stateOfBooks, summariesByIds, whatIsHidden } from '../services/books.js';
 import { shelvesOf } from '../services/catalog.js';
 import type { Check, PersonCtx } from '../services/context.js';
+import { whoAsks } from '../services/effects.js';
 import { itemsWithEdition, syncedWithAdded } from '../services/derived.js';
 import { conflict, HttpError, notFound } from '../lib/http.js';
 import { cleanNames } from '../lib/names.js';
@@ -50,7 +51,7 @@ export interface Question {
 const wordsOf = (q: Question) => q.words.filter(Boolean).join('\n');
 const codeFor = (ctx: PersonCtx, tool: string, q: Question): string =>
   createHmac('sha256', `carrel-agreed:${ctx.config.sessionSecret}`)
-    .update(JSON.stringify([ctx.viewer.userId, tool, q.about, wordsOf(q)]))
+    .update(JSON.stringify([whoAsks(ctx), tool, q.about, wordsOf(q)]))
     .digest('hex')
     .slice(0, 12);
 

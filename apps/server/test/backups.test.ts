@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/tes
 import { loadConfig } from '../src/config.js';
 import { connect, runMigrations, type Database } from '../src/db/index.js';
 import { forPerson, type AppCtx } from '../src/services/context.js';
-import { addAccount, owner, system } from './people.js';
+import { addAccount, IN_A_TEST, owner, system } from './people.js';
 import {
   failInterrupted,
   pgConnection,
@@ -196,8 +196,7 @@ describe('backups', () => {
     await oldDb.sql.unsafe(AGENT_SCHEMA_SQL);
     const made = await runBackup(
       system(oldCtx),
-      (await requestBackup(forPerson(oldCtx, { id: OLD.first, role: 'owner' }, { kind: 'app' })))
-        .id,
+      (await requestBackup(forPerson(oldCtx, { id: OLD.first, role: 'owner' }, IN_A_TEST))).id,
     );
     expect(made.status).toBe('done');
     const [row] = await oldDb.sql<{ file_name: string }[]>`

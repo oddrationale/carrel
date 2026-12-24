@@ -17,6 +17,7 @@ import { getProgress } from '../src/services/progress.js';
 import { DEFAULT_SETTINGS, getSettings } from '../src/services/settings.js';
 import { getDeck, studyStats } from '../src/services/study.js';
 import { allRows, fillOldLibrary, migrateUpTo, migrationsUpTo, OLD } from './old-library.js';
+import { IN_A_TEST } from './people.js';
 
 const DB = 'carrel_owners_test';
 const config = loadConfig({});
@@ -131,8 +132,8 @@ describe('migration 0014', () => {
     await fillOldLibrary(db.sql);
     await runMigrations(url, config.migrationsDir);
     const app = { sql: db.sql, config };
-    const first = forPerson(app, (await personById(app, OLD.first))!, { kind: 'app' });
-    const later = forPerson(app, (await personById(app, OLD.later))!, { kind: 'app' });
+    const first = forPerson(app, (await personById(app, OLD.first))!, IN_A_TEST);
+    const later = forPerson(app, (await personById(app, OLD.later))!, IN_A_TEST);
 
     const book = await bookDetail(first, OLD.whale);
     expect(book.editions).toHaveLength(3);

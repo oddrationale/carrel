@@ -27,7 +27,15 @@ import { bookDetail } from './books.js';
 import { forgetAuthors, setBookAuthors } from './catalog.js';
 import { assertNoActiveJob, isOnlyEdition } from './editions.js';
 import { moveEditionFiles, movingFiles, type FileMoves } from './file-moves.js';
-import { keepOwn, moveItems, moveJobs, takeEditions, type Kept } from './keep-own.js';
+import {
+  keepOwn,
+  leaveNotes,
+  moveItems,
+  moveJobs,
+  takeEditions,
+  takeNotes,
+  type Kept,
+} from './keep-own.js';
 import {
   absInLibrary,
   bookFolderFor,
@@ -333,9 +341,9 @@ export async function separateEdition(
         and ${ownDerived(ctx, 'i')} and (i.sources = array[${editionId}::uuid] or i.scope->>'editionId' = ${editionId})`;
     await takeEditions(tx, moves, [editionId], book, to);
     const noteIds = notes.map((n) => n.id);
-    await moveItems(tx, moves, noteIds, book, to);
-    // (The new book isn't shared, so they aren't.)
-    await tx`update derived_items set shared_at = null where id = any(${noteIds}::uuid[])`;
+    await takeNotes(tx, moves, noteIds, [editionId], book, to);
+    // Those that stay don't lead to a file of another book. (Their cards still open where they're from.)
+    await leaveNotes(tx, book_id, ctx.viewer.userId, [editionId]);
     await tx`update editions set extent = 'full' where id = ${editionId}::uuid`;
     await tx`update books b set updated_at = now() where b.id = ${book_id}::uuid and ${ownBook(ctx, 'b')}`;
     await tx`update needs_look set status = 'resolved', resolved_at = now()

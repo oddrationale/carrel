@@ -44,7 +44,12 @@ import { publish, type Audience } from '../lib/events.js';
 import { log } from '../lib/log.js';
 import { cleanNames, inQuotes } from '../lib/names.js';
 import { safeSegment } from '../lib/normalize.js';
-import type { StoredChapter, StoredLocator, StoredProvenance } from '../db/schema.js';
+import type {
+  StoredChapter,
+  StoredLocator,
+  StoredProvenance,
+  StoredWasBook,
+} from '../db/schema.js';
 import { contentHashOf } from '../worker/audiobook-parts.js';
 import { insertSegments, MIME, parseUnit, writeCovers, type Parsed } from '../worker/import.js';
 import { ffprobe, type ProbeResult } from '../worker/media-tools.js';
@@ -534,11 +539,17 @@ export async function patchEdition(
   const changes = Object.values(details).some((v) => v !== undefined);
   if (changes) await updateEdition(ctx, editionId, details);
   if (preferred !== undefined) {
-    await chooseEdition(ctx, ctx.sql, e, preferred);
+    // (With its book held first, as whoever removes or moves the edition has it.)
+    const bookId = await ctx.sql.begin(async (tx) => {
+      const now = { ...ctx, sql: asSql(tx) };
+      const { id } = await holdBookOf(tx, async () => (await seeEdition(now, editionId)).book_id);
+      await chooseEdition(now, tx, { ...e, book_id: id }, preferred);
+      return id;
+    });
     if (!changes)
       void publish(
         ctx.sql,
-        { type: 'library', data: { reason: 'edition_changed', bookId: e.book_id } },
+        { type: 'library', data: { reason: 'edition_changed', bookId } },
         onlyMe(ctx),
       );
   }
@@ -613,11 +624,16 @@ export async function dropEdition(
     await q`update source_files set status = 'removed', edition_id = null, removed_for = ${ctx.viewer.userId}::uuid
       where edition_id = ${editionId}::uuid`;
     for (const f of await forgetEdition(ctx, q, editionId)) moves.drop(f);
-    await q`delete from editions where id = ${editionId}::uuid`;
+    const [gone] = await q<{ was: StoredWasBook | null }[]>`
+      delete from editions where id = ${editionId}::uuid returning was_book as was`;
+    // The cover it had as a book of its own. (It stays when another file of that book is here still.)
+    const cover = gone?.was?.cover;
+    for (const rel of cover ? new Set([cover.lg, cover.sm]) : [])
+      moves.drop(absInLibrary(ctx.config.libraryDir, path.join(book.folder, rel)));
     await last?.(now, book.id);
     return book.id;
   });
-  // The cover stays: it belongs to the book.
+  // The book's cover stays, also when it's from this edition.
   await writeBookJson(ctx, bookId).catch((err) =>
     log.warn('book.json write failed', { error: String(err) }),
   );

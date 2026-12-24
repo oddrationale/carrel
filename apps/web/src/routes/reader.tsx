@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   ChevronDown,
   ChevronLeft,
@@ -67,12 +67,38 @@ const SIZES = [14, 16, 18, 20, 22, 24, 26, 28];
 
 type Panel = null | 'toc' | 'search' | 'text';
 
+function progressOptions(editionId: string) {
+  return {
+    queryKey: qk.progress(editionId),
+    queryFn: () => api.progress(editionId),
+    staleTime: 0,
+    gcTime: 0,
+  };
+}
+
+function fromBookCache(qc: QueryClient, editionId: string) {
+  for (const [key, book] of qc.getQueriesData<BookDetail>({ queryKey: ['library', 'book'] })) {
+    const edition = book?.editions.find((e) => e.id === editionId);
+    const state = qc.getQueryState(key);
+    if (
+      book &&
+      edition &&
+      state &&
+      !state.isInvalidated &&
+      Date.now() - state.dataUpdatedAt < 15_000
+    )
+      return { ...edition, bookId: book.id };
+  }
+}
+
 export function ReaderPage() {
   const { editionId } = useParams({ from: '/authed/read/$editionId' });
   const search = readerRoute.useSearch();
+  const qc = useQueryClient();
   const edition = useQuery({
     queryKey: qk.edition(editionId),
     queryFn: () => api.edition(editionId),
+    initialData: () => fromBookCache(qc, editionId),
   });
   const bookId = edition.data?.bookId;
   const book = useQuery({
@@ -82,10 +108,7 @@ export function ReaderPage() {
   });
   // The saved place is read once per open (fresh), so a reload restores exactly where we left off.
   const saved = useQuery({
-    queryKey: qk.progress(editionId),
-    queryFn: () => api.progress(editionId),
-    staleTime: 0,
-    gcTime: 0,
+    ...progressOptions(editionId),
     refetchOnWindowFocus: false,
   });
 
@@ -100,7 +123,7 @@ export function ReaderPage() {
       </div>
     );
   }
-  if (!edition.data || saved.isPending) return <ReaderFrame loading />;
+  if (!edition.data) return <ReaderFrame loading />;
   const file =
     edition.data.files.find((f) => /epub/.test(f.mime) || f.name.toLowerCase().endsWith('.epub')) ??
     edition.data.files[0];
@@ -113,6 +136,7 @@ export function ReaderPage() {
       book={book.data}
       fileUrl={file.url}
       saved={saved.data ?? null}
+      waitingForPlace={saved.isPending}
       search={search}
     />
   );
@@ -133,6 +157,7 @@ function ReaderView({
   book,
   fileUrl,
   saved,
+  waitingForPlace,
   search,
 }: {
   editionId: string;
@@ -141,6 +166,7 @@ function ReaderView({
   book?: BookDetail;
   fileUrl: string;
   saved: Progress | null;
+  waitingForPlace: boolean;
   search: { href?: string; q?: string; cfi?: string; fraction?: number; along?: 1 };
 }) {
   const navigate = useNavigate();
@@ -279,9 +305,12 @@ function ReaderView({
       ? { href: hit.href }
       : explicit
         ? { cfi: search.cfi, href: search.href, fraction: search.fraction }
-        : saved?.locator
-          ? { cfi: saved.locator.cfi, href: saved.locator.href, fraction: saved.locator.fraction }
-          : null;
+        : waitingForPlace
+          ? qc.fetchQuery({ ...progressOptions(editionId), staleTime: Infinity }).then(
+              (progress) => progress?.locator ?? null,
+              () => null,
+            )
+          : (saved?.locator ?? null);
     // A search hit or citation is a visit: the saved place stays until they read on from it.
     let visiting = !!hit;
     let visited: number | null = null;

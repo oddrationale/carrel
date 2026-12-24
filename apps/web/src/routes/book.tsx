@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -59,6 +59,7 @@ import { EmptyState, PageLoading, ProgressBar, Spinner } from '../components/ui'
 import { PlayGlyph } from '../components/icons';
 import { audio, chapterInfo, useAudio } from '../audio/engine';
 import { authorLine, bytes, left, pct, plural } from '../lib/format';
+import { readerRoute } from '../router';
 import { ShelfNameDialog } from './library';
 import { goesPast } from './notes';
 
@@ -81,6 +82,10 @@ export function BookPage() {
   const { bookId } = useParams({ from: '/authed/shell/books/$bookId' });
   const book = useQuery({ queryKey: qk.book(bookId), queryFn: () => api.book(bookId) });
   const router = useRouter();
+  const hasEpub = book.data && !!pickEbook(book.data);
+  useEffect(() => {
+    if (hasEpub) void readerRoute.options.component?.preload?.();
+  }, [hasEpub]);
 
   if (book.isPending) return <PageLoading />;
   if (book.isError) {

@@ -152,6 +152,59 @@ const lock = () => {
 };
 const current = (a: { element: unknown }) => a.element as FakeAudio;
 
+it('gets tracks and the saved place while it looks up the edition', async () => {
+  const audio = await start(ANDROID);
+  const { api, queryClient } = await import('../src/lib/api');
+  let giveEdition = () => {};
+  let giveTracks = () => {};
+  const edition = new Promise<void>((resolve) => {
+    giveEdition = resolve;
+  });
+  const tracks = new Promise<void>((resolve) => {
+    giveTracks = resolve;
+  });
+  const getTracks = api.audio;
+  const lookupBook = vi.spyOn(queryClient, 'fetchQuery');
+  const requests = [
+    vi.spyOn(api, 'edition').mockImplementationOnce(async () => {
+      await edition;
+      return {
+        id: 'next',
+        bookId: 'book',
+        kind: 'audiobook',
+        format: 'm4b',
+        title: 'The next book',
+        narrators: [],
+        sizeBytes: 100,
+        files: [],
+      };
+    }),
+    vi.spyOn(api, 'audio').mockImplementationOnce(async (id) => {
+      await tracks;
+      return getTracks(id);
+    }),
+    vi.spyOn(api, 'progress'),
+  ];
+  const loading = audio.load('next');
+  try {
+    await vi.waitFor(() =>
+      requests.forEach((request) => expect(request).toHaveBeenCalledWith('next')),
+    );
+    giveEdition();
+    await vi.waitFor(() =>
+      expect(lookupBook).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: ['book', 'book'] }),
+      ),
+    );
+  } finally {
+    giveEdition();
+    giveTracks();
+    await loading;
+    for (const request of [...requests, lookupBook]) request.mockRestore();
+    audio.close();
+  }
+});
+
 describe('the player on an iPhone', () => {
   beforeEach(() => vi.useRealTimers());
 

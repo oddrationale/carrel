@@ -2,32 +2,38 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Outlet,
   redirect,
 } from '@tanstack/react-router';
 import type { MeResponse } from '@carrel/shared';
-import { api, ApiError, qk, queryClient } from './lib/api';
+import { api, ApiError, qk, queryClient, routeApi } from './lib/api';
+import { prepareLibraryHome } from './lib/library-queries';
 import { AppShell } from './components/AppShell';
 import { AuthedLayout } from './components/AuthedLayout';
-import { CodePage, LoginPage, SetupPage } from './routes/auth';
-import { LibraryPage } from './routes/library';
-import { BookPage } from './routes/book';
-import { ReaderPage } from './routes/reader';
-import { ListenPage } from './routes/listen';
-import { StudyPage } from './routes/study';
-import { DeckPage } from './routes/deck';
-import { ReviewPage } from './routes/review';
-import { SettingsPage } from './routes/settings';
-import { SourcesPage } from './routes/sources';
-import { ConnectionsPage } from './routes/connections';
-import { DevicesPage } from './routes/devices';
-import { ConnectPage } from './routes/connect';
-import { TrashPage } from './routes/trash';
-import { NotesPage } from './routes/notes';
-import { BackupsPage } from './routes/backups';
-import { InvitePage, WelcomePage } from './routes/invite';
-import { PeoplePage } from './routes/people';
 import { NotFound, RouteError } from './components/RouteError';
+
+const CodePage = lazyRouteComponent(() => import('./routes/auth'), 'CodePage');
+const LoginPage = lazyRouteComponent(() => import('./routes/auth'), 'LoginPage');
+const SetupPage = lazyRouteComponent(() => import('./routes/auth'), 'SetupPage');
+const LibraryPage = lazyRouteComponent(() => import('./routes/library'), 'LibraryPage');
+const BookPage = lazyRouteComponent(() => import('./routes/book'), 'BookPage');
+const ReaderPage = lazyRouteComponent(() => import('./routes/reader'), 'ReaderPage');
+const ListenPage = lazyRouteComponent(() => import('./routes/listen'), 'ListenPage');
+const StudyPage = lazyRouteComponent(() => import('./routes/study'), 'StudyPage');
+const DeckPage = lazyRouteComponent(() => import('./routes/deck'), 'DeckPage');
+const ReviewPage = lazyRouteComponent(() => import('./routes/review'), 'ReviewPage');
+const SettingsPage = lazyRouteComponent(() => import('./routes/settings'), 'SettingsPage');
+const SourcesPage = lazyRouteComponent(() => import('./routes/sources'), 'SourcesPage');
+const ConnectionsPage = lazyRouteComponent(() => import('./routes/connections'), 'ConnectionsPage');
+const DevicesPage = lazyRouteComponent(() => import('./routes/devices'), 'DevicesPage');
+const ConnectPage = lazyRouteComponent(() => import('./routes/connect'), 'ConnectPage');
+const TrashPage = lazyRouteComponent(() => import('./routes/trash'), 'TrashPage');
+const NotesPage = lazyRouteComponent(() => import('./routes/notes'), 'NotesPage');
+const BackupsPage = lazyRouteComponent(() => import('./routes/backups'), 'BackupsPage');
+const InvitePage = lazyRouteComponent(() => import('./routes/invite'), 'InvitePage');
+const WelcomePage = lazyRouteComponent(() => import('./routes/invite'), 'WelcomePage');
+const PeoplePage = lazyRouteComponent(() => import('./routes/people'), 'PeoplePage');
 
 const str = (v: unknown) => (typeof v === 'string' && v.length ? v : undefined);
 const num = (v: unknown) => {
@@ -86,14 +92,18 @@ export const inviteRoute = createRoute({
 const authedRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'authed',
-  beforeLoad: async ({ location }) => {
+  beforeLoad: async ({ location, preload }) => {
+    const home = !preload && location.pathname === '/' && !location.searchStr;
+    const warmHome = home ? prepareLibraryHome(!queryClient.getQueryData(qk.me)) : undefined;
+    if (home) void LibraryPage.preload?.();
     try {
       const me = await queryClient.ensureQueryData({
         queryKey: qk.me,
-        queryFn: api.me,
+        queryFn: routeApi.me,
         staleTime: 5 * 60_000,
       });
       if (!me) throw new ApiError(401, 'unauthorized', 'Sign in');
+      if (queryClient.getQueryData(qk.me) === me) warmHome?.();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         const st = await api.status().catch(() => null);

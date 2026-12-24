@@ -2,6 +2,9 @@ import * as CFI from './epubcfi.js'
 import { TOCProgress, SectionProgress } from './progress.js'
 import { Overlayer } from './overlayer.js'
 import { textWalker } from './text-walker.js'
+import { configure, ZipReader, BlobReader, TextWriter, BlobWriter } from './vendor/zip.js'
+import { EPUB } from './epub.js'
+import './paginator.js'
 
 const SEARCH_PREFIX = 'foliate-search:'
 
@@ -11,8 +14,6 @@ const isZip = async file => {
 }
 
 const makeZipLoader = async file => {
-    const { configure, ZipReader, BlobReader, TextWriter, BlobWriter } =
-        await import('./vendor/zip.js')
     configure({ useWebWorkers: false })
     const reader = new ZipReader(new BlobReader(file))
     const entries = await reader.getEntries()
@@ -66,13 +67,11 @@ export const makeBook = async file => {
     let book
     if (file.isDirectory) {
         const loader = await makeDirectoryLoader(file)
-        const { EPUB } = await import('./epub.js')
         book = await new EPUB(loader).init()
     }
     else if (!file.size) throw new NotFoundError('File not found')
     else if (await isZip(file)) {
         const loader = await makeZipLoader(file)
-        const { EPUB } = await import('./epub.js')
         book = await new EPUB(loader).init()
     }
     if (!book) throw new UnsupportedTypeError('File type not supported')
@@ -212,7 +211,6 @@ export class View extends HTMLElement {
             await import('./fixed-layout.js')
             this.renderer = document.createElement('foliate-fxl')
         } else {
-            await import('./paginator.js')
             this.renderer = document.createElement('foliate-paginator')
         }
         this.renderer.setAttribute('exportparts', 'head,foot,filter')

@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
 import { strToU8, zipSync } from 'fflate';
 import { API_LEVEL, MIN_APP_API_LEVEL } from '@carrel/shared';
@@ -141,11 +142,14 @@ beforeAll(async () => {
     databaseUrl: dbUrl,
     libraryDir: path.join(root, 'library'),
     sourcesDir: sources,
-    webDir: path.join(root, 'no-web'),
+    webDir: path.join(root, 'web'),
     readerDir: path.join(root, 'no-reader'),
     backupDir: path.join(root, 'backups'),
     autoSource: true,
   };
+  mkdirSync(path.join(config.webDir, 'assets'), { recursive: true });
+  writeFileSync(path.join(config.webDir, 'index.html'), '<title>Test library</title>');
+  writeFileSync(path.join(config.webDir, 'assets', 'app.js'), 'console.log("test");\n'.repeat(200));
   await runMigrations(dbUrl, config.migrationsDir);
   db = connect(dbUrl, { max: 4 });
   ctx = { sql: db.sql, config };
@@ -260,9 +264,13 @@ describe('API smoke test', () => {
     const saved = token;
     token = '';
     expect((await call('GET', fileUrl)).status).toBe(401);
-    const part = await call('GET', `${fileUrl}?t=${saved}`, undefined, { range: 'bytes=0-9' });
+    const part = await call('GET', `${fileUrl}?t=${saved}`, undefined, {
+      range: 'bytes=0-9',
+      'accept-encoding': 'gzip',
+    });
     token = saved;
     expect(part.status).toBe(206);
+    expect(part.headers.has('content-encoding')).toBe(false);
     expect(part.headers.get('content-range')).toMatch(/^bytes 0-9\/\d+$/);
     const etag = part.headers.get('etag')!;
     expect((await call('GET', fileUrl, undefined, { 'if-none-match': etag })).status).toBe(304);
@@ -273,6 +281,82 @@ describe('API smoke test', () => {
     expect((await call('GET', `/api/v1/editions/${ebookId}/toc`)).json.items[0].label).toBe(
       'Chapter 1. Loomings',
     );
+
+    const [book] = await db.sql<
+      { folder: string }[]
+    >`select folder from books where id = ${bookId}`;
+    if (!book) throw new Error('Test book was not imported');
+    // SVG is a text format. The cover still uses byte ranges and the original representation.
+    const cover =
+      '<svg xmlns="http://www.w3.org/2000/svg">' +
+      '<rect width="20" height="20"/>'.repeat(120) +
+      '</svg>';
+    writeFileSync(path.join(ctx.config.libraryDir, book.folder, 'test-cover.svg'), cover);
+    await db.sql`update books set cover_path = 'test-cover.svg' where id = ${bookId}`;
+    for (const url of [fileUrl, audio.json.tracks[0].url, `/api/v1/books/${bookId}/cover`]) {
+      const identity = await app.request(url, { headers: { authorization: `Bearer ${token}` } });
+      const body = Buffer.from(await identity.arrayBuffer());
+      const headers = { authorization: `Bearer ${token}`, 'accept-encoding': 'gzip' };
+      const whole = await app.request(url, { headers });
+      expect(whole.status).toBe(200);
+      expect(whole.headers.has('content-encoding')).toBe(false);
+      expect(whole.headers.get('etag')).toBe(identity.headers.get('etag'));
+      expect(Buffer.from(await whole.arrayBuffer())).toEqual(body);
+      const range = await app.request(url, { headers: { ...headers, range: 'bytes=1-10' } });
+      expect(range.status).toBe(206);
+      expect(range.headers.has('content-encoding')).toBe(false);
+      expect(Buffer.from(await range.arrayBuffer())).toEqual(body.subarray(1, 11));
+      const unchanged = await app.request(url, {
+        headers: { ...headers, 'if-none-match': whole.headers.get('etag')! },
+      });
+      expect(unchanged.status).toBe(304);
+      expect(unchanged.body).toBeNull();
+    }
+  });
+
+  it('compresses JSON and web assets and keeps conditional and byte-range requests working', async () => {
+    const headers = { authorization: `Bearer ${token}`, 'accept-encoding': 'gzip' };
+    for (const url of ['/api/v1/library/home', '/', '/assets/app.js']) {
+      const identity = await app.request(url, {
+        headers: { ...headers, 'accept-encoding': 'gzip;q=0' },
+      });
+      const body = Buffer.from(await identity.arrayBuffer());
+      const compressed = await app.request(url, { headers });
+      expect(compressed.status).toBe(200);
+      expect(compressed.headers.get('content-encoding')).toBe('gzip');
+      expect(compressed.headers.get('vary')).toContain('Accept-Encoding');
+      expect(identity.headers.get('vary')).toContain('Accept-Encoding');
+      expect(compressed.headers.has('content-length')).toBe(false);
+      expect(gunzipSync(Buffer.from(await compressed.arrayBuffer()))).toEqual(body);
+
+      const etag = compressed.headers.get('etag');
+      if (!etag) continue;
+      expect(etag).toBe(identity.headers.get('etag'));
+      const unchanged = await app.request(url, { headers: { ...headers, 'if-none-match': etag } });
+      expect(unchanged.status).toBe(304);
+      expect(unchanged.headers.get('vary')).toContain('Accept-Encoding');
+      expect(unchanged.headers.get('etag')).toBe(etag);
+      expect(unchanged.body).toBeNull();
+      const range = await app.request(url, { headers: { ...headers, range: 'bytes=0-9' } });
+      expect(range.status).toBe(206);
+      expect(range.headers.has('content-encoding')).toBe(false);
+      expect(Buffer.from(await range.arrayBuffer())).toEqual(body.subarray(0, 10));
+    }
+  });
+
+  it('sends the first library event immediately with compression offered', async () => {
+    const response = await app.request('/api/v1/events', {
+      headers: { authorization: `Bearer ${token}`, 'accept-encoding': 'gzip' },
+    });
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(response.headers.has('content-encoding')).toBe(false);
+    const reader = response.body!.getReader();
+    try {
+      const { value } = await reader.read();
+      expect(new TextDecoder().decode(value)).toContain('event: hello');
+    } finally {
+      await reader.cancel();
+    }
   });
 
   it('keeps reading and listening places with last-writer-wins and a jump hint', async () => {

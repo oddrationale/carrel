@@ -27,7 +27,8 @@ Not included: `comic-book.js`, `fb2.js`, `mobi.js`, `pdf.js`, `tts.js`, `footnot
 
 - `view.js`: `makeBook` keeps only the EPUB branches (the CBZ/FB2/MOBI/PDF branches dynamically
   imported files that are not vendored, which breaks bundling), the unused `isPDF/isCBZ/isFB2/isFBZ`
-  helpers are removed, and `initTTS` throws instead of importing `tts.js`. The exact diff is
+  helpers are removed, and `initTTS` throws instead of importing `tts.js`. EPUB, ZIP and the reflowable
+  paginator load with the view so opening an ebook can begin right away. The exact diff is
   `carrel-view.patch`.
 - `fixed-layout.js`: two small fixes, marked `[carrel]`: two centred pages in a row are two spreads (the
   second used to take the place of the first), and going to the other page of the spread on screen lasts

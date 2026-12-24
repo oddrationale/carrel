@@ -27,6 +27,7 @@ import {
 import type { BookSort, BooksQuery, BookSummary, Passage } from '@carrel/shared';
 import { canChangeBook } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
+import { libraryHomeOptions, libraryPagesOptions } from '../lib/library-queries';
 import { libraryRoute } from '../router';
 import { BookListRow, BookTile } from '../components/BookTile';
 import { Cover } from '../components/Cover';
@@ -97,7 +98,7 @@ export function LibraryPage() {
 
   const q = search.q ?? '';
   const view = search.view;
-  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
+  const home = useQuery(libraryHomeOptions);
   // (An empty library has a button of its own, and a shelf's "Add books" is about books already here.)
   const canAdd = !!home.data?.total && !q && !search.shelf && !search.select;
   const addBooks = canAdd && (
@@ -220,7 +221,7 @@ export function LibraryPage() {
 // ---------------------------------------------------------------------------------------------
 function Home() {
   const runs = useRunsServer();
-  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
+  const home = useQuery(libraryHomeOptions);
   if (home.isPending) return <PageLoading />;
   if (home.isError)
     return (
@@ -329,7 +330,7 @@ function SelectMenuItem({ close }: { close: () => void }) {
   );
 }
 function SelectMenu() {
-  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
+  const home = useQuery(libraryHomeOptions);
   // (Without books of one's own there are none to share.)
   if (!home.data?.ownCount) return null;
   return (
@@ -386,11 +387,9 @@ function BooksView({ items }: { items: BookSummary[] }) {
   );
 }
 
-const PAGE = 60;
-
 /** One's own books, or the shared ones, and whose those are when several people share. */
 function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
-  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
+  const home = useQuery(libraryHomeOptions);
   const me = useQuery({ queryKey: qk.me, queryFn: api.me });
   if (home.isPending) return <PageLoading />;
   if (home.isError)
@@ -463,13 +462,7 @@ function AllBooks({
 }) {
   const [sort, setSort] = usePref<BookSort>('library.sort', 'title');
   const books = useInfiniteQuery({
-    queryKey: [...qk.books({ sort, ...query }), 'pages'],
-    queryFn: ({ pageParam }) => api.books({ sort, ...query, limit: PAGE, offset: pageParam }),
-    initialPageParam: 0,
-    getNextPageParam: (last, pages) => {
-      const got = pages.reduce((n, p) => n + p.items.length, 0);
-      return last.items.length && got < last.total ? got : undefined;
-    },
+    ...libraryPagesOptions(sort, query),
     placeholderData: keepPreviousData,
   });
   const items = books.data?.pages.flatMap((p) => p.items) ?? [];

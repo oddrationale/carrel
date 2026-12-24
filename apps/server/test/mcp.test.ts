@@ -131,8 +131,13 @@ async function mcp(
   await client.connect(
     new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
       requestInit: { headers: { Authorization: `Bearer ${token}` } },
-      fetch: (async (url: string | URL, init?: RequestInit) =>
-        app.request(String(url), init)) as typeof fetch,
+      fetch: (async (url: string | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        headers.set('accept-encoding', 'gzip');
+        const response = await app.request(String(url), { ...init, headers });
+        expect(response.headers.has('content-encoding')).toBe(false);
+        return response;
+      }) as typeof fetch,
     }),
   );
   open.push(client);

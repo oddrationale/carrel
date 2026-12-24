@@ -773,7 +773,9 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     });
 
     opts.onToc?.(toc);
-    await openAt(opts.start);
+    const start = await opts.start;
+    if (destroyed) return;
+    await openAt(start);
     if (destroyed) return;
     opts.onReady?.({
       title: formatTitle(book.metadata?.title),

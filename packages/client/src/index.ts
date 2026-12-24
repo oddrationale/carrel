@@ -756,5 +756,6 @@ export function createClient(opts: ClientOptions) {
 export type CarrelClient = ReturnType<typeof createClient>;
 
 export * from './heard.js';
+export * from './overtaken.js';
 export * from './share-books.js';
 export * from './share-preview.js';

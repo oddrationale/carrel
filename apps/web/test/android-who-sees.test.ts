@@ -9,7 +9,9 @@ import {
   type BookDetail,
   type OneShared,
 } from '@carrel/client';
+import { QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { queryClient } from '../../mobile/src/api/query-client';
 import { createWhoSees, STILL_BUSY, type WhoSeesOptions } from '../../mobile/src/lib/who-sees';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk } from './folder-disk';
@@ -213,6 +215,40 @@ describe('who sees a file, by what the phone has heard', () => {
     expect(said()).toBe(UNKNOWN);
     await look();
     expect(said()).toBe('Everyone');
+  });
+
+  it('is asked for once more when it was changed elsewhere before the first answer came', async () => {
+    // (As on the page of a book that isn't on the phone, and as `ServerEvents` says that there is news.)
+    const answers: ((book: BookDetail) => void)[] = [];
+    const slow = { book: () => new Promise<BookDetail>((resolve) => answers.push(resolve)) };
+    const queryKey = ['me', 'book', 'moby'];
+    const news = () => {
+      phone.howSure.outdate('moby');
+      void queryClient.invalidateQueries({ queryKey: ['me', 'book'] });
+    };
+    const stop = new QueryObserver(queryClient, {
+      queryKey,
+      queryFn: () => phone.book(slow, 'moby'),
+    }).subscribe(({ data }) => data && (page = data));
+    try {
+      const before = server.books.get('moby')!;
+      const after = book(false);
+      for (let i = 0; i < 5; i++) news();
+      await soon();
+      expect(answers).toHaveLength(1);
+      answers[0]!(before);
+      await soon();
+      expect(said()).toBe(LAST_CHECKED);
+      expect(answers).toHaveLength(2);
+      answers[1]!(after);
+      await soon();
+      expect(said()).toBe('Everyone');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(answers).toHaveLength(2);
+    } finally {
+      stop();
+      queryClient.clear();
+    }
   });
 
   it('keeps nothing of this with the book', async () => {

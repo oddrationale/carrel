@@ -1,4 +1,10 @@
-import { API_LEVEL, ApiError, createClient, createServerClock } from '@carrel/client';
+import {
+  askOvertakenAgain,
+  API_LEVEL,
+  ApiError,
+  createClient,
+  createServerClock,
+} from '@carrel/client';
 import { QueryClient } from '@tanstack/react-query';
 import { dated } from './how-sure';
 
@@ -76,6 +82,8 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+askOvertakenAgain(queryClient);
 
 /** Query keys in one place so invalidation stays honest. */
 export const qk = {

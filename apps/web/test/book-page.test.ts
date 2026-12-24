@@ -1,6 +1,6 @@
 import { chromium, type Browser, type BrowserContextOptions, type Locator } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite-plus';
-import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
+import { afterAll, beforeAll, expect, test, vi } from 'vite-plus/test';
 import { answer } from './answer';
 
 // Made-up data: Jo's shared book, with a file Sam added, one Lee added and Jo hid, and Jo's own notes.
@@ -1144,6 +1144,54 @@ test('what is changed elsewhere, or can have been, is asked again, and until the
     await page.evaluate(() => (window as any).stream.onopen());
     reached.go();
     await saying(seen, 'Only you').waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('what is changed elsewhere while the page is first loaded is asked for once more', async () => {
+  const shown: Record<string, unknown> = oneHidden();
+  const { page, close } = await open('/', { shown });
+  try {
+    await page.addInitScript(() => {
+      class Stream extends EventTarget {
+        constructor() {
+          super();
+          Object.assign(window, { stream: this });
+        }
+        close() {}
+      }
+      Object.assign(window, { EventSource: Stream });
+    });
+    const answers = [later(), later()];
+    let asked = 0;
+    await page.route(`**/api/v1/books/${id(10)}`, async (r) => {
+      const before = { ...shown };
+      await answers[asked++]?.told;
+      return answer(r, { json: before });
+    });
+    await page.goto(`${url}/books/${id(10)}`);
+    await page.waitForFunction(() => (window as any).stream);
+    await vi.waitFor(() => expect(asked).toBe(1));
+    // It is shown to everyone, and there is more news about it, before there was any answer.
+    Object.assign(shown, oneHidden(false));
+    await page.evaluate((bookId) => {
+      for (const reason of ['edition_changed', 'derived_changed', 'imported']) {
+        const data = JSON.stringify({ reason, bookId });
+        (window as any).stream.dispatchEvent(new MessageEvent('library', { data }));
+      }
+    }, id(10));
+    expect(asked).toBe(1);
+    answers[0]!.go();
+    const seen = page.getByTestId('edition-row').last().getByTestId('seen-by');
+    await saying(seen, 'Only you, when last checked').waitFor();
+    await vi.waitFor(() => expect(asked).toBe(2));
+    answers[1]!.go();
+    await saying(seen, 'Everyone').waitFor();
+    await page.getByTestId('edition-row').last().getByRole('button', { name: /^More/ }).click();
+    expect(await page.getByTestId('change-who-sees').isEnabled()).toBe(true);
+    await page.waitForLoadState('networkidle');
+    expect(asked).toBe(2);
   } finally {
     await close();
   }

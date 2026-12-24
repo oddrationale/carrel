@@ -39,6 +39,16 @@ export function epubs(books: BookDetail[], now?: number): Choice[] {
   return calmFirst(all, now);
 }
 
+/**
+ * A few PDFs, as the first may be locked or a single page. Those that are quick to fetch come first; one the
+ * owner is reading only when there aren't enough others.
+ */
+export function pickPdfs(books: BookDetail[], now?: number): Choice[] {
+  const all = editions(books, 'ebook').filter((c) => c.edition.format === 'pdf');
+  const quick = (c: Choice) => whole(c.edition) && c.edition.files[0]!.sizeBytes < 50 * MB;
+  return calmFirst([...all.filter(quick), ...all.filter((c) => !quick(c))], now).slice(0, 4);
+}
+
 export function pickAudiobook(books: BookDetail[], now?: number): Choice | undefined {
   const all = editions(books, 'audiobook').filter((c) => (c.edition.durationMs ?? 0) > 60_000);
   return calmFirst([...all.filter((c) => whole(c.edition)), ...all], now)[0];

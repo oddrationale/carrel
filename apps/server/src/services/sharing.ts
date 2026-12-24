@@ -23,11 +23,12 @@ import {
   changeBook,
   changeEdition,
   either,
-  leavesNothing,
   nothingToShare,
   seeEdition,
   sharedShelf,
+  takesFromOthers,
 } from './access.js';
+import { coverFromShown } from './editions.js';
 import { badRequest, conflict, HttpError } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
 import { log } from '../lib/log.js';
@@ -134,6 +135,14 @@ async function stillAsAsked(now: PersonCtx, id: string, asked: Asked): Promise<S
   return is.effects.books[0]!;
 }
 
+const NOTHING_TO_SHARE = {
+  no_files: 'There are no files in this book, so others would find nothing in it.',
+  all_hidden:
+    'Every file of this book is hidden from others, so they would find nothing in it. Show one first.',
+  cannot_open:
+    'Carrel can’t open any file of this book, so others would find nothing in it. Add an EPUB, PDF or audiobook first.',
+};
+
 /** One of them, inside a transaction. Who hears of it, or null when it's like that already; and who goes on with something. */
 async function setOne(
   now: PersonCtx,
@@ -148,11 +157,8 @@ async function setOne(
   if (!!book.shared_at === on) return null;
   await check(now);
   if (on) {
-    if (await nothingToShare(now, id))
-      throw conflict(
-        'Every file of this book is hidden from others, so they would find nothing in it. Show one first.',
-        'all_hidden',
-      );
+    const nothing = await nothingToShare(now, id);
+    if (nothing) throw conflict(NOTHING_TO_SHARE[nothing], nothing);
     // (It was on none, unless the version before 0019 stopped sharing it.)
     await offSharedShelves(now, id);
     await sql`update books set shared_at = now() where id = ${id}::uuid`;
@@ -369,17 +375,17 @@ export const shareEdition = (
  * Keep a file on the viewer's book from everyone but them, and whoever added it when that was someone else, or undo
  * that. Of their own files at least one that others can open stays, for as long as the book is shared.
  */
-export const hideEdition = (
+export async function hideEdition(
   ctx: PersonCtx,
   id: string,
   on: boolean,
   how: How = {},
-): Promise<SetEditionHiddenEffects> =>
-  changeWhoSees(ctx, id, how, {
+): Promise<SetEditionHiddenEffects> {
+  const done = await changeWhoSees<SetEditionHiddenEffects>(ctx, id, how, {
     may: async (now, bookId) => {
       await changeBook(now, bookId);
       await checkCanBeHidden(now, id, on);
-      if (on && (await leavesNothing(now, id, false)))
+      if (on && (await takesFromOthers(now, id, 'hidden')))
         throw conflict(
           'This is the only file others can open in this book. Stop sharing the book instead, or show another file first.',
           'last_shared',
@@ -393,8 +399,12 @@ export const hideEdition = (
       already: !!e.hidden === on,
       seenBy: book.shared || book.sharedBy ? 'everyone' : 'you',
       ...(e.addedBy || e.yours ? {} : { yours: true }),
-      undo: { how: 'opposite' },
+      // (A file of one's own can only be hidden while the book is shared.)
+      undo: { how: !on && !(e.addedBy || e.yours) && !book.shared ? 'none' : 'opposite' },
     }),
     set: (tx) => tx`
       update editions set hidden_at = ${on ? tx`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`,
   });
+  if (!on) await coverFromShown(ctx, id);
+  return done;
+}

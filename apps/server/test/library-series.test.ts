@@ -33,6 +33,9 @@ async function volume(
     insert into books (owner_id, title, sort_title, norm_title, norm_author, folder, cover_color, series_name, series_index)
     select owner_id, ${title}, ${title}, ${title.toLowerCase()}, norm_author, ${`series/${title}`}, cover_color, ${series}, ${index}
     from books where id = ${library.book}::uuid returning id`;
+  // (A book is shared only when others would find something to open in it.)
+  await ctx.sql`insert into editions (book_id, kind, format, title, content_hash)
+    values (${b!.id}::uuid, 'ebook', 'epub', ${title}, ${title})`;
   if (shared) await shareBook(owner.ctx, b!.id);
   return b!.id;
 }

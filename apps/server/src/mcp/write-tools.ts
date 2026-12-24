@@ -12,7 +12,7 @@ import {
   SHELF_ADD_MAX,
 } from '@carrel/shared';
 import { seeBook, seeEdition } from '../services/access.js';
-import { bookDetail, getEdition, summariesByIds } from '../services/books.js';
+import { bookDetail, getEdition, inViewersBook, summariesByIds } from '../services/books.js';
 import {
   addToShelf,
   createShelf,
@@ -437,7 +437,7 @@ export function registerWriteTools(env: ToolEnv) {
       return { scope: {}, reaches: a.spoiler_free ? null : 1, editionId: e.id };
     // A chapter of an excerpt or adaptation says nothing about where it is in the book.
     const apart =
-      !!e.extent && (await bookDetail(ctx, id)).editions.some((x) => !x.extent && !x.hidden);
+      !!e.extent && (await bookDetail(ctx, id)).editions.some((x) => !x.extent && inViewersBook(x));
     const from = findChapter(chapters, a.from_chapter ?? 1);
     const to = findChapter(chapters, a.to_chapter ?? from.index);
     if (to.index < from.index) throw badRequest('to_chapter comes before from_chapter.');

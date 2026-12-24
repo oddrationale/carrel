@@ -12,6 +12,7 @@ import {
   audienceOfEdition,
   changeBook,
   changeEdition,
+  fillsBook,
   followsBook,
   ownBook,
   ownDerived,
@@ -222,8 +223,18 @@ async function mergeOne(
   ))
     await bring(rel);
 
-  // Bring the cover along when the target has none. (Not one that would show others what is kept from them.)
-  if (!keptBack && !into.cover_path && from.cover_path && (await bring(from.cover_path))) {
+  // Bring the cover along when the target has none. (Not one that would show others what is kept from them: files that
+  // are hidden from them don't fill a book.)
+  const [quiet] = await tx`
+    select 1 from editions e where e.id = any(${ids}::uuid[]) and ${followsBook(ctx, 'e')}
+    having count(*) > 0 and count(*) filter (where ${fillsBook(ctx, 'e')}) = 0`;
+  if (
+    !keptBack &&
+    !quiet &&
+    !into.cover_path &&
+    from.cover_path &&
+    (await bring(from.cover_path))
+  ) {
     if (from.cover_sm_path && from.cover_sm_path !== from.cover_path)
       await bring(from.cover_sm_path);
     await tx`update books set cover_path = ${from.cover_path}, cover_sm_path = ${from.cover_sm_path},

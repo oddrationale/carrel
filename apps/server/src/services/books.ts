@@ -16,6 +16,7 @@ import type {
 import type { Ctx, PersonCtx } from './context.js';
 import {
   addedByViewer,
+  canBeOpened,
   canSeeBook,
   canSeeShelf,
   editionInLibrary,
@@ -122,13 +123,21 @@ export function summaryFromRow(r: SummaryRow): BookSummary {
  * For editions (alias e): whether a place in it is a place in the book. Excerpts, adaptations and
  * companions don't count, unless the book has nothing else (that the viewer sees).
  */
-export const countsAsBook = (ctx: Ctx): Condition => ctx.sql`(e.extent = 'full'
+export const countsAsBook = (ctx: Ctx, book?: string): Condition => ctx.sql`(e.extent = 'full'
   or not exists (select 1 from editions fe where fe.book_id = e.book_id and fe.extent = 'full'
-    and ${partOfBook(ctx, 'fe')}))`;
+    and ${partOfBook(ctx, 'fe', book)}))`;
 
-/** The same for a book's loaded editions. (One the viewer hid isn't part of their book.) */
+/**
+ * Whether a loaded edition is part of the book for whoever loaded it: `partOfBook` for those the viewer sees. The one
+ * they see and isn't is another person's file that they hid as the book's owner. A file of their own that they keep
+ * from others is theirs like any other.
+ */
+export const inViewersBook = (e: Pick<Edition, 'hidden' | 'addedBy'>): boolean =>
+  !(e.hidden && e.addedBy);
+
+/** `countsAsBook` for a book's loaded editions. */
 export function editionsThatCount(editions: Edition[]): Edition[] {
-  const open = editions.filter((e) => !e.hidden);
+  const open = editions.filter(inViewersBook);
   const full = open.filter((e) => !e.extent);
   return full.length ? full : open;
 }
@@ -142,13 +151,13 @@ const formatOf = ({ sql }: Ctx): Condition => sql`(case when e.kind = 'audiobook
  * the viewer. So a file that only one person sees is a format of theirs alone.
  */
 const givesFormat = (ctx: Ctx): Condition =>
-  ctx.sql`e.book_id = b.id and ${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}`;
+  ctx.sql`e.book_id = b.id and ${partOfBook(ctx, 'e', 'b')} and ${countsAsBook(ctx, 'b')}`;
 
 /** Whether the viewer can read a book (`b`) along: it was made for two files that are both part of it for them. */
 const readsAlong = (ctx: Ctx): Condition => ctx.sql`
   exists(select 1 from derived_items i where i.book_id = b.id and i.kind = ${READ_ALONG}
     and cardinality(i.sources) >= 2 and ${showsDerived(ctx, 'i')}
-    and not exists(select 1 from editions e where e.id = any(i.sources) and not ${partOfBook(ctx, 'e')}))`;
+    and not exists(select 1 from editions e where e.id = any(i.sources) and not ${partOfBook(ctx, 'e', 'b')}))`;
 
 /** Whether a book (`b`) has a format: the one rule for what a list says of a book and for what it is filtered by. */
 const hasFormat = (ctx: Ctx, format: BookFormat): Condition =>
@@ -185,7 +194,7 @@ export function summaryQuery(
   const which = trashed
     ? sql`b.deleted_at is not null and ${ownBook(ctx, 'b')}`
     : inLibrary(ctx, 'b');
-  const counts = sql`${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}`;
+  const counts = sql`${partOfBook(ctx, 'e', 'b')} and ${countsAsBook(ctx, 'b')}`;
   return sql<SummaryRow[]>`
     select b.id, b.title, b.sort_title, b.year, b.cover_path, b.cover_aspect, b.cover_color, b.cover_ink, b.updated_at, b.deleted_at,
       b.series_name, b.series_index,
@@ -195,7 +204,7 @@ export function summaryQuery(
                 from book_authors ba join authors a on a.id = ba.author_id where ba.book_id = b.id), '[]'::json) as authors,
       array(select distinct ${formatOf(ctx)} from editions e where ${givesFormat(ctx)}) as files,
       ${readsAlong(ctx)} as read_along,
-      (select count(*) from editions e where e.book_id = b.id and ${sharedBook(ctx, 'b')} and ${ownHidden(ctx, 'e')})::int as only_you,
+      (select count(*) from editions e where e.book_id = b.id and ${sharedBook(ctx, 'b')} and ${ownHidden(ctx, 'e', 'b')})::int as only_you,
       exists(select 1 from needs_look n where (n.book_id = b.id or n.candidate_book_id = b.id) and n.status = 'open'
         and ${ownNeedsLook(ctx, 'n')}) as needs_look,
       (select row_to_json(x) from (
@@ -288,7 +297,7 @@ function bookList(ctx: PersonCtx, q: BookLettersQuery) {
                where ba.book_id = b.id order by ba.position limit 1) nulls last, lower(b.sort_title)`
         : q.sort === 'opened'
           ? sql`(select max(p.updated_at) from progress p join editions e on e.id = p.edition_id
-                 where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e')}) desc nulls last, ${addedAt(ctx)} desc, b.sort_title`
+                 where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e', 'b')}) desc nulls last, ${addedAt(ctx)} desc, b.sort_title`
           : sql`lower(b.sort_title)`;
   const order = sql`${sort}, b.id`;
   const visible = sql`${inLibrary(ctx, 'b')} ${where ? sql`and ${where}` : sql``}`;
@@ -356,8 +365,8 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
   const cont = await sql<{ id: string }[]>`
     select b.id from books b
     join lateral (select max(p.updated_at) as at, max(p.fraction) as f from progress p join editions e on e.id = p.edition_id
-                  where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e')}
-                    and ${countsAsBook(ctx)}) lp on lp.at is not null
+                  where e.book_id = b.id and ${ownPlace(ctx, 'p')} and ${partOfBook(ctx, 'e', 'b')}
+                    and ${countsAsBook(ctx, 'b')}) lp on lp.at is not null
     where lp.f < 0.995 and ${inLibrary(ctx, 'b')}
     order by lp.at desc limit 10`;
   const continueBooks = await summariesByIds(
@@ -385,7 +394,7 @@ export async function libraryHome(ctx: PersonCtx): Promise<LibraryHome> {
   // Also of finished books, which aren't among those to continue.
   const [read] = await sql<{ any: boolean }[]>`
     select exists(select 1 from progress p join editions e on e.id = p.edition_id join books b on b.id = e.book_id
-      where ${ownPlace(ctx, 'p')} and ${inLibrary(ctx, 'b')} and ${partOfBook(ctx, 'e')} and ${countsAsBook(ctx)}) as any`;
+      where ${ownPlace(ctx, 'p')} and ${inLibrary(ctx, 'b')} and ${partOfBook(ctx, 'e', 'b')} and ${countsAsBook(ctx, 'b')}) as any`;
   const [needs] = await sql<{ n: number }[]>`
     select count(*)::int as n from needs_look n where n.status = 'open' and ${ownNeedsLook(ctx, 'n')} and ${notAboutTrashed(sql)}`;
   return {
@@ -609,12 +618,7 @@ export async function editionToc(ctx: PersonCtx, id: string): Promise<TocRespons
  */
 export function choosePreferred(editions: Edition[]): { ebook?: string; audiobook?: string } {
   const pick = (kind: 'ebook' | 'audiobook') => {
-    const all = editions.filter(
-      (e) =>
-        e.kind === kind &&
-        !e.hidden &&
-        (kind === 'ebook' ? e.format === 'epub' || e.format === 'pdf' : e.files.length > 0),
-    );
+    const all = editions.filter((e) => e.kind === kind && inViewersBook(e) && canBeOpened(e));
     const picked = all.find((e) => e.preferred);
     if (picked) return picked.id;
     const full = all.filter((e) => !e.extent);
@@ -671,9 +675,9 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
   const placeOf = (id?: string) => editions.find((e) => e.id === id)?.progress;
   const reading = placeOf(preferred.ebook);
   const listening = placeOf(preferred.audiobook);
-  const hidden = new Set(editions.filter((e) => e.hidden).map((e) => e.id));
+  const apart = new Set(editions.filter((e) => !inViewersBook(e)).map((e) => e.id));
   const readAlongs = (await readAlongsForBook(ctx, id)).filter(
-    (r) => !hidden.has(r.audioEditionId) && !hidden.has(r.ebookEditionId),
+    (r) => !apart.has(r.audioEditionId) && !apart.has(r.ebookEditionId),
   );
   const readAlong =
     readAlongs.find(

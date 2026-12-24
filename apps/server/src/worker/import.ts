@@ -10,7 +10,9 @@ import type postgres from 'postgres';
 import type { AppCtx, PersonCtx, SystemCtx } from '../services/context.js';
 import {
   audienceOfEdition,
+  fillsBook,
   followsBook,
+  mayFillBook,
   hiddenAtFirst,
   ownBook,
   ownNeedsLook,
@@ -176,7 +178,7 @@ async function addMissingCover(ctx: PersonCtx, unit: Unit): Promise<void> {
     select b.id, b.folder from source_files s join editions e on e.id = s.edition_id
     join books b on b.id = e.book_id
     where s.path = ${unit.files[0]!.path} and b.cover_path is null and b.deleted_at is null
-      and ${ownBook(ctx, 'b')} and ${followsBook(ctx, 'e')}`;
+      and ${ownBook(ctx, 'b')} and ${fillsBook(ctx, 'e')}`;
   if (!b) return;
   try {
     const names = await writeCovers(ctx, absInLibrary(ctx.config.libraryDir, b.folder), cover);
@@ -548,7 +550,10 @@ async function recordSourceFiles(
       insert into source_files (path, source_id, size_bytes, mtime_ms, sha256, status, edition_id, updated_at)
       values (${f.path}, ${sourceId}::uuid, ${f.size}, ${f.mtimeMs}, ${shas[i] ?? null}, ${status}, ${editionId}, now())
       on conflict (path) do update set source_id = excluded.source_id, size_bytes = excluded.size_bytes, mtime_ms = excluded.mtime_ms,
-        sha256 = excluded.sha256, status = excluded.status, edition_id = excluded.edition_id, updated_at = now()`;
+        sha256 = excluded.sha256, status = excluded.status, updated_at = now(),
+        -- A file being tried, or one that can't be read just now, keeps what it was: see "follows" below.
+        edition_id = case when excluded.status in ('trying', 'trying_again', 'unreadable')
+          then source_files.edition_id else excluded.edition_id end`;
   }
 }
 
@@ -560,7 +565,7 @@ interface KnownFile {
   status: string;
   /** The edition it was added to */
   edition_id: string | null;
-  /** The book it was added to has no cover */
+  /** The book it was added to has no cover, and this file may give it one */
   lacks_cover: boolean;
 }
 
@@ -569,7 +574,8 @@ async function knownFiles(sql: postgres.Sql, userId: string, paths: string[]) {
   const rows = await sql<KnownFile[]>`
     select f.path, f.size_bytes, f.mtime_ms, f.sha256, f.status, f.edition_id,
       exists (select 1 from editions e join books b on b.id = e.book_id
-              where e.id = f.edition_id and b.cover_path is null and b.deleted_at is null) as lacks_cover
+              where e.id = f.edition_id and b.cover_path is null and b.deleted_at is null
+                and ${fillsBook({ sql }, 'e')}) as lacks_cover
     from source_files f where f.path = any(${paths})
       and (f.status <> 'removed'
         or coalesce(f.removed_for, (select id from users where role = 'owner')) = ${userId}::uuid)`;
@@ -731,7 +737,7 @@ export async function importUnit(
       sourcePath: unit.path,
       name: displayName,
       provenance: { madeBy: 'import' },
-      follows: known.map((k) => k.edition_id).filter((id) => id !== null),
+      follows: unit.files.map((f) => knownMap.get(f.path)?.edition_id ?? null),
     });
     await recordSourceFiles(sql, unit, source.id, 'imported', shas, added.editionId);
     return { outcome: 'imported', added };
@@ -764,8 +770,8 @@ export interface NewUnit {
   name: string;
   provenance: StoredProvenance;
   editionId?: string;
-  /** What the same file in a source folder was before: see `hiddenAtFirst` in access.ts */
-  follows?: string[];
+  /** What each of these files was in before, as a file in a source folder: see `hiddenAtFirst` in access.ts */
+  follows?: (string | null)[];
 }
 
 /**
@@ -876,7 +882,6 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
   const sizeBytes = unit.files.reduce((n, f) => n + f.size, 0);
   const meta = parsed.meta;
   const colors = coverColors(title);
-  let hidden = false;
   try {
     await sql.begin(async (tx) => {
       const q = tx as unknown as postgres.Sql;
@@ -894,18 +899,6 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
         const [now] = await q`
           select 1 from books where id = ${bookId}::uuid and folder = ${folderRel} and deleted_at is null for key share`;
         if (!now) throw new Error('The book this file belongs to was moved or removed.');
-        const [e] = await q<{ hidden: boolean }[]>`
-          select ${hiddenAtFirst({ ...ctx, sql: q }, bookId, false, n.follows)} is not null as hidden`;
-        hidden = e!.hidden;
-        // Fill gaps on the existing book from this edition, unless others don't see that.
-        if (!hidden)
-          await q`update books set
-            year = coalesce(year, ${meta.year ?? null}),
-            description = coalesce(description, ${meta.description ?? null}),
-            language = coalesce(language, ${meta.language ?? null}),
-            identifiers = ${q.json((meta.identifiers ?? {}) as never)}::jsonb || identifiers,
-            updated_at = now()
-          where id = ${bookId}::uuid`;
       }
       await q`
         insert into editions (id, book_id, kind, format, title, narrators, duration_ms, size_bytes, page_count, toc, chapters, spine,
@@ -913,7 +906,17 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
         values (${editionId}::uuid, ${bookId}::uuid, ${unit.kind}, ${unit.format}, ${parsed.editionTitle}, ${parsed.narrators},
           ${parsed.durationMs ?? null}, ${sizeBytes}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
           ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${n.sourceId ?? null}, ${contentHash},
-          ${q.json(n.provenance as never)}, ${hidden ? q`now()` : null})`;
+          ${q.json(n.provenance as never)}, ${hiddenAtFirst({ ...ctx, sql: q }, bookId, false, n.follows)})`;
+      // Fill gaps on the book it joins from this edition, unless others don't see it.
+      if (!isNewBook)
+        await q`update books set
+          year = coalesce(year, ${meta.year ?? null}),
+          description = coalesce(description, ${meta.description ?? null}),
+          language = coalesce(language, ${meta.language ?? null}),
+          identifiers = ${q.json((meta.identifiers ?? {}) as never)}::jsonb || identifiers,
+          updated_at = now()
+        where id = ${bookId}::uuid
+          and exists (select 1 from editions e where e.id = ${editionId}::uuid and ${fillsBook({ sql: q }, 'e')})`;
       for (const c of copied) {
         const ext = path.extname(c.src.path).toLowerCase();
         const track = parsed.tracks[c.index];
@@ -933,7 +936,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
   const [b] = await sql<{ cover_path: string | null; cover_from: string | null }[]>`
     select cover_path, cover_from from books where id = ${bookId}::uuid`;
   const replaceArt = unit.kind === 'ebook' && b?.cover_from === 'audiobook';
-  if (!hidden && (!b?.cover_path || replaceArt) && parsed.cover) {
+  if ((!b?.cover_path || replaceArt) && parsed.cover && (await mayFillBook(ctx, editionId))) {
     try {
       const names = await writeCovers(ctx, folderAbs, parsed.cover);
       if (names) {

@@ -119,7 +119,9 @@ export function registerSharingTools(env: ToolEnv) {
           : did.operation === 'setEditionHidden' && !did.hidden && did.seenBy === 'you'
             ? 'It isn’t hidden any more, but only the user sees it for now: they don’t share the book. When they do, everyone here sees it too.'
             : EDITION_SHARING[a.to].done,
-        `To undo it: set_edition_sharing with to: ${UNDO[a.to]}.`,
+        ...(did.undo.how === 'opposite'
+          ? [`To undo it: set_edition_sharing with to: ${UNDO[a.to]}.`]
+          : []),
       ].join(' ');
     },
   );

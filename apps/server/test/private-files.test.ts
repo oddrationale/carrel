@@ -2,9 +2,21 @@
  * On a book that is shared, what others see changes only when the person says so: a file added to it starts hidden
  * from them, its owner can hide and show their own, and one that they can open stays.
  */
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
-import { shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
+import { partOfBook } from '../src/services/access.js';
 import {
+  bookDetail,
+  countsAsBook,
+  editionsThatCount,
+  inViewersBook,
+} from '../src/services/books.js';
+import { shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
+import { readableEdition } from '../src/services/text.js';
+import {
+  agentAgrees,
   agentSays,
   app,
   asOther,
@@ -17,8 +29,9 @@ import {
   reset,
   startWorld,
   stopWorld,
+  third,
 } from './access-world.js';
-import { addTo } from './added-world.js';
+import { addTo, place } from './added-world.js';
 import { epub } from './make-epub.js';
 
 beforeAll(() => startWorld('private_files'));
@@ -181,5 +194,172 @@ describe('a request with an access token that says `share`', () => {
     const settled = await send(`/needs-a-look/${look!.id}`, { action: 'merge', share: true });
     expect(settled.status).toBe(403);
     expect(await files(asOther)).toEqual(before);
+  });
+});
+
+describe('what others have of a shared book', () => {
+  /** Only the audiobook is left for them. */
+  const oneLeft = async () => {
+    await hide(library.extra);
+    await hide(library.ebook);
+  };
+
+  it.each(['hidden', 'removed', 'made a book of its own'])(
+    'is not nothing after its last file is made a companion and then %s',
+    async (what) => {
+      await oneLeft();
+      await refused(
+        (async () => {
+          await asOwner('PATCH', `/editions/${library.audiobook}`, { extent: 'companion' });
+          if (what === 'hidden') await hide(library.audiobook);
+          if (what === 'removed') await asOwner('DELETE', `/editions/${library.audiobook}`);
+          if (what === 'made a book of its own')
+            await asOwner('POST', `/editions/${library.audiobook}/separate`);
+        })(),
+        /^409 .*last_shared/,
+      );
+      expect(await files(asOther)).toEqual([library.audiobook]);
+    },
+  );
+
+  it('keeps the companion they have while the full files are hidden', async () => {
+    await ctx.sql`update editions set extent = 'companion' where id = ${library.extra}::uuid`;
+    await ctx.sql`update editions set hidden_at = now() where id <> ${library.extra}::uuid and book_id = ${library.book}::uuid`;
+    expect(await files(asOther)).toEqual([library.extra]);
+    await refused(hide(library.extra), /^409 .*only file/);
+    await refused(asOwner('DELETE', `/editions/${library.extra}`), /^409 .*only file/);
+    await refused(asOwner('POST', `/editions/${library.extra}/separate`), /^409 .*only file/);
+    // It is the book for them: their place in it counts.
+    await asOther('PUT', `/progress/${library.extra}`, place(library.extra, 0.4));
+    expect((await asOther('GET', `/books/${library.book}`)).furthest).toBe(0.4);
+  });
+
+  it('is one of two changes made at once, never neither', async () => {
+    await hide(library.ebook);
+    const done = await Promise.allSettled([
+      hide(library.extra),
+      asOwner('POST', `/editions/${library.audiobook}/separate`),
+    ]);
+    expect(done.filter((x) => x.status === 'rejected')).toHaveLength(1);
+    expect(await files(asOther)).toHaveLength(1);
+  });
+
+  it('is not removed as a second copy', async () => {
+    await oneLeft();
+    await ctx.sql`update needs_look set edition_id = ${library.audiobook}, book_id = ${library.book}
+      where id = ${library.look}`;
+    await refused(
+      asOwner('POST', `/needs-a-look/${library.look}`, { action: 'merge' }),
+      /^409 .*last_shared/,
+    );
+  });
+
+  it('is something Carrel can open', async () => {
+    await shareBook(owner.ctx, library.other);
+    const [original] = await files(asOwner, library.other);
+    const upload = (await asOwner('POST', '/uploads?name=stored.mobi', Buffer.from('stored'))).id;
+    await asOwner('POST', `/books/${library.other}/editions`, {
+      files: [{ upload }],
+      share: true,
+    });
+    await refused(hide(original!), /^409 .*only file/);
+    // Nor can a book with nothing to open become shared.
+    await stopSharingBook(owner.ctx, library.other);
+    await ctx.sql`update editions set format = 'other' where id = ${original!}::uuid`;
+    await expect(shareBook(owner.ctx, library.other)).rejects.toThrow('can’t open any file');
+    await ctx.sql`delete from editions where book_id = ${library.other}::uuid`;
+    await expect(shareBook(owner.ctx, library.other)).rejects.toThrow('no files');
+  });
+
+  it('stays as it is when it already had nothing to open', async () => {
+    await ctx.sql`update editions set format = 'other', kind = 'ebook' where book_id = ${library.book}::uuid`;
+    await hide(library.extra);
+    await asOwner('PATCH', `/editions/${library.ebook}`, { extent: 'companion' });
+  });
+});
+
+describe('a file the owner keeps to themselves', () => {
+  it('is theirs to open like any other', async () => {
+    await hide(library.audiobook);
+    await asOwner('PUT', `/progress/${library.audiobook}`, place(library.audiobook, 0.89));
+    const mine = await asOwner('GET', `/books/${library.book}`);
+    expect(mine.preferred.audiobook).toBe(library.audiobook);
+    expect(mine.listening.editionId).toBe(library.audiobook);
+    expect(mine.furthest).toBe(0.89);
+    expect(mine.readAlongs.length).toBeGreaterThan(0);
+    const theirs = await asOther('GET', `/books/${library.book}`);
+    expect(theirs.preferred.audiobook).toBeUndefined();
+    expect(theirs.readAlongs).toEqual([]);
+  });
+
+  it('is the text an agent reads for them', async () => {
+    const id = await addTo(asOwner, library.other, 'test.epub', 'Private', { preferred: true });
+    await shareBook(owner.ctx, library.other);
+    await hide(id);
+    expect((await readableEdition(owner.ctx, library.other)).id).toBe(id);
+    expect((await readableEdition(other.ctx, library.other)).id).not.toBe(id);
+  });
+
+  it('is in their book by the same rule in the database and out of it', async () => {
+    const theirs = await addTo(asOther, library.book, 'c.epub', 'Pip’s copy');
+    await shareEdition(other.ctx, theirs, true);
+    await hide(theirs);
+    await hide(library.extra);
+    for (const p of [owner, other, third]) {
+      const rows = await ctx.sql<{ id: string }[]>`
+        select e.id from editions e where e.book_id = ${library.book}::uuid and ${partOfBook(p.ctx, 'e')}`;
+      const counted = await ctx.sql<{ id: string }[]>`
+        select e.id from editions e where e.book_id = ${library.book}::uuid and ${partOfBook(p.ctx, 'e')}
+          and ${countsAsBook(p.ctx)}`;
+      const { editions } = await bookDetail(p.ctx, library.book);
+      expect(
+        editions
+          .filter(inViewersBook)
+          .map((e) => e.id)
+          .sort(),
+      ).toEqual(rows.map((r) => r.id).sort());
+      expect(
+        editionsThatCount(editions)
+          .map((e) => e.id)
+          .sort(),
+      ).toEqual(counted.map((r) => r.id).sort());
+    }
+  });
+});
+
+describe('showing a file of a book that isn’t shared any more', () => {
+  it('promises no undo that would be refused', async () => {
+    await hide(library.extra);
+    await stopSharingBook(owner.ctx, library.book);
+    const args = { edition_id: library.extra, to: 'show' };
+    expect(await agentAgrees(owner, 'set_edition_sharing', args)).not.toContain('to: hide');
+  });
+});
+
+describe('the cover of a file added to a shared book', () => {
+  const cover = async () => (await asOther('GET', `/books/${library.book}`)).coverUrl;
+
+  it('comes to the book only when the file is shown', async () => {
+    await ctx.sql`update books set cover_path = null, cover_sm_path = null where id = ${library.book}::uuid`;
+    const file = path.join(ctx.config.workDir, 'picture.jpg');
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=red:s=300x450',
+      '-frames:v',
+      '1',
+      file,
+    ]);
+    const book = epub('C', 'Pip', ['One.'], readFileSync(file));
+    const upload = (await asOwner('POST', '/uploads?name=c.epub', book)).id;
+    const id = (await asOwner('POST', `/books/${library.book}/editions`, { files: [{ upload }] }))
+      .id;
+    expect(await cover()).toBeUndefined();
+    await hide(id, false);
+    expect(await cover()).toBeDefined();
   });
 });

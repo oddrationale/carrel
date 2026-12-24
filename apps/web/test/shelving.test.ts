@@ -87,6 +87,8 @@ async function open(
     const at = new URL(request.url());
     const { pathname, searchParams } = at;
     const json = (body: unknown) => answer(route, { json: body });
+    // (The live updates: nothing happens.)
+    if (pathname.endsWith('/events')) return;
     const toShelf = pathname.match(/\/shelves\/([^/]+)\/books$/);
     if (toShelf && request.method() === 'POST') {
       const body = request.postDataJSON() as { bookIds: string[] };

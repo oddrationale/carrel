@@ -67,21 +67,21 @@ it('stays open as long as the server says something', () => {
 it('is lost when it falls silent, and is opened again', () => {
   last().hears(': ping\n\n');
   wait(41_000);
-  expect(on.lost).toHaveBeenCalledTimes(1);
+  expect(on.lost.mock.calls).toEqual([[true]]);
   expect(Request.all).toHaveLength(2);
   expect(Request.all[0]!.aborted).toBe(true);
-  // There is still no network: it wasn't open, so nothing is lost again.
+  // There is still no network: it wasn't open this time.
   last().end(0);
   wait(120_000);
-  expect(on.lost).toHaveBeenCalledTimes(1);
+  expect(on.lost.mock.calls).toEqual([[true], [false]]);
   last().hears(': ping\n\n');
   expect(on.open).toHaveBeenCalledTimes(2);
 });
 
-it('is lost when it ends, but not when it is closed or refused', () => {
+it('is lost when it ends or is refused, but not when it is closed', () => {
   last().hears(': ping\n\n');
   last().end();
-  expect(on.lost).toHaveBeenCalledTimes(1);
+  expect(on.lost.mock.calls).toEqual([[true]]);
   wait(2_000);
   last().end(401);
   expect(on.refused).toHaveBeenCalledTimes(1);
@@ -89,6 +89,6 @@ it('is lost when it ends, but not when it is closed or refused', () => {
   last().hears(': ping\n\n');
   stream.close();
   wait(300_000);
-  expect(on.lost).toHaveBeenCalledTimes(1);
+  expect(on.lost.mock.calls).toEqual([[true], [false]]);
   expect(Request.all).toHaveLength(3);
 });

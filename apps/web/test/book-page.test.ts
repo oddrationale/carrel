@@ -151,6 +151,8 @@ async function open(
     const request = route.request();
     const { pathname } = new URL(request.url());
     const json = (body: unknown, status = 200) => answer(route, { status, json: body });
+    // (The live updates: nothing happens.)
+    if (pathname.endsWith('/events')) return;
     // (A file is sent as it is, not as JSON.)
     if (pathname.endsWith('/uploads')) return json({ id: id(90), name: 'a.epub', sizeBytes: 4 });
     if (request.method() !== 'GET') {
@@ -1044,14 +1046,14 @@ test('after a change whose answer got lost, nothing says who sees the book until
     await saying(seen, 'Only you').waitFor();
     const reached = later();
     // It is shown to everyone, and the connection goes before the answer is here.
-    await page.route('**/api/v1/preview', (r) => r.fulfill({ json: showingOf('everyone') }));
+    await page.route('**/api/v1/preview', (r) => answer(r, { json: showingOf('everyone') }));
     await page.route('**/api/v1/editions/*/hiding', (r) => {
       Object.assign(shown, oneHidden(false));
       return r.abort();
     });
     await page.route(`**/api/v1/books/${id(10)}`, async (r) => {
       await reached.told;
-      return r.fulfill({ json: shown });
+      return answer(r, { json: shown });
     });
     const more = row.getByRole('button', { name: /^More for/ });
     const change = page.getByTestId('change-who-sees');
@@ -1094,13 +1096,66 @@ test('without a connection it says that it is from when it was last checked', as
   }
 }, 30_000);
 
+test('what is changed elsewhere, or can have been, is asked again, and until then it is from before', async () => {
+  const shown: Record<string, unknown> = oneHidden();
+  const { page, close } = await open(`/books/${id(10)}`, { shown });
+  try {
+    await page.addInitScript(() => {
+      class Stream extends EventTarget {
+        onopen?: () => void;
+        onerror?: () => void;
+        constructor() {
+          super();
+          Object.assign(window, { stream: this });
+        }
+        close() {}
+      }
+      Object.assign(window, { EventSource: Stream });
+    });
+    await page.reload();
+    const seen = page.getByTestId('edition-row').last().getByTestId('seen-by');
+    await saying(seen, 'Only you').waitFor();
+    let reached = later();
+    await page.route(`**/api/v1/books/${id(10)}`, async (r) => {
+      await reached.told;
+      return answer(r, { json: shown });
+    });
+
+    // On another device it is shown to everyone.
+    Object.assign(shown, oneHidden(false));
+    await page.evaluate((bookId) => {
+      const data = JSON.stringify({ reason: 'edition_changed', bookId });
+      (window as any).stream.dispatchEvent(new MessageEvent('library', { data }));
+    }, id(10));
+    await saying(seen, 'Only you, when last checked').waitFor();
+    reached.go();
+    await saying(seen, 'Everyone').waitFor();
+
+    // It is hidden again, and nothing is heard of that.
+    reached = later();
+    Object.assign(shown, oneHidden());
+    await page.evaluate(() => {
+      const { stream } = window as any;
+      stream.onerror();
+      Object.assign(window, { stream: null });
+    });
+    await saying(seen, 'Everyone, when last checked').waitFor();
+    await page.waitForFunction(() => (window as any).stream);
+    await page.evaluate(() => (window as any).stream.onopen());
+    reached.go();
+    await saying(seen, 'Only you').waitFor();
+  } finally {
+    await close();
+  }
+}, 30_000);
+
 test('while who sees one file is being changed, no other file can be asked about', async () => {
   const { page, close } = await open(`/books/${id(10)}`, { shown: oneHidden() });
   try {
     const answered = later();
     await page.route('**/api/v1/editions/*/hiding', async (r) => {
       await answered.told;
-      return r.fulfill({ status: 409, json: { error: { code: 'last_shared', message: 'No.' } } });
+      return answer(r, { status: 409, json: { error: { code: 'last_shared', message: 'No.' } } });
     });
     const change = page.getByTestId('change-who-sees');
     const more = page.getByTestId('edition-row').getByRole('button', { name: /^More for/ });
@@ -1108,7 +1163,7 @@ test('while who sees one file is being changed, no other file can be asked about
     const looked = later();
     await page.route('**/api/v1/preview', async (r) => {
       await looked.told;
-      return r.fulfill({ json: showingOf('everyone') });
+      return answer(r, { json: showingOf('everyone') });
     });
     await more.last().click();
     await change.click();
@@ -1140,15 +1195,17 @@ test('while who sees one file is being changed, no other file can be asked about
 test('stopping to share a book is only done when Carrel says so', async () => {
   const { page, close } = await open(`/books/${id(10)}`);
   try {
-    // Something between the browser and Carrel answers instead.
-    let answer: unknown = { ok: true };
-    await page.route('**/api/v1/books/sharing', (r) => r.fulfill({ json: answer }));
+    // Something between the browser and Carrel answers instead, even with the same words.
+    let carrels = false;
+    await page.route('**/api/v1/books/sharing', (r) =>
+      carrels ? answer(r, { json: { failed: [] } }) : r.fulfill({ json: { failed: [] } }),
+    );
     await page.getByRole('button', { name: 'More actions' }).click();
     await page.getByTestId('share-book').click();
     const dialog = page.getByRole('dialog', { name: 'Stop sharing “A Made-up Voyage”?' });
     await dialog.getByTestId('sharing-yes').click();
     await dialog.getByText(/it isn’t known whether this was done/).waitFor();
-    answer = { failed: [] };
+    carrels = true;
     await dialog.getByTestId('sharing-yes').click();
     await dialog.waitFor({ state: 'detached' });
   } finally {

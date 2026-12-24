@@ -67,6 +67,8 @@ async function open(
   await page.route('**/api/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body: unknown) => answer(route, { json: body });
+    // (The live updates: nothing happens.)
+    if (pathname.endsWith('/events')) return;
     if (pathname.endsWith('/me'))
       return json({ user: { id: id(1), name: 'Jo', email: 'jo@example.test', role: 'member' } });
     if (pathname.endsWith('/settings'))

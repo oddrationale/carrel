@@ -117,6 +117,7 @@ export function SharingSheet({
     const r = await shareBooks(client, ids, share, {
       shown,
       change: phone.howSure.change,
+      onLate: () => void invalidate(),
       onProgress: (n) => setNow(done.length + n),
       stopped: () => stop.current,
     });

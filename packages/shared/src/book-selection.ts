@@ -70,13 +70,8 @@ export function sharingSelection(books: BookSummary[], share: boolean) {
       ? names.size === 1
         ? `${single ? 'belongs' : 'belong'} to ${other[0]!.sharedBy!.name}.`
         : 'belong to other people.'
-      : !other.length
-        ? share
-          ? `${single ? 'is' : 'are'} already shared.`
-          : `${single ? 'is' : 'are'} already private.`
-        : share
-          ? 'are already shared or belong to other people.'
-          : 'are private or belong to other people.';
+      : // (These were chosen earlier: who sees them by now isn't said, only that nothing is done with them.)
+        `${single ? 'stays as it is' : 'stay as they are'}.`;
   return {
     applicable,
     note: `${applicable.length} of ${books.length} selected. The other ${single ? 'book' : remainder} ${reason}`,

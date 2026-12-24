@@ -94,6 +94,8 @@ async function open(
     const { pathname, searchParams } = new URL(request.url());
     const method = request.method();
     const json = (body: unknown, status = 200) => answer(route, { status, json: body });
+    // (The live updates: nothing happens.)
+    if (pathname.endsWith('/events')) return;
     const oneView = pathname.match(/\/views\/([^/]+)$/);
     if (oneView) {
       const at = views.findIndex((v) => v.id === oneView[1]);
@@ -535,7 +537,7 @@ test('after books are shared, the list says nothing of who sees them until the s
     const row = (title: string) => page.getByTestId('book-row').filter({ hasText: title });
     await row('Anchors').getByText('Only you').waitFor();
     await page.route('**/api/v1/preview', (r) =>
-      r.fulfill({
+      answer(r, {
         json: {
           ask: true,
           mark: 'mark-1',
@@ -558,12 +560,12 @@ test('after books are shared, the list says nothing of who sees them until the s
         },
       }),
     );
-    await page.route('**/api/v1/books/sharing', (r) => r.fulfill({ json: { failed: [] } }));
+    await page.route('**/api/v1/books/sharing', (r) => answer(r, { json: { failed: [] } }));
     let reached!: () => void;
     const again = new Promise<void>((done) => (reached = done));
     await page.route('**/api/v1/books?**', async (r) => {
       await again;
-      return r.fulfill({
+      return answer(r, {
         json: { items: [{ ...BOOKS[0], shared: true }, ...BOOKS.slice(1)], total: BOOKS.length },
       });
     });

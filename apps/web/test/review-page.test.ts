@@ -59,6 +59,8 @@ async function review(due: number[], onTestFinished: (fn: () => Promise<void>) =
     const request = route.request();
     const { pathname } = new URL(request.url());
     const json = (body: unknown, status = 200) => answer(route, { status, json: body });
+    // (The live updates: nothing happens.)
+    if (pathname.endsWith('/events')) return;
     const left = () => due.filter((n) => ![...state.given.values()].includes(id(n)));
     const fails = (what: 'next' | 'reply') => state.failing[0] === what && state.failing.shift();
     if (pathname.endsWith('/me'))

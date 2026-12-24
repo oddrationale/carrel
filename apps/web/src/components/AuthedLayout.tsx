@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { Outlet } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
+import { onlineManager, useQuery } from '@tanstack/react-query';
 import { firstTimeZone, type BookDetail, type Job, type Settings } from '@carrel/shared';
-import { api, invalidateStudy, qk, queryClient } from '../lib/api';
+import { api, invalidateLibrary, invalidateStudy, qk, queryClient } from '../lib/api';
+import { howSure } from '../lib/how-sure';
 import { useSyncTheme } from '../lib/theme';
 import { audio } from '../audio/engine';
 
@@ -31,14 +32,25 @@ function applyBookJob(job: Job) {
   });
 }
 
+/** Changes can have been missed while nothing was heard: so the answers from before count for less, until new ones come. */
+function askAgain() {
+  howSure.outdate();
+  void invalidateLibrary();
+}
+
 /** Live updates over SSE: job status and library nudges. */
 function useServerEvents() {
   useEffect(() => {
     let es: EventSource | null = null;
     let retry: number | undefined;
     let closed = false;
+    let missed = false;
     const connect = () => {
       es = new EventSource(api.eventsUrl(), { withCredentials: true });
+      es.onopen = () => {
+        if (missed) askAgain();
+        missed = false;
+      };
       es.addEventListener('job', (e) => {
         try {
           const job = JSON.parse((e as MessageEvent).data) as Job;
@@ -75,6 +87,7 @@ function useServerEvents() {
             void queryClient.invalidateQueries({ queryKey: qk.me });
             return;
           }
+          howSure.outdate(ev.bookId);
           void queryClient.invalidateQueries({ queryKey: ['library'] });
           if (ev.reason === 'needs_look' || ev.reason === 'sources' || ev.reason === 'imported') {
             void queryClient.invalidateQueries({ queryKey: qk.needs });
@@ -103,14 +116,18 @@ function useServerEvents() {
       });
       es.onerror = () => {
         es?.close();
+        missed = true;
+        howSure.outdate();
         // It also ends when this browser is signed out from elsewhere. Asking anything tells.
         if (!closed) void api.me().catch(() => {});
         if (!closed) retry = window.setTimeout(connect, 5000);
       };
     };
     connect();
+    const online = onlineManager.subscribe((on) => on && askAgain());
     return () => {
       closed = true;
+      online();
       window.clearTimeout(retry);
       es?.close();
     };

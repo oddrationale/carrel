@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import * as preview from '@carrel/client';
 import { sameAsSeen, type SharingBook } from '@carrel/client';
-import { api } from './api';
+import { api, invalidateLibrary } from './api';
 import { howSure } from './how-sure';
 
 export {
@@ -49,6 +49,7 @@ export const shareBooks = (
   preview.shareBooks(api, bookIds, !!shown, {
     shown,
     change: howSure.change,
+    onLate: () => void invalidateLibrary(),
     onProgress: () => {},
     stopped: () => false,
     ...how,

@@ -4,6 +4,7 @@ import { NOTHING_TO_SHARE, sharingWords, type BookSummary, type Shelf } from '@c
 import { BOOKS_NOT_KNOWN } from '@carrel/client';
 import { errorMessage, invalidateLibrary, queryClient } from '../lib/api';
 import { plural } from '../lib/format';
+import { useListSays } from '../lib/how-sure';
 import {
   CHANGED_SINCE,
   changedSince,
@@ -45,6 +46,7 @@ export function ShelveDialog({
   onGone?: (ids: string[]) => void;
 }) {
   const say = useSnack();
+  const says = useListSays();
   const [review, setReview] = useState(false);
   /** Which are ticked, each with what was on screen then: a tick counts for that and nothing else. */
   const [ticked, setTicked] = useState(new Map<string, SharingBook>());
@@ -346,12 +348,18 @@ export function ShelveDialog({
         {own.length ? (
           <>
             <p>
-              {own.length === 1
-                ? 'One of these books is only yours'
-                : `${own.length} of these books are only yours`}
+              {/* (They were chosen earlier, and can be shared by now.) */}
+              {own.length === 1 ? 'One of these books ' : `${own.length} of these books `}
+              {own.every(says)
+                ? own.length === 1
+                  ? 'is only yours'
+                  : 'are only yours'
+                : own.length === 1
+                  ? 'wasn’t shared when last checked'
+                  : 'weren’t shared when last checked'}
               , and a shared shelf takes only shared books. Nothing is shared unless you choose it.
             </p>
-            <ul className="text-text-muted" aria-label="Only yours">
+            <ul className="text-text-muted" aria-label="Not shared">
               {own.slice(0, NAMED).map((b) => (
                 <li key={b.id} className="truncate">
                   {titleOf(b)}

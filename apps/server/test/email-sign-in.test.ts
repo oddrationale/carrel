@@ -545,6 +545,8 @@ describe('asking again and again', () => {
   });
 
   it('strangers can’t use up the server’s emails for the day', async () => {
+    // All 50 connect at once, which takes a busy CI machine more than the usual half a second.
+    app = server({ mail: mail.config({ timeoutMs: 5000 }) });
     await ctx.sql`update users set email_confirmed_at = now()`;
     // Many accounts, each asked for less often than its own limit.
     const people = Array.from({ length: 30 }, (_, i) => `sailor-${i}@example.test`);

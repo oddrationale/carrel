@@ -15,8 +15,8 @@ data class Item(
   val tag: String,
 )
 
-/** An ebook or audiobook (an edition), with the files that are missing. */
-data class Entry(val id: String, val title: String, val items: List<Item>)
+/** An ebook or audiobook (an edition), with the files that are missing. `had`: the size of those that aren't. */
+data class Entry(val id: String, val title: String, val items: List<Item>, val had: Long = 0)
 
 data class Next(val entry: Entry, val item: Item)
 
@@ -124,10 +124,10 @@ class Queue(private val file: File) {
   /** How far this one is, from 0 to 100. */
   @Synchronized
   fun percent(id: String): Int {
-    val items = entries.find { it.id == id }?.items ?: return 0
-    val total = items.sumOf { it.size }
+    val (_, _, items, had) = entries.find { it.id == id } ?: return 0
+    val total = had + items.sumOf { it.size }
     if (total == 0L) return 0
-    val done = items.sumOf { if (isThere(it)) it.size else File(it.part).length() }
+    val done = had + items.sumOf { if (isThere(it)) it.size else File(it.part).length() }
     return (done * 100 / total).toInt().coerceIn(0, 100)
   }
 
@@ -265,6 +265,7 @@ class Queue(private val file: File) {
             i.getString("tag"),
           )
         },
+        o.optLong("had"),
       )
     }
 
@@ -272,6 +273,7 @@ class Queue(private val file: File) {
       JSONObject()
         .put("id", e.id)
         .put("title", e.title)
+        .put("had", e.had)
         .put(
           "items",
           JSONArray(

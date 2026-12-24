@@ -236,7 +236,7 @@ class DownloadJob : JobService() {
       if (work !== this) return
       val percent = entry?.let { queue.percent(it.id) } ?: 0
       val more = (queue.ids().size - 1).coerceAtLeast(0)
-      val now = "${entry?.id} $percent $more $waiting"
+      val now = "${entry?.id} $percent $more $waiting ${carrier.isAppOpen}"
       if (now == shown) return
       shown = now
       val notification = notificationOf(entry, percent, more, waiting)
@@ -253,11 +253,18 @@ class DownloadJob : JobService() {
       )
     channel.setShowBadge(false)
     getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    // An app that Android ended in the background comes back where it was, and Expo then loses the
+    // address. So it starts anew, unless it is open: then it only goes to that screen.
+    val anew =
+      if (carrier.isAppOpen) 0 else Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
     val open =
       PendingIntent.getActivity(
         this,
-        0,
-        Intent(Intent.ACTION_VIEW, Uri.parse("carrel://downloads")).setPackage(packageName),
+        // (Android tells two of these apart by the number, not by the flags.)
+        anew,
+        Intent(Intent.ACTION_VIEW, Uri.parse("carrel://downloads"))
+          .setPackage(packageName)
+          .addFlags(anew),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
       )
     val b =

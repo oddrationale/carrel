@@ -232,6 +232,47 @@ describe('with a book that three people have things on', () => {
     await changes('instead of it', () => part('Better', { replace: 1 }), NAMES);
   });
 
+  it('is in the same order after what was added in one go is written again', async () => {
+    // Rows that only their id tells apart, stored last id first. Without an order of their own they come as stored.
+    const ids = Array.from({ length: 6 }, (_, i) => `00000000-0000-4000-8000-00000000000${6 - i}`);
+    const sorted = [...ids].reverse();
+    await ctx.sql.begin(async (sql) => {
+      await sql`delete from book_authors where book_id = ${shared}::uuid`;
+      for (const id of ids) {
+        await sql`insert into authors (id, name, sort_name, norm_name)
+          values (${id}::uuid, ${`Writer ${id}`}, ${`Writer ${id}`}, ${`writer ${id}`})`;
+        await sql`insert into book_authors (book_id, author_id) values (${shared}::uuid, ${id}::uuid)`;
+        await sql`insert into editions (id, book_id, kind, format, title, content_hash)
+          values (${id}::uuid, ${shared}::uuid, 'ebook', 'epub', 'At once', ${id})`;
+        await sql`insert into files (id, edition_id, name, rel_path, size_bytes, mime, sha256)
+          values (${id}::uuid, ${ids[0]!}::uuid, 'same.epub', 'same.epub', 1, 'application/epub+zip', ${id})`;
+      }
+    });
+    const look = async () => {
+      const page = await asOwner('GET', `/books/${shared}`);
+      const { catalog, tag } = await catalogOf('owner');
+      return {
+        tag,
+        authors: book({ catalog }, shared)!.authors.map((a) => a.id),
+        authorSort: book({ catalog }, shared)!.authorSort,
+        editions: page.editions.map((e: any) => e.id).filter((id: string) => ids.includes(id)),
+        files: page.editions.find((e: any) => e.id === ids[0]).files.map((f: any) => f.id),
+      };
+    };
+    const before = await look();
+    expect(before).toMatchObject({
+      authors: sorted,
+      authorSort: `Writer ${sorted[0]}`,
+      editions: sorted,
+      files: sorted,
+    });
+    // (Written again, a row is stored behind the others.)
+    await ctx.sql`update book_authors set position = position where author_id = ${sorted[0]!}::uuid`;
+    await ctx.sql`update editions set title = title where id = ${sorted[0]!}::uuid`;
+    await ctx.sql`update files set name = name where id = ${sorted[0]!}::uuid`;
+    expect(await look()).toEqual(before);
+  });
+
   it('stays the same for others when study material is written, shared or hidden', async () => {
     await changes(
       'notes',

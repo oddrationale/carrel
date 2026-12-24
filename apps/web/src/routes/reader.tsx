@@ -23,8 +23,8 @@ import {
   type SearchHit,
 } from '@carrel/reader';
 import { readOnFrom, type BookDetail, type Progress } from '@carrel/shared';
-import { api, errorMessage, qk } from '../lib/api';
-import { readerRoute } from '../router';
+import { api, ApiError, errorMessage, qk } from '../lib/api';
+import { readerRoute, type ReaderSearch } from '../router';
 import { usePref } from '../lib/prefs';
 import { useIsDark } from '../lib/theme';
 import { isIOS, setStatusBarColor } from '../lib/ios';
@@ -70,10 +70,18 @@ type Panel = null | 'toc' | 'search' | 'text';
 function progressOptions(editionId: string) {
   return {
     queryKey: qk.progress(editionId),
-    queryFn: () => api.progress(editionId),
+    queryFn: () =>
+      api.progress(editionId).catch((err: unknown) => {
+        if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old') return null;
+        throw err;
+      }),
     staleTime: 0,
     gcTime: 0,
   };
+}
+
+function linkedPlace({ cfi, href, fraction }: ReaderSearch) {
+  return cfi || href || fraction != null ? { cfi, href, fraction } : undefined;
 }
 
 function fromBookCache(qc: QueryClient, editionId: string) {
@@ -112,12 +120,25 @@ export function ReaderPage() {
     refetchOnWindowFocus: false,
   });
 
-  if (edition.isError) {
+  const placeFailed = !linkedPlace(search) && saved.isError;
+  if (edition.isError || placeFailed) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
         <p className="text-title">This book couldn’t be opened</p>
-        <p className="muted">{errorMessage(edition.error)}</p>
-        <Link to="/" search={{}} className="btn btn-primary">
+        <p className="muted">
+          {placeFailed ? 'Your saved place couldn’t be loaded.' : errorMessage(edition.error)}
+        </p>
+        {placeFailed && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void saved.refetch()}
+            disabled={saved.isFetching}
+          >
+            Try again
+          </button>
+        )}
+        <Link to="/" search={{}} className={placeFailed ? 'btn' : 'btn btn-primary'}>
           Go to Library
         </Link>
       </div>
@@ -167,7 +188,7 @@ function ReaderView({
   fileUrl: string;
   saved: Progress | null;
   waitingForPlace: boolean;
-  search: { href?: string; q?: string; cfi?: string; fraction?: number; along?: 1 };
+  search: ReaderSearch;
 }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -300,21 +321,18 @@ function ReaderView({
     const el = host.current;
     if (!el) return;
     const hit = search.href && search.q ? { href: search.href, q: search.q } : null;
-    const explicit = search.cfi || search.href || search.fraction != null;
-    const start = hit
-      ? { href: hit.href }
-      : explicit
-        ? { cfi: search.cfi, href: search.href, fraction: search.fraction }
-        : waitingForPlace
-          ? qc.fetchQuery({ ...progressOptions(editionId), staleTime: Infinity }).then(
-              (progress) => progress?.locator ?? null,
-              () => null,
-            )
-          : (saved?.locator ?? null);
+    const target = hit ? { href: hit.href } : linkedPlace(search);
+    const start =
+      target ??
+      (waitingForPlace
+        ? qc
+            .fetchQuery({ ...progressOptions(editionId), staleTime: Infinity })
+            .then((progress) => progress?.locator ?? null)
+        : (saved?.locator ?? null));
     // A search hit or citation is a visit: the saved place stays until they read on from it.
-    let visiting = !!hit;
+    let visiting = !!target;
     let visited: number | null = null;
-    saveAfter.current = hit ? Number.POSITIVE_INFINITY : 0;
+    saveAfter.current = target ? Number.POSITIVE_INFINITY : 0;
     setFromHit(!!hit);
     const r = createReader(el, {
       bookUrl: fileUrl,
@@ -365,7 +383,7 @@ function ReaderView({
           window.setTimeout(() => {
             saveAfter.current = Date.now();
           }, 1200);
-        }
+        } else if (target) saveAfter.current = Date.now();
       })
       .catch((err: Error) => setError(err?.message || 'The book couldn’t be opened.'));
     return () => {

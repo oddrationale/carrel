@@ -693,14 +693,19 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     await host.goTo(first ? first[1] : 0);
   };
 
-  const ready = (async () => {
+  const download = async () => {
     const res = await (opts.fetch ?? fetch)(opts.bookUrl);
     if (!res.ok) throw new Error(`Couldn't download the book (HTTP ${res.status}).`);
     const blob = await res.blob();
     if (destroyed) return;
     const file = new File([blob], 'book.epub', { type: 'application/epub+zip' });
-    book = await makeBook(file);
-    if (destroyed) return;
+    return makeBook(file);
+  };
+
+  const ready = (async () => {
+    const [downloaded, start] = await Promise.all([download(), opts.start]);
+    if (!downloaded || destroyed) return;
+    book = downloaded;
     cleanBook(book);
     if (isFixed(book)) await prepareFixed(book);
     await host.open(book);
@@ -773,7 +778,6 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     });
 
     opts.onToc?.(toc);
-    const start = await opts.start;
     if (destroyed) return;
     await openAt(start);
     if (destroyed) return;

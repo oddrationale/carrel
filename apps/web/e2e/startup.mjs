@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { extname } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
@@ -12,6 +13,8 @@ let dropStudyChunk = false;
 let keepItMissing = false;
 let documents = 0;
 let holdMe;
+let holdEdition;
+let placeStatus = 200;
 const user = (id) => ({ id, name: id, email: `${id}@example.test`, role: 'member' });
 const book = (id) => ({
   id,
@@ -24,6 +27,60 @@ const book = (id) => ({
   addedAt: '2026-01-01',
   needsLook: false,
 });
+const { strToU8, zipSync } = createRequire(new URL('../../server/package.json', import.meta.url))(
+  'fflate',
+);
+const chapters = [
+  ['a', 'The beginning'],
+  ['b', 'Your saved chapter'],
+];
+const epub = Buffer.from(
+  zipSync(
+    Object.fromEntries(
+      Object.entries({
+        mimetype: 'application/epub+zip',
+        'META-INF/container.xml':
+          '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        'book.opf': `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>Test book</dc:title><dc:language>en</dc:language></metadata>
+    <manifest>${chapters.map(([id]) => `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest>
+    <spine>${chapters.map(([id]) => `<itemref idref="${id}"/>`).join('')}</spine>
+  </package>`,
+        ...Object.fromEntries(
+          chapters.map(([id, label]) => [
+            `${id}.xhtml`,
+            `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${label}</title></head><body>
+      <h1>${label}</h1><p>${'Some invented words. '.repeat(300)}</p></body></html>`,
+          ]),
+        ),
+      }).map(([path, contents]) => [path, strToU8(contents)]),
+    ),
+  ),
+);
+const edition = {
+  id: 'epub',
+  kind: 'ebook',
+  format: 'epub',
+  title: 'Test book',
+  bookId: 'first',
+  narrators: [],
+  sizeBytes: epub.length,
+  files: [
+    {
+      id: 'epub-file',
+      name: 'test.epub',
+      mime: 'application/epub+zip',
+      url: '/api/v1/files/epub-file',
+      sizeBytes: epub.length,
+    },
+  ],
+};
+const savedPlace = {
+  locator: { editionId: 'epub', href: 'b.xhtml' },
+  fraction: 0.5,
+  label: 'Your saved chapter',
+  updatedAt: '2026-01-01',
+};
 const types = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -34,7 +91,7 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname;
   const id = req.headers.cookie?.match(/session=(\w+)/)?.[1];
-  requests.push({ path, search: url.search, id });
+  requests.push({ path, search: url.search, id, method: req.method });
   const json = (data, code = 200) => {
     res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(data));
@@ -57,6 +114,34 @@ const server = createServer(async (req, res) => {
     if (path === '/api/v1/library/home')
       return json({ continue: [], recentlyAdded: [book(id)], total: 1, needsLookCount: 0 });
     if (path === '/api/v1/books') return json({ items: [book(id)], total: 1 });
+    if (path === '/api/v1/books/first')
+      return json({
+        ...book(id),
+        editions: [edition],
+        tags: [],
+        shelves: [],
+        jobs: [],
+        readAlong: null,
+        deck: { id: 'deck', total: 0, due: 0, new: 0 },
+      });
+    if (path === '/api/v1/editions/epub') {
+      if (holdEdition) await holdEdition;
+      return json(edition);
+    }
+    if (path === '/api/v1/progress/epub') {
+      if (req.method === 'PUT') return json(savedPlace);
+      if (placeStatus === null) return json(null);
+      return placeStatus === 200
+        ? json(savedPlace)
+        : json({ error: { message: 'Unavailable' } }, placeStatus);
+    }
+    if (path === '/api/v1/files/epub-file') {
+      res.writeHead(200, {
+        'Content-Type': 'application/epub+zip',
+        'Cache-Control': 'private, max-age=86400',
+      });
+      return res.end(epub);
+    }
     if (path === '/api/v1/settings')
       return json({ theme: 'system', newCardsPerDay: 10, timeZone: 'UTC' });
     if (path === '/api/v1/study/summary') return json({ due: 0, fromBooks: [] });
@@ -153,6 +238,63 @@ try {
     }
     assert.equal(documents, 2, 'one automatic reload');
     await oldTab.context().close();
+  }
+
+  const writes = () =>
+    requests.filter(({ method, path }) => method === 'PUT' && path === '/api/v1/progress/epub');
+  const chapter = (page, heading) =>
+    page.waitForFunction((heading) => {
+      const doc = document.querySelector('foliate-view')?.renderer?.getContents()[0]?.doc;
+      return doc?.querySelector('h1')?.textContent === heading;
+    }, heading);
+  for (const cached of [true, false]) {
+    requests.length = 0;
+    placeStatus = 503;
+    const reader = await open('first');
+    const editionGate = Promise.withResolvers();
+    try {
+      if (cached) {
+        await reader.goto(origin + '/books/first');
+        await reader.getByRole('link', { name: 'Read', exact: true }).click();
+      } else {
+        holdEdition = editionGate.promise;
+        await reader.goto(origin + '/read/epub');
+      }
+      await reader.getByText('Your saved place couldn’t be loaded.', { exact: true }).waitFor();
+      assert.equal(
+        requests.some(({ path }) => path === '/api/v1/editions/epub'),
+        !cached,
+      );
+      assert.equal(await reader.locator('foliate-view').count(), 0);
+      await reader.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
+      await setTimeout(1600);
+      assert.equal(writes().length, 0, 'no write on pagehide or after the usual save delay');
+      placeStatus = 200;
+      editionGate.resolve();
+      await reader.getByRole('button', { name: 'Try again', exact: true }).click();
+      await chapter(reader, 'Your saved chapter');
+      await reader.context().close();
+    } finally {
+      holdEdition = undefined;
+      editionGate.resolve();
+    }
+  }
+
+  requests.length = 0;
+  placeStatus = 503;
+  const explicit = await open('first');
+  await explicit.goto(origin + '/read/epub?href=b.xhtml');
+  await chapter(explicit, 'Your saved chapter');
+  await explicit.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
+  await explicit.context().close();
+  assert.equal(writes().length, 0, 'opening a link is a visit');
+
+  for (const noSavedPlace of [null, 404]) {
+    placeStatus = noSavedPlace;
+    const noPlace = await open('first');
+    await noPlace.goto(origin + '/read/epub');
+    await chapter(noPlace, 'The beginning');
+    await noPlace.context().close();
   }
 } finally {
   holdMe = undefined;

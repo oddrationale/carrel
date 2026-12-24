@@ -324,11 +324,13 @@ async function moves(sql: postgres.Sql, me: string) {
     const [a, b, c, d, e, f] = books.slice(i, i + 6).map((x) => x.id) as [string, ...string[]];
     const [moved] = await sql<{ id: string }[]>`
       select id from editions where book_id = ${b!}::uuid order by created_at, id limit 1`;
+    // (One that joins the third as its companion: taking that out again leaves a shared book with what it had.)
     const others = await sql<{ id: string }[]>`
-      select id from editions where book_id = ${c!}::uuid order by created_at desc, id limit 1`;
+      select id from editions where book_id = ${d!}::uuid order by created_at desc, id limit 1`;
+    // (`share`: that others see what joins a shared book, as they did up to API level 21, which doesn't know the word.)
     acts.push(
-      act('POST', `/books/${a}/merge`, { bookIds: [b] }),
-      act('POST', `/books/${c}/merge`, { bookIds: [d], as: 'companion' }),
+      act('POST', `/books/${a}/merge`, { bookIds: [b], share: true }),
+      act('POST', `/books/${c}/merge`, { bookIds: [d], as: 'companion', share: true }),
       act('POST', `/editions/${moved!.id}/separate`),
       act('DELETE', `/editions/${others[0]!.id}`),
       act('DELETE', `/books/${e}`),
@@ -543,6 +545,17 @@ const NEW_FIELDS = [
   '/trash → .body.items[].series',
   'act POST /books/:id/merge → .body.series',
   'act POST /editions/:id/separate → .body.series',
+  // Of a shared book, how many of its files only its owner sees (API level 22)
+  '/library/home → .body.continue[].onlyYou',
+  '/library/home → .body.recentlyAdded[].onlyYou',
+  '/books → .body.items[].onlyYou',
+  '/books/:id → .body.onlyYou',
+  '/search → .body.books[].onlyYou',
+  '/search → .body.passageBooks[].onlyYou',
+  '/library/search-books → .body.items[].onlyYou',
+  '/trash → .body.items[].onlyYou',
+  'act POST /books/:id/merge → .body.onlyYou',
+  'act POST /editions/:id/separate → .body.onlyYou',
 ];
 
 /**

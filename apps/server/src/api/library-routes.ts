@@ -223,7 +223,7 @@ export function libraryRoutes() {
       tags: ['uploads'],
       description:
         'Add uploaded files to your library as a book: one ebook file, or the audio files of one audiobook in order. ' +
-        'One that belongs to a book of yours (same title and author) joins it; sent with an access token to a book you share, it’s hidden from others until you show it. Many or large files are added by a ' +
+        'One that belongs to a book of yours (same title and author) joins it; in a book you share it’s hidden from others until you show it. Many or large files are added by a ' +
         'job, which the answer has then instead of the book. 409 `duplicate` or `in_trash` when you have it already.',
       request: bodyOf(NewBookRequest),
       responses: {
@@ -241,13 +241,17 @@ export function libraryRoutes() {
           files: c.req.valid('json').files,
           provenance: { madeBy: 'owner' },
           label: 'files you added',
-          agreed: !byAgent(c),
         },
       };
       if (await isBigWork(ctx, work)) return c.json({ job: await startLibraryJob(ctx, work) }, 201);
-      const { bookId, newBook } = (await doLibraryWork(ctx, work)).book!;
+      const done = await doLibraryWork(ctx, work);
+      const { bookId, newBook } = done.book!;
       const { title } = await seeBook(ctx, bookId);
-      return c.json({ book: { id: bookId, title, joined: !newBook } }, 201);
+      const onlyYou = !newBook && !!(await getEdition(ctx, done.editionId)).hidden;
+      return c.json(
+        { book: { id: bookId, title, joined: !newBook, ...(onlyYou ? { onlyYou } : {}) } },
+        201,
+      );
     },
   );
 
@@ -263,21 +267,20 @@ export function libraryRoutes() {
       description:
         'Add uploaded files to a book as a new edition: one ebook file, or the tracks of an audiobook. ' +
         'With `chapterAudio`, each file is one chapter’s audio and can later be replaced on its own. ' +
-        'Sent with an access token to a book you share, it’s hidden from others until you show it.',
+        'On a book you share it’s hidden from others, unless `share` is true. With an access token `share` isn’t taken: show it with PUT /editions/{id}/hiding, which asks first.',
       request: { params: IdParam, ...bodyOf(CreateEditionRequest) },
       responses: { 201: json(Edition, 'Added'), 409: conflictErr, ...errors },
     }),
-    async (c) =>
-      c.json(
-        await createEdition(
-          ctxOf(c),
-          c.req.valid('param').id,
-          c.req.valid('json'),
-          undefined,
-          byAgent(c),
-        ),
+    async (c) => {
+      const { share, ...req } = c.req.valid('json');
+      return c.json(
+        await createEdition(ctxOf(c), c.req.valid('param').id, {
+          ...req,
+          ...(share && !byAgent(c) ? { share } : {}),
+        }),
         201,
-      ),
+      );
+    },
   );
 
   r.openapi(
@@ -292,13 +295,14 @@ export function libraryRoutes() {
         'Move other books into this one, with their files, places, flashcards and notes. By default they go ' +
         'with it, like a workbook, and show under Study (`as`: companion); `as`: full means they are the same ' +
         'book in another format. The moved books stop being books of their own; POST /editions/{id}/separate ' +
-        'takes one out again. 409 `job_in_progress` while a job runs for one of them.',
+        'takes one out again. When this book is shared, what others couldn’t see before stays hidden from them ' +
+        'unless `share` is true. 409 `job_in_progress` while a job runs for one of them.',
       request: { params: IdParam, ...bodyOf(MoveIntoBookRequest) },
       responses: { 200: json(BookDetail), 409: conflictErr, ...errors },
     }),
     async (c) => {
-      const { bookIds, as } = c.req.valid('json');
-      return c.json(await moveIntoBook(ctxOf(c), c.req.valid('param').id, bookIds, as), 200);
+      const { bookIds, ...how } = c.req.valid('json');
+      return c.json(await moveIntoBook(ctxOf(c), c.req.valid('param').id, bookIds, how), 200);
     },
   );
 

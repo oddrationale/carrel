@@ -23,10 +23,12 @@ import {
   type Source,
   type Edition,
 } from '@carrel/shared';
+import { useShareChoice } from '../lib/share-choice';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
+import { MovedSharing } from '../components/MovedSharing';
 import { SendBooks } from '../components/SendBooks';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, ProgressBar, Spinner } from '../components/ui';
@@ -366,6 +368,9 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
     staleTime: 60_000,
   });
   const [asking, setAsking] = useState<'merge' | 'remove' | null>(null);
+  /** When merging: let everyone see what joins a shared book */
+  const tick = useShareChoice();
+  const share = tick.isFor([item.bookId], item.candidateBookId);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: qk.needs });
     void qc.invalidateQueries({ queryKey: ['library'] });
@@ -379,7 +384,8 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
   const isGone = (e: unknown) =>
     e instanceof ApiError && (e.code === 'settled' || e.status === 404);
   const act = useMutation({
-    mutationFn: (action: 'merge' | 'dismiss') => api.resolveNeedsALook(item.id, action),
+    mutationFn: (action: 'merge' | 'dismiss') =>
+      api.resolveNeedsALook(item.id, action, action === 'merge' && share),
     onSuccess: (_r, action) => {
       setAsking(null);
       refresh();
@@ -444,7 +450,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
           <button
             type="button"
             className="btn btn-sm btn-text"
-            onClick={() => setAsking('merge')}
+            onClick={() => (tick.clear(), setAsking('merge'))}
             disabled={act.isPending}
           >
             Merge…
@@ -487,9 +493,12 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
           intoId={item.candidateBookId}
           busy={act.isPending}
           problem={act.error && act.variables === 'merge' ? errorMessage(act.error) : undefined}
+          share={share}
+          onShare={(on) => tick.set(on, [item.bookId], item.candidateBookId)}
           onMerge={() => act.mutate('merge')}
           onClose={() => {
             act.reset();
+            tick.clear();
             setAsking(null);
           }}
         />
@@ -525,6 +534,8 @@ function MergeDialog({
   intoId,
   busy,
   problem,
+  share,
+  onShare,
   onMerge,
   onClose,
 }: {
@@ -532,6 +543,8 @@ function MergeDialog({
   intoId: string;
   busy: boolean;
   problem: string | undefined;
+  share: boolean;
+  onShare: (share: boolean) => void;
   onMerge: () => void;
   onClose: () => void;
 }) {
@@ -576,10 +589,13 @@ function MergeDialog({
           </p>
           {(home.data?.hasOtherPeople !== false || both.from.shared || both.into.shared) && (
             <p className="text-body" data-testid="merge-sharing">
-              {movedSharing([both.from], both.into) ??
-                (both.into.shared
-                  ? 'Everyone here sees both now, and will see the one.'
-                  : 'Only you see both now, and that stays so.')}
+              {movedSharing([both.from], both.into) ? (
+                <MovedSharing from={[both.from]} into={both.into} share={share} onShare={onShare} />
+              ) : both.into.shared ? (
+                'Everyone here sees both now, and will see the one.'
+              ) : (
+                'Only you see both now, and that stays so.'
+              )}
             </p>
           )}
           <p className="text-body">

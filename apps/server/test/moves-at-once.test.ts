@@ -70,9 +70,12 @@ describe('moving several books', () => {
     const [, late] = await inTurn(
       () => shareBook(owner.ctx, library.book),
       () =>
-        moveIntoBook(owner.ctx, library.other, both(), 'full', async (now) => {
-          const [b] = await now.sql`select shared_at from books where id = ${library.book}::uuid`;
-          if (b!.shared_at) throw new Error('Shared by now.');
+        moveIntoBook(owner.ctx, library.other, both(), {
+          as: 'full',
+          check: async (now) => {
+            const [b] = await now.sql`select shared_at from books where id = ${library.book}::uuid`;
+            if (b!.shared_at) throw new Error('Shared by now.');
+          },
         }),
     );
     expect(String(late)).toContain('Shared by now.');
@@ -86,12 +89,12 @@ describe('moving several books', () => {
       select folder from books where id = ${library.book}::uuid`;
     rmSync(path.join(ctx.config.libraryDir, b!.folder), { recursive: true });
     const before = await everyRow();
-    await expect(moveIntoBook(owner.ctx, library.other, both(), 'full')).rejects.toThrow();
+    await expect(moveIntoBook(owner.ctx, library.other, both(), { as: 'full' })).rejects.toThrow();
     expect(await everyRow()).toEqual(before);
   });
 
   it('moves all of them otherwise, shelves and all', async () => {
-    const b = await moveIntoBook(owner.ctx, library.other, both(), 'full');
+    const b = await moveIntoBook(owner.ctx, library.other, both(), { as: 'full' });
     expect(b.editions).toHaveLength(5);
     expect(b.shelves.map((s) => s.id)).toEqual([library.shelf]);
     expect((await asOwner('GET', '/books')).items).toHaveLength(1);
@@ -130,7 +133,7 @@ describe('taking editions out of a book', () => {
     for (const work of [
       () => removeEdition(owner.ctx, library.extra),
       () => separateEdition(owner.ctx, library.extra),
-      () => moveIntoBook(owner.ctx, library.other, [library.book], 'full'),
+      () => moveIntoBook(owner.ctx, library.other, [library.book], { as: 'full' }),
     ]) {
       const [job, late] = await inTurn(() => adding(ids.owner, library.book), work);
       expect(job).toBeTypeOf('string');
@@ -164,12 +167,12 @@ describe('the files of a move', () => {
       select folder from books where id = ${library.book}::uuid`;
     const at = path.join(ctx.config.libraryDir, b!.folder);
     renameSync(at, `${at} away`);
-    const again = () => moveIntoBook(owner.ctx, library.other, [library.trashed], 'full');
+    const again = () => moveIntoBook(owner.ctx, library.other, [library.trashed], { as: 'full' });
     const stopped = moveIntoBook(
       andThen(owner.ctx, again),
       library.other,
       [library.trashed, library.book],
-      'full',
+      { as: 'full' },
     );
     await expect(stopped).rejects.toThrow('folder of a book is missing');
     renameSync(`${at} away`, at);
@@ -181,7 +184,7 @@ describe('the files of a move', () => {
     const back = async () => {
       const [e] = await ctx.sql<{ book_id: string }[]>`
         select book_id from editions where id = ${library.extra}::uuid`;
-      await moveIntoBook(owner.ctx, library.book, [e!.book_id], 'full');
+      await moveIntoBook(owner.ctx, library.book, [e!.book_id], { as: 'full' });
     };
     await separateEdition(andThen(owner.ctx, back), library.extra);
     expect(await editionsOf(library.book)).toHaveLength(3);
@@ -192,7 +195,7 @@ describe('the files of a move', () => {
     // It fails at the very end, when the files have their new names.
     await ctx.sql`create function refuse() returns trigger language plpgsql as $$ begin raise 'Not now.'; end $$`;
     await ctx.sql`create trigger refuse before delete on books for each row execute function refuse()`;
-    const moved = moveIntoBook(owner.ctx, library.other, [library.book], 'full');
+    const moved = moveIntoBook(owner.ctx, library.other, [library.book], { as: 'full' });
     await expect(moved).rejects.toThrow('Not now.');
     await ctx.sql`drop function refuse cascade`;
     await filesAreRight();
@@ -205,7 +208,7 @@ describe('the files of a move', () => {
     await asOwner('POST', `/trash/${library.trashed}/restore`);
     renameSync(at, `${at} away`);
     const move = () =>
-      moveIntoBook(owner.ctx, library.other, [library.trashed, library.book], 'full');
+      moveIntoBook(owner.ctx, library.other, [library.trashed, library.book], { as: 'full' });
     await expect(move()).rejects.toThrow('folder of a book is missing');
     renameSync(`${at} away`, at);
     // (A second name for the file of the first one.)
@@ -257,8 +260,8 @@ describe('at the same time', () => {
       return { ...owner.ctx, sql: sql as postgres.Sql };
     };
     await Promise.all([
-      moveIntoBook(slowly(), x, [a, c], 'full'),
-      moveIntoBook(slowly(), y, [b, d], 'full'),
+      moveIntoBook(slowly(), x, [a, c], { as: 'full' }),
+      moveIntoBook(slowly(), y, [b, d], { as: 'full' }),
     ]);
     expect(await editionsOf(x)).toHaveLength(5);
     expect(await editionsOf(y)).toHaveLength(3);
@@ -282,7 +285,7 @@ describe('at the same time', () => {
     await asOwner('POST', '/cards', { bookId: library.other, question: 'Why?', answer: 'So' });
     await ctx.sql`delete from decks where book_id = ${library.book}::uuid`;
     const [joined, next] = await inTurn(
-      () => moveIntoBook(owner.ctx, library.book, [library.other], 'full'),
+      () => moveIntoBook(owner.ctx, library.book, [library.other], { as: 'full' }),
       await queue(),
     );
     expect(joined).toMatchObject({ id: library.book });
@@ -291,7 +294,7 @@ describe('at the same time', () => {
 
   it('a book’s authors can be changed while it goes into another', async () => {
     const [joined, late] = await inTurn(
-      () => moveIntoBook(owner.ctx, library.other, [library.book], 'full'),
+      () => moveIntoBook(owner.ctx, library.other, [library.book], { as: 'full' }),
       () => patchBook(owner.ctx, library.book, { authors: ['Someone Else'] }),
     );
     expect(joined).toMatchObject({ id: library.other });
@@ -305,7 +308,7 @@ describe('at the same time', () => {
     await addToShelf(owner.ctx, library.shelf, ...two);
     const [taken, moved] = await inTurn(
       () => removeFromShelf(owner.ctx, library.shelf, ...two),
-      () => moveIntoBook(owner.ctx, made.id, two, 'full'),
+      () => moveIntoBook(owner.ctx, made.id, two, { as: 'full' }),
     );
     expect((taken as string[]).sort()).toEqual([...two].sort());
     expect((moved as { shelves: unknown[] }).shelves).toEqual([]);
@@ -320,7 +323,7 @@ describe('at the same time', () => {
     const two = [library.book, library.other];
     await addToShelf(owner.ctx, library.shelf, ...two);
     const [moved, taken, put] = await inTurn(
-      () => moveIntoBook(owner.ctx, made.id, two, 'full'),
+      () => moveIntoBook(owner.ctx, made.id, two, { as: 'full' }),
       () => removeFromShelf(owner.ctx, library.shelf, ...two),
       () => addToShelf(owner.ctx, library.shelf, ...two),
     );
@@ -355,7 +358,7 @@ describe('at the same time', () => {
 
     await resetWithThree();
     const [joined] = await inTurn(
-      () => moveIntoBook(owner.ctx, library.book, [library.other], 'full'),
+      () => moveIntoBook(owner.ctx, library.book, [library.other], { as: 'full' }),
       trash,
     );
     expect(joined).toMatchObject({ id: library.book });
@@ -404,7 +407,7 @@ it('a job names its book only to someone who sees it', async () => {
     (await asOther('GET', '/jobs')).items.find((j: any) => j.id === job).bookId,
   ];
   expect(new Set(await seen())).toEqual(new Set([library.book]));
-  await moveIntoBook(owner.ctx, library.other, [library.book], 'full');
+  await moveIntoBook(owner.ctx, library.other, [library.book], { as: 'full' });
   expect(new Set(await seen())).toEqual(new Set([undefined]));
   const heard = await hearing('owner', (during) => during(() => announceJob(ctx, job)));
   expect(heard.other).toHaveLength(1);

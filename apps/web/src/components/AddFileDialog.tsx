@@ -5,6 +5,7 @@ import { api, ApiError, errorMessage, queryClient } from '../lib/api';
 import { bytes } from '../lib/format';
 import { isIOS } from '../lib/ios';
 import { sendFile } from '../lib/send-file';
+import { useShareChoice } from '../lib/share-choice';
 import { BOOK_FILES, booksOf } from '../lib/upload';
 import { Dialog } from './Dialog';
 import { useSnack } from './Snackbar';
@@ -15,7 +16,9 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
   const input = useRef<HTMLInputElement>(null);
   const sending = useRef<AbortController | null>(null);
   const [files, setFiles] = useState<File[]>([]);
-  const [share, setShare] = useState(false);
+  // (Kept with the book it was made for, and dropped when other files are chosen.)
+  const tick = useShareChoice();
+  const share = tick.isFor([], book.id);
   const [fraction, setFraction] = useState<number | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,6 +36,8 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
   const choose = (chosen: File[]) => {
     if (!chosen.length) return;
     const { books, others } = booksOf(chosen);
+    // (A tick made for other files isn't for these.)
+    if (files.length) tick.clear();
     setFiles([]);
     if (others.length) return setError(`Not a kind of file Carrel knows: ${others[0].name}.`);
     if (books.length > 1)
@@ -41,6 +46,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     setFiles(books[0].files);
   };
 
+  const ownShare = !book.sharedBy && !!book.shared && share;
   const add = async () => {
     setError(null);
     setWaiting(false);
@@ -52,7 +58,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     sending.current = stop;
     try {
       done = await addFile(files, {
-        share,
+        share: !!book.sharedBy && share,
         send: async (f) => {
           const upload = await sendFile(
             f,
@@ -66,7 +72,9 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
           if (before >= total) setFraction(1);
           return upload;
         },
-        addEdition: (uploads) => api.addEdition(book.id, { files: uploads }),
+        // (On one's own shared book it's said with the file; on someone else's, it is shared after.)
+        addEdition: (uploads) =>
+          api.addEdition(book.id, { files: uploads, ...(ownShare ? { share: true } : {}) }),
         shareEdition: (id) => api.shareEdition(id, true),
         removeEdition: (id) => api.removeEdition(id),
         cancelled: () => closed.current,
@@ -87,9 +95,9 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     say(
       done.couldNotShare
         ? 'Added, but it couldn’t be shared. Only you see it.'
-        : done.shared
+        : done.shared || ownShare
           ? 'Added. Everyone here sees it.'
-          : book.sharedBy
+          : book.sharedBy || book.shared
             ? 'Added. Only you see it.'
             : 'Added.',
     );
@@ -164,14 +172,14 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
             Choose files
           </button>
         )}
-        {book.sharedBy ? (
+        {(book.sharedBy || book.shared) && (
           <label className="flex cursor-pointer items-start gap-3">
             <input
               type="checkbox"
               className="mt-1.5"
               checked={share}
               disabled={busy}
-              onChange={(e) => setShare(e.target.checked)}
+              onChange={(e) => tick.set(e.target.checked, [], book.id)}
             />
             <span>
               <span className="block text-body">Share it with everyone here</span>
@@ -180,12 +188,6 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
               </span>
             </span>
           </label>
-        ) : (
-          book.shared && (
-            <p className="text-caption text-text-muted">
-              You share this book, so everyone here will see the file.
-            </p>
-          )
         )}
         {busy && (
           <div>

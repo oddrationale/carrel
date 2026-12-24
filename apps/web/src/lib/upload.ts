@@ -152,7 +152,7 @@ async function add(s: Sending, signal: AbortSignal): Promise<Partial<Sending>> {
         state: 'added',
         bookId: book!.id,
         text: book!.joined
-          ? `Added to ${book!.title}, which you have already.`
+          ? `Added to ${book!.title}, which you have already.${book!.onlyYou ? ' Only you see the new file.' : ''}`
           : `Added ${book!.title}.`,
       };
     } catch (e) {

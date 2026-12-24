@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import {
+  type BookDetail,
   CreateDerivedRequest,
   PatchBookRequest,
   PutAlignmentRequest,
@@ -11,7 +12,7 @@ import {
   SHELF_ADD_MAX,
 } from '@carrel/shared';
 import { seeBook, seeEdition } from '../services/access.js';
-import { bookDetail, getEdition, summariesByIds } from '../services/books.js';
+import { bookDetail, getEdition, inViewersBook, summariesByIds } from '../services/books.js';
 import {
   addToShelf,
   createShelf,
@@ -436,7 +437,7 @@ export function registerWriteTools(env: ToolEnv) {
       return { scope: {}, reaches: a.spoiler_free ? null : 1, editionId: e.id };
     // A chapter of an excerpt or adaptation says nothing about where it is in the book.
     const apart =
-      !!e.extent && (await bookDetail(ctx, id)).editions.some((x) => !x.extent && !x.hidden);
+      !!e.extent && (await bookDetail(ctx, id)).editions.some((x) => !x.extent && inViewersBook(x));
     const from = findChapter(chapters, a.from_chapter ?? 1);
     const to = findChapter(chapters, a.to_chapter ?? from.index);
     if (to.index < from.index) throw badRequest('to_chapter comes before from_chapter.');
@@ -578,7 +579,8 @@ export function registerWriteTools(env: ToolEnv) {
       description:
         'Move books that are in the library on their own into the book they belong to: a workbook or course handout that goes with a book (companion, shown under Study), or the same book in another format (same_book). ' +
         'Their files, places, flashcards and notes move along, and they stop being books of their own. With same_book the book also takes their places on shelves; otherwise those are lost, and the answer says which they were. separate_edition takes a file out again with the notes made only from it, but the flashcards and other notes stay, and it’s on no shelf then. ' +
-        'When joining would change who sees a book (one is shared and the other isn’t), nothing is done until the user agreed to that.',
+        'Into a shared book, what only the user could see stays hidden from others, unless share_with_everyone. ' +
+        'When joining would change who sees a book, nothing is done until the user agreed to that.',
       input: z.object({
         book_id: bookId.describe('The book to move them into'),
         from_book_ids: z.array(uuid).min(1).max(100).describe('The books to move'),
@@ -586,6 +588,7 @@ export function registerWriteTools(env: ToolEnv) {
           .enum(['companion', 'excerpt', 'adaptation', 'same_book'])
           .default('companion')
           .describe('What they are to the book'),
+        share_with_everyone: shareWithEveryone,
         code: agreedCode,
       }),
       annotations: { ...REPLACES, idempotentHint: true },
@@ -595,23 +598,22 @@ export function registerWriteTools(env: ToolEnv) {
       for (const id of [a.book_id, ...ids]) await seeBook(ctx, id);
       const from = await summariesByIds(ctx, ids);
       let shelves: string[] = [];
-      const b = await moveIntoBook(
-        ctx,
-        a.book_id,
-        ids,
-        a.as === 'same_book' ? 'full' : a.as,
-        async (now) => {
-          const j = await askAboutJoining(now, ids, a.book_id, a.as);
+      const b = await moveIntoBook(ctx, a.book_id, ids, {
+        as: a.as === 'same_book' ? 'full' : a.as,
+        share: a.share_with_everyone,
+        check: async (now) => {
+          const j = await askAboutJoining(now, ids, a.book_id, a.as, a.share_with_everyone);
           shelves = j.shelves;
           if (j.question) mustAgree(env, 'move_into_book', a.code, j.question);
         },
-      );
+      });
       await noteChange(env, 'move_into_book', `Moved ${named(from)} into ${byline(b)}`, b.id, [
         ...which(from),
         ...shelves,
       ]);
       return [
         'Moved.',
+        ...keptFromOthers(b),
         ...shelves,
         takenOutAgain(b),
         ...b.editions.map((e) => editionLine(e, b)),
@@ -721,8 +723,6 @@ export function registerWriteTools(env: ToolEnv) {
           files: a.upload_ids,
           provenance: a.origin === 'made' ? provenanceFrom(env, a) : { madeBy: 'owner' },
           label: env.agent,
-          // (Which book it joins, and who sees that, shows only when it's added.)
-          agreed: false,
         },
       };
       if (await isBigWork(ctx, w)) {
@@ -794,7 +794,7 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Add an edition',
       description:
         'Add uploaded files to a book as a new edition: one EPUB or PDF, or the audio files of an audiobook in order. ' +
-        'The other editions stay as they are. On someone else’s book it’s the user’s, and only they see it; on a book the user shares, everyone sees it, so then nothing is added until the user agreed to that. If they start sharing the book before it’s added, it’s hidden from others at first. Large audiobooks are added in the background.',
+        'The other editions stay as they are. Only the user sees it, on their own shared book and on someone else’s. With share_with_everyone on the user’s shared book, nothing is added until they agreed that everyone here gets it. Large audiobooks are added in the background.',
       input: z.object({
         book_id: bookId,
         files: z
@@ -829,6 +829,7 @@ export function registerWriteTools(env: ToolEnv) {
           .describe('made: you made it; user_file: it’s the user’s own file, e.g. one they bought'),
         extent,
         preferred: z.boolean().optional().describe('Open this edition from now on'),
+        share_with_everyone: shareWithEveryone,
         code: agreedCode,
         ...audioProvenance,
       }),
@@ -841,8 +842,8 @@ export function registerWriteTools(env: ToolEnv) {
         {
           op: 'add_edition',
           bookId: a.book_id,
-          agreed,
           req: {
+            ...(agreed ? { share: true } : {}),
             files: a.files.map((f) => ({
               upload: f.upload_id,
               ...(f.title ? { title: f.title } : {}),
@@ -1049,15 +1050,36 @@ async function liveTitle(env: ToolEnv, id: string): Promise<string> {
   return quoted(b.title);
 }
 
+const shareWithEveryone = z
+  .boolean()
+  .default(false)
+  .describe(
+    'Only on a book the user shares, when they want everyone on this server to get what is added. Without it only the user sees that.',
+  );
+
+/** What joining left that only the user sees, on a book they share. */
+const keptFromOthers = (b: BookDetail): string[] =>
+  b.shared && b.editions.some((e) => e.hidden && !e.addedBy)
+    ? [
+        'The user shares this book. The files marked hidden are seen only by them; to show one: set_edition_sharing with to: show.',
+      ]
+    : [];
+
 /**
- * A new edition of a book that the user shares is there for everyone at once. Answers whether they agreed to that; if
- * there was nothing to ask, and they share the book before it's added, it's hidden (`hiddenAtFirst` in access.ts).
- * That is asked for each edition, and counts for the chapters it gets later too (`laterChapters`).
+ * Sharing a new edition of a book that the user shares, when they were asked to: answers whether they agreed. That is
+ * asked for each edition, and counts for the chapters it gets later too (`laterChapters`).
  */
 async function askToShareNew(
   env: ToolEnv,
-  a: { book_id: string; title?: string; files: { upload_id: string }[]; code?: string },
+  a: {
+    book_id: string;
+    title?: string;
+    files: { upload_id: string }[];
+    share_with_everyone: boolean;
+    code?: string;
+  },
 ): Promise<boolean> {
+  if (!a.share_with_everyone) return false;
   const [book] = await summariesByIds(env.ctx, [a.book_id]);
   if (!book?.shared || book.sharedBy) return false;
   const uploads = a.files.map((f) => f.upload_id);
@@ -1070,8 +1092,8 @@ async function askToShareNew(
   mustAgree(env, 'add_edition', a.code, {
     about: [book.id, uploads],
     words: [
-      `You share ${byline(book)}. ${what.join(' ')} is added to it, so everyone on this server will see that too, and can read, listen to and download it, with what is added to it later.`,
-      `You can remove it again. ${STAYS_WITH_THEM}`,
+      `You share ${byline(book)}. ${what.join(' ')} is added to it for everyone on this server to see too: they can read, listen to and download it, with what is added to it later.`,
+      `You can hide or remove it again. ${STAYS_WITH_THEM}`,
     ],
   });
   return true;

@@ -10,10 +10,13 @@ type SharedEdition = Pick<Edition, 'addedBy' | 'yours' | 'shared' | 'hidden' | '
 export const sharedLine = (book: SharedBook): string | undefined =>
   book.sharedBy ? `Shared by ${book.sharedBy.name}` : book.shared ? 'Shared by you' : undefined;
 
+/** Of a file of one's own on a shared book that others don't see: never shown, or hidden since. */
+const ONLY_YOU_SEE_IT = 'Only you see it';
+
 /** Whose a file on a shared book is, and who sees it. Nothing for what came with the book. */
 export function editionSharedLine(book: SharedBook, edition: SharedEdition): string | undefined {
   const by = edition.addedBy && `Added by ${edition.addedBy.name}`;
-  if (edition.hidden) return [by, 'You hid this from others'].filter(Boolean).join(' · ');
+  if (edition.hidden) return by ? `${by} · You hid this from others` : ONLY_YOU_SEE_IT;
   if (!edition.yours) return by;
   const who = !edition.shared
     ? 'Only you see it'
@@ -55,7 +58,7 @@ export function editionSeenBy(book: SharedBook, edition: SharedEdition): SeenBy 
 /** How a file got onto a book, where that isn't with the book itself. Who sees it is `editionSeenBy`'s to say. */
 export function editionAddedLine(book: SharedBook, edition: SharedEdition): string | undefined {
   const by = edition.addedBy && `Added by ${edition.addedBy.name}`;
-  if (edition.hidden) return [by, 'You hid this from others'].filter(Boolean).join(' · ');
+  if (edition.hidden) return by ? `${by} · You hid this from others` : ONLY_YOU_SEE_IT;
   if (!edition.yours) return by;
   return edition.hiddenByOwner
     ? `You added this · Hidden from others by ${book.sharedBy?.name ?? 'the book’s owner'}`
@@ -63,22 +66,29 @@ export function editionAddedLine(book: SharedBook, edition: SharedEdition): stri
 }
 
 export type EditionSharing = 'share' | 'keep' | 'hide' | 'show';
-/** What someone can do about who sees a file: their own on someone else's book, or someone else's on theirs. */
+/**
+ * What someone can do about who sees a file: share or keep their own on someone else's book, and hide or show any on a
+ * book they share, their own or one that was added to it.
+ */
 export function editionSharing(
   book: SharedBook,
   edition: SharedEdition,
 ): EditionSharing | undefined {
   if (edition.yours) return edition.shared ? 'keep' : 'share';
   if (edition.hidden) return 'show';
-  if (edition.addedBy && !book.sharedBy) return 'hide';
+  if (!book.sharedBy && (edition.addedBy || book.shared)) return 'hide';
   return undefined;
 }
 export const EDITION_SHARING: Record<EditionSharing, { label: string; done: string }> = {
   share: { label: 'Share with everyone here', done: 'Everyone here sees it now.' },
   keep: { label: 'Stop sharing', done: 'Only you see it now.' },
   hide: { label: 'Hide from everyone else', done: 'Hidden from everyone else.' },
-  show: { label: 'Show to everyone again', done: 'Everyone here sees it again.' },
+  show: { label: 'Show to everyone here', done: 'Everyone here sees it now.' },
 };
+
+/** In a list, of a shared book: that some of the files added to it aren't shared yet. */
+export const onlyYouLine = (files: number): string =>
+  files === 1 ? '1 file: only you see it' : `${files} files: only you see them`;
 
 /**
  * What stopping means, always in the same words: whether someone added something is theirs to know. (It is also what
@@ -87,16 +97,22 @@ export const EDITION_SHARING: Record<EditionSharing, { label: string; done: stri
 export const othersKeep = (books: number): string =>
   `What other people added to ${books === 1 ? 'it' : 'them'}, such as files, notes and cards, stays theirs, in ${books === 1 ? 'a book' : 'books'} of their own.`;
 
-/** That moving books into another changes who sees them, when it does. */
+/**
+ * That moving books into another changes who sees them, when it does. `share`: that what others couldn't see so far
+ * is to be shared with them; without it, the files that move into a shared book are hidden from them there.
+ */
 export function movedSharing(
   from: (SharedBook & { title: string })[],
   into: SharedBook & { title: string },
+  share = false,
 ): string | undefined {
   const changed = from.filter((b) => !!b.shared !== !!into.shared);
   if (!changed.length) return undefined;
   // Two books being merged often have one title: saying it twice would not tell them apart.
   const one = changed[0]!.title === into.title ? 'the other one' : `“${changed[0]!.title}”`;
   const it = changed.length === 1 ? one : `${changed.length} of these`;
+  if (into.shared && !share)
+    return `Everyone here sees “${into.title}”. Only you will see what comes from ${it}.`;
   return into.shared
     ? `Everyone here sees “${into.title}”, so they will see ${it} too.`
     : `Only you see “${into.title}”, so ${it} won’t be shared any more. ${othersKeep(changed.length)}`;

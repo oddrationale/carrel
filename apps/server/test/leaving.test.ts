@@ -150,7 +150,9 @@ async function whatStays() {
   );
   expect(nights.made).toContain('About Pip’s reading');
   expect(nights.made.join()).not.toMatch(/Pip’s (notes|thoughts)/);
-  expect(nights.pairs).toBe(2);
+  // (With the copy that is the owner's own now, hidden from others, and what is made for it.)
+  expect(nights.pairs).toBe(4);
+  expect((await finds(asThird, library.book)).pairs).toBe(2);
   expect((await finds(asThird, library.book)).files).not.toContain('Pip’s copy');
   await expect(asThird('GET', `/editions/${added.copy}`)).rejects.toThrow('404');
   expect(await audienceOfEdition(owner.ctx, added.copy)).toEqual({ people: [owner.id] });

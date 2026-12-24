@@ -10,8 +10,9 @@
  * Every book belongs to someone (`books.owner_id`), and so do places, shelves, settings, sources and what
  * needs a look. A book is private until it's shared with everyone on the server (`shared_at`, which only
  * sharing.ts sets, and only for someone in the app). Whoever sees a book can add files, notes and cards of their
- * own to it. A file is private until whoever added it shares it with everyone who sees the book; the book's owner
- * can hide a file that someone shared. Notes and flashcards, and how the cards go, are always private. A transcript
+ * own to it. A file added to a shared book is private until whoever added it shares it with everyone who sees the
+ * book: the owner's own too, which they can also hide again (`hidden_at`), as long as the book keeps something for
+ * others to open. The book's owner can hide a file that someone else shared. Notes and flashcards, and how the cards go, are always private. A transcript
  * or read-along goes with the editions it's for. That someone runs the server (`role`) says nothing about whose
  * books they see.
  *
@@ -92,7 +93,7 @@ const shared = {
   shelf: ({ sql }, s) => sql`(${sql(s)}.user_id is null)`,
 } satisfies Record<string, Rule>;
 
-/** Editions the book owns, including a hidden file inherited from someone who left. */
+/** Editions the book owns (the owner's own), hidden from others or not. */
 export const followsBook: Rule = ({ sql }, e) => sql`${sql(e)}.added_by is null`;
 
 /**
@@ -103,17 +104,34 @@ export const addedBy = (ctx: PersonCtx, bookId: string): Condition => ctx.sql`
   (select nullif(${ctx.viewer.userId}::uuid, ab.owner_id) from books ab where ab.id = ${bookId}::uuid)`;
 
 /**
- * For `editions.hidden_at` of a new edition. One that comes with the viewer's own book is there for everyone who sees
- * the book at once. When an agent adds it and they weren't asked about that (`unasked`), it's hidden until they show
- * it. Ask with the book held: it may have been shared a moment ago.
+ * For `editions.hidden_at` of a new edition: on a book the viewer shares it's hidden from others until they show it,
+ * unless they said to share it (`share`). Also a newer version that a scan brings of a file others see: they keep the
+ * one they have. Ask with the book held: it may have been shared a moment ago.
  */
-export const hiddenAtFirst = (
-  ctx: PersonCtx,
-  bookId: string,
-  unasked: boolean,
-): Condition => ctx.sql`
-  (select case when ${unasked} and ${mine.book(ctx, 'hb')} and ${shared.book(ctx, 'hb')} then now() end
+export const hiddenAtFirst = (ctx: PersonCtx, bookId: string, share: boolean): Condition => ctx.sql`
+  (select case when ${!share} and ${mine.book(ctx, 'hb')} and ${shared.book(ctx, 'hb')} then now() end
     from books hb where hb.id = ${bookId}::uuid)`;
+
+/**
+ * Editions `e` whose cover and details may go on their book: the book's own, that nothing keeps from others. Every
+ * road that fills in a book from one of its files asks this.
+ */
+export const fillsBook = ({ sql }: Pick<Ctx, 'sql'>, e: string): Condition =>
+  sql`(${sql(e)}.added_by is null and ${sql(e)}.hidden_at is null)`;
+
+// ---------------------------------------------------------------------------- what can be opened
+
+/** The ebooks the apps can open. An audiobook can be opened when it has audio. */
+const OPENABLE_EBOOKS = ['epub', 'pdf'];
+
+/** Whether the apps can open a loaded edition: what Read and Listen offer. `openable` is the same rule for queries. */
+export const canBeOpened = (e: { kind: string; format: string; files: unknown[] }): boolean =>
+  e.kind === 'ebook' ? OPENABLE_EBOOKS.includes(e.format) : e.files.length > 0;
+
+/** Editions `e` the apps can open. */
+export const openable = ({ sql }: Pick<Ctx, 'sql'>, e: string): Condition => sql`
+  (case when ${sql(e)}.kind = 'ebook' then ${sql(e)}.format = any(${OPENABLE_EBOOKS})
+    else exists (select 1 from files of_it where of_it.edition_id = ${sql(e)}.id and of_it.replaced_at is null) end)`;
 
 /** Runs the server: sources, scans, storage and backups. It says nothing about whose books someone sees. */
 const runsServer = (v: Viewer) => v.kind === 'system' || v.role === 'owner';
@@ -150,15 +168,23 @@ export const canSeeBook = (ctx: Ctx, b: string): Condition =>
 export const inLibrary = (ctx: Ctx, b: string): Condition =>
   ctx.sql`(${ctx.sql(b)}.deleted_at is null and ${canSeeBook(ctx, b)})`;
 
-const visibleWithBook: Rule = (ctx, e) =>
-  ctx.sql`(${followsBook(ctx, e)} and ${ctx.sql(e)}.hidden_at is null)`;
-
 /**
  * Editions `e` that make up a book for the viewer, **once they can see the book**: what opens by itself, what search
  * finds, and what counts as their place in it. `showsEdition` is wider.
+ *
+ * Where the query has the edition's book at hand, `book` names it: without it the book is looked up for every edition,
+ * which a long list feels.
  */
-export const partOfBook = (ctx: Ctx, e: string): Condition =>
-  ctx.sql`(${visibleWithBook(ctx, e)} or ${mine.edition(ctx, e)} or ${shared.edition(ctx, e)})`;
+export const partOfBook = (ctx: Ctx, e: string, book?: string): Condition =>
+  ctx.sql`(${fillsBook(ctx, e)} or ${mine.edition(ctx, e)} or ${shared.edition(ctx, e)} or ${ownHidden(ctx, e, book)})`;
+
+/** Editions `e` of the viewer's own book that they keep from others: part of the book for them like any other. */
+export const ownHidden = (ctx: Ctx, e: string, book?: string): Condition => ctx.sql`
+  (${ctx.sql(e)}.hidden_at is not null and ${followsBook(ctx, e)} and ${
+    book
+      ? mine.book(ctx, book)
+      : ctx.sql`exists (select 1 from books kb where kb.id = ${ctx.sql(e)}.book_id and ${mine.book(ctx, 'kb')})`
+  })`;
 
 /**
  * Editions `e` the viewer sees **of a book they can see**. Only for a query that has checked the book;
@@ -360,6 +386,69 @@ export async function changeEdition(ctx: Ctx, id: string): Promise<EditionRef> {
 }
 
 /**
+ * What is about to happen to an edition: it leaves its book, gets hidden, or gets another extent. With `hidden_again`
+ * it is hidden after being shown, to know whether showing it could be taken back.
+ */
+export type Change = 'gone' | 'hidden' | 'hidden_again' | { extent: string };
+
+/**
+ * Whether a change to an edition would take from others what they have of a shared book: the last of its own files
+ * they can open, or the last in full while the book still has one that is kept from them. Excerpts, adaptations and
+ * companions are what they have only where they see nothing in full. What others added doesn't count, since they can
+ * take that away again. A book that has nothing for them already stays as it is. Ask with the book held.
+ */
+export async function takesFromOthers(
+  ctx: Ctx,
+  editionId: string,
+  change: Change,
+): Promise<boolean> {
+  const { sql } = ctx;
+  const changed = sql`e.id = ${editionId}::uuid`;
+  const stays = change === 'gone' ? sql`not (${changed})` : sql`true`;
+  const hides = change === 'hidden' || change === 'hidden_again';
+  const before =
+    change === 'hidden_again'
+      ? sql`(e.hidden_at is null or ${changed})`
+      : sql`(e.hidden_at is null)`;
+  const shown = hides
+    ? sql`(e.hidden_at is null and not (${changed}))`
+    : sql`(e.hidden_at is null)`;
+  const extent =
+    typeof change === 'object'
+      ? sql`(case when ${changed} then ${change.extent} else e.extent end)`
+      : sql`e.extent`;
+  const [b] = await sql<{ takes: boolean }[]>`
+    with own as (
+      select ${openable(ctx, 'e')} as can, ${before} as was_shown, e.extent = 'full' as was_full,
+        ${stays} as stays, ${shown} as shown, ${extent} = 'full' as is_full
+      from editions x join books b on b.id = x.book_id and ${shared.book(ctx, 'b')}
+      join editions e on e.book_id = x.book_id and ${followsBook(ctx, 'e')}
+      where x.id = ${editionId}::uuid)
+    select coalesce(
+      (bool_or(can and was_shown) and not coalesce(bool_or(can and stays and shown), false))
+      or (bool_or(can and was_shown and was_full) and not coalesce(bool_or(can and stays and shown and is_full), false)
+        and bool_or(can and stays and is_full)), false) as takes
+    from own`;
+  return b!.takes;
+}
+
+/**
+ * Why a book can't be shared: others would find nothing of its own to open in it. Null when they would find something.
+ */
+export async function nothingToShare(
+  ctx: Ctx,
+  bookId: string,
+): Promise<'no_files' | 'all_hidden' | 'cannot_open' | null> {
+  const [b] = await ctx.sql<{ files: number; hidden: boolean; shown: boolean }[]>`
+    select count(*)::int as files,
+      coalesce(bool_or(e.hidden_at is not null and ${openable(ctx, 'e')}), false) as hidden,
+      coalesce(bool_or(e.hidden_at is null and ${openable(ctx, 'e')}), false) as shown
+    from editions e where e.book_id = ${bookId}::uuid and ${followsBook(ctx, 'e')}`;
+  if (b!.shown) return null;
+  return !b!.files ? 'no_files' : b!.hidden ? 'all_hidden' : 'cannot_open';
+}
+
+/**
  * A summary, notes, transcript or read-along (already seen by the viewer), to change or remove. A transcript or
  * read-along belongs to its audiobook, the first of its editions, so it takes being able to change that.
  */
@@ -448,7 +537,7 @@ export async function audienceOfEdition(ctx: Ctx, editionId: string): Promise<Au
       offered: boolean;
     }[]
   >`
-    select e.book_id, e.added_by, b.owner_id, ${visibleWithBook(ctx, 'e')} or ${shared.edition(ctx, 'e')} as with_book,
+    select e.book_id, e.added_by, b.owner_id, ${fillsBook(ctx, 'e')} or ${shared.edition(ctx, 'e')} as with_book,
       e.shared_at is not null as offered
     from editions e join books b on b.id = e.book_id where e.id = ${editionId}::uuid`;
   if (!e) return { people: [] };

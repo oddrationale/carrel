@@ -164,6 +164,7 @@ export {
   EDITION_SHARING,
   othersKeep,
   movedSharing,
+  onlyYouLine,
   sharingWords,
   shareMany,
   API_LEVEL,
@@ -560,8 +561,9 @@ export function createClient(opts: ClientOptions) {
     browseSources: (path?: string) => get<BrowseResponse>('/sources/browse', { path }),
     scan: (sourceId?: string) => post<ScanResponse>('/sources/scan', sourceId ? { sourceId } : {}),
     needsALook: () => get<NeedsLookResponse>('/needs-a-look'),
-    resolveNeedsALook: (id: string, action: NeedsLookActionRequest['action']) =>
-      post<OkResponse>(`/needs-a-look/${enc(id)}`, { action }),
+    /** `share`: that everyone may see what joins a shared book, which they couldn't see so far */
+    resolveNeedsALook: (id: string, action: NeedsLookActionRequest['action'], share?: boolean) =>
+      post<OkResponse>(`/needs-a-look/${enc(id)}`, { action, ...(share ? { share } : {}) }),
     jobs: (active?: boolean) => get<JobsResponse>('/jobs', active ? { active: 1 } : undefined),
 
     // Settings

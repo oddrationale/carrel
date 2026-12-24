@@ -4,7 +4,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDown, Check } from 'lucide-react';
-import type { BookFormat, BookSummary } from '@carrel/shared';
+import { onlyYouLine, type BookFormat, type BookSummary } from '@carrel/shared';
 import { BookControl } from './BookControl';
 import { useBookSelection } from './BookSelection';
 import { Cover } from './Cover';
@@ -58,6 +58,10 @@ export function BookList({ items, series }: { items: BookSummary[]; series?: boo
     </div>
   );
 }
+
+/** That a shared book has files that nobody else sees yet, such as ones a scan added. */
+const OnlyYou = ({ book }: { book: BookSummary }) =>
+  book.onlyYou ? <span className="text-caption text-text">{onlyYouLine(book.onlyYou)}</span> : null;
 
 type Columns = ReturnType<typeof useColumns>;
 
@@ -148,6 +152,7 @@ function Row({
         <span className="flex min-w-0 flex-col">
           <span className="truncate text-body">{book.title}</span>
           <span className="truncate text-caption text-text-muted">{byline(book, series)}</span>
+          <OnlyYou book={book} />
           {taken && <span className="text-caption font-medium">On this shelf</span>}
         </span>
       </span>
@@ -215,6 +220,7 @@ function ShortRow({
             </span>
           ))}
         </span>
+        <OnlyYou book={book} />
         {taken && <span className="text-caption font-medium text-text">On this shelf</span>}
       </span>
     </BookControl>

@@ -35,6 +35,7 @@ export function RemoveEditionDialog({
   busy,
   onRemove,
   onClose,
+  onStopSharing,
 }: {
   editionId: string | undefined;
   title: string;
@@ -49,6 +50,8 @@ export function RemoveEditionDialog({
   busy: boolean;
   onRemove: (mark: string) => void;
   onClose: () => void;
+  /** Offered when the file is the only one others can open in a shared book, which stays while it is shared */
+  onStopSharing?: () => void;
 }) {
   const preview = useQuery(removalPreview(unavailable ? undefined : editionId));
   const words = preview.data && effectWords(preview.data.effects);
@@ -63,7 +66,13 @@ export function RemoveEditionDialog({
           <button type="button" className="btn btn-primary" onClick={onClose} data-autofocus>
             {unavailable ? 'Close' : keep}
           </button>
-          {!unavailable && (
+          {onStopSharing &&
+          preview.error instanceof ApiError &&
+          preview.error.code === 'last_shared' ? (
+            <button type="button" className="btn" onClick={onStopSharing}>
+              Stop sharing the book…
+            </button>
+          ) : unavailable ? null : (
             <button
               type="button"
               className="btn btn-danger-outline"

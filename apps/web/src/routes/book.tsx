@@ -41,7 +41,6 @@ import {
   extentLabel,
   isAiMade,
   isReadableDerived,
-  movedSharing,
   ONLY_YOU,
   othersKeep,
   separateWords,
@@ -56,6 +55,7 @@ import {
 } from '@carrel/shared';
 import { ShelfChoices } from '../components/ShelfChoices';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
+import { useShareChoice } from '../lib/share-choice';
 import { Cover } from '../components/Cover';
 import { AddFileDialog } from '../components/AddFileDialog';
 import { BookPicker } from '../components/BookPicker';
@@ -73,8 +73,12 @@ import { SharedMark } from '../components/SharedMark';
 import { WhoSees } from '../components/WhoSees';
 import { removalError, RemoveEditionDialog } from '../components/RemoveEditionDialog';
 import { libraryHomeOptions } from '../lib/library-queries';
+import { MovedSharing } from '../components/MovedSharing';
 import { ShelfNameDialog } from './library';
 import { goesPast } from './notes';
+
+/** The server's refusal to take the last file that others can open out of a shared book. */
+const isLastShared = (e: unknown) => e instanceof ApiError && e.code === 'last_shared';
 
 function stripHtml(s: string): string {
   const doc = new DOMParser().parseFromString(s, 'text/html');
@@ -742,14 +746,23 @@ function EditionFormat({
   const added = editionAddedLine(book, edition);
   const sharing = editionSharing(book, edition);
   /** What came with a shared book, or was shared on one */
-  const seenByOthers = edition.yours ? !!edition.shared : !!book.shared;
+  const seenByOthers = edition.yours
+    ? !!edition.shared
+    : !!book.shared && !(edition.hidden && !edition.addedBy);
+  /** Why the file can't be taken from the others by itself, when the server says so: stopping is then the offer */
+  const [onlyOne, setOnlyOne] = useState<string | null>(null);
   const changeWhoSees = useMutation({
     mutationFn: (what: EditionSharing) =>
       what === 'share' || what === 'keep'
         ? api.shareEdition(edition.id, what === 'share')
         : api.hideEdition(edition.id, what === 'hide'),
     onSuccess: (_e, what) => say(EDITION_SHARING[what].done),
-    onError: (e) => say(errorMessage(e)),
+    onError: (e) =>
+      isLastShared(e)
+        ? setOnlyOne(
+            'This is the only file others can open in this book, so it can’t be hidden by itself. You can stop sharing the book instead.',
+          )
+        : say(errorMessage(e)),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
   });
   const setExtent = useMutation({
@@ -786,7 +799,11 @@ function EditionFormat({
     onError: (e) => {
       // (Closed first: a snackbar isn't drawn over a dialog.)
       setAsking(false);
-      say(errorMessage(e));
+      if (isLastShared(e))
+        setOnlyOne(
+          'This is the only file others can open in this book, so it can’t leave the book by itself. You can stop sharing the book instead.',
+        );
+      else say(errorMessage(e));
     },
   });
   const openIt = () => {
@@ -988,6 +1005,14 @@ function EditionFormat({
           )}
         </MenuButton>
       </div>
+      {onlyOne && (
+        <SharingDialog
+          books={[book]}
+          share={false}
+          note={onlyOne}
+          onClose={() => setOnlyOne(null)}
+        />
+      )}
       {asking && (
         <SeparateDialog
           book={book}
@@ -1080,6 +1105,7 @@ function RemoveBookEdition({
 }) {
   const qc = useQueryClient();
   const say = useSnack();
+  const [stopping, setStopping] = useState(false);
   const remove = useMutation({
     mutationFn: ({ e, mark }: { e: Edition; mark: string }) => api.removeEdition(e.id, mark),
     onSuccess: (_r, { e }) => {
@@ -1093,19 +1119,34 @@ function RemoveBookEdition({
     onError: () => void qc.invalidateQueries({ queryKey: ['preview'] }),
   });
   return (
-    <RemoveEditionDialog
-      editionId={edition?.id}
-      title="Remove this edition?"
-      keep="Keep it"
-      remove="Remove"
-      busy={remove.isPending}
-      problem={remove.error ? removalError(remove.error) : undefined}
-      onRemove={(mark) => edition && remove.mutate({ e: edition, mark })}
-      onClose={() => {
-        remove.reset();
-        onClose();
-      }}
-    />
+    <>
+      {stopping && (
+        <SharingDialog
+          books={[book]}
+          share={false}
+          note="This is the only file others can open in this book. Stop sharing the book, and then you can remove it."
+          onClose={() => setStopping(false)}
+        />
+      )}
+      <RemoveEditionDialog
+        onStopSharing={() => {
+          remove.reset();
+          onClose();
+          setStopping(true);
+        }}
+        editionId={edition?.id}
+        title="Remove this edition?"
+        keep="Keep it"
+        remove="Remove"
+        busy={remove.isPending}
+        problem={remove.error ? removalError(remove.error) : undefined}
+        onRemove={(mark) => edition && remove.mutate({ e: edition, mark })}
+        onClose={() => {
+          remove.reset();
+          onClose();
+        }}
+      />
+    </>
   );
 }
 
@@ -1117,15 +1158,20 @@ function StudySection({ book }: { book: BookDetail }) {
   const { companions } = splitEditions(book.editions);
   const items = (book.derived ?? []).filter(isReadableDerived);
   const [adding, setAdding] = useState(false);
+  const tick = useShareChoice();
+  const closeAdding = () => (setAdding(false), tick.clear());
   const [removing, setRemoving] = useState<Edition | null>(null);
   const qc = useQueryClient();
   const say = useSnack();
   const add = useMutation({
-    mutationFn: (picked: BookSummary[]) =>
-      api.moveIntoBook(book.id, { bookIds: picked.map((b) => b.id) }),
+    mutationFn: (picked: BookSummary[]) => {
+      const bookIds = picked.map((b) => b.id);
+      const share = !!book.shared && tick.isFor(bookIds, book.id);
+      return api.moveIntoBook(book.id, { bookIds, ...(share ? { share } : {}) });
+    },
     onSuccess: (_b, picked) => {
       if (picked.some((b) => b.id === audio.getSnapshot().book?.id)) audio.close();
-      setAdding(false);
+      closeAdding();
       void qc.invalidateQueries({ queryKey: ['library'] });
       say(
         picked.length === 1
@@ -1202,13 +1248,29 @@ function StudySection({ book }: { book: BookDetail }) {
       <RemoveBookEdition book={book} edition={removing} onClose={() => setRemoving(null)} />
       <BookPicker
         open={adding}
-        onClose={() => setAdding(false)}
+        onClose={closeAdding}
         title="Add to Study"
         note={(picked) => (
           <>
             Workbooks, guides and other books that go with this one. They move here and leave the
             list of books. You can make each a book of its own again.
-            {picked.length > 0 && <MovedSharing from={picked} into={book} />}
+            {picked.length > 0 && (
+              <MovedSharing
+                from={picked}
+                into={book}
+                share={tick.isFor(
+                  picked.map((b) => b.id),
+                  book.id,
+                )}
+                onShare={(on) =>
+                  tick.set(
+                    on,
+                    picked.map((b) => b.id),
+                    book.id,
+                  )
+                }
+              />
+            )}
           </>
         )}
         own
@@ -1220,16 +1282,6 @@ function StudySection({ book }: { book: BookDetail }) {
       />
     </section>
   );
-}
-
-/** That moving books into another changes who sees them, when it does. */
-function MovedSharing({ from, into }: { from: BookSummary[]; into: BookSummary }) {
-  const words = movedSharing(from, into);
-  return words ? (
-    <span className="mt-2 block text-text" role="status" data-testid="moved-sharing">
-      {words}
-    </span>
-  ) : null;
 }
 
 /** Move this book into another one: as something that goes with it, or as another copy of the same book. */
@@ -1244,12 +1296,18 @@ function MoveIntoDialog({
 }) {
   const [into, setInto] = useState<BookSummary | null>(null);
   const [as, setAs] = useState<'companion' | 'full'>('companion');
+  const tick = useShareChoice();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const say = useSnack();
-  const close = () => (setInto(null), onClose());
+  const close = () => (setInto(null), tick.clear(), onClose());
   const move = useMutation({
-    mutationFn: (target: BookSummary) => api.moveIntoBook(target.id, { bookIds: [book.id], as }),
+    mutationFn: (target: BookSummary) =>
+      api.moveIntoBook(target.id, {
+        bookIds: [book.id],
+        as,
+        ...(target.shared && tick.isFor([book.id], target.id) ? { share: true } : {}),
+      }),
     onSuccess: async (_b, target) => {
       if (audio.getSnapshot().book?.id === book.id) audio.close();
       close();
@@ -1328,7 +1386,12 @@ function MoveIntoDialog({
         </fieldset>
         {into && (
           <p className="mt-4 text-caption empty:hidden">
-            <MovedSharing from={[book]} into={into} />
+            <MovedSharing
+              from={[book]}
+              into={into}
+              share={tick.isFor([book.id], into.id)}
+              onShare={(on) => tick.set(on, [book.id], into.id)}
+            />
           </p>
         )}
       </Dialog>

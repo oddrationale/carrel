@@ -130,6 +130,29 @@ describe('a scan', () => {
     expect(await editions(starbuck)).toBe(2);
   });
 
+  it('keeps everything it adds to a shared book private, newer versions too', async () => {
+    put('ahab', 'sea.epub', sea);
+    await scan();
+    await app.sql`update books set shared_at = now()`;
+    const hidden = async () =>
+      (
+        await app.sql<{ hidden: boolean }[]>`
+          select e.hidden_at is not null as hidden from editions e order by e.created_at, e.id`
+      ).map((e) => e.hidden);
+    // The same file of theirs, with what it holds now: others keep the one they have.
+    put('ahab', 'sea.epub', seaAgain);
+    await scan();
+    expect(await hidden()).toEqual([false, true]);
+    // One that wasn't in the folder before.
+    put('ahab', 'other.epub', epub('The Grey Northern Ocean', 'A. Sailor', ['Wet, third.']));
+    await scan();
+    expect(await hidden()).toEqual([false, true, true]);
+    // And a newer version of that one.
+    put('ahab', 'other.epub', epub('The Grey Northern Ocean', 'A. Sailor', ['Wet, fourth.']));
+    await scan();
+    expect(await hidden()).toEqual([false, true, true, true]);
+  });
+
   it('says nothing of what someone added to a person’s book', async () => {
     put('ahab', 'sea.epub', sea);
     await scan();

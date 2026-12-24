@@ -434,7 +434,7 @@ export async function resolveNeedsLook(
   ctx: PersonCtx,
   id: string,
   action: 'merge' | 'dismiss' | 'keep_separate',
-  check?: Check,
+  { check, share }: { check?: Check; share?: boolean | undefined } = {},
 ): Promise<void> {
   const { sql } = ctx;
   const [n] = await sql<NeedsRow[]>`
@@ -446,7 +446,7 @@ export async function resolveNeedsLook(
   if (action === 'merge') {
     if (n.kind === 'uncertain_match') {
       if (!n.book_id || !n.candidate_book_id) throw badRequest('Nothing to merge.');
-      await joinBooks(ctx, n.candidate_book_id, [n.book_id], 'full', check);
+      await joinBooks(ctx, n.candidate_book_id, [n.book_id], { as: 'full', share, check });
     } else if (n.kind === 'duplicate') {
       // (The item goes with the edition.)
       if (n.edition_id)

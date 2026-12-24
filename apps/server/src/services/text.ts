@@ -8,7 +8,13 @@ import type { AppCtx, PersonCtx } from './context.js';
 import { editionInLibrary } from './access.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { inQuotes } from '../lib/names.js';
-import { choosePreferred, editionFromRow, editionsOfBook, editionsThatCount } from './books.js';
+import {
+  choosePreferred,
+  editionFromRow,
+  editionsOfBook,
+  editionsThatCount,
+  inViewersBook,
+} from './books.js';
 
 export interface TextChapter {
   index: number;
@@ -143,10 +149,10 @@ export async function readableEdition(
     from.find((e) => withText.has(e.id));
   // The full book's text comes before an excerpt or adaptation, unless the owner picked one to read.
   const picked = editions.find(
-    (e) => e.kind === 'ebook' && e.preferred && !e.hidden && withText.has(e.id),
+    (e) => e.kind === 'ebook' && e.preferred && inViewersBook(e) && withText.has(e.id),
   );
   const pick =
-    picked ?? choose(editionsThatCount(editions)) ?? choose(editions.filter((e) => !e.hidden));
+    picked ?? choose(editionsThatCount(editions)) ?? choose(editions.filter(inViewersBook));
   if (!pick)
     throw badRequest(
       'This book has no text to read here: no EPUB, and no transcript of its audiobook. ' +

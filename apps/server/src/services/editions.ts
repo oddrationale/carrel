@@ -21,6 +21,7 @@ import {
   addedBy,
   audienceOfEdition,
   changeEdition,
+  fillsBook,
   followsBook,
   hiddenAtFirst,
   holdBook,
@@ -30,12 +31,14 @@ import {
   seeBook,
   seeEdition,
   showsEdition,
+  takesFromOthers,
   within,
   type EditionRef,
 } from './access.js';
 import { movingFiles } from './file-moves.js';
 import { absInLibrary, holdBookOf, lockBookOf, lockLooks, writeBookJson } from './library.js';
 import { getUpload, stageUploads, type StoredUpload } from './uploads.js';
+import { withStoredFile } from './storage.js';
 import { forgetEdition, itemsWithEdition, remapAudioDerived } from './derived.js';
 import { begins, holdAsker, mustBeAgreed, namedBook, noteDone, type How } from './effects.js';
 import { bookDetail, getEdition, stateOfBooks, summariesByIds } from './books.js';
@@ -51,7 +54,13 @@ import type {
   StoredWasBook,
 } from '../db/schema.js';
 import { contentHashOf } from '../worker/audiobook-parts.js';
-import { insertSegments, MIME, parseUnit, writeCovers, type Parsed } from '../worker/import.js';
+import {
+  coverFromEdition,
+  insertSegments,
+  MIME,
+  parseUnit,
+  type Parsed,
+} from '../worker/import.js';
 import { ffprobe, type ProbeResult } from '../worker/media-tools.js';
 import { unreadable } from '../worker/parse.js';
 import { AUDIO_EXT, audioFormat, EBOOK_EXT, type UnitFormat } from '../worker/scan.js';
@@ -80,7 +89,7 @@ async function probeAudio(file: string, name: string): Promise<ProbeResult> {
   } catch {
     throw badRequest(`Carrel couldn’t read “${inQuotes(name)}” as audio.`, 'unreadable');
   }
-  if (!p.durationMs)
+  if (!p.durationMs || p.noAudio)
     throw badRequest(`“${inQuotes(name)}” has no audio Carrel can play.`, 'unreadable');
   return p;
 }
@@ -189,10 +198,8 @@ export async function createEdition(
   req: CreateEditionRequest,
   /** The new edition's id (a job uses its own, so a resumed job can tell it already finished) */
   editionId: string = randomUUID(),
-  /** An agent adds it, and the person wasn't asked whether others may see it: see `hiddenAtFirst` */
-  unasked = false,
 ): Promise<Edition> {
-  const { sql, config } = ctx;
+  const { sql } = ctx;
   const seen = await seeBook(ctx, bookId);
   const ups: StoredUpload[] = [];
   for (const f of req.files) ups.push(await getUpload(ctx, f.upload));
@@ -264,18 +271,17 @@ export async function createEdition(
     const title =
       req.title ??
       (kind === 'ebook' ? parsed.editionTitle : probes[0]?.tags.album?.trim() || seen.title);
-    const book = await movingFiles(ctx, async (q, moves) => {
+    await movingFiles(ctx, async (q, moves) => {
       const now = { ...ctx, sql: q };
       // The book as it is now: reading the files took a while.
       const book = await holdBook(now, bookId);
-      const [made] = await q<{ hidden: boolean }[]>`
+      await q`
         insert into editions (id, book_id, added_by, hidden_at, kind, format, title, narrators, duration_ms, size_bytes, page_count, toc, chapters, spine,
           content_hash, provenance, source_edition_id, extent)
-        values (${editionId}::uuid, ${bookId}::uuid, ${addedBy(now, bookId)}, ${hiddenAtFirst(now, bookId, unasked)}, ${kind}, ${format}, ${title}, ${narrators}, ${parsed.durationMs ?? null},
+        values (${editionId}::uuid, ${bookId}::uuid, ${addedBy(now, bookId)}, ${hiddenAtFirst(now, bookId, !!req.share)}, ${kind}, ${format}, ${title}, ${narrators}, ${parsed.durationMs ?? null},
           ${ups.reduce((n, u) => n + u.sizeBytes, 0)}, ${parsed.pageCount ?? null}, ${q.json(parsed.toc as never)},
           ${q.json(parsed.chapters as never)}, ${q.json(parsed.spine as never)}, ${contentHash}, ${q.json(provenance as never)},
-          (select e.id from editions e where e.id = ${req.sourceEditionId ?? null}::uuid and e.book_id = ${bookId}::uuid), ${extent})
-        returning hidden_at is not null as hidden`;
+          (select e.id from editions e where e.id = ${req.sourceEditionId ?? null}::uuid and e.book_id = ${bookId}::uuid), ${extent})`;
       for (const [i, file] of staged.entries()) {
         const rel = await moves.bring(file, book.folder, several, path.basename(file));
         const spec = req.files[i]!;
@@ -295,29 +301,15 @@ export async function createEdition(
       if (req.chapterAudio) await recomputeAudio(q, editionId);
       if (req.preferred)
         await chooseEdition(ctx, q, { id: editionId, book_id: bookId, kind }, true);
-      return { ...book, hidden: made!.hidden };
+      return book;
     });
 
     if (parsed.segments.length) await insertSegments(sql, editionId, parsed.segments);
-    const [had] = await sql<{ cover_path: string | null; cover_from: string | null }[]>`
-    select cover_path, cover_from from books where id = ${bookId}::uuid`;
-    const replaceArt = kind === 'ebook' && had?.cover_from === 'audiobook';
     // (The cover is the book's, so a file that someone else adds doesn't change it, nor one that others don't see.)
-    if (book.own && !book.hidden && (!had?.cover_path || replaceArt) && parsed.cover) {
-      try {
-        const names = await writeCovers(
-          ctx,
-          absInLibrary(config.libraryDir, book.folder),
-          parsed.cover,
-        );
-        if (names)
-          await sql`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_aspect = ${names.aspect},
-          cover_from = ${kind}, updated_at = now()
-          where id = ${bookId}::uuid`;
-      } catch (e) {
-        log.warn('cover extraction failed', { bookId, error: String(e) });
-      }
-    }
+    if (parsed.cover)
+      await coverFromEdition(ctx, bookId, editionId, parsed.cover, kind, true).catch((e) =>
+        log.warn('cover extraction failed', { bookId, error: String(e) }),
+      );
     await writeBookJson(ctx, bookId).catch((e) =>
       log.warn('book.json write failed', { error: String(e) }),
     );
@@ -600,6 +592,16 @@ export async function updateEdition(
   const { sql } = ctx;
   await sql.begin(async (tx) => {
     const q = tx as unknown as postgres.Sql;
+    if (req.extent !== undefined) {
+      // (With its book held, so that nothing else that others count on goes meanwhile.)
+      const now = { ...ctx, sql: q };
+      await lockBookOf(q, async () => (await changeEdition(now, editionId)).book_id);
+      if (await takesFromOthers(now, editionId, { extent: req.extent }))
+        throw conflict(
+          'Others would be left without the book itself. Stop sharing the book first, or show another file.',
+          'last_shared',
+        );
+    }
     if (req.title !== undefined)
       await q`update editions set title = ${req.title} where id = ${editionId}::uuid`;
     if (req.narrators !== undefined)
@@ -624,6 +626,63 @@ export async function isOnlyEdition(ctx: Ctx, editionId: string): Promise<boolea
     select 1 from editions e where e.id = ${editionId}::uuid and ${followsBook(ctx, 'e')} and not exists (
       select 1 from editions o where o.book_id = e.book_id and o.id <> e.id and ${followsBook(ctx, 'o')})`;
   return !!only;
+}
+
+/**
+ * A file that others see only now brings the cover it held back: when its book has none, and there's one in the file.
+ * (A cover image beside it in a source folder comes with the next scan.) Nothing fails over this.
+ */
+export async function coverFromShown(ctx: PersonCtx, editionId: string): Promise<void> {
+  try {
+    const [e] = await ctx.sql<
+      {
+        book_id: string;
+        kind: 'ebook' | 'audiobook';
+        format: UnitFormat;
+        file: string | null;
+      }[]
+    >`
+      select e.book_id, e.kind, e.format,
+        (select f.id from files f where f.edition_id = e.id and f.replaced_at is null
+          order by f.track_index, f.name limit 1) as file
+      from editions e join books b on b.id = e.book_id
+      where e.id = ${editionId}::uuid and b.cover_path is null and ${fillsBook(ctx, 'e')}`;
+    if (!e?.file) return;
+    const added = await withStoredFile(ctx, e.file, async (file) => {
+      const { cover } = await parseUnit({
+        kind: e.kind,
+        format: e.format,
+        path: file,
+        dir: path.dirname(file),
+        files: [{ path: file, size: 0, mtimeMs: 0 }],
+      });
+      return !!cover && coverFromEdition(ctx, e.book_id, editionId, cover, e.kind);
+    });
+    if (!added) return;
+    await writeBookJson(ctx, e.book_id);
+    void publish(
+      ctx.sql,
+      { type: 'library', data: { reason: 'edition_changed', bookId: e.book_id } },
+      audienceOfEdition(ctx, editionId),
+    );
+  } catch (e) {
+    log.warn('could not add the cover of a file that is shown now', {
+      editionId,
+      error: String(e),
+    });
+  }
+}
+
+/**
+ * A shared book keeps something of its own that others can open. (Stopping sharing is the person's to choose, and
+ * never done for them.)
+ */
+export async function assertStaysOpenToOthers(ctx: Ctx, editionId: string): Promise<void> {
+  if (await takesFromOthers(ctx, editionId, 'gone'))
+    throw conflict(
+      'This is the only file others can open in this book. Stop sharing the book first, or show another file.',
+      'last_shared',
+    );
 }
 
 /** Take an edition out of its book, with its files and what was made for it. Returns the book. */
@@ -754,6 +813,7 @@ export async function removeEdition(
           'This is the book’s only edition. Move the book to the trash instead.',
           'last_edition',
         );
+      await assertStaysOpenToOthers(now, editionId);
       await assertNoActiveJob(now, book);
       audience = await audienceOfEdition(now, editionId);
       effects = await effectsOfRemoving(now, editionId, book, audience);

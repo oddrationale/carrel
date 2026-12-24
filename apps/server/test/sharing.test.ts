@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { canChangeBook, canChangeEdition, othersKeep, sharingWords } from '@carrel/shared';
-import { mergeBooks } from '../src/services/move-editions.js';
+import { joinBooks } from '../src/services/move-editions.js';
 import { hideEdition, shareBook, shareEdition, stopSharingBook } from '../src/services/sharing.js';
 import {
   filesAreRight,
@@ -344,9 +344,9 @@ describe('a file on someone else’s book', () => {
         expect(await ask(as, added.draft).catch(String)).toBe(gone);
     }
     for (const as of [asOther, asThird]) await refused(hiding(as, added.audio), /^403 /);
-    // What came with the book goes with it.
+    // What came with the book goes with it: its owner can only hide it.
     await refused(sharing(asOwner, library.ebook), /^400 .*came with the book/);
-    await refused(hiding(asOwner, library.ebook), /^400 .*came with the book/);
+    await refused(hiding(asThird, library.ebook), /^403 /);
     expect(await everyRow()).toEqual(rows);
   });
 
@@ -549,7 +549,7 @@ describe('agents', () => {
     await refused(set(owner, added.audio, 'keep'), /only be changed with hide/);
 
     // What came with the book, a file that isn't shown to them, and a reader who added nothing.
-    await refused(set(owner, library.extra, 'share'), /can’t change who sees this file/);
+    await refused(set(owner, library.extra, 'share'), /only be changed with hide/);
     await refused(set(owner, added.draft, 'show'), /Edition not found/);
     await refused(set(third, added.audio, 'hide'), /can’t change who sees this file/);
 
@@ -571,21 +571,20 @@ describe('agents', () => {
     await inOnePiece();
   });
 
-  it('say beforehand when a file can’t be hidden again', async () => {
+  it('hide and show a file of the user’s own, also one that was left to them', async () => {
     // As it is after whoever added it left: the book's owner has it, still hidden (leaving.ts).
     await hideEdition(owner.ctx, added.audio, true);
     await ctx.sql`update editions set added_by = null, shared_at = null where id = ${added.audio}::uuid`;
     const show = { edition_id: added.audio, to: 'show' };
-    await refused(
-      agentSays(owner, 'set_edition_sharing', show),
-      /You can’t hide it by itself again/,
+    const hide = { edition_id: added.audio, to: 'hide' };
+    await refused(agentSays(owner, 'set_edition_sharing', show), /will see “Pip aloud”/);
+    expect(await agentAgrees(owner, 'set_edition_sharing', show)).toMatch(
+      /^Everyone here sees it now/,
     );
-    const said = await agentAgrees(owner, 'set_edition_sharing', show);
-    expect(said).toBe('Everyone here sees it now. It can’t be hidden by itself again.');
-    await refused(
-      agentSays(owner, 'set_edition_sharing', { ...show, to: 'hide' }),
-      /can’t change who sees this file by itself/,
-    );
+    await refused(agentSays(owner, 'set_edition_sharing', hide), /Only you will see “Pip aloud”/);
+    await agentAgrees(owner, 'set_edition_sharing', hide);
+    const sees = (await asThird('GET', `/books/${library.book}`)).editions.map((e: any) => e.id);
+    expect(sees).not.toContain(added.audio);
   });
 
   it('are told whose a book is, and whose the files on it', async () => {
@@ -614,14 +613,18 @@ describe('agents', () => {
 
   it('are told who will see what they add', async () => {
     let n = 0;
-    const add = async (p: typeof owner, as: As) =>
+    const add = async (p: typeof owner, as: As, share_with_everyone?: boolean) =>
       agentAgrees(p, 'add_edition', {
         book_id: library.book,
         files: [{ upload_id: await sendEpub(as, `By an agent ${++n}`) }],
         title: 'By an agent',
+        share_with_everyone,
       });
     expect(await add(other, asOther)).toContain('Only the user sees it.');
-    expect(await add(owner, asOwner)).toContain('everyone on this server sees what was added');
+    expect(await add(owner, asOwner)).toContain('As with every new file there, only they see it.');
+    expect(await add(owner, asOwner, true)).toContain(
+      'everyone on this server sees what was added',
+    );
     await share(asOwner, false, library.book);
     expect(await add(owner, asOwner)).not.toMatch(/sees/);
   });
@@ -633,8 +636,9 @@ describe('agents', () => {
       return all;
     };
     const before = await rows();
+    const all = { share_with_everyone: true };
     const move = (into: string, ...from: string[]) =>
-      agentSays(owner, 'move_into_book', { book_id: into, from_book_ids: from });
+      agentSays(owner, 'move_into_book', { book_id: into, from_book_ids: from, ...all });
     await refused(move(library.book, own), /so they will see “The Workbook” too/);
     await refused(move(own, library.book), /won’t be shared any more/);
     await refused(move(library.other, own, library.book), /won’t be shared any more/);
@@ -667,6 +671,7 @@ describe('agents', () => {
       await agentAgrees(owner, 'move_into_book', {
         book_id: library.book,
         from_book_ids: [workbook],
+        ...all,
       }),
     ).toContain('Moved.');
     const own2 = { edition_id: library.extra };
@@ -779,7 +784,7 @@ describe('agents', () => {
   it('need another yes to take an edition out once the user put it back', async () => {
     const separate = await withCode('separate_edition', { edition_id: library.extra });
     const out = /book_id: (\S+)/.exec(await agentSays(owner, 'separate_edition', separate))![1]!;
-    await mergeBooks(owner.ctx, out, library.book);
+    await joinBooks(owner.ctx, library.book, [out], { as: 'full', share: true });
     await refused(agentSays(owner, 'separate_edition', separate), /Nothing was changed: this code/);
     expect(await agentAgrees(owner, 'separate_edition', { edition_id: library.extra })).toContain(
       'Done.',
@@ -792,7 +797,12 @@ describe('agents', () => {
     await stopSharingBook(owner.ctx, library.book);
     const [, moved] = await inTurn(
       () => shareBook(owner.ctx, library.book),
-      () => agentSays(owner, 'move_into_book', { book_id: library.book, from_book_ids: [own] }),
+      () =>
+        agentSays(owner, 'move_into_book', {
+          book_id: library.book,
+          from_book_ids: [own],
+          share_with_everyone: true,
+        }),
     );
     expect(String(moved)).toMatch(/so they will see “The Workbook” too/);
     expect(await titles(asThird)).toEqual([NIGHTS]);

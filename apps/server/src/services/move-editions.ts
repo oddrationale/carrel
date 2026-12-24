@@ -12,6 +12,7 @@ import {
   audienceOfEdition,
   changeBook,
   changeEdition,
+  fillsBook,
   followsBook,
   ownBook,
   ownDerived,
@@ -26,7 +27,7 @@ import { authorSurname, coverColors, normalizeTitle, sortTitle } from '../lib/no
 import { bookDetail } from './books.js';
 import { forgetAuthors, setBookAuthors } from './catalog.js';
 import { madeFromHere } from './derived.js';
-import { assertNoActiveJob, isOnlyEdition } from './editions.js';
+import { assertNoActiveJob, assertStaysOpenToOthers, isOnlyEdition } from './editions.js';
 import { moveEditionFiles, movingFiles, type FileMoves } from './file-moves.js';
 import { keepOwn, moveItems, moveJobs, takeEditions, type Kept } from './keep-own.js';
 import {
@@ -97,6 +98,7 @@ async function moveDecks(tx: postgres.Sql, from: string, into: string) {
  * Join one book of the viewer's into another: its editions, flashcards and notes move, and the emptied book goes.
  * `as` says what its editions are to the other book when they aren't the same book ('full'). What others added to it
  * goes along and stays theirs; when they won't see the other book, they go on with it in a book of their own.
+ * When the other book is shared, files that others couldn't see before are hidden from them there, unless `share`.
  */
 export async function mergeBooks(
   ctx: PersonCtx,
@@ -105,7 +107,16 @@ export async function mergeBooks(
   as: EditionExtent = 'full',
 ): Promise<void> {
   if (fromBookId !== intoBookId)
-    await mergeAll(ctx, [fromBookId], intoBookId, as, undefined, async () => {});
+    await mergeAll(ctx, [fromBookId], intoBookId, { as }, async () => {});
+}
+
+/** How books are joined. */
+export interface Join {
+  as: EditionExtent;
+  /** Let everyone see what others couldn't see before, when the book they join is shared */
+  share?: boolean | undefined;
+  /** Once nothing else can change the books, and before anything moves. Fails when it may not. */
+  check?: Check | undefined;
 }
 
 /**
@@ -116,8 +127,7 @@ async function mergeAll<T>(
   ctx: PersonCtx,
   fromBookIds: string[],
   intoBookId: string,
-  as: EditionExtent,
-  check: Check | undefined,
+  { as, share, check }: Join,
   /** What to answer, looked up before anyone else can change the book again */
   answer: (now: PersonCtx) => Promise<T>,
 ): Promise<{ audience: Audience; answer: T }> {
@@ -140,7 +150,7 @@ async function mergeAll<T>(
     for (const id of fromBookIds) {
       // (When this one fails, those before it may be moved again right away: their new names aren't taken back then.)
       if (folders.length) moves.leaveIn(locked.get(intoBookId)!.folder);
-      const one = await mergeOne(now, moves, locked, id, intoBookId, as);
+      const one = await mergeOne(now, moves, locked, id, intoBookId, { as, share });
       folders.push(one.folder);
       kept.push(...one.kept);
     }
@@ -160,7 +170,7 @@ async function mergeOne(
   locked: Map<string, LockedBook>,
   fromBookId: string,
   intoBookId: string,
-  as: EditionExtent,
+  { as, share }: Omit<Join, 'check'>,
 ): Promise<{ folder: string; kept: Kept[] }> {
   const tx = ctx.sql;
   const from = await bookToMove(ctx, fromBookId);
@@ -174,6 +184,9 @@ async function mergeOne(
     { id: string; own: boolean; was_book: StoredWasBook | null }[]
   >`select e.id, ${followsBook(ctx, 'e')} as own, e.was_book from editions e where e.book_id = ${fromBookId}::uuid`;
   const ids = editions.map((e) => e.id);
+  // Whether others keep from seeing, in the book these join, what they couldn't see so far.
+  const keptBack =
+    !!locked.get(intoBookId)!.shared_at && !locked.get(fromBookId)!.shared_at && !share;
   await moveEditionFiles(tx, moves, ids, from.folder, into.folder);
   const derived = await tx<{ id: string }[]>`
       select id from derived_items where book_id = ${fromBookId}::uuid`;
@@ -210,14 +223,27 @@ async function mergeOne(
   ))
     await bring(rel);
 
-  // Bring the cover along when the target has none.
-  if (!into.cover_path && from.cover_path && (await bring(from.cover_path))) {
+  // Bring the cover along when the target has none. (Not one that would show others what is kept from them: files that
+  // are hidden from them don't fill a book.)
+  const [quiet] = await tx`
+    select 1 from editions e where e.id = any(${ids}::uuid[]) and ${followsBook(ctx, 'e')}
+    having count(*) > 0 and count(*) filter (where ${fillsBook(ctx, 'e')}) = 0`;
+  if (
+    !keptBack &&
+    !quiet &&
+    !into.cover_path &&
+    from.cover_path &&
+    (await bring(from.cover_path))
+  ) {
     if (from.cover_sm_path && from.cover_sm_path !== from.cover_path)
       await bring(from.cover_sm_path);
     await tx`update books set cover_path = ${from.cover_path}, cover_sm_path = ${from.cover_sm_path},
           cover_aspect = ${from.cover_aspect}, cover_from = 'merged'
         where id = ${intoBookId}::uuid`;
   }
+  if (keptBack)
+    await tx`update editions e set hidden_at = coalesce(e.hidden_at, now())
+      where e.id = any(${ids}::uuid[]) and ${followsBook(ctx, 'e')}`;
   if (as !== 'full') {
     await tx`update editions set extent = ${as} where id = any(${ids}::uuid[]) and extent = 'full'`;
     // Under Study it goes by its own title, so use the one the owner knows it by. (What others added has its own.)
@@ -253,15 +279,14 @@ export async function joinBooks<T = void>(
   ctx: PersonCtx,
   intoBookId: string,
   fromBookIds: string[],
-  as: EditionExtent,
-  check?: Check,
+  how: Join,
   answer: (now: PersonCtx) => Promise<T> = async () => undefined as T,
 ): Promise<T> {
   const ids = [...new Set(fromBookIds)];
   if (ids.includes(intoBookId)) throw badRequest('A book can’t be moved into itself.');
-  const done = await mergeAll(ctx, ids, intoBookId, as, check, answer);
+  const done = await mergeAll(ctx, ids, intoBookId, how, answer);
   void tellMoved(ctx, 'books_merged', intoBookId, done.audience);
-  log.info('books moved into another', { bookId: intoBookId, books: ids.length, as });
+  log.info('books moved into another', { bookId: intoBookId, books: ids.length, as: how.as });
   return done.answer;
 }
 
@@ -270,10 +295,9 @@ export const moveIntoBook = (
   ctx: PersonCtx,
   intoBookId: string,
   fromBookIds: string[],
-  as: EditionExtent,
-  check?: Check,
+  how: Join,
 ): Promise<BookDetail> =>
-  joinBooks(ctx, intoBookId, fromBookIds, as, check, (now) => bookDetail(now, intoBookId));
+  joinBooks(ctx, intoBookId, fromBookIds, how, (now) => bookDetail(now, intoBookId));
 
 /**
  * Make an edition a book of its own, with what it had if it was one before. It is the viewer's, and private, also
@@ -294,6 +318,7 @@ export async function separateEdition(
       throw conflict('This edition was just moved. Try again.', 'moved');
     if (await isOnlyEdition(now, editionId))
       throw conflict('This is the book’s only edition, so it’s a book already.', 'last_edition');
+    await assertStaysOpenToOthers(now, editionId);
     await assertNoActiveJob(now, book_id);
     await check?.(now);
     const audience = await audienceOfEdition(now, editionId);

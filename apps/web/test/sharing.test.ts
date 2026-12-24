@@ -4,6 +4,8 @@ import {
   editionProvenance,
   editionSharedLine,
   editionSharing,
+  movedSharing,
+  onlyYouLine,
   sharedLine,
   shareMany,
   sharingWords,
@@ -30,8 +32,9 @@ describe('what is said about a book and its files', () => {
       editionSharedLine(...a),
       editionSharing(...a),
     ];
-    // What came with the book goes with it.
-    for (const book of [theirs, own, {}]) expect(say(book, {})).toEqual([undefined, undefined]);
+    // What came with the book goes with it: its owner can hide it while they share the book.
+    for (const book of [theirs, {}]) expect(say(book, {})).toEqual([undefined, undefined]);
+    expect(say(own, {})).toEqual([undefined, 'hide']);
     expect(say(theirs, { yours: true })).toEqual(['You added this · Only you see it', 'share']);
     expect(say(theirs, { yours: true, shared: true })).toEqual([
       'You added this · Everyone here sees it',
@@ -48,8 +51,22 @@ describe('what is said about a book and its files', () => {
       'Added by Pip · You hid this from others',
       'show',
     ]);
-    // Left by someone who is gone.
-    expect(say(own, { hidden: true })).toEqual(['You hid this from others', 'show']);
+    // One of the owner's own that they haven't shared, or have hidden.
+    expect(say(own, { hidden: true })).toEqual(['Only you see it', 'show']);
+  });
+
+  test('before moving books into a shared one: that others don’t see them unless it’s said', () => {
+    const emma = { title: 'Emma', shared: true };
+    const workbook = [{ title: 'Workbook' }];
+    expect(movedSharing(workbook, emma)).toBe(
+      'Everyone here sees “Emma”. Only you will see what comes from “Workbook”.',
+    );
+    expect(movedSharing(workbook, emma, true)).toBe(
+      'Everyone here sees “Emma”, so they will see “Workbook” too.',
+    );
+    expect(movedSharing([emma], emma)).toBeUndefined();
+    expect(onlyYouLine(1)).toBe('1 file: only you see it');
+    expect(onlyYouLine(3)).toBe('3 files: only you see them');
   });
 
   test('“Added by you” is only said of what one added to one’s own book', () => {

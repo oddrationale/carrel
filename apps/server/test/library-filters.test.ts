@@ -197,15 +197,17 @@ describe('a hidden file that came from someone who left', () => {
     return id;
   }
 
-  it('gives the book no format and no read-along, for its owner or anyone else', async () => {
+  it('gives the book no format and no read-along for others, and both to its owner', async () => {
     await inherited();
-    for (const as of [asOwner, asOther]) {
-      expect(await formats(as, library.book)).toEqual(['ebook']);
-      expect(await formats(as, library.book, '&has=readalong')).toBeUndefined();
-      expect(await formats(as, library.book, '&has=audiobook')).toBeUndefined();
-      expect(await formats(as, library.book, '&lacks=readalong')).toEqual(['ebook']);
-      await agrees(as);
-    }
+    expect(await formats(asOther, library.book)).toEqual(['ebook']);
+    expect(await formats(asOther, library.book, '&has=readalong')).toBeUndefined();
+    expect(await formats(asOther, library.book, '&has=audiobook')).toBeUndefined();
+    expect(await formats(asOther, library.book, '&lacks=readalong')).toEqual(['ebook']);
+    // It is one of the owner's files now, and they can open it like any they have hidden.
+    expect(await formats(asOwner, library.book, '&has=readalong')).toContain('audiobook');
+    expect(await formats(asOwner, library.book, '&has=audiobook')).toContain('ebook');
+    expect(await formats(asOwner, library.book, '&lacks=audiobook')).toBeUndefined();
+    for (const as of [asOwner, asOther]) await agrees(as);
   });
 
   it('is named as what a file was made from only to the owner, who still sees it', async () => {

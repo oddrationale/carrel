@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds a release-signed APK of the Carrel Android app, unattended:
-#   expo prebuild (clean) -> ./gradlew assembleRelease -> dist-apk/carrel-<version>.apk
-# With `aab` as the argument it builds the app bundle for Google Play instead (bundleRelease), from the
+#   expo prebuild (clean) -> ./gradlew :app:assembleRelease -> dist-apk/carrel-<version>.apk
+# With `aab` as the argument it builds the app bundle for Google Play instead (:app:bundleRelease), from the
 # same source and signed with the same key: dist-apk/carrel-<version>.aab
 #
 # Signing: the keystore lives OUTSIDE the repo at ~/.config/carrel/carrel-release.keystore with its
@@ -14,9 +14,10 @@
 set -euo pipefail
 
 FORMAT="${1:-apk}"
+# Only the app's own task: without `:app:` every library would be packed up and checked for itself as well.
 case "$FORMAT" in
-  apk) GRADLE_TASK=assembleRelease; OUTPUT="app/build/outputs/apk/release/app-release.apk" ;;
-  aab) GRADLE_TASK=bundleRelease; OUTPUT="app/build/outputs/bundle/release/app-release.aab" ;;
+  apk) GRADLE_TASK=:app:assembleRelease; OUTPUT="app/build/outputs/apk/release/app-release.apk" ;;
+  aab) GRADLE_TASK=:app:bundleRelease; OUTPUT="app/build/outputs/bundle/release/app-release.aab" ;;
   *) echo "usage: build-apk.sh [apk|aab]" >&2; exit 1 ;;
 esac
 
@@ -95,7 +96,7 @@ grep -q '@carrel-release-signing' android/app/build.gradle || die "release signi
 
 log "gradle $GRADLE_TASK"
 cd android
-CI=1 NODE_ENV=production ./gradlew "$GRADLE_TASK" --console=plain -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+CI=1 NODE_ENV=production "$APP_DIR/scripts/gradle.sh" "$GRADLE_TASK" --console=plain -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
 
 [ -f "$OUTPUT" ] || die "no $FORMAT at android/$OUTPUT"
 

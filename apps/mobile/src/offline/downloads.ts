@@ -181,6 +181,10 @@ export function createDownloads({
   // (Whoever isn't signed in has no say in it.)
   const carrier = person === null ? null : android;
   let carried: Carried = { ids: [], isRunning: false, isWaiting: false, results: {} };
+  /** Editions that Android didn't take, or that were begun here: they need the app to stay open. */
+  const doneHere = new Set<string>();
+  /** Books that were removed, and that isn't on the phone yet: they would be back after the next start. */
+  const unremoved = new Map<string, BookRecord>();
   /** Editions of which Android said that the server has another version, since they last went well. */
   const changedAgain = new Set<string>();
   const access = closable(storage);
@@ -329,6 +333,7 @@ export function createDownloads({
     record.removed = true;
     const saved = save(record);
     unsaved.delete(id);
+    if (!saved) unremoved.set(id, record);
     if (open.has(id)) {
       const files = [...(record.trash ?? []), ...(record.cover ? [record.cover.file] : [])];
       leaving.set(id, files);
@@ -336,11 +341,18 @@ export function createDownloads({
     }
     try {
       clear(id);
+      unremoved.delete(id);
       return true;
     } catch {
       // The next start goes on with it.
       return saved;
     }
+  };
+
+  /** Once more, for what couldn't be written then. Returns whether these stay away now. */
+  const removeAgain = (record: BookRecord): boolean => {
+    unremoved.delete(record.book.id);
+    return dropBook(record);
   };
 
   /** Nothing is written for this edition any more, by whoever was at it. */
@@ -390,6 +402,7 @@ export function createDownloads({
   };
 
   const loadBook = (id: string) => {
+    if (unremoved.has(id)) return;
     lost.delete(id);
     indexes.delete(id);
     const { file } = indexOf(id);
@@ -760,8 +773,16 @@ export function createDownloads({
 
   /** In the notification, maybe while the app was closed. Returns whether that is done, and written down. */
   const isCancelled = (record: BookRecord | undefined, editionId: string): boolean => {
-    // (Its index can't be read now, or only an older one.)
-    if (!record) return !unread && !lost.size;
+    if (!record) {
+      const has = ({ book }: BookRecord) => book.editions.some((e) => e.id === editionId);
+      const removed = [...unremoved.values()].find(has);
+      if (removed) return removeAgain(removed);
+      const others = [...books.values()].find(has);
+      if (others) return !unsaved.has(others.book.id) || save(others);
+      // (Its index can't be read now.)
+      return !unread && !lost.size;
+    }
+    // (Or only an older one.)
     if (indexOf(record.book.id).file.stale) return false;
     if (record.editions[editionId]!.next) return cancel(record, editionId);
     return !unsaved.has(record.book.id) || save(record);
@@ -802,8 +823,10 @@ export function createDownloads({
         write(record);
       }
       const copy = kept.next!;
-      if (carrier && (await handOver(carrier, record, editionId, from, stop))) return;
+      if (carrier && (await handOver(carrier, record, editionId, from, stop)))
+        return void doneHere.delete(editionId);
       if (!here()) return;
+      doneHere.add(editionId);
       for (const f of copy.files!) {
         if (isWhole(record.book.id, f)) continue;
         roomFor(record.book.id, copy);
@@ -1072,6 +1095,9 @@ export function createDownloads({
     pause = RETRY_MS;
     waiting = false;
     if (access.closed) return;
+    // (Of a copy: what fails again is put back.)
+    const again = [...unremoved.values()];
+    for (const record of again) removeAgain(record);
     if (unread || lost.size) load();
     for (const [id, record] of books) {
       // (Not while it is being changed.)
@@ -1182,6 +1208,7 @@ export function createDownloads({
         carried = carrier!.state();
       }
       lost.delete(book.id);
+      unremoved.delete(book.id);
       // What it had before, it has again. The files that are still open go when they are closed, unless this needs them.
       if (!old) {
         indexOf(book.id).file.look();
@@ -1310,8 +1337,12 @@ export function createDownloads({
         return kept ? { ready: !!kept.now, bytes: 0 } : null;
       }
     },
-    /** Whether downloads go on when the app is closed. */
-    goesOn: carrier !== null,
+    /** Whether Android can download while the app is closed. */
+    inBackground: carrier !== null,
+    /** Whether everything that is on its way goes on when the app is closed now. */
+    get goesOn() {
+      return carrier !== null && ![...doneHere].some((id) => bookOf(id)?.editions[id]?.next);
+    },
     get wifiOnly() {
       return carrier?.wifiOnly ?? false;
     },

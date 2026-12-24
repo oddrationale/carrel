@@ -143,6 +143,8 @@ describe('a cancel in the notification', () => {
     };
     phone.connect(server.remote);
     await awhile();
+    phone.wake();
+    await awhile();
     expect(carrier.state().results).toEqual({ 'moby-e': 'cancelled' });
     disk.remove = remove;
     await ended(() => disk.heal());
@@ -151,6 +153,38 @@ describe('a cancel in the notification', () => {
     expect(phone.state('moby-e')).toBeNull();
     expect(carrier.state().results).toEqual({});
     expect(carrier.entries()).toEqual([]);
+  });
+
+  it('is done once there is room again, without a new start', async () => {
+    disk.full = true;
+    const remove = disk.remove.bind(disk);
+    disk.remove = () => {
+      throw new Error('remove failed: EIO');
+    };
+    carrier.fail('moby-e', 'cancelled');
+    disk.remove = remove;
+    expect(carrier.state().results).toEqual({ 'moby-e': 'cancelled' });
+    disk.heal();
+    phone.wake();
+    expect(carrier.state().results).toEqual({});
+    await ended(() => {});
+    expect(phone.state('moby-e')).toBeNull();
+  });
+
+  it('is told again too when another file of the book stays', async () => {
+    carrier.work();
+    const book = server.audiobook('moby', ['one']);
+    phone.saw(book);
+    phone.download(book, 'moby-a');
+    await handed('moby-a');
+    disk.full = true;
+    carrier.fail('moby-a', 'cancelled');
+    phone.wake();
+    expect(carrier.state().results).toEqual({ 'moby-a': 'cancelled' });
+    disk.heal();
+    phone.wake();
+    expect(carrier.state().results).toEqual({});
+    expect(phone.state('moby-e')?.ready).toBe(true);
   });
 
   it('waits until the book’s index can be read', async () => {
@@ -259,7 +293,14 @@ describe('when it can’t', () => {
   it('fetches the file here if Android doesn’t take it', async () => {
     carrier.answer = 'no';
     phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    expect(phone.goesOn).toBe(true);
+    let letGo = () => {};
+    server.hold = new Promise((r) => (letGo = r));
+    // (The app says to keep it open as long as it does this itself.)
+    await vi.waitFor(() => expect(phone.goesOn).toBe(false));
+    letGo();
     await vi.waitFor(() => expect(phone.state('moby-e')?.ready).toBe(true));
+    expect(phone.goesOn).toBe(true);
     expect(got()).toEqual(['get moby-f from 0']);
   });
 

@@ -15,7 +15,7 @@ import { useSession } from '@/session/SessionProvider';
 const KEEP_OPEN =
   'Keep Carrel open while it downloads. If it’s closed or the connection goes, the download goes on from there the next time you open Carrel.';
 
-/** While something is on its way. (Before Android 14 the app has to do it itself.) */
+/** While something is on its way. (Before Android 14, and when Android doesn't take it, the app does it itself.) */
 export const comingNote = ({ goesOn }: Downloads) =>
   goesOn
     ? 'You can close Carrel or lock the phone meanwhile. If the connection goes, the download waits for it and goes on from there.'
@@ -69,7 +69,7 @@ export function OnPhoneSheet({
   const allReady = states.every((s) => s?.ready && !s.coming);
   const download = (...these: Edition[]) => {
     for (const e of these) offline.download(book, e.id);
-    if (offline.goesOn) void askToNotify();
+    if (offline.inBackground) void askToNotify();
   };
   const missing = editions.filter((_, i) => !states[i]);
   return (

@@ -44,7 +44,7 @@ export default function DownloadsScreen() {
             </Text>
           </View>
         )}
-        {offline.goesOn ? (
+        {offline.inBackground ? (
           <View className="pt-4">
             <ListRow
               title="Only on Wi-Fi"

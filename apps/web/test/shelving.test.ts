@@ -359,6 +359,93 @@ test('the list isn’t read again by itself, and a tick for what has changed sin
   }
 }, 30_000);
 
+test('a tick that came off stays off, also when the book is changed back', async () => {
+  let renamed = false;
+  const { page, sent, close } = await open(`/?add=${OURS}`, DESKTOP, BOOKS, [], (bookId) =>
+    renamed && bookId === anchors!.id ? { title: 'Anchors aweigh' } : {},
+  );
+  try {
+    await tick(page, 'Anchors');
+    await tick(page, 'Currents');
+    await page.getByRole('button', { name: 'Add to Family reads' }).click();
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    const review = page.getByRole('dialog', { name: 'Share and add to the shelf?' });
+    await review.getByRole('button', { name: 'Tick all 2' }).click();
+    renamed = true;
+    await review.getByRole('button', { name: 'Share 2 and add 2' }).click();
+    await review.getByRole('alert').getByText('have changed since').waitFor();
+    await review.getByRole('button', { name: 'Back' }).click();
+    renamed = false;
+    // Looked at again a while later.
+    await page.evaluate(() => {
+      const then = Date.now;
+      Date.now = () => then() + 60_000;
+    });
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    await review.getByRole('button', { name: 'Share 1 and add 1' }).waitFor();
+    const box = review.getByRole('checkbox', { name: 'Anchors' });
+    await box.waitFor();
+    expect(await box.isChecked()).toBe(false);
+    expect(sent).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('when the shelf fails after sharing, it says what was shared and the shelf is tried again', async () => {
+  const { page, sent, close } = await open(`/?add=${OURS}`, PHONE);
+  try {
+    let tries = 0;
+    await page.route('**/shelves/*/books', (r) =>
+      r.request().method() === 'POST' && !tries++
+        ? r.fulfill({ status: 503, json: { error: { code: 'busy', message: 'Try later.' } } })
+        : r.fallback(),
+    );
+    await tick(page, 'Anchors');
+    await tick(page, 'Currents');
+    await page.getByRole('button', { name: 'Add to Family reads' }).click();
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    await page.getByRole('button', { name: 'Tick all 2' }).click();
+    await page.getByRole('button', { name: 'Share 2 and add 2' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add to Family reads?' });
+    await dialog.getByText('You shared 2 books: everyone here sees them now.').waitFor();
+    await dialog.getByRole('alert').getByText('Try later.').waitFor();
+    expect(await dialog.getByText('Checking what everyone').count()).toBe(0);
+    await dialog.getByRole('button', { name: 'Try the shelf again' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    expect(sent.map((s) => s.to)).toEqual(['sharing', OURS]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('a book that is gone by the time it’s shared is left out of the shelf, and that is said', async () => {
+  const { page, sent, close } = await open(`/?add=${OURS}`);
+  try {
+    await tick(page, 'Anchors');
+    await tick(page, 'Breakers');
+    await page.getByRole('button', { name: 'Add to Family reads' }).click();
+    await page.getByRole('button', { name: 'Review what to share…' }).click();
+    await page.getByRole('button', { name: 'Tick all 2' }).click();
+    await page.route('**/api/v1/preview', (r) =>
+      (r.request().postDataJSON() as { input: { bookIds: string[] } }).input.bookIds.includes(
+        breakers!.id,
+      )
+        ? r.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'Gone.' } } })
+        : r.fallback(),
+    );
+    await page.getByRole('button', { name: 'Share 2 and add 2' }).click();
+    await page.getByText('One book isn’t in your library any more.').first().waitFor();
+    await page.getByText('Added 1 book to Family reads.').waitFor();
+    expect(sent.map((s) => [s.to, s.body.bookIds])).toEqual([
+      ['sharing', [anchors!.id]],
+      [OURS, [anchors!.id]],
+    ]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
 test('adding only the shared ones shares nothing', async () => {
   const { page, sent, close } = await open(`/?add=${OURS}`);
   try {

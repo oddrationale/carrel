@@ -1,4 +1,3 @@
-import type { SetEditionHiddenEffects, SetEditionSharingEffects } from './effects.js';
 import { editionName } from './format.js';
 import type { BookDetail, BookSummary, Edition, Shelf, ShelvesResponse } from './schemas.js';
 
@@ -88,20 +87,18 @@ export const EDITION_SHARING: Record<EditionSharing, { label: string; done: stri
 };
 
 /**
- * What to say once who sees a file was changed: what is true of it now, which the server said it would be before it
- * was done. Without that, it's what the change always does.
+ * What to say once one file's sharing is changed. `hiddenBy` is who the file that came back says hides it, which may
+ * have happened since it was looked at.
  */
 export function editionSharingDone(
   what: EditionSharing,
-  effects?: SetEditionSharingEffects | SetEditionHiddenEffects,
+  hiddenBy?: string,
+  /** Who sees the book */
+  seenBy?: 'everyone' | 'you',
 ): string {
-  if (
-    effects?.operation === 'setEditionSharing' &&
-    effects.shared &&
-    effects.hiddenBy !== undefined
-  )
-    return `“${effects.hiddenBy}” sees it now. Nobody else does until they show it.`;
-  if (effects?.operation === 'setEditionHidden' && !effects.hidden && effects.seenBy === 'you')
+  if (what === 'share' && hiddenBy !== undefined)
+    return `“${hiddenBy}” sees it now. Nobody else does until they show it.`;
+  if (what === 'show' && seenBy === 'you')
     return 'It isn’t hidden any more. Others see it once you share the book.';
   return EDITION_SHARING[what].done;
 }

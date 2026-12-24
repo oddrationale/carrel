@@ -740,12 +740,12 @@ test.each([
   30_000,
 );
 
-test('sharing a file that the book’s owner hides doesn’t say that everyone sees it', async () => {
+test('sharing a file that the book’s owner has hidden meanwhile doesn’t say that everyone sees it', async () => {
   const { page, close } = await open(`/books/${id(10)}`, {
     shown: {
       ...book,
       sharedBy: sam,
-      editions: [edition(40), edition(41, { yours: true, hiddenByOwner: true, format: 'pdf' })],
+      editions: [edition(40), edition(41, { yours: true, format: 'pdf' })],
     },
   });
   try {
@@ -758,12 +758,17 @@ test('sharing a file that the book’s owner hides doesn’t say that everyone s
             operation: 'setEditionSharing',
             book: { id: id(10), title: book.title, authors: ['R. Example'] },
             edition: { id: id(41), title: book.title },
-            hiddenBy: sam.name,
             shared: true,
             already: false,
             undo: { how: 'opposite' },
           },
         },
+      }),
+    );
+    // Shared from another device since, and hidden there: the server has nothing left to do.
+    await page.route('**/api/v1/editions/*/sharing', (r) =>
+      r.fulfill({
+        json: edition(41, { yours: true, format: 'pdf', shared: true, hiddenByOwner: true }),
       }),
     );
     await page

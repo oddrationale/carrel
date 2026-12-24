@@ -769,15 +769,15 @@ function EditionFormat({
       what === 'share' || what === 'keep'
         ? api.shareEdition(edition.id, what === 'share', agreed?.mark)
         : api.hideEdition(edition.id, what === 'hide', agreed?.mark),
-    onSuccess: (_e, { what, agreed }) => {
+    onSuccess: (now, { what, agreed }) => {
       setShowing(null);
       const effects = agreed?.effects;
       say(
         editionSharingDone(
           what,
-          effects?.operation === 'setEditionSharing' || effects?.operation === 'setEditionHidden'
-            ? effects
-            : undefined,
+          // (As the file is now: its book's owner may have hidden it since it was looked at.)
+          now.hiddenByOwner ? (book.sharedBy?.name ?? 'the book’s owner') : undefined,
+          effects?.operation === 'setEditionHidden' ? effects.seenBy : undefined,
         ),
       );
     },

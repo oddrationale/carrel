@@ -53,6 +53,10 @@ export function ShelveDialog({
   const [review, setReview] = useState(false);
   /** Which are ticked, each with what was on screen then: a tick counts for that and nothing else. */
   const [ticked, setTicked] = useState(new Map<string, SharingBook>());
+  /** Those whose tick came off by itself, until the person ticks them again */
+  const [tookOff, setTookOff] = useState(new Set<string>());
+  /** That some of those chosen aren't in the library any more */
+  const [goneLine, setGoneLine] = useState('');
   // Shared from here already, when the rest didn't work.
   const [sharedNow, setSharedNow] = useState(new Set<string>());
   const [running, setRunning] = useState(false);
@@ -67,14 +71,17 @@ export function ShelveDialog({
     ...PREVIEW_QUERY,
   });
   const shown = look.data;
-  const stillTicked = (id: string) => {
-    const seen = shown?.get(id);
-    return !!seen && !seen.cannot && ticked.has(id) && sameAsSeen(seen, ticked.get(id));
-  };
-  /** Ticked for something else than it is now */
-  const unticked = own.some(
-    (b) => ticked.has(b.id) && shown?.has(b.id) && !sameAsSeen(shown.get(b.id)!, ticked.get(b.id)),
-  );
+  // A tick counts for what was on screen then. When the book is different it comes off, and stays off, also if the
+  // book is changed back.
+  const stale = [...ticked]
+    .filter(([id, then]) => shown?.has(id) && !sameAsSeen(shown.get(id)!, then))
+    .map(([id]) => id);
+  if (stale.length) {
+    setTicked(new Map([...ticked].filter(([id]) => !stale.includes(id))));
+    setTookOff(new Set([...tookOff, ...stale]));
+  }
+  const unticked = own.some((b) => tookOff.has(b.id) && !ticked.has(b.id));
+  const stillTicked = (id: string) => ticked.has(id) && !!shown?.get(id) && !shown.get(id)!.cannot;
   const titleOf = (b: BookSummary) => shown?.get(b.id)?.title ?? b.title;
   /** Those that can be ticked */
   const can = own.filter((b) => shown?.get(b.id) && !shown.get(b.id)!.cannot);
@@ -83,7 +90,8 @@ export function ShelveDialog({
   async function save(share: BookSummary[]) {
     setRunning(true);
     setError(undefined);
-    const ids = [...ready, ...share].map((b) => b.id);
+    let ids = [...ready, ...share].map((b) => b.id);
+    let lost = '';
     try {
       if (share.length) {
         const r = await shareMany(
@@ -95,6 +103,16 @@ export function ShelveDialog({
         );
         setSharedNow((before) => new Set([...before, ...r.done]));
         void queryClient.invalidateQueries({ queryKey: ['study'] });
+        // Those that aren't there any more are neither done nor left. They go on no shelf.
+        const gone = share
+          .map((b) => b.id)
+          .filter((id) => !r.done.includes(id) && !r.left.includes(id));
+        if (gone.length) {
+          lost = `${gone.length === 1 ? 'One book isn’t' : `${gone.length} books aren’t`} in your library any more.`;
+          setGoneLine(lost);
+          ids = ids.filter((id) => !gone.includes(id));
+          onGone?.(gone);
+        }
         if (changedSince(r.error)) {
           // Back at the list, which is read again.
           void look.refetch();
@@ -109,9 +127,14 @@ export function ShelveDialog({
           return;
         }
       }
+      if (!ids.length) {
+        say(lost);
+        return onClose();
+      }
       await putOnShelf(shelf.id, ids);
-      const also = share.length ? ` Everyone here sees ${share.length} more.` : '';
-      say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.${also}`);
+      const shared = share.filter((b) => ids.includes(b.id)).length;
+      const also = shared ? ` Everyone here sees ${shared} more.` : '';
+      say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.${also}${lost && ` ${lost}`}`);
       onDone();
     } catch (e) {
       const { text, gone } = await whyNotShelved(e, ids);
@@ -128,6 +151,14 @@ export function ShelveDialog({
       {error}
     </p>
   );
+  // Shared from here, and not on the shelf yet: that much is done, and the shelf can be tried again.
+  const done = sharedNow.size > 0 && (
+    <p>
+      You shared {plural(sharedNow.size, 'book')}: everyone here sees{' '}
+      {sharedNow.size === 1 ? 'it' : 'them'} now.
+    </p>
+  );
+  const again = !chosen.length && sharedNow.size > 0 && ready.length > 0;
   const close = () => !running && onClose();
 
   if (review) {
@@ -137,15 +168,22 @@ export function ShelveDialog({
         key="review"
         open
         onClose={close}
-        title="Share and add to the shelf?"
+        title={own.length ? 'Share and add to the shelf?' : `Add to ${shelf.name}?`}
         footer={
           <>
             {/* (Here, where it's in sight however far down the list one is.) */}
-            {(unticked || error === CHANGED_SINCE) && (
+            {unticked && (
               <p className="basis-full text-caption text-warning" role="alert">
-                {unticked
-                  ? 'Some of those you ticked have changed since, so they’re not ticked any more. Look again.'
-                  : error}
+                Some of those you ticked have changed since, so they’re not ticked any more. Look
+                again.
+              </p>
+            )}
+            {error && !(unticked && error === CHANGED_SINCE) && (
+              <p
+                className={`basis-full text-caption ${error === CHANGED_SINCE ? 'text-warning' : 'text-danger'}`}
+                role="alert"
+              >
+                {error}
               </p>
             )}
             <span className="flex-1" />
@@ -160,24 +198,27 @@ export function ShelveDialog({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={running || !chosen.length || look.isFetching}
+              disabled={running || (!again && (!chosen.length || look.isFetching))}
               onClick={() => void save(chosen)}
             >
               {chosen.length
                 ? `Share ${chosen.length} and add ${ready.length + chosen.length}`
-                : 'Share and add'}
+                : again
+                  ? 'Try the shelf again'
+                  : 'Share and add'}
             </button>
           </>
         }
       >
         <div className="flex flex-col gap-3 text-body">
-          {sharingWords(
-            (chosen.length ? chosen : own).map((b) => ({ title: titleOf(b) })),
-            true,
-          ).text.map((t) => (
-            <p key={t}>{t}</p>
-          ))}
-          {shown ? (
+          {done}
+          {goneLine && <p>{goneLine}</p>}
+          {own.length > 0 &&
+            sharingWords(
+              (chosen.length ? chosen : own).map((b) => ({ title: titleOf(b) })),
+              true,
+            ).text.map((t) => <p key={t}>{t}</p>)}
+          {!own.length ? null : shown ? (
             <>
               <p>Under each book is what everyone will see.</p>
               {can.length > 0 && (
@@ -185,9 +226,10 @@ export function ShelveDialog({
                   type="button"
                   className="btn btn-sm self-start"
                   disabled={running}
-                  onClick={() =>
-                    setTicked(new Map(all ? [] : can.map((b) => [b.id, shown.get(b.id)!])))
-                  }
+                  onClick={() => {
+                    setTicked(new Map(all ? [] : can.map((b) => [b.id, shown.get(b.id)!])));
+                    setTookOff(new Set());
+                  }}
                 >
                   {all ? 'Untick all' : `Tick all ${can.length}`}
                 </button>
@@ -228,6 +270,7 @@ export function ShelveDialog({
                         if (stillTicked(b.id)) next.delete(b.id);
                         else next.set(b.id, seen!);
                         setTicked(next);
+                        setTookOff(new Set([...tookOff].filter((id) => id !== b.id)));
                       }}
                     />
                     <span className="grow">
@@ -254,7 +297,6 @@ export function ShelveDialog({
               );
             })}
           </ul>
-          {error !== CHANGED_SINCE && failed}
         </div>
       </Dialog>
     );
@@ -332,6 +374,8 @@ export function ShelveDialog({
         ) : (
           <p>They are all on this shelf already.</p>
         )}
+        {done}
+        {goneLine && <p>{goneLine}</p>}
         {failed}
       </div>
     </Dialog>

@@ -1,4 +1,4 @@
-import { sharingSelection, type BookSummary, type Shelf } from '@carrel/client';
+import { booksForShelf, sharingSelection, type BookSummary, type Shelf } from '@carrel/client';
 import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useAllBooks, useLibraryHome, usePeople, useRunsServer } from '@/api/queries';
@@ -12,29 +12,40 @@ import { Text } from './Text';
 export function BookSelectionBar({
   total = 0,
   all,
+  allNote,
   shelf,
   bottom = 0,
 }: {
   total?: number;
   all?: (current: () => boolean) => Promise<BookSummary[]>;
+  allNote?: string;
   shelf?: Shelf;
   bottom?: number;
 }) {
   const selection = useBookSelection();
   return selection?.state.active ? (
-    <ActiveBar total={total} all={all} shelf={shelf} bottom={bottom} selection={selection} />
+    <ActiveBar
+      total={total}
+      all={all}
+      allNote={allNote}
+      shelf={shelf}
+      bottom={bottom}
+      selection={selection}
+    />
   ) : null;
 }
 
 function ActiveBar({
   total,
   all,
+  allNote,
   shelf,
   bottom,
   selection,
 }: {
   total: number;
   all?: (current: () => boolean) => Promise<BookSummary[]>;
+  allNote?: string;
   shelf?: Shelf;
   bottom: number;
   selection: NonNullable<ReturnType<typeof useBookSelection>>;
@@ -55,8 +66,8 @@ function ActiveBar({
       (!runsServer || (people?.people.filter((person) => !person.removedAt).length ?? 0) > 1));
   const share = sharingSelection(picked, true);
   const stop = sharingSelection(picked, false);
-  const onShelf = useAllBooks({ shelf: shelf?.id }, !!shelf && !!picked.length).data;
-  const canRemove = onShelf?.some((book) => state.books.has(book.id));
+  const onShelf = useAllBooks({ shelf: shelf?.id }, !!shelf && !!picked.length);
+  const canRemove = !!shelf && !!booksForShelf(picked, onShelf, false)?.length;
 
   async function selectAll() {
     if (!all || loadingRef.current) return;
@@ -98,6 +109,11 @@ function ActiveBar({
           />
         ) : null}
       </View>
+      {!!total && allNote && (
+        <Text variant="caption" muted className="px-2 pb-1">
+          {allNote}
+        </Text>
+      )}
       {picked.length > 0 && (
         <View className="flex-row flex-wrap gap-1 pb-2">
           {canShare && share.applicable.length ? (

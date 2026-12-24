@@ -132,7 +132,7 @@ const server = createServer(async (req, res) => {
       const offset = Number(url.searchParams.get('passageBooksOffset') ?? 0);
       const matches = bookId ? passageBooks.filter((book) => book.id === bookId) : passageBooks;
       return json({
-        books: [],
+        books: url.searchParams.get('q') === 'fiction' ? passageBooks.slice(0, 20) : [],
         passages: bookId
           ? [
               {
@@ -413,9 +413,15 @@ try {
   await selecting.getByTestId('selected-count').filter({ hasText: '44 selected' }).waitFor();
   await selecting.getByRole('button', { name: 'Deselect Passage book 1', exact: true }).click();
   await selecting.getByTestId('selected-count').filter({ hasText: '43 selected' }).waitFor();
+  await selecting.getByTestId('library-search').fill('fiction');
+  await selecting.getByRole('heading', { name: 'Books · 20 of 43', exact: true }).waitFor();
+  await selecting
+    .getByText('Select all includes books found in the text or audio.', { exact: true })
+    .waitFor();
+  await selecting.getByTestId('selected-count').filter({ hasText: '43 selected' }).waitFor();
   await selecting.keyboard.press('Escape');
   await selecting.getByTestId('selection-bar').waitFor({ state: 'hidden' });
-  assert.equal(await selecting.getByTestId('library-search').inputValue(), 'shore');
+  assert.equal(await selecting.getByTestId('library-search').inputValue(), 'fiction');
   await selecting.context().close();
 } finally {
   holdMe = undefined;

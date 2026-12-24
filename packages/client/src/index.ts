@@ -109,9 +109,12 @@ export type * from '@carrel/shared';
 export { bookListLetter } from '@carrel/shared';
 export { PASSAGE_BOOK_PAGE_SIZE } from '@carrel/shared';
 export {
+  booksForShelf,
   changeBookSelection,
   emptyBookSelection,
+  searchBooksHeading,
   searchResultIds,
+  SEARCH_SELECT_ALL_NOTE,
   sharingSelection,
 } from '@carrel/shared';
 export { loadBookPages } from './book-pages.js';
@@ -236,7 +239,12 @@ export function createClient(opts: ClientOptions) {
       // (The connection can also go while the answer comes in.)
       text = await res.text();
     } catch (e) {
-      throw new ApiError(0, 'network_error', e instanceof Error ? e.message : 'Network error', e);
+      throw new ApiError(
+        0,
+        'network_error',
+        'Your server didn’t answer. Check the connection, then try again.',
+        e,
+      );
     }
     const serverLevel = parseApiLevel(res.headers.get(API_LEVEL_HEADER));
     if (serverLevel !== undefined) opts.onServerLevel?.(serverLevel);

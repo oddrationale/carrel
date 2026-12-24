@@ -17,18 +17,24 @@ function server(status: number, body: unknown, level?: number) {
 
 describe('createClient', () => {
   it('says the connection was lost, also when that happens half way through the answer', async () => {
+    const detail =
+      'fetch failed: java.io.IOException: unexpected end of stream on http://carrel.test/';
     const half = new ReadableStream<Uint8Array>({
       start: (to) => to.enqueue(new TextEncoder().encode('{"id":"u1",')),
-      pull: (to) => to.error(new TypeError('terminated')),
+      pull: (to) => to.error(new TypeError(detail)),
     });
     for (const fetch of [
-      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => Promise.reject(new TypeError(detail)),
       () => Promise.resolve(new Response(half)),
     ]) {
       const api = createClient({ baseUrl: 'http://carrel.test/', fetch });
       const e = await api.uploadProgress('u1').catch((x) => x);
       expect(e).toBeInstanceOf(ApiError);
-      expect(e).toMatchObject({ status: 0, code: 'network_error' });
+      expect(e).toMatchObject({
+        status: 0,
+        code: 'network_error',
+        message: 'Your server didn’t answer. Check the connection, then try again.',
+      });
     }
   });
 

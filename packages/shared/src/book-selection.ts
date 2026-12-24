@@ -40,6 +40,24 @@ export function searchResultIds(result: SearchResult): Set<string> {
   ]);
 }
 
+/** Search previews show a limited group of title and author matches. */
+export function searchBooksHeading(shown: number, total: number) {
+  return total > shown ? `Books · ${shown} of ${total}` : `Books · ${shown}`;
+}
+
+export const SEARCH_SELECT_ALL_NOTE = 'Select all includes books found in the text or audio.';
+
+/** Wait for this shelf's membership, even when the list is still showing another shelf's result. */
+export function booksForShelf<T extends Pick<BookSummary, 'id'>>(
+  books: readonly T[],
+  membership: { data?: readonly Pick<BookSummary, 'id'>[]; isPlaceholderData: boolean },
+  adding: boolean,
+): T[] | undefined {
+  if (membership.isPlaceholderData || !membership.data) return undefined;
+  const existing = new Set(membership.data.map((book) => book.id));
+  return books.filter((book) => existing.has(book.id) !== adding);
+}
+
 export function sharingSelection(books: BookSummary[], share: boolean) {
   const applicable = books.filter((book) => !book.sharedBy && !!book.shared !== share);
   const remainder = books.length - applicable.length;

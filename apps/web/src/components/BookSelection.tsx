@@ -43,7 +43,9 @@ function useSelectionState() {
   useEffect(() => {
     if (!state.active) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) end();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      end();
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);

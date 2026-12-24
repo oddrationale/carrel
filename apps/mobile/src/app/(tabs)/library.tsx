@@ -2,7 +2,9 @@ import {
   ApiError,
   loadBookPages,
   PASSAGE_BOOK_PAGE_SIZE,
+  searchBooksHeading,
   searchResultIds,
+  SEARCH_SELECT_ALL_NOTE,
   type BookSummary,
   type CarrelClient,
   type Passage,
@@ -252,7 +254,15 @@ function useLibrarySearch(q: string) {
   });
 }
 
-function SearchResults({ q, result }: { q: string; result: ReturnType<typeof useLibrarySearch> }) {
+function SearchResults({
+  q,
+  result,
+  count,
+}: {
+  q: string;
+  result: ReturnType<typeof useLibrarySearch>;
+  count: number;
+}) {
   const pages = result.data?.pages;
   const data = pages?.[0];
   const groups = useMemo(() => {
@@ -308,7 +318,7 @@ function SearchResults({ q, result }: { q: string; result: ReturnType<typeof use
     <View style={{ opacity: result.isPlaceholderData ? 0.7 : 1 }}>
       {data.books.length ? (
         <>
-          <GroupLabel>{`Books · ${data.books.length}`}</GroupLabel>
+          <GroupLabel>{searchBooksHeading(data.books.length, count)}</GroupLabel>
           {data.books.map((b) => (
             <BookRow key={b.id} book={b} selectable />
           ))}
@@ -443,7 +453,7 @@ export default function LibraryScreen() {
         </View>
         {q ? (
           <>
-            <SearchResults q={q} result={result} />
+            <SearchResults q={q} result={result} count={count} />
             {matching.isError && !older ? (
               <Button
                 size="sm"
@@ -518,6 +528,7 @@ export default function LibraryScreen() {
       </LargeTitleScreen>
       <BookSelectionBar
         total={count}
+        allNote={q ? SEARCH_SELECT_ALL_NOTE : undefined}
         all={async (current) => {
           const every = () =>
             loadBookPages((offset, limit) => client.books({ offset, limit }), current);

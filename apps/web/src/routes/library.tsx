@@ -25,7 +25,12 @@ import {
   Headphones,
 } from 'lucide-react';
 import type { BookSort, BooksQuery, BookSummary, Passage } from '@carrel/shared';
-import { PASSAGE_BOOK_PAGE_SIZE, searchResultIds } from '@carrel/shared';
+import {
+  PASSAGE_BOOK_PAGE_SIZE,
+  searchBooksHeading,
+  searchResultIds,
+  SEARCH_SELECT_ALL_NOTE,
+} from '@carrel/shared';
 import { ApiError, loadBookPages } from '@carrel/client';
 import { api, errorMessage, qk } from '../lib/api';
 import { libraryHomeOptions, libraryPagesOptions } from '../lib/library-queries';
@@ -990,6 +995,7 @@ function SearchResults({ q }: { q: string }) {
   const bar = (
     <BookSelectionBar
       total={count}
+      allNote={SEARCH_SELECT_ALL_NOTE}
       all={async (current) =>
         legacyIds
           ? (await everyBook({}, current)).filter((book) => legacyIds.has(book.id))
@@ -1042,7 +1048,7 @@ function SearchResults({ q }: { q: string }) {
         <section aria-labelledby="books-h">
           <div className="flex items-center justify-between">
             <h2 id="books-h" className="group-label">
-              Books · {data.books.length}
+              {searchBooksHeading(data.books.length, count)}
             </h2>
             <SelectMenu />
           </div>

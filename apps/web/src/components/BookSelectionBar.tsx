@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
-import { sharingSelection, type BookSummary, type Shelf } from '@carrel/shared';
+import { booksForShelf, sharingSelection, type BookSummary, type Shelf } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { everyBook } from '../lib/every-book';
 import { useRunsServer } from '../lib/me';
@@ -14,26 +14,30 @@ import { useSnack } from './Snackbar';
 export function BookSelectionBar({
   total = 0,
   all,
+  allNote,
   shelf,
 }: {
   total?: number;
   all?: (current: () => boolean) => Promise<BookSummary[]>;
+  allNote?: string;
   shelf?: Shelf;
 }) {
   const selection = useBookSelection();
   return selection?.state.active ? (
-    <ActiveBar total={total} all={all} shelf={shelf} selection={selection} />
+    <ActiveBar total={total} all={all} allNote={allNote} shelf={shelf} selection={selection} />
   ) : null;
 }
 
 function ActiveBar({
   total,
   all,
+  allNote,
   shelf,
   selection,
 }: {
   total: number;
   all?: (current: () => boolean) => Promise<BookSummary[]>;
+  allNote?: string;
   shelf?: Shelf;
   selection: NonNullable<ReturnType<typeof useBookSelection>>;
 }) {
@@ -62,8 +66,8 @@ function ActiveBar({
     queryKey: qk.books({ shelf: shelf?.id, every: true }),
     queryFn: () => everyBook({ shelf: shelf!.id }),
     enabled: !!shelf && !!picked.length,
-  }).data;
-  const canRemove = onShelf?.some((book) => state.books.has(book.id));
+  });
+  const canRemove = !!booksForShelf(picked, onShelf, false)?.length;
 
   async function selectAll() {
     if (!all || loadingRef.current) return;
@@ -133,6 +137,9 @@ function ActiveBar({
           <button type="button" className="btn btn-sm" onClick={() => setShelfAction('remove')}>
             Take off this shelf…
           </button>
+        )}
+        {!!total && allNote && (
+          <p className="basis-full px-2 pb-1 text-caption text-text-muted">{allNote}</p>
         )}
       </aside>
       {ask && (

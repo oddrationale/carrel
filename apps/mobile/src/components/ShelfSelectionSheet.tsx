@@ -1,4 +1,4 @@
-import type { BookSummary, Shelf } from '@carrel/client';
+import { booksForShelf, type BookSummary, type Shelf } from '@carrel/client';
 import { useState } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
 import { useAllBooks, useInvalidateLibrary, useShelves } from '@/api/queries';
@@ -32,14 +32,11 @@ export function ShelfSelectionSheet({
   const shelves = useShelves();
   const members = useAllBooks({ shelf: shelf?.id }, !!shelf);
   const adding = !removeFrom;
-  const existing = new Set(members.data?.map((book) => book.id));
-  const applicable = members.data
-    ? books.filter((book) => (adding ? !existing.has(book.id) : existing.has(book.id)))
-    : [];
-  const remaining = applicable.filter((book) => !done.has(book.id));
+  const applicable = booksForShelf(books, members, adding);
+  const remaining = applicable?.filter((book) => !done.has(book.id)) ?? [];
 
   async function apply() {
-    if (!shelf) return;
+    if (!shelf || !remaining.length) return;
     setRunning(true);
     setError(undefined);
     const changed = new Set(done);
@@ -122,10 +119,10 @@ export function ShelfSelectionSheet({
       ) : (
         <View className="gap-2 px-6">
           <Text>
-            {members.isPending
-              ? 'Checking this shelf…'
-              : members.isError
-                ? 'Couldn’t check this shelf.'
+            {members.isError
+              ? 'Couldn’t check this shelf.'
+              : !applicable
+                ? 'Checking this shelf…'
                 : done.size > 0
                   ? `${done.size} of ${done.size + remaining.length} changed.`
                   : `${applicable.length} of ${books.length} selected. ${adding ? 'Books already on this shelf stay there.' : 'The books stay in your library.'}`}

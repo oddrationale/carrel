@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { BookSummary, Shelf } from '@carrel/shared';
+import { booksForShelf, type BookSummary, type Shelf } from '@carrel/shared';
 import { api, errorMessage, invalidateLibrary, qk } from '../lib/api';
 import { everyBook } from '../lib/every-book';
 import { plural } from '../lib/format';
@@ -30,15 +30,12 @@ export function ShelfSelectionDialog({
     enabled: !!shelf,
   });
   const adding = !removeFrom;
-  const existing = new Set(members.data?.map((book) => book.id));
-  const applicable = members.data
-    ? books.filter((book) => (adding ? !existing.has(book.id) : existing.has(book.id)))
-    : [];
-  const remaining = applicable.filter((book) => !done.has(book.id));
+  const applicable = booksForShelf(books, members, adding);
+  const remaining = applicable?.filter((book) => !done.has(book.id)) ?? [];
   const verb = adding ? 'Add' : 'Take off';
 
   async function apply() {
-    if (!shelf) return;
+    if (!shelf || !remaining.length) return;
     setRunning(true);
     setError(undefined);
     const changed = new Set(done);
@@ -115,10 +112,10 @@ export function ShelfSelectionDialog({
         ) : (
           <p>Make a shelf from Shelves first.</p>
         )
-      ) : members.isPending ? (
-        <p>Checking this shelf…</p>
       ) : members.isError ? (
         <p role="alert">{errorMessage(members.error)}</p>
+      ) : !applicable ? (
+        <p>Checking this shelf…</p>
       ) : (
         <p>
           {done.size > 0

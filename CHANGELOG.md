@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.1](https://github.com/oddrationale/carrel/compare/v0.26.0...v0.26.1) (2026-12-25)
+
+
+### Fixed
+
+* **web:** A listening place isn't lost when the tab is closed ([#378](https://github.com/oddrationale/carrel/issues/378)) ([2d47aa3](https://github.com/oddrationale/carrel/commit/2d47aa33d4910ba9abfb5d18634cd4bcb078e028))
+
 ## [0.26.0](https://github.com/oddrationale/carrel/compare/v0.25.0...v0.26.0) (2026-12-25)
 
 

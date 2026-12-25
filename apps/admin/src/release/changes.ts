@@ -16,19 +16,18 @@ export const git: Git = (...args) =>
 export interface Changes {
   /** New migrations, by number: 0018 */
   migrations: string[];
-  /** The Android app's own code, or packages it is built from */
+  /** The Android app's own code, or packages it is built from (the reader page is in one) */
   app: boolean;
   /** Names of settings that .env.example has now and didn't have before */
   settings: string[];
 }
 
-/** Everything the app's JavaScript is made of. */
-const APP = [
-  'apps/mobile',
-  'packages/client',
-  'packages/shared',
-  'packages/ui-tokens',
-  'pnpm-lock.yaml',
+/** Where the app's code is: its own folder and, as their package.json say, those of Carrel's packages in it. */
+const foldersOf = (ref: string, run: Git, dir = 'apps/mobile'): string[] => [
+  dir,
+  ...[
+    ...run('show', `${ref}:${dir}/package.json`).matchAll(/"@carrel\/([^"]+)": "workspace:/g),
+  ].flatMap((m) => foldersOf(ref, run, `packages/${m[1]}`)),
 ];
 
 const lines = (text: string) => text.split('\n').filter(Boolean);
@@ -40,7 +39,10 @@ export function changesBetween(from: string, to: string, run: Git = git): Change
   const migrations = files
     .map((f) => /^apps\/server\/drizzle\/(\d{4})_[^/]+\.sql$/.exec(f)?.[1])
     .filter((n) => n !== undefined);
-  const inApp = files.filter((f) => APP.some((p) => f === p || f.startsWith(`${p}/`)));
+  const folders = foldersOf(to, run);
+  const inApp = files.filter(
+    (f) => f === 'pnpm-lock.yaml' || folders.some((dir) => f.startsWith(`${dir}/`)),
+  );
   // Every release changes the version in here; by itself that is no reason for an update.
   const manifest = 'apps/mobile/package.json';
   const onlyVersion = () =>

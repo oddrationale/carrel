@@ -47,13 +47,15 @@ describe('what differs between two versions', () => {
   const fake =
     (files: string[], manifest = ''): Git =>
     (...args) =>
-      args[0] === 'show'
-        ? args[1]!.startsWith('new')
-          ? '# LOG_LEVEL=info\nPUBLIC_URL=x\n#NEW_THING=1'
-          : '# LOG_LEVEL=info\nPUBLIC_URL=x'
-        : args.includes('--name-only')
-          ? files.join('\n')
-          : manifest;
+      args[1]!.endsWith('package.json')
+        ? read(args[1]!.split(':')[1]!)
+        : args[0] === 'show'
+          ? args[1]!.startsWith('new')
+            ? '# LOG_LEVEL=info\nPUBLIC_URL=x\n#NEW_THING=1'
+            : '# LOG_LEVEL=info\nPUBLIC_URL=x'
+          : args.includes('--name-only')
+            ? files.join('\n')
+            : manifest;
   it('finds migrations, settings and changes to the app', () => {
     expect(
       changesBetween(
@@ -62,9 +64,21 @@ describe('what differs between two versions', () => {
         fake(['apps/server/drizzle/0018_x.sql', 'apps/server/drizzle/undo/0018.sql', 'README.md']),
       ),
     ).toEqual({ migrations: ['0018'], app: false, settings: ['NEW_THING'] });
-    expect(changesBetween('old', 'new', fake(['packages/client/src/index.ts'])).app).toBe(true);
-    expect(changesBetween('old', 'new', fake(['packages/reader/src/x.ts'])).app).toBe(false);
   });
+  it.each([
+    ['apps/mobile/src/a.tsx', true],
+    ['packages/client/src/index.ts', true],
+    // (Only the client names it.)
+    ['packages/shared/src/index.ts', true],
+    ['packages/ui-tokens/src/index.ts', true],
+    // (The app has its own copy of the reader page.)
+    ['packages/reader/src/index.ts', true],
+    ['pnpm-lock.yaml', true],
+    ['apps/web/src/a.tsx', false],
+    ['apps/server/src/index.ts', false],
+  ])('%s is in the app: %s', (file, app) =>
+    expect(changesBetween('old', 'new', fake([file])).app).toBe(app),
+  );
   it('doesn’t take the new version number for a change of the app', () => {
     const file = ['apps/mobile/package.json'];
     const version = '--- a/x\n+++ b/x\n@@ -3 +3 @@\n-  "version": "0.3.0",\n+  "version": "0.4.0",';

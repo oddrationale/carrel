@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.19.0](https://github.com/oddrationale/carrel/compare/v0.18.0...v0.19.0) (2026-12-25)
+
+
+### New
+
+* **android:** Downloads go on with the app closed, and a new icon ([#320](https://github.com/oddrationale/carrel/issues/320)) ([47d6c25](https://github.com/oddrationale/carrel/commit/47d6c25b9e0da4d9198bf1de29a39c3cad84b92f))
+* PDFs can be read and searched like other ebooks ([#321](https://github.com/oddrationale/carrel/issues/321)) ([40bf7f3](https://github.com/oddrationale/carrel/commit/40bf7f34731cbd61741e9ffdaefd045050f823a2))
+
+
+### Fixed
+
+* Agents with an old list of tools say how to refresh it ([#316](https://github.com/oddrationale/carrel/issues/316)) ([0a9dbf5](https://github.com/oddrationale/carrel/commit/0a9dbf5213efb12e82c90c205691d470a8f7004b))
+
 ## [0.18.0](https://github.com/oddrationale/carrel/compare/v0.17.1...v0.18.0) (2026-12-25)
 
 

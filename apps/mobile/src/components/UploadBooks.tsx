@@ -1,10 +1,9 @@
 import { sendingText, type Sending } from '@carrel/client';
-import { getDocumentAsync } from 'expo-document-picker';
 import { router } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
 
 import { bytes, plural } from '@/lib/format';
-import { sender, useSending, type PhoneFile } from '@/lib/uploads';
+import { CANT_OPEN, pickFiles, sender, useSending, type PhoneFile } from '@/lib/uploads';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
@@ -12,17 +11,6 @@ import { Button } from './Button';
 import { Icon } from './Icon';
 import { ProgressBar } from './ProgressBar';
 import { Text } from './Text';
-
-/** (Android knows no better kind for some, like AZW3.) */
-const TYPES = [
-  'application/epub+zip',
-  'application/pdf',
-  'application/x-mobipocket-ebook',
-  'application/vnd.amazon.ebook',
-  'application/vnd.amazon.mobi8-ebook',
-  'application/octet-stream',
-  'audio/*',
-];
 
 /** Files from this phone, or from another app: nothing is sent before they press Upload. */
 export function UploadBooks() {
@@ -32,18 +20,7 @@ export function UploadBooks() {
   const busy = sender.busy();
   const done = sending.some((s) => s.state === 'added' || s.state === 'failed');
 
-  const choose = async () => {
-    try {
-      const { assets } = await getDocumentAsync({
-        type: TYPES,
-        multiple: true,
-        copyToCacheDirectory: false,
-      });
-      if (assets) sender.choose(assets.map(({ uri, name, size = 0 }) => ({ uri, name, size })));
-    } catch {
-      snack.show('Can’t open these files. Try again.');
-    }
-  };
+  const choose = () => void pickFiles().then(sender.choose, () => snack.show(CANT_OPEN));
 
   return (
     <View className="gap-4 pt-2">
@@ -54,12 +31,7 @@ export function UploadBooks() {
             If an audiobook has several files, choose them all together. Add one such book at a
             time.
           </Text>
-          <Button
-            label="Choose files"
-            variant="primary"
-            icon="file"
-            onPress={() => void choose()}
-          />
+          <Button label="Choose files" variant="primary" icon="file" onPress={choose} />
         </View>
       )}
       {sending.length ? (

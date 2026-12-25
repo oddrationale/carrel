@@ -3,8 +3,8 @@
 
     narrate.py plan   EBOOK.json --work DIR
     narrate.py voices --service openrouter [--model MODEL]
-    narrate.py sample EBOOK.json --work DIR --service openrouter --voice Ethan,Laura --max-cost 0.10
-    narrate.py run    EBOOK.json --work DIR --service openrouter --voice Ethan --max-cost 2 [--chapters 3-5]
+    narrate.py sample EBOOK.json --work DIR --service openrouter --model MODEL --voice Ethan,Laura --max-cost 0.10
+    narrate.py run    EBOOK.json --work DIR --service openrouter --model MODEL --voice Ethan --max-cost 2 [--chapters 3-5]
     narrate.py upload --work DIR --link UPLOAD_LINK
 
 EBOOK.json is Carrel's work file for the EPUB edition (get_download_links gives the link). `plan` is
@@ -22,7 +22,9 @@ from __future__ import annotations
 import argparse
 import base64
 import concurrent.futures as futures
+import difflib
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -35,6 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import wave
+from collections import Counter
 from pathlib import Path
 
 GAP_MS = 400  # silence after each piece
@@ -182,7 +185,7 @@ HAS_WORD = re.compile(r"[^\W_]")
 class Para:
     """A paragraph as written, and as it's sent to the voice, with a map between the two."""
 
-    def __init__(self, p, says):
+    def __init__(self, p, says, aloud=None):
         self.href, self.para, self.text = p["href"], p["para"], p["text"]
         self.heading = p.get("role") == "heading" or p["text"] == p["chapter"]
         text = self.text
@@ -210,7 +213,7 @@ class Para:
         out = ["(" if c == "[" else ")" if c == "]" else c for c in out]
         keep = [k for k, c in enumerate(out) if not (c == " " and (k == 0 or out[k - 1] == " "))]
         self.speak, self.at = "".join(out[k] for k in keep).rstrip(), [at[k] for k in keep]
-        aloud = heading_aloud(self.speak) if self.heading else None
+        aloud = aloud or (heading_aloud(self.speak) if self.heading else None)
         if aloud:
             self.speak, self.at = aloud, [0] * len(aloud)
         elif HAS_WORD.search(self.speak) and not ENDS.search(self.speak):
@@ -228,27 +231,63 @@ def load_book(path):
     return book
 
 
-def sections_of(book, include=(), says=()):
+# A table that says no more than this, where a chapter starts, is its number set as a drop cap.
+CHAPTER_NUMBER = re.compile(r"(?:chapter\s+)?(\d{1,3}|[IVXLC]+)\.?", re.I)
+
+
+def chapter_numbers(paragraphs):
+    """{paragraph index: the chapter's number, or None for the rest of its table (the word “Chapter”)}."""
+    out, last = {}, None
+    kind = lambda x: (x[1]["chapter"], x[1].get("role") == "table")  # noqa: E731
+    for (chapter, table), run in itertools.groupby(enumerate(paragraphs), kind):
+        run = list(run)
+        if table and chapter != last:
+            m = CHAPTER_NUMBER.fullmatch(" ".join(p["text"] for _, p in run).strip())
+            number = m and (int(m[1]) if m[1].isdigit() else roman(m[1].upper()))
+            if number:
+                out.update({i: None for i, _ in run})
+                out[run[-1][0]] = number
+        last = chapter
+    return out
+
+
+def sections_of(book, include=(), says=(), leave_out=()):
     """The book in sections, numbered from 1 the same way every time."""
     types = {d["href"]: set(d["types"]) for d in book.get("documents") or []}
     images = {}
     for i in book.get("images") or []:
         images.setdefault((i["href"], i["para"]), []).append(i["alt"])
-    sections, last = [], None
-    for p in book["paragraphs"]:
-        skip = bool(types.get(p["href"], set()) & SKIP_TYPES) or bool(SKIP_TITLES.fullmatch(p["chapter"].strip()))
-        if (p["chapter"], skip) != last:  # a chapter can run over several files
-            last = (p["chapter"], skip)
+    drop_caps = {} if "tables" in include else chapter_numbers(book["paragraphs"])
+    sections, last, href = [], None, None
+    for i, p in enumerate(book["paragraphs"]):
+        front = bool(types.get(p["href"], set()) & SKIP_TYPES) or bool(SKIP_TITLES.fullmatch(p["chapter"].strip()))
+        if (p["chapter"], front) != last:  # a chapter can run over several files
+            last = (p["chapter"], front)
             title = p["chapter"].strip() or f"Section {len(sections) + 1}"
             sections.append(
-                {"number": len(sections) + 1, "title": title, "skip": skip, "items": [], "left": {}, "images": 0}
+                {"number": len(sections) + 1, "title": title, "front": front, "parts": [], "items": [], "left": {}, "images": 0}
             )
         s = sections[-1]
+        role, number = p.get("role"), i + 1
+        # [first paragraph, last, first words] of what --leave-out might take: each file's share of the section,
+        # and in a section without a name (“Section 1”) also what comes under each heading.
+        unnamed = re.fullmatch(r"(Section \d+)?", p["chapter"].strip())
+        if not s["parts"] or p["href"] != href or (unnamed and role == "heading"):
+            s["parts"].append([number, number, p["text"]])
+        s["parts"][-1][1], href = number, p["href"]
+        if number in leave_out:
+            s["left"]["asked"] = s["left"].get("asked", 0) + len(p["text"])
+            continue
         alts = images.get((p["href"], p["para"]), [])
         s["images"] += len(alts)
         if "images" in include:
             s["items"] += [{"say": f"Image: {a}" + ("" if ENDS.search(a) else ".")} for a in alts]
-        role = p.get("role")
+        if role == "table" and i in drop_caps:
+            if drop_caps[i]:
+                para = Para(p, says, aloud=f"Chapter {drop_caps[i]}.")
+                # Sent on its own, so the pieces after it are the same as when it was left out.
+                s["items"].append({"para": para, "say": para.speak, "alone": True})
+            continue
         if (role == "note" and "footnotes" not in include) or (role == "table" and "tables" not in include):
             s["left"][role] = s["left"].get(role, 0) + len(p["text"])
             continue
@@ -261,21 +300,27 @@ def sections_of(book, include=(), says=()):
             s["items"].append({"para": para, "say": para.speak})
     for s in sections:
         s["chars"] = sum(len(i.get("say", "")) for i in s["items"])
-        s["skip"] = s["skip"] or not s["chars"]
+        s["skip"] = s["front"] or not s["chars"]
     return sections
+
+
+def numbers(text, option):
+    """“3” or “1-4,7” as a set of numbers."""
+    out = set()
+    for part in text.split(",") if text.strip() else []:
+        m = re.fullmatch(r"\s*(\d+)(?:\s*-\s*(\d+))?\s*", part)
+        if not m:
+            raise Stop(f"{option} takes numbers such as 3 or 1-4,7, not “{part}”.")
+        out.update(range(int(m[1]), int(m[2] or m[1]) + 1))
+    return out
 
 
 def pick(sections, wanted):
     if not wanted:
         return [s for s in sections if not s["skip"]]
-    numbers = set()
-    for part in wanted.split(","):
-        m = re.fullmatch(r"\s*(\d+)(?:\s*-\s*(\d+))?\s*", part)
-        if not m:
-            raise Stop(f"--chapters takes numbers such as 3 or 1-4,7, not “{part}”.")
-        numbers.update(range(int(m[1]), int(m[2] or m[1]) + 1))
-    picked = [s for s in sections if s["number"] in numbers]
-    if len(picked) != len(numbers):
+    chosen = numbers(wanted, "--chapters")
+    picked = [s for s in sections if s["number"] in chosen]
+    if len(picked) != len(chosen):
         raise Stop(f"The book has sections 1 to {len(sections)}.")
     empty = [s for s in picked if not s["chars"]]
     if empty:
@@ -323,6 +368,8 @@ def pieces_of(section, limit, timed):
                 cur, size = {"text": part, "parts": [], "gap": GAP_MS}, length
                 pieces.append(cur)
             cur["parts"].append((len(cur["text"]) - len(part), para, a))
+        if item.get("alone"):
+            cur = None
     return pieces
 
 
@@ -628,33 +675,32 @@ def phrases(text, longest=12):
 
 
 def place(text, words):
-    """Where each timed word starts in the text that was sent."""
-    out, at = [], 0
-    for word, _, _ in words:
-        word = word.strip()
-        found = text.find(word, at, at + len(word) + 40)
-        while found > at and text[found - 1].isalnum() and word[0].isalnum():  # inside a longer word
-            found = text.find(word, found + 1, at + len(word) + 40)
-        if found < 0:  # written differently than it was sent: take the next word
-            while at < len(text) and text[at].isspace():
-                at += 1
-            found, end = at, at
-            while end < len(text) and not text[end].isspace():
-                end += 1
-        else:
-            end = found + len(word)
-        out.append(found)
-        at = end
-    return out
+    """Where each timed word starts in the text that was sent, and how much of the two is the same (0 to 1).
+    They're matched letter by letter, so apostrophes, punctuation, dashes and writing without spaces don't
+    matter. What differs, such as a number read out, lands between what's around it."""
+    sent = [(c.lower(), i) for i, c in enumerate(text) if c.isalnum()]
+    heard = [[c.lower() for c in word if c.isalnum()] for word, _, _ in words]
+    match = difflib.SequenceMatcher(None, [c for c, _ in sent], [c for w in heard for c in w], autojunk=False)
+    at = []  # for each letter heard, where it is in the text
+    for _, i1, i2, j1, j2 in match.get_opcodes():
+        at += [sent[min(len(sent) - 1, i1 + (j - j1) * (i2 - i1) // (j2 - j1))][1] for j in range(j1, j2)]
+    out, j = [], 0
+    for w in heard:
+        # A closing quote can be timed as a word of its own: it stays with the word before.
+        out.append(at[min(j, len(at) - 1)] if w and at else out[-1] if out else 0)
+        j += len(w)
+    return out, match.ratio()
 
 
 def spans_of(piece, words, length):
-    """[(Para, start, end, from ms, to ms)] in the piece's own time; start is None for a whole paragraph."""
+    """[(Para, start, end, from ms, to ms)] in the piece's own time, and how well the words match its text;
+    start is None for a whole paragraph."""
     if words is None:
-        return [(para, None, None, 0, length) for _, para, _ in piece["parts"] if para]
+        return [(para, None, None, 0, length) for _, para, _ in piece["parts"] if para], 1
     heard = {}
     parts, k = piece["parts"], 0
-    for at, (_, s, e) in zip(place(piece["text"], words), words):
+    starts, match = place(piece["text"], words)
+    for at, (_, s, e) in zip(starts, words):
         while k + 1 < len(parts) and parts[k + 1][0] <= at:
             k += 1
         begin, para, offset = parts[k]
@@ -668,7 +714,7 @@ def spans_of(piece, words, length):
             inside = [t for t in times if a <= t[0] < b]
             if inside:
                 out.append((para, a, b, min(t[1] for t in inside), max(t[2] for t in inside)))
-    return out
+    return out, match
 
 
 def build(section, pieces, recorder, work, book, total):
@@ -686,14 +732,18 @@ def build(section, pieces, recorder, work, book, total):
             f = recorder.file(piece["text"])
             saved = read_json(f)
             cost += saved["costUsd"]
-            if saved.get("problem"):
-                warnings.append((at, saved["problem"], piece["text"][:60]))
             wav = folder / f"{name}.piece.wav"
             length = to_wav(f.with_suffix(".mp3"), wav)
             with wave.open(str(wav)) as w:
                 out.writeframes(w.readframes(w.getnframes()))
             wav.unlink()
-            for para, a, b, s, e in spans_of(piece, saved["words"], length):
+            found, match = spans_of(piece, saved["words"], length)
+            problem = saved.get("problem")
+            if not problem and match < 0.8 and len(piece["text"]) >= 100:
+                problem = f"its timed words match only {match:.0%} of the text, so the highlight may be off"
+            if problem:
+                warnings.append((at, problem, piece["text"][:60]))
+            for para, a, b, s, e in found:
                 spans.append([para, a, b, at + s, at + e])
             gap = piece["gap"] if i + 1 < len(pieces) else TAIL_MS
             out.writeframes(b"\0\0" * round(44.1 * gap))
@@ -778,24 +828,48 @@ def options(a):
     include = {x.strip() for x in (a.include or "").split(",") if x.strip()}
     if include - {"tables", "footnotes", "images"}:
         raise Stop("--include takes tables, footnotes and images.")
-    return include, spoken_list(a.say) if a.say else []
+    return include, spoken_list(a.say) if a.say else [], left_out(a)
+
+
+def left_out(a):
+    """(as written, paragraph numbers) last given with --leave-out for this folder."""
+    saved = Path(a.work, "leave-out.txt")
+    if a.leave_out is not None:
+        numbers(a.leave_out, "--leave-out")  # don't keep what can't be read
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(a.leave_out, encoding="utf-8")
+    written = saved.read_text(encoding="utf-8").strip() if saved.exists() else ""
+    return written, numbers(written, "--leave-out")
+
+
+LEFT = {"table": "in tables left out", "note": "in footnotes left out", "asked": "left out with --leave-out"}
 
 
 def plan(a):
     book = load_book(a.book)
-    include, says = options(a)
-    sections = sections_of(book, include, says)
+    include, says, (written, leave_out) = options(a)
+    sections = sections_of(book, include, says, leave_out)
     picked = {s["number"] for s in pick(sections, a.chapters)}
     say(f"{book['bookTitle']} · {', '.join(book.get('authors') or [])}")
+    listed = False
     for s in sections:
-        notes = [f"{n:,} characters in {'tables' if k == 'table' else 'footnotes'} left out" for k, n in s["left"].items()]
+        notes = [f"{n:,} characters {LEFT[k]}" for k, n in s["left"].items()]
         if s["images"] and "images" not in include:
             notes.append(f"{s['images']} image description(s) left out")
         mark = " " if s["number"] in picked else "–"
         length = clock(s["chars"] / CHARS_PER_SECOND * 1000)
         say(f"{mark} {s['number']}. {s['title'][:80]} · {s['chars']:,} characters, about {length}" + "".join(f" · {n}" for n in notes))
+        if len(s["parts"]) > 1 and not s["front"]:
+            listed = True
+            for first, end, words in s["parts"]:
+                mark = "–" if all(n in leave_out for n in range(first, end + 1)) else " "
+                say(f"      {mark} ¶{first}-{end} {words[:50]}")
     if len(picked) < len(sections):
         say("Sections marked – aren't read. Name them with --chapters to read them anyway.")
+    if listed:
+        say("¶ are paragraph numbers. To leave some out, such as a list of contents inside a section: --leave-out 3-40,52")
+    if written:
+        say(f"Leaving out paragraphs {written} (remembered in this folder). --leave-out \"\" brings them back.")
     text = "".join(i.get("say", "") for s in sections if s["number"] in picked for i in s["items"])
     say(f"\nTo read: {len(picked)} section(s), {len(text):,} characters, about {clock(len(text) / CHARS_PER_SECOND * 1000)} of audio.")
     say("Estimates (prices from December 2026; `run` goes by the cost the service reports):")
@@ -840,8 +914,8 @@ def voices(a):
 
 def sample(a):
     book, work = load_book(a.book), Path(a.work)
-    include, says = options(a)
-    picked = pick(sections_of(book, include, says), a.chapters)
+    include, says, (_, leave_out) = options(a)
+    picked = pick(sections_of(book, include, says, leave_out), a.chapters)
     # A paragraph from the middle of the text, long enough to judge by.
     paras = [i["say"] for s in picked for i in s["items"] if i.get("para") and not i["para"].heading]
     middle = paras[len(paras) // 3 :] or paras
@@ -858,15 +932,34 @@ def sample(a):
         say(f"{recorder.voice_name}: {out}")
 
 
+def drop_left_out(sections, work):
+    """A chapter made earlier that --leave-out now takes all of leaves the narration. Only its list of times
+    goes: the recordings and the audio stay."""
+    sent_file = work / "uploaded.json"
+    sent = read_json(sent_file) if sent_file.exists() else {}
+    for s in sections:
+        made = work / "chapters" / f"{s['number']:03d}.json"
+        if s["chars"] or not s["left"].get("asked") or not made.exists():
+            continue
+        entry = sent.get(str(s["number"])) or {}
+        if entry.get("added") or entry.get("replaces"):
+            # The read-along has to fit the audiobook in Carrel, which still has it.
+            say(f"{s['number']}. {s['title']} is left out now, but it's in Carrel, so it still counts here. "
+                f"If you remove it there, delete {made} too.")
+        else:
+            made.unlink()
+
+
 def run(a):
     if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
         raise Stop("ffmpeg isn't installed.")
     book, work = load_book(a.book), Path(a.work)
-    include, says = options(a)
+    include, says, (written, leave_out) = options(a)
     service = Service(a)
     if a.untimed:
         service.timed = False
-    sections = sections_of(book, include, says)
+    sections = sections_of(book, include, says, leave_out)
+    drop_left_out(sections, work)
     picked = pick(sections, a.chapters)
     recorder = Recorder(service, a.voice, work, a.max_cost, a.workers)
     pieces = {s["number"]: pieces_of(s, service.limit, service.timed) for s in picked}
@@ -885,9 +978,17 @@ def run(a):
     coverage = write_read_along(book, work)
     chapters = chapters_in(work)
     say(f"\n{len(chapters)} chapter(s) in {work / 'chapters'}, {clock(sum(c['durationMs'] for c in chapters))} in all.")
-    say(f"Read-along covers {coverage:.1%} of the ebook's text ({work / 'read-along.json'}).")
+    say(f"Read-along covers {coverage:.1%} of the whole ebook's text ({work / 'read-along.json'}).")
+    left = Counter()
+    for s in sections:
+        left.update(s["left"])
+    why = [f"paragraphs {written}"] if left["asked"] else []
+    why += [name for k, name in (("table", "tables"), ("note", "footnotes")) if left[k]]
+    why += [f"“{s['title'][:40]}”" for s in sections if s["front"] and s not in picked]
+    if why:
+        say(f"Left out on purpose: {', '.join(why)}.")
     if warnings:
-        say("These recordings look wrong even after a second try. Listen to them:")
+        say("These recordings look wrong. Listen to them:")
         for s, at, problem, text in warnings:
             say(f"  {s['number']}. {s['title']} at {clock(at)}: {problem} · “{text}…”")
     say(f"Cost of these chapters: ${sum(c['costUsd'] for c in chapters):.4f}. Spent in this run: ${recorder.spent - recorder.before:.4f}.")
@@ -961,11 +1062,12 @@ def main():
             p.add_argument("--chapters", help="numbers from `plan`, such as 3-5,9 (default: those it marks to read)")
             p.add_argument("--include", help="also read: tables, footnotes, images (their descriptions)")
             p.add_argument("--say", help="file with lines of “written => spoken”")
+            p.add_argument("--leave-out", help='paragraphs from `plan` not to read, such as 3-40,52; --work remembers it')
         if name != "voices":
             p.add_argument("--work", required=True, help="folder for the recordings and chapters; keep it")
         if name in ("voices", "sample", "run"):
             p.add_argument("--service", required=True, choices=[*SERVICES, "custom"])
-            p.add_argument("--model")
+            p.add_argument("--model", required=name != "voices", help="one of those `plan` lists, or the service's own")
             p.add_argument("--base-url", help="custom: e.g. http://localhost:8880/v1 (OpenAI-style speech)")
             p.add_argument("--key-env", help="environment variable that holds the key")
             p.add_argument("--key-file", help="file that holds only the key")

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.5](https://github.com/oddrationale/carrel/compare/v0.27.4...v0.27.5) (2026-12-25)
+
+
+### Fixed
+
+* **android:** Leaving a book right after a scroll keeps that scroll ([#393](https://github.com/oddrationale/carrel/issues/393)) ([8a19556](https://github.com/oddrationale/carrel/commit/8a195567d038dd1a32c756370f64f5d5f2d2feda))
+
 ## [0.27.4](https://github.com/oddrationale/carrel/compare/v0.27.3...v0.27.4) (2026-12-25)
 
 

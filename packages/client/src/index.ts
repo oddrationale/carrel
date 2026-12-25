@@ -239,8 +239,10 @@ export {
   SHARED_IN_TRASH,
   notesLostLine,
   notesOthersLose,
+  fileLines,
+  MERGE_AS,
   mergeWords,
-  movedSharing,
+  type MergeAs,
   passwordsLine,
   passwordsOffWords,
   onlyYouLine,
@@ -727,8 +729,8 @@ export function createClient(opts: ClientOptions) {
     scan: (sourceId?: string) => post<ScanResponse>('/sources/scan', sourceId ? { sourceId } : {}),
     needsALook: () => get<NeedsLookResponse>('/needs-a-look'),
     /** `share`: that everyone may see what joins a shared book, which they couldn't see so far */
-    resolveNeedsALook: (id: string, action: NeedsLookActionRequest['action'], share?: boolean) =>
-      post<OkResponse>(`/needs-a-look/${enc(id)}`, { action, ...(share ? { share } : {}) }),
+    resolveNeedsALook: (id: string, action: NeedsLookActionRequest['action']) =>
+      post<OkResponse>(`/needs-a-look/${enc(id)}`, { action }),
     jobs: (active?: boolean) => get<JobsResponse>('/jobs', active ? { active: 1 } : undefined),
 
     // Settings

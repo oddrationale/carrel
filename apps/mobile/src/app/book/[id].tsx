@@ -730,7 +730,7 @@ export default function BookScreen() {
             <SheetAction
               disabled={away}
               icon="book"
-              label="Move into another book…"
+              label="Merge into another book…"
               onPress={() => {
                 setSheet(null);
                 router.push({ pathname: '/pick', params: { id: book.id } });

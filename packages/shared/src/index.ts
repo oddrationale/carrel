@@ -10,6 +10,7 @@ export {
   provenanceLine,
   othersProvenanceLine,
   editionName,
+  fileLines,
   extentLabel,
   matchesBook,
   splitEditions,

@@ -33,7 +33,6 @@ import {
   fileLabel,
   isAiMade,
   isReadableDerived,
-  movedSharing,
   ONLY_YOU,
   openable,
   readEdition,
@@ -43,18 +42,18 @@ import {
   splitEditions,
   studyLine,
   type BookDetail,
-  type BookSummary,
   type DerivedItem,
   type Edition,
   type SharedDerivedItem,
 } from '@carrel/shared';
 import { ShelfChoices } from '../components/ShelfChoices';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
-import { howSure, useHowSure } from '../lib/how-sure';
+import { useHowSure } from '../lib/how-sure';
 import { Cover } from '../components/Cover';
 import { AddFileDialog } from '../components/AddFileDialog';
 import { BookFiles, useOpenFile } from '../components/BookFiles';
 import { BookPicker } from '../components/BookPicker';
+import { MergeDialog } from '../components/MergeDialog';
 import { SharingDialog } from '../components/SharingDialog';
 import { MenuButton } from '../components/Menu';
 import { Dialog } from '../components/Dialog';
@@ -140,7 +139,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
   const audiobook = pickAudiobook(book, a.editionId);
 
   const [dialog, setDialog] = useState<
-    null | 'edit' | 'delete' | 'shelf' | 'move' | 'share' | 'add'
+    null | 'edit' | 'delete' | 'shelf' | 'merge' | 'share' | 'add'
   >(
     // (From the Android app, which adds files here.)
     location.hash === '#add-file' ? 'add' : null,
@@ -200,9 +199,9 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
                   <button
                     role="menuitem"
                     type="button"
-                    onClick={() => (close(), setDialog('move'))}
+                    onClick={() => (close(), setDialog('merge'))}
                   >
-                    <FolderInput size={20} strokeWidth={1.75} /> Move into another book…
+                    <FolderInput size={20} strokeWidth={1.75} /> Merge into another book…
                   </button>
                   <button
                     role="menuitem"
@@ -336,7 +335,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
       <EditDetailsDialog book={book} open={dialog === 'edit'} onClose={() => setDialog(null)} />
       <DeleteDialog book={book} open={dialog === 'delete'} onClose={() => setDialog(null)} />
       <ShelfDialog book={book} open={dialog === 'shelf'} onClose={() => setDialog(null)} />
-      {dialog === 'move' && <MoveIntoDialog book={book} onClose={() => setDialog(null)} />}
+      {dialog === 'merge' && <MergeInto book={book} onClose={() => setDialog(null)} />}
       {dialog === 'add' && <AddFileDialog book={book} onClose={() => setDialog(null)} />}
       {files && (
         <BookFiles
@@ -667,88 +666,27 @@ function StudyRow({
   );
 }
 
-/** Move this book into another one: as something that goes with it, or as another copy of the same book. */
-function MoveIntoDialog({ book, onClose }: { book: BookDetail; onClose: () => void }) {
-  const [into, setInto] = useState<BookSummary | null>(null);
-  const [as, setAs] = useState<'companion' | 'full'>('companion');
+/** Merge this book into another one, which is chosen first. */
+function MergeInto({ book, onClose }: { book: BookDetail; onClose: () => void }) {
+  const [into, setInto] = useState<string>();
   const navigate = useNavigate();
-  const qc = useQueryClient();
-  const say = useSnack();
-  const move = useMutation({
-    mutationFn: (target: BookSummary) =>
-      howSure.change([target.id, book.id], () =>
-        api.moveIntoBook(target.id, { bookIds: [book.id], as }),
-      ),
-    onSuccess: async (_b, target) => {
-      if (audio.getSnapshot().book?.id === book.id) audio.close();
-      onClose();
+  return into ? (
+    <MergeDialog
+      fromId={book.id}
+      intoId={into}
+      as="companion"
       // This page is of a book that isn't one any more.
-      await navigate({ to: '/books/$bookId', params: { bookId: target.id }, replace: true });
-      qc.removeQueries({ queryKey: qk.book(book.id) });
-      say(`Moved into “${target.title}”.`);
-    },
-    onError: (e) => (onClose(), say(errorMessage(e))),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
-  });
-  if (!into)
-    return (
-      <BookPicker
-        onClose={onClose}
-        title="Move into another book"
-        without={book.id}
-        authors={book.authors}
-        onPick={setInto}
-      />
-    );
-  return (
-    <Dialog
-      open
+      onMerged={() => navigate({ to: '/books/$bookId', params: { bookId: into }, replace: true })}
+      onClose={() => setInto(undefined)}
+    />
+  ) : (
+    <BookPicker
       onClose={onClose}
-      title={`Move into “${into.title}”?`}
-      footer={
-        <>
-          <button type="button" className="btn btn-text" onClick={() => setInto(null)}>
-            Choose another
-          </button>
-          <span className="flex-1" />
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => move.mutate(into)}
-            disabled={move.isPending}
-          >
-            {move.isPending && <Spinner className="!h-4 !w-4" label="" />} Move
-          </button>
-        </>
-      }
-    >
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-2 text-body">Add “{book.title}” as:</legend>
-        {(
-          [
-            ['companion', 'A workbook or guide', 'Shown under Study.'],
-            ['full', 'The same book in another format', 'Opens with Read or Listen.'],
-          ] as const
-        ).map(([value, label, hint]) => (
-          <label key={value} className="flex cursor-pointer items-start gap-3">
-            <input
-              type="radio"
-              name="move-as"
-              className="mt-1.5"
-              checked={as === value}
-              onChange={() => setAs(value)}
-            />
-            <span>
-              <span className="block text-body">{label}</span>
-              <span className="block text-caption text-text-muted">{hint}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      <p className="mt-4 text-caption empty:hidden" data-testid="moved-sharing">
-        {movedSharing([book], into)}
-      </p>
-    </Dialog>
+      title="Merge into another book"
+      without={book.id}
+      authors={book.authors}
+      onPick={(b) => setInto(b.id)}
+    />
   );
 }
 

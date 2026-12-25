@@ -1,3 +1,5 @@
+import type { Edition } from './schemas.js';
+
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
@@ -147,6 +149,19 @@ export function editionName(e: EditionLike): string {
     return 'Audiobook';
   }
   return FORMAT_NAMES[e.format] ?? e.format.toUpperCase();
+}
+
+/** Each of these files in one line. Those that would read the same also give the name of their file. */
+export function fileLines(editions: Edition[]): string[] {
+  const lines = editions.map((e) =>
+    [...new Set([e.kind === 'audiobook' && 'Audiobook', editionName(e), fileSize(e.sizeBytes)])]
+      .filter(Boolean)
+      .join(' · '),
+  );
+  return lines.map((line, i) => {
+    const name = lines.indexOf(line) !== lines.lastIndexOf(line) && editions[i]!.files[0]?.name;
+    return name ? `${line} · ${name}` : line;
+  });
 }
 
 const KIND_LABELS: Record<string, string> = {

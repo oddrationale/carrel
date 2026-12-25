@@ -1,4 +1,4 @@
-import { matchesBook, movedSharing, type BookSummary } from '@carrel/client';
+import { matchesBook } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
@@ -10,39 +10,27 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { stopPlayback, useNowPlaying } from '@/audio/nowPlaying';
-import { useAllBooks, useBook, useCoverSource, useInvalidateLibrary } from '@/api/queries';
+import { useAllBooks, useBook, useCoverSource } from '@/api/queries';
 import { Button } from '@/components/Button';
 import { Cover } from '@/components/Cover';
+import { MergeSheet } from '@/components/MergeSheet';
 import { TopBar } from '@/components/Screen';
 import { SearchField } from '@/components/SearchField';
-import { Sheet } from '@/components/Sheet';
-import { SheetAction } from '@/components/SheetAction';
 import { Text } from '@/components/Text';
 import { authorLine } from '@/lib/format';
-import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
-import { useSnackbar } from '@/ui/Snackbar';
 
 /** Pick the book that the book `id` belongs in. */
 export default function PickScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
-  const { client, phone } = useSession();
   const { colors } = useTheme();
   const cover = useCoverSource();
-  const snack = useSnackbar();
-  const invalidate = useInvalidateLibrary();
-  const np = useNowPlaying();
   const book = useBook(id).data;
   // Nobody can move other people's books.
   const all = useAllBooks({ sort: 'title', whose: 'mine' });
   const [q, setQ] = useState('');
-  const [target, setTarget] = useState<BookSummary | null>(null);
-  const [busy, setBusy] = useState(false);
-  // (What moves into a shared book stays private, but not on a server below level 22.)
-  const sharing = book && target && movedSharing([book], target, (client.serverLevel() ?? 22) < 22);
-
+  const [target, setTarget] = useState<string | null>(null);
   const sections = useMemo(() => {
     const found = (all.data ?? []).filter((b) => b.id !== id && matchesBook(b, q));
     // A workbook is most often by the same author.
@@ -55,30 +43,9 @@ export default function PickScreen() {
     ];
   }, [all.data, book, id, q]);
 
-  const moveInto = async (into: BookSummary, as: 'companion' | 'full') => {
-    setBusy(true);
-    try {
-      if (np.book?.bookId === id) await stopPlayback();
-      await phone.howSure.change([into.id, id], () =>
-        client.moveIntoBook(into.id, { bookIds: [id], as }),
-      );
-      setTarget(null);
-      // The page underneath is of a book that isn't one any more.
-      router.dismiss(1);
-      router.replace({ pathname: '/book/[id]', params: { id: into.id } });
-      snack.show(`Moved into “${into.title}”.`);
-      await invalidate();
-    } catch (e) {
-      setTarget(null);
-      snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <View className="flex-1 bg-bg">
-      <TopBar title="Move into another book" onBack={() => router.back()} />
+      <TopBar title="Merge into another book" onBack={() => router.back()} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <SearchField value={q} onChange={setQ} placeholder="Find a book or author" />
         {all.isError && !all.data ? (
@@ -105,7 +72,7 @@ export default function PickScreen() {
             renderItem={({ item: b }) => (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => setTarget(b)}
+                onPress={() => setTarget(b.id)}
                 android_ripple={{ color: colors['surface-2'] }}
                 className="min-h-18 flex-row items-center gap-4 px-4 py-2"
               >
@@ -147,33 +114,19 @@ export default function PickScreen() {
         )}
       </KeyboardAvoidingView>
 
-      <Sheet
-        visible={!!target}
-        onClose={() => setTarget(null)}
-        title={target ? `Move into “${target.title}”` : ''}
-        note={book ? `Add “${book.title}” as:` : undefined}
-      >
-        <SheetAction
-          icon="study"
-          label="A workbook or guide"
-          caption="Shown under Study."
-          disabled={busy}
-          onPress={() => target && void moveInto(target, 'companion')}
+      {target ? (
+        <MergeSheet
+          fromId={id}
+          intoId={target}
+          as="companion"
+          onMerged={() => {
+            // The page underneath is of a book that isn't one any more.
+            router.dismiss(1);
+            router.replace({ pathname: '/book/[id]', params: { id: target } });
+          }}
+          onClose={() => setTarget(null)}
         />
-        <SheetAction
-          icon="book"
-          label="The same book in another format"
-          caption="Opens with Read or Listen."
-          disabled={busy}
-          onPress={() => target && void moveInto(target, 'full')}
-        />
-        {sharing ? (
-          <Text variant="caption" className="px-6 pt-3">
-            {sharing}
-          </Text>
-        ) : null}
-        {busy ? <ActivityIndicator className="pt-2" /> : null}
-      </Sheet>
+      ) : null}
     </View>
   );
 }

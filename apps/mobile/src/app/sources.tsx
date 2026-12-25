@@ -240,9 +240,9 @@ export default function SourcesScreen() {
 
       {merging?.bookId && merging.candidateBookId ? (
         <MergeSheet
-          itemId={merging.id}
           fromId={merging.bookId}
           intoId={merging.candidateBookId}
+          as="full"
           onClose={() => setMerging(null)}
         />
       ) : null}

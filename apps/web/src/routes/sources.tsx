@@ -15,8 +15,6 @@ import {
 } from 'lucide-react';
 import {
   editionName,
-  mergeWords,
-  type BookDetail,
   type Job,
   type NeedsLook,
   type PersonOnServer,
@@ -24,10 +22,10 @@ import {
   type Edition,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
-import { howSure } from '../lib/how-sure';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
+import { MergeDialog } from '../components/MergeDialog';
 import { SendBooks } from '../components/SendBooks';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, ProgressBar, Spinner } from '../components/ui';
@@ -376,17 +374,6 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
       refresh();
     },
   });
-  const merge = useMutation({
-    mutationFn: (into: BookDetail) =>
-      howSure.change([item.bookId!, into.id], () => api.resolveNeedsALook(item.id, 'merge')),
-    onSuccess: (_r, into) => {
-      setAsking(null);
-      refresh();
-      say(`Merged into ${into.title}.`);
-    },
-    // (The dialog says why it didn't work.)
-    onError: (e) => (isGone(e) ? dealtWith() : refresh()),
-  });
   // The copy itself is removed, with the mark of what was agreed to: it doesn't go if anything is different by
   // then, such as the other copy. Its row here goes with it.
   const removeCopy = useMutation({
@@ -461,7 +448,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
           type="button"
           className="btn btn-sm btn-text !text-text-muted"
           onClick={() => dismiss.mutate()}
-          disabled={dismiss.isPending || merge.isPending}
+          disabled={dismiss.isPending}
         >
           Dismiss
         </button>
@@ -470,13 +457,9 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
         <MergeDialog
           fromId={item.bookId}
           intoId={item.candidateBookId}
-          busy={merge.isPending}
-          problem={merge.error ? errorMessage(merge.error) : undefined}
-          onMerge={(into) => merge.mutate(into)}
-          onClose={() => {
-            merge.reset();
-            setAsking(null);
-          }}
+          as="full"
+          onMerged={() => setAsking(null)}
+          onClose={() => setAsking(null)}
         />
       )}
       {asking === 'remove' && item.bookId && item.editionId && (
@@ -493,102 +476,6 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
         />
       )}
     </div>
-  );
-}
-
-/** Asks before two books become one: which one stays, and what changes for who sees them. */
-function MergeDialog({
-  fromId,
-  intoId,
-  busy,
-  problem,
-  onMerge,
-  onClose,
-}: {
-  fromId: string;
-  intoId: string;
-  busy: boolean;
-  problem: string | undefined;
-  onMerge: (into: BookDetail) => void;
-  onClose: () => void;
-}) {
-  // (As they are now, not as the row behind the dialog last saw them, and again when the library changes.)
-  const both = useQuery({
-    queryKey: ['library', 'merge', fromId, intoId],
-    queryFn: async () => {
-      const [from, into] = await Promise.all([api.book(fromId), api.book(intoId)]);
-      return { from, into, words: mergeWords(from, into) };
-    },
-    // (Once they are merged, one of them is gone.)
-    enabled: !busy,
-    retry: false,
-    gcTime: 0,
-  });
-  const { from, into, words } = both.data ?? {};
-  return (
-    <Dialog
-      open
-      title="Merge these books?"
-      onClose={onClose}
-      footer={
-        <>
-          <span className="flex-1" />
-          <button type="button" className="btn" onClick={onClose} data-autofocus>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => into && onMerge(into)}
-            disabled={!into || both.isFetching || both.isError || busy}
-          >
-            Merge
-          </button>
-        </>
-      }
-    >
-      {both.isError ? (
-        <p className="text-body" role="alert">
-          Can’t load the books. {errorMessage(both.error)}
-        </p>
-      ) : from && into && words ? (
-        <div className="flex flex-col gap-4 text-body">
-          <MergeSide book={into} what={words.into} />
-          <MergeSide book={from} what={words.from} />
-          {words.text.map((t) => (
-            <p key={t}>{t}</p>
-          ))}
-          {problem && (
-            <p className="text-warning" role="alert">
-              {problem}
-            </p>
-          )}
-        </div>
-      ) : (
-        <PageLoading />
-      )}
-    </Dialog>
-  );
-}
-
-function MergeSide({ book, what }: { book: BookDetail; what: string }) {
-  return (
-    <section className="flex gap-4" aria-label={book.title}>
-      <Cover book={book} variant="thumb" size="sm" className="w-14 flex-none" />
-      <div className="min-w-0 break-words">
-        <p className="font-medium">{book.title}</p>
-        <p className="text-caption text-text-muted">{authorLine(book.authors)}</p>
-        <ul className="text-caption text-text-muted" aria-label="Files">
-          {book.editions.map((e) => (
-            <li key={e.id}>
-              {e.kind === 'audiobook' ? 'Audiobook · ' : ''}
-              {editionName(e)} · {bytes(e.sizeBytes)}
-            </li>
-          ))}
-        </ul>
-        <p className="mt-1">{what}</p>
-      </div>
-    </section>
   );
 }
 

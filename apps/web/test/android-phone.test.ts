@@ -9,12 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { SmallFile } from '../../mobile/src/offline/small-file';
-import {
-  createSessionStore,
-  provenFetch,
-  replaceSignIn,
-  SESSION_KEYS,
-} from '../../mobile/src/session/session-store';
+import { createSessionStore, replaceSignIn } from '../../mobile/src/session/session-store';
 import { folderDisk, type FolderDisk, type Trouble } from './folder-disk';
 import { makeServer } from './phone-server';
 
@@ -34,7 +29,7 @@ const awhile = () => vi.advanceTimersByTimeAsync(11 * 60_000);
 /** One phone with a server for each person, who can come and go. */
 function makeWorld(like?: {
   disk: FolderDisk;
-  before: UnsavedPlace[];
+  before: UnsavedPlace[] | null;
   secrets: Map<string, string>;
 }) {
   const disk = folderDisk(like?.disk);
@@ -43,7 +38,7 @@ function makeWorld(like?: {
   const sessions = createSessionStore({
     get: async (key) => (disk.touch('get', key), secrets.get(key) ?? null),
     set: async (key, value) => (disk.touch('set', key), void secrets.set(key, value)),
-    remove: async (key) => (disk.touch('set', key), void secrets.delete(key)),
+    remove: async (key) => (disk.touch('remove', key), void secrets.delete(key)),
   });
   const people = new Map<string, ReturnType<typeof makePerson>>();
   const makePerson = (userId: string) => {
@@ -80,8 +75,8 @@ function makeWorld(like?: {
     secrets,
     sessions,
     phone: null as unknown as Phone,
-    /** What an app from before had with the sign-in. */
-    before: [] as UnsavedPlace[],
+    /** What an app from before had with the sign-in. Null: it can't be read now. */
+    before: [] as UnsavedPlace[] | null,
     of(userId: string) {
       let person = people.get(userId);
       if (!person) people.set(userId, (person = makePerson(userId)));
@@ -132,7 +127,7 @@ function makeWorld(like?: {
       disk.end();
     },
   };
-  if (like) world.before = [...like.before];
+  if (like) world.before = [...(like.before ?? [])];
   return world;
 }
 type World = ReturnType<typeof makeWorld>;
@@ -310,27 +305,16 @@ describe('with trouble at every step of the storage', () => {
     async () => {
       const base = track(await lived());
       base.phone.close();
-      // As they were before the numbers, and before everyone had places of their own.
+      // As they were before everyone had places of their own.
       const { disk } = base;
-      const newest = (folder: string, name: string) => {
-        const file = disk.all().findLast((f) => f.startsWith(`${folder}/${name}.`))!;
-        const { value } = (JSON.parse(disk.text(file)!) as [string, { value: unknown }])[1];
-        for (const f of disk.all()) if (f.startsWith(`${folder}/${name}.`)) disk.remove(f);
-        return value as { unsent: UnsavedPlace[]; last: object };
-      };
-      const [mine, his] = [newest('places/ishmael', 'places'), newest('places/ahab', 'places')];
+      base.before = ['ishmael', 'ahab'].flatMap((person) => {
+        const [places] = new SmallFile<{ unsent: UnsavedPlace[] }>(
+          disk,
+          `places/${person}/places`,
+        ).look();
+        return places!.unsent;
+      });
       disk.remove('places');
-      disk.put(
-        'places.json',
-        JSON.stringify({
-          version: 1,
-          unsent: [...mine.unsent.slice(0, 1), ...his.unsent],
-          last: { ishmael: mine.last, ahab: his.last },
-        }),
-      );
-      base.before = mine.unsent.slice(1);
-      for (const book of ['ishmael/moby', 'ahab/whale'])
-        disk.put(`books/${book}/book.json`, JSON.stringify(newest(`books/${book}`, 'book')));
       const bookFiles = (w: World) => w.disk.files().filter((f) => !/\.json$|cover/.test(f));
       const files = bookFiles(base);
       expect(files).toHaveLength(4);
@@ -482,11 +466,10 @@ describe('with trouble at every step of the storage', () => {
       own: Date.now(),
       diff: 0,
     };
-    w.disk.put('places.json', JSON.stringify({ version: 1, unsent: [place], last: {} }));
-    w.disk.unreadable = 'places.json';
+    w.before = null;
     expect(w.phone.removeOthers()).toBe(false);
     expect(w.phone.leftByOthers()).not.toBeNull();
-    w.disk.heal();
+    w.before = [place];
     expect(w.phone.removeOthers()).toBe(true);
     expect(w.phone.leftByOthers()).toBeNull();
     w.start('pip');
@@ -524,21 +507,6 @@ describe('with trouble at every step of the storage', () => {
     expect(w.phone.downloads.state('moby-e')).toBeNull();
     expect(w.textOf('moby-a')).toBe('one|two');
   });
-
-  it('a book that an unreleased version had marked as removed stays away', async () => {
-    const w = track(await lived());
-    w.phone.close();
-    const index = w.disk.all().findLast((f) => /ishmael.moby.book/.test(f))!;
-    const { value } = (JSON.parse(w.disk.text(index)!) as [string, { value: unknown }])[1];
-    for (const f of w.disk.all()) if (/ishmael.moby.book/.test(f)) w.disk.remove(f);
-    w.disk.put('books/ishmael/moby/book.json.old', JSON.stringify(value));
-    w.disk.put('books/ishmael/moby/removed', '');
-    w.of('ishmael').server.asked = [];
-    w.start('ishmael');
-    await awhile();
-    expect(w.phone.downloads.books()).toEqual([]);
-    expect(w.of('ishmael').server.asked.filter((a) => a.startsWith('get'))).toEqual([]);
-  });
 });
 
 describe('who is signed in', () => {
@@ -551,60 +519,53 @@ describe('who is signed in', () => {
   it('is one or the other, whatever goes wrong, and never a mix', { timeout: 60_000 }, async () => {
     const base = track(await lived());
     let faults = 0;
-    for (const old of [true, false]) {
-      base.secrets.clear();
-      if (old) {
-        base.secrets.set(SESSION_KEYS.oldServerUrl, 'https://a');
-        base.secrets.set(SESSION_KEYS.oldToken, 'token of ishmael');
-        base.secrets.set(SESSION_KEYS.oldUser, '{"id":"ishmael"}');
-      } else await base.sessions.signedIn(signInOf('ishmael'));
-      for (const next of ['ahab', 'ended', 'nobody'] as const)
-        for (const kind of KINDS)
-          for (let n = 1; ; n++) {
-            const w = makeWorld(base);
-            stock(w);
-            w.start('ishmael', false);
-            w.disk.troubleAt(kind, n);
-            let done = true;
-            try {
-              if (next === 'ahab') {
-                await w.sessions.signedIn(signInOf('ahab'));
-                w.enter('ahab', false);
-              } else if (next === 'ended') await w.sessions.ended(signInOf('ishmael'));
-              else {
-                w.phone.signOut();
-                await w.sessions.signedOut();
-              }
-            } catch {
-              done = false;
+    await base.sessions.signedIn(signInOf('ishmael'));
+    for (const next of ['ahab', 'ended', 'nobody'] as const)
+      for (const kind of KINDS)
+        for (let n = 1; ; n++) {
+          const w = makeWorld(base);
+          stock(w);
+          w.start('ishmael', false);
+          w.disk.troubleAt(kind, n);
+          let done = true;
+          try {
+            if (next === 'ahab') {
+              await w.sessions.signedIn(signInOf('ahab'));
+              w.enter('ahab', false);
+            } else if (next === 'ended') await w.sessions.ended(signInOf('ishmael'));
+            else {
+              w.phone.signOut();
+              await w.sessions.signedOut();
             }
-            const { hit } = w.disk;
-            const at = `${next}, ${kind} at ${n}: ${hit}`;
-            w.phone.close();
-            w.disk.restart();
-            w.disk.heal();
-            const found = await w.sessions.read();
-            const before = { ...signInOf('ishmael'), ...(old ? { unproven: true } : {}) };
-            const after = {
-              ahab: signInOf('ahab'),
-              ended: { ...signInOf('ishmael'), token: '' },
-              nobody: null,
-            }[next];
-            expect(done ? [after] : [before, after], at).toContainEqual(found);
-            // Whoever it is, the app starts for them.
-            if (found?.token) w.start(found.user.id);
-            await awhile();
-            if (next !== 'nobody') {
-              w.start('ishmael', false);
-              expect(w.textOf('moby-e'), at).toBe(OLD);
-              expect(w.at('moby-e'), at).toBe(0.1);
-            }
-            ahabsAreThere(w, found?.token === 'token of ahab');
-            w.end();
-            if (!hit) break;
-            faults++;
+          } catch {
+            done = false;
           }
-    }
+          const { hit } = w.disk;
+          const at = `${next}, ${kind} at ${n}: ${hit}`;
+          w.phone.close();
+          w.disk.restart();
+          w.disk.heal();
+          const found = await w.sessions.read();
+          const before = signInOf('ishmael');
+          const after = {
+            ahab: signInOf('ahab'),
+            ended: { ...signInOf('ishmael'), token: '' },
+            nobody: null,
+          }[next];
+          expect(done ? [after] : [before, after], at).toContainEqual(found);
+          // Whoever it is, the app starts for them.
+          if (found?.token) w.start(found.user.id);
+          await awhile();
+          if (next !== 'nobody') {
+            w.start('ishmael', false);
+            expect(w.textOf('moby-e'), at).toBe(OLD);
+            expect(w.at('moby-e'), at).toBe(0.1);
+          }
+          ahabsAreThere(w, found?.token === 'token of ahab');
+          w.end();
+          if (!hit) break;
+          faults++;
+        }
     expect(faults).toBeGreaterThan(100);
   });
 
@@ -620,31 +581,15 @@ describe('who is signed in', () => {
     expect(await w.sessions.read()).toEqual(signInOf('ahab'));
   });
 
-  it('isn’t believed when it comes from separate values, until the server has said it', async () => {
+  it('starting removes the sign-in of an app from before 0.14, and does without it', async () => {
     const w = track(makeWorld());
-    w.secrets.set(SESSION_KEYS.oldServerUrl, 'https://a');
-    w.secrets.set(SESSION_KEYS.oldToken, 'token of ahab');
-    w.secrets.set(SESSION_KEYS.oldUser, '{"id":"ishmael"}');
-    expect(await w.sessions.read()).toMatchObject({ user: { id: 'ishmael' }, unproven: true });
-    // (Without a token there is nothing to send with.)
-    w.secrets.delete(SESSION_KEYS.oldToken);
-    expect(await w.sessions.read()).toEqual({ ...signInOf('ishmael'), token: '' });
-
-    const using = vi.fn(async () => new Response('{}'));
-    let answer = 'none';
-    const prove = vi.fn(async () => {
-      if (answer !== 'right') throw new Error(answer);
-    });
-    const ask = provenFetch(prove, using);
-    for (answer of ['none', 'other'])
-      await expect(Promise.all([ask('/a'), ask('/b')])).rejects.toThrow(answer);
-    expect(using).not.toHaveBeenCalled();
-    expect(prove).toHaveBeenCalledTimes(2);
-    answer = 'right';
-    await Promise.all([ask('/a'), ask('/b')]);
-    await ask('/c');
-    expect(using).toHaveBeenCalledTimes(3);
-    expect(prove).toHaveBeenCalledTimes(3);
+    w.secrets.set('carrel.token', 'old').set('carrel.user', '{"id":"ishmael"}');
+    // One of them can't be removed: that is for the next start.
+    w.disk.troubleAt('fails', 2);
+    expect(await w.sessions.read()).toBeNull();
+    expect([...w.secrets.keys()]).toEqual(['carrel.token']);
+    expect(await w.sessions.read()).toBeNull();
+    expect(w.secrets.size).toBe(0);
   });
 });
 

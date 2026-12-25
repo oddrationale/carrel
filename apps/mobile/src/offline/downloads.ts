@@ -118,8 +118,6 @@ export interface DownloadsOptions {
 }
 
 const ROOT = 'books';
-/** The index before it had numbers. */
-const OLD_INDEX = ['book.json.new', 'book.json', 'book.json.old'];
 /** Room to leave on the phone, so that it goes on working. */
 const SPARE_BYTES = 100 * 1024 * 1024;
 const RETRY_MS = 5_000;
@@ -248,7 +246,7 @@ export function createDownloads({
   const indexOf = (bookId: string) => {
     let index = indexes.get(bookId);
     if (!index) {
-      const file = new SmallFile<BookRecord>(disk, `${folderOf(bookId)}/book`, OLD_INDEX);
+      const file = new SmallFile<BookRecord>(disk, `${folderOf(bookId)}/book`);
       indexes.set(bookId, (index = { file, written: null }));
     }
     return index;
@@ -410,8 +408,7 @@ export function createDownloads({
       const [record] = file.look();
       // (Written by a newer app: left alone.)
       if (record && record.version > 1) return;
-      // (The file is how a version that nobody had yet marked it.)
-      if ((record?.removed && !file.stale) || names.includes('removed')) {
+      if (record?.removed && !file.stale) {
         books.delete(id);
         try {
           clear(id);
@@ -1392,7 +1389,7 @@ export function booksOnPhone(disk: Disk): { person: string; bytes: number }[] {
 /** The index goes last: until then it says that the rest is to go. */
 function clearFolder(disk: Disk, folder: string, index: SmallFile<BookRecord>) {
   for (const name of disk.list(folder))
-    if (!/^book\.(\d+\.)?json/.test(name)) disk.remove(`${folder}/${name}`);
+    if (!/^book\.\d+\.json$/.test(name)) disk.remove(`${folder}/${name}`);
   index.remove();
   disk.remove(folder);
 }
@@ -1402,7 +1399,7 @@ export function finishRemovals(disk: Disk) {
   for (const person of disk.list(ROOT)) {
     const mine = `${ROOT}/${person}`;
     for (const id of disk.list(mine)) {
-      const index = new SmallFile<BookRecord>(disk, `${mine}/${id}/book`, OLD_INDEX);
+      const index = new SmallFile<BookRecord>(disk, `${mine}/${id}/book`);
       if (index.look()[0]?.removed && !index.stale) clearFolder(disk, `${mine}/${id}`, index);
     }
   }
@@ -1414,7 +1411,7 @@ export function removeBooks(disk: Disk, person: string) {
   let failure: unknown;
   for (const id of disk.list(mine)) {
     const folder = `${mine}/${id}`;
-    const index = new SmallFile<BookRecord>(disk, `${folder}/book`, OLD_INDEX);
+    const index = new SmallFile<BookRecord>(disk, `${folder}/book`);
     try {
       const book = { id } as BookDetail;
       index.write({ version: 1, book, editions: {}, removed: true }, true);

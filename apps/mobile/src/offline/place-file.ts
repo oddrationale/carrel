@@ -28,7 +28,7 @@ interface Places {
   cut?: Record<string, number>;
   /** By edition: which book its place is in. For those that this phone has asked for since that is kept. */
   of?: Record<string, InBook>;
-  /** What was kept before everyone had their own file is in here. */
+  /** What was kept with the sign-in is in here. */
   took?: boolean;
 }
 
@@ -195,15 +195,11 @@ export function createPlaceFile(disk: Disk, person: string, onFull?: () => void)
     },
     /** Of which editions. */
     waiting: (): Set<string> => new Set(load().unsent.map(idOf)),
-    /** From before everyone had their own file, once. `all`: there is nothing more to come. */
-    takeOver(before: UnsavedPlace[], last: Record<string, Progress>, all: boolean): boolean {
+    /** What was kept with the sign-in, once. */
+    takeOver(unsent: UnsavedPlace[]): boolean {
       const p = load();
       if (p.took) return true;
-      const old: Places = { version: 2, unsent: [], last: { ...last } };
-      for (const place of before)
-        if (!old.unsent.some((o) => idOf(o) === idOf(place))) old.unsent.push(place);
-      places = merge(old, p);
-      if (all) places.took = true;
+      places = { ...merge({ version: 2, unsent, last: {} }, p), took: true };
       return save();
     },
   };
@@ -280,7 +276,7 @@ export function removePlaces(disk: Disk, person: string, tookAll: boolean): bool
     // (A full phone.) Then it is up to removing them.
   }
   try {
-    // Unless something from before could still have places of theirs.
+    // Unless there could still be places of theirs with the sign-in.
     if (tookAll || !empty) {
       file.remove();
       disk.remove(`${ROOT}/${safe(person)}`);
@@ -308,7 +304,7 @@ const isEmpty = (disk: Disk, person: string) => {
   return !file.stale && !!p && !p.unsent.length && !Object.keys(p.last).length;
 };
 
-/** The unsent places of an app from before 0.13, which had them with the sign-in. */
+/** The unsent places of an app from before 0.14, which had them with the sign-in. */
 export interface PlacesBefore {
   /** Null when they can't be read now. */
   take(): UnsavedPlace[] | null;
@@ -316,35 +312,18 @@ export interface PlacesBefore {
   clear(): void;
 }
 
-interface SharedPlaces {
-  unsent: UnsavedPlace[];
-  last: Record<string, Record<string, Progress>>;
-}
-
-/**
- * Gives everyone their own part of what older apps kept together. Returns whether nothing of that is left; if it
- * is, the next start tries again.
- */
+/** Gives everyone their own part of those. Returns whether none are left; if some are, the next start tries again. */
 export function shareOut(disk: Disk, before?: PlacesBefore): boolean {
-  const shared = new SmallFile<SharedPlaces>(disk, 'places', [
-    'places.json.new',
-    'places.json',
-    'places.json.old',
-  ]);
-  const [found] = shared.look();
   const kept = before ? before.take() : [];
-  const all = !shared.unsure && kept !== null;
-  const unsent = [...(Array.isArray(found?.unsent) ? found.unsent : []), ...(kept ?? [])];
-  const last = found?.last && typeof found.last === 'object' ? found.last : {};
-  let done = all;
-  for (const person of new Set([...unsent.map((p) => p.userId), ...Object.keys(last)])) {
-    const mine = unsent.filter((p) => p.userId === person);
-    if (!createPlaceFile(disk, person).takeOver(mine, last[person] ?? {}, all)) done = false;
+  if (!kept) return false;
+  let done = true;
+  for (const person of new Set(kept.map((p) => p.userId))) {
+    const mine = kept.filter((p) => p.userId === person);
+    if (!createPlaceFile(disk, person).takeOver(mine)) done = false;
   }
   if (!done) return false;
   try {
-    shared.remove();
-    if (kept?.length) before?.clear();
+    if (kept.length) before?.clear();
     // Those who have left needn't say so any more.
     for (const person of disk.list(ROOT))
       if (isEmpty(disk, person)) removePlaces(disk, person, true);

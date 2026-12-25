@@ -21,7 +21,10 @@ import { remoteOf } from './remote';
 
 export type { Phone } from './phone';
 
-/** Until 0.12 the places that the server didn't have yet were with the sign-in. */
+/**
+ * Until 0.14 the places that the server didn't have yet were with the sign-in. They still are where nobody has signed in
+ * since.
+ */
 const before: PlacesBefore = {
   take() {
     let text: string | null;

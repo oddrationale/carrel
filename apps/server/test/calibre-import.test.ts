@@ -10,7 +10,6 @@ import { connect, type Database } from '../src/db/index.js';
 import type { AppCtx } from '../src/services/context.js';
 import { ownDatabase } from './database.js';
 import { addAccount, system } from './people.js';
-import { measureCovers } from '../src/worker/import.js';
 import { runScan } from '../src/worker/index.js';
 
 const own = ownDatabase('calibre');
@@ -105,15 +104,10 @@ describe('Calibre folders', () => {
     expect(begin).not.toHaveBeenCalled();
     begin.mockRestore();
 
-    // Its shape is kept, and measured later for covers saved before Carrel did that.
-    const aspect = async () =>
-      (await ctx.sql`select cover_aspect from books where cover_path is not null`)[0]!.cover_aspect;
-    const imported = await aspect();
-    expect(imported).toBeCloseTo(400 / 600, 2);
-    await ctx.sql`update books set cover_aspect = null`;
-    expect(await measureCovers(system(ctx))).toBe(1);
-    expect(await aspect()).toBe(imported);
-    expect(await measureCovers(system(ctx))).toBe(0);
+    // Its shape is kept.
+    const [{ cover_aspect: aspect } = {}] =
+      await ctx.sql`select cover_aspect from books where cover_path is not null`;
+    expect(aspect).toBeCloseTo(400 / 600, 2);
   });
 
   it('tries a file again once it has changed', async () => {

@@ -48,9 +48,7 @@ export class FakeS3 {
       url: req.url ?? '',
       auth: req.headers.authorization ?? '',
     });
-    const signed = url.searchParams.has('X-Amz-Signature') && req.method === 'GET';
-    if (!signed && !String(req.headers.authorization).startsWith('AWS4-HMAC-SHA256 '))
-      return { status: 403 };
+    if (!String(req.headers.authorization).startsWith('AWS4-HMAC-SHA256 ')) return { status: 403 };
     const key = decodeURIComponent(url.pathname);
     const uploadId = url.searchParams.get('uploadId');
     if (req.method === 'POST' && url.searchParams.has('uploads')) {

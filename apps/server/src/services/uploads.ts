@@ -31,7 +31,7 @@ import type { StartUploadRequest, Upload, UploadProgress } from '@carrel/shared'
 import type { AppCtx, Ctx, PersonCtx, SystemCtx } from './context.js';
 import { ownJob, ownUpload } from './access.js';
 import { placeNew } from './file-moves.js';
-import { sha256File } from '../worker/audiobook-parts.js';
+import { sha256File } from '../lib/hash.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;

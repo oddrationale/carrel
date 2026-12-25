@@ -1,13 +1,12 @@
 /**
  * Import pipeline: hash -> skip/duplicate -> parse -> link -> copy into the library -> DB rows -> text segments.
  */
-import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { constants as fsc } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type postgres from 'postgres';
-import type { AppCtx, PersonCtx, SystemCtx } from '../services/context.js';
+import type { AppCtx, PersonCtx } from '../services/context.js';
 import {
   audienceOfEdition,
   fillsBook,
@@ -20,6 +19,7 @@ import { absInLibrary, bookFolderFor, lockBooks, writeBookJson } from '../servic
 import { mightBe, setBookAuthors } from '../services/catalog.js';
 import { ensureDeck } from '../services/study.js';
 import { publish } from '../lib/events.js';
+import { contentHashOf, sha256File } from '../lib/hash.js';
 import { log } from '../lib/log.js';
 import {
   authorSurname,
@@ -107,16 +107,6 @@ const FORMAT_LABEL: Record<string, string> = {
   kfx: 'KFX',
   other: 'File',
 };
-
-export function sha256File(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const h = createHash('sha256');
-    createReadStream(file)
-      .on('data', (d) => h.update(d))
-      .on('error', reject)
-      .on('end', () => resolve(h.digest('hex')));
-  });
-}
 
 export interface Parsed {
   titles: string[];
@@ -443,24 +433,6 @@ export async function uniquePath(abs: string): Promise<string> {
   return `${stem}-${randomUUID().slice(0, 8)}${ext}`;
 }
 
-/** Measure covers saved before Carrel kept their shape (apps draw covers uncropped). */
-export async function measureCovers(ctx: SystemCtx): Promise<number> {
-  const rows = await ctx.sql<{ id: string; folder: string; cover_path: string }[]>`
-    select id, folder, cover_path from books where cover_path is not null and cover_aspect is null`;
-  let n = 0;
-  for (const b of rows) {
-    const aspect = await imageAspect(
-      absInLibrary(ctx.config.libraryDir, path.join(b.folder, b.cover_path)),
-    );
-    if (aspect === null) continue;
-    await ctx.sql`update books set cover_aspect = ${aspect}
-      where id = ${b.id}::uuid and cover_path = ${b.cover_path} and cover_aspect is null`;
-    n++;
-  }
-  if (n) log.info('covers measured', { books: n });
-  return n;
-}
-
 /**
  * Give a book the cover that came with one of its editions, in one step with the book held: the edition is still on
  * it and may fill it. Reading a file takes a while, and it can have been split off or hidden meanwhile. An ebook's
@@ -673,8 +645,7 @@ export async function importUnit(
   // 2. Hash.
   const shas: string[] = [];
   for (const f of unit.files) shas.push(await sha256File(f.path));
-  const contentHash =
-    shas.length === 1 ? shas[0]! : createHash('sha256').update(shas.join('\n')).digest('hex');
+  const contentHash = contentHashOf(shas);
 
   // 3. Same content already among the viewer's own books? That someone else has it too is no reason to leave
   // it out, nor something to tell.

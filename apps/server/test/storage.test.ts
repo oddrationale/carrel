@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { connect, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
@@ -242,6 +242,31 @@ describe('library bucket', () => {
       expect(await none.json()).toMatchObject({ error: { code: 'storage_unavailable' } });
     } finally {
       ctx.config = { ...rest, libraryS3: libraryS3! };
+    }
+  });
+
+  it('says in the log when the bucket breaks off, not when the reader does', async () => {
+    const a = await addFile('Broken off', 'a.m4b');
+    await move();
+    const said: string[] = [];
+    const listening = (['warn', 'error'] as const).map((to) =>
+      vi.spyOn(console, to).mockImplementation((line) => void said.push(String(line))),
+    );
+    try {
+      // (As the web server ends a request, once its reader has gone.)
+      const reader = new AbortController();
+      s3.before = () => reader.abort('Error: aborted');
+      const url = `/api/v1/files/${a.fileId}`;
+      const headers = { authorization: `Bearer ${token}` };
+      expect((await app.request(url, { headers, signal: reader.signal })).status).toBe(499);
+      expect(said).toEqual([]);
+
+      s3.before = (req) => req.socket.destroy();
+      expect((await get(a.fileId)).status).toBe(502);
+      expect(said).toEqual([expect.stringContaining('the storage bucket did not send a file')]);
+    } finally {
+      s3.before = undefined;
+      for (const l of listening) l.mockRestore();
     }
   });
 

@@ -76,7 +76,9 @@ export function mediaRoutes(app: AppCtx) {
       try {
         return await sendObject(c, needBucket(ctx), f.objectKey, { ...opts, size: f.size });
       } catch (e) {
-        if (e instanceof HttpError || c.req.raw.signal.aborted) throw e;
+        if (e instanceof HttpError) throw e;
+        // (They closed the book or went on: nobody gets this answer.)
+        if (e === c.req.raw.signal.reason) return new Response(null, { status: 499 });
         log.warn('the storage bucket did not send a file', { fileId: id, error: String(e) });
         throw new HttpError(
           502,

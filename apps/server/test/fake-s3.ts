@@ -7,6 +7,8 @@ export class FakeS3 {
   corruptNext = false;
   objects = new Map<string, Buffer>();
   uploads = new Map<string, Map<number, Buffer>>();
+  /** What happens to a request before its answer */
+  before?: (req: IncomingMessage) => void;
   requests: { method: string; url: string; auth: string }[] = [];
   /** Asked, and not answered yet */
   unanswered = new Set<IncomingMessage>();
@@ -17,6 +19,7 @@ export class FakeS3 {
     this.server = createServer((req, res) => {
       this.unanswered.add(req);
       res.on('close', () => this.unanswered.delete(req));
+      this.before?.(req);
       void this.handle(req).then(
         ({ status, body, headers }) => {
           res.writeHead(status, headers ?? {});

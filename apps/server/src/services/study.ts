@@ -369,7 +369,10 @@ export async function deleteCard(ctx: PersonCtx, id: string): Promise<void> {
       from cards c where c.id = ${id}::uuid`;
     await sql`delete from cards where id = ${id}::uuid`;
   });
-  if (gone) keepDeleted(id, { ...gone, by: ctx.viewer.userId });
+  if (!gone) return;
+  const kept = { ...gone, by: ctx.viewer.userId };
+  deleted.set(id, kept);
+  setTimeout(() => deleted.get(id) === kept && deleted.delete(id), 3_600_000).unref();
 }
 
 interface DeletedCard {
@@ -385,33 +388,27 @@ interface DeletedCard {
  * the apps make a new card with the same text.
  */
 const deleted = new Map<string, DeletedCard>();
-function keepDeleted(id: string, card: DeletedCard) {
-  deleted.set(id, card);
-  setTimeout(() => deleted.get(id) === card && deleted.delete(id), 3_600_000).unref();
-}
 
 /** Undo for a deleted card: the same one is back, as if nothing happened. Twice does no harm. */
 export async function restoreCard(ctx: PersonCtx, id: string): Promise<Card> {
   const kept = deleted.get(id);
   if (kept?.by === ctx.viewer.userId) {
-    deleted.delete(id);
-    try {
-      await inOne(ctx, async (tx) => {
-        const { sql } = tx;
-        await holdBook(tx, kept.book_id);
-        const deck = await ensureDeck(tx, kept.book_id);
-        await sql`insert into cards select * from
-          jsonb_populate_record(null::cards, ${kept.card}::text::jsonb || jsonb_build_object('deck_id', ${deck}::text))`;
-        await sql`insert into card_states select * from
-          jsonb_populate_recordset(null::card_states, ${kept.states ?? '[]'}::text::jsonb)`;
-        await sql`insert into card_reviews select * from
-          jsonb_populate_recordset(null::card_reviews, ${kept.reviews ?? '[]'}::text::jsonb)`;
-      });
-    } catch (e) {
-      keepDeleted(id, kept);
-      throw e;
-    }
+    await inOne(ctx, async (tx) => {
+      const { sql } = tx;
+      await holdBook(tx, kept.book_id);
+      const deck = await ensureDeck(tx, kept.book_id);
+      // (Asked twice at the same moment, the second waits here for the first.)
+      const [back] = await sql`insert into cards select * from
+        jsonb_populate_record(null::cards, ${kept.card}::text::jsonb || jsonb_build_object('deck_id', ${deck}::text))
+        on conflict (id) do nothing returning id`;
+      if (!back) return;
+      await sql`insert into card_states select * from
+        jsonb_populate_recordset(null::card_states, ${kept.states ?? '[]'}::text::jsonb)`;
+      await sql`insert into card_reviews select * from
+        jsonb_populate_recordset(null::card_reviews, ${kept.reviews ?? '[]'}::text::jsonb)`;
+    });
   }
+  await seeCard(ctx, id);
   return cardById(ctx, id);
 }
 

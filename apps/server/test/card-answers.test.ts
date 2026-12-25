@@ -438,11 +438,26 @@ describe('a deleted card that is brought back', () => {
     expect(await everyRow()).toEqual(all);
   });
 
-  it('stays deleted while they can’t see its book', async () => {
+  it('comes back once when they ask twice at the same moment', async () => {
+    await send(answer('good', DAY));
+    const all = await everyRow();
     await remove();
-    await ctx.sql`update books set shared_at = null where id = ${library.book}::uuid`;
+    const [one, other] = await Promise.all([restore(), restore()]);
+    expect(one.id).toBe(card);
+    expect(other).toEqual(one);
+    expect(await everyRow()).toEqual(all);
+  });
+
+  it('is not for them while they can’t see its book, deleted or not', async () => {
+    const share = (at: Date | null) =>
+      ctx.sql`update books set shared_at = ${at} where id = ${library.book}::uuid`;
+    await share(null);
     await refused(restore(), /^404/);
-    await ctx.sql`update books set shared_at = now() where id = ${library.book}::uuid`;
+    await share(new Date());
+    await remove();
+    await share(null);
+    await refused(restore(), /^404/);
+    await share(new Date());
     expect((await restore()).id).toBe(card);
   });
 });

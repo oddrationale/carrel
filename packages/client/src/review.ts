@@ -1,6 +1,7 @@
 /** One round of reviewing, for the web app and the Android app: the card on screen, its grades, Undo and what is left. */
 import { plural, type Card, type Rating, type ReviewDone, type ReviewItem } from '@carrel/shared';
 import { createCardAnswers, type CardAnswersOptions } from './answers.js';
+import { ApiError, type CarrelClient } from './index.js';
 import { messageOf } from './who-sees.js';
 
 export const GRADES: { rating: Rating; label: string }[] = [
@@ -127,6 +128,21 @@ export function createReview(using: ReviewOptions) {
     /** For when the screen closes. */
     leave: () => void working.then(() => using.onLeft()),
   };
+}
+
+/** Undo for a deleted card: it is back with its schedule and reviews. */
+export async function undeleteCard(
+  client: Pick<CarrelClient, 'restoreCard' | 'createCard' | 'updateCard'>,
+  { id, bookId, question, answer, source, suspended }: Card,
+): Promise<void> {
+  try {
+    await client.restoreCard(id);
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;
+    // A server below level 32, or one that has restarted since: at least its text is back, as a new card.
+    const card = await client.createCard({ bookId, question, answer, source });
+    if (suspended) await client.updateCard(card.id, { suspended });
+  }
 }
 
 /** What both apps say about it. */

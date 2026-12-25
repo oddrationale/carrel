@@ -261,6 +261,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     other: 404,
   }),
   'DELETE /cards/:id': (l) => ({ path: `/cards/${l.card}`, other: 404 }),
+  'POST /cards/:id/restore': (l) => ({ path: `/cards/${l.card}/restore`, other: 404 }),
   'POST /review/:cardId': (l) => ({
     path: `/review/${l.card}`,
     body: { rating: 'good', durationMs: 900 },

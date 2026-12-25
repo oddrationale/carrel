@@ -754,6 +754,8 @@ export function createClient(opts: ClientOptions) {
     createCard: (body: CreateCardRequest) => post<Card>('/cards', body),
     updateCard: (id: string, body: PatchCardRequest) => patch<Card>(`/cards/${enc(id)}`, body),
     deleteCard: (id: string) => del<OkResponse>(`/cards/${enc(id)}`),
+    /** For Undo, use `undeleteCard`: it also works when the server can't. (Level 32) */
+    restoreCard: (id: string) => post<Card>(`/cards/${enc(id)}/restore`),
     reviewNext: (deckId?: string) => get<ReviewNextResponse>('/review/next', { deckId }),
     /** To answer cards, use `createCardAnswers`: it makes the ids and knows what to take back. */
     review: (cardId: string, body: ReviewRequest) =>

@@ -275,6 +275,7 @@ export const OPERATIONS: Record<string, Listed> = {
   createCard: 'changes',
   updateCard: 'changes',
   deleteCard: 'changes',
+  restoreCard: 'changes',
   undoReview: 'changes',
   reviewCard: 'changes',
   emptyTrash: 'changes',

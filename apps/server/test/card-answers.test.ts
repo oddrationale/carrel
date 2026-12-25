@@ -390,6 +390,63 @@ it('without an id each counts, and Undo has to say which answer', async () => {
   expect(await everyRow()).toEqual(all);
 });
 
+describe('a deleted card that is brought back', () => {
+  const remove = (as = asOther) => as('DELETE', `/cards/${card}`);
+  const restore = (as = asOther) => as('POST', `/cards/${card}/restore`);
+
+  it('has its schedule and all its reviews, as if nothing had happened', async () => {
+    const [first, second, late] = [
+      answer('good', 20 * DAY),
+      answer('hard', 9 * DAY),
+      answer('good', 14 * DAY),
+    ];
+    for (const a of [first, second, late]) await send(a);
+    await undo(second.id);
+    const before = await asOther('PATCH', `/cards/${card}`, { suspended: true, answer: 'New' });
+    const [all, stats] = [await everyRow(), await asOther('GET', '/study/stats')];
+    await remove();
+    await refused(send(answer('good', 0)), /^404/);
+    expect(await ctx.sql`select 1 from card_reviews where card_id = ${card}::uuid`).toEqual([]);
+    expect(await restore()).toEqual(before);
+    expect(await everyRow()).toEqual(all);
+    expect(await asOther('GET', '/study/stats')).toEqual(stats);
+    // Once more (the reply got lost) changes nothing, and its reviews can go on from there.
+    expect(await restore()).toEqual(before);
+    expect(await everyRow()).toEqual(all);
+    await undo(late.id);
+    expect(await scheduleNow()).toEqual(expected([first]));
+    // It can be deleted again, and also come back when it is new.
+    await remove();
+    await restore();
+    expect(await scheduleNow()).toEqual(expected([first]));
+    card = await newCard();
+    const fresh = await everyRow();
+    await remove();
+    await restore();
+    expect(await everyRow()).toEqual(fresh);
+  });
+
+  it('is only for whoever it belongs to', async () => {
+    await send(answer('good', DAY));
+    const all = await everyRow();
+    await remove();
+    await refused(restore(asOwner), /^404/);
+    expect(await ctx.sql`select 1 from cards where id = ${card}::uuid`).toEqual([]);
+    await restore();
+    expect(await everyRow()).toEqual(all);
+    await refused(restore(asOwner), /^404/);
+    expect(await everyRow()).toEqual(all);
+  });
+
+  it('stays deleted while they can’t see its book', async () => {
+    await remove();
+    await ctx.sql`update books set shared_at = null where id = ${library.book}::uuid`;
+    await refused(restore(), /^404/);
+    await ctx.sql`update books set shared_at = now() where id = ${library.book}::uuid`;
+    expect((await restore()).id).toBe(card);
+  });
+});
+
 it('the version before can go on with the database, and its Undo leaves the right schedule', async () => {
   /** As that version does it: the row with the highest number, and what the schedule was before it. */
   const undoThere = async () => {

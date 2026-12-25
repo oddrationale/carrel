@@ -5,6 +5,7 @@ import {
   createReview,
   createServerClock,
   reviewWords,
+  undeleteCard,
   type Rating,
   type UnsureAnswer,
 } from '../src/index.js';
@@ -209,5 +210,44 @@ describe('Undo', () => {
     expect([said, review.now.reviewed]).toEqual([['Card not found.'], 1]);
     await review.undo();
     expect(review.now.reviewed).toBe(0);
+  });
+});
+
+describe('Undo for a deleted card', () => {
+  const card = { ...item('a').card, answer: 'A', suspended: true };
+  const server = (restoring?: Error) => {
+    const asked: unknown[] = [];
+    const client = {
+      restoreCard: async (id: string) => {
+        asked.push(['restore', id]);
+        if (restoring) throw restoring;
+        return card;
+      },
+      createCard: async (body: object) => (asked.push(['create', body]), { ...card, id: 'new' }),
+      updateCard: async (id: string, body: object) => (asked.push([id, body]), card),
+    };
+    return { asked, undelete: () => undeleteCard(client, card) };
+  };
+
+  it('brings back the same one', async () => {
+    const { asked, undelete } = server();
+    await undelete();
+    expect(asked).toEqual([['restore', 'a']]);
+  });
+
+  it('makes a new one on a server that can’t', async () => {
+    const { asked, undelete } = server(new ApiError(404, 'server_too_old', 'Update your server.'));
+    await undelete();
+    expect(asked).toEqual([
+      ['restore', 'a'],
+      ['create', { bookId: 'book', question: 'a?', answer: 'A', source: undefined }],
+      ['new', { suspended: true }],
+    ]);
+  });
+
+  it('makes no second one when nobody knows whether it is back', async () => {
+    const { asked, undelete } = server(lost());
+    await expect(undelete()).rejects.toThrow('Can’t reach the server.');
+    expect(asked).toHaveLength(1);
   });
 });

@@ -40,6 +40,8 @@ const downloads = requireOptionalNativeModule<{ leave?: () => Promise<void> }>('
 // (A piece is in memory while it is sent.)
 pace.most = 4 * 1024 * 1024;
 const REQUEST_MS = 120_000;
+/** A piece takes about ten seconds. After this long, the connection it was sent over is gone. */
+const PIECE_MS = 40_000;
 
 const copies = new Directory(Paths.cache, 'uploads');
 let copied = 0;
@@ -140,7 +142,9 @@ export function useUploads() {
       baseUrl,
       getToken: () => token,
       credentials: 'omit',
-      fetch: fetchWithTimeout(REQUEST_MS),
+      // (Only pieces can be stopped.)
+      fetch: (input, init) =>
+        fetchWithTimeout(init?.signal ? PIECE_MS : REQUEST_MS)(input, init),
       saysLevel: true,
       // (Asked with the client of the session, it ends that.)
       onUnauthorized: () => void client.me().catch(() => {}),

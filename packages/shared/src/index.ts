@@ -1,6 +1,14 @@
 export * from './schemas.js';
 export * as schemas from './schemas.js';
 export {
+  ago,
+  authorLine,
+  clock,
+  day,
+  dayAndYear,
+  dueLabel,
+  nextDueCaption,
+  plural,
   formatInterval,
   pct,
   formatDurationLabel,

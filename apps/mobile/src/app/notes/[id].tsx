@@ -22,17 +22,10 @@ import { SheetAction } from '@/components/SheetAction';
 import { Text } from '@/components/Text';
 import { WhoSees } from '@/components/WhoSees';
 import { useWhoSees } from '@/components/WhoSeesSheet';
+import { dayAndYear } from '@/lib/format';
 import { useHowSure } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
-
-function day(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
 
 /** A summary or notes for a book (#77): one version at a time, kept behind a spoiler gate. */
 export default function NotesScreen() {
@@ -136,7 +129,7 @@ export default function NotesScreen() {
               <View className="flex-row items-center gap-2 pt-1">
                 <Text variant="caption" muted>
                   {`Version ${shownAt + 1} of ${history.length}`}
-                  {shownInfo ? ` · ${day(shownInfo.createdAt)}` : ''}
+                  {shownInfo ? ` · ${dayAndYear(shownInfo.createdAt)}` : ''}
                 </Text>
                 <Button
                   label="Other versions"
@@ -196,7 +189,9 @@ export default function NotesScreen() {
           options={[...history].reverse().map((h, i) => ({
             value: h.version,
             label: i === 0 ? `Version ${history.length} · newest` : `Version ${history.length - i}`,
-            detail: [day(h.createdAt), provenanceLine(h.provenance)].filter(Boolean).join(' · '),
+            detail: [dayAndYear(h.createdAt), provenanceLine(h.provenance)]
+              .filter(Boolean)
+              .join(' · '),
           }))}
           value={d.shown}
           onChange={(v) => setVersion(v === d.version ? undefined : v)}

@@ -20,6 +20,7 @@ import {
   provenanceLine,
   type BookDetail,
   type DerivedItemDetail,
+  dayAndYear,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { useHowSure } from '../lib/how-sure';
@@ -30,9 +31,6 @@ import { MenuButton } from '../components/Menu';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
 import { EmptyState, PageLoading } from '../components/ui';
-
-const dateLabel = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** True when an item reaches past the furthest place in the book (spoiler protection). */
 export function goesPast(item: { reaches?: number }, furthest: number | undefined) {
@@ -180,7 +178,7 @@ function NotesView({
             {[
               item.by && `Shared by ${item.by.name}`,
               item.by ? othersProvenanceLine(prov) : provenanceLine(prov),
-              dateLabel(when),
+              dayAndYear(when),
             ]
               .filter(Boolean)
               .join(' · ')}

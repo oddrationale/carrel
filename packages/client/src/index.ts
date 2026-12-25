@@ -110,6 +110,17 @@ import type {
 export type * from '@carrel/shared';
 export { editionsThatCount, finishedAt, libraryLists, pct, placeInBook } from '@carrel/shared';
 export {
+  ago,
+  authorLine,
+  clock,
+  day,
+  dayAndYear,
+  dueLabel,
+  nextDueCaption,
+  plural,
+  fileSize,
+} from '@carrel/shared';
+export {
   CHOOSE_FILE,
   fileDetails,
   fileGroups,

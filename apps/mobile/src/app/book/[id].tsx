@@ -56,7 +56,7 @@ import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { useSaysWhoSees, useSeenLine, WhoSees } from '@/components/WhoSees';
 import { useWhoSees } from '@/components/WhoSeesSheet';
-import { authorLine, bytes, hoursMinutes, minutesLeft, percent } from '@/lib/format';
+import { authorLine, bytes, hoursMinutes, timeLeft, percent } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
 import { downloadable, onPhone } from '@/offline';
 import { useHowSure, useOffline, usePlacesHere } from '@/offline/hooks';
@@ -400,7 +400,7 @@ export default function BookScreen() {
     ? [
         st.waiting ? 'Loading…' : st.playing ? 'Now playing' : 'Paused',
         here?.title,
-        here ? minutesLeft((here.endMs - st.positionMs) / (st.rate || 1)) : null,
+        here ? timeLeft((here.endMs - st.positionMs) / (st.rate || 1)) : null,
       ]
         .filter(Boolean)
         .join(' · ')

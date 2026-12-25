@@ -21,20 +21,10 @@ import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
 import { TopBar } from '@/components/Screen';
 import { Text } from '@/components/Text';
 import { UploadBooks } from '@/components/UploadBooks';
-import { plural } from '@/lib/format';
+import { ago, plural } from '@/lib/format';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
-
-function ago(iso?: string) {
-  if (!iso) return 'never';
-  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  if (min < 1) return 'just now';
-  if (min < 60) return `${plural(min, 'minute')} ago`;
-  const h = Math.round(min / 60);
-  if (h < 24) return `${plural(h, 'hour')} ago`;
-  return `${plural(Math.round(h / 24), 'day')} ago`;
-}
 
 function kindLabel(b: { hasEbook: boolean; hasAudiobook: boolean }) {
   return b.hasEbook && b.hasAudiobook
@@ -106,7 +96,7 @@ export default function SourcesScreen() {
           <>
             <GroupLabel>Watched folders</GroupLabel>
             <Text variant="caption" muted className="px-4 pb-2">
-              {`New books in these folders are added automatically. Last scan: ${ago(lastScan)}.`}
+              {`New books in these folders are added automatically.${lastScan ? ` Last scan: ${ago(lastScan)}.` : ''}`}
             </Text>
             {sources.isLoading ? <ActivityIndicator className="py-4" /> : null}
             {(sources.data ?? []).map((s) => (
@@ -152,11 +142,7 @@ export default function SourcesScreen() {
         <GroupLabel>Added this week</GroupLabel>
         {added.length ? (
           added.map((b) => (
-            <BookRow
-              key={b.id}
-              book={b}
-              caption={`${kindLabel(b)} · added ${relativeAgo(b.addedAt)}`}
-            />
+            <BookRow key={b.id} book={b} caption={`${kindLabel(b)} · ${ago(b.addedAt)}`} />
           ))
         ) : (
           <Text variant="caption" muted className="px-4">
@@ -169,11 +155,4 @@ export default function SourcesScreen() {
       </View>
     </View>
   );
-}
-
-function relativeAgo(iso: string) {
-  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
-  if (days <= 0) return 'today';
-  if (days === 1) return 'yesterday';
-  return new Date(iso).toLocaleDateString('en-US', { weekday: 'long' });
 }

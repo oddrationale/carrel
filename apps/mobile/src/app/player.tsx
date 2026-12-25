@@ -23,7 +23,7 @@ import { SeekSlider } from '@/components/SeekSlider';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
 import { TranscriptSheet } from '@/components/TranscriptSheet';
-import { clock, hoursMinutes, minutesLeft } from '@/lib/format';
+import { clock, hoursMinutes, timeLeft } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -345,7 +345,7 @@ export default function PlayerScreen() {
                     <View className="flex-row items-center gap-1">
                       <Icon name="bars" size={14} color={colors.primary} />
                       <Text variant="caption" tone="primary">
-                        {`${st.playing ? 'Playing' : 'Paused'} · ${minutesLeft((c.endMs - st.positionMs) / (st.rate || 1))}`}
+                        {`${st.playing ? 'Playing' : 'Paused'} · ${timeLeft((c.endMs - st.positionMs) / (st.rate || 1))}`}
                       </Text>
                     </View>
                   ) : null}

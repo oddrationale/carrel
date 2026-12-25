@@ -127,8 +127,7 @@ export function BookListRow({
         <span className="truncate text-body">{book.title}</span>
         <span className="flex min-w-0 text-caption text-text-muted">
           <span className="truncate">
-            {authorLine(book.authors)}
-            {book.year ? ` · ${book.year}` : ''}
+            {[authorLine(book.authors), book.year].filter(Boolean).join(' · ')}
           </span>
           <SharedMark book={book} full />
         </span>

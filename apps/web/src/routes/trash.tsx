@@ -91,8 +91,13 @@ export function TrashPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body">{b.title}</p>
                   <p className="truncate text-caption text-text-muted">
-                    {authorLine(b.authors)} · Deleted {ago(b.trashedAt)}
-                    {b.deleteAfter ? ` · ${deleteAfterLabel(b.deleteAfter)}` : ''}
+                    {[
+                      authorLine(b.authors),
+                      `Deleted ${ago(b.trashedAt)}`,
+                      b.deleteAfter && deleteAfterLabel(b.deleteAfter),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
                 </div>
                 <button

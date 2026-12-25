@@ -5,7 +5,7 @@ import { player, usePlayButton, usePlayerState } from '@/audio';
 import { WAITING_FOR_CONNECTION } from '@/audio/expoAudio';
 import { chapterAt, useNowPlaying } from '@/audio/nowPlaying';
 import { useCoverSource } from '@/api/queries';
-import { minutesLeft } from '@/lib/format';
+import { timeLeft } from '@/lib/format';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { IconButton } from './Button';
@@ -35,7 +35,7 @@ export function MiniPlayer() {
   // "1. Loomings" when chapters have names; plain "Chapter 3" when that is all the title says.
   const named = chapter ? chapter.title.replace(/^Chapter\s+\w+\s*[:.·-]?\s*/i, '') : '';
   const where = chapter ? (named ? `${index + 1}. ${named}` : chapter.title) : book.author;
-  const place = `${where} · ${minutesLeft((chEnd - st.positionMs) / (st.rate || 1))}`;
+  const place = `${where} · ${timeLeft((chEnd - st.positionMs) / (st.rate || 1))}`;
   const caption =
     st.error ?? (st.reconnecting ? WAITING_FOR_CONNECTION : button.loading ? 'Loading…' : place);
   return (

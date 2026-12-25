@@ -15,7 +15,7 @@ import { useSnackbar } from '@/ui/Snackbar';
 function daysLeft(iso: string | undefined): string {
   if (!iso) return '';
   const days = Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
-  return days <= 1 ? ' · Permanently deleted in 1 day' : ` · Permanently deleted in ${days} days`;
+  return days <= 1 ? 'Permanently deleted in 1 day' : `Permanently deleted in ${days} days`;
 }
 
 export default function TrashScreen() {
@@ -105,7 +105,9 @@ export default function TrashScreen() {
           renderItem={({ item }) => (
             <BookRow
               book={item}
-              caption={`${authorLine(item.authors)}${daysLeft(item.deleteAfter)}`}
+              caption={[authorLine(item.authors), daysLeft(item.deleteAfter)]
+                .filter(Boolean)
+                .join(' · ')}
               onPress={() => open(item)}
             />
           )}

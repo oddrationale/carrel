@@ -107,7 +107,7 @@ const reader = createReader(containerEl, {
 })
 
 await reader.ready
-await reader.goTo(locatorOrHrefOrCfi)                 // TOC hrefs, server spine hrefs, CFIs, { fraction }
+await reader.goTo(locatorOrHrefOrCfi)                 // TOC hrefs, server spine hrefs, { href, para }, CFIs, { fraction }
 await reader.goTo(hit.cfi, { highlight: true })       // open a search hit, with the hit mark
 for await (const hit of reader.search('call me ishmael')) {
   // { cfi, excerpt, pre, match, post, chapterLabel, href }

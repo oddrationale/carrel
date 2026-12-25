@@ -5,6 +5,8 @@ import {
   shouldAcceptProgress,
   chapterAt,
   formatClock,
+  paragraphAt,
+  textBefore,
 } from '../src/lib/progress.js';
 
 const t = (s: string) => new Date(s);
@@ -54,6 +56,7 @@ describe('jump hint (fraction conversion, no alignment)', () => {
       to: 'ebook',
       label: 'Chapter 2',
       locator: { editionId: 'e', fraction: 0.6, href: 'ch2.xhtml' },
+      at: { href: 'ch2.xhtml', within: 0.2 },
     });
   });
 
@@ -70,6 +73,33 @@ describe('jump hint (fraction conversion, no alignment)', () => {
       label: 'Chapter 2',
       locator: { editionId: 'a', fraction: 0.75, audioMs: 900_000 },
     });
+  });
+
+  it('goes by the paragraph they read, not by a fraction that the reader counts its own way', () => {
+    const far = { ...prog('e', 0.9), locator: { editionId: 'e', href: 'ch1.xhtml' } };
+    const input = {
+      listening: prog('a', 0.6),
+      ebook: { id: 'e', spine },
+      audiobook: { id: 'a', durationMs: 1_200_000, chapters },
+    };
+    // Lengths of the paragraphs in chapter 1: the third starts at a quarter.
+    const within = textBefore([400, 600, 1000, 2000], 2);
+    expect(within).toBe(0.25);
+    expect(computeJump({ ...input, reading: { ...far, within } })).toMatchObject({
+      to: 'ebook',
+      at: { href: 'ch2.xhtml', within: 0.2 },
+    });
+    expect(
+      computeJump({ ...input, listening: prog('a', 0.05), reading: { ...far, within } }),
+    ).toMatchObject({ to: 'audiobook', locator: { audioMs: 150_000 } });
+  });
+
+  it('finds the paragraph at a share of a chapter’s text', () => {
+    const lengths = [400, 600, 1000, 2000];
+    expect([0, 0.2, 0.3, 0.9, 1].map((within) => paragraphAt(lengths, within))).toEqual([
+      0, 1, 2, 3, 3,
+    ]);
+    expect(paragraphAt([], 0.5)).toBe(0);
   });
 
   it('stays quiet when the places are close or one is missing', () => {
@@ -140,6 +170,7 @@ describe('jump hint and front/back matter', () => {
       to: 'ebook',
       label: 'III: A Caucus-Race and a Long Tale',
       locator: { editionId: 'e', fraction: r6(31_000 / total), href: 'epub/text/chapter-3.xhtml' },
+      at: { href: 'epub/text/chapter-3.xhtml', within: 1 },
     });
   });
 
@@ -197,6 +228,7 @@ describe('jump hint and front/back matter', () => {
       to: 'ebook',
       label: 'III: A Caucus-Race and a Long Tale',
       locator: { editionId: 'e', fraction: r6(29_000 / total) },
+      at: { href: 'epub/text/chapter-3.xhtml', within: 0.8 },
     });
   });
 

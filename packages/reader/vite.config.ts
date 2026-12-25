@@ -10,6 +10,7 @@ import { defineConfig } from 'vite-plus';
 const tests = [
   'render',
   'scroll',
+  'jump',
   'read-along',
   'pages',
   'pages-selection',

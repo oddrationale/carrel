@@ -83,7 +83,8 @@ export function formatClock(ms: number): string {
 export const JUMP_MIN_LEAD = 0.01;
 
 export interface JumpInput {
-  reading?: StoredProgress;
+  /** `within`: how far into the document it names, 0..1 of that document's text, when that is known. */
+  reading?: StoredProgress & { within?: number };
   listening?: StoredProgress;
   ebook?: { id: string; spine: SpineEntry[] };
   audiobook?: { id: string; durationMs: number; chapters: AudioChapter[] };
@@ -94,6 +95,8 @@ export interface JumpHint {
   to: 'ebook' | 'audiobook';
   label: string;
   locator: { editionId: string; href?: string; fraction?: number; audioMs?: number };
+  /** The same place in the ebook: its document, and how far into that document's text. */
+  at?: { href: string; within: number };
 }
 
 /**
@@ -150,6 +153,22 @@ function fractionOf(spine: SpineEntry[], p: EbookPlace, total: number) {
   return (charsBefore(spine, p.index) + p.within * spine[p.index]!.chars) / total;
 }
 
+const sum = (numbers: number[]) => numbers.reduce((n, x) => n + x, 0);
+
+/** How much of a document's text comes before a paragraph, 0..1. `lengths`: of its paragraphs. */
+export function textBefore(lengths: number[], para: number): number {
+  return sum(lengths.slice(0, para)) / (sum(lengths) || 1);
+}
+
+/** The paragraph that is `within` (0..1) into the text of its document. */
+export function paragraphAt(lengths: number[], within: number): number {
+  let left = within * sum(lengths);
+  return Math.max(
+    0,
+    lengths.findIndex((n) => (left -= n) <= 0),
+  );
+}
+
 /** The spine documents a narration covers: from the first to the last one that isn't front/back matter. */
 function bodyRange(spine: SpineEntry[]): [number, number] {
   const body = spine.map((s, i) => (s.chars > 0 && !isMatter(s) ? i : -1)).filter((i) => i >= 0);
@@ -197,12 +216,19 @@ function listeningPlace(
   return placeAtChars(spine, bodyStart + f * bodyChars, first, last);
 }
 
-/** Where the reading place is: its document (by href) and how far in, from the book fraction. */
-function readingPlace(spine: SpineEntry[], reading: StoredProgress, total: number): EbookPlace {
+/** Where the reading place is: its document (by href) and how far in, else from the book fraction. */
+function readingPlace(
+  spine: SpineEntry[],
+  reading: NonNullable<JumpInput['reading']>,
+  total: number,
+): EbookPlace {
   const href = reading.locator.href?.split('#')[0];
   const at = reading.fraction * total;
   const index = href ? spine.findIndex((s) => s.href.split('#')[0] === href) : -1;
   if (index < 0) return placeAtChars(spine, at, 0, spine.length - 1);
+  // (At the very end the fraction is right, and says more than the first paragraph on the last page.)
+  if (reading.within !== undefined && reading.fraction < 1)
+    return { index, within: reading.within };
   const c = spine[index]!.chars;
   return {
     index,
@@ -260,7 +286,13 @@ export function computeJump(input: JumpInput): JumpHint | undefined {
     const locator: JumpHint['locator'] = { editionId: ebook.id, fraction: l };
     // An href opens at the start of that document: only use it when it's past the reading place.
     if (heard.index > read.index) locator.href = at.href;
-    return { from: 'audiobook', to: 'ebook', label: at.label, locator };
+    return {
+      from: 'audiobook',
+      to: 'ebook',
+      label: at.label,
+      locator,
+      at: { href: at.href, within: heard.within },
+    };
   }
   if (r - l > JUMP_MIN_LEAD && audiobook.durationMs > 0) {
     const target = audioPlaceAt(spine, audiobook, read, total);

@@ -13,6 +13,7 @@ import { cleanBook } from './clean.js';
 import { type FixedPages, adaptFixed, isFixed, prepareFixed } from './fixed.js';
 import { prettyLabel } from './labels.js';
 import { drawHit, drawPlace, sentenceRangeAt, textLeftOf } from './marks.js';
+import { paragraphRange, paragraphsOf, positionOf } from './paragraphs.js';
 import { createReadAlong } from './read-along.js';
 import {
   DEFAULT_FONT_SIZE,
@@ -372,8 +373,15 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     const tocItem = fixed ? host.getProgressOf(index).tocItem : d.tocItem;
     const raw = tocItem?.label?.replace(/\s+/g, ' ').trim() ?? '';
     const fraction = Math.min(1, Math.max(0, (fixed ? fixed.fraction() : d.fraction) ?? 0));
+    const at = fixed ? undefined : d.range;
     location = {
-      locator: { cfi, href: book.sections[index]?.id ?? '', fraction },
+      locator: {
+        cfi,
+        href: book.sections[index]?.id ?? '',
+        fraction,
+        ...(c &&
+          at && { para: positionOf(paragraphsOf(c.doc), at.startContainer, at.startOffset).para }),
+      },
       fraction,
       chapterLabel: prettyLabel(raw),
       chapterTitle: raw,
@@ -675,14 +683,30 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
 
   // ---- open ----------------------------------------------------------------------------
 
+  /** The start of a paragraph as the server counts them. Null for the first (the top of its section) or an unknown one. */
+  const paragraphCfi = async ({ href, para }: ReaderLocator): Promise<string | null> => {
+    if (!href || !para || fixed) return null;
+    const index = sectionIndexOf(href);
+    try {
+      const doc = await book?.sections[index]?.createDocument?.();
+      const p = doc && paragraphsOf(doc).paras[para];
+      const range = p && paragraphRange(p);
+      return range ? collapse(host.getCFI(index, range)) : null;
+    } catch (err) {
+      console.warn('[reader] could not find a paragraph', err);
+      return null;
+    }
+  };
+
   const openAt = async (start: ReaderLocator | null | undefined) => {
-    if (start?.cfi && CFI_RE.test(start.cfi)) {
+    const cfi = start?.cfi ?? (start && (await paragraphCfi(start)));
+    if (cfi && CFI_RE.test(cfi)) {
       try {
-        const at = host.resolveNavigation(start.cfi);
+        const at = host.resolveNavigation(cfi);
         if (at && (!fixed || book?.sections[at.index])) {
-          pinnedCfi = start.cfi;
-          await host.init({ lastLocation: start.cfi });
-          markPlace(start.cfi);
+          pinnedCfi = cfi;
+          await host.init({ lastLocation: cfi });
+          markPlace(cfi);
           return;
         }
       } catch (err) {
@@ -897,7 +921,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     let nav: string | number | { fraction: number } | null = null;
     if (typeof target === 'string') nav = CFI_RE.test(target) ? target : normalizeHref(target);
     else if (target.cfi) nav = target.cfi;
-    else if (target.href) nav = normalizeHref(target.href);
+    else if (target.href) nav = (await paragraphCfi(target)) ?? normalizeHref(target.href);
     else if (typeof target.fraction === 'number')
       nav = fixed ? fixed.pageAt(target.fraction) : { fraction: target.fraction };
     if (nav == null) return;

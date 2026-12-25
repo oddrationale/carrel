@@ -300,7 +300,8 @@ export default function BookScreen() {
   const doJump = async () => {
     if (!jump) return;
     if (jump.to === 'ebook') {
-      openReader(book, { start: JSON.stringify(jump.locator), editionId: jump.locator.editionId });
+      const place = jump.place ?? jump.locator;
+      openReader(book, { start: JSON.stringify(place), editionId: place.editionId });
     } else {
       await playBook({ client, phone }, book, {
         autoplay: true,

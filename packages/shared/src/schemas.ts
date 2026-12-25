@@ -301,6 +301,11 @@ export const Jump = z.object({
   /** Place label in the target edition, e.g. "Chapter 5" or "1:02:10". */
   label: z.string(),
   locator: Locator,
+  /**
+   * Addition (level 33): the same place in an ebook as its file and paragraph. Open this one when it's there: the
+   * reader counts `fraction` by the size of the book's files, not by their text.
+   */
+  place: Locator.optional(),
 });
 
 export const DeckRef = z.object({

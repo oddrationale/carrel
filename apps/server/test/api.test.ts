@@ -380,7 +380,8 @@ describe('API smoke test', () => {
         label: 'Chapter 1',
         clientUpdatedAt: at,
       });
-    expect((await put(ebookId, 0.2, '2026-01-01T10:00:00Z')).json.fraction).toBe(0.2);
+    const start = { href: 'OEBPS/c1.xhtml', para: 1 };
+    expect((await put(ebookId, 0.2, '2026-01-01T10:00:00Z', start)).json.fraction).toBe(0.2);
     expect((await put(ebookId, 0.1, '2026-01-01T09:00:00Z')).json.fraction).toBe(0.2); // stale write ignored
     expect((await call('GET', `/api/v1/progress/${ebookId}`)).json.fraction).toBe(0.2);
     expect((await call('GET', `/api/v1/progress/${audioId}`)).json).toBeNull();
@@ -409,7 +410,11 @@ describe('API smoke test', () => {
       from: 'audiobook',
       to: 'ebook',
       locator: { editionId: ebookId, fraction: 0.8 },
+      // (“Whenever I find myself growing grim”; the heading counts as one.)
+      place: { editionId: ebookId, href: 'OEBPS/c1.xhtml', para: 3 },
     });
+    // Older apps open `locator`, and with a file they would open the chapter's start.
+    expect(d.json.jump.locator).not.toHaveProperty('href');
     expect(d.json.progress.kind).toBe('audiobook');
   });
 

@@ -1,51 +1,38 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { matchesBook, type BookSummary } from '@carrel/shared';
 import { qk } from '../lib/api';
 import { everyBook } from '../lib/every-book';
-import { authorLine, plural } from '../lib/format';
+import { authorLine } from '../lib/format';
 import { Cover } from './Cover';
 import { Dialog } from './Dialog';
 import { Spinner } from './ui';
 
-interface Props {
-  open: boolean;
+/** Pick a book of one's own: nobody can move other people's. */
+export function BookPicker({
+  onClose,
+  title,
+  without,
+  authors,
+  onPick,
+}: {
   onClose: () => void;
   title: string;
-  /** What to say above the list, also about what is picked */
-  note?: ReactNode | ((picked: BookSummary[]) => ReactNode);
-  /** Books that can't be picked: the book itself, or those already there. */
-  without: string[];
-  /** Only one's own: nobody can move other people's. */
-  own?: boolean;
+  /** The book itself */
+  without: string;
   /** Their other books come first. */
-  authors?: { id: string }[];
-  busy?: boolean;
-}
-type Pick = Props & {
-  /** Pick several and add them together, or press one. */
-  multiple: boolean;
-  onPick: (books: BookSummary[]) => void;
-};
-
-/** Pick books from the library. */
-export function BookPicker(props: Pick) {
-  return props.open ? <Picker {...props} /> : null;
-}
-
-function Picker({ onClose, title, note, without, own, authors, busy, multiple, onPick }: Pick) {
-  const whose = own ? 'mine' : undefined;
+  authors: { id: string }[];
+  onPick: (book: BookSummary) => void;
+}) {
   const all = useQuery({
-    queryKey: qk.books({ whose, every: true }),
-    queryFn: () => everyBook(whose ? { whose } : {}),
+    queryKey: qk.books({ whose: 'mine', every: true }),
+    queryFn: () => everyBook({ whose: 'mine' }),
   });
   const [q, setQ] = useState('');
-  const [picked, setPicked] = useState<BookSummary[]>([]);
   const groups = useMemo(() => {
-    const out = new Set(without);
-    const by = new Set(authors?.map((a) => a.id));
-    const found = (all.data ?? []).filter((b) => !out.has(b.id) && matchesBook(b, q));
+    const by = new Set(authors.map((a) => a.id));
+    const found = (all.data ?? []).filter((b) => b.id !== without && matchesBook(b, q));
     const same = found.filter((b) => b.authors.some((a) => by.has(a.id)));
     const rest = same.length ? found.filter((b) => !same.includes(b)) : found;
     return [
@@ -54,82 +41,36 @@ function Picker({ onClose, title, note, without, own, authors, busy, multiple, o
     ].filter((g) => g.items.length);
   }, [all.data, without, authors, q]);
 
-  const row = (b: BookSummary) => {
-    const on = picked.some((p) => p.id === b.id);
-    return (
-      <button
-        key={b.id}
-        type="button"
-        role={multiple ? 'checkbox' : undefined}
-        aria-checked={multiple ? on : undefined}
-        className="row !rounded-none !px-6"
-        // Hundreds of rows: only those in view are drawn.
-        style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 64px' }}
-        disabled={busy}
-        onClick={() =>
-          multiple
-            ? setPicked((p) => (on ? p.filter((x) => x.id !== b.id) : [...p, b]))
-            : onPick([b])
-        }
-      >
-        <Cover book={b} variant="thumb" size="sm" className="w-9 flex-none" />
-        <span className="grow">
-          <span className="truncate text-body">{b.title}</span>
-          <span className="truncate text-caption text-text-muted">
-            {[
-              authorLine(b.authors),
-              b.hasEbook && b.hasAudiobook
-                ? 'Ebook and audiobook'
-                : b.hasAudiobook
-                  ? 'Audiobook'
-                  : 'Ebook',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
+  const row = (b: BookSummary) => (
+    <button
+      key={b.id}
+      type="button"
+      className="row !rounded-none !px-6"
+      // Hundreds of rows: only those in view are drawn.
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 64px' }}
+      onClick={() => onPick(b)}
+    >
+      <Cover book={b} variant="thumb" size="sm" className="w-9 flex-none" />
+      <span className="grow">
+        <span className="truncate text-body">{b.title}</span>
+        <span className="truncate text-caption text-text-muted">
+          {[
+            authorLine(b.authors),
+            b.hasEbook && b.hasAudiobook
+              ? 'Ebook and audiobook'
+              : b.hasAudiobook
+                ? 'Audiobook'
+                : 'Ebook',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </span>
-        {multiple && (
-          <span
-            className={`flex h-6 w-6 flex-none items-center justify-center rounded-md border-2 ${on ? 'border-primary-fill bg-primary-fill text-on-primary-fill' : 'border-outline'}`}
-          >
-            {on && <Check size={16} strokeWidth={3} />}
-          </span>
-        )}
-      </button>
-    );
-  };
+      </span>
+    </button>
+  );
 
   return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={title}
-      closeButton
-      footer={
-        multiple ? (
-          <>
-            <span className="flex-1" />
-            <button type="button" className="btn" onClick={onClose}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!picked.length || busy}
-              onClick={() => onPick(picked)}
-            >
-              {busy && <Spinner className="!h-4 !w-4" label="" />}
-              {picked.length ? `Add ${plural(picked.length, 'book')}` : 'Add'}
-            </button>
-          </>
-        ) : undefined
-      }
-    >
-      {note && (
-        <p className="mb-3 text-caption text-text-muted">
-          {typeof note === 'function' ? note(picked) : note}
-        </p>
-      )}
+    <Dialog open onClose={onClose} title={title} closeButton>
       <label className="input !flex items-center gap-2">
         <Search size={20} className="flex-none text-text-muted" />
         <input

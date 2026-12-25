@@ -1,26 +1,29 @@
 import {
-  ApiError,
+  editionSharingDone,
+  type BookDetail,
+  type EditionSharing,
+  type PreviewResponse,
+} from '@carrel/shared';
+import { NOT_KNOWN, type HowSure } from './heard.js';
+import { ApiError, type CarrelClient } from './index.js';
+import {
   askWhoWillSee,
   changedSince,
   changeWhoSees,
-  editionSharingDone,
   isLastShared,
   LAST_SHARED,
-  nobodyElseSees,
-  NOT_KNOWN,
-  wasRefused,
-  type BookDetail,
-  type CarrelClient,
-  type EditionSharing,
-  type HowSure,
-  type OneShared,
-  type PreviewResponse,
   LOOK_AGAIN,
-} from '@carrel/client';
+  nobodyElseSees,
+  wasRefused,
+  type OneShared,
+} from './share-preview.js';
+
+/** The book it is about, as far as that matters here */
+type Book = Pick<BookDetail, 'id' | 'sharedBy'>;
 
 /** Something of this book is to be seen by others, and the person is asked first. */
 export interface Asked {
-  book: BookDetail;
+  book: Book;
   one: OneShared;
   what: 'share' | 'show';
   /** What the server says it would do. `null`: it's from before it could say. Not there while it's asked. */
@@ -160,7 +163,7 @@ export function createWhoSees(options: () => WhoSeesOptions) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    async change(book: BookDetail, one: OneShared, what: EditionSharing) {
+    async change(book: Book, one: OneShared, what: EditionSharing) {
       const o = options();
       if (sending) return o.say(STILL_BUSY);
       if (what === 'share' || what === 'show') return look(o, { book, one, what });

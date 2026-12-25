@@ -1,46 +1,30 @@
 import {
   canChangeBook,
-  canChangeEdition,
-  ApiError,
   derivedKindLabel,
   derivedSeenBy,
-  EDITION_SHARING,
-  effectWords,
-  editionProvenance,
   editionSeenBy,
-  editionSharing,
   editionName,
-  extentLabel,
+  fileLabel,
+  inWords,
   isAiMade,
-  isLastShared,
   isReadableDerived,
-  LAST_SHARED_LEAVES,
   ONLY_YOU,
+  openable,
+  readEdition,
   SHARED_IN_TRASH,
-  separateWords,
   sharedLine,
   splitEditions,
+  studyLine,
   type BookDetail,
   type DerivedItem,
   type Edition,
-  type EditionSharing,
-  type PreviewResponse,
   type SeenBy,
   type SharedDerivedItem,
-  inWords,
-  type Sure,
 } from '@carrel/client';
 import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  ScrollView,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAway } from '@/api/library';
@@ -59,6 +43,7 @@ import {
   useInvalidateLibrary,
   useSharing,
 } from '@/api/queries';
+import { BookFiles, type FilesAt } from '@/components/BookFiles';
 import { Button, IconButton } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Cover } from '@/components/Cover';
@@ -75,11 +60,10 @@ import { SharingSheet, type AskSharing } from '@/components/SharingSheet';
 import { BookShelvesSheet } from '@/components/ShelfSheets';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
-import { addedLine, useSaysWhoSees, WhoSees } from '@/components/WhoSees';
+import { useSaysWhoSees, useSeenLine, WhoSees } from '@/components/WhoSees';
 import { useWhoSees } from '@/components/WhoSeesSheet';
-import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } from '@/lib/format';
+import { authorLine, bytes, hoursMinutes, minutesLeft, percent } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
-import { readEdition } from '@/lib/read-edition';
 import { downloadable, onPhone } from '@/offline';
 import { useHowSure, useOffline, usePlacesHere } from '@/offline/hooks';
 import { whyItFailed } from '@/offline/why';
@@ -102,37 +86,7 @@ function Meta({ icon, label }: { icon: IconName; label: string }) {
   );
 }
 
-/** Audiobooks, EPUBs and PDFs can be opened here; other files are only stored. */
-function openable(e: Edition) {
-  return e.kind === 'audiobook' || e.format === 'epub' || e.format === 'pdf';
-}
-
-/** Length for audiobooks, size for everything else. */
-function sizeLine(e: Edition) {
-  return e.kind === 'audiobook' && e.durationMs ? clock(e.durationMs) : bytes(e.sizeBytes);
-}
-
-/** The edition's name; the file name is added when another edition of the kind has the same name. */
-function editionLabel(e: Edition, all: Edition[]) {
-  const name = editionName(e);
-  const twin = all.some((o) => o.id !== e.id && o.kind === e.kind && editionName(o) === name);
-  return twin && e.files[0] ? `${name} · ${e.files[0].name}` : name;
-}
-
-function formatDetail(book: BookDetail, e: Edition, sure: Sure) {
-  const files = e.files.length > 1 ? plural(e.files.length, 'file') : '';
-  const use = openable(e) ? '' : 'can’t be opened in Carrel';
-  const what = [extentLabel(e), editionProvenance(book, e), sizeLine(e), files, use]
-    .filter(Boolean)
-    .join(' · ');
-  // How it got here has a line of its own. (Who sees it stands under that: `WhoSees`.)
-  return [what, addedLine(book, e, sure)].filter(Boolean).join('\n');
-}
-
-/**
- * One way into the book: "Ebook · EPUB" or "Audiobook · AI narration · George", how far along it is, and
- * a down arrow, because tapping it picks which file Read or Listen uses.
- */
+/** One way into the book, "Ebook · EPUB", and how far along it is. It opens the files, to choose another. */
 function FormatRow({
   book,
   kind,
@@ -155,12 +109,12 @@ function FormatRow({
 }) {
   const { colors } = useTheme();
   const what = kind === 'ebook' ? 'Ebook' : 'Audiobook';
-  const says = useSaysWhoSees();
+  const who = useSeenLine({ book, seen });
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${what}, ${name}. ${caption}${says(book) ? `. Seen by: ${seen.label}` : ''}`}
-      accessibilityHint={`Shows ${what.toLowerCase()} files`}
+      accessibilityLabel={`${what}, ${name}. ${caption}${who ? `. Seen by: ${who.label}` : ''}`}
+      accessibilityHint="Shows the files"
       onPress={onPress}
       android_ripple={{ color: colors['surface-2'] }}
       className="min-h-18 flex-row items-center gap-4 px-4 py-3"
@@ -182,109 +136,8 @@ function FormatRow({
         </Text>
         <WhoSees book={book} seen={seen} />
       </View>
-      <Icon name="chevronDown" size={20} color={colors['text-muted']} />
+      <Icon name="chevronRight" size={20} color={colors['text-muted']} />
     </Pressable>
-  );
-}
-
-/** The files of one kind: choose which one opens, or see what else can be done with each. */
-function FilesSheet({
-  book,
-  kind,
-  visible,
-  onClose,
-  editions,
-  all,
-  current,
-  onChoose,
-  onActions,
-}: {
-  book: BookDetail;
-  kind: Edition['kind'];
-  visible: boolean;
-  onClose: () => void;
-  editions: Edition[];
-  all: Edition[];
-  /** The one that opens now. */
-  current?: string;
-  onChoose: (e: Edition) => void;
-  onActions: (e: Edition) => void;
-}) {
-  const { colors } = useTheme();
-  const { height } = useWindowDimensions();
-  const open = editions.filter(openable);
-  const other = editions.filter((e) => !openable(e));
-  const choice = open.length > 1;
-  const sure = useHowSure()(book.id, [book]);
-  const row = (e: Edition, radio: boolean) => {
-    const on = e.id === current;
-    const name = editionLabel(e, all);
-    const words = (
-      <View className="min-w-0 flex-1">
-        <Text variant="body-strong">{name}</Text>
-        <Text variant="caption" muted>
-          {formatDetail(book, e, sure)}
-        </Text>
-        <WhoSees book={book} seen={editionSeenBy(book, e)} />
-      </View>
-    );
-    return (
-      <View key={e.id} className="flex-row items-center pr-3">
-        {radio ? (
-          <Pressable
-            accessibilityRole="radio"
-            accessibilityState={{ checked: on }}
-            onPress={() => {
-              onChoose(e);
-              onClose();
-            }}
-            android_ripple={{ color: colors['surface-2'] }}
-            className="min-h-14 min-w-0 flex-1 flex-row items-center gap-4 py-2 pl-6"
-          >
-            <View
-              className="h-5 w-5 items-center justify-center rounded-full"
-              style={{ borderWidth: 2, borderColor: on ? colors.primary : colors.outline }}
-            >
-              {on ? <View className="h-2.5 w-2.5 rounded-full bg-primary" /> : null}
-            </View>
-            {words}
-          </Pressable>
-        ) : (
-          <View className="min-h-14 min-w-0 flex-1 flex-row items-center py-2 pl-6">{words}</View>
-        )}
-        <IconButton icon="more" size={20} label={`More for ${name}`} onPress={() => onActions(e)} />
-      </View>
-    );
-  };
-  return (
-    <Sheet
-      visible={visible}
-      onClose={onClose}
-      title={kind === 'ebook' ? 'Ebook' : 'Audiobook'}
-      note={
-        choice
-          ? kind === 'ebook'
-            ? 'Choose which one Read opens.'
-            : 'Choose which one Listen plays.'
-          : undefined
-      }
-    >
-      <ScrollView style={{ maxHeight: height * 0.6 }}>
-        <View accessibilityRole={choice ? 'radiogroup' : undefined}>
-          {open.map((e) => row(e, choice))}
-        </View>
-        {other.length ? (
-          <>
-            {open.length ? (
-              <Text variant="group-label" muted className="px-6 pb-1 pt-4">
-                Other files
-              </Text>
-            ) : null}
-            {other.map((e) => row(e, false))}
-          </>
-        ) : null}
-      </ScrollView>
-    </Sheet>
   );
 }
 
@@ -387,19 +240,17 @@ export default function BookScreen() {
   const ebook = book ? readEdition(book) : undefined;
   const np = useNowPlaying();
   const st = usePlayerState();
-  const [sheet, setSheet] = useState<
-    null | 'menu' | 'edition' | 'audiobook' | 'ebook' | 'edit' | 'shelves' | 'phone'
-  >(null);
-  const [opened, setActing] = useState<Edition | null>(null);
-  // (As it is now: its sheet can be open while the book is looked at again.)
-  const acting = opened && (book?.editions.find((e) => e.id === opened.id) ?? opened);
+  const [sheet, setSheet] = useState<null | 'menu' | 'edit' | 'shelves' | 'phone'>(null);
+  const [files, setFiles] = useState<FilesAt | null>(null);
   const [ask, setAsk] = useState<AskSharing | null>(null);
   const away = useAway();
   const whoSees = useWhoSees({
     book,
     // (Not over something else that they have opened since.)
     onLastShared: (note) =>
-      book && !sheet && !ask ? setAsk({ books: [book], share: false, note }) : snack.show(note),
+      book && !sheet && !files && !ask
+        ? setAsk({ books: [book], share: false, note })
+        : snack.show(note),
   });
   const [, force] = useState(0);
   const [starting, setStarting] = useState(false);
@@ -508,9 +359,7 @@ export default function BookScreen() {
 
   // The book itself, and what was made from it (excerpts, condensed versions), which goes under Study.
   const { book: own, companions } = splitEditions(book.editions);
-  const audiobooks = own.filter((e) => e.kind === 'audiobook');
   const ebooks = own.filter((e) => e.kind === 'ebook');
-  const loadedHere = np.book?.bookId === book.id && !st.idle;
   // One's own, and then what others shared. (Those that are a file open in the browser only.)
   const notes: (DerivedItem | SharedDerivedItem)[] = [
     ...(book.derived ?? []),
@@ -525,171 +374,19 @@ export default function BookScreen() {
     : !saysWhoSees(book)
       ? undefined
       : inWords(book.shared ? 'Shared by you' : 'Only you', sure);
-  /** What came with a shared book, or was shared on one */
-  const seenByOthers = (e: Edition) =>
-    e.yours ? !!e.shared : !!book.shared && !(e.hidden && !e.addedBy);
-
-  const run = async (fn: () => Promise<unknown>, done: string) => {
-    try {
-      await fn();
-      await invalidate();
-      snack.show(done);
-    } catch (e) {
-      snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
-    }
-  };
-
-  /** The chooser: make this the edition that opens (and switch the player if this book is loaded). */
-  const choose = (e: Edition) => {
-    if (e.id === (e.kind === 'audiobook' ? audioEd?.id : ebook?.id)) return;
-    void run(
-      async () => {
-        await client.updateEdition(e.id, { preferred: true });
-        if (e.kind === 'audiobook' && loadedHere) {
-          await playBook({ client, phone }, book, {
-            editionId: e.id,
-            autoplay: st.playing || st.waiting,
-          });
-        }
-      },
-      `${editionLabel(e, book.editions)} is now the default ${e.kind}.`,
-    );
-  };
-
-  const changeSharing = (e: Edition, what: EditionSharing) => {
-    setSheet(null);
-    whoSees.change({ type: 'file', id: e.id }, what);
-  };
-
   /** Files are chosen in the browser, as when adding books. */
   const addFile = () => {
     setSheet(null);
-    if (session) void Linking.openURL(`${session.serverUrl}/books/${book.id}`);
-  };
-
-  const openEdition = (e: Edition) => {
-    setActing(e);
-    setSheet('edition');
+    if (session) void Linking.openURL(`${session.serverUrl}/books/${book.id}#add-file`);
   };
 
   const listenTo = async (e: Edition) => {
-    setSheet(null);
     try {
       await playBook({ client, phone }, book, { editionId: e.id, autoplay: true });
       router.push('/player');
     } catch (err) {
       snack.show(err instanceof Error ? err.message : 'Can’t start the audiobook.');
     }
-  };
-
-  const setPreferred = (e: Edition, preferred: boolean) => {
-    setSheet(null);
-    void run(
-      () => client.updateEdition(e.id, { preferred }),
-      preferred
-        ? `${editionLabel(e, book.editions)} is now the default ${e.kind}.`
-        : 'Default removed.',
-    );
-  };
-
-  const removeEdition = async (e: Edition) => {
-    setSheet(null);
-    const name = editionLabel(e, book.editions);
-
-    // What goes with it, the notes made for it included, and who loses them, is the server's to say.
-    let asked: PreviewResponse | undefined;
-    try {
-      asked = await client.previewChange({ operation: 'deleteEdition', input: { id: e.id } });
-    } catch (err) {
-      // (A server from before it could say: asked in the app's own words.)
-      if (!(err instanceof ApiError && err.code === 'server_too_old')) {
-        snack.show(err instanceof Error ? err.message : 'Something went wrong. Try again.');
-        return;
-      }
-    }
-    Alert.alert(
-      `Delete this ${e.kind}?`,
-      asked
-        ? effectWords(asked.effects).paragraphs.join('\n\n')
-        : `“${name}”, your place in it and its read-along are deleted.${
-            seenByOthers(e) ? ' Everyone else loses it too.' : ''
-          } This can’t be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () =>
-            void run(async () => {
-              const wasPlaying = np.book?.editionId === e.id && !st.idle;
-              await client.removeEdition(e.id, asked?.mark).catch((err: unknown) => {
-                if (err instanceof ApiError && err.code === 'changed')
-                  throw new Error(
-                    'This changed while it was open. Nothing was deleted. Check it again.',
-                  );
-                throw err;
-              });
-              if (wasPlaying) await stopPlayback();
-            }, `Deleted ${name}.`),
-        },
-      ],
-    );
-  };
-
-  const removeOlderAudio = (e: Edition) => {
-    setSheet(null);
-    const n = e.replacedFiles?.length ?? 0;
-    Alert.alert(
-      'Delete the older audio?',
-      `${plural(n, 'older audio file')} ${n === 1 ? 'is' : 'are'} deleted. The current audio stays. This can’t be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () =>
-            void run(() => client.removeReplacedAudio(e.id), 'Deleted the older audio.'),
-        },
-      ],
-    );
-  };
-
-  /** Between the book's own files and what goes with it. */
-  const setExtent = (e: Edition, extent: 'full' | 'companion') => {
-    setSheet(null);
-    void run(
-      () => client.updateEdition(e.id, { extent, ...(e.preferred ? { preferred: false } : {}) }),
-      `Moved ${editionLabel(e, book.editions)} to ${extent === 'full' ? 'Files' : 'Study'}.`,
-    );
-  };
-
-  const separate = (e: Edition) => {
-    setSheet(null);
-    const words = separateWords(book, e);
-    Alert.alert(words.title, words.text.join('\n\n'), [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: words.button,
-        onPress: async () => {
-          try {
-            if (np.book?.editionId === e.id && !st.idle) await stopPlayback();
-            const made = await phone.howSure.change([book.id], () => client.separateEdition(e.id));
-            await invalidate();
-            snack.show(
-              `Moved to the new book “${made.title}”.${seenByOthers(e) ? ' Only you can see it.' : ''}`,
-              {
-                action: 'Open',
-                onAction: () => router.push({ pathname: '/book/[id]', params: { id: made.id } }),
-              },
-            );
-          } catch (err) {
-            if (isLastShared(err))
-              return setAsk({ books: [book], share: false, note: LAST_SHARED_LEAVES });
-            snack.show(err instanceof Error ? err.message : 'Something went wrong. Try again.');
-          }
-        },
-      },
-    ]);
   };
 
   const deckCaption =
@@ -722,14 +419,10 @@ export default function BookScreen() {
       ? `Listened ${percent(heard.fraction)} · ${heard.label}`
       : ['Not started', length ? hoursMinutes(length) : null].filter(Boolean).join(' · ');
 
-  /** What may be done with the file whose actions are open, and about who sees it */
-  const can = !!acting && canChangeEdition(book, acting);
-  const acts = acting ? editionSharing(book, acting) : undefined;
-
-  const openCompanion = (e: Edition) => {
+  /** Reads or plays one of the files. */
+  const openFile = (e: Edition) => {
     if (e.kind === 'audiobook') void listenTo(e);
-    else if (openable(e)) openReader(book, { editionId: e.id });
-    else openEdition(e);
+    else openReader(book, { editionId: e.id });
   };
 
   const copies = onPhone(offline, book);
@@ -866,23 +559,23 @@ export default function BookScreen() {
             <FormatRow
               book={book}
               kind="ebook"
-              name={editionLabel(ebook ?? ebooks[0]!, own)}
+              name={editionName(ebook ?? ebooks[0]!)}
               caption={readCaption}
               fraction={ebook?.progress?.fraction}
               seen={editionSeenBy(book, ebook ?? ebooks[0]!)}
-              onPress={() => setSheet('ebook')}
+              onPress={() => setFiles({})}
             />
           ) : null}
           {audioEd ? (
             <FormatRow
               book={book}
               kind="audiobook"
-              name={editionLabel(audioEd, own)}
+              name={editionName(audioEd)}
               caption={listenCaption}
               fraction={listenFraction}
               playing={playing}
               seen={editionSeenBy(book, audioEd)}
-              onPress={() => setSheet('audiobook')}
+              onPress={() => setFiles({})}
             />
           ) : null}
         </View>
@@ -918,34 +611,17 @@ export default function BookScreen() {
                 color={colors.text}
               />
             }
-            title={editionLabel(e, book.editions)}
+            title={fileLabel(e, book.editions)}
             caption={
               <>
                 <Text variant="caption" muted>
-                  {[
-                    extentLabel(e),
-                    e.kind === 'audiobook' ? 'Audio' : e.format === 'pdf' ? 'PDF' : 'Ebook',
-                    isAiMade(e.provenance) ? 'AI-made' : null,
-                    e.progress ? percent(e.progress.fraction) : sizeLine(e),
-                    addedLine(book, e, sure),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
+                  {studyLine(e)}
                 </Text>
                 <WhoSees book={book} seen={editionSeenBy(book, e)} />
               </>
             }
-            trailing={
-              <View className="-mr-3">
-                <IconButton
-                  icon="more"
-                  size={20}
-                  label={`More for ${editionLabel(e, book.editions)}`}
-                  onPress={() => openEdition(e)}
-                />
-              </View>
-            }
-            onPress={() => openCompanion(e)}
+            chevron
+            onPress={() => (openable(e) ? openFile(e) : setFiles({ id: e.id }))}
           />
         ))}
         {notes.map((d) => {
@@ -983,16 +659,6 @@ export default function BookScreen() {
           chevron
           onPress={() => router.push({ pathname: '/deck/[id]', params: { id: book.deck.id } })}
         />
-        {mine ? (
-          <ListRow
-            leading={<Icon name="plus" size={22} color={colors.primary} />}
-            title="Add workbook or guide"
-            tone="primary"
-            onPress={() =>
-              router.push({ pathname: '/pick', params: { for: 'study', id: book.id } })
-            }
-          />
-        ) : null}
 
         {book.shelves.length || book.sharedShelves?.length ? (
           <>
@@ -1065,10 +731,9 @@ export default function BookScreen() {
               disabled={away}
               icon="book"
               label="Move into another book…"
-
               onPress={() => {
                 setSheet(null);
-                router.push({ pathname: '/pick', params: { for: 'move', id: book.id } });
+                router.push({ pathname: '/pick', params: { id: book.id } });
               }}
             />
             <SheetAction
@@ -1096,118 +761,17 @@ export default function BookScreen() {
         book={book}
         visible={sheet === 'phone'}
         onClose={() => setSheet(null)}
-        nameOf={(e) => editionLabel(e, book.editions)}
+        nameOf={(e) => fileLabel(e, book.editions)}
       />
-      <FilesSheet
+      <BookFiles
         book={book}
-        kind="ebook"
-        visible={sheet === 'ebook'}
-        onClose={() => setSheet(null)}
-        editions={ebooks}
-        all={own}
-        current={ebook?.id}
-        onChoose={choose}
-        onActions={openEdition}
+        at={files}
+        onAt={setFiles}
+        opens={[ebook?.id, audioEd?.id]}
+        onOpen={openFile}
+        onSharing={(e, what) => whoSees.change({ type: 'file', id: e.id }, what)}
+        onLastShared={(note) => setAsk({ books: [book], share: false, note })}
       />
-      <FilesSheet
-        book={book}
-        kind="audiobook"
-        visible={sheet === 'audiobook'}
-        onClose={() => setSheet(null)}
-        editions={audiobooks}
-        all={own}
-        current={audioEd?.id}
-        onChoose={choose}
-        onActions={openEdition}
-      />
-
-      <Sheet
-        visible={sheet === 'edition' && !!acting}
-        onClose={() => setSheet(null)}
-        title={acting ? editionLabel(acting, book.editions) : ''}
-        note={away ? NEEDS_CONNECTION : acting ? formatDetail(book, acting, sure) : undefined}
-      >
-        {acting ? (
-          <>
-            <View className="px-6 pb-3">
-              <WhoSees book={book} seen={editionSeenBy(book, acting)} />
-            </View>
-            <View className="mx-6 border-t border-border" />
-            {acting.kind === 'audiobook' ? (
-              <SheetAction icon="headphones" label="Listen" onPress={() => void listenTo(acting)} />
-            ) : openable(acting) ? (
-              <SheetAction
-                icon="openBook"
-                label="Read"
-                onPress={() => {
-                  setSheet(null);
-                  openReader(book, { editionId: acting.id });
-                }}
-              />
-            ) : null}
-            {acting.preferred ? (
-              <SheetAction
-                icon="sync"
-                disabled={away}
-                label="Remove default"
-                onPress={() => setPreferred(acting, false)}
-              />
-            ) : null}
-            {acts ? (
-              <SheetAction
-                icon={acts === 'hide' ? 'eyeOff' : acts === 'show' ? 'eye' : 'people'}
-                label={EDITION_SHARING[acts].label}
-                onPress={() => changeSharing(acting, acts)}
-                disabled={away || sure !== 'now'}
-              />
-            ) : null}
-            {can && acting.replacedFiles?.length ? (
-              <SheetAction
-                icon="trash"
-                disabled={away}
-                label={`Delete older audio (${plural(acting.replacedFiles.length, 'file')})`}
-                onPress={() => removeOlderAudio(acting)}
-              />
-            ) : null}
-            {!can ? null : companions.includes(acting) ? (
-              <SheetAction
-                icon="file"
-                disabled={away}
-                label="Move to Files"
-                onPress={() => setExtent(acting, 'full')}
-              />
-            ) : own.length > 1 ? (
-              <SheetAction
-                icon="study"
-                disabled={away}
-                label="Move to Study"
-                onPress={() => setExtent(acting, 'companion')}
-              />
-            ) : null}
-            {can && book.editions.length > 1 ? (
-              <SheetAction
-                icon="book"
-                disabled={away || sure !== 'now'}
-                label="Move to new book…"
-                onPress={() => separate(acting)}
-              />
-            ) : null}
-            {can && book.editions.length > 1 ? (
-              <>
-                <View className="mx-6 border-t border-border" />
-                <SheetAction
-                  icon="trash"
-                  disabled={away}
-                  label="Delete…"
-                  danger
-                  onPress={() => removeEdition(acting)}
-                />
-              </>
-            ) : null}
-          </>
-        ) : null}
-      </Sheet>
-
       <BookShelvesSheet book={book} visible={sheet === 'shelves'} onClose={() => setSheet(null)} />
 
       <SharingSheet ask={ask} onClose={() => setAsk(null)} />

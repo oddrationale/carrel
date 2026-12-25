@@ -6,31 +6,25 @@ import {
   Download,
   Ellipsis,
   ExternalLink,
-  Eye,
   EyeOff,
   Sparkles,
   Trash2,
-  Users,
 } from 'lucide-react';
-import { changedSince, changeWhoSees, LOOK_AGAIN, NOT_KNOWN, wasRefused } from '@carrel/client';
 import {
   derivedKindLabel,
   derivedSeenBy,
   derivedSharing,
   EDITION_SHARING,
-  editionSharingDone,
   isAiMade,
   othersProvenanceLine,
   provenanceLine,
   type BookDetail,
   type DerivedItemDetail,
-  type EditionSharing,
-  type PreviewResponse,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
-import { howSure, useHowSure } from '../lib/how-sure';
-import { ShowFileDialog } from '../components/ShowFileDialog';
+import { useHowSure } from '../lib/how-sure';
 import { WhoSees } from '../components/WhoSees';
+import { SHARING_ICON, useWhoSees } from '../components/WhoSeesDialog';
 import { Markdown } from '../components/Markdown';
 import { MenuButton } from '../components/Menu';
 import { Dialog } from '../components/Dialog';
@@ -102,10 +96,9 @@ function NotesView({
 }) {
   const [shown, setShown] = useState(!goesPast(item, book?.furthest));
   const [confirm, setConfirm] = useState(false);
-  /** Before others get to read it, they are asked, with what the others will see. */
-  const [showing, setShowing] = useState<'share' | 'show' | null>(null);
-  const [changed, setChanged] = useState(false);
+  const whoSees = useWhoSees(book);
   const sharing = book && derivedSharing(book, item);
+  const SharingIcon = sharing && SHARING_ICON[sharing];
   const sure = useHowSure()(item.bookId, book ? [book, item] : [item]) === 'now';
   // (While it isn't sure who reads it, somebody may.)
   const readByOthers = !sure || !!(item.shared && (book?.shared || book?.sharedBy));
@@ -122,38 +115,6 @@ function NotesView({
     },
     onError: (e) => say(errorMessage(e)),
   });
-  const changeWhoReads = useMutation({
-    mutationFn: ({ what, agreed }: { what: EditionSharing; agreed?: PreviewResponse }) =>
-      howSure.change([item.bookId], () =>
-        changeWhoSees(api, { type: 'item', id: item.id }, what, agreed?.mark),
-      ),
-    onSuccess: (now, { what }) => {
-      setShowing(null);
-      // (As it is now: the book's owner may have hidden it since it was looked at.)
-      say(
-        editionSharingDone(
-          what,
-          now.hiddenByOwner ? (book?.sharedBy?.name ?? 'the book’s owner') : undefined,
-        ),
-      );
-    },
-    onError: (e) => {
-      // It's something else by now: the question stays, and is asked again as things are.
-      if (changedSince(e)) {
-        setChanged(true);
-        return void qc.invalidateQueries({ queryKey: ['preview'] });
-      }
-      // (Closed first: a snackbar isn't drawn over a dialog.)
-      setShowing(null);
-      say(wasRefused(e) ? errorMessage(e) : NOT_KNOWN);
-    },
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
-  });
-  const chooseWhoReads = (what: EditionSharing) => {
-    setChanged(false);
-    if (what === 'share' || what === 'show') setShowing(what);
-    else changeWhoReads.mutate({ what });
-  };
   const ai = isAiMade(
     item.history.find((h) => h.version === item.shown)?.provenance ?? item.provenance,
   );
@@ -172,20 +133,17 @@ function NotesView({
           <MenuButton label="More actions" icon={<Ellipsis size={24} />}>
             {(close) => (
               <>
-                {sharing && (
+                {SharingIcon && (
                   <button
                     role="menuitem"
                     type="button"
                     disabled={!sure}
-                    onClick={() => (close(), chooseWhoReads(sharing))}
-                  >
-                    {sharing === 'hide' ? (
-                      <EyeOff size={20} strokeWidth={1.75} />
-                    ) : sharing === 'show' ? (
-                      <Eye size={20} strokeWidth={1.75} />
-                    ) : (
-                      <Users size={20} strokeWidth={1.75} />
+                    onClick={() => (
+                      close(),
+                      whoSees.change({ type: 'item', id: item.id }, sharing)
                     )}
+                  >
+                    <SharingIcon size={20} strokeWidth={1.75} />
                     {EDITION_SHARING[sharing].label}
                   </button>
                 )}
@@ -307,16 +265,7 @@ function NotesView({
           deleted. {readByOthers && 'Others lose it too. '}This can’t be undone.
         </p>
       </Dialog>
-      {showing && (
-        <ShowFileDialog
-          one={{ type: 'item', id: item.id }}
-          what={showing}
-          problem={changed ? LOOK_AGAIN : undefined}
-          busy={changeWhoReads.isPending}
-          onYes={(agreed) => changeWhoReads.mutate({ what: showing, agreed })}
-          onClose={() => setShowing(null)}
-        />
-      )}
+      {whoSees.dialog}
     </article>
   );
 }

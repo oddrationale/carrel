@@ -60,6 +60,9 @@ export function editionSeenBy(book: SharedBook, edition: SharedEdition): SeenBy 
   return EVERYONE;
 }
 
+/** Who sees the book itself. What is in it only says who sees it where that is someone else. */
+export const bookSeenBy = (book: SharedBook): SeenBy => (book.shared ? EVERYONE : ONLY_YOU);
+
 /** A summary or notes, the person's own or (with `by`) one that someone else shared */
 type StudyItem = {
   kind: string;

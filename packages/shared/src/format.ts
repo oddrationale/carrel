@@ -224,6 +224,13 @@ export const editionProvenance = (
   },
 ): string => provenanceLine(edition.provenance, !edition.yours && canChangeEdition(book, edition));
 
+/** "9 min", "1 h 12 min" */
+export function hoursMinutes(ms: number): string {
+  const min = Math.max(1, Math.round(ms / MIN));
+  const h = Math.floor(min / 60);
+  return [h && `${h} h`, min % 60 && `${min % 60} min`].filter(Boolean).join(' ');
+}
+
 /** "2.4 MB" */
 export function fileSize(bytes: number): string {
   const mb = bytes / 1024 / 1024;

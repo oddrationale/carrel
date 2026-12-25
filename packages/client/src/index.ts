@@ -114,6 +114,20 @@ export {
   pct,
   placeInBook,
 } from '@carrel/shared';
+export {
+  CHOOSE_FILE,
+  fileDetails,
+  fileGroups,
+  fileLabel,
+  fileLine,
+  fileMoves,
+  hoursMinutes,
+  olderAudio,
+  openable,
+  readable,
+  readEdition,
+  studyLine,
+} from '@carrel/shared';
 export { PASSAGE_BOOK_PAGE_SIZE } from '@carrel/shared';
 export { onlyTheirsLine } from '@carrel/shared';
 export {
@@ -194,7 +208,7 @@ export {
   editionSharing,
   editionSharingDone,
   derivedSeenBy,
-  editionAddedLine,
+  bookSeenBy,
   editionSeenBy,
   ONLY_YOU,
   othersProvenanceLine,
@@ -390,13 +404,17 @@ export function createClient(opts: ClientOptions) {
   const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
   const put = <T>(path: string, body: unknown) => request<T>('PUT', path, body);
   const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, body);
-  const del = <T>(path: string) => request<T>('DELETE', path);
   /** A change that says what was agreed to, if there was a preview of it. */
   const putAgreed = async <T>(path: string, body: unknown, mark?: string) =>
     (await send(path, {
       method: 'PUT',
       headers: { ...JSON_BODY, ...(mark ? { [AGREED_HEADER]: mark } : {}) },
       body: JSON.stringify(body),
+    })) as T;
+  const del = async <T>(path: string, mark?: string) =>
+    (await send(path, {
+      method: 'DELETE',
+      ...(mark ? { headers: { [AGREED_HEADER]: mark } } : {}),
     })) as T;
 
   /**
@@ -625,12 +643,9 @@ export function createClient(opts: ClientOptions) {
     /** What a change would do, without doing it (`effectWords` has the words). */
     previewChange: (body: PreviewRequest) => post<PreviewResponse>('/preview', body),
     /** `mark`: the preview's, so that nothing goes if it's something else by now. */
-    removeEdition: async (id: string, mark?: string) =>
-      (await send(`/editions/${enc(id)}`, {
-        method: 'DELETE',
-        ...(mark ? { headers: { [AGREED_HEADER]: mark } } : {}),
-      })) as OkResponse,
-    removeReplacedAudio: (id: string) => del<Edition>(`/editions/${enc(id)}/replaced`),
+    removeEdition: (id: string, mark?: string) => del<OkResponse>(`/editions/${enc(id)}`, mark),
+    removeReplacedAudio: (id: string, mark?: string) =>
+      del<Edition>(`/editions/${enc(id)}/replaced`, mark),
     transcript: (audioEditionId: string) =>
       get<TranscriptResponse>(`/editions/${enc(audioEditionId)}/transcript`),
     derived: (id: string, version?: number) =>
@@ -727,4 +742,5 @@ export * from './heard.js';
 export * from './overtaken.js';
 export * from './share-books.js';
 export * from './share-preview.js';
+export * from './who-sees.js';
 export { putOnShelf, sharedElsewhere, whyNotShelved } from './shelving.js';

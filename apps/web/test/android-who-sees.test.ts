@@ -1,19 +1,21 @@
 import {
   ApiError,
   createHowSure,
+  createWhoSees,
   editionSeenBy,
   inWords,
   NOT_KNOWN,
   shareBooks,
+  STILL_BUSY,
   type Answer,
   type BookDetail,
   type OneShared,
+  type WhoSeesOptions,
 } from '@carrel/client';
 import { QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { queryClient } from '../../mobile/src/api/query-client';
 import { isOnlyYours } from '../../mobile/src/lib/in-lists';
-import { createWhoSees, STILL_BUSY, type WhoSeesOptions } from '../../mobile/src/lib/who-sees';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk } from './folder-disk';
 import { makeServer, offline } from './phone-server';

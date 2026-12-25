@@ -1,4 +1,4 @@
-import { matchesBook, type BookSummary } from '@carrel/client';
+import { matchesBook, movedSharing, type BookSummary } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
@@ -13,30 +13,20 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { stopPlayback, useNowPlaying } from '@/audio/nowPlaying';
 import { useAllBooks, useBook, useCoverSource, useInvalidateLibrary } from '@/api/queries';
 import { Button } from '@/components/Button';
-import { CheckBox } from '@/components/CheckBox';
 import { Cover } from '@/components/Cover';
-import { useMovedSharing } from '@/components/MovedSharing';
 import { TopBar } from '@/components/Screen';
 import { SearchField } from '@/components/SearchField';
 import { Sheet } from '@/components/Sheet';
 import { SheetAction } from '@/components/SheetAction';
 import { Text } from '@/components/Text';
-import { authorLine, plural } from '@/lib/format';
+import { authorLine } from '@/lib/format';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
-/**
- * Pick books from the library:
- * - `for=study`: books that go with the book `id` (its workbooks), to put under its Study;
- * - `for=move`: the book that `id` belongs in.
- */
+/** Pick the book that the book `id` belongs in. */
 export default function PickScreen() {
-  const params = useLocalSearchParams<{
-    for: 'study' | 'move';
-    id: string;
-  }>();
-  const what = params.for;
+  const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const { client, phone } = useSession();
   const { colors } = useTheme();
@@ -44,20 +34,17 @@ export default function PickScreen() {
   const snack = useSnackbar();
   const invalidate = useInvalidateLibrary();
   const np = useNowPlaying();
-  const book = useBook(params.id).data;
+  const book = useBook(id).data;
   // Nobody can move other people's books.
   const all = useAllBooks({ sort: 'title', whose: 'mine' });
   const [q, setQ] = useState('');
-  const [picked, setPicked] = useState<BookSummary[]>([]);
   const [target, setTarget] = useState<BookSummary | null>(null);
   const [busy, setBusy] = useState(false);
-  const moved = useMovedSharing(
-    what === 'study' ? picked : what === 'move' && book ? [book] : [],
-    what === 'study' ? book : target,
-  );
+  // (What moves into a shared book stays private, but not on a server below level 22.)
+  const sharing = book && target && movedSharing([book], target, (client.serverLevel() ?? 22) < 22);
 
   const sections = useMemo(() => {
-    const found = (all.data ?? []).filter((b) => b.id !== params.id && matchesBook(b, q));
+    const found = (all.data ?? []).filter((b) => b.id !== id && matchesBook(b, q));
     // A workbook is most often by the same author.
     const by = new Set(book?.authors.map((a) => a.id));
     const same = found.filter((b) => b.authors.some((a) => by.has(a.id)));
@@ -66,43 +53,14 @@ export default function PickScreen() {
       ...(same.length ? [{ title: 'By the same author', data: same }] : []),
       ...(rest.length ? [{ title: same.length ? 'Other books' : '', data: rest }] : []),
     ];
-  }, [all.data, book, params.id, q]);
-
-  const failed = (e: unknown) =>
-    snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
-
-  const addToStudy = async () => {
-    setBusy(true);
-    try {
-      if (picked.some((b) => b.id === np.book?.bookId)) await stopPlayback();
-      const bookIds = picked.map((b) => b.id);
-      await phone.howSure.change([params.id, ...bookIds], () =>
-        client.moveIntoBook(params.id, { bookIds, ...(moved.share ? { share: true } : {}) }),
-      );
-      await invalidate();
-      router.back();
-      snack.show(
-        picked.length === 1
-          ? `Added “${picked[0]!.title}” to Study.`
-          : `Added ${plural(picked.length, 'book')} to Study.`,
-      );
-    } catch (e) {
-      failed(e);
-    } finally {
-      setBusy(false);
-    }
-  };
+  }, [all.data, book, id, q]);
 
   const moveInto = async (into: BookSummary, as: 'companion' | 'full') => {
     setBusy(true);
     try {
-      if (np.book?.bookId === params.id) await stopPlayback();
-      await phone.howSure.change([into.id, params.id], () =>
-        client.moveIntoBook(into.id, {
-          bookIds: [params.id],
-          as,
-          ...(moved.share ? { share: true } : {}),
-        }),
+      if (np.book?.bookId === id) await stopPlayback();
+      await phone.howSure.change([into.id, id], () =>
+        client.moveIntoBook(into.id, { bookIds: [id], as }),
       );
       setTarget(null);
       // The page underneath is of a book that isn't one any more.
@@ -112,34 +70,16 @@ export default function PickScreen() {
       await invalidate();
     } catch (e) {
       setTarget(null);
-      failed(e);
+      snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
     } finally {
       setBusy(false);
     }
   };
 
-  const press = (b: BookSummary) => {
-    if (what === 'move') return setTarget(b);
-    setPicked((p) => (p.some((x) => x.id === b.id) ? p.filter((x) => x.id !== b.id) : [...p, b]));
-  };
-
-  const note =
-    what === 'study'
-      ? 'These books move out of your library list and into this book’s Study section.'
-      : undefined;
-
   return (
     <View className="flex-1 bg-bg">
-      <TopBar
-        title={what === 'study' ? 'Add to Study' : 'Move into another book'}
-        onBack={() => router.back()}
-      />
+      <TopBar title="Move into another book" onBack={() => router.back()} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        {note ? (
-          <Text variant="caption" muted className="px-4 pb-3">
-            {note}
-          </Text>
-        ) : null}
         <SearchField value={q} onChange={setQ} placeholder="Find a book or author" />
         {all.isError && !all.data ? (
           <View className="flex-1 gap-3 px-4 pt-6">
@@ -162,47 +102,42 @@ export default function PickScreen() {
                 </Text>
               ) : null
             }
-            renderItem={({ item: b }) => {
-              const on = picked.some((p) => p.id === b.id);
-              return (
-                <Pressable
-                  accessibilityRole={what === 'move' ? 'button' : 'checkbox'}
-                  accessibilityState={what === 'move' ? undefined : { checked: on }}
-                  onPress={() => press(b)}
-                  android_ripple={{ color: colors['surface-2'] }}
-                  className="min-h-18 flex-row items-center gap-4 px-4 py-2"
-                >
-                  <Cover
-                    title={b.title}
-                    color={b.coverColor}
-                    ink={b.coverInk}
-                    source={cover(b.coverUrl ? `${b.coverUrl}&size=sm` : null)}
-                    aspect={b.coverAspect}
-                    width={40}
-                    fit="center"
-                    variant="thumb"
-                  />
-                  <View className="min-w-0 flex-1">
-                    <Text variant="body-strong" numberOfLines={2}>
-                      {b.title}
-                    </Text>
-                    <Text variant="caption" muted numberOfLines={1}>
-                      {[
-                        authorLine(b.authors),
-                        b.hasEbook && b.hasAudiobook
-                          ? 'Ebook and audiobook'
-                          : b.hasAudiobook
-                            ? 'Audiobook'
-                            : 'Ebook',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Text>
-                  </View>
-                  {what === 'move' ? null : <CheckBox on={on} />}
-                </Pressable>
-              );
-            }}
+            renderItem={({ item: b }) => (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setTarget(b)}
+                android_ripple={{ color: colors['surface-2'] }}
+                className="min-h-18 flex-row items-center gap-4 px-4 py-2"
+              >
+                <Cover
+                  title={b.title}
+                  color={b.coverColor}
+                  ink={b.coverInk}
+                  source={cover(b.coverUrl ? `${b.coverUrl}&size=sm` : null)}
+                  aspect={b.coverAspect}
+                  width={40}
+                  fit="center"
+                  variant="thumb"
+                />
+                <View className="min-w-0 flex-1">
+                  <Text variant="body-strong" numberOfLines={2}>
+                    {b.title}
+                  </Text>
+                  <Text variant="caption" muted numberOfLines={1}>
+                    {[
+                      authorLine(b.authors),
+                      b.hasEbook && b.hasAudiobook
+                        ? 'Ebook and audiobook'
+                        : b.hasAudiobook
+                          ? 'Audiobook'
+                          : 'Ebook',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                </View>
+              </Pressable>
+            )}
             ListEmptyComponent={
               <Text muted className="px-4 pt-6">
                 {q ? 'No books match.' : 'No other books.'}
@@ -210,21 +145,6 @@ export default function PickScreen() {
             }
           />
         )}
-        {picked.length ? (
-          <View
-            className="gap-3 border-t border-border bg-bg px-4 pt-3"
-            style={{ paddingBottom: 12 + insets.bottom }}
-          >
-            {moved.line}
-            <Button
-              label={`Add ${plural(picked.length, 'book')}`}
-              variant="primary"
-              block
-              loading={busy}
-              onPress={addToStudy}
-            />
-          </View>
-        ) : null}
       </KeyboardAvoidingView>
 
       <Sheet
@@ -243,11 +163,15 @@ export default function PickScreen() {
         <SheetAction
           icon="book"
           label="The same book in another format"
-          caption="Shown under Files."
+          caption="Opens with Read or Listen."
           disabled={busy}
           onPress={() => target && void moveInto(target, 'full')}
         />
-        {target && moved.line ? <View className="px-6 pt-3">{moved.line}</View> : null}
+        {sharing ? (
+          <Text variant="caption" className="px-6 pt-3">
+            {sharing}
+          </Text>
+        ) : null}
         {busy ? <ActivityIndicator className="pt-2" /> : null}
       </Sheet>
     </View>

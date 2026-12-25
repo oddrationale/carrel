@@ -1,12 +1,4 @@
-import {
-  editionAddedLine,
-  inWords,
-  type Answer,
-  type BookSummary,
-  type Edition,
-  type SeenBy,
-  type Sure,
-} from '@carrel/client';
+import { bookSeenBy, inWords, type Answer, type BookSummary, type SeenBy } from '@carrel/client';
 import { View } from 'react-native';
 
 import { useHome } from '@/api/library';
@@ -30,54 +22,38 @@ export function useSaysWhoSees(): (book: Book) => boolean {
 
 type Book = Pick<BookSummary, 'shared' | 'sharedBy'>;
 
-/**
- * How a file got onto a book. (Who sees it stands under that. Only when it is sure how it is now does this say that
- * someone hid it.)
- */
-export const addedLine = (book: Book, file: Edition, sure: Sure): string | undefined =>
-  sure === 'now'
-    ? file.hidden && !file.addedBy
-      ? undefined
-      : editionAddedLine(book, file)
-    : file.addedBy
-      ? `Added by ${file.addedBy.name}`
-      : file.yours
-        ? 'Added by you'
-        : undefined;
-
-/** Who sees one file, or one thing made from a book: "Everyone", "Only you", "You and Sam", and how sure that is. */
-export function WhoSees({
-  book,
-  seen,
-  by,
-  always,
-}: {
+interface Seen {
   book: Book & Answer;
   seen: SeenBy;
-  /** What says so together with the book, if that is another answer. */
+  /** What says so together with the book, if that is another answer: on a page of its own, which always says it. */
   by?: Answer;
   /** It can't be seen by others, whatever is changed. */
   always?: boolean;
-}) {
-  const { colors } = useTheme();
+}
+
+/** Who sees it and how sure that is, or nothing where the book says the same above it. */
+export function useSeenLine({ book, seen, by, always }: Seen) {
   const says = useSaysWhoSees();
-  const howSure = useHowSure();
-  if (!says(book)) return null;
-  const sure = always ? 'now' : howSure(book.id, by ? [book, by] : [book]);
-  const label = inWords(seen.label, sure);
+  const known = useHowSure()(book.id, by ? [book, by] : [book]);
+  if (!says(book) || (!by && known !== 'unknown' && seen.who === bookSeenBy(book).who)) return null;
+  const sure = always ? 'now' : known;
+  return { label: inWords(seen.label, sure), alone: seen.who === 'you' && sure !== 'unknown' };
+}
+
+/** Who sees one file, or one thing made from a book: "Everyone", "Only you", "You and Sam". */
+export function WhoSees(props: Seen) {
+  const { colors } = useTheme();
+  const line = useSeenLine(props);
+  if (!line) return null;
   return (
     <View
       accessible
-      accessibilityLabel={`Seen by: ${label}`}
+      accessibilityLabel={`Seen by: ${line.label}`}
       className="flex-row items-center gap-1.5 pt-0.5"
     >
-      <Icon
-        name={seen.who === 'you' && sure !== 'unknown' ? 'lock' : 'people'}
-        size={15}
-        color={colors['text-muted']}
-      />
+      <Icon name={line.alone ? 'lock' : 'people'} size={15} color={colors['text-muted']} />
       <Text variant="caption" muted>
-        {label}
+        {line.label}
       </Text>
     </View>
   );

@@ -20,13 +20,7 @@ export function minutesLeft(ms: number): string {
   return m ? `${h} h ${m} min left` : `${h} h left`;
 }
 
-/** "24 h 52 min" */
-export function hoursMinutes(ms: number): string {
-  const min = Math.max(0, Math.round(ms / 60000));
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  return h ? `${h} h ${m} min` : `${m} min`;
-}
+export { hoursMinutes } from '@carrel/client';
 
 /** 1.1 MB, 412 MB, 1.4 GB */
 export function bytes(n: number): string {

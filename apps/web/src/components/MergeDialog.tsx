@@ -28,6 +28,8 @@ export function MergeDialog({
   const say = useSnack();
   const [as, setAs] = useState(first);
   const merge = useMutation({
+    // (Without a connection it fails now, and isn't sent later.)
+    networkMode: 'always',
     mutationFn: (_into: BookDetail) =>
       howSure.change([intoId, fromId], () => api.moveIntoBook(intoId, { bookIds: [fromId], as })),
     onSuccess: async (_b, into) => {
@@ -57,63 +59,65 @@ export function MergeDialog({
     <Dialog
       open
       title="Merge these books?"
-      onClose={onClose}
-      footer={
-        <>
-          <span className="flex-1" />
-          <button type="button" className="btn" onClick={onClose} data-autofocus>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => into && merge.mutate(into)}
-            disabled={!into || both.isFetching || both.isError || merge.isPending}
-          >
-            Merge
-          </button>
-        </>
-      }
+      // (Closing it doesn't stop a merge that has been sent.)
+      onClose={() => !merge.isPending && onClose()}
     >
-      {both.isError ? (
-        <p className="text-body" role="alert">
-          Can’t load the books. {errorMessage(both.error)}
-        </p>
-      ) : words && lines ? (
-        <div className="flex flex-col gap-4 text-body">
-          <Side book={into} files={lines.slice(0, into.editions.length)} what={words.into} />
-          <Side book={from} files={lines.slice(into.editions.length)} what={words.from} />
-          <fieldset>
-            <legend>The second book is:</legend>
-            {MERGE_AS.map((m) => (
-              <label key={m.as} className="flex min-h-14 cursor-pointer items-start gap-3 py-2">
-                <input
-                  type="radio"
-                  name="merge-as"
-                  className="mt-1 h-5 w-5 flex-none accent-[var(--color-primary)]"
-                  checked={as === m.as}
-                  disabled={merge.isPending}
-                  onChange={() => setAs(m.as)}
-                />
-                <span>
-                  <span className="block">{m.label}</span>
-                  <span className="block text-caption text-text-muted">{m.hint}</span>
-                </span>
-              </label>
+      {/* (Tab goes from here to the choice, and to the buttons after it.) */}
+      <div tabIndex={-1} data-autofocus className="outline-none">
+        {both.isError ? (
+          <p className="text-body" role="alert">
+            Can’t load the books. {errorMessage(both.error)}
+          </p>
+        ) : words && lines ? (
+          <div className="flex flex-col gap-4 text-body">
+            <Side book={into} files={lines.slice(0, into.editions.length)} what={words.into} />
+            <Side book={from} files={lines.slice(into.editions.length)} what={words.from} />
+            <fieldset>
+              <legend>The second book is:</legend>
+              {MERGE_AS.map((m) => (
+                <label key={m.as} className="flex min-h-14 cursor-pointer items-start gap-3 py-2">
+                  <input
+                    type="radio"
+                    name="merge-as"
+                    className="mt-1 h-5 w-5 flex-none accent-[var(--color-primary)]"
+                    checked={as === m.as}
+                    disabled={merge.isPending}
+                    onChange={() => setAs(m.as)}
+                  />
+                  <span>
+                    <span className="block">{m.label}</span>
+                    <span className="block text-caption text-text-muted">{m.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            {words.text.map((t) => (
+              <p key={t}>{t}</p>
             ))}
-          </fieldset>
-          {words.text.map((t) => (
-            <p key={t}>{t}</p>
-          ))}
-          {merge.error && (
-            <p className="text-warning" role="alert">
-              {errorMessage(merge.error)}
-            </p>
-          )}
-        </div>
-      ) : (
-        <PageLoading />
-      )}
+            {merge.error && (
+              <p className="text-warning" role="alert">
+                {errorMessage(merge.error)}
+              </p>
+            )}
+          </div>
+        ) : (
+          <PageLoading />
+        )}
+      </div>
+      {/* At the end of what it says, so that nobody merges without coming past the choice. */}
+      <div className="dialog-foot px-0 pb-2">
+        <button type="button" className="btn" onClick={onClose} disabled={merge.isPending}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => into && merge.mutate(into)}
+          disabled={!into || both.isFetching || both.isError || merge.isPending}
+        >
+          Merge
+        </button>
+      </div>
     </Dialog>
   );
 }

@@ -368,8 +368,37 @@ test('merging shows both books and waits for a yes', async () => {
     await page.unroute(lost);
     await changed();
     await stays.getByText('Keeps its title and cover.').waitFor();
-    expect(sent).toEqual([]);
+    // On a small screen the choice comes before the button.
+    await page.setViewportSize({ width: 360, height: 480 });
+    expect(await merge.evaluate((b) => b.getBoundingClientRect().top > innerHeight)).toBe(true);
+    await page.keyboard.press('Tab');
+    await dialog
+      .getByRole('radio', { name: /The same book/, checked: true })
+      .and(page.locator(':focus'))
+      .waitFor();
+    // Without a connection it fails at once, instead of being sent later.
+    await page.context().setOffline(true);
+    await page.route('**/merge', (route) => route.abort());
     await merge.click();
+    await dialog.getByRole('alert').waitFor();
+    await page.unroute('**/merge');
+    await page.context().setOffline(false);
+    // While it's being done, nothing closes the question.
+    let go = () => {};
+    const asked = new Promise<void>((resolve) => {
+      void page.route('**/merge', async (route) => {
+        resolve();
+        await new Promise<void>((done) => (go = done));
+        await route.fallback();
+      });
+    });
+    await merge.click();
+    await asked;
+    await dialog.getByRole('button', { name: 'Cancel', disabled: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.mouse.click(180, 5);
+    expect(await dialog.isVisible()).toBe(true);
+    go();
     await dialog.waitFor({ state: 'detached' });
     expect(sent).toMatchObject([
       { path: `/api/v1/books/${id(10)}/merge`, body: { bookIds: [id(11)], as: 'full' } },

@@ -80,18 +80,6 @@ export function MergeSheet({
       title="Merge these books?"
       closeButton={false}
       scroll
-      footer={
-        <View className="flex-1 flex-row justify-end gap-3">
-          <Button label="Cancel" disabled={busy} onPress={onClose} />
-          <Button
-            label="Merge"
-            variant="primary"
-            loading={busy}
-            disabled={!into || both.isFetching || both.isError}
-            onPress={() => into && void merge(into.title)}
-          />
-        </View>
-      }
     >
       {both.isError ? (
         <Text className="px-6" accessibilityRole="alert">
@@ -134,6 +122,17 @@ export function MergeSheet({
       ) : (
         <ActivityIndicator className="py-6" />
       )}
+      {/* At the end of what it says, so that nobody merges without coming past the choice. */}
+      <View className="flex-row justify-end gap-3 px-6 pt-4">
+        <Button label="Cancel" disabled={busy} onPress={onClose} />
+        <Button
+          label="Merge"
+          variant="primary"
+          loading={busy}
+          disabled={!into || both.isFetching || both.isError}
+          onPress={() => into && void merge(into.title)}
+        />
+      </View>
     </Sheet>
   );
 }

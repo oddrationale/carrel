@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.2](https://github.com/oddrationale/carrel/compare/v0.27.1...v0.27.2) (2026-12-25)
+
+
+### Fixed
+
+* Going on from the audiobook opens the ebook at the right paragraph ([#387](https://github.com/oddrationale/carrel/issues/387)) ([ad6e688](https://github.com/oddrationale/carrel/commit/ad6e688b3ec6150eded9f42fa2ce262c37d6d6dc))
+
 ## [0.27.1](https://github.com/oddrationale/carrel/compare/v0.27.0...v0.27.1) (2026-12-25)
 
 

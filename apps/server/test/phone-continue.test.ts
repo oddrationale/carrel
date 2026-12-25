@@ -114,7 +114,7 @@ async function appAfter(events: Event[], when: Answer) {
     await tick();
   };
   const books = [...details.values()] as unknown as CatalogBook[];
-  const shown = () => lines(goOnWith(books, phone.placesOfBooks()!));
+  const shown = () => lines(goOnWith(books, phone.placesOfBooks()));
   try {
     open();
     online();

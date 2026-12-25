@@ -70,8 +70,9 @@ export function useAway(): boolean {
 
 /**
  * Where they were last in each book, wherever that was. The phone keeps it, so it is there at once and without a
- * connection. Null: the server hasn't told yet. Looked up again when the screen comes back, and asked again if that
- * is a while ago: nothing says when they read on another device.
+ * connection. Until the server has told (`phone.placesTold`), these are only the places that this phone knows. Looked
+ * up again when the screen comes back, and asked again if that is a while ago: nothing says when they read on another
+ * device.
  */
 export function usePlaces(): ReadonlyMap<string, PlaceInBook> | null {
   const { session, client, phone } = useSession();
@@ -113,11 +114,14 @@ export function useHome() {
   const home = useLibraryHome();
   const asked = home.data;
   const places = usePlaces();
+  const told = !!useSession().phone.placesTold;
   const data = useMemo((): Home | undefined => {
     if (!lists) return asked;
-    const toContinue = places ? goOnWith(state.library!.books, places) : (asked?.continue ?? []);
+    // (Until it has told all places, the server knows more than this phone, if it can be asked.)
+    const named = told || state.reachable === false ? undefined : asked?.continue;
+    const toContinue = named ?? goOnWith(state.library!.books, places ?? new Map());
     return { ...asked, ...lists.home(), continue: toContinue };
-  }, [lists, state.library, asked, places]);
+  }, [lists, state, asked, places, told]);
   return { ...home, data, isLoading: home.isLoading && !data };
 }
 
@@ -173,11 +177,12 @@ const lettersOf = (letters: { letter: string; offset: number }[] | undefined) =>
 export function useBookList(query: Omit<BookLettersQuery, 'q'>, ready: boolean): BookList {
   const { lists, state } = useLibraryLists();
   const places = usePlaces();
+  const told = !!useSession().phone.placesTold;
   const here = query.sort === 'opened' ? places : null;
   const scope = JSON.stringify(query);
-  // (When books were opened isn't in the copy. Until the server has told, it is asked for the list.)
+  // (When books were opened isn't in the copy. Until the server has told, it is asked for the list, if it can be.)
   const known =
-    lists && (query.sort !== 'opened' || places || state.reachable === false) ? lists : null;
+    lists && (query.sort !== 'opened' || told || state.reachable === false) ? lists : null;
   const asked = useAskedBookList(query, ready && !known);
   const own = useMemo((): BookList | null => {
     if (!known || !ready) return null;

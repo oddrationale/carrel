@@ -41,7 +41,12 @@ import {
   shareOut,
   type PlacesBefore,
 } from './place-file';
-import { createToldPlaces, placesInBooks, type PlaceFromHere } from './told-places';
+import {
+  createToldPlaces,
+  placesInBooks,
+  type PlaceFromHere,
+  type ToldPlaces,
+} from './told-places';
 import { msIn, type AudioPlace } from './timeline';
 import { whyItFailed } from './why';
 
@@ -279,17 +284,16 @@ export function openPhone({
       if (!access.closed) answered({ items, at: Math.floor(clock.timeOf(moment)), waiting });
     },
     onPlacesTold: (listener: () => void) => told.subscribe(listener),
-    /** That answer, to know when there is another. */
+    /** That answer, to know when there is another. Null: it hasn't told yet. */
     get placesTold() {
       return told.now;
     },
     /**
-     * Where they were last in each book, by the server's last answer and what it couldn't know then. Null: it hasn't
-     * told yet. The same object until something changes.
+     * Where they were last in each book, by the server's last answer and what it couldn't know then. Until it has told
+     * for the first time, that is what this phone knows itself. The same object until something changes.
      */
-    placesOfBooks(): ReadonlyMap<string, PlaceInBook> | null {
-      const { now: answer } = told;
-      if (!answer) return null;
+    placesOfBooks(): ReadonlyMap<string, PlaceInBook> {
+      const answer = told.now ?? NOT_TOLD;
       // (Not the downloads: how far one is changes all the time.)
       const by = [answer, placeFile.revision];
       if (ofBooks?.by.length === by.length && by.every((x, i) => x === ofBooks!.by[i]))
@@ -386,6 +390,9 @@ export function openPhone({
     },
   };
 }
+
+/** Every place on this phone is news then. */
+const NOT_TOLD: ToldPlaces = { items: [], at: 0, waiting: new Set() };
 
 /** (The one who has to sign in again asks nothing.) */
 const NOBODY: Asks = {

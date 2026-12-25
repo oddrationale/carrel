@@ -28,6 +28,7 @@ import { setOnPhoneFull } from '@/offline';
 import { useOffline } from '@/offline/hooks';
 import { useAppTooOld } from '@/session/appVersion';
 import { SnackbarProvider, useSnackbar } from '@/ui/Snackbar';
+import { useUploadsTo } from '@/lib/uploads';
 import { SessionProvider, useSession } from '@/session/SessionProvider';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
@@ -43,6 +44,7 @@ function RootStack() {
   const { scheme, colors, ready } = useTheme();
   const { status, session } = useSession();
   const tooOld = useAppTooOld();
+  useUploadsTo();
 
   useEffect(() => {
     if (ready && status !== 'loading') SplashScreen.hideAsync().catch(() => {});

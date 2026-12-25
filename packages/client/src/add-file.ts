@@ -11,6 +11,7 @@ import type { Sent } from './send-file.js';
 import { changeWhoSees, wasRefused } from './share-preview.js';
 
 const NO_ANSWER = 'Can’t reach the server. Check your connection and try again.';
+const MAYBE_ADDED = 'The server didn’t answer. The file may have been added.';
 const FAILED = 'Something went wrong. Try again.';
 const why = (e: unknown) =>
   !(e instanceof ApiError)
@@ -66,6 +67,7 @@ export function createFileAdder<F extends { name: string; size: number }>(
       !signal.aborted && set({ files, share, fraction, offline });
     const theirs = !!book.sharedBy;
     let id: string | undefined;
+    let asked = false;
     let notShared: 'refused' | 'unknown' | undefined;
     at(0);
     try {
@@ -83,6 +85,7 @@ export function createFileAdder<F extends { name: string; size: number }>(
         before += f.size;
       }
       at(1);
+      asked = true;
       // (On one's own shared book it's said with the file; on someone else's, it is shared after.)
       ({ id } = await client.addEdition(book.id, {
         files: uploads,
@@ -94,7 +97,10 @@ export function createFileAdder<F extends { name: string; size: number }>(
           (e) => (notShared = wasRefused(e) ? 'refused' : 'unknown'),
         );
     } catch (e) {
-      if (signal.aborted) return;
+      // (Without an answer, it may have been added all the same.)
+      const unsure = asked && (!wasRefused(e) || e.status === 408);
+      if (unsure) changed();
+      if (signal.aborted) return unsure && say(MAYBE_ADDED);
       stop = undefined;
       return set({ files, share, problem: why(e) });
     }

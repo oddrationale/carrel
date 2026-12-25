@@ -16,6 +16,7 @@ function adding(
   } = {},
 ) {
   const asked: string[] = [];
+  looks = 0;
   const said: string[] = [];
   const step = async (what: string) => {
     asked.push(what);
@@ -42,7 +43,7 @@ function adding(
       send: (f) => step(`send ${f.name}`).then(() => `up-${f.name}`),
       change: (_ids, run) => run(),
       say: (text) => said.push(text),
-      changed: () => {},
+      changed: () => (looks += 1),
       close: () => (closed = true),
     }));
     adder.choose(PARTS);
@@ -53,6 +54,8 @@ function adding(
     });
   });
 }
+/** How often the library was asked for again. */
+let looks = 0;
 let adder: ReturnType<typeof createFileAdder<{ name: string; size: number }>>;
 
 const SEND = ['send one.mp3', 'send two.mp3'];
@@ -118,7 +121,16 @@ describe('adding a file to a book', () => {
     expect(await adding(undefined, { failing: [ADD], error })).toMatchObject({
       problem: 'This file is already in this book.',
     });
-    expect(await adding(ADD, { failing: [ADD] })).toEqual({ asked: [...SEND, ADD], said: [] });
+    // Cancelled while the server doesn't answer: it may be there, and that is said. A refusal is sure.
+    expect(await adding(ADD, { failing: [ADD], error: lost })).toEqual({
+      asked: [...SEND, ADD],
+      said: ['The server didn’t answer. The file may have been added.'],
+    });
+    expect(looks).toBe(1);
+    expect(await adding(ADD, { failing: [ADD], error })).toEqual({
+      asked: [...SEND, ADD],
+      said: [],
+    });
   });
 
   test('one book at a time, and a tick isn’t for other files', async () => {

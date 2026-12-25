@@ -161,8 +161,8 @@ export const sender = createBookSender<PhoneFile>({
 });
 export const useSending = () => useSyncExternalStore(sender.subscribe, sender.list);
 
-/** For as long as someone is signed in: uploads in their name, and what other apps share. */
-export function useUploads() {
+/** Uploads go in the name of whoever is signed in, from any screen: a link can open a book before anything else. */
+export function useUploadsTo() {
   const { session, client } = useSession();
   const invalidate = useInvalidateLibrary();
   const api = useMemo(() => {
@@ -182,6 +182,11 @@ export function useUploads() {
   useEffect(() => {
     signedIn = { api, changed: () => void invalidate() };
   });
+}
+
+/** For as long as someone is signed in: their uploads, and what other apps share. */
+export function useUploads() {
+  const { session } = useSession();
 
   // Someone else, or nobody. What was shared since waits in the module until someone has signed in.
   const who = session && `${session.serverUrl} ${session.user.id}`;

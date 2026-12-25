@@ -701,8 +701,8 @@ export default function BookScreen() {
           disabled={away}
           onPress={() => setSheet('shelves')}
         />
-        {/* (A server below level 22 shows a new file on one's own shared book to everyone, and can't be told not to.) */}
-        {canShare && !(mine && book.shared && (client.serverLevel() ?? 22) < 22) ? (
+        {/* (A server below level 22 shows a new file on one's own shared book to everyone.) */}
+        {canShare && (client.serverLevel() ?? 22) >= 22 ? (
           <SheetAction
             disabled={away}
             icon="plus"

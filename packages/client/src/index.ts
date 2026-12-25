@@ -125,6 +125,8 @@ export {
   fileMoves,
   hoursMinutes,
   olderAudio,
+  copyWords,
+  NOT_DELETED,
   openable,
   readable,
   readEdition,

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { effectWords } from '@carrel/shared';
+import { effectWords, NOT_DELETED } from '@carrel/shared';
 import { api, ApiError, errorMessage } from '../lib/api';
 import { AgreeButton } from './AgreeButton';
 import { Dialog } from './Dialog';
@@ -18,11 +18,9 @@ export const removalPreview = (
   gcTime: 0,
 });
 
-/** Why a removal didn't happen, for the person: the server's own words for `changed` are for agents. */
+/** Why a removal didn't happen, for the person */
 export const removalError = (error: unknown) =>
-  error instanceof ApiError && error.code === 'changed'
-    ? 'This changed while it was open. Nothing was deleted. Check it again.'
-    : errorMessage(error);
+  error instanceof ApiError && error.code === 'changed' ? NOT_DELETED : errorMessage(error);
 
 /**
  * Asks before a file is deleted for good, or only its older audio. What goes with it, and who else loses it, is the

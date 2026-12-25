@@ -1,4 +1,11 @@
-import { fileGroups, fileLabel, fileMoves, readEdition, type BookDetail } from '@carrel/shared';
+import {
+  copyWords,
+  fileGroups,
+  fileLabel,
+  fileMoves,
+  readEdition,
+  type BookDetail,
+} from '@carrel/shared';
 import { describe, expect, it } from 'vite-plus/test';
 
 const file = (id: string, format: string, over: object = {}) => ({
@@ -53,5 +60,18 @@ describe('the files of a book', () => {
     expect(to(book([file('text', 'epub'), file('a', 'm4b')]), 1)).toEqual(['study', 'new']);
     expect(to(book([file('text', 'epub')]), 0)).toEqual([]);
     expect(to(book(one.editions, { sharedBy: { name: 'Sam' } }), 1)).toEqual([]);
+  });
+
+  it('names the second copy that goes and those that stay, or says why there is nothing to delete', () => {
+    const size = { sizeBytes: 2 * 1024 * 1024 };
+    const copies = [file('one', 'epub', size), file('two', 'epub', size)];
+    const others = [file('scan', 'pdf', size), file('hers', 'epub', { ...size, addedBy: {} })];
+    expect(copyWords(book([...copies, ...others]), 'two')).toEqual({
+      lines: ['Delete: two.epub (2 MB).', 'Keep: one.epub (2 MB).'],
+    });
+    expect(copyWords(book([copies[1]!, ...others]), 'two')).toHaveProperty('unavailable');
+    expect(copyWords(book([copies[0]!]), 'two')).toEqual({
+      unavailable: 'This copy is no longer in this book.',
+    });
   });
 });

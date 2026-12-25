@@ -35,13 +35,7 @@ import {
   stopPlayback,
   useNowPlaying,
 } from '@/audio/nowPlaying';
-import {
-  isActiveJob,
-  useBook,
-  useCoverSource,
-  useInvalidateLibrary,
-  useSharing,
-} from '@/api/queries';
+import { isActiveJob, useBook, useCoverSource, useInvalidateLibrary } from '@/api/queries';
 import { AddFileSheet } from '@/components/AddFileSheet';
 import { BookFiles, type FilesAt } from '@/components/BookFiles';
 import { Button, IconButton } from '@/components/Button';
@@ -224,7 +218,6 @@ export default function BookScreen() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const { client, session, phone } = useSession();
-  const canShare = !!useSharing();
   const saysWhoSees = useSaysWhoSees();
   const howSure = useHowSure();
   const snack = useSnackbar();
@@ -701,28 +694,23 @@ export default function BookScreen() {
           disabled={away}
           onPress={() => setSheet('shelves')}
         />
-        {/* (A server below level 22 shows a new file on one's own shared book to everyone.) */}
-        {canShare && (client.serverLevel() ?? 22) >= 22 ? (
-          <SheetAction
-            disabled={away}
-            icon="plus"
-            label="Add file…"
-            onPress={() => setSheet('add')}
-          />
-        ) : null}
+        <SheetAction
+          disabled={away}
+          icon="plus"
+          label="Add file…"
+          onPress={() => setSheet('add')}
+        />
         {mine ? (
           <>
-            {canShare ? (
-              <SheetAction
-                disabled={away}
-                icon="people"
-                label={book.shared ? 'Stop sharing…' : 'Share with everyone…'}
-                onPress={() => {
-                  setSheet(null);
-                  setAsk({ books: [book], share: !book.shared });
-                }}
-              />
-            ) : null}
+            <SheetAction
+              disabled={away}
+              icon="people"
+              label={book.shared ? 'Stop sharing…' : 'Share with everyone…'}
+              onPress={() => {
+                setSheet(null);
+                setAsk({ books: [book], share: !book.shared });
+              }}
+            />
             <SheetAction
               disabled={away}
               icon="book"

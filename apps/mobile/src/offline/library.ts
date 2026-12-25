@@ -1,61 +1,8 @@
-import { placeInBook, type BookSummary, type CatalogBook, type PlaceInBook } from '@carrel/client';
+import type { BookSummary, CatalogBook, PlaceInBook } from '@carrel/client';
 
 import type { At } from './library-view';
-import type { Asked, Phone } from './phone';
 
-/** `before`: they have finished the book in a place that isn't among these, as far as this phone knows. */
-export type PlaceHere = PlaceInBook & { before?: boolean };
-
-/**
- * Of each book on this phone. (Of other books the server knows, not the phone.) `beside`: only those that the answer
- * to that can be without.
- */
-export function placesHere(
-  phone: Pick<Phone, 'downloads' | 'withPlaces' | 'isNewTo'>,
-  beside?: Asked,
-): Map<string, PlaceHere> {
-  const places = new Map<string, PlaceHere>();
-  for (const book of phone.downloads.books()) {
-    const { editions } = phone.withPlaces(book);
-    const place = placeInBook(
-      beside
-        ? editions.map((e) => {
-            const { progress, ...unread } = e;
-            return progress && !phone.isNewTo(beside, progress) ? unread : e;
-          })
-        : editions,
-    );
-    if (!place) continue;
-    const before = !place.finished && !!placeInBook(editions)?.finished;
-    places.set(book.id, before ? { ...place, before } : place);
-  }
-  return places;
-}
-
-/**
- * The books to go on with, the last opened first. Those are the ones that the server named: it also knows what was
- * finished elsewhere. What it couldn't know (`here`, by `placesHere` beside its answer) counts too, when it is newer.
- * Without an answer it goes by all places on this phone. Only books that are in the library.
- */
-export function booksToContinue(
-  library: readonly CatalogBook[],
-  named: readonly BookSummary[] | undefined,
-  here: ReadonlyMap<string, PlaceHere>,
-): BookSummary[] {
-  const places = new Map<string, PlaceInBook>();
-  // (One that the server names isn't finished by what it knew, whatever this phone thought before.)
-  for (const [id, { before, ...place }] of here)
-    places.set(id, before ? { ...place, finished: true } : place);
-  for (const { id, progress } of named ?? []) {
-    if (!progress) continue;
-    const known = here.get(id);
-    const newer = known && Date.parse(known.updatedAt) > Date.parse(progress.updatedAt);
-    places.set(id, { ...(newer ? known : progress), finished: !!known?.finished });
-  }
-  return goOnWith(library, places);
-}
-
-/** The same from where they were last in each book, when all of that is known. */
+/** The books to go on with, the last opened first, from where they were last in each book. */
 export function goOnWith(
   library: readonly CatalogBook[],
   places: ReadonlyMap<string, PlaceInBook>,

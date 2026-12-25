@@ -2,14 +2,12 @@ import type { PreviewRequest } from '@carrel/shared';
 import { expect, test } from 'vite-plus/test';
 import {
   ApiError,
-  askWhatOthersWillSee,
-  askWhoWillSee,
-  canShareOne,
   changedSince,
   changeWhoSees,
   createClient,
   isGone,
   isLastShared,
+  lookAtSharing,
   nobodyElseSees,
   shareAsShown,
   showingOne,
@@ -111,35 +109,6 @@ test('there is nothing to ask only when the server says that nobody else gets to
   expect(nobodyElseSees(sharing(false))).toBe(false);
 });
 
-test('an older server that can’t say who will see it isn’t asked, and other refusals are passed on', async () => {
-  const none = against(
-    () => [404, { error: { code: 'not_found', message: 'No such endpoint.' } }],
-    9,
-  );
-  expect(await askWhoWillSee(none.client, file, 'share')).toBeNull();
-  // Its level is known by now: the next one isn't even sent.
-  expect(await askWhoWillSee(none.client, file, 'share')).toBeNull();
-  expect(none.sent).toHaveLength(1);
-
-  // It has previews, but not of this. That is known once it has said its level.
-  const some = against(() => [200, {}], 17);
-  await some.client.status();
-  expect(await askWhoWillSee(some.client, file, 'show')).toBeNull();
-  expect(some.sent).toHaveLength(1);
-
-  const gone = against(() => [404, { error: { code: 'not_found', message: 'No such file.' } }]);
-  await expect(askWhoWillSee(gone.client, file, 'share')).rejects.toThrow('No such file.');
-  const now = against(() => [200, showsFile('everyone')]);
-  expect(await askWhoWillSee(now.client, file, 'show')).toMatchObject({ mark: 'm1' });
-});
-
-test('summaries and notes are shared only with a server that knows of it', () => {
-  expect(canShareOne('file', undefined)).toBe(true);
-  expect(canShareOne('item', undefined)).toBe(false);
-  expect(canShareOne('item', 23)).toBe(false);
-  expect(canShareOne('item', 24)).toBe(true);
-});
-
 test('the server’s refusals are told apart', async () => {
   const says = async (code: string) => {
     const { client } = against(() => [409, { error: { code, message: 'No.' } }]);
@@ -196,21 +165,11 @@ const wouldShare = (books: object[], mark = 'm1') => ({
   effects: { operation: 'setBookSharing', shared: true, books, undo: { how: 'opposite' } },
 });
 
-test('what others will see of a book is asked first, and an older server shares without the list', async () => {
+test('what others will see of a book is asked first', async () => {
   const now = against(() => [200, wouldShare([others()])]);
-  expect((await askWhatOthersWillSee(now.client, ['b1']))?.get('b1')?.fingerprint).toBe('f1');
-
-  // It answers, but without the files: a list that leaves them out would say too little.
-  const some = against(() => [200, wouldShare([others({ files: undefined })])], 22);
-  expect(await askWhatOthersWillSee(some.client, ['b1'])).toBeNull();
-  // It has previews, but not of this.
-  const none = against(() => [400, { error: { code: 'invalid', message: 'No.' } }], 17);
-  expect(await askWhatOthersWillSee(none.client, ['b1'])).toBeNull();
-  expect(await askWhatOthersWillSee(none.client, ['b1'])).toBeNull();
-  expect(none.sent).toHaveLength(1);
-
+  expect((await lookAtSharing(now.client, ['b1'])).get('b1')?.fingerprint).toBe('f1');
   const fails = against(() => [500, { error: { code: 'internal', message: 'Oh no.' } }]);
-  await expect(askWhatOthersWillSee(fails.client, ['b1'])).rejects.toThrow('Oh no.');
+  await expect(lookAtSharing(fails.client, ['b1'])).rejects.toThrow('Oh no.');
 });
 
 test('only what was on screen is shared, with the mark of the last look', async () => {
@@ -218,7 +177,7 @@ test('only what was on screen is shared, with the mark of the last look', async 
   const { client, sent } = against(({ path }) =>
     path.endsWith('/preview') ? [200, wouldShare([inIt], 'm2')] : [200, { failed: [] }],
   );
-  const shown = (await askWhatOthersWillSee(client, ['b1']))!;
+  const shown = await lookAtSharing(client, ['b1']);
   await shareAsShown(client, ['b1'], shown);
   expect(sent.at(-1)).toMatchObject({ body: { bookIds: ['b1'], shared: true }, mark: 'm2' });
 

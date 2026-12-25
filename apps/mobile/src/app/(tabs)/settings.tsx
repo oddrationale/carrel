@@ -1,5 +1,6 @@
 import {
   aboutLine,
+  ApiError,
   otherTimeZone,
   REPORT_WORDS,
   REPORTS_SINCE,
@@ -85,7 +86,14 @@ export default function SettingsScreen() {
   const level = status.data?.apiLevel ?? client.serverLevel();
   const takesReports = level === undefined || level >= REPORTS_SINCE;
   const host = session ? displayHost(session.serverUrl) : '';
-  const connection = status.isSuccess ? 'Connected' : status.isError ? 'Can’t reach' : 'Connecting';
+  const tooOld = status.error instanceof ApiError && status.error.code === 'server_too_old';
+  const connection = status.isSuccess
+    ? 'Connected'
+    : tooOld
+      ? 'Update your Carrel server'
+      : status.isError
+        ? 'Can’t reach'
+        : 'Connecting';
   const dot = status.isSuccess ? 'bg-primary' : status.isError ? 'bg-warning' : 'bg-track';
   const folderCount = sources.data?.length;
   const s = settings.data;

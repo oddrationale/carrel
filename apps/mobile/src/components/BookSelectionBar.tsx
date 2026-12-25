@@ -7,13 +7,7 @@ import {
 } from '@carrel/client';
 import { useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import {
-  useAllBooks,
-  useInvalidateLibrary,
-  useLibraryHome,
-  usePeople,
-  useRunsServer,
-} from '@/api/queries';
+import { useAllBooks, useInvalidateLibrary, useLibraryHome } from '@/api/queries';
 import { newestInLists } from '@/lib/in-lists';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -73,13 +67,8 @@ function ActiveBar({
   const { client } = useSession();
   const invalidate = useInvalidateLibrary();
   const home = useLibraryHome().data;
-  const runsServer = useRunsServer();
   const away = useAway();
-  const people = usePeople(home?.ownCount !== undefined && home.hasOtherPeople === undefined).data;
-  const canShare =
-    home?.hasOtherPeople ??
-    (home?.ownCount !== undefined &&
-      (!runsServer || (people?.people.filter((person) => !person.removedAt).length ?? 0) > 1));
+  const canShare = !!home?.hasOtherPeople;
   const share = sharingSelection(picked, true);
   const stop = sharingSelection(picked, false);
   const onShelf = useAllBooks({ shelf: shelf?.id }, !!shelf && !!picked.length);

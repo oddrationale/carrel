@@ -55,25 +55,6 @@ export async function lookAtSharing(
   return found;
 }
 
-/** From this level on, the server says which files of a book others will see. */
-const LISTS_FILES = 23;
-/** The same, or `null` from an older server that can't say: then an app asks without the list. */
-export async function askWhatOthersWillSee(
-  client: Pick<CarrelClient, 'previewChange' | 'serverLevel'>,
-  bookIds: string[],
-): Promise<Map<string, SharingBook> | null> {
-  // (Not known before the first answer.)
-  const tooOld = () => (client.serverLevel() ?? LISTS_FILES) < LISTS_FILES;
-  if (tooOld()) return null;
-  try {
-    const found = await lookAtSharing(client, bookIds);
-    return tooOld() ? null : found;
-  } catch (e) {
-    if (tooOld() || (e instanceof ApiError && e.code === 'server_too_old')) return null;
-    throw e;
-  }
-}
-
 export class ChangedSince extends Error {}
 export const changedSince = (e: unknown) =>
   e instanceof ChangedSince || (wasRefused(e) && e.code === 'changed');
@@ -127,38 +108,13 @@ export const showingOne = ({ type, id }: OneShared, what: 'share' | 'show'): Pre
       ? { operation: 'setDerivedSharing', input: { id, shared: true } }
       : { operation: 'setDerivedHidden', input: { id, hidden: false } };
 
-/** The server level that says who will see one file, and one summary or notes. */
-const SAYS_WHO_SEES = { file: 18, item: 24 } as const;
-/** Whether the server knows sharing for it: summaries and notes are shared from level 24 on. */
-export const canShareOne = (type: OneShared['type'], serverLevel: number | undefined): boolean =>
-  type === 'file' || (serverLevel ?? 0) >= SAYS_WHO_SEES.item;
-
-/** What it would do, or `null` from an older server that can't say: then an app asks in its own words. */
-export async function askWhoWillSee(
-  client: Pick<CarrelClient, 'previewChange' | 'serverLevel'>,
-  one: OneShared,
-  what: 'share' | 'show',
-): Promise<PreviewResponse | null> {
-  const level = client.serverLevel();
-  if (level !== undefined && level < SAYS_WHO_SEES[one.type]) return null;
-  try {
-    return await client.previewChange(showingOne(one, what));
-  } catch (e) {
-    if (e instanceof ApiError && e.code === 'server_too_old') return null;
-    throw e;
-  }
-}
-
 /** Whether nobody else gets to see anything by it: then there is nothing to ask. */
 export const nobodyElseSees = ({ effects }: PreviewResponse): boolean =>
   (effects.operation === 'setEditionHidden' && (effects.seenBy === 'you' || effects.already)) ||
   (effects.operation === 'setEditionSharing' && effects.already);
 
 /** Whether it still shows the same file of the same book to the same people. (What comes along can be shown by now, with another file.) */
-export const sameShown = (
-  now: PreviewResponse | null | undefined,
-  seen: PreviewResponse | null | undefined,
-) => {
+export const sameShown = (now: PreviewResponse | undefined, seen: PreviewResponse | undefined) => {
   const [a, b] = [now?.effects, seen?.effects];
   return (
     a?.operation === 'setEditionHidden' &&

@@ -137,7 +137,7 @@ describe('who sees a file, by what the phone has heard', () => {
   });
 
   it('is as old as the last answer when a later question about it had none', async () => {
-    // (Nothing else has noticed yet, and with an older server nothing does.)
+    // (Nothing else has noticed yet.)
     server.down = offline;
     await look();
     expect(said()).toBe(LAST_CHECKED);
@@ -354,7 +354,13 @@ describe('sharing whole books', () => {
       },
       ids,
       true,
-      { shown: null, change: howSure.change, onLate, onProgress: () => {}, stopped: () => false },
+      {
+        shown: undefined,
+        change: howSure.change,
+        onLate,
+        onProgress: () => {},
+        stopped: () => false,
+      },
     );
     return { during, result, after: ids.map(sureOf), late: () => sure };
   };
@@ -445,7 +451,6 @@ describe('changing who sees something', () => {
     const changes: string[] = [];
     const messages: string[] = [];
     const all = {
-      serverLevel: () => 28,
       previewChange: vi.fn(async (r: { input: { id: string } }) => shows(r.input.id)),
       shareEdition: vi.fn(async (id: string) => ({ id, shared: true })),
       hideEdition: vi.fn(async (id: string) => ({ id, hidden: true })),

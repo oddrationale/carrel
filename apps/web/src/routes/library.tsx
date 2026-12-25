@@ -42,7 +42,6 @@ import {
   deleteShelfText,
   PASSAGE_BOOK_PAGE_SIZE,
   searchBooksHeading,
-  searchResultIds,
   SHELF_LIBRARIES,
   shelfGroups,
   shelfSharedLine,
@@ -58,7 +57,7 @@ import {
   LIBRARY_NAMES,
   placeName,
 } from '@carrel/shared';
-import { ApiError, loadBookPages } from '@carrel/client';
+import { loadBookPages } from '@carrel/client';
 import { api, errorMessage, qk } from '../lib/api';
 import { libraryHomeOptions, libraryPagesOptions } from '../lib/library-queries';
 import { libraryRoute } from '../router';
@@ -1388,9 +1387,7 @@ export function ShelfNameDialog({
   const old = shelf?.name ?? '';
   const [whose, setWhose] = useState<ShelfLibrary>('mine');
   const home = useQuery(libraryHomeOptions);
-  const shelves = useQuery({ queryKey: qk.shelves, queryFn: api.shelves });
-  // (A server from before shared shelves doesn't list any, not even none.)
-  const choose = !shelf && !onlyMine && !!home.data?.hasOtherPeople && !!shelves.data?.shared;
+  const choose = !shelf && !onlyMine && !!home.data?.hasOtherPeople;
   useEffect(() => {
     if (!open) return;
     setName(old);
@@ -1511,17 +1508,11 @@ function SearchResults({ q }: { q: string }) {
     const totals = new Map(data.passageTotalsByBook.map((t) => [t.bookId, t.total]));
     const summaries = new Map(data.books.map((b) => [b.id, b]));
     const order = new Set<string>();
-    if (data.passageBooks) {
-      for (const page of pages) {
-        for (const book of page.passageBooks ?? []) {
-          order.add(book.id);
-          summaries.set(book.id, book);
-        }
+    for (const page of pages) {
+      for (const book of page.passageBooks ?? []) {
+        order.add(book.id);
+        summaries.set(book.id, book);
       }
-    } else {
-      // Older servers return ids and counts. Fetch details only for the groups on screen.
-      for (const id of byBook.keys()) order.add(id);
-      for (const id of totals.keys()) order.add(id);
     }
     return [...order].slice(0, pages.length * PASSAGE_BOOK_PAGE_SIZE).map((bookId) => {
       const passages = byBook.get(bookId) ?? [];
@@ -1541,17 +1532,13 @@ function SearchResults({ q }: { q: string }) {
     queryFn: () => api.searchBooks({ ...search, limit: 1 }),
     enabled: !!selection?.state.active && !!data && !res.isPlaceholderData,
   });
-  const older = matching.error instanceof ApiError && matching.error.code === 'server_too_old';
-  const legacyIds = older && data ? searchResultIds(data) : undefined;
-  const count = res.isPlaceholderData ? 0 : (matching.data?.total ?? legacyIds?.size ?? 0);
+  const count = res.isPlaceholderData ? 0 : (matching.data?.total ?? 0);
   const bar = (
     <BookSelectionBar
       total={count}
 
-      all={async (current) =>
-        legacyIds
-          ? (await everyBook({}, current)).filter((book) => legacyIds.has(book.id))
-          : loadBookPages((offset, limit) => api.searchBooks({ ...search, offset, limit }), current)
+      all={(current) =>
+        loadBookPages((offset, limit) => api.searchBooks({ ...search, offset, limit }), current)
       }
     />
   );
@@ -1612,7 +1599,7 @@ function SearchResults({ q }: { q: string }) {
       data-testid="search-results"
     >
       {bar}
-      {matching.isError && !older && (
+      {matching.isError && (
         <button
           type="button"
           className="btn btn-sm btn-text self-start"

@@ -20,8 +20,7 @@ export interface ToldPlaces {
 }
 
 interface Kept {
-  /** Null: the server is too old to tell them. */
-  items: LibraryPlace[] | null;
+  items: readonly LibraryPlace[];
   at: number;
   waiting: string[];
 }
@@ -64,21 +63,18 @@ export function createToldPlaces(disk: Disk, folder: string | null) {
     get now() {
       return read();
     },
-    /** Before the server is asked. Returns how to say what it answered. Null: it is too old to. */
+    /** Before the server is asked. Returns how to say what it answered. */
     asking() {
       const mine = ++asked;
-      return (answer: ToldPlaces | null) => {
+      return (answer: ToldPlaces) => {
         if (mine < answered) return;
         answered = mine;
-        const before = read();
-        if (!answer && !before) return;
         now = answer;
-        const items = answer && [...answer.items];
-        const waiting = [...(answer?.waiting ?? [])];
+        const { items, at, waiting } = answer;
         if (folder !== null) {
           try {
             // (Also the same again: when it was asked decides which places of this phone it couldn't know.)
-            file.write({ items, at: answer?.at ?? 0, waiting });
+            file.write({ items, at, waiting: [...waiting] });
           } catch {
             // (A full phone.) It is asked for again at the next start.
           }

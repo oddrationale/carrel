@@ -6,7 +6,6 @@ import {
   type Answer,
   type BookDetail,
   type CarrelClient,
-  type LibraryPlace,
   type LibrarySearch,
   type Moment,
   type PlaceInBook,
@@ -42,7 +41,12 @@ import {
   shareOut,
   type PlacesBefore,
 } from './place-file';
-import { createToldPlaces, placesInBooks, type PlaceFromHere } from './told-places';
+import {
+  createToldPlaces,
+  placesInBooks,
+  type PlaceFromHere,
+  type ToldPlaces,
+} from './told-places';
 import { msIn, type AudioPlace } from './timeline';
 import { whyItFailed } from './why';
 
@@ -270,45 +274,26 @@ export function openPhone({
     get unsent() {
       return placeFile.unsent;
     },
-    /** Before the server is asked for something that goes by places. */
-    asking: (): Asked => ({ moment: clock.now(), waiting: placeFile.waiting() }),
-    /**
-     * Whether the answer to that can be without this place: it wasn't sent yet, or was only reached after that. It
-     * stays so once the place has been sent, until there is another answer.
-     */
-    isNewTo: ({ moment, waiting }: Asked, { editionId, updatedAt }: Progress): boolean =>
-      waiting.has(editionId) ||
-      placeFile.waiting().has(editionId) ||
-      // (A place has whole milliseconds.)
-      Date.parse(updatedAt) >= Math.floor(clock.timeOf(moment)),
-    /** Asks where they were last in each book, and keeps the answer. A server that is too old for it fails so. */
+    /** Asks where they were last in each book, and keeps the answer. */
     async askPlaces(client: Pick<CarrelClient, 'libraryPlaces'>): Promise<void> {
       const answered = told.asking();
       const moment = clock.now();
       const waiting = placeFile.waiting();
-      let items: LibraryPlace[];
-      try {
-        ({ items } = await client.libraryPlaces());
-      } catch (error) {
-        if (!access.closed && (error as { code?: unknown }).code === 'server_too_old')
-          answered(null);
-        throw error;
-      }
+      const { items } = await client.libraryPlaces();
       // (A place has whole milliseconds.)
       if (!access.closed) answered({ items, at: Math.floor(clock.timeOf(moment)), waiting });
     },
     onPlacesTold: (listener: () => void) => told.subscribe(listener),
-    /** That answer, to know when there is another. */
+    /** That answer, to know when there is another. Null: it hasn't told yet. */
     get placesTold() {
       return told.now;
     },
     /**
-     * Where they were last in each book, by the server's last answer and what it couldn't know then. Null: it hasn't
-     * told, or is too old to. The same object until something changes.
+     * Where they were last in each book, by the server's last answer and what it couldn't know then. Until it has told
+     * for the first time, that is what this phone knows itself. The same object until something changes.
      */
-    placesOfBooks(): ReadonlyMap<string, PlaceInBook> | null {
-      const { now: answer } = told;
-      if (!answer) return null;
+    placesOfBooks(): ReadonlyMap<string, PlaceInBook> {
+      const answer = told.now ?? NOT_TOLD;
       // (Not the downloads: how far one is changes all the time.)
       const by = [answer, placeFile.revision];
       if (ofBooks?.by.length === by.length && by.every((x, i) => x === ofBooks!.by[i]))
@@ -350,8 +335,7 @@ export function openPhone({
           if (!access.closed && progress) placeFile.heard(progress);
           return progress;
         } catch (err) {
-          if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old')
-            return null;
+          if (err instanceof ApiError && err.isNotFound) return null;
           throw err;
         }
       }),
@@ -407,11 +391,8 @@ export function openPhone({
   };
 }
 
-/** When the server was asked something, and which editions had a place then that it didn't have yet. */
-export interface Asked {
-  moment: Moment;
-  waiting: ReadonlySet<string>;
-}
+/** Every place on this phone is news then. */
+const NOT_TOLD: ToldPlaces = { items: [], at: 0, waiting: new Set() };
 
 /** (The one who has to sign in again asks nothing.) */
 const NOBODY: Asks = {

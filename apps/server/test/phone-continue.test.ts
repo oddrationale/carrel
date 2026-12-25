@@ -1,14 +1,14 @@
 /**
  * Which books the Android app has in Continue, held against what this server says. A book has one or two files, which
- * were read or finished, here or on another device, with the place sent or not. The app has the server's answer from
- * before that, from in between, from after it, or none. In every case it must show what the server says of all that the
- * app can know by then.
+ * were read or finished, here or on another device, with the place sent or not. The app has the server's answer (where
+ * they were last in each book) from before that, from in between or from after it. In every case it must show what the
+ * server says of all that the app can know by then.
  */
 import { randomUUID } from 'node:crypto';
 import type { BookDetail, CatalogBook, LibraryHome, PutProgressRequest } from '@carrel/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
-import { booksToContinue, placesHere } from '../../mobile/src/offline/library.js';
-import { openPhone, type Asked, type Phone } from '../../mobile/src/offline/phone.js';
+import { goOnWith } from '../../mobile/src/offline/library.js';
+import { openPhone, type Phone } from '../../mobile/src/offline/phone.js';
 import { folderDisk } from '../../web/test/folder-disk.js';
 import { asOwner, ctx, ids, reset, startWorld, stopWorld } from './access-world.js';
 
@@ -21,8 +21,8 @@ interface Event {
 const EVENTS: Event[] = DONE.flatMap((how): Event[] =>
   (how === 'nothing' ? [0] : [0.4, 1]).map((fraction) => ({ how, fraction })),
 );
-/** When the front page was asked for. */
-const ANSWERS = ['none', 'before', 'between', 'after'] as const;
+/** When the places were asked for. */
+const ANSWERS = ['before', 'between', 'after'] as const;
 type Answer = (typeof ANSWERS)[number];
 
 /** The books: what their two files are, the one that is read first and the other. */
@@ -109,24 +109,17 @@ async function appAfter(events: Event[], when: Answer) {
       url: 'http://carrel.test',
       remote: { book: () => Promise.reject(new Error('Not asked')) } as never,
     });
-  let answer: { asked: Asked; home: LibraryHome } | null = null;
   const ask = async () => {
-    const asked = phone.asking();
-    answer = { asked, home: await home() };
+    await phone.askPlaces({ libraryPlaces: () => asOwner('GET', '/library/places') });
     await tick();
   };
-  const shown = () => {
-    const books = [...details.values()];
-    const { downloads, ...rest } = phone;
-    const here = placesHere(
-      { ...rest, downloads: { ...downloads, books: () => books } },
-      answer?.asked,
-    );
-    return lines(booksToContinue(books as unknown as CatalogBook[], answer?.home.continue, here));
-  };
+  const books = [...details.values()] as unknown as CatalogBook[];
+  const shown = () => lines(goOnWith(books, phone.placesOfBooks()));
   try {
     open();
     online();
+    for (const book of details.values())
+      await phone.book({ book: () => Promise.resolve(book) }, book.id);
     if (when === 'before') await ask();
     for (const [i, { how, fraction }] of events.entries()) {
       for (const name of names) {
@@ -143,11 +136,9 @@ async function appAfter(events: Event[], when: Answer) {
       await tick();
       if (when === (i ? 'after' : 'between')) await ask();
     }
-    if (when === 'none') {
-      // It starts again, without a connection.
-      phone.close();
-      open();
-    }
+    // It starts again, without a connection.
+    phone.close();
+    open();
     const waiting = events.reduce(
       (n, e, i) => n + (e.how === 'waiting' ? names.filter((name) => fileOf(name, i)).length : 0),
       0,
@@ -160,7 +151,7 @@ async function appAfter(events: Event[], when: Answer) {
     expect(phone.unsent).toBe(0);
     await tick();
     await ask();
-    return { now, later: shown(), server: lines(answer!.home.continue) };
+    return { now, later: shown(), server: lines((await home()).continue) };
   } finally {
     phone.close();
     disk.end();
@@ -172,21 +163,14 @@ const knows = (e: Event, i: number, when: Answer) =>
   e.how !== 'elsewhere' || when === 'after' || (when === 'between' && i === 0);
 
 /**
- * An answer only names the books to go on with. So of one that isn't named the app can't tell that it was finished
- * elsewhere, when there is a place here that the answer is without: the book shows until the server has that place.
+ * A place that waits here counts until the server has had it, though the server has told a later one in the other file:
+ * then the book shows where it was read, and not where it was read last.
  */
-const cantTell = (events: Event[], name: string, when: Answer): boolean => {
-  const news = events.some(
-    (e, i) =>
-      BOOKS[name]![i] === 'full' &&
-      (e.how === 'waiting' ||
-        (e.how === 'sent' && (when === 'before' || (when === 'between' && i === 1)))),
-  );
-  const finished = events.some(
-    (e, i) => BOOKS[name]![i] === 'full' && e.how === 'elsewhere' && e.fraction === 1,
-  );
-  return news && finished;
-};
+const goesByWaiting = ([first, second]: Event[], name: string, when: Answer): boolean =>
+  when === 'after' &&
+  first!.how === 'waiting' &&
+  ['sent', 'elsewhere'].includes(second!.how) &&
+  BOOKS[name]!.join() === 'full,full';
 
 describe.each(ANSWERS)('with an answer from %s', (when) => {
   it.each(EVENTS)(
@@ -199,20 +183,9 @@ describe.each(ANSWERS)('with an answer from %s', (when) => {
         const { now, later, server } = await appAfter(events, when);
         const known = events.map((e, i) => (knows(e, i, when) ? e : null));
         const expected = { ...(await serverAfter(known)) };
-        for (const name of names) {
-          if (
-            !cantTell(
-              known.map((e) => e ?? { how: 'nothing', fraction: 0 }),
-              name,
-              when,
-            )
-          )
-            continue;
-          // (Only what was done here, then.)
-          const mine = events.map((e) => (e.how === 'elsewhere' ? null : e));
-          const only = (await serverAfter(mine))[name];
-          if (only) expected[name] = only;
-        }
+        for (const name of names)
+          if (expected[name] && goesByWaiting(events, name, when))
+            expected[name] = `ebook ${first.fraction}`;
         expect(now, what).toEqual(expected);
         // In the end both say the same of everything.
         expect(later, `${what}, in the end`).toEqual(server);

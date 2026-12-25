@@ -178,7 +178,7 @@ document.addEventListener('visibilitychange', () => {
 export const lookUpPlace = (editionId: string): Promise<Progress | null> =>
   places.lookUp(editionId, () =>
     api.progress(editionId).catch((err: unknown) => {
-      if (err instanceof ApiError && err.isNotFound && err.code !== 'server_too_old') return null;
+      if (err instanceof ApiError && err.isNotFound) return null;
       throw err;
     }),
   );

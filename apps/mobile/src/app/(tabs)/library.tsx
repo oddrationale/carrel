@@ -1,6 +1,5 @@
 import {
   allShelves,
-  ApiError,
   filterQuery,
   goneFromView,
   isFiltered,
@@ -11,7 +10,6 @@ import {
   placeOf,
   sameSeries,
   sameView,
-  searchResultIds,
   viewChanged,
   type BookSummary,
   type LibrarySearch,
@@ -289,7 +287,7 @@ export function Library() {
     ? thisShelf && (thisShelf.shared ? ('shared' as const) : ('mine' as const))
     : whose;
   const here = shelf ? 'shelf' : whose ? 'library' : 'all';
-  // (A server that is too old for the copy of the library can't narrow a search either.)
+  // (While there is no copy of the library yet, all of it is searched.)
   const reaches = lists
     ? [
         ...(shelf ? [{ value: 'shelf' as const, label: 'This shelf' }] : []),
@@ -322,12 +320,8 @@ export function Library() {
     queryKey: [key, 'search', q, narrow, 'selection'],
     queryFn: () => client.searchBooks({ ...everywhere, limit: 1 }),
     enabled: !!q && !local && !!selection?.state.active && !!found && !result.isPlaceholderData,
-    retry: (count, error) =>
-      count < 1 && !(error instanceof ApiError && error.code === 'server_too_old'),
   });
-  const older = matching.error instanceof ApiError && matching.error.code === 'server_too_old';
-  const legacyIds = older && found ? searchResultIds(found) : undefined;
-  const asked = result.isPlaceholderData ? 0 : (matching.data?.total ?? legacyIds?.size ?? 0);
+  const asked = result.isPlaceholderData ? 0 : (matching.data?.total ?? 0);
   const count = local ? (onlyHere?.books.length ?? 0) : asked;
 
   // ----- The books
@@ -487,7 +481,7 @@ export function Library() {
         ) : q && !local ? (
           <SearchResults q={q} result={result} count={count} search={search} />
         ) : null}
-        {matching.isError && !older && !local ? (
+        {matching.isError && !local ? (
           <Button
             size="sm"
             variant="text"
@@ -510,7 +504,9 @@ export function Library() {
         ) : home.isError ? (
           <View className="gap-3 px-4 pt-8">
             <Text variant="heading">Can’t load your library</Text>
-            <Text muted>Check your connection and try again.</Text>
+            <Text muted>
+              {state.tooOld ? 'Update your Carrel server.' : 'Check your connection and try again.'}
+            </Text>
             <Button label="Try again" onPress={() => home.refetch()} />
           </View>
         ) : (
@@ -718,16 +714,12 @@ export function Library() {
       {offer}
       <LibraryFoot inTab={!target} />
       <BookSelectionBar
-        total={text.trim() ? count : shows && !books.waiting ? books.total : 0}
+        total={text.trim() ? count : shows ? books.total : 0}
         shelf={text.trim() ? undefined : thisShelf}
         bottom={target && !awayLine ? insets.bottom : 0}
         all={async (current) => {
           if (!text.trim()) return books.all(current);
           if (local) return onlyHere?.books ?? [];
-          if (legacyIds)
-            return (
-              await loadBookPages((offset, limit) => client.books({ offset, limit }), current)
-            ).filter((book) => legacyIds.has(book.id));
           return loadBookPages(
             (offset, limit) => client.searchBooks({ ...everywhere, offset, limit }),
             current,

@@ -116,11 +116,6 @@ export function BookFiles({
       title: older?.title ?? `Delete this ${e.kind}?`,
       done: older?.done ?? `Deleted ${nameOf(e)}.`,
       older: !!older,
-      ownWords:
-        older?.text ??
-        `“${nameOf(e)}”, your place in it and its read-along are deleted.${
-          seenByOthers(e) ? ' Everyone else loses it too.' : ''
-        } This can’t be undone.`,
     });
   };
 

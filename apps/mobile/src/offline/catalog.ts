@@ -49,7 +49,7 @@ export interface CatalogState {
   behind: boolean;
   /** That has been so for longer than a moment, so a list says it. Not while the server can't be reached. */
   late: boolean;
-  /** The server is too old to have a catalog. */
+  /** That is because the server is too old for this app. */
   tooOld: boolean;
 }
 
@@ -68,10 +68,10 @@ const NOTICE_MS = 8_000;
 /** While books are being added it is right for a moment again and again. What the lists say doesn't come and go. */
 const HOLD_MS = 4_000;
 
+const codeOf = (error: unknown) => (error as { code?: string }).code;
 /** Whether Carrel itself answered with this error, also when it says that something went wrong there. */
 const answered = (error: unknown) =>
-  whyItFailed(error) !== 'connection' ||
-  ['server_too_old', 'internal'].includes((error as { code?: string }).code ?? '');
+  whyItFailed(error) !== 'connection' || codeOf(error) === 'internal';
 
 export function createCatalog({
   store,
@@ -84,7 +84,7 @@ export function createCatalog({
   now = Date.now,
 }: CatalogOptions) {
   /** The server, for one sign-in. Whatever waits for an answer holds the one it began with. */
-  let link: { client: Asks; tooOld?: boolean } | null = null;
+  let link: { client: Asks } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** When it goes off. */
   let due = 0;
@@ -93,6 +93,7 @@ export function createCatalog({
   let again: 'soon' | 'now' | null = null;
   let quietUntil = 0;
   let reachable: boolean | null = null;
+  let tooOld = false;
   let heard: Heard | undefined;
   let behind = false;
   let late = false;
@@ -128,7 +129,7 @@ export function createCatalog({
       reachable,
       behind,
       late: late && !!library,
-      tooOld: link?.tooOld ?? false,
+      tooOld,
     };
     const same =
       shown && (Object.keys(now) as (keyof CatalogState)[]).every((k) => shown![k] === now[k]);
@@ -246,6 +247,7 @@ export function createCatalog({
       else if (about()) note({ ...about()!, at: now() });
       heard = asked;
       reachable = true;
+      tooOld = false;
       // (Something may have changed while it was on its way.)
       behind = again !== null;
       onAnswer?.();
@@ -267,10 +269,9 @@ export function createCatalog({
       quietUntil = now() + PAUSE_MS;
       // (Not at once: it would only fail again.)
       if (again) again = 'soon';
-      // (Until the next sign-in or start. An older server says it every time.)
-      if ((error as { code?: string }).code === 'server_too_old') mine.tooOld = true;
       reachable = answered(error);
-      behind = !mine.tooOld;
+      tooOld = codeOf(error) === 'server_too_old';
+      behind = true;
       setLate(false, 0);
       tell();
     } finally {
@@ -284,7 +285,7 @@ export function createCatalog({
 
   /** Unless it is asked for sooner anyway. */
   const askIn = (wait: number) => {
-    if (!link || link.tooOld || isClosed()) return;
+    if (!link || isClosed()) return;
     // (The phone's clock can be set back.)
     const next = now() + wait;
     if (timer !== undefined && due <= next && due - now() <= LONGEST_PAUSE_MS) return;
@@ -298,7 +299,7 @@ export function createCatalog({
 
   /** Ask again: now, or a little later when that was just done. */
   const ask = (when: 'soon' | 'now') => {
-    if (!link || link.tooOld || isClosed()) return;
+    if (!link || isClosed()) return;
     if (!behind) {
       behind = true;
       startWaiting();
@@ -316,6 +317,7 @@ export function createCatalog({
     again = null;
     quietUntil = 0;
     reachable = null;
+    tooOld = false;
     behind = false;
     setLate(false, 0);
   };

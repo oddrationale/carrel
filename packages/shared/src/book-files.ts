@@ -114,10 +114,6 @@ export function fileMoves(book: BookDetail, e: Edition): FileMove[] {
   return moves;
 }
 
-/**
- * The older audio that a newer version of the audiobook replaced, and deleting it. Nothing when there is none.
- * (`title` and `text` are for a server that can't say itself what goes.)
- */
 /** What tells two copies of a file apart, said the same way of both. */
 const copyLine = (e: Edition) =>
   [
@@ -159,6 +155,7 @@ export function copyWords(
 /** The server's own words for `changed` are for agents. */
 export const NOT_DELETED = 'This changed while it was open. Nothing was deleted. Check it again.';
 
+/** The older audio that a newer version of the audiobook replaced, and deleting it. Nothing when there is none. */
 export function olderAudio(e: Edition) {
   const old = e.replacedFiles ?? [];
   if (!old.length) return undefined;
@@ -166,7 +163,6 @@ export function olderAudio(e: Edition) {
   return {
     label: `Delete older audio (${files}, ${fileSize(old.reduce((n, f) => n + f.sizeBytes, 0))})…`,
     title: 'Delete the older audio?',
-    text: `${count(old.length, 'older audio file')} ${old.length === 1 ? 'is' : 'are'} deleted. The current audio stays. This can’t be undone.`,
     done: 'Deleted the older audio.',
   };
 }

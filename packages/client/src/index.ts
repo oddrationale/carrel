@@ -108,14 +108,7 @@ import type {
 } from '@carrel/shared';
 
 export type * from '@carrel/shared';
-export {
-  bookListLetter,
-  editionsThatCount,
-  finishedAt,
-  libraryLists,
-  pct,
-  placeInBook,
-} from '@carrel/shared';
+export { editionsThatCount, finishedAt, libraryLists, pct, placeInBook } from '@carrel/shared';
 export {
   CHOOSE_FILE,
   fileDetails,
@@ -147,7 +140,6 @@ export {
   changeBookSelection,
   emptyBookSelection,
   searchBooksHeading,
-  searchResultIds,
   sharingSelection,
 } from '@carrel/shared';
 export {
@@ -235,7 +227,6 @@ export {
   derivedSharing,
   EDITION_SHARING,
   effectWords,
-  STAYS_WITH_THEM,
   NOTHING_TO_SHARE,
   seenFileLine,
   seenItemLine,
@@ -269,6 +260,7 @@ import {
   API_LEVEL,
   API_LEVEL_HEADER,
   APP_TOO_OLD,
+  MIN_SERVER_API_LEVEL,
   parseApiLevel,
   SERVER_TIME_HEADER,
 } from '@carrel/shared';
@@ -307,8 +299,6 @@ export interface ClientOptions {
   onUnauthorized?: (err: ApiError) => void;
   /** Called when the server refuses this app as too old (426). */
   onTooOld?: () => void;
-  /** The server is known to say its API level on every answer. Otherwise that is known once it has. */
-  saysLevel?: boolean;
   /** Called with the server's API level on every answer that has it. */
   onServerLevel?: (level: number) => void;
   /** Called with what the server's clock showed when it answered. */
@@ -367,18 +357,12 @@ export function createClient(opts: ClientOptions) {
         credentials: opts.credentials ?? 'include',
       });
       serverLevel = parseApiLevel(res.headers.get(API_LEVEL_HEADER));
-      // All of Carrel's answers have it, but for servers before 0.4.0. This one is from something in between: a proxy
-      // while the server restarts, or the sign-in page of a Wi-Fi. That is no answer, whatever it says.
+      // All of Carrel's answers have it. This one is from something in between: a proxy while the server restarts, or
+      // the sign-in page of a Wi-Fi. That is no answer, whatever it says.
       // (But a proxy knows best what is too large for it.)
-      if (
-        serverLevel === undefined &&
-        res.status !== 413 &&
-        (opts.saysLevel || heardLevel !== undefined)
-      )
+      if (serverLevel === undefined && res.status !== 413)
         throw new Error('This isn’t Carrel’s answer.');
-      // (An older server only has the header of every web server, to the second.)
-      const time =
-        Number(res.headers.get(SERVER_TIME_HEADER)) || Date.parse(res.headers.get('Date') ?? '');
+      const time = Number(res.headers.get(SERVER_TIME_HEADER));
       if (time) opts.onServerTime?.(time);
       // (The connection can also go while the answer comes in.)
       text = await res.text();
@@ -393,6 +377,9 @@ export function createClient(opts: ClientOptions) {
     if (serverLevel !== undefined) {
       heardLevel = serverLevel;
       opts.onServerLevel?.(serverLevel);
+      // (No status: whatever was asked, nobody can say whether it was done, so nothing on the device is given up.)
+      if (serverLevel < MIN_SERVER_API_LEVEL)
+        throw new ApiError(0, 'server_too_old', 'Update your Carrel server.');
     }
     let data: unknown = undefined;
     if (text) {
@@ -409,9 +396,9 @@ export function createClient(opts: ClientOptions) {
       data && typeof data === 'object' && 'error' in data
         ? (data as { error?: { code?: string; message?: string } }).error
         : undefined;
-    // An older server without what this app asked for.
+    // A server that is a little older, without what this app asked for.
     const missing =
-      res.status === 404 && err?.message === 'No such endpoint.' && (serverLevel ?? 0) < API_LEVEL;
+      res.status === 404 && err?.message === 'No such endpoint.' && serverLevel! < API_LEVEL;
     const apiErr = missing
       ? new ApiError(404, 'server_too_old', 'Update your Carrel server to use this.', data)
       : new ApiError(
@@ -457,7 +444,7 @@ export function createClient(opts: ClientOptions) {
 
   /**
    * Every book and shelf at once, with the tag to ask with next time; null when nothing changed since `tag`. Fails
-   * when the answer isn't whole, so what isn't in it is gone. (Servers from level 27.)
+   * when the answer isn't whole, so what isn't in it is gone.
    */
   async function libraryCatalog(
     tag?: string,
@@ -507,33 +494,14 @@ export function createClient(opts: ClientOptions) {
     mediaUrl(`${API_PREFIX}/books/${enc(bookId)}/cover${size ? `?size=${size}` : ''}`);
 
   /** An address that works by itself, for what can't send headers. It's for one thing and for an hour. */
-  async function linkTo(url: string): Promise<string> {
-    try {
-      return mediaUrl(
-        (await post<MediaLink>(`${url.slice(mediaUrl(API_PREFIX).length)}/link`)).url,
-      );
-    } catch (e) {
-      const token = opts.getToken?.();
-      // A server from before level 2 has no links, and takes this instead.
-      if (token && e instanceof ApiError && e.code === 'server_too_old')
-        return `${url}?t=${enc(token)}`;
-      throw e;
-    }
-  }
+  const linkTo = async (path: string) => mediaUrl((await post<MediaLink>(`${path}/link`)).url);
 
   /** An audiobook with addresses for its tracks that work by themselves, for 12 hours. */
   async function audioLinks(editionId: string): Promise<AudioResponse> {
-    const path = `/editions/${enc(editionId)}/audio`;
-    try {
-      const { tracks, chapters, durationMs } = await post<AudioLinks>(`${path}/link`);
-      return { tracks: tracks.map((t) => ({ ...t, url: mediaUrl(t.url) })), chapters, durationMs };
-    } catch (e) {
-      const token = opts.getToken?.();
-      if (!token || !(e instanceof ApiError) || e.code !== 'server_too_old') throw e;
-      const audio = await get<AudioResponse>(path);
-      const tracks = audio.tracks.map((t) => ({ ...t, url: `${mediaUrl(t.url)}?t=${enc(token)}` }));
-      return { ...audio, tracks };
-    }
+    const { tracks, chapters, durationMs } = await post<AudioLinks>(
+      `/editions/${enc(editionId)}/audio/link`,
+    );
+    return { tracks: tracks.map((t) => ({ ...t, url: mediaUrl(t.url) })), chapters, durationMs };
   }
 
   return {
@@ -545,8 +513,8 @@ export function createClient(opts: ClientOptions) {
     eventsUrl: () => mediaUrl(`${API_PREFIX}/events`),
     coverUrl,
     fileUrl,
-    fileLink: (fileId: string) => linkTo(fileUrl(fileId)),
-    coverLink: (bookId: string) => linkTo(coverUrl(bookId)),
+    fileLink: (fileId: string) => linkTo(`/files/${enc(fileId)}`),
+    coverLink: (bookId: string) => linkTo(`/books/${enc(bookId)}/cover`),
     audioLinks,
 
     // System and auth
@@ -571,7 +539,7 @@ export function createClient(opts: ClientOptions) {
     /** Put away the note that a sign-in link was made, on this device */
     helpSeen: () => post<OkResponse>('/auth/help-seen'),
 
-    // People and invitations (level 6)
+    // People and invitations
     people: () => get<PeopleResponse>('/people'),
     removePerson: (id: string) => del<OkResponse>(`/people/${enc(id)}`),
     bringBack: (id: string) => post<OkResponse>(`/people/${enc(id)}/restore`),
@@ -583,7 +551,7 @@ export function createClient(opts: ClientOptions) {
       post<EmailCodeResponse>('/auth/invitation/email', body),
     acceptInvitation: (body: AcceptInvitationRequest) =>
       post<AuthResponse>('/auth/invitation/accept', body),
-    /** Signing in by email (servers from level 4 that can send it: `signIn` in `status`). */
+    /** Signing in by email (when the server can send it: `signIn` in `status`). */
     askForEmail: (body: EmailSignInRequest) => post<EmailCodeResponse>('/auth/login/email', body),
     signInWithEmailCode: (body: EmailCodeSignInRequest) =>
       post<AuthResponse>('/auth/login/email/code', body),
@@ -597,7 +565,7 @@ export function createClient(opts: ClientOptions) {
 
     // Library
     libraryCatalog,
-    /** Where they were last in each book. (Servers from level 28.) */
+    /** Where they were last in each book. */
     libraryPlaces: () => get<LibraryPlacesResponse>('/library/places'),
     libraryHome: () => get<LibraryHome>('/library/home'),
     books: (query?: BooksQuery) => get<BooksResponse>('/books', query as Query),
@@ -608,7 +576,7 @@ export function createClient(opts: ClientOptions) {
     book: (id: string) => get<BookDetail>(`/books/${enc(id)}`),
     updateBook: (id: string, body: PatchBookRequest) =>
       patch<BookDetail>(`/books/${enc(id)}`, body),
-    /** Moves the book to the trash (servers before data safety deleted it at once). */
+    /** Moves the book to the trash. */
     deleteBook: (id: string) => del<OkResponse>(`/books/${enc(id)}`),
     trash: () => get<TrashResponse>('/trash'),
     restoreBook: (id: string) => post<OkResponse>(`/trash/${enc(id)}/restore`),
@@ -621,14 +589,14 @@ export function createClient(opts: ClientOptions) {
     renameView: (id: string, name: string) => patch<SavedView>(`/views/${enc(id)}`, { name }),
     deleteView: (id: string) => del<OkResponse>(`/views/${enc(id)}`),
     shelves: () => get<ShelvesResponse>('/shelves'),
-    /** With `shared`, a shelf of the shared library (servers from level 11). */
+    /** With `shared`, a shelf of the shared library. */
     createShelf: (name: string, shared = false) =>
       post<Shelf>('/shelves', { name, ...(shared ? { shared } : {}) }),
     renameShelf: (id: string, name: string) => patch<Shelf>(`/shelves/${enc(id)}`, { name }),
     deleteShelf: (id: string) => del<OkResponse>(`/shelves/${enc(id)}`),
     addToShelf: (shelfId: string, bookId: string) =>
       post<OkResponse>(`/shelves/${enc(shelfId)}/books`, { bookId }),
-    /** All of them or none; at most `SHELF_ADD_MAX` (servers from level 19). */
+    /** All of them or none; at most `SHELF_ADD_MAX`. */
     addManyToShelf: (shelfId: string, bookIds: string[]) =>
       post<OkResponse>(`/shelves/${enc(shelfId)}/books`, { bookIds }),
     removeFromShelf: (shelfId: string, bookId: string) =>
@@ -779,9 +747,7 @@ export function createClient(opts: ClientOptions) {
     /** To answer cards, use `createCardAnswers`: it makes the ids and knows what to take back. */
     review: (cardId: string, body: ReviewRequest) =>
       post<ReviewResponse>(`/review/${enc(cardId)}`, body),
-    /** (With `{}`, the last answer that was sent without an id.) */
-    undoReview: (body: UndoRequest | Record<string, never>) =>
-      post<UndoResponse>('/review/undo', body),
+    undoReview: (body: UndoRequest) => post<UndoResponse>('/review/undo', body),
     // Problem reports (level 30). Only the admin may read, close and delete them.
     reportProblem: (body: NewReportRequest) => post<OkResponse>('/reports', body),
     problemReports: () => get<ProblemReportsResponse>('/reports'),

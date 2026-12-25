@@ -16,35 +16,17 @@ class PartlyShelved extends Error {
   }
 }
 
-/** From this level on, the server takes several books for a shelf at once. */
-const TAKES_MANY = 19;
-
-/**
- * Puts books on a shelf in one request, or in as few as it takes. Each takes all of its books or none. An older server
- * takes them one by one.
- */
+/** Puts books on a shelf in one request, or in as few as it takes. Each takes all of its books or none. */
 async function putOnShelf(
-  client: Pick<CarrelClient, 'addManyToShelf' | 'addToShelf' | 'serverLevel'>,
+  client: Pick<CarrelClient, 'addManyToShelf'>,
   shelfId: string,
   bookIds: string[],
 ): Promise<void> {
-  // (Not known before the first answer.)
-  const tooOld = () => (client.serverLevel() ?? TAKES_MANY) < TAKES_MANY;
   let added = 0;
   try {
     while (added < bookIds.length) {
-      if (tooOld()) {
-        await client.addToShelf(shelfId, bookIds[added]!);
-        added++;
-        continue;
-      }
       const some = bookIds.slice(added, added + SHELF_ADD_MAX);
-      try {
-        await client.addManyToShelf(shelfId, some);
-      } catch (e) {
-        if (tooOld()) continue;
-        throw e;
-      }
+      await client.addManyToShelf(shelfId, some);
       added += some.length;
     }
   } catch (e) {
@@ -57,7 +39,7 @@ async function putOnShelf(
  * `gone`: a book that has gone meanwhile holds up all of them, so those that have are answered, to be left out.
  */
 export async function shelve(
-  client: Pick<CarrelClient, 'addManyToShelf' | 'addToShelf' | 'serverLevel' | 'books'>,
+  client: Pick<CarrelClient, 'addManyToShelf' | 'books'>,
   shelf: { id: string; name: string },
   bookIds: string[],
   shared: number,
@@ -78,7 +60,7 @@ export async function shelve(
       added && `${added} of ${bookIds.length} books were added.`,
     ];
     let gone: string[] = [];
-    if (why instanceof ApiError && why.isNotFound && why.code !== 'server_too_old') {
+    if (why instanceof ApiError && why.isNotFound) {
       const here = await loadBookPages((offset, limit) => client.books({ offset, limit })).catch(
         () => undefined,
       );
@@ -94,11 +76,11 @@ export async function shelve(
 
 /**
  * Of books that are to go on a shared shelf: those to be shared first, and those that are shared already. None are to
- * be shared until the server has said what others will see. An older one never can (`null`).
+ * be shared until the server has said what others will see.
  */
 export function forShelf(
   bookIds: string[],
-  shown: ReadonlyMap<string, SharingBook> | null | undefined,
+  shown: ReadonlyMap<string, SharingBook> | undefined,
 ): { toShare: string[]; already: string[] } {
   const isAlready = (id: string) => !!shown?.get(id)?.already;
   return {

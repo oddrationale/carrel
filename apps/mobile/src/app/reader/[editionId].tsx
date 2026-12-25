@@ -33,7 +33,7 @@ const AndroidWebView = WebView as unknown as React.ComponentType<
 
 import { usePlayerState } from '@/audio';
 import { setRate } from '@/audio/nowPlaying';
-import { useBook, useProgress, useQueryKey, useSearch, useServerStatus } from '@/api/queries';
+import { useBook, useProgress, useQueryKey, useSearch } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import {
@@ -70,9 +70,6 @@ const READER_MESSAGES = 1;
 const SIZES = [14, 16, 18, 20, 22, 24, 28];
 const SPEEDS = [0.8, 1, 1.2, 1.5, 2];
 
-/** Servers from this level on have a reader for PDFs. */
-const PDF_API_LEVEL = 13;
-
 interface Relocate {
   locator: Locator & { cfi?: string; href?: string };
   fraction: number;
@@ -83,8 +80,8 @@ interface Relocate {
   /** In a PDF. */
   page?: number;
   pageCount?: number;
-  /** In a PDF: they scrolled or went somewhere. Opening the book or zooming isn't reading. */
-  moved?: boolean;
+  /** They scrolled or went somewhere. Opening the book or zooming isn't reading. */
+  moved: boolean;
 }
 
 function paletteFor(t: ReaderTheme): Palette {
@@ -184,9 +181,6 @@ export default function ReaderScreen() {
   const [local] = useState(() => downloads.copy(editionId)?.files[0]);
   useEffect(() => (local ? downloads.hold(editionId) : undefined), [local, downloads, editionId]);
   const [phoneReader, setPhoneReader] = useState<PhoneReader | null>(null);
-  const status = useServerStatus();
-  const serverTooOld =
-    !local && pdf && !!status.data && (status.data.apiLevel ?? 1) < PDF_API_LEVEL;
   const hasHit = !!(params.href && params.q);
   const linkedPlace = !!(params.start || params.href);
   // Latch the first URL. Later refetches must not reload the page or stop a book that is open.
@@ -213,8 +207,6 @@ export default function ReaderScreen() {
   /** Where they moved to, and when, until it is saved. */
   const pending = useRef<{ place: Relocate; at: Moment } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** Only for a server from before API level 14, whose reader doesn't say whether they moved. */
-  const quietUntil = useRef(Number.POSITIVE_INFINITY);
   /** Opened at a search hit or citation: the reading place stays put until they read on from there. */
   const [isReading] = useState(() => followReading(linkedPlace));
   const savedOnce = useRef(false);
@@ -239,9 +231,7 @@ export default function ReaderScreen() {
   // Wait for a fresh fetch: cached progress from an earlier visit may be behind what was saved since.
   const placeState = readerPlaceState(!!uri, linkedPlace || !!local || !!resume.current, progress);
   const placeUnavailable = placeState === 'failed';
-  const openingError = serverTooOld
-    ? 'Update your Carrel server to read PDFs.'
-    : (error ?? (placeUnavailable ? 'Can’t load your place.' : null));
+  const openingError = error ?? (placeUnavailable ? 'Can’t load your place.' : null);
   const file = edition?.files[0]?.id;
   // The page can't send this phone's sign-in, so it gets a link to this book alone.
   const [src, setSrc] = useState<string | null>(null);
@@ -256,13 +246,13 @@ export default function ReaderScreen() {
       );
       return () => void (gone = true);
     }
-    if (!file || (pdf && status.isPending)) return;
+    if (!file) return;
     client.fileLink(file).then(
       (link) => !gone && setSrc(link),
       (e) => !gone && setError(e instanceof Error ? e.message : 'Can’t open this book.'),
     );
     return () => void (gone = true);
-  }, [client, file, uri, linkAttempt, pdf, status.isPending, local]);
+  }, [client, file, uri, linkAttempt, local]);
   const candidate = useMemo(() => {
     if (uri || !session || placeState !== 'ready' || !prefs.loaded) return null;
     if (local ? !phoneReader || !edition : !src) return null;
@@ -456,11 +446,9 @@ export default function ReaderScreen() {
     return () => sub.remove();
   }, [flush]);
 
-  const hasMoved = (r: Relocate) => r.moved ?? Date.now() > quietUntil.current;
-
   /** They are here now: saved in a moment, or when they leave. */
   const reached = (r: Relocate) => {
-    if (!isReading({ fraction: r.fraction, moved: hasMoved(r) })) return;
+    if (!isReading({ fraction: r.fraction, moved: r.moved })) return;
     pending.current = { place: r, at: places.moved() };
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), 2000);
@@ -492,9 +480,7 @@ export default function ReaderScreen() {
     switch (msg.type) {
       case 'ready':
         setReady(true);
-        // (A server from before fixed layouts doesn't say.)
         setFixed(msg.layout === 'fixed');
-        quietUntil.current = Date.now() + (hasHit ? 2500 : 1500);
         break;
       case 'toc':
         setToc((msg.items as PdfTocItem[]) ?? []);
@@ -524,7 +510,7 @@ export default function ReaderScreen() {
       case 'relocate': {
         const r = msg as unknown as Relocate;
         setLoc(r);
-        if (overlay && ready && hasMoved(r)) setChrome(false);
+        if (overlay && ready && r.moved) setChrome(false);
         reached(r);
         break;
       }
@@ -711,7 +697,7 @@ export default function ReaderScreen() {
             </Text>
             {remedy === 'again' ? (
               <Button label="Open again" onPress={openAgain} />
-            ) : remedy === 'download' || serverTooOld ? (
+            ) : remedy === 'download' ? (
               <>
                 <Text tone="none" style={{ color: pal['text-muted'] }}>
                   Download it to open it in another app.
@@ -1024,7 +1010,6 @@ export default function ReaderScreen() {
                     accessibilityRole="button"
                     onPress={() => {
                       setSheet(null);
-                      quietUntil.current = Date.now() + 2500;
                       send({ type: 'goToFirstMatch', href: p.href, phrase: p.snippet });
                     }}
                     className="gap-0.5 px-6 py-3"

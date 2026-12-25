@@ -495,9 +495,8 @@ export class ExpoAudioPlayer implements CarrelPlayer {
       }
       if (!isCurrent()) return;
       // Without this header it is from something in between, such as a proxy or the sign-in page of a Wi-Fi, and that
-      // is no answer. (Servers before 0.4.0 don't send it: what they let through is still played.)
-      const isPage = /^text\/html/i.test(response.headers.get('Content-Type') ?? '');
-      if (!response.headers.has(API_LEVEL_HEADER) && (!response.ok || isPage)) return;
+      // is no answer.
+      if (!response.headers.has(API_LEVEL_HEADER)) return;
       if (response.status === 401) return this.fail(SIGN_IN);
       if (!response.ok) {
         if (response.status >= 500 || response.status === 429) return;

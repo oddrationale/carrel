@@ -12,7 +12,6 @@ import {
 import { NOT_KNOWN, type HowSure } from './heard.js';
 import { ApiError, type CarrelClient } from './index.js';
 import {
-  askWhoWillSee,
   ChangedSince,
   changedSince,
   changeWhoSees,
@@ -21,6 +20,7 @@ import {
   LOOK_AGAIN,
   nobodyElseSees,
   sameShown,
+  showingOne,
   wasRefused,
   type OneShared,
 } from './share-preview.js';
@@ -34,8 +34,8 @@ export interface Asked {
   /** Several only when they are files to show. */
   ones: OneShared[];
   what: 'share' | 'show';
-  /** What the server says each would do. `null`: it's from before it could say. Not there while it's asked. */
-  answers?: (PreviewResponse | null)[];
+  /** What the server says each would do. Not there while it's asked. */
+  answers?: PreviewResponse[];
   /** It is being done. */
   busy?: boolean;
   problem?: string;
@@ -45,12 +45,7 @@ export interface WhoSeesOptions {
   /** The server, by whoever is signed in when something is changed. */
   client: Pick<
     CarrelClient,
-    | 'previewChange'
-    | 'serverLevel'
-    | 'shareEdition'
-    | 'hideEdition'
-    | 'shareDerived'
-    | 'hideDerived'
+    'previewChange' | 'shareEdition' | 'hideEdition' | 'shareDerived' | 'hideDerived'
   >;
   /** Until the server is asked again after it, nobody can say who sees the book (`createHowSure`). */
   change: HowSure['change'];
@@ -66,18 +61,18 @@ const message = (e: unknown) =>
     ? e.message
     : 'Can’t reach the server. Check your connection and try again.';
 
-const showsFile = (a: PreviewResponse | null): SetEditionHiddenEffects[] =>
-  a?.effects.operation === 'setEditionHidden' ? [a.effects] : [];
+const showsFile = (a: PreviewResponse): SetEditionHiddenEffects[] =>
+  a.effects.operation === 'setEditionHidden' ? [a.effects] : [];
 
-/** What to ask. `undefined` while the server is asked, `null` when it's one that can't say. */
+/** What to ask. `undefined` while the server is asked. */
 export function askedWords({
   book,
   ones,
   answers,
-}: Asked): Pick<EffectWords, 'title' | 'paragraphs' | 'yes'> | null | undefined {
+}: Asked): Pick<EffectWords, 'title' | 'paragraphs' | 'yes'> | undefined {
   if (!answers) return undefined;
   const [first] = answers;
-  if (answers.length === 1) return first ? effectWords(first.effects) : null;
+  if (first && answers.length === 1) return effectWords(first.effects);
   const lines = fileLines(book.editions).filter((_, i) =>
     ones.some((one) => one.id === book.editions[i]!.id),
   );
@@ -140,9 +135,11 @@ export function createWhoSees(options: () => WhoSeesOptions) {
     const mine = ++turn;
     set(q);
     try {
-      const answers = await Promise.all(q.ones.map((one) => askWhoWillSee(o.client, one, q.what)));
+      const answers = await Promise.all(
+        q.ones.map((one) => o.client.previewChange(showingOne(one, q.what))),
+      );
       if (mine !== turn) return;
-      if (!answers.every((a) => a && nobodyElseSees(a))) return set({ ...q, answers });
+      if (!answers.every(nobodyElseSees)) return set({ ...q, answers });
       // Nobody else gets to see it by this. (The mark goes along all the same: the book may be shared by now.)
       await agree(o, { ...q, answers });
     } catch (e) {
@@ -161,7 +158,7 @@ export function createWhoSees(options: () => WhoSeesOptions) {
         let last;
         for (const [i, one] of ones.entries()) {
           // (Showing a file changes the book, and with it the mark of the next.)
-          const answer = i ? await askWhoWillSee(o.client, one, what) : answers[0];
+          const answer = i ? await o.client.previewChange(showingOne(one, what)) : answers[0];
           if (i && !sameShown(answer, answers[i])) throw new ChangedSince(LOOK_AGAIN);
           sent = true;
           last = await changeWhoSees(o.client, one, what, answer?.mark);

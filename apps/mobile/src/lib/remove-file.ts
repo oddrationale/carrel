@@ -40,7 +40,6 @@ export function useRemoveFile() {
       done,
       older = false,
       more,
-      ownWords,
     }: {
       title: string;
       done: string;
@@ -48,11 +47,9 @@ export function useRemoveFile() {
       older?: boolean;
       /** Looked up after the server's answer, and said under it */
       more?: () => Promise<string[]>;
-      /** For a server from before it could say */
-      ownWords?: string;
     },
   ) => {
-    let asked: PreviewResponse | undefined;
+    let asked: PreviewResponse;
     let text: string[];
     try {
       asked = await client.previewChange({
@@ -61,14 +58,11 @@ export function useRemoveFile() {
       });
       text = [...effectWords(asked.effects).paragraphs, ...((await more?.()) ?? [])];
     } catch (e) {
-      if (!ownWords || !(e instanceof ApiError && e.code === 'server_too_old')) {
-        void invalidate();
-        return snack.show(message(e));
-      }
-      text = [ownWords];
+      void invalidate();
+      return snack.show(message(e));
     }
     askAbout(title, text.join('\n\n'), 'Delete', true, () => {
-      void (older ? client.removeReplacedAudio : client.removeEdition)(id, asked?.mark)
+      void (older ? client.removeReplacedAudio : client.removeEdition)(id, asked.mark)
         .then(async () => {
           if (!older && np.book?.editionId === id && !st.idle) await stopPlayback();
           snack.show(done);

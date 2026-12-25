@@ -57,10 +57,6 @@ data/live-check-failed/, with everything it said.`;
 
 /** After this the check stops, signs out and fails. */
 const LIMIT_MS = 4 * 60_000;
-/** From here on the web app opens PDFs. After going back, the server can be older than this check. */
-const PDF_API_LEVEL = 13;
-/** From here on it shows two libraries, who sees each file, and which second copy would be removed. */
-const LIBRARIES_API_LEVEL = 17;
 const root = process.env.CARREL_ROOT ?? resolve(fileURLToPath(import.meta.url), '../../../../..');
 const OUT = join(root, 'data/live-check');
 
@@ -187,11 +183,8 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
       open(audio.book);
       job('audiobook', (page) => audiobook(page, base, audio.edition.id), audio.book);
     } else add('skip', 'audiobook', 'none in the library');
-    const apiLevel = (await client.status()).apiLevel ?? 1;
     const pdfs = pickPdfs(books);
     if (!pdfs.length) add('skip', 'pdf', 'none in the library');
-    else if (apiLevel < PDF_API_LEVEL)
-      add('skip', 'pdf', 'this version of Carrel doesn’t open them');
     else {
       for (const { book } of pdfs) open(book);
       job('pdf', async (page) => {
@@ -210,9 +203,8 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
     }
     const shown = pair?.book ?? audio?.book ?? books[0];
     const [home, shelves] = await Promise.all([client.libraryHome(), client.shelves()]);
-    const newPages = apiLevel >= LIBRARIES_API_LEVEL;
     if (shown) {
-      const whoSees = newPages && (home.hasOtherPeople !== false || !!shown.shared);
+      const whoSees = home.hasOtherPeople !== false || !!shown.shared;
       const differ = shown.editions.filter(
         (e) => editionSeenBy(shown, e).who !== bookSeenBy(shown).who,
       ).length;
@@ -222,24 +214,19 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
         shown,
       );
     } else add('skip', 'book page', 'the library is empty');
-    if (!newPages) {
-      add('skip', 'libraries', 'this version of Carrel doesn’t tell them apart');
-      add('skip', 'needs a look', 'this version of Carrel doesn’t say which copy it is');
-    } else {
-      if (!home.hasOtherPeople && !home.sharing?.length && !shelves.shared?.length)
-        add('skip', 'libraries', 'there is only one');
-      else
-        job('libraries', (page) =>
-          libraries(page, base, { mine: shelves.items[0]?.id, shared: shelves.shared?.[0]?.id }),
-        );
-      const { items } = await client.needsALook();
-      const copies = items.filter(
-        (i) => i.kind === 'duplicate' && i.action === 'merge' && i.editionId,
+    if (!home.hasOtherPeople && !home.sharing?.length && !shelves.shared?.length)
+      add('skip', 'libraries', 'there is only one');
+    else
+      job('libraries', (page) =>
+        libraries(page, base, { mine: shelves.items[0]?.id, shared: shelves.shared?.[0]?.id }),
       );
-      job('needs a look', (page) =>
-        needsALook(page, base, { items: items.length, copies: copies.length }),
-      );
-    }
+    const { items } = await client.needsALook();
+    const copies = items.filter(
+      (i) => i.kind === 'duplicate' && i.action === 'merge' && i.editionId,
+    );
+    job('needs a look', (page) =>
+      needsALook(page, base, { items: items.length, copies: copies.length }),
+    );
     job('study', (page) => plainPage(page, base, '/study', 'study-summary'));
     job('settings', (page) => plainPage(page, base, '/settings', 'connections-row'));
     job('connections', (page) => plainPage(page, base, '/settings/connections', 'mcp-address'));

@@ -8,10 +8,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { Icon } from './Icon';
 import { Text } from './Text';
 
-/**
- * Whether it says something here who sees a book and what is in it. Not where nobody else is, nor on a server from
- * before level 7, which can't share.
- */
+/** Whether it says something here who sees a book and what is in it. Not where nobody else is. */
 export function useSaysWhoSees(): (book: Book) => boolean {
   const home = useHome().data;
   const [{ others }] = useLibraryView();

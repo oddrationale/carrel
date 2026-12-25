@@ -5,7 +5,6 @@ import { shelve as shelving } from '@carrel/client';
 import { booksOnShelf, sharingSelection, type BookSummary, type Shelf } from '@carrel/shared';
 import { api, errorMessage, invalidateLibrary, qk } from '../lib/api';
 import { everyBook } from '../lib/every-book';
-import { useRunsServer } from '../lib/me';
 import { libraryHomeOptions } from '../lib/library-queries';
 import { PickShelfDialog, TakeOffShelfDialog } from './AddSelectedToShelf';
 import { useBookSelection } from './BookSelection';
@@ -52,17 +51,7 @@ function ActiveBar({
   const [shelfAction, setShelfAction] = useState<'add' | 'remove'>();
   const say = useSnack();
   const home = useQuery(libraryHomeOptions).data;
-  const runsServer = useRunsServer();
-  const people = useQuery({
-    queryKey: qk.people,
-    queryFn: api.people,
-    enabled: !!runsServer && home?.ownCount !== undefined && home.hasOtherPeople === undefined,
-  }).data;
-  const canShare =
-    home?.hasOtherPeople ??
-    (home?.ownCount !== undefined &&
-      (runsServer === false ||
-        (people?.people.filter((person) => !person.removedAt).length ?? 0) > 1));
+  const canShare = !!home?.hasOtherPeople;
   const share = sharingSelection(picked, true);
   const stop = sharingSelection(picked, false);
   const onShelf = useQuery({

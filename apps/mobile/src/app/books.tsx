@@ -145,12 +145,7 @@ export default function BooksScreen() {
         </>
       )}
       <LibraryFoot />
-      <BookSelectionBar
-        total={books.waiting ? 0 : total}
-        shelf={thisShelf}
-        bottom={foot}
-        all={books.all}
-      />
+      <BookSelectionBar total={total} shelf={thisShelf} bottom={foot} all={books.all} />
     </View>
   );
 }

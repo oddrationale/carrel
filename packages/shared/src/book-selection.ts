@@ -1,4 +1,4 @@
-import type { BookSummary, SearchResult } from './schemas.js';
+import type { BookSummary } from './schemas.js';
 
 export interface BookSelection {
   active: boolean;
@@ -30,14 +30,6 @@ export function changeBookSelection(
     for (const id of action.ids) books.delete(id);
   }
   return { active: true, books };
-}
-
-/** The result set a server without search-book paging can describe. */
-export function searchResultIds(result: SearchResult): Set<string> {
-  return new Set([
-    ...result.books.map((b) => b.id),
-    ...result.passageTotalsByBook.map((p) => p.bookId),
-  ]);
 }
 
 /** Search previews show a limited group of title and author matches. */

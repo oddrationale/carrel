@@ -36,7 +36,7 @@ export default function ConnectScreen() {
   async function check() {
     const url = normalizeServerUrl(value);
     if (!url) {
-      setError('Enter an address like carrel.example.com.');
+      setError('Enter a server address, for example carrel.example.com.');
       return;
     }
     setError(null);
@@ -77,7 +77,7 @@ export default function ConnectScreen() {
           Connect to your server
         </Text>
         <Text muted className="mt-2">
-          Carrel keeps your library on your own server. Enter the address you open in the browser.
+          Enter the address that you open in the browser.
         </Text>
 
         <View className="mt-8 gap-6">
@@ -103,10 +103,10 @@ export default function ConnectScreen() {
 
           {phase.kind === 'setupNeeded' ? (
             <View className="gap-1 rounded-lg bg-tonal p-4" accessibilityLiveRegion="polite">
-              <Text variant="heading">Finish setup on the web</Text>
+              <Text variant="heading">Finish setup in a browser</Text>
               <Text muted>
-                This server doesn’t have an owner account yet. Open {displayHost(phase.url)} in a
-                browser to create one, then come back here.
+                This server has no admin account yet. Open {displayHost(phase.url)} in a browser to
+                create one. Then come back here.
               </Text>
               <View className="mt-3 flex-row flex-wrap gap-3">
                 <Button
@@ -114,7 +114,7 @@ export default function ConnectScreen() {
                   variant="primary"
                   onPress={() => Linking.openURL(phase.url)}
                 />
-                <Button label="Check again" variant="text" onPress={check} />
+                <Button label="Try again" variant="text" onPress={check} />
               </View>
             </View>
           ) : (
@@ -130,7 +130,7 @@ export default function ConnectScreen() {
 
         <View className="flex-1" />
         <Text variant="caption" muted className="mt-8">
-          Don’t have a server yet? Carrel is open source and runs on a home computer or a small VPS.
+          No server yet? Carrel is open source. You can run it on your own computer.
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>

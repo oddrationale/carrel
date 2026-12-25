@@ -15,6 +15,7 @@ import {
   type HowSure,
   type OneShared,
   type PreviewResponse,
+  LOOK_AGAIN,
 } from '@carrel/client';
 
 /** Something of this book is to be seen by others, and the person is asked first. */
@@ -49,12 +50,12 @@ export interface WhoSeesOptions {
   onSettled: () => void;
 }
 
-export const STILL_BUSY = 'The last change is still on its way. Try again in a moment.';
+export const STILL_BUSY = 'Your last change is still being saved. Try again.';
 
 const message = (e: unknown) =>
   e instanceof ApiError
     ? e.message
-    : 'Your server didn’t answer. Check the connection, then try again.';
+    : 'Can’t reach the server. Check your connection and try again.';
 
 /**
  * Changes who sees one file of a book, or one summary or notes about it. Before others get to see something, the
@@ -140,7 +141,7 @@ export function createWhoSees(options: () => WhoSeesOptions) {
           book: q.book,
           one: q.one,
           what: q.what,
-          problem: 'It changed while you were looking. Look again.',
+          problem: LOOK_AGAIN,
         });
       // (What it would do now has to be asked anew, once it is known what it is now.)
       if (!wasRefused(e)) {

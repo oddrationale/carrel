@@ -136,7 +136,7 @@ function TellWhenFull() {
   const snack = useSnackbar();
   useEffect(() => {
     setOnPhoneFull(() =>
-      snack.show('This phone is full, so your place can’t be kept on it. Make some room.'),
+      snack.show('Can’t save your place: this phone is full. Free up some space.'),
     );
     return () => setOnPhoneFull(null);
   }, [snack]);
@@ -149,7 +149,7 @@ function ListenedElsewhere() {
   useEffect(() => {
     setOnListenedElsewhere(({ device, label }, goThere) =>
       snack.show(`Last listened on ${device ?? 'another device'}: ${label}`, {
-        action: 'Go there',
+        action: 'Go',
         onAction: goThere,
       }),
     );

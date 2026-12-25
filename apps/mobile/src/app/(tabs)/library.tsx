@@ -46,7 +46,7 @@ import {
   useSeriesList,
   useShelfLists,
 } from '@/api/library';
-import { useQueryKey, useRunsServer } from '@/api/queries';
+import { useQueryKey } from '@/api/queries';
 import { renewLibrary } from '@/api/renew';
 import { FilterChips, FilterSheet, NoneMatch } from '@/components/BookFilters';
 import { BookGrid, useStill } from '@/components/BookGrid';
@@ -113,15 +113,15 @@ function OnlyThePhone({
 }) {
   return (
     <>
-      <SectionHeader title="On this phone" />
+      <SectionHeader title="Downloads" />
       <PhoneBooks />
       <View className="gap-3 px-4 pt-5">
         <Text variant="caption" muted>
           {ended
-            ? 'You have to sign in again to see the rest of your library. The books on this phone still open.'
+            ? 'Sign in again to see your whole library.'
             : looking
-              ? 'Looking for the rest of your library…'
-              : 'Your server can’t be reached now, so the rest of your library isn’t shown.'}
+              ? 'Loading your library…'
+              : 'Offline. Only downloaded books are shown.'}
         </Text>
         {ended ? (
           <Button label="Sign in again" onPress={() => router.push('/sign-in')} />
@@ -134,20 +134,17 @@ function OnlyThePhone({
 }
 
 function EmptyLibrary({ trash }: { trash: number | undefined }) {
-  const runsServer = useRunsServer();
   return (
     <View className="gap-1 px-4 pt-8">
       <Text variant="heading">Your library is empty</Text>
       <Text muted>
         {trash
           ? `${trash === 1 ? '1 book is' : `${trash} books are`} in the trash.`
-          : runsServer
-            ? 'Add EPUBs, PDFs or audiobooks that you have, or put them in a watched folder on your server.'
-            : 'Add EPUBs, PDFs or audiobooks that you have.'}
+          : 'Upload EPUBs, PDFs or audiobooks.'}
       </Text>
       <View className="pt-3">
         {trash ? (
-          <Button label="Open the trash" onPress={() => router.push('/trash')} />
+          <Button label="Open trash" onPress={() => router.push('/trash')} />
         ) : (
           <Button label="Upload books" onPress={() => router.push('/sources')} />
         )}
@@ -297,7 +294,7 @@ export function Library() {
     ? [
         ...(shelf ? [{ value: 'shelf' as const, label: 'This shelf' }] : []),
         ...(library && two ? [{ value: 'library' as const, label: LIBRARY_NAMES[library] }] : []),
-        { value: 'all' as const, label: 'Everywhere' },
+        { value: 'all' as const, label: LIBRARY_NAMES.all },
       ]
     : [];
   const reach = reaches.find((r) => r.value === search.in)?.value ?? here;
@@ -458,7 +455,7 @@ export function Library() {
       </Text>
       {target.shared ? (
         <Text variant="caption" muted>
-          Everyone here sees this shelf. You’ll be asked before anything of yours is shared.
+          Everyone can see this shelf.
         </Text>
       ) : null}
     </View>
@@ -469,8 +466,7 @@ export function Library() {
   if (text.trim() && away && !local)
     header = (
       <View className="gap-1 px-4 pt-4">
-        <Text variant="heading">Search needs a connection</Text>
-        <Text muted>Your server can’t be reached now.</Text>
+        <Text variant="heading">Can’t search offline</Text>
       </View>
     );
   else if (text.trim())
@@ -495,7 +491,7 @@ export function Library() {
           <Button
             size="sm"
             variant="text"
-            label="Try loading the result count again"
+            label="Try again"
             onPress={() => void matching.refetch()}
           />
         ) : null}
@@ -513,8 +509,8 @@ export function Library() {
           />
         ) : home.isError ? (
           <View className="gap-3 px-4 pt-8">
-            <Text variant="heading">Couldn’t load your library</Text>
-            <Text muted>Check that your server is reachable, then pull to refresh.</Text>
+            <Text variant="heading">Can’t load your library</Text>
+            <Text muted>Check your connection and try again.</Text>
             <Button label="Try again" onPress={() => home.refetch()} />
           </View>
         ) : (
@@ -544,10 +540,10 @@ export function Library() {
   else if (shelfGone)
     header = (
       <View className="gap-1 px-4 pt-4">
-        <Text variant="heading">This shelf isn’t here</Text>
-        <Text muted>It may have been deleted.</Text>
+        <Text variant="heading">Shelf not found</Text>
+        <Text muted>It may be deleted.</Text>
         <View className="pt-3">
-          <Button label="See all books" onPress={() => goTo({})} />
+          <Button label={LIBRARY_NAMES.all} onPress={() => goTo({})} />
         </View>
       </View>
     );
@@ -561,7 +557,7 @@ export function Library() {
         {chips}
         {home.isError && !lists && onPhone ? (
           <Text variant="caption" muted className="px-4 pt-2" accessibilityLiveRegion="polite">
-            Your server can’t be reached now. What is under “On this phone” still opens.
+            Offline. You can open your downloads.
           </Text>
         ) : null}
         {front && !filtered && !target ? (
@@ -580,8 +576,7 @@ export function Library() {
             ) : null}
             {data.ownCount === 0 ? (
               <Text variant="caption" muted className="px-4 pt-6">
-                Books that people here share show up in your library. You can add your own too,
-                under Settings → Upload books. Only you see those, until you share them.
+                To add your own books, go to Settings → Upload books.
               </Text>
             ) : null}
             <View className="h-4" />
@@ -604,7 +599,7 @@ export function Library() {
           </ScrollView>
         ) : null}
         <BooksToolbar
-          title={saved?.name ?? (front ? 'All books' : parts.join(' · ') || undefined)}
+          title={saved?.name ?? (front ? LIBRARY_NAMES.all : parts.join(' · ') || undefined)}
           icon={saved ? 'bookmark' : undefined}
           sorts={series === undefined ? undefined : []}
           order={saved && { sort, onChange: (next) => change({ ...search, sort: next }) }}
@@ -618,12 +613,6 @@ export function Library() {
               ) : undefined
             ) : thisShelf && (two || thisShelf.shared) ? (
               <ShelfSeenBy shelf={thisShelf} />
-            ) : whose ? (
-              <Text variant="caption" muted className="px-4 pb-2">
-                {whose === 'mine'
-                  ? 'Books you added. Others see one only if you share it.'
-                  : 'Everyone here sees these books.'}
-              </Text>
             ) : undefined
           }
         >
@@ -668,16 +657,16 @@ export function Library() {
               <View className="gap-4 px-4 pt-4">
                 <Text muted>
                   {whose === 'mine'
-                    ? 'No books of your own yet. Only you see the books that you add, until you share them.'
+                    ? 'No books yet. Only you can see books you upload, until you share them.'
                     : whose === 'shared'
-                      ? 'Nothing is shared here now.'
+                      ? 'No shared books yet.'
                       : thisShelf
                         ? 'No books on this shelf yet.'
-                        : 'No books here yet.'}
+                        : 'No books yet.'}
                 </Text>
                 {(thisShelf || whose === 'mine') && !target ? (
                   <Button
-                    label={thisShelf ? 'Choose from library' : 'Upload books'}
+                    label={thisShelf ? 'Add books' : 'Upload books'}
                     icon="plus"
                     disabled={away}
                     onPress={() => (thisShelf ? addBooksTo(thisShelf) : router.push('/sources'))}

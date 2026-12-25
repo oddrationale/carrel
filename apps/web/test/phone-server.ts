@@ -8,7 +8,7 @@ import type { FolderDisk } from './folder-disk';
 
 const tagOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 32);
 const gone = () => new ApiError(404, 'not_found', 'Not found.');
-export const offline = () => new ApiError(0, 'network_error', 'Your server didn’t answer.');
+export const offline = () => new ApiError(0, 'network_error', 'Can’t reach the server.');
 
 /** A server with books in it, which can be out of reach, and drop the connection halfway a file. */
 export function makeServer(getDisk: () => FolderDisk) {

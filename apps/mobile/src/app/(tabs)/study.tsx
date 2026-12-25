@@ -113,7 +113,7 @@ function StatsBlock({ stats }: { stats: StudyStats }) {
         <View
           className="flex-row gap-1"
           accessible
-          accessibilityLabel={`You studied on ${plural(inWindow, 'day')} in the last ${weeks} weeks.`}
+          accessibilityLabel={`Studied on ${plural(inWindow, 'day')} in the last ${weeks} weeks.`}
         >
           {cols.map((col, i) => (
             <View key={i} className="flex-1 gap-1">
@@ -213,7 +213,7 @@ export default function StudyScreen() {
         {!s ? (
           summary.isError ? (
             <View className="gap-3 rounded-lg bg-surface-2 p-5">
-              <Text variant="heading">Couldn’t load your cards</Text>
+              <Text variant="heading">Can’t load your cards</Text>
               <Button label="Try again" onPress={() => summary.refetch()} />
             </View>
           ) : (
@@ -242,7 +242,7 @@ export default function StudyScreen() {
           </View>
         ) : (
           <View className="gap-1 rounded-lg bg-tonal p-5">
-            <Text variant="title">Caught up for now</Text>
+            <Text variant="title">No cards due</Text>
             <Text variant="caption" muted>
               {s.soon
                 ? `${plural(s.soon.count, `${s.soon.bookTitle} card`)} come${s.soon.count === 1 ? 's' : ''} back in ${s.soon.inLabel}.`
@@ -263,7 +263,7 @@ export default function StudyScreen() {
         </>
       ) : decks.isSuccess ? (
         <View className="gap-1 px-4 pt-6">
-          <Text variant="heading">No decks yet</Text>
+          <Text variant="heading">No flashcards yet</Text>
           <Text muted>
             Each book gets its own deck when you make its first card. Open a book and tap
             Flashcards.

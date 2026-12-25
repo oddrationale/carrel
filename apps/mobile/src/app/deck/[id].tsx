@@ -91,7 +91,7 @@ export default function DeckScreen() {
         <TopBar onBack={() => router.back()} />
         {deck.isError ? (
           <View className="gap-3 px-4 pt-6">
-            <Text variant="heading">Couldn’t open this deck</Text>
+            <Text variant="heading">Can’t load this deck</Text>
             <Button label="Try again" onPress={() => deck.refetch()} />
           </View>
         ) : (
@@ -125,7 +125,7 @@ export default function DeckScreen() {
             setData((cs) => cs.filter((c) => c.id !== card.id));
             void invalidateStudy();
           })
-          .catch(() => snack.show('Couldn’t delete the card.'));
+          .catch(() => snack.show('Can’t delete the card.'));
       },
     });
   };
@@ -135,9 +135,9 @@ export default function DeckScreen() {
     setEditing(undefined);
     setData((cs) => (created ? [card, ...cs] : cs.map((c) => (c.id === card.id ? card : c))));
     void invalidateStudy();
-    if (created) snack.show('Card added to the deck.');
+    if (created) snack.show('Card added.');
     else if (suspendedChanged && before)
-      snack.show(card.suspended ? 'Card suspended.' : 'Card back in reviews.', {
+      snack.show(card.suspended ? 'Card suspended.' : 'Card no longer suspended.', {
         action: 'Undo',
         onAction: () => {
           void client.updateCard(card.id, { suspended: before.suspended }).then((c) => {
@@ -211,7 +211,7 @@ export default function DeckScreen() {
               {filter === 'suspended'
                 ? 'No suspended cards'
                 : filter === 'due'
-                  ? 'Nothing due'
+                  ? 'No cards due'
                   : 'No cards yet'}
             </Text>
             <Text muted>

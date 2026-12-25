@@ -19,13 +19,12 @@ type Mode = 'login' | 'code' | 'email';
 
 function signInError(e: unknown, host: string, withPassword: boolean): string {
   if (e instanceof ApiError) {
-    if (withPassword && (e.status === 401 || e.status === 400))
-      return 'That email and password don’t match.';
-    if (e.status === 429) return e.message || 'Too many tries. Wait a minute, then try again.';
+    if (withPassword && (e.status === 401 || e.status === 400)) return 'Wrong email or password.';
+    if (e.status === 429) return e.message || 'Too many tries. Wait 1 minute and try again.';
     if (e.status === 0) return `Can’t reach ${host}. Check your connection and try again.`;
-    return e.message || 'Couldn’t sign in. Try again.';
+    return e.message || 'Can’t sign in. Try again.';
   }
-  return 'Couldn’t sign in. Try again.';
+  return 'Can’t sign in. Try again.';
 }
 
 export default function SignInScreen() {
@@ -76,7 +75,7 @@ export default function SignInScreen() {
 
   async function askForEmail() {
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
-      setFieldErr({ first: 'Enter your email address, like you@example.com.' });
+      setFieldErr({ first: 'Enter a valid email address.' });
       return;
     }
     setFieldErr({});
@@ -89,7 +88,7 @@ export default function SignInScreen() {
         request: pending?.email === email.trim() ? pending.request : undefined,
       });
       await keepPending({ url, email: email.trim(), request, at: Date.now() });
-      if (mode === 'email') setNote('Another email is on its way.');
+      if (mode === 'email') setNote('Email sent.');
       else switchTo('email');
     } catch (e) {
       setError(signInError(e, host, false));
@@ -102,7 +101,7 @@ export default function SignInScreen() {
     if (mode === 'login' && !byPassword) return askForEmail();
     const errs: typeof fieldErr = {};
     if (mode === 'email') {
-      if (code.replace(/\D/g, '').length !== 6) errs.first = 'Enter the 6 digits from the email.';
+      if (code.replace(/\D/g, '').length !== 6) errs.first = 'Enter the 6-digit code.';
     } else if (mode === 'code') {
       if (!code.trim()) errs.first = 'Enter the code.';
       if (byPassword && password && password.length < 10)
@@ -169,12 +168,12 @@ export default function SignInScreen() {
 
         {mode === 'code' ? (
           <Text muted className="mt-4">
-            For when you can’t sign in otherwise. Whoever runs this server can make one for you.
-            {byEmail ? ' You can also paste the link from an email here.' : ''}
+            Create a code on a device where you’re signed in, or ask your admin for one.
+            {byEmail ? ' You can also paste the link from an email.' : ''}
           </Text>
         ) : mode === 'email' ? (
           <Text muted className="mt-4">
-            A code is on its way to {pending?.email}, if that’s the address you use here.
+            If {pending?.email} has an account, we sent a code to it.
           </Text>
         ) : null}
 
@@ -201,7 +200,8 @@ export default function SignInScreen() {
             textContentType={typesCode ? 'oneTimeCode' : 'username'}
             hint={
               mode === 'email'
-                ? (note ?? 'It works for 15 minutes. If nothing arrives, look in your spam folder.')
+                ? (note ??
+                  'The code works for 15 minutes. If it doesn’t arrive, check your spam folder.')
                 : undefined
             }
             returnKeyType={passwordShown ? 'next' : 'go'}
@@ -214,10 +214,10 @@ export default function SignInScreen() {
             <TextField
               key={mode === 'code' ? 'new-password' : 'password'}
               ref={pwRef}
-              label={mode === 'code' ? 'New password, if you want one' : 'Password'}
+              label={mode === 'code' ? 'New password (optional)' : 'Password'}
               hint={
                 mode === 'code'
-                  ? 'At least 10 characters. It signs out your other devices.'
+                  ? 'At least 10 characters. Signs out your other devices.'
                   : undefined
               }
               value={password}
@@ -241,8 +241,8 @@ export default function SignInScreen() {
             <View className="gap-1 rounded-lg bg-tonal p-4" accessibilityLiveRegion="polite">
               <Text variant="heading">This is an invitation</Text>
               <Text muted>
-                Accept it in the browser, where you make your account. Then come back here: the page
-                gives you a code to sign in with.
+                Open it in a browser to create your account. Then sign in here with the code from
+                that page.
               </Text>
               <View className="mt-3 flex-row">
                 <Button
@@ -273,7 +273,7 @@ export default function SignInScreen() {
           <View>
             {mode === 'login' && byPassword && byEmail ? (
               <Button
-                label="Email me a code instead"
+                label="Email me a code"
                 variant="text"
                 block
                 disabled={!!busy}
@@ -282,7 +282,7 @@ export default function SignInScreen() {
             ) : null}
             {mode === 'email' ? (
               <Button
-                label="Send another email"
+                label="Send again"
                 variant="text"
                 block
                 disabled={!!busy}
@@ -290,11 +290,7 @@ export default function SignInScreen() {
               />
             ) : null}
             <Button
-              label={
-                { login: 'Use a one-time code', code: 'Sign in another way', email: 'Go back' }[
-                  mode
-                ]
-              }
+              label={{ login: 'Use a one-time code', code: 'Back to sign-in', email: 'Back' }[mode]}
               variant="text"
               block
               disabled={!!busy}

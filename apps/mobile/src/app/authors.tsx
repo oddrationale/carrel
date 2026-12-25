@@ -20,7 +20,7 @@ export default function AuthorsScreen() {
         <ActivityIndicator className="pt-10" />
       ) : authors.isError && !authors.data ? (
         <View className="gap-3 px-4 pt-6">
-          <Text variant="heading">Couldn’t load the authors</Text>
+          <Text variant="heading">Can’t load authors</Text>
           <Button label="Try again" onPress={() => void authors.refetch()} />
         </View>
       ) : (

@@ -33,7 +33,7 @@ import { connectError } from '@/lib/connectError';
 import { useSnackbar } from '@/ui/Snackbar';
 
 const APPEARANCE: { value: ThemePreference; label: string; detail?: string }[] = [
-  { value: 'system', label: 'System', detail: 'Match your phone' },
+  { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
 ];
@@ -86,8 +86,8 @@ export default function SettingsScreen() {
     .sort()
     .at(-1);
   const connectionsCaption = tokenList?.length
-    ? `${plural(tokenList.length, 'connection')} · ${lastUsed ? `used ${ago(lastUsed)}` : 'not used yet'}`
-    : 'Use your library from Claude, ChatGPT or Codex';
+    ? `${plural(tokenList.length, 'connection')} · ${lastUsed ? `used ${ago(lastUsed)}` : 'never used'}`
+    : 'Connect an AI agent';
 
   function pickAppearance(p: ThemePreference) {
     setPreference(p);
@@ -104,7 +104,7 @@ export default function SettingsScreen() {
   async function saveServer() {
     const url = normalizeServerUrl(address);
     if (!url) {
-      setAddressErr('Enter an address like carrel.example.com.');
+      setAddressErr('Enter a server address, for example carrel.example.com.');
       return;
     }
     if (url === session?.serverUrl) {
@@ -118,13 +118,13 @@ export default function SettingsScreen() {
       const result = await moveServer(url);
       if (result === 'moved') {
         setSheet(null);
-        snack.show(`Now using ${displayHost(url)}`);
+        snack.show(`Connected to ${displayHost(url)}`);
         return;
       }
       setSheet(null);
       Alert.alert(
         'Sign in again?',
-        `${displayHost(url)} didn’t recognise this phone’s sign-in. Sign out here and sign in there?`,
+        `${displayHost(url)} needs you to sign in. Sign out here first?`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
@@ -150,21 +150,17 @@ export default function SettingsScreen() {
 
   async function leave() {
     if (await signOut()) return;
-    Alert.alert(
-      'Some of it is still on this phone',
-      'Your phone wouldn’t remove all of your books and places. Sign in and out again to try once more.',
-    );
+    Alert.alert('Some downloads were not removed', 'Sign in and sign out again to remove them.');
   }
 
   function confirmSignOut() {
     const unsent = phone.unsent;
     const message = [
-      `This phone will forget ${host}. Your library stays on the server.`,
       books.length
-        ? `The ${plural(books.length, 'book')} on this phone (${bytes(booksSize)}) will be removed from it.`
+        ? `Your downloads (${plural(books.length, 'book')}, ${bytes(booksSize)}) will be removed from this phone.`
         : null,
       unsent
-        ? `Your place in ${plural(unsent, 'book')} hasn’t reached the server yet and will be lost. To keep it, connect first.`
+        ? `Your latest place in ${plural(unsent, 'book')} is not saved on the server. You will lose it. To keep it, connect to the internet first.`
         : null,
     ];
     Alert.alert('Sign out?', message.filter(Boolean).join('\n\n'), [
@@ -182,7 +178,7 @@ export default function SettingsScreen() {
       >
         <ListRow
           tall
-          title="Home server"
+          title="Server"
           caption={
             <View className="flex-row items-center gap-1.5">
               <View
@@ -195,7 +191,7 @@ export default function SettingsScreen() {
                     ? 'Connected'
                     : status.isError
                       ? 'Can’t reach'
-                      : 'Checking'}{' '}
+                      : 'Connecting'}{' '}
                 · {host}
               </Text>
             </View>
@@ -222,12 +218,12 @@ export default function SettingsScreen() {
           title="Upload books"
           caption={
             runsServer && folderCount
-              ? `In a browser · ${plural(folderCount, 'watched folder')}`
-              : 'In a browser'
+              ? `Opens in a browser · ${plural(folderCount, 'watched folder')}`
+              : 'Opens in a browser'
           }
           trailing={
             needs > 0 ? (
-              <Tag kind="warn" label={`${needs} need${needs === 1 ? 's' : ''} a look`} />
+              <Tag kind="warn" label={`${needs} need${needs === 1 ? 's' : ''} attention`} />
             ) : undefined
           }
           chevron
@@ -236,9 +232,7 @@ export default function SettingsScreen() {
         <ListRow
           title="Downloads"
           caption={
-            books.length
-              ? `${plural(books.length, 'book')} on this phone · ${bytes(booksSize)}`
-              : 'No books on this phone'
+            books.length ? `${plural(books.length, 'book')} · ${bytes(booksSize)}` : 'No downloads'
           }
           chevron
           onPress={() => router.push('/downloads')}
@@ -254,7 +248,7 @@ export default function SettingsScreen() {
 
         <GroupLabel>Study</GroupLabel>
         <ListRow
-          title="New cards a day"
+          title="New cards per day"
           value={s ? String(s.newCardsPerDay) : ''}
           chevron
           disabled={!s}
@@ -263,16 +257,11 @@ export default function SettingsScreen() {
         {zone ? (
           <ListRow
             title="Time zone"
-            caption={`Your study day starts at midnight in ${timeZoneLabel(zone)}.${
-              here ? ` This phone is set to ${timeZoneLabel(here)}.` : ''
-            }`}
+            caption={`${timeZoneLabel(zone)}${here ? ` · This phone: ${timeZoneLabel(here)}` : ''}`}
           />
         ) : null}
         {here ? (
-          <ListRow
-            title="Use this phone’s time zone"
-            onPress={() => update.mutate({ timeZone: here })}
-          />
+          <ListRow title="Use phone time zone" onPress={() => update.mutate({ timeZone: here })} />
         ) : null}
         <ListRow title="Export to Anki" caption="Coming soon" disabled />
 
@@ -303,7 +292,7 @@ export default function SettingsScreen() {
 
         {settings.isError && !session?.ended ? (
           <Text variant="caption" tone="danger" className="px-4 pt-4">
-            Couldn’t load settings from the server. Pull down to try again.
+            Can’t load settings. Pull down to try again.
           </Text>
         ) : null}
         <Text variant="caption" muted className="px-4 pt-6">
@@ -322,8 +311,8 @@ export default function SettingsScreen() {
       <ChoiceSheet
         visible={sheet === 'newCards'}
         onClose={() => setSheet(null)}
-        title="New cards a day"
-        note="Reviews of cards you’ve already seen are never limited."
+        title="New cards per day"
+
         options={NEW_CARDS.map((n) => ({
           value: n,
           label: String(n),
@@ -335,7 +324,7 @@ export default function SettingsScreen() {
       <Sheet
         visible={sheet === 'server'}
         onClose={() => setSheet(null)}
-        title="Home server"
+        title="Server"
         closeButton={false}
         footer={
           <>
@@ -364,7 +353,7 @@ export default function SettingsScreen() {
             keyboardType="url"
             returnKeyType="done"
             onSubmitEditing={() => void saveServer()}
-            hint="If it’s the same server at a new address, you stay signed in."
+
             error={addressErr}
           />
         </View>

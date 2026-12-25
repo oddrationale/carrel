@@ -47,8 +47,8 @@ export function CardEditor({
 
   const save = async () => {
     const e: typeof errors = {};
-    if (!question.trim()) e.question = 'Add a question.';
-    if (!answer.trim()) e.answer = 'Add an answer.';
+    if (!question.trim()) e.question = 'Enter a question.';
+    if (!answer.trim()) e.answer = 'Enter an answer.';
     setErrors(e);
     if (e.question || e.answer) return;
     setBusy(true);
@@ -71,7 +71,7 @@ export function CardEditor({
       }
     } catch (err) {
       setErrors({
-        form: err instanceof Error ? err.message : 'Couldn’t save the card. Try again.',
+        form: err instanceof Error ? err.message : 'Can’t save the card. Try again.',
       });
     } finally {
       setBusy(false);

@@ -1396,7 +1396,7 @@ describe('a dropped connection', () => {
     t.first.disconnect();
     await vi.advanceTimersByTimeAsync(6 * MINUTE);
     expect(t.renew).not.toHaveBeenCalled();
-    expect(t.errors).toEqual(['Can’t reach your server. Press Play to try again.']);
+    expect(t.errors).toEqual(['Can’t reach the server. Press Play to try again.']);
     connected = true;
     t.player.play();
     await settle();
@@ -1410,7 +1410,7 @@ describe('a dropped connection', () => {
     t.first.disconnect();
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(head).toHaveBeenCalledTimes(1);
-    expect(t.player.getState().error).toBe('This audiobook couldn’t be played.');
+    expect(t.player.getState().error).toBe('Can’t play this audiobook.');
     const u = await listening({ renew: false });
     status = 401;
     u.first.disconnect();

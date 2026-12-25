@@ -23,8 +23,8 @@ const ownWords = {
   title: undefined,
   yes: undefined,
   paragraphs: [
-    'Everyone who sees the book will see this file too, and can read, listen to and download it.',
-    `You can stop at any time. ${STAYS_WITH_THEM}`,
+    'Everyone who sees the book will be able to read, listen to and download this file.',
+    `You can stop sharing at any time. ${STAYS_WITH_THEM}`,
   ],
 };
 
@@ -105,7 +105,7 @@ export function useWhoSees({
         {waiting ? (
           <View className="flex-row items-center gap-3" accessibilityLiveRegion="polite">
             <ActivityIndicator />
-            <Text muted>Checking who will see it…</Text>
+            <Text muted>Loading…</Text>
           </View>
         ) : null}
       </View>

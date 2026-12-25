@@ -9,8 +9,8 @@ export function connectError(e: unknown, url: string): string {
     if (e.status === 0)
       return `Can’t reach ${host}. Check the address and that the server is running.`;
     if (e.status === 404 || typeof e.body === 'string')
-      return `${host} doesn’t look like a Carrel server.`;
-    return `${host} answered with an error (${e.status}). Try again in a moment.`;
+      return `${host} is not a Carrel server. Check the address.`;
+    return `${host} has a problem (error ${e.status}). Try again later.`;
   }
   return `Can’t reach ${host}. Check the address and that the server is running.`;
 }

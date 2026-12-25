@@ -127,8 +127,8 @@ export function BooksToolbar({
 export function BooksNotLoaded({ onAgain }: { onAgain: () => void }) {
   return (
     <View className="gap-3 px-4 pt-6">
-      <Text variant="heading">Couldn’t load your books</Text>
-      <Text muted>Check that your server is reachable, then try again.</Text>
+      <Text variant="heading">Can’t load your books</Text>
+      <Text muted>Check your connection and try again.</Text>
       <Button label="Try again" onPress={onAgain} />
     </View>
   );
@@ -139,9 +139,7 @@ export function BooksMissing({ books }: { books: Pick<BookList, 'missing' | 'try
   return books.missing ? (
     <View className="flex-row items-center gap-3 px-4 py-2">
       <Text muted>
-        {books.missing === 'books'
-          ? 'Some books couldn’t be loaded.'
-          : 'The letter strip couldn’t be loaded.'}
+        {books.missing === 'books' ? 'Can’t load all books.' : 'Can’t load the letter index.'}
       </Text>
       <Button label="Try again" variant="text" onPress={books.tryAgain} />
     </View>

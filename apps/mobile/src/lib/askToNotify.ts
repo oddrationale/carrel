@@ -16,7 +16,7 @@ export async function askToNotify() {
   }
   Alert.alert(
     'Show downloads as a notification?',
-    'It says how far a download is while Carrel is closed, and lets you cancel it. Without it they go on just the same.',
+    'You can see progress and cancel downloads while Carrel is closed. Downloads also work without it.',
     [
       { text: 'Not now', style: 'cancel' },
       {

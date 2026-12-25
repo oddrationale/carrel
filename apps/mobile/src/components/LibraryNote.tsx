@@ -10,15 +10,13 @@ import { asOf } from '@/offline/library';
 import { Text } from './Text';
 
 /** Why something can't be done now, in the sheets that have it. */
-export const NEEDS_CONNECTION = 'Your server can’t be reached now. Changes need a connection.';
+export const NEEDS_CONNECTION = 'Offline. Connect to make changes.';
 
 /** Of when the library is that shows, while the server can't be reached. Otherwise nothing. */
 export function useAwayLine(): string | null {
   const { at, library } = useLibraryLists().state;
   const away = useAway();
-  return away && library && at !== null
-    ? `Your server can’t be reached. This is your library as of ${asOf(at)}.`
-    : null;
+  return away && library && at !== null ? `Offline. Last updated ${asOf(at)}.` : null;
 }
 
 /**
@@ -42,7 +40,7 @@ export function LibraryFoot({ inTab }: { inTab?: boolean }) {
           <Text variant="caption" muted>
             {line}{' '}
             <Text variant="caption" tone="primary" style={{ fontWeight: '500' }}>
-              Show books on this phone
+              Show downloads
             </Text>
           </Text>
         </Pressable>

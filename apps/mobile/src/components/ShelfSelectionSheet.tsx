@@ -51,10 +51,10 @@ export function ShelfSelectionSheet({
         changed.add(book.id);
         setDone(new Set(changed));
       }
-      snack.show(`Took ${plural(changed.size, 'book')} off ${shelf.name}.`);
+      snack.show(`Removed ${plural(changed.size, 'book')} from ${shelf.name}.`);
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Couldn’t change the shelf. Try again.');
+      setError(err instanceof Error ? err.message : 'Can’t change the shelf. Try again.');
     } finally {
       if (changed.size) void invalidate();
       setRunning(false);
@@ -77,22 +77,20 @@ export function ShelfSelectionSheet({
     <Sheet
       visible
       title={
-        shelf ? (adding ? `Add to ${shelf.name}?` : `Take off ${shelf.name}?`) : 'Add to shelf'
+        shelf ? (adding ? `Add to ${shelf.name}?` : `Remove from ${shelf.name}?`) : 'Add to shelf'
       }
       onClose={() => !running && onClose()}
       footer={
         <View className="flex-1 flex-row flex-wrap justify-end gap-2">
           {adding && shelf ? (
-            <Button size="sm" label="Other shelves" onPress={() => setShelf(undefined)} />
+            <Button size="sm" label="Back" onPress={() => setShelf(undefined)} />
           ) : null}
-          <Button size="sm" label="Close" onPress={onClose} disabled={running} />
+          <Button size="sm" label="Cancel" onPress={onClose} disabled={running} />
           {!adding && remaining.length > 0 ? (
             <Button
               size="sm"
               variant="primary"
-              label={
-                running ? `${done.size} changed…` : `Take off ${plural(remaining.length, 'book')}`
-              }
+              label={running ? 'Removing…' : `Remove ${plural(remaining.length, 'book')}`}
               onPress={() => void takeOff()}
               loading={running}
             />
@@ -102,10 +100,10 @@ export function ShelfSelectionSheet({
     >
       {!shelf ? (
         shelves.isPending ? (
-          <Text className="px-6">Loading shelves…</Text>
+          <Text className="px-6">Loading…</Text>
         ) : shelves.isError ? (
           <Text className="px-6" tone="danger">
-            Couldn’t load your shelves.
+            Can’t load shelves.
           </Text>
         ) : choices.length ? (
           <ScrollView style={{ maxHeight: height * 0.45 }}>
@@ -120,18 +118,16 @@ export function ShelfSelectionSheet({
             ))}
           </ScrollView>
         ) : (
-          <Text className="px-6">Make a shelf from Shelves first.</Text>
+          <Text className="px-6">No shelves yet.</Text>
         )
       ) : (
         <View className="gap-2 px-6">
           <Text>
             {members.isError
-              ? 'Couldn’t check this shelf.'
+              ? 'Can’t load this shelf.'
               : !applicable
-                ? 'Checking this shelf…'
-                : done.size > 0
-                  ? `${done.size} of ${done.size + remaining.length} changed.`
-                  : `${applicable.length} of ${books.length} selected. The books stay in your library.${shelf.shared ? ' The shelf changes for everyone here.' : ''}`}
+                ? 'Loading…'
+                : `The books stay in ${shelf.shared ? 'the library. This changes the shelf for everyone.' : 'your library.'}`}
           </Text>
           {error ? (
             <Text tone="danger" accessibilityRole="alert">

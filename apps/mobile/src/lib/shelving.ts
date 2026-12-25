@@ -61,10 +61,10 @@ export type Shelving = ReturnType<typeof createShelving>;
 export const message = (e: unknown) =>
   e instanceof ApiError
     ? e.message
-    : 'Your server didn’t answer. Check the connection, then try again.';
+    : 'Can’t reach the server. Check your connection and try again.';
 
 const lostLine = (n: number) =>
-  `${n === 1 ? 'One book isn’t' : `${n} books aren’t`} in your library any more.`;
+  `${n === 1 ? '1 book is' : `${n} books are`} no longer in your library.`;
 
 /**
  * Puts books on a shelf that aren't there yet. A shared shelf takes only shared books: of one's own that aren't,
@@ -198,7 +198,7 @@ export function createShelving(
           return set({
             problem: r.unknown
               ? `Nothing was added to the shelf. ${BOOKS_NOT_KNOWN}`
-              : `${plural(r.left.length, 'book')} couldn’t be shared, so nothing was added to the shelf.${r.error === undefined ? '' : ` ${message(r.error)}`}`,
+              : `Can’t share ${plural(r.left.length, 'book')}. Nothing was added to the shelf.${r.error === undefined ? '' : ` ${message(r.error)}`}`,
           });
       }
       if (!ids.length) {
@@ -207,7 +207,7 @@ export function createShelving(
       }
       await putOnShelf(client, shelf.id, ids);
       const shared = share.filter((b) => ids.includes(b.id) && !asked.elsewhere.has(b.id)).length;
-      const also = shared ? ` Everyone here sees ${shared} more.` : '';
+      const also = shared ? ` Shared ${shared}.` : '';
       say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.${also}${lost && ` ${lost}`}`);
       onDone();
     } catch (e) {

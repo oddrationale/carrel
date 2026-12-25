@@ -52,7 +52,7 @@ export function PhoneBooks({ removable }: { removable?: boolean }) {
             <IconButton
               icon="trash"
               size={20}
-              label={`Remove “${book.title}” from this phone`}
+              label={`Remove download of “${book.title}”`}
               onPress={() =>
                 confirmRemoval(book.title, () => {
                   for (const e of book.editions) offline.remove(e.id);

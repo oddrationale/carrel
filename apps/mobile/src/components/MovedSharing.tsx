@@ -38,7 +38,7 @@ export function useMovedSharing(from: BookSummary[], into: BookSummary | null | 
             className="min-h-12 flex-row items-center gap-3"
           >
             <CheckBox on={share} />
-            <Text className="flex-1">{`Share ${from.length > 1 ? 'them' : 'it'} with everyone here`}</Text>
+            <Text className="flex-1">Share with everyone</Text>
           </Pressable>
         ) : null}
       </View>

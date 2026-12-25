@@ -22,10 +22,10 @@ const JUMP_MS = 4000;
 const RETRY_FOR_MS = 5 * 60_000;
 const MAX_RETRY_DELAY_MS = 15_000;
 const probeFile = fetchWithTimeout(5_000);
-export const WAITING_FOR_CONNECTION = 'Waiting for a connection…';
-const CONNECTION_ERROR = 'Can’t reach your server. Press Play to try again.';
+export const WAITING_FOR_CONNECTION = 'Waiting for connection…';
+const CONNECTION_ERROR = 'Can’t reach the server. Press Play to try again.';
 const SIGN_IN = 'Sign in again to keep listening.';
-const UNPLAYABLE = 'This audiobook couldn’t be played.';
+const UNPLAYABLE = 'Can’t play this audiobook.';
 
 type Recovery = {
   until: number;
@@ -718,7 +718,7 @@ function errorText(code: number | undefined): string {
   if (isNetworkError(code)) return CONNECTION_ERROR;
   if (code !== undefined && code >= 2000 && code < 3000)
     return 'The audiobook stopped loading. Press Play to try again.';
-  return 'This audiobook couldn’t be played. Press Play to try again.';
+  return 'Can’t play this audiobook. Press Play to try again.';
 }
 
 function isNetworkError(code: number | undefined) {

@@ -61,7 +61,7 @@ export default function ShelvesScreen() {
         <ActivityIndicator className="pt-10" />
       ) : shelves.isError && !shelves.data ? (
         <View className="gap-3 px-4 pt-6">
-          <Text variant="heading">Couldn’t load your shelves</Text>
+          <Text variant="heading">Can’t load shelves</Text>
           <Button label="Try again" onPress={() => void shelves.refetch()} />
         </View>
       ) : (
@@ -98,8 +98,8 @@ export default function ShelvesScreen() {
               </Text>
               <Text muted>
                 {whose === 'shared'
-                  ? 'Everyone here sees a shared shelf, and can put shared books on it.'
-                  : 'A shelf is a list of books you put together yourself.'}
+                  ? 'Everyone can see a shared shelf and add shared books.'
+                  : 'Only you can see your shelves.'}
               </Text>
               <View className="pt-3">
                 <Button

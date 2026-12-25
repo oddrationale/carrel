@@ -28,31 +28,28 @@ export default function DownloadsScreen() {
   const coming = !session?.ended && books.some((b) => onPhone(offline, b).coming);
   return (
     <View className="flex-1 bg-bg">
-      <TopBar title="On this phone" onBack={back} />
+      <TopBar title="Downloads" onBack={back} />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
         {books.length ? (
           <>
             <Text variant="caption" muted className="px-4 pb-3 pt-2">
-              {`${plural(books.length, 'book')} · ${bytes(size)}. ${
-                coming ? comingNote(offline) : 'You can open these without a connection.'
-              }`}
+              {[`${plural(books.length, 'book')} · ${bytes(size)}`, coming && comingNote(offline)]
+                .filter(Boolean)
+                .join('. ')}
             </Text>
             <PhoneBooks removable />
           </>
         ) : (
           <View className="gap-1 px-4 pt-6">
-            <Text variant="heading">No books on this phone</Text>
-            <Text muted>
-              Open a book in your library and tap Download. Then you can read it without a
-              connection.
-            </Text>
+            <Text variant="heading">No downloads</Text>
+            <Text muted>To read or listen offline, open a book and tap Download.</Text>
           </View>
         )}
         {offline.inBackground ? (
           <View className="pt-4">
             <ListRow
               title="Only on Wi-Fi"
-              caption="Downloads wait while you’re on mobile data."
+              caption="Don’t download on mobile data."
               trailing={<SwitchVisual on={offline.wifiOnly} />}
               accessibilityRole="switch"
               accessibilityState={{ checked: offline.wifiOnly }}
@@ -75,19 +72,16 @@ function OthersThings() {
   const room = size ? ` (${bytes(size)})` : '';
   const ask = () =>
     Alert.alert(
-      'Remove what someone else left here?',
-      `Their books${room} go from this phone. Places they read to that haven’t reached the server yet are lost. Their library on the server stays.`,
+      'Remove another person’s downloads?',
+      `Their books${room} will be removed from this phone. Places that are not saved on the server yet are lost. Their library on the server stays.`,
       [
-        { text: 'Keep it', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' },
         {
           text: 'Remove',
           style: 'destructive',
           onPress: () => {
             if (!phone.removeOthers() && !phone.closed)
-              Alert.alert(
-                'Some of it is still on this phone',
-                'Your phone wouldn’t remove all of it. Try again in a moment.',
-              );
+              Alert.alert('Some downloads were not removed', 'Try again.');
             again((n) => n + 1);
           },
         },
@@ -96,14 +90,9 @@ function OthersThings() {
   return (
     <View className="flex-row items-center pr-1 pt-6">
       <Text variant="caption" muted className="flex-1 pl-4">
-        {`What someone else left here${room} is kept until they sign in again.`}
+        {`Another person’s downloads${room} are kept until they sign in again.`}
       </Text>
-      <IconButton
-        icon="trash"
-        size={20}
-        label="Remove what someone else left on this phone"
-        onPress={ask}
-      />
+      <IconButton icon="trash" size={20} label="Remove another person’s downloads" onPress={ask} />
     </View>
   );
 }

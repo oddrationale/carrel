@@ -30,7 +30,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
 
 function ago(iso?: string) {
-  if (!iso) return 'not yet';
+  if (!iso) return 'never';
   const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
   if (min < 1) return 'just now';
   if (min < 60) return `${plural(min, 'minute')} ago`;
@@ -90,7 +90,7 @@ export default function SourcesScreen() {
             : 'Dismissed.',
       );
     } catch (e) {
-      snack.show(e instanceof Error ? e.message : 'That didn’t work. Try again.');
+      snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
     } finally {
       setBusy(null);
     }
@@ -100,11 +100,11 @@ export default function SourcesScreen() {
     setScanning(true);
     try {
       await client.scan();
-      snack.show('Checking your folders. New books show up on their own.');
+      snack.show('Scanning folders…');
       setTimeout(() => void invalidate(), 4000);
       setTimeout(() => void invalidate(), 15000);
     } catch (e) {
-      snack.show(e instanceof Error ? e.message : 'Couldn’t start a scan.');
+      snack.show(e instanceof Error ? e.message : 'Can’t start the scan. Try again.');
     } finally {
       setScanning(false);
     }
@@ -130,8 +130,8 @@ export default function SourcesScreen() {
         {session ? (
           <View className="gap-4 px-4 pt-2">
             <Text>
-              You can upload books in a browser, on this phone or on a computer. Open{' '}
-              {displayHost(session.serverUrl)} there, sign in, and choose Upload books in Settings.
+              Upload books in a browser, on this phone or a computer. Open{' '}
+              {displayHost(session.serverUrl)}, sign in and go to Settings → Upload books.
             </Text>
             <Button
               label="Open in browser"
@@ -142,10 +142,7 @@ export default function SourcesScreen() {
         ) : null}
         {items.length ? (
           <>
-            <GroupLabel>{`Needs a look · ${items.length}`}</GroupLabel>
-            <Text variant="caption" muted className="px-4 pb-2">
-              These are already in your library. Fix them when you like.
-            </Text>
+            <GroupLabel>{`Needs attention · ${items.length}`}</GroupLabel>
             {items.map((it) => (
               <Pressable
                 key={it.id}
@@ -198,9 +195,9 @@ export default function SourcesScreen() {
 
         {runsServer ? (
           <>
-            <GroupLabel>Folders on your server</GroupLabel>
+            <GroupLabel>Watched folders</GroupLabel>
             <Text variant="caption" muted className="px-4 pb-2">
-              {`New books in these folders show up on their own. Last checked ${ago(lastScan)}.`}
+              {`New books in these folders are added automatically. Last scan: ${ago(lastScan)}.`}
             </Text>
             {sources.isLoading ? <ActivityIndicator className="py-4" /> : null}
             {(sources.data ?? []).map((s) => (
@@ -214,12 +211,12 @@ export default function SourcesScreen() {
                   </Text>
                   <Text variant="caption" muted numberOfLines={1}>
                     {s.status === 'scanning'
-                      ? 'Checking now…'
+                      ? 'Scanning…'
                       : `${s.path === '.' ? 'Sources folder' : s.path} · ${plural(s.bookCount, 'book')}${others && s.person ? ` for ${s.person.name}` : ''}`}
                   </Text>
                   {s.person?.removed ? (
                     <Text variant="caption" muted>
-                      Paused, because {s.person.name} was removed.
+                      Paused. {s.person.name} was removed.
                     </Text>
                   ) : null}
                   {s.status === 'error' && s.error ? (
@@ -273,20 +270,20 @@ export default function SourcesScreen() {
             {picked.action === 'merge' && picked.candidateBookId ? (
               <SheetAction
                 label="Merge"
-                detail="Join this file to the book you already have."
+                detail="Add this file to the book in your library."
                 onPress={() => void resolve(picked, 'merge')}
               />
             ) : null}
             {picked.kind === 'uncertain_match' || picked.kind === 'duplicate' ? (
               <SheetAction
                 label="Keep separate"
-                detail="Leave them as two books."
+                detail="Keep two books."
                 onPress={() => void resolve(picked, 'keep_separate')}
               />
             ) : null}
             <SheetAction
               label="Dismiss"
-              detail="Hide this from the list."
+
               onPress={() => void resolve(picked, 'dismiss')}
             />
           </View>
@@ -309,7 +306,7 @@ function SheetAction({
   onPress,
 }: {
   label: string;
-  detail: string;
+  detail?: string;
   onPress: () => void;
 }) {
   const { colors } = useTheme();
@@ -321,9 +318,11 @@ function SheetAction({
       className="min-h-14 justify-center px-6 py-2"
     >
       <Text variant="body-strong">{label}</Text>
-      <Text variant="caption" muted>
-        {detail}
-      </Text>
+      {detail ? (
+        <Text variant="caption" muted>
+          {detail}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }

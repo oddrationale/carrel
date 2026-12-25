@@ -58,7 +58,7 @@ function PassageRow({ p, q }: { p: Passage; q: string }) {
       onPress={() =>
         audio
           ? void playPassage({ client, phone }, p).catch((e: unknown) =>
-              snack.show(e instanceof Error ? e.message : 'Couldn’t start the audiobook.'),
+              snack.show(e instanceof Error ? e.message : 'Can’t start the audiobook.'),
             )
           : router.push({
               pathname: '/reader/[editionId]',
@@ -257,13 +257,13 @@ export function PhoneSearchResults({
   return (
     <>
       <Text variant="caption" muted className="px-4 pt-2">
-        Only titles, authors and series are searched now. Searching inside books needs your server.
+        Offline. Only titles, authors and series are searched.
       </Text>
       {books.length ? null : (
         <View className="gap-1 px-4 pt-6">
-          <Text variant="heading">No title, author or series matches “{q}”</Text>
+          <Text variant="heading">No results for “{q}”</Text>
           <Text variant="caption" muted>
-            Check the spelling, or try fewer words.
+            Check the spelling or use fewer words.
           </Text>
         </View>
       )}
@@ -332,8 +332,8 @@ export function SearchResults({
   if (result.isError && !data) {
     return (
       <View className="gap-3 px-4 pt-8">
-        <Text variant="heading">Search didn’t work</Text>
-        <Text muted>Check that your server is reachable, then try again.</Text>
+        <Text variant="heading">Can’t search</Text>
+        <Text muted>Check your connection and try again.</Text>
         <Button label="Try again" onPress={() => result.refetch()} />
       </View>
     );
@@ -344,9 +344,9 @@ export function SearchResults({
   if (!data.books.length && !textTotal && !series.length) {
     return (
       <View className="gap-1 px-4 pt-8">
-        <Text variant="heading">Nothing matches “{q}”</Text>
+        <Text variant="heading">No results for “{q}”</Text>
         <Text variant="caption" muted>
-          Check the spelling, or try fewer words.
+          Check the spelling or use fewer words.
         </Text>
       </View>
     );

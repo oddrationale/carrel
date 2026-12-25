@@ -453,7 +453,7 @@ describe('when it can’t', () => {
     phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
     await handed('moby-e');
     carrier.fail('moby-e', 'full');
-    expect(phone.state('moby-e')?.coming?.problem).toMatch('enough room');
+    expect(phone.state('moby-e')?.coming?.problem).toMatch('enough space');
     phone.download(server.books.get('moby')!, 'moby-e');
     await handed('moby-e');
     carrier.fail('moby-e', 'damaged');

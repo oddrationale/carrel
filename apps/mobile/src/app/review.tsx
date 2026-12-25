@@ -116,7 +116,7 @@ export default function ReviewScreen() {
         await load();
       }
     } catch (e) {
-      snack.show(e instanceof Error ? e.message : 'Couldn’t save that grade. Try again.');
+      snack.show(e instanceof Error ? e.message : 'Can’t save the grade. Try again.');
     } finally {
       setBusy(false);
     }
@@ -131,7 +131,7 @@ export default function ReviewScreen() {
       else snack.show('Nothing to undo.');
       await load();
     } catch (e) {
-      snack.show(e instanceof Error ? e.message : 'Couldn’t undo that. Try again.');
+      snack.show(e instanceof Error ? e.message : 'Can’t undo. Try again.');
     } finally {
       setBusy(false);
     }
@@ -170,8 +170,8 @@ export default function ReviewScreen() {
       {phase === 'loading' ? <ActivityIndicator className="pt-16" /> : null}
       {phase === 'error' ? (
         <View className="gap-3 px-6 pt-10">
-          <Text variant="heading">Couldn’t load your cards</Text>
-          <Text muted>Check that your server is reachable.</Text>
+          <Text variant="heading">Can’t load your cards</Text>
+          <Text muted>Check your connection and try again.</Text>
           <Button label="Try again" onPress={retry} />
         </View>
       ) : null}
@@ -252,7 +252,7 @@ export default function ReviewScreen() {
             <Icon name="check" size={32} color={colors.primary} />
           </View>
           <Text variant="title" className="text-center">
-            {reviewed > 0 || (done?.total ?? 0) > 0 ? 'Review complete' : 'All done for today'}
+            {reviewed > 0 || (done?.total ?? 0) > 0 ? 'Review complete' : 'No cards due'}
           </Text>
           {done && done.total > 0 ? (
             <Text
@@ -330,7 +330,7 @@ export default function ReviewScreen() {
                 },
               });
             } catch {
-              snack.show('Couldn’t delete the card.');
+              snack.show('Can’t delete the card.');
             }
           }}
         />

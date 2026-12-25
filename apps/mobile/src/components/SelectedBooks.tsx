@@ -25,9 +25,7 @@ export function SelectedBooks({
 }) {
   const onlyYours = useOnlyYours();
   const lineOf = (b: BookSummary) =>
-    [authorLine(b.authors), onlyMine && onlyYours(b.id) && 'Only you see it']
-      .filter(Boolean)
-      .join(' · ');
+    [authorLine(b.authors), onlyMine && onlyYours(b.id) && 'Only you'].filter(Boolean).join(' · ');
   return (
     <Sheet visible={visible} onClose={onClose} title={`${plural(books.length, 'book')} selected`}>
       {(heading) => (
@@ -53,7 +51,7 @@ export function SelectedBooks({
                 <IconButton
                   icon="close"
                   size={20}
-                  label={`Leave out ${b.title}`}
+                  label={`Deselect ${b.title}`}
                   onPress={() => onRemove(b.id)}
                 />
               </View>

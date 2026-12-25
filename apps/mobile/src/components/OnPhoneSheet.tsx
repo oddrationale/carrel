@@ -12,43 +12,38 @@ import { useOffline } from '@/offline/hooks';
 import type { CopyState, Downloads } from '@/offline/downloads';
 import { useSession } from '@/session/SessionProvider';
 
-const KEEP_OPEN =
-  'Keep Carrel open on the screen while it downloads. If you leave or lock the phone, it stops, and goes on from there when you come back.';
+const KEEP_OPEN = 'Keep Carrel open. Downloads pause when you leave the app or lock the phone.';
 
 /** While something is on its way. (Before Android 14, and when Android doesn't take it, the app does it itself.) */
 export const comingNote = ({ goesOn, vpnInTheWay }: Downloads) =>
   vpnInTheWay
-    ? 'Your VPN also uses mobile data, so downloads wait. To go on, turn off “Only on Wi-Fi” in Settings → Downloads, or the VPN.'
+    ? 'Your VPN also uses mobile data, so downloads are paused. Turn off the VPN, or turn off “Only on Wi-Fi” in Settings → Downloads.'
     : goesOn
-      ? 'You can close Carrel or lock the phone meanwhile. If the connection goes, the download waits for it and goes on from there.'
+      ? undefined
       : KEEP_OPEN;
 
 /** "Downloading · 42%", "On this phone · 412 MB" */
 export function copyLine({ ready, bytes: size, coming }: CopyState, ended?: boolean): string {
-  if (!coming) return `On this phone · ${bytes(size)}`;
+  if (!coming) return `Downloaded · ${bytes(size)}`;
   const done = coming.total ? ` · ${percent(coming.done / coming.total)}` : '';
   const line =
     coming.step === 'problem'
       ? coming.problem!
       : ended
-        ? `Goes on when you sign in again${done}`
+        ? `Paused. Sign in again to continue${done}`
         : coming.step === 'waiting'
-          ? `Waiting for ${coming.forWifi ? 'Wi-Fi' : 'a connection'}${done}`
+          ? `Waiting for ${coming.forWifi ? 'Wi-Fi' : 'connection'}${done}`
           : coming.step === 'queued'
-            ? `Next to download${done}`
+            ? `Waiting${done}`
             : `Downloading${done}`;
-  return ready ? `On this phone. Newer version: ${line}` : line;
+  return ready ? `Downloaded. New version: ${line}` : line;
 }
 
 export function confirmRemoval(title: string, remove: () => void) {
-  Alert.alert(
-    'Remove it from this phone?',
-    `“${title}” stays in your library, and so does your place in it. To have it here again you need a connection.`,
-    [
-      { text: 'Keep it', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: remove },
-    ],
-  );
+  Alert.alert('Remove download?', `“${title}” stays in your library, with your place.`, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Remove', style: 'destructive', onPress: remove },
+  ]);
 }
 
 /** Which of a book's files are on this phone, to put them there and take them away. */
@@ -78,13 +73,9 @@ export function OnPhoneSheet({
     <Sheet
       visible={visible}
       onClose={onClose}
-      title="On this phone"
+      title="Downloads"
       note={
-        allReady
-          ? 'You can open this without a connection.'
-          : session?.ended
-            ? 'Sign in again to download.'
-            : comingNote(offline)
+        allReady ? undefined : session?.ended ? 'Sign in again to download.' : comingNote(offline)
       }
     >
       {editions.map((e, i) => {

@@ -42,7 +42,7 @@ export const addedLine = (book: Book, file: Edition, sure: Sure): string | undef
     : file.addedBy
       ? `Added by ${file.addedBy.name}`
       : file.yours
-        ? 'You added this'
+        ? 'Added by you'
         : undefined;
 
 /** Who sees one file, or one thing made from a book: "Everyone", "Only you", "You and Sam", and how sure that is. */

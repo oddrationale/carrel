@@ -101,8 +101,7 @@ function ActiveBar({
       const books = await all(current);
       if (current()) dispatch({ type: 'add', books: [...books] });
     } catch {
-      if (current())
-        snack.show('Couldn’t select these books. Check the connection, then try again.');
+      if (current()) snack.show('Can’t select these books. Check your connection and try again.');
     } finally {
       loadingRef.current = false;
       setLoading(false);
@@ -146,7 +145,7 @@ function ActiveBar({
         <View className="flex-1 flex-row">
           <Pressable
             accessibilityRole={picked.length ? 'button' : undefined}
-            accessibilityHint={picked.length ? 'Shows which books these are' : undefined}
+            accessibilityHint={picked.length ? 'Shows the selected books' : undefined}
             disabled={!picked.length}
             onPress={() => setListing(true)}
             android_ripple={{ color: colors['surface-2'] }}
@@ -192,7 +191,7 @@ function ActiveBar({
           {canShare && share.applicable.length ? (
             <Button
               size="sm"
-              label="Share with everyone here…"
+              label="Share with everyone…"
               disabled={away}
               onPress={() => setAsk({ share: true, books: share.applicable, note: share.note })}
             />
@@ -214,7 +213,7 @@ function ActiveBar({
           {canRemove ? (
             <Button
               size="sm"
-              label="Take off shelf…"
+              label="Remove from shelf…"
               disabled={away}
               onPress={() => setShelfAction('remove')}
             />

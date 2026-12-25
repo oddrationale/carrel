@@ -28,7 +28,7 @@ export function ShelfSeenBy({ shelf }: { shelf: Shelf }) {
     <View className="flex-row items-center gap-1.5 px-4 pb-2">
       <Icon name={shelf.shared ? 'people' : 'lock'} size={16} color={colors['text-muted']} />
       <Text variant="caption" muted className="shrink">
-        {shelfSharedLine(shelf) ?? 'Only you see it'}
+        {shelfSharedLine(shelf) ?? 'Only you'}
       </Text>
     </View>
   );
@@ -45,8 +45,8 @@ export function ShelfMenu({ shelf, onDeleted }: { shelf: Shelf; onDeleted: () =>
   const { id, name } = shelf;
   const remove = () => {
     setOpen(null);
-    Alert.alert(`Delete the shelf “${name}”?`, deleteShelfText(shelf), [
-      { text: 'Keep it', style: 'cancel' },
+    Alert.alert(`Delete “${name}”?`, deleteShelfText(shelf), [
+      { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
@@ -54,10 +54,10 @@ export function ShelfMenu({ shelf, onDeleted }: { shelf: Shelf; onDeleted: () =>
           try {
             await client.deleteShelf(id);
             onDeleted();
-            snack.show(`Deleted the shelf “${name}”.`);
+            snack.show(`Deleted “${name}”.`);
             await invalidate();
           } catch (e) {
-            snack.show(e instanceof Error ? e.message : 'Couldn’t delete the shelf.');
+            snack.show(e instanceof Error ? e.message : 'Can’t delete the shelf.');
           }
         },
       },
@@ -74,7 +74,7 @@ export function ShelfMenu({ shelf, onDeleted }: { shelf: Shelf; onDeleted: () =>
       >
         <SheetAction
           icon="plus"
-          label="Choose from library"
+          label="Add books"
           disabled={away}
           onPress={() => {
             setOpen(null);

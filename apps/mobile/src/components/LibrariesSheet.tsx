@@ -7,6 +7,7 @@ import {
   type SavedView,
   type Shelf,
 } from '@carrel/client';
+import type { ReactNode } from 'react';
 import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { useHome, useLibraryLists, useShelfLists } from '@/api/library';
@@ -44,47 +45,50 @@ export function useLibraries() {
 
 function Row({
   label,
-  hint,
   count,
   current,
   inset,
+  children,
   onPress,
 }: {
   label: string;
-  /** For screen readers, when the label is short because of what stands above it. */
-  hint?: string;
   count: number | undefined;
   current: boolean;
   inset?: boolean;
+  /** A button beside the row, over its right end */
+  children?: ReactNode;
   onPress: () => void;
 }) {
   const { colors } = useTheme();
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: current }}
-      accessibilityLabel={[hint ?? label, count !== undefined && plural(count, 'book')]
-        .filter(Boolean)
-        .join(', ')}
-      onPress={onPress}
-      android_ripple={{ color: colors['surface-2'] }}
-      className={`mx-3 min-h-12 flex-row items-center gap-3 rounded-md py-2 pr-3 ${inset ? 'pl-11' : 'pl-3'}`}
-      style={current ? { backgroundColor: colors.tonal } : undefined}
-    >
-      {inset ? null : <Icon name="library" size={20} color={colors.text} />}
-      <Text
-        className="min-w-0 flex-1"
-        numberOfLines={1}
-        style={{ fontWeight: current ? '600' : '400' }}
+    <View className="mx-3 flex-row">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected: current }}
+        accessibilityLabel={[label, count !== undefined && plural(count, 'book')]
+          .filter(Boolean)
+          .join(', ')}
+        onPress={onPress}
+        android_ripple={{ color: colors['surface-2'] }}
+        className={`min-h-12 flex-1 flex-row items-center gap-3 rounded-md py-2 pr-3 ${inset ? 'pl-11' : 'pl-3'}`}
+        style={current ? { backgroundColor: colors.tonal } : undefined}
       >
-        {label}
-      </Text>
-      {count === undefined ? null : (
-        <Text variant="caption" muted>
-          {String(count)}
+        {inset ? null : <Icon name="library" size={20} color={colors.text} />}
+        <Text
+          className="min-w-0 flex-1"
+          numberOfLines={1}
+          style={{ fontWeight: current ? '600' : children ? '500' : '400' }}
+        >
+          {label}
         </Text>
-      )}
-    </Pressable>
+        {count === undefined ? null : (
+          <Text variant="caption" muted>
+            {String(count)}
+          </Text>
+        )}
+      </Pressable>
+      {children}
+    </View>
   );
 }
 
@@ -111,7 +115,7 @@ export function LibrariesSheet({
   const toggle = (list: string[], key: string) =>
     list.includes(key) ? list.filter((k) => k !== key) : [...list, key];
 
-  const heading = (key: string, title: string, inside: string) => {
+  const heading = (key: string, title: string) => {
     const isFolded = folded.includes(key);
     return (
       <Pressable
@@ -129,15 +133,11 @@ export function LibrariesSheet({
         <Text variant="body-strong" className="min-w-0 flex-1" numberOfLines={1}>
           {title}
         </Text>
-        {isFolded && inside ? (
-          <Text variant="caption" muted>
-            {inside}
-          </Text>
-        ) : null}
       </Pressable>
     );
   };
 
+  /** A library by its name, or all shelves under a heading. */
   const group = (
     key: 'mine' | 'shared' | 'shelves',
     title: string,
@@ -155,17 +155,35 @@ export function LibrariesSheet({
     );
     return (
       <View className="pt-3">
-        {heading(key, title, shelves.length ? plural(shelves.length, 'shelf', 'shelves') : '')}
-        {key !== 'shelves' && !isFolded ? (
+        {key === 'shelves' ? (
+          heading(key, title)
+        ) : (
           <Row
-            inset
-            label="All books"
-            hint={`All books in ${title}`}
+            label={title}
             count={books}
             current={place.kind === key}
             onPress={() => onGo({ whose: key })}
-          />
-        ) : null}
+          >
+            {shelves.length ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Shelves in ${title}`}
+                accessibilityState={{ expanded: !isFolded }}
+                onPress={() => set({ folded: toggle(folded, key) })}
+                android_ripple={{ color: colors['surface-2'], borderless: true }}
+                className="h-12 w-12 items-center justify-center"
+              >
+                <Icon
+                  name={isFolded ? 'chevronRight' : 'chevronDown'}
+                  size={20}
+                  color={colors['text-muted']}
+                />
+              </Pressable>
+            ) : (
+              <View className="w-12" />
+            )}
+          </Row>
+        )}
         {shown.map((s) => (
           <Row
             key={s.id}
@@ -183,7 +201,7 @@ export function LibrariesSheet({
             android_ripple={{ color: colors['surface-2'] }}
             className="mx-3 min-h-12 justify-center rounded-md pl-11 pr-3"
           >
-            <Text tone="primary">{all ? 'Show fewer' : `Show all ${shelves.length} shelves`}</Text>
+            <Text tone="primary">{all ? 'Show fewer' : `Show all ${shelves.length}`}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -194,7 +212,7 @@ export function LibrariesSheet({
     <Sheet visible={visible} onClose={onClose} title={two ? 'Libraries' : 'Library'}>
       <ScrollView style={{ maxHeight: height * 0.62 }}>
         <Row
-          label={two ? LIBRARY_NAMES.all : 'All books'}
+          label={LIBRARY_NAMES.all}
           count={total}
           current={place.kind === 'all'}
           onPress={() => onGo({})}
@@ -209,7 +227,7 @@ export function LibrariesSheet({
         ) : null}
         {views.length ? (
           <View className="pt-3">
-            {heading('views', 'Views', '')}
+            {heading('views', 'Views')}
             {views
               .filter((v) => !folded.includes('views') || v.id === saved)
               .map((v) => (

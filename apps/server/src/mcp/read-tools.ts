@@ -20,7 +20,9 @@ import {
   readableEdition,
   textChapters,
   findChapter,
+  onlyPages,
 } from '../services/text.js';
+import { isPagesLabel, pageOf } from '../lib/pdf-pages.js';
 import { seeBook } from '../services/access.js';
 import { badRequest } from '../lib/http.js';
 import {
@@ -250,11 +252,17 @@ export function registerReadTools(env: ToolEnv) {
       `Chapters of ${editionLine(e)}`,
       placeNote(furthest),
       ...(apart ? [apartNote(apart)] : []),
-      'The numbers are for tool calls and count every section. With the user, call chapters by their names.\n',
+      ...(onlyPages(chapters)
+        ? [
+            'This PDF has no list of chapters, so these are groups of pages. The numbers are for tool calls only: 1 isn’t chapter 1.\n',
+          ]
+        : [
+            'The numbers are for tool calls and count every section. With the user, call chapters by their names.\n',
+          ]),
       ...chapters.map(
         (c) =>
           `${c.index}. ${plain(c.label) || '(untitled section)'} · ${count(c.characters, 'character')}, ${count(c.paragraphs, 'paragraph')}` +
-          `${c.startMs !== undefined ? ` · from ${clock(c.startMs)}` : ''}${!apart && past(c.start, furthest) ? ' · not reached yet' : ''}`,
+          `${c.startMs !== undefined ? ` · from ${clock(c.startMs)}` : ''}${pageOf(c.href) && !isPagesLabel(c.label) ? ` · from page ${pageOf(c.href)}` : ''}${!apart && past(c.start, furthest) ? ' · not reached yet' : ''}`,
       ),
     ].join('\n');
   };
@@ -294,7 +302,7 @@ export function registerReadTools(env: ToolEnv) {
       const last = paragraphs[paragraphs.length - 1]!;
       const b = await seeBook(ctx, a.book_id);
       return [
-        `${quoted(b.title)}, ${plain(c.label) || `section ${c.index}`} (chapter ${c.index} of ${chapters.length}), paragraphs ${first.n}–${last.n} of ${c.paragraphs}`,
+        `${quoted(b.title)}, ${plain(c.label) || `section ${c.index}`} (${onlyPages(chapters) ? 'group of pages' : 'chapter'} ${c.index} of ${chapters.length}), paragraphs ${first.n}–${last.n} of ${c.paragraphs}`,
         `edition_id: ${idOf('edition', e.id)} · ${inApp(appLink.passage(ctx, e.id, first))}`,
         apart
           ? apartNote(apart)
@@ -304,8 +312,9 @@ export function registerReadTools(env: ToolEnv) {
         '',
         paragraphs
           .map(
-            (p) =>
-              `[${p.n}]${p.startMs !== undefined ? ` (${clock(p.startMs)})` : ''} ${p.text.trim()}`,
+            (p, i) =>
+              `[${p.n}]${p.startMs !== undefined ? ` (${clock(p.startMs)})` : ''}` +
+              `${pageOf(p.href) && p.href !== paragraphs[i - 1]?.href ? ` (page ${pageOf(p.href)})` : ''} ${p.text.trim()}`,
           )
           .join('\n\n'),
         '',
@@ -443,7 +452,7 @@ export function registerReadTools(env: ToolEnv) {
           const w = where.get(`${p.editionId} ${p.href} ${p.para}`);
           const f = furthest.get(p.bookId) ?? 0;
           out.push(
-            `- ${quoted(p.bookTitle)}, ${plain(p.chapterLabel ?? '') || 'untitled section'}${w ? ` (chapter ${w.chapter}, paragraph ${w.n})` : ''}${p.audioMs !== undefined ? ` at ${clock(p.audioMs)}` : ''}` +
+            `- ${quoted(p.bookTitle)}, ${plain(p.chapterLabel ?? '') || 'untitled section'}${w ? ` (${isPagesLabel(p.chapterLabel) ? 'group of pages' : 'chapter'} ${w.chapter}, paragraph ${w.n})` : ''}${p.audioMs !== undefined ? ` at ${clock(p.audioMs)}` : ''}` +
               `${apart.has(p.editionId) ? ` · from an ${apart.get(p.editionId)}` : w && f > 0 && past(w.at, f) ? ' · past the reader’s place' : ''}\n  ${plain(plainSnippet(p.snippet), 2000)}\n` +
               `  ${appLink.passage(ctx, p.editionId, { href: p.href, ...(w ? { text: w.text } : {}), ...(p.audioMs !== undefined ? { startMs: p.audioMs } : {}) })}\n` +
               `  book_id: ${idOf('book', p.bookId)} · edition_id: ${idOf('edition', p.editionId)}`,

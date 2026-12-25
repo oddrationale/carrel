@@ -101,7 +101,8 @@ export async function workFile(
     const rows = await ctx.sql<Paragraphs>`
       select spine_href as href, para, chapter_label as chapter, text
       from text_segments where edition_id = ${id}::uuid order by spine_index, para`;
-    out.paragraphs = rows.map((r) => ({ ...r }));
+    // (Narrating and read-along need an EPUB: a PDF's reader can't follow along, and its lines have no structure.)
+    out.paragraphs = e.format === 'pdf' ? [] : rows.map((r) => ({ ...r }));
     if (e.format === 'epub') await addStructure(ctx, id, out, out.paragraphs);
     return out;
   }

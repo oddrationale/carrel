@@ -14,6 +14,7 @@ import { deserialize } from 'node:v8';
 import { inQuotes } from '../lib/names.js';
 import type { EpubResult, ParagraphsDetail } from './epub.js';
 import type { PdfMeta } from './pdf.js';
+import type { PdfText, PdfTextProblem } from './pdf-text.js';
 import { TooBigError, type ZipLimits } from './zip.js';
 
 export { TooBigError };
@@ -26,7 +27,7 @@ export interface ParseLimits {
   ms: number;
   /** What it may hand back: the text of the largest books is some tens of MB */
   result: number;
-  /** Larger PDFs aren't read for their details, because all of the file has to be in memory */
+  /** Larger PDFs aren't read for their details or text, because all of the file has to be in memory */
   pdf: number;
   /** Of an EPUB; default ZIP_LIMITS */
   zip?: ZipLimits;
@@ -43,6 +44,7 @@ interface Results {
   epub: EpubResult;
   structure: Map<string, ParagraphsDetail>;
   pdf: PdfMeta;
+  pdfText: PdfText | { problem: PdfTextProblem };
 }
 export type ParseKind = keyof Results;
 export type ParseReply = { ok: unknown } | { error: string; tooBig: boolean };
@@ -216,8 +218,8 @@ export async function parseFile<K extends ParseKind>(
   file: string,
   limits: ParseLimits = PARSE_LIMITS,
 ): Promise<Results[K]> {
-  if (kind === 'pdf' && (await stat(file)).size > limits.pdf)
-    throw new TooBigError('The PDF is too big to read its details.');
+  if (kind.startsWith('pdf') && (await stat(file)).size > limits.pdf)
+    throw new TooBigError('The PDF is too big to read.');
   const turn = last.then(() => run(kind, file, limits));
   last = turn.catch(() => {});
   const reply = await turn;

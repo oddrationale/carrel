@@ -8,6 +8,7 @@ import {
 } from '@carrel/shared';
 import type { PersonCtx } from './context.js';
 import { editionInLibrary, inLibrary, partOfBook } from './access.js';
+import { isPagesLabel, pageOf } from '../lib/pdf-pages.js';
 import {
   listBooks,
   narrowedTo,
@@ -58,6 +59,13 @@ function bookScore({ sql }: PersonCtx, query: string, like: string) {
 }
 
 const likeQuery = (query: string) => `%${query.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+
+/** Where a passage is, for people: its chapter, and in a PDF its page. */
+function whereIs(chapter: string, href: string) {
+  const page = pageOf(href);
+  if (!page) return chapter;
+  return isPagesLabel(chapter) ? `Page ${page}` : `${chapter} · Page ${page}`;
+}
 
 /** Visibility for text and transcript hits, including the editions this viewer has hidden. */
 function passageVisible(ctx: PersonCtx, transcripts: boolean) {
@@ -210,7 +218,10 @@ export async function search(
 
   const like = likeQuery(query);
   const bookFilter = opts.bookId ? sql`and e.book_id = ${opts.bookId}::uuid` : sql``;
-  const visible = passageVisible(ctx, !!opts.transcripts);
+  // Inside one book and without transcripts, it's the Android app that asks, for the EPUB that is open. It would show
+  // a PDF's passages in it, where they lead nowhere.
+  const visible = sql`${passageVisible(ctx, !!opts.transcripts)}
+    ${opts.bookId && !opts.transcripts ? sql`and e.format <> 'pdf'` : sql``}`;
   const scope = scopeOf(ctx, opts);
   const passageOrder = opts.bookId
     ? sql`spine_index, para, edition_id, id`
@@ -297,7 +308,7 @@ export async function search(
       bookId: p.book_id,
       bookTitle: p.book_title,
       editionId: p.edition_id,
-      chapterLabel: p.chapter_label,
+      chapterLabel: whereIs(p.chapter_label, p.spine_href),
       href: p.spine_href,
       snippet: markSnippet(p.snippet),
       para: p.para,

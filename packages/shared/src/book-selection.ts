@@ -45,15 +45,14 @@ export function searchBooksHeading(shown: number, total: number) {
   return total > shown ? `Books · ${shown} of ${total}` : `Books · ${shown}`;
 }
 
-/** Wait for this shelf's membership, even when the list is still showing another shelf's result. */
-export function booksForShelf<T extends Pick<BookSummary, 'id'>>(
+/** Which of these are on a shelf. It waits for this shelf's books, also while the list still shows another's. */
+export function booksOnShelf<T extends Pick<BookSummary, 'id'>>(
   books: readonly T[],
   membership: { data?: readonly Pick<BookSummary, 'id'>[]; isPlaceholderData: boolean },
-  adding: boolean,
 ): T[] | undefined {
   if (membership.isPlaceholderData || !membership.data) return undefined;
   const existing = new Set(membership.data.map((book) => book.id));
-  return books.filter((book) => existing.has(book.id) !== adding);
+  return books.filter((book) => existing.has(book.id));
 }
 
 export function sharingSelection(books: BookSummary[], share: boolean) {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BOOKS_NOT_KNOWN, type BooksShared } from '@carrel/client';
+import { BOOKS_NOT_KNOWN, forShelf, newlyShared, notAdded, type BooksShared } from '@carrel/client';
 import { sharingWords } from '@carrel/shared';
 import { errorMessage, queryClient } from '../lib/api';
 import { plural } from '../lib/format';
@@ -22,6 +22,14 @@ import { ProgressBar, Spinner } from './ui';
 
 type Book = { id: string; title: string };
 
+export interface AskSharing {
+  books: Book[];
+  share: boolean;
+  note?: string;
+  /** They are shared to go on this shelf. `ready`: how many others go with them, which are shared already. */
+  shelf?: { name: string; ready: number; add: (ids: string[], shared: number) => void };
+}
+
 /**
  * Says what sharing one's books means, or stopping, before it happens; before sharing, it lists what everyone will see.
  * Then it does that, however many they are, and says how it went.
@@ -32,11 +40,9 @@ export function SharingDialog({
   onClose,
   onDone,
   note,
+  shelf,
   onChanged,
-}: {
-  books: Book[];
-  share: boolean;
-  note?: string;
+}: AskSharing & {
   onChanged?: (ids: string[]) => void;
   onClose: () => void;
   /** All of them are done. */
@@ -47,6 +53,8 @@ export function SharingDialog({
   const [all] = useState(books);
   const [running, setRunning] = useState(false);
   const [done, setDone] = useState<string[]>([]);
+  /** How many of them weren't shared before */
+  const [fresh, setFresh] = useState(0);
   const [now, setNow] = useState(0);
   const [result, setResult] = useState<BooksShared | null>(null);
   const [problem, setProblem] = useState<string>();
@@ -72,10 +80,17 @@ export function SharingDialog({
       title: (shown?.get(b.id) ?? agreed.current.get(b.id))?.title ?? b.title,
     }));
   const seen = shown && todo.flatMap((id) => shown.get(id) ?? []);
+  const { toShare, already } = forShelf(todo, shown ?? agreed.current);
   /** Those that will be sent: all of them, but for what the server says can't be shared. */
-  const sent = share ? all.filter((b) => seen?.some((s) => s.id === b.id && !s.cannot)) : all;
+  const sent = !share
+    ? all
+    : all.filter((b) =>
+        shelf ? toShare.includes(b.id) : seen?.some((s) => s.id === b.id && !s.cannot),
+      );
   const nothing = share && !!seen && !sent.length;
-  const words = sharingWords(titled(share && sent.length ? sent : all), share);
+  /** On a shelf: how many can go on it as it is now */
+  const ready = (shelf?.ready ?? 0) + done.length + already.length;
+  const words = sharingWords(titled(share && sent.length ? sent : all), share, shelf?.name);
   const total = running || result ? done.length + (result?.left.length ?? sent.length) : all.length;
 
   const gone = `${total === 1 ? 'This book is' : 'These books are'} no longer in your library.`;
@@ -90,8 +105,10 @@ export function SharingDialog({
       stopped: () => stop.current,
     });
     const every = [...done, ...r.done];
+    const shared = fresh + newlyShared(r);
     setRunning(false);
     setDone(every);
+    setFresh(shared);
     // It's something else by now: the list is read again and shown, before anything more.
     const changed = changedSince(r.error);
     setResult(changed ? null : r);
@@ -103,9 +120,16 @@ export function SharingDialog({
     if (r.left.length) return;
     const did = titled(all.filter((b) => every.includes(b.id)));
     onClose();
+    if (shelf && shelf.ready + every.length + already.length)
+      return shelf.add([...every, ...already], shared);
     if (did.length) say(sharingWords(did, share).done);
     else say(gone);
     onDone?.();
+  };
+
+  const cancel = () => {
+    onClose();
+    if (shelf && fresh) say(notAdded(fresh, shelf.name));
   };
 
   if (running && total > 1)
@@ -150,7 +174,7 @@ export function SharingDialog({
     return (
       <Dialog
         open
-        onClose={onClose}
+        onClose={cancel}
         title={
           result.unknown
             ? `Some books may not be ${what}`
@@ -159,7 +183,7 @@ export function SharingDialog({
         footer={
           <>
             <span className="flex-1" />
-            <button type="button" className="btn" onClick={onClose}>
+            <button type="button" className="btn" onClick={cancel}>
               Close
             </button>
             <AgreeButton
@@ -192,7 +216,7 @@ export function SharingDialog({
   return (
     <Dialog
       open
-      onClose={() => !running && onClose()}
+      onClose={() => !running && cancel()}
       title={nothing ? 'Nothing to share' : words.title}
       footer={
         <>
@@ -206,13 +230,26 @@ export function SharingDialog({
           <button
             type="button"
             className="btn"
-            onClick={onClose}
+            onClick={cancel}
             disabled={running}
             // (Sharing: the other button waits for the list.)
             data-autofocus={share || undefined}
           >
             {nothing ? 'Close' : 'Cancel'}
           </button>
+          {shelf && ready > 0 && (
+            <button
+              type="button"
+              className="btn"
+              disabled={running}
+              onClick={() => {
+                onClose();
+                shelf.add([...done, ...already], fresh);
+              }}
+            >
+              Add {ready} shared
+            </button>
+          )}
           {!nothing && (
             <AgreeButton
               className="btn btn-primary"

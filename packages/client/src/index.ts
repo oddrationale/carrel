@@ -141,7 +141,7 @@ export {
   lastPage,
 } from '@carrel/shared';
 export {
-  booksForShelf,
+  booksOnShelf,
   changeBookSelection,
   emptyBookSelection,
   searchBooksHeading,
@@ -793,4 +793,4 @@ export * from './overtaken.js';
 export * from './share-books.js';
 export * from './share-preview.js';
 export * from './who-sees.js';
-export { putOnShelf, sharedElsewhere, whyNotShelved } from './shelving.js';
+export { forShelf, newlyShared, notAdded, shelve } from './shelving.js';

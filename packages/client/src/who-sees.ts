@@ -151,34 +151,41 @@ export function createWhoSees(options: () => WhoSeesOptions) {
   };
 
   const agree = async (o: WhoSeesOptions, q: Asked) => {
-    const { problem: _, busy: __, ...rest } = q;
-    const { book, what, answers = [] } = q;
-    set({ ...rest, busy: true });
-    // What is done doesn't have to be asked again.
-    let left = q.ones;
+    const mine = ++turn;
+    const { book, ones, what, answers = [] } = q;
+    set({ book, ones, what, answers, busy: true });
+    let shown = 0;
+    let sent = false;
     try {
       const now = await send(o, book, async () => {
         let last;
-        for (const [i, one] of q.ones.entries()) {
+        for (const [i, one] of ones.entries()) {
           // (Showing a file changes the book, and with it the mark of the next.)
           const answer = i ? await askWhoWillSee(o.client, one, what) : answers[0];
           if (i && !sameShown(answer, answers[i])) throw new ChangedSince(LOOK_AGAIN);
+          sent = true;
           last = await changeWhoSees(o.client, one, what, answer?.mark);
-          left = left.slice(1);
+          sent = false;
+          shown++;
         }
         return last;
       });
-      close();
+      if (mine === turn) close();
       done(o, book, what, now, answers);
     } catch (e) {
-      // It's something else by now: asked again, as things are.
-      if (changedSince(e)) return void look(o, { book, ones: left, what, problem: LOOK_AGAIN });
-      // (What it would do now has to be asked anew, once it is known what it is now.)
-      if (!wasRefused(e)) {
-        close();
-        return o.say(NOT_KNOWN);
+      const unknown = sent && !wasRefused(e);
+      const problem =
+        (shown ? `Everyone can see ${shown} of the ${ones.length} files now. ` : '') +
+        (unknown ? NOT_KNOWN : changedSince(e) ? LOOK_AGAIN : message(e));
+      // They are on another page by now, or it has to be known first how it is now: there is nothing more to ask.
+      if (unknown || mine !== turn) {
+        if (mine === turn) close();
+        return o.say(problem);
       }
-      set({ ...rest, ones: left, answers: answers.slice(-left.length), problem: message(e) });
+      // What is done isn't asked again. If it's something else by now, the rest is asked again, as things are.
+      const left = { book, ones: ones.slice(shown), what, problem };
+      if (changedSince(e)) return void look(o, left);
+      set({ ...left, answers: answers.slice(shown) });
     }
   };
 
@@ -219,6 +226,8 @@ export function createWhoSees(options: () => WhoSeesOptions) {
       const { book, ones, what } = asked;
       await look(options(), { book, ones, what });
     },
+    /** They are on another page: what they agreed to goes on, and nothing more is asked about it. */
+    leave: close,
     /** Not while it is being done. */
     close: () => {
       if (asked && !asked.busy) close();

@@ -154,7 +154,7 @@ export const nobodyElseSees = ({ effects }: PreviewResponse): boolean =>
   (effects.operation === 'setEditionHidden' && (effects.seenBy === 'you' || effects.already)) ||
   (effects.operation === 'setEditionSharing' && effects.already);
 
-/** Whether it still shows the same file to the same people. (What comes along can be shown by now, with another file.) */
+/** Whether it still shows the same file of the same book to the same people. (What comes along can be shown by now, with another file.) */
 export const sameShown = (
   now: PreviewResponse | null | undefined,
   seen: PreviewResponse | null | undefined,
@@ -163,6 +163,7 @@ export const sameShown = (
   return (
     a?.operation === 'setEditionHidden' &&
     b?.operation === 'setEditionHidden' &&
+    a.book.id === b.book.id &&
     a.edition.title === b.edition.title &&
     a.seenBy === b.seenBy
   );

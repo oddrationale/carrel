@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ActivityIndicator, View } from 'react-native';
+import { usePathname } from 'expo-router';
 
 import { useInvalidateLibrary } from '@/api/queries';
 import { useSession } from '@/session/SessionProvider';
@@ -52,6 +53,9 @@ export function WhoSeesProvider({ children }: { children: ReactNode }) {
     };
   });
   const [who] = useState(() => createWhoSees(() => latest.current));
+  // (A link can open another page under the question.)
+  const path = usePathname();
+  useEffect(() => who.leave, [who, path]);
   const asked = useSyncExternalStore(who.subscribe, () => who.asked);
 
   const label = asked && EDITION_SHARING[asked.what].label;

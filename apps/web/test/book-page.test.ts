@@ -411,11 +411,25 @@ test('merging shows both books and waits for a yes', async () => {
     const share = page.getByRole('dialog', { name: 'Show this to everyone?' });
     await share.getByText('Everyone who sees the book will be able to').waitFor();
     expect(sent).toHaveLength(1);
+    // Once they are on another page, nothing more is asked, whatever comes of it.
+    let refuse = () => {};
+    const sharing = new Promise<void>((resolve) => {
+      void page.route(`**/editions/${id(70)}/hiding`, async (r) => {
+        expect(r.request().headers()['carrel-agreed']).toBe('mark-everyone');
+        resolve();
+        await new Promise<void>((done) => (refuse = done));
+        await answer(r, { status: 409, json: { error: { code: 'changed', message: '' } } });
+      });
+    });
     await share.getByRole('button', { name: 'Show to everyone' }).click();
-    await page.getByText('Everyone can see it now.').waitFor();
-    expect(sent.slice(1)).toMatchObject([
-      { path: `/api/v1/editions/${id(70)}/hiding`, agreed: 'mark-everyone' },
-    ]);
+    await sharing;
+    await page.keyboard.press('Escape');
+    await share.waitFor();
+    await page.evaluate(() => history.pushState({}, '', '/settings/none'));
+    await share.waitFor({ state: 'detached' });
+    refuse();
+    await page.getByText('This changed while it was open. Check it again.').waitFor();
+    expect(await page.getByRole('dialog').count()).toBe(0);
   } finally {
     await close();
   }

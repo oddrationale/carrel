@@ -39,7 +39,7 @@ export function WhoSeesProvider({ children }: { children: ReactNode }) {
   );
   // (A question about one book doesn't follow to another page.)
   const path = useLocation({ select: (l) => l.pathname });
-  useEffect(() => who.close, [who, path]);
+  useEffect(() => who.leave, [who, path]);
   const asked = useSyncExternalStore(who.subscribe, () => who.asked);
   const words = asked && askedWords(asked);
   const label = asked && EDITION_SHARING[asked.what].label;

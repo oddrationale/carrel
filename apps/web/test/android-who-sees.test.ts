@@ -577,27 +577,33 @@ describe('changing who sees something', () => {
     const server = () => {
       const shown: string[] = [];
       const titles: Record<string, string> = {};
-      const refused = new Set<string>();
-      const previewChange = async ({ input: { id } }: { input: { id: string } }) => ({
-        ask: true,
-        mark: `${id} after ${shown.length}`,
-        effects: {
-          operation: 'setEditionHidden' as const,
-          book: { title: 'Emma', authors: [] },
-          edition: { id, title: titles[id] ?? id },
-          hidden: false,
-          already: false,
-          seenBy: 'everyone' as const,
-          undo: { how: 'opposite' as const },
-        },
-      });
+      const fails: Record<string, Error> = {};
+      /** (In another shared book.) */
+      const moved = new Set<string>();
+      const previewChange = async ({ input: { id } }: { input: { id: string } }) => {
+        const lost = fails[`look at ${id}`];
+        if (lost) throw lost;
+        return {
+          ask: true,
+          mark: `${id} after ${shown.length}`,
+          effects: {
+            operation: 'setEditionHidden' as const,
+            book: { id: moved.has(id) ? 'c' : 'b', title: 'Emma', authors: [] },
+            edition: { id, title: titles[id] ?? id },
+            hidden: false,
+            already: false,
+            seenBy: 'everyone' as const,
+            undo: { how: 'opposite' as const },
+          },
+        };
+      };
       const hideEdition = async (id: string, _hidden: boolean, mark?: string) => {
-        if (refused.has(id)) throw new ApiError(400, 'bad_request', 'Not now.');
+        if (fails[id]) throw fails[id];
         if (mark !== `${id} after ${shown.length}`) throw new ApiError(409, 'changed', '');
         shown.push(id);
         return { id };
       };
-      return { shown, titles, refused, ...make({ previewChange, hideEdition }) };
+      return { shown, titles, fails, moved, ...make({ previewChange, hideEdition }) };
     };
 
     it('asks once, naming each, and shows them all', async () => {
@@ -618,21 +624,64 @@ describe('changing who sees something', () => {
       expect(t.messages).toEqual(['Everyone can see them now.']);
     });
 
+    const SOME = 'Everyone can see 1 of the 2 files now.';
+
     it('stops at one that isn’t what was agreed to, or is refused, and asks about the rest', async () => {
       const t = server();
       await t.who.change(two, files, 'show');
       t.titles.other = 'Another one';
       await t.who.yes();
       await vi.waitFor(() => expect(t.who.asked?.answers).toHaveLength(1));
-      expect(t.who.asked).toMatchObject({ ones: [other], problem: LOOK_AGAIN });
+      expect(t.who.asked).toMatchObject({ ones: [other], problem: `${SOME} ${LOOK_AGAIN}` });
       expect(t.shown).toEqual(['one']);
-      t.refused.add('other');
+      t.fails.other = new ApiError(400, 'bad_request', 'Not now.');
       await t.who.yes();
       expect(t.who.asked).toMatchObject({ ones: [other], problem: 'Not now.' });
-      t.refused.clear();
+      delete t.fails.other;
       await t.who.yes();
       expect(t.shown).toEqual(['one', 'other']);
       expect(t.messages).toEqual(['Everyone can see it now.']);
     });
+
+    it('says what others see when the rest fails, and that it isn’t known only when it was sent', async () => {
+      const lost = server();
+      await lost.who.change(two, files, 'show');
+      lost.fails['look at other'] = offline();
+      await lost.who.yes();
+      expect(lost.who.asked).toMatchObject({ ones: [other], answers: [{ mark: 'other after 0' }] });
+      expect(lost.who.asked!.problem).toMatch(new RegExp(`^${SOME} Can’t reach the server`));
+
+      const sent = server();
+      await sent.who.change(two, files, 'show');
+      sent.fails.other = offline();
+      await sent.who.yes();
+      expect(sent.who.asked).toBeNull();
+      expect(sent.messages).toEqual([`${SOME} ${NOT_KNOWN}`]);
+    });
+
+    it.each(['changed', 'refused', 'done'] as const)(
+      'asks nothing more once they are on another page: %s',
+      async (end) => {
+        const t = server();
+        await t.who.change(two, files, 'show');
+        if (end === 'changed') t.moved.add('other');
+        if (end === 'refused') t.fails.other = new ApiError(400, 'bad_request', 'Not now.');
+        const going = t.who.yes();
+        t.who.close();
+        expect(t.who.asked?.busy).toBe(true);
+        t.who.leave();
+        expect(t.who.asked).toBeNull();
+        await going;
+        await new Promise((r) => setTimeout(r));
+        expect(t.who.asked).toBeNull();
+        expect(t.messages).toEqual([
+          {
+            changed: `${SOME} ${LOOK_AGAIN}`,
+            refused: `${SOME} Not now.`,
+            done: 'Everyone can see them now.',
+          }[end],
+        ]);
+      },
+    );
   });
 });

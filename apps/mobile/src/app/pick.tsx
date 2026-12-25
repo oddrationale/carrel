@@ -1,4 +1,4 @@
-import { matchesBook, type BookSummary } from '@carrel/client';
+import { matchesBook, movedSharing, type BookSummary } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
@@ -14,7 +14,6 @@ import { stopPlayback, useNowPlaying } from '@/audio/nowPlaying';
 import { useAllBooks, useBook, useCoverSource, useInvalidateLibrary } from '@/api/queries';
 import { Button } from '@/components/Button';
 import { Cover } from '@/components/Cover';
-import { useMovedSharing } from '@/components/MovedSharing';
 import { TopBar } from '@/components/Screen';
 import { SearchField } from '@/components/SearchField';
 import { Sheet } from '@/components/Sheet';
@@ -41,7 +40,8 @@ export default function PickScreen() {
   const [q, setQ] = useState('');
   const [target, setTarget] = useState<BookSummary | null>(null);
   const [busy, setBusy] = useState(false);
-  const moved = useMovedSharing(book ? [book] : [], target);
+  // (What moves into a shared book stays private, but not on a server below level 22.)
+  const sharing = book && target && movedSharing([book], target, (client.serverLevel() ?? 22) < 22);
 
   const sections = useMemo(() => {
     const found = (all.data ?? []).filter((b) => b.id !== id && matchesBook(b, q));
@@ -60,11 +60,7 @@ export default function PickScreen() {
     try {
       if (np.book?.bookId === id) await stopPlayback();
       await phone.howSure.change([into.id, id], () =>
-        client.moveIntoBook(into.id, {
-          bookIds: [id],
-          as,
-          ...(moved.share ? { share: true } : {}),
-        }),
+        client.moveIntoBook(into.id, { bookIds: [id], as }),
       );
       setTarget(null);
       // The page underneath is of a book that isn't one any more.
@@ -171,7 +167,11 @@ export default function PickScreen() {
           disabled={busy}
           onPress={() => target && void moveInto(target, 'full')}
         />
-        {target && moved.line ? <View className="px-6 pt-3">{moved.line}</View> : null}
+        {sharing ? (
+          <Text variant="caption" className="px-6 pt-3">
+            {sharing}
+          </Text>
+        ) : null}
         {busy ? <ActivityIndicator className="pt-2" /> : null}
       </Sheet>
     </View>

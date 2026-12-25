@@ -554,7 +554,7 @@ test('taking the last file others can open out of a shared book offers to stop s
   }
 }, 30_000);
 
-test('a question about one book, and its tick, don’t follow to another one', async () => {
+test('a question about one book doesn’t follow to another one', async () => {
   const { page, close } = await open(`/books/${id(10)}`, {
     shown: { ...book, shared: false, editions: book.editions.slice(0, 2) },
   });
@@ -582,13 +582,7 @@ test('a question about one book, and its tick, don’t follow to another one', a
     await page.getByRole('button', { name: 'More actions' }).click();
     await page.getByRole('menuitem', { name: /Move into another book/ }).click();
     await page.getByTestId('book-picker').getByText('Shared atlas').click();
-    const box = page.getByRole('checkbox', { name: /Share with everyone/ });
-    await box.check();
-    // Another book to move it into: nothing was ticked for that one.
-    await page.getByRole('button', { name: 'Choose another' }).click();
-    await page.getByTestId('book-picker').getByText('Shared atlas').click();
-    expect(await box.isChecked()).toBe(false);
-    await box.check();
+    await page.getByText('Only you will see the files from “Private maps”.').waitFor();
     await page.goBack();
     await page.getByRole('heading', { name: book.title, exact: true }).waitFor();
     expect(await page.getByRole('dialog').count()).toBe(0);

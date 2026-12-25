@@ -32,6 +32,7 @@ import {
   fileLabel,
   isAiMade,
   isReadableDerived,
+  movedSharing,
   ONLY_YOU,
   openable,
   readEdition,
@@ -66,7 +67,6 @@ import { SharedMark } from '../components/SharedMark';
 import { WhoSees } from '../components/WhoSees';
 import { useWhoSees } from '../components/WhoSeesDialog';
 import { libraryHomeOptions } from '../lib/library-queries';
-import { MovedSharing } from '../components/MovedSharing';
 import { ShelfNameDialog } from './library';
 import { goesPast } from './notes';
 
@@ -670,18 +670,13 @@ function StudyRow({
 function MoveIntoDialog({ book, onClose }: { book: BookDetail; onClose: () => void }) {
   const [into, setInto] = useState<BookSummary | null>(null);
   const [as, setAs] = useState<'companion' | 'full'>('companion');
-  const [share, setShare] = useState(false);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const say = useSnack();
   const move = useMutation({
     mutationFn: (target: BookSummary) =>
       howSure.change([target.id, book.id], () =>
-        api.moveIntoBook(target.id, {
-          bookIds: [book.id],
-          as,
-          ...(target.shared && share ? { share } : {}),
-        }),
+        api.moveIntoBook(target.id, { bookIds: [book.id], as }),
       ),
     onSuccess: async (_b, target) => {
       if (audio.getSnapshot().book?.id === book.id) audio.close();
@@ -711,11 +706,7 @@ function MoveIntoDialog({ book, onClose }: { book: BookDetail; onClose: () => vo
       title={`Move into “${into.title}”?`}
       footer={
         <>
-          <button
-            type="button"
-            className="btn btn-text"
-            onClick={() => (setInto(null), setShare(false))}
-          >
+          <button type="button" className="btn btn-text" onClick={() => setInto(null)}>
             Choose another
           </button>
           <span className="flex-1" />
@@ -753,8 +744,8 @@ function MoveIntoDialog({ book, onClose }: { book: BookDetail; onClose: () => vo
           </label>
         ))}
       </fieldset>
-      <p className="mt-4 text-caption empty:hidden">
-        <MovedSharing from={[book]} into={into} share={share} onShare={setShare} />
+      <p className="mt-4 text-caption empty:hidden" data-testid="moved-sharing">
+        {movedSharing([book], into)}
       </p>
     </Dialog>
   );

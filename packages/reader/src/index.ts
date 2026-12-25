@@ -398,6 +398,26 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
 
   // ---- per-section wiring --------------------------------------------------------------
 
+  /** The last turn or scroll that is animated. Until it has ended, foliate ignores a jump or takes it along. */
+  let moving: Promise<unknown> | undefined;
+  const jumpAfterMoves = (r: FoliateView['renderer']) => {
+    for (const way of ['next', 'prev'] as const) {
+      const turn = r[way].bind(r);
+      r[way] = (distance) => (moving = turn(distance));
+    }
+    // (The end of a swipe. It has ended when it is reported.)
+    const snap = r.snap.bind(r);
+    r.snap = (vx, vy) => {
+      moving = new Promise((done) => r.addEventListener('relocate', done, { once: true }));
+      snap(vx, vy);
+    };
+    const goTo = r.goTo.bind(r);
+    r.goTo = async (target) => {
+      await moving;
+      return goTo(target);
+    };
+  };
+
   let turning = false;
   let nextTurn: 1 | -1 | 0 = 0;
   /** Paginated: turn one page. A turn asked for while one is animating follows it, unless they go elsewhere. */
@@ -761,6 +781,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       r.setAttribute('flow', flow);
       r.setAttribute('gap', '0%');
       r.setAttribute('animated', '');
+      jumpAfterMoves(r);
     }
     applyLayout();
     applyStyles();
@@ -916,6 +937,9 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   };
   const goToNow = async (target: ReaderLocator | string, goOpts?: GoToOptions) => {
     if (!book) return;
+    // (First, because a turn still reports where it ends.)
+    nextTurn = 0;
+    await moving;
     clearPlace();
     userMoved();
     let nav: string | number | { fraction: number } | null = null;

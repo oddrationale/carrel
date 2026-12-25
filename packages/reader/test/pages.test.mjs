@@ -4,14 +4,14 @@
 //
 // Checks: opening with ?flow=paginated; taps at the edges, keys, swipes and the wheel turn exactly one
 // page and a tap in the middle is a tap; every page holds whole lines inside its margins; pages run on
-// into the next chapter and back to the end of the one before; switching to scrolling and back keeps the
+// into the next chapter and back to the end of the one before; a jump during a turn arrives; switching to scrolling and back keeps the
 // place; two pages side by side on a wide screen. Screenshots: data/reader-shots/pg-*.png.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { shotsDir, step } from './harness.mjs';
 import { main } from './pages-setup.mjs';
 
-void main(async ({ page, msgs, waitFor, move, settle, info, last, at, taps, chapter }) => {
+void main(async ({ page, msgs, waitFor, send, move, settle, info, last, at, taps, chapter }) => {
   step('opens in pages');
   let p = await info();
   const ch1 = p.section;
@@ -129,15 +129,40 @@ void main(async ({ page, msgs, waitFor, move, settle, info, last, at, taps, chap
   await settle(500);
   assert.equal((await last()).moved, true);
 
-  step('scrolling and back keeps the place');
+  step('a jump while a page still turns lands where it goes');
   await move({ type: 'goTo', fraction: 0.4 });
-  const there = await last();
+  const target = (await last()).locator.cfi;
+  const there = await info();
+  assert.ok(there.section !== ch1 && there.page > 1, 'inside another chapter');
+  const right = () => page.mouse.click(370, 420);
+  const turns = {
+    'a tap': right,
+    'two taps': () => right().then(right),
+    'a swipe': () => swipe(320, 80),
+  };
+  for (const [what, turn] of Object.entries(turns)) {
+    await move({ type: 'goTo', href: chapter(1) });
+    await turn();
+    await send({ type: 'goTo', cfi: target });
+    await at(there.section, there.page, `the jump after ${what}`);
+    await settle(700);
+    const now = await info();
+    assert.deepEqual(
+      [now.section, now.page],
+      [there.section, there.page],
+      `${what} doesn’t follow`,
+    );
+    assert.equal((await last()).locator.cfi, target);
+  }
+
+  step('scrolling and back keeps the place');
+  const place = await last();
   await move({ type: 'setFlow', flow: 'scrolled' });
   assert.equal((await info()).scrolled, true);
-  assert.ok(Math.abs((await last()).fraction - there.fraction) < 0.02, 'same place, scrolling');
+  assert.ok(Math.abs((await last()).fraction - place.fraction) < 0.02, 'same place, scrolling');
   await move({ type: 'setFlow', flow: 'paginated' });
   assert.equal((await info()).scrolled, false);
-  assert.ok(Math.abs((await last()).fraction - there.fraction) < 0.02, 'same place, in pages');
+  assert.ok(Math.abs((await last()).fraction - place.fraction) < 0.02, 'same place, in pages');
 
   step('two pages side by side on a wide screen');
   await page.setViewportSize({ width: 1500, height: 900 });

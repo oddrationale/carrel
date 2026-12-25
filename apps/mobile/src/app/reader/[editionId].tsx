@@ -46,6 +46,7 @@ import {
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
+import { useReadingAwake } from '@/lib/awake';
 import { percent, plural } from '@/lib/format';
 import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
@@ -338,6 +339,7 @@ export default function ReaderScreen() {
 
   const ra = useReadAlong({ book: book.data, ebookEditionId: editionId, send, ready });
   const playerState = usePlayerState();
+  const touched = useReadingAwake(ra.on && (playerState.playing || playerState.waiting));
   const autoStarted = useRef(false);
   useEffect(() => {
     if (!params.readAlong || autoStarted.current || !ready || !ra.available) return;
@@ -483,6 +485,8 @@ export default function ReaderScreen() {
         );
       return;
     }
+    // A page turn or scroll that no touch on this screen made (a key of a keyboard, for one).
+    if (msg.type === 'relocate' || msg.type === 'move') touched();
     newest.current = placeAfter(newest.current, msg);
     if (ra.onMessage(msg)) return;
     switch (msg.type) {
@@ -557,7 +561,8 @@ export default function ReaderScreen() {
   const currentHref = loc?.locator.href?.split('#')[0];
 
   return (
-    <View style={{ flex: 1, backgroundColor: pal.bg }}>
+    // (Touches on the page come by here too.)
+    <View style={{ flex: 1, backgroundColor: pal.bg }} onTouchStart={touched}>
       <StatusBar style={prefs.theme === 'dark' ? 'light' : 'dark'} hidden={!showChrome} />
       {overlay ? <View style={{ height: topInset }} /> : null}
       {showChrome ? (

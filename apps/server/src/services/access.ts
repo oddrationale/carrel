@@ -33,6 +33,7 @@ import {
   decks,
   derivedItems,
   editions,
+  marks,
   needsLook,
   progress,
   READ_ALONG,
@@ -76,6 +77,7 @@ const mine = {
   /** Of the shared library's shelves. */
   madeShelf: isViewer(shelves.madeBy),
   place: isViewer(progress.userId),
+  mark: isViewer(marks.userId),
   setting: isViewer(userSettings.userId),
   choice: isViewer(userBooks.userId),
   needsLook: isViewer(needsLook.userId),
@@ -310,6 +312,8 @@ const fitsShelf = (ctx: Ctx, s: string, b: string): Condition =>
 
 /** Places `p`. */
 export const ownPlace = (ctx: Ctx, p: string): Condition => mine.place(ctx, p);
+/** Marks `m`, even while the edition is hidden. */
+export const ownMark = (ctx: PersonCtx, m: string): Condition => mine.mark(ctx, m);
 /** Decks `d`. Everyone has their own of a book, with the cards they made. */
 export const ownDeck = (ctx: Ctx, d: string): Condition => mine.deck(ctx, d);
 /** Cards `c`: those of one's own deck. It says nothing about whether they still see its book. */

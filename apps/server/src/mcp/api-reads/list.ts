@@ -82,6 +82,18 @@ export const OPERATIONS: Record<string, Listed> = {
       'items.progress.updatedAt': 'value',
     },
   },
+  listBookmarks: {
+    gives: 'The user’s bookmarks in books they can open',
+    words: 'bookmarks marked saved page chapter reading listening',
+    takes: {},
+    shows: {
+      'items.editionId': 'edition',
+      'items.name': 'text',
+      'items.label': 'text',
+      'items.fraction': 'value',
+      'items.createdAt': 'value',
+    },
+  },
   getReadingProgress: {
     gives: 'When the user last read or listened to an edition',
     words: 'progress place history date time recently',
@@ -263,6 +275,8 @@ export const OPERATIONS: Record<string, Listed> = {
   updateEdition: 'changes',
   deleteEdition: 'changes',
   saveReadingProgress: 'changes',
+  saveBookmark: 'changes',
+  deleteBookmark: 'changes',
   saveView: 'changes',
   renameView: 'changes',
   deleteView: 'changes',

@@ -1171,6 +1171,27 @@ export const PutProgressRequest = z.object({
   device: z.string().max(200).optional(),
 });
 
+export const Bookmark = z.object({
+  id: z.uuid(),
+  editionId: z.uuid(),
+  locator: Locator.extend({
+    editionId: z.uuid(),
+    cfi: z.string().max(10_000).optional(),
+    href: z.string().max(10_000).optional(),
+  }),
+  fraction: z.number().min(0).max(1),
+  label: z.string().max(500),
+  name: z.string().max(500).nullable(),
+  createdAt: z.iso.datetime(),
+  changedAt: z.iso.datetime(),
+});
+export const BookmarkList = z.object({ items: z.array(Bookmark) });
+export type BookmarkList = z.infer<typeof BookmarkList>;
+export const BookmarkPerson = z.object({ userId: z.uuid().toLowerCase() });
+export const PutBookmarkRequest = Bookmark.omit({ id: true }).extend(BookmarkPerson.shape);
+export type Bookmark = z.infer<typeof Bookmark>;
+export type PutBookmarkRequest = z.infer<typeof PutBookmarkRequest>;
+
 export const SearchQuery = z.object({
   q: z.string().min(1).max(500),
   bookId: z.string().optional(),

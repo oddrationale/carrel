@@ -176,6 +176,13 @@
       "when": 1798204160338,
       "tag": "0024_problem_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798239990812,
+      "tag": "0025_bookmarks",
+      "breakpoints": true
     }
   ]
 }

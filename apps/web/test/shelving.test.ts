@@ -344,6 +344,63 @@ test('a book that changed while the question was open is shown again first', asy
   }
 }, 30_000);
 
+test('one that is shared by now goes on without being shared or counted again', async () => {
+  const { page, sent, close } = await open(`/?add=${OURS}`, PHONE, BOOKS, [], (bookId) =>
+    bookId === anchors!.id ? { already: true } : {},
+  );
+  try {
+    const ask = await askToShare(page, 'Anchors', 'Currents');
+    await ask.getByRole('heading', { name: 'Share “Currents”?' }).waitFor();
+    await ask.getByRole('button', { name: 'Add 1 shared' }).waitFor();
+    await ask.getByRole('button', { name: 'Share and add' }).click();
+    await page.getByText('Added to Family reads. Shared 1 book.').waitFor();
+    expect(sent.map((s) => s.body.bookIds)).toEqual([[currents!.id], [currents!.id, anchors!.id]]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('when the one to share is gone by then, the others still go on the shelf', async () => {
+  const { page, sent, close } = await open(`/?add=${OURS}`);
+  try {
+    await page.route('**/books/sharing', (r) =>
+      answer(r, { status: 404, json: { error: { code: 'not_found', message: 'Gone.' } } }),
+    );
+    const ask = await askToShare(page, 'Anchors', 'Driftwood');
+    await ask.getByRole('button', { name: 'Share and add' }).click();
+    await page.getByText('Added to Family reads.', { exact: true }).waitFor();
+    expect(sent).toEqual([{ to: OURS, body: { bookIds: [driftwood!.id] } }]);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('whoever stops after some were shared hears that those are not on the shelf', async () => {
+  let take = 'one';
+  const { page, sent, close } = await open(`/?add=${OURS}`, PHONE, BOOKS, [], (bookId) =>
+    bookId === currents!.id ? { fingerprint: take } : {},
+  );
+  try {
+    // They go one by one, and the second changes after the first is shared.
+    await page.route('**/books/sharing', (r) => {
+      if (r.request().postDataJSON().bookIds.length > 1)
+        return answer(r, { status: 404, json: { error: { code: 'not_found', message: 'Gone.' } } });
+      take = 'two';
+      return r.fallback();
+    });
+    const ask = await askToShare(page, 'Anchors', 'Currents');
+    await ask.getByRole('button', { name: 'Share and add' }).click();
+    await ask.getByRole('alert').getByText('This changed while it was open').waitFor();
+    // The one that is shared can still go on alone.
+    await ask.getByRole('button', { name: 'Add 1 shared' }).waitFor();
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByText('Shared 1 book, but didn’t add to Family reads.').waitFor();
+    expect(sent.map((s) => s.to)).toEqual(['sharing']);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
 test('when the shelf fails after sharing, it says so, and the shelf alone is tried again', async () => {
   const { page, sent, close } = await open(`/?add=${OURS}`, PHONE);
   try {

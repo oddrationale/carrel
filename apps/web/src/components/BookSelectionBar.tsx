@@ -93,10 +93,10 @@ function ActiveBar({
   function shelve(shelf: Shelf) {
     const own = shelf.shared ? picked.filter((b) => !b.shared) : [];
     const ready = picked.filter((b) => !own.includes(b)).map((b) => b.id);
-    const add = (shared: string[]) => void put(shelf, [...ready, ...shared], shared.length);
+    const add = (ids: string[], shared: number) => void put(shelf, [...ready, ...ids], shared);
     if (own.length)
       setAsk({ share: true, books: own, shelf: { name: shelf.name, ready: ready.length, add } });
-    else add([]);
+    else add([], 0);
   }
   async function put(shelf: Shelf, ids: string[], shared: number) {
     setSaving(true);

@@ -1,4 +1,4 @@
-import { ApiError, shelve } from '@carrel/client';
+import { ApiError, forShelf, newlyShared, shelve, type SharingBook } from '@carrel/client';
 import { SHELF_ADD_MAX } from '@carrel/shared';
 import { expect, it, vi } from 'vite-plus/test';
 
@@ -52,4 +52,22 @@ it('says which have gone, and what was shared before it failed', async () => {
     text: 'Shared 1 book, but can’t add to the shelf. 1 book is no longer in your library. Try again to add the others.',
     gone: ['breakers'],
   });
+});
+
+it('shares nothing for a shelf before the server has said what others will see', () => {
+  const says = (id: string, over: object = {}) => [id, { id, already: false, ...over }] as const;
+  const shown = new Map([
+    says('own'),
+    says('shared', { already: true }),
+    says('empty', { cannot: 'no_files' }),
+  ]) as unknown as Map<string, SharingBook>;
+  const ids = ['own', 'shared', 'empty', 'gone'];
+  expect(forShelf(ids, shown)).toEqual({ toShare: ['own'], already: ['shared'] });
+  // Still asked, and from a server that is too old to say.
+  for (const nothing of [undefined, null])
+    expect(forShelf(ids, nothing)).toEqual({ toShare: [], already: [] });
+});
+
+it('doesn’t count those as shared that were shared before', () => {
+  expect(newlyShared({ done: ['anchors', 'breakers'], already: ['breakers'] })).toBe(1);
 });

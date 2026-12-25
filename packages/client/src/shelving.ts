@@ -1,6 +1,8 @@
 import { SHELF_ADD_MAX } from '@carrel/shared';
 import { loadBookPages } from './book-pages.js';
 import { ApiError, type CarrelClient } from './index.js';
+import type { BooksShared } from './share-books.js';
+import type { SharingBook } from './share-preview.js';
 
 const books = (n: number) => (n === 1 ? '1 book' : `${n} books`);
 
@@ -89,3 +91,26 @@ export async function shelve(
     return { done: false, text: [...so, text].filter(Boolean).join(' '), gone };
   }
 }
+
+/**
+ * Of books that are to go on a shared shelf: those to be shared first, and those that are shared already. None are to
+ * be shared until the server has said what others will see. An older one never can (`null`).
+ */
+export function forShelf(
+  bookIds: string[],
+  shown: ReadonlyMap<string, SharingBook> | null | undefined,
+): { toShare: string[]; already: string[] } {
+  const isAlready = (id: string) => !!shown?.get(id)?.already;
+  return {
+    toShare: bookIds.filter((id) => shown?.has(id) && !isAlready(id) && !shown.get(id)!.cannot),
+    already: bookIds.filter(isAlready),
+  };
+}
+
+/** How many weren't shared before, from somewhere else. */
+export const newlyShared = ({ done, already }: Pick<BooksShared, 'done' | 'already'>): number =>
+  done.filter((id) => !already.includes(id)).length;
+
+/** After someone shared books for a shelf, and then left it at that. */
+export const notAdded = (shared: number, shelf: string): string =>
+  `Shared ${books(shared)}, but didn’t add to ${shelf}.`;

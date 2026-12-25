@@ -4,6 +4,9 @@ import {
   BOOKS_NOT_KNOWN,
   CHANGED_SINCE,
   changedSince,
+  forShelf,
+  newlyShared,
+  notAdded,
   shareBooks,
   sharingWords,
   type BooksShared,
@@ -29,7 +32,7 @@ export interface AskSharing {
   share: boolean;
   note?: string;
   /** They are shared to go on this shelf. `ready`: how many others go with them, which are shared already. */
-  shelf?: { name: string; ready: number; add: (shared: string[]) => void };
+  shelf?: { name: string; ready: number; add: (ids: string[], shared: number) => void };
 }
 
 /** Without an answer from the server, what the phone says about it (“fetch failed: …”) helps nobody. */
@@ -62,6 +65,8 @@ export function SharingSheet({
   const [running, setRunning] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [done, setDone] = useState<string[]>([]);
+  /** How many of them weren't shared before */
+  const [fresh, setFresh] = useState(0);
   const [now, setNow] = useState(0);
   const [result, setResult] = useState<BooksShared | null>(null);
   /** What others would see of each book. `null`: the server is from before it could say. Not there while it's asked. */
@@ -75,6 +80,7 @@ export function SharingSheet({
   if (ask && ask !== kept) {
     setKept(ask);
     setDone([]);
+    setFresh(0);
     setResult(null);
     setShown(undefined);
     setLookError(undefined);
@@ -99,10 +105,19 @@ export function SharingSheet({
   const { books, share, shelf } = kept;
   const todo = books.filter((b) => !done.includes(b.id));
   const seen = shown ? todo.flatMap((b) => shown.get(b.id) ?? []) : undefined;
+  const { toShare, already } = forShelf(
+    todo.map((b) => b.id),
+    shown,
+  );
   /** Those that will be sent: all of them, but for what the server says can't be shared. */
-  const sent =
-    share && seen ? todo.filter((b) => shown?.has(b.id) && !shown.get(b.id)!.cannot) : todo;
-  const nothing = share && !!seen && !sent.length;
+  const sent = shelf
+    ? todo.filter((b) => toShare.includes(b.id))
+    : share && seen
+      ? todo.filter((b) => shown?.has(b.id) && !shown.get(b.id)!.cannot)
+      : todo;
+  const nothing = share && shown !== undefined && !sent.length;
+  /** On a shelf: how many can go on it as it is now */
+  const ready = (shelf?.ready ?? 0) + done.length + already.length;
   /** By the title it has now, which may not be the one it had when this was opened. */
   const titled = (some: AskSharing['books']) =>
     some.map((b) => ({ ...b, title: shown?.get(b.id)?.title ?? b.title }));
@@ -124,10 +139,12 @@ export function SharingSheet({
       stopped: () => stop.current,
     });
     const every = [...done, ...r.done];
+    const shared = fresh + newlyShared(r);
     // It's something else by now: the list is read again and shown, before anything more.
     const changed = changedSince(r.error);
     setRunning(false);
     setDone(every);
+    setFresh(shared);
     setResult(changed ? null : r);
     if (r.done.length) onChanged?.(r.done);
     void invalidate();
@@ -138,7 +155,8 @@ export function SharingSheet({
     if (r.left.length) return;
     const did = titled(books.filter((b) => every.includes(b.id)));
     onClose();
-    if (shelf && did.length) return shelf.add(every);
+    if (shelf && shelf.ready + every.length + already.length)
+      return shelf.add([...every, ...already], shared);
     snack.show(
       did.length
         ? sharingWords(did, share).done
@@ -147,6 +165,13 @@ export function SharingSheet({
           : 'These books are no longer in your library.',
     );
     onDone?.();
+  };
+
+  const cancel = () => {
+    if (running) return;
+    turn.current += 1;
+    onClose();
+    if (shelf && fresh) snack.show(notAdded(fresh, shelf.name));
   };
 
   const many = total > 1;
@@ -175,11 +200,7 @@ export function SharingSheet({
   return (
     <Sheet
       visible={!!ask}
-      onClose={() => {
-        if (running) return;
-        turn.current += 1;
-        onClose();
-      }}
+      onClose={cancel}
       closeButton={false}
       scroll
       title={
@@ -209,16 +230,16 @@ export function SharingSheet({
               <Button
                 label={left.length || nothing ? 'Close' : 'Cancel'}
                 disabled={running}
-                onPress={onClose}
+                onPress={cancel}
               />
-              {shelf?.ready && !left.length ? (
+              {shelf && ready > 0 && !left.length ? (
                 <Button
-                  label={`Add ${shelf.ready} shared`}
+                  label={`Add ${ready} shared`}
                   disabled={running}
                   onPress={() => {
                     turn.current += 1;
                     onClose();
-                    shelf.add([]);
+                    shelf.add([...done, ...already], fresh);
                   }}
                 />
               ) : null}
@@ -281,6 +302,8 @@ export function SharingSheet({
                 ? 'Already shared.'
                 : `${total === 1 ? 'This book is' : 'These books are'} no longer in your library.`}
             </Text>
+          ) : shelf && shown === null ? (
+            <Text>Update your Carrel server to share from here.</Text>
           ) : lookError !== undefined ? (
             <Text tone="danger" accessibilityRole="alert">
               {message(lookError)}

@@ -1,4 +1,4 @@
-import { createReview, GRADES, reviewWords } from '@carrel/client';
+import { createReview, GRADES, messageOf, reviewWords, undeleteCard } from '@carrel/client';
 import { uuid } from 'expo';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -218,14 +218,7 @@ export default function ReviewScreen() {
               snack.show('Card deleted.', {
                 action: 'Undo',
                 onAction: async () => {
-                  // The server has no undelete: put the same card back (it starts as new).
-                  const c = await client.createCard({
-                    bookId: card.bookId,
-                    question: card.question,
-                    answer: card.answer,
-                    source: card.source,
-                  } as never);
-                  if (card.suspended) await client.updateCard(c.id, { suspended: true });
+                  await undeleteCard(client, card).catch((e: unknown) => snack.show(messageOf(e)));
                   review.edited(null);
                 },
               });

@@ -54,6 +54,8 @@ async function review(due: number[], onTestFinished: (fn: () => Promise<void>) =
     /** What fails next: asking for a card, or the reply to an answer. */
     failing: [] as ('next' | 'answer' | 'reply')[],
     asked: 0,
+    /** What was done to the cards themselves. */
+    cards: [] as string[],
   };
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -75,6 +77,13 @@ async function review(due: number[], onTestFinished: (fn: () => Promise<void>) =
       const [n] = left();
       const done = { total: state.given.size, firstTry: state.given.size, again: 0 };
       return json({ item: n ? card(n) : null, remaining: left().length, done });
+    }
+    if (pathname.includes('/cards/')) {
+      const [cardId, restore] = pathname.split('/cards/')[1]!.split('/');
+      state.cards.push(`${request.method()} ${restore ?? ''}`);
+      if (restore) due.unshift(Number(cardId!.slice(-12)));
+      else due.splice(due.indexOf(Number(cardId!.slice(-12))), 1);
+      return json(restore ? card(due[0]!).card : { ok: true });
     }
     if (pathname.endsWith('/review/undo')) {
       const { reviewId, cardId } = request.postDataJSON();
@@ -180,4 +189,15 @@ test('Undo takes back one answer after the other, also with one that couldn’t 
   }
   await page.getByText('Review complete').waitFor();
   expect([...given.values()]).toEqual([id(1), id(2), id(3)]);
+}, 30_000);
+
+test('Undo brings back a card that was deleted, the same one', async ({ onTestFinished }) => {
+  const { page, cards } = await review([1, 2], onTestFinished);
+  await page.getByText('Question 1?').waitFor();
+  await page.getByRole('button', { name: 'Edit card' }).click();
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await page.getByText('Question 2?').waitFor();
+  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click();
+  await page.getByText('Question 1?').waitFor();
+  expect(cards).toEqual(['DELETE ', 'POST restore']);
 }, 30_000);

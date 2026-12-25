@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { CircleAlert } from 'lucide-react';
+import { undeleteCard } from '@carrel/client';
 import type { Card } from '@carrel/shared';
 import { api, errorMessage, invalidateStudy, qk, queryClient } from '../lib/api';
 import { Dialog } from './Dialog';
@@ -24,7 +25,8 @@ export function CardEditor({
   card?: Card | null;
   bookId: string;
   onSaved?: (c: Card) => void;
-  onDeleted?: (c: Card) => void;
+  /** Also when Undo has brought it back. */
+  onDeleted?: () => void;
 }) {
   const [q, setQ] = useState('');
   const [a, setA] = useState('');
@@ -80,16 +82,11 @@ export function CardEditor({
       const old = card!;
       refresh();
       onClose();
-      onDeleted?.(old);
+      onDeleted?.();
       say('Card deleted.', 'Undo', async () => {
-        const c = await api.createCard({
-          bookId,
-          question: old.question,
-          answer: old.answer,
-          source: old.source,
-        });
-        if (old.suspended) await api.updateCard(c.id, { suspended: true });
+        await undeleteCard(api, old).catch((e: unknown) => say(errorMessage(e)));
         refresh();
+        onDeleted?.();
       });
     },
     onError: (e) => setErrors({ form: errorMessage(e) }),

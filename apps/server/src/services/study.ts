@@ -358,7 +358,58 @@ export async function patchCard(ctx: PersonCtx, id: string, req: PatchCardReques
 
 export async function deleteCard(ctx: PersonCtx, id: string): Promise<void> {
   await seeCard(ctx, id);
-  await ctx.sql`delete from cards where id = ${id}::uuid`;
+  let gone: Omit<DeletedCard, 'by'> | undefined;
+  await inOne(ctx, async ({ sql }) => {
+    // (The card first, as in `lockSchedule`: then no answer to it can come in between.)
+    await sql`select 1 from cards where id = ${id}::uuid for update`;
+    [gone] = await sql<Omit<DeletedCard, 'by'>[]>`
+      select c.book_id, to_jsonb(c)::text as card,
+        (select jsonb_agg(s)::text from card_states s where s.card_id = c.id) as states,
+        (select jsonb_agg(r)::text from card_reviews r where r.card_id = c.id) as reviews
+      from cards c where c.id = ${id}::uuid`;
+    await sql`delete from cards where id = ${id}::uuid`;
+  });
+  if (!gone) return;
+  const kept = { ...gone, by: ctx.viewer.userId };
+  deleted.set(id, kept);
+  setTimeout(() => deleted.get(id) === kept && deleted.delete(id), 3_600_000).unref();
+}
+
+interface DeletedCard {
+  /** Whoever deleted it: it is their card */
+  by: string;
+  book_id: string;
+  card: string;
+  states: string | null;
+  reviews: string | null;
+}
+/**
+ * Deleted cards with their schedule and reviews, for Undo. Only for an hour, and until the server restarts: after that
+ * the apps make a new card with the same text.
+ */
+const deleted = new Map<string, DeletedCard>();
+
+/** Undo for a deleted card: the same one is back, as if nothing happened. Twice does no harm. */
+export async function restoreCard(ctx: PersonCtx, id: string): Promise<Card> {
+  const kept = deleted.get(id);
+  if (kept?.by === ctx.viewer.userId) {
+    await inOne(ctx, async (tx) => {
+      const { sql } = tx;
+      await holdBook(tx, kept.book_id);
+      const deck = await ensureDeck(tx, kept.book_id);
+      // (Asked twice at the same moment, the second waits here for the first.)
+      const [back] = await sql`insert into cards select * from
+        jsonb_populate_record(null::cards, ${kept.card}::text::jsonb || jsonb_build_object('deck_id', ${deck}::text))
+        on conflict (id) do nothing returning id`;
+      if (!back) return;
+      await sql`insert into card_states select * from
+        jsonb_populate_recordset(null::card_states, ${kept.states ?? '[]'}::text::jsonb)`;
+      await sql`insert into card_reviews select * from
+        jsonb_populate_recordset(null::card_reviews, ${kept.reviews ?? '[]'}::text::jsonb)`;
+    });
+  }
+  await seeCard(ctx, id);
+  return cardById(ctx, id);
 }
 
 async function queue(ctx: PersonCtx, deckId: string | undefined, now: Date) {

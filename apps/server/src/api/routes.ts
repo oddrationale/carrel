@@ -116,6 +116,7 @@ import { deleteView, listViews, renameView, saveView } from '../services/views.j
 import {
   createCard,
   deleteCard,
+  restoreCard,
   getDeck,
   listDecks,
   patchCard,
@@ -717,12 +718,23 @@ export function apiRoutes() {
   });
   thin(r, IN_APP, 'delete /cards/{id}', {
     operationId: 'deleteCard',
-    summary: 'Delete a flashcard for good',
+    summary: 'Delete a flashcard',
     'x-carrel': { effect: 'delete', idempotent: true },
     tags: ['study'],
     request: { params: IdParam },
     responses: { 200: json(OkResponse), ...errors },
     run: (ctx, { param }) => okAfter(deleteCard(ctx, param.id)),
+  });
+  thin(r, IN_APP, 'post /cards/{id}/restore', {
+    operationId: 'restoreCard',
+    summary: 'Undo deleting a flashcard',
+    description:
+      'Brings back the same card with its schedule and reviews. For an hour after it was deleted, unless the server restarts.',
+    'x-carrel': { effect: 'add', idempotent: true },
+    tags: ['study'],
+    request: { params: IdParam },
+    responses: { 200: json(Card), ...errors },
+    run: (ctx, { param }) => restoreCard(ctx, param.id),
   });
   thin(r, IN_APP, 'get /review/next', {
     operationId: 'getNextReviewCard',

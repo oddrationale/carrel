@@ -30,10 +30,11 @@ import { isIOS, setStatusBarColor } from '../lib/ios';
 import { pct, plural } from '../lib/format';
 import { Spinner } from '../components/ui';
 import { ReadAlongBar, useReadAlong } from '../audio/ReadAlong';
-import { useAudio } from '../audio/engine';
+import { useAudio, usePlayButton } from '../audio/engine';
 import { useSnack } from '../components/Snackbar';
 import { lookUpPlace } from '../lib/places';
 import { useSavePlace } from '../lib/save-place';
+import { useReadingAwake } from '../lib/awake';
 import { barButton, Drawer, PALETTE, ThemeChoice, type Pal } from '../components/reader-parts';
 
 /** Only fetched when a PDF is opened. */
@@ -253,6 +254,9 @@ function ReaderView({
     if (along.state.error) say(along.state.error);
   }, [along.state.error, say]);
 
+  const voice = usePlayButton();
+  const awake = useReadingAwake(along.state.on && voice.on);
+
   const { saveNow, begin, placed } = useSavePlace(editionId, bookId, () =>
     readerRef.current?.flush(),
   );
@@ -282,15 +286,18 @@ function ReaderView({
         selectionGone.current = !e;
         if (e || !pressing.current) setSelection(e && { cfi: e.cfi, href: e.href });
       },
-      ...(isIOS && {
+      onSection: (doc: Document) => {
+        // Touches and keys in the book don't reach the page around it.
+        awake.watch(doc);
         // A quick double tap on the text zoomed the page in. Pinching still does.
-        onSection: (doc: Document) => {
-          doc.documentElement.style.touchAction = 'manipulation';
-        },
+        if (isIOS) doc.documentElement.style.touchAction = 'manipulation';
+      },
+      ...(isIOS && {
         // Taps on the book don't reach the page around it, and the panel covers most of a phone.
         onTap: () => setPanel((p) => (p === 'text' ? null : p)),
       }),
       onRelocate(e) {
+        awake.touched();
         setLoc(e);
         placed(e);
       },

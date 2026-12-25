@@ -19,6 +19,7 @@ import { useIsDark } from '../lib/theme';
 import { setStatusBarColor } from '../lib/ios';
 import { pct } from '../lib/format';
 import { useSavePlace } from '../lib/save-place';
+import { useReadingAwake } from '../lib/awake';
 import { Spinner, Switch } from '../components/ui';
 import { barButton, Drawer, PALETTE, ThemeChoice, type Pal } from '../components/reader-parts';
 
@@ -61,6 +62,8 @@ export default function PdfReaderView({
     return () => document.documentElement.classList.remove('reader-open');
   }, []);
 
+  const awake = useReadingAwake();
+
   const host = useRef<HTMLDivElement>(null);
   const readerRef = useRef<PdfReaderHandle | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -91,6 +94,7 @@ export default function PdfReaderView({
       pictures,
       ...(fit ? { fit } : {}),
       onRelocate(e) {
+        awake.touched();
         setLoc(e);
         placed({ ...e, chapterLabel: `Page ${e.page}` });
       },

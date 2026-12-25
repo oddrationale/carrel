@@ -136,15 +136,24 @@ export function MergeSheet({
         <ActivityIndicator className="py-6" />
       )}
       {/* At the end of what it says, so that nobody merges without coming past the choice. */}
-      <View className="flex-row justify-end gap-3 px-6 pt-4">
+      <View className="flex-row justify-end gap-3 px-6 pb-1 pt-4">
         <Button label="Cancel" disabled={busy} onPress={onClose} />
-        <Button
-          label="Merge"
-          variant="primary"
-          loading={busy}
-          disabled={!into || both.isFetching || both.isError}
-          onPress={() => into && from && void merge(into, from)}
-        />
+        {both.isError ? (
+          <Button
+            label="Try again"
+            variant="primary"
+            loading={both.isFetching}
+            onPress={() => void both.refetch()}
+          />
+        ) : (
+          <Button
+            label="Merge"
+            variant="primary"
+            loading={busy}
+            disabled={!into || both.isFetching}
+            onPress={() => into && from && void merge(into, from)}
+          />
+        )}
       </View>
     </Sheet>
   );

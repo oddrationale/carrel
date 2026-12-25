@@ -422,17 +422,30 @@ interface NeedsRow {
 /** `editionId`: the second copy that merging would delete, named only if the person can open it. */
 export type OpenLook = NeedsLook & { editionId?: string };
 
+/** Why a book that looks like another one needs a look. */
+export const mightBe = (title: string): string => `Might be the same book as “${inQuotes(title)}”`;
+
 export async function listNeedsLook(ctx: PersonCtx): Promise<OpenLook[]> {
-  const rows = await ctx.sql<(NeedsRow & { shown_edition_id: string | null })[]>`
-    select n.*,
+  // (Books go by their titles as they are now: they may have been renamed since. A file without details by its name.)
+  const titleNow = (id: 'book_id' | 'candidate_book_id') => ctx.sql`
+    (select b.title from books b where b.id = n.${ctx.sql(id)} and ${inLibrary(ctx, 'b')})`;
+  const rows = await ctx.sql<
+    (NeedsRow & {
+      shown_edition_id: string | null;
+      book_title: string | null;
+      candidate_title: string | null;
+    })[]
+  >`
+    select n.*, ${titleNow('book_id')} as book_title, ${titleNow('candidate_book_id')} as candidate_title,
       (select e.id from editions e where e.id = n.edition_id and ${editionInLibrary(ctx, 'e')}) as shown_edition_id
     from needs_look n where n.status = 'open' and ${ownNeedsLook(ctx, 'n')}
       and ${notAboutTrashed(ctx.sql)} order by n.created_at desc`;
   return rows.map((r) => {
     const n: OpenLook = {
       id: r.id,
-      title: r.title,
-      reason: r.reason,
+      title: (r.kind !== 'missing_details' && r.book_title) || r.title,
+      reason:
+        r.kind === 'uncertain_match' && r.candidate_title ? mightBe(r.candidate_title) : r.reason,
       kind: r.kind,
       sourceLabel: r.source_label,
       createdAt: r.created_at.toISOString(),

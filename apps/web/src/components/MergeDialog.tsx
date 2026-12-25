@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fileLines,
@@ -36,6 +36,7 @@ export function MergeDialog({
   const say = useSnack();
   const whoSees = useWhoSees();
   const [as, setAs] = useState(first);
+  const content = useRef<HTMLDivElement>(null);
   const merge = useMutation({
     // (Without a connection it fails now, and isn't sent later.)
     networkMode: 'always',
@@ -77,7 +78,7 @@ export function MergeDialog({
       onClose={() => !merge.isPending && onClose()}
     >
       {/* (Tab goes from here to the choice, and to the buttons after it.) */}
-      <div tabIndex={-1} data-autofocus className="outline-none">
+      <div ref={content} tabIndex={-1} data-autofocus className="outline-none">
         {both.isError ? (
           <p className="text-body" role="alert">
             Can’t load the books. {errorMessage(both.error)}
@@ -123,14 +124,28 @@ export function MergeDialog({
         <button type="button" className="btn" onClick={onClose} disabled={merge.isPending}>
           Cancel
         </button>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => both.data && merge.mutate(both.data)}
-          disabled={!into || both.isFetching || both.isError || merge.isPending}
-        >
-          Merge
-        </button>
+        {both.isError ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              content.current?.focus();
+              void both.refetch();
+            }}
+            disabled={both.isFetching}
+          >
+            Try again
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => both.data && merge.mutate(both.data)}
+            disabled={!into || both.isFetching || merge.isPending}
+          >
+            Merge
+          </button>
+        )}
       </div>
     </Dialog>
   );

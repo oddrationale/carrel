@@ -17,11 +17,10 @@ import {
   ownNeedsLook,
 } from '../services/access.js';
 import { absInLibrary, bookFolderFor, lockBooks, writeBookJson } from '../services/library.js';
-import { setBookAuthors } from '../services/catalog.js';
+import { mightBe, setBookAuthors } from '../services/catalog.js';
 import { ensureDeck } from '../services/study.js';
 import { publish } from '../lib/events.js';
 import { log } from '../lib/log.js';
-import { inQuotes } from '../lib/names.js';
 import {
   authorSurname,
   bookKey,
@@ -995,7 +994,7 @@ export async function addUnit(ctx: PersonCtx, n: NewUnit): Promise<AddedUnit> {
       ...look,
       kind: 'uncertain_match',
       title,
-      reason: `Might be the same book as “${inQuotes(cand?.title ?? 'another book')}”`,
+      reason: mightBe(cand?.title ?? 'another book'),
       bookId,
       candidateBookId: decision.candidateBookId,
       action: 'merge',

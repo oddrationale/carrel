@@ -226,6 +226,8 @@ export {
   notesLostLine,
   notesOthersLose,
   movedSharing,
+  passwordsLine,
+  passwordsOffWords,
   onlyYouLine,
   sharingWords,
   shareMany,

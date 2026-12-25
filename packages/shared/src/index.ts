@@ -30,6 +30,7 @@ export type { MdBlock, MdInline } from './markdown.js';
 export * from './effects.js';
 export * from './sharing.js';
 export * from './book-files.js';
+export * from './passwords.js';
 export * from './version.js';
 export * from './time-zone.js';
 export * from './place-in-book.js';

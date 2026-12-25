@@ -562,10 +562,3 @@ function HelpDialog({ person: p, onClose }: { person: PersonOnServer; onClose: (
     </Dialog>
   );
 }
-
-/** For the dialog that turns passwords off: who couldn't sign in any more. */
-export function leftOut(people: PersonOnServer[] | undefined): PersonOnServer[] {
-  return (people ?? []).filter((p) => !p.removedAt && !p.emailConfirmed);
-}
-export const namesOf = (people: PersonOnServer[]) =>
-  new Intl.ListFormat('en').format(people.map((p) => p.name));

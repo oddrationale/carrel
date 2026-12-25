@@ -62,7 +62,7 @@ RUN apt-get update \
  && chown -R node:node /data
 # The release this source comes from, or what the release workflow sets; shown by GET /api/v1/status.
 # x-release-please-start-version
-ARG CARREL_VERSION=0.27.2
+ARG CARREL_VERSION=0.27.3
 # x-release-please-end
 ENV NODE_ENV=production \
     CARREL_VERSION=${CARREL_VERSION} \

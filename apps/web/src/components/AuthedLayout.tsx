@@ -6,6 +6,7 @@ import { api, invalidateLibrary, invalidateStudy, qk, queryClient } from '../lib
 import { howSure } from '../lib/how-sure';
 import { useSyncTheme } from '../lib/theme';
 import { audio } from '../audio/engine';
+import { WhoSeesProvider } from './WhoSeesDialog';
 
 const ACTIVE = new Set(['queued', 'running']);
 
@@ -159,5 +160,9 @@ export function AuthedLayout() {
   useEffect(() => {
     void audio.restore();
   }, []);
-  return <Outlet />;
+  return (
+    <WhoSeesProvider>
+      <Outlet />
+    </WhoSeesProvider>
+  );
 }

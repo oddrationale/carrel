@@ -22,6 +22,7 @@ import { configureAudio } from '@/audio';
 import { setOnListenedElsewhere, setOnProgressSaved, stopStreaming } from '@/audio/nowPlaying';
 import { BookSelectionProvider } from '@/components/BookSelection';
 import { UpdateNeeded } from '@/components/UpdateNeeded';
+import { WhoSeesProvider } from '@/components/WhoSeesSheet';
 import { sender, useSending } from '@/lib/uploads';
 import { setOnPhoneFull } from '@/offline';
 import { useOffline } from '@/offline/hooks';
@@ -90,36 +91,38 @@ function RootStack() {
       <ListenedElsewhere />
       <SawPage />
       <BookSelectionProvider key={session ? `${session.serverUrl}:${session.user.id}` : status}>
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: colors.bg },
-            animation: 'fade_from_bottom',
-          }}
-        >
-          <Stack.Screen name="index" />
-          <Stack.Screen name="connect" />
-          <Stack.Screen name="sign-in" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="book/[id]" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="books" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="choose" options={{ animation: 'slide_from_bottom' }} />
-          <Stack.Screen name="pick" options={{ animation: 'slide_from_bottom' }} />
-          <Stack.Screen name="downloads" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="shelves" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="series" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="authors" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="reader/[editionId]" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="player" options={{ animation: 'slide_from_bottom' }} />
-          <Stack.Screen name="deck/[id]" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="notes/[id]" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="review" options={{ animation: 'slide_from_bottom' }} />
-          <Stack.Screen name="sources" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="connections" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="devices" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="people" options={{ animation: 'slide_from_right' }} />
-          <Stack.Screen name="report" options={{ animation: 'slide_from_right' }} />
-        </Stack>
+        <WhoSeesProvider>
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: colors.bg },
+              animation: 'fade_from_bottom',
+            }}
+          >
+            <Stack.Screen name="index" />
+            <Stack.Screen name="connect" />
+            <Stack.Screen name="sign-in" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen name="book/[id]" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="books" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="choose" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="pick" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="downloads" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="shelves" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="series" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="authors" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="reader/[editionId]" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="player" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="deck/[id]" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="notes/[id]" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="review" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="sources" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="connections" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="devices" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="people" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="report" options={{ animation: 'slide_from_right' }} />
+          </Stack>
+        </WhoSeesProvider>
       </BookSelectionProvider>
     </NavThemeProvider>
   );

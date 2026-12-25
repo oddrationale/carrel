@@ -74,7 +74,7 @@ export async function askWhatOthersWillSee(
   }
 }
 
-class ChangedSince extends Error {}
+export class ChangedSince extends Error {}
 export const changedSince = (e: unknown) =>
   e instanceof ChangedSince || (wasRefused(e) && e.code === 'changed');
 export const CHANGED_SINCE = 'This changed while it was open, so sharing stopped. Check it again.';
@@ -153,6 +153,21 @@ export async function askWhoWillSee(
 export const nobodyElseSees = ({ effects }: PreviewResponse): boolean =>
   (effects.operation === 'setEditionHidden' && (effects.seenBy === 'you' || effects.already)) ||
   (effects.operation === 'setEditionSharing' && effects.already);
+
+/** Whether it still shows the same file of the same book to the same people. (What comes along can be shown by now, with another file.) */
+export const sameShown = (
+  now: PreviewResponse | null | undefined,
+  seen: PreviewResponse | null | undefined,
+) => {
+  const [a, b] = [now?.effects, seen?.effects];
+  return (
+    a?.operation === 'setEditionHidden' &&
+    b?.operation === 'setEditionHidden' &&
+    a.book.id === b.book.id &&
+    a.edition.title === b.edition.title &&
+    a.seenBy === b.seenBy
+  );
+};
 
 /**
  * Does it. `mark`: of the answer that was agreed to. Whoever shares or shows something has asked first. When it

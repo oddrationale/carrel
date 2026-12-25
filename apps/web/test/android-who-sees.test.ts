@@ -1,9 +1,11 @@
 import {
   ApiError,
+  askedWords,
   createHowSure,
   createWhoSees,
   editionSeenBy,
   inWords,
+  LOOK_AGAIN,
   NOT_KNOWN,
   shareBooks,
   STILL_BUSY,
@@ -442,7 +444,6 @@ describe('changing who sees something', () => {
   const make = (client: Record<string, unknown>) => {
     const changes: string[] = [];
     const messages: string[] = [];
-    const lastShared: string[] = [];
     const all = {
       serverLevel: () => 28,
       previewChange: vi.fn(async (r: { input: { id: string } }) => shows(r.input.id)),
@@ -460,17 +461,20 @@ describe('changing who sees something', () => {
           changes.push('ends');
         }
       },
-      onLastShared: (note) => void lastShared.push(note),
       say: (m) => void messages.push(m),
       onSettled: () => void changes.push('all is asked again'),
     }));
-    return { who, client: all, changes, messages, lastShared };
+    return { who, client: all, changes, messages };
   };
 
   it('asks first, sends the mark of what was agreed to, and asks how everything is once that has ended', async () => {
     const t = make({});
-    await t.who.change(book, one, 'share');
-    expect(t.who.asked).toMatchObject({ one, what: 'share', answer: { mark: 'mark of one' } });
+    await t.who.change(book, [one], 'share');
+    expect(t.who.asked).toMatchObject({
+      ones: [one],
+      what: 'share',
+      answers: [{ mark: 'mark of one' }],
+    });
     expect(t.changes).toEqual([]);
     await t.who.yes();
     expect(t.client.shareEdition).toHaveBeenCalledWith('one', true, 'mark of one');
@@ -481,7 +485,7 @@ describe('changing who sees something', () => {
 
   it('says that it isn’t known when no answer came, or the server had trouble, and why it was refused', async () => {
     const lost = make({ shareEdition: () => Promise.reject(offline()) });
-    await lost.who.change(book, one, 'share');
+    await lost.who.change(book, [one], 'share');
     await lost.who.yes();
     expect(lost.changes).toEqual(['b begins', 'ends', 'all is asked again']);
     expect(lost.messages).toEqual([NOT_KNOWN]);
@@ -490,14 +494,15 @@ describe('changing who sees something', () => {
     const trouble = make({
       hideEdition: () => Promise.reject(new ApiError(500, 'internal', 'Something went wrong.')),
     });
-    await trouble.who.change(book, one, 'hide');
+    await trouble.who.change(book, [one], 'hide');
     expect(trouble.messages).toEqual([NOT_KNOWN]);
 
     const refused = make({
       hideEdition: () => Promise.reject(new ApiError(409, 'last_shared', 'The only one.')),
     });
-    await refused.who.change(book, one, 'hide');
-    expect(refused.lastShared).toHaveLength(1);
+    const lastShared = vi.fn();
+    await refused.who.change(book, [one], 'hide', lastShared);
+    expect(lastShared).toHaveBeenCalledOnce();
     expect(refused.messages).toEqual([]);
   });
 
@@ -505,15 +510,15 @@ describe('changing who sees something', () => {
     for (const end of ['done', 'last shared'] as const) {
       const hiding = later<object>();
       const t = make({ hideEdition: () => hiding.promise });
-      const first = t.who.change(book, one, 'hide');
-      await t.who.change(book, other, 'share');
+      const first = t.who.change(book, [one], 'hide');
+      await t.who.change(book, [other], 'share');
       expect(t.who.asked).toBeNull();
       expect(t.messages).toEqual([STILL_BUSY]);
       if (end === 'done') hiding.yes({ id: 'one', hidden: true });
       else hiding.no(new ApiError(409, 'last_shared', ''));
       await first;
-      await t.who.change(book, other, 'share');
-      expect(t.who.asked).toMatchObject({ one: other, answer: { mark: 'mark of other' } });
+      await t.who.change(book, [other], 'share');
+      expect(t.who.asked).toMatchObject({ ones: [other], answers: [{ mark: 'mark of other' }] });
     }
   });
 
@@ -526,9 +531,9 @@ describe('changing who sees something', () => {
         .mockRejectedValueOnce(new ApiError(409, 'changed', ''))
         .mockResolvedValue({ id: 'one', shared: true }),
     });
-    await t.who.change(book, one, 'share');
+    await t.who.change(book, [one], 'share');
     await t.who.yes();
-    await vi.waitFor(() => expect(t.who.asked?.answer?.mark).toBe('mark 2'));
+    await vi.waitFor(() => expect(t.who.asked?.answers?.[0]?.mark).toBe('mark 2'));
     expect(t.who.asked?.problem).toMatch(/This changed/);
     await t.who.yes();
     expect(t.client.shareEdition).toHaveBeenLastCalledWith('one', true, 'mark 2');
@@ -539,17 +544,144 @@ describe('changing who sees something', () => {
     const t = make({
       previewChange: (r: { input: { id: string } }) => (r.input.id === 'one' ? a : b).promise,
     });
-    const first = t.who.change(book, one, 'share');
+    const first = t.who.change(book, [one], 'share');
     t.who.close();
-    const second = t.who.change(book, other, 'share');
+    const second = t.who.change(book, [other], 'share');
     a.yes(shows('one'));
     await first;
-    expect(t.who.asked).toMatchObject({ one: other });
-    expect(t.who.asked!.answer).toBeUndefined();
+    expect(t.who.asked).toMatchObject({ ones: [other] });
+    expect(t.who.asked!.answers).toBeUndefined();
     await t.who.yes();
     expect(t.client.shareEdition).not.toHaveBeenCalled();
     b.yes(shows('other'));
     await second;
-    expect(t.who.asked!.answer).toEqual(shows('other'));
+    expect(t.who.asked!.answers).toEqual([shows('other')]);
+  });
+
+  describe('several files at once', () => {
+    const files = [one, other];
+    const two = {
+      ...book,
+      editions: [
+        { id: 'one', kind: 'ebook', format: 'epub', sizeBytes: 6000, files: [{ name: 'a.epub' }] },
+        {
+          id: 'other',
+          kind: 'ebook',
+          format: 'epub',
+          sizeBytes: 6000,
+          files: [{ name: 'b.epub' }],
+        },
+      ],
+    } as unknown as BookDetail;
+    /** A server where showing one file changes the marks of the others. */
+    const server = () => {
+      const shown: string[] = [];
+      const titles: Record<string, string> = {};
+      const fails: Record<string, Error> = {};
+      /** (In another shared book.) */
+      const moved = new Set<string>();
+      const previewChange = async ({ input: { id } }: { input: { id: string } }) => {
+        const lost = fails[`look at ${id}`];
+        if (lost) throw lost;
+        return {
+          ask: true,
+          mark: `${id} after ${shown.length}`,
+          effects: {
+            operation: 'setEditionHidden' as const,
+            book: { id: moved.has(id) ? 'c' : 'b', title: 'Emma', authors: [] },
+            edition: { id, title: titles[id] ?? id },
+            hidden: false,
+            already: false,
+            seenBy: 'everyone' as const,
+            undo: { how: 'opposite' as const },
+          },
+        };
+      };
+      const hideEdition = async (id: string, _hidden: boolean, mark?: string) => {
+        if (fails[id]) throw fails[id];
+        if (mark !== `${id} after ${shown.length}`) throw new ApiError(409, 'changed', '');
+        shown.push(id);
+        return { id };
+      };
+      return { shown, titles, fails, moved, ...make({ previewChange, hideEdition }) };
+    };
+
+    it('asks once, naming each, and shows them all', async () => {
+      const t = server();
+      await t.who.change(two, files, 'show');
+      expect(askedWords(t.who.asked!)).toMatchObject({
+        title: 'Show 2 files to everyone?',
+        paragraphs: [
+          'Everyone who sees “Emma” will be able to read, listen to and download:\nEPUB · 6 KB · a.epub\nEPUB · 6 KB · b.epub',
+          expect.any(String),
+          expect.any(String),
+        ],
+      });
+      expect(t.shown).toEqual([]);
+      await t.who.yes();
+      expect(t.shown).toEqual(['one', 'other']);
+      expect(t.changes).toEqual(['b begins', 'ends', 'all is asked again']);
+      expect(t.messages).toEqual(['Everyone can see them now.']);
+    });
+
+    const SOME = 'Everyone can see 1 of the 2 files now.';
+
+    it('stops at one that isn’t what was agreed to, or is refused, and asks about the rest', async () => {
+      const t = server();
+      await t.who.change(two, files, 'show');
+      t.titles.other = 'Another one';
+      await t.who.yes();
+      await vi.waitFor(() => expect(t.who.asked?.answers).toHaveLength(1));
+      expect(t.who.asked).toMatchObject({ ones: [other], problem: `${SOME} ${LOOK_AGAIN}` });
+      expect(t.shown).toEqual(['one']);
+      t.fails.other = new ApiError(400, 'bad_request', 'Not now.');
+      await t.who.yes();
+      expect(t.who.asked).toMatchObject({ ones: [other], problem: 'Not now.' });
+      delete t.fails.other;
+      await t.who.yes();
+      expect(t.shown).toEqual(['one', 'other']);
+      expect(t.messages).toEqual(['Everyone can see it now.']);
+    });
+
+    it('says what others see when the rest fails, and that it isn’t known only when it was sent', async () => {
+      const lost = server();
+      await lost.who.change(two, files, 'show');
+      lost.fails['look at other'] = offline();
+      await lost.who.yes();
+      expect(lost.who.asked).toMatchObject({ ones: [other], answers: [{ mark: 'other after 0' }] });
+      expect(lost.who.asked!.problem).toMatch(new RegExp(`^${SOME} Can’t reach the server`));
+
+      const sent = server();
+      await sent.who.change(two, files, 'show');
+      sent.fails.other = offline();
+      await sent.who.yes();
+      expect(sent.who.asked).toBeNull();
+      expect(sent.messages).toEqual([`${SOME} ${NOT_KNOWN}`]);
+    });
+
+    it.each(['changed', 'refused', 'done'] as const)(
+      'asks nothing more once they are on another page: %s',
+      async (end) => {
+        const t = server();
+        await t.who.change(two, files, 'show');
+        if (end === 'changed') t.moved.add('other');
+        if (end === 'refused') t.fails.other = new ApiError(400, 'bad_request', 'Not now.');
+        const going = t.who.yes();
+        t.who.close();
+        expect(t.who.asked?.busy).toBe(true);
+        t.who.leave();
+        expect(t.who.asked).toBeNull();
+        await going;
+        await new Promise((r) => setTimeout(r));
+        expect(t.who.asked).toBeNull();
+        expect(t.messages).toEqual([
+          {
+            changed: `${SOME} ${LOOK_AGAIN}`,
+            refused: `${SOME} Not now.`,
+            done: 'Everyone can see them now.',
+          }[end],
+        ]);
+      },
+    );
   });
 });

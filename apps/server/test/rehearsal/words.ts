@@ -41,6 +41,12 @@ const onlyOnce = (text: string) => {
   const fresh = added!.split('\n').filter((l) => !head!.includes(l));
   return `${head}\nRecently added:\n${[fresh.join('\n') || 'Nothing yet.', ...rest].join('\n\n')}`;
 };
+/** The overview ends with what to do about an old list of tools. */
+const noOldListAdvice = (text: string) =>
+  text.replace(
+    '\n\nIds are short on purpose and work as they are. If this app won’t send one, or a tool is missing, it has an old list of Carrel’s tools: ask the user to refresh or reconnect Carrel in this app and start a new chat.',
+    '',
+  );
 const IN_REVIEW = 'in review';
 const cards = (text: string) =>
   text
@@ -59,7 +65,10 @@ export const NEW_WORDS: Record<string, Reworded> = {
       short,
       books,
       onlyOnce,
+      // (Also here: a version before may say it already.)
+      noOldListAdvice,
     ),
+    now: noOldListAdvice,
   },
   'tool list_shelves': {
     old: each(

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.20.3](https://github.com/oddrationale/carrel/compare/v0.20.2...v0.20.3) (2026-12-25)
+
+
+### Fixed
+
+* No more rows for features that don't exist yet ([#335](https://github.com/oddrationale/carrel/issues/335)) ([799d628](https://github.com/oddrationale/carrel/commit/799d6285080065714523fb9985d5ac0577df36df))
+* Shorter, simpler words for agents ([#334](https://github.com/oddrationale/carrel/issues/334)) ([644c7b4](https://github.com/oddrationale/carrel/commit/644c7b412b4cd9310308c600557cf1e803d35cd8))
+
 ## [0.20.2](https://github.com/oddrationale/carrel/compare/v0.20.1...v0.20.2) (2026-12-25)
 
 

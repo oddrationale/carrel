@@ -9,17 +9,19 @@ import java.io.IOException
  * them, so it can stay when their sign-in goes: without it the app would ask for the book again. (Not by server. The
  * same one can have another address by now, and a person's number is only theirs.)
  *
- * Each is an empty file with both numbers as its name. A full phone still takes that, but nothing with something in
- * it: the room of the partial file that a cancel deletes isn't there at once.
+ * Each is an empty file next to `file`, with both numbers in its name. A full phone still takes that, but no folder
+ * and nothing with something in it: the room of the partial file that a cancel deletes isn't there at once.
  */
-class Cancelled(private val folder: File, private val onStored: () -> Unit = {}) {
-  fun of(person: String?): Set<String> =
-    folder.list().orEmpty().filter { it.startsWith("$person ") }.mapTo(mutableSetOf()) { it.substringAfter(' ') }
+class Cancelled(private val file: File, private val onStored: () -> Unit = {}) {
+  fun of(person: String?): Set<String> {
+    val start = fileOf(person, "").name
+    val names = file.parentFile?.list().orEmpty()
+    return names.filter { it.startsWith(start) }.mapTo(mutableSetOf()) { it.removePrefix(start) }
+  }
 
   fun add(person: String, id: String) {
     try {
-      folder.mkdirs()
-      FileOutputStream(File(folder, "$person $id")).use { it.fd.sync() }
+      FileOutputStream(fileOf(person, id)).use { it.fd.sync() }
       onStored()
     } catch (_: IOException) {
       // Then the app asks for it again.
@@ -27,10 +29,12 @@ class Cancelled(private val folder: File, private val onStored: () -> Unit = {})
   }
 
   fun remove(person: String, id: String) {
-    if (File(folder, "$person $id").delete()) onStored()
+    if (fileOf(person, id).delete()) onStored()
   }
 
   fun forget(person: String) = of(person).forEach { remove(person, it) }
+
+  private fun fileOf(person: String?, id: String) = File("${file.path} $person $id")
 }
 
 /** All of it, or what was there before. */

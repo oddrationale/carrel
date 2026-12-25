@@ -219,7 +219,7 @@ class DownloadsTest {
     assertEquals(emptyMap<String, String>(), Queue(listFile()).results())
   }
 
-  private fun cancels() = File("${listFile().path}.cancelled").list().orEmpty().toList()
+  private fun cancels() = folder.root.list()!!.filter { "cancelled" in it }
 
   @Test
   fun `a cancel is told once they are back, also after the sign-in ended and at another address`() {

@@ -301,7 +301,10 @@ const enc = encodeURIComponent;
 const JSON_BODY = { 'Content-Type': 'application/json' };
 
 export function createClient(opts: ClientOptions) {
-  const base = opts.baseUrl.replace(/\/+$/, '');
+  // (The address as typed, without the slashes at its end.)
+  let end = opts.baseUrl.length;
+  while (opts.baseUrl[end - 1] === '/') end--;
+  const base = opts.baseUrl.slice(0, end);
   let heardLevel: number | undefined;
   const doFetch: typeof fetch = opts.fetch ?? ((...args) => globalThis.fetch(...args));
 

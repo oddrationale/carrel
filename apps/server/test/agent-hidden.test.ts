@@ -303,6 +303,55 @@ describe('looking for it', () => {
   });
 });
 
+describe('who sees each file, as get_book says it', () => {
+  const said = async (name: Name) =>
+    agentSays(world(name).p, 'get_book', { book_id: library.book });
+  const summary = (book: string) => /^Seen by, as the app tells the user: (.*)$/m.exec(book)![1];
+  const lineOf = (book: string, edition: string) =>
+    book
+      .split('\n')
+      .find((l) => l.startsWith('- ') && l.includes(`edition_id: ${short(edition)}`))!;
+
+  it('tells the book’s owner which files only they see', async () => {
+    const book = await said('owner');
+    expect(summary(book)).toBe('Everyone (the book; each edition says its own below)');
+    expect(lineOf(book, id.quokka)).toMatch(/ · seen by: Only you$/);
+    expect(lineOf(book, library.audiobook)).toContain(' · seen by: Everyone');
+  });
+
+  it('tells a reader nothing by which they would know of hidden files', async () => {
+    const book = await said('third');
+    expect(summary(book)).toBe('Everyone (the book and every edition below)');
+    expect(book).not.toContain('seen by:');
+    expectNothingHidden('third', book, book);
+  });
+
+  it('names the owner to someone whose shared file the owner hides', async () => {
+    const own = await said('other');
+    expect(lineOf(own, id.wombat)).toMatch(/ · seen by: Only you$/);
+    await asOther('PUT', `/editions/${id.wombat}/sharing`, { shared: true });
+    await asOwner('PUT', `/editions/${id.wombat}/hidden`, { hidden: true });
+    const book = await said('other');
+    expect(lineOf(book, id.wombat)).toContain(` · seen by: You and ${owner.name}`);
+    expect(await said('third')).not.toContain('seen by:');
+  });
+
+  it('says it in one line when the book and all its files are alike', async () => {
+    const { id: mine } = await asThird(
+      'POST',
+      '/uploads?name=own.epub',
+      epub('Own', 'Someone', ['A line.']),
+    );
+    await asThird('POST', '/books', { files: [{ upload: mine }] });
+    const found = await agentSays(world('third').p, 'search_library', { titles: ['Own'] });
+    const book = await agentSays(world('third').p, 'get_book', {
+      book_id: /\[([0-9a-f]{8})\]/.exec(found)![1],
+    });
+    expect(summary(book)).toBe('Only you (the book and every edition below)');
+    expect(book).not.toContain('seen by:');
+  });
+});
+
 describe('a guide that someone shares', () => {
   it('has for others what it says now, and nothing of before or of how it was made', async () => {
     const mine = await agentSays(owner, 'get_study_material', { item_id: guide, version: 1 });

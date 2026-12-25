@@ -125,7 +125,7 @@ export function connectionRoutes(app: AppCtx) {
 
   rawGet(
     r,
-    READ,
+    { ...READ, link: 'skills' },
     {
       method: 'get',
       path: '/skills.zip',
@@ -133,7 +133,9 @@ export function connectionRoutes(app: AppCtx) {
       summary: 'Download the server’s agent skills as a zip file',
       'x-carrel': { effect: 'read', idempotent: true },
       tags: ['connections'],
-      description: 'The skill folders as a zip, for agents that load skills from disk.',
+      description:
+        'The skill folders as a zip, for agents that load skills from disk. get_download_links (MCP) gives a link to it that needs no token.',
+      request: { query: z.object({ k: z.string().optional() }) },
       responses: {
         200: { description: 'Zip', content: { 'application/zip': { schema: z.string() } } },
         401: errors[401],

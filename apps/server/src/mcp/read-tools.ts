@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BooksOf, BookSort, type Card, type DerivedItem } from '@carrel/shared';
+import { BooksOf, BookSort, editionSeenBy, type Card, type DerivedItem } from '@carrel/shared';
 import {
   apartFromBook,
   audiobookChapters,
@@ -12,6 +12,7 @@ import { listAuthors, listShelves } from '../services/catalog.js';
 import { getDerived } from '../services/derived.js';
 import { booksByTitle, listFound, search } from '../services/search.js';
 import { deckOfBook, listDecks, studySummary } from '../services/study.js';
+import { skillCatalog } from '../services/skills.js';
 import { signLink } from '../services/tokens.js';
 import {
   appLink,
@@ -162,19 +163,24 @@ export function registerReadTools(env: ToolEnv) {
           : d.hiddenByOwner
             ? ' · the user shares it, but the book’s owner hides it from others'
             : ' · everyone here can read it';
+      // Only of the editions the user can see, so it says nothing about hidden ones.
+      const bookSeen = b.shared ? 'Everyone' : 'Only you';
+      const seen = new Map(b.editions.map((e) => [e.id, editionSeenBy(b, e).label]));
+      const allAlike = [...seen.values()].every((s) => s === bookSeen);
       const out = [
         `${quoted(b.title)} by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''}`,
         b.series
           ? `Series: ${plain(b.series.name)}${b.series.index != null ? ` #${b.series.index}` : ''}`
           : '',
         sharingOf(b) && `Sharing: ${sharingOf(b)}`,
+        `Seen by, as the app tells the user: ${bookSeen} (${allAlike ? 'the book and every edition below' : 'the book; each edition says its own below'})`,
         [`book_id: ${idOf('book', b.id)}`, inApp(appLink.book(ctx, b.id))].join('\n'),
         placeNote(b.furthest ?? 0),
         b.description ? `\nDescription: ${plain(b.description, 1500)}` : '',
         `\nEditions:\n${b.editions
           .map((e) => {
             const opens = e.id === b.preferred?.ebook || e.id === b.preferred?.audiobook;
-            return `- ${editionLine(e, b)}${opens ? ` · opens by default as the ${e.kind}` : ''}`;
+            return `- ${editionLine(e, b)}${opens ? ` · opens by default as the ${e.kind}` : ''}${allAlike ? '' : ` · seen by: ${plain(seen.get(e.id)!)}`}`;
           })
           .join('\n')}`,
         b.readAlongs?.length
@@ -547,7 +553,8 @@ export function registerReadTools(env: ToolEnv) {
       title: 'Get download links',
       description:
         'Links to an edition’s files (EPUB, PDF or audio tracks) for your own HTTP client, such as curl. They work for an hour without a token: keep them private. ' +
-        'Also a work file for scripts, as JSON: an ebook’s numbered paragraphs, or an audiobook’s tracks, chapters and transcript.',
+        'Also a work file for scripts, as JSON: an ebook’s numbered paragraphs, or an audiobook’s tracks, chapters and transcript. ' +
+        'And a command that gets the scripts of Carrel’s skills.',
       input: z.object({
         edition_id: anId,
         limit: z.number().int().min(1).max(100).default(25),
@@ -560,6 +567,7 @@ export function registerReadTools(env: ToolEnv) {
       const all = [...e.files, ...(e.replacedFiles ?? [])];
       const files = all.slice(a.offset, a.offset + a.limit);
       const end = a.offset + files.length;
+      const skills = (await skillCatalog(ctx))?.entries.length;
       return [
         `Files of ${editionLine(e)}`,
         ...files.map((f) => {
@@ -569,6 +577,9 @@ export function registerReadTools(env: ToolEnv) {
         end < all.length ? `${all.length} files in all. More: call again with offset=${end}.` : '',
         `Work file (JSON for scripts):\n  ${base(env)}/api/v1/editions/${e.id}/work-file?k=${signLink(ctx, env.who.tokenId, 'work', e.id).key}`,
         'Example: curl -fsS -o "file name" "<link>"',
+        skills
+          ? `If a skill’s script isn’t on this computer, this gets them all, into carrel-skills/<skill>/scripts/:\n  curl -fsS -o carrel-skills.zip "${base(env)}/api/v1/skills.zip?k=${signLink(ctx, env.who.tokenId, 'skills', '*').key}" && python3 -m zipfile -e carrel-skills.zip carrel-skills`
+          : '',
       ]
         .filter(Boolean)
         .join('\n');

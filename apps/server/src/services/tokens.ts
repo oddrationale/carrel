@@ -147,14 +147,14 @@ export async function rememberClient(app: AppCtx, tokenId: string, client: strin
 
 // ---------------------------------------------------------------------------- file links
 
-export type LinkPurpose = 'file' | 'content' | 'work' | 'upload' | 'cover';
+export type LinkPurpose = 'file' | 'content' | 'work' | 'upload' | 'cover' | 'skills';
 interface LinkPayload {
   /** token id */
   t?: string;
   /** or session id */
   s?: string;
   p: LinkPurpose;
-  /** file, derived item, edition or book id; '*' for uploads (an upload link takes any number of files) */
+  /** file, derived item, edition or book id; '*' for uploads (which take any number of files) and the skills */
   r: string;
   /** expiry, epoch seconds */
   e: number;

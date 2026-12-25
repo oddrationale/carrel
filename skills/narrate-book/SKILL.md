@@ -15,6 +15,7 @@ If the user already owns an audiobook of this book, they may want the `read-alon
 
 1. **Find the ebook** with `get_book`. It must be an EPUB edition. If there's already an AI narration, ask whether to add to it, redo parts of it, or make another.
 2. **Get its work file.** Call `get_download_links` with the edition's id and download the *work file* link to `ebook.json` in a folder for this narration, such as `~/carrel-work/<book>-narration/`. Keep that folder: everything that's been paid for is there. Use another folder for a second narration of the same book.
+   If the script isn’t on this computer, the answer of `get_download_links` also has a command that gets it; then use `carrel-skills/narrate-book/scripts/narrate.py` where this says `scripts/narrate.py`.
 3. **See what's in it and what it costs.** This is free and sends nothing:
 
    ```sh

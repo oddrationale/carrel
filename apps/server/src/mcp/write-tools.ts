@@ -14,7 +14,13 @@ import {
   SHELF_ADD_MAX,
 } from '@carrel/shared';
 import { seeBook, seeEdition } from '../services/access.js';
-import { bookDetail, getEdition, inViewersBook, summariesByIds } from '../services/books.js';
+import {
+  audiobookChapters,
+  bookDetail,
+  getEdition,
+  inViewersBook,
+  summariesByIds,
+} from '../services/books.js';
 import {
   addToShelf,
   createShelf,
@@ -67,7 +73,16 @@ import {
   toUndoJoining,
   which,
 } from './agree.js';
-import { bookLine, count, editionLine, kindLabel, plain, quoted, theShelf } from './format.js';
+import {
+  bookLine,
+  count,
+  editionLine,
+  kindLabel,
+  percent,
+  plain,
+  quoted,
+  theShelf,
+} from './format.js';
 import { idOf } from './ids.js';
 import {
   ADDS,
@@ -910,7 +925,24 @@ export function registerWriteTools(env: ToolEnv) {
     });
     await discardUpload(ctx, a.upload_id);
     await noteChange(env, 'add_read_along', 'Added read-along', d.bookId);
-    return `Added read-along with ${count(doc.spans.length, 'span')} (version ${d.version}).`;
+    return [
+      `Added read-along with ${count(doc.spans.length, 'span')} (version ${d.version}): ${percent(doc.coverage)} of the ebook’s text synced.`,
+      await highlightedChapters(d.bookId, a.audiobook_edition_id, doc.spans),
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+  const highlightedChapters = async (book: string, audio: string, spans: { startMs: number }[]) => {
+    const chapters = (await audiobookChapters(ctx, book, audio))?.chapters ?? [];
+    if (!chapters.length) return '';
+    const without = chapters.filter(
+      (c) => !spans.some((s) => s.startMs >= c.startMs && s.startMs < c.endMs),
+    );
+    const some = `Highlights in ${chapters.length - without.length} of ${count(chapters.length, 'audiobook chapter')}`;
+    if (!without.length) return `${some}.`;
+    const named = without.slice(0, 8).map((c) => quoted(c.title));
+    const more = without.length - named.length;
+    return `${some}; none in ${named.join(', ')}${more ? ` and ${more} more` : ''}.`;
   };
   const transcript = async (a: AudioText) => {
     const raw = await uploadText(env, a.upload_id);

@@ -1,6 +1,6 @@
 {
   "name": "@carrel/mobile",
-  "version": "0.27.3",
+  "version": "0.27.4",
   "private": true,
   "license": "MIT",
   "main": "expo-router/entry",

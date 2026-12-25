@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.4](https://github.com/oddrationale/carrel/compare/v0.27.3...v0.27.4) (2026-12-25)
+
+
+### Fixed
+
+* **android:** Downloaded books also get a fix of the reader alone ([#391](https://github.com/oddrationale/carrel/issues/391)) ([4023b94](https://github.com/oddrationale/carrel/commit/4023b94228df442cfa2cefaf30442833cddc60ad))
+
 ## [0.27.3](https://github.com/oddrationale/carrel/compare/v0.27.2...v0.27.3) (2026-12-25)
 
 

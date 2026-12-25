@@ -512,13 +512,15 @@ function MergeDialog({
   onMerge: (into: BookDetail) => void;
   onClose: () => void;
 }) {
-  // (As they are now, not as the row behind the dialog last saw them.)
+  // (As they are now, not as the row behind the dialog last saw them, and again when the library changes.)
   const both = useQuery({
-    queryKey: ['merge', fromId, intoId],
+    queryKey: ['library', 'merge', fromId, intoId],
     queryFn: async () => {
       const [from, into] = await Promise.all([api.book(fromId), api.book(intoId)]);
       return { from, into, words: mergeWords(from, into) };
     },
+    // (Once they are merged, one of them is gone.)
+    enabled: !busy,
     retry: false,
     gcTime: 0,
   });
@@ -538,14 +540,18 @@ function MergeDialog({
             type="button"
             className="btn btn-primary"
             onClick={() => into && onMerge(into)}
-            disabled={!into || both.isFetching || busy}
+            disabled={!into || both.isFetching || both.isError || busy}
           >
             Merge
           </button>
         </>
       }
     >
-      {from && into && words ? (
+      {both.isError ? (
+        <p className="text-body" role="alert">
+          Can’t load the books. {errorMessage(both.error)}
+        </p>
+      ) : from && into && words ? (
         <div className="flex flex-col gap-4 text-body">
           <MergeSide book={into} what={words.into} />
           <MergeSide book={from} what={words.from} />
@@ -558,10 +564,6 @@ function MergeDialog({
             </p>
           )}
         </div>
-      ) : both.isError ? (
-        <p className="text-body" role="alert">
-          Can’t load the books. {errorMessage(both.error)}
-        </p>
       ) : (
         <PageLoading />
       )}

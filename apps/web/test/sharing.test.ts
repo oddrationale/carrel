@@ -63,6 +63,9 @@ describe('what is said about a book and its files', () => {
     expect(movedSharing(workbook, emma, true)).toBe(
       'Everyone sees “Emma”, so everyone will see “Workbook” too.',
     );
+    expect(movedSharing([emma], { title: 'Mine' })).toBe(
+      'Only you see “Mine”, so “Emma” will no longer be shared or on a shared shelf. Others keep the files, notes and cards they added.',
+    );
     expect(movedSharing([emma], emma)).toBeUndefined();
     expect(onlyYouLine(1)).toBe('1 file only you see');
     expect(onlyYouLine(3)).toBe('3 files only you see');

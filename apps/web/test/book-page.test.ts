@@ -340,12 +340,32 @@ test('merging shows both books and waits for a yes', async () => {
     // The one that stays comes first, and no undo is promised.
     const [stays, goes] = await dialog.getByRole('region', { name: 'A Renamed Voyage' }).all();
     await stays!.getByText('Keeps its title and cover.').waitFor();
-    await goes!.getByText('Everything in it moves to the first book.').waitFor();
+    await goes!
+      .getByText('Its files, places, cards, notes and shelves move to the first book.')
+      .waitFor();
     // Two books of one title are told apart. What goes into a shared book stays private.
     await dialog.getByText(/Only you will see the files from the other book/).waitFor();
     await dialog.getByText(/This can’t be undone/).waitFor();
+    // The library changes while the question is open: it's asked about what is there now, or not at all.
+    const merge = dialog.getByRole('button', { name: 'Merge', exact: true });
+    const changed = () =>
+      // (As text: the test's own import is not the page's.)
+      page.evaluate(
+        `import('/src/lib/api.ts').then((m) => m.queryClient.invalidateQueries({ queryKey: ['library'] }))`,
+      );
+    shown.shared = false;
+    await changed();
+    await dialog.getByText(/Only you will see/).waitFor({ state: 'detached' });
+    const lost = `**/api/v1/books/${id(11)}`;
+    await page.route(lost, (route) => route.abort());
+    await changed();
+    await dialog.getByText(/Can’t load the books/).waitFor();
+    expect(await merge.isDisabled()).toBe(true);
+    await page.unroute(lost);
+    await changed();
+    await stays!.getByText('Keeps its title and cover.').waitFor();
     expect(sent).toEqual([]);
-    await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+    await merge.click();
     await dialog.waitFor({ state: 'detached' });
     expect(sent.map((s) => s.body)).toEqual([{ action: 'merge' }]);
   } finally {

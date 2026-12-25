@@ -177,7 +177,7 @@ export function movedSharing(
     return `Everyone sees “${into.title}”. Only you will see the files from ${it}.`;
   return into.shared
     ? `Everyone sees “${into.title}”, so everyone will see ${it} too.`
-    : `Only you see “${into.title}”, so ${it} will no longer be shared. ${OTHERS_KEEP}`;
+    : `Only you see “${into.title}”, so ${it} will no longer be shared or on a shared shelf. ${OTHERS_KEEP}`;
 }
 
 /** What to say before two books are merged: of the one that stays, of the one that goes into it, and of both. */
@@ -187,7 +187,7 @@ export const mergeWords = (
   share = false,
 ) => ({
   into: 'Keeps its title and cover.',
-  from: 'Everything in it moves to the first book.',
+  from: 'Its files, places, cards, notes and shelves move to the first book.',
   text: [movedSharing([from], into, share), 'This can’t be undone.'].filter((t) => !!t),
 });
 

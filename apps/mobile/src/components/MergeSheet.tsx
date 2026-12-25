@@ -5,6 +5,7 @@ import { ActivityIndicator, View } from 'react-native';
 
 import { useCoverSource, useInvalidateLibrary } from '@/api/queries';
 import { authorLine, bytes } from '@/lib/format';
+import { queryKeyOf } from '@/lib/query-key';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
@@ -25,19 +26,21 @@ export function MergeSheet({
   intoId: string;
   onClose: () => void;
 }) {
-  const { client, phone } = useSession();
+  const { client, phone, session } = useSession();
   const invalidate = useInvalidateLibrary();
   const snack = useSnackbar();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  // (As they are now, not as this phone last saw them.)
+  // (As they are now, not as this phone last saw them, and again when the library changes.)
   const both = useQuery({
-    queryKey: ['merge', fromId, intoId],
+    queryKey: [queryKeyOf(session), 'book', 'merge', fromId, intoId],
     queryFn: async () => {
       const [from, into] = await Promise.all([client.book(fromId), client.book(intoId)]);
       // (What moves into a shared book stays private, but not on a server below level 22.)
       return { from, into, words: mergeWords(from, into, (client.serverLevel() ?? 22) < 22) };
     },
+    // (Once they are merged, one of them is gone.)
+    enabled: !busy,
     retry: false,
     gcTime: 0,
   });
@@ -72,13 +75,17 @@ export function MergeSheet({
             label="Merge"
             variant="primary"
             loading={busy}
-            disabled={!into || both.isFetching}
+            disabled={!into || both.isFetching || both.isError}
             onPress={() => into && void merge(into.title)}
           />
         </View>
       }
     >
-      {from && into && words ? (
+      {both.isError ? (
+        <Text className="px-6" accessibilityRole="alert">
+          Can’t load the books. Check your connection and try again.
+        </Text>
+      ) : from && into && words ? (
         <View className="gap-4 px-6">
           <Side book={into} what={words.into} />
           <Side book={from} what={words.from} />
@@ -91,10 +98,6 @@ export function MergeSheet({
             </Text>
           ) : null}
         </View>
-      ) : both.isError ? (
-        <Text className="px-6" accessibilityRole="alert">
-          Can’t load the books. Check your connection and try again.
-        </Text>
       ) : (
         <ActivityIndicator className="py-6" />
       )}

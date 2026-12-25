@@ -118,6 +118,47 @@ export function fileMoves(book: BookDetail, e: Edition): FileMove[] {
  * The older audio that a newer version of the audiobook replaced, and deleting it. Nothing when there is none.
  * (`title` and `text` are for a server that can't say itself what goes.)
  */
+/** What tells two copies of a file apart, said the same way of both. */
+const copyLine = (e: Edition) =>
+  [
+    `${e.files[0]?.name ?? editionName(e)} (${fileSize(e.sizeBytes)})`,
+    e.addedAt &&
+      `added ${new Date(e.addedAt).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' })}`,
+    e.progress && `you’re ${pct(e.progress.fraction)}% in`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+/**
+ * Before the second copy of a file is deleted: the one that goes, and the ones that stay. Or why there is nothing to
+ * delete. Read the book after the server was asked what goes with it: whatever changes from then on changes the mark.
+ */
+export function copyWords(
+  { editions }: Pick<BookDetail, 'editions'>,
+  editionId: string,
+): { lines: string[] } | { unavailable: string } {
+  const copy = editions.find((e) => e.id === editionId);
+  if (!copy) return { unavailable: 'This copy is no longer in this book.' };
+  // The copy that stays is of the same kind and format, and came with the book.
+  const stays = editions.filter(
+    (e) =>
+      e.id !== copy.id &&
+      e.kind === copy.kind &&
+      e.format === copy.format &&
+      !e.extent &&
+      !e.addedBy &&
+      !e.yours,
+  );
+  return stays.length
+    ? { lines: [`Delete: ${copyLine(copy)}.`, ...stays.map((e) => `Keep: ${copyLine(e)}.`)] }
+    : {
+        unavailable: 'The other copy is no longer in this book. There is nothing to delete.',
+      };
+}
+
+/** The server's own words for `changed` are for agents. */
+export const NOT_DELETED = 'This changed while it was open. Nothing was deleted. Check it again.';
+
 export function olderAudio(e: Edition) {
   const old = e.replacedFiles ?? [];
   if (!old.length) return undefined;

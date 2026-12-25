@@ -14,12 +14,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  editionName,
+  copyWords,
   type Job,
   type NeedsLook,
   type PersonOnServer,
   type Source,
-  type Edition,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
@@ -35,7 +34,7 @@ import {
   RemoveEditionDialog,
 } from '../components/RemoveEditionDialog';
 import { audio } from '../audio/engine';
-import { ago, authorLine, bytes, dateAndTime, pct, plural } from '../lib/format';
+import { ago, authorLine, plural } from '../lib/format';
 import { useRunsServer } from '../lib/me';
 
 /** Settings → Upload books: files from this device, and for whoever runs the server, the folders it watches. */
@@ -479,16 +478,6 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
   );
 }
 
-/** What tells two copies of a file apart, said the same way of both. */
-function copyLine(e: Edition): string {
-  const parts = [
-    `${e.files[0]?.name ?? editionName(e)} (${bytes(e.sizeBytes)})`,
-    e.addedAt && `added ${dateAndTime(e.addedAt)}`,
-    e.progress && `you’re ${pct(e.progress.fraction)}% in`,
-  ];
-  return parts.filter(Boolean).join(', ');
-}
-
 /** Asks before the second copy of a file is deleted, naming it and the one that stays. */
 function RemoveCopyDialog({
   bookId,
@@ -514,29 +503,17 @@ function RemoveCopyDialog({
     retry: false,
     gcTime: 0,
   });
-  const copy = book.data?.editions.find((e) => e.id === editionId);
-  // The copy that stays is of the same kind and format, and came with the book.
-  const stays =
-    book.data?.editions.filter(
-      (e) =>
-        copy &&
-        e.id !== copy.id &&
-        e.kind === copy.kind &&
-        e.format === copy.format &&
-        !e.extent &&
-        !e.addedBy &&
-        !e.yours,
-    ) ?? [];
+  const copies = book.data && copyWords(book.data, editionId);
   const gone = preview.error instanceof ApiError && preview.error.status === 404;
   return (
     <RemoveEditionDialog
       editionId={editionId}
       title="Delete this copy?"
       unavailable={
-        gone || (book.data && !copy)
+        gone
           ? 'This copy is no longer in this book.'
-          : book.data && !stays.length
-            ? 'The other copy is no longer in this book. There is nothing to delete.'
+          : copies && 'unavailable' in copies
+            ? copies.unavailable
             : book.isError
               ? `Can’t load the book. ${errorMessage(book.error)}`
               : undefined
@@ -546,12 +523,11 @@ function RemoveCopyDialog({
       onRemove={onRemove}
       onClose={onClose}
     >
-      {copy && (
+      {copies && 'lines' in copies && (
         <div className="flex flex-col gap-1 break-words">
-          <p className="text-body">Delete: {copyLine(copy)}.</p>
-          {stays.map((e) => (
-            <p key={e.id} className="text-body font-medium">
-              Keep: {copyLine(e)}.
+          {copies.lines.map((line, i) => (
+            <p key={line} className={i ? 'text-body font-medium' : 'text-body'}>
+              {line}
             </p>
           ))}
         </div>

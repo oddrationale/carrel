@@ -1,11 +1,9 @@
 import {
-  ApiError,
   canChangeEdition,
   CHOOSE_FILE,
   EDITION_SHARING,
   editionSeenBy,
   editionSharing,
-  effectWords,
   fileDetails,
   fileGroups,
   fileLabel,
@@ -20,15 +18,15 @@ import {
   type Edition,
   type EditionSharing,
   type FileMove,
-  type PreviewResponse,
 } from '@carrel/client';
 import { router } from 'expo-router';
-import { Alert, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { useAway } from '@/api/library';
 import { useInvalidateLibrary } from '@/api/queries';
 import { usePlayerState } from '@/audio';
 import { playBook, stopPlayback, useNowPlaying } from '@/audio/nowPlaying';
+import { askAbout, message, useRemoveFile } from '@/lib/remove-file';
 import { useHowSure } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -43,16 +41,6 @@ import { WhoSees } from './WhoSees';
 
 /** All of a book's files, one file's actions, or where to move it. */
 export type FilesAt = { id?: string; moving?: boolean };
-
-const message = (e: unknown) =>
-  e instanceof Error ? e.message : 'Something went wrong. Try again.';
-
-/** A yes or no about one of the files. */
-const askAbout = (title: string, text: string, yes: string, danger: boolean, onPress: () => void) =>
-  Alert.alert(title, text, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: yes, ...(danger ? { style: 'destructive' as const } : {}), onPress },
-  ]);
 
 /**
  * All of a book's files: which one Read and Listen open, and behind each file's ⋯ all that can be done with it.
@@ -86,6 +74,7 @@ export function BookFiles({
   const st = usePlayerState();
   const away = useAway();
   const sure = useHowSure()(book.id, [book]);
+  const removeFile = useRemoveFile();
   const close = () => onAt(null);
   const nameOf = (e: Edition) => fileLabel(e, book.editions);
   const playing = (e: Edition) => np.book?.editionId === e.id && !st.idle;
@@ -121,48 +110,18 @@ export function BookFiles({
   };
 
   /** Deletes a file, or only the older audio of one. */
-  const remove = async (e: Edition, older?: ReturnType<typeof olderAudio>) => {
+  const remove = (e: Edition, older?: ReturnType<typeof olderAudio>) => {
     close();
-    // What goes with it, the notes made for it included, and who loses them, is the server's to say.
-    let asked: PreviewResponse | undefined;
-    try {
-      asked = await client.previewChange({
-        operation: older ? 'deleteReplacedAudio' : 'deleteEdition',
-        input: { id: e.id },
-      });
-    } catch (err) {
-      // (A server from before it could say: asked in the app's own words.)
-      if (!(err instanceof ApiError && err.code === 'server_too_old'))
-        return snack.show(message(err));
-    }
-    askAbout(
-      older?.title ?? `Delete this ${e.kind}?`,
-      asked
-        ? effectWords(asked.effects).paragraphs.join('\n\n')
-        : (older?.text ??
-            `“${nameOf(e)}”, your place in it and its read-along are deleted.${
-              seenByOthers(e) ? ' Everyone else loses it too.' : ''
-            } This can’t be undone.`),
-      'Delete',
-      true,
-      () =>
-        void run(
-          async () => {
-            await (older ? client.removeReplacedAudio : client.removeEdition)(
-              e.id,
-              asked?.mark,
-            ).catch((err: unknown) => {
-              if (err instanceof ApiError && err.code === 'changed')
-                throw new Error(
-                  'This changed while it was open. Nothing was deleted. Check it again.',
-                );
-              throw err;
-            });
-            if (!older && playing(e)) await stopPlayback();
-          },
-          older?.done ?? `Deleted ${nameOf(e)}.`,
-        ),
-    );
+    void removeFile(e.id, {
+      title: older?.title ?? `Delete this ${e.kind}?`,
+      done: older?.done ?? `Deleted ${nameOf(e)}.`,
+      older: !!older,
+      ownWords:
+        older?.text ??
+        `“${nameOf(e)}”, your place in it and its read-along are deleted.${
+          seenByOthers(e) ? ' Everyone else loses it too.' : ''
+        } This can’t be undone.`,
+    });
   };
 
   const move = (e: Edition, { to, label }: FileMove) => {
@@ -273,7 +232,7 @@ export function BookFiles({
             icon="trash"
             label={older.label}
             disabled={away}
-            onPress={() => void remove(e, older)}
+            onPress={() => remove(e, older)}
           />
         ) : null}
         {/* (Whoever may move a file may delete it.) */}
@@ -283,7 +242,7 @@ export function BookFiles({
             label="Delete…"
             danger
             disabled={away}
-            onPress={() => void remove(e)}
+            onPress={() => remove(e)}
           />
         ) : null}
       </Sheet>

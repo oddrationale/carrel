@@ -1,4 +1,4 @@
-import type { NeedsLook } from '@carrel/client';
+import { copyWords, type NeedsLook } from '@carrel/client';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
@@ -24,6 +24,7 @@ import { TopBar } from '@/components/Screen';
 import { Text } from '@/components/Text';
 import { UploadBooks } from '@/components/UploadBooks';
 import { plural } from '@/lib/format';
+import { useRemoveFile } from '@/lib/remove-file';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
@@ -88,6 +89,22 @@ export default function SourcesScreen() {
     }
   };
 
+  const removeFile = useRemoveFile();
+  const removeCopy = async ({ id, bookId, editionId }: NeedsLook) => {
+    if (!bookId || !editionId) return;
+    setBusy(id);
+    await removeFile(editionId, {
+      title: 'Delete this copy?',
+      done: 'Deleted the copy.',
+      more: async () => {
+        const copies = copyWords(await client.book(bookId), editionId);
+        if ('unavailable' in copies) throw new Error(copies.unavailable);
+        return copies.lines;
+      },
+    });
+    setBusy(null);
+  };
+
   const scan = async () => {
     setScanning(true);
     try {
@@ -149,12 +166,16 @@ export default function SourcesScreen() {
                         onPress={() => setMerging(it)}
                       />
                     ) : it.kind === 'duplicate' && it.bookId ? (
+                      // (Without knowing which copy would go, the book is the place to choose.)
                       <Button
                         variant="text"
                         size="sm"
-                        label="Open book"
+                        label={it.editionId ? 'Delete this copy…' : 'Open book'}
+                        disabled={busy === it.id}
                         onPress={() =>
-                          router.push({ pathname: '/book/[id]', params: { id: it.bookId! } })
+                          it.editionId
+                            ? void removeCopy(it)
+                            : router.push({ pathname: '/book/[id]', params: { id: it.bookId! } })
                         }
                       />
                     ) : null}

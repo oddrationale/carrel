@@ -188,6 +188,8 @@ export {
 export { loadBookPages } from './book-pages.js';
 export { BOOK_FILES, booksOf, createBookSender, sendingText } from './send-books.js';
 export type { BookSender, Sending } from './send-books.js';
+export { createFileAdder } from './add-file.js';
+export type { AddFileOptions, AddingFile } from './add-file.js';
 export { pace, sendFile } from './send-file.js';
 export type { FileToSend, Piece, Sent, Wire } from './send-file.js';
 export { isFromReader, readerLink } from './reader-links.js';

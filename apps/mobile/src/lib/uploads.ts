@@ -10,6 +10,7 @@ import {
   type Wire,
 } from '@carrel/client';
 import { requireOptionalNativeModule } from 'expo';
+import { getDocumentAsync } from 'expo-document-picker';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
@@ -43,6 +44,28 @@ const REQUEST_MS = 120_000;
 /** A piece takes about ten seconds. After this long, the connection it was sent over is gone. */
 const PIECE_MS = 40_000;
 
+/** (Android knows no better kind for some, like AZW3.) */
+const TYPES = [
+  'application/epub+zip',
+  'application/pdf',
+  'application/x-mobipocket-ebook',
+  'application/vnd.amazon.ebook',
+  'application/vnd.amazon.mobi8-ebook',
+  'application/octet-stream',
+  'audio/*',
+];
+
+export const CANT_OPEN = 'Can’t open these files. Try again.';
+/** What they choose on this phone. None when they go back. */
+export async function pickFiles(): Promise<PhoneFile[]> {
+  const { assets } = await getDocumentAsync({
+    type: TYPES,
+    multiple: true,
+    copyToCacheDirectory: false,
+  });
+  return (assets ?? []).map(({ uri, name, size = 0 }) => ({ uri, name, size }));
+}
+
 const copies = new Directory(Paths.cache, 'uploads');
 let copied = 0;
 
@@ -52,7 +75,12 @@ const isOnPhone = (uri: string) =>
     uri,
   );
 
-async function send({ uri, name, size }: PhoneFile, onSent: (s: Sent) => void, stop: AbortSignal) {
+/** Sends one file, and gives its upload id. */
+export async function sendFromPhone(
+  { uri, name, size }: PhoneFile,
+  onSent: (s: Sent) => void,
+  stop: AbortSignal,
+) {
   let copy: File | undefined;
   let handle: ReturnType<File['open']> | undefined;
   try {
@@ -96,6 +124,8 @@ async function send({ uri, name, size }: PhoneFile, onSent: (s: Sent) => void, s
 
 /** Whoever is signed in. */
 let signedIn: { api: CarrelClient; changed: () => void };
+/** The server, with the time it takes to add a large file. */
+export const uploadsTo = () => signedIn.api;
 
 const wire: Wire<Piece> = {
   start: ({ name, size: sizeBytes }, key) => signedIn.api.startUpload({ name, sizeBytes, key }),
@@ -126,13 +156,13 @@ const wire: Wire<Piece> = {
 
 export const sender = createBookSender<PhoneFile>({
   api: () => signedIn.api,
-  send,
+  send: sendFromPhone,
   changed: () => signedIn.changed(),
 });
 export const useSending = () => useSyncExternalStore(sender.subscribe, sender.list);
 
-/** For as long as someone is signed in: uploads in their name, and what other apps share. */
-export function useUploads() {
+/** Uploads go in the name of whoever is signed in, from any screen: a link can open a book before anything else. */
+export function useUploadsTo() {
   const { session, client } = useSession();
   const invalidate = useInvalidateLibrary();
   const api = useMemo(() => {
@@ -152,6 +182,11 @@ export function useUploads() {
   useEffect(() => {
     signedIn = { api, changed: () => void invalidate() };
   });
+}
+
+/** For as long as someone is signed in: their uploads, and what other apps share. */
+export function useUploads() {
+  const { session } = useSession();
 
   // Someone else, or nobody. What was shared since waits in the module until someone has signed in.
   const who = session && `${session.serverUrl} ${session.user.id}`;

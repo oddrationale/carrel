@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { BOOK_FILES, booksOf, changeWhoSees } from '@carrel/client';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { BOOK_FILES, createFileAdder, type AddFileOptions } from '@carrel/client';
 import type { BookDetail } from '@carrel/shared';
-import { addFile, type Added } from '../lib/add-file';
-import { api, ApiError, errorMessage, queryClient } from '../lib/api';
+import { api, queryClient } from '../lib/api';
 import { howSure } from '../lib/how-sure';
 import { bytes } from '../lib/format';
 import { isIOS } from '../lib/ios';
@@ -14,94 +13,26 @@ import { ProgressBar, Spinner } from './ui';
 /** Send a file from this device to a book one sees: another format of it, or a narration. */
 export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: () => void }) {
   const input = useRef<HTMLInputElement>(null);
-  const sending = useRef<AbortController | null>(null);
-  const [files, setFiles] = useState<File[]>([]);
-  const [share, setShare] = useState(false);
-  const [fraction, setFraction] = useState<number | null>(null);
-  const [waiting, setWaiting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const say = useSnack();
-  const busy = fraction !== null;
-  const closed = useRef(false);
+  const latest = useRef<AddFileOptions<File>>(null!);
   useEffect(() => {
-    closed.current = false;
-    return () => {
-      closed.current = true;
-      sending.current?.abort();
+    latest.current = {
+      book,
+      client: api,
+      send: sendFile,
+      change: howSure.change,
+      say,
+      changed: () => void queryClient.invalidateQueries({ queryKey: ['library'] }),
+      close: onClose,
     };
-  }, []);
-
-  const choose = (chosen: File[]) => {
-    if (!chosen.length) return;
-    const { books, others } = booksOf(chosen);
-    // (A tick made for other files isn't for these.)
-    if (files.length) setShare(false);
-    setFiles([]);
-    if (others.length) return setError(`File type not supported: ${others[0].name}.`);
-    if (books.length > 1) return setError('Choose one ebook, or all files of one audiobook.');
-    setError(null);
-    setFiles(books[0].files);
-  };
-
-  const ownShare = !book.sharedBy && !!book.shared && share;
-  const add = async () => {
-    setError(null);
-    setWaiting(false);
-    setFraction(0);
-    const total = files.reduce((n, f) => n + f.size, 0) || 1;
-    let before = 0;
-    let done: Added;
-    const stop = new AbortController();
-    sending.current = stop;
-    try {
-      done = await addFile(files, {
-        share: !!book.sharedBy && share,
-        send: async (f) => {
-          const upload = await sendFile(
-            f,
-            (sent) => {
-              setFraction(Math.min(1, (before + sent.bytes) / total));
-              setWaiting(sent.waiting);
-            },
-            stop.signal,
-          );
-          before += f.size;
-          if (before >= total) setFraction(1);
-          return upload;
-        },
-        // (On one's own shared book it's said with the file; on someone else's, it is shared after.)
-        addEdition: (uploads) =>
-          api.addEdition(book.id, { files: uploads, ...(ownShare ? { share: true } : {}) }),
-        shareEdition: (id) =>
-          howSure.change([book.id], () => changeWhoSees(api, { type: 'file', id }, 'share')),
-        removeEdition: (id) => api.removeEdition(id),
-        cancelled: () => closed.current,
-      });
-    } catch (e) {
-      setFraction(null);
-      return setError(
-        e instanceof ApiError && e.code === 'duplicate'
-          ? 'This file is already in this book.'
-          : errorMessage(e),
-      );
-    }
-    void queryClient.invalidateQueries({ queryKey: ['library'] });
-    if (done.state === 'cancelled') return;
-    if (done.state === 'left')
-      return say('The file was already added. You can delete it under Files.');
-    onClose();
-    say(
-      done.notShared === 'refused'
-        ? 'Added, but not shared. Only you can see it.'
-        : done.notShared
-          ? 'Added. Check the book’s page to see if it is shared.'
-          : done.shared || ownShare
-            ? 'Added. Everyone can see it.'
-            : book.sharedBy || book.shared
-              ? 'Added. Only you can see it.'
-              : 'Added.',
-    );
-  };
+  });
+  const [adder] = useState(() => createFileAdder(() => latest.current));
+  const { files, share, fraction, offline, problem } = useSyncExternalStore(
+    adder.subscribe,
+    adder.state,
+  );
+  useEffect(() => adder.cancel, [adder]);
+  const busy = fraction !== undefined;
 
   return (
     <Dialog
@@ -118,7 +49,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
             type="button"
             className="btn btn-primary"
             disabled={!files.length || busy}
-            onClick={() => void add()}
+            onClick={() => void adder.add()}
             data-testid="add-file-yes"
           >
             {busy && <Spinner className="!h-4 !w-4" label="" />} Add
@@ -136,7 +67,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
           // (iOS greys out what it has no type for, .mobi and .m4b among them.)
           accept={isIOS ? undefined : BOOK_FILES.join(',')}
           onChange={(e) => {
-            choose([...(e.target.files ?? [])]);
+            adder.choose([...(e.target.files ?? [])]);
             e.target.value = '';
           }}
           data-testid="edition-files"
@@ -177,7 +108,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
               className="mt-1.5"
               checked={share}
               disabled={busy}
-              onChange={(e) => setShare(e.target.checked)}
+              onChange={(e) => adder.share(e.target.checked)}
             />
             <span className="text-body">Share with everyone</span>
           </label>
@@ -186,7 +117,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
           <div>
             <ProgressBar fraction={fraction} label="Uploading" />
             <p className="mt-2 text-caption text-text-muted" role="status">
-              {waiting
+              {offline
                 ? 'Waiting for connection…'
                 : fraction < 1
                   ? 'Uploading. Keep this tab open.'
@@ -194,9 +125,9 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
             </p>
           </div>
         )}
-        {error && (
+        {problem && (
           <p className="text-caption text-danger" role="alert">
-            {error}
+            {problem}
           </p>
         )}
       </div>

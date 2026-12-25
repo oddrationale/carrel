@@ -21,7 +21,6 @@ import {
   type SeenBy,
   type SharedDerivedItem,
 } from '@carrel/client';
-import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, View } from 'react-native';
@@ -43,6 +42,7 @@ import {
   useInvalidateLibrary,
   useSharing,
 } from '@/api/queries';
+import { AddFileSheet } from '@/components/AddFileSheet';
 import { BookFiles, type FilesAt } from '@/components/BookFiles';
 import { Button, IconButton } from '@/components/Button';
 import { Chip } from '@/components/Chip';
@@ -240,7 +240,7 @@ export default function BookScreen() {
   const ebook = book ? readEdition(book) : undefined;
   const np = useNowPlaying();
   const st = usePlayerState();
-  const [sheet, setSheet] = useState<null | 'menu' | 'edit' | 'shelves' | 'phone'>(null);
+  const [sheet, setSheet] = useState<null | 'menu' | 'edit' | 'shelves' | 'phone' | 'add'>(null);
   const [files, setFiles] = useState<FilesAt | null>(null);
   const [ask, setAsk] = useState<AskSharing | null>(null);
   const away = useAway();
@@ -376,12 +376,6 @@ export default function BookScreen() {
     : !saysWhoSees(book)
       ? undefined
       : inWords(book.shared ? 'Shared by you' : 'Only you', sure);
-  /** Files are chosen in the browser. */
-  const addFile = () => {
-    setSheet(null);
-    if (session) void Linking.openURL(`${session.serverUrl}/books/${book.id}#add-file`);
-  };
-
   const listenTo = async (e: Edition) => {
     try {
       await playBook({ client, phone }, book, { editionId: e.id, autoplay: true });
@@ -707,13 +701,13 @@ export default function BookScreen() {
           disabled={away}
           onPress={() => setSheet('shelves')}
         />
-        {canShare ? (
+        {/* (A server below level 22 shows a new file on one's own shared book to everyone.) */}
+        {canShare && (client.serverLevel() ?? 22) >= 22 ? (
           <SheetAction
             disabled={away}
             icon="plus"
             label="Add file…"
-            caption="Opens in a browser"
-            onPress={addFile}
+            onPress={() => setSheet('add')}
           />
         ) : null}
         {mine ? (
@@ -777,6 +771,7 @@ export default function BookScreen() {
         onLastShared={(note) => setAsk({ books: [book], share: false, note })}
       />
       <BookShelvesSheet book={book} visible={sheet === 'shelves'} onClose={() => setSheet(null)} />
+      {sheet === 'add' ? <AddFileSheet book={book} onClose={() => setSheet(null)} /> : null}
 
       <SharingSheet ask={ask} onClose={() => setAsk(null)} />
 

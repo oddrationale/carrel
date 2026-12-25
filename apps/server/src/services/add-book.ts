@@ -73,7 +73,7 @@ export async function addBook(
   if (copy)
     throw conflict(
       copy.trashed
-        ? `This file is already in the library as “${inQuotes(copy.title)}”, which is in the trash. The user can restore it from there in the app.`
+        ? `This file is already in the library as “${inQuotes(copy.title)}”, which is in the trash. The user can restore it in the app.`
         : `This file is already in the library as “${inQuotes(copy.title)}” (book_id: ${copy.id}).`,
       copy.trashed ? 'in_trash' : 'duplicate',
     );

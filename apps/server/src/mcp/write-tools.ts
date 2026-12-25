@@ -105,7 +105,7 @@ const cost = z
   .number()
   .min(0)
   .optional()
-  .describe('What paid services charged for it, in US dollars. Leave out when nothing was paid');
+  .describe('What paid services charged, in US dollars. Leave out when nothing was paid');
 const audioProvenance = {
   model: z.string().max(200).optional().describe('The model that made it'),
   service: z.string().max(100).optional().describe('Where it ran, e.g. "openrouter"'),
@@ -120,12 +120,12 @@ const extent = z
   .optional()
   .describe(
     'How much of the book it is. excerpt: a part, such as one chapter read aloud (full once the rest is added); ' +
-      'adaptation: rewritten or condensed; companion: goes with the book, such as a workbook. ' +
-      'Only the full book has the reader’s place and opens by default',
+      'adaptation: rewritten or shortened; companion: belongs with the book, such as a workbook. ' +
+      'Only a full edition keeps the reader’s place in the book and opens by default',
   );
 const title = z.string().trim().min(1).max(500).optional();
 const narrators = z.array(z.string().trim().min(1).max(200)).max(20).optional();
-const uploadId = anId.describe('The id that the upload answered with');
+const uploadId = anId.describe('The id from the upload');
 
 interface AudioText extends ProvenanceArgs {
   audiobook_edition_id: string;
@@ -143,13 +143,13 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Add flashcards',
       description:
-        'Add flashcards to a book’s deck. Give each card the chapter and paragraph it comes from, so the user can go back to the passage. ' +
-        'Cards are plain text, without Markdown. Cards whose question is already in the deck are skipped.',
+        'Add flashcards to a book’s deck. Give each card its chapter and paragraph, so the user can go back to the passage. ' +
+        'Cards are plain text, not Markdown. Cards whose question is already in the deck are skipped.',
       input: z.object({
         book_id: bookId,
         edition_id: anId
           .optional()
-          .describe('The edition the chapter numbers refer to; defaults to the one read_text uses'),
+          .describe('The edition of the chapter numbers. Default: the one read_text uses'),
         cards: z
           .array(
             z.object({
@@ -218,9 +218,9 @@ export function registerWriteTools(env: ToolEnv) {
     env,
     'update_card',
     {
-      title: 'Change a flashcard',
+      title: 'Edit a flashcard',
       description:
-        'Reword a flashcard, or suspend it so it stops coming up. The review schedule is kept.',
+        'Reword a flashcard, or suspend it so that it no longer comes up. The review schedule is kept.',
       input: z.object({
         card_id: anId.describe('A card_id from get_study_material'),
         question: z.string().trim().min(1).max(10_000).optional(),
@@ -253,12 +253,12 @@ export function registerWriteTools(env: ToolEnv) {
 
   const makeShelf = async (name: string, shared: boolean, bookIds: string[]) => {
     const s = await createShelf(ctx, name, shared, bookIds);
-    const made = `Made ${theShelf(s)}${s.bookCount ? ` with ${count(s.bookCount, 'book')}` : ''}`;
+    const made = `Created ${theShelf(s)}${s.bookCount ? ` with ${count(s.bookCount, 'book')}` : ''}`;
     await noteChange(env, 'create_shelf', made);
     return [
       `${made}. shelf_id: ${idOf('shelf', s.id)}`,
       s.shared
-        ? 'Everyone on this server sees it, and can put shared books on it and take them off. Only the user and whoever runs the server can rename or delete it.'
+        ? 'Everyone on this server sees it, and can add and remove shared books. Only the user or the admin can rename or delete it.'
         : 'Only the user sees it.',
     ].join('\n');
   };
@@ -267,10 +267,10 @@ export function registerWriteTools(env: ToolEnv) {
     env,
     'add_to_shelf',
     {
-      title: 'Put books on a shelf',
+      title: 'Add books to a shelf',
       description:
-        'Put books on a shelf, or make a new one, empty or with books. A shelf is the user’s own, which only they see, or one of the shared library, which everyone here sees: ' +
-        'make one of those only when the user asked for it. It takes only books that are shared.',
+        'Add books to a shelf, or create a new shelf, empty or with books. Only the user sees their own shelves. Everyone on this server sees shared shelves: ' +
+        'create one only when the user asked for it. A shared shelf takes only shared books.',
       input: z.object({
         shelf_id: shelfId.optional(),
         new_shelf: z
@@ -279,30 +279,30 @@ export function registerWriteTools(env: ToolEnv) {
           .min(1)
           .max(200)
           .optional()
-          .describe('Instead of shelf_id: the name of the shelf to make'),
-        shared: z.boolean().optional().describe('true: the new shelf is one everyone here sees'),
+          .describe('Instead of shelf_id: the name of a new shelf'),
+        shared: z.boolean().optional().describe('true: everyone on this server sees the new shelf'),
         book_ids: shelfBooks.optional(),
       }),
       annotations: { ...ADDS, idempotentHint: false },
     },
     async (a) => {
       if (!a.shelf_id === !a.new_shelf)
-        throw badRequest('Send the shelf_id of a shelf that’s there, or the name of a new_shelf.');
+        throw badRequest('Send the shelf_id of an existing shelf, or a name as new_shelf.');
       if (a.new_shelf) return makeShelf(a.new_shelf, a.shared ?? false, a.book_ids ?? []);
       mustNotHave(
         { shared: a.shared },
-        'Only a new shelf can be made shared, not one that’s there already.',
+        'An existing shelf can’t become shared. Only a new one can be shared.',
       );
-      if (!a.book_ids) throw badRequest('Say which books: book_ids.');
+      if (!a.book_ids) throw badRequest('Send the books as book_ids.');
       const { shelf, added } = await addToShelf(ctx, a.shelf_id!, ...a.book_ids);
       const others = new Set(a.book_ids).size - added.length;
-      const already = `${count(others, 'book')} ${others === 1 ? 'was' : 'were'} on it already.`;
+      const already = `${count(others, 'book')} ${others === 1 ? 'was' : 'were'} already on it.`;
       if (!added.length) return `Nothing changed on ${theShelf(shelf)}: ${already}`;
-      const put = `Put ${count(added.length, 'book')} on ${theShelf(shelf)}`;
+      const put = `Added ${count(added.length, 'book')} to ${theShelf(shelf)}`;
       await noteChange(env, 'add_to_shelf', put, added.length === 1 ? added[0] : undefined);
       return [
         `${put}.`,
-        ...(shelf.shared ? ['Everyone on this server sees that.'] : []),
+        ...(shelf.shared ? ['Everyone on this server can see that.'] : []),
         ...(others ? [already] : []),
       ].join(' ');
     },
@@ -323,7 +323,7 @@ export function registerWriteTools(env: ToolEnv) {
     const others = new Set(bookIds).size - removed.length;
     const notOnIt = `${count(others, 'book')} ${others === 1 ? 'wasn’t' : 'weren’t'} on it.`;
     if (!removed.length) return `Nothing changed on ${theShelf(shelf)}: ${notOnIt}`;
-    const took = `Took ${count(removed.length, 'book')} off ${theShelf(shelf)}`;
+    const took = `Removed ${count(removed.length, 'book')} from ${theShelf(shelf)}`;
     await noteChange(env, 'remove_from_shelf', took, removed.length === 1 ? removed[0] : undefined);
     return `${took}.${others ? ` ${notOnIt}` : ''}`;
   };
@@ -332,9 +332,9 @@ export function registerWriteTools(env: ToolEnv) {
     env,
     'change_shelf',
     {
-      title: 'Rename a shelf or take books off it',
+      title: 'Rename a shelf or remove books from it',
       description:
-        'Give a shelf another name, or take books off it; they stay in the library. On a shelf of the shared library everyone sees that, and only the user who made it or runs the server can rename it.',
+        'Rename a shelf, or remove books from it. The books stay in the library. Everyone sees changes to a shared shelf. Only the person who created it or the admin can rename it.',
       input: z.object({
         shelf_id: shelfId,
         name: z.string().trim().min(1).max(200).optional().describe('Its new name'),
@@ -343,8 +343,7 @@ export function registerWriteTools(env: ToolEnv) {
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async (a) => {
-      if (!a.name && !a.remove_book_ids)
-        throw badRequest('Say what to change: its name, or remove_book_ids.');
+      if (!a.name && !a.remove_book_ids) throw badRequest('Send a name or remove_book_ids.');
       // (The name first: that can be refused.)
       const did = [];
       if (a.name) did.push(await renamed(a.shelf_id, a.name));
@@ -360,12 +359,17 @@ export function registerWriteTools(env: ToolEnv) {
       .int()
       .min(1)
       .optional()
-      .describe('First chapter it covers, by its number. Leave out for the whole book'),
-    to_chapter: z.number().int().min(1).optional().describe('Last one; defaults to from_chapter'),
+      .describe('Number of the first chapter it covers. Leave out for the whole book'),
+    to_chapter: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe('Number of the last chapter. Default: from_chapter'),
     spoiler_free: z
       .boolean()
       .optional()
-      .describe('It gives nothing away, so it’s shown however far the reader is'),
+      .describe('true: it has no spoilers, so the app always shows it'),
   };
 
   const coverage = async (
@@ -415,7 +419,7 @@ export function registerWriteTools(env: ToolEnv) {
   }) => {
     const before = await getDerived(ctx, a.item_id);
     if (!/^(markdown|md|text)$/.test(before.format))
-      throw badRequest('That item isn’t text that can be rewritten.');
+      throw badRequest('This item isn’t text and can’t be rewritten.');
     // When others read it, the service asks first and writes the line for Recent changes itself.
     const readByOthers =
       !!before.shared && !!(await summariesByIds(ctx, [before.bookId]))[0]?.shared;
@@ -436,7 +440,7 @@ export function registerWriteTools(env: ToolEnv) {
       await noteChange(
         env,
         'update_notes',
-        `Saved a new version of ${quoted(d.title)}${d.title === before.title ? '' : `, which was called ${quoted(before.title)}`}`,
+        `Saved a new version of ${quoted(d.title)}${d.title === before.title ? '' : `, before: ${quoted(before.title)}`}`,
         d.bookId,
       );
     return `Saved version ${d.version} of ${quoted(d.title)}.\nRead it: ${appLink.item(ctx, d.bookId, d.id)}`;
@@ -448,21 +452,19 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Save a summary or notes',
       description:
-        'Save something you wrote about a book (a summary, chapter notes, a study guide) as Markdown, so the user can read it in the app. ' +
+        'Save a summary, chapter notes or a study guide that you wrote, as Markdown, so the user can read it in the app. ' +
         'Say which chapters it covers: the app hides notes about chapters the reader hasn’t reached. ' +
-        'To redo notes, send only their item_id and the new text, without the book and chapters: the old version is kept, and the user can go back to it. ' +
-        'When the user shares them with others, those get the new version, so then nothing is saved at first: call it without a code before you ask the user, and the answer is what to show them.',
+        'To redo notes, send only their item_id and the new text, without the book and chapters. The old version is kept, and the user can go back to it. ' +
+        'If the user shares those notes, others get the new version. Then nothing is saved at first: call it without a code before you ask the user, and the answer is what to show them.',
       input: z.object({
         book_id: anId.optional().describe('For new notes only'),
-        item_id: anId
-          .optional()
-          .describe('For notes to redo, instead of book_id, kind and chapters'),
+        item_id: anId.optional().describe('To redo notes, instead of book_id, kind and chapters'),
         kind: CreateDerivedRequest.shape.kind
           .optional()
           .describe('summary, chapter_notes, study_guide or another short name in lower_case'),
         title: z.string().trim().min(1).max(500).optional().describe('e.g. "Chapter 3: notes"'),
         markdown: z.string().min(1).max(500_000),
-        edition_id: anId.optional().describe('The edition you read; defaults to the ebook'),
+        edition_id: anId.optional().describe('The edition you read. Default: the ebook'),
         ...chaptersOf,
         model,
         cost_usd: cost,
@@ -476,7 +478,7 @@ export function registerWriteTools(env: ToolEnv) {
         const { book_id, kind, edition_id, from_chapter, to_chapter, spoiler_free } = a;
         mustNotHave(
           { book_id, kind, edition_id, from_chapter, to_chapter, spoiler_free },
-          'With an item_id, those notes get a new version, about the same book and chapters as before. For another book or other chapters, save new notes without an item_id.',
+          'With an item_id, the notes get a new version for the same book and chapters. For another book or other chapters, save new notes without an item_id.',
         );
         return rewritten({ ...a, item_id: a.item_id });
       }
@@ -528,12 +530,12 @@ export function registerWriteTools(env: ToolEnv) {
         else if (a.share) mustBeShared((await summariesByIds(now, [a.book_id]))[0]);
       },
     });
-    await noteChange(env, 'move_into_book', `Moved ${named(from)} into ${byline(b)}`, b.id, [
+    await noteChange(env, 'move_into_book', `Merged ${named(from)} into ${byline(b)}`, b.id, [
       ...which(from),
       ...shelves,
     ]);
     return [
-      'Moved.',
+      'Merged.',
       ...keptFromOthers(b),
       ...shelves,
       toUndoJoining,
@@ -545,7 +547,7 @@ export function registerWriteTools(env: ToolEnv) {
       const q = await askAboutSeparating(now, id);
       if (q) mustAgree(env, 'move_files', code, q);
     });
-    await noteChange(env, 'separate_edition', `Made ${byline(b)} a book of its own`, b.id);
+    await noteChange(env, 'separate_edition', `Moved a file to the new book ${byline(b)}`, b.id);
     return `Done.\n${bookLine(b)}`;
   };
 
@@ -553,22 +555,22 @@ export function registerWriteTools(env: ToolEnv) {
     env,
     'move_files',
     {
-      title: 'Join books, or take a file out of one',
+      title: 'Merge books, or move a file to a new book',
       description:
-        'With book_id and from_book_ids: joins books that are in the library on their own into the one they belong to, such as a workbook that goes with a book (companion) or the same book in another format (same_book). ' +
-        'Their files, places, flashcards and notes move along; the answer says what happens on shelves. ' +
-        'Into a shared book, what only the user could see stays hidden from others, unless share_with_everyone. ' +
-        'With edition_id: takes that file out of its book again, as a book of its own with the notes made only from it. The other notes and the flashcards stay, and its read-along with a file that stays is deleted. ' +
-        'When something is lost or others see more or less by it, nothing is done until the user agreed.',
+        'With book_id and from_book_ids: merges separate books into the book they belong to, such as a workbook (companion) or the same book in another format (same_book). ' +
+        'Their files, places, flashcards and notes move too. The answer says what happens on shelves. ' +
+        'In a shared book, files that only the user could see stay hidden from others, unless share_with_everyone. ' +
+        'With edition_id: moves that file out of its book to a new book, with the notes made only from it. Other notes and the flashcards stay. Its read-along with a file that stays is deleted. ' +
+        'If something is lost, or others see more or less, nothing is done until the user agrees.',
       input: z.object({
-        book_id: anId.optional().describe('The book to join them into'),
+        book_id: anId.optional().describe('The book to merge them into'),
         from_book_ids: z.array(anId).min(1).max(100).optional(),
         as: z
           .enum(['companion', 'excerpt', 'adaptation', 'same_book'])
           .optional()
           .describe('What they are to the book'),
         share_with_everyone: shareWithEveryone,
-        edition_id: anId.optional().describe('The file to take out'),
+        edition_id: anId.optional().describe('The file to move out'),
         code: agreedCode,
       }),
       annotations: { ...REPLACES, idempotentHint: true },
@@ -578,13 +580,13 @@ export function registerWriteTools(env: ToolEnv) {
       if (edition_id) {
         mustNotHave(
           { book_id, from_book_ids, as, share_with_everyone: share_with_everyone || undefined },
-          'To take a file out, send only its edition_id. To join books, leave that out instead.',
+          'To move a file out, send only its edition_id. To merge books, leave out edition_id.',
         );
         return separated(edition_id, code);
       }
       if (!book_id || !from_book_ids || !as)
         throw badRequest(
-          'To join books, send book_id, from_book_ids and as. To take a file out of a book, send its edition_id.',
+          'To merge books, send book_id, from_book_ids and as. To move a file out of a book, send its edition_id.',
         );
       return joined({ book_id, from_book_ids, as, share: share_with_everyone ?? false, code });
     },
@@ -596,8 +598,8 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Get an upload link',
       description:
-        'A link to send files to Carrel with your own HTTP client, such as curl. It works for an hour, for any number of files, without a token: keep it private. ' +
-        'Each upload answers with an id for add_book, add_chapter_audio or add_transcript_or_read_along, good for a day.',
+        'A link to send files to Carrel with your own HTTP client, such as curl. It works for 1 hour, for any number of files, without a token: keep it private. ' +
+        'Each upload answers with an id for add_book, add_chapter_audio or add_transcript_or_read_along. The id works for 1 day.',
       input: z.object({}),
       annotations: { ...ADDS, idempotentHint: true },
     },
@@ -608,9 +610,9 @@ export function registerWriteTools(env: ToolEnv) {
         `Works until ${expiresAt}. Send each file as the raw request body and add its name as the name parameter:`,
         `curl -fsS -X POST -T "$FILE" --url-query "name=$(basename "$FILE")" "<link>"`,
         'The answer is JSON: {"id": "…", "name": "…", "sizeBytes": …, "sha256": "…"}',
-        'A file that takes more than a minute to send may be cut off. Send it in pieces of a few MB instead, with the same k:',
+        'If a file takes more than 1 minute to send, it may be cut off. Send it in pieces of a few MB instead, with the same k:',
         `1. POST ${base(env)}/api/v1/uploads/start with the JSON {"name": "…", "sizeBytes": …}. It answers with an id.`,
-        '2. PUT each piece as the raw request body, in order, to /api/v1/uploads/<id>?at=<bytes sent before it>. After a failure, GET /api/v1/uploads/<id> and go on from its receivedBytes.',
+        '2. PUT each piece as the raw request body, in order, to /api/v1/uploads/<id>?at=<bytes sent before it>. After a failure, GET /api/v1/uploads/<id> and continue from its receivedBytes.',
         '3. POST /api/v1/uploads/<id>/finish. The answer is the same JSON as above.',
       ].join('\n');
     },
@@ -662,9 +664,9 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Add a book or an edition',
       description:
         'Add uploaded files: one EPUB or PDF, or the audio files of one audiobook in order. ' +
-        'Without book_id, as a book: its title, author and cover come from the file. A file that’s already in the library is refused, and one that belongs to a book already there (same title and author) joins it. ' +
-        'With book_id, as another edition of that book, such as a narration or a rewrite you made; the other editions stay as they are. ' +
-        'Only the user sees it, on their own shared book and on someone else’s. With share_with_everyone on the user’s shared book, nothing is added until they agreed that everyone here gets it. Large files are added in the background.',
+        'Without book_id: adds a book, with the title, author and cover from the file. A file that is already in the library is refused. A file with the title and author of a book in the library is added to that book. ' +
+        'With book_id: adds another edition to that book, such as a narration or a rewrite you made. The other editions stay as they are. ' +
+        'Only the user sees it, also on a shared book. With share_with_everyone on a book the user shares, nothing is added until they agree that everyone on this server gets it. Large files are added in the background.',
       input: z.object({
         files: z
           .array(
@@ -678,16 +680,18 @@ export function registerWriteTools(env: ToolEnv) {
         origin: z
           .enum(['user_file', 'made'])
           .describe('user_file: the user’s own file or a download; made: you made it'),
-        book_id: anId.optional().describe('The rest is only for an edition of this book'),
+        book_id: anId
+          .optional()
+          .describe('To add an edition to this book. The fields below need it'),
         title,
         narrators,
         extent,
         chapter_audio: z
           .boolean()
           .optional()
-          .describe('Each audio file is one chapter, so it can be replaced on its own'),
-        made_from_edition_id: anId.optional().describe('E.g. the ebook that a narration reads'),
-        preferred: z.boolean().optional().describe('Open it by default from now on'),
+          .describe('true: each audio file is one chapter and can be replaced separately'),
+        made_from_edition_id: anId.optional().describe('E.g. the ebook of a narration'),
+        preferred: z.boolean().optional().describe('true: open it by default'),
         share_with_everyone: shareWithEveryone,
         code: agreedCode,
         ...audioProvenance,
@@ -699,7 +703,7 @@ export function registerWriteTools(env: ToolEnv) {
       if (a.origin === 'user_file')
         mustNotHave(
           { model, service, provider, voice, voice_name, cost_usd, note },
-          'Only what you made (origin: made) has a record of how.',
+          'Only files you made (origin: made) take these.',
         );
       const provenance: Provenance =
         a.origin === 'made' ? provenanceFrom(env, a) : { madeBy: 'owner' };
@@ -723,7 +727,7 @@ export function registerWriteTools(env: ToolEnv) {
             share_with_everyone: share || undefined,
             code: a.code,
           },
-          'A new book has its details from the file, and only the user sees it. For an edition of a book that’s there, send its book_id. A new book’s details can be corrected with update_details afterwards.',
+          'A new book gets its details from the file, and only the user sees it. To correct the details afterwards, use update_details. To add an edition to a book in the library, send its book_id.',
         );
         const req = {
           files: files.map((f) => f.upload),
@@ -789,10 +793,10 @@ export function registerWriteTools(env: ToolEnv) {
     env,
     'update_details',
     {
-      title: 'Correct a book’s or edition’s details',
+      title: 'Edit the details of a book or edition',
       description:
-        'Change what is known about a book (title, authors, year, description), or about one of its editions (title, narrators, whether it opens by default, how much of the book it is). ' +
-        'Only what you pass changes. Use details you know are right, from the book itself or a source; don’t guess.',
+        'Change the details of a book (title, authors, year, description) or of one edition (title, narrators, whether it opens by default, how much of the book it is). ' +
+        'Only the fields you send change. Use details you know are right, from the book or another source. Don’t guess.',
       input: z.object({
         book_id: anId.optional().describe('Either this'),
         edition_id: anId.optional().describe('or this'),
@@ -813,14 +817,13 @@ export function registerWriteTools(env: ToolEnv) {
         preferred: z
           .boolean()
           .optional()
-          .describe('Of an edition: true opens this one; false lets Carrel choose again'),
+          .describe('Of an edition: true opens this one by default; false lets Carrel choose'),
         extent,
       }),
       annotations: { ...REPLACES, idempotentHint: true },
     },
     async ({ book_id, edition_id, title, ...a }) => {
-      if (!book_id === !edition_id)
-        throw badRequest('Send a book_id or an edition_id, one of them.');
+      if (!book_id === !edition_id) throw badRequest('Send either a book_id or an edition_id.');
       const { authors, year, description, narrators, preferred, extent } = a;
       const [ofBook, ofEdition] = [
         given({ authors, year, description }),
@@ -834,7 +837,7 @@ export function registerWriteTools(env: ToolEnv) {
             : `Only the book has ${other.join(' and ')}: send its book_id instead of the edition_id.`,
         );
       const req = { ...given({ title }), ...(book_id ? ofBook : ofEdition) };
-      if (!Object.keys(req).length) throw badRequest('Say what to change.');
+      if (!Object.keys(req).length) throw badRequest('Send at least one field to change.');
       return book_id ? changedBook(book_id, req) : changedEdition(edition_id!, req);
     },
   );
@@ -845,9 +848,9 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Add or replace chapter audio',
       description:
-        'Add chapters to an audiobook, or replace one chapter’s audio (the old audio is kept until the user removes it). ' +
+        'Add chapters to an audiobook, or replace the audio of a chapter. The old audio is kept until the user deletes it. ' +
         'Read-along, the transcript and the listening place move to the new times. ' +
-        'When others see the audiobook, the user is asked first, once: send the same code with its later chapters.',
+        'When others see the audiobook, the user is asked once, before the first chapter: send the same code with later chapters.',
       input: z.object({
         edition_id: anId.describe('The audiobook'),
         chapters: z
@@ -866,7 +869,7 @@ export function registerWriteTools(env: ToolEnv) {
                 .int()
                 .min(1)
                 .optional()
-                .describe('The number of the file it goes before; default is the end'),
+                .describe('The number of the audio file it goes before. Default: at the end'),
             }),
           )
           .min(1)
@@ -880,9 +883,7 @@ export function registerWriteTools(env: ToolEnv) {
     },
     async (a, sctx) => {
       if (a.chapters.some((c) => c.replace && c.insert_before))
-        throw badRequest(
-          'A chapter replaces a file or goes before one. Send replace or insert_before, one of them.',
-        );
+        throw badRequest('Send either replace or insert_before for a chapter, not both.');
       const e = await seeEdition(ctx, a.edition_id);
       const q = await askAboutChapters(ctx, a.edition_id);
       if (q) mustAgree(env, 'add_chapter_audio', a.code, q);
@@ -971,9 +972,9 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Add a transcript or read-along',
       description:
-        'Add an uploaded transcript or read-along file to an audiobook. One that the user uploaded is ready to add: its upload_id is enough. ' +
-        'It takes the place of what’s there, so it has to hold everything; times are of the whole audiobook, in ms. ' +
-        'transcript, to search and read it: SRT, WebVTT, or JSON {"language"?, "segments": [{"startMs", "endMs", "text", "speaker"?, "wordsMs"?}]}, where wordsMs is when each word starts, from the segment’s start. ' +
+        'Add an uploaded transcript or read-along file to an audiobook. For a file that the user uploaded, its upload_id is enough. ' +
+        'It replaces the current one, so it must contain everything. Times are in ms from the start of the whole audiobook. ' +
+        'transcript, to search and read it: SRT, WebVTT, or JSON {"language"?, "segments": [{"startMs", "endMs", "text", "speaker"?, "wordsMs"?}]}, where wordsMs is when each word starts, from the start of the segment. ' +
         'read_along, to highlight an ebook while it plays: JSON {"granularity": "phrase" or "paragraph", "coverage": 0–1, "spans": [{"href", "para", "start"?, "end"?, "startMs", "endMs"}]}, where href and para (from 0) are the ebook’s document and paragraph, and start and end are characters in it.',
       input: z.object({
         kind: z.enum(['transcript', 'read_along']),
@@ -988,13 +989,10 @@ export function registerWriteTools(env: ToolEnv) {
     },
     async (a) => {
       if (a.kind === 'transcript') {
-        mustNotHave(
-          { ebook_edition_id: a.ebook_edition_id },
-          'A transcript is of the audiobook only.',
-        );
+        mustNotHave({ ebook_edition_id: a.ebook_edition_id }, 'A transcript takes no ebook.');
         return transcript(a);
       }
-      if (!a.ebook_edition_id) throw badRequest('Read-along needs an ebook_edition_id too.');
+      if (!a.ebook_edition_id) throw badRequest('Read-along needs an ebook_edition_id.');
       mustNotHave({ language: a.language }, 'Only a transcript has a language.');
       return readAlong(a, a.ebook_edition_id);
     },
@@ -1007,8 +1005,8 @@ export function registerWriteTools(env: ToolEnv) {
     {
       title: 'Scan for new books, or back up',
       description:
-        'scan: look in the source folders for new books and add them; to add a file you have, use add_book. ' +
-        `backup: back up the database (places, flashcards, notes, settings). The newest ${KEEP_MANUAL} made this way are kept. Runs in the background.`,
+        'scan: find new books in the watched folders and add them. To add a file you have, use add_book. ' +
+        `backup: back up the database (places, flashcards, notes, settings). The newest ${KEEP_MANUAL} manual backups are kept. Runs in the background.`,
       input: z.object({ job: z.enum(['scan', 'backup']) }),
       // Only so many backups made by hand are kept, so this can delete the oldest.
       annotations: { ...REPLACES, idempotentHint: false },
@@ -1036,14 +1034,14 @@ const shareWithEveryone = z
   .boolean()
   .optional()
   .describe(
-    'Only on a book the user shares, when they want everyone on this server to get what is added. Without it only the user sees that',
+    'Only on a book the user shares, when they want everyone on this server to get the new files. Without it, only the user sees them',
   );
 
 /** Refuses share_with_everyone where it would do nothing. */
 function mustBeShared(book: BookSummary | undefined): void {
   if (book && (!book.shared || book.sharedBy))
     throw badRequest(
-      'The user doesn’t share this book, so only they see what is added. Nothing was done. Send it again without share_with_everyone.',
+      'The user doesn’t share this book, so only they see the new files. Nothing was done. Send it again without share_with_everyone.',
     );
 }
 
@@ -1051,7 +1049,7 @@ function mustBeShared(book: BookSummary | undefined): void {
 const keptFromOthers = (b: BookDetail): string[] =>
   b.shared && b.editions.some((e) => e.hidden && !e.addedBy)
     ? [
-        'The user shares this book. The files marked hidden are seen only by them; to show one: set_sharing with its edition_id and shared: true.',
+        'The user shares this book. Only they see the files marked hidden. To show one: set_sharing with its edition_id and shared: true.',
       ]
     : [];
 
@@ -1083,8 +1081,8 @@ async function askToShareNew(
   mustAgree(env, 'add_book', a.code, {
     about: [book.id, uploads],
     words: [
-      `You share ${byline(book)}. ${what.join(' ')} is added to it for everyone on this server to see too: they can read, listen to and download it, with what is added to it later.`,
-      `You can hide or remove it again. ${STAYS_WITH_THEM}`,
+      `You share ${byline(book)}. ${what.join(' ')} is added to it for everyone on this server. They can read, listen to and download it, and all chapters added to it later.`,
+      `You can hide or delete it at any time. ${STAYS_WITH_THEM}`,
     ],
   });
   return true;
@@ -1096,7 +1094,7 @@ const isOneEbook = async (env: ToolEnv, uploads: string[]) =>
 const MAX_DATA_FILE = 100 * 1024 * 1024;
 async function uploadText(env: ToolEnv, id: string): Promise<string> {
   const up = await getUpload(env.ctx, id);
-  if (up.sizeBytes > MAX_DATA_FILE) throw badRequest('That file is too large.', 'too_large');
+  if (up.sizeBytes > MAX_DATA_FILE) throw badRequest('This file is too large.', 'too_large');
   return readFile(up.path, 'utf8');
 }
 

@@ -60,7 +60,7 @@ const isId = (s: string) =>
 export function readId(sent: string, whole = false): string {
   const id = sent.trim().toLowerCase();
   if (!isId(id) || (whole && id.length < WHOLE))
-    throw badRequest('That id isn’t valid. Use one as a tool gave it.');
+    throw badRequest('This id is invalid. Use an id exactly as a tool gave it.');
   return id;
 }
 
@@ -77,10 +77,10 @@ export async function wholeIds(ctx: PersonCtx, kind: IdKind, sent: string[]): Pr
       select t.id from ${ctx.sql(table)} t
       where t.id between ${id + LOWEST.slice(id.length)}::uuid and ${id + HIGHEST.slice(id.length)}::uuid
         and ${sees(ctx, 't')} limit 2`;
-    if (!rows.length) throw notFound(`There is no ${name} with the id ${id}.`);
+    if (!rows.length) throw notFound(`No ${name} has the id ${id}.`);
     if (rows.length > 1)
       throw badRequest(
-        `The id ${id} fits more than one ${name}, so nothing was done. List them again: longer ids tell them apart.`,
+        `The id ${id} matches more than one ${name}. Nothing was done. List them again to get longer ids.`,
       );
     found.set(id, rows[0]!.id);
   }

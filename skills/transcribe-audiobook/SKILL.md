@@ -5,15 +5,15 @@ description: Transcribe an audiobook in the user's Carrel library with a paid sp
 
 # Transcribe an audiobook
 
-A script sends the audio to a speech-to-text service and builds a transcript with the time of every word. Carrel then searches it, shows it in the player, and can sync it with the ebook.
+A script sends the audio to a speech-to-text service and makes a transcript with the time of every word. Carrel can then search it, show it in the player and sync it with the ebook.
 
-It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you have no shell here (a chat on the web, for example), say so and suggest Claude Code or Codex.
+It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you have no shell (for example, in a web chat), say so and suggest Claude Code or Codex.
 
 ## Steps
 
-1. **Find the audiobook.** `get_book` lists its editions. Pick the audiobook edition the user listens to; ask if there are several. If it already has a transcript, say so and ask before making another.
-2. **Get its work file.** Call `get_download_links` with the edition's id and download the *work file* link to `audiobook.json` in a folder for this book, such as `~/carrel-work/<book>/`. Keep that folder: the script saves what's been paid for there. The links are private and last an hour.
-   If the script isn’t on this computer, the answer of `get_download_links` also has a command that gets it; then use `carrel-skills/transcribe-audiobook/scripts/transcribe.py` where this says `scripts/transcribe.py`.
+1. **Find the audiobook.** `get_book` lists its editions. Pick the audiobook edition the user listens to. If there are several, ask. If it already has a transcript, say so and ask before making another.
+2. **Get its work file.** Call `get_download_links` with the edition's id and download the *work file* link to `audiobook.json` in a folder for this book, such as `~/carrel-work/<book>/`. Keep that folder: it holds everything that was paid for. The links are private and last an hour.
+   If the script isn’t on this computer, run the command that `get_download_links` also gives. Then use `carrel-skills/transcribe-audiobook/scripts/transcribe.py` where this says `scripts/transcribe.py`.
 3. **See what it costs.** This is free and sends nothing:
 
    ```sh
@@ -21,9 +21,9 @@ It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you
    ```
 
 4. **Ask the user** before any paid work, in one message:
-   - which service to use. Suggest **OpenRouter** or **ElevenLabs**, both with ElevenLabs Scribe v3, and ask if there's another transcription service they prefer. If they already have a key for one, start with that.
+   - which service to use. Suggest **OpenRouter** or **ElevenLabs**, both with ElevenLabs Scribe v3, and ask if they prefer another transcription service. If they already have a key for one, start with that.
      If they'd rather not pay, `plan` lists a free OpenRouter model. It has a daily limit, the provider may keep the audio, and it may not stay free.
-   - whether to do the whole book or try one chapter first. Suggest a chapter for a first time.
+   - whether to do the whole book or try one chapter first. For a first time, suggest one chapter.
    - the estimate for what they picked, and that the audio is sent to that service.
 
    Wait for a clear yes to that service and amount, also when it's free.
@@ -34,9 +34,9 @@ It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you
    python3 scripts/transcribe.py run audiobook.json --work . --service openrouter --max-cost 2.20
    ```
 
-   Add `--chapters 3` or `--chapters 1-4,7` for part of the book, with the numbers from `plan`. A whole book can take a while, so run it in the background if you can. If it stops, run the same command again: finished pieces aren't paid for twice. If it stops at `--max-cost`, ask before raising it.
+   Add `--chapters 3` or `--chapters 1-4,7` for part of the book, with the numbers from `plan`. A whole book can take a while, so run it in the background if you can. If it stops, run the same command again: finished parts aren't paid for twice. If it stops at `--max-cost`, ask before raising it.
 7. **Check it.** Read a few lines of `transcript.json` from different places. Look at any stretches the script says had few words.
-8. **Add it to Carrel.** Get a link with `create_upload_link`, upload `transcript.json`, then call `add_transcript_or_read_along` with `kind: transcript`, the audiobook's edition id, the upload id, and the `service`, `model` and `cost_usd` the script printed. It replaces the transcript that's there, so after a trial chapter run the whole book in the same folder and add the result again.
+8. **Add it to Carrel.** Get a link with `create_upload_link`, upload `transcript.json`, then call `add_transcript_or_read_along` with `kind: transcript`, the audiobook's edition id, the upload id, and the `service`, `model` and `cost_usd` the script printed. It replaces the current transcript. So after a trial chapter, run the whole book in the same folder and add the result again.
 9. **Answer** with what was transcribed and what it cost. If the book also has an ebook, offer to sync the two with the `read-along` skill, which is free.
 
 ## Other services
@@ -51,8 +51,8 @@ It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you
   ```
 
   Look up the real price first. Leave out `--key-env` for a local server, and use `--price-per-hour 0`.
-- **Anything else:** make the transcript with that service's own tools as SRT, WebVTT or JSON (the format is in `add_transcript_or_read_along`), and start at step 7. Word times make read-along more exact, so keep them if it gives them.
+- **Anything else:** make the transcript with that service's own tools as SRT, WebVTT or JSON (the format is in `add_transcript_or_read_along`), and start at step 7. If it gives word times, keep them: they make read-along more exact.
 
 ## Names and unusual words
 
-If the book is full of invented names, list them in a file, one per line, and pass `--keyterms names.txt`. The ebook is a good source. ElevenLabs charges 20% more for this, so mention it with the estimate. It isn't needed for read-along, which copes with misheard names.
+If the book is full of invented names, list them in a file, one per line, and pass `--keyterms names.txt`. The ebook is a good source. ElevenLabs charges 20% more for this: say so with the estimate. Read-along doesn't need it.

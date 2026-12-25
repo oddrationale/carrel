@@ -3,9 +3,9 @@
 Skills tell an AI agent how to do a piece of work with Carrel's MCP tools. Each folder is one skill in the
 [Agent Skills](https://agentskills.io) format: a `SKILL.md`, plus `references/` it reads when needed.
 
-The Carrel server offers them to connected agents over MCP. Agents that don't load skills from a server can get
-the same folders as a zip from `/api/v1/skills.zip`, with their access token or with the hour-long link that
-`get_download_links` gives.
+The Carrel server offers them to connected agents over MCP. Other agents can download
+the same folders as a zip from `/api/v1/skills.zip`, with their access token or with the 1-hour link from
+`get_download_links`.
 
 Rules for skills here:
 
@@ -15,4 +15,4 @@ Rules for skills here:
   *work file* for an edition (`get_download_links`) instead of splitting the EPUB or adding up track lengths.
 - Before paid work, estimate the cost, ask, and record it in `cost_usd` when saving. Suggest a service and let the
   user pick another. Keys come from the environment or a file, never from the chat.
-- Keep to the reader's place unless they ask to go past it.
+- Don't go past the reader's place unless they ask.

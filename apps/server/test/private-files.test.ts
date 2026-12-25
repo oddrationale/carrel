@@ -160,8 +160,8 @@ describe('joining a book into a shared one', () => {
       from_book_ids: [library.other],
       as: 'same_book',
     });
-    expect(said).toMatch(/^Moved\./);
-    expect(said).toContain('The files marked hidden are seen only by them');
+    expect(said).toMatch(/^Merged\./);
+    expect(said).toContain('Only they see the files marked hidden');
     expect(await files(asOther)).toEqual(before);
   });
 });

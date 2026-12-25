@@ -152,20 +152,15 @@ export async function libraries(
   shelves: { mine?: string; shared?: string },
 ): Promise<string> {
   const looked: string[] = [];
-  for (const [whose, name] of [
-    ['mine', 'My library'],
-    ['shared', 'Shared library'],
-  ] as const) {
+  for (const whose of ['mine', 'shared'] as const) {
     await page.goto(`${base}/?whose=${whose}`);
-    // (Up to 0.20.0 the library's own link said "All books in My library".)
-    const own = page.getByRole('link', { name: new RegExp(`^(All books in )?${name}`) });
-    await own.and(page.locator('[aria-current=page]')).first().waitFor();
-    looked.push(name);
+    await page.locator(`a[aria-current=page][href*="whose=${whose}"]`).first().waitFor();
+    looked.push(whose === 'mine' ? 'My library' : 'Shared library');
     const shelf = shelves[whose];
     if (!shelf) continue;
     await page.goto(`${base}/?shelf=${encodeURIComponent(shelf)}`);
-    const seenBy = whose === 'mine' ? /^Only you/ : /^(Shared|Everyone here sees it)/;
-    await page.getByTestId('shelf-sharing').filter({ hasText: seenBy }).waitFor();
+    const icon = whose === 'mine' ? '.lucide-lock' : '.lucide-users';
+    await page.getByTestId('shelf-sharing').locator(icon).waitFor();
     looked.push('a shelf in it');
   }
   await page.goto(`${base}/`);
@@ -183,7 +178,7 @@ export async function needsALook(
   expected: { items: number; copies: number },
 ): Promise<string> {
   await page.goto(`${base}/settings/sources`);
-  await page.getByRole('heading', { level: 1, name: 'Upload books', exact: true }).waitFor();
+  await page.getByTestId('add-source').waitFor();
   const rows = page.getByTestId('needs-row');
   if (expected.items) await rows.first().waitFor();
   const shown = await rows.count();
@@ -197,25 +192,23 @@ export async function needsALook(
 }
 
 /** Opens a page of the app and waits for its heading and for one thing on it. */
-export async function plainPage(
-  page: Page,
-  base: string,
-  path: string,
-  h1: string,
-  testId: string,
-) {
+export async function plainPage(page: Page, base: string, path: string, testId: string) {
   await page.goto(`${base}${path}`);
-  await page.getByRole('heading', { level: 1, name: h1, exact: true }).waitFor();
+  await page.getByRole('heading', { level: 1 }).waitFor();
   await page.getByTestId(testId).first().waitFor();
   return 'shows';
 }
 
+/** The place at the bottom of a reader, once the book is open. */
+const place = (page: Page) => page.getByTestId('reader-footer').filter({ hasText: /\d+%/ });
+
 async function openReader(page: Page, base: string, editionId: string, query = '') {
   await page.goto(`${base}/read/${editionId}${query}`);
-  const place = page.getByTestId('reader-footer').filter({ hasText: /% of book/ });
-  const failed = page.getByText(/Can’t open this book|This book couldn’t be opened/);
-  await place.or(failed).first().waitFor({ timeout: 40_000 });
-  must(!(await failed.isVisible()), 'The reader says the book couldn’t be opened.');
+  await place(page)
+    .waitFor({ timeout: 40_000 })
+    .catch(() => {
+      throw new Error('The reader didn’t open the book in 40 s.');
+    });
 }
 
 /** What is on the page of the book: read from the reader itself, as the text is in frames. */
@@ -311,19 +304,18 @@ export async function pdf(
   patience = 15,
 ): Promise<{ skip?: string; broken?: boolean }> {
   await page.goto(`${base}/read/${editionId}?href=${encodeURIComponent('#page=1')}`);
-  const place = page.getByTestId('reader-footer').filter({ hasText: /^Page \d+ of \d+/ });
-  const failed = page.getByText(/Can’t open this book|This book couldn’t be opened/);
-  await place.or(failed).first().waitFor({ timeout: 40_000 });
+  const failed = page.getByRole('alert');
+  await place(page).or(failed).first().waitFor({ timeout: 40_000 });
   if (await failed.isVisible()) {
-    const why = (await failed.locator('..').innerText()).replace(/\s+/g, ' ');
-    if (/has a password|locked with a password/.test(why)) return { skip: 'is locked' };
+    const why = (await failed.innerText()).replace(/\s+/g, ' ');
+    if (/password/.test(why)) return { skip: 'is locked' };
     if (/damaged|more pages than/.test(why))
       return { skip: 'is damaged or too long', broken: true };
     throw new Error(`The reader says: ${why}`);
   }
   let now = await pdfDrawn(page, patience);
   if (now.room < 100) return { skip: 'fits on one screen' };
-  const start = { top: now.top, footer: await place.innerText() };
+  const start = { top: now.top, footer: await place(page).innerText() };
   let ink = now.ink;
   // The first pages of a book can be empty.
   for (let i = 0; i < 8 && (i < 2 || !ink) && now.top < now.room - 2; i++) {
@@ -333,7 +325,10 @@ export async function pdf(
   }
   must(now.top > start.top, 'It didn’t scroll.');
   must(ink, 'The pages are empty.');
-  must((await place.innerText()) !== start.footer, 'The place at the bottom stayed the same.');
+  must(
+    (await place(page).innerText()) !== start.footer,
+    'The place at the bottom stayed the same.',
+  );
   // Reading on makes the app save the place, first on a timer and again when the tab closes.
   await page.waitForTimeout(2000);
   return {};

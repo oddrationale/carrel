@@ -203,7 +203,7 @@ describe('a PDF in the library', () => {
 
   it('is read chapter by chapter, as an EPUB is', async () => {
     const { book, edition } = await add(asOwner, novel());
-    expect(await told(book)).toMatch(/hasn’t read the text of this PDF yet/);
+    expect(await told(book)).toMatch(/The text of this PDF isn’t ready yet/);
     await readPdfs(system(ctx));
     await asOwner('PUT', `/progress/${edition}`, {
       locator: { editionId: edition, href: '#page=3', fraction: 0.2 },
@@ -253,7 +253,7 @@ describe('a PDF in the library', () => {
     const { book } = await add(asOwner, makePdf({ pages: pages(25) }));
     await readPdfs(system(ctx));
     const list = await told(book);
-    expect(list).toContain('This PDF has no list of chapters, so these are groups of pages.');
+    expect(list).toContain('This PDF has no chapter list, so these are groups of pages.');
     expect(list).toMatch(/^2\. Pages 21–25 · /m);
     expect(await told(book, { chapter: 1 })).toContain('Pages 1–20 (group of pages 1 of 2)');
     const found = await agentSays(owner, 'search_library', { query: '"On day 161"' });
@@ -314,7 +314,7 @@ describe('a PDF in the library', () => {
       return { text, edition };
     };
     const a = await why(scan(3));
-    expect(a.text).toContain('Its pages are probably pictures, as in a scan.');
+    expect(a.text).toContain('Its pages are probably scanned pictures.');
     expect((await why(readFileSync(LOCKED))).text).toContain('locked with a password');
     const cut = novel().subarray(0, 300);
     const [{ id: broken }] = await ctx.sql<[{ id: string }]>`
@@ -331,7 +331,7 @@ describe('a PDF in the library', () => {
     await readPdfs(system(ctx));
     expect((await notes())[broken]).toBe('damaged');
     PARSE_LIMITS.pdf = 10;
-    expect((await why(novel())).text).toContain('too big for Carrel to read its text');
+    expect((await why(novel())).text).toContain('too large for Carrel to read its text');
   });
 
   it('gets its text from the bucket, and is tried again when that failed', async () => {

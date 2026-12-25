@@ -328,7 +328,7 @@ describe.each([
         idempotentHint: true,
         openWorldHint: false,
       });
-    expect(client.getInstructions()).toContain('can only read');
+    expect(client.getInstructions()).toContain('This connection is Read only');
     const refused = await client
       .callTool({ name: 'add_cards', arguments: { book_id: bookId, cards: [] } })
       .then((r: any) => !!r.isError)
@@ -339,7 +339,7 @@ describe.each([
   it('finds, lists and reads', async () => {
     const overview = await ok(client, 'library_overview');
     expect(overview).toContain('Persuasion');
-    expect(overview).toContain('old list of Carrel’s tools');
+    expect(overview).toContain('list of Carrel’s tools is old');
     expect(await ok(client, 'search_library', { query: 'austen', books_only: true })).toContain(
       short(bookId),
     );
@@ -352,9 +352,7 @@ describe.each([
     });
     const line = `  [${short(bookId)}] “Persuasion” by Jane Austen`;
     expect(titles).toMatch(/^“persuasion”:\n/);
-    expect(titles).toContain(
-      `“Persuasion, by Jane Austen” isn’t there under that title. These come near:\n${line}`,
-    );
+    expect(titles).toContain(`“Persuasion, by Jane Austen” not found. Similar titles:\n${line}`);
     expect(titles).toMatch(/\n“Emma”: not in the library\.$/);
     expect(titles.split(line)).toHaveLength(3);
     // What can't go together is refused, not left out.
@@ -394,7 +392,7 @@ describe.each([
     expect(rest).toContain(`[${next}] `);
     expect(rest).toContain('Next: chapter=2');
     const bad = await tool(client, 'read_text', { book_id: bookId, chapter: 9 });
-    expect(bad).toEqual({ isError: true, text: 'There’s no chapter 9; this edition has 3.' });
+    expect(bad).toEqual({ isError: true, text: 'Chapter 9 not found. This edition has 3.' });
 
     const hits = await ok(client, 'search_library', { query: 'lawyer' });
     expect(hits).toMatch(/Chapter 2 \(chapter 2, paragraph \d\)/);
@@ -503,7 +501,7 @@ describe('writing over MCP', () => {
     // Text has versions, a title doesn't: Recent changes keeps the one it had.
     await ok(client, 'save_notes', { item_id: id, markdown: 'Third.', title: 'Vanity' });
     const { items } = (await call('GET', '/api/v1/access-tokens/activity')).json;
-    expect(items[0].summary).toBe(`Saved a new version of “Vanity”, which was called “${d.title}”`);
+    expect(items[0].summary).toBe(`Saved a new version of “Vanity”, before: “${d.title}”`);
     const whole = await ok(client, 'save_notes', {
       book_id: bookId,
       kind: 'summary',
@@ -555,9 +553,7 @@ describe('writing over MCP', () => {
     await ok(client, 'add_to_shelf', { shelf_id: shelf, book_ids: [bookId] });
 
     const said = await agreed(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf });
-    expect(said).toContain(
-      'Deleted the shelf “Captains”. The books that were on it are as they were.',
-    );
+    expect(said).toContain('Deleted the shelf “Captains”. Its books stay in the library.');
     expect(said).toContain(`book_ids: ${short(bookId)}`);
     expect(await ok(client, 'library_overview', { show: 'shelves' })).not.toContain('Captains');
     expect((await call('GET', `/api/v1/books/${bookId}`)).status).toBe(200);
@@ -569,7 +565,7 @@ describe('writing over MCP', () => {
     });
     expect(
       (await tool(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf })).text,
-    ).toMatch(/^There is no shelf/);
+    ).toMatch(/^No shelf has/);
   });
 
   it('keeps every book of a long shelf it deletes', async () => {
@@ -598,9 +594,7 @@ describe('writing over MCP', () => {
     const ids = /and book_ids: (.+)/.exec(said)![1]!.split(', ');
     expect(ids).toHaveLength(59);
     expect(ids).not.toContain(short(trashed));
-    expect(said).toContain(
-      'One book on it is in the trash. move_to_trash with restore: true has to put it back before',
-    );
+    expect(said).toContain('One book on it is in the trash. Restore it with move_to_trash');
     expect(said).toContain(`“A long enough title, number 60” (book_id: ${short(trashed)})`);
     const again = /shelf_id: (\S+)/.exec(
       await ok(client, 'add_to_shelf', { new_shelf: 'Long' }),
@@ -952,7 +946,7 @@ describe('writing over MCP', () => {
       files: [{ upload_id: await upload(link, f('emma.mp3')) }],
       origin: 'user_file',
     });
-    expect(joined).toContain('already in the library, so the file was added to it');
+    expect(joined).toContain('already in the library. The file was added as another edition');
     expect(joined).toContain(`[${short(emma)}] “Emma”`);
     // Another copy of the ebook joins too, and says so.
     makeEpub(f('emma2.epub'), { title: 'Emma', date: '1815' });
@@ -1096,7 +1090,7 @@ describe('writing over MCP', () => {
     expect(done).toMatch(
       /Added 1 item:\n\[\w{8}\] “Sanditon” by Jane Austen .* · new edition_id: /,
     );
-    expect(done).toContain('1 file couldn’t be read');
+    expect(done).toContain('1 file can’t be read');
   });
 
   it('serves skills over MCP, as resources and as a zip', async () => {

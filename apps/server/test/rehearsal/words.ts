@@ -41,12 +41,6 @@ const onlyOnce = (text: string) => {
   const fresh = added!.split('\n').filter((l) => !head!.includes(l));
   return `${head}\nRecently added:\n${[fresh.join('\n') || 'Nothing yet.', ...rest].join('\n\n')}`;
 };
-/** The overview ends with what to do about an old list of tools. */
-const noOldListAdvice = (text: string) =>
-  text.replace(
-    '\n\nIds are short on purpose and work as they are. If this app won’t send one, or a tool is missing, it has an old list of Carrel’s tools: ask the user to refresh or reconnect Carrel in this app and start a new chat.',
-    '',
-  );
 const IN_REVIEW = 'in review';
 const cards = (text: string) =>
   text
@@ -57,20 +51,56 @@ const cards = (text: string) =>
         `[${id}] ${q}\n  → ${a}\n  ${from}${aside ? 'suspended' : state === 'new' ? 'new' : IN_REVIEW}`,
     );
 
-/** PDFs have text too, and a book with only a PDF says when it hasn't been read yet (0.19). */
-const noPdfText = (text: string) =>
-  text.startsWith('This book has no text to read here: no EPUB or PDF,') ||
-  text.startsWith('Carrel hasn’t read the text of this PDF yet.')
-    ? 'This book has no text to read here: no EPUB, and no transcript of its audiobook. Its files can be downloaded with get_download_links.'
-    : text;
-
-/** It says who can see the book, and each edition where they differ. */
-const noSeenBy = (text: string) =>
-  text.replace(/^Who can see it: .*\n/m, '').replace(/ · who can see it: .*$/gm, '');
-
-/** Errors in the short words they have now. */
-export const shorterErrors = (message: unknown) =>
-  message === 'That item wasn’t found.' ? 'Item not found.' : message;
+/** The same things in fewer words, before and now. */
+const SHORTER: [string, string][] = [
+  ['That item wasn’t found.', 'Item not found.'],
+  [
+    'Ids are short on purpose and work as they are. If this app won’t send one, or a tool is missing, it has an old list of Carrel’s tools: ask',
+    'Ids are short and work as they are. If this app refuses one, or a tool is missing, its list of Carrel’s tools is old: ask',
+  ],
+  ['Don’t reveal what comes after it unless', 'Don’t reveal what comes later unless'],
+  [', so its chapters don’t line up with', '. Its chapters don’t match'],
+  [
+    'The numbers are for tool calls and count every section. With the user, call chapters by their names.',
+    'The numbers are only for tool calls: they count every section. With the user, use chapter names.',
+  ],
+  [
+    'This PDF has no list of chapters, so these are groups of pages. The numbers are for tool calls only:',
+    'This PDF has no chapter list, so these are groups of pages. The numbers are only for tool calls:',
+  ],
+  [
+    'No transcript, so read_text can’t read these chapters.',
+    'This audiobook has no transcript, so read_text can’t read its chapters.',
+  ],
+  ['This chapter goes on: call', 'The chapter continues: call'],
+  [
+    'This book has no text to read here: no EPUB or PDF, and no transcript of its audiobook. Its files can be downloaded with get_download_links.',
+    'This book has no text to read: no EPUB, no PDF and no transcript. To download its files, use get_download_links.',
+  ],
+  [
+    'Carrel hasn’t read the text of this PDF yet. It does so in the background, usually within minutes of a PDF being added. Try again a little later. Meanwhile, get_download_links gives links to the file.',
+    'The text of this PDF isn’t ready yet. It usually takes a few minutes after a PDF is added. Try again later. To download the file, use get_download_links.',
+  ],
+  [
+    'Books are also added on their own soon after a file appears, so it may',
+    'Carrel also adds new files automatically, so it may',
+  ],
+  ['There are more: call again with books_only.', 'For more books, call again with books_only.'],
+  [' · joined this book as another edition', ' · added to this book as another edition'],
+  [
+    'The file doesn’t say what book it is, so its name was used as the title.',
+    'The file has no title, so its file name is the title.',
+  ],
+  [
+    'The book already had an edition in this format, so this may be a second copy.',
+    'This may be a second copy: the book already had an edition in this format.',
+  ],
+  ['Ask the user, then settle it (', 'Ask the user ('],
+  [' left out.', ' skipped.'],
+  [' couldn’t be read (', ' can’t be read ('],
+];
+export const shorter = (text: string) =>
+  SHORTER.reduce((t, [before, now]) => t.replaceAll(before, now), text);
 
 export const NEW_WORDS: Record<string, Reworded> = {
   // (Since there are shelves of the shared library, 0.10, it says whose these are.)
@@ -80,10 +110,8 @@ export const NEW_WORDS: Record<string, Reworded> = {
       short,
       books,
       onlyOnce,
-      // (Also here: a version before may say it already.)
-      noOldListAdvice,
+      shorter,
     ),
-    now: noOldListAdvice,
   },
   'tool list_shelves': {
     old: each(
@@ -94,26 +122,20 @@ export const NEW_WORDS: Record<string, Reworded> = {
   'tool list_authors': { old: short },
   'tool list_decks': { old: each(noDeckId, short) },
   'tool list_books': { old: each(short, books, more(/^([\d,]+) books?/)) },
-  // Above passages it lists ten books, and says when there are more.
   'tool search_library': {
-    old: each(short, books, more(/^Passages \(.* of (\d+)/m)),
-    now: (t) => t.replace(/^There are more: call again with books_only\.\n/m, ''),
+    old: each(short, books, more(/^Passages \(.* of (\d+)/m), shorter),
   },
   'tool get_book': {
-    old: each((t) => t.replace(/^Shelves: /m, 'On the user’s own shelves: '), noDeckId, short),
-    now: noSeenBy,
-  },
-  'tool get_contents': {
-    old: each(short, (t) =>
-      t.replace(
-        'These numbers count every section, front matter included. Use them in tool calls; call chapters by their names with the user.',
-        'The numbers are for tool calls and count every section. With the user, call chapters by their names.',
-      ),
+    old: each(
+      (t) => t.replace(/^Shelves: /m, 'On the user’s own shelves: '),
+      noDeckId,
+      short,
+      shorter,
     ),
-    now: noPdfText,
   },
-  'tool read_text': { old: shortAbove, now: noPdfText },
-  'tool get_notes': { old: each(shortAbove, (t) => String(shorterErrors(t))) },
+  'tool get_contents': { old: each(short, shorter) },
+  'tool read_text': { old: each(shortAbove, shorter) },
+  'tool get_notes': { old: each(shortAbove, shorter) },
   // It says of each card when it is due.
   'tool get_deck': {
     old: each(short, cards, more(/^“[^”]*”: ([\d,]+) cards?/)),
@@ -130,6 +152,7 @@ export const NEW_WORDS: Record<string, Reworded> = {
           .replaceAll('list_books with sort "added"', 'search_library with sort "added"')
           .replaceAll('list_needs_a_look', 'list_upkeep, needs_a_look')
           .replaceAll('Correct it with update_book.', 'Correct it with update_details.'),
+      shorter,
     ),
   },
 };

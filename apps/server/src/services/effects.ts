@@ -74,8 +74,8 @@ export async function holdAsker(now: PersonCtx): Promise<void> {
   const [token] = await sql<{ scope: string }[]>`
     select scope from access_tokens where id = ${by.token.tokenId}::uuid and user_id = ${userId}::uuid
     for share`;
-  if (!token) throw unauthorized('This access token isn’t valid. It may have been revoked.');
-  if (token.scope !== 'write') throw forbidden('This access token can only read.');
+  if (!token) throw unauthorized('This access token is invalid or revoked.');
+  if (token.scope !== 'write') throw forbidden('This access token is Read only.');
 }
 
 export interface Change {
@@ -120,7 +120,7 @@ export function mustBeAgreed(now: PersonCtx, how: How, c: Change): void {
     throw new HttpError(
       409,
       'changed',
-      'Nothing was changed: what was agreed to is something else, or it’s different by now. Tell the person what it does now, and send the new mark if they agree.',
+      'Nothing was changed: the person agreed to something else, or something has changed since. Tell them what this does now, and send the new mark only if they agree.',
       answer,
     );
   }
@@ -132,7 +132,7 @@ export function mustBeAgreed(now: PersonCtx, how: How, c: Change): void {
     throw new HttpError(
       409,
       'not_agreed',
-      'Nothing was changed. Tell the person what this does, and send the mark in Carrel-Agreed if they agree.',
+      'Nothing was changed. Tell the person what this does, and send the mark in Carrel-Agreed only if they agree.',
       answer,
     );
 }

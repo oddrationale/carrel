@@ -123,7 +123,7 @@ describe('finding', () => {
       ['what is in the trash', 'list_upkeep'],
     ] as const) {
       const said = await find(about);
-      expect(said, about).toMatch(new RegExp(`There is a tool for that, so use it: .*${tool}`));
+      expect(said, about).toMatch(new RegExp(`Use this tool: .*${tool}`));
     }
     for (const [about, name] of [
       ['flashcard review statistics', 'getStudyStats'],
@@ -141,12 +141,12 @@ describe('finding', () => {
   it('says nothing of what is for people, or takes more than the connection has', async () => {
     for (const about of ['passwords', 'invitations', 'access tokens', 'server backups', 'emails']) {
       const said = await find(about);
-      expect(said, about).toMatch(/^Nothing fits that\./);
+      expect(said, about).toMatch(/^Nothing found\./);
       expect(said, about).not.toMatch(/listBackups|listAccess|SignIn|Invitation/);
     }
     const client = await connectAs(owner.readToken);
     const { text } = await use(client, 'find_read_operation', { about: 'the trash' });
-    expect(text).toMatch(/takes Full access/);
+    expect(text).toMatch(/needs Full access/);
     expect(text).not.toContain('list_upkeep');
   });
 });
@@ -161,10 +161,10 @@ describe('running', () => {
         const args = { arguments: { q: 'road' } };
         const r = await use(client, 'run_read_operation', { operation: name, ...args });
         expect(r.isError, name).toBe(true);
-        expect(r.text, name).toMatch(/^(Use [a-z_]+ for that\.|There is no such operation to run)/);
+        expect(r.text, name).toMatch(/^(Use [a-z_]+ for that\.|Operation not found)/);
       }
       const trash = await use(client, 'run_read_operation', run('listTrash'));
-      expect(trash.text).toMatch(token === owner.readToken ? /no such operation/ : /list_upkeep/);
+      expect(trash.text).toMatch(token === owner.readToken ? /Operation not found/ : /list_upkeep/);
     }
     expect(await everyRow()).toEqual(before);
   });
@@ -237,7 +237,7 @@ describe('running', () => {
       for (const name of ['getEdition', 'getReadingProgress'])
         for (const id of [ebook, audiobook]) {
           expect(await none(name, { edition_id: id })).toBe('Edition not found.');
-          expect(await none(name, { edition_id: id.slice(0, 8) })).toMatch(/^There is no edition/);
+          expect(await none(name, { edition_id: id.slice(0, 8) })).toMatch(/^No edition has/);
         }
       expect(await none('getStudyStats')).toMatch(/reviewsToday: 0\nreviews30d: 0\n/);
       expect(await none('getStudySummary')).not.toContain('“');
@@ -254,18 +254,18 @@ describe('running', () => {
       ['listBooks', { has: 'paper' }, /has: Name one or more of/],
       ['listSeries', { k: 'x' }, /no arguments.*without k\./],
       ['getEdition', {}, /needs edition_id/],
-      ['getEdition', { edition_id: '../../books' }, /id isn’t valid/],
+      ['getEdition', { edition_id: '../../books' }, /id is invalid/],
       ...['..', 'a/b', '%2e%2e', '../../../auth/session', `${library.ebook}/..`].flatMap(
         (edition_id) =>
           ['getEdition', 'getReadingProgress'].map(
-            (name) => [name, { edition_id }, /^That id isn’t valid\./] as const,
+            (name) => [name, { edition_id }, /^This id is invalid\./] as const,
           ),
       ),
-      ['getEdition', { edition_id: 5 }, /id isn’t valid/],
+      ['getEdition', { edition_id: 5 }, /id is invalid/],
       ['getEdition', { edition_id: randomUUID() }, /not found|isn’t|no /i],
       ['getEdition', { id: library.ebook }, /takes edition_id\..*without id\./],
       ['getEdition', { edition_id: library.ebook, book_id: library.book }, /without book_id\./],
-      ['getEdition', { file_id: library.ebookFile }, /Nothing takes a file_id/],
+      ['getEdition', { file_id: library.ebookFile }, /Unknown argument: file_id/],
     ] as const) {
       const r = await use(client, 'run_read_operation', run(name, args));
       expect(r.isError, `${name} ${JSON.stringify(args)}: ${r.text}`).toBe(true);

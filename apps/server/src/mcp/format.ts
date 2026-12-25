@@ -63,7 +63,7 @@ export function shelfLines(shelves: Shelf[]): string {
       ? `${title}\n${some
           .map(
             (s) =>
-              `- ${quoted(s.name)} (${count(s.bookCount, 'book')})${s.madeBy ? ` · made by ${plain(s.madeBy.name)}` : ''}${s.canChange ? '' : ' · the user can’t rename or delete it'} · shelf_id: ${idOf('shelf', s.id)}`,
+              `- ${quoted(s.name)} (${count(s.bookCount, 'book')})${s.madeBy ? ` · created by ${plain(s.madeBy.name)}` : ''}${s.canChange ? '' : ' · the user can’t rename or delete it'} · shelf_id: ${idOf('shelf', s.id)}`,
           )
           .join('\n')}`
       : '';

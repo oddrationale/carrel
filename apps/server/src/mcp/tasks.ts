@@ -186,7 +186,7 @@ class JobTaskStore implements TaskStore {
     if (who.scope !== 'write')
       throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
-        'This connection is Read only, so it can’t stop anything.',
+        'This connection is Read only. It can’t stop jobs.',
       );
     // Only additions that haven't started can be stopped; anything else runs to its end.
     const r = await stopLibraryJob(ctx, taskId).catch(() => undefined);

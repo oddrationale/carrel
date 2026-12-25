@@ -227,12 +227,10 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
         needsALook(page, base, { items: items.length, copies: copies.length }),
       );
     }
-    job('study', (page) => plainPage(page, base, '/study', 'Study', 'study-summary'));
-    job('settings', (page) => plainPage(page, base, '/settings', 'Settings', 'connections-row'));
-    job('connections', (page) =>
-      plainPage(page, base, '/settings/connections', 'Connections', 'mcp-address'),
-    );
-    job('backups', (page) => plainPage(page, base, '/settings/backups', 'Backups', 'backup-now'));
+    job('study', (page) => plainPage(page, base, '/study', 'study-summary'));
+    job('settings', (page) => plainPage(page, base, '/settings', 'connections-row'));
+    job('connections', (page) => plainPage(page, base, '/settings/connections', 'mcp-address'));
+    job('backups', (page) => plainPage(page, base, '/settings/backups', 'backup-now'));
 
     const lane = async () => {
       for (let next; (next = jobs.shift());) await next();

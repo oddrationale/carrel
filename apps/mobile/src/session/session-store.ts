@@ -4,7 +4,6 @@ import type { User } from '@carrel/client';
 export interface Vault {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
-  remove(key: string): Promise<void>;
 }
 
 export interface SignIn {
@@ -13,23 +12,13 @@ export interface SignIn {
   token: string;
   user: User;
 }
-export interface Found extends SignIn {
-  /** Put together from separate values: the token can be someone else's. See `provenFetch`. */
-  unproven?: true;
-}
 
-export const SESSION_KEYS = {
-  /** All of it in one value, so that it is there as a whole or not at all. Without a user: nobody. */
-  session: 'carrel.session',
-  /** Until 0.13 they were apart. */
-  oldServerUrl: 'carrel.serverUrl',
-  oldToken: 'carrel.token',
-  oldUser: 'carrel.user',
-} as const;
+/** All of it in one value, so that it is there as a whole or not at all. Without a user: nobody. */
+const KEY = 'carrel.session';
 
-const parse = <T>(text: string | null): T | null => {
+const parse = (text: string | null): Partial<SignIn> | null => {
   try {
-    return JSON.parse(text ?? 'null') as T | null;
+    return JSON.parse(text ?? 'null') as Partial<SignIn> | null;
   } catch {
     return null;
   }
@@ -39,35 +28,17 @@ export function createSessionStore(vault: Vault) {
   let writing: Promise<unknown> = Promise.resolve();
   /** One after the other: the last one asked for is the one that stays. */
   const write = (value: Partial<SignIn>): Promise<void> => {
-    const job = writing.then(async () => {
-      await vault.set(SESSION_KEYS.session, JSON.stringify({ version: 1, ...value }));
-      await clearOld();
-    });
+    const job = writing.then(() => vault.set(KEY, JSON.stringify({ version: 1, ...value })));
     writing = job.catch(() => {});
     return job;
   };
-  /** (If that fails: they don't count any more.) */
-  const clearOld = () =>
-    Promise.all([vault.remove(SESSION_KEYS.oldToken), vault.remove(SESSION_KEYS.oldUser)]).catch(
-      () => {},
-    );
 
   return {
     /** Who was signed in. */
-    async read(): Promise<Found | null> {
-      const text = await vault.get(SESSION_KEYS.session);
-      if (text !== null) {
-        const kept = parse<Partial<SignIn>>(text);
-        if (!kept?.user?.id || !kept.serverUrl) return null;
-        return { serverUrl: kept.serverUrl, token: kept.token ?? '', user: kept.user };
-      }
-      const [serverUrl, token, user] = await Promise.all([
-        vault.get(SESSION_KEYS.oldServerUrl),
-        vault.get(SESSION_KEYS.oldToken),
-        vault.get(SESSION_KEYS.oldUser).then((old) => parse<User>(old)),
-      ]);
-      if (!serverUrl || !user?.id) return null;
-      return { serverUrl, token: token ?? '', user, ...(token ? { unproven: true as const } : {}) };
+    async read(): Promise<SignIn | null> {
+      const kept = parse(await vault.get(KEY));
+      if (!kept?.user?.id || !kept.serverUrl) return null;
+      return { serverUrl: kept.serverUrl, token: kept.token ?? '', user: kept.user };
     },
     signedIn: ({ serverUrl, token, user }: SignIn) => write({ serverUrl, token, user }),
     /** They have to sign in again. */
@@ -94,20 +65,4 @@ export async function replaceSignIn(
     goBack();
     throw error;
   }
-}
-
-/**
- * Asks nothing for this person until the server has said that the token is theirs. `prove` finds that out, and fails
- * when it isn't, or when there is no answer. Then the next request tries again.
- */
-export function provenFetch(prove: () => Promise<void>, using: typeof fetch): typeof fetch {
-  let proof: Promise<void> | null = null;
-  return async (...request) => {
-    proof ??= prove().catch((error: unknown) => {
-      proof = null;
-      throw error;
-    });
-    await proof;
-    return using(...request);
-  };
 }

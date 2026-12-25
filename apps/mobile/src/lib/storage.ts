@@ -22,7 +22,7 @@ export const KEYS = {
   serverUrl: 'carrel.serverUrl',
   /** A code by email that was asked for: lib/pendingEmail.ts */
   pendingEmail: 'carrel.pendingEmail',
-  /** Reading places the server doesn't have yet: lib/places.ts */
+  /** Reading places that an app from before 0.14 couldn't send: offline/index.ts */
   unsavedPlaces: 'carrel.unsavedPlaces',
   /** An answer to a card that may not have arrived: lib/unsureAnswer.ts */
   unsureAnswer: 'carrel.unsureAnswer',

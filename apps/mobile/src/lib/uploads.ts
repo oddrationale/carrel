@@ -166,7 +166,7 @@ export function useUploadsTo() {
   const { session, client } = useSession();
   const invalidate = useInvalidateLibrary();
   const api = useMemo(() => {
-    if (!session || session.ended || session.unproven) return client;
+    if (!session || session.ended) return client;
     const { serverUrl: baseUrl, token } = session;
     return createClient({
       baseUrl,

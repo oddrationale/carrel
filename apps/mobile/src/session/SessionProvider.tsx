@@ -31,7 +31,7 @@ import {
 } from '@/offline';
 
 import { LEVEL_HEADERS, setAppTooOld } from './appVersion';
-import { createSessionStore, provenFetch, replaceSignIn } from './session-store';
+import { createSessionStore, replaceSignIn } from './session-store';
 
 export type CarrelClient = ReturnType<typeof createClient>;
 
@@ -45,8 +45,6 @@ interface Session {
    * everything else waits until they have signed in again.
    */
   ended?: boolean;
-  /** From an older app, which kept these apart: nothing is sent until the server says whose token it is. */
-  unproven?: boolean;
   /** What is on this phone for them. Whatever waits for an answer holds on to this one. */
   phone: Phone;
 }
@@ -188,14 +186,13 @@ export function SessionProvider({
   );
 
   const begin = useCallback(
-    ({ serverUrl, token, user, unproven }: SignIn) => {
+    ({ serverUrl, token, user }: SignIn) => {
       tokenRef.current = token;
       const phone = phoneOf(user.id);
-      const next: Session = { serverUrl, token, user, phone, unproven };
+      const next: Session = { serverUrl, token, user, phone };
       setServerUrlState(serverUrl);
       setSession(next);
       setStatus('signedIn');
-      if (unproven) return phone.connect(null);
       const using = clientFor(serverUrl, () => token, {
         onUnauthorized: () => void sessionEnded(next),
         clock: phone.clock,
@@ -237,24 +234,13 @@ export function SessionProvider({
       });
     }
     if (session.ended) return clientFor(session.serverUrl, undefined, undefined, signInAgain);
-    const { serverUrl, token, user, unproven } = session;
+    const { serverUrl, token, phone } = session;
     const signedIn = {
       onUnauthorized: () => void sessionEnded(session),
-      clock: session.phone.clock,
+      clock: phone.clock,
     };
-    if (!unproven) return clientFor(serverUrl, () => token, signedIn, ownFetch);
-    const prove = async () => {
-      const me = await clientFor(serverUrl, () => token, signedIn).me();
-      if (tokenRef.current !== token) throw new Error('Someone else can be signed in by now.');
-      if (me.user.id !== user.id) {
-        void sessionEnded(session);
-        throw new Error('This sign-in is someone else’s.');
-      }
-      await kept.signedIn({ serverUrl, token, user });
-      if (tokenRef.current === token) begin({ serverUrl, token, user });
-    };
-    return clientFor(serverUrl, () => token, signedIn, provenFetch(prove, ownFetch));
-  }, [session, sessionEnded, begin]);
+    return clientFor(serverUrl, () => token, signedIn, ownFetch);
+  }, [session, sessionEnded]);
 
   const setServerUrl = useCallback(async (url: string, name?: string) => {
     setServerUrlState(url);

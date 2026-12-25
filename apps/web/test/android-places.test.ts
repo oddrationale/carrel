@@ -239,7 +239,7 @@ describe('reading places on the phone', () => {
     expect(app.phone.unsent).toBe(1);
   });
 
-  it('takes over the file that everyone shared, each their own part', () => {
+  it('gives everyone their own part of it, and nothing to someone who has left', () => {
     connected = false;
     const place = (userId: string, editionId: string, fraction: number): UnsavedPlace => ({
       userId,
@@ -252,38 +252,26 @@ describe('reading places on the phone', () => {
       own: START,
       diff: 0,
     });
-    const last = (editionId: string, fraction: number) => ({
-      [editionId]: {
-        editionId,
-        locator: { editionId },
-        fraction,
-        label: '',
-        updatedAt: new Date(START).toISOString(),
-      },
-    });
-    const shared = JSON.stringify({
-      version: 1,
-      unsent: [place('ishmael', 'a', 0.4), place('ahab', 'a', 0.9)],
-      last: { ishmael: last('b', 0.2), ahab: last('b', 0.8) },
-    });
-    disk.put('places.json', shared);
+    const all = [place('ishmael', 'a', 0.4), place('ahab', 'a', 0.9)];
     // It can't be read at first, and they leave before it can.
-    disk.unreadable = 'places.json';
-    let app = start('ahab');
+    let kept: UnsavedPlace[] | null = null;
+    const before = { take: () => kept, clear: () => void (kept = []) };
+    let app = start('ahab', { before });
     app.read('c', 0.3);
     expect(app.phone.signOut()).toBe(true);
-    app = start('ishmael');
+    app = start('ishmael', { before });
     app.read('c', 0.6);
-    disk.heal();
+    kept = all;
     app.kill();
-    app = start('ishmael');
-    expect(['a', 'b', 'c'].map(app.at)).toEqual([0.4, 0.2, 0.6]);
+    app = start('ishmael', { before });
+    expect(['a', 'c'].map(app.at)).toEqual([0.4, 0.6]);
     expect(app.phone.unsent).toBe(2);
     expect(app.phone.leftByOthers()).toBeNull();
+    expect(kept).toEqual([]);
     expect(disk.all().filter((f) => !f.startsWith('places/ishmael/'))).toEqual(['reserve']);
     app.kill();
-    app = start('ahab');
-    expect(['a', 'b', 'c'].map(app.at)).toEqual([undefined, undefined, undefined]);
+    app = start('ahab', { before });
+    expect(['a', 'c'].map(app.at)).toEqual([undefined, undefined]);
   });
 
   it('keeps what waits while the file can’t be read, over many starts', async () => {

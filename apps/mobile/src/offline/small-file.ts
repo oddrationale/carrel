@@ -11,9 +11,9 @@ import type { Disk } from './disk';
  */
 export class SmallFile<T> {
   /** The newest one that is surely whole. */
-  private good = -Infinity;
+  private good = 0;
   /** The last one written here. */
-  private last = -Infinity;
+  private last = 0;
   /** Read, broken, or known to say nothing new. */
   private readonly seen = new Set<number>();
   /** There, but the phone can't read them now. That says nothing about what is in them. */
@@ -24,11 +24,9 @@ export class SmallFile<T> {
   private readonly folder: string;
   private readonly name: string;
 
-  /** `old`: files from before the numbers, the newest first. */
   constructor(
     private readonly disk: Disk,
     private readonly path: string,
-    private readonly old: string[] = [],
   ) {
     const at = path.lastIndexOf('/');
     this.folder = path.slice(0, Math.max(at, 0));
@@ -46,8 +44,7 @@ export class SmallFile<T> {
   }
 
   private pathOf(n: number) {
-    if (n > 0) return `${this.path}.${n}.json`;
-    return this.path.slice(0, this.path.length - this.name.length) + this.old[-n];
+    return `${this.path}.${n}.json`;
   }
 
   /** The newest first. */
@@ -57,9 +54,7 @@ export class SmallFile<T> {
       const n = file.startsWith(`${this.name}.`)
         ? /^(\d+)\.json$/.exec(file.slice(this.name.length + 1))?.[1]
         : undefined;
-      const old = this.old.indexOf(file);
       if (n) found.push(Number(n));
-      else if (old >= 0) found.push(-old);
     }
     this.there = new Set(found);
     return found.sort((a, b) => b - a);
@@ -106,8 +101,7 @@ export class SmallFile<T> {
       }
       this.seen.add(n);
       this.waiting.delete(n);
-      const got: { value: T; unread: number[] } | null =
-        text === null ? null : parse<T>(text, n <= 0);
+      const got = text === null ? null : parse<T>(text);
       if (!got) continue;
       found.push(got.value);
       this.good = Math.max(this.good, n);
@@ -137,7 +131,7 @@ export class SmallFile<T> {
     const all = this.known();
     for (const n of all) if (!this.seen.has(n)) this.waiting.add(n);
     if (alone) this.waiting.clear();
-    let n = Math.max(0, this.last, ...all) + 1;
+    let n = Math.max(this.last, ...all) + 1;
     // (Whatever the listing said.)
     while (this.disk.size(this.pathOf(n)) !== null) n++;
     const path = this.pathOf(n);
@@ -193,11 +187,9 @@ const format = (value: unknown, unread: number[]) => {
   return `["${sumOf(body)}",${body}]`;
 };
 
-function parse<T>(text: string, old: boolean): { value: T; unread: number[] } | null {
+function parse<T>(text: string): { value: T; unread: number[] } | null {
   try {
-    const whole = JSON.parse(text) as unknown;
-    if (old) return whole && typeof whole === 'object' ? { value: whole as T, unread: [] } : null;
-    const [sum, body] = whole as [string, { value: T; unread: number[] }];
+    const [sum, body] = JSON.parse(text) as [string, { value: T; unread: number[] }];
     return sum === sumOf(text.slice(text.indexOf(',') + 1, -1)) && body.value ? body : null;
   } catch {
     // Half written.

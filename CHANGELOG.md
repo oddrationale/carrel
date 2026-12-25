@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.25.0](https://github.com/oddrationale/carrel/compare/v0.24.0...v0.25.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* Apps below API level 28 have to be updated ([#369](https://github.com/oddrationale/carrel/issues/369))
+
+### New
+
+* Apps below API level 28 have to be updated ([#369](https://github.com/oddrationale/carrel/issues/369)) ([c362e1b](https://github.com/oddrationale/carrel/commit/c362e1b6276da3aaf06acf938dbc1e5d394360ab))
+
+
+### Fixed
+
+* The screen stays on while you read ([#372](https://github.com/oddrationale/carrel/issues/372)) ([d44faaa](https://github.com/oddrationale/carrel/commit/d44faaa920106674f96b3f542ddb8c7ec446f04d))
+
 ## [0.24.0](https://github.com/oddrationale/carrel/compare/v0.23.0...v0.24.0) (2026-12-25)
 
 

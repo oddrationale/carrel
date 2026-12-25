@@ -355,6 +355,7 @@ test('the list isn’t read again by itself, and a tick for what has changed sin
     expect(await review.getByRole('checkbox', { name: 'Currents' }).isChecked()).toBe(true);
     expect(sent).toEqual([]);
     await changed.check();
+    expect(await review.getByRole('alert').count()).toBe(0);
     await review.getByRole('button', { name: 'Share 2 and add 2' }).click();
     await review.waitFor({ state: 'detached' });
     expect(sent.map((s) => s.to)).toEqual(['sharing', OURS]);

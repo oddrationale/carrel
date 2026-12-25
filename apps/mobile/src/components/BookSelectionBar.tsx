@@ -174,7 +174,6 @@ function ActiveBar({
         {!!total && all ? (
           <Button
             variant="text"
-            size="sm"
             // (Those that can't go on the shelf are left out, so their number isn't the view's.)
             label={loading ? 'Selecting…' : destination ? 'Select all' : `Select all ${total}`}
             loading={loading}

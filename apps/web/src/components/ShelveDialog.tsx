@@ -194,6 +194,8 @@ export function ShelveDialog({
     const ids = some.map((b) => b.id);
     setTicked((before) => new Map([...before, ...ids.map((id) => [id, shown!.get(id)!] as const)]));
     setTookOff((before) => new Set([...before].filter((id) => !ids.includes(id))));
+    // (They have looked again.)
+    setError(undefined);
   };
   const untick = (some: BookSummary[]) =>
     setTicked((before) => new Map([...before].filter(([id]) => !some.some((b) => b.id === id))));

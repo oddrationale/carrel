@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/oddrationale/carrel/compare/v0.22.0...v0.23.0) (2026-12-25)
+
+
+### New
+
+* One way to merge books, from the book page and Needs attention ([#355](https://github.com/oddrationale/carrel/issues/355)) ([f31b1dd](https://github.com/oddrationale/carrel/commit/f31b1dd2ccf1e855016c75887959ff487e2f3d82))
+
 ## [0.22.0](https://github.com/oddrationale/carrel/compare/v0.21.0...v0.22.0) (2026-12-25)
 
 

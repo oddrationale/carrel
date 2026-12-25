@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.1](https://github.com/oddrationale/carrel/compare/v0.27.0...v0.27.1) (2026-12-25)
+
+
+### Fixed
+
+* Undoing a deleted flashcard brings back its review schedule ([#385](https://github.com/oddrationale/carrel/issues/385)) ([80d8f2d](https://github.com/oddrationale/carrel/commit/80d8f2dc39bf47f50602cd3ceb379768e577009c))
+
 ## [0.27.0](https://github.com/oddrationale/carrel/compare/v0.26.1...v0.27.0) (2026-12-25)
 
 

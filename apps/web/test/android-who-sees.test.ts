@@ -12,6 +12,7 @@ import {
 import { QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { queryClient } from '../../mobile/src/api/query-client';
+import { isOnlyYours } from '../../mobile/src/lib/in-lists';
 import { createWhoSees, STILL_BUSY, type WhoSeesOptions } from '../../mobile/src/lib/who-sees';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk } from './folder-disk';
@@ -251,6 +252,40 @@ describe('who sees a file, by what the phone has heard', () => {
     }
   });
 
+  it('is said of a chosen book by what the newest lists have, not by what they had when it was chosen', async () => {
+    const shared = (yes: boolean) =>
+      server.books.set('moby', { ...server.books.get('moby')!, shared: yes });
+    const refresh = async () => {
+      phone.catalog.refreshNow();
+      await soon();
+    };
+    const onlyYours = () =>
+      isOnlyYours(phone.catalog.state(), (...of) => phone.howSure.sure(...of), 'moby');
+    shared(false);
+    await refresh();
+    const chosen = phone.catalog.state().library!.books.find((b) => b.id === 'moby')!;
+    expect(chosen.shared).toBeFalsy();
+    expect(onlyYours()).toBe(true);
+    // Shared on another device: the lists are newer than what was chosen, and sure of it.
+    shared(true);
+    await refresh();
+    expect(chosen.shared).toBeFalsy();
+    expect(inLists()).toBe('now');
+    expect(onlyYours()).toBe(false);
+    // The same after it was shared here.
+    shared(false);
+    await refresh();
+    expect(onlyYours()).toBe(true);
+    await phone.howSure.change(['moby'], async () => shared(true));
+    expect(onlyYours()).toBe(false);
+    await refresh();
+    expect(onlyYours()).toBe(false);
+    // Nothing is said of one that the lists don't have.
+    server.books.delete('moby');
+    await refresh();
+    expect(onlyYours()).toBe(false);
+  });
+
   it('keeps nothing of this with the book', async () => {
     await look();
     expect(page.heard).toBeDefined();
@@ -325,7 +360,7 @@ describe('sharing whole books', () => {
   it('leaves nothing said of those that were sent, and says when it isn’t known whether it was done', async () => {
     const done = await run(async () => ({ failed: [] }));
     expect(done).toMatchObject({ during: ['unknown'], after: ['unknown'] });
-    expect(done.result).toEqual({ done: ['b0'], left: [], unknown: false });
+    expect(done.result).toEqual({ done: ['b0'], left: [], unknown: false, already: [] });
     const refused = await run(refuse(409, 'changed'));
     expect(refused.result).toMatchObject({ left: ['b0'], unknown: false });
     // The first hundred went, the answer about the second got lost, and the rest was never sent.
@@ -371,7 +406,7 @@ describe('sharing whole books', () => {
 
   it('takes a book for gone only when the server says so', async () => {
     const gone = await run(refuse(404, 'not_found'));
-    expect(gone.result).toEqual({ done: [], left: [], unknown: false });
+    expect(gone.result).toEqual({ done: [], left: [], unknown: false, already: [] });
     const other = await run(refuse(429, 'rate_limited'));
     expect(other.result).toMatchObject({ done: [], left: ['b0'], unknown: false });
     const trouble = await run(refuse(500, 'internal'));

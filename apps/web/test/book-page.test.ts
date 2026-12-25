@@ -2,6 +2,7 @@ import { chromium, type Browser, type BrowserContextOptions, type Locator } from
 import { createServer, type ViteDevServer } from 'vite-plus';
 import { afterAll, beforeAll, expect, test, vi } from 'vite-plus/test';
 import { answer } from './answer';
+import { hold, WAYS } from './press';
 
 // Made-up data: Jo's shared book, with a file Sam added, one Lee added and Jo hid, and Jo's own notes.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -520,6 +521,35 @@ test('the choice to share is for the books it was made for, and no others', asyn
   }
 }, 30_000);
 
+test('a file is removed by a press that began when what goes with it was on screen', async () => {
+  // (On a phone: there the button stays where it is when the answer comes.)
+  const { page, sent, close } = await open(`/books/${id(10)}`, {
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+  });
+  try {
+    let answerIt = () => {};
+    const looked = new Promise<void>((done) => (answerIt = done));
+    await page.route('**/api/v1/preview', async (r) => (await looked, r.fallback()));
+    const gone = () => sent.filter((s) => s.method === 'DELETE');
+    await page.getByRole('button', { name: 'More for Made-up maps' }).click();
+    await page.getByRole('menuitem', { name: 'Remove…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remove this edition?' });
+    const remove = dialog.getByRole('button', { name: 'Remove', exact: true });
+    const lift = await hold(page, remove);
+    answerIt();
+    await expect.poll(() => remove.isEnabled()).toBe(true);
+    await lift();
+    await page.waitForTimeout(100);
+    expect(gone()).toEqual([]);
+    await WAYS.touch!(page, remove);
+    await dialog.waitFor({ state: 'detached' });
+    expect(gone().map((s) => s.agreed)).toEqual(['mark-1']);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
 test('taking the last file others can open out of a shared book offers to stop sharing', async () => {
   const { page, sent, close } = await open(`/books/${id(10)}`, { lastOne: true });
   try {
@@ -672,6 +702,78 @@ test('before a book is shared, what everyone will see is listed, and only that i
   }
 }, 30_000);
 
+test('a press on Share that began before the new list was there shares nothing', async () => {
+  const { page, sent, close } = await open(`/books/${id(10)}`, {
+    shown: { ...book, shared: false, editions: book.editions.slice(0, 2) },
+  });
+  try {
+    let looks = 0;
+    let answerIt = () => {};
+    await page.route('**/api/v1/preview', async (r) => {
+      if (++looks === 3) await new Promise<void>((done) => (answerIt = done));
+      return answer(r, { json: looks === 1 ? sharingOf('EPUB') : sharingOf('EPUB', 'PDF') });
+    });
+    await page.route('**/api/v1/books/sharing', (r) => {
+      sent.push({
+        method: 'PUT',
+        path: 'sharing',
+        body: r.request().postDataJSON(),
+        agreed: r.request().headers()['carrel-agreed'],
+      });
+      return answer(r, { json: { failed: [] } });
+    });
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Share with everyone here…' }).click();
+    const dialog = page.getByRole('dialog', { name: `Share “${book.title}”?` });
+    await dialog.getByTestId('sharing-yes').click();
+    await expect.poll(() => looks).toBe(3);
+    await dialog.getByRole('alert').getByText('It changed while you were looking').waitFor();
+    const lift = await hold(page, dialog.getByTestId('sharing-yes'));
+    answerIt();
+    await dialog.getByText('PDF').first().waitFor();
+    await page.waitForTimeout(100);
+    expect(await dialog.getByTestId('sharing-yes').isEnabled()).toBe(true);
+    // (Another press or key meanwhile has nothing to do with it.)
+    await page.keyboard.press('a');
+    await lift();
+    await page.waitForTimeout(200);
+    expect(sent).toEqual([]);
+    await dialog.getByTestId('sharing-yes').click();
+    await dialog.waitFor({ state: 'detached' });
+    expect(sent).toHaveLength(1);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test.each(Object.keys(WAYS))(
+  'sharing takes one press: %s',
+  async (way) => {
+    const press = WAYS[way]!;
+    const { page, sent, close } = await open(`/books/${id(10)}`, {
+      shown: { ...book, shared: false, editions: book.editions.slice(0, 2) },
+      hasTouch: true,
+    });
+    try {
+      await page.route('**/api/v1/preview', (r) => answer(r, { json: sharingOf('EPUB') }));
+      await page.route('**/api/v1/books/sharing', (r) => {
+        sent.push({ method: 'PUT', path: 'sharing', body: undefined, agreed: undefined });
+        return answer(r, { json: { failed: [] } });
+      });
+      await page.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: 'Share with everyone here…' }).click();
+      const dialog = page.getByRole('dialog', { name: `Share “${book.title}”?` });
+      await dialog.getByText('EPUB').first().waitFor();
+      await press(page, dialog.getByTestId('sharing-yes'));
+      await dialog.waitFor({ state: 'detached' });
+      expect(sent).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  },
+  30_000,
+);
+
 test('after a rename, the question names the book by its title now', async () => {
   const { page, close } = await open(`/books/${id(10)}`, {
     shown: { ...book, shared: false, editions: [edition(40)] },
@@ -796,10 +898,19 @@ test('sharing a file that the book’s owner has hidden meanwhile doesn’t say 
 }, 30_000);
 
 test('showing a file to everyone asks first, and says what with', async () => {
-  const { page, sent, close } = await open(`/books/${id(10)}`);
+  // (On a phone: there the button stays where it is when the answer comes.)
+  const { page, sent, close } = await open(`/books/${id(10)}`, {
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+  });
   try {
-    await page.route('**/api/v1/preview', (r) =>
-      answer(r, {
+    let looks = 0;
+    let answerIt = () => {};
+    const looked = new Promise<void>((done) => (answerIt = done));
+    await page.route('**/api/v1/preview', async (r) => {
+      // (The first is whether to ask at all.)
+      if (++looks > 1) await looked;
+      return answer(r, {
         json: {
           ask: true,
           mark: 'mark-show',
@@ -813,15 +924,21 @@ test('showing a file to everyone asks first, and says what with', async () => {
             undo: { how: 'opposite' },
           },
         },
-      }),
-    );
+      });
+    });
     await page
       .getByRole('button', { name: /^More for/ })
       .last()
       .click();
     await page.getByRole('menuitem', { name: 'Show to everyone here' }).click();
+    // A press that began before that was on screen isn't a yes to it.
+    const checking = page.getByRole('dialog').filter({ hasText: 'Checking who will see it' });
+    const lift = await hold(page, checking.getByRole('button', { name: 'Show to everyone here' }));
+    answerIt();
     const dialog = page.getByRole('dialog', { name: 'Show this file?' });
     await dialog.getByText('Everyone who sees the book will see').waitFor();
+    await lift();
+    await page.waitForTimeout(100);
     expect(sent).toEqual([]);
     await dialog.getByRole('button', { name: 'Show to everyone here' }).click();
     await dialog.waitFor({ state: 'detached' });

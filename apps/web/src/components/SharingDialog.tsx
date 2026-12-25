@@ -14,6 +14,7 @@ import {
   useReadDifferently,
   type SharingBook,
 } from '../lib/share-preview';
+import { AgreeButton } from './AgreeButton';
 import { Dialog } from './Dialog';
 import { EveryoneWillSee } from './SharingPreview';
 import { useSnack } from './Snackbar';
@@ -159,14 +160,14 @@ export function SharingDialog({
             <button type="button" className="btn" onClick={onClose}>
               Close
             </button>
-            <button
-              type="button"
+            <AgreeButton
               className="btn btn-primary"
-              onClick={() => void run(result.left)}
+              to={[result]}
+              onAgree={() => void run(result.left)}
               data-autofocus
             >
               {share ? 'Share the rest' : 'Go on with the rest'}
-            </button>
+            </AgreeButton>
           </>
         }
       >
@@ -218,10 +219,10 @@ export function SharingDialog({
             {nothing ? 'Close' : 'Cancel'}
           </button>
           {!nothing && (
-            <button
-              type="button"
+            <AgreeButton
               className="btn btn-primary"
-              onClick={() => {
+              to={[shown]}
+              onAgree={() => {
                 if (shown) agreed.current = shown;
                 seenDiffers();
                 setProblem(undefined);
@@ -232,7 +233,7 @@ export function SharingDialog({
               data-autofocus={!share || undefined}
             >
               {words.button}
-            </button>
+            </AgreeButton>
           )}
         </>
       }

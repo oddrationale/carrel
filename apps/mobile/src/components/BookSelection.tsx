@@ -19,7 +19,7 @@ import {
 } from 'react';
 import { BackHandler, type PressableProps } from 'react-native';
 
-import { forShelf, notForShelf, type Destination } from '@/lib/destination';
+import { forShelf, type Destination } from '@/lib/destination';
 import { useOpensHere } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -95,8 +95,8 @@ export function useBookPress(
   const enabled = !!(selectable && selection && book && (here === undefined || choosing));
   const active = enabled && choosing;
   /** Why it can't be chosen. */
-  const not = active ? notForShelf(selection.destination, book) : null;
-  const checked = active && (selection.state.books.has(book.id) || not === 'On this shelf');
+  const not = active && selection.destination?.taken.has(book.id) ? 'On this shelf' : null;
+  const checked = active && (selection.state.books.has(book.id) || !!not);
   const choose = () => {
     if (enabled && !checked) selection.dispatch({ type: 'add', books: [book] });
   };

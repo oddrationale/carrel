@@ -1,4 +1,11 @@
-import { booksForShelf, sharingSelection, type BookSummary, type Shelf } from '@carrel/client';
+import {
+  booksForShelf,
+  putOnShelf,
+  sharingSelection,
+  whyNotShelved,
+  type BookSummary,
+  type Shelf,
+} from '@carrel/client';
 import { useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import {
@@ -9,6 +16,8 @@ import {
   useRunsServer,
 } from '@/api/queries';
 import { plural } from '@/lib/format';
+import { newestInLists } from '@/lib/in-lists';
+import { message } from '@/lib/shelving';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -17,9 +26,10 @@ import { Button, IconButton } from './Button';
 import { Icon } from './Icon';
 import { SelectedBooks } from './SelectedBooks';
 import { SharingSheet, type AskSharing } from './SharingSheet';
-import { useAway } from '@/api/library';
+import { useAway, useLibraryLists } from '@/api/library';
 import { NEEDS_CONNECTION } from './LibraryNote';
 import { ShelfSelectionSheet } from './ShelfSelectionSheet';
+import { ShelveSheet } from './ShelveSheet';
 import { Text } from './Text';
 
 export function BookSelectionBar({
@@ -64,10 +74,14 @@ function ActiveBar({
   selection: NonNullable<ReturnType<typeof useBookSelection>>;
 }) {
   const { state, dispatch, end, version, destination } = selection;
-  const picked = [...state.books.values()];
+  const { library } = useLibraryLists().state;
+  // (As they are by now, not as they were when they were chosen.)
+  const picked = [...state.books.values()].map((b) => newestInLists(library, b.id) ?? b);
   const [loading, setLoading] = useState(false);
   const loadingRef = useRef(false);
   const [saving, setSaving] = useState(false);
+  /** What of it is one's own is asked about: these were chosen then. */
+  const [shelving, setShelving] = useState<BookSummary[]>();
   const [listing, setListing] = useState(false);
   const [ask, setAsk] = useState<AskSharing | null>(null);
   const [shelfAction, setShelfAction] = useState<'add' | 'remove'>();
@@ -106,26 +120,22 @@ function ActiveBar({
     }
   }
 
-  /** Puts what was chosen on the shelf it was chosen for. */
-  async function shelve({ id, name }: Shelf) {
+  const leaveOut = (ids: string[]) => dispatch({ type: 'remove', ids });
+  /** Puts what was chosen on the shelf it was chosen for. Books of one's own are asked about first. */
+  async function shelve({ id, name, shared }: Shelf) {
+    if (shared && picked.some((b) => !b.shared)) return setShelving(picked);
     const started = version.current;
-    const added: string[] = [];
+    const ids = picked.map((b) => b.id);
     setSaving(true);
     try {
-      for (const book of picked) {
-        await client.addToShelf(id, book.id);
-        added.push(book.id);
-      }
-      snack.show(`Added ${plural(added.length, 'book')} to ${name}.`);
+      await putOnShelf(client, id, ids);
+      snack.show(`Added ${plural(ids.length, 'book')} to ${name}.`);
       // (Unless they have left meanwhile, and chose something else.)
       if (started === version.current) end();
     } catch (e) {
-      const why = e instanceof Error ? e.message : 'Couldn’t change the shelf. Try again.';
-      const some = added.length
-        ? `${added.length} of ${plural(picked.length, 'book')} were added. `
-        : '';
-      snack.show(some + why);
-      if (started === version.current) dispatch({ type: 'remove', ids: added });
+      const { text, gone } = await whyNotShelved(client, e, ids, message);
+      snack.show(text);
+      if (started === version.current && gone.length) leaveOut(gone);
     } finally {
       void invalidate();
       setSaving(false);
@@ -231,24 +241,30 @@ function ActiveBar({
       <SelectedBooks
         books={picked}
         visible={listing && picked.length > 0}
+        onlyMine={destination?.shelf.shared}
         onRemove={(id) => {
-          dispatch({ type: 'remove', ids: [id] });
+          leaveOut([id]);
           if (picked.length === 1) setListing(false);
         }}
         onClose={() => setListing(false)}
       />
-      <SharingSheet
-        ask={ask}
-        onClose={() => setAsk(null)}
-        onDone={end}
-        onChanged={(ids) => dispatch({ type: 'remove', ids })}
-      />
+      <SharingSheet ask={ask} onClose={() => setAsk(null)} onDone={end} onChanged={leaveOut} />
       {shelfAction && (
         <ShelfSelectionSheet
           books={picked}
           removeFrom={shelfAction === 'remove' ? shelf : undefined}
           onClose={() => setShelfAction(undefined)}
           onDone={end}
+          onGone={leaveOut}
+        />
+      )}
+      {shelving && destination && (
+        <ShelveSheet
+          shelf={destination.shelf}
+          books={shelving}
+          onClose={() => setShelving(undefined)}
+          onDone={end}
+          onGone={leaveOut}
         />
       )}
     </View>

@@ -3,7 +3,7 @@
  * by itself, `@carrel/reader/pdf`, so that nobody downloads it before they open a PDF.
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import type { ReaderLocator } from '../types.js';
+import type { ReaderBookmark, ReaderLocator } from '../types.js';
 import { type OpenPdf, isSmall, loadPdfjs, openPdf } from './document.js';
 import type { Dest } from './page.js';
 import { type PdfPlace, formatPlace, parsePlace, placeFor } from './place.js';
@@ -98,6 +98,19 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     };
   };
 
+  /** Null until they are given: nothing is told to a caller that knows no bookmarks. */
+  let bookmarks: ReaderBookmark[] | null = null;
+  let toldBookmarks: string | null = null;
+  const tellBookmarks = () => {
+    if (!bookmarks || !last) return;
+    const { page } = last;
+    const here = bookmarks.filter((b) => parsePlace(b.href)?.page === page).map((b) => b.id);
+    const key = JSON.stringify(here);
+    if (key === toldBookmarks) return;
+    toldBookmarks = key;
+    opts.onBookmarks?.(here);
+  };
+
   const tell = () => {
     clearTimeout(telling);
     telling = undefined;
@@ -106,6 +119,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     last = locationNow();
     moved = false;
     opts.onRelocate?.(last);
+    tellBookmarks();
   };
   const tellSoon = () => {
     telling ??= setTimeout(tell, Math.max(0, TELL_MS - (performance.now() - toldAt)));
@@ -397,6 +411,11 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       if (!viewer) return;
       const n = Math.min(viewer.layout.pageCount, Math.max(1, Math.round(page) || 1));
       goToPlace({ page: n, y: 0 });
+    },
+    setBookmarks(next) {
+      bookmarks = next;
+      toldBookmarks = null;
+      tellBookmarks();
     },
     setTheme(next) {
       theme = next;

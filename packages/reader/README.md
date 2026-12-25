@@ -115,6 +115,7 @@ for await (const hit of reader.search('call me ishmael')) {
 await reader.goToFirstMatch(passage.href, passage.snippet)  // server search hit (section href + phrase; <mark> ok)
 await reader.highlightPhrase('quoted phrase')                // mark a phrase in the current section, don't move
 reader.clearHighlights()
+reader.setBookmarks([{ id, cfi }])                    // onBookmarks(here) then says which are on the page
 reader.setTheme('dark')
 reader.setFontSize(20)
 reader.setFlow('paginated')                           // keeps the place
@@ -149,6 +150,7 @@ const reader = createPdfReader(containerEl, {
 await reader.goTo('#page=12'); await reader.goToPage(12)
 reader.setFit('page'); reader.zoomBy(1.25); reader.setTheme('sepia'); reader.setPictures('invert')
 reader.flush()                              // before saving when they leave: tells a move that wasn't told yet
+reader.setBookmarks([{ id, href }])         // onBookmarks(here): those on the page being read
 pdfKey(reader, keyboardEvent)               // true when the key was for the reader
 ```
 
@@ -271,6 +273,7 @@ For a PDF, `ready` has `layout: 'pdf'`, `pageCount` and no `title`, `toc` items 
 | `follow` | `page`, `href`: where the reader was when they followed a link in the PDF |
 | `download` | They asked for the file itself, because a picture in it is too large to show |
 | `renewLink` | The link to the file has run out. Answer with `setSrc` |
+| `bookmarks` | `here`: the ids of the bookmarks on the page, in the order given. After `setBookmarks`, and when a move changes them |
 
 ### Commands to the reader
 
@@ -290,6 +293,7 @@ or an iframe.
 | `setFontSize` | `size` |
 | `setFlow` | `flow` (`scrolled` or `paginated`); keeps the place |
 | `clearSelection` | |
+| `setBookmarks` | `bookmarks: { id, cfi?, href? }[]` (the locator of each); replies with `bookmarks` messages |
 | `flush` | (before leaving: a scroll that wasn't told yet comes as a `relocate`) |
 | `nextSection` / `prevSection` | |
 | `setSpans` | `spans: { href, para, start?, end?, startMs, endMs }[]`, `granularity: 'phrase' \| 'paragraph'` (read-along on; see Read-along above) |
@@ -299,7 +303,9 @@ or an iframe.
 | `spanAt` | optional `locator` (`{ cfi?, href?, fraction? }` or a CFI string; default: the current place), optional `id`; replies with a `spanAt` message |
 | `spanOnScreen` | `spanIndex`, optional `id`; replies with a `spanOnScreen` message |
 
-For a PDF: `goTo` (with `href`, `locator` or `target`), `setTheme`, `clearSelection`, and
+For a PDF: `goTo` (with `href`, `locator` or `target`), `setTheme`, `clearSelection`, `setBookmarks` (a
+bookmark is on the page when the page of its `href` is the one being read, `page` in `relocate`; so save one
+with that page: `#page=<page>` if the locator's `href` names another), and
 
 | `type` | fields |
 |---|---|

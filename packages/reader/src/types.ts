@@ -170,8 +170,23 @@ export interface ReaderOptions {
    * touches; changing its text would break saved places. The Android app's page doesn't use it.
    */
   onSection?(doc: Document): void;
+  /**
+   * The ids of the bookmarks that are on the page, in the order they were given. Told after `setBookmarks`
+   * and whenever a move or another layout changes them.
+   */
+  onBookmarks?(here: string[]): void;
   /** Override the `fetch` used to download the book (e.g. to add headers). */
   fetch?: typeof fetch;
+}
+
+/**
+ * A bookmark, as far as the reader needs it to say whether it is on the page: its place in an EPUB
+ * (`cfi`) or in a PDF (`href`).
+ */
+export interface ReaderBookmark {
+  id: string;
+  cfi?: string;
+  href?: string;
 }
 
 export interface GoToOptions {
@@ -196,6 +211,8 @@ export interface ReaderHandle {
   /** Mark a phrase in the current section without moving (first match). */
   highlightPhrase(text: string): Promise<boolean>;
   clearHighlights(): void;
+  /** The book's bookmarks, to hear which are on the page (`onBookmarks`). Replaces any earlier ones. */
+  setBookmarks(bookmarks: ReaderBookmark[]): void;
   setTheme(theme: ReaderTheme): void;
   setFontSize(px: number): void;
   /** Always `paginated` for a book with a fixed layout. */

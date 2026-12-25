@@ -95,6 +95,8 @@ export async function prepareFixed(book: FoliateBook) {
 export interface FixedPages {
   /** The page the reader is at: the one asked for, else the first one on screen. */
   page(): number;
+  /** The pages on screen. */
+  shown(): number[];
   /** How far through the book the last page on screen is, 0..1, by pages. */
   fraction(): number;
   /** The page at a fraction of the book (the inverse of `fraction`). */
@@ -261,6 +263,7 @@ export function adaptFixed(r: FoliatePaginator, book: FoliateBook): FixedPages {
 
   return {
     page,
+    shown: () => shown().map((c) => c.index),
     fraction: () => ((shown().at(-1)?.index ?? page()) + 1) / (sections.length || 1),
     pageAt: (fraction) =>
       Math.max(0, Math.min(sections.length - 1, Math.ceil(fraction * sections.length - 1e-6) - 1)),

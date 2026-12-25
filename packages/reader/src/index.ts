@@ -6,7 +6,7 @@ import type {
   FoliateTocItem,
   FoliateView,
 } from '../vendor/foliate-js/view.js';
-import { collapse } from '../vendor/foliate-js/epubcfi.js';
+import { collapse, compare } from '../vendor/foliate-js/epubcfi.js';
 import { searchMatcher } from '../vendor/foliate-js/search.js';
 import { textWalker } from '../vendor/foliate-js/text-walker.js';
 import { cleanBook } from './clean.js';
@@ -28,6 +28,7 @@ import {
 import type {
   GoToOptions,
   ReadAlongHandle,
+  ReaderBookmark,
   ReaderFlow,
   ReaderHandle,
   ReaderLocator,
@@ -351,12 +352,39 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     }
   };
 
+  // ---- bookmarks -----------------------------------------------------------------------
+
+  /** Null until they are given: nothing is told to a caller that knows no bookmarks. */
+  let bookmarks: ReaderBookmark[] | null = null;
+  let toldBookmarks: string | null = null;
+  /** The CFI of everything on screen, from its first character to its last. */
+  let shownCfi = '';
+  const onThePage = (cfi: string): boolean => {
+    try {
+      if (fixed) return fixed.shown().some((i) => compare(cfi, host.getCFI(i)) === 0);
+      // (The place just gone to can be a little above what the screen is said to start with.)
+      if (compare(cfi, location!.locator.cfi) === 0) return true;
+      return compare(cfi, collapse(shownCfi)) >= 0 && compare(cfi, collapse(shownCfi, true)) < 0;
+    } catch {
+      return false; // not a CFI
+    }
+  };
+  const tellBookmarks = () => {
+    if (!bookmarks || !location) return;
+    const here = bookmarks.filter((b) => b.cfi && onThePage(b.cfi)).map((b) => b.id);
+    const key = JSON.stringify(here);
+    if (key === toldBookmarks) return;
+    toldBookmarks = key;
+    opts.onBookmarks?.(here);
+  };
+
   const onRelocate = (e: Event) => {
     if (!book) return;
     const d = (e as CustomEvent<FoliateRelocateDetail>).detail;
     const c = current();
     const index = fixed ? fixed.page() : (d.section?.current ?? c?.index ?? 0);
     let cfi = fixed ? host.getCFI(index) : d.cfi;
+    shownCfi = cfi;
     try {
       cfi = collapse(cfi);
     } catch {
@@ -393,6 +421,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
         (d.reason === 'navigation' || d.reason === undefined ? !showing : d.reason !== 'anchor'),
     };
     opts.onRelocate?.(location);
+    tellBookmarks();
     readAlong.onRelocate();
   };
 
@@ -1041,6 +1070,11 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     },
     clearHighlights() {
       clearHit();
+    },
+    setBookmarks(next) {
+      bookmarks = next;
+      toldBookmarks = null;
+      tellBookmarks();
     },
     setTheme(t) {
       if (!palettes[t]) return;

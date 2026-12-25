@@ -1,4 +1,5 @@
 import type {
+  ReaderBookmark,
   ReaderLocator,
   ReaderTheme,
   ReaderTocItem,
@@ -72,6 +73,11 @@ export interface PdfReaderOptions {
   onMove?(e: PdfRelocateEvent): void;
   /** Once with the titles, and again when it is known which page each is on. */
   onToc?(items: PdfTocItem[]): void;
+  /**
+   * The ids of the bookmarks on the page being read, in the order they were given. Told after
+   * `setBookmarks` and whenever that changes.
+   */
+  onBookmarks?(here: string[]): void;
   onReady?(info: { pageCount: number }): void;
   onError?(error: Error & { problem: PdfProblem }): void;
   /** A tap on the page that wasn't on a link and isn't the first of two. */
@@ -92,6 +98,8 @@ export interface PdfReaderHandle {
   /** A saved place, `#page=12`, an entry of the contents list, or a fraction. */
   goTo(target: ReaderLocator | string): Promise<void>;
   goToPage(page: number): Promise<void>;
+  /** The book's bookmarks, to hear which are on the page (`onBookmarks`). Replaces any earlier ones. */
+  setBookmarks(bookmarks: ReaderBookmark[]): void;
   setTheme(theme: ReaderTheme): void;
   setPictures(pictures: PdfPictures): void;
   setFit(fit: PdfFit): void;

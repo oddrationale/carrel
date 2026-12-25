@@ -90,8 +90,9 @@ let ebook: any;
 let speech: Server;
 let speechUrl = '';
 const sent: { path: string; body: any; auth: string }[] = [];
-/** The next answers: a status, 'short' for a recording that stops early; 'ok' when it runs out. */
-let next: (number | 'short' | 'ok')[] = [];
+/** The next answers: a status, 'short' for a recording that stops early, 'garbled' for word times that
+ * aren't of the text; 'ok' when it runs out. */
+let next: (number | 'short' | 'garbled' | 'ok')[] = [];
 
 const tone = (s: number) =>
   execFileSync(
@@ -99,6 +100,15 @@ const tone = (s: number) =>
     `-v error -f lavfi -i sine=frequency=300:duration=${s} -ac 1 -b:a 32k -f mp3 -`.split(' '),
     { maxBuffer: 1e8 },
   );
+
+/** The words as a service times them: not quite as they were written. Apostrophes come back straight,
+ * a closing quote is a word of its own, dashes end a word, a year is read out, and Japanese, with no spaces, comes a few letters at a time. */
+const wordsOf = (text: string): string[] =>
+  text
+    .replaceAll('.’', ". '")
+    .replaceAll('’', "'")
+    .replaceAll('1984', 'nineteen eighty four')
+    .match(/[぀-鿿。]{1,3}|[^\s—぀-鿿。]+/g)!;
 
 async function call(method: string, url: string, body?: unknown) {
   const res = await fetch(`${origin}/api/v1${url}`, {
@@ -171,8 +181,13 @@ beforeAll(async () => {
       sent.push({ path: req.url!, body, auth });
       const what = next.shift() ?? 'ok';
       if (typeof what === 'number') return send(what, { error: { message: 'not now' } });
-      const tokens = (body.input ?? body.text).split(/\s+/) as string[];
-      const heard = what === 'short' ? tokens.slice(0, 3) : tokens;
+      const tokens = wordsOf(body.input ?? body.text);
+      const heard =
+        what === 'short'
+          ? tokens.slice(0, 3)
+          : what === 'garbled'
+            ? tokens.map(() => 'zzz')
+            : tokens;
       const audio = tone(heard.length * WORD_S).toString('base64');
       if (req.url!.includes('with-timestamps')) {
         const alignment: any = {
@@ -286,9 +301,13 @@ describe('narrate.py', () => {
   });
 
   it('won’t run without a key, a known voice or a limit, and stops at the limit', async () => {
-    const base = `run ${book()} --work ${work} --service openrouter --base-url ${speechUrl}`.split(
-      ' ',
+    const unnamed =
+      `run ${book()} --work ${work} --service openrouter --base-url ${speechUrl}`.split(' ');
+    // No model is picked for anyone: the free one's provider may keep the text.
+    expect((await python([...unnamed, '--voice', 'Laura', '--max-cost', '1'])).out).toContain(
+      'required: --model',
     );
+    const base = [...unnamed, '--model', 'fish-audio/s3-pro'];
     const noKey = await python([...base, '--voice', 'Laura', '--max-cost', '1'], {
       OPENROUTER_API_KEY: '',
     });
@@ -420,9 +439,12 @@ describe('narrate.py', () => {
       `run ${book()} --work ${dir} --base-url ${speechUrl} --chapters 3 --max-cost 1 ${service}`.split(
         ' ',
       );
-    const a = await python(args(eleven, '--service elevenlabs --voice abc123'), {
-      ELEVENLABS_API_KEY: 'xi-test',
-    });
+    const a = await python(
+      args(eleven, '--service elevenlabs --model eleven_v4_turbo --voice abc123'),
+      {
+        ELEVENLABS_API_KEY: 'xi-test',
+      },
+    );
     expect(a.code, a.out).toBe(0);
     expect(sent[0]).toMatchObject({ auth: 'xi-test', body: { model_id: 'eleven_v4_turbo' } });
     expect(sent[0]!.path).toContain('/text-to-speech/abc123/with-timestamps');
@@ -446,5 +468,179 @@ describe('narrate.py', () => {
     expect(sync.spans).toHaveLength(2);
     expect(Math.abs(sync.spans[1].startMs - (4 * WORD_S * 1000 + 400))).toBeLessThan(100);
     expect(existsSync(path.join(local, 'chapters/003.m4a'))).toBe(true);
+  });
+});
+
+/** Books that are only a work file, which is all the script reads. */
+describe('narrate.py, with what real books do', () => {
+  type Line = [href: string, chapter: string, text: string, role?: 'heading' | 'table'];
+  const workFile = (name: string, lines: Line[]) => {
+    const dir = path.join(root, name);
+    mkdirSync(dir);
+    const file = path.join(dir, 'ebook.json');
+    const paragraphs = lines.map(([href, chapter, text, role], para) => ({
+      href,
+      para,
+      chapter,
+      text,
+      ...(role ? { role } : {}),
+    }));
+    writeFileSync(
+      file,
+      JSON.stringify({ kind: 'ebook', bookTitle: 'Made up', authors: ['Nobody'], paragraphs }),
+    );
+    const args = (command: string, more = '') =>
+      `${command} ${file} --work ${dir} ${more}`.trim().split(' ');
+    return {
+      dir,
+      plan: (more = '') => python(args('plan', more)),
+      record: (more = '') =>
+        python(
+          args(
+            'run',
+            `--service openrouter --model fish-audio/s3-pro --base-url ${speechUrl} --voice Laura --max-cost 1 ${more}`,
+          ),
+          { OPENROUTER_API_KEY: 'sk-test-key' },
+        ),
+      /** [text under the highlight, when it starts] */
+      spans: () =>
+        readAlong(dir).spans.map((x: any) => [
+          paragraphs[x.para]!.text.slice(x.start, x.end),
+          x.startMs,
+        ]),
+    };
+  };
+  const at = (word: number) => word * WORD_S * 1000;
+  const near = (spans: [string, number][], expected: [string, number][]) => {
+    expect(spans.map((x) => x[0])).toEqual(expected.map((x) => x[0]));
+    for (const [i, [text, ms]] of expected.entries())
+      expect(Math.abs(spans[i]![1] - ms), `${text} starts at ${spans[i]![1]}`).toBeLessThan(60);
+  };
+
+  it('keeps the highlight with the voice when the words come back written differently', async () => {
+    const book = workFile('drift', [
+      [
+        'a.xhtml',
+        'One',
+        "It’s the first thing they notice. It's the second thing they forget. It’s the third thing they ask about. " +
+          "It's the last thing they say. They left in 1984—alone. Nobody minded at all, and the evening went on. " +
+          'Someone said ‘not today.’ Then they all went home.',
+      ],
+    ]);
+    const r = await book.record();
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toContain('look wrong');
+    near(book.spans(), [
+      ['It’s the first thing they notice.', at(0)],
+      ["It's the second thing they forget.", at(6)],
+      ['It’s the third thing they ask about.', at(12)],
+      ["It's the last thing they say.", at(19)],
+      ['They left in 1984—alone.', at(25)],
+      // “1984” was said as three words and the dash ended one: seven in all.
+      ['Nobody minded at all, and the evening went on.', at(32)],
+      ['Someone said ‘not today.’', at(41)],
+      // After the closing quote, which was timed on its own.
+      ['Then they all went home.', at(46)],
+    ]);
+  });
+
+  it('places words in writing without spaces', async () => {
+    const lines = ['彼は家に帰った。', '彼女はずっと待っていた。', '雨が降った。'];
+    const book = workFile(
+      'japanese',
+      lines.map((text): Line => ['a.xhtml', '一', text]),
+    );
+    const r = await book.record();
+    expect(r.code, r.out).toBe(0);
+    near(
+      book.spans(),
+      lines.map((text, i) => [text, at([0, 3, 7][i]!)]),
+    );
+  });
+
+  it('says when the timed words aren’t of the text', async () => {
+    const book = workFile('garbled', [
+      [
+        'a.xhtml',
+        'One',
+        'The quiet harbour waited for the morning tide to come in. '.repeat(3).trim(),
+      ],
+    ]);
+    next = ['garbled'];
+    const r = await book.record();
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toMatch(/look wrong\. Listen to them:\n.*match only 0% of the text/);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('reads a chapter number set as a drop cap, sending only that again', async () => {
+    const chapter: Line[] = [
+      ['a.xhtml', 'One', 'A start', 'heading'],
+      ['a.xhtml', 'One', 'The morning was grey and nothing much happened.'],
+      ['b.xhtml', 'Two', '2', 'table'],
+      ['b.xhtml', 'Two', 'Apples', 'table'],
+      ['b.xhtml', 'Two', 'The afternoon was no different.'],
+    ];
+    // As it was recorded before, when the number was left out as a table.
+    const before = workFile('before', chapter);
+    expect((await before.record()).code).toBe(0);
+    const [heading] = sent.map((x) => x.body.input);
+    sent.length = 0;
+
+    const book = workFile('dropcap', [
+      ['a.xhtml', 'One', 'Chapter', 'table'],
+      ['a.xhtml', 'One', 'I', 'table'],
+      ...chapter,
+    ]);
+    // The same folder, with the chapter as the work file has it.
+    writeFileSync(
+      path.join(before.dir, 'ebook.json'),
+      readFileSync(path.join(book.dir, 'ebook.json')),
+    );
+    const r = await before.record();
+    expect(r.code, r.out).toBe(0);
+    expect(sent.map((x) => x.body.input)).toEqual(['Chapter 1.']);
+    expect(heading).toContain('A start.');
+    const spans = readAlong(before.dir).spans;
+    expect(spans[0]).toMatchObject({ para: 1, start: 0, end: 1, startMs: 0 });
+    // A number that begins a real table is still part of it.
+    const planned = await before.plan();
+    expect(planned.out).toMatch(/2\. Two .*7 characters in tables left out/);
+    expect(planned.out).not.toMatch(/1\. One .*tables/);
+  });
+
+  it('leaves out the paragraphs asked for, and remembers them', async () => {
+    const book = workFile('leave-out', [
+      ['title.xhtml', 'Section 1', 'A Made Up Book'],
+      ['toc.xhtml', 'Section 1', 'Contents', 'heading'],
+      ['toc.xhtml', 'Section 1', 'One. Two. Three.'],
+      ['toc.xhtml', 'Section 1', 'Foreword', 'heading'],
+      ['toc.xhtml', 'Section 1', 'A friend wrote this part.'],
+      ['a.xhtml', 'One', 'The morning was grey.'],
+      ['index.xhtml', 'One', 'apples, 3, 9, 27'],
+    ]);
+    const first = await book.plan();
+    expect(first.out).toContain('¶1-1 A Made Up Book');
+    expect(first.out).toContain('¶2-3 Contents');
+    expect(first.out).toContain('¶4-5 Foreword');
+    expect(first.out).toContain('¶7-7 apples');
+
+    const planned = await book.plan('--leave-out 2-3,7');
+    expect(planned.out).toContain('– ¶2-3 Contents');
+    expect(planned.out).toContain('characters left out with --leave-out');
+    // Neither needs it said again.
+    const r = await book.record();
+    expect(r.code, r.out).toBe(0);
+    expect(sent.map((x) => x.body.input).join(' ')).toBe(
+      'A Made Up Book\n\nForeword.\n\nA friend wrote this part. The morning was grey.',
+    );
+    expect(r.out).toContain('Left out on purpose: paragraphs 2-3,7.');
+    const read = 'A Made Up BookForewordA friend wrote this part.The morning was grey.'.length;
+    const all = read + 'ContentsOne. Two. Three.apples, 3, 9, 27'.length;
+    expect(r.out).toContain(`covers ${((100 * read) / all).toFixed(1)}% of the whole ebook`);
+    expect((await book.plan()).out).toContain('Leaving out paragraphs 2-3,7');
+
+    expect((await book.plan('--leave-out=')).out).not.toContain('Leaving out');
+    expect((await book.plan('--leave-out two')).out).toContain('--leave-out takes numbers');
   });
 });

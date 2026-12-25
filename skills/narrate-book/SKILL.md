@@ -22,6 +22,8 @@ If the user already owns an audiobook of this book, they may want the `read-alon
    ```
 
    It numbers the sections and marks with – those it won't read, such as the contents and copyright pages. Tables, footnotes and image descriptions are left out unless you pass `--include tables,footnotes,images`. Check that the list makes sense for this book.
+
+   A section can hold more than one part of the book, such as everything before chapter 1 as “Section 1”. `plan` lists what's inside with paragraph numbers (¶). Leave out what shouldn't be read, such as a list of contents, references or an index, with `--leave-out 3-40,812-900`, and check the result with `read_text` if the first words don't tell. The folder remembers it, for `sample` and `run` too.
 4. **Ask the user** before any paid work, in one message:
    - which service to use. Suggest **OpenRouter** or **ElevenLabs**, and ask if there's another text-to-speech service they prefer. ElevenLabs Eleven v4 sounds best and costs the most; Fish Audio S3 Pro costs about a third of Eleven v4 Turbo. If they'd rather not pay, `plan` lists a free OpenRouter model. It has a daily limit, the provider may keep the text, and it may not stay free.
    - which voice. Suggest two or three that suit the book, and offer samples (step 6).
@@ -34,17 +36,17 @@ If the user already owns an audiobook of this book, they may want the `read-alon
 6. **Let them hear voices** if they want to choose. `voices --service openrouter --model MODEL` lists them. This reads a paragraph of the book in each voice, for a cent or so, and prints where the files are:
 
    ```sh
-   python3 scripts/narrate.py sample ebook.json --work . --service openrouter --voice Laura,Adrian --max-cost 0.10
+   python3 scripts/narrate.py sample ebook.json --work . --service openrouter --model fish-audio/s3-pro --voice Laura,Adrian --max-cost 0.10
    ```
 
 7. **Prepare the words.** Read some of the text with `read_text`. Write lines of `written => spoken` in `say.txt` for names a voice would get wrong, and for things that don't read aloud well (`1/2/3 days => one, two, or three days`). Whole words are replaced, capitals count, and the highlight still follows the book's own text. Keep the list short: voices say most things right.
 8. **Record.** `--max-cost` is the most that may be spent in this folder in total, samples included. Set it a little above the amount they agreed to, never more than 20% above.
 
    ```sh
-   python3 scripts/narrate.py run ebook.json --work . --service openrouter --voice Laura --say say.txt --chapters 5 --max-cost 0.60
+   python3 scripts/narrate.py run ebook.json --work . --service openrouter --model fish-audio/s3-pro --voice Laura --say say.txt --chapters 5 --max-cost 0.60
    ```
 
-   Pass `--model` for another model than the first in `plan`. Leave out `--chapters` for every section `plan` doesn't mark. A whole book can take hours, so run it in the background if you can. If it stops, run the same command again: finished pieces aren't paid for twice. Changing `say.txt` only records the changed pieces again. If it stops at `--max-cost`, ask before raising it.
+   `--model` is the one they agreed to; `plan` lists them. Leave out `--chapters` for every section `plan` doesn't mark. A whole book can take hours, so run it in the background if you can. If it stops, run the same command again: finished pieces aren't paid for twice. Changing `say.txt` only records the changed pieces again. If it stops at `--max-cost`, ask before raising it.
 9. **Check it.** If the script lists recordings that look wrong, tell the user where they are. You can't hear the result, so say that, and suggest they listen to a few minutes.
 10. **Add it to Carrel.** Get a link with `create_upload_link`, then:
 
@@ -78,4 +80,4 @@ Run it again with `--chapters` and another `--voice`, model or `say.txt`, then d
   ```
 
   Pass `--key-env` if it needs a key.
-- **ElevenLabs** directly bills in credits, so the price depends on the user's plan. The estimate uses the pay-as-you-go price. `--voice` takes a voice id from `voices --service elevenlabs`, and works with voices they made themselves. Only use a voice cloned from a person if it's the user's own or they have that person's permission.
+- **ElevenLabs** directly bills in credits, so the price depends on the user's plan. The estimate uses the pay-as-you-go price. Pass `--model eleven_v4_turbo` or `eleven_v4`. `--voice` takes a voice id from `voices --service elevenlabs`, and works with voices they made themselves. Only use a voice cloned from a person if it's the user's own or they have that person's permission.

@@ -11,9 +11,6 @@
 import type postgres from 'postgres';
 import {
   NOTHING_TO_SHARE,
-  type BookDetail,
-  type DerivedItemDetail,
-  type Edition,
   type SetBookSharingEffects,
   type SetDerivedHiddenEffects,
   type SetDerivedSharingEffects,
@@ -60,19 +57,10 @@ import {
 } from './effects.js';
 import { movingFiles, type FileMoves } from './file-moves.js';
 import { keepOwn, type Kept } from './keep-own.js';
-import { lockBookOf, lockBooks, writeBookJson, type LockedBook } from './library.js';
+import { lockBookOf, lockBooks, writeBookJson } from './library.js';
 
 const tell = (ctx: PersonCtx, reason: string, to: Audience, bookId?: string) =>
   void publish(ctx.sql, { type: 'library', data: { reason, ...(bookId ? { bookId } : {}) } }, to);
-
-/** A book of the viewer's, which nothing else changes until this transaction is over. */
-async function lockOwn(now: PersonCtx, id: string): Promise<LockedBook> {
-  await changeBook(now, id);
-  const [book] = (await lockBooks(now.sql, id)).values();
-  // (Again, now that it stays as it is.)
-  await changeBook(now, id);
-  return book!;
-}
 
 const offSharedShelves = (now: PersonCtx, id: string) => now.sql`
   delete from shelf_books sb using shelves s
@@ -98,29 +86,31 @@ async function whatSharingDoes(now: PersonCtx, ids: string[], shared: boolean): 
   const toShare = shared ? books.filter((b) => !b.shared).map((b) => b.id) : [];
   const files = await filesForOthers(now, toShare);
   const chosen = await itemsForOthers(now, toShare);
-  const cannot = new Map<string, Awaited<ReturnType<typeof nothingToShare>>>();
-  for (const id of toShare) cannot.set(id, await nothingToShare(now, id));
+  const told: SharedBook[] = [];
+  for (const b of books) {
+    const newly = toShare.includes(b.id);
+    const cannot = newly && (await nothingToShare(now, b.id));
+    told.push({
+      ...namedBook(b),
+      already: !!b.shared === shared,
+      hidden: (inside?.get(b.id) ?? []).filter((e) => e.hidden).map(named),
+      readAlongs: synced.filter((e) => e.bookId === b.id).map(named),
+      ...(newly
+        ? {
+            files: files.get(b.id) ?? [],
+            // (Like a mark, it says nothing by itself, but it's the same for as long as nothing changed.)
+            fingerprint: markOf(now, ['book', state.get(b.id)], null),
+          }
+        : {}),
+      ...(chosen.has(b.id) ? { items: chosen.get(b.id)! } : {}),
+      ...(cannot ? { cannot } : {}),
+    });
+  }
   return {
     effects: {
       operation: 'setBookSharing',
       shared,
-      books: books
-        .map((b) => ({
-          ...namedBook(b),
-          already: !!b.shared === shared,
-          hidden: (inside?.get(b.id) ?? []).filter((e) => e.hidden).map(named),
-          readAlongs: synced.filter((e) => e.bookId === b.id).map(named),
-          ...(toShare.includes(b.id)
-            ? {
-                files: files.get(b.id) ?? [],
-                // (Like a mark, it says nothing by itself, but it's the same for as long as nothing changed.)
-                fingerprint: markOf(now, ['book', state.get(b.id)], null),
-              }
-            : {}),
-          ...(chosen.has(b.id) ? { items: chosen.get(b.id)! } : {}),
-          ...(cannot.get(b.id) ? { cannot: cannot.get(b.id)! } : {}),
-        }))
-        .sort((a, b) => order(a).localeCompare(order(b), 'en')),
+      books: told.sort((a, b) => order(a).localeCompare(order(b), 'en')),
       undo: { how: 'opposite' },
     },
     state,
@@ -182,32 +172,37 @@ async function stillAsAsked(now: PersonCtx, id: string, asked: Asked): Promise<S
   return is.effects.books[0]!;
 }
 
-/** One of them, inside a transaction. Who hears of it, or null when it's like that already; and who goes on with something. */
+/**
+ * One of them, inside a transaction: who hears of it, who goes on with something, and what they agreed to. Null when
+ * it's like that already.
+ */
 async function setOne(
   now: PersonCtx,
   moves: FileMoves,
   id: string,
   on: boolean,
-  /** Once it's held, and before anything changes */
-  check: (now: PersonCtx) => Promise<void>,
-): Promise<{ to: Audience; kept: Kept[] } | null> {
+  asked?: Asked,
+): Promise<{ to: Audience; kept: Kept[]; what?: SharedBook | undefined } | null> {
   const { sql } = now;
-  const book = await lockOwn(now, id);
-  if (!!book.shared_at === on) return null;
-  await check(now);
+  await changeBook(now, id);
+  const [book] = (await lockBooks(sql, id)).values();
+  // (Again, now that nothing else changes it until this is over.)
+  await changeBook(now, id);
+  if (!!book!.shared_at === on) return null;
+  const what = asked && (await stillAsAsked(now, id, asked));
   if (on) {
     const nothing = await nothingToShare(now, id);
     if (nothing) throw conflict(NOTHING_TO_SHARE[nothing], nothing);
     // (It was on none, unless the version before 0019 stopped sharing it.)
     await offSharedShelves(now, id);
     await sql`update books set shared_at = now() where id = ${id}::uuid`;
-    return { to: await audienceOfBook(now, id), kept: [] };
+    return { to: await audienceOfBook(now, id), kept: [], what };
   }
   const to = await audienceOfBook(now, id);
   await sql`update books set shared_at = null where id = ${id}::uuid`;
   // (Also those that whoever owns the book put it on. Sharing it again doesn't put it back.)
   await offSharedShelves(now, id);
-  return { to, kept: await keepOwn(sql, moves, book) };
+  return { to, kept: await keepOwn(sql, moves, book!), what };
 }
 
 export interface Shared {
@@ -247,37 +242,27 @@ export async function shareBooks(
   const failed: string[] = [];
   const already: string[] = [];
   const together: Together = {};
-  let changed = false;
-  let to: Audience = { people: [] };
+  let to: Audience | undefined;
   let error: unknown;
   // (In the order in which they were told, which Recent changes keeps.)
   for (const id of asked ? asked.effects.books.map((b) => b.id) : ids)
     try {
-      let what: SharedBook | undefined;
       const one = await movingFiles(ctx, async (tx, moves) => {
-        const did = await setOne({ ...ctx, sql: tx }, moves, id, on, async (now) => {
-          if (asked) what = await stillAsAsked(now, id, asked);
-        });
-        if (did && asked)
-          await noteDone(
-            { ...ctx, sql: tx },
-            {
-              tool: 'set_book_sharing',
-              effects: { ...asked.effects, books: [...done, what!] },
-              bookId: id,
-            },
-            { together },
-          );
+        const now = { ...ctx, sql: tx };
+        const did = await setOne(now, moves, id, on, asked);
+        if (asked && did?.what) {
+          const effects = { ...asked.effects, books: [...done, did.what] };
+          await noteDone(now, { tool: 'set_book_sharing', effects, bookId: id }, { together });
+        }
         return did;
       });
       if (!one) {
         if (asked?.effects.books.some((b) => b.id === id && !b.already)) already.push(id);
         continue;
       }
-      if (what) done.push(what);
-      to = either(to, one.to);
+      if (one.what) done.push(one.what);
+      to = to ? either(to, one.to) : one.to;
       kept.push(...one.kept);
-      changed = true;
       if (!on)
         for (const b of [id, ...one.kept.map((k) => k.bookId)])
           await writeBookJson(ctx, b).catch(() => {});
@@ -286,7 +271,7 @@ export async function shareBooks(
       failed.push(id);
       log.warn('could not change who sees a book', { bookId: id, shared: on, error: String(e) });
     }
-  if (changed)
+  if (to)
     tell(ctx, on ? 'book_shared' : 'book_unshared', to, ids.length === 1 ? ids[0] : undefined);
   if (failed.length === ids.length) {
     if (!(error instanceof ChangedSince)) {
@@ -315,251 +300,190 @@ export const shareBook = async (ctx: PersonCtx, id: string): Promise<void> => {
 export const stopSharingBook = async (ctx: PersonCtx, id: string): Promise<Kept[]> =>
   (await shareBooks(ctx, [id], false)).kept;
 
-/**
- * Change who sees an edition, once nothing else can move it to another book or do the same. An agent's person has to
- * agree to it first. Whoever saw it before hears of it, and whoever does now.
- */
-async function changeWhoSees<E extends SetEditionSharingEffects | SetEditionHiddenEffects>(
-  ctx: PersonCtx,
-  id: string,
-  how: How,
-  c: {
-    /** Fails when the viewer can't */
-    may: (now: PersonCtx, bookId: string) => Promise<unknown>;
-    input: object;
-    effects: (book: BookDetail, edition: Edition, now: PersonCtx) => E | Promise<E>;
-    set: (tx: postgres.Sql) => Promise<unknown>;
-  },
-): Promise<E> {
-  const { bookId, to, effects } = (await ctx.sql.begin(async (q) => {
-    const tx = q as unknown as postgres.Sql;
-    const now = { ...ctx, sql: tx };
-    await begins(now, how);
-    const { id: bookId } = await lockBookOf(tx, async () => (await seeEdition(now, id)).book_id);
-    await holdAsker(now);
-    await tx`select 1 from editions where book_id = ${bookId}::uuid order by id for update`;
-    // (Again, now that nobody else can change it.)
-    await seeEdition(now, id);
-    await c.may(now, bookId);
-    const book = await bookDetail(now, bookId);
-    const effects = await c.effects(
-      book,
-      book.editions.find((e) => e.id === id)!,
-      now,
-    );
-    // (Again, there is nothing to agree to any more.)
-    if (effects.already && !how.preview) return { bookId, to: null, effects };
-    mustBeAgreed(now, how, {
-      effects,
-      ask: !effects.already,
-      input: { id, ...c.input },
-      state: [...(await stateOfBooks(now, [bookId]))],
-    });
-    const before = await audienceOfEdition(now, id);
-    await c.set(tx);
-    const after = await audienceOfEdition(now, id);
-    await noteDone(now, { tool: 'set_edition_sharing', effects, bookId });
-    return { bookId, to: either(before, after), effects };
-  })) as { bookId: string; to: Audience | null; effects: E };
-  if (to) {
-    await writeBookJson(ctx, bookId).catch(() => {});
-    tell(ctx, 'edition_changed', to, bookId);
-  }
-  return effects;
-}
-
-/** What came with a book goes with it: only a file that someone added is shared by itself. */
-async function checkAdded(ctx: PersonCtx, id: string): Promise<void> {
-  const [e] = await ctx.sql`select 1 from editions where id = ${id}::uuid and added_by is not null`;
-  if (!e) throw badRequest('This file is shared when you share the book.');
-}
+type WhoSees =
+  | SetEditionSharingEffects
+  | SetEditionHiddenEffects
+  | SetDerivedSharingEffects
+  | SetDerivedHiddenEffects;
 
 /**
- * A file that someone added can be hidden and shown, and one of the owner's own on a book they share. (One that was
- * hidden can be shown also when the book is no longer shared.)
+ * A change of who sees an edition, or who reads a summary or notes (`item`), once nothing else can move it to another
+ * book or do the same. An agent's person has to agree to it first. Whoever saw it before hears of it, and whoever does
+ * now.
  */
-async function checkCanBeHidden(ctx: PersonCtx, id: string, hide: boolean): Promise<void> {
-  const [e] = await ctx.sql`
-    select 1 from editions e join books b on b.id = e.book_id where e.id = ${id}::uuid
-      and (e.added_by is not null or b.shared_at is not null or (${!hide} and e.hidden_at is not null))`;
-  if (!e) throw badRequest('This book is private. Share the book first.');
+function changeOf<E extends WhoSees>(c: {
+  of: 'edition' | 'item';
+  field: 'shared' | 'hidden';
+  /** Fails when the viewer can't. It looks at the edition or item again, now that nobody else can change it. */
+  effects: (now: PersonCtx, id: string, on: boolean, bookId: string) => Promise<E>;
+  set: (tx: postgres.Sql, id: string, on: boolean) => Promise<unknown>;
+  /** Once it's saved, or was so already */
+  after?: (ctx: PersonCtx, id: string, on: boolean) => Promise<void>;
+}) {
+  const edition = c.of === 'edition';
+  const audience = edition ? audienceOfEdition : audienceOfDerived;
+  return async (ctx: PersonCtx, id: string, on: boolean, how: How = {}): Promise<E> => {
+    const { bookId, to, effects } = (await ctx.sql.begin(async (q) => {
+      const tx = q as unknown as postgres.Sql;
+      const now = { ...ctx, sql: tx };
+      await begins(now, how);
+      const { id: bookId } = await lockBookOf(tx, async () =>
+        edition ? (await seeEdition(now, id)).book_id : (await getDerived(now, id)).bookId,
+      );
+      await holdAsker(now);
+      await (edition
+        ? tx`select 1 from editions where book_id = ${bookId}::uuid order by id for update`
+        : tx`select 1 from derived_items where id = ${id}::uuid for update`);
+      const effects = await c.effects(now, id, on, bookId);
+      // (Again, there is nothing to agree to any more.)
+      if (effects.already && !how.preview) return { bookId, to: null, effects };
+      mustBeAgreed(now, how, {
+        effects,
+        ask: !effects.already,
+        input: { id, [c.field]: on },
+        state: [...(await stateOfBooks(now, [bookId]))],
+      });
+      const before = await audience(now, id);
+      await c.set(tx, id, on);
+      const after = await audience(now, id);
+      await noteDone(now, { tool: 'set_edition_sharing', effects, bookId });
+      return { bookId, to: either(before, after), effects };
+    })) as { bookId: string; to: Audience | null; effects: E };
+    if (to) {
+      await writeBookJson(ctx, bookId).catch(() => {});
+      tell(ctx, edition ? 'edition_changed' : 'derived_changed', to, bookId);
+    }
+    await c.after?.(ctx, id, on);
+    return effects;
+  };
 }
 
-const editionOf = (
-  book: BookDetail,
-  e: Edition,
-  along: { transcript?: boolean; readAlong?: boolean },
-) => ({
-  book: namedBook(book),
-  edition: { id: e.id, title: e.title, ...along },
-});
+/** An edition in its book, and what a question calls them: with what others get along with it when it's `shown`. */
+async function editionIn(now: PersonCtx, bookId: string, id: string, shown: boolean) {
+  const book = await bookDetail(now, bookId);
+  const e = book.editions.find((e) => e.id === id)!;
+  const along = shown ? await alongWithFile(now, bookId, id) : {};
+  return {
+    book,
+    e,
+    names: { book: namedBook(book), edition: { id: e.id, title: e.title, ...along } },
+  };
+}
 
 /** Let everyone who sees the book see a file the viewer added to it, or take that back. It doesn't undo hiding. */
-export const shareEdition = (
-  ctx: PersonCtx,
-  id: string,
-  on: boolean,
-  how: How = {},
-): Promise<SetEditionSharingEffects> =>
-  changeWhoSees(ctx, id, how, {
-    may: async (now) => {
-      await checkAdded(now, id);
-      await changeEdition(now, id);
-    },
-    input: { shared: on },
-    effects: async (book, e, now) => ({
+export const shareEdition = changeOf<SetEditionSharingEffects>({
+  of: 'edition',
+  field: 'shared',
+  effects: async (now, id, on, bookId) => {
+    await seeEdition(now, id);
+    // What came with a book goes with it: only a file that someone added is shared by itself.
+    const [added] = await now.sql`
+      select 1 from editions where id = ${id}::uuid and added_by is not null`;
+    if (!added) throw badRequest('This file is shared when you share the book.');
+    await changeEdition(now, id);
+    const { book, e, names } = await editionIn(now, bookId, id, on);
+    return {
       operation: 'setEditionSharing',
-      ...editionOf(book, e, on ? await alongWithFile(now, book.id, id) : {}),
+      ...names,
       shared: on,
       already: !!e.shared === on,
       ...(on && e.hiddenByOwner && book.sharedBy ? { hiddenBy: book.sharedBy.name } : {}),
       undo: { how: 'opposite' },
-    }),
-    set: (tx) => tx`
-      update editions set shared_at = ${on ? tx`coalesce(shared_at, now())` : null} where id = ${id}::uuid`,
-  });
+    };
+  },
+  set: (tx, id, on) => tx`
+    update editions set shared_at = ${on ? tx`coalesce(shared_at, now())` : null} where id = ${id}::uuid`,
+});
 
 /**
  * Keep a file on the viewer's book from everyone but them, and whoever added it when that was someone else, or undo
  * that. Of their own files at least one that others can open stays, for as long as the book is shared.
  */
-export async function hideEdition(
-  ctx: PersonCtx,
-  id: string,
-  on: boolean,
-  how: How = {},
-): Promise<SetEditionHiddenEffects> {
-  // Shown, it may be what others can't be left without.
-  let stays = false;
-  const done = await changeWhoSees<SetEditionHiddenEffects>(ctx, id, how, {
-    may: async (now, bookId) => {
-      await changeBook(now, bookId);
-      await checkCanBeHidden(now, id, on);
-      if (on && (await takesFromOthers(now, id, 'hidden')))
-        throw conflict(
-          'This is the only file that others can open. Stop sharing the book first, or share another file.',
-          'last_shared',
-        );
-      stays = !on && (await takesFromOthers(now, id, 'hidden_again'));
-    },
-    input: { hidden: on },
-    effects: async (book, e, now) => ({
+export const hideEdition = changeOf<SetEditionHiddenEffects>({
+  of: 'edition',
+  field: 'hidden',
+  effects: async (now, id, on, bookId) => {
+    await seeEdition(now, id);
+    await changeBook(now, bookId);
+    // A file that someone added can be hidden and shown, and one of the owner's own on a book they share. (One that
+    // was hidden can be shown also when the book is no longer shared.)
+    const [can] = await now.sql`
+      select 1 from editions e join books b on b.id = e.book_id where e.id = ${id}::uuid
+        and (e.added_by is not null or b.shared_at is not null or (${!on} and e.hidden_at is not null))`;
+    if (!can) throw badRequest('This book is private. Share the book first.');
+    // (Shown, it may be what others can't be left without: then it can't be hidden again.)
+    const needed = await takesFromOthers(now, id, on ? 'hidden' : 'hidden_again');
+    if (on && needed)
+      throw conflict(
+        'This is the only file that others can open. Stop sharing the book first, or share another file.',
+        'last_shared',
+      );
+    const { book, e, names } = await editionIn(now, bookId, id, !on);
+    const added = e.addedBy || e.yours;
+    return {
       operation: 'setEditionHidden',
-      ...editionOf(book, e, on ? {} : await alongWithFile(now, book.id, id)),
+      ...names,
       hidden: on,
       already: !!e.hidden === on,
       seenBy: book.shared || book.sharedBy ? 'everyone' : 'you',
-      ...(e.addedBy || e.yours ? {} : { yours: true }),
+      ...(added ? {} : { yours: true }),
       // (A file of one's own can only be hidden while the book is shared, and not if others are then without it.)
-      undo: {
-        how: !on && (stays || (!(e.addedBy || e.yours) && !book.shared)) ? 'none' : 'opposite',
-      },
-    }),
-    set: (tx) => tx`
-      update editions set hidden_at = ${on ? tx`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`,
-  });
-  if (!on) await coverFromShown(ctx, id);
-  return done;
-}
-
-/**
- * Change who reads a summary or notes, as `changeWhoSees` does for an edition: with the book held, so that nothing
- * moves them meanwhile, and after an agent's person agreed to it.
- */
-async function changeWhoReads<E extends SetDerivedSharingEffects | SetDerivedHiddenEffects>(
-  ctx: PersonCtx,
-  id: string,
-  how: How,
-  c: {
-    input: object;
-    /** Fails when the viewer can't */
-    effects: (now: PersonCtx, book: BookDetail, item: DerivedItemDetail) => Promise<E>;
-    set: (tx: postgres.Sql) => Promise<unknown>;
+      undo: { how: !on && (needed || (!added && !book.shared)) ? 'none' : 'opposite' },
+    };
   },
-): Promise<E> {
-  const { bookId, to, effects } = (await ctx.sql.begin(async (q) => {
-    const tx = q as unknown as postgres.Sql;
-    const now = { ...ctx, sql: tx };
-    await begins(now, how);
-    const { id: bookId } = await lockBookOf(tx, async () => (await getDerived(now, id)).bookId);
-    await holdAsker(now);
-    await tx`select 1 from derived_items where id = ${id}::uuid for update`;
-    // (Again, now that nobody else can change it.)
-    const item = await getDerived(now, id);
-    const effects = await c.effects(now, await bookDetail(now, bookId), item);
-    // (Again, there is nothing to agree to any more.)
-    if (effects.already && !how.preview) return { bookId, to: null, effects };
-    mustBeAgreed(now, how, {
-      effects,
-      ask: !effects.already,
-      input: { id, ...c.input },
-      state: [...(await stateOfBooks(now, [bookId]))],
-    });
-    const before = await audienceOfDerived(now, id);
-    await c.set(tx);
-    const after = await audienceOfDerived(now, id);
-    await noteDone(now, { tool: 'set_edition_sharing', effects, bookId });
-    return { bookId, to: either(before, after), effects };
-  })) as { bookId: string; to: Audience | null; effects: E };
-  if (to) {
-    await writeBookJson(ctx, bookId).catch(() => {});
-    tell(ctx, 'derived_changed', to, bookId);
-  }
-  return effects;
-}
+  set: (tx, id, on) => tx`
+    update editions set hidden_at = ${on ? tx`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`,
+  after: async (ctx, id, on) => {
+    if (!on) await coverFromShown(ctx, id);
+  },
+});
 
 /** Let everyone who sees the book read a summary or notes of the viewer's, or take that back. It doesn't undo hiding. */
-export const shareDerived = (
-  ctx: PersonCtx,
-  id: string,
-  on: boolean,
-  how: How = {},
-): Promise<SetDerivedSharingEffects> =>
-  changeWhoReads<SetDerivedSharingEffects>(ctx, id, how, {
-    input: { shared: on },
-    effects: async (now, book, item) => {
-      if (!shareable(item.kind))
-        throw badRequest('Transcripts and read-alongs are shared with their files.');
-      await changeDerived(now, id);
-      const onShared = !!(book.shared || book.sharedBy);
-      if (on && !onShared) throw badRequest('This book is private. Share the book first.');
-      return {
-        operation: 'setDerivedSharing',
-        book: namedBook(book),
-        item: await seenItem(now, id),
-        shared: on,
-        already: !!item.shared === on,
-        ...(on && item.hiddenByOwner && book.sharedBy ? { hiddenBy: book.sharedBy.name } : {}),
-        // (On a book that isn't shared any more, it can't be shared again by itself.)
-        undo: { how: !on && !onShared ? 'none' : 'opposite' },
-      };
-    },
-    set: (tx) => tx`
-      update derived_items set shared_at = ${on ? tx`coalesce(shared_at, now())` : null} where id = ${id}::uuid`,
-  });
+export const shareDerived = changeOf<SetDerivedSharingEffects>({
+  of: 'item',
+  field: 'shared',
+  effects: async (now, id, on, bookId) => {
+    const item = await getDerived(now, id);
+    const book = await bookDetail(now, bookId);
+    if (!shareable(item.kind))
+      throw badRequest('Transcripts and read-alongs are shared with their files.');
+    await changeDerived(now, id);
+    const onShared = !!(book.shared || book.sharedBy);
+    if (on && !onShared) throw badRequest('This book is private. Share the book first.');
+    return {
+      operation: 'setDerivedSharing',
+      book: namedBook(book),
+      item: await seenItem(now, id),
+      shared: on,
+      already: !!item.shared === on,
+      ...(on && item.hiddenByOwner && book.sharedBy ? { hiddenBy: book.sharedBy.name } : {}),
+      // (On a book that isn't shared any more, it can't be shared again by itself.)
+      undo: { how: !on && !onShared ? 'none' : 'opposite' },
+    };
+  },
+  set: (tx, id, on) => tx`
+    update derived_items set shared_at = ${on ? tx`coalesce(shared_at, now())` : null} where id = ${id}::uuid`,
+});
 
 /** Keep what someone else shared on the viewer's book from everyone but the two of them, or undo that. */
-export const hideDerived = (
-  ctx: PersonCtx,
-  id: string,
-  on: boolean,
-  how: How = {},
-): Promise<SetDerivedHiddenEffects> =>
-  changeWhoReads<SetDerivedHiddenEffects>(ctx, id, how, {
-    input: { hidden: on },
-    effects: async (now, book, item) => {
-      await changeBook(now, book.id);
-      if (!item.by) throw badRequest('This is yours. Stop sharing it instead.');
-      return {
-        operation: 'setDerivedHidden',
-        book: namedBook(book),
-        item: await seenItem(now, id),
-        madeBy: item.by.name,
-        hidden: on,
-        already: !!item.hidden === on,
-        undo: { how: 'opposite' },
-      };
-    },
-    set: (tx) => tx`
-      update derived_items set hidden_at = ${on ? tx`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`,
-  });
+export const hideDerived = changeOf<SetDerivedHiddenEffects>({
+  of: 'item',
+  field: 'hidden',
+  effects: async (now, id, on, bookId) => {
+    const item = await getDerived(now, id);
+    const book = await bookDetail(now, bookId);
+    await changeBook(now, bookId);
+    if (!item.by) throw badRequest('This is yours. Stop sharing it instead.');
+    return {
+      operation: 'setDerivedHidden',
+      book: namedBook(book),
+      item: await seenItem(now, id),
+      madeBy: item.by.name,
+      hidden: on,
+      already: !!item.hidden === on,
+      undo: { how: 'opposite' },
+    };
+  },
+  set: (tx, id, on) => tx`
+    update derived_items set hidden_at = ${on ? tx`coalesce(hidden_at, now())` : null} where id = ${id}::uuid`,
+});

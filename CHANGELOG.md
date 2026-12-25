@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/oddrationale/carrel/compare/v0.27.5...v0.28.0) (2026-12-25)
+
+
+### New
+
+* Bookmarks in the web reader ([#399](https://github.com/oddrationale/carrel/issues/399)) ([16241be](https://github.com/oddrationale/carrel/commit/16241be6365fc5ba9c467276e399cf36ecf54c30))
+
 ## [0.27.5](https://github.com/oddrationale/carrel/compare/v0.27.4...v0.27.5) (2026-12-25)
 
 

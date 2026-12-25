@@ -20,6 +20,7 @@ import { configureAudio } from '@/audio';
 import { setOnListenedElsewhere, setOnProgressSaved, stopStreaming } from '@/audio/nowPlaying';
 import { BookSelectionProvider } from '@/components/BookSelection';
 import { UpdateNeeded } from '@/components/UpdateNeeded';
+import { sender, useSending } from '@/lib/uploads';
 import { setOnPhoneFull } from '@/offline';
 import { useOffline } from '@/offline/hooks';
 import { useAppTooOld } from '@/session/appVersion';
@@ -82,7 +83,7 @@ function RootStack() {
     <NavThemeProvider value={navTheme}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       {status === 'signedIn' ? <ServerEvents /> : null}
-      <AwakeWhileDownloading />
+      <AwakeWhileBusy />
       <TellWhenFull />
       <ListenedElsewhere />
       <BookSelectionProvider key={session ? `${session.serverUrl}:${session.user.id}` : status}>
@@ -120,9 +121,11 @@ function RootStack() {
   );
 }
 
-/** Android stops the app soon after the screen goes off, and with it a download. */
-function AwakeWhileDownloading() {
-  const { busy } = useOffline();
+/** Android stops the app soon after the screen goes off, and with it a download or an upload. */
+function AwakeWhileBusy() {
+  const downloads = useOffline();
+  useSending();
+  const busy = downloads.busy || sender.busy();
   useEffect(() => {
     if (!busy) return;
     void activateKeepAwakeAsync('downloads').catch(() => {});

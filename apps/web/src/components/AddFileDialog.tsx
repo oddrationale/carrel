@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { changeWhoSees } from '@carrel/client';
+import { BOOK_FILES, booksOf, changeWhoSees } from '@carrel/client';
 import type { BookDetail } from '@carrel/shared';
 import { addFile, type Added } from '../lib/add-file';
 import { api, ApiError, errorMessage, queryClient } from '../lib/api';
@@ -7,7 +7,6 @@ import { howSure } from '../lib/how-sure';
 import { bytes } from '../lib/format';
 import { isIOS } from '../lib/ios';
 import { sendFile } from '../lib/send-file';
-import { BOOK_FILES, booksOf } from '../lib/upload';
 import { Dialog } from './Dialog';
 import { useSnack } from './Snackbar';
 import { ProgressBar, Spinner } from './ui';

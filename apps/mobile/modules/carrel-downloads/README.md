@@ -11,9 +11,13 @@ On older phones, and in an app without this module, `src/offline/downloads.ts` f
 - `Vault.kt` keeps the sign-in while there is something to fetch, sealed with a key that stays in the phone's keystore.
 - `DownloadJob.kt` is the job with its notification, `Carrier.kt` schedules it, `DownloadsModule.kt` is for JavaScript.
 
-Not used yet, and there so that the app can bring the rest over the air: `network()` says on every Android whether
-the app is on Wi-Fi only and whether that is metered; `stay` and `leave` (`StayJob.kt`) keep the app going in the
-background, with a notification, while it sends a file (#116).
+`network()` isn't used yet. It says on every Android whether the app is on Wi-Fi only and whether that is metered.
+
+`stay` and `leave` (`StayJob.kt`) keep the app going in the background, with a notification, while it sends a file. Only
+`leave` is used now: `src/lib/uploads.ts` calls it once when the app starts, so that nothing from before is left. For
+uploads in the background, it would also call `stay` with the first file and with each per cent, `leave` when nothing is
+left to send, and listen to `stopped`. React Native's timers stand still in the background, so what waits has to use
+`later` and `runDue` (`src/lib/later.ts`). Android 13 and older can't do it.
 
 `Fetcher` and `Queue` need no Android. Their tests run on the computer, after `expo prebuild`:
 

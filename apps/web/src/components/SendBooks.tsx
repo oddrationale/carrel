@@ -1,30 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Check, CircleAlert, FileUp } from 'lucide-react';
-import type { Job } from '@carrel/shared';
-import {
-  BOOK_FILES,
-  clearSending,
-  sendAgain,
-  sendBooks,
-  stopSending,
-  useSending,
-} from '../lib/upload';
+import { BOOK_FILES, sendingText, type Sending } from '@carrel/client';
+import { sender, useSending } from '../lib/upload';
 import { isIOS } from '../lib/ios';
 import { ProgressBar, Spinner } from './ui';
 
+const send = (files: File[]) => {
+  sender.choose(files);
+  sender.start();
+};
+
 /** Choosing books on this device (or dropping them on the page), and how sending them goes. */
-export function SendBooks({ jobs }: { jobs: Job[] }) {
+export function SendBooks() {
   const input = useRef<HTMLInputElement>(null);
   const sending = useSending();
-  const [others, setOthers] = useState<string[]>([]);
-  const busy = sending.some((s) => ['waiting', 'sending', 'adding'].includes(s.state));
-  const overJobs = new Set(
-    jobs.filter((j) => j.status !== 'queued' && j.status !== 'running').map((j) => j.id),
-  );
-  const done = sending.some(
-    (s) => s.state === 'added' || s.state === 'failed' || (s.jobId && overJobs.has(s.jobId)),
-  );
+  const busy = sender.busy();
+  const done = sending.some((s) => s.state === 'added' || s.state === 'failed');
   useEffect(() => {
     const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
     const over = (e: DragEvent) => {
@@ -36,7 +28,7 @@ export function SendBooks({ jobs }: { jobs: Job[] }) {
     const drop = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      setOthers(sendBooks([...e.dataTransfer!.files]));
+      send([...e.dataTransfer!.files]);
     };
     window.addEventListener('dragover', over);
     window.addEventListener('drop', drop);
@@ -62,7 +54,7 @@ export function SendBooks({ jobs }: { jobs: Job[] }) {
         // (iOS greys out what it has no type for, .mobi and .m4b among them.)
         accept={isIOS ? undefined : BOOK_FILES.join(',')}
         onChange={(e) => {
-          setOthers(sendBooks([...(e.target.files ?? [])]));
+          send([...(e.target.files ?? [])]);
           e.target.value = '';
         }}
         data-testid="book-files"
@@ -74,31 +66,21 @@ export function SendBooks({ jobs }: { jobs: Job[] }) {
       >
         <FileUp size={20} /> Choose files
       </button>
-      {others.length > 0 && (
-        <p className="text-caption text-warning" role="alert">
-          File type not supported: {others.slice(0, 5).join(', ')}
-          {others.length > 5 ? ` and ${others.length - 5} more` : ''}.
-        </p>
-      )}
       {sending.length > 0 && (
         <>
           <ul className="card divide-y divide-border" data-testid="sending" aria-live="polite">
             {sending.map((s) => (
-              <SendingRow key={s.id} item={s} job={jobs.find((j) => j.id === s.jobId)} />
+              <SendingRow key={s.id} item={s} />
             ))}
           </ul>
           <div className="flex gap-2">
             {busy && (
-              <button type="button" className="btn btn-sm" onClick={stopSending}>
+              <button type="button" className="btn btn-sm" onClick={sender.stop}>
                 Stop
               </button>
             )}
             {done && (
-              <button
-                type="button"
-                className="btn btn-sm btn-text"
-                onClick={() => clearSending(overJobs)}
-              >
+              <button type="button" className="btn btn-sm btn-text" onClick={sender.clear}>
                 Clear list
               </button>
             )}
@@ -116,25 +98,9 @@ export function SendBooks({ jobs }: { jobs: Job[] }) {
   );
 }
 
-function SendingRow({
-  item: s,
-  job,
-}: {
-  item: ReturnType<typeof useSending>[number];
-  job: Job | undefined;
-}) {
-  const failed = s.state === 'failed' || job?.status === 'failed';
-  const added = s.state === 'added' || job?.status === 'done';
-  const bookId = s.bookId ?? job?.bookId;
-  const text = failed
-    ? (s.text ?? job?.error ?? 'Can’t add this book.')
-    : added
-      ? (s.text ?? 'Added.')
-      : s.state === 'waiting'
-        ? 'Waiting'
-        : s.state === 'sending'
-          ? `${s.offline ? 'Waiting for connection' : 'Uploading'} · ${Math.floor((s.fraction ?? 0) * 100)}%`
-          : (s.text ?? 'Adding…');
+function SendingRow({ item: s }: { item: Sending<File> }) {
+  const failed = s.state === 'failed';
+  const added = s.state === 'added';
   return (
     <li className="flex min-h-[72px] items-center gap-4 px-4 py-3">
       <span className="flex w-6 flex-none justify-center">
@@ -148,7 +114,9 @@ function SendingRow({
       </span>
       <div className="min-w-0 flex-1">
         <p className="truncate text-body">{s.name}</p>
-        <p className={`text-caption ${failed ? 'text-warning' : 'text-text-muted'}`}>{text}</p>
+        <p className={`text-caption ${failed ? 'text-warning' : 'text-text-muted'}`}>
+          {sendingText(s)}
+        </p>
         {s.state === 'sending' && (
           <ProgressBar className="mt-2" fraction={s.fraction ?? 0} label={`Uploading ${s.name}`} />
         )}
@@ -157,13 +125,17 @@ function SendingRow({
         <button
           type="button"
           className="btn btn-sm btn-text flex-none"
-          onClick={() => sendAgain(s.id)}
+          onClick={() => sender.again(s.id)}
         >
           Try again
         </button>
       )}
-      {added && bookId && (
-        <Link to="/books/$bookId" params={{ bookId }} className="btn btn-sm btn-text flex-none">
+      {added && s.bookId && (
+        <Link
+          to="/books/$bookId"
+          params={{ bookId: s.bookId }}
+          className="btn btn-sm btn-text flex-none"
+        >
           Open
         </Link>
       )}

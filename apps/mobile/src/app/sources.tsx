@@ -1,5 +1,4 @@
 import type { NeedsLook } from '@carrel/client';
-import * as Linking from 'expo-linking';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
@@ -23,8 +22,8 @@ import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
 import { TopBar } from '@/components/Screen';
 import { Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
+import { UploadBooks } from '@/components/UploadBooks';
 import { plural } from '@/lib/format';
-import { displayHost } from '@/lib/url';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
@@ -50,7 +49,7 @@ function kindLabel(b: { hasEbook: boolean; hasAudiobook: boolean }) {
 export default function SourcesScreen() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { client, session } = useSession();
+  const { client } = useSession();
   const runsServer = useRunsServer();
   const others = (usePeople().data?.people.length ?? 1) > 1;
   const snack = useSnackbar();
@@ -127,19 +126,7 @@ export default function SourcesScreen() {
           />
         }
       >
-        {session ? (
-          <View className="gap-4 px-4 pt-2">
-            <Text>
-              Upload books in a browser, on this phone or a computer. Open{' '}
-              {displayHost(session.serverUrl)}, sign in and go to Settings → Upload books.
-            </Text>
-            <Button
-              label="Open in browser"
-              variant="primary"
-              onPress={() => void Linking.openURL(`${session.serverUrl}/settings/sources`)}
-            />
-          </View>
-        ) : null}
+        <UploadBooks />
         {items.length ? (
           <>
             <GroupLabel>{`Needs attention · ${items.length}`}</GroupLabel>

@@ -6,7 +6,7 @@ import type { User } from '@carrel/shared';
 import { ABOUT } from '../lib/about';
 import { api, ApiError, errorMessage, qk, queryClient } from '../lib/api';
 import { ownPath } from '../lib/redirect';
-import { forgetSending } from '../lib/upload';
+import { sender } from '../lib/upload';
 import type { PendingEmail } from '../lib/pending-email';
 import { EmailCodeField, usePendingEmail } from '../components/EmailCode';
 import { LogoMark } from '../components/icons';
@@ -370,7 +370,7 @@ export function CodePage() {
         deviceName: deviceName(),
       });
       // (This browser may have been signed in as someone else.)
-      forgetSending();
+      sender.forget();
       queryClient.clear();
       newSession(res.user.id);
       queryClient.setQueryData(qk.me, { user: res.user });

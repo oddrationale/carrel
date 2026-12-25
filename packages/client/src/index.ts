@@ -174,6 +174,10 @@ export {
   withWish,
 } from '@carrel/shared';
 export { loadBookPages } from './book-pages.js';
+export { BOOK_FILES, booksOf, createBookSender, sendingText } from './send-books.js';
+export type { BookSender, Sending } from './send-books.js';
+export { pace, sendFile } from './send-file.js';
+export type { FileToSend, Piece, Sent, Wire } from './send-file.js';
 export { isFromReader, readerLink } from './reader-links.js';
 export { createCardAnswers, newAnswerId } from './answers.js';
 export type { AnswerStore, UnsureAnswer } from './answers.js';
@@ -316,7 +320,12 @@ export function createClient(opts: ClientOptions) {
   /** Send a request with this app's headers; an answer that isn't ok throws an ApiError. */
   async function send(
     path: string,
-    init: { method: string; headers?: Record<string, string>; body?: BodyInit },
+    init: {
+      method: string;
+      headers?: Record<string, string>;
+      body?: BodyInit;
+      signal?: AbortSignal;
+    },
     /** What it came with, for the few answers where that matters */
     onAnswer?: (answer: { status: number; headers: Headers }) => void,
   ): Promise<unknown> {
@@ -339,7 +348,12 @@ export function createClient(opts: ClientOptions) {
       serverLevel = parseApiLevel(res.headers.get(API_LEVEL_HEADER));
       // All of Carrel's answers have it, but for servers before 0.4.0. This one is from something in between: a proxy
       // while the server restarts, or the sign-in page of a Wi-Fi. That is no answer, whatever it says.
-      if (serverLevel === undefined && (opts.saysLevel || heardLevel !== undefined))
+      // (But a proxy knows best what is too large for it.)
+      if (
+        serverLevel === undefined &&
+        res.status !== 413 &&
+        (opts.saysLevel || heardLevel !== undefined)
+      )
         throw new Error('This isn’t Carrel’s answer.');
       // (An older server only has the header of every web server, to the second.)
       const time =
@@ -382,7 +396,10 @@ export function createClient(opts: ClientOptions) {
       : new ApiError(
           res.status,
           err?.code ?? `http_${res.status}`,
-          err?.message ?? (res.statusText || `Request failed (${res.status})`),
+          err?.message ??
+            (res.status === 413
+              ? 'This file is too large for this server.'
+              : res.statusText || `Request failed (${res.status})`),
           data,
         );
     if (res.status === 401) opts.onUnauthorized?.(apiErr);
@@ -441,11 +458,16 @@ export function createClient(opts: ClientOptions) {
   }
 
   /** POST /uploads with the file as the raw body. */
-  const uploadFile = async (name: string, body: Blob | ArrayBuffer | Uint8Array) =>
+  const uploadFile = async (
+    name: string,
+    body: Blob | ArrayBuffer | Uint8Array,
+    signal?: AbortSignal,
+  ) =>
     (await send(`/uploads${qs({ name })}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: body as BodyInit,
+      signal,
     })) as Upload;
 
   /** Absolute URL. It needs the session cookie or `authHeaders`: there's no sign-in in the address. */
@@ -599,7 +621,15 @@ export function createClient(opts: ClientOptions) {
     uploadUrl: (name: string) => mediaUrl(`${API_PREFIX}/uploads${qs({ name })}`),
     /** A file in pieces: start it, or go on with it, … */
     startUpload: (body: StartUploadRequest) => post<UploadProgress>('/uploads/start', body),
-    /** … send each piece here (PUT), from where the server is, … */
+    /** … send each piece, from where the server is, … */
+    uploadPiece: async (id: string, at: number, body: ArrayBuffer, signal?: AbortSignal) =>
+      (await send(`/uploads/${enc(id)}${qs({ at })}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body,
+        signal,
+      })) as UploadProgress,
+    /** (or with something else than this client, to here) */
     uploadPieceUrl: (id: string, at: number) =>
       mediaUrl(`${API_PREFIX}/uploads/${enc(id)}${qs({ at })}`),
     uploadProgress: (id: string) => get<UploadProgress>(`/uploads/${enc(id)}`),

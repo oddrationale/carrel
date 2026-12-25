@@ -123,6 +123,10 @@ beforeAll(async () => {
   sharedShelf = (await asOther('POST', '/shelves', { name: 'For all of us', shared: true })).id;
   for (const id of [ebb, tide, library.book])
     await asOther('POST', `/shelves/${sharedShelf}/books`, { bookId: id });
+  // The catalog tells when a book came only to the millisecond: no two came in the same one.
+  await ctx.sql`with o as (select id, row_number() over (order by created_at, id) as n from books)
+    update books b set created_at = date_trunc('day', created_at) + n * interval '1 ms',
+      shared_at = date_trunc('day', shared_at) + n * interval '1 ms' from o where o.id = b.id`;
 });
 afterAll(stopWorld);
 

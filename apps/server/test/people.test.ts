@@ -626,8 +626,17 @@ describe('a code for another device', () => {
   });
 
   it('ends if the original session expires before it is used, even before pruning', async () => {
+    const lastUsed = (days: number) =>
+      ctx.sql`update sessions set last_seen_at = now() - make_interval(days => ${days}) where user_id = ${other.id}`;
+    await lastUsed(1);
     const { code } = await make(other.session);
-    await ctx.sql`update sessions set last_seen_at = now() - interval '91 days' where user_id = ${other.id}`;
+    // (Using a session renews it a moment after the answer. That mustn't come after what is set here.)
+    await vi.waitFor(async () => {
+      const renewed = await ctx.sql`select 1 from sessions
+        where user_id = ${other.id} and last_seen_at > now() - interval '1 hour'`;
+      expect(renewed).toHaveLength(1);
+    });
+    await lastUsed(91);
     expect((await useCode(code)).code).toBe('bad_code');
   });
 

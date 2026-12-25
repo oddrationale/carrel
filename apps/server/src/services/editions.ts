@@ -60,7 +60,7 @@ import type {
   StoredProvenance,
   StoredWasBook,
 } from '../db/schema.js';
-import { contentHashOf } from '../worker/audiobook-parts.js';
+import { contentHashOf } from '../lib/hash.js';
 import {
   coverFromEdition,
   insertSegments,

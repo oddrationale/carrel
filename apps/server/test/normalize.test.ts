@@ -15,6 +15,7 @@ import {
   subtitlesDiffer,
   COVER_PALETTE,
 } from '../src/lib/normalize.js';
+import { detailsFromTags } from '../src/worker/import.js';
 import {
   chapterTitleFrom,
   titleFromName,
@@ -242,6 +243,35 @@ describe('narratorFromTags', () => {
     expect(narratorFromTags({ artist: 'X', composer: 'Ann Lee', description })).toBe('Ann Lee');
     expect(narratorFromTags({ artist: 'X', description })).toBeUndefined();
     expect(narratorFromTags({ comment: 'Read by the author.' })).toBeUndefined();
+  });
+});
+
+describe('detailsFromTags', () => {
+  const audible = { audible_asin: 'B000000000' };
+  it('takes two names in Audible’s tags for two people', () => {
+    const tags = { album: 'Two Oars', artist: 'Prow, Stern', composer: 'Cy Hull, Di Mast' };
+    expect(detailsFromTags({ ...tags, ...audible })).toEqual({
+      title: 'Two Oars',
+      authors: ['Prow', 'Stern'],
+      narrators: ['Cy Hull', 'Di Mast'],
+    });
+    expect(detailsFromTags(tags).authors).toEqual(['Stern Prow']);
+  });
+  it('leaves out people with another role, and phrases', () => {
+    const tags = {
+      album: 'Old Songs',
+      artist: 'Homer, Eve Keel - translator',
+      composer: 'Fay Deck',
+      description: 'Songs, read by the poet. With notes.',
+    };
+    expect(detailsFromTags({ ...tags, ...audible })).toMatchObject({
+      authors: ['Homer'],
+      narrators: ['Fay Deck'],
+    });
+  });
+  it('doesn’t take a link for the title', () => {
+    const album = 'https://m.example.com/x.mp4 |ad| A sailor must save the harbour.';
+    expect(detailsFromTags({ album, title: 'The Harbour' }).title).toBe('The Harbour');
   });
 });
 

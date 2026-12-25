@@ -16,10 +16,10 @@ const AUDIO_CODECS =
 /** 40 megapixels: twice the largest covers in stores. A few KB can claim to be an image of any size. */
 const MAX_PIXELS = '40000000';
 
-/** Input options for an audio file: a path, or a signed address in the bucket. */
-export const audioInput = (file: string): string[] => [
+/** Input options for an audio file. */
+const AUDIO_INPUT = [
   '-protocol_whitelist',
-  /^https?:/.test(file) ? 'http,https,tls,tcp' : 'file',
+  'file',
   '-format_whitelist',
   AUDIO_FORMATS,
   '-codec_whitelist',
@@ -115,16 +115,7 @@ const PROBE = { maxBuffer: 32 * 1024 * 1024, timeout: 120_000 };
  * in an odd format). Null when that's the audio itself.
  */
 async function probeAround(file: string): Promise<ProbeResult | null> {
-  const args = [
-    '-hide_banner',
-    '-nostdin',
-    ...audioInput(file),
-    '-i',
-    file,
-    '-f',
-    'ffmetadata',
-    '-',
-  ];
+  const args = ['-hide_banner', '-nostdin', ...AUDIO_INPUT, '-i', file, '-f', 'ffmetadata', '-'];
   const { stdout, stderr } = await exec(process.env.FFMPEG_PATH ?? 'ffmpeg', args, PROBE);
   const streams = [...stderr.matchAll(/^ {2}Stream #0:(\d+)\S*: (Audio|Video): (\w+)(.*)$/gm)].map(
     (m) => ({ index: Number(m[1]), type: m[2]!, codec: m[3]!, rest: m[4]! }),
@@ -173,7 +164,7 @@ async function probeAround(file: string): Promise<ProbeResult | null> {
 /** Read an audio file's details. Pictures and video in it that aren't of a kind above are left alone. */
 export async function ffprobe(file: string): Promise<ProbeResult> {
   const args = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams'];
-  args.push('-show_chapters', ...audioInput(file), file);
+  args.push('-show_chapters', ...AUDIO_INPUT, file);
   let stdout: string;
   try {
     ({ stdout } = await exec(process.env.FFPROBE_PATH ?? 'ffprobe', args, PROBE));
@@ -224,7 +215,7 @@ export async function ffprobe(file: string): Promise<ProbeResult> {
 /** Extract an embedded cover (`cover` of ffprobe) as JPEG. */
 export async function extractCover(file: string, stream: number, outJpg: string): Promise<boolean> {
   try {
-    const args = ['-y', '-v', 'error', ...audioInput(file), '-threads', '1', '-i', file];
+    const args = ['-y', '-v', 'error', ...AUDIO_INPUT, '-threads', '1', '-i', file];
     args.push('-map', `0:${stream}`, '-frames:v', '1', '-q:v', '3', ...ONE_IMAGE, outJpg);
     await inTurn(() => exec(process.env.FFMPEG_PATH ?? 'ffmpeg', args, { timeout: 60_000 }));
     return true;

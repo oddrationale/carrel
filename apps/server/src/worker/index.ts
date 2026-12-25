@@ -14,15 +14,12 @@ import { walkUnits } from './scan.js';
 import {
   forgetTries,
   importUnit,
-  measureCovers,
   nothingNewIn,
   type AddedUnit,
   type ImportOutcome,
   type ImportResult,
 } from './import.js';
-import { repairAudioDetails } from './repair-details.js';
 import { startPdfReading } from './pdf-reading.js';
-import { splitLongNarrations } from './audiobook-parts.js';
 import { BACKUP_QUEUE, failInterrupted, runBackup, scheduledBackup } from '../services/backups.js';
 import { emptyOldTrash } from '../services/trash.js';
 import { cleanupUploads } from '../services/uploads.js';
@@ -385,18 +382,6 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
   // Scan jobs left "running" by a crashed worker.
   await app.sql`update jobs set status = 'failed', error = 'Interrupted', finished_at = now()
     where status = 'running' and kind = 'scan' and started_at < now() - interval '6 hours'`;
-  // Narrated audiobooks saved as one very long file don't play on Android; store them as parts.
-  void splitLongNarrations(asSystem(app, 'repairs')).catch((e) =>
-    log.warn('splitting long audiobooks failed', { error: String(e) }),
-  );
-
-  void measureCovers(asSystem(app, 'repairs')).catch((e) =>
-    log.warn('measuring covers failed', { error: String(e) }),
-  );
-
-  void repairAudioDetails(asSystem(app, 'repairs')).catch((e) =>
-    log.warn('correcting audiobook details failed', { error: String(e) }),
-  );
 
   const stopMover = startBucketMover(asSystem(app, 'storage'));
   const pdfs = startPdfReading(asSystem(app, 'jobs'));

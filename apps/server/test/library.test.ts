@@ -27,7 +27,6 @@ import { system } from './people.js';
 import { runScan } from '../src/worker/index.js';
 import { writeBookJson } from '../src/services/library.js';
 import { cleanupUploads } from '../src/services/uploads.js';
-import { splitLongNarrations } from '../src/worker/audiobook-parts.js';
 
 const own = ownDatabase('library');
 
@@ -610,79 +609,6 @@ describe('library model', () => {
     expect(JSON.parse(readFileSync(file, 'utf8')).description).toBe(row!.description);
     expect(readdirSync(folder).filter((n) => n.startsWith('.book'))).toEqual([]);
     await ctx.sql`update books set description = ${before.description ?? null} where id = ${bookId}::uuid`;
-  });
-
-  it('splits a narration saved earlier as one long file, and only once', async () => {
-    const meta = path.join(root, 'chapters.txt');
-    writeFileSync(
-      meta,
-      ';FFMETADATA1\n' +
-        [0, 1, 2]
-          .map(
-            (i) =>
-              `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${i * 1000}\nEND=${(i + 1) * 1000}\ntitle=Chapter ${i + 1}\n`,
-          )
-          .join(''),
-    );
-    const m4b = path.join(root, 'long.m4b');
-    const input = ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-i', meta];
-    execFileSync('ffmpeg', [
-      '-y',
-      '-v',
-      'error',
-      ...input,
-      '-map',
-      '0:a',
-      '-map_metadata',
-      '1',
-      '-c:a',
-      'aac',
-      '-f',
-      'mp4',
-      m4b,
-    ]);
-    const up = (await upload('long.m4b', readFileSync(m4b))).json.id;
-    const e = (await call('POST', `/api/v1/books/${bookId}/editions`, { files: [{ upload: up }] }))
-      .json;
-    // Only audiobooks Carrel narrated itself are split.
-    expect(await splitLongNarrations(system(ctx), 1)).toBe(0);
-    await ctx.sql`update editions set provenance = ${ctx.sql.json({
-      madeBy: 'librarian',
-      provider: 'elevenlabs',
-      model: 'm',
-      voice: 'v',
-      voiceName: 'V',
-    })} where id = ${e.id}::uuid`;
-    const single = path.join(folder, e.files[0].name);
-    expect(existsSync(single)).toBe(true);
-    // When the book goes elsewhere meanwhile, the file stays as it was.
-    const moving = new Proxy(ctx.sql, {
-      get: (target, key) =>
-        key !== 'begin'
-          ? Reflect.get(target, key)
-          : async (work: any) => {
-              await target`update books set folder = folder || '-moved' where id = ${bookId}::uuid`;
-              return target.begin(work);
-            },
-    });
-    const names = readdirSync(folder).sort();
-    expect(await splitLongNarrations({ ...system(ctx), sql: moving }, 1)).toBe(0);
-    expect(readdirSync(folder).sort()).toEqual(names);
-    expect(await ctx.sql`select 1 from files where edition_id = ${e.id}::uuid`).toHaveLength(1);
-    await ctx.sql`update books set folder = replace(folder, '-moved', '') where id = ${bookId}::uuid`;
-    expect(await splitLongNarrations(system(ctx), 1)).toBe(1);
-    expect(existsSync(single)).toBe(false);
-    const after = (await call('GET', `/api/v1/editions/${e.id}`)).json;
-    expect(after.files).toHaveLength(3);
-    const parts = await ctx.sql<{ title: string; start_ms: number }[]>`
-      select title, start_ms from files where edition_id = ${e.id}::uuid order by track_index`;
-    expect(parts.map((f) => [f.title, Number(f.start_ms)])).toEqual([
-      ['Part 1 of 3', 0],
-      ['Part 2 of 3', 1000],
-      ['Part 3 of 3', 2000],
-    ]);
-    expect(await splitLongNarrations(system(ctx), 1)).toBe(0);
-    expect((await call('DELETE', `/api/v1/editions/${e.id}`)).status).toBe(200);
   });
 
   it('removes an edition with its read-along and transcript, never the book’s last one', async () => {

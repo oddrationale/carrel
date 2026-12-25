@@ -983,14 +983,6 @@ export default function BookScreen() {
           chevron
           onPress={() => router.push({ pathname: '/deck/[id]', params: { id: book.deck.id } })}
         />
-        <ListRow
-          leading={<Icon name="quote" size={22} color={colors.text} />}
-          title="Notes and highlights"
-          caption={<WhoSees book={book} seen={ONLY_YOU} always />}
-          value="None yet"
-          chevron
-          onPress={() => snack.show('Not available yet.')}
-        />
         {mine ? (
           <ListRow
             leading={<Icon name="plus" size={22} color={colors.primary} />}

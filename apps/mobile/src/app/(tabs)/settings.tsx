@@ -263,7 +263,6 @@ export default function SettingsScreen() {
         {here ? (
           <ListRow title="Use phone time zone" onPress={() => update.mutate({ timeZone: here })} />
         ) : null}
-        <ListRow title="Export to Anki" caption="Coming soon" disabled />
 
         <GroupLabel>Agents</GroupLabel>
         <ListRow

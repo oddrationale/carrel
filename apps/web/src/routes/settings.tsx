@@ -7,7 +7,6 @@ import {
   KeyRound,
   LogOut,
   Server,
-  Share2,
   Smartphone,
   Palette,
   Layers,
@@ -267,15 +266,6 @@ export function SettingsPage() {
         {s.timeZone && (
           <TimeZoneRow zone={s.timeZone} onChange={(timeZone) => patch.mutate({ timeZone })} />
         )}
-        <div className="flex min-h-[72px] items-center gap-4 px-4 py-3" aria-disabled="true">
-          <span className="flex w-6 flex-none justify-center text-text-muted opacity-60">
-            <Share2 size={22} strokeWidth={1.75} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-body text-text-muted">Export to Anki</p>
-          </div>
-          <span className="tag">Coming soon</span>
-        </div>
       </Section>
 
       <Section title="Agents">

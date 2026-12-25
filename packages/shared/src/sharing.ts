@@ -40,7 +40,7 @@ export interface SeenBy {
   label: string;
 }
 const EVERYONE: SeenBy = { who: 'everyone', label: 'Everyone' };
-/** Also of flashcards and highlights, which are never anyone else's to see. */
+/** Also of flashcards, which are never anyone else's to see. */
 export const ONLY_YOU: SeenBy = { who: 'you', label: 'Only you' };
 const youAnd = (other: { name: string }): SeenBy => ({
   who: 'two',
@@ -258,7 +258,7 @@ export function sharingWords(books: { title: string }[], share: boolean) {
         text: [
           `Everyone on this server will be able to read, listen to and download ${it}.`,
           // (Notes shared one by one before stay shared, and a screen that lists them says which.)
-          `Your ${one ? 'place' : 'places'}, highlights, cards and unshared notes stay private.`,
+          `Your ${one ? 'place' : 'places'}, cards and unshared notes stay private.`,
           'You can stop sharing at any time.',
         ],
         button: 'Share',

@@ -43,6 +43,7 @@ import type {
   PatchCardRequest,
   PatchSettingsRequest,
   Bookmark,
+  BookmarkList,
   PutBookmarkRequest,
   Progress,
   PutProgressRequest,
@@ -708,18 +709,18 @@ export function createClient(opts: ClientOptions) {
     async bookmarks(tag?: string): Promise<{ tag: string | null; bookmarks: Bookmark[] } | null> {
       let status = 0;
       let newTag: string | null = null;
-      const bookmarks = (await send(
+      const list = (await send(
         '/bookmarks',
         { method: 'GET', headers: tag ? { 'If-None-Match': tag } : {} },
         (answer) => {
           status = answer.status;
           newTag = answer.headers.get('ETag');
         },
-      )) as Bookmark[] | undefined;
+      )) as BookmarkList | undefined;
       if (status === 304 && tag) return null;
-      if (!Array.isArray(bookmarks))
+      if (!Array.isArray(list?.items))
         throw new ApiError(status, 'bad_answer', 'Something went wrong. Try again.');
-      return { tag: newTag, bookmarks };
+      return { tag: newTag, bookmarks: list.items };
     },
     putBookmark: (id: string, body: PutBookmarkRequest) =>
       put<Bookmark>(`/bookmarks/${enc(id)}`, body),

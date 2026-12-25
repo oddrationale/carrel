@@ -1181,7 +1181,8 @@ export const Bookmark = z.object({
   createdAt: z.iso.datetime(),
   changedAt: z.iso.datetime(),
 });
-export const BookmarkList = z.array(Bookmark);
+export const BookmarkList = z.object({ items: z.array(Bookmark) });
+export type BookmarkList = z.infer<typeof BookmarkList>;
 export const BookmarkPerson = z.object({ userId: z.uuid().toLowerCase() });
 export const PutBookmarkRequest = Bookmark.omit({ id: true }).extend(BookmarkPerson.shape);
 export type Bookmark = z.infer<typeof Bookmark>;

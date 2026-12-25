@@ -201,6 +201,7 @@ export const WHOSE: Record<string, string> = {
   shelves: 'coalesce(t.user_id, t.made_by)',
   shelf_books: 'select coalesce(s.user_id, s.made_by) from shelves s where s.id = t.shelf_id',
   progress: 't.user_id',
+  marks: 't.user_id',
   decks: 't.owner_id',
   cards: 'select d.owner_id from decks d where d.id = t.deck_id',
   card_states: 't.user_id',

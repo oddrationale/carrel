@@ -26,6 +26,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   // Lists: someone else's are empty.
   'GET /library/home': () => ({ path: '/library/home', other: 200 }),
   'GET /library/catalog': () => ({ path: '/library/catalog', other: 200 }),
+  'GET /bookmarks': () => ({ path: '/bookmarks', other: 200 }),
   'GET /library/places': () => ({ path: '/library/places', other: 200 }),
   'GET /books': (l) => ({
     path: '/books',
@@ -201,6 +202,25 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     path: `/editions/${l.audiobook}/transcript`,
     body: { segments: [{ startMs: 0, endMs: 900, text: 'Mine' }], provenance },
     other: 404,
+  }),
+  'PUT /bookmarks/:id': (l) => ({
+    path: `/bookmarks/${randomUUID()}`,
+    body: {
+      userId: l.person,
+      editionId: l.ebook,
+      locator: { editionId: l.ebook },
+      fraction: 0.9,
+      label: 'Mine',
+      name: null,
+      createdAt: now(),
+      changedAt: now(),
+    },
+    other: 409,
+  }),
+  'DELETE /bookmarks/:id': (l) => ({
+    path: `/bookmarks/${randomUUID()}?userId=${l.person}`,
+    owner: 204,
+    other: 409,
   }),
   'PUT /progress/:editionId': (l) => ({
     path: `/progress/${l.ebook}`,
@@ -429,6 +449,7 @@ const TOOLS: Record<string, (l: FullLibrary) => ToolSample | ToolSample[]> = {
   // (Every operation it can run: api-reads.test.ts.)
   run_read_operation: (l) => [
     { args: { operation: 'listSeries' }, other: 'nothing' },
+    { args: { operation: 'listBookmarks' }, other: 'nothing' },
     {
       args: { operation: 'listBooks', arguments: { has: 'ebook', audience: 'private' } },
       other: 'nothing',

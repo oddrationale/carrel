@@ -646,6 +646,31 @@ export const progress = pgTable(
   ],
 );
 
+/** A person's own bookmarks, including the markers left by deleting them. */
+export const marks = pgTable(
+  'marks',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    id: uuid('id').notNull(),
+    editionId: uuid('edition_id')
+      .notNull()
+      .references(() => editions.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull().default('bookmark'),
+    locator: jsonb('locator').$type<StoredLocator>().notNull(),
+    fraction: doublePrecision('fraction').notNull(),
+    label: text('label').notNull(),
+    name: text('name'),
+    createdAt: ts('created_at').notNull(),
+    changedAt: ts('changed_at').notNull(),
+    // Recognize a retry even if the saved time was capped at the server's now.
+    clientChangedAt: ts('client_changed_at'),
+    deletedAt: ts('deleted_at'),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.id] }), index('marks_edition').on(t.editionId)],
+);
+
 /** Someone's cards from a book, their own or a shared one. */
 export const decks = pgTable(
   'decks',

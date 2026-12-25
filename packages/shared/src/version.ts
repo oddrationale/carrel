@@ -12,7 +12,7 @@
  *
  * A request without a level is never stopped: scripts and agents send none, nor do the web's own links and pictures.
  */
-export const API_LEVEL = 33;
+export const API_LEVEL = 34;
 export const MIN_APP_API_LEVEL = 28;
 export const MIN_SERVER_API_LEVEL = 28;
 

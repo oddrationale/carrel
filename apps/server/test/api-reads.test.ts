@@ -73,7 +73,8 @@ describe('the list', () => {
       expect(listed === 'changes', name).toBe(effect !== 'read');
       if (typeof listed === 'object' || listed === 'apps') {
         expect(peopleOnly, name).toBe(false);
-        expect(access, name).toMatchObject({ who: 'person' });
+        // (The admin's agents also run what only the admin reads.)
+        expect(listed === 'apps' ? ['person'] : ['person', 'owner'], name).toContain(access.who);
         expect(access.token, name).not.toBe('never');
       }
       if (typeof listed === 'object' && 'tool' in listed)
@@ -83,7 +84,7 @@ describe('the list', () => {
 
   it('runs only what looks, and names what there is in its answer', async () => {
     const all = await operations();
-    expect(RUN).toHaveLength(7);
+    expect(RUN).toHaveLength(8);
     for (const [name, listed] of RUN) {
       const o = all.get(name)!;
       expect(o.method, name).toBe('get');
@@ -241,6 +242,7 @@ describe('running', () => {
         }
       expect(await none('getStudyStats')).toMatch(/reviewsToday: 0\nreviews30d: 0\n/);
       expect(await none('getStudySummary')).not.toContain('“');
+      expect(await none('listProblemReports')).toBe('Only the admin can do this.');
     }
   });
 

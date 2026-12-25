@@ -7,7 +7,9 @@ import {
   router,
   Stack,
   ThemeProvider as NavThemeProvider,
+  usePathname,
 } from 'expo-router';
+import { sawPage } from '@carrel/client';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -86,6 +88,7 @@ function RootStack() {
       <AwakeWhileBusy />
       <TellWhenFull />
       <ListenedElsewhere />
+      <SawPage />
       <BookSelectionProvider key={session ? `${session.serverUrl}:${session.user.id}` : status}>
         <Stack
           screenOptions={{
@@ -115,10 +118,18 @@ function RootStack() {
           <Stack.Screen name="connections" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="devices" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="people" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="report" options={{ animation: 'slide_from_right' }} />
         </Stack>
       </BookSelectionProvider>
     </NavThemeProvider>
   );
+}
+
+/** For "Report a problem", which names the kind of page that was open before it. */
+function SawPage() {
+  const path = usePathname();
+  useEffect(() => sawPage(path), [path]);
+  return null;
 }
 
 /** Android stops the app soon after the screen goes off, and with it a download or an upload. */

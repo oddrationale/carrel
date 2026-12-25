@@ -46,6 +46,8 @@ export const IN_APP: Needs = { who: 'person', token: 'never' };
 export const OWNER: Needs = { who: 'owner', token: 'never' };
 /** The person who runs the server, also through an agent. */
 export const OWNER_WRITE: Needs = { who: 'owner', token: 'write' };
+/** The same for what only reads: any of their tokens. */
+export const OWNER_READ: Needs = { who: 'owner', token: 'read' };
 
 const declared = new WeakMap<object, Needs>();
 

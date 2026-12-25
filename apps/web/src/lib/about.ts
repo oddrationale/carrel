@@ -3,3 +3,4 @@ import { aboutLine } from '@carrel/shared';
 import { version } from '../../package.json';
 
 export const ABOUT = aboutLine(version);
+export const APP_VERSION = version;

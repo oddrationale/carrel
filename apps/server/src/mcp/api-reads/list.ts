@@ -6,10 +6,11 @@
 import type { IdKind } from '../../services/short-ids.js';
 
 /**
- * How one value of an answer is told. `text`: words from a book, a file or a person. `value`: a number, a date or one of
- * a few words of Carrel's own. `job`: the id of work. The others are ids of something, and go out short.
+ * How one value of an answer is told. `text`: words from a book, a file or a person. `long`: the same, never cut.
+ * `value`: a number, a date or one of a few words of Carrel's own. `job`: the id of work. The others are ids of
+ * something, and go out short.
  */
-export type Shown = 'text' | 'value' | 'job' | IdKind;
+export type Shown = 'text' | 'long' | 'value' | 'job' | IdKind;
 
 /** An operation that agents can run. It has to read, and to take an access token: the test checks that too. */
 export interface Runs {
@@ -134,6 +135,24 @@ export const OPERATIONS: Record<string, Listed> = {
     },
   },
 
+  listProblemReports: {
+    gives:
+      'For the admin only: the problems that people reported with the apps, the open ones first, and who sent each',
+    words: 'problem report reports bug issue feedback complaint tester broken wrong',
+    takes: {},
+    shows: {
+      'items.from.name': 'text',
+      'items.createdAt': 'value',
+      'items.done': 'value',
+      'items.text': 'long',
+      'items.page': 'text',
+      'items.system': 'text',
+      'items.appVersion': 'value',
+      'items.serverVersion': 'value',
+      'items.screenshot': 'value',
+    },
+  },
+
   // ---------------------------------------------------------------- what a tool does
   getLibraryHome: {
     tool: 'library_overview',
@@ -189,6 +208,7 @@ export const OPERATIONS: Record<string, Listed> = {
   listPeopleAndInvitations: 'people',
   getConnectionRequest: 'people',
   listAccessTokens: 'people',
+  getReportScreenshot: 'people',
   listAgentActivity: 'people',
   getPreferences: 'people',
   listViews: 'people',
@@ -205,6 +225,9 @@ export const OPERATIONS: Record<string, Listed> = {
   downloadBackup: 'people',
 
   sendSignInEmail: 'changes',
+  reportProblem: 'changes',
+  setProblemReport: 'changes',
+  deleteProblemReport: 'changes',
   signInWithEmailCode: 'changes',
   sendEmailConfirmation: 'changes',
   confirmEmailAddress: 'changes',

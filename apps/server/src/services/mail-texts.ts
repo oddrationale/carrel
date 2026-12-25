@@ -3,6 +3,7 @@
  * fetched when an email is opened. Links are made from PUBLIC_URL, never from what a request says.
  */
 import type { Config } from '../config.js';
+import { plain } from '../lib/names.js';
 import type { Mail } from './mail.js';
 
 interface Letter {
@@ -134,4 +135,15 @@ export const helpMail = (config: For) =>
     notes: [
       'If you didn’t ask for it, tell your admin and check your devices in Settings → Devices and password.',
     ],
+  });
+
+/** To whoever runs the server, about a problem report. The screenshot stays on the server. */
+export const reportMail = (config: For, m: { name: string; text: string }) =>
+  compose(config, {
+    about: 'problem report',
+    subject: `Carrel: ${plain(m.name)} reported a problem`,
+    intro: `${plain(m.name)} reported a problem:`,
+    what: m.text,
+    link: { label: 'Open reports', url: `${config.publicUrl}/settings/reports` },
+    notes: [],
   });

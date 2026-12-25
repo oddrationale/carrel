@@ -74,6 +74,7 @@ import {
   WRITE,
   WRITE_AGREED,
 } from './needs.js';
+import { reportRoutes } from './report-routes.js';
 import { okAfter, thin } from './thin.js';
 import {
   bodyOf,
@@ -805,6 +806,9 @@ export function apiRoutes() {
       );
     },
   );
+
+  // (Here, so that agents can run what reads them.)
+  r.route('/', reportRoutes());
 
   return r;
 }

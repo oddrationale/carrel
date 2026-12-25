@@ -8,7 +8,8 @@
  *   nobody gets them. (The people page says how many there are, before they're removed.) Not those that someone else
  *   added and left behind (`handed_down`). What is deleted stays noted until it's off the disk (removed-files.ts).
  * - Everything else of theirs is deleted for good: their other books, with places, notes and cards, what they added
- *   to other people's books for themselves, their shelves and settings, and at last their account.
+ *   to other people's books for themselves, their problem reports, their shelves and settings, and at last their
+ *   account.
  *
  * One small step at a time, each in a transaction of its own that finds what is left to do. So it can stop anywhere,
  * and goes on the next day. The account goes last: the database refuses to delete it while a book or a file is
@@ -27,6 +28,7 @@ import { keepUnshared } from './keep-own.js';
 import { clearRemovedFolder, lockBooks, writeBookJson } from './library.js';
 import { retention } from './people.js';
 import { finishRemoved, noteRemoved } from './removed-files.js';
+import { deleteReportsOf } from './reports.js';
 import { READ_ALONG, TRANSCRIPT } from '../db/schema.js';
 import { publish } from '../lib/events.js';
 import { notFound } from '../lib/http.js';
@@ -104,6 +106,7 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
     await finishRemoved(ctx);
   }
   await dropNotes(ctx, person);
+  await deleteReportsOf(ctx, id);
 
   const books = await sql<{ id: string }[]>`select id from books where owner_id = ${theirs}`;
   for (const b of books) {

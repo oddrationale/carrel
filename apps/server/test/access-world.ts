@@ -210,6 +210,7 @@ export const WHOSE: Record<string, string> = {
   source_files: 'select s.user_id from sources s where s.id = t.source_id',
   jobs: 't.user_id',
   backups: 't.user_id',
+  problem_reports: 't.user_id',
   token_activity: 't.user_id',
   settings: 'null',
   removed_objects: 'null',

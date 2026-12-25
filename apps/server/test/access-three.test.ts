@@ -82,6 +82,7 @@ describe.each(NAMES)('%s, asking for what the others have', (name) => {
     for (const { l } of others)
       for (const { name: tool, needs } of every) {
         for (const s of samplesOf(tool, l)) {
+          if (name === 'owner' && s.server) continue;
           const all = needs.token === 'write' ? await everyRow() : null;
           const a = await useAgreed(client, tool, s.args);
           expect(a.isError, `${s.what}: ${a.text}`).toBe(s.other === 'error');

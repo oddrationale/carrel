@@ -63,6 +63,8 @@ export interface FoliatePaginator extends HTMLElement {
   nextSection(): Promise<void>
   prevSection(): Promise<void>
   scrollToAnchor(anchor: Range | Element | number, select?: boolean): Promise<void>
+  /** What a swipe ends with: goes on to the nearest page, animated. */
+  snap(vx: number, vy: number): void
   /** Show a section; `anchor` (or what it returns for the loaded document) is put at the top. */
   goTo(target: {
     index: number

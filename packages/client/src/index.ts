@@ -241,6 +241,7 @@ export {
   notesOthersLose,
   fileLines,
   MERGE_AS,
+  keptPrivate,
   mergeWords,
   type MergeAs,
   passwordsLine,

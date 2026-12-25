@@ -1,14 +1,19 @@
 import {
+  askedWords,
   createWhoSees,
   EDITION_SHARING,
-  effectWords,
   STAYS_WITH_THEM,
-  type BookDetail,
-  type EditionSharing,
-  type OneShared,
   type WhoSeesOptions,
 } from '@carrel/client';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
 import { useInvalidateLibrary } from '@/api/queries';
@@ -29,33 +34,20 @@ const ownWords = {
   ],
 };
 
-/** Changes who sees one thing of a book (`createWhoSees`). `sheet` asks first, and belongs at the end of the screen. */
-export function useWhoSees({
-  book,
-  onLastShared,
-}: {
-  book: BookDetail | undefined;
-  /** It is the only file others can open in the book, and `note` says what can be done instead. */
-  onLastShared?: (note: string) => void;
-}): { change: (one: OneShared, what: EditionSharing) => void; sheet: ReactNode } {
+type Change = ReturnType<typeof createWhoSees>['change'];
+const Ctx = createContext<Change>(async () => {});
+
+/** Asks on any screen, before others get to see something (`createWhoSees`). */
+export function WhoSeesProvider({ children }: { children: ReactNode }) {
   const { client, phone } = useSession();
   const invalidate = useInvalidateLibrary();
   const snack = useSnackbar();
-  const here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => void (here.current = false);
-  }, []);
   const latest = useRef<WhoSeesOptions>(null!);
-  const lastShared = useRef(onLastShared);
   useEffect(() => {
-    lastShared.current = onLastShared;
     latest.current = {
       client,
       change: phone.howSure.change,
       say: snack.show,
-      onLastShared: (note) =>
-        here.current && lastShared.current ? lastShared.current(note) : snack.show(note),
       onSettled: () => void invalidate(),
     };
   });
@@ -63,12 +55,8 @@ export function useWhoSees({
   const asked = useSyncExternalStore(who.subscribe, () => who.asked);
 
   const label = asked && EDITION_SHARING[asked.what].label;
-  const words =
-    !asked || asked.answer === undefined
-      ? undefined
-      : asked.answer
-        ? effectWords(asked.answer.effects)
-        : ownWords;
+  const known = asked && askedWords(asked);
+  const words = known === null && asked ? ownWords : known;
   const waiting = !!asked && !words && !asked.problem;
   const sheet = (
     <Sheet
@@ -112,5 +100,13 @@ export function useWhoSees({
       </View>
     </Sheet>
   );
-  return { change: (one, what) => void (book && who.change(book, one, what)), sheet };
+  return (
+    <Ctx.Provider value={who.change}>
+      {children}
+      {sheet}
+    </Ctx.Provider>
+  );
 }
+
+/** Changes who sees files of a book, or one summary or notes. */
+export const useWhoSees = () => useContext(Ctx);

@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fileLines, MERGE_AS, mergeWords, type BookDetail, type MergeAs } from '@carrel/shared';
+import {
+  fileLines,
+  keptPrivate,
+  MERGE_AS,
+  mergeWords,
+  type BookDetail,
+  type MergeAs,
+} from '@carrel/shared';
 import { audio } from '../audio/engine';
 import { api, errorMessage, qk } from '../lib/api';
 import { authorLine } from '../lib/format';
@@ -9,6 +16,7 @@ import { Cover } from './Cover';
 import { Dialog } from './Dialog';
 import { useSnack } from './Snackbar';
 import { PageLoading } from './ui';
+import { useWhoSees } from './WhoSeesDialog';
 
 /** Asks before two books become one: which one stays, what the other is to it, and what changes for who sees them. */
 export function MergeDialog({
@@ -26,17 +34,23 @@ export function MergeDialog({
 }) {
   const qc = useQueryClient();
   const say = useSnack();
+  const whoSees = useWhoSees();
   const [as, setAs] = useState(first);
   const merge = useMutation({
     // (Without a connection it fails now, and isn't sent later.)
     networkMode: 'always',
-    mutationFn: (_into: BookDetail) =>
+    mutationFn: (_both: [into: BookDetail, from: BookDetail]) =>
       howSure.change([intoId, fromId], () => api.moveIntoBook(intoId, { bookIds: [fromId], as })),
-    onSuccess: async (_b, into) => {
+    onSuccess: async (now, [into, from]) => {
       if (audio.getSnapshot().book?.id === fromId) audio.close();
       await onMerged();
       qc.removeQueries({ queryKey: qk.book(fromId) });
-      say(`Merged into “${into.title}”.`);
+      const files = keptPrivate(from, now).map((e) => ({ type: 'file' as const, id: e.id }));
+      say(
+        `Merged into “${into.title}”.`,
+        files.length ? 'Share' : undefined,
+        () => void whoSees(now, files, 'show'),
+      );
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: qk.needs });
@@ -112,7 +126,7 @@ export function MergeDialog({
         <button
           type="button"
           className="btn btn-primary"
-          onClick={() => into && merge.mutate(into)}
+          onClick={() => both.data && merge.mutate(both.data)}
           disabled={!into || both.isFetching || both.isError || merge.isPending}
         >
           Merge

@@ -131,11 +131,12 @@ export function editionSharingDone(
   hiddenBy?: string,
   /** Who sees the book */
   seenBy?: 'everyone' | 'you',
+  several = false,
 ): string {
   if (what === 'share' && hiddenBy !== undefined)
     return `Shared with “${hiddenBy}” only. They hide it from others.`;
   if (what === 'show' && seenBy === 'you') return 'Others will see it when you share the book.';
-  return EDITION_SHARING[what].done;
+  return several ? 'Everyone can see them now.' : EDITION_SHARING[what].done;
 }
 
 /** Why a book can't be shared: others would find nothing of its own to open in it. */
@@ -199,6 +200,19 @@ export const mergeWords = (
   from: `Its files, places, cards${as === 'full' ? ', notes and shelves' : ' and notes'} move to the first book.`,
   text: [movedSharing([from], into, share), 'This can’t be undone.'].filter((t) => !!t),
 });
+
+/** The files that a merge brought into a shared book, and that others don't see yet. (Not those hidden on purpose.) */
+export const keptPrivate = (
+  from: Pick<BookDetail, 'editions'>,
+  now: SharedBook & Pick<BookDetail, 'editions'>,
+): Edition[] =>
+  now.shared
+    ? now.editions.filter(
+        (e) =>
+          editionSharing(now, e) === 'show' &&
+          from.editions.some((was) => was.id === e.id && !was.hidden),
+      )
+    : [];
 
 const quotedList = (editions: Edition[]) =>
   editions.map((e) => `“${editionName(e)}”`).join(' and ');

@@ -636,6 +636,20 @@ function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
   };
 }
 
+/** Before several files of one shared book are shown to others at once. `lines` name them (`fileLines`). */
+export const showFilesWords = (
+  all: SetEditionHiddenEffects[],
+  lines: string[],
+): Pick<EffectWords, 'title' | 'paragraphs' | 'yes'> => ({
+  title: `Show ${all.length} files to everyone?`,
+  paragraphs: [
+    `Everyone who sees “${all[0]!.book.title}” will ${USE}:\n${lines.join('\n')}`,
+    // (One of them may bring what only comes along with another one, so it isn't asked of each.)
+    'Any transcripts and read-alongs of these files will be shared too.',
+    `You can hide them again at any time. ${STAYS_WITH_THEM}`,
+  ],
+});
+
 const alreadySo = (done: string): Draft => ({
   title: 'Nothing to change',
   paragraphs: ['This is already done.'],

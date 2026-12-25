@@ -1,7 +1,15 @@
-import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
+import { useLocation } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { createWhoSees, type OneShared, type WhoSeesOptions } from '@carrel/client';
-import { EDITION_SHARING, effectWords, type BookDetail, type EditionSharing } from '@carrel/shared';
+import { askedWords, createWhoSees } from '@carrel/client';
+import { EDITION_SHARING } from '@carrel/shared';
 import { Eye, EyeOff, Users } from 'lucide-react';
 import { api } from '../lib/api';
 import { howSure } from '../lib/how-sure';
@@ -12,28 +20,28 @@ import { Spinner } from './ui';
 
 export const SHARING_ICON = { share: Users, keep: Users, hide: EyeOff, show: Eye } as const;
 
-/**
- * Changes who sees one file of a book, or one summary or notes (`createWhoSees`). `dialog` asks before others get to
- * see it: the server says who will see what, and what is done carries that answer's mark.
- */
-export function useWhoSees(
-  book: BookDetail | undefined,
-  /** It is the only file others can open in the book, and `note` says what can be done instead. */
-  onLastShared?: (note: string) => void,
-): { change: (one: OneShared, what: EditionSharing) => void; dialog: ReactNode } {
+type Change = ReturnType<typeof createWhoSees>['change'];
+const Ctx = createContext<Change>(async () => {});
+/** Changes who sees files of a book, or one summary or notes (`createWhoSees`). It asks before others get to see them. */
+export const useWhoSees = () => useContext(Ctx);
+
+/** Asks on any page: the server says who will see what, and what is done carries that answer's mark. */
+export function WhoSeesProvider({ children }: { children: ReactNode }) {
   const say = useSnack();
   const qc = useQueryClient();
-  const latest = useRef<WhoSeesOptions>(null!);
-  latest.current = {
-    client: api,
-    change: howSure.change,
-    say,
-    onLastShared: onLastShared ?? say,
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
-  };
-  const [who] = useState(() => createWhoSees(() => latest.current));
+  const [who] = useState(() =>
+    createWhoSees(() => ({
+      client: api,
+      change: howSure.change,
+      say,
+      onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
+    })),
+  );
+  // (A question about one book doesn't follow to another page.)
+  const path = useLocation({ select: (l) => l.pathname });
+  useEffect(() => who.close, [who, path]);
   const asked = useSyncExternalStore(who.subscribe, () => who.asked);
-  const words = asked?.answer && effectWords(asked.answer.effects);
+  const words = asked && askedWords(asked);
   const label = asked && EDITION_SHARING[asked.what].label;
   const dialog = asked && (
     <Dialog
@@ -48,9 +56,9 @@ export function useWhoSees(
           </button>
           <AgreeButton
             className="btn btn-primary"
-            to={[asked.answer]}
+            to={[asked.answers]}
             onAgree={() => void who.yes()}
-            disabled={!asked.answer || asked.busy}
+            disabled={!words || asked.busy}
           >
             {words?.yes ?? label}
           </AgreeButton>
@@ -64,7 +72,11 @@ export function useWhoSees(
           </p>
         )}
         {words
-          ? words.paragraphs.map((p) => <p key={p}>{p}</p>)
+          ? words.paragraphs.map((p) => (
+              <p key={p} className="whitespace-pre-line">
+                {p}
+              </p>
+            ))
           : !asked.problem && (
               <p className="flex items-center gap-2 text-caption text-text-muted" role="status">
                 <Spinner className="!h-4 !w-4" label="" /> Loading…
@@ -73,5 +85,10 @@ export function useWhoSees(
       </div>
     </Dialog>
   );
-  return { change: (one, what) => void (book && who.change(book, one, what)), dialog };
+  return (
+    <Ctx.Provider value={who.change}>
+      {children}
+      {dialog}
+    </Ctx.Provider>
+  );
 }

@@ -1,4 +1,11 @@
-import { fileLines, MERGE_AS, mergeWords, type BookDetail, type MergeAs } from '@carrel/client';
+import {
+  fileLines,
+  keptPrivate,
+  MERGE_AS,
+  mergeWords,
+  type BookDetail,
+  type MergeAs,
+} from '@carrel/client';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
@@ -17,6 +24,7 @@ import { Icon } from './Icon';
 import { ListRow } from './ListRow';
 import { Sheet } from './Sheet';
 import { Text } from './Text';
+import { useWhoSees } from './WhoSeesSheet';
 
 /** Asks before two books become one: which one stays, what the other is to it, and what changes for who sees them. */
 export function MergeSheet({
@@ -35,6 +43,7 @@ export function MergeSheet({
   const { client, phone, session } = useSession();
   const invalidate = useInvalidateLibrary();
   const snack = useSnackbar();
+  const whoSees = useWhoSees();
   const { colors } = useTheme();
   const np = useNowPlaying();
   const [as, setAs] = useState(first);
@@ -54,17 +63,21 @@ export function MergeSheet({
   const words = into && from && mergeWords(from, into, as, (client.serverLevel() ?? 22) < 22);
   const lines = into && from && fileLines([...into.editions, ...from.editions]);
 
-  const merge = async (title: string) => {
+  const merge = async (into: BookDetail, from: BookDetail) => {
     setBusy(true);
     setProblem(undefined);
     try {
       if (np.book?.bookId === fromId) await stopPlayback();
-      await phone.howSure.change([intoId, fromId], () =>
+      const now = await phone.howSure.change([intoId, fromId], () =>
         client.moveIntoBook(intoId, { bookIds: [fromId], as }),
       );
       onClose();
       onMerged?.();
-      snack.show(`Merged into “${title}”.`);
+      const files = keptPrivate(from, now).map((e) => ({ type: 'file' as const, id: e.id }));
+      snack.show(
+        `Merged into “${into.title}”.`,
+        files.length ? { action: 'Share', onAction: () => void whoSees(now, files, 'show') } : {},
+      );
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'Something went wrong. Try again.');
       setBusy(false);
@@ -130,7 +143,7 @@ export function MergeSheet({
           variant="primary"
           loading={busy}
           disabled={!into || both.isFetching || both.isError}
-          onPress={() => into && void merge(into.title)}
+          onPress={() => into && from && void merge(into, from)}
         />
       </View>
     </Sheet>

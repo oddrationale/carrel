@@ -398,10 +398,23 @@ test('merging shows both books and waits for a yes', async () => {
     await page.keyboard.press('Escape');
     await page.mouse.click(180, 5);
     expect(await dialog.isVisible()).toBe(true);
+    // What comes along into a shared book stays private, and can be shared right after it.
+    shown.shared = true;
+    shown.editions = [...book.editions, edition(70, { ...audio, hidden: true })];
     go();
     await dialog.waitFor({ state: 'detached' });
     expect(sent).toMatchObject([
       { path: `/api/v1/books/${id(10)}/merge`, body: { bookIds: [id(11)], as: 'full' } },
+    ]);
+    await page.route('**/api/v1/preview', (r) => answer(r, { json: showingOf('everyone') }));
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    const share = page.getByRole('dialog', { name: 'Show this to everyone?' });
+    await share.getByText('Everyone who sees the book will be able to').waitFor();
+    expect(sent).toHaveLength(1);
+    await share.getByRole('button', { name: 'Show to everyone' }).click();
+    await page.getByText('Everyone can see it now.').waitFor();
+    expect(sent.slice(1)).toMatchObject([
+      { path: `/api/v1/editions/${id(70)}/hiding`, agreed: 'mark-everyone' },
     ]);
   } finally {
     await close();

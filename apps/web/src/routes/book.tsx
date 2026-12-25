@@ -147,7 +147,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
   /** Their dialog is open: at all of them, or at one. */
   const [files, setFiles] = useState<{ at?: string } | null>(null);
   const [onlyOne, setOnlyOne] = useState<string | null>(null);
-  const whoSees = useWhoSees(book, setOnlyOne);
+  const whoSees = useWhoSees();
   const own = splitEditions(book.editions).book;
   /** (Also of what can't be opened here: its files can still be downloaded.) */
   const ways = [
@@ -342,12 +342,13 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
           book={book}
           opens={[ebook?.id, audiobook?.id]}
           file={files.at}
-          onSharing={(e, what) => whoSees.change({ type: 'file', id: e.id }, what)}
+          onSharing={(e, what) =>
+            void whoSees(book, [{ type: 'file', id: e.id }], what, setOnlyOne)
+          }
           onLastShared={setOnlyOne}
           onClose={() => setFiles(null)}
         />
       )}
-      {whoSees.dialog}
       {onlyOne && (
         <SharingDialog
           books={[book]}

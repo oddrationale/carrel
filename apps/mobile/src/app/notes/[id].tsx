@@ -51,7 +51,7 @@ export default function NotesScreen() {
   const away = useAway();
   const howSure = useHowSure();
   const sure = !!d && !!book.data && howSure(d.bookId, [book.data, d]) === 'now';
-  const whoSees = useWhoSees({ book: book.data });
+  const whoSees = useWhoSees();
   const [menuOpen, setMenuOpen] = useState(false);
   const sharing =
     d && book.data && canShareOne('item', client.serverLevel())
@@ -183,7 +183,7 @@ export default function NotesScreen() {
               disabled={away || !sure}
               onPress={() => {
                 setMenuOpen(false);
-                whoSees.change({ type: 'item', id: d.id }, sharing);
+                if (book.data) void whoSees(book.data, [{ type: 'item', id: d.id }], sharing);
               }}
             />
           ) : null}
@@ -192,7 +192,6 @@ export default function NotesScreen() {
           )}
         </Sheet>
       ) : null}
-      {whoSees.sheet}
       {d ? (
         <ChoiceSheet
           visible={versionsOpen}

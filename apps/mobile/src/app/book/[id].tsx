@@ -23,7 +23,7 @@ import {
 } from '@carrel/client';
 import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -244,13 +244,15 @@ export default function BookScreen() {
   const [files, setFiles] = useState<FilesAt | null>(null);
   const [ask, setAsk] = useState<AskSharing | null>(null);
   const away = useAway();
-  const whoSees = useWhoSees({
-    book,
-    // (Not over something else that they have opened since.)
-    onLastShared: (note) =>
+  const whoSees = useWhoSees();
+  // (Not over something else that they have opened since.)
+  const lastShared = useRef(snack.show);
+  useEffect(() => {
+    lastShared.current = (note) =>
       book && !sheet && !files && !ask
         ? setAsk({ books: [book], share: false, note })
-        : snack.show(note),
+        : snack.show(note);
+    return () => void (lastShared.current = snack.show);
   });
   const [, force] = useState(0);
   const [starting, setStarting] = useState(false);
@@ -769,13 +771,14 @@ export default function BookScreen() {
         onAt={setFiles}
         opens={[ebook?.id, audioEd?.id]}
         onOpen={openFile}
-        onSharing={(e, what) => whoSees.change({ type: 'file', id: e.id }, what)}
+        onSharing={(e, what) =>
+          void whoSees(book, [{ type: 'file', id: e.id }], what, (note) => lastShared.current(note))
+        }
         onLastShared={(note) => setAsk({ books: [book], share: false, note })}
       />
       <BookShelvesSheet book={book} visible={sheet === 'shelves'} onClose={() => setSheet(null)} />
 
       <SharingSheet ask={ask} onClose={() => setAsk(null)} />
-      {whoSees.sheet}
 
       <EditDetailsSheet
         key={edits}

@@ -4,6 +4,7 @@ import {
   editionProvenance,
   editionSharedLine,
   editionSharing,
+  keptPrivate,
   movedSharing,
   onlyYouLine,
   sharedLine,
@@ -14,7 +15,7 @@ import {
   shelvesFor,
   type Shelf,
 } from '@carrel/shared';
-import { shareAsShown } from '@carrel/client';
+import { shareAsShown, type Edition } from '@carrel/client';
 import { api } from '../src/lib/api';
 
 const Ishmael = { id: 'i', name: 'Ishmael' };
@@ -69,6 +70,14 @@ describe('what is said about a book and its files', () => {
     expect(movedSharing([emma], emma)).toBeUndefined();
     expect(onlyYouLine(1)).toBe('1 file only you see');
     expect(onlyYouLine(3)).toBe('3 files only you see');
+  });
+
+  test('after a merge, the files that others don’t see yet are those that came along unhidden', () => {
+    const file = (id: string, hidden = false) => ({ id, hidden }) as Edition;
+    const from = { editions: [file('a'), file('b', true), file('c')] };
+    const editions = [file('kept', true), file('a', true), file('b', true), file('c')];
+    expect(keptPrivate(from, { shared: true, editions })).toEqual([file('a', true)]);
+    expect(keptPrivate(from, { editions })).toEqual([]);
   });
 
   test('“Added by you” is only said of what one added to one’s own book', () => {

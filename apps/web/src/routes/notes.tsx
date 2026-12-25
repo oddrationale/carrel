@@ -96,7 +96,7 @@ function NotesView({
 }) {
   const [shown, setShown] = useState(!goesPast(item, book?.furthest));
   const [confirm, setConfirm] = useState(false);
-  const whoSees = useWhoSees(book);
+  const whoSees = useWhoSees();
   const sharing = book && derivedSharing(book, item);
   const SharingIcon = sharing && SHARING_ICON[sharing];
   const sure = useHowSure()(item.bookId, book ? [book, item] : [item]) === 'now';
@@ -140,7 +140,7 @@ function NotesView({
                     disabled={!sure}
                     onClick={() => (
                       close(),
-                      whoSees.change({ type: 'item', id: item.id }, sharing)
+                      void whoSees(book, [{ type: 'item', id: item.id }], sharing)
                     )}
                   >
                     <SharingIcon size={20} strokeWidth={1.75} />
@@ -265,7 +265,6 @@ function NotesView({
           deleted. {readByOthers && 'Others lose it too. '}This can’t be undone.
         </p>
       </Dialog>
-      {whoSees.dialog}
     </article>
   );
 }

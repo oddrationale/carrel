@@ -1,5 +1,6 @@
 import {
   ApiError,
+  canChangeEdition,
   CHOOSE_FILE,
   EDITION_SHARING,
   editionSeenBy,
@@ -259,8 +260,7 @@ export function BookFiles({
             }
           />
         ) : null}
-        {/* (Whoever may move a file may delete it.) */}
-        {moves.length && older ? (
+        {canChangeEdition(book, e) && older ? (
           <SheetAction
             icon="trash"
             label={older.label}
@@ -277,6 +277,7 @@ export function BookFiles({
             }}
           />
         ) : null}
+        {/* (Whoever may move a file may delete it.) */}
         {moves.length ? (
           <SheetAction
             icon="trash"

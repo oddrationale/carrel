@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { isLastShared, LAST_SHARED_LEAVES } from '@carrel/client';
 import {
+  canChangeEdition,
   CHOOSE_FILE,
   EDITION_SHARING,
   editionAddedLine,
@@ -347,12 +348,12 @@ export function BookFiles({
             Remove default
           </Action>
         )}
-        {/* (Whoever may move a file may delete it.) */}
-        {moves.length > 0 && older && (
+        {canChangeEdition(book, e) && older && (
           <Action icon={Trash2} onClick={() => go('older')}>
             {older.label}
           </Action>
         )}
+        {/* (Whoever may move a file may delete it.) */}
         {moves.length > 0 && (
           <Action icon={Trash2} danger onClick={() => go('delete')}>
             Delete…

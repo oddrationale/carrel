@@ -21,6 +21,7 @@ import {
   type ImportResult,
 } from './import.js';
 import { repairAudioDetails } from './repair-details.js';
+import { startPdfReading } from './pdf-reading.js';
 import { splitLongNarrations } from './audiobook-parts.js';
 import { BACKUP_QUEUE, failInterrupted, runBackup, scheduledBackup } from '../services/backups.js';
 import { emptyOldTrash } from '../services/trash.js';
@@ -398,6 +399,7 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
   );
 
   const stopMover = startBucketMover(asSystem(app, 'storage'));
+  const pdfs = startPdfReading(asSystem(app, 'jobs'));
   const watcher = new SourceWatcher(asSystem(app, 'scan'));
   await watcher.sync();
   const syncTimer = setInterval(() => {
@@ -410,8 +412,9 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
   const unsubscribe = hub.subscribe(
     () => true,
     (msg) => {
-      if (msg.type === 'library' && msg.data.reason === 'sources')
-        void watcher.sync().catch(() => {});
+      if (msg.type !== 'library') return;
+      if (msg.data.reason === 'sources') void watcher.sync().catch(() => {});
+      if (msg.data.reason === 'imported' || msg.data.reason === 'edition_added') pdfs.now();
     },
   );
   log.info('worker ready', {
@@ -426,6 +429,7 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
     await uncountRunningJobs(asSystem(app, 'jobs')).catch(() => {});
     await forgetTries(app).catch(() => {});
     stopMover();
+    pdfs.stop();
     clearInterval(syncTimer);
     unsubscribe();
     await watcher.close();

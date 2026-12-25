@@ -28,6 +28,7 @@ const request = Buffer.concat(chunks).toString('utf8');
 async function read(): Promise<unknown> {
   const [kind, file, zip] = JSON.parse(request) as [ParseKind, string, ZipLimits | null];
   if (kind === 'pdf') return (await import('./pdf.js')).parsePdf(file);
+  if (kind === 'pdfText') return (await import('./pdf-text.js')).parsePdfText(file);
   const limits = zip ?? undefined;
   return kind === 'epub' ? parseEpub(file, limits) : epubStructure(file, limits);
 }

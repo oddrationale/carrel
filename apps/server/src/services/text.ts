@@ -2,12 +2,14 @@
  * Reading a book as text, sized for an agent: its chapters, then a chapter's paragraphs a page at a
  * time. Works on the text index (`text_segments`): an ebook's paragraphs, or the lines of an
  * audiobook's transcript. A chapter is a run of paragraphs with the same chapter label, in book order.
+ * In a PDF each page is a document (`#page=12`), and one that names no chapters has groups of pages instead.
  */
 import type { CardSource, Edition } from '@carrel/shared';
 import type { AppCtx, PersonCtx } from './context.js';
 import { editionInLibrary } from './access.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { inQuotes } from '../lib/names.js';
+import { isPagesLabel } from '../lib/pdf-pages.js';
 import {
   choosePreferred,
   editionFromRow,
@@ -23,7 +25,7 @@ export interface TextChapter {
   href: string;
   paragraphs: number;
   characters: number;
-  /** Where it starts and ends, 0..1 of the edition's text */
+  /** Where it starts and ends, 0..1 of the edition's text, or of a PDF's pages: as a place in it is saved */
   start: number;
   end: number;
   /** Transcripts: when it starts in the audio */
@@ -48,10 +50,11 @@ const numbered = (ctx: PersonCtx, editionId: string) => ctx.sql`
   from (
     select s.*, (sum(brk) over (order by spine_index, para rows unbounded preceding))::int as chapter
     from (
-      select id, spine_index, spine_href, para, chapter_label, text, start_ms, length(text) as len,
+      select s.id, spine_index, spine_href, para, chapter_label, text, start_ms, length(text) as len,
+        case when e.format = 'pdf' then spine_index::float8 / greatest(e.page_count, 1) end as at_page,
         case when lag(chapter_label) over (order by spine_index, para) is distinct from chapter_label then 1 else 0 end as brk
-      from text_segments where edition_id = ${editionId}::uuid
-        and exists (select 1 from editions e where e.id = ${editionId}::uuid and ${editionInLibrary(ctx, 'e')})
+      from text_segments s join editions e on e.id = s.edition_id
+      where e.id = ${editionId}::uuid and ${editionInLibrary(ctx, 'e')}
     ) s
   ) g`;
 
@@ -64,16 +67,18 @@ export async function textChapters(ctx: PersonCtx, editionId: string): Promise<T
       paragraphs: number;
       characters: number;
       start_ms: number | null;
+      at_page: number | null;
     }[]
   >`
     with p as (${numbered(ctx, editionId)})
     select chapter, min(chapter_label) as label, (array_agg(spine_href order by n))[1] as href,
-      count(*)::int as paragraphs, sum(len)::int as characters, min(start_ms) as start_ms
+      count(*)::int as paragraphs, sum(len)::int as characters, min(start_ms) as start_ms,
+      min(at_page) as at_page
     from p group by chapter order by chapter`;
   const total = rows.reduce((n, r) => n + r.characters, 0) || 1;
   let at = 0;
-  return rows.map((r) => {
-    const start = at / total;
+  return rows.map((r, i) => {
+    const start = r.at_page ?? at / total;
     at += r.characters;
     return {
       index: r.chapter,
@@ -82,7 +87,7 @@ export async function textChapters(ctx: PersonCtx, editionId: string): Promise<T
       paragraphs: r.paragraphs,
       characters: r.characters,
       start,
-      end: at / total,
+      end: r.at_page === null ? at / total : (rows[i + 1]?.at_page ?? 1),
       ...(r.start_ms != null ? { startMs: Number(r.start_ms) } : {}),
     };
   });
@@ -138,7 +143,7 @@ export async function readableEdition(
   if (editionId) {
     const e = editions.find((x) => x.id === editionId);
     if (!e) throw notFound('That edition isn’t part of this book.');
-    if (!withText.has(e.id)) throw badRequest(noText(e), 'no_text');
+    if (!withText.has(e.id)) throw badRequest(await noText(ctx, e), 'no_text');
     return e;
   }
   const preferred = choosePreferred(editions);
@@ -153,19 +158,45 @@ export async function readableEdition(
   );
   const pick =
     picked ?? choose(editionsThatCount(editions)) ?? choose(editions.filter(inViewersBook));
-  if (!pick)
-    throw badRequest(
-      'This book has no text to read here: no EPUB, and no transcript of its audiobook. ' +
-        'Its files can be downloaded with get_download_links.',
-      'no_text',
-    );
-  return pick;
+  if (pick) return pick;
+  const pdf = editions.find((e) => e.format === 'pdf' && inViewersBook(e));
+  throw badRequest(
+    pdf
+      ? await noText(ctx, pdf)
+      : 'This book has no text to read here: no EPUB or PDF, and no transcript of its audiobook. ' +
+          'Its files can be downloaded with get_download_links.',
+    'no_text',
+  );
 }
 
-const noText = (e: Edition) =>
-  e.kind === 'audiobook'
-    ? 'This audiobook has no transcript, so there is no text to read.'
-    : `Carrel can’t read the text of this ${e.format.toUpperCase()} edition. Download the file instead.`;
+/** Notes why PDFs have no text, by edition, so that they aren't read again: a row of `settings`. */
+export const NO_PDF_TEXT = 'pdfsWithoutText';
+
+const LINKS = 'get_download_links gives links to the file.';
+const WHY_NO_PDF_TEXT = {
+  no_text:
+    'This PDF has no text in it that Carrel can read. Its pages are probably pictures, as in a scan. ' +
+    `The user can read it in the app, and ${LINKS} If you can look at pages as pictures, you can read it from there.`,
+  locked: `This PDF is locked with a password, so Carrel can’t read its text or open it. ${LINKS}`,
+  too_big: `This PDF is too big for Carrel to read its text. The user can open it in the app, and ${LINKS}`,
+  damaged: `This PDF is damaged, and Carrel can’t read its text. ${LINKS}`,
+};
+export type NoPdfText = keyof typeof WHY_NO_PDF_TEXT;
+
+async function noText(ctx: PersonCtx, e: Edition): Promise<string> {
+  if (e.kind === 'audiobook')
+    return 'This audiobook has no transcript, so there is no text to read.';
+  if (e.format !== 'pdf')
+    return `Carrel can’t read the text of this ${e.format.toUpperCase()} edition. Download the file instead.`;
+  const [note] = await ctx.sql<{ why: NoPdfText | null }[]>`
+    select value->>${e.id} as why from settings where key = ${NO_PDF_TEXT}`;
+  return note?.why
+    ? WHY_NO_PDF_TEXT[note.why]
+    : `Carrel hasn’t read the text of this PDF yet. It does so in the background, usually within minutes of a PDF being added. Try again a little later. Meanwhile, ${LINKS}`;
+}
+
+/** A PDF without a contents list: its "chapters" are only groups of pages. */
+export const onlyPages = (chapters: TextChapter[]) => chapters.every((c) => isPagesLabel(c.label));
 
 /** Find a chapter by number, or by label ("Chapter 3", case and spacing ignored). */
 export function findChapter(chapters: TextChapter[], which: number | string): TextChapter {
@@ -252,7 +283,7 @@ export async function locateHits(
   >`
     with p as (${numbered(ctx, editionId)}),
     c as (select spine_href, para, chapter, n, text,
-            (sum(len) over (order by spine_index, para) - len)::float8 / greatest(sum(len) over (), 1) as at
+            coalesce(at_page, (sum(len) over (order by spine_index, para) - len)::float8 / greatest(sum(len) over (), 1)) as at
           from p)
     select * from c where para = any(${hits.map((h) => h.para)}::int[])
       and spine_href = any(${[...new Set(hits.map((h) => h.href))]}::text[])`;

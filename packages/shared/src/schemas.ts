@@ -409,7 +409,9 @@ export const Passage = z.object({
   bookId: z.string(),
   bookTitle: z.string(),
   editionId: z.string(),
+  /** In a PDF with the page: "Coming home · Page 12", or "Page 12" when it has no list of chapters */
   chapterLabel: z.string(),
+  /** In a PDF `#page=12` */
   href: z.string(),
   /** HTML-escaped text with <mark>…</mark> around hits */
   snippet: z.string(),
@@ -1144,7 +1146,10 @@ export const SearchQuery = z.object({
   offset: z.coerce.number().int().min(0).optional(),
   /** Zero-based offset into passage books, in preview order then by hit count. */
   passageBooksOffset: z.coerce.number().int().min(0).optional(),
-  /** Addition: "true" also returns transcript passages (they carry `audioMs`). */
+  /**
+   * Addition: "true" also returns transcript passages (they carry `audioMs`). Inside one book (`bookId`), a PDF's
+   * passages come only with it too: without, it is an app that asks for the EPUB that is open.
+   */
   transcripts: z.enum(['true', 'false']).optional(),
   /** Addition (level 19): only one's own books, or only shared ones, as for `GET /books`. */
   whose: BooksOf.optional(),
@@ -1518,7 +1523,7 @@ export const EditionWorkFile = z.object({
   narrators: z.array(z.string()),
   language: z.string().optional(),
   extent: EditionExtent.optional(),
-  /** Ebooks: every paragraph in reading order. */
+  /** EPUBs: every paragraph in reading order. */
   paragraphs: z
     .array(
       z.object({

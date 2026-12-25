@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Bookmark, BookmarkList, type PutBookmarkRequest } from '@carrel/shared';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vite-plus/test';
-import { runMigrations } from '../src/db/index.js';
 import {
   app,
   asOwner,
@@ -18,6 +17,8 @@ import {
   stopWorld,
   use,
 } from './access-world.js';
+import { oldServer } from './database.js';
+import { fillOldLibrary, OLD } from './old-library.js';
 
 beforeAll(() => startWorld('bookmarks'));
 beforeEach(reset);
@@ -263,20 +264,38 @@ it('lets a Read only agent read its person’s bookmarks and refuses writes even
   await error(await del(id, owner.id, owner.writeToken), 403, 'forbidden');
 });
 
-it('undoes and reapplies the migration without changing the existing library', async () => {
-  await saved(randomUUID());
-  const editions = await ctx.sql`select * from editions order by id`;
-  const migrations = () => ctx.sql`select * from drizzle.__drizzle_migrations order by created_at`;
-  const before = await migrations();
-  const undo = readFileSync(new URL('../drizzle/undo/0025.sql', import.meta.url), 'utf8');
-  try {
-    await ctx.sql.unsafe(undo);
-    expect(await ctx.sql`select to_regclass('marks') as table`).toEqual([{ table: null }]);
-    expect(await migrations()).toEqual(before.slice(0, -1));
-    expect(await ctx.sql`select * from editions order by id`).toEqual(editions);
-  } finally {
-    await runMigrations(ctx.config.databaseUrl, ctx.config.migrationsDir);
+it('rejects oversized bookmark locators', async () => {
+  const id = randomUUID();
+  const data = body();
+  const oversized = 'a'.repeat(10_001);
+  for (const field of ['cfi', 'href', 'editionId']) {
+    const locator = { ...data.locator, [field]: oversized };
+    await error(await put(id, { ...data, locator }), 400, 'invalid_request');
   }
   expect(await items()).toEqual([]);
-  expect((await migrations()).map((r) => r.hash)).toEqual(before.map((r) => r.hash));
+});
+
+it('undoes and reapplies migration 0025 without changing the existing library', async () => {
+  const old = oldServer('bookmarks_undo');
+  try {
+    const { sql } = await old.at(13);
+    await fillOldLibrary(sql);
+    await old.to(25);
+    await sql`
+      insert into marks (id, user_id, edition_id, locator, fraction, label, created_at, changed_at)
+      values (${randomUUID()}, ${OLD.first}, ${OLD.ebook}, '{}', 0, 'First page', now(), now())`;
+    const editions = await sql`select * from editions order by id`;
+    const migrations = () => sql`select hash from drizzle.__drizzle_migrations order by created_at`;
+    const before = await migrations();
+    const undo = readFileSync(new URL('../drizzle/undo/0025.sql', import.meta.url), 'utf8');
+    await sql.unsafe(undo);
+    expect(await sql`select to_regclass('marks') as table`).toEqual([{ table: null }]);
+    expect(await migrations()).toEqual(before.slice(0, -1));
+    expect(await sql`select * from editions order by id`).toEqual(editions);
+    await old.to(25);
+    expect(await sql`select * from marks`).toEqual([]);
+    expect(await migrations()).toEqual(before);
+  } finally {
+    await old.close();
+  }
 });

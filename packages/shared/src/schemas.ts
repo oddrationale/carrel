@@ -1174,7 +1174,11 @@ export const PutProgressRequest = z.object({
 export const Bookmark = z.object({
   id: z.uuid(),
   editionId: z.uuid(),
-  locator: Locator,
+  locator: Locator.extend({
+    editionId: z.uuid(),
+    cfi: z.string().max(10_000).optional(),
+    href: z.string().max(10_000).optional(),
+  }),
   fraction: z.number().min(0).max(1),
   label: z.string().max(500),
   name: z.string().max(500).nullable(),

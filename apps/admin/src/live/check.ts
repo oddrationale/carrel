@@ -14,7 +14,13 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createClient, type BookDetail, type CarrelClient } from '@carrel/client';
+import {
+  bookSeenBy,
+  createClient,
+  editionSeenBy,
+  type BookDetail,
+  type CarrelClient,
+} from '@carrel/client';
 import { chromium, type Browser } from 'playwright-core';
 import { ConfigError, loadConfig, type AdminConfig } from '../config.js';
 import { fileSessionStore } from '../session.js';
@@ -207,7 +213,14 @@ export async function checkLive(config: AdminConfig, opts: CheckOptions): Promis
     const newPages = apiLevel >= LIBRARIES_API_LEVEL;
     if (shown) {
       const whoSees = newPages && (home.hasOtherPeople !== false || !!shown.shared);
-      job('book page', (page) => bookPage(page, base, shown.id, shown.title, whoSees), shown);
+      const differ = shown.editions.filter(
+        (e) => editionSeenBy(shown, e).who !== bookSeenBy(shown).who,
+      ).length;
+      job(
+        'book page',
+        (page) => bookPage(page, base, shown.id, shown.title, whoSees ? differ : undefined),
+        shown,
+      );
     } else add('skip', 'book page', 'the library is empty');
     if (!newPages) {
       add('skip', 'libraries', 'this version of Carrel doesn’t tell them apart');

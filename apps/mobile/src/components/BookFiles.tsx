@@ -39,7 +39,7 @@ import { NEEDS_CONNECTION } from './LibraryNote';
 import { Sheet } from './Sheet';
 import { SheetAction } from './SheetAction';
 import { Text } from './Text';
-import { addedLine, WhoSees } from './WhoSees';
+import { WhoSees } from './WhoSees';
 
 /** All of a book's files, one file's actions, or where to move it. */
 export type FilesAt = { id?: string; moving?: boolean };
@@ -120,39 +120,47 @@ export function BookFiles({
     );
   };
 
-  const remove = async (e: Edition) => {
+  /** Deletes a file, or only the older audio of one. */
+  const remove = async (e: Edition, older?: ReturnType<typeof olderAudio>) => {
     close();
     // What goes with it, the notes made for it included, and who loses them, is the server's to say.
     let asked: PreviewResponse | undefined;
     try {
-      asked = await client.previewChange({ operation: 'deleteEdition', input: { id: e.id } });
+      asked = await client.previewChange({
+        operation: older ? 'deleteReplacedAudio' : 'deleteEdition',
+        input: { id: e.id },
+      });
     } catch (err) {
       // (A server from before it could say: asked in the app's own words.)
       if (!(err instanceof ApiError && err.code === 'server_too_old'))
         return snack.show(message(err));
     }
     askAbout(
-      `Delete this ${e.kind}?`,
+      older?.title ?? `Delete this ${e.kind}?`,
       asked
         ? effectWords(asked.effects).paragraphs.join('\n\n')
-        : `“${nameOf(e)}”, your place in it and its read-along are deleted.${
-            seenByOthers(e) ? ' Everyone else loses it too.' : ''
-          } This can’t be undone.`,
+        : (older?.text ??
+            `“${nameOf(e)}”, your place in it and its read-along are deleted.${
+              seenByOthers(e) ? ' Everyone else loses it too.' : ''
+            } This can’t be undone.`),
       'Delete',
       true,
       () =>
         void run(
           async () => {
-            await client.removeEdition(e.id, asked?.mark).catch((err: unknown) => {
+            await (older ? client.removeReplacedAudio : client.removeEdition)(
+              e.id,
+              asked?.mark,
+            ).catch((err: unknown) => {
               if (err instanceof ApiError && err.code === 'changed')
                 throw new Error(
                   'This changed while it was open. Nothing was deleted. Check it again.',
                 );
               throw err;
             });
-            if (playing(e)) await stopPlayback();
+            if (!older && playing(e)) await stopPlayback();
           },
-          `Deleted ${nameOf(e)}.`,
+          older?.done ?? `Deleted ${nameOf(e)}.`,
         ),
     );
   };
@@ -215,7 +223,7 @@ export function BookFiles({
         visible
         onClose={close}
         title={nameOf(e)}
-        note={away ? NEEDS_CONNECTION : fileDetails(book, e)}
+        note={away ? NEEDS_CONNECTION : fileDetails(book, e, sure === 'now')}
         scroll
       >
         <View className="px-6 pb-3">
@@ -265,16 +273,7 @@ export function BookFiles({
             icon="trash"
             label={older.label}
             disabled={away}
-            onPress={() => {
-              close();
-              askAbout(
-                older.title,
-                older.text,
-                'Delete',
-                true,
-                () => void run(() => client.removeReplacedAudio(e.id), older.done),
-              );
-            }}
+            onPress={() => void remove(e, older)}
           />
         ) : null}
         {/* (Whoever may move a file may delete it.) */}
@@ -333,7 +332,7 @@ export function BookFiles({
                   <View className="min-w-0 flex-1">
                     <Text variant="body-strong">{nameOf(f)}</Text>
                     <Text variant="caption" muted>
-                      {[fileLine(book, f), addedLine(book, f, sure)].filter(Boolean).join('\n')}
+                      {fileLine(book, f, sure === 'now')}
                     </Text>
                     <WhoSees book={book} seen={editionSeenBy(book, f)} />
                   </View>

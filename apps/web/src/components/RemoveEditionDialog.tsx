@@ -6,9 +6,12 @@ import { AgreeButton } from './AgreeButton';
 import { Dialog } from './Dialog';
 import { Spinner } from './ui';
 
-export const removalPreview = (editionId: string | undefined) => ({
-  queryKey: ['preview', 'deleteEdition', editionId],
-  queryFn: () => api.previewChange({ operation: 'deleteEdition', input: { id: editionId! } }),
+export const removalPreview = (
+  editionId: string | undefined,
+  operation: 'deleteEdition' | 'deleteReplacedAudio' = 'deleteEdition',
+) => ({
+  queryKey: ['preview', operation, editionId],
+  queryFn: () => api.previewChange({ operation, input: { id: editionId! } }),
   enabled: !!editionId,
   retry: false,
   // Ask again each time: it says how things are now.
@@ -22,11 +25,12 @@ export const removalError = (error: unknown) =>
     : errorMessage(error);
 
 /**
- * Asks before a file is deleted for good. What goes with it, and who else loses it, is the server's to say
- * (`POST /preview`), in the same words that agents get.
+ * Asks before a file is deleted for good, or only its older audio. What goes with it, and who else loses it, is the
+ * server's to say (`POST /preview`), in the same words that agents get.
  */
 export function RemoveEditionDialog({
   editionId,
+  olderAudio,
   title,
   children,
   unavailable,
@@ -37,8 +41,9 @@ export function RemoveEditionDialog({
   onStopSharing,
 }: {
   editionId: string | undefined;
+  /** Only the audio that newer audio replaced goes. */
+  olderAudio?: boolean;
   title: string;
-
   /** Said under what is lost */
   children?: ReactNode;
   /** Why there is nothing to remove, in place of the question */
@@ -51,7 +56,12 @@ export function RemoveEditionDialog({
   /** Offered when the file is the only one others can open in a shared book, which stays while it is shared */
   onStopSharing?: () => void;
 }) {
-  const preview = useQuery(removalPreview(unavailable ? undefined : editionId));
+  const preview = useQuery(
+    removalPreview(
+      unavailable ? undefined : editionId,
+      olderAudio ? 'deleteReplacedAudio' : 'deleteEdition',
+    ),
+  );
   const words = preview.data && effectWords(preview.data.effects);
   return (
     <Dialog

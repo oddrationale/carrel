@@ -127,25 +127,35 @@ export async function bookPage(
   base: string,
   bookId: string,
   title: string,
-  /** Whether each file has to say who sees it: when there is someone else, or the book is shared. */
-  whoSees = false,
+  /**
+   * Of the book's files, how many others see than see the book, when it has to say who sees what: when there is
+   * someone else, or the book is shared.
+   */
+  differ?: number,
 ) {
   await page.goto(`${base}/books/${bookId}`);
   await page.getByRole('heading', { level: 1, name: title, exact: true }).waitFor();
   await page.getByTestId('read-btn').or(page.getByTestId('listen-btn')).first().waitFor();
-  if (!whoSees) return 'title and buttons show';
+  if (differ === undefined) return 'title and buttons show';
   const files = page.getByTestId('edition-row');
-  // (In 0.20 and before they were on the page itself.)
+  // (In 0.20 and before they were on the page itself, and each said who sees it.)
   const door = page.getByTestId('open-files').first();
   await door.or(files.first()).first().waitFor();
-  if (await door.count()) await door.click();
+  const old = !(await door.count());
+  if (!old) {
+    await page.getByTestId('book-sharing').waitFor();
+    await door.click();
+  }
+  await files.first().waitFor();
+  const all = await files.count();
   const said = files.filter({ has: page.getByTestId('seen-by') });
-  await said.first().waitFor();
-  const [all, labelled] = [await files.count(), await said.count()];
-  must(labelled === all, `${all - labelled} of ${all} files don’t say who sees them.`);
+  const due = old ? all : differ;
+  if (due) await said.first().waitFor();
+  const labelled = await said.count();
+  must(labelled === due, `${labelled} of ${all} files say who sees them, not ${due}.`);
   // For the screenshot.
   await files.first().scrollIntoViewIfNeeded();
-  return `title and buttons show, and who sees each of ${all} files`;
+  return `title and buttons show, and who sees its files (${labelled} of ${all} say so)`;
 }
 
 /** The two libraries in the sidebar, a shelf of each, and the Select button, which only this page knows about. */

@@ -218,29 +218,31 @@ async function moreFor(page: Page, name: string | RegExp = /^More for/) {
   await (await openFiles(page)).getByRole('button', { name }).last().click();
 }
 
-test('each file and study item says who sees it, and is listed once', async () => {
+test('a file or study item says who sees it only where that isn’t who sees the book', async () => {
   const { page, close } = await open(`/books/${id(10)}`);
   try {
     const study = page.getByRole('region', { name: 'Study' });
     const seen = async (row: ReturnType<typeof page.getByTestId>) =>
-      (await row.getByTestId('seen-by').innerText()).replace('Seen by:', '').trim();
+      (await row.getByTestId('seen-by').allInnerTexts()).map((t) =>
+        t.replace('Seen by:', '').trim(),
+      );
 
+    await page.getByText('Shared by you').waitFor();
+    // Notes are the maker's alone, also on a shared book.
+    await study.getByRole('link', { name: /Made-up guide.*Only you/ }).waitFor();
     const opened = page.getByTestId('open-files');
-    await opened.last().getByTestId('seen-by').waitFor();
     expect(await opened.count()).toBe(2);
-    expect(await seen(opened.first())).toBe('Everyone');
+    expect(await seen(opened)).toEqual([]);
     // The companion is under Study only.
     expect(await page.getByText('Made-up maps').count()).toBe(1);
-    expect(await seen(study.getByTestId('companion-row'))).toBe('Everyone');
-    // Notes are the maker's alone, also on a shared book.
-    expect(await seen(study.getByRole('link', { name: /Made-up guide/ }))).toBe('Only you');
+    expect(await seen(study.getByTestId('companion-row'))).toEqual([]);
     const files = await openFiles(page);
     const rows = files.getByTestId('edition-row');
     expect(await rows.count()).toBe(4);
-    expect(await seen(files.getByRole('group', { name: 'Ebook' }))).toBe('Everyone');
-    expect(await seen(rows.filter({ hasText: 'Added by Sam' }))).toBe('Everyone');
-    expect(await seen(rows.filter({ hasText: 'Added by Lee' }))).toBe('You and Lee');
-    expect(await seen(files.getByRole('group', { name: 'Study' }))).toBe('Everyone');
+    expect(await seen(rows)).toEqual(['You and Lee']);
+    // Whose it is stands with the rest.
+    await rows.getByText('Added by Lee · Hidden by you · 1.9 MB').waitFor();
+    await rows.getByText('Added by Sam · 1.9 MB').waitFor();
   } finally {
     await close();
   }
@@ -251,8 +253,7 @@ test('on a private book everything is one’s own, and with nobody else nothing 
   const { page, close } = await open(`/books/${id(10)}`, { shown: mine });
   try {
     await page.getByTestId('book-sharing').getByText('Only you').waitFor();
-    const row = page.getByTestId('open-files');
-    expect(await row.getByTestId('seen-by').innerText()).toContain('Only you');
+    expect(await page.getByTestId('seen-by').count()).toBe(0);
   } finally {
     await close();
   }
@@ -395,6 +396,44 @@ test('a second copy is removed by name, with the mark of what was agreed to', as
     'mark-1',
     'mark-1',
   ]);
+}, 30_000);
+
+test('older audio is deleted with the mark of what was agreed to, and asked again if it changed', async () => {
+  const old = (n: number) => ({ id: id(n), name: `old-${n}.mp3`, sizeBytes: 1_000_000 });
+  const { page, sent, close } = await open(`/books/${id(10)}`, {
+    shown: { ...book, editions: [edition(43, { ...audio, replacedFiles: [old(80)] })] },
+    deletes: ['changed'],
+  });
+  try {
+    const goes = [old(80)];
+    await page.route('**/api/v1/preview', (r) => {
+      sent.push({ method: 'POST', path: '/api/v1/preview', body: null, agreed: undefined });
+      return answer(r, {
+        json: {
+          ask: true,
+          mark: `mark-${goes.length}`,
+          effects: { ...effects, operation: 'deleteReplacedAudio', files: [...goes] },
+        },
+      });
+    });
+    await moreFor(page);
+    await page.getByRole('button', { name: /^Delete older audio/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Delete the older audio?' });
+    await dialog.getByText(/^1 older audio file/).waitFor();
+    // A chapter gets new audio while the question is open.
+    goes.push(old(81));
+    const remove = dialog.getByRole('button', { name: 'Delete', exact: true });
+    await remove.click();
+    await dialog.getByText(/Nothing was deleted/).waitFor();
+    await dialog.getByText(/^2 older audio files/).waitFor();
+    await remove.click();
+    await page.getByText('Deleted the older audio.').waitFor();
+  } finally {
+    await close();
+  }
+  const gone = sent.filter((s) => s.method === 'DELETE');
+  expect(gone.map((s) => s.agreed)).toEqual(['mark-1', 'mark-2']);
+  expect(gone[0]!.path).toMatch(new RegExp(`/editions/${id(43)}/replaced$`));
 }, 30_000);
 
 test('a copy that someone else removed first is said calmly', async () => {
@@ -946,7 +985,7 @@ test('what others shared is listed under Study with whose it is', async () => {
   try {
     const rows = page.getByTestId('derived-row');
     await rows.nth(1).waitFor();
-    expect(await rows.nth(0).innerText()).toContain('Everyone');
+    expect(await rows.nth(0).innerText()).not.toContain('Only you');
     expect(await rows.nth(1).innerText()).toContain('Shared by Sam');
   } finally {
     await close();
@@ -1071,7 +1110,7 @@ test('a shared guide whose newest version is a PDF keeps its row, and opens or d
     const rows = page.getByTestId('derived-row');
     await rows.nth(1).waitFor();
     expect(await rows.nth(0).innerText()).toContain('PDF');
-    expect(await rows.nth(0).innerText()).toContain('Everyone');
+    expect(await rows.nth(0).innerText()).not.toContain('Only you');
     expect(await rows.nth(1).innerText()).toContain('Shared by Sam');
     await page.route('**/api/v1/derived/**', (r) =>
       answer(r, { json: guide({ format: 'pdf', body: undefined, shared: true }) }),
@@ -1155,7 +1194,8 @@ test('after a change whose answer got lost, nothing says who sees the book until
       .click();
     expect(await change.isDisabled()).toBe(true);
     reached.go();
-    await saying(page.getByRole('dialog').getByTestId('seen-by'), 'Everyone').waitFor();
+    // The same as the book, which says so.
+    await seen.waitFor({ state: 'detached' });
     await page.getByText('Shared by you').waitFor();
     expect(await change.isEnabled()).toBe(true);
   } finally {
@@ -1213,7 +1253,7 @@ test('what is changed elsewhere, or can have been, is asked again, and until the
     }, id(10));
     await saying(seen, 'Only you, when last checked').waitFor();
     reached.go();
-    await saying(seen, 'Everyone').waitFor();
+    await seen.waitFor({ state: 'detached' });
 
     // It is hidden again, and nothing is heard of that.
     reached = later();
@@ -1223,7 +1263,7 @@ test('what is changed elsewhere, or can have been, is asked again, and until the
       stream.onerror();
       Object.assign(window, { stream: null });
     });
-    await saying(seen, 'Everyone, when last checked').waitFor();
+    await page.getByText('Shared by you, when last checked').waitFor();
     await page.waitForFunction(() => (window as any).stream);
     await page.evaluate(() => (window as any).stream.onopen());
     reached.go();
@@ -1272,7 +1312,7 @@ test('what is changed elsewhere while the page is first loaded is asked for once
     await saying(seen, 'Only you, when last checked').waitFor();
     await vi.waitFor(() => expect(asked).toBe(2));
     answers[1]!.go();
-    await saying(seen, 'Everyone').waitFor();
+    await seen.waitFor({ state: 'detached' });
     await page.getByTestId('edition-row').last().getByRole('button', { name: /^More/ }).click();
     expect(await page.getByTestId('change-who-sees').isEnabled()).toBe(true);
     await page.waitForLoadState('networkidle');

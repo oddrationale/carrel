@@ -3,6 +3,7 @@ import {
   derivedKindLabel,
   derivedSeenBy,
   editionSeenBy,
+  editionName,
   fileLabel,
   inWords,
   isAiMade,
@@ -59,7 +60,7 @@ import { SharingSheet, type AskSharing } from '@/components/SharingSheet';
 import { BookShelvesSheet } from '@/components/ShelfSheets';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
-import { useSaysWhoSees, WhoSees } from '@/components/WhoSees';
+import { useSaysWhoSees, useSeenLine, WhoSees } from '@/components/WhoSees';
 import { useWhoSees } from '@/components/WhoSeesSheet';
 import { authorLine, bytes, hoursMinutes, minutesLeft, percent } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
@@ -108,11 +109,11 @@ function FormatRow({
 }) {
   const { colors } = useTheme();
   const what = kind === 'ebook' ? 'Ebook' : 'Audiobook';
-  const says = useSaysWhoSees();
+  const who = useSeenLine({ book, seen });
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${what}, ${name}. ${caption}${says(book) ? `. Seen by: ${seen.label}` : ''}`}
+      accessibilityLabel={`${what}, ${name}. ${caption}${who ? `. Seen by: ${who.label}` : ''}`}
       accessibilityHint="Shows the files"
       onPress={onPress}
       android_ripple={{ color: colors['surface-2'] }}
@@ -558,7 +559,7 @@ export default function BookScreen() {
             <FormatRow
               book={book}
               kind="ebook"
-              name={fileLabel(ebook ?? ebooks[0]!, own)}
+              name={editionName(ebook ?? ebooks[0]!)}
               caption={readCaption}
               fraction={ebook?.progress?.fraction}
               seen={editionSeenBy(book, ebook ?? ebooks[0]!)}
@@ -569,7 +570,7 @@ export default function BookScreen() {
             <FormatRow
               book={book}
               kind="audiobook"
-              name={fileLabel(audioEd, own)}
+              name={editionName(audioEd)}
               caption={listenCaption}
               fraction={listenFraction}
               playing={playing}

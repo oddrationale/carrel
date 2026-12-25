@@ -10,6 +10,7 @@ import {
   splitEditions,
 } from './format.js';
 import type { BookDetail, Edition } from './schemas.js';
+import { editionAddedLine } from './sharing.js';
 
 /** A book's files, the same in both apps: which one opens, how they are listed, and where each can go. */
 
@@ -62,10 +63,14 @@ export function fileLabel(e: Edition, all: Edition[]): string {
 const line = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' · ');
 const sizeOf = (e: Edition) => (e.durationMs ? hoursMinutes(e.durationMs) : fileSize(e.sizeBytes));
 
-/** Under a file's name in the list of files. */
-export const fileLine = (book: BookDetail, e: Edition): string =>
+/**
+ * Under a file's name in the list of files. That someone hid it is only said when it is `sure` how it is now. (Who
+ * sees it stands under that.)
+ */
+export const fileLine = (book: BookDetail, e: Edition, sure: boolean): string =>
   line(
     extentLabel(e),
+    editionAddedLine(book, sure ? e : { ...e, hidden: undefined, hiddenByOwner: undefined }),
     editionProvenance(book, e),
     sizeOf(e),
     !openable(e) && 'Can’t be opened in Carrel',
@@ -83,9 +88,9 @@ export const studyLine = (e: Edition): string =>
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** All else there is to say of one file, where its actions are. */
-export const fileDetails = (book: BookDetail, e: Edition): string =>
+export const fileDetails = (book: BookDetail, e: Edition, sure: boolean): string =>
   line(
-    fileLine(book, e),
+    fileLine(book, e, sure),
     e.files.length > 1 ? count(e.files.length, 'file') : e.files[0]?.name,
     !!e.durationMs && fileSize(e.sizeBytes),
     !!e.pageCount && count(e.pageCount, 'page'),
@@ -109,7 +114,10 @@ export function fileMoves(book: BookDetail, e: Edition): FileMove[] {
   return moves;
 }
 
-/** The older audio that a newer version of the audiobook replaced, and deleting it. Nothing when there is none. */
+/**
+ * The older audio that a newer version of the audiobook replaced, and deleting it. Nothing when there is none.
+ * (`title` and `text` are for a server that can't say itself what goes.)
+ */
 export function olderAudio(e: Edition) {
   const old = e.replacedFiles ?? [];
   if (!old.length) return undefined;

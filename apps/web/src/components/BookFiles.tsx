@@ -6,7 +6,6 @@ import {
   canChangeEdition,
   CHOOSE_FILE,
   EDITION_SHARING,
-  editionAddedLine,
   editionSeenBy,
   editionSharing,
   fileDetails,
@@ -111,12 +110,14 @@ export function BookFiles({
     onSettled: () => void refresh(),
   });
   const remove = useMutation({
-    mutationFn: ({ e, mark }: { e: Edition; mark: string }) => api.removeEdition(e.id, mark),
-    onSuccess: (_r, { e }) => {
-      if (audio.getSnapshot().editionId === e.id) audio.close();
+    mutationFn: async ({ e, mark, older }: { e: Edition; mark: string; older?: string }) => {
+      await (older ? api.removeReplacedAudio : api.removeEdition)(e.id, mark);
+    },
+    onSuccess: (_r, { e, older }) => {
+      if (!older && audio.getSnapshot().editionId === e.id) audio.close();
       onClose();
       void refresh();
-      say(`Deleted ${fileLabel(e, book.editions)}.`);
+      say(older ?? `Deleted ${fileLabel(e, book.editions)}.`);
     },
     // It's something else by now: the question is asked again as things are.
     onError: () => void qc.invalidateQueries({ queryKey: ['preview'] }),
@@ -146,12 +147,6 @@ export function BookFiles({
             </p>
             {g.files.map((f) => {
               const name = fileLabel(f, book.editions);
-              // (That someone hid it is only said when it is sure how it is now.)
-              const added = sure
-                ? editionAddedLine(book, f)
-                : f.addedBy
-                  ? `Added by ${f.addedBy.name}`
-                  : f.yours && 'Added by you';
               const Row = g.choice && openable(f) ? 'label' : 'div';
               const on = g.files.some((x) => x.id === chosen)
                 ? f.id === chosen
@@ -165,19 +160,14 @@ export function BookFiles({
                       <input
                         type="radio"
                         name={g.title}
-                        className="mt-1.5 flex-none"
+                        className="mt-1.5 flex-none accent-[var(--color-primary)]"
                         checked={on}
                         onChange={() => choose.mutate(f.id)}
                       />
                     )}
                     <span className="min-w-0 flex-1 text-caption text-text-muted">
                       <span className="block text-body break-words text-text">{name}</span>
-                      <span className="block">{fileLine(book, f)}</span>
-                      {added && (
-                        <span className="block" data-testid="edition-sharing">
-                          {added}
-                        </span>
-                      )}
+                      <span className="block">{fileLine(book, f, sure)}</span>
                       <WhoSees book={book} seen={editionSeenBy(book, f)} />
                     </span>
                   </Row>
@@ -201,14 +191,17 @@ export function BookFiles({
   const name = fileLabel(e, book.editions);
   const go = (step: Step) => setAt({ id: e.id, step });
 
-  if (at.step === 'delete')
+  const older = olderAudio(e);
+  if (at.step === 'delete' || (at.step === 'older' && older)) {
+    const only = at.step === 'older' ? older : undefined;
     return (
       <RemoveEditionDialog
         editionId={e.id}
-        title={`Delete this ${e.kind}?`}
+        olderAudio={!!only}
+        title={only?.title ?? `Delete this ${e.kind}?`}
         busy={remove.isPending}
         problem={remove.error ? removalError(remove.error) : undefined}
-        onRemove={(mark) => remove.mutate({ e, mark })}
+        onRemove={(mark) => remove.mutate({ e, mark, older: only?.done })}
         onStopSharing={() => {
           onClose();
           onLastShared(
@@ -218,6 +211,7 @@ export function BookFiles({
         onClose={onClose}
       />
     );
+  }
 
   if (at.step === 'new') {
     const words = separateWords(book, e);
@@ -244,25 +238,6 @@ export function BookFiles({
       />
     );
   }
-
-  const older = olderAudio(e);
-  if (at.step === 'older' && older)
-    return (
-      <Ask
-        title={older.title}
-        text={[older.text]}
-        button="Delete"
-        danger
-        busy={act.isPending}
-        onClose={onClose}
-        onYes={() =>
-          act.mutate(async () => {
-            await api.removeReplacedAudio(e.id);
-            return [older.done];
-          })
-        }
-      />
-    );
 
   if (at.step === 'move') {
     const move = ({ to, label }: FileMove) =>
@@ -299,7 +274,7 @@ export function BookFiles({
   const segments = new Map(e.segments?.map((s) => [s.fileId, s]));
   return (
     <Dialog key="actions" open title={name} onClose={onClose} closeButton>
-      <p className="text-caption break-words text-text-muted">{fileDetails(book, e)}</p>
+      <p className="text-caption break-words text-text-muted">{fileDetails(book, e, sure)}</p>
       <WhoSees book={book} seen={editionSeenBy(book, e)} />
       <div className="-mx-6 mt-2">
         {openable(e) && !opens.includes(e.id) && (
@@ -427,7 +402,6 @@ function Ask({
   title,
   text,
   button,
-  danger,
   busy,
   onYes,
   onClose,
@@ -435,7 +409,6 @@ function Ask({
   title: string;
   text: string[];
   button: string;
-  danger?: boolean;
   busy: boolean;
   onYes: () => void;
   onClose: () => void;
@@ -451,12 +424,7 @@ function Ask({
           <button type="button" className="btn" onClick={onClose} data-autofocus>
             Cancel
           </button>
-          <button
-            type="button"
-            className={`btn ${danger ? 'btn-danger-outline' : 'btn-primary'}`}
-            onClick={onYes}
-            disabled={busy}
-          >
+          <button type="button" className="btn btn-primary" onClick={onYes} disabled={busy}>
             {button}
           </button>
         </>

@@ -29,6 +29,7 @@ import {
   derivedKindLabel,
   derivedSeenBy,
   editionSeenBy,
+  editionName,
   fileLabel,
   isAiMade,
   isReadableDerived,
@@ -425,7 +426,7 @@ function FormatRow({
   const a = useAudio();
   const { kind } = edition;
   const what = kind === 'audiobook' ? 'Audiobook' : 'Ebook';
-  const name = fileLabel(edition, splitEditions(book.editions).book);
+  const name = editionName(edition);
   const isThis = a.editionId === edition.id && a.chapters.length > 0;
   const p = edition.progress;
   let sub = !openable(edition)

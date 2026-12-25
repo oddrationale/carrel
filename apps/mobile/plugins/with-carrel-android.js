@@ -4,6 +4,7 @@
 //     ~/.config/carrel/keystore.env). Without them, release builds fall back to the debug key.
 //  2. ABI filter (arm64-v8a for phones, x86_64 for the emulator) and size options.
 //  3. Network security config: HTTPS everywhere, cleartext only for the emulator host/localhost.
+//  4. A larger heap for very long audiobooks.
 const fs = require('fs');
 const path = require('path');
 const {
@@ -117,5 +118,10 @@ module.exports = function withCarrelAndroid(config, props = {}) {
     ...props.gradleProperties,
   });
   config = withNetworkSecurity(config, hosts);
-  return config;
+  return withAndroidManifest(config, (cfg) => {
+    // A very long audiobook in one file takes the player more memory than an app usually gets (#81).
+    AndroidConfig.Manifest.getMainApplicationOrThrow(cfg.modResults).$['android:largeHeap'] =
+      'true';
+    return cfg;
+  });
 };

@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.job.JobParameters
 import android.app.job.JobService
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.net.Network
@@ -269,14 +270,7 @@ class DownloadJob : JobService() {
   }
 
   private fun notificationOf(entry: Entry?, percent: Int, more: Int, says: Int): Notification {
-    val channel =
-      NotificationChannel(
-        CHANNEL,
-        getString(R.string.carrel_downloads_channel),
-        NotificationManager.IMPORTANCE_LOW,
-      )
-    channel.setShowBadge(false)
-    getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    getSystemService(NotificationManager::class.java).createNotificationChannel(channelOf(this))
     // An app that Android ended in the background comes back where it was, and Expo then loses the
     // address. So it starts anew, unless it is open: then it only goes to that screen.
     val anew =
@@ -329,7 +323,6 @@ class DownloadJob : JobService() {
   }
 
   private companion object {
-    const val CHANNEL = "downloads"
     const val NOTIFICATION = 286
     const val TELL_MS = 500L
     const val SHOW_MS = 10_000L
@@ -341,3 +334,14 @@ class DownloadJob : JobService() {
     const val WIFI_PATIENCE_MS = 60_000L
   }
 }
+
+internal const val CHANNEL = "downloads"
+
+/** In Android's settings: without a sound, and without a dot on the app's icon. */
+internal fun channelOf(context: Context) =
+  NotificationChannel(
+      CHANNEL,
+      context.getString(R.string.carrel_downloads_channel),
+      NotificationManager.IMPORTANCE_LOW,
+    )
+    .apply { setShowBadge(false) }

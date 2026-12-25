@@ -42,6 +42,8 @@ import type {
   PatchBookRequest,
   PatchCardRequest,
   PatchSettingsRequest,
+  Bookmark,
+  PutBookmarkRequest,
   Progress,
   PutProgressRequest,
   ReviewNextResponse,
@@ -702,6 +704,27 @@ export function createClient(opts: ClientOptions) {
     progress: (editionId: string) => get<Progress | null>(`/progress/${enc(editionId)}`),
     putProgress: (editionId: string, body: PutProgressRequest) =>
       put<Progress>(`/progress/${enc(editionId)}`, body),
+
+    async bookmarks(tag?: string): Promise<{ tag: string | null; bookmarks: Bookmark[] } | null> {
+      let status = 0;
+      let newTag: string | null = null;
+      const bookmarks = (await send(
+        '/bookmarks',
+        { method: 'GET', headers: tag ? { 'If-None-Match': tag } : {} },
+        (answer) => {
+          status = answer.status;
+          newTag = answer.headers.get('ETag');
+        },
+      )) as Bookmark[] | undefined;
+      if (status === 304 && tag) return null;
+      if (!Array.isArray(bookmarks))
+        throw new ApiError(status, 'bad_answer', 'Something went wrong. Try again.');
+      return { tag: newTag, bookmarks };
+    },
+    putBookmark: (id: string, body: PutBookmarkRequest) =>
+      put<Bookmark>(`/bookmarks/${enc(id)}`, body),
+    deleteBookmark: (id: string, userId: string) =>
+      request<void>('DELETE', `/bookmarks/${enc(id)}`, undefined, { userId }),
 
     // Search
     search: (query: SearchQuery) => get<SearchResult>('/search', query as Query),

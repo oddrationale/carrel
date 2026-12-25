@@ -4,6 +4,7 @@
  * Everything here works for the owner. A route or
  * tool without a sample fails the test, so add one along with it.
  */
+import { randomUUID } from 'node:crypto';
 import type { FullLibrary } from './full-library.js';
 
 export interface RouteSample {
@@ -265,7 +266,11 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     body: { rating: 'good', durationMs: 900 },
     other: 404,
   }),
-  'POST /review/undo': () => ({ path: '/review/undo', other: 404 }),
+  'POST /review/undo': (l) => ({
+    path: '/review/undo',
+    body: { reviewId: randomUUID(), cardId: l.card },
+    other: 404,
+  }),
   'POST /needs-a-look/:id': (l) => ({
     path: `/needs-a-look/${l.look}`,
     body: { action: 'dismiss' },

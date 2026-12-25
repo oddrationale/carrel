@@ -134,7 +134,6 @@ describe('a session', () => {
       expect(await status(method, url, { bearer: token }), url).toBe(401);
       expect(await status(method, url, { cookie: `carrel_session=${token}` }), url).toBe(401);
     }
-    expect(await status('GET', `files/${library.ebookFile}?t=${token}`)).toBe(401);
     expect((await devices()).map((d) => d.name)).not.toContain('Tablet');
   });
 
@@ -158,9 +157,6 @@ describe('a session', () => {
     expect(await status('GET', 'me', { cookie: `carrel_session=${token}` })).toBe(200);
     expect(await status('GET', 'me', { bearer: token })).toBe(200);
     expect(await status('GET', 'books', { bearer: owner.readToken })).toBe(200);
-    // Which the installed app still has in addresses.
-    for (const url of ['files/' + library.ebookFile, `books/${library.book}/cover`])
-      expect(await status('GET', `${url}?t=${token}`), url).toBe(200);
   });
 
   it('is cleared away once it has expired, and nothing else is', async () => {

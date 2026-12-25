@@ -89,7 +89,6 @@ describe('routes', () => {
         schemes.push('sessionCookie', 'sessionBearer');
         if (needs!.token !== 'never') schemes.push('accessToken');
         if (needs!.link) schemes.push('signedLinkQuery', 'signedLinkHeader');
-        if (needs!.sessionInUrl) schemes.push('legacySessionQuery');
         expect(responses?.[401], key).toBeDefined();
       }
       expect(security, key).toEqual(schemes.map((name) => ({ [name]: [] })));
@@ -110,7 +109,6 @@ describe('routes', () => {
         in: 'header',
         name: 'X-Carrel-Link',
       }),
-      legacySessionQuery: expect.objectContaining({ type: 'apiKey', in: 'query', name: 't' }),
     });
 
     const at = (path: string) => spec.paths?.[`/api/v1${path}`];
@@ -179,19 +177,7 @@ describe('routes', () => {
     ]);
   });
 
-  it('take the sign-in from the address, or a link, only when listed here', () => {
-    const inUrl = routes.filter((r) => r.needs?.sessionInUrl).map((r) => r.key);
-    expect(inUrl.sort()).toEqual([
-      'GET /books/:id/cover',
-      'GET /editions/:id',
-      'GET /editions/:id/alignment',
-      'GET /editions/:id/audio',
-      'GET /editions/:id/toc',
-      'GET /editions/:id/transcript',
-      'GET /editions/:id/work-file',
-      'GET /events',
-      'GET /files/:id',
-    ]);
+  it('take a link only when listed here', () => {
     const links = routes.filter((r) => r.needs?.link).map((r) => `${r.key} ${r.needs!.link}`);
     expect(links.sort()).toEqual([
       'GET /books/:id/cover cover',

@@ -16,7 +16,7 @@ import {
   patchCard,
   reviewNext,
   studyStats,
-  undoLastReview,
+  undoReview,
 } from '../src/services/study.js';
 import { oldServer } from './database.js';
 import { allRows, fillOldLibrary, OLD } from './old-library.js';
@@ -151,9 +151,11 @@ describe('migration 0015', () => {
 
     expect((await listDecks(later)).map((d) => [d.id, d.total])).toEqual([[LATER.deck, 1]]);
     await expect(getDeck(later, OLD.deck)).rejects.toThrow('not found');
-    // The last review that wasn't taken back, from before the update.
-    expect((await undoLastReview(later)).id).toBe(LATER.card);
-    await expect(undoLastReview(later)).rejects.toThrow('Nothing to undo');
+    // A review from before the update can be taken back, by whoever gave it.
+    const [r] =
+      await db.sql`select answer_id as "reviewId", card_id as "cardId" from card_reviews where card_id = ${LATER.card}`;
+    await expect(undoReview(first, r as never)).rejects.toThrow('not found');
+    expect(await undoReview(later, r as never)).toMatchObject({ id: LATER.card, state: 'new' });
     expect((await studyStats(first, now)).reviews30d).toBe(2);
   });
 

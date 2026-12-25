@@ -36,7 +36,7 @@ import {
   UploadProgress,
   UploadQuery,
 } from '@carrel/shared';
-import { IN_APP, rawGet, READ, READ_MEDIA, route, WRITE, WRITE_AGREED } from './needs.js';
+import { IN_APP, rawGet, READ, route, WRITE, WRITE_AGREED } from './needs.js';
 import { okAfter, thin } from './thin.js';
 import {
   bodyOf,
@@ -383,13 +383,13 @@ export function libraryRoutes() {
       (await removeReplacedAudio(ctx, param.id, { mark: markOf(c) })).edition,
   });
 
-  thin(r, READ_MEDIA, 'get /editions/{id}/alignment', {
+  thin(r, READ, 'get /editions/{id}/alignment', {
     operationId: 'getReadAlong',
     summary: 'Get the read-along timing for an edition',
     'x-carrel': { effect: 'read', idempotent: true },
     tags: ['editions'],
     description:
-      'Read-along spans of an audiobook edition against an ebook edition, sorted by time. Accepts ?t=<token>.',
+      'Read-along spans of an audiobook edition against an ebook edition, sorted by time.',
     request: { params: IdParam, query: AlignmentQuery },
     responses: { 200: json(AlignmentResponse), ...errors },
     run: (ctx, { param, query }) => getAlignment(ctx, param.id, query.ebook || undefined),
@@ -420,7 +420,7 @@ export function libraryRoutes() {
     run: (ctx, { param, json }) => putTranscript(ctx, param.id, json),
   });
 
-  thin(r, READ_MEDIA, 'get /editions/{id}/transcript', {
+  thin(r, READ, 'get /editions/{id}/transcript', {
     operationId: 'getTranscript',
     summary: 'Get the current transcript for an audiobook',
     'x-carrel': { effect: 'read', idempotent: true },

@@ -489,7 +489,7 @@ async function replay(
   await saveSchedule(ctx, cardId, now);
 }
 
-/** What the device says about an answer. Older apps say nothing: then it was given just now, and has no id. */
+/** What the device says about an answer. If it says nothing, it was given just now, and has no id. */
 export interface Given {
   id?: string;
   /** By the server's clock, as well as the device knows it */
@@ -624,30 +624,6 @@ export async function undoReview(ctx: PersonCtx, { reviewId, cardId }: UndoReque
       on conflict (user_id, answer_id) do nothing returning id`;
     if (!taken.length) throw otherAnswer();
   });
-  return cardById(ctx, cardId);
-}
-
-/**
- * For apps from before level 26, whose Undo doesn't say what it means: the viewer's last answer from such an app, of
- * whichever card. Not one from a newer app, which takes back its own. (Of a card they can't see any more, not until
- * they can.)
- */
-export async function undoLastReview(ctx: PersonCtx): Promise<Card> {
-  let cardId: string | undefined;
-  // (Again if someone else took it back just before.)
-  while (!cardId)
-    await inOne(ctx, async (tx) => {
-      const [last] = await tx.sql<{ answer_id: string; card_id: string }[]>`
-        select lr.answer_id, lr.card_id from ${live(ctx)} lr where not lr.named
-        order by lr.reviewed_at desc, lr.id desc limit 1`;
-      if (!last) throw notFound('Nothing to undo.');
-      await seeCard(tx, last.card_id);
-      await lockSchedule(tx, last.card_id);
-      const answer = await answerOf(tx, last.answer_id);
-      if (!answer || answer.undone) return;
-      await takeBack(tx, answer);
-      cardId = last.card_id;
-    });
   return cardById(ctx, cardId);
 }
 

@@ -1,7 +1,5 @@
 import { z } from '@hono/zod-openapi';
-import type { Context } from 'hono';
 import {
-  API_LEVEL_HEADER,
   ApiErrorBody,
   AudioResponse,
   AuthorsResponse,
@@ -62,18 +60,8 @@ import {
   TocResponse,
   UndoRequest,
   UndoResponse,
-  parseApiLevel,
 } from '@carrel/shared';
-import {
-  IN_APP,
-  OWNER,
-  OWNER_WRITE,
-  READ,
-  READ_MEDIA,
-  route,
-  WRITE,
-  WRITE_AGREED,
-} from './needs.js';
+import { IN_APP, OWNER, OWNER_WRITE, READ, route, WRITE, WRITE_AGREED } from './needs.js';
 import { reportRoutes } from './report-routes.js';
 import { okAfter, thin } from './thin.js';
 import {
@@ -85,7 +73,6 @@ import {
   newRouter,
   optionalBodyOf,
   ctxOf,
-  type AppEnv,
 } from './common.js';
 import { hasTag } from './send-file.js';
 import {
@@ -136,7 +123,6 @@ import {
   reviewNext,
   studyStats,
   studySummary,
-  undoLastReview,
   undoReview,
 } from '../services/study.js';
 
@@ -276,14 +262,9 @@ export function apiRoutes() {
   });
 
   // ---------------------------------------------------------------- Shelves
-  // An app from before shared shelves isn't told of any, but opens one from a link (carrel://books?shelf=…). It would
-  // say that it's the person's own, so it can't rename or delete it for everyone.
-  const shelvesOfApp = (c: Context<AppEnv>) => ({
-    onlyOwn: (parseApiLevel(c.req.header(API_LEVEL_HEADER)) ?? 0) < 12,
-  });
   const cannotChangeShelf = json(
     ApiErrorBody,
-    'A shared shelf can be changed by its creator or the person who runs the server, at API level 12 or later (`forbidden`).',
+    'A shared shelf can be changed by its creator or the person who runs the server (`forbidden`).',
   );
   thin(r, READ, 'get /shelves', {
     operationId: 'listShelves',
@@ -313,10 +294,10 @@ export function apiRoutes() {
     tags: ['shelves'],
     description:
       'Rename a shelf: one’s own, or a shared one that this person made. Whoever runs the server can rename every ' +
-      'shared shelf. For others it’s a 403, and for a shared shelf also from an app below level 12.',
+      'shared shelf. For others it’s a 403.',
     request: { params: IdParam, ...bodyOf(PatchShelfRequest) },
     responses: { 200: json(Shelf), 403: cannotChangeShelf, ...errors },
-    run: (ctx, { param, json }, c) => renameShelf(ctx, param.id, json.name, shelvesOfApp(c)),
+    run: (ctx, { param, json }) => renameShelf(ctx, param.id, json.name),
   });
   thin(r, IN_APP, 'delete /shelves/{id}', {
     operationId: 'deleteShelf',
@@ -327,7 +308,7 @@ export function apiRoutes() {
       'Delete a shelf. Its books stay. Who may is as for renaming; a shared one is gone for everyone.',
     request: { params: IdParam },
     responses: { 200: json(OkResponse), 403: cannotChangeShelf, ...errors },
-    run: (ctx, { param }, c) => okAfter(deleteShelf(ctx, param.id, undefined, shelvesOfApp(c))),
+    run: (ctx, { param }) => okAfter(deleteShelf(ctx, param.id)),
   });
   thin(r, WRITE, 'post /shelves/{id}/books', {
     operationId: 'addBookToShelf',
@@ -366,7 +347,7 @@ export function apiRoutes() {
   });
 
   // ---------------------------------------------------------------- Editions
-  thin(r, READ_MEDIA, 'get /editions/{id}', {
+  thin(r, READ, 'get /editions/{id}', {
     operationId: 'getEdition',
     summary: 'Get an edition and its files',
     'x-carrel': { effect: 'read', idempotent: true },
@@ -376,7 +357,7 @@ export function apiRoutes() {
     run: (ctx, { param }) => getEdition(ctx, param.id),
   });
 
-  thin(r, READ_MEDIA, 'get /editions/{id}/toc', {
+  thin(r, READ, 'get /editions/{id}/toc', {
     operationId: 'getEditionContents',
     summary: 'Get an edition’s table of contents',
     'x-carrel': { effect: 'read', idempotent: true },
@@ -388,7 +369,7 @@ export function apiRoutes() {
 
   r.openapi(
     route(
-      { ...READ_MEDIA, link: 'work' },
+      { ...READ, link: 'work' },
       {
         method: 'get',
         path: '/editions/{id}/work-file',
@@ -409,7 +390,7 @@ export function apiRoutes() {
     },
   );
 
-  thin(r, READ_MEDIA, 'get /editions/{id}/audio', {
+  thin(r, READ, 'get /editions/{id}/audio', {
     operationId: 'getEditionAudio',
     summary: 'Get the tracks and chapters of an audiobook',
     'x-carrel': { effect: 'read', idempotent: true },
@@ -753,29 +734,18 @@ export function apiRoutes() {
     run: (ctx, { query }) => reviewNext(ctx, query.deckId || undefined),
   });
   // Registered before /review/{cardId} so "undo" isn't parsed as a card id.
-  r.openapi(
-    route(IN_APP, {
-      method: 'post',
-      path: '/review/undo',
-      operationId: 'undoReview',
-      summary: 'Undo a flashcard review',
-      description:
-        'With `reviewId` and `cardId`: that answer doesn’t count any more, also if it only arrives later, and the ' +
-        'card’s schedule is worked out again from the others. Doing it again changes nothing. Without a body: the ' +
-        'last answer that was sent without an id.',
-      'x-carrel': { effect: 'change', idempotent: false },
-      tags: ['study'],
-      request: optionalBodyOf(z.union([UndoRequest, z.object({}).strict()])),
-      responses: { 200: json(UndoResponse), 409: json(ApiErrorBody, 'Conflict'), ...errors },
-    }),
-    async (c) => {
-      const which = c.req.valid('json') as UndoRequest | undefined;
-      const card = which?.reviewId
-        ? await undoReview(ctxOf(c), which)
-        : await undoLastReview(ctxOf(c));
-      return c.json({ card }, 200);
-    },
-  );
+  thin(r, IN_APP, 'post /review/undo', {
+    operationId: 'undoReview',
+    summary: 'Undo a flashcard review',
+    description:
+      'The answer `reviewId` to the card `cardId` doesn’t count any more, also if it only arrives later, and the ' +
+      'card’s schedule is worked out again from the others. Doing it again changes nothing.',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['study'],
+    request: bodyOf(UndoRequest),
+    responses: { 200: json(UndoResponse), 409: json(ApiErrorBody, 'Conflict'), ...errors },
+    run: async (ctx, { json }) => ({ card: await undoReview(ctx, json) }),
+  });
   r.openapi(
     route(IN_APP, {
       method: 'post',

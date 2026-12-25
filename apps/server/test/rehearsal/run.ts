@@ -321,36 +321,26 @@ async function deeds(sql: postgres.Sql, me: string) {
     select id from (select c.id, c.state, row_number() over (partition by c.state, c.suspended order by md5(c.id::text)) as n
       from cards c join books b on b.id = c.book_id where b.owner_id = ${me}::uuid and b.deleted_at is null) x
     where n <= 15 order by n, state, id`;
-  const undo = { method: 'POST', url: '/review/undo' };
-  // As apps from API level 26 do it: with an id. (After all the others: an undo without one is about those only.)
-  const named = cards.slice(0, 20).flatMap(({ id }, i) => {
-    const answer = {
+  return cards.flatMap(({ id }, i) => {
+    const rate = (rating: string, answer?: string) => ({
       method: 'POST',
       url: `/review/${id}`,
-      body: { rating: i % 3 ? 'good' : 'again', durationMs: 2000 + i, id: randomUUID() },
-    };
-    const back = { ...undo, body: { reviewId: answer.body.id, cardId: id } };
-    return i % 2 ? [answer] : [answer, back];
-  });
-  const plain = cards.flatMap(({ id }, i) => {
-    const rate = (rating: string) => ({
-      method: 'POST',
-      url: `/review/${id}`,
-      body: { rating, durationMs: 1000 + i },
+      body: { rating, durationMs: 1000 + i, id: answer },
     });
+    const answer = randomUUID();
+    const undo = { method: 'POST', url: '/review/undo', body: { reviewId: answer, cardId: id } };
     const change = (body: object) => ({ method: 'PATCH', url: `/cards/${id}`, body });
     const rating = ['again', 'hard', 'good', 'easy'][i % 4]!;
     return [
       [rate(rating)],
-      [rate(rating), undo],
-      [rate('again'), rate(rating), undo],
+      [rate(rating, answer), undo],
+      [rate('again'), rate(rating, answer), undo],
       [change({ suspended: true })],
-      [change({ suspended: false }), rate(rating)],
-      [rate(rating), undo, undo],
+      [change({ suspended: false }), rate(rating, answer)],
+      [rate(rating, answer), undo, undo],
       [change({ question: `Changed ${i}?` }), rate(rating), change({ suspended: true })],
     ][i % 7]!;
   });
-  return [...plain, ...named];
 }
 
 /** What the owner does with books and editions, in both. (A backup has no book files, so none are added.) */

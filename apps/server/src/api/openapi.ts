@@ -49,12 +49,6 @@ export function registerSecurity(app: OpenAPIHono<AppEnv>) {
     name: LINK_HEADER,
     description: 'The same key as in the signed link’s query.',
   });
-  registry.registerComponent('securitySchemes', 'legacySessionQuery', {
-    type: 'apiKey',
-    in: 'query',
-    name: 't',
-    description: 'A session in the URL for apps from before API level 2.',
-  });
 }
 
 const appTooOld = json(
@@ -87,7 +81,6 @@ export function operationDoc(n: Needs, config: OperationConfig<string>) {
     security.push({ sessionCookie: [] }, { sessionBearer: [] });
     if (n.token !== 'never') security.push({ accessToken: [] });
     if (n.link) security.push({ signedLinkQuery: [] }, { signedLinkHeader: [] });
-    if (n.sessionInUrl) security.push({ legacySessionQuery: [] });
     if (n.link && responses[401] === errors[401]) responses[401] = badLink;
     responses[401] ??= n.link ? badLink : errors[401];
     if (n.who === 'owner' || n.token !== 'read' || config.method !== 'get')

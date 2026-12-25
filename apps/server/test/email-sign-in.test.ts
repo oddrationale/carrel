@@ -6,7 +6,6 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { API_LEVEL_HEADER } from '@carrel/shared';
 import { createApp } from '../src/api/app.js';
 import { hashPassword, hashToken } from '../src/lib/auth.js';
 import { makeEmailCode } from '../src/services/email-codes.js';
@@ -879,25 +878,6 @@ describe('turning passwords off', () => {
     expect((await enter(mine.request, mine.code)).status).toBe(200);
     expect((await turn(true)).status).toBe(200);
     expect((await login()).status).toBe(200);
-  });
-
-  it('tells an older Android app how to go on, where it shows it', async () => {
-    await off();
-    // It shows the server's own words only for a 403.
-    for (const headers of [
-      {},
-      ...['1', '2', '3'].map((level) => ({ [API_LEVEL_HEADER]: level })),
-    ] as Record<string, string>[]) {
-      const res = await login({ headers });
-      expect(res.status).toBe(403);
-      expect(res.message).toMatch(/close and reopen it.*one-time code/);
-    }
-    // (From somewhere else: sign-ins from one place are limited.)
-    const from = '198.51.100.30';
-    const now = await login({ from, headers: { [API_LEVEL_HEADER]: '4' } });
-    expect(now.message).toMatch(/with a code by email/);
-    const web = await login({ from }, { kind: 'web' });
-    expect(web.message).toMatch(/with a code by email/);
   });
 
   it('counts only while the server has settings for email', async () => {

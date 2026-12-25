@@ -67,12 +67,8 @@ const cardOf = async (as: As, id: string, deck = library.deck) =>
   (await as('GET', `/decks/${deck}`)).cards.find((c: any) => c.id === id);
 const review = (as: As, id: string, rating: string, durationMs = 900) =>
   as('POST', `/review/${id}`, { rating, durationMs });
-/** The card the owner has reviewed once. */
-const reviewed = async () =>
-  (
-    await ctx.sql<{ id: string }[]>`
-    select id from cards where deck_id = ${library.deck}::uuid and id <> ${library.card}::uuid`
-  )[0]!.id;
+const undo = (as: As, reviewId: string, cardId: string) =>
+  as('POST', '/review/undo', { reviewId, cardId });
 const refused = async (request: Promise<unknown>, status: number) =>
   expect(request).rejects.toThrow(new RegExp(`^${status} `));
 
@@ -265,17 +261,15 @@ describe('cards on a book that several people read', () => {
     expect(await left(asThird)).toBe(0);
   });
 
-  it('are taken back one’s own last review first, not the last there is', async () => {
-    const card = await reviewed();
-    await refused(asOther('POST', '/review/undo', {}), 404);
+  it('are taken back by whoever reviewed them', async () => {
+    const { review: mine } = await review(asOwner, library.card, 'good');
     const pips = await make(asOther, 'Pip’s?');
-    await review(asOther, pips.id, 'again');
-    const undone = await asOwner('POST', '/review/undo', {});
-    expect(undone.card).toMatchObject({ id: card, state: 'new' });
-    await refused(asOwner('POST', '/review/undo', {}), 404);
+    const { review: theirs } = await review(asOther, pips.id, 'again');
+    await refused(undo(asOther, mine.id, library.card), 404);
+    await refused(undo(asOwner, theirs.id, pips.id), 404);
+    expect((await undo(asOwner, mine.id, library.card)).card).toMatchObject({ state: 'new' });
     expect((await asOther('GET', '/study/stats')).reviewsToday).toBe(1);
-    expect((await asOther('POST', '/review/undo', {})).card).toMatchObject({ id: pips.id });
-    await refused(asOther('POST', '/review/undo', {}), 404);
+    expect((await undo(asOther, theirs.id, pips.id)).card).toMatchObject({ state: 'new' });
     // What takes a review back is its reviewer's, too.
     expect(
       await ctx.sql`select 1 from card_reviews v join card_reviews r on r.id = v.voids_id where v.user_id <> r.user_id`,
@@ -351,7 +345,8 @@ describe('cards on a book that one can’t see any more', () => {
       await make(asOther, 'Pip, days?', library.other),
     ];
     await make(asOther, 'Never answered?');
-    for (const c of [elsewhere, card]) await review(asOther, c.id, 'good');
+    await review(asOther, elsewhere.id, 'good');
+    const { review: last } = await review(asOther, card.id, 'good');
     const comesUp = (when: Date) =>
       ctx.sql`update card_states set due = ${when} where user_id = ${ids.other}::uuid`;
     const longAgo = new Date(Date.UTC(2026, 0, 1));
@@ -391,8 +386,7 @@ describe('cards on a book that one can’t see any more', () => {
       () => asOther('PATCH', `/cards/${card.id}`, {}),
       () => asOther('DELETE', `/cards/${card.id}`),
       () => review(asOther, card.id, 'good'),
-      // (The last thing they reviewed.)
-      () => asOther('POST', '/review/undo', {}),
+      () => undo(asOther, last.id, card.id),
     ])
       await refused(request(), 404);
     const agent = await connectAs(other.writeToken);
@@ -403,8 +397,8 @@ describe('cards on a book that one can’t see any more', () => {
       expect((await use(agent, tool, args)).isError, tool).toBe(true);
     expect(await everyRow()).toEqual(all);
     // Its owner can go on with a card they have open, also from the trash.
-    await review(asOwner, library.card, 'good');
-    await asOwner('POST', '/review/undo', {});
+    const { review: owners } = await review(asOwner, library.card, 'good');
+    await undo(asOwner, owners.id, library.card);
 
     await ctx.sql`update books set shared_at = ${since}, deleted_at = null where id = ${library.book}::uuid`;
     expect(await studyOf(asOther, other)).toEqual(mine);

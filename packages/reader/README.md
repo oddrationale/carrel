@@ -219,8 +219,6 @@ ${server}/reader/?src=<file URL>&edition=<editionId>&start=<JSON locator>&theme=
   that is signed in, use the edition's file (`../api/v1/files/<id>`). An app without the cookie asks for a
   link to the file first (`POST /api/v1/files/<id>/link`), which carries a key (`?k=`) for that file and an
   hour. The page sends the key as a header, so the book's address stays the same and the browser can keep it.
-  Apps from before API level 2 put their session in `src` as `?t=<token>`, or pass `t` separately; that still
-  works.
 - `edition` (optional): echoed back as `locator.editionId` in `relocate` messages.
 - `start` (optional): a JSON-encoded `Locator` (`{"cfi":"epubcfi(…)","href":"…","fraction":0.12}`) or
   a bare CFI. Opens there and shows the saved-place mark.

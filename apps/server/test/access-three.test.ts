@@ -57,10 +57,7 @@ describe.each(NAMES)('%s, asking for what the others have', (name) => {
         const { session } = r.key === 'POST /auth/logout' ? await withAccess(ctx, p.id) : p;
         const all = r.method === 'GET' ? null : await everyRow();
         const a = await ask(r, s, { bearer: session });
-        // (Undoing the last review is about one's own, and they have one.)
-        const own = r.key === 'POST /review/undo';
-        if (own) expect([200, 404]).toContain(a.status);
-        else expect(answers(s.other), `${r.key}: ${a.status} ${a.text}`).toContain(a.status);
+        expect(answers(s.other), `${r.key}: ${a.status} ${a.text}`).toContain(a.status);
         expectNothingOf(before, a.text, r.key, { marks, me: p.id });
         for (const path of s.also ?? []) {
           const more = await ask(r, { ...s, path }, { bearer: session });

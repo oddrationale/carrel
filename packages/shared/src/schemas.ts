@@ -1304,7 +1304,7 @@ export const ReviewResponse = z.object({
   review: ReviewReceipt.optional(),
 });
 
-/** Addition (level 26): which answer to take back, and of which card. */
+/** Which answer to take back, and of which card. */
 export const UndoRequest = z.object({
   reviewId: z.string().uuid().toLowerCase(),
   cardId: z.string().uuid().toLowerCase(),

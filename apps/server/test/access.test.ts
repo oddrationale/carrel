@@ -2,6 +2,7 @@
  * Every route and every agent tool, used by someone else than the owner of the library, and by nobody.
  * They may get nothing of the owner's, change nothing of it, and hear nothing about it.
  */
+import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
@@ -45,7 +46,7 @@ import {
   requestScan,
 } from '../src/services/sources.js';
 import { storageStatus } from '../src/services/storage.js';
-import { getDeck, patchCard, reviewCard, undoLastReview } from '../src/services/study.js';
+import { getDeck, patchCard, reviewCard, undoReview } from '../src/services/study.js';
 import { emptyTrash, trashBook } from '../src/services/trash.js';
 import { signLink } from '../src/services/tokens.js';
 import { getUpload } from '../src/services/uploads.js';
@@ -166,14 +167,14 @@ describe('every route', () => {
     expect(await everything()).toEqual(before);
   });
 
-  it('checks links and sessions in the address like any other', async () => {
+  it('checks links like any other, and takes no session in the address', async () => {
     const mine = await agentOf(other);
     const before = await everything();
     for (const r of routes) {
       const s = sampleOf(r);
       const plus = s.path.includes('?') ? '&' : '?';
       const inUrl = await ask(r, s, { url: `/api/v1${s.path}${plus}t=${other.session}` });
-      expect(answers(r.needs!.sessionInUrl ? s.other : 401), r.key).toContain(inUrl.status);
+      expect(inUrl.status, r.key).toBe(401);
       const resource = s.path.split(/[/?]/)[2]!;
       // Uploads and the skills are links to no one thing.
       const anyOne = r.needs!.link === 'upload' || r.needs!.link === 'skills';
@@ -400,7 +401,8 @@ describe('whose the library is', () => {
     await expect(getDeck(pretender, library.deck)).rejects.toThrow('not found');
     await expect(patchCard(pretender, library.card, {})).rejects.toThrow('not found');
     await expect(reviewCard(pretender, library.card, 'good', 1)).rejects.toThrow('not found');
-    await expect(undoLastReview(pretender)).rejects.toThrow('Nothing to undo');
+    const undo = { reviewId: randomUUID(), cardId: library.card };
+    await expect(undoReview(pretender, undo)).rejects.toThrow('not found');
     await expect(trashBook(pretender, library.book)).rejects.toThrow('not found');
     expect(await emptyTrash(pretender)).toBe(0);
     expect(await everything()).toEqual(before);

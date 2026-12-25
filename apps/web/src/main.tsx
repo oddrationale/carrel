@@ -8,7 +8,7 @@ import { router } from './router';
 import { ReloadBar } from './components/ReloadBar';
 import { SnackbarProvider } from './components/Snackbar';
 import { setUpIOS } from './lib/ios';
-import { forgetSending } from './lib/upload';
+import { sender } from './lib/upload';
 import { places, setOtherPersonHandler } from './lib/places';
 import { audio } from './audio/engine';
 
@@ -19,7 +19,7 @@ setUnauthorizedHandler(() => {
   if (['/login', '/setup', '/code', '/invite'].includes(path)) return;
   audio.close(false);
   places.signedOut();
-  forgetSending();
+  sender.forget();
   queryClient.setQueryData(qk.me, null);
   queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'status' });
   void router.navigate({ to: '/login', search: { redirect: router.state.location.href } });
@@ -27,7 +27,7 @@ setUnauthorizedHandler(() => {
 
 setOtherPersonHandler(() => {
   audio.close(false);
-  forgetSending();
+  sender.forget();
   // Everything on this page is still the other person's.
   location.reload();
 });

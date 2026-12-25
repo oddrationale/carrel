@@ -5,6 +5,7 @@ import { usePlayerState } from '@/audio';
 import { useNowPlaying } from '@/audio/nowPlaying';
 import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
 import { NavBar, NavItem } from '@/components/NavBar';
+import { useUploads } from '@/lib/uploads';
 import { useSnackbarInset } from '@/ui/Snackbar';
 import { useSession } from '@/session/SessionProvider';
 
@@ -14,6 +15,7 @@ import { useSession } from '@/session/SessionProvider';
  */
 export default function TabsLayout() {
   const { status } = useSession();
+  useUploads();
   const { book } = useNowPlaying();
   const { idle } = usePlayerState();
   useSnackbarInset(80 + (book && !idle ? MINI_PLAYER_SPACE : 0));

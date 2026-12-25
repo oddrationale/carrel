@@ -216,11 +216,7 @@ export default function SettingsScreen() {
         <GroupLabel>Library</GroupLabel>
         <ListRow
           title="Upload books"
-          caption={
-            runsServer && folderCount
-              ? `Opens in a browser · ${plural(folderCount, 'watched folder')}`
-              : 'Opens in a browser'
-          }
+          caption={runsServer && folderCount ? plural(folderCount, 'watched folder') : undefined}
           trailing={
             needs > 0 ? (
               <Tag kind="warn" label={`${needs} need${needs === 1 ? 's' : ''} attention`} />

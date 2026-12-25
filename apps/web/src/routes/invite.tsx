@@ -9,7 +9,7 @@ import { DeviceCode } from '../components/OneTimeCode';
 import { EmailCodeField } from '../components/EmailCode';
 import { isIOS, isStandalone } from '../lib/ios';
 import { loadDraft, saveDraft, type InvitationDraft } from '../lib/invitation-draft';
-import { forgetSending } from '../lib/upload';
+import { sender } from '../lib/upload';
 import { AuthFrame, CODE_INPUT, deviceName, FormError } from './auth';
 import { meQuery, newSession } from '../lib/places';
 
@@ -223,7 +223,7 @@ function Accept({
       });
       const stillOpen = onDraft(null);
       // (This browser may have been signed in as someone else.)
-      forgetSending();
+      sender.forget();
       queryClient.clear();
       newSession(user.id);
       queryClient.setQueryData(qk.me, { user });

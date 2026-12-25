@@ -129,7 +129,7 @@ export function SourcesPage() {
       </div>
       <h1 className="text-display">Upload books</h1>
 
-      <SendBooks jobs={jobs.data?.items ?? []} />
+      <SendBooks />
 
       {active.length > 0 && (
         <div

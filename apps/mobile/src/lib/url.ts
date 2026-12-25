@@ -40,7 +40,8 @@ export function fetchWithTimeout(ms: number): typeof fetch {
     const ctrl = new AbortController();
     const inTime = later(() => ctrl.abort(), ms);
     const outer = init?.signal;
-    if (outer) outer.addEventListener('abort', () => ctrl.abort());
+    if (outer?.aborted) ctrl.abort();
+    outer?.addEventListener('abort', () => ctrl.abort());
     return globalThis.fetch(input, { ...init, signal: ctrl.signal }).finally(inTime);
   };
 }

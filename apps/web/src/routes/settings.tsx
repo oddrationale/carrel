@@ -28,7 +28,7 @@ import { api, errorMessage, qk } from '../lib/api';
 import { useRunsServer } from '../lib/me';
 import { applyTheme } from '../lib/theme';
 import { meQuery, signedOut } from '../lib/places';
-import { forgetSending } from '../lib/upload';
+import { sender } from '../lib/upload';
 import { Segmented, PageLoading } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
 import { InstallDialog, canInstall } from '../components/InstallHint';
@@ -144,7 +144,7 @@ export function SettingsPage() {
     onSettled: async () => {
       audio.close(false);
       signedOut();
-      forgetSending();
+      sender.forget();
       qc.clear();
       await navigate({ to: '/login', search: { redirect: undefined } });
     },

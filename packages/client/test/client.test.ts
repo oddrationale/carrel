@@ -38,6 +38,26 @@ describe('createClient', () => {
     }
   });
 
+  it('sends a piece of a file, and hears from a proxy that it is too large', async () => {
+    const { calls, fetch } = server(200, { id: 'u1' }, API_LEVEL);
+    const piece = new Uint8Array([1, 2]).buffer;
+    const { signal } = new AbortController();
+    await createClient({ baseUrl: '', fetch }).uploadPiece('u1', 5, piece, signal);
+    expect(calls[0]).toMatchObject({
+      url: '/api/v1/uploads/u1?at=5',
+      init: { method: 'PUT', body: piece, signal },
+    });
+    const proxy = createClient({
+      baseUrl: '',
+      saysLevel: true,
+      fetch: async () => new Response('<html>', { status: 413 }),
+    });
+    await expect(proxy.uploadPiece('u1', 5, piece)).rejects.toMatchObject({
+      code: 'http_413',
+      message: 'This file is too large for this server.',
+    });
+  });
+
   it('takes nothing for an answer that isn’t Carrel’s, once it knows that its server says its level', async () => {
     const error = (code: string) => JSON.stringify({ error: { code, message: 'No.' } });
     // A proxy, the page of a hotel's Wi-Fi, and what looks like Carrel's own.

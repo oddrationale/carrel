@@ -374,7 +374,7 @@ export default function BookScreen() {
     : !saysWhoSees(book)
       ? undefined
       : inWords(book.shared ? 'Shared by you' : 'Only you', sure);
-  /** Files are chosen in the browser, as when adding books. */
+  /** Files are chosen in the browser. */
   const addFile = () => {
     setSheet(null);
     if (session) void Linking.openURL(`${session.serverUrl}/books/${book.id}#add-file`);

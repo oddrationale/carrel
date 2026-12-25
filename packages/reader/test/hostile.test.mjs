@@ -240,13 +240,9 @@ async function checkHostileBooks(browser) {
     assert.equal((await request.allHeaders())['x-carrel-link'], 'the.key-1');
     await isReady();
 
-    // As Android apps from before links send it, and the shorter forms.
-    for (const [src, extra] of [
-      [`${server.base}/own.epub?t=abc%2B1`, ''],
-      ['/own.epub', '&t=abc'],
-      ['../own.epub', ''],
-    ]) {
-      await open(src, extra);
+    // The shorter forms.
+    for (const src of ['/own.epub', '../own.epub']) {
+      await open(src);
       await isReady();
     }
 

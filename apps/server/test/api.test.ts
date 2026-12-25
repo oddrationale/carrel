@@ -270,17 +270,18 @@ describe('API smoke test', () => {
     expect(t.json.books[0].id).toBe(bookId);
   });
 
-  it('serves files with ranges, ETags and ?t= tokens', async () => {
+  it('serves files with ranges and ETags', async () => {
     const ed = await call('GET', `/api/v1/editions/${ebookId}`);
     const fileUrl = ed.json.files[0].url;
     const saved = token;
     token = '';
-    expect((await call('GET', fileUrl)).status).toBe(401);
-    const part = await call('GET', `${fileUrl}?t=${saved}`, undefined, {
+    for (const url of [fileUrl, `${fileUrl}?t=${saved}`])
+      expect((await call('GET', url)).status).toBe(401);
+    token = saved;
+    const part = await call('GET', fileUrl, undefined, {
       range: 'bytes=0-9',
       'accept-encoding': 'gzip',
     });
-    token = saved;
     expect(part.status).toBe(206);
     expect(part.headers.has('content-encoding')).toBe(false);
     expect(part.headers.get('content-range')).toMatch(/^bytes 0-9\/\d+$/);
@@ -484,13 +485,12 @@ describe('API smoke test', () => {
     expect(done.json.done).toEqual({ firstTry: 0, total: 1, again: 1 });
     // edit survives undo
     await call('PATCH', `/api/v1/cards/${cardId}`, { answer: 'Ishmael (the narrator)' });
-    const undo = await call('POST', '/api/v1/review/undo');
+    const undo = await call('POST', '/api/v1/review/undo', { reviewId: r.json.review.id, cardId });
     expect(undo.json.card).toMatchObject({
       id: cardId,
       state: 'new',
       answer: 'Ishmael (the narrator)',
     });
-    expect((await call('POST', '/api/v1/review/undo')).status).toBe(404);
     expect((await call('GET', '/api/v1/review/next')).json.remaining).toBe(1);
     const stats = await call('GET', '/api/v1/study/stats');
     expect(stats.json.forecast).toHaveLength(14);
@@ -592,10 +592,13 @@ describe('API smoke test', () => {
       apiLevel: API_LEVEL,
       minAppApiLevel: MIN_APP_API_LEVEL,
     });
-    const old = await get('/api/v1/settings', String(MIN_APP_API_LEVEL - 1));
-    expect([old.status, ((await old.json()) as any).error.code]).toEqual([426, 'app_too_old']);
-    // Today's app, a newer one, apps from before the check, and nonsense all get through.
-    for (const level of [String(API_LEVEL), String(API_LEVEL + 5), undefined, 'x']) {
+    for (const level of ['1', String(MIN_APP_API_LEVEL - 1)]) {
+      const old = await get('/api/v1/settings', level);
+      expect([old.status, ((await old.json()) as any).error.code]).toEqual([426, 'app_too_old']);
+    }
+    // The oldest app it takes, today's, a newer one, scripts and links without a level, and nonsense all get through.
+    const taken = [MIN_APP_API_LEVEL, API_LEVEL, API_LEVEL + 5].map(String);
+    for (const level of [...taken, undefined, 'x']) {
       const r = await get('/api/v1/settings', level);
       expect([level, r.status, r.headers.get('Carrel-Api-Level')]).toEqual([
         level,

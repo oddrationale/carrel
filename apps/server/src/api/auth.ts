@@ -2,7 +2,6 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import {
   API_LEVEL,
-  API_LEVEL_HEADER,
   MIN_APP_API_LEVEL,
   ApiErrorBody,
   AuthResponse,
@@ -13,7 +12,6 @@ import {
   MeResponse,
   OkResponse,
   OneTimeCode,
-  parseApiLevel,
   SetupRequest,
   SignOutOthersRequest,
   StatusResponse,
@@ -184,7 +182,6 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
       const changes = !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method);
       if (token && changes) onlyOwnPages(app, c);
     }
-    if (!token && needs.sessionInUrl) token = c.req.query('t') ?? undefined;
     if (!token) throw unauthorized();
     if (token.startsWith(TOKEN_PREFIX)) {
       // Never in a URL or cookie: file links (?k=) are for that.
@@ -376,8 +373,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       const address = clientAddress(c, app.config.trustedProxies);
       const place = addressKey(address);
       const body = c.req.valid('json');
-      const level = parseApiLevel(c.req.header(API_LEVEL_HEADER)) ?? 0;
-      await needPasswords(app, body.kind === 'device' && level < 4);
+      await needPasswords(app);
       const email = body.email.toLowerCase();
       const [u] = await app.sql<(AuthUser & { password_hash: string })[]>`
         select id, name, email, role, password_hash from users u

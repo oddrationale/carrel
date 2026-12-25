@@ -24,18 +24,11 @@ export interface Needs {
   mark?: true;
   /** Takes a signed link (`?k=`) made for this. */
   link?: LinkPurpose;
-  /**
-   * Takes a session as `?t=`, for media and live updates in Android apps from before API level 2. Newer ones
-   * send a header or use a link; this goes when MIN_APP_API_LEVEL is 2.
-   */
-  sessionInUrl?: true;
 }
 
 export const ANYONE: Needs = { who: 'anyone', token: 'never' };
 /** Reads the library: apps, and agents with any token. */
 export const READ: Needs = { who: 'person', token: 'read' };
-/** The same for what a media element opens. */
-export const READ_MEDIA: Needs = { ...READ, sessionInUrl: true };
 /** Adds to or corrects the library: apps, and agents whose token may change things. */
 export const WRITE: Needs = { who: 'person', token: 'write' };
 /** The same for what the person has to agree to first. */

@@ -3,7 +3,7 @@ import { z } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
 import { ApiErrorBody, AudioLinks, CoverSize, Job, LibraryEvent, MediaLink } from '@carrel/shared';
 import type { AppCtx } from '../services/context.js';
-import { IN_APP, rawGet, READ_MEDIA, route } from './needs.js';
+import { IN_APP, rawGet, READ, route } from './needs.js';
 import { mayHear } from '../services/access.js';
 import { ctxOf, errors, IdParam, json, newRouter, whileSignedIn } from './common.js';
 import { sendFile, sendObject } from './send-file.js';
@@ -25,7 +25,7 @@ export function mediaRoutes(app: AppCtx) {
 
   rawGet(
     r,
-    { ...READ_MEDIA, link: 'file' },
+    { ...READ, link: 'file' },
     {
       method: 'get',
       path: '/files/{id}',
@@ -36,7 +36,7 @@ export function mediaRoutes(app: AppCtx) {
       description: 'File bytes. Supports Range (206), ETag/If-None-Match (304) and HEAD.',
       request: {
         params: z.object({ id: uuid }),
-        query: z.object({ k: z.string().optional(), t: z.string().optional() }),
+        query: z.object({ k: z.string().optional() }),
       },
       responses: {
         200: {
@@ -89,7 +89,7 @@ export function mediaRoutes(app: AppCtx) {
 
   rawGet(
     r,
-    { ...READ_MEDIA, link: 'cover' },
+    { ...READ, link: 'cover' },
     {
       method: 'get',
       path: '/books/{id}/cover',
@@ -105,7 +105,6 @@ export function mediaRoutes(app: AppCtx) {
         query: z.object({
           size: CoverSize.optional(),
           k: z.string().optional(),
-          t: z.string().optional(),
         }),
       },
       responses: {
@@ -204,7 +203,7 @@ export function mediaRoutes(app: AppCtx) {
 
   rawGet(
     r,
-    { ...IN_APP, sessionInUrl: true },
+    IN_APP,
     {
       method: 'get',
       path: '/events',
@@ -213,7 +212,6 @@ export function mediaRoutes(app: AppCtx) {
       'x-carrel': { effect: 'read', idempotent: true },
       tags: ['events'],
       description: 'Server-sent events: `job` (Job) and `library` ({ reason, bookId? }) nudges.',
-      request: { query: z.object({ t: z.string().optional() }) },
       responses: {
         200: {
           description: 'text/event-stream',

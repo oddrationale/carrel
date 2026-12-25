@@ -7,10 +7,10 @@
  *   that no longer needs it, after an app with that level has been published. Apps below it are told
  *   to update instead of failing in odd ways.
  *
- * Apps from before the check send no level, and aren't stopped.
+ * A request without a level is never stopped: scripts and agents send none, nor do the web's own links and pictures.
  */
-export const API_LEVEL = 30;
-export const MIN_APP_API_LEVEL = 1;
+export const API_LEVEL = 31;
+export const MIN_APP_API_LEVEL = 28;
 
 /** Sent both ways: the app's level on requests, the server's on answers. */
 export const API_LEVEL_HEADER = 'Carrel-Api-Level';

@@ -12,14 +12,12 @@ import {
   type Schedule,
 } from '../src/lib/fsrs.js';
 import {
-  app,
   asOther,
   asOwner,
   ctx,
   everyRow,
   ids,
   library,
-  other,
   reset,
   startWorld,
   stopWorld,
@@ -383,56 +381,13 @@ describe('undo', () => {
   });
 });
 
-describe('an app from before level 26, beside a new one', () => {
-  /** As the installed app asks: `{}` for undo, and no ids. */
-  const oldUndo = (body?: string) =>
-    app.request('/api/v1/review/undo', {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${other.session}`,
-        ...(body ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body ? { body } : {}),
-    });
-
-  it.each(['{}', undefined])(
-    'takes back its own last answer, not the new app’s (%s)',
-    async (body) => {
-      const next = await newCard();
-      const [a, b] = [answer('good', 3 * DAY), answer('hard', 0)];
-      await send(a);
-      await send({ rating: 'again' });
-      await send(b);
-      await send(answer('easy', 0), next);
-      const others = await scheduleNow(next);
-      expect((await oldUndo(body)).status).toBe(200);
-      expect(await scheduleNow()).toEqual(expected([a, b]));
-      expect(await scheduleNow(next)).toEqual(others);
-      // It has given no other.
-      expect((await oldUndo(body)).status).toBe(404);
-      expect(await scheduleNow()).toEqual(expected([a, b]));
-    },
-  );
-
-  it('takes back the last one it gave, also when one from before it arrives late', async () => {
-    const next = await newCard();
-    await send({ rating: 'good' });
-    await send({ rating: 'good' }, next);
-    const late = answer('again', DAY);
-    await send(late);
-    const had = await scheduleNow();
-    expect((await oldUndo('{}')).status).toBe(200);
-    expect(await scheduleNow()).toEqual(had);
-    expect(await scheduleNow(next)).toMatchObject({ state: 0, reps: 0 });
-  });
-
-  it('counts each time it sends one, as before, and undoes one at a time', async () => {
-    for (const rating of ['good', 'good', 'again'] as const) await send({ rating });
-    expect(await scheduleNow()).toMatchObject({ reps: 3 });
-    const both = await Promise.all([oldUndo('{}'), oldUndo('{}')]);
-    expect(both.map((r) => r.status)).toEqual([200, 200]);
-    expect(await scheduleNow()).toMatchObject({ reps: 1, state: 2 });
-  });
+it('without an id each counts, and Undo has to say which answer', async () => {
+  for (const rating of ['good', 'good', 'again'] as const) await send({ rating });
+  expect(await scheduleNow()).toMatchObject({ reps: 3 });
+  const all = await everyRow();
+  await refused(asOther('POST', '/review/undo', {}), /^400 /);
+  await refused(asOther('POST', '/review/undo'), /^400 /);
+  expect(await everyRow()).toEqual(all);
 });
 
 it('the version before can go on with the database, and its Undo leaves the right schedule', async () => {

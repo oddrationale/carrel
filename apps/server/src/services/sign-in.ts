@@ -163,15 +163,13 @@ export async function passwordsSetOff(app: AppCtx): Promise<boolean> {
 export const passwordsWork = async (app: AppCtx): Promise<boolean> =>
   !app.config.mail || !(await passwordsSetOff(app));
 
-/** Refuse a password. (Android apps from before level 4 show this message only with a 403.) */
-export async function needPasswords(app: AppCtx, oldApp = false): Promise<void> {
+/** Refuse a password. */
+export async function needPasswords(app: AppCtx): Promise<void> {
   if (await passwordsWork(app)) return;
   throw new HttpError(
     403,
     'passwords_off',
-    oldApp
-      ? 'Passwords are turned off on this server. To sign in by email, update Carrel: close and reopen it. Or use a one-time code.'
-      : 'Passwords are turned off on this server. Sign in with a code by email.',
+    'Passwords are turned off on this server. Sign in with a code by email.',
   );
 }
 

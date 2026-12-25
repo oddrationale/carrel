@@ -23,7 +23,7 @@ import {
   reviewCard,
   reviewNext,
   studyStats,
-  undoLastReview,
+  undoReview,
 } from '../src/services/study.js';
 import {
   agentSays,
@@ -366,10 +366,11 @@ describe('a person’s study day', () => {
 
   it('gives back a new card undone after midnight to yesterday, not to today', async () => {
     await setTimeZone(me, 'Asia/Kolkata', { now: at('2026-01-05T12:00:00') });
-    await learn(me, 3, at('2026-06-10T18:29:00'));
+    const [cardId] = await learn(me, 3, at('2026-06-10T18:29:00'));
     expect(await left('2026-06-10T18:29:30')).toBe(17);
     expect(await left('2026-06-10T18:31:00')).toBe(20);
-    const card = await undoLastReview(me);
+    const [r] = await ctx.sql`select answer_id from card_reviews where card_id = ${cardId!}`;
+    const card = await undoReview(me, { reviewId: r!.answer_id, cardId: cardId! });
     expect(card.state).toBe('new');
     expect(await left('2026-06-10T18:29:30')).toBe(18);
     expect([await left('2026-06-10T18:31:00'), await today('2026-06-10T18:31:00')]).toEqual([

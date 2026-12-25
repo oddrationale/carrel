@@ -95,8 +95,6 @@ const MAX_HITS = 300;
 
 const params = new URLSearchParams(location.search);
 const edition = params.get('edition') ?? undefined;
-/** From apps from before API level 2. Now the book's address is a link of its own (`?k=`). */
-const token = params.get('t');
 
 /**
  * The book's address, when it is on this server. Anyone can make a link to this page, and it needs no
@@ -112,7 +110,6 @@ function ownBook(raw: string): string | null {
   // (A blob: address has an origin too: that of the page that made it.)
   if (!/^https?:$/.test(url.protocol) || url.origin !== location.origin) return null;
   if (url.username || url.password) return null;
-  if (token && !url.searchParams.has('t')) url.searchParams.set('t', token);
   return url.href;
 }
 

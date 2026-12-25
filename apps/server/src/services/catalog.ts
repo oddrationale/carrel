@@ -29,7 +29,6 @@ import {
   sharedShelf,
   showsOnShelf,
   staysOnShelf,
-  type ChangeShelf,
   type ShelfRef,
 } from './access.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
@@ -299,14 +298,9 @@ export async function createShelf(
   return shelf;
 }
 
-export async function renameShelf(
-  ctx: PersonCtx,
-  id: string,
-  name: string,
-  how?: ChangeShelf,
-): Promise<Shelf> {
+export async function renameShelf(ctx: PersonCtx, id: string, name: string): Promise<Shelf> {
   const shelf = await onShelves(ctx, async (now) => {
-    await changeShelf(now, id, how);
+    await changeShelf(now, id);
     await now.sql`update shelves set name = ${name.trim()} where id = ${id}::uuid`;
     return (await listShelves(now)).find((s) => s.id === id)!;
   });
@@ -329,11 +323,10 @@ export async function deleteShelf(
   ctx: PersonCtx,
   id: string,
   keep?: (now: PersonCtx, was: DeletedShelf) => Promise<void>,
-  how?: ChangeShelf,
 ): Promise<DeletedShelf> {
   const was = await onShelves(ctx, async (now) => {
     // (Nobody can put a book on it until this is over.)
-    const { name, shared } = await changeShelf(now, id, how);
+    const { name, shared } = await changeShelf(now, id);
     const books = await now.sql<DeletedShelf['books']>`
       select b.id, b.title, b.deleted_at is not null as trashed,
         (select string_agg(a.name, ', ' order by ba.position) from book_authors ba

@@ -19,7 +19,6 @@ import {
   other,
   otherLibrary,
   owner,
-  requestsOf,
   resetWithThree,
   routes,
   startWorld,
@@ -173,29 +172,6 @@ describe('changing a shared shelf', () => {
     await ctx.sql`insert into shelf_books (shelf_id, book_id) values (${shelf}::uuid, ${library.book}::uuid)`;
     await ctx.sql`delete from token_activity`;
   }
-});
-
-it('isn’t renamed or deleted by an app that would call it the person’s own', async () => {
-  // (Apps below level 12 aren't told of it, but open one from a link.)
-  for (const [name, p] of [
-    ['owner', owner],
-    ['other', other],
-  ] as const)
-    for (const level of [10, 11]) {
-      const old = requestsOf(() => p, level);
-      const rows = await everyRow();
-      const refused = /^403 .*This is a shared shelf\. Update Carrel to rename or delete it\./;
-      await expect(old('PATCH', `/shelves/${shelf}`, { name: 'x' })).rejects.toThrow(refused);
-      await expect(old('DELETE', `/shelves/${shelf}`)).rejects.toThrow(refused);
-      expect(await everyRow()).toEqual(rows);
-      // Their own as before.
-      const own = world(name).l.shelf;
-      expect((await old('PATCH', `/shelves/${own}`, { name: 'Mine' })).name).toBe('Mine');
-      if (level === 11) await old('DELETE', `/shelves/${own}`);
-    }
-  await expect(requestsOf(() => third, 11)('DELETE', `/shelves/${shelf}`)).rejects.toThrow(
-    'Only the person who created this shelf',
-  );
 });
 
 it('says and records what an agent really put on a shelf or took off', async () => {

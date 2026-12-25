@@ -771,7 +771,7 @@ export const cardReviews = pgTable(
      * was taken back before it arrived (and no `voids_id`), or one of its own that says nothing.
      */
     answerId: uuid('answer_id').notNull().defaultRandom(),
-    /** The device made that id. Not so before API level 26, and an older app's Undo takes back only such answers. */
+    /** The device made that id. (Only versions before 0.25 read it, so it matters when going back to one.) */
     named: boolean('named').notNull().default(false),
     cardId: uuid('card_id')
       .notNull()

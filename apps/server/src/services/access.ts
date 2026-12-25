@@ -516,22 +516,11 @@ async function shelfRef(ctx: PersonCtx, id: string, lock: Condition) {
 export const holdShelf = (ctx: PersonCtx, id: string): Promise<ShelfRef> =>
   shelfRef(ctx, id, ctx.sql`for key share`);
 
-/** For an app from before shared shelves, which would say that a shelf is only the person's own: not those. */
-export interface ChangeShelf {
-  onlyOwn?: boolean;
-}
-
 /** A shelf to rename or delete, inside the transaction that does it: nothing else is done to it meanwhile. */
-export async function changeShelf(
-  ctx: PersonCtx,
-  id: string,
-  { onlyOwn }: ChangeShelf = {},
-): Promise<ShelfRef> {
+export async function changeShelf(ctx: PersonCtx, id: string): Promise<ShelfRef> {
   const s = await shelfRef(ctx, id, ctx.sql`for update`);
   if (!s.changeable)
     throw forbidden('Only the person who created this shelf or the admin can rename or delete it.');
-  if (onlyOwn && s.shared)
-    throw forbidden('This is a shared shelf. Update Carrel to rename or delete it.');
   return s;
 }
 

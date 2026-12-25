@@ -309,14 +309,14 @@ export const settle = async () => {
 
 /** Requests as someone; throws the answer when it isn't a success. */
 export const requestsOf =
-  (p: () => TestPerson, level = API_LEVEL) =>
+  (p: () => TestPerson) =>
   async (method: string, url: string, body?: unknown): Promise<any> => {
     const file = Buffer.isBuffer(body);
     const res = await app.request(`/api/v1${url}`, {
       method,
       headers: {
         authorization: `Bearer ${p().session}`,
-        [API_LEVEL_HEADER]: String(level),
+        [API_LEVEL_HEADER]: String(API_LEVEL),
         ...(file ? {} : { 'content-type': 'application/json' }),
       },
       ...(body !== undefined ? { body: file ? new Uint8Array(body) : JSON.stringify(body) } : {}),

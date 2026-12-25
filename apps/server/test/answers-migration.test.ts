@@ -11,13 +11,7 @@ import { loadConfig } from '../src/config.js';
 import { runMigrations, type Database } from '../src/db/index.js';
 import { newSchedule, RATINGS, schedule, type RatingName } from '../src/lib/fsrs.js';
 import { forPerson, type Role } from '../src/services/context.js';
-import {
-  reviewCard,
-  reviewNext,
-  studyStats,
-  undoLastReview,
-  undoReview,
-} from '../src/services/study.js';
+import { reviewCard, reviewNext, studyStats, undoReview } from '../src/services/study.js';
 import { oldServer } from './database.js';
 import { allRows, fillOldLibrary, OLD } from './old-library.js';
 import { IN_A_TEST } from './people.js';
@@ -128,10 +122,11 @@ it('leaves every schedule as it is, and the old reviews count in new ones', asyn
   await undoReview(ctx, { reviewId: a.id, cardId: id });
   await undoReview(ctx, { reviewId: b.id, cardId: id });
   expect([...(await schedules())]).toEqual(had);
-  // Undo from an older app takes back the last old review, as before.
-  const [last] = await db.sql`select r.card_id, r.prev from card_reviews r where kind = 'review'
+  // An old review can be taken back too.
+  const [last] =
+    await db.sql`select r.answer_id, r.card_id, r.prev from card_reviews r where kind = 'review'
     and not exists (select 1 from card_reviews v where v.voids_id = r.id) order by reviewed_at desc limit 1`;
-  const card1 = await undoLastReview(ctx);
+  const card1 = await undoReview(ctx, { reviewId: last!.answer_id, cardId: last!.card_id });
   expect(card1).toMatchObject({ id: last!.card_id, due: last!.prev.due });
 });
 

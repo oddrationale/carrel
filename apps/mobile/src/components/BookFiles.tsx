@@ -217,16 +217,6 @@ export function BookFiles({
             onPress={() => onAt({ id: e.id, moving: true })}
           />
         ) : null}
-        {e.preferred ? (
-          <SheetAction
-            icon="sync"
-            label="Remove default"
-            disabled={away}
-            onPress={() =>
-              void run(() => client.updateEdition(e.id, { preferred: false }), 'Default removed.')
-            }
-          />
-        ) : null}
         {canChangeEdition(book, e) && older ? (
           <SheetAction
             icon="trash"

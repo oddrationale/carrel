@@ -29,7 +29,6 @@ import {
   Headphones,
   Layers,
   Plus,
-  RefreshCw,
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
@@ -307,20 +306,6 @@ export function BookFiles({
         {moves.length > 0 && (
           <Action icon={FolderInput} onClick={() => go('move')}>
             Move…
-          </Action>
-        )}
-        {e.preferred && (
-          <Action
-            icon={RefreshCw}
-            disabled={act.isPending}
-            onClick={() =>
-              act.mutate(async () => {
-                await api.updateEdition(e.id, { preferred: false });
-                return ['Default removed.'];
-              })
-            }
-          >
-            Remove default
           </Action>
         )}
         {canChangeEdition(book, e) && older && (

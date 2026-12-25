@@ -113,6 +113,12 @@ describe('a scan', () => {
     const [n] = await listNeedsLook(starbuck);
     const own = await listBooks(starbuck, {});
     expect(own.items.map((b) => b.id)).toContain(n!.candidateBookId);
+    // Renamed since, both go by their new titles.
+    await app.sql`update books set title = 'A Colder Sea' where id = ${n!.candidateBookId!}::uuid`;
+    await app.sql`update books set title = 'A Warmer Sea' where id = ${n!.bookId!}::uuid`;
+    expect(await looks(starbuck)).toEqual([
+      'A Warmer Sea: Might be the same book as “A Colder Sea”',
+    ]);
   });
 
   it('leaves a shared book alone, and makes the person their own', async () => {

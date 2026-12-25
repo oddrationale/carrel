@@ -364,9 +364,9 @@ test('merging shows both books and waits for a yes', async () => {
     await page.route(lost, (route) => route.abort());
     await changed();
     await dialog.getByText(/Can’t load the books/).waitFor();
-    expect(await merge.isDisabled()).toBe(true);
+    expect(await merge.count()).toBe(0);
     await page.unroute(lost);
-    await changed();
+    await dialog.getByRole('button', { name: 'Try again' }).click();
     await stays.getByText('Keeps its title and cover.').waitFor();
     // On a small screen the choice comes before the button.
     await page.setViewportSize({ width: 360, height: 480 });

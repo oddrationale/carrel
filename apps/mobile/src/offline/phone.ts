@@ -25,6 +25,7 @@ import {
   type Remote,
 } from './downloads';
 import { coversOnPhone, createCovers, finishCovers, removeCovers } from './covers';
+import type { Carrier } from './carrier';
 import { closable } from './disk';
 import {
   createLibraryView,
@@ -52,6 +53,8 @@ export interface PhoneOptions {
   /** Nobody: there is nothing, and it stays that way. */
   userId: string | null;
   before?: PlacesBefore;
+  /** Where Android can go on with a download by itself. */
+  carrier?: Carrier | null;
   /** A place can't be kept. */
   onFull?: () => void;
   /** Empties the app's cache of images, which is one for everyone. */
@@ -81,6 +84,7 @@ export function openPhone({
   disk,
   userId,
   before,
+  carrier,
   onFull,
   emptyImages = () => Promise.resolve(),
   viewBefore = () => ({}),
@@ -108,6 +112,7 @@ export function openPhone({
     disk,
     person: userId,
     why: whyItFailed,
+    carrier,
     onBook: heardPlaces,
     ...(now ? { now } : {}),
   });
@@ -380,7 +385,9 @@ export function openPhone({
         // (What older apps kept for everyone together can have more of theirs.)
         const all = shareOut(disk, before);
         const others = new Set(othersThan(disk, userId).map((o) => o.person));
-        const gone = [...others].map((person) => removeAll(disk, person, before)).every(Boolean);
+        const gone = [...others]
+          .map((person) => removeAll(disk, person, before, carrier))
+          .every(Boolean);
         othersStay = !all || !gone;
         void emptyImages().catch(() => {});
       } catch {
@@ -395,7 +402,7 @@ export function openPhone({
       places.forget();
       close();
       void emptyImages().catch(() => {});
-      return userId === null || removeAll(disk, userId, before);
+      return userId === null || removeAll(disk, userId, before, carrier);
     },
   };
 }
@@ -424,10 +431,16 @@ const othersThan = (disk: Disk, userId: string | null) =>
   ].filter((o) => o.person !== userId);
 
 /** The places first: those could be sent. */
-function removeAll(disk: Disk, person: string, before?: PlacesBefore): boolean {
+function removeAll(
+  disk: Disk,
+  person: string,
+  before?: PlacesBefore,
+  carrier?: Carrier | null,
+): boolean {
   let shared = false;
   safely(() => void (shared = shareOut(disk, before)));
   const placesGone = removePlaces(disk, person, shared);
+  safely(() => carrier?.forget(person));
   // (What was reached of these is marked, and goes at the next start.)
   const booksGone = done(() => removeBooks(disk, person));
   const catalogGone = done(() => removeCatalog(disk, person));

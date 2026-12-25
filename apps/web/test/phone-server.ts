@@ -90,6 +90,9 @@ export function makeServer(getDisk: () => FolderDisk) {
     return structuredClone(value);
   };
   const remote: Remote = {
+    server: 'https://a',
+    headers: () => ({ Authorization: 'Bearer whale' }),
+    addressOf: (id) => `https://a/files/${id}`,
     book: async (id) => answer(`book ${id}`, books.get(id)),
     audio: async (id) => answer(`audio ${id}`, audio.get(id)),
     file: async (id) => {

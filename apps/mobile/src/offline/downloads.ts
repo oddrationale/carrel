@@ -1,6 +1,7 @@
 import type { AudioResponse, BookDetail, Edition } from '@carrel/client';
 
 import { bytes } from '../lib/format';
+import type { Carried, Carrier } from './carrier';
 import { later } from '../lib/later';
 import { closable, type Disk } from './disk';
 import { SmallFile } from './small-file';
@@ -18,6 +19,10 @@ import { SmallFile } from './small-file';
  * Nothing goes from the phone, or is replaced, because of an error, a doubt or a full phone. It goes when the
  * person says so, or when Carrel itself says that this very thing isn't there for them any more. So the index
  * names what is to go (`trash`), and nothing else is ever removed. A whole file that no index knows is taken in.
+ *
+ * Who writes to a `.part`: on Android 14 and later a job of Android's (carrier.ts), which goes on when the app is
+ * closed. Otherwise this does, and only this: an edition is with one of the two, never with both, and a file that
+ * this has written to stays with it until the app is started again.
  *
  * This belongs to the person it was opened for, until it is closed. Whatever is still going on then changes
  * nothing any more. Nothing here knows about Expo or React: phone.ts and index.ts do.
@@ -42,6 +47,11 @@ interface Kept {
   now?: Copy;
   /** On its way, or a newer version on its way. The other one stays until this is complete. */
   next?: Copy;
+  /**
+   * They cancelled this newer version, by its files: it isn't fetched again before there is yet another one. Empty:
+   * the one that the server has when it is asked next.
+   */
+  skip?: string;
 }
 interface BookRecord {
   version: 1;
@@ -64,11 +74,15 @@ export interface CopyState {
   /** What it takes on the phone. */
   bytes: number;
   /** What is on its way: a first copy or, when it is `ready`, a newer version. */
-  coming?: { step: Step; done: number; total: number; problem?: string };
+  coming?: { step: Step; done: number; total: number; problem?: string; forWifi?: boolean };
 }
 
 /** The server, as far as this needs it. */
 export interface Remote {
+  server: string;
+  /** Says who asks. */
+  headers(): Record<string, string>;
+  addressOf(fileId: string): string;
   book(id: string): Promise<BookDetail>;
   audio(editionId: string): Promise<AudioResponse>;
   /** Asks about a file without getting it. */
@@ -96,6 +110,8 @@ export interface DownloadsOptions {
   person: string | null;
   /** `gone`: Carrel says that it isn't there (any more) for this person. `ended`: they have to sign in again. */
   why: (error: unknown) => 'gone' | 'ended' | 'connection';
+  /** Where Android can go on with a download by itself. */
+  carrier?: Carrier | null;
   /** Called with every answer about a book. */
   onBook?: (book: BookDetail) => void;
   now?: () => number;
@@ -131,6 +147,10 @@ const nameOf = (f: CopyFile) => `${safe(f.id)}-${safe(f.tag ?? '').slice(0, 16)}
 const isFileOf = (fileId: string) => (name: string) => name.startsWith(`${safe(fileId)}-`);
 const isSameTag = (a: string | undefined, b: string) =>
   a !== undefined && safe(a).slice(0, 16) === safe(b).slice(0, 16);
+/** Tells what `checkFiles` finds from what it found before. */
+const versionOf = ({ audio, files }: Copy) =>
+  (audio ? files?.map((f) => f.id).join() : files?.[0]?.tag && safe(files[0].tag).slice(0, 16)) ??
+  '';
 const extOf = (name: string) => /\.[A-Za-z0-9]{1,8}$/.exec(name)?.[0].toLowerCase() ?? '';
 /** The start of the file's SHA-256, if that is what the server's ETag is. */
 const checksumOf = (tag: string) => /^[0-9a-f]{32}$/.exec(tag)?.[0];
@@ -143,6 +163,10 @@ const canBe = (ext: string, start: string) => {
   return true;
 };
 
+/** What this has fetched itself since the app was started. Its last bytes can still be on their way. */
+const fetchedHere = new Set<string>();
+const AT_ONCE = 6;
+
 const isFull = (error: unknown) => /ENOSPC|no space left/i.test(String(error));
 
 export type Downloads = ReturnType<typeof createDownloads>;
@@ -151,9 +175,17 @@ export function createDownloads({
   disk: storage,
   person,
   why,
+  carrier: android = null,
   onBook,
   now = Date.now,
 }: DownloadsOptions) {
+  // (Whoever isn't signed in has no say in it.)
+  const carrier = person === null ? null : android;
+  let carried: Carried = { ids: [], isRunning: false, isWaiting: false, results: {} };
+  /** Books that were removed, and that isn't on the phone yet: they would be back after the next start. */
+  const unremoved = new Map<string, BookRecord>();
+  /** Editions of which Android said that the server has another version, since they last went well. */
+  const changedAgain = new Set<string>();
   const access = closable(storage);
   const { disk } = access;
   if (person === null) access.close();
@@ -168,6 +200,10 @@ export function createDownloads({
   /** What is being fetched now. */
   let current: { editionId: string; stop: AbortController } | null = null;
   let waiting = false;
+  /** The file that is being fetched here right now. */
+  let transfer: AbortController | null = null;
+  /** For what isn't fetched by Android, which sees to it by itself. */
+  const needsWifi = () => !!carrier?.wifiOnly && !carrier.isOnWifi();
   let noRetry = () => {};
   let pause = RETRY_MS;
   const problems = new Map<string, string>();
@@ -288,27 +324,47 @@ export function createDownloads({
     indexes.delete(bookId);
   };
 
-  const dropBook = (record: BookRecord) => {
+  /** Returns whether it stays away after the next start. */
+  const dropBook = (record: BookRecord): boolean => {
     const { id } = record.book;
     coverRevision++;
     books.delete(id);
     record.removed = true;
-    save(record);
+    const saved = save(record);
     unsaved.delete(id);
+    if (!saved) unremoved.set(id, record);
     if (open.has(id)) {
       const files = [...(record.trash ?? []), ...(record.cover ? [record.cover.file] : [])];
-      return void leaving.set(id, files);
+      leaving.set(id, files);
+      return saved;
     }
     try {
       clear(id);
+      unremoved.delete(id);
+      return true;
     } catch {
       // The next start goes on with it.
+      return saved;
     }
   };
 
-  /** The person said so, or Carrel doesn't have it for them any more. */
-  const dropEdition = (record: BookRecord, editionId: string) => {
+  /** Once more, for what couldn't be written then. Returns whether these stay away now. */
+  const removeAgain = (record: BookRecord): boolean => {
+    unremoved.delete(record.book.id);
+    return dropBook(record);
+  };
+
+  /** Nothing is written for this edition any more, by whoever was at it. */
+  const halt = (editionId: string) => {
     if (current?.editionId === editionId) current.stop.abort();
+    if (!carried.ids.includes(editionId)) return;
+    carrier!.remove(editionId);
+    carried = { ...carried, ids: carried.ids.filter((id) => id !== editionId) };
+  };
+
+  /** The person said so, or Carrel doesn't have it for them any more. */
+  const dropEdition = (record: BookRecord, editionId: string): boolean => {
+    halt(editionId);
     problems.delete(editionId);
     const { now, next } = record.editions[editionId]!;
     const files = [...(now?.files ?? []), ...(next?.files ?? [])];
@@ -322,9 +378,12 @@ export function createDownloads({
     if (!Object.keys(record.editions).length) return dropBook(record);
     // On a full phone there is only room for the index once the files have gone.
     const saved = save(record);
-    if (open.has(record.book.id)) return void leaving.set(record.book.id, []);
+    if (open.has(record.book.id)) {
+      leaving.set(record.book.id, []);
+      return saved;
+    }
     emptyTrash(record, true);
-    if (!saved) save(record);
+    return saved || save(record);
   };
 
   /** Reads what is on the phone. Never fails: the app has to start. */
@@ -342,6 +401,7 @@ export function createDownloads({
   };
 
   const loadBook = (id: string) => {
+    if (unremoved.has(id)) return;
     lost.delete(id);
     indexes.delete(id);
     const { file } = indexOf(id);
@@ -492,14 +552,26 @@ export function createDownloads({
     return copy;
   };
 
-  const roomFor = (bookId: string, copy: Copy) => {
+  const missingOf = (bookId: string, copy: Copy) => {
     let missing = 0;
-    for (const f of copy.files!) {
+    for (const f of copy.files ?? []) {
       if (isWhole(bookId, f)) continue;
       const there = f.tag ? (disk.size(`${pathOf(bookId, f)}.part`) ?? 0) : 0;
       missing += Math.max(0, f.size - there);
     }
-    const free = disk.free();
+    return missing;
+  };
+
+  const roomFor = (bookId: string, copy: Copy) => {
+    const missing = missingOf(bookId, copy);
+    let free = disk.free();
+    // (What comes before it needs its room too.)
+    for (const id of carried.ids) {
+      const record = bookOf(id);
+      const next = record?.editions[id]?.next;
+      if (record && next && next !== copy) free -= missingOf(record.book.id, next);
+    }
+    free = Math.max(0, free);
     if (missing + SPARE_BYTES > free)
       throw new Problem(`${FULL} ${bytes(missing)} more is needed, and ${bytes(free)} is free.`);
   };
@@ -508,7 +580,31 @@ export function createDownloads({
   const sizeOf = (record: BookRecord, fileId: string) =>
     record.book.editions.flatMap((e) => e.files).find((f) => f.id === fileId)?.sizeBytes;
 
-  /** `replaces`: there is a copy that opens, and this is to be the next. */
+  /**
+   * Which version of the file the server has: it can be another one than when this began. Never add to a file from
+   * another one. `replaces`: there is a copy that opens, and this is to be the next.
+   */
+  const lookAt = async (
+    record: BookRecord,
+    f: CopyFile,
+    from: Remote,
+    stop: AbortController,
+    replaces: boolean,
+  ): Promise<string> => {
+    const bookId = record.book.id;
+    const { tag, size } = await from.file(f.id);
+    if (stop.signal.aborted) return tag;
+    const listed = sizeOf(record, f.id);
+    if (replaces && listed && size !== null && size !== listed) throw new Doubt();
+    if (f.tag !== tag || (size !== null && size !== f.size)) {
+      if (f.tag !== undefined && !isSameTag(f.tag, tag)) disk.remove(`${pathOf(bookId, f)}.part`);
+      f.tag = tag;
+      if (size !== null) f.size = size;
+      write(record);
+    }
+    return tag;
+  };
+
   const getFile = async (
     record: BookRecord,
     f: CopyFile,
@@ -518,37 +614,34 @@ export function createDownloads({
   ): Promise<void> => {
     const bookId = record.book.id;
     const here = () => !stop.signal.aborted;
-    // It can be another version than when this began. Never add to a file from another one.
-    const { tag, size } = await from.file(f.id);
-    if (!here()) return;
-    const listed = sizeOf(record, f.id);
-    if (replaces && listed && size !== null && size !== listed) throw new Doubt();
-    if (f.tag !== tag || (size !== null && size !== f.size)) {
-      if (f.tag !== undefined && !isSameTag(f.tag, tag)) disk.remove(`${pathOf(bookId, f)}.part`);
-      f.tag = tag;
-      if (size !== null) f.size = size;
-      write(record);
-      if (isWhole(bookId, f)) return;
-    }
+    const tag = await lookAt(record, f, from, stop, replaces);
+    if (!here() || isWhole(bookId, f)) return;
     const part = `${pathOf(bookId, f)}.part`;
+    fetchedHere.add(disk.uri(part));
     let there = disk.size(part) ?? 0;
     if (there > f.size) {
       disk.remove(part);
       there = 0;
     }
     if (there < f.size || there === 0) {
+      if (needsWifi()) throw new Error('Not on mobile data.');
+      const mine = new AbortController();
+      const end = () => mine.abort();
+      stop.signal.addEventListener('abort', end, { once: true });
+      transfer = mine;
       await from.download({
         id: f.id,
         to: part,
         from: there,
         tag,
-        signal: stop.signal,
+        signal: mine.signal,
         onProgress: () => {
           if (!here()) return;
           // The connection works: after the next drop it doesn't have to wait long.
           pause = RETRY_MS;
           if (now() - toldAt < TELL_MS) return;
           toldAt = now();
+          if (needsWifi()) end();
           changed();
         },
       });
@@ -579,6 +672,142 @@ export function createDownloads({
     disk.move(part, pathOf(bookId, f));
   };
 
+  /** Android gets the files of this one, also when the app is closed. False: it has to be done here. */
+  const handOver = async (
+    carrier: Carrier,
+    record: BookRecord,
+    editionId: string,
+    from: Remote,
+    stop: AbortController,
+  ): Promise<boolean> => {
+    const { id, title } = record.book;
+    const { next, now: old } = record.editions[editionId]!;
+    const files = next!.files!;
+    const todo = files.filter((f) => !isWhole(id, f));
+    const looks = [...todo];
+    let failed: { error: unknown } | undefined;
+    // (Several at a time: the person can put the phone away any moment, and only an app on the screen may ask.)
+    await Promise.all(
+      Array.from({ length: AT_ONCE }, async () => {
+        for (let f = looks.shift(); f && !stop.signal.aborted; f = looks.shift())
+          await lookAt(record, f, from, stop, !!old).catch((error) => {
+            looks.length = 0;
+            failed ??= { error };
+          });
+      }),
+    );
+    if (stop.signal.aborted) return true;
+    // (Only now that none of them is on its way any more: a late answer could undo what the next try finds.)
+    if (failed) throw failed.error;
+    const missing = todo.filter((f) => !isWhole(id, f));
+    const uriOf = (f: CopyFile) => disk.uri(pathOf(id, f));
+    if (
+      !missing.length ||
+      missing.some((f) => !f.size || !checksumOf(f.tag!) || fetchedHere.has(`${uriOf(f)}.part`))
+    )
+      return false;
+    roomFor(id, next!);
+    write(record);
+    const answer = carrier.add(
+      {
+        id: editionId,
+        title,
+        had: files.reduce((n, f) => (missing.includes(f) ? n : n + (f.size ?? 0)), 0),
+        items: missing.map((f) => ({
+          url: from.addressOf(f.id),
+          part: `${uriOf(f)}.part`,
+          path: uriOf(f),
+          size: f.size,
+          tag: f.tag!,
+        })),
+      },
+      from.headers(),
+    );
+    // (The app isn't on the screen any more. When it is again, this goes on.)
+    if (answer === 'later') throw new Error('Not now.');
+    if (answer === 'no') return false;
+    carried = carrier.state();
+    return true;
+  };
+
+  /** Something about what Android fetches has changed, maybe while the app was closed. */
+  const hear = () => {
+    if (!carrier || access.closed) return;
+    carried = carrier.state();
+    let again = false;
+    for (const [id, result] of Object.entries(carried.results)) {
+      const record = bookOf(id);
+      if (result === 'cancelled') {
+        if (isCancelled(record, id)) carrier.heard(id);
+        continue;
+      }
+      carrier.heard(id);
+      if (!record?.editions[id]?.next) continue;
+      if (result === 'full') problems.set(id, FULL);
+      else if (result === 'damaged') problems.set(id, DAMAGED);
+      else if (result === 'ended') {
+        waiting = true;
+        link?.from.ended();
+      }
+      // Gone, or another version. The server is asked what it has now. (If it never fits, not without a pause.)
+      else if (changedAgain.has(id)) {
+        waiting = true;
+        retryLater();
+      } else {
+        changedAgain.add(id);
+        again = true;
+      }
+    }
+    if (Object.keys(carried.results).length) carried = carrier.state();
+    for (const record of books.values())
+      for (const [id, kept] of Object.entries(record.editions))
+        if (current?.editionId !== id && isComplete(record.book.id, kept.next)) {
+          finish(record, id);
+          problems.delete(id);
+          changedAgain.delete(id);
+          if (link) void getCover(record, link.from);
+        }
+    changed();
+    if (again) void run();
+  };
+
+  /** In the notification, maybe while the app was closed. Returns whether that is done, and written down. */
+  const isCancelled = (record: BookRecord | undefined, editionId: string): boolean => {
+    if (!record) {
+      const has = ({ book }: BookRecord) => book.editions.some((e) => e.id === editionId);
+      const removed = [...unremoved.values()].find(has);
+      if (removed) return removeAgain(removed);
+      const others = [...books.values()].find(has);
+      if (others) return !unsaved.has(others.book.id) || save(others);
+      // (Its index can't be read now.)
+      return !unread && !lost.size;
+    }
+    // (Or only an older one.)
+    if (indexOf(record.book.id).file.stale) return false;
+    if (record.editions[editionId]!.next) return cancel(record, editionId);
+    return !unsaved.has(record.book.id) || save(record);
+  };
+
+  /** Stops a download. A copy that opens stays. Returns whether that is written. */
+  const cancel = (record: BookRecord, editionId: string): boolean => {
+    const kept = record.editions[editionId]!;
+    if (!kept.now) return dropEdition(record, editionId);
+    if (!kept.next) return true;
+    halt(editionId);
+    kept.now.stamp = kept.next.stamp;
+    kept.skip = versionOf(kept.next);
+    const files = kept.next.files ?? [];
+    delete kept.next;
+    problems.delete(editionId);
+    discard(
+      record,
+      files.map((f) => f.id),
+    );
+    if (!save(record)) return false;
+    emptyTrash(record);
+    return true;
+  };
+
   const getEdition = async (record: BookRecord, editionId: string, from: Remote) => {
     const stop = new AbortController();
     const mine = { editionId, stop };
@@ -594,6 +823,8 @@ export function createDownloads({
         write(record);
       }
       const copy = kept.next!;
+      if (carrier && (await handOver(carrier, record, editionId, from, stop))) return;
+      if (!here()) return;
       for (const f of copy.files!) {
         if (isWhole(record.book.id, f)) continue;
         roomFor(record.book.id, copy);
@@ -620,10 +851,17 @@ export function createDownloads({
     }
   };
 
+  /** What is still to be handed to Android, or fetched here. */
   const upNext = () => {
     for (const record of books.values())
       for (const [id, kept] of Object.entries(record.editions))
-        if (kept.next && !problems.has(id)) return { record, id };
+        if (
+          kept.next &&
+          !problems.has(id) &&
+          !carried.ids.includes(id) &&
+          carried.results[id] !== 'cancelled'
+        )
+          return { record, id };
     return undefined;
   };
 
@@ -700,13 +938,16 @@ export function createDownloads({
       }
       const stamp = stampOf(edition);
       if ((kept.next ?? kept.now)!.stamp === stamp) continue;
-      if (current?.editionId === id) current.stop.abort();
+      halt(id);
       problems.delete(id);
       kept.next = { stamp, files: null };
+      delete kept.skip;
     }
     if (books.get(book.id) !== record) return;
     if (save(record)) emptyTrash(record);
   };
+
+  const isSkipped = ({ skip }: Kept, version: string) => skip === '' || skip === version;
 
   /** Whether the server has a newer version of what is on the phone. `follow` has looked at the book's details. */
   const checkFiles = async (
@@ -722,9 +963,15 @@ export function createDownloads({
       // (Chapters can be named or moved while the files stay the same.)
       const audio = withoutAddresses(await from.audio(editionId));
       if (!stillHere() || record.editions[editionId] !== kept) return;
-      const same = copy.files.map((f) => f.id).join();
-      if ([...new Set(audio.tracks.map((t) => t.fileId))].join() === same) copy.audio = audio;
-      else kept.next = { stamp: copy.stamp, files: null };
+      const version = [...new Set(audio.tracks.map((t) => t.fileId))].join();
+      if (version === versionOf(copy)) {
+        copy.audio = audio;
+        delete kept.skip;
+      } else if (isSkipped(kept, version)) kept.skip = version;
+      else {
+        kept.next = { stamp: copy.stamp, files: null };
+        delete kept.skip;
+      }
     } else {
       const { id: fileId, ext, tag: old } = copy.files[0]!;
       const { tag, size } = await from.file(fileId);
@@ -732,7 +979,12 @@ export function createDownloads({
       const listed = sizeOf(record, fileId) ?? 0;
       // (Not what the server itself says that it has.)
       if (size !== null && size !== listed) return;
-      kept.next = { stamp: copy.stamp, files: [{ id: fileId, size: listed, ext }] };
+      const version = safe(tag).slice(0, 16);
+      if (isSkipped(kept, version)) kept.skip = version;
+      else {
+        kept.next = { stamp: copy.stamp, files: [{ id: fileId, size: listed, ext }] };
+        delete kept.skip;
+      }
     }
     save(record);
   };
@@ -837,16 +1089,31 @@ export function createDownloads({
     pause = RETRY_MS;
     waiting = false;
     if (access.closed) return;
+    // (Of a copy: what fails again is put back.)
+    const again = [...unremoved.values()];
+    for (const record of again) removeAgain(record);
     if (unread || lost.size) load();
     for (const [id, record] of books) {
       // (Not while it is being changed.)
       if (indexOf(id).file.stale && !(current && record.editions[current.editionId])) loadBook(id);
       else if (unsaved.has(id) && save(record)) emptyTrash(record);
     }
+    carrier?.wake();
+    hear();
     void run();
     void refresh();
     changed();
   };
+
+  /** Of what Android fetches. It doesn't begin before there is a connection. */
+  const stepOf = (turn: number): Step =>
+    !carried.isRunning
+      ? 'waiting'
+      : turn > 0
+        ? 'queued'
+        : carried.isWaiting
+          ? 'waiting'
+          : 'running';
 
   const readState = (editionId: string): CopyState | null => {
     const record = bookOf(editionId);
@@ -866,26 +1133,44 @@ export function createDownloads({
       else if (f.tag) done += disk.size(`${pathOf(id, f)}.part`) ?? 0;
     }
     const problem = problems.get(editionId);
+    const turn = carried.ids.indexOf(editionId);
     const step = problem
       ? 'problem'
-      : current?.editionId === editionId
-        ? 'running'
-        : waiting || !link
-          ? 'waiting'
-          : 'queued';
+      : turn >= 0
+        ? stepOf(turn)
+        : current?.editionId === editionId
+          ? 'running'
+          : waiting || !link
+            ? 'waiting'
+            : 'queued';
+    const forWifi =
+      turn >= 0
+        ? carrier!.wifiOnly && (!carried.isRunning || (step === 'waiting' && needsWifi()))
+        : step === 'waiting' && !!link && needsWifi();
     const total = files?.reduce((n, f) => n + f.size, 0) || edition?.sizeBytes || 0;
-    state.coming = { step, done, total, ...(problem ? { problem } : {}) };
+    state.coming = {
+      step,
+      done,
+      total,
+      ...(problem ? { problem } : {}),
+      ...(forWifi ? { forWifi } : {}),
+    };
     if (!kept.now) state.bytes = done;
     return state;
   };
 
   load();
+  const unsubscribe = carrier?.subscribe(hear);
   return {
     /** The server can be asked from here on, or not any more: the books stay, and still open. */
     connect(from: Remote | null) {
       stopAll();
       if (access.closed) return;
       link = from && { from };
+      // What Android has goes on if it is for the same person and server.
+      if (from) carrier?.open(person!, from.server, from.headers());
+      else carrier?.clear();
+      hear();
       changed();
       void run();
       void refresh();
@@ -893,6 +1178,10 @@ export function createDownloads({
     /** For good. */
     close() {
       stopAll();
+      // (Before anything is removed: from here on nobody writes to these files.)
+      if (!access.closed) carrier?.clear();
+      unsubscribe?.();
+      carried = { ids: [], isRunning: false, isWaiting: false, results: {} };
       access.close();
       changed();
     },
@@ -906,7 +1195,14 @@ export function createDownloads({
       const kept = record.editions[editionId];
       if (!kept?.next && !kept?.now)
         record.editions[editionId] = { next: { stamp: stampOf(edition), files: null } };
+      else if (kept.skip !== undefined) delete kept.skip;
+      // (They want it after all.)
+      if (carried.results[editionId] === 'cancelled') {
+        carrier!.heard(editionId);
+        carried = carrier!.state();
+      }
       lost.delete(book.id);
+      unremoved.delete(book.id);
       // What it had before, it has again. The files that are still open go when they are closed, unless this needs them.
       if (!old) {
         indexOf(book.id).file.look();
@@ -931,18 +1227,8 @@ export function createDownloads({
     /** Stops a newer version on its way. The copy that is there stays. */
     keepOld(editionId: string) {
       const record = bookOf(editionId);
-      const kept = record?.editions[editionId];
-      if (!record || !kept?.now || !kept.next) return;
-      if (current?.editionId === editionId) current.stop.abort();
-      kept.now.stamp = kept.next.stamp;
-      const files = kept.next.files ?? [];
-      delete kept.next;
-      problems.delete(editionId);
-      discard(
-        record,
-        files.map((f) => f.id),
-      );
-      if (save(record)) emptyTrash(record);
+      if (!record?.editions[editionId]?.now) return;
+      cancel(record, editionId);
       changed();
     },
     /** The connection may be back, or the app is on screen again. */
@@ -1045,7 +1331,27 @@ export function createDownloads({
         return kept ? { ready: !!kept.now, bytes: 0 } : null;
       }
     },
-    /** Whether anything is being fetched. */
+    /** Whether Android can download while the app is closed. */
+    inBackground: carrier !== null,
+    /** Whether everything that is on its way goes on when the app is closed now: Android has it. */
+    get goesOn() {
+      return carrier !== null && !upNext();
+    },
+    get wifiOnly() {
+      return carrier?.wifiOnly ?? false;
+    },
+    /** It waits for Wi-Fi on Wi-Fi: the VPN uses mobile data too. */
+    get vpnInTheWay() {
+      return !!carrier?.wifiOnly && carrier.isMixed();
+    },
+    set wifiOnly(only: boolean) {
+      if (!carrier) return;
+      carrier.wifiOnly = only;
+      if (needsWifi()) transfer?.abort();
+      hear();
+      if (!only) void run();
+    },
+    /** Whether anything is being fetched here, by the app itself. */
     get busy() {
       return current !== null;
     },

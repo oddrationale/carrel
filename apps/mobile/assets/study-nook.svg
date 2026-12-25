@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <title>Carrel</title>
+  <rect width="512" height="512" fill="#63352a"/>
+  <path fill="#fff6ea" d="M100 210 245 123V259L129 327V365L100 382Z"/>
+  <path fill="#ffdab0" d="M412 210 267 123V259L383 327V365L412 382Z"/>
+  <path fill="#ffbe60" d="M256 277 362 341 256 403 150 341Z"/>
+</svg>

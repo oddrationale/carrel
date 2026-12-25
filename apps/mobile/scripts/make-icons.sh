@@ -1,32 +1,69 @@
 #!/usr/bin/env bash
-# Renders the app icon, adaptive icon layers and splash image from the Carrel mark
-# (wiki: design/ds/components/bundle.js `Logo`: a rounded C "nook" holding a 2:3 cover slab, 48-unit grid).
-# Requires rsvg-convert (librsvg). Output PNGs are committed; re-run only if the mark changes.
+# Render the study nook from its full-bleed SVG. Requires librsvg and Node.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-OUT=assets/images
-GREEN='#1d6b57'
-C='M35 12H20a7 7 0 0 0-7 7v10a7 7 0 0 0 7 7h15'
-mark() { # $1 = colour of the C, $2 = colour of the slab
-  echo "<path d=\"$C\" fill=\"none\" stroke=\"$1\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><rect x=\"21\" y=\"18\" width=\"8\" height=\"12\" rx=\"1.5\" fill=\"$2\"/>"
+mobile=assets/images
+web=../web/public
+source_svg=assets/study-nook.svg
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Keep the three paths unchanged across legacy, adaptive and web icons.
+mark=$(sed -n '/<path /p' "$source_svg")
+paper=$(sed -n 's/.*<rect .*fill="\(#[a-f0-9]*\)".*/\1/p' "$source_svg")
+[[ $(grep -c '<path ' <<< "$mark") == 3 && -n "$paper" ]]
+mono=$(sed 's/fill="#[a-f0-9]*"/fill="#000000"/g' <<< "$mark")
+svg() {
+  printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="%s">\n%s\n</svg>\n' "$1" "$2"
 }
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+png() {
+  rsvg-convert -w "$2" -h "$2" -o "$3" "$1"
+}
+png "$source_svg" 1024 "$mobile/icon.png"
+# The visible 72 dp square occupies two thirds of the 108 dp adaptive canvas.
+svg '-128 -128 768 768' "$mark" > "$tmp/foreground.svg"
+svg '-128 -128 768 768' "$mono" > "$tmp/monochrome.svg"
+svg '-128 -128 768 768' "  <rect x=\"-128\" y=\"-128\" width=\"768\" height=\"768\" fill=\"$paper\"/>" > "$tmp/background.svg"
+for layer in foreground monochrome background; do
+  png "$tmp/$layer.svg" 1024 "$mobile/adaptive-$layer.png"
+done
 
-# Legacy/full icon: green tile, full bleed (launchers apply their own mask).
-echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' fill='$GREEN'/>$(mark '#ffffff' '#ffffff')</svg>" > "$TMP/icon.svg"
-# Adaptive foreground: 108dp canvas, mark ~40dp wide, centred (inside the 66dp safe zone).
-echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='-11 -11 70 70'>$(mark '#ffffff' '#ffffff')</svg>" > "$TMP/fg.svg"
-echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='-11 -11 70 70'>$(mark '#000000' '#000000')</svg>" > "$TMP/mono.svg"
-echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' fill='$GREEN'/></svg>" > "$TMP/bg.svg"
-# Splash: the rounded green tile (Logo variant="icon").
-echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' rx='11' fill='$GREEN'/>$(mark '#ffffff' '#ffffff')</svg>" > "$TMP/splash.svg"
-# In-app logo (mark only, theme-coloured at runtime via react-native-svg; this PNG is for the wiki and web).
-echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' rx='11' fill='$GREEN'/>$(mark '#ffffff' '#ffffff')</svg>" > "$TMP/favicon.svg"
+svg '0 0 512 512' "  <rect width=\"512\" height=\"512\" rx=\"117\" fill=\"$paper\"/>
+$mark" > "$tmp/rounded.svg"
+svg '-32 -32 576 576' "  <rect x=\"-32\" y=\"-32\" width=\"576\" height=\"576\" fill=\"$paper\"/>
+$mark" > "$web/icon-maskable.svg"
+png "$tmp/rounded.svg" 1024 "$mobile/splash-icon.png"
+png "$tmp/rounded.svg" 192 "$web/icon-192.png"
+cp "$web/icon-192.png" "$mobile/favicon.png"
+png "$tmp/rounded.svg" 512 "$web/icon-512.png"
+png "$web/icon-maskable.svg" 512 "$web/icon-maskable-512.png"
+png "$source_svg" 180 "$web/apple-touch-icon.png"
 
-rsvg-convert -w 1024 -h 1024 "$TMP/icon.svg" -o $OUT/icon.png
-rsvg-convert -w 1024 -h 1024 "$TMP/fg.svg" -o $OUT/adaptive-foreground.png
-rsvg-convert -w 1024 -h 1024 "$TMP/mono.svg" -o $OUT/adaptive-monochrome.png
-rsvg-convert -w 1024 -h 1024 "$TMP/bg.svg" -o $OUT/adaptive-background.png
-rsvg-convert -w 1024 -h 1024 "$TMP/splash.svg" -o $OUT/splash-icon.png
-rsvg-convert -w 192 -h 192 "$TMP/favicon.svg" -o $OUT/favicon.png
-echo "icons written to $OUT"
+# Widen the seams slightly at tab sizes.
+cp assets/study-nook-small.svg "$web/favicon.svg"
+
+# ICO directory followed by lossless PNG frames.
+for size in 16 32 48; do
+  png "$web/favicon.svg" "$size" "$tmp/$size.png"
+done
+node --input-type=module - "$tmp" "$web/favicon.ico" <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs';
+const [, , dir, output] = process.argv;
+const sizes = [16, 32, 48];
+const index = Buffer.alloc(6 + 16 * sizes.length);
+index.writeUInt16LE(1, 2);
+index.writeUInt16LE(sizes.length, 4);
+let offset = index.length;
+const frames = sizes.map((size, i) => {
+  const frame = readFileSync(dir + '/' + size + '.png');
+  const entry = 6 + i * 16;
+  index[entry] = index[entry + 1] = size;
+  index.writeUInt16LE(1, entry + 4);
+  index.writeUInt16LE(32, entry + 6);
+  index.writeUInt32LE(frame.length, entry + 8);
+  index.writeUInt32LE(offset, entry + 12);
+  offset += frame.length;
+  return frame;
+});
+writeFileSync(output, Buffer.concat([index, ...frames]));
+JS

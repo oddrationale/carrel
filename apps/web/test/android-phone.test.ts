@@ -12,6 +12,7 @@ import { SmallFile } from '../../mobile/src/offline/small-file';
 import {
   createSessionStore,
   provenFetch,
+  replaceSignIn,
   SESSION_KEYS,
 } from '../../mobile/src/session/session-store';
 import { folderDisk, type FolderDisk, type Trouble } from './folder-disk';
@@ -725,5 +726,24 @@ describe('when someone else is signed in by the time an answer comes', () => {
     answer();
     await expect(asked).rejects.toMatchObject({ code: 'not_found' });
     ahabsAreThere(w);
+  });
+});
+
+describe('another address for the same server', () => {
+  const next = { serverUrl: 'https://b', token: 't', user: { id: 'ishmael' } as User };
+
+  it('lets go of the one before it is kept, and goes back when that fails', async () => {
+    const log: string[] = [];
+    const store = (fails: boolean) => ({
+      signedIn: async () => {
+        log.push('kept');
+        if (fails) throw new Error('set failed');
+      },
+    });
+    const steps = { letGo: () => void log.push('let go'), goBack: () => void log.push('back') };
+    await replaceSignIn(store(false), next, steps);
+    expect(log.splice(0)).toEqual(['let go', 'kept']);
+    await expect(replaceSignIn(store(true), next, steps)).rejects.toThrow('set failed');
+    expect(log).toEqual(['let go', 'kept', 'back']);
   });
 });

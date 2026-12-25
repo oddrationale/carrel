@@ -31,7 +31,7 @@ import {
 } from '@/offline';
 
 import { LEVEL_HEADERS, setAppTooOld } from './appVersion';
-import { createSessionStore, provenFetch } from './session-store';
+import { createSessionStore, provenFetch, replaceSignIn } from './session-store';
 
 export type CarrelClient = ReturnType<typeof createClient>;
 
@@ -262,6 +262,20 @@ export function SessionProvider({
     await storage.set(KEYS.serverUrl, url);
   }, []);
 
+  /** Keeps `next` in place of the sign-in that is in use now, if there is one. */
+  const replace = useCallback(
+    (next: SignIn) => {
+      const before = session && !session.ended ? session : null;
+      return replaceSignIn(kept, next, {
+        letGo: () => before?.phone.connect(null),
+        goBack: () => {
+          if (before && isOpen(before.phone)) begin(before);
+        },
+      });
+    },
+    [session, begin],
+  );
+
   const signedIn = useCallback(
     async (baseUrl: string, res: AuthResponse) => {
       const next = { serverUrl: baseUrl, token: res.token, user: res.user };
@@ -269,7 +283,7 @@ export function SessionProvider({
       // (From here on a late answer to the one before ends nothing.)
       tokenRef.current = next.token;
       try {
-        await kept.signedIn(next);
+        await replace(next);
       } catch (error) {
         tokenRef.current = before;
         throw error;
@@ -278,7 +292,7 @@ export function SessionProvider({
       begin(next);
       return res.user;
     },
-    [begin],
+    [begin, replace],
   );
   const signIn = useCallback(
     async (baseUrl: string, email: string, password: string) =>
@@ -360,13 +374,13 @@ export function SessionProvider({
       // (That took a while.)
       if (tokenRef.current !== token) return 'signInNeeded' as const;
       const next = { serverUrl: url, token, user: session.user };
-      await kept.signedIn(next);
+      await replace(next);
       await storage.set(KEYS.serverUrl, url).catch(() => {});
       onServerChanged?.();
       begin(next);
       return 'moved' as const;
     },
-    [session, onServerChanged, begin],
+    [session, onServerChanged, begin, replace],
   );
 
   const value = useMemo<SessionContextValue>(

@@ -11,6 +11,7 @@ import { AppState } from 'react-native';
 
 import { readable } from '../lib/read-edition';
 import { KEYS } from '../lib/storage';
+import { androidCarrier } from './android-carrier';
 import type { Downloads } from './downloads';
 import type { LibraryView } from './library-view';
 import { openPhone, type Phone } from './phone';
@@ -69,6 +70,7 @@ export function phoneOf(userId: string): Phone {
     disk: phoneDisk,
     userId,
     before,
+    carrier: androidCarrier,
     onFull: () => onFull?.(),
     emptyImages: () => Promise.all([Image.clearDiskCache(), Image.clearMemoryCache()]),
     viewBefore,

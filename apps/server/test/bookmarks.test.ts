@@ -18,6 +18,7 @@ import {
   use,
 } from './access-world.js';
 import { oldServer } from './database.js';
+import { sound } from './full-library.js';
 import { fillOldLibrary, OLD } from './old-library.js';
 
 beforeAll(() => startWorld('bookmarks'));
@@ -298,4 +299,83 @@ it('undoes and reapplies migration 0025 without changing the existing library', 
   } finally {
     await old.close();
   }
+});
+
+it('moves bookmarks with chapter audio for every reader and keeps their rename times', async () => {
+  await resetWithThree();
+  await share(true);
+  const edition = library.audiobook;
+  const path = `/editions/${edition}`;
+  const upload = async (name: string) =>
+    (await asOwner('POST', `/uploads?name=${name}.mp3`, sound(ctx.config.workDir, library.mark)))
+      .id;
+  const chapters = async (): Promise<{ startMs: number; endMs: number }[]> =>
+    (await asOwner('GET', `${path}/audio`)).chapters;
+  await asOwner('POST', `${path}/segments`, {
+    segments: [{ upload: library.audio, at: 0 }, { upload: await upload('last') }],
+  });
+  const original = await chapters();
+  const make = (audioMs: number, userId = owner.id) => ({
+    ...body(userId, edition),
+    locator: { editionId: edition, audioMs },
+    fraction: audioMs / original[2]!.endMs,
+  });
+  const before = await saved(randomUUID(), make(100));
+  const inChapter = await saved(randomUUID(), make(original[1]!.startMs + 100));
+  const afterData = make(original[2]!.startMs + 100, other.id);
+  const after = await saved(randomUUID(), afterData, other.session);
+  const deleted = await saved(randomUUID(), make(original[1]!.startMs + 200));
+  expect((await del(deleted.id)).status).toBe(204);
+  const marker = () => ctx.sql`select * from marks where id = ${deleted.id}`;
+  const deletedBefore = await marker();
+  const tag = (await get(other.session)).headers.get('etag')!;
+  const replacement = await upload('replacement');
+  const seen = await hearing('owner', async (during) => {
+    await during(() =>
+      asOwner('POST', `${path}/segments`, { segments: [{ upload: replacement, replace: 1 }] }),
+    );
+  });
+  for (const person of ['owner', 'other', 'third'] as const) {
+    expect(
+      seen[person].filter((e) => e.type === 'library' && e.data.reason === 'bookmarks'),
+    ).toEqual(person === 'third' ? [] : [{ type: 'library', data: { reason: 'bookmarks' } }]);
+  }
+  const replaced = await chapters();
+  const moved = (mark: Bookmark, audioMs: number, total: number) => ({
+    ...mark,
+    locator: { editionId: edition, audioMs },
+    fraction: audioMs / total,
+  });
+  const total = replaced[2]!.endMs;
+  expect(await items()).toEqual(
+    expect.arrayContaining([
+      moved(before, 100, total),
+      moved(inChapter, replaced[1]!.startMs, total),
+    ]),
+  );
+  const movedAfter = moved(after, replaced[2]!.startMs + 100, total);
+  expect(await items(other.session)).toEqual([movedAfter]);
+  expect((await get(other.session, tag)).status).toBe(200);
+  expect(await marker()).toEqual(deletedBefore);
+
+  const renamed = await saved(
+    after.id,
+    { ...afterData, name: 'Later name', changedAt: renamedAt },
+    other.session,
+  );
+  expect(renamed).toEqual({ ...movedAfter, name: 'Later name', changedAt: renamedAt });
+
+  // Clearing old audio leaves the active timeline and its bookmarks where they are.
+  await asOwner('DELETE', `${path}/replaced`);
+  expect(await items(other.session)).toEqual([renamed]);
+  expect(await chapters()).toEqual(replaced);
+
+  await asOwner('POST', `${path}/segments`, {
+    segments: [{ upload: await upload('between'), at: 2 }],
+  });
+  const inserted = await chapters();
+  expect(await items(other.session)).toEqual([
+    moved(renamed, inserted[3]!.startMs + 100, inserted[3]!.endMs),
+  ]);
+  expect(await marker()).toEqual(deletedBefore);
 });

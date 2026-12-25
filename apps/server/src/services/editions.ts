@@ -388,7 +388,7 @@ export async function addSegments(
     const version = e.version + 1;
     const oldStart = new Map(current.map((f) => [f.id, Number(f.start_ms ?? 0)]));
     const oldDur = new Map(current.map((f) => [f.id, Number(f.duration_ms ?? 0)]));
-    const bookId = await movingFiles(ctx, async (q, moves) => {
+    const { bookId, people } = await movingFiles(ctx, async (q, moves) => {
       // The book it's in by now: reading the files took a while.
       const asBefore = { ...ctx, sql: q };
       const book = await holdBookOf(
@@ -453,18 +453,39 @@ export async function addSegments(
         { duration_ms: number }[]
       >`select duration_ms from editions where id = ${editionId}::uuid`;
       const total = Number(d?.duration_ms ?? 0);
+      const movePlace = (ms: number) => {
+        const f = owner(ms);
+        const k = f ? replaced.get(f.id) : undefined;
+        const audioMs = map(ms) ?? (k !== undefined ? newStart.get(newIds[k]!)! : 0);
+        return { audioMs, fraction: total ? Math.min(1, audioMs / total) : 0 };
+      };
       const places = await q<{ user_id: string; locator: StoredLocator }[]>`
         select user_id, locator from progress where edition_id = ${editionId}::uuid for update`;
       for (const p of places) {
         if (p.locator.audioMs === undefined) continue;
-        const f = owner(p.locator.audioMs);
-        const k = f ? replaced.get(f.id) : undefined;
-        const ms = map(p.locator.audioMs) ?? (k !== undefined ? newStart.get(newIds[k]!)! : 0);
-        await q`update progress set locator = ${q.json({ ...p.locator, audioMs: ms } as never)},
-            fraction = ${total ? Math.min(1, ms / total) : 0}
+        const { audioMs, fraction } = movePlace(p.locator.audioMs);
+        await q`update progress set locator = ${q.json({ ...p.locator, audioMs } as never)},
+            fraction = ${fraction}
           where edition_id = ${editionId}::uuid and user_id = ${p.user_id}::uuid`;
       }
-      return book.id;
+      const marks = await q<
+        { id: string; user_id: string; locator: StoredLocator; fraction: number }[]
+      >`
+        select id, user_id, locator, fraction from marks where edition_id = ${editionId}::uuid
+          and kind = 'bookmark' and deleted_at is null and locator ? 'audioMs' for update`;
+      const moved = marks.flatMap(({ id, user_id, locator, fraction }) => {
+        if (locator.audioMs === undefined) return [];
+        const next = movePlace(locator.audioMs);
+        if (next.audioMs === locator.audioMs && next.fraction === fraction) return [];
+        return [{ id, user_id, audio_ms: next.audioMs, fraction: next.fraction }];
+      });
+      if (moved.length)
+        await q`update marks m set locator = jsonb_set(m.locator, '{audioMs}', to_jsonb(p.audio_ms)),
+            fraction = p.fraction
+          from jsonb_to_recordset(${q.json(moved)}::jsonb)
+            as p(id uuid, user_id uuid, audio_ms double precision, fraction double precision)
+          where m.id = p.id and m.user_id = p.user_id`;
+      return { bookId: book.id, people: [...new Set(moved.map((m) => m.user_id))] };
     });
     await writeBookJson(ctx, bookId).catch((err) =>
       log.warn('book.json write failed', { error: String(err) }),
@@ -474,6 +495,8 @@ export async function addSegments(
       { type: 'library', data: { reason: 'edition_changed', bookId } },
       audienceOfEdition(ctx, editionId),
     );
+    if (people.length)
+      void publish(sql, { type: 'library', data: { reason: 'bookmarks' } }, { people });
     return getEdition(ctx, editionId);
   });
 }

@@ -24,17 +24,18 @@ It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you
    - which service to use. Suggest **OpenRouter** or **ElevenLabs**, both with ElevenLabs Scribe v3, and ask if they prefer another transcription service. If they already have a key for one, start with that.
      If they'd rather not pay, `plan` lists a free OpenRouter model. It has a daily limit, the provider may keep the audio, and it may not stay free.
    - whether to do the whole book or try one chapter first. For a first time, suggest one chapter.
-   - the estimate for what they picked, and that the audio is sent to that service.
+   - the estimate for what they picked, and a spending limit a little above it, because the real cost can differ.
+   - that the audio is sent to that service.
 
-   Wait for a clear yes to that service and amount, also when it's free.
+   Wait for a clear yes to that service and limit, also when it's free.
 5. **Get the key without seeing it.** The script reads `OPENROUTER_API_KEY` or `ELEVENLABS_API_KEY`, or a file given with `--key-file`. Ask the user to set one of these up themselves if it's missing. Never ask them to paste a key into the chat, and never print one.
-6. **Run it.** `--max-cost` is the most that may be spent in this folder in total. Set it a little above the amount they agreed to, never more than 20% above.
+6. **Run it.** `--max-cost` is the most that may be spent in this folder in total. Set it to the limit they agreed to, never higher. Ask before raising it.
 
    ```sh
    python3 scripts/transcribe.py run audiobook.json --work . --service openrouter --max-cost 2.20
    ```
 
-   Add `--chapters 3` or `--chapters 1-4,7` for part of the book, with the numbers from `plan`. A whole book can take a while, so run it in the background if you can. If it stops, run the same command again: finished parts aren't paid for twice. If it stops at `--max-cost`, ask before raising it.
+   Add `--chapters 3` or `--chapters 1-4,7` for part of the book, with the numbers from `plan`. A whole book can take a while, so run it in the background if you can. If it stops, run the same command again: finished parts aren't paid for twice.
 7. **Check it.** Read a few lines of `transcript.json` from different places. Look at any stretches the script says had few words.
 8. **Add it to Carrel.** Get a link with `create_upload_link`, upload `transcript.json`, then call `add_transcript_or_read_along` with `kind: transcript`, the audiobook's edition id, the upload id, and the `service`, `model` and `cost_usd` the script printed. It replaces the current transcript. So after a trial chapter, run the whole book in the same folder and add the result again.
 9. **Answer** with what was transcribed and what it cost. If the book also has an ebook, offer to sync the two with the `read-along` skill, which is free.

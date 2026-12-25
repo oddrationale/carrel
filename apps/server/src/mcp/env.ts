@@ -126,7 +126,9 @@ function register<I extends z.ZodObject>(
           tool: name,
           error: e instanceof Error ? (e.stack ?? e.message) : String(e),
         });
-        return failed('Something went wrong on the Carrel server. Try again.');
+        return failed(
+          'Something went wrong on the Carrel server. Check if the change was made before you try again.',
+        );
       }
     }) as never,
   );

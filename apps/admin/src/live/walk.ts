@@ -199,16 +199,12 @@ export async function plainPage(page: Page, base: string, path: string, testId: 
   return 'shows';
 }
 
-/** The place at the bottom of a reader, once the book is open. */
-const place = (page: Page) => page.getByTestId('reader-footer').filter({ hasText: /\d+%/ });
-
 async function openReader(page: Page, base: string, editionId: string, query = '') {
   await page.goto(`${base}/read/${editionId}${query}`);
-  await place(page)
-    .waitFor({ timeout: 40_000 })
-    .catch(() => {
-      throw new Error('The reader didn’t open the book in 40 s.');
-    });
+  const place = page.getByTestId('reader-footer').filter({ hasText: /\d+%/ });
+  await place.waitFor({ timeout: 40_000 }).catch(() => {
+    throw new Error('The reader didn’t open the book in 40 s.');
+  });
 }
 
 /** What is on the page of the book: read from the reader itself, as the text is in frames. */
@@ -304,8 +300,9 @@ export async function pdf(
   patience = 15,
 ): Promise<{ skip?: string; broken?: boolean }> {
   await page.goto(`${base}/read/${editionId}?href=${encodeURIComponent('#page=1')}`);
+  const place = page.getByTestId('reader-footer').filter({ hasText: /^Page \d+ of \d+/ });
   const failed = page.getByRole('alert');
-  await place(page).or(failed).first().waitFor({ timeout: 40_000 });
+  await place.or(failed).first().waitFor({ timeout: 40_000 });
   if (await failed.isVisible()) {
     const why = (await failed.innerText()).replace(/\s+/g, ' ');
     if (/password/.test(why)) return { skip: 'is locked' };
@@ -315,7 +312,7 @@ export async function pdf(
   }
   let now = await pdfDrawn(page, patience);
   if (now.room < 100) return { skip: 'fits on one screen' };
-  const start = { top: now.top, footer: await place(page).innerText() };
+  const start = { top: now.top, footer: await place.innerText() };
   let ink = now.ink;
   // The first pages of a book can be empty.
   for (let i = 0; i < 8 && (i < 2 || !ink) && now.top < now.room - 2; i++) {
@@ -325,10 +322,7 @@ export async function pdf(
   }
   must(now.top > start.top, 'It didn’t scroll.');
   must(ink, 'The pages are empty.');
-  must(
-    (await place(page).innerText()) !== start.footer,
-    'The place at the bottom stayed the same.',
-  );
+  must((await place.innerText()) !== start.footer, 'The place at the bottom stayed the same.');
   // Reading on makes the app save the place, first on a timer and again when the tab closes.
   await page.waitForTimeout(2000);
   return {};

@@ -30,9 +30,10 @@ If the user already has an audiobook of this book, they may want the `read-along
    - which voice. Suggest two or three that suit the book, and offer samples (step 6).
    - whether to do the whole book or try one chapter first. For a first time, suggest one chapter.
    - anything unusual to leave out or bring in, such as many tables or footnotes.
-   - the estimate for what they picked, and that the text is sent to that service.
+   - the estimate for what they picked, and a spending limit a little above it, because the real cost can differ.
+   - that the text is sent to that service.
 
-   Wait for a clear yes to that service and amount, also when it's free.
+   Wait for a clear yes to that service and limit, also when it's free.
 5. **Get the key without seeing it.** The script reads `OPENROUTER_API_KEY` or `ELEVENLABS_API_KEY`, or a file given with `--key-file`. Ask the user to set one of these up themselves if it's missing. Never ask them to paste a key into the chat, and never print one.
 6. **Let them hear voices** if they want to choose. `voices --service openrouter --model MODEL` lists them. This reads a paragraph of the book in each voice, for a cent or so, and prints where the files are:
 
@@ -41,13 +42,13 @@ If the user already has an audiobook of this book, they may want the `read-along
    ```
 
 7. **Prepare the words.** Read some of the text with `read_text`. In `say.txt`, write lines of `written => spoken` for names a voice would get wrong, and for text that doesn't read aloud well (`1/2/3 days => one, two, or three days`). It replaces whole words, and capitals count. The highlight still follows the book's own text. Keep the list short: voices say most words right.
-8. **Record.** `--max-cost` is the most that may be spent in this folder in total, samples included. Set it a little above the amount they agreed to, never more than 20% above.
+8. **Record.** `--max-cost` is the most that may be spent in this folder in total, samples included. Set it to the limit they agreed to, never higher. Ask before raising it.
 
    ```sh
    python3 scripts/narrate.py run ebook.json --work . --service openrouter --model fish-audio/s3-pro --voice Laura --say say.txt --chapters 5 --max-cost 0.60
    ```
 
-   `--model` is the one they agreed to; `plan` lists them. Leave out `--chapters` for every section `plan` doesn't mark. A whole book can take hours, so run it in the background if you can. If it stops, run the same command again: finished parts aren't paid for twice. After a change in `say.txt`, only the changed parts are recorded again. If it stops at `--max-cost`, ask before raising it.
+   `--model` is the one they agreed to; `plan` lists them. Leave out `--chapters` for every section `plan` doesn't mark. A whole book can take hours, so run it in the background if you can. If it stops, run the same command again: finished parts aren't paid for twice. After a change in `say.txt`, only the changed parts are recorded again.
 9. **Check it.** If the script lists recordings that look wrong, tell the user where they are. Say that you can't hear the result, and suggest they listen to a few minutes.
 10. **Add it to Carrel.** Get a link with `create_upload_link`, then:
 

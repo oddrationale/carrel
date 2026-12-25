@@ -17,8 +17,9 @@ setUpIOS();
 setUnauthorizedHandler(() => {
   const path = router.state.location.pathname;
   if (['/login', '/setup', '/code', '/invite'].includes(path)) return;
-  audio.close(false);
+  // (The player's place is kept by this, until they sign in again.)
   places.signedOut();
+  audio.close(false);
   sender.forget();
   queryClient.setQueryData(qk.me, null);
   queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'status' });

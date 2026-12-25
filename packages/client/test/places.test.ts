@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { Progress, PutProgressRequest } from '@carrel/shared';
 import {
   createPlaceKeeper,
+  createPlaceSender,
   createServerClock,
   followReading,
   type PlaceToKeep,
@@ -668,5 +669,52 @@ describe('telling reading from looking', () => {
       at(0.52),
     ];
     expect(seen.map(counts)).toEqual([false, false, false, false, true, true]);
+  });
+});
+
+describe('listening after the connection was lost', () => {
+  const setUp = () => {
+    const s = server();
+    const sender = createPlaceSender({
+      read: async (id) => s.places.get(id) ?? null,
+      write: s.put,
+    });
+    /** Someone goes to `fraction` at this second, on this device. */
+    const go = (fraction: number, at: number, since?: number, leaving = false) =>
+      sender.send(
+        'e1',
+        { ...placeAt(fraction), clientUpdatedAt: iso(at) },
+        since === undefined ? undefined : START + since * 1000,
+        leaving,
+      );
+    const elsewhere = (at: number) =>
+      void s.places.set('e1', { ...placeAt(0.9), editionId: 'e1', updatedAt: iso(at) });
+    vi.setSystemTime(START + 3600_000);
+    return { s, go, elsewhere };
+  };
+
+  it('counts, unless they went on elsewhere since then', async () => {
+    const { s, go, elsewhere } = setUp();
+    elsewhere(10);
+    expect(await go(0.4, 60, 20)).toMatchObject({ fraction: 0.4, updatedAt: iso(60) });
+    elsewhere(90);
+    expect(await go(0.5, 120, 80)).toMatchObject({ fraction: 0.9, updatedAt: iso(90) });
+    expect(s.got).toHaveLength(1);
+    // With a connection the last move counts.
+    expect(await go(0.5, 120)).toMatchObject({ fraction: 0.5 });
+  });
+
+  it('knows its own places', async () => {
+    const { go } = setUp();
+    await go(0.4, 60, 20);
+    expect(await go(0.5, 90, 20)).toMatchObject({ fraction: 0.5, updatedAt: iso(90) });
+  });
+
+  it('gives way to a place from elsewhere when a closing page can’t ask', async () => {
+    const { s, go, elsewhere } = setUp();
+    elsewhere(30);
+    expect(await go(0.5, 60, 20, true)).toMatchObject({ fraction: 0.9, updatedAt: iso(30) });
+    s.places.clear();
+    expect(await go(0.5, 60, 20, true)).toMatchObject({ fraction: 0.5, updatedAt: iso(20) });
   });
 });

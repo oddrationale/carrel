@@ -1,8 +1,16 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ApiError, API_LEVEL_HEADER } from '@carrel/client';
-import type { AudioTrack, BookDetail, Chapter, Progress, PutProgressRequest } from '@carrel/shared';
+import { API_LEVEL_HEADER, type Moment } from '@carrel/client';
+import type { AudioTrack, BookDetail, Chapter, Progress } from '@carrel/shared';
 import { api, qk, queryClient } from '../lib/api';
 import { isIOS } from '../lib/ios';
+import {
+  lookUpPlace,
+  places,
+  placeSender,
+  readPlace,
+  setInterrupted,
+  setPlaceSavedHandler,
+} from '../lib/places';
 
 export type SleepTimer =
   | { kind: 'off' }
@@ -52,13 +60,6 @@ const PREPARE_SEC = 60;
 /** iOS, with the screen locked: start the next file this long before the current one ends. */
 const OVERLAP_SEC = 0.4;
 
-type PendingPlace = {
-  body: PutProgressRequest;
-  bookId?: string;
-  refresh: boolean;
-  compareAfter: number | null;
-};
-
 function readRate(): number {
   const r = Number(localStorage.getItem(RATE_KEY));
   return r >= 0.5 && r <= 3 ? r : 1;
@@ -72,17 +73,6 @@ function claimSound(yes: boolean) {
   const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
   const type = yes ? 'playback' : 'auto';
   if (isIOS && session && session.type !== type) session.type = type;
-}
-
-/**
- * All of Carrel's answers have this header. One without it is from something in between, such as a proxy while the
- * server restarts or the sign-in page of a Wi-Fi. That is no answer, so what was asked or sent has to wait.
- */
-async function askCarrel(url: string, init: RequestInit): Promise<Response> {
-  const res = await fetch(url, { credentials: 'include', ...init });
-  if (!res.headers.has(API_LEVEL_HEADER))
-    throw new ApiError(0, 'network_error', 'The server didn’t answer.');
-  return res;
 }
 
 class AudioEngine {
@@ -118,11 +108,8 @@ class AudioEngine {
   private lastSavedAt = 0;
   private lastSavedMs = -1;
   private placeChanged = false;
-  private pendingPlaces = new Map<string, PendingPlace>();
-  private saving = new Map<string, Promise<void>>();
-  private placeSession = 0;
   /** When the place last changed: a save that comes late mustn't pass for a newer place. */
-  private movedAt = Date.now();
+  private moved: Moment = places.moved();
   private sleepTimer: number | undefined;
   private loadToken = 0;
   private lastPositionStateAt = 0;
@@ -133,7 +120,7 @@ class AudioEngine {
   private stallTimer: number | undefined;
   private retryTimer: number | undefined;
   private recovery: { until: number; delay: number; probe?: AbortController } | null = null;
-  /** The place's time before a disconnected seek or reload can change it. */
+  /** The place's time (by the server's clock) before a disconnected seek or reload can change it. */
   private interruptedAt: number | null = null;
   private reloadNeeded = false;
   /** The edition's tracks are still being fetched. */
@@ -144,13 +131,16 @@ class AudioEngine {
     if (isIOS) this.spare = this.makeElement();
     window.addEventListener('pagehide', () => void this.save(true, true));
     window.addEventListener('offline', () => {
-      if (this.trackIndex >= 0) this.interruptedAt ??= this.movedAt;
+      if (this.trackIndex >= 0) this.interruptedAt ??= this.moved.at;
     });
     window.addEventListener('online', () => this.checkConnection());
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') void this.save(true, true);
       else this.checkConnection();
     });
+    // The session can end while it plays.
+    places.beforeEnd(() => this.capturePlace(true));
+    setPlaceSavedHandler((progress) => this.takenOver(progress));
     this.setupMediaSession();
   }
 
@@ -354,7 +344,7 @@ class AudioEngine {
             ? queryClient.fetchQuery({ queryKey: qk.book(bookId), queryFn: () => api.book(bookId) })
             : null,
         ),
-      opts.startMs == null ? api.progress(editionId) : Promise.resolve(null),
+      opts.startMs == null ? lookUpPlace(editionId) : Promise.resolve(null),
     ]);
     if (token !== this.loadToken) return;
     this.fetching = false;
@@ -370,10 +360,8 @@ class AudioEngine {
           }));
     const durationMs =
       audio.durationMs || tracks.reduce((s, t) => Math.max(s, t.startMs + t.durationMs), 0);
-    const pending = this.pendingPlaces.get(editionId)?.body;
     const saved = progress?.locator.audioMs ?? 0;
-    const local = pending && (!progress || pending.clientUpdatedAt > progress.updatedAt);
-    let start = opts.startMs ?? (local ? pending.locator.audioMs! : saved);
+    let start = opts.startMs ?? saved;
     if (start >= durationMs - 1000) start = 0;
     this.trackIndex = -1;
     this.set({
@@ -395,7 +383,8 @@ class AudioEngine {
       positionMs: start,
       sleep: { kind: 'off' },
     });
-    this.movedAt = Date.parse(progress?.updatedAt ?? '') || Date.now();
+    this.moved = places.moved();
+    if (progress) this.moved.at = Date.parse(progress.updatedAt);
     this.lastSavedMs = saved;
     this.lastSavedAt = Date.now();
     this.placeChanged = false;
@@ -409,13 +398,6 @@ class AudioEngine {
   /** Stop and forget the current audiobook (hides the mini player). */
   close(save = true) {
     if (save) void this.save(true);
-    else {
-      this.placeSession++;
-      this.pendingPlaces.clear();
-      this.saving.clear();
-      window.clearTimeout(this.placeRetryTimer);
-      this.placeRetryTimer = undefined;
-    }
     this.cancelRecovery();
     window.clearTimeout(this.saveTimer);
     this.interruptedAt = null;
@@ -597,10 +579,6 @@ class AudioEngine {
 
   private stopWithError(error: string) {
     this.reloadNeeded = true;
-    if (error === SIGN_IN) {
-      this.placeChanged = false;
-      if (this.snap.editionId) this.pendingPlaces.delete(this.snap.editionId);
-    }
     this.pause();
     this.set({ error });
   }
@@ -609,9 +587,8 @@ class AudioEngine {
     if ((this.reloadNeeded && this.recovery) || this.trackIndex < 0) return;
     this.clearStall();
     this.reloadNeeded = true;
-    this.interruptedAt ??= this.movedAt;
-    const pending = this.snap.editionId && this.pendingPlaces.get(this.snap.editionId);
-    if (pending) pending.compareAfter ??= this.interruptedAt;
+    this.interruptedAt ??= this.moved.at;
+    setInterrupted(this.snap.editionId!, this.interruptedAt);
     this.el.pause();
     this.quietSpare();
     this.spareIndex = -1;
@@ -665,12 +642,14 @@ class AudioEngine {
     );
     try {
       // MediaError has no HTTP status. HEAD checks the same file and cookie without downloading it.
-      const response = await askCarrel(track.url, {
+      const response = await fetch(track.url, {
         method: 'HEAD',
         cache: 'no-store',
         signal: probe.signal,
       });
-      if (r !== this.recovery) return;
+      // (All of Carrel's answers have this header. One without it is from something in between, such as a proxy while
+      // the server restarts, or the sign-in page of a Wi-Fi. That is no answer.)
+      if (r !== this.recovery || !response.headers.has(API_LEVEL_HEADER)) return;
       if (response.status === 401) return this.stopWithError(SIGN_IN);
       if (!response.ok) {
         if (response.status >= 500 || response.status === 429) return;
@@ -679,14 +658,10 @@ class AudioEngine {
       // A readable file can still be in a format the browser doesn't support.
       if (this.el.error?.code === 4 && this.unsupportedOnce) return this.stopWithError(UNPLAYABLE);
       if (this.el.error?.code === 4) this.unsupportedOnce = true;
-      const progress = await this.readPlace(editionId, probe.signal);
-      if (r !== this.recovery) return;
-      if (this.takenOver(progress, this.interruptedAt)) return;
-      if (this.sleepExpired()) return this.pauseForSleep();
       this.capturePlace(true);
-      // Send the interrupted place with its original time. A writer that won the race is returned.
-      await this.sendPlace(editionId, probe.signal, { progress });
-      if (r !== this.recovery || probe.signal.aborted) return;
+      // The interrupted place goes with its original time. If someone listened elsewhere since, that is the answer.
+      const now = (await places.send(editionId)) ?? (await readPlace(editionId));
+      if (r !== this.recovery || probe.signal.aborted || (now && this.takenOver(now))) return;
       if (this.sleepExpired()) return this.pauseForSleep();
       // A seek may have changed the track while the probe was running.
       if (track !== this.snap.tracks[this.trackIndex]) return;
@@ -811,7 +786,7 @@ class AudioEngine {
   }
 
   private markPlace() {
-    this.movedAt = Date.now();
+    this.moved = places.moved();
     this.placeChanged = true;
   }
 
@@ -890,180 +865,53 @@ class AudioEngine {
 
   // ------------------------------------------------------------------ progress
   private saveTimer: number | undefined;
-  private placeRetryTimer: number | undefined;
   private scheduleSave() {
     window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => void this.save(true), 1200);
   }
 
   private capturePlace(refresh: boolean) {
-    const { editionId, durationMs, chapters, book } = this.snap;
+    const { editionId, durationMs, chapters } = this.snap;
     if (!editionId || !durationMs || !this.snap.tracks.length || !this.placeChanged) return;
     const ms = Math.round(this.snap.positionMs);
     if (!refresh && Math.abs(ms - this.lastSavedMs) < 1000) return;
     this.placeChanged = false;
     this.lastSavedMs = ms;
     this.lastSavedAt = Date.now();
-    const ch = chapters[this.chapterIndexAt(ms)];
-    const body: PutProgressRequest = {
-      locator: { editionId, audioMs: ms },
-      fraction: Math.max(0, Math.min(1, ms / durationMs)),
-      label: ch?.title ?? '',
-      clientUpdatedAt: new Date(this.movedAt).toISOString(),
-      device: 'Web',
-    };
-    this.pendingPlaces.set(editionId, {
-      body,
-      bookId: book?.id,
-      refresh,
-      compareAfter: this.interruptedAt,
-    });
-  }
-
-  async save(refresh: boolean, unloading = false) {
-    this.capturePlace(refresh);
-    if (navigator.onLine === false) return;
-    await Promise.all(
-      [...this.pendingPlaces.keys()].map(async (id) => {
-        if (unloading) return this.sendKeepalivePlace(id).catch(() => this.retryPlaces());
-        if (id === this.snap.editionId && this.recovery) return;
-        await this.sendPlace(id).catch(() => this.retryPlaces());
-      }),
+    setInterrupted(editionId, this.interruptedAt);
+    places.keep(
+      {
+        locator: { editionId, audioMs: ms },
+        fraction: Math.max(0, Math.min(1, ms / durationMs)),
+        label: chapters[this.chapterIndexAt(ms)]?.title ?? '',
+        device: 'Web',
+      },
+      this.moved,
     );
   }
 
-  private retryPlaces() {
-    if (this.placeRetryTimer !== undefined || !this.pendingPlaces.size) return;
-    this.placeRetryTimer = window.setTimeout(() => {
-      this.placeRetryTimer = undefined;
-      void this.save(true);
-    }, RETRY_MAX_DELAY_MS);
+  async save(refresh: boolean, leaving = false) {
+    this.capturePlace(refresh);
+    const { editionId, book } = this.snap;
+    if (!editionId || !(await places.send(editionId, leaving)) || !refresh) return;
+    if (book?.id) void queryClient.invalidateQueries({ queryKey: qk.book(book.id) });
+    void queryClient.invalidateQueries({ queryKey: qk.home });
   }
 
-  private placeUrl(editionId: string) {
-    return `/api/v1/progress/${encodeURIComponent(editionId)}`;
-  }
-
-  private async readPlace(editionId: string, signal: AbortSignal): Promise<Progress | null> {
-    const res = await askCarrel(this.placeUrl(editionId), {
-      cache: 'no-store',
-      signal,
-    });
-    if (!res.ok) throw new ApiError(res.status, 'progress', 'Can’t load your place.');
-    return res.json();
-  }
-
-  private takenOver(progress: Progress | null, after: number | null) {
-    if (!progress || after === null || Date.parse(progress.updatedAt) <= after) return false;
-    const editionId = progress.editionId;
-    this.pendingPlaces.delete(editionId);
-    if (editionId === this.snap.editionId) {
-      this.placeChanged = false;
-      this.interruptedAt = null;
-      this.stopWithError('Listening continued on another device.');
-      const ms = progress.locator.audioMs ?? Math.round(progress.fraction * this.snap.durationMs);
-      this.movedAt = Date.parse(progress.updatedAt);
-      this.lastSavedMs = ms;
-      this.trackIndex = this.trackAt(ms);
-      this.set({ positionMs: ms });
-      this.updatePositionState(true);
-    }
+  /** What the server says counts now: if that was reached elsewhere since the connection was lost, it goes there. */
+  private takenOver(progress: Progress): boolean {
+    if (progress.editionId !== this.snap.editionId || this.interruptedAt === null) return false;
+    if (!placeSender.isElsewhere(progress, this.interruptedAt)) return false;
+    this.placeChanged = false;
+    this.interruptedAt = null;
+    this.stopWithError('Listening continued on another device.');
+    const ms = progress.locator.audioMs ?? Math.round(progress.fraction * this.snap.durationMs);
+    this.moved = { ...places.moved(), at: Date.parse(progress.updatedAt) };
+    this.lastSavedMs = ms;
+    this.trackIndex = this.trackAt(ms);
+    this.set({ positionMs: ms });
+    this.updatePositionState(true);
     return true;
-  }
-
-  private async sendPlace(
-    editionId: string,
-    signal?: AbortSignal,
-    checked?: { progress: Progress | null },
-  ) {
-    const session = this.placeSession;
-    let inFlight: Promise<void> | undefined;
-    while ((inFlight = this.saving.get(editionId))) {
-      await inFlight.catch(() => {});
-      signal?.throwIfAborted();
-      if (session !== this.placeSession) return;
-    }
-    const pending = this.pendingPlaces.get(editionId);
-    if (!pending) return;
-    const send = async () => {
-      const { bookId, refresh, compareAfter } = pending;
-      try {
-        const timeout = signal ?? AbortSignal.timeout(STALL_MS);
-        if (compareAfter !== null) {
-          const remote = checked ? checked.progress : await this.readPlace(editionId, timeout);
-          if (this.pendingPlaces.get(editionId) !== pending) return;
-          if (this.takenOver(remote, compareAfter)) return;
-        }
-        await this.writePlace(editionId, pending, document.hidden, timeout);
-        if (session === this.placeSession && refresh && bookId) {
-          void queryClient.invalidateQueries({ queryKey: qk.book(bookId) });
-          void queryClient.invalidateQueries({ queryKey: qk.home });
-        }
-      } catch (err) {
-        if (
-          err instanceof ApiError &&
-          err.status >= 400 &&
-          err.status < 500 &&
-          err.status !== 429
-        ) {
-          if (this.pendingPlaces.get(editionId) === pending) this.pendingPlaces.delete(editionId);
-          if (
-            err.status === 401 &&
-            session === this.placeSession &&
-            this.snap.editionId === editionId
-          )
-            this.stopWithError(SIGN_IN);
-        }
-        throw err;
-      }
-    };
-    const job = send();
-    this.saving.set(editionId, job);
-    try {
-      await job;
-    } finally {
-      if (this.saving.get(editionId) === job) this.saving.delete(editionId);
-      if (this.pendingPlaces.get(editionId) && this.pendingPlaces.get(editionId) !== pending)
-        this.retryPlaces();
-    }
-  }
-
-  private async sendKeepalivePlace(editionId: string) {
-    const pending = this.pendingPlaces.get(editionId);
-    if (!pending) return;
-    // Dispatch before pagehide returns, even if a foreground write is still pending.
-    // Preserve a place another device saved during the outage without waiting for a GET here.
-    await this.writePlace(editionId, pending, true);
-  }
-
-  private async writePlace(
-    editionId: string,
-    pending: PendingPlace,
-    keepalive: boolean,
-    signal?: AbortSignal,
-  ) {
-    const session = this.placeSession;
-    const { body, compareAfter } = pending;
-    const at = Date.parse(body.clientUpdatedAt);
-    const writtenAt = !signal && compareAfter !== null ? Math.min(compareAfter, at) : at;
-    const res = await askCarrel(this.placeUrl(editionId), {
-      method: 'PUT',
-      keepalive,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...body, clientUpdatedAt: new Date(writtenAt).toISOString() }),
-      signal,
-    });
-    if (!res.ok) throw new ApiError(res.status, 'progress', 'Can’t load your place.');
-    const result: Progress | null = await res.json();
-    if (session !== this.placeSession) return;
-    const latest = this.pendingPlaces.get(editionId);
-    if (!latest) return;
-    if (latest === pending) this.pendingPlaces.delete(editionId);
-    if (compareAfter === null || !result || this.takenOver(result, writtenAt)) return;
-    if (latest.compareAfter !== null)
-      latest.compareAfter = Math.max(writtenAt, latest.compareAfter);
-    if (this.snap.editionId === editionId && this.interruptedAt !== null)
-      this.interruptedAt = Math.max(writtenAt, this.interruptedAt);
   }
 
   // ------------------------------------------------------------------ media session

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { API_LEVEL, API_LEVEL_HEADER } from '@carrel/client';
-import type { Progress, PutProgressRequest } from '@carrel/shared';
+import { SERVER_TIME_HEADER, type Progress, type PutProgressRequest } from '@carrel/shared';
 
 /** Enough of an <audio> element for the engine: the test moves its clock. */
 class FakeAudio extends EventTarget {
@@ -71,24 +71,29 @@ class FakeAudio extends EventTarget {
   }
 }
 
-vi.mock('../src/lib/api', () => ({
-  qk: { book: (id: string) => ['book', id], home: ['home'] },
-  queryClient: { invalidateQueries: vi.fn(), fetchQuery: vi.fn() },
-  api: {
-    edition: async (id: string) => ({ id, title: 'A book' }),
-    audio: async () => ({
-      durationMs: 300_000,
-      chapters: [],
-      tracks: [0, 1, 2].map((i) => ({
-        title: `Part ${i + 1}`,
-        url: `/file/${i}`,
-        startMs: i * 100_000,
-        durationMs: 100_000,
-      })),
-    }),
-    progress: async () => null,
-  },
-}));
+const AUDIO = {
+  durationMs: 300_000,
+  chapters: [],
+  tracks: [0, 1, 2].map((i) => ({
+    title: `Part ${i + 1}`,
+    url: `/file/${i}`,
+    startMs: i * 100_000,
+    durationMs: 100_000,
+  })),
+};
+
+/** What the browser keeps when the page is closed. */
+class Kept {
+  getItem(key: string) {
+    return (this as Record<string, unknown>)[key] ?? null;
+  }
+  setItem(key: string, value: string) {
+    Object.assign(this, { [key]: value });
+  }
+  removeItem(key: string) {
+    delete (this as Record<string, unknown>)[key];
+  }
+}
 
 const IPHONE =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1';
@@ -106,15 +111,26 @@ let reachable: boolean;
 let head: number;
 let remote: Progress | null;
 /** What the server itself says. Without this header it is from something in between. */
-const carrels = { headers: { [API_LEVEL_HEADER]: String(API_LEVEL) } };
+const carrels = () => ({
+  headers: { [API_LEVEL_HEADER]: String(API_LEVEL), [SERVER_TIME_HEADER]: String(Date.now()) },
+});
 /** Answers in the server's place */
 let between: (() => Response) | undefined;
-const request = vi.fn(async (_url: string, init: RequestInit = {}) => {
+/** Who is signed in, for the server. */
+let person: string;
+let kept = new Kept();
+let places: typeof import('../src/lib/places');
+const request = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (!reachable) throw new TypeError('offline');
   if (between) return between();
-  if (init.method === 'HEAD') return new Response(null, { status: head, ...carrels });
+  if (url.endsWith('/audio')) return Response.json(AUDIO, carrels());
+  if (url.includes('/editions/'))
+    return Response.json({ id: url.split('/').at(-1), title: 'A book' }, carrels());
+  if (init.method === 'HEAD') return new Response(null, { status: head, ...carrels() });
   if (init.method === 'PUT') {
     const body = JSON.parse(init.body as string) as PutProgressRequest;
+    if (body.userId !== person)
+      return Response.json({ error: { code: 'other_person' } }, { status: 409, ...carrels() });
     if (!remote || body.clientUpdatedAt >= remote.updatedAt) {
       remote = {
         editionId: body.locator.editionId,
@@ -126,33 +142,33 @@ const request = vi.fn(async (_url: string, init: RequestInit = {}) => {
       };
     }
   }
-  return Response.json(remote, carrels);
+  return Response.json(remote, carrels());
 });
 const puts = () => request.mock.calls.filter(([, init]) => init?.method === 'PUT');
 const probes = () => request.mock.calls.filter(([, init]) => init?.method === 'HEAD');
 
-async function start(userAgent: string) {
+/** `again`: the page was closed, and is opened once more in the same browser. */
+async function start(userAgent: string, { again = false } = {}) {
   active?.close(false);
   vi.resetModules();
   FakeAudio.all = [];
   FakeAudio.refuse.clear();
   FakeAudio.latePause = false;
   request.mockClear();
-  remote = null;
+  if (!again) {
+    remote = null;
+    kept = new Kept();
+  }
+  person = 'ann';
   reachable = online = true;
   head = 200;
   between = undefined;
-  const store = new Map<string, string>();
   doc = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' });
   handlers = new Map();
   audioSession = { type: 'auto' };
   session = { playbackState: 'none', metadata: null };
   vi.stubGlobal('Audio', FakeAudio);
-  vi.stubGlobal('localStorage', {
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => store.set(k, v),
-    removeItem: (k: string) => store.delete(k),
-  });
+  vi.stubGlobal('localStorage', kept);
   vi.stubGlobal('location', new URL('http://carrel.test/'));
   vi.stubGlobal('document', doc);
   vi.stubGlobal('fetch', request);
@@ -186,6 +202,8 @@ async function start(userAgent: string) {
     }),
   );
   const { audio } = await import('../src/audio/engine');
+  places = await import('../src/lib/places');
+  places.signedIn('ann');
   active = audio;
   await audio.load('ed');
   await vi.waitFor(() => expect(audio.getSnapshot().playing).toBe(true));
@@ -228,7 +246,7 @@ it('gets tracks and the saved place while it looks up the edition', async () => 
     giveTracks = resolve;
   });
   const getTracks = api.audio;
-  const lookupBook = vi.spyOn(queryClient, 'fetchQuery');
+  const lookupBook = vi.spyOn(queryClient, 'fetchQuery').mockResolvedValue(null);
   const requests = [
     vi.spyOn(api, 'edition').mockImplementationOnce(async () => {
       await edition;
@@ -257,7 +275,7 @@ it('gets tracks and the saved place while it looks up the edition', async () => 
     giveEdition();
     await vi.waitFor(() =>
       expect(lookupBook).toHaveBeenCalledWith(
-        expect.objectContaining({ queryKey: ['book', 'book'] }),
+        expect.objectContaining({ queryKey: ['library', 'book', 'book'] }),
       ),
     );
   } finally {
@@ -484,7 +502,7 @@ describe('the place', () => {
       expect(puts()[1][1]?.keepalive).toBe(true);
       expect(remote?.locator.audioMs).toBe(25_000);
     } finally {
-      finish(Response.json(null, carrels));
+      finish(Response.json(remote, carrels()));
       await old;
     }
   });
@@ -509,6 +527,49 @@ describe('the place', () => {
     expect(remote?.locator.audioMs).toBe(20_000);
   });
 
+  /** They listened to 0:20, and the page is closed without a connection. */
+  const closedOffline = async () => {
+    const audio = await start(ANDROID);
+    current(audio).at(20);
+    const heardAt = new Date().toISOString();
+    disconnect();
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(remote).toBeNull();
+    return heardAt;
+  };
+
+  it('waits in the browser when the page is closed without a connection', async () => {
+    vi.useFakeTimers();
+    const heardAt = await closedOffline();
+    const audio = await start(ANDROID, { again: true });
+    expect(audio.getSnapshot().positionMs).toBe(20_000);
+    expect(remote).toMatchObject({ locator: { audioMs: 20_000 }, updatedAt: heardAt });
+  });
+
+  it('waits for its own person, and is nobody else’s', async () => {
+    vi.useFakeTimers();
+    const audio = await start(ANDROID);
+    current(audio).at(20);
+    // The session ends by itself.
+    places.places.signedOut();
+    audio.close(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(puts()).toHaveLength(0);
+    places.signedIn('ann');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(remote?.locator.audioMs).toBe(20_000);
+    // And this page doesn't know yet that someone else has signed in.
+    await audio.load('ed');
+    const reload = vi.fn();
+    places.setOtherPersonHandler(reload);
+    person = 'ben';
+    current(audio).at(50);
+    await audio.save(true);
+    expect(remote?.locator.audioMs).toBe(20_000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
   it('retries the next account’s save without carrying an offline seek through sign-out', async () => {
     vi.useFakeTimers();
     const audio = await start(ANDROID);
@@ -519,7 +580,10 @@ describe('the place', () => {
     window.dispatchEvent(new Event('pagehide'));
     await vi.advanceTimersByTimeAsync(0);
     audio.close(false);
+    places.signedOut();
     reachable = true;
+    person = 'ben';
+    places.newSession('ben');
     await audio.load('ed');
     await vi.advanceTimersByTimeAsync(0);
     expect(audio.getSnapshot().positionMs).toBe(0);

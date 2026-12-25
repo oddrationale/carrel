@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.1](https://github.com/oddrationale/carrel/compare/v0.20.0...v0.20.1) (2026-12-25)
+
+
+### Fixed
+
+* **web:** Shorter, simpler wording ([#328](https://github.com/oddrationale/carrel/issues/328)) ([fcf388c](https://github.com/oddrationale/carrel/commit/fcf388c40d0068f306ba54045f43da7868249308))
+
 ## [0.20.0](https://github.com/oddrationale/carrel/compare/v0.19.0...v0.20.0) (2026-12-25)
 
 

@@ -19,7 +19,7 @@ import {
 
 import { KEYS, storage } from '@/lib/storage';
 import { unsureAnswer } from '@/lib/unsureAnswer';
-import { fetchWithTimeout, noWebPages } from '@/lib/url';
+import { fetchSignedIn, noWebPages } from '@/lib/url';
 import {
   askedInVain,
   closePhone,
@@ -91,7 +91,7 @@ export function deviceName(): string {
   return Device.modelName || Device.deviceName || 'Android phone';
 }
 
-const timeoutFetch = noWebPages(fetchWithTimeout(15000));
+const timeoutFetch = noWebPages(fetchSignedIn);
 /** For whoever is signed in: when a request can't get through, the library soon shows that it can't. */
 const ownFetch: typeof fetch = async (input, init) => {
   try {

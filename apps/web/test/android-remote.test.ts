@@ -2,6 +2,7 @@ import { API_LEVEL_HEADER, type CarrelClient } from '@carrel/client';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { runDue } from '../../mobile/src/lib/later';
 import { queryKeyOf } from '../../mobile/src/lib/query-key';
+import { fetchSignedIn } from '../../mobile/src/lib/url';
 
 vi.mock('../../mobile/node_modules/expo-file-system', () => ({
   Directory: class {},
@@ -80,6 +81,32 @@ it('gives up on a connection that went silent, also where timers stand still', a
   expect(ended).not.toHaveBeenCalled();
   await pass(40);
   expect(ended).toHaveBeenCalledOnce();
+});
+
+it('gives a screenshot two minutes to go, and the rest seconds', async () => {
+  const at = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(at);
+  vi.stubGlobal('setTimeout', () => 0);
+  // A connection on which nothing comes back.
+  vi.stubGlobal(
+    'fetch',
+    (_: string, { signal }: RequestInit) =>
+      new Promise((_resolve, reject) => signal!.addEventListener('abort', reject)),
+  );
+  const ended: string[] = [];
+  for (const path of ['/uploads?name=screenshot', '/reports'])
+    fetchSignedIn(`https://a/api/v1${path}`, { method: 'POST' }).catch(() => ended.push(path));
+  const pass = async (seconds: number) => {
+    clock.mockReturnValue(at + seconds * 1000);
+    runDue();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+  await pass(15);
+  expect(ended).toEqual(['/reports']);
+  await pass(119);
+  expect(ended).toHaveLength(1);
+  await pass(120);
+  expect(ended).toHaveLength(2);
 });
 
 it('keeps what was loaded for one person apart from another’s', () => {

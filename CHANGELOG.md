@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.26.0](https://github.com/oddrationale/carrel/compare/v0.25.0...v0.26.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **android:** The app needs a server from 0.17.0 on ([#373](https://github.com/oddrationale/carrel/issues/373))
+
+### New
+
+* **android:** The app needs a server from 0.17.0 on ([#373](https://github.com/oddrationale/carrel/issues/373)) ([b66f7bb](https://github.com/oddrationale/carrel/commit/b66f7bbe66b6bc0b27da37851b52e3e3ace78977))
+
 ## [0.25.0](https://github.com/oddrationale/carrel/compare/v0.24.0...v0.25.0) (2026-12-25)
 
 

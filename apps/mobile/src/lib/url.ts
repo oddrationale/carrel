@@ -46,6 +46,16 @@ export function fetchWithTimeout(ms: number): typeof fetch {
   };
 }
 
+const quickly = fetchWithTimeout(15_000);
+const slowly = fetchWithTimeout(120_000);
+
+/**
+ * fetch for whoever is signed in. A screenshot can take a while to go over a slow connection, which is when people
+ * report problems, so a file that is sent whole gets two minutes.
+ */
+export const fetchSignedIn: typeof fetch = (input, init) =>
+  (typeof input === 'string' && input.includes('/uploads?') ? slowly : quickly)(input, init);
+
 /** Refuses a web page as an answer: the sign-in page of a hotel's or airplane's Wi-Fi, which isn't Carrel's. */
 export function noWebPages(using: typeof fetch): typeof fetch {
   return async (input, init) => {

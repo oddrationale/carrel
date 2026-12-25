@@ -46,7 +46,7 @@ import {
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
-import { percent } from '@/lib/format';
+import { percent, plural } from '@/lib/format';
 import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
 import {
@@ -239,8 +239,8 @@ export default function ReaderScreen() {
   const placeState = readerPlaceState(!!uri, linkedPlace || !!local || !!resume.current, progress);
   const placeUnavailable = placeState === 'failed';
   const openingError = serverTooOld
-    ? 'Your Carrel server needs an update before it can show PDFs.'
-    : (error ?? (placeUnavailable ? 'Your saved place couldn’t be loaded.' : null));
+    ? 'Update your Carrel server to read PDFs.'
+    : (error ?? (placeUnavailable ? 'Can’t load your place.' : null));
   const file = edition?.files[0]?.id;
   // The page can't send this phone's sign-in, so it gets a link to this book alone.
   const [src, setSrc] = useState<string | null>(null);
@@ -251,14 +251,14 @@ export default function ReaderScreen() {
     if (local) {
       loadPhoneReader().then(
         (reader) => !gone && setPhoneReader(reader),
-        () => !gone && setError('The reader couldn’t be loaded. Close Carrel and open it again.'),
+        () => !gone && setError('Can’t load the reader. Close and reopen Carrel.'),
       );
       return () => void (gone = true);
     }
     if (!file || (pdf && status.isPending)) return;
     client.fileLink(file).then(
       (link) => !gone && setSrc(link),
-      (e) => !gone && setError(e instanceof Error ? e.message : 'The book couldn’t be opened.'),
+      (e) => !gone && setError(e instanceof Error ? e.message : 'Can’t open this book.'),
     );
     return () => void (gone = true);
   }, [client, file, uri, linkAttempt, pdf, status.isPending, local]);
@@ -326,7 +326,7 @@ export default function ReaderScreen() {
       .fileLink(file)
       .then((link) => Linking.openURL(link))
       .catch((e: unknown) =>
-        snack.show(e instanceof Error ? e.message : 'The file couldn’t be downloaded.'),
+        snack.show(e instanceof Error ? e.message : 'Can’t download the file.'),
       );
   };
 
@@ -407,7 +407,7 @@ export default function ReaderScreen() {
       if (known.current.some((f) => Math.abs(f - found.fraction) < 0.0001)) return;
       known.current.push(found.fraction);
       snack.show(`Last read on ${found.device ?? 'another device'}: ${found.label}`, {
-        action: 'Go there',
+        action: 'Go',
         onAction: () => {
           const { editionId: _e, ...locator } = found.locator;
           send({ type: 'goTo', locator });
@@ -473,9 +473,7 @@ export default function ReaderScreen() {
       return;
     }
     if (typeof msg.v === 'number' && msg.v > READER_MESSAGES) {
-      setError(
-        'Your server has a newer reader. Update Carrel on this phone, then open the book again.',
-      );
+      setError('Update Carrel on this phone, then open the book again.');
       return;
     }
     if (msg.type === 'readFile') {
@@ -531,7 +529,7 @@ export default function ReaderScreen() {
         reached(msg as unknown as Relocate);
         break;
       case 'matchResult':
-        if (!msg.found) snack.show('Couldn’t find that passage on this page. It may be nearby.');
+        if (!msg.found) snack.show('Can’t find the passage on this page. It may be nearby.');
         break;
       case 'tap':
         if (!ra.on) setChrome((c) => !c);
@@ -544,7 +542,7 @@ export default function ReaderScreen() {
         );
         break;
       case 'error':
-        setError(typeof msg.message === 'string' ? msg.message : 'The book couldn’t be opened.');
+        setError(typeof msg.message === 'string' ? msg.message : 'Can’t open this book.');
         if (local) setRemedy('again');
         else if (pdf)
           setRemedy(
@@ -674,14 +672,14 @@ export default function ReaderScreen() {
             containerStyle={{ backgroundColor: pal.bg }}
             onRenderProcessGone={() => {
               // Android ends the page when memory runs out. It would stay blank.
-              setError('The page was closed because your phone ran out of memory.');
+              setError('The book was closed because the phone ran out of memory.');
               setRemedy('again');
             }}
             onError={(ev) => {
-              if (!ready) setError(ev.nativeEvent.description || 'The reader couldn’t load.');
+              if (!ready) setError(ev.nativeEvent.description || 'Can’t load the reader.');
             }}
             onHttpError={(ev) => {
-              if (!ready) setError(`The reader couldn’t load (HTTP ${ev.nativeEvent.statusCode}).`);
+              if (!ready) setError(`Can’t load the reader (HTTP ${ev.nativeEvent.statusCode}).`);
             }}
           />
         ) : null}
@@ -701,7 +699,7 @@ export default function ReaderScreen() {
         {openingError ? (
           <View className="gap-3 px-6 pt-10">
             <Text variant="heading" tone="none" style={{ color: pal.text }}>
-              This book couldn’t be opened
+              Can’t open this book
             </Text>
             <Text tone="none" style={{ color: pal['text-muted'] }}>
               {openingError}
@@ -711,15 +709,15 @@ export default function ReaderScreen() {
             ) : remedy === 'download' || serverTooOld ? (
               <>
                 <Text tone="none" style={{ color: pal['text-muted'] }}>
-                  You can download it to open it in another app.
+                  Download it to open it in another app.
                 </Text>
                 <Button label="Download" onPress={download} />
-                <Button label="Back to the book" onPress={() => router.back()} />
+                <Button label="Back to book" onPress={() => router.back()} />
               </>
             ) : placeUnavailable ? (
               <Button label="Try again" onPress={retryPlace} disabled={progress.isFetching} />
             ) : (
-              <Button label="Back to the book" onPress={() => router.back()} />
+              <Button label="Back to book" onPress={() => router.back()} />
             )}
           </View>
         ) : null}
@@ -815,7 +813,7 @@ export default function ReaderScreen() {
         visible={!pdf && sheet === 'chapters'}
         onClose={() => setSheet(null)}
         title="Chapters"
-        note={toc?.length ? `${toc.length} in the table of contents` : undefined}
+        note={toc?.length ? plural(toc.length, 'chapter') : undefined}
       >
         <ScrollView style={{ maxHeight: height * 0.6 }}>
           {toc?.length ? (
@@ -848,7 +846,7 @@ export default function ReaderScreen() {
             })
           ) : (
             <Text muted className="px-6 py-2">
-              This book has no table of contents.
+              No chapters.
             </Text>
           )}
         </ScrollView>
@@ -933,8 +931,8 @@ export default function ReaderScreen() {
                 </View>
                 <Text variant="caption" muted>
                   {paged
-                    ? 'Tap the sides or swipe to turn the page. Tap the middle for the menus.'
-                    : 'Scroll through each chapter. Tap the page to show or hide the menus.'}
+                    ? 'Tap the sides or swipe to turn the page. Tap the middle to show the menus.'
+                    : 'Tap the page to show or hide the menus.'}
                 </Text>
               </View>
             </>
@@ -992,11 +990,7 @@ export default function ReaderScreen() {
         onChange={(v) => setRate(Number(v))}
       />
 
-      <Sheet
-        visible={sheet === 'search'}
-        onClose={() => setSheet(null)}
-        title="Search in this book"
-      >
+      <Sheet visible={sheet === 'search'} onClose={() => setSheet(null)} title="Search in book">
         <View className="px-6 pb-2">
           <SearchBox
             value={searchText}
@@ -1010,9 +1004,7 @@ export default function ReaderScreen() {
           ) : null}
           {searchQ && search.isError && !search.data ? (
             <Text muted className="px-6 py-2">
-              {session?.ended
-                ? 'Sign in again to search in this book.'
-                : 'Searching in a book needs your server, and it can’t be reached now.'}
+              {session?.ended ? 'Sign in again to search.' : 'Can’t search offline.'}
             </Text>
           ) : null}
           {searchQ && search.data ? (
@@ -1041,9 +1033,9 @@ export default function ReaderScreen() {
               </>
             ) : (
               <View className="gap-1 px-6 py-2">
-                <Text variant="body-strong">{`Nothing matches “${searchQ}”`}</Text>
+                <Text variant="body-strong">{`No results for “${searchQ}”`}</Text>
                 <Text variant="caption" muted>
-                  Check the spelling, or try fewer words.
+                  Check the spelling or use fewer words.
                 </Text>
               </View>
             )
@@ -1072,13 +1064,13 @@ function SearchBox({
         value={value}
         onChangeText={onChange}
         onSubmitEditing={onSubmit}
-        placeholder="Words or a phrase"
+        placeholder="Search in book"
         placeholderTextColor={colors['text-muted']}
         selectionColor={colors.primary}
         cursorColor={colors.primary}
         returnKeyType="search"
         autoCorrect={false}
-        accessibilityLabel="Search in this book"
+        accessibilityLabel="Search in book"
         style={{
           flex: 1,
           height: 48,

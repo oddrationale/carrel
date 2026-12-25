@@ -126,9 +126,9 @@ const RETRY_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
 const REFRESH_MS = 10 * 60_000;
 
-const DAMAGED = 'The file arrived damaged. Try again.';
-const GONE = 'Your server doesn’t have this file any more.';
-const FULL = 'There isn’t enough room on this phone.';
+const DAMAGED = 'The download was damaged. Try again.';
+const GONE = 'The file is no longer on the server.';
+const FULL = 'Not enough space on this phone.';
 /** How often the progress is told, at most. */
 const TELL_MS = 250;
 
@@ -573,7 +573,7 @@ export function createDownloads({
     }
     free = Math.max(0, free);
     if (missing + SPARE_BYTES > free)
-      throw new Problem(`${FULL} ${bytes(missing)} more is needed, and ${bytes(free)} is free.`);
+      throw new Problem(`${FULL} Free up ${bytes(missing + SPARE_BYTES - free)} and try again.`);
   };
 
   /** By the book's details. */
@@ -647,7 +647,7 @@ export function createDownloads({
       });
       if (!here()) return;
       const got = disk.size(part) ?? 0;
-      if (got < f.size) throw new Error('The download stopped halfway.');
+      if (got < f.size) throw new Error('The download stopped. Try again.');
       // (A server that doesn't say how big it is. The checksum decides.)
       if (!f.size && checksumOf(tag)) f.size = got;
     }

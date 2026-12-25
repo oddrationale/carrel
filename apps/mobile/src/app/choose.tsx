@@ -55,7 +55,7 @@ export default function ChooseScreen() {
   const gone = !!shelves.data && !shelves.isFetching && !shelf;
   useEffect(() => {
     if (!ended && !gone) return;
-    if (gone) snack.show('This shelf isn’t here any more.');
+    if (gone) snack.show('Shelf not found. It may be deleted.');
     const { routes, index } = navigation.getState()!;
     const here = routes.findIndex((r) => r.name === 'choose');
     if (here > 0) router.dismiss(index! - here + 1);

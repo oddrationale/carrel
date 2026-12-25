@@ -138,13 +138,14 @@ scripts/          dev helpers and the sample-library fetcher
   be older than the server, so rename or remove something only by raising the lowest accepted app level:
   publish an app that no longer needs it, then raise `MIN_APP_API_LEVEL` in `packages/shared/src/version.ts`
   to that app's level. Raise `API_LEVEL` by one with every API change. Apps below the lowest level are
-  shown "Please update Carrel". List each change on the
+  shown "Update Carrel". List each change on the
   [API-changes](https://github.com/oddrationale/carrel/wiki/API-changes) page.
 - **The Android app updates over the air** only while its native fingerprint is unchanged. Adding a native
   module or changing `app.config.ts` can change it (CI's `fingerprint` job warns):
   then people have to install the new APK by hand, so save such changes up and say so in the pull request.
 - **Copy and UI** follow [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions):
-  plain, calm wording; no streaks or nagging; heavy or paid work always asks first and shows the cost.
+  first read its writing rules and word list. Texts are short and direct, or left out; heavy or paid work asks
+  first and shows the cost.
 - **AI work is done by agents, through the MCP server at `/mcp`**: outside agents (Claude, ChatGPT, Claude Code,
   Codex) with their own models and keys and an access token the owner made or an OAuth connection the owner
   approved, Read only or Full access. Carrel itself never calls an AI provider. With Full access, tools can do what the

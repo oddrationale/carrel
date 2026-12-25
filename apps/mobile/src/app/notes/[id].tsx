@@ -71,16 +71,16 @@ export default function NotesScreen() {
     setMenuOpen(false);
     if (!d) return;
     Alert.alert(
-      `Remove “${d.title}”?`,
-      `${d.versions > 1 ? `All ${d.versions} versions are deleted.` : 'It’s deleted.'}${
+      `Delete “${d.title}”?`,
+      `${d.versions > 1 ? `All ${d.versions} versions will be deleted.` : 'It will be deleted.'}${
         !sure || (d.shared && (book.data?.shared || book.data?.sharedBy))
-          ? ' Others here who can read it now lose it too.'
+          ? ' Others lose it too.'
           : ''
       } This can’t be undone.`,
       [
-        { text: 'Keep it', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Remove',
+          text: 'Delete',
           style: 'destructive',
           onPress: () =>
             void (async () => {
@@ -88,10 +88,10 @@ export default function NotesScreen() {
                 await client.deleteDerived(d.id);
                 // Leave first, so the refresh doesn't ask again for what was just removed.
                 router.back();
-                snack.show('Removed.');
+                snack.show(`Deleted “${d.title}”.`);
                 void invalidate();
               } catch (e) {
-                snack.show(e instanceof Error ? e.message : 'Couldn’t remove it.');
+                snack.show(e instanceof Error ? e.message : 'Can’t delete it. Try again.');
               }
             })(),
         },
@@ -115,8 +115,8 @@ export default function NotesScreen() {
         <ActivityIndicator className="pt-10" />
       ) : !d ? (
         <View className="gap-1 px-4 pt-6">
-          <Text variant="heading">This isn’t here any more</Text>
-          <Text muted>It may have been removed.</Text>
+          <Text variant="heading">Not found</Text>
+          <Text muted>It may be deleted.</Text>
         </View>
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
@@ -155,18 +155,16 @@ export default function NotesScreen() {
           <View className="px-4">
             {pastYou && !showAnyway ? (
               <View className="gap-3 rounded-md bg-surface-2 px-4 py-4">
-                <Text variant="body-strong">This goes past where you are</Text>
-                <Text muted>
-                  It covers parts of the book you haven’t reached yet, so it may give things away.
-                </Text>
+                <Text variant="body-strong">Spoiler warning</Text>
+                <Text muted>This covers parts of the book you haven’t reached.</Text>
                 <View className="flex-row">
-                  <Button label="Show it anyway" size="sm" onPress={() => setShowAnyway(true)} />
+                  <Button label="Show anyway" size="sm" onPress={() => setShowAnyway(true)} />
                 </View>
               </View>
             ) : d.body != null ? (
               <Markdown source={d.body} />
             ) : (
-              <Text muted>This version has no text to show here.</Text>
+              <Text muted>This version has no text.</Text>
             )}
           </View>
         </ScrollView>
@@ -190,7 +188,7 @@ export default function NotesScreen() {
             />
           ) : null}
           {d.by ? null : (
-            <SheetAction icon="trash" label="Remove…" danger disabled={away} onPress={remove} />
+            <SheetAction icon="trash" label="Delete…" danger disabled={away} onPress={remove} />
           )}
         </Sheet>
       ) : null}

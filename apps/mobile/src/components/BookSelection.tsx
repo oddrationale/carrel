@@ -129,7 +129,7 @@ export function useBookPress(
           // (One that is only partly on this phone has its page all the same.)
           if (here !== false || phone.downloads.book(book.id))
             return router.push({ pathname: '/book/[id]', params: { id: book.id } });
-          snack.show('This book needs a connection.');
+          snack.show('You can’t open this book offline.');
           // (It may be back.)
           phone.catalog.refreshNow();
         })),

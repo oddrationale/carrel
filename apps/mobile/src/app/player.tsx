@@ -45,13 +45,14 @@ function Tool({
   top?: string;
   label: string;
   onPress: () => void;
-  a11y: string;
+  /** For screen readers, when the label isn't enough */
+  a11y?: string;
 }) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={a11y}
+      accessibilityLabel={a11y ?? label}
       onPress={onPress}
       className="min-h-16 flex-1 items-center justify-center gap-1"
     >
@@ -95,7 +96,7 @@ export default function PlayerScreen() {
           <IconButton icon="chevronDown" label="Close player" onPress={() => router.back()} />
         </View>
         <View className="gap-2 px-6 pt-10">
-          <Text variant="heading">Nothing is playing</Text>
+          <Text variant="heading">Nothing playing</Text>
           <Text muted>Open a book and tap Listen.</Text>
         </View>
       </View>
@@ -206,12 +207,12 @@ export default function PlayerScreen() {
         {jump && !fromReader && jumpKey !== dismissedJump ? (
           <View className="mt-3 flex-row items-center rounded-md bg-tonal">
             <Text variant="caption" className="flex-1 py-2 pl-4">
-              You read further in the ebook
+              You’re further in the ebook
             </Text>
             <Button
               variant="text"
               size="sm"
-              label="Jump there"
+              label="Go there"
               className="self-center"
               onPress={() => void player.seekTo(jump.locator.audioMs ?? 0)}
             />
@@ -299,22 +300,17 @@ export default function PlayerScreen() {
             a11y={`Sleep timer, ${sleepLabel}`}
             onPress={() => setSheet('sleep')}
           />
-          <Tool icon="list" label="Chapters" a11y="Chapters" onPress={() => setSheet('chapters')} />
+          <Tool icon="list" label="Chapters" onPress={() => setSheet('chapters')} />
           {canReadAlong ? (
             <Tool
               icon="openBook"
               label="Read along"
-              a11y="Read along in the ebook"
+
               onPress={readAlong}
             />
           ) : null}
           {edition?.hasTranscript ? (
-            <Tool
-              icon="quote"
-              label="Transcript"
-              a11y="Transcript"
-              onPress={() => setSheet('transcript')}
-            />
+            <Tool icon="quote" label="Transcript" onPress={() => setSheet('transcript')} />
           ) : null}
         </View>
       </ScrollView>

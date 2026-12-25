@@ -19,12 +19,12 @@ const RELEASES = 'https://github.com/oddrationale/carrel/releases/latest';
 type Phase = 'looking' | 'ready' | 'install' | 'offline';
 
 const TEXT: Record<Phase, string> = {
-  looking: 'Your server has been updated and needs a newer app. Getting it now…',
-  ready: 'The new version is ready. Restart Carrel to start using it.',
+  looking: 'Your server needs a newer app. Downloading it now…',
+  ready: 'The update is ready. Restart Carrel to use it.',
   install:
-    'Your server has been updated and needs a newer app, and this one can’t update itself. Install the new version over it: ask whoever looks after your server, or look on Carrel’s download page, where new versions appear when they are ready. You stay signed in.',
+    'Your server needs a newer app. Download and install the new version. You stay signed in.',
   offline:
-    'Your server has been updated and needs a newer app. It couldn’t be downloaded just now. Check the connection and try again.',
+    'Your server needs a newer app. The download failed. Check your connection and try again.',
 };
 
 /** Full screen, instead of the app, while the server refuses this version of it. */
@@ -68,7 +68,7 @@ export function UpdateNeeded() {
     >
       <Logo size={56} />
       <Text variant="display" accessibilityRole="header" className="mt-8">
-        Please update Carrel
+        Update Carrel
       </Text>
       <Text muted className="mt-2" accessibilityLiveRegion="polite">
         {TEXT[phase]}
@@ -85,7 +85,7 @@ export function UpdateNeeded() {
         ) : null}
         {phase === 'install' ? (
           <Button
-            label="Get the new version"
+            label="Download page"
             variant="primary"
             block
             onPress={() => void Linking.openURL(RELEASES)}

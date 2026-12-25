@@ -43,9 +43,9 @@ export function EveryoneWillSee({ books, above }: { books: SharingBook[]; above:
   const seen = books.filter((b) => !b.cannot && !b.already);
   const stuck = books.filter((b) => b.cannot && !b.already);
   const rows: Row[] = [
-    ...(seen.length ? [{ key: 'seen', heading: 'What everyone will see' }] : []),
+    ...(seen.length ? [{ key: 'seen', heading: 'Everyone will see' }] : []),
     ...seen.map((book) => ({ key: book.id, book })),
-    ...(stuck.length ? [{ key: 'stuck', heading: 'Can’t be shared' }] : []),
+    ...(stuck.length ? [{ key: 'stuck', heading: 'Can’t share' }] : []),
     ...stuck.map((book) => ({ key: book.id, book })),
   ];
   return (

@@ -38,7 +38,7 @@ import { useSnackbar } from '@/ui/Snackbar';
 const SCOPES: TokenScope[] = ['write', 'read'];
 
 function usedLine(t: AccessToken): string {
-  if (!t.lastUsedAt) return 'not used yet';
+  if (!t.lastUsedAt) return 'never used';
   const by = t.kind !== 'app' && t.lastClient ? ` by ${t.lastClient}` : '';
   return `used ${ago(t.lastUsedAt)}${by}`;
 }
@@ -84,13 +84,13 @@ export default function ConnectionsScreen() {
     setMade(null);
   };
   const create = async () => {
-    if (!name.trim()) return setErr('Give the token a name.');
+    if (!name.trim()) return setErr('Enter a name.');
     setBusy(true);
     try {
       setMade(await client.createAccessToken({ name: name.trim(), scope }));
       void refresh();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Couldn’t make the token. Try again.');
+      setErr(e instanceof Error ? e.message : 'Can’t create the token. Try again.');
     } finally {
       setBusy(false);
     }
@@ -99,9 +99,9 @@ export default function ConnectionsScreen() {
     const app = t.kind === 'app';
     Alert.alert(
       app ? `Disconnect ${t.name}?` : `Revoke “${t.name}”?`,
-      `${app ? 'It loses' : 'Agents using it lose'} access right away. The cards and notes they made stay.`,
+      `${app ? 'It loses' : 'Agents that use it lose'} access immediately. Cards and notes stay.`,
       [
-        { text: 'Keep it', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' },
         {
           text: app ? 'Disconnect' : 'Revoke',
           style: 'destructive',
@@ -123,15 +123,14 @@ export default function ConnectionsScreen() {
       <TopBar title="Connections" onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
         <Text muted className="px-4 pt-2">
-          Let an AI agent you already use look things up in your library, make flashcards, write
-          notes and look after your books.
+          Connect an AI agent to your library.
         </Text>
 
         {loadError ? (
           <View className="gap-3 px-4 pt-6">
             <Text tone="danger">
               {'status' in loadError && loadError.status === 404
-                ? 'Your server needs an update before agents can connect.'
+                ? 'Update your Carrel server to connect agents.'
                 : loadError.message}
             </Text>
           </View>
@@ -164,7 +163,7 @@ export default function ConnectionsScreen() {
 
             <GroupLabel>Access tokens</GroupLabel>
             <Text variant="caption" muted className="px-4 pb-1">
-              For scripts, and for agents that can’t sign in.
+              For scripts and agents that can’t sign in.
             </Text>
             {items.map((t) => (
               <ListRow
@@ -223,10 +222,10 @@ export default function ConnectionsScreen() {
       <Sheet
         visible={open}
         onClose={close}
-        title={made ? `“${made.item.name}” is ready` : 'New access token'}
+        title={made ? `“${made.item.name}” created` : 'New access token'}
         note={
           made
-            ? 'Save the token now. Carrel can’t show it again. Use it as a bearer token with the MCP address.'
+            ? 'Copy the token now. You can’t see it again. Use it as a bearer token with the MCP address.'
             : undefined
         }
         closeButton={false}
@@ -241,7 +240,7 @@ export default function ConnectionsScreen() {
               <View className="flex-1" />
               <Button label="Cancel" onPress={close} />
               <Button
-                label="Make token"
+                label="Create token"
                 variant="primary"
                 loading={busy}
                 onPress={() => void create()}
@@ -264,7 +263,7 @@ export default function ConnectionsScreen() {
               <TextField
                 label="Name"
                 value={name}
-                placeholder="Script on my laptop"
+
                 onChangeText={(t) => {
                   setName(t);
                   setErr(null);

@@ -83,8 +83,8 @@ export default function PickScreen() {
       router.back();
       snack.show(
         picked.length === 1
-          ? `“${picked[0]!.title}” is under Study now.`
-          : `${plural(picked.length, 'book')} are under Study now.`,
+          ? `Added “${picked[0]!.title}” to Study.`
+          : `Added ${plural(picked.length, 'book')} to Study.`,
       );
     } catch (e) {
       failed(e);
@@ -125,23 +125,25 @@ export default function PickScreen() {
 
   const note =
     what === 'study'
-      ? 'Workbooks, guides and other books that go with this one. They move here and leave the list of books. You can make each a book of its own again.'
-      : 'Choose the book it belongs in.';
+      ? 'These books move out of your library list and into this book’s Study section.'
+      : undefined;
 
   return (
     <View className="flex-1 bg-bg">
       <TopBar
-        title={what === 'study' ? 'Add to Study' : 'Move into…'}
+        title={what === 'study' ? 'Add to Study' : 'Move into another book'}
         onBack={() => router.back()}
       />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <Text variant="caption" muted className="px-4 pb-3">
-          {note}
-        </Text>
+        {note ? (
+          <Text variant="caption" muted className="px-4 pb-3">
+            {note}
+          </Text>
+        ) : null}
         <SearchField value={q} onChange={setQ} placeholder="Find a book or author" />
         {all.isError && !all.data ? (
           <View className="flex-1 gap-3 px-4 pt-6">
-            <Text variant="heading">Couldn’t load your books</Text>
+            <Text variant="heading">Can’t load your books</Text>
             <Button label="Try again" onPress={() => all.refetch()} />
           </View>
         ) : !all.data ? (
@@ -229,19 +231,19 @@ export default function PickScreen() {
         visible={!!target}
         onClose={() => setTarget(null)}
         title={target ? `Move into “${target.title}”` : ''}
-        note={book ? `What is “${book.title}” to it?` : undefined}
+        note={book ? `Add “${book.title}” as:` : undefined}
       >
         <SheetAction
           icon="study"
-          label="Something that goes with it"
-          caption="A workbook, a guide, a companion. It shows under Study."
+          label="A workbook or guide"
+          caption="Shown under Study."
           disabled={busy}
           onPress={() => target && void moveInto(target, 'companion')}
         />
         <SheetAction
           icon="book"
-          label="The same book"
-          caption="Another format or edition. It becomes one of the book’s files."
+          label="The same book in another format"
+          caption="Shown under Files."
           disabled={busy}
           onPress={() => target && void moveInto(target, 'full')}
         />

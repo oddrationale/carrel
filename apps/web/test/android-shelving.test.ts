@@ -126,7 +126,7 @@ describe('a shared shelf', () => {
       { to: 'ours', ids: ['driftwood', 'currents'] },
     ]);
     expect(t.changing).toEqual([['currents']]);
-    expect(t.said).toEqual(['Added 2 books to Family reads. Everyone here sees 1 more.']);
+    expect(t.said).toEqual(['Added 2 books to Family reads. Shared 1.']);
   });
 
   it('doesn’t let one be ticked that can’t be shared', async () => {
@@ -281,7 +281,7 @@ describe('a shared shelf', () => {
       ['ours', ['anchors']],
     ]);
     expect(t.said).toEqual([
-      'Added 1 book to Family reads. Everyone here sees 1 more. One book isn’t in your library any more.',
+      'Added 1 book to Family reads. Shared 1. 1 book is no longer in your library.',
     ]);
   });
 
@@ -362,7 +362,7 @@ describe('any shelf', () => {
     await t.shelving.addReady();
     expect(t.sent.map((s) => s.ids.length)).toEqual([SHELF_ADD_MAX]);
     expect(t.shelving.now.problem).toBe(
-      '200 of 201 books were added. Your server didn’t answer. Check the connection, then try again.',
+      '200 of 201 books were added. Can’t reach the server. Check your connection and try again.',
     );
   });
 

@@ -101,10 +101,10 @@ export function FilterSheet({
         {two && search.whose !== 'shared' ? (
           <View className="gap-1">
             <Text variant="caption" muted>
-              Who sees it
+              Shared with
             </Text>
             <Segmented
-              label="Who sees it"
+              label="Shared with"
               value={search.audience ?? 'any'}
               onChange={(v) => onChange({ ...search, audience: v === 'any' ? undefined : v })}
               items={[

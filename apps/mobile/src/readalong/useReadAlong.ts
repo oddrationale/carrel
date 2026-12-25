@@ -191,7 +191,7 @@ export function useReadAlong({
             }
           } else {
             i = await askSpanAt(from);
-            if (i === null) throw new Error('That part isn’t in the audiobook.');
+            if (i === null) throw new Error('This part is not in the audiobook.');
             startAtMs = al.spans[i]!.startMs;
           }
           await playBook({ client, phone }, book, {
@@ -206,7 +206,7 @@ export function useReadAlong({
           send({ type: 'clearReadAlong' });
           setOn(false);
         }
-        setError(e instanceof Error ? e.message : 'Couldn’t start reading along.');
+        setError(e instanceof Error ? e.message : 'Can’t start read-along.');
       } finally {
         placing.current = false;
         setStarting(false);

@@ -15,7 +15,7 @@ import { useSnackbar } from '@/ui/Snackbar';
 function daysLeft(iso: string | undefined): string {
   if (!iso) return '';
   const days = Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
-  return days <= 1 ? ' · Deleted for good within a day' : ` · Deleted for good in ${days} days`;
+  return days <= 1 ? ' · Permanently deleted in 1 day' : ` · Permanently deleted in ${days} days`;
 }
 
 export default function TrashScreen() {
@@ -34,52 +34,51 @@ export default function TrashScreen() {
       await invalidate();
       snack.show(done);
     } catch (e) {
-      snack.show(e instanceof Error ? e.message : 'Something went wrong.');
+      snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
     }
   };
 
   const open = (b: TrashItem) =>
-    Alert.alert(b.title, 'Put it back in your library, or delete it for good?', [
+    Alert.alert(b.title, undefined, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete for good',
+        text: 'Delete permanently',
         style: 'destructive',
         onPress: () =>
           Alert.alert(
-            'Delete for good?',
+            'Delete permanently?',
             `“${b.title}” and its files, places, notes and cards are deleted. This can’t be undone.${b.shared ? `\n\nYou shared it. ${OTHERS_KEEP}` : ''}`,
             [
-              { text: 'Keep it', style: 'cancel' },
+              { text: 'Cancel', style: 'cancel' },
               {
-                text: 'Delete for good',
+                text: 'Delete',
                 style: 'destructive',
                 onPress: () =>
-                  void act(() => client.deleteFromTrash(b.id), `Deleted “${b.title}” for good.`),
+                  void act(() => client.deleteFromTrash(b.id), `Permanently deleted “${b.title}”.`),
               },
             ],
           ),
       },
       {
         text: 'Restore',
-        onPress: () =>
-          void act(() => client.restoreBook(b.id), `Put “${b.title}” back in your library.`),
+        onPress: () => void act(() => client.restoreBook(b.id), `Restored “${b.title}”.`),
       },
     ]);
 
   const emptyAll = () =>
     Alert.alert(
-      'Empty the trash?',
-      `${plural(items.length, 'book')} and their places and flashcards are deleted for good. This can’t be undone.${
+      'Empty trash?',
+      `${plural(items.length, 'book')} and their files, places, notes and cards are permanently deleted. This can’t be undone.${
         shared
           ? `\n\n${shared === items.length ? 'You shared' : `You shared ${shared} of`} them. ${OTHERS_KEEP}`
           : ''
       }`,
       [
-        { text: 'Keep them', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' },
         {
           text: 'Empty trash',
           style: 'destructive',
-          onPress: () => void act(() => client.emptyTrash(), 'The trash is empty.'),
+          onPress: () => void act(() => client.emptyTrash(), 'Trash emptied.'),
         },
       ],
     );
@@ -95,11 +94,13 @@ export default function TrashScreen() {
           keyExtractor={(b) => b.id}
           contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
           ListHeaderComponent={
-            <Text variant="caption" muted className="px-4 pt-2 pb-3">
-              {days > 0
-                ? `Books you delete stay here for ${days} days with their places, cards and shelves. Tap one to restore it.`
-                : 'Books you delete stay here until you empty the trash. Tap one to restore it.'}
-            </Text>
+            items.length > 0 ? (
+              <Text variant="caption" muted className="px-4 pt-2 pb-3">
+                {days > 0
+                  ? `Books are permanently deleted after ${days} days in the trash. Tap a book to restore it.`
+                  : 'Tap a book to restore it.'}
+              </Text>
+            ) : undefined
           }
           renderItem={({ item }) => (
             <BookRow
@@ -109,8 +110,12 @@ export default function TrashScreen() {
             />
           )}
           ListEmptyComponent={
-            <View className="gap-1 px-4 pt-6">
-              <Text variant="heading">The trash is empty</Text>
+            <View className="px-4 pt-6">
+              {trash.data ? (
+                <Text variant="heading">Trash is empty</Text>
+              ) : (
+                <Text>Can’t load the trash. Check your connection and try again.</Text>
+              )}
             </View>
           }
           ListFooterComponent={

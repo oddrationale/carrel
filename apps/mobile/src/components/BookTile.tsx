@@ -16,7 +16,7 @@ import { Text } from './Text';
 
 /** Without a connection: whether a book opens. */
 export const hereLine = (here: boolean | undefined) =>
-  here === undefined ? null : here ? 'On this phone' : 'Needs a connection';
+  here === undefined ? null : here ? 'Downloaded' : 'Not downloaded';
 
 /** A cover with its title and author under it: the Library's shelves and the All books gallery. */
 export const BookTile = memo(function BookTile({

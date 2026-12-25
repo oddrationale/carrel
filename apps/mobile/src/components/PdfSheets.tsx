@@ -77,7 +77,7 @@ export function PdfContentsSheet({
         extraData={current}
         ListEmptyComponent={
           <Text muted className="px-6 py-2">
-            {toc ? 'This PDF has no table of contents.' : 'Loading the contents…'}
+            {toc ? 'No contents.' : 'Loading…'}
           </Text>
         }
         renderItem={({ item, index }) => {
@@ -159,7 +159,7 @@ export function PdfSizeControls({
         })}
       </View>
       <Text variant="caption" muted>
-        Pinch or tap twice to zoom. Tap the page to show or hide the menus.
+        Pinch or double-tap to zoom. Tap the page to show or hide the menus.
       </Text>
     </View>
   );
@@ -174,9 +174,9 @@ export function DarkenPictures({ on, onChange }: { on: boolean; onChange: (on: b
       className="min-h-14 flex-row items-center gap-4"
     >
       <View className="flex-1">
-        <Text variant="body-strong">Darken pictures too</Text>
+        <Text variant="body-strong">Invert images</Text>
         <Text variant="caption" muted>
-          For scanned pages. Photos look like negatives.
+          For scanned pages.
         </Text>
       </View>
       <SwitchVisual on={on} />

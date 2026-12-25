@@ -21,7 +21,6 @@ import { CheckBox } from './CheckBox';
 import { seenLines } from './SharingPreview';
 import { Sheet } from './Sheet';
 import { Text } from './Text';
-import { useOnlyYours } from './useOnlyYours';
 
 /** How many titles are named before "and 3 more". */
 const NAMED = 5;
@@ -85,7 +84,7 @@ function SoFar({ now }: Pick<Page, 'now'>) {
   const { shared, elsewhere, lost, problem } = now;
   return (
     <>
-      {shared.size ? <Text>{`You shared ${plural(shared.size, 'book')}.`}</Text> : null}
+      {shared.size ? <Text>{`Shared ${plural(shared.size, 'book')}.`}</Text> : null}
       {elsewhere.size ? <Text>{sharedElsewhere(elsewhere.size)}</Text> : null}
       {lost && !problem ? <Text>{lost}</Text> : null}
     </>
@@ -93,7 +92,6 @@ function SoFar({ now }: Pick<Page, 'now'>) {
 }
 
 function Ask({ shelving, now, shelf, onClose, onBack }: Page & { onBack?: () => void }) {
-  const onlyYours = useOnlyYours();
   const { own, ready, running, problem, shared } = now;
   return (
     <Sheet
@@ -105,13 +103,13 @@ function Ask({ shelving, now, shelf, onClose, onBack }: Page & { onBack?: () => 
       footer={
         <View className="flex-1 flex-row flex-wrap justify-end gap-2">
           {onBack && !shared.size ? (
-            <Button size="sm" label="Other shelves" disabled={running} onPress={onBack} />
+            <Button size="sm" label="Back" disabled={running} onPress={onBack} />
           ) : null}
-          <Button size="sm" label="Close" disabled={running} onPress={onClose} />
+          <Button size="sm" label="Cancel" disabled={running} onPress={onClose} />
           {own.length ? (
             <Button
               size="sm"
-              label="Review what to share…"
+              label="Choose what to share…"
               disabled={running}
               onPress={() => void shelving.review()}
             />
@@ -121,9 +119,7 @@ function Ask({ shelving, now, shelf, onClose, onBack }: Page & { onBack?: () => 
               size="sm"
               variant="primary"
               label={
-                own.length
-                  ? `Add the ${ready.length} shared`
-                  : `Add ${plural(ready.length, 'book')}`
+                own.length ? `Add ${ready.length} shared` : `Add ${plural(ready.length, 'book')}`
               }
               loading={running}
               onPress={() => void shelving.addReady()}
@@ -135,18 +131,7 @@ function Ask({ shelving, now, shelf, onClose, onBack }: Page & { onBack?: () => 
       <View className="gap-3 px-6">
         {own.length ? (
           <>
-            <Text>
-              {/* (They were chosen earlier, and can be shared by now.) */}
-              {own.length === 1 ? 'One of these books ' : `${own.length} of these books `}
-              {own.every((b) => onlyYours(b.id))
-                ? own.length === 1
-                  ? 'is only yours'
-                  : 'are only yours'
-                : own.length === 1
-                  ? 'wasn’t shared when last checked'
-                  : 'weren’t shared when last checked'}
-              , and a shared shelf takes only shared books. Nothing is shared unless you choose it.
-            </Text>
+            <Text>A shared shelf can only have shared books. Share these first:</Text>
             <View>
               {own.slice(0, NAMED).map((b) => (
                 <Text key={b.id} muted numberOfLines={1}>
@@ -158,10 +143,10 @@ function Ask({ shelving, now, shelf, onClose, onBack }: Page & { onBack?: () => 
           </>
         ) : ready.length ? (
           <Text>
-            {`${plural(ready.length, 'book')} will go on it.${shelf.shared ? ' The shelf changes for everyone here.' : ''}`}
+            {`${plural(ready.length, 'book')} selected.${shelf.shared ? ' This changes the shelf for everyone.' : ''}`}
           </Text>
         ) : now.gone.size ? null : (
-          <Text>They are all on this shelf already.</Text>
+          <Text>These books are already on this shelf.</Text>
         )}
         <SoFar now={now} />
         {problem ? (
@@ -191,15 +176,14 @@ function Review({ shelving, now, shelf, onClose }: Page) {
     <Sheet
       visible
       onClose={onClose}
-      title={own.length ? 'Share and add to the shelf?' : `Add to ${shelf.name}?`}
+      title={own.length ? 'Share and add to shelf?' : `Add to ${shelf.name}?`}
       closeButton={false}
       footer={
         <View className="flex-1 flex-row flex-wrap items-center justify-end gap-2">
           {/* (Here, where it's in sight however far down the list one is.) */}
           {unticked ? (
             <Text variant="caption" className="w-full" accessibilityRole="alert">
-              Some of those you ticked have changed since, so they’re not ticked any more. Look
-              again.
+              Some books changed. Check your selection.
             </Text>
           ) : null}
           {problem && !(unticked && problem === CHANGED_SINCE) ? (
@@ -220,7 +204,7 @@ function Review({ shelving, now, shelf, onClose }: Page) {
               chosen.length
                 ? `Share ${chosen.length} and add ${ready.length + chosen.length}`
                 : again
-                  ? 'Try the shelf again'
+                  ? 'Try again'
                   : own.length
                     ? 'Share and add'
                     : `Add ${plural(ready.length, 'book')}`
@@ -246,11 +230,11 @@ function Review({ shelving, now, shelf, onClose }: Page) {
                 {own.length ? words.text.map((t) => <Text key={t}>{t}</Text>) : null}
                 {!own.length ? null : shown ? (
                   <>
-                    <Text>Under each book is what everyone will see.</Text>
+                    <Text>Everyone will see what is listed under each book.</Text>
                     {can.length ? (
                       <Button
                         size="sm"
-                        label={all ? 'Untick all' : `Tick all ${can.length}`}
+                        label={all ? 'Clear all' : `Select all ${can.length}`}
                         disabled={running || looking}
                         {...pressed('all', () =>
                           all ? shelving.untick(canIds) : shelving.tick(canIds, shown),
@@ -267,13 +251,13 @@ function Review({ shelving, now, shelf, onClose }: Page) {
                   </>
                 ) : shown === null ? (
                   <Text>
-                    Your server is from before it could say what everyone will see. Share the books
-                    first, then add them to the shelf.
+                    Update your Carrel server to share from here. Or share the books first, then add
+                    them to the shelf.
                   </Text>
                 ) : (
                   <View className="flex-row items-center gap-3" accessibilityLiveRegion="polite">
                     <ActivityIndicator />
-                    <Text muted>Checking what everyone will see…</Text>
+                    <Text muted>Loading…</Text>
                   </View>
                 )}
               </View>
@@ -284,8 +268,8 @@ function Review({ shelving, now, shelf, onClose }: Page) {
             const on = chosen.includes(b);
             const off = running || looking || !seen || !!seen.cannot;
             const lines = seen
-              ? seenLines(seen).map((line) => (seen.cannot ? `Can’t be shared. ${line}` : line))
-              : ['This book isn’t in your library any more.'];
+              ? seenLines(seen).map((line) => (seen.cannot ? `Can’t share. ${line}` : line))
+              : ['This book is no longer in your library.'];
             return (
               <Pressable
                 accessibilityRole="checkbox"

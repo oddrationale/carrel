@@ -22,16 +22,17 @@ export function HelpedNote() {
     client
       .helpSeen()
       .then(() => qc.invalidateQueries({ queryKey: [key, 'me'] }))
-      .catch((e: unknown) => snack.show(e instanceof Error ? e.message : 'That didn’t work.'));
+      .catch((e: unknown) =>
+        snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.'),
+      );
   return (
     <View className="mx-4 mb-4 gap-1 rounded-lg bg-tonal p-4" accessibilityLiveRegion="polite">
-      <Text>Whoever runs this server made a link that signs in to your account, {ago(at)}.</Text>
+      <Text>Your admin made a sign-in link for your account {ago(at)}.</Text>
       <Text variant="caption">
-        If you asked for it, everything is fine. If you didn’t, ask them about it, and look for a
-        device that isn’t yours.
+        If you didn’t ask for it, tell your admin and check your devices.
       </Text>
       <View className="mt-2 flex-row flex-wrap gap-2">
-        <Button label="Look at my devices" size="sm" onPress={() => router.push('/devices')} />
+        <Button label="Show devices" size="sm" onPress={() => router.push('/devices')} />
         <Button label="Close" variant="text" size="sm" onPress={() => void close()} />
       </View>
     </View>

@@ -131,7 +131,7 @@ function ViewNameSheet({
   const [busy, setBusy] = useState(false);
   const submit = async (replace: boolean) => {
     if (busy) return;
-    if (!name.trim()) return setError('Give the view a name.');
+    if (!name.trim()) return setError('Enter a name.');
     setBusy(true);
     try {
       await onSubmit(name.trim(), replace);
@@ -152,7 +152,7 @@ function ViewNameSheet({
         <View className="flex-1 flex-row justify-end gap-3">
           <Button label="Cancel" onPress={onClose} />
           <Button
-            label={taken ? 'Replace it' : action}
+            label={taken ? 'Replace' : action}
             variant="primary"
             loading={busy}
             onPress={() => void submit(taken)}
@@ -170,7 +170,7 @@ function ViewNameSheet({
             setTaken(false);
           }}
           maxLength={VIEW_NAME_MAX}
-          placeholder="Audiobooks to share"
+
           hint="Only you see your views."
           autoFocus
           returnKeyType="done"
@@ -198,11 +198,11 @@ export function useDeleteView(onDeleted: (view: SavedView) => void) {
     }
     onDeleted(view);
     await changed(() => keeper.hearViews(keeper.now.views.filter((v) => v.id !== view.id)));
-    snack.show(`Deleted the view “${view.name}”.`);
+    snack.show(`Deleted “${view.name}”.`);
   };
   return (view: SavedView) =>
-    Alert.alert('Delete this view?', 'Only the view goes. The books stay as they are.', [
-      { text: 'Keep it', style: 'cancel' },
+    Alert.alert('Delete this view?', 'The books stay in your library. This can’t be undone.', [
+      { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => void remove(view) },
     ]);
 }

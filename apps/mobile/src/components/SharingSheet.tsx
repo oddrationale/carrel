@@ -34,7 +34,7 @@ export interface AskSharing {
 const message = (e: unknown) =>
   e instanceof ApiError
     ? e.message
-    : 'Your server didn’t answer. Check the connection, then try again.';
+    : 'Can’t reach the server. Check your connection and try again.';
 
 /**
  * Says what sharing one's books means, or stopping, before it happens; before sharing, it lists what everyone will see.
@@ -140,8 +140,8 @@ export function SharingSheet({
       did.length
         ? sharingWords(did, share).done
         : total === 1
-          ? 'That book isn’t in your library any more.'
-          : 'Those books are gone.',
+          ? 'This book is no longer in your library.'
+          : 'These books are no longer in your library.',
     );
     onDone?.();
   };
@@ -184,8 +184,8 @@ export function SharingSheet({
           ? `${words.doing}…`
           : left.length
             ? result?.unknown
-              ? `It isn’t known whether all are ${share ? 'shared' : 'private again'}`
-              : `${done.length} of ${plural(total, 'book')} ${done.length === 1 ? 'is' : 'are'} ${share ? 'shared' : 'private again'}`
+              ? `Some books may not be ${share ? 'shared' : 'private'}`
+              : `${done.length} of ${plural(total, 'book')} ${done.length === 1 ? 'is' : 'are'} ${share ? 'shared' : 'no longer shared'}`
             : nothing
               ? 'Nothing to share'
               : words.title
@@ -194,7 +194,7 @@ export function SharingSheet({
         <View className="flex-1 flex-row flex-wrap justify-end gap-3">
           {running && many ? (
             <Button
-              label="Stop here"
+              label="Stop"
               disabled={stopping}
               onPress={() => {
                 stop.current = true;
@@ -216,9 +216,7 @@ export function SharingSheet({
                 />
               ) : (
                 <Button
-                  label={
-                    !left.length ? words.button : share ? 'Share the rest' : 'Go on with the rest'
-                  }
+                  label={!left.length ? words.button : 'Try again'}
                   variant="primary"
                   loading={running}
                   disabled={share && shown === undefined}
@@ -238,13 +236,7 @@ export function SharingSheet({
       ) : left.length ? (
         <View className="gap-3 px-6">
           {error}
-          <Text>
-            {result?.unknown
-              ? `${left.length === 1 ? 'This one' : 'These'} may not be done yet:`
-              : left.length === 1
-                ? 'This one is as it was:'
-                : 'These are as they were:'}
-          </Text>
+          <Text>{result?.unknown ? 'Check these:' : 'Not changed:'}</Text>
           <View>
             {leftBooks.slice(0, 5).map((b) => (
               <Text key={b.id} muted numberOfLines={1}>
@@ -272,8 +264,8 @@ export function SharingSheet({
           {seen ? (
             <Text>
               {seen.length
-                ? 'Everyone here sees that already.'
-                : `${total === 1 ? 'That book isn’t' : 'Those books aren’t'} in your library any more.`}
+                ? 'Already shared.'
+                : `${total === 1 ? 'This book is' : 'These books are'} no longer in your library.`}
             </Text>
           ) : lookError !== undefined ? (
             <Text tone="danger" accessibilityRole="alert">
@@ -282,7 +274,7 @@ export function SharingSheet({
           ) : share && shown === undefined ? (
             <View className="flex-row items-center gap-3" accessibilityLiveRegion="polite">
               <ActivityIndicator />
-              <Text muted>Checking what everyone will see…</Text>
+              <Text muted>Loading…</Text>
             </View>
           ) : null}
         </View>

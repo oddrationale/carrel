@@ -64,43 +64,37 @@ export default function DevicesScreen() {
       .catch((e: unknown) => snack.show(messageOf(e)))
       .then(refresh);
   const signOutOne = (d: Device) =>
-    confirm(
-      `Sign out ${d.name}?`,
-      'You’ll have to sign in there again.',
-      ['Keep it', 'Sign out'],
-      async () => {
-        await client.signOutDevice(d.id);
-        return `Signed out ${d.name}.`;
-      },
-    );
+    confirm(`Sign out ${d.name}?`, '', ['Cancel', 'Sign out'], async () => {
+      await client.signOutDevice(d.id);
+      return `Signed out ${d.name}.`;
+    });
   const passwordsOff = async () => {
     // (Someone may have confirmed their address, or been invited, since.)
     const { data, error } = await people.refetch();
     if (error) return snack.show(messageOf(error));
     const without = (data?.people ?? []).filter((p) => !p.removedAt && !p.emailConfirmed);
-    const one = without.length === 1;
     confirm(
-      'Turn passwords off?',
-      'Everyone on this server then signs in with a code by email. Devices that are signed in stay signed in.\n\n' +
+      'Turn off passwords?',
+      'Everyone on this server will sign in with a code by email. Nobody is signed out now.\n\n' +
         (without.length
-          ? `${namesOf(without)} ${one ? 'hasn’t' : 'haven’t'} confirmed an address, so ${one ? 'they' : 'these people'} can’t sign in by email. They can confirm it now, in Settings under Devices and password. Afterwards you can still make them a link in Settings, under People.\n\n`
+          ? `${namesOf(without)} can’t sign in: no confirmed email address. Ask them to confirm it first in Settings → Devices and password. You can also create a sign-in link for them in Settings → People.\n\n`
           : '') +
-        'An Android app that hasn’t been updated yet only knows passwords. If it has to sign in, close it and open it again until it offers a code by email.\n\n' +
-        'If email ever stops working, turn passwords on again here, or on the server with the command passwords-on. The command sign-in-link makes a link that signs you in.',
-      ['Keep them', without.length ? 'Turn off anyway' : 'Turn off'],
+        'Old Android apps need a password to sign in. To update, close and reopen the app.\n\n' +
+        'If email stops working, turn passwords on here, or run passwords-on on the server.',
+      ['Cancel', without.length ? 'Turn off anyway' : 'Turn off'],
       async () => {
         await client.turnPasswords(
           false,
           without.map((p) => p.id),
         );
-        return 'Passwords are turned off.';
+        return 'Passwords turned off.';
       },
     );
   };
   const passwordsOn = () =>
     run(async () => {
       await client.turnPasswords(true);
-      return 'Passwords work again.';
+      return 'Passwords turned on.';
     });
 
   return (
@@ -120,7 +114,7 @@ export default function DevicesScreen() {
               <ListRow
                 key={d.id}
                 title={d.name}
-                caption={`${d.current ? 'This phone' : `Used ${ago(d.lastUsedAt)}`} · signed in ${ago(d.signedInAt)}`}
+                caption={`${d.current ? 'This phone' : `Used ${ago(d.lastUsedAt)}`} · Signed in ${ago(d.signedInAt)}`}
                 trailing={
                   d.current ? undefined : (
                     <Text variant="caption" tone="danger">
@@ -134,10 +128,10 @@ export default function DevicesScreen() {
             {items.length > 1 ? (
               <>
                 <Text variant="caption" muted className="px-4 pt-2">
-                  A device you don’t use for 90 days is signed out by itself.
+                  Devices are signed out after 90 days without use.
                 </Text>
                 <View className="flex-row px-4 pt-3">
-                  <Button label="Sign out the others" size="sm" onPress={() => setLeaving(true)} />
+                  <Button label="Sign out others" size="sm" onPress={() => setLeaving(true)} />
                 </View>
               </>
             ) : null}
@@ -150,13 +144,7 @@ export default function DevicesScreen() {
 
             <GroupLabel>Password</GroupLabel>
             {(settings?.passwords ?? true) ? (
-              <Note
-                text={
-                  settings
-                    ? 'A new password signs out your other devices. AI agents stay connected, unless you disconnect them too.'
-                    : 'A new password signs out your other devices. AI agents stay connected.'
-                }
-              >
+              <Note text="Signs out your other devices.">
                 <Button label="Change password" size="sm" onPress={() => setChanging(true)} />
               </Note>
             ) : null}
@@ -178,7 +166,7 @@ export default function DevicesScreen() {
           setLeaving(false);
           void run(async () => {
             await client.signOutOthers({ disconnectAgents });
-            return 'Signed out your other devices.';
+            return 'Signed out other devices.';
           });
         }}
       />
@@ -204,7 +192,7 @@ export default function DevicesScreen() {
         onChanged={() => {
           setChanging(false);
           refresh();
-          snack.show('Password changed. Your other devices are signed out.');
+          snack.show('Password changed. Signed out other devices.');
         }}
       />
     </View>
@@ -250,15 +238,13 @@ function AnotherDevice({ host }: { host: string }) {
       <GroupLabel>Sign in another device</GroupLabel>
       <View className="gap-3 px-4 pb-4">
         <Text variant="caption" muted>
-          Open Carrel there, choose “Use a one-time code”, and enter one that you make here. It’s at{' '}
-          {host}.
+          On the other device, open {host}, choose “Use a one-time code” and enter the code.
         </Text>
         {code ? (
           <>
             <Code label="the code">{code}</Code>
             <Text variant="caption" muted>
-              It works once, for 15 minutes, while this phone is signed in. Don’t pass it on: it
-              opens your library.
+              Works once, for 15 minutes. Don’t share it.
             </Text>
           </>
         ) : null}
@@ -268,7 +254,7 @@ function AnotherDevice({ host }: { host: string }) {
           </Text>
         ) : null}
         <Button
-          label={code ? 'Make another' : 'Make a code'}
+          label={code ? 'New code' : 'Create code'}
           size="sm"
           loading={busy}
           onPress={() => void make()}
@@ -299,11 +285,11 @@ function EmailGroup({
           <Note
             text={
               s.emailConfirmed
-                ? 'You can sign in with a code sent to this address.'
-                : 'Send a test email and enter its code. Then you can sign in with a code instead of your password.'
+                ? 'Confirmed. You can sign in with a code by email.'
+                : 'Not confirmed. Send a test email to sign in by email.'
             }
           >
-            <Button label="Send a test email" size="sm" onPress={() => onSend('test')} />
+            <Button label="Send test email" size="sm" onPress={() => onSend('test')} />
             <Button label="Change address" size="sm" onPress={() => onSend('change')} />
           </Note>
         </>
@@ -327,25 +313,23 @@ function PasswordsNote({
       <Note
         text={
           s.passwords
-            ? 'Passwords are turned off, but this server can’t send email now. Until it can, they work.'
-            : 'Passwords are turned off. Everyone signs in with a code by email.'
+            ? 'Passwords are off, but they work until this server can send email again.'
+            : 'Passwords are off. Everyone signs in with a code by email.'
         }
       >
-        {s.owner ? <Button label="Turn them on" size="sm" onPress={onOn} /> : null}
+        {s.owner ? <Button label="Turn on" size="sm" onPress={onOn} /> : null}
       </Note>
     );
   if (!s.owner || !s.canSend) return null;
   if (!s.emailConfirmed)
     return (
-      <Note text="You can turn passwords off for this server once a test email has arrived and you’ve signed in by email." />
+      <Note text="To turn off passwords for this server, confirm your email address and sign in by email once." />
     );
   if (!s.emailUsed)
-    return (
-      <Note text="You can turn passwords off for this server once you’ve signed in by email, here or on another device." />
-    );
+    return <Note text="To turn off passwords for this server, sign in by email once." />;
   return (
-    <Note text="Signing in by email works, so this server can do without passwords.">
-      <Button label="Turn passwords off" size="sm" onPress={onOff} />
+    <Note text="Everyone can sign in with a code by email instead.">
+      <Button label="Turn off passwords" size="sm" onPress={onOff} />
     </Note>
   );
 }
@@ -355,8 +339,7 @@ function AgentsToo({ value, onChange }: { value: boolean; onChange: (v: boolean)
   return (
     <ListRow
       inset={24}
-      title="Disconnect agents too"
-      caption="Claude and other agents and scripts then have to be connected again."
+      title="Also disconnect agents"
       trailing={<SwitchVisual on={value} />}
       accessibilityRole="switch"
       accessibilityState={{ checked: value }}
@@ -385,12 +368,12 @@ function SignOutSheet({
     <Sheet
       visible={visible}
       onClose={close}
-      title="Sign out your other devices?"
+      title="Sign out other devices?"
       closeButton={false}
       footer={
         <>
           <View className="flex-1" />
-          <Button label="Keep them" onPress={close} />
+          <Button label="Cancel" onPress={close} />
           <Button
             label="Sign out"
             variant="primary"
@@ -402,11 +385,6 @@ function SignOutSheet({
         </>
       }
     >
-      <Text className="px-6 pb-2">
-        {canDisconnect
-          ? 'You’ll have to sign in on them again. AI agents you connected stay connected, unless you choose otherwise.'
-          : 'You’ll have to sign in on them again. AI agents you connected stay connected.'}
-      </Text>
       {canDisconnect ? <AgentsToo value={agentsToo} onChange={setAgentsToo} /> : null}
     </Sheet>
   );
@@ -433,18 +411,14 @@ function EmailSheet({
 
   const go = async () => {
     const to = (change ? address : own).trim();
-    if (!sent && !/^\S+@\S+\.\S+$/.test(to))
-      return setError('Enter an email address, like you@example.com.');
-    if (sent && code.replace(/\D/g, '').length !== 6)
-      return setError('Enter the 6 digits from the email.');
+    if (!sent && !/^\S+@\S+\.\S+$/.test(to)) return setError('Enter a valid email address.');
+    if (sent && code.replace(/\D/g, '').length !== 6) return setError('Enter the 6-digit code.');
     setError(null);
     setBusy(true);
     try {
       if (sent) {
         await client.confirmEmail({ request: sent.request, code });
-        onConfirmed(
-          change ? 'Your address is changed.' : 'Email arrives. Your address is confirmed.',
-        );
+        onConfirmed(change ? 'Address changed.' : 'Address confirmed.');
       } else {
         const { request } = await client.sendConfirmation({ email: to });
         setSent({ to, request });
@@ -460,14 +434,14 @@ function EmailSheet({
     <Sheet
       visible
       onClose={onClose}
-      title={sent ? 'Check your email' : change ? 'Change your address' : 'Send a test email'}
+      title={sent ? 'Check your email' : change ? 'Change address' : 'Send test email'}
       closeButton={false}
       footer={
         <>
           <View className="flex-1" />
           <Button label="Cancel" onPress={onClose} />
           <Button
-            label={sent ? 'Confirm' : change ? 'Send a code' : 'Send it'}
+            label={sent ? 'Confirm' : change ? 'Send code' : 'Send'}
             variant="primary"
             loading={busy}
             onPress={() => void go()}
@@ -478,10 +452,10 @@ function EmailSheet({
       <View className="gap-5 px-6">
         <Text>
           {sent
-            ? `Enter the code that was sent to ${sent.to}. It works for 15 minutes.`
+            ? `Enter the code sent to ${sent.to}. It works for 15 minutes.`
             : change
-              ? 'A code goes to the new address. Nothing changes until you enter it here.'
-              : `An email with a code goes to ${own}. Enter the code here to show that it arrived.`}
+              ? 'We’ll send a code to the new address.'
+              : `We’ll send a code to ${own}.`}
         </Text>
         {sent ? (
           <TextField

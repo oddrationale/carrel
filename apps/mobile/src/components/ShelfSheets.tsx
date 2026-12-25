@@ -46,7 +46,7 @@ function ShelfNameForm({
   const choose = !shelf && !onlyMine && !!others && knowsShared;
   const save = async () => {
     const n = name.trim();
-    if (!n) return setError('Give the shelf a name.');
+    if (!n) return setError('Enter a name.');
     setBusy(true);
     try {
       const s = shelf
@@ -71,7 +71,7 @@ function ShelfNameForm({
         <View className="flex-1 flex-row justify-end gap-3">
           <Button label="Cancel" onPress={onClose} />
           <Button
-            label={shelf ? 'Save' : 'Make shelf'}
+            label={shelf ? 'Save' : 'Create'}
             variant="primary"
             loading={busy}
             onPress={save}
@@ -87,7 +87,7 @@ function ShelfNameForm({
             setName(t);
             setError(null);
           }}
-          placeholder="Books about the sea"
+
           autoFocus
           returnKeyType="done"
           onSubmitEditing={() => void save()}

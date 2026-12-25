@@ -47,7 +47,7 @@ export function ReadAlongBar({
         : 'Paused';
   const caption =
     !synced && !starting
-      ? 'This part isn’t synced'
+      ? 'No read-along here'
       : `${minutesLeft((chEnd - st.positionMs) / (st.rate || 1))} in chapter`;
   const rate = `${st.rate}×`;
   return (
@@ -120,7 +120,7 @@ export function ReadAlongBar({
         icon="close"
         size={22}
         color={pal.text}
-        label="Stop reading along"
+        label="Stop read-along"
         onPress={onClose}
       />
       <View

@@ -55,34 +55,27 @@ export default function PeopleScreen() {
     const until = day(new Date(Date.now() + 30 * 86_400_000).toISOString());
     Alert.alert(
       `Remove ${p.name}?`,
-      `They’re signed out and their agents are disconnected now. Waiting imports are cancelled. Downloads stay on their devices.\n\nYou have 30 days to bring them back, until ${until}. They’ll need to sign in and connect their agents again.\n\nAfter that, their account, private books, places, notes and cards are deleted for good. Books they shared stay shared and become yours. Files in source folders and copies in backups stay where they are.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
+      `They will be signed out and their agents disconnected. You can restore them until ${until}.\n\nAfter that, their account, private books, places, notes and cards are permanently deleted. Their shared books become yours. Copies in backups and watched folders stay.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
       [
-        { text: 'Keep them', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' },
         {
           text: 'Remove',
           style: 'destructive',
-          onPress: () => void run(() => client.removePerson(p.id), `${p.name} is removed.`),
+          onPress: () => void run(() => client.removePerson(p.id), `Removed ${p.name}.`),
         },
       ],
     );
   };
   const takeBack = (i: Invitation) =>
-    Alert.alert(
-      `Take back the invitation for ${i.name}?`,
-      'Its link and code stop working. You can invite them again whenever you like.',
-      [
-        { text: 'Keep it', style: 'cancel' },
-        {
-          text: 'Take back',
-          style: 'destructive',
-          onPress: () =>
-            void run(
-              () => client.takeBackInvitation(i.id),
-              `The invitation for ${i.name} doesn’t work any more.`,
-            ),
-        },
-      ],
-    );
+    Alert.alert(`Delete invitation for ${i.name}?`, 'The link and code will stop working.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () =>
+          void run(() => client.takeBackInvitation(i.id), `Deleted the invitation for ${i.name}.`),
+      },
+    ]);
 
   return (
     <View className="flex-1 bg-bg">
@@ -107,30 +100,25 @@ export default function PeopleScreen() {
           <ActivityIndicator className="pt-10" />
         ) : (
           <>
-            <GroupLabel>On this server</GroupLabel>
-            <Text variant="caption" muted className="px-4 pb-2">
-              Everyone has a library of their own. They see that, and the books that people here
-              share.
-            </Text>
             {here.map((p) => {
               const you = p.role === 'owner';
               return (
                 <ListRow
                   key={p.id}
                   tall
-                  title={you ? `${p.name} (you, running this server)` : p.name}
+                  title={you ? `${p.name} (you, admin)` : p.name}
                   caption={
                     <View>
                       <Text variant="caption" muted numberOfLines={1}>
                         {p.email}
                       </Text>
                       <Text variant="caption" muted>
-                        {p.lastSeenAt ? `Last here ${ago(p.lastSeenAt)}` : 'Signed in nowhere'} ·{' '}
+                        {p.lastSeenAt ? `Last active ${ago(p.lastSeenAt)}` : 'Not signed in'} ·{' '}
                         {bytes(p.sizeBytes)}
                       </Text>
                       {!you && canSend && !p.emailConfirmed ? (
                         <Text variant="caption" tone="warning">
-                          Address not confirmed, so they can’t sign in by email yet.
+                          Email not confirmed. They can’t sign in by email.
                         </Text>
                       ) : null}
                     </View>
@@ -153,11 +141,13 @@ export default function PeopleScreen() {
                 key={i.id}
                 tall
                 title={i.name}
-                caption={`${i.mailed ? `Sent to ${i.email}` : (i.email ?? 'You passed it on yourself')} · works until ${day(i.expiresAt)}`}
+                caption={[i.mailed ? `Sent to ${i.email}` : i.email, `Expires ${day(i.expiresAt)}`]
+                  .filter(Boolean)
+                  .join(' · ')}
                 leading={<Icon name="mail" size={22} color={colors['text-muted']} />}
                 trailing={
                   <Text variant="caption" tone="danger">
-                    Take back
+                    Delete
                   </Text>
                 }
                 onPress={() => takeBack(i)}
@@ -174,21 +164,18 @@ export default function PeopleScreen() {
                   title={p.name}
                   caption={
                     kept
-                      ? `You can bring them back until ${day(p.keptUntil!)}. After that, their private data is deleted for good.`
-                      : 'It’s too late to bring them back. Their private data will be deleted for good.'
+                      ? `Their data will be permanently deleted on ${day(p.keptUntil!)}.`
+                      : 'Their data is being permanently deleted.'
                   }
                   leading={<Icon name="person" size={22} color={colors['text-muted']} />}
                   trailing={
                     kept ? (
                       <Button
-                        label="Bring back"
+                        label="Restore"
                         size="sm"
-                        accessibilityLabel={`Bring back ${p.name}`}
+                        accessibilityLabel={`Restore ${p.name}`}
                         onPress={() =>
-                          void run(
-                            () => client.bringBack(p.id),
-                            `${p.name} is back, and can sign in again.`,
-                          )
+                          void run(() => client.bringBack(p.id), `Restored ${p.name}.`)
                         }
                       />
                     ) : undefined
@@ -205,7 +192,7 @@ export default function PeopleScreen() {
           <View>
             <SheetAction
               icon="key"
-              label="Help them sign in"
+              label="Create sign-in link"
               onPress={() => {
                 setHelping(picked);
                 setPicked(null);
@@ -222,9 +209,7 @@ export default function PeopleScreen() {
           onInvited={() => void refresh()}
         />
       ) : null}
-      {helping ? (
-        <HelpSheet person={helping} canSend={canSend} onClose={() => setHelping(null)} />
-      ) : null}
+      {helping ? <HelpSheet person={helping} onClose={() => setHelping(null)} /> : null}
     </View>
   );
 }
@@ -273,9 +258,9 @@ function InviteSheet({
   const submit = async () => {
     const address = email.trim();
     const errs: typeof errors = {};
-    if (!name.trim()) errs.name = 'Add their name.';
+    if (!name.trim()) errs.name = 'Enter a name.';
     if ((emailNeeded || address) && !/^\S+@\S+\.\S+$/.test(address))
-      errs.email = 'Enter an email address, like you@example.com.';
+      errs.email = 'Enter a valid email address.';
     setErrors(errs);
     if (errs.name || errs.email) return;
     setBusy(true);
@@ -287,7 +272,7 @@ function InviteSheet({
       });
       onInvited();
       if (code) return setMade(code);
-      snack.show(`The invitation is on its way to ${address}.`);
+      snack.show(`Invitation sent to ${address}.`);
       onClose();
     } catch (e) {
       const aboutEmail =
@@ -304,7 +289,7 @@ function InviteSheet({
       <Sheet
         visible
         onClose={onClose}
-        title={`The invitation for ${name.trim()}`}
+        title={`Invitation for ${name.trim()}`}
         closeButton={false}
         footer={
           <>
@@ -314,14 +299,10 @@ function InviteSheet({
         }
       >
         <View className="gap-4 px-6">
-          <Text>
-            Send them the link in a message. If they have to type something, the code does the same.
-            Both are shown only now.
-          </Text>
+          <Text>Send {name.trim()} the link or the code. You can’t see them again.</Text>
           <CodeToPassOn made={made} />
           <Text variant="caption" muted>
-            It works once, until {day(made.expiresAt)}. Whoever accepts it first gets the account,
-            so send it to them alone.
+            Works once, until {day(made.expiresAt)}. Don’t share it with anyone else.
           </Text>
         </View>
       </Sheet>
@@ -337,7 +318,7 @@ function InviteSheet({
           <View className="flex-1" />
           <Button label="Cancel" onPress={onClose} />
           <Button
-            label={mail ? 'Send it' : 'Make a link'}
+            label={mail ? 'Send' : 'Create link'}
             variant="primary"
             loading={busy}
             onPress={() => void submit()}
@@ -351,9 +332,8 @@ function InviteSheet({
         contentContainerClassName="gap-4"
       >
         <Text className="px-6">
-          They get a library of their own, with the books that people here share in it. Nobody sees
-          each other’s other books or unshared notes, and never each other’s places or cards in
-          Carrel.
+          They get their own library and can open the shared books. They can’t see your other books
+          or notes.
         </Text>
         <View className="px-6">
           <TextField
@@ -374,7 +354,7 @@ function InviteSheet({
               <ListRow
                 key={String(by)}
                 inset={24}
-                title={by ? 'Email it' : 'I’ll pass it on'}
+                title={by ? 'Send by email' : 'Create a link'}
                 trailing={
                   mail === by ? <Icon name="check" size={22} color={colors.primary} /> : undefined
                 }
@@ -387,7 +367,7 @@ function InviteSheet({
         ) : null}
         <View className="px-6">
           <TextField
-            label={emailNeeded ? 'Their email address' : 'Their email address, if you know it'}
+            label={emailNeeded ? 'Email address' : 'Email address (optional)'}
             value={email}
             onChangeText={(t) => {
               setEmail(t);
@@ -397,11 +377,7 @@ function InviteSheet({
             autoCapitalize="none"
             autoCorrect={false}
             autoComplete="off"
-            hint={
-              mail
-                ? 'The invitation goes there, and they sign in with it.'
-                : 'They sign in with it.'
-            }
+            hint="They use this address to sign in."
             returnKeyType="done"
             onSubmitEditing={() => void submit()}
             error={errors.email}
@@ -418,15 +394,7 @@ function InviteSheet({
 }
 
 /** A way back in for someone who can't sign in. It says first that they will be told. */
-function HelpSheet({
-  person: p,
-  canSend,
-  onClose,
-}: {
-  person: PersonOnServer;
-  canSend: boolean;
-  onClose: () => void;
-}) {
+function HelpSheet({ person: p, onClose }: { person: PersonOnServer; onClose: () => void }) {
   const { client } = useSession();
   const [made, setMade] = useState<OneTimeCode | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -446,7 +414,7 @@ function HelpSheet({
     <Sheet
       visible
       onClose={onClose}
-      title={`Help ${p.name} sign in`}
+      title={`Create sign-in link for ${p.name}?`}
       closeButton={false}
       footer={
         <>
@@ -457,7 +425,7 @@ function HelpSheet({
             <>
               <Button label="Cancel" onPress={onClose} />
               <Button
-                label="Make a link"
+                label="Create link"
                 variant="primary"
                 loading={busy}
                 onPress={() => void make()}
@@ -469,24 +437,17 @@ function HelpSheet({
     >
       {made ? (
         <View className="gap-4 px-6">
-          <Text>
-            Send {p.name} the link, or the code to type under “Use a one-time code”. Both are shown
-            only now.
-          </Text>
+          <Text>Send {p.name} the link or the code. You can’t see them again.</Text>
           <CodeToPassOn made={made} />
           <Text variant="caption" muted>
-            It works once, for a day. It opens their library, so send it to them alone.
+            Works once, for 24 hours. Don’t share it with anyone else.
           </Text>
         </View>
       ) : (
         <View className="gap-3 px-6">
           <Text>
-            This makes a link that signs in to {p.name}’s account once. With it they can choose a
-            new password too.
-          </Text>
-          <Text>
-            Carrel tells them that you made it: on every device where they are signed in
-            {canSend && p.emailConfirmed ? ', and by email' : ''}.
+            Anyone with this link can sign in as {p.name} once and set a new password. Carrel tells{' '}
+            {p.name} about it.
           </Text>
           {error ? (
             <Text variant="caption" tone="danger" accessibilityLiveRegion="polite">

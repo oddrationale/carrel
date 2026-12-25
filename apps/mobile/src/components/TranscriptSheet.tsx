@@ -70,14 +70,14 @@ export function TranscriptSheet({
         <ActivityIndicator className="py-8" />
       ) : q.isError ? (
         <View className="gap-3 px-6 py-4">
-          <Text muted>Couldn’t load the transcript.</Text>
+          <Text muted>Can’t load the transcript.</Text>
           <View className="flex-row">
             <Button label="Try again" size="sm" onPress={() => void q.refetch()} />
           </View>
         </View>
       ) : segments.length === 0 ? (
         <Text muted className="px-6 py-4">
-          This transcript is empty.
+          No transcript.
         </Text>
       ) : (
         <FlatList

@@ -127,11 +127,11 @@ export default function BooksScreen() {
                         ? 'No books in this series.'
                         : author
                           ? 'No books by this author.'
-                          : 'No books here yet.'}
+                          : 'No books yet.'}
                   </Text>
                   {thisShelf && !choosing ? (
                     <Button
-                      label="Choose from library"
+                      label="Add books"
                       icon="plus"
                       disabled={away}
                       onPress={() => addBooksTo(thisShelf)}

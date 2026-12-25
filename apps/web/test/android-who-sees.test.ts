@@ -527,7 +527,7 @@ describe('changing who sees something', () => {
     await t.who.change(book, one, 'share');
     await t.who.yes();
     await vi.waitFor(() => expect(t.who.asked?.answer?.mark).toBe('mark 2'));
-    expect(t.who.asked?.problem).toMatch(/It changed/);
+    expect(t.who.asked?.problem).toMatch(/This changed/);
     await t.who.yes();
     expect(t.client.shareEdition).toHaveBeenLastCalledWith('one', true, 'mark 2');
   });

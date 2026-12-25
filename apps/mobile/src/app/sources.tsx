@@ -1,4 +1,3 @@
-import { copyWords, type NeedsLook } from '@carrel/client';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
@@ -9,22 +8,20 @@ import { useNowPlaying } from '@/audio/nowPlaying';
 import {
   useBooks,
   useInvalidateLibrary,
-  useNeedsALook,
   usePeople,
   useRunsServer,
   useSources,
 } from '@/api/queries';
+import { AttentionRow } from '@/components/AttentionRow';
 import { BookRow } from '@/components/BookRow';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { GroupLabel } from '@/components/ListRow';
-import { MergeSheet } from '@/components/MergeSheet';
 import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
 import { TopBar } from '@/components/Screen';
 import { Text } from '@/components/Text';
 import { UploadBooks } from '@/components/UploadBooks';
 import { plural } from '@/lib/format';
-import { useRemoveFile } from '@/lib/remove-file';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
@@ -56,18 +53,14 @@ export default function SourcesScreen() {
   const snack = useSnackbar();
   const invalidate = useInvalidateLibrary();
   const sources = useSources();
-  const needs = useNeedsALook();
   const recent = useBooks({ sort: 'added', whose: 'mine', limit: 30 });
   const np = useNowPlaying();
   const { idle } = usePlayerState();
   const hasMini = !!np.book && !idle;
   useSnackbarInset(hasMini ? MINI_PLAYER_SPACE : 0);
-  const [merging, setMerging] = useState<NeedsLook | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const items = needs.data?.items ?? [];
   const weekAgo = Date.now() - 7 * 86400000;
   const added = (recent.data?.items ?? []).filter((b) => new Date(b.addedAt).getTime() >= weekAgo);
   const lastScan = (sources.data ?? [])
@@ -75,35 +68,6 @@ export default function SourcesScreen() {
     .filter((t): t is string => !!t)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .pop();
-
-  const dismiss = async (item: NeedsLook) => {
-    setBusy(item.id);
-    try {
-      await client.resolveNeedsALook(item.id, 'dismiss');
-      await invalidate();
-      snack.show('Dismissed.');
-    } catch (e) {
-      snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const removeFile = useRemoveFile();
-  const removeCopy = async ({ id, bookId, editionId }: NeedsLook) => {
-    if (!bookId || !editionId) return;
-    setBusy(id);
-    await removeFile(editionId, {
-      title: 'Delete this copy?',
-      done: 'Deleted the copy.',
-      more: async () => {
-        const copies = copyWords(await client.book(bookId), editionId);
-        if ('unavailable' in copies) throw new Error(copies.unavailable);
-        return copies.lines;
-      },
-    });
-    setBusy(null);
-  };
 
   const scan = async () => {
     setScanning(true);
@@ -137,62 +101,7 @@ export default function SourcesScreen() {
         }
       >
         <UploadBooks />
-        {items.length ? (
-          <>
-            <GroupLabel>{`Needs attention · ${items.length}`}</GroupLabel>
-            {items.map((it) => (
-              <View key={it.id} className="flex-row gap-4 px-4 py-2">
-                <View className="h-12 w-10 items-center justify-center rounded-cover bg-surface-2">
-                  <Icon name="file" size={20} color={colors['text-muted']} />
-                </View>
-                <View className="min-w-0 flex-1">
-                  <Text variant="body-strong">{it.title}</Text>
-                  <View className="flex-row items-center gap-1">
-                    <Icon name="alert" size={14} color={colors.warning} />
-                    <Text variant="caption" tone="warning" className="flex-shrink">
-                      {it.reason}
-                    </Text>
-                  </View>
-                  <Text variant="caption" muted>
-                    {it.caption ?? `From ${it.sourceLabel}`}
-                  </Text>
-                  <View className="-ml-3 flex-row">
-                    {it.kind === 'uncertain_match' && it.bookId && it.candidateBookId ? (
-                      <Button
-                        variant="text"
-                        size="sm"
-                        label="Merge…"
-                        disabled={busy === it.id}
-                        onPress={() => setMerging(it)}
-                      />
-                    ) : it.kind === 'duplicate' && it.bookId ? (
-                      // (Without knowing which copy would go, the book is the place to choose.)
-                      <Button
-                        variant="text"
-                        size="sm"
-                        label={it.editionId ? 'Delete this copy…' : 'Open book'}
-                        disabled={busy === it.id}
-                        onPress={() =>
-                          it.editionId
-                            ? void removeCopy(it)
-                            : router.push({ pathname: '/book/[id]', params: { id: it.bookId! } })
-                        }
-                      />
-                    ) : null}
-                    <Button
-                      variant="text"
-                      size="sm"
-                      label="Dismiss"
-                      loading={busy === it.id}
-                      onPress={() => void dismiss(it)}
-                    />
-                  </View>
-                </View>
-              </View>
-            ))}
-          </>
-        ) : null}
-
+        <AttentionRow />
         {runsServer ? (
           <>
             <GroupLabel>Watched folders</GroupLabel>
@@ -258,15 +167,6 @@ export default function SourcesScreen() {
       <View style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom }}>
         <MiniPlayer />
       </View>
-
-      {merging?.bookId && merging.candidateBookId ? (
-        <MergeSheet
-          fromId={merging.bookId}
-          intoId={merging.candidateBookId}
-          as="full"
-          onClose={() => setMerging(null)}
-        />
-      ) : null}
     </View>
   );
 }

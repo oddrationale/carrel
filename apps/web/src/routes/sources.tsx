@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Ellipsis,
-  File,
   Folder,
   FolderOpen,
   Plus,
@@ -13,27 +12,15 @@ import {
   TriangleAlert,
   Trash2,
 } from 'lucide-react';
-import {
-  copyWords,
-  type Job,
-  type NeedsLook,
-  type PersonOnServer,
-  type Source,
-} from '@carrel/shared';
+import { type Job, type PersonOnServer, type Source } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
+import { AttentionRow } from '../components/AttentionRow';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
-import { MergeDialog } from '../components/MergeDialog';
 import { SendBooks } from '../components/SendBooks';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, ProgressBar, Spinner } from '../components/ui';
-import {
-  removalError,
-  removalPreview,
-  RemoveEditionDialog,
-} from '../components/RemoveEditionDialog';
-import { audio } from '../audio/engine';
 import { ago, authorLine, plural } from '../lib/format';
 import { useRunsServer } from '../lib/me';
 
@@ -44,7 +31,6 @@ export function SourcesPage() {
   const people = useQuery({ queryKey: qk.people, queryFn: api.people, enabled: runs });
   // (Whose a folder is only matters when there is someone else.)
   const others = (people.data?.people.length ?? 1) > 1;
-  const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook });
   const jobs = useQuery({
     queryKey: qk.jobs,
     queryFn: () => api.jobs(),
@@ -100,11 +86,10 @@ export function SourcesPage() {
     onError: (e) => say(errorMessage(e)),
   });
 
-  if ((runs && sources.isPending) || needs.isPending) return <PageLoading />;
+  if (runs && sources.isPending) return <PageLoading />;
   const list = sources.data ?? [];
   // (Adding what was sent from here is a job too, and doesn't keep anyone from scanning.)
   const scanning = active.some((j) => j.kind === 'scan');
-  const items = needs.data?.items ?? [];
   const lastScan = list
     .map((s) => s.lastScanAt)
     .filter((t): t is string => !!t)
@@ -153,18 +138,9 @@ export function SourcesPage() {
         </div>
       )}
 
-      {items.length > 0 && (
-        <section aria-labelledby="needs-h">
-          <h2 id="needs-h" className="group-label">
-            Needs attention · {items.length}
-          </h2>
-          <div className="card divide-y divide-border">
-            {items.map((n) => (
-              <NeedsLookRow key={n.id} item={n} />
-            ))}
-          </div>
-        </section>
-      )}
+      <div className="card mt-4 overflow-hidden empty:hidden">
+        <AttentionRow />
+      </div>
 
       {runs && (
         <section aria-labelledby="folders-h">
@@ -339,201 +315,6 @@ function scanSentence(j: Job, folders: number): string {
     return /nothing new/i.test(l) ? 'No new books.' : `${l}.`;
   }
   return `Scanned ${plural(folders, 'folder')}.`;
-}
-
-function NeedsLookRow({ item }: { item: NeedsLook }) {
-  const qc = useQueryClient();
-  const say = useSnack();
-  const book = useQuery({
-    queryKey: qk.book(item.bookId ?? ''),
-    queryFn: () => api.book(item.bookId!),
-    enabled: !!item.bookId,
-    retry: false,
-    staleTime: 60_000,
-  });
-  const [asking, setAsking] = useState<'merge' | 'remove' | null>(null);
-  const refresh = () => {
-    void qc.invalidateQueries({ queryKey: qk.needs });
-    void qc.invalidateQueries({ queryKey: ['library'] });
-  };
-  /** Someone or something else was here first: an agent, another device. */
-  const dealtWith = () => {
-    setAsking(null);
-    say('Already resolved.');
-    refresh();
-  };
-  const isGone = (e: unknown) =>
-    e instanceof ApiError && (e.code === 'settled' || e.status === 404);
-  const dismiss = useMutation({
-    mutationFn: () => api.resolveNeedsALook(item.id, 'dismiss'),
-    onSuccess: () => (refresh(), say('Dismissed.')),
-    onError: (e) => {
-      if (isGone(e)) return dealtWith();
-      say(e instanceof ApiError ? errorMessage(e) : 'Something went wrong. Try again.');
-      refresh();
-    },
-  });
-  // The copy itself is removed, with the mark of what was agreed to: it doesn't go if anything is different by
-  // then, such as the other copy. Its row here goes with it.
-  const removeCopy = useMutation({
-    mutationFn: (mark: string) => api.removeEdition(item.editionId!, mark),
-    onSuccess: () => {
-      setAsking(null);
-      if (audio.getSnapshot().editionId === item.editionId) audio.close();
-      refresh();
-      say('Deleted the copy.');
-    },
-    onError: (e) => {
-      if (isGone(e)) return dealtWith();
-      // The question stays open, so it is asked again as things are.
-      void qc.invalidateQueries({ queryKey: ['preview'] });
-      refresh();
-    },
-  });
-  const removes = item.action === 'merge' && item.kind === 'duplicate';
-  return (
-    <div
-      className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:flex-nowrap"
-      data-testid="needs-row"
-    >
-      {book.data ? (
-        <Cover book={book.data} variant="thumb" size="sm" className="w-10" />
-      ) : (
-        <span className="flex h-[60px] w-10 flex-none items-center justify-center rounded-[4px] border border-border bg-surface-2 text-text-muted">
-          <File size={18} strokeWidth={1.75} />
-        </span>
-      )}
-      <div className="min-w-0 flex-1">
-        <p className="text-body sm:truncate" title={item.title}>
-          {item.title}
-        </p>
-        <p className="flex items-center gap-1.5 text-caption text-warning">
-          <TriangleAlert size={15} className="flex-none" /> {item.reason}
-        </p>
-        <p className="text-caption text-text-muted sm:truncate">
-          {item.caption ?? `From ${item.sourceLabel}`}
-        </p>
-      </div>
-      {/* On a phone the buttons have a line of their own, under the explanation. */}
-      <div className="flex flex-wrap gap-1 max-sm:w-full max-sm:pl-14">
-        {item.action === 'merge' && !removes && (
-          <button type="button" className="btn btn-sm btn-text" onClick={() => setAsking('merge')}>
-            Merge…
-          </button>
-        )}
-        {removes &&
-          (item.editionId ? (
-            <button
-              type="button"
-              className="btn btn-sm btn-text"
-              onClick={() => setAsking('remove')}
-              disabled={removeCopy.isPending}
-            >
-              Delete this copy…
-            </button>
-          ) : (
-            // Without knowing which copy would go, the book is the place to choose.
-            item.bookId && (
-              <Link
-                to="/books/$bookId"
-                params={{ bookId: item.bookId }}
-                className="btn btn-sm btn-text"
-              >
-                Open book
-              </Link>
-            )
-          ))}
-        <button
-          type="button"
-          className="btn btn-sm btn-text !text-text-muted"
-          onClick={() => dismiss.mutate()}
-          disabled={dismiss.isPending}
-        >
-          Dismiss
-        </button>
-      </div>
-      {asking === 'merge' && item.bookId && item.candidateBookId && (
-        <MergeDialog
-          fromId={item.bookId}
-          intoId={item.candidateBookId}
-          as="full"
-          onMerged={() => setAsking(null)}
-          onClose={() => setAsking(null)}
-        />
-      )}
-      {asking === 'remove' && item.bookId && item.editionId && (
-        <RemoveCopyDialog
-          bookId={item.bookId}
-          editionId={item.editionId}
-          busy={removeCopy.isPending}
-          problem={removeCopy.error ? removalError(removeCopy.error) : undefined}
-          onRemove={(mark) => removeCopy.mutate(mark)}
-          onClose={() => {
-            removeCopy.reset();
-            setAsking(null);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Asks before the second copy of a file is deleted, naming it and the one that stays. */
-function RemoveCopyDialog({
-  bookId,
-  editionId,
-  busy,
-  problem,
-  onRemove,
-  onClose,
-}: {
-  bookId: string;
-  editionId: string;
-  busy: boolean;
-  problem: string | undefined;
-  onRemove: (mark: string) => void;
-  onClose: () => void;
-}) {
-  const preview = useQuery(removalPreview(editionId));
-  // Read after the question, so that whatever changes from here on changes the mark too, and the server says so.
-  const book = useQuery({
-    queryKey: [...qk.book(bookId), 'copies', preview.data?.mark],
-    queryFn: () => api.book(bookId),
-    enabled: !!preview.data,
-    retry: false,
-    gcTime: 0,
-  });
-  const copies = book.data && copyWords(book.data, editionId);
-  const gone = preview.error instanceof ApiError && preview.error.status === 404;
-  return (
-    <RemoveEditionDialog
-      editionId={editionId}
-      title="Delete this copy?"
-      unavailable={
-        gone
-          ? 'This copy is no longer in this book.'
-          : copies && 'unavailable' in copies
-            ? copies.unavailable
-            : book.isError
-              ? `Can’t load the book. ${errorMessage(book.error)}`
-              : undefined
-      }
-      busy={busy || !book.data || book.isFetching}
-      problem={problem}
-      onRemove={onRemove}
-      onClose={onClose}
-    >
-      {copies && 'lines' in copies && (
-        <div className="flex flex-col gap-1 break-words">
-          {copies.lines.map((line, i) => (
-            <p key={line} className={i ? 'text-body font-medium' : 'text-body'}>
-              {line}
-            </p>
-          ))}
-        </div>
-      )}
-    </RemoveEditionDialog>
-  );
 }
 
 function AddSourceDialog({

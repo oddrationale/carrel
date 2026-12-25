@@ -182,6 +182,37 @@ try {
     await page.context().close();
   }
 
+  step(
+    'a scroll is told at once when the app asks before it leaves, and nothing when there was none',
+  );
+  {
+    const { page, count, send, settle } = await open('scrolled');
+    const n = await count();
+    await send({ type: 'flush' });
+    await settle(50);
+    assert.equal(await count(), n, 'nothing was scrolled');
+    // Asked at the first scroll event, long before the paginator would tell by itself.
+    const told = page.evaluate(
+      () =>
+        new Promise((done) => {
+          const { renderer } = document.querySelector('foliate-view');
+          const asked = () => {
+            const before = window.__msgs.length;
+            window.carrel.handle({ type: 'flush' });
+            done(window.__msgs.slice(before));
+          };
+          renderer.addEventListener('scroll', asked, { once: true });
+        }),
+    );
+    await page.mouse.move(195, 420);
+    await page.mouse.wheel(0, 300);
+    assert.deepEqual(
+      (await told).map((m) => [m.type, m.moved]),
+      [['relocate', true]],
+    );
+    await page.context().close();
+  }
+
   step('from pages to scrolling, larger text and a turned phone: no moves, and then the first one');
   const { page, msgs, count, send, settle, read } = await open('paginated');
   const n = await count();

@@ -290,6 +290,7 @@ or an iframe.
 | `setFontSize` | `size` |
 | `setFlow` | `flow` (`scrolled` or `paginated`); keeps the place |
 | `clearSelection` | |
+| `flush` | (before leaving: a scroll that wasn't told yet comes as a `relocate`) |
 | `nextSection` / `prevSection` | |
 | `setSpans` | `spans: { href, para, start?, end?, startMs, endMs }[]`, `granularity: 'phrase' \| 'paragraph'` (read-along on; see Read-along above) |
 | `highlight` | `spanIndex` (number, or `null` for no highlight) |

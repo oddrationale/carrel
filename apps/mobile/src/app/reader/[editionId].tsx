@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  BackHandler,
   Linking,
   Pressable,
   ScrollView,
@@ -446,12 +447,30 @@ export default function ReaderScreen() {
     return () => sub.remove();
   }, [flush]);
 
+  /** Back. The reader tells of a scroll a moment later, and the page is gone then: it is asked first. */
+  const leaving = useRef(false);
+  const leave = useCallback(() => {
+    if (leaving.current || !router.canGoBack()) return leaving.current;
+    leaving.current = true;
+    send({ type: 'flush' });
+    setTimeout(() => router.back(), 150);
+    return true;
+  }, [send]);
+  useFocusEffect(
+    useCallback(() => {
+      const handler = BackHandler.addEventListener('hardwareBackPress', leave);
+      return () => handler.remove();
+    }, [leave]),
+  );
+
   /** They are here now: saved in a moment, or when they leave. */
   const reached = (r: Relocate) => {
     if (!isReading({ fraction: r.fraction, moved: r.moved })) return;
     pending.current = { place: r, at: places.moved() };
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void flush(), 2000);
+    // (In the background nothing waits: Android may end the app.)
+    if (AppState.currentState !== 'active') void flush();
+    else timer.current = setTimeout(() => void flush(), 2000);
   };
 
   const onMessage = (e: WebViewMessageEvent) => {
@@ -561,7 +580,7 @@ export default function ReaderScreen() {
           ]}
         >
           <View className="h-16 flex-row items-center gap-1 px-1">
-            <IconButton icon="back" label="Back" color={pal.text} onPress={() => router.back()} />
+            <IconButton icon="back" label="Back" color={pal.text} onPress={leave} />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${title}, ${chapterLabel}. ${pdf ? 'Contents' : 'Chapters'}`}

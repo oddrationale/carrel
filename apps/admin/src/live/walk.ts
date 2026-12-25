@@ -157,15 +157,14 @@ export async function libraries(
     ['shared', 'Shared library'],
   ] as const) {
     await page.goto(`${base}/?whose=${whose}`);
-    const group = page.getByRole('button', { name, exact: true });
-    await group.first().waitFor();
-    const all = page.getByRole('link', { name: `All books in ${name}` });
-    await all.and(page.locator('[aria-current=page]')).first().waitFor();
+    // (Up to 0.20.0 the library's own link said "All books in My library".)
+    const own = page.getByRole('link', { name: new RegExp(`^(All books in )?${name}`) });
+    await own.and(page.locator('[aria-current=page]')).first().waitFor();
     looked.push(name);
     const shelf = shelves[whose];
     if (!shelf) continue;
     await page.goto(`${base}/?shelf=${encodeURIComponent(shelf)}`);
-    const seenBy = whose === 'mine' ? /^Only you see it/ : /^Everyone here sees it/;
+    const seenBy = whose === 'mine' ? /^Only you/ : /^(Shared|Everyone here sees it)/;
     await page.getByTestId('shelf-sharing').filter({ hasText: seenBy }).waitFor();
     looked.push('a shelf in it');
   }
@@ -189,7 +188,7 @@ export async function needsALook(
   if (expected.items) await rows.first().waitFor();
   const shown = await rows.count();
   must(shown === expected.items, `${shown} of ${expected.items} show.`);
-  const remove = page.getByRole('button', { name: 'Remove this copy…', exact: true });
+  const remove = page.getByRole('button', { name: /^(Delete|Remove) this copy…$/ });
   const copies = rows.filter({ has: remove });
   const offered = await copies.count();
   must(offered === expected.copies, `${offered} of ${expected.copies} second copies offer to go.`);

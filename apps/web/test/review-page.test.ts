@@ -52,7 +52,7 @@ async function review(due: number[], onTestFinished: (fn: () => Promise<void>) =
     /** Every answer that arrived, by its id: the card it is to. */
     given: new Map<string, string>(),
     /** What fails next: asking for a card, or the reply to an answer. */
-    failing: [] as ('next' | 'reply')[],
+    failing: [] as ('next' | 'answer' | 'reply')[],
     asked: 0,
   };
   await page.route('**/api/v1/**', async (route) => {
@@ -62,7 +62,8 @@ async function review(due: number[], onTestFinished: (fn: () => Promise<void>) =
     // (The live updates: nothing happens.)
     if (pathname.endsWith('/events')) return;
     const left = () => due.filter((n) => ![...state.given.values()].includes(id(n)));
-    const fails = (what: 'next' | 'reply') => state.failing[0] === what && state.failing.shift();
+    const fails = (what: 'next' | 'answer' | 'reply') =>
+      state.failing[0] === what && state.failing.shift();
     if (pathname.endsWith('/me'))
       return json({ user: { id: id(1), name: 'Jo', email: 'jo@example.test', role: 'member' } });
     if (pathname.endsWith('/settings'))
@@ -75,8 +76,14 @@ async function review(due: number[], onTestFinished: (fn: () => Promise<void>) =
       const done = { total: state.given.size, firstTry: state.given.size, again: 0 };
       return json({ item: n ? card(n) : null, remaining: left().length, done });
     }
+    if (pathname.endsWith('/review/undo')) {
+      const { reviewId, cardId } = request.postDataJSON();
+      state.given.delete(reviewId);
+      return json({ card: { ...card(1).card, id: cardId } });
+    }
     if (pathname.includes('/review/')) {
       const body = request.postDataJSON();
+      if (fails('answer')) return route.abort();
       state.given.set(body.id, pathname.split('/').at(-1)!);
       if (fails('reply')) return route.abort();
       const [n] = left();
@@ -139,4 +146,38 @@ test('an answer whose reply got lost counts once, also after the page is loaded 
   await page.getByTestId('review-done').waitFor();
   expect([...given.values()]).toEqual([id(1), id(2)]);
   expect(await page.evaluate(() => localStorage.getItem('carrel.unsureAnswer'))).toBeNull();
+}, 30_000);
+
+test('Undo takes back one answer after the other, also with one that couldn’t be sent', async ({
+  onTestFinished,
+}) => {
+  const state = await review([1, 2, 3], onTestFinished);
+  const { page, given } = state;
+  const title = page.getByTestId('review-title');
+  const undo = page.getByTestId('undo');
+  await page.getByText('Question 1?').waitFor();
+  expect(await undo.count()).toBe(0);
+  await good(page);
+  await page.getByText('Question 2?').waitFor();
+  await good(page);
+  await page.getByText('Question 3?').waitFor();
+  state.failing = ['answer'];
+  await good(page);
+  await page.getByText('Can’t reach the server.').waitFor();
+  expect(await title.textContent()).toBe('Review · 3 of 3');
+  // The third never counted, so it's the second that is taken back, and then the first.
+  await undo.click();
+  await page.getByText('Question 2?').waitFor();
+  expect(await title.textContent()).toBe('Review · 2 of 3');
+  await page.keyboard.press('u');
+  await page.getByText('Question 1?').waitFor();
+  expect(await title.textContent()).toBe('Review · 1 of 3');
+  expect(await undo.count()).toBe(0);
+  expect(given.size).toBe(0);
+  for (const n of [1, 2, 3]) {
+    await page.getByText(`Question ${n}?`).waitFor();
+    await good(page);
+  }
+  await page.getByText('Review complete').waitFor();
+  expect([...given.values()]).toEqual([id(1), id(2), id(3)]);
 }, 30_000);

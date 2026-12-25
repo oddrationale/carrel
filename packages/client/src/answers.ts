@@ -7,8 +7,8 @@ import type { Card, Rating, ReviewNextResponse, ReviewResponse, UndoRequest } fr
 import type { Moment, ServerClock } from './clock.js';
 import type { CarrelClient } from './index.js';
 
-/** The most a server takes. (The card can have been open since yesterday.) */
-const LONGEST_MS = 24 * 3600 * 1000;
+/** Nobody thinks about a card for longer: it was left open. */
+const LONGEST_MS = 3600 * 1000;
 
 /** An answer that was sent, but nobody knows whether it arrived. */
 export interface UnsureAnswer extends UndoRequest {
@@ -112,6 +112,10 @@ export function createCardAnswers(using: CardAnswersOptions) {
   };
 
   return {
+    /** The answers of this round that count, and can be taken back. */
+    get count() {
+      return arrived.length;
+    },
     /** The next card, for when a round starts, after Undo, and when an answer didn't bring one along. */
     next: (deckId?: string): Promise<ReviewNextResponse> =>
       inTurn(async () => {

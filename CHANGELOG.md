@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.24.0](https://github.com/oddrationale/carrel/compare/v0.23.0...v0.24.0) (2026-12-25)
+
+
+### New
+
+* **android:** "Add file" sends a file from the phone ([#364](https://github.com/oddrationale/carrel/issues/364)) ([e617abb](https://github.com/oddrationale/carrel/commit/e617abbde28ddc746c34bf503d42c601e91228ec))
+* **android:** A second copy can be deleted under Needs attention ([#358](https://github.com/oddrationale/carrel/issues/358)) ([f0abc0a](https://github.com/oddrationale/carrel/commit/f0abc0adb34d85ae89fcaed5f2c098fa3c3bde5a))
+* Files that came along in a merge can be shared right after it ([#357](https://github.com/oddrationale/carrel/issues/357)) ([3d08c2a](https://github.com/oddrationale/carrel/commit/3d08c2af3d5a02910d3b19b1187c0d42ddc82f14))
+* Needs attention has its own page, with a row in Settings ([#359](https://github.com/oddrationale/carrel/issues/359)) ([00850fb](https://github.com/oddrationale/carrel/commit/00850fb113eba733dd032434fc4f2bb45eb7992a))
+
+
+### Fixed
+
+* Needs attention shows new titles, and "Remove default" is gone ([#361](https://github.com/oddrationale/carrel/issues/361)) ([55ea7c9](https://github.com/oddrationale/carrel/commit/55ea7c903e222d7c9ecbc0a3aee7330b642e5aca))
+
 ## [0.23.0](https://github.com/oddrationale/carrel/compare/v0.22.0...v0.23.0) (2026-12-25)
 
 

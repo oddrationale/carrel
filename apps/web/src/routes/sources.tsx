@@ -250,12 +250,17 @@ export function SourcesPage() {
                 <span className="grow">
                   <span className="truncate text-body">{b.title}</span>
                   <span className="truncate text-caption text-text-muted">
-                    {b.hasEbook && b.hasAudiobook
-                      ? 'Ebook and audiobook'
-                      : b.hasAudiobook
-                        ? 'Audiobook'
-                        : 'Ebook'}{' '}
-                    · {authorLine(b.authors)} · {ago(b.addedAt)}
+                    {[
+                      b.hasEbook && b.hasAudiobook
+                        ? 'Ebook and audiobook'
+                        : b.hasAudiobook
+                          ? 'Audiobook'
+                          : 'Ebook',
+                      authorLine(b.authors),
+                      ago(b.addedAt),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </span>
                 </span>
                 <ChevronRight size={20} className="text-text-muted" />

@@ -4,6 +4,61 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
+export const plural = (n: number, one: string, many = `${one}s`): string =>
+  `${n} ${n === 1 ? one : many}`;
+
+/** "1:52", "10:23", "1:02:10" */
+export function clock(ms: number): string {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${two(m)}:${two(sec % 60)}` : `${m}:${two(sec % 60)}`;
+}
+
+const date = (options: Intl.DateTimeFormatOptions) => (iso: string) =>
+  new Date(iso).toLocaleDateString('en-US', options);
+/** "January 22" */
+export const day = date({ month: 'long', day: 'numeric' });
+/** "Dec 28" */
+const shortDay = date({ month: 'short', day: 'numeric' });
+/** "Dec 28, 2026" */
+export const dayAndYear = date({ month: 'short', day: 'numeric', year: 'numeric' });
+
+/** "just now", "5 minutes ago", "yesterday", "Dec 3, 2026" */
+export function ago(iso: string, now = Date.now()): string {
+  const ms = now - Date.parse(iso);
+  if (ms < MIN) return 'just now';
+  if (ms >= 30 * DAY) return dayAndYear(iso);
+  const label = formatDurationLabel(ms);
+  return label === '1 day' ? 'yesterday' : `${label} ago`;
+}
+
+/** When a card comes back: "Now", "In 10 minutes", "Tomorrow", "In 3 days", "Dec 28". */
+export function dueLabel(iso: string, now = Date.now()): string {
+  const ms = Date.parse(iso) - now;
+  if (ms <= 0) return 'Now';
+  const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  // (Rounded: a day can have 23 or 25 hours.)
+  const days = Math.round((midnight(now + ms) - midnight(now)) / DAY);
+  if (ms < HOUR || days === 0) return `In ${formatDurationLabel(ms)}`;
+  if (days === 1) return 'Tomorrow';
+  return days < 7 ? `In ${days} days` : shortDay(iso);
+}
+
+/** The same in a line about a deck: "due now", "next due tomorrow", "next due Dec 28". */
+export function nextDueCaption(iso: string | undefined, now = Date.now()): string {
+  if (!iso) return '';
+  const label = dueLabel(iso, now);
+  return label === 'Now'
+    ? 'due now'
+    : `next due ${label.replace(/^(In|Tomorrow)/, (w) => w.toLowerCase())}`;
+}
+
+/** "Jane Austen, Charlotte Brontë". Empty when nobody is known. */
+export const authorLine = (authors: { name: string }[]): string =>
+  authors.map((a) => a.name).join(', ');
+
 /** How far someone is, in whole percent. Whoever has begun is never at 0. */
 export function pct(fraction: number | undefined): number {
   const f = Math.max(0, Math.min(1, fraction ?? 0));
@@ -29,11 +84,10 @@ export function formatInterval(ms: number): string {
  * Longer label for captions: "10 minutes", "2 hours", "3 days".
  */
 export function formatDurationLabel(ms: number): string {
-  const v = Math.max(0, ms);
-  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  if (v < HOUR) return plural(Math.max(1, Math.round(v / MIN)), 'minute');
-  if (v < DAY) return plural(Math.round(v / HOUR), 'hour');
-  return plural(Math.round(v / DAY), 'day');
+  const minutes = Math.max(1, Math.round(ms / MIN));
+  if (minutes < 60) return plural(minutes, 'minute');
+  const hours = Math.round(ms / HOUR);
+  return hours < 24 ? plural(hours, 'hour') : plural(Math.round(ms / DAY), 'day');
 }
 
 /**
@@ -245,11 +299,15 @@ export function hoursMinutes(ms: number): string {
   return [h && `${h} h`, min % 60 && `${min % 60} min`].filter(Boolean).join(' ');
 }
 
-/** "2.4 MB" */
+/** "6 KB", "2.4 MB", "412 MB", "1.4 GB" */
 export function fileSize(bytes: number): string {
-  const mb = bytes / 1024 / 1024;
-  if (mb < 1) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return mb < 1024 ? `${Math.round(mb * 10) / 10} MB` : `${Math.round((mb / 1024) * 10) / 10} GB`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let n = bytes && Math.max(1, bytes / 1024);
+  while (Math.round(n) >= 1024 && units.length > 1) {
+    n /= 1024;
+    units.shift();
+  }
+  return `${n < 10 && units[0] !== 'KB' ? Math.round(n * 10) / 10 : Math.round(n)} ${units[0]}`;
 }
 
 /** What else goes with someone's account, said before removing them. (`PersonOnServer.onlyTheirs`) */

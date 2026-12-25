@@ -490,7 +490,7 @@ describe('an audiobook that got a chapter after its page was opened', () => {
     expect(phone.state('moby-a')?.coming).toMatchObject({
       done: 0,
       total: 25,
-      problem: 'Not enough space on this phone. Free up 15 B and try again.',
+      problem: 'Not enough space on this phone. Free up 1 KB and try again.',
     });
     disk.room *= 2;
     phone.download(old, 'moby-a');

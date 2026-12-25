@@ -57,7 +57,7 @@ export function DeckPage() {
   const d = deck.data.deck;
   const bookTitle = d.bookTitle ?? d.title.replace(/ flashcards$/, '');
   const due = d.due;
-  const minutes = Math.max(1, Math.round((due * 10) / 60));
+  const minutes = Math.max(1, Math.round(due / 2));
   const show = {
     nw: filter !== 'suspended',
     dueNow: filter !== 'suspended',

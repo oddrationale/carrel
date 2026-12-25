@@ -5,7 +5,7 @@ import { chapterAt, useNowPlaying } from '@/audio/nowPlaying';
 import { IconButton } from '@/components/Button';
 import { PlayIcon } from '@/components/PlayIcon';
 import { Text } from '@/components/Text';
-import { minutesLeft } from '@/lib/format';
+import { timeLeft } from '@/lib/format';
 import type { Palette } from '@carrel/ui-tokens';
 
 /**
@@ -48,7 +48,7 @@ export function ReadAlongBar({
   const caption =
     !synced && !starting
       ? 'No read-along here'
-      : `${minutesLeft((chEnd - st.positionMs) / (st.rate || 1))} in chapter`;
+      : `${timeLeft((chEnd - st.positionMs) / (st.rate || 1))} in chapter`;
   const rate = `${st.rate}×`;
   return (
     <View

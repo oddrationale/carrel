@@ -238,21 +238,20 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
               {book.title}
             </h1>
             <p className="mt-1 text-body text-text-muted md:text-[18px] md:leading-7">
-              {book.authors.length
-                ? book.authors.map((a, i) => (
-                    <span key={a.id}>
-                      {i > 0 && ', '}
-                      <Link
-                        to="/"
-                        search={{ author: a.id }}
-                        className="hover:text-text hover:underline"
-                      >
-                        {a.name}
-                      </Link>
-                    </span>
-                  ))
-                : 'Unknown author'}
-              {book.year ? ` · ${book.year}` : ''}
+              {book.authors.map((a, i) => (
+                <span key={a.id}>
+                  {i > 0 && ', '}
+                  <Link
+                    to="/"
+                    search={{ author: a.id }}
+                    className="hover:text-text hover:underline"
+                  >
+                    {a.name}
+                  </Link>
+                </span>
+              ))}
+              {book.authors.length > 0 && !!book.year && ' · '}
+              {book.year || ''}
             </p>
             {book.series && (
               <p className="mt-1 text-caption text-text-muted">

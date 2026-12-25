@@ -16,7 +16,7 @@ import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
 import { TopBar } from '@/components/Screen';
 import { Segmented } from '@/components/Segmented';
 import { Text } from '@/components/Text';
-import { plural, relativeDue } from '@/lib/format';
+import { plural, dueLabel } from '@/lib/format';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar, useSnackbarInset } from '@/ui/Snackbar';
@@ -247,7 +247,7 @@ export default function DeckScreen() {
               <CardRow
                 key={c.id}
                 card={c}
-                caption={relativeDue(c.due)}
+                caption={dueLabel(c.due)}
                 onPress={() => setEditing(c)}
               />
             ))}

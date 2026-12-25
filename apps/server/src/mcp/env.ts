@@ -121,12 +121,14 @@ function register<I extends z.ZodObject>(
           const said = await withShortIds(env.ctx, e.message);
           return failed(e.code === ASK_FIRST ? said : plain(said, 2000));
         }
-        if ((e as { code?: string }).code === '22P02') return failed('That id isn’t valid.');
+        if ((e as { code?: string }).code === '22P02') return failed('This id is invalid.');
         log.error('mcp tool failed', {
           tool: name,
           error: e instanceof Error ? (e.stack ?? e.message) : String(e),
         });
-        return failed('Something went wrong on the Carrel server.');
+        return failed(
+          'Something went wrong on the Carrel server. Check if the change was made before you try again.',
+        );
       }
     }) as never,
   );
@@ -268,6 +270,6 @@ export async function startedWork(
   if (declaresTasksExtension(sctx)) return env.tasks.create(sctx, { context: { workId } });
   return text(
     `${plain(label, 500)}. This runs in the background on the Carrel server.\njob_id: ${workId}\n` +
-      'Call job_status with this id every 5 to 10 seconds until it says it’s finished.',
+      'Call job_status with this id every 5 to 10 seconds until it’s finished.',
   );
 }

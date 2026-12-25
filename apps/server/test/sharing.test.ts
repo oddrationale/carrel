@@ -480,7 +480,7 @@ describe('agents', () => {
     const ask = async (shared: boolean) =>
       agentSays(owner, 'set_sharing', { book_ids, shared }).catch(String);
     expect(await ask(true)).toContain(
-      `Nothing was changed. Stop here: show the user this, and wait for their answer.\n\nShare “${DAYS} by ${MARK} Author”?\n` +
+      `Nothing was changed. Stop here. Show the user this and wait for their answer.\n\nShare “${DAYS} by ${MARK} Author”?\n` +
         [
           ...sharingWords([{ title: `${DAYS} by ${MARK} Author` }], true).text,
           `Files others will see in “${DAYS} by ${MARK} Author”: EPUB.`,
@@ -497,7 +497,9 @@ describe('agents', () => {
       `Shared “${DAYS} by ${MARK} Author” with everyone.`,
     );
     expect(await titles(asThird)).toContain(DAYS);
-    expect(await agentAgrees(owner, 'set_sharing', { ...yes, shared: true })).toContain('already');
+    expect(await agentAgrees(owner, 'set_sharing', { ...yes, shared: true })).toBe(
+      'Already shared with everyone.',
+    );
     expect(await ask(false)).toContain(OTHERS_KEEP);
     await agentAgrees(owner, 'set_sharing', { ...yes, shared: false });
     expect(await titles(asThird)).not.toContain(DAYS);
@@ -536,7 +538,7 @@ describe('agents', () => {
     expect(await sees(asThird, added.draft)).toBe(false);
     expect(await set(other, added.draft, true)).toContain('shared: false');
     expect(await sees(asThird, added.draft)).toBe(true);
-    expect(await set(other, added.draft, true)).toBe('It’s like that already.');
+    expect(await set(other, added.draft, true)).toBe('No change needed.');
     await set(other, added.draft, false);
     expect(await sees(asThird, added.draft)).toBe(false);
 
@@ -553,7 +555,7 @@ describe('agents', () => {
     expect(await sees(asThird, added.audio)).toBe(true);
 
     // What shared when you share the book, a file that isn't shown to them, and a reader who added nothing.
-    expect(await set(owner, library.extra, true)).toBe('It’s like that already.');
+    expect(await set(owner, library.extra, true)).toBe('No change needed.');
     await refused(set(owner, added.draft, true), /Edition not found/);
     await refused(set(third, added.audio, false), /can’t change who sees this file/);
 
@@ -570,7 +572,7 @@ describe('agents', () => {
       ),
     );
     expect(await set(other, added.audio, true)).toContain(
-      `“${name}” sees it now. Nobody else does until they show it.`,
+      `Shared with “${name}” only. They hide it from others.`,
     );
     expect(await sees(asOwner, added.audio)).toBe(true);
     expect(await sees(asThird, added.audio)).toBe(false);
@@ -626,10 +628,8 @@ describe('agents', () => {
         share_with_everyone,
       });
     expect(await add(other, asOther)).toContain('Only the user sees it.');
-    expect(await add(owner, asOwner)).toContain('As with every new file there, only they see it.');
-    expect(await add(owner, asOwner, true)).toContain(
-      'everyone on this server sees what was added',
-    );
+    expect(await add(owner, asOwner)).toContain('but only they see the new file.');
+    expect(await add(owner, asOwner, true)).toContain('everyone on this server sees the new file');
     await share(asOwner, false, library.book);
     expect(await add(owner, asOwner)).not.toMatch(/sees/);
   });
@@ -656,26 +656,26 @@ describe('agents', () => {
       agentSays(p, 'move_files', { edition_id });
     await refused(
       split(owner, library.extra),
-      /Everyone else on this server sees it now, and loses it/,
+      /Everyone else on this server can see it now, and loses it/,
     );
     await refused(
       split(other, added.audio),
-      /Everyone else on this server sees it now, and loses it/,
+      /Everyone else on this server can see it now, and loses it/,
     );
     expect(await rows()).toEqual(before);
     // Hidden, only the book's owner sees it besides whoever added it. It isn't taken from them either.
     await hideEdition(owner.ctx, added.audio, true);
     const hidden = await rows();
-    await refused(split(other, added.audio), /“Ishmael” sees it now, and loses it/);
+    await refused(split(other, added.audio), /“Ishmael” can see it now, and loses it/);
     expect(await rows()).toEqual(hidden);
 
     // What only the user sees, they can.
     await refused(move(library.other, own), /doesn’t share this book.*without share_with_everyone/);
     const quiet = { book_id: library.other, from_book_ids: [own], as: 'companion' };
-    expect(await agentSays(owner, 'move_files', quiet)).toContain('Moved.');
+    expect(await agentSays(owner, 'move_files', quiet)).toContain('Merged.');
     expect(await split(other, added.draft)).toContain('Done.');
     await shareBook(owner.ctx, library.other);
-    expect(await move(library.book, library.other)).toContain('Moved.');
+    expect(await move(library.book, library.other)).toContain('Merged.');
     // They ask first, in the app's words. When the user agreed, it is done.
     const workbook = await newBook(asOwner, 'Another Workbook');
     await refused(move(library.book, workbook), /so everyone will see “Another Workbook” too/);
@@ -686,7 +686,7 @@ describe('agents', () => {
         from_book_ids: [workbook],
         ...all,
       }),
-    ).toContain('Moved.');
+    ).toContain('Merged.');
     const own2 = { edition_id: library.extra };
     expect(await agentAgrees(owner, 'move_files', own2)).toContain('Done.');
     await inOnePiece();
@@ -701,7 +701,7 @@ describe('agents', () => {
       book_id: big(library.book),
       from_book_ids: [big(own)],
     });
-    expect(moved).toContain('Moved.');
+    expect(moved).toContain('Merged.');
     const { editions } = await asOwner('GET', `/books/${library.book}`);
     const workbook = editions.find((e: any) => e.title === 'The Workbook').id;
     const which = { book_id: big(library.book), edition_id: big(workbook) };
@@ -718,7 +718,7 @@ describe('agents', () => {
       () => shareEdition(other.ctx, added.draft, true),
       () => agentSays(other, 'move_files', { edition_id: added.draft }),
     );
-    expect(String(taken)).toMatch(/Everyone else on this server sees it now, and loses it/);
+    expect(String(taken)).toMatch(/Everyone else on this server can see it now, and loses it/);
     expect((await asThird('GET', `/books/${library.book}`)).editions).toContainEqual(
       expect.objectContaining({ id: added.draft }),
     );
@@ -735,7 +735,7 @@ describe('agents', () => {
       () => shareEdition(other.ctx, added.draft, true),
       () => agentSays(other, 'set_sharing', { ...share, code: yes }),
     );
-    expect(said).toBe('It’s like that already.');
+    expect(said).toBe('No change needed.');
     expect(await lastLine(asOther)).not.toContain('Shared');
 
     const own = await newBook(asOwner, 'The Workbook');
@@ -748,10 +748,8 @@ describe('agents', () => {
       create trigger meanwhile after insert on token_activity for each row execute function meanwhile()`);
     try {
       const done = await agentSays(owner, 'set_sharing', { ...both, code: agreed });
-      expect(done).toMatch(
-        /^Shared “The Workbook by .*” with everyone\.\nLike that already, so not done here:\n“/,
-      );
-      expect(done.split('here:')[1]).toContain(DAYS);
+      expect(done).toMatch(/^Shared “The Workbook by .*” with everyone\.\nNo change needed:\n“/);
+      expect(done.split('No change needed:')[1]).toContain(DAYS);
     } finally {
       await ctx.sql.unsafe('drop function meanwhile cascade');
     }
@@ -772,7 +770,7 @@ describe('agents', () => {
     try {
       const said = await agentSays(owner, 'set_sharing', { ...all, code });
       expect(said).toMatch(/^Shared 2 books with everyone\./);
-      expect(said.split('Ask again about:\n')[1]).toMatch(
+      expect(said.split('Ask the user again about:\n')[1]).toMatch(
         new RegExp(`^“${NIGHTS} by .*”, book_id: ${library.book.slice(0, 8)}$`),
       );
     } finally {

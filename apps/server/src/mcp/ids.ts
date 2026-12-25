@@ -47,7 +47,7 @@ export async function withWholeIds<T>(ctx: PersonCtx, args: T, takes: TakesIds =
     const kind = takes[name] ?? TAKES[name];
     // (test/short-ids.test.ts looks through the tools for one that isn't there. An agent can only get here with what
     // it calls an operation's argument: api-reads.)
-    if (!kind) throw badRequest(`Nothing takes a ${plain(name, 60)}.`);
+    if (!kind) throw badRequest(`Unknown argument: ${plain(name, 60)}.`);
     const sent = [value].flat().map(String);
     const ids =
       kind === 'whole' ? sent.map((s) => readId(s, true)) : await wholeIds(ctx, kind, sent);

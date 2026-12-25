@@ -400,8 +400,8 @@ export async function addSegments(
         select title from editions where id = ${editionId}::uuid for update`;
       if (unasked && !within(await audienceOfEdition(asBefore, editionId), onlyMe(ctx)))
         throw conflict(
-          `Others see “${inQuotes(held!.title)}”, and nobody was asked whether they may have this audio too. So nothing was added. ` +
-            'It can be added again within a day without sending the files again: add_chapter_audio asks first.',
+          `Nothing was added: others can now see “${inQuotes(held!.title)}”, and the user didn’t agree to share this audio. ` +
+            'Call add_chapter_audio again to ask them. The files stay uploaded for 1 day.',
           'not_agreed',
         );
       await prepareForSegments(q, e);

@@ -152,20 +152,15 @@ export async function libraries(
   shelves: { mine?: string; shared?: string },
 ): Promise<string> {
   const looked: string[] = [];
-  for (const [whose, name] of [
-    ['mine', 'My library'],
-    ['shared', 'Shared library'],
-  ] as const) {
+  for (const whose of ['mine', 'shared'] as const) {
     await page.goto(`${base}/?whose=${whose}`);
-    // (Up to 0.20.0 the library's own link said "All books in My library".)
-    const own = page.getByRole('link', { name: new RegExp(`^(All books in )?${name}`) });
-    await own.and(page.locator('[aria-current=page]')).first().waitFor();
-    looked.push(name);
+    await page.locator(`a[aria-current=page][href*="whose=${whose}"]`).first().waitFor();
+    looked.push(whose === 'mine' ? 'My library' : 'Shared library');
     const shelf = shelves[whose];
     if (!shelf) continue;
     await page.goto(`${base}/?shelf=${encodeURIComponent(shelf)}`);
-    const seenBy = whose === 'mine' ? /^Only you/ : /^(Shared|Everyone here sees it)/;
-    await page.getByTestId('shelf-sharing').filter({ hasText: seenBy }).waitFor();
+    const icon = whose === 'mine' ? '.lucide-lock' : '.lucide-users';
+    await page.getByTestId('shelf-sharing').locator(icon).waitFor();
     looked.push('a shelf in it');
   }
   await page.goto(`${base}/`);
@@ -183,7 +178,7 @@ export async function needsALook(
   expected: { items: number; copies: number },
 ): Promise<string> {
   await page.goto(`${base}/settings/sources`);
-  await page.getByRole('heading', { level: 1, name: 'Upload books', exact: true }).waitFor();
+  await page.getByTestId('add-source').waitFor();
   const rows = page.getByTestId('needs-row');
   if (expected.items) await rows.first().waitFor();
   const shown = await rows.count();
@@ -197,25 +192,19 @@ export async function needsALook(
 }
 
 /** Opens a page of the app and waits for its heading and for one thing on it. */
-export async function plainPage(
-  page: Page,
-  base: string,
-  path: string,
-  h1: string,
-  testId: string,
-) {
+export async function plainPage(page: Page, base: string, path: string, testId: string) {
   await page.goto(`${base}${path}`);
-  await page.getByRole('heading', { level: 1, name: h1, exact: true }).waitFor();
+  await page.getByRole('heading', { level: 1 }).waitFor();
   await page.getByTestId(testId).first().waitFor();
   return 'shows';
 }
 
 async function openReader(page: Page, base: string, editionId: string, query = '') {
   await page.goto(`${base}/read/${editionId}${query}`);
-  const place = page.getByTestId('reader-footer').filter({ hasText: /% of book/ });
-  const failed = page.getByText(/Can’t open this book|This book couldn’t be opened/);
-  await place.or(failed).first().waitFor({ timeout: 40_000 });
-  must(!(await failed.isVisible()), 'The reader says the book couldn’t be opened.');
+  const place = page.getByTestId('reader-footer').filter({ hasText: /\d+%/ });
+  await place.waitFor({ timeout: 40_000 }).catch(() => {
+    throw new Error('The reader didn’t open the book in 40 s.');
+  });
 }
 
 /** What is on the page of the book: read from the reader itself, as the text is in frames. */
@@ -312,11 +301,11 @@ export async function pdf(
 ): Promise<{ skip?: string; broken?: boolean }> {
   await page.goto(`${base}/read/${editionId}?href=${encodeURIComponent('#page=1')}`);
   const place = page.getByTestId('reader-footer').filter({ hasText: /^Page \d+ of \d+/ });
-  const failed = page.getByText(/Can’t open this book|This book couldn’t be opened/);
+  const failed = page.getByRole('alert');
   await place.or(failed).first().waitFor({ timeout: 40_000 });
   if (await failed.isVisible()) {
-    const why = (await failed.locator('..').innerText()).replace(/\s+/g, ' ');
-    if (/has a password|locked with a password/.test(why)) return { skip: 'is locked' };
+    const why = (await failed.innerText()).replace(/\s+/g, ' ');
+    if (/password/.test(why)) return { skip: 'is locked' };
     if (/damaged|more pages than/.test(why))
       return { skip: 'is damaged or too long', broken: true };
     throw new Error(`The reader says: ${why}`);

@@ -37,7 +37,7 @@ const MISSPELT = 'Wilhelmena Harkr';
 it('lists all the books that a search finds under a misspelt name, page by page', async () => {
   const found = await says({ query: MISSPELT });
   expect(found).toContain('by Wilhelmina Harker');
-  expect(found).toContain('There are more: call again with books_only.');
+  expect(found).toContain('For more books, call again with books_only.');
   const ten = books(found);
   expect(ten).toHaveLength(10);
 

@@ -29,27 +29,31 @@ it('refuses what doesn’t belong together, and changes nothing', async () => {
   const before = await everyRow();
   const refused: [string, Record<string, unknown>, RegExp][] = [
     ['search_library', { titles: ['Emma'], query: 'Emma' }, /without query\./],
-    ['search_library', { book_id: l.book }, /as query/],
+    ['search_library', { book_id: l.book }, /send only a query/],
     ['get_study_material', {}, /item_id .* or a book_id/],
     ['add_to_shelf', { book_ids: [l.other] }, /shelf_id .* or .* new_shelf/],
     ['add_to_shelf', { shelf_id: l.shelf, new_shelf: 'Both', book_ids: [l.other] }, /new_shelf/],
-    ['add_to_shelf', { shelf_id: l.shelf, shared: true, book_ids: [l.other] }, /Only a new shelf/],
-    ['add_to_shelf', { shelf_id: l.shelf }, /which books/],
-    ['change_shelf', { shelf_id: l.shelf }, /what to change/],
+    [
+      'add_to_shelf',
+      { shelf_id: l.shelf, shared: true, book_ids: [l.other] },
+      /existing shelf can’t become shared/,
+    ],
+    ['add_to_shelf', { shelf_id: l.shelf }, /Send the books as book_ids/],
+    ['change_shelf', { shelf_id: l.shelf }, /Send a name or remove_book_ids/],
     ['save_notes', { markdown: 'New' }, /need a book_id/],
     [
       'save_notes',
       { item_id: l.notes, markdown: 'New', from_chapter: 1 },
       /without from_chapter\./,
     ],
-    ['update_details', { title: 'New' }, /one of them/],
-    ['update_details', { book_id: l.book, edition_id: l.ebook, title: 'New' }, /one of them/],
+    ['update_details', { title: 'New' }, /Send either/],
+    ['update_details', { book_id: l.book, edition_id: l.ebook, title: 'New' }, /Send either/],
     ['update_details', { book_id: l.book, title: 'New', narrators: ['Ann'] }, /narrators/],
     ['update_details', { edition_id: l.ebook, title: 'New', authors: ['Ann'] }, /authors/],
     ['move_files', { book_id: l.book, from_book_ids: [l.other] }, /and as\./],
     ['move_files', { book_id: l.book, edition_id: l.extra }, /only its edition_id/],
     ['move_files', { edition_id: l.extra, share_with_everyone: true }, /only its edition_id/],
-    ['set_sharing', { edition_id: l.extra, item_id: l.notes, shared: true }, /one of them/],
+    ['set_sharing', { edition_id: l.extra, item_id: l.notes, shared: true }, /only one of/],
     [
       'add_book',
       { files: [{ upload_id: upload }], origin: 'made', share_with_everyone: true },
@@ -83,12 +87,12 @@ it('refuses what doesn’t belong together, and changes nothing', async () => {
       { what: 'replaced_audio', edition_id: l.audiobook, book_ids: [l.trashed] },
       /send edition_id and no other/,
     ],
-    ['set_sharing', { shared: true }, /one of them/],
-    ['set_sharing', { book_ids: [l.book], edition_id: l.extra, shared: true }, /one of them/],
+    ['set_sharing', { shared: true }, /only one of/],
+    ['set_sharing', { book_ids: [l.book], edition_id: l.extra, shared: true }, /only one of/],
     [
       'add_chapter_audio',
       { edition_id: l.audiobook, chapters: [{ upload_id: upload, replace: 1, insert_before: 1 }] },
-      /one of them/,
+      /not both/,
     ],
     // The user shares neither book, so this would share nothing.
     [
@@ -301,7 +305,7 @@ describe('a shelf', () => {
 
   it('is made with its books, or not at all', async () => {
     expect(await says('add_to_shelf', { new_shelf: 'Sea', book_ids: [library.book] })).toMatch(
-      /^Made the shelf “Sea” with 1 book\. shelf_id: /,
+      /^Created the shelf “Sea” with 1 book\. shelf_id: /,
     );
     const { items } = await asOwner('GET', '/shelves');
     expect(items.find((s: any) => s.name === 'Sea')).toMatchObject({ bookCount: 1 });
@@ -328,7 +332,7 @@ describe('a shelf', () => {
   it('gets another name and loses books in one go', async () => {
     const args = { shelf_id: library.shelf, name: 'Sea', remove_book_ids: [library.book] };
     expect(await says('change_shelf', args)).toBe(
-      `Renamed the shelf “${MARK} shelf” to “Sea”.\nTook 1 book off the shelf “Sea”.`,
+      `Renamed the shelf “${MARK} shelf” to “Sea”.\nRemoved 1 book from the shelf “Sea”.`,
     );
   });
 });

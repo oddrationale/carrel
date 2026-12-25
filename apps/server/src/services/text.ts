@@ -142,7 +142,7 @@ export async function readableEdition(
   );
   if (editionId) {
     const e = editions.find((x) => x.id === editionId);
-    if (!e) throw notFound('That edition isn’t part of this book.');
+    if (!e) throw notFound('This edition isn’t part of this book.');
     if (!withText.has(e.id)) throw badRequest(await noText(ctx, e), 'no_text');
     return e;
   }
@@ -163,8 +163,7 @@ export async function readableEdition(
   throw badRequest(
     pdf
       ? await noText(ctx, pdf)
-      : 'This book has no text to read here: no EPUB or PDF, and no transcript of its audiobook. ' +
-          'Its files can be downloaded with get_download_links.',
+      : 'This book has no text to read: no EPUB, no PDF and no transcript. To download its files, use get_download_links.',
     'no_text',
   );
 }
@@ -172,27 +171,24 @@ export async function readableEdition(
 /** Notes why PDFs have no text, by edition, so that they aren't read again: a row of `settings`. */
 export const NO_PDF_TEXT = 'pdfsWithoutText';
 
-const LINKS = 'get_download_links gives links to the file.';
+const LINKS = 'To download the file, use get_download_links.';
 const WHY_NO_PDF_TEXT = {
-  no_text:
-    'This PDF has no text in it that Carrel can read. Its pages are probably pictures, as in a scan. ' +
-    `The user can read it in the app, and ${LINKS} If you can look at pages as pictures, you can read it from there.`,
-  locked: `This PDF is locked with a password, so Carrel can’t read its text or open it. ${LINKS}`,
-  too_big: `This PDF is too big for Carrel to read its text. The user can open it in the app, and ${LINKS}`,
-  damaged: `This PDF is damaged, and Carrel can’t read its text. ${LINKS}`,
+  no_text: `This PDF has no text that Carrel can read. Its pages are probably scanned pictures. The user can read it in the app. ${LINKS} If you can look at pictures, you can read it that way.`,
+  locked: `This PDF is locked with a password. Carrel can’t open it. ${LINKS}`,
+  too_big: `This PDF is too large for Carrel to read its text. The user can read it in the app. ${LINKS}`,
+  damaged: `This PDF is damaged. Carrel can’t read its text. ${LINKS}`,
 };
 export type NoPdfText = keyof typeof WHY_NO_PDF_TEXT;
 
 async function noText(ctx: PersonCtx, e: Edition): Promise<string> {
-  if (e.kind === 'audiobook')
-    return 'This audiobook has no transcript, so there is no text to read.';
+  if (e.kind === 'audiobook') return 'This audiobook has no transcript, so it has no text to read.';
   if (e.format !== 'pdf')
-    return `Carrel can’t read the text of this ${e.format.toUpperCase()} edition. Download the file instead.`;
+    return `Carrel can’t read the text of ${e.format.toUpperCase()} files. ${LINKS}`;
   const [note] = await ctx.sql<{ why: NoPdfText | null }[]>`
     select value->>${e.id} as why from settings where key = ${NO_PDF_TEXT}`;
   return note?.why
     ? WHY_NO_PDF_TEXT[note.why]
-    : `Carrel hasn’t read the text of this PDF yet. It does so in the background, usually within minutes of a PDF being added. Try again a little later. Meanwhile, ${LINKS}`;
+    : `The text of this PDF isn’t ready yet. It usually takes a few minutes after a PDF is added. Try again later. ${LINKS}`;
 }
 
 /** A PDF without a contents list: its "chapters" are only groups of pages. */
@@ -202,7 +198,7 @@ export const onlyPages = (chapters: TextChapter[]) => chapters.every((c) => isPa
 export function findChapter(chapters: TextChapter[], which: number | string): TextChapter {
   if (typeof which === 'number') {
     const c = chapters.find((x) => x.index === which);
-    if (!c) throw badRequest(`There’s no chapter ${which}; this edition has ${chapters.length}.`);
+    if (!c) throw badRequest(`Chapter ${which} not found. This edition has ${chapters.length}.`);
     return c;
   }
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -212,7 +208,7 @@ export function findChapter(chapters: TextChapter[], which: number | string): Te
     chapters.find((x) => norm(x.label).startsWith(want));
   if (!c)
     throw badRequest(
-      `There’s no chapter called “${inQuotes(which)}”. read_text without a chapter lists them all.`,
+      `Chapter “${inQuotes(which)}” not found. read_text without a chapter lists them all.`,
     );
   return c;
 }
@@ -230,9 +226,7 @@ export async function cardSource(
   const { paragraphs } = await chapterText(ctx, editionId, chapter, paragraph ?? 1, 1);
   const p = paragraphs[0];
   if (!p || (paragraph && p.n !== paragraph))
-    throw badRequest(
-      `“${inQuotes(label)}” has ${c.paragraphs} paragraphs; there’s no paragraph ${paragraph}.`,
-    );
+    throw badRequest(`Paragraph ${paragraph} not found. “${inQuotes(label)}” has ${c.paragraphs}.`);
   return {
     label,
     locator:

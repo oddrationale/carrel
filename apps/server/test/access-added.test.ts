@@ -690,7 +690,7 @@ describe('a file that someone shared on another’s book', () => {
     await ctx.sql`delete from text_segments where edition_id = ${library.audiobook}::uuid`;
     await expect(
       agentSays(owner, 'read_text', { book_id: library.book, chapter: 1 }),
-    ).rejects.toThrow('no text to read here');
+    ).rejects.toThrow('has no text to read');
   });
 
   it('stays hidden whatever the person who added it does, and hiding is the owner’s alone', async () => {

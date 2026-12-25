@@ -221,20 +221,20 @@ it('says and records what an agent really put on a shelf or took off', async () 
   for (const id of [otherLibrary.book, library.other, randomUUID()])
     expect(await said('change_shelf', id, id.toUpperCase())).toBe(none);
   expect(await said('add_to_shelf', on, on)).toBe(
-    'Nothing changed on the shared shelf “For everyone”: 1 book was on it already.',
+    'Nothing changed on the shared shelf “For everyone”: 1 book was already on it.',
   );
   expect(await recorded()).toEqual([]);
   // One of two does.
   await shareBook(owner.ctx, library.other);
   expect(await said('add_to_shelf', off, on, off)).toBe(
-    'Put 1 book on the shared shelf “For everyone”. Everyone on this server sees that. 1 book was on it already.',
+    'Added 1 book to the shared shelf “For everyone”. Everyone on this server can see that. 1 book was already on it.',
   );
   expect(await said('change_shelf', off, off, randomUUID())).toBe(
-    'Took 1 book off the shared shelf “For everyone”. 1 book wasn’t on it.',
+    'Removed 1 book from the shared shelf “For everyone”. 1 book wasn’t on it.',
   );
   expect(await recorded()).toEqual([
-    ['Put 1 book on the shared shelf “For everyone”', off],
-    ['Took 1 book off the shared shelf “For everyone”', off],
+    ['Added 1 book to the shared shelf “For everyone”', off],
+    ['Removed 1 book from the shared shelf “For everyone”', off],
   ]);
 });
 
@@ -253,15 +253,15 @@ it('doesn’t say that a book they can’t see any more is on someone’s own sh
 it('says what an agent makes, and for whom', async () => {
   const client = await connectAs(other.writeToken);
   const own = await use(client, 'add_to_shelf', { new_shelf: 'Mine' });
-  expect(own.text).toMatch(/^Made the shelf “Mine”\. shelf_id: \S+\nOnly the user sees it\.$/);
+  expect(own.text).toMatch(/^Created the shelf “Mine”\. shelf_id: \S+\nOnly the user sees it\.$/);
   const shared = await use(client, 'add_to_shelf', { new_shelf: 'Ours', shared: true });
-  expect(shared.text).toContain('Made the shared shelf “Ours”. shelf_id: ');
+  expect(shared.text).toContain('Created the shared shelf “Ours”. shelf_id: ');
   expect(shared.text).toContain('Everyone on this server sees it');
   const list = (
     await use(await connectAs(third.readToken), 'library_overview', { show: 'shelves' })
   ).text;
   expect(list).toContain(
-    'Shelves of the shared library, which everyone on this server sees:\n- “For everyone” (1 book) · made by Pip · the user can’t rename or delete it',
+    'Shelves of the shared library, which everyone on this server sees:\n- “For everyone” (1 book) · created by Pip · the user can’t rename or delete it',
   );
   expect(list).toContain('- “Ours” (0 books)');
   expect(list).not.toContain('Mine');

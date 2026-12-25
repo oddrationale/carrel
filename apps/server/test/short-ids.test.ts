@@ -136,14 +136,14 @@ describe('a short id', () => {
     for (const id of ['', 'emma', library.book.slice(0, 7), `${library.book}0`, "a'; --"])
       expect(await use(agent, 'get_book', { book_id: id }), id).toMatchObject({
         isError: true,
-        text: expect.stringContaining('isn’t valid'),
+        text: expect.stringContaining('is invalid'),
       });
     // Uploads and jobs only have whole ones.
     const upload = await use(agent, 'add_book', {
       files: [{ upload_id: randomUUID().slice(0, 8) }],
       origin: 'user_file',
     });
-    expect(upload.text).toContain('isn’t valid');
+    expect(upload.text).toContain('is invalid');
   });
 });
 
